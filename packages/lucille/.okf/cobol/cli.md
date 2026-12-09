@@ -1360,3 +1360,19 @@ error, exit 1. Tests: `tests/cobol/unit/cli/test_coverage_cli.py`,
 * [history](history/cli.md) — archived dated notes (former "Recent changes", per-fix narratives)
 
 `config.project.config_to_toml(config)` writes a `ProjectConfig` back as a `lucille.toml` that loads to the same settings from any directory (paths absolute; #102). `lu cobol ask` forwards the `--config FILE` / `--no-config` it was given to every command it runs (`config_flags` in `lucille.workspace`'s `cli/ask.py`), and with one of them its `--copybook-path` fallback reads that config, not the root's `lucille.toml`; each command it shows carries those flags. `extract_config_flags` stops at `--`, so a question that looks like `--no-config` stays a question.
+
+## Copybook-shaped members and EBCDIC newlines
+
+`check` and `codebase` skip members that `may_be_program` calls copybooks
+(data entries, no PROGRAM-ID), and `deps` counts a COPY only when its `>>IF`
+branch is active (`extract_copy_statements(active_only=True)`).
+`data convert` / `data generate` with `--record-separator newline` write
+X'15' (NL) when the output code page is EBCDIC and `\n` otherwise; `--mask`
+help names `LUCILLE_MASK_KEY`.
+`check`'s `Layout.kind_of` calls a member a program when discovery kept it
+as one beside copybooks, so a change to it alone is checked and its callers
+found. A member is a copybook only with no division header and no
+PROGRAM-ID (a program whose header comes from a COPY keeps its own
+PROCEDURE DIVISION).
+
+`check`'s discovery keeps a member under a copybook folder when `may_be_program` says it may be one (a division header or PROGRAM-ID, comments excluded), so a program whose IDENTIFICATION DIVISION comes from a COPY stays a program.

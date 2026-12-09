@@ -263,15 +263,15 @@ def _collect(
         kind = access_type(link)
         online = cics_dataset(link, files)
         if online is not None:  # EXEC CICS READ / WRITE ... FILE(name)
-            source = by_id.get(link.source_id)
-            if source is not None:
-                ds = found.setdefault(online, _Dataset(online))
-                ds.add(ds.readers if kind == "reads_file" else ds.writers, source.path)
+            _add_online(found, online, kind, by_id.get(link.source_id))
             continue
-        if kind not in (_READS, _WRITES, _JCL_READS, _JCL_WRITES):
+        if (
+            kind not in (_READS, _WRITES, _JCL_READS, _JCL_WRITES)
+            # CSD defines without opening; a scratch DD dies at step end
+            or link.detail.get("definition") == "CSD"
+            or is_scratch(link)
+        ):
             continue
-        if link.detail.get("definition") == "CSD" or is_scratch(link):
-            continue  # CSD defines without opening; scratch DD dies at step end
         source = by_id.get(link.source_id)
         name = normalize(link.target_name)
         if source is None or not name:
@@ -280,6 +280,14 @@ def _collect(
         reads = kind in (_READS, _JCL_READS)
         step = str(link.detail.get("step") or "")
         if kind in (_JCL_READS, _JCL_WRITES) and source.kind == "job":
+            # a pre-delete step; a utility that loads the dataset
+            # (``written_by``) writes it whatever its disposition
+            if (
+                not reads
+                and _deletes(link.detail)
+                and not link.detail.get("written_by")
+            ):
+                continue
             steps.append((name, source.path, step, reads, source.path))
             continue
         if link.detail.get("jcl_file"):
@@ -292,6 +300,22 @@ def _collect(
             ds = found[name]
             ds.add(ds.readers if reads else ds.writers, path)
     return found
+
+
+def _add_online(
+    found: dict[str, _Dataset], name: str, kind: str, source: ScanFile | None
+) -> None:
+    """Note *source* as a reader or writer of CICS file dataset *name*."""
+    if source is not None:
+        ds = found.setdefault(name, _Dataset(name))
+        ds.add(ds.readers if kind == "reads_file" else ds.writers, source.path)
+
+
+def _deletes(detail: dict[str, Any]) -> bool:
+    """A DD whose normal disposition is DELETE (``DISP=(MOD,DELETE)``, the
+    pre-delete step): the step clears the dataset, it writes no records."""
+    parts = str(detail.get("disp") or "").strip("()").upper().split(",")
+    return len(parts) > 1 and parts[1].strip() == "DELETE"
 
 
 def _bind_fd(ds: _Dataset, program: str, detail: dict[str, Any]) -> None:
@@ -517,6 +541,9 @@ def build_datasets(
     if gdg:
         for name in gdg:
             collected.setdefault(name, _Dataset(name))
+    defined: dict[str, list[str]] = {}
+    for file, dataset in cics_datasets(scan, normalize).items():
+        defined.setdefault(dataset, []).append(file)
     out = []
     budget, dropped = MAX_TOTAL_FIELDS, 0
     for ds in sorted(collected.values(), key=lambda d: d.name):
@@ -534,6 +561,8 @@ def build_datasets(
             "writers": ds.writers,
             "layouts": found,
         }
+        if ds.name in defined:  # a CICS file (CSD DEFINE FILE) names it
+            entry["cics_files"] = sorted(defined[ds.name])
         if gdg and ds.name in gdg:
             entry["gdg"] = gdg[ds.name]
             entry["uses"] = gdg_uses.get(ds.name, [])

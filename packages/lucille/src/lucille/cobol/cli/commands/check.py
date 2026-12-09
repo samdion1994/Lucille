@@ -49,6 +49,7 @@ from lucille.core.paths import find_executable
 from lucille.core.severity import Severity
 from lucille.core.source_io import read_source
 
+from ...preprocess.path_resolver import may_be_program
 from .._common import (
     _add_compact_arg,
     _add_copybook_args,
@@ -247,6 +248,11 @@ class Layout:
             )
         if suffix in PROC_EXTENSIONS:
             return "proc"
+        if _under(path, self.copybook_dirs) and os.path.abspath(path) in {
+            os.path.abspath(p) for p in self.programs
+        }:
+            # a program kept beside copybooks (it declares a PROGRAM-ID)
+            return "program"
         if _under(path, self.copybook_dirs) or suffix in COPYBOOK_EXTENSIONS:
             return "copybook"
         if suffix in self.program_exts:
@@ -298,7 +304,11 @@ def discover_layout(
     if not layout.copybook_dirs:
         layout.copybook_dirs = sorted(copy_dirs)
         layout.discovered.append("copybook path")
-    layout.programs = [p for p in found_programs if not _under(p, layout.copybook_dirs)]
+    layout.programs = [
+        p
+        for p in found_programs
+        if not _under(p, layout.copybook_dirs) or may_be_program(p)
+    ]
     for path in layout.programs:
         program_dirs.add(os.path.dirname(path))
     if not layout.callee_dirs:

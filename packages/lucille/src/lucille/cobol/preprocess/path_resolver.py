@@ -400,6 +400,47 @@ def _is_program_source(path: str) -> bool:
     return _PROGRAM_START_RE.search(head) is not None
 
 
+_PROGRAM_ID_RE = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)
+
+
+#: Any division header: a program whose IDENTIFICATION DIVISION and
+#: PROGRAM-ID come from a COPY still names its own PROCEDURE DIVISION.
+ANY_DIVISION_RE = re.compile(
+    # a fixed-format comment (``*`` or ``/`` in column 7) or a ``*>`` comment
+    # holds no header
+    r"^(?![^\n]{6}[*/])[^*\n]{0,7}?[ \t]*"
+    r"(?:IDENTIFICATION|ID|ENVIRONMENT|DATA|PROCEDURE)[ \t]+DIVISION\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+_DATA_ENTRY_RE = re.compile(
+    r"^[^*\n]{0,7}\s*(?:0?[1-9]|[1-4][0-9]|66|77|88)\s+[A-Z0-9][A-Z0-9-]*[\s.]",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def may_be_program(path: str) -> bool:
+    """Whether a member found by a directory walk may be a program: it has
+    a division header or a ``PROGRAM-ID`` in its first 64 KB (or is longer,
+    so one may come later). A member with neither, holding data entries, is
+    a copybook saved under a program suffix (exports often give every member
+    ``.cbl``): parsing it as a program only fails. A program whose header
+    comes from a COPY keeps its own PROCEDURE DIVISION, so it stays."""
+    try:
+        with open(path, encoding="latin-1") as handle:
+            head = handle.read(65536)
+    except OSError:
+        return True  # the parse says what is wrong
+    if len(head) >= 65536 or not head.strip():
+        return True
+    if ANY_DIVISION_RE.search(head) or _PROGRAM_ID_RE.search(head):
+        return True
+    # no program header: a copybook when it holds data entries (01 X ...);
+    # anything else is left to the parse, which reports what it is
+    return not _DATA_ENTRY_RE.search(head)
+
+
 def find_copybook_file(
     member_name: str,
     search_config: CopybookSearchPath,
@@ -518,6 +559,12 @@ def find_copybook_file(
     )
 
 
+def _dir_parts(directory: str) -> tuple[str, ...]:
+    return tuple(
+        p for p in os.path.normcase(directory).replace("\\", "/").split("/") if p
+    )
+
+
 class PathResolver:
     """
     Wrapper class for path resolution functionality.
@@ -552,7 +599,10 @@ class PathResolver:
         # program, the candidate and its search directory again. Kept for the
         # resolver's lifetime, like the caches above.
         self._real_paths: dict[str, str] = {}
+        #: (number of directories, first rank of each absolute directory)
+        self._directory_ranks: tuple[int, dict[str, int]] | None = None
         self._contained: set[str] = set()
+        self._nearest = os.environ.get("LUCILLE_COPYBOOK_ORDER", "") == "nearest"
 
     def _build_directory_index(self) -> dict[str, list[str]]:
         """Build an index of all copybook files across search directories.
@@ -601,11 +651,36 @@ class PathResolver:
     def _directory_rank(self, path: str) -> int:
         """Position of *path*'s directory in the configured search order
         (``len(directories)`` when it is in none of them)."""
-        parent = os.path.dirname(path)
-        for rank, search_dir in enumerate(self.search_config.directories):
-            if os.path.abspath(search_dir) == parent:
-                return rank
-        return len(self.search_config.directories)
+        directories = self.search_config.directories
+        ranks = self._directory_ranks
+        if ranks is None or ranks[0] != len(directories):
+            table: dict[str, int] = {}
+            for rank, search_dir in enumerate(directories):
+                table.setdefault(os.path.abspath(search_dir), rank)
+            ranks = self._directory_ranks = (len(directories), table)
+        return ranks[1].get(os.path.dirname(path), len(directories))
+
+    def _nearness(self, hit: str, exclude: Collection[str]) -> tuple[int, int]:
+        """How far *hit*'s directory is from the program being expanded
+        (the first file of *exclude*, the expansion stack), smaller is
+        nearer, when ``LUCILLE_COPYBOOK_ORDER=nearest``; ``(0, 0)`` (no
+        effect: configured order) otherwise. The scan sets it, because it
+        passes every copybook folder it found, in no meaningful order, and
+        a program's member is the one nearest it, as its ``includes`` row
+        says, not the first folder's namesake."""
+        if not self._nearest or not isinstance(exclude, Sequence) or not exclude:
+            return (0, 0)
+        origin = exclude[0]
+        if not isinstance(origin, str) or origin.startswith("<"):
+            return (0, 0)
+        origin_parts = _dir_parts(os.path.dirname(os.path.abspath(origin)))
+        hit_parts = _dir_parts(os.path.dirname(hit))
+        depth = 0
+        for a, b in zip(origin_parts, hit_parts, strict=False):
+            if a != b:
+                break
+            depth += 1
+        return (-depth, len(hit_parts) - depth)
 
     def _real_path(self, path: str) -> str:
         real = self._real_paths.get(path)
@@ -697,6 +772,8 @@ class PathResolver:
         """
         # Tier 1: Resolution cache (exact match from prior call)
         cache_key = f"{member_name}::{library_qualifier or ''}"
+        if self._nearest and isinstance(exclude, Sequence) and exclude:
+            cache_key += "::" + os.path.dirname(os.path.abspath(str(exclude[0])))
         excluded = self._excluded(exclude)
         cached = self._resolution_cache.get(cache_key)
         if cached is not None and self._key(cached) not in excluded:
@@ -774,23 +851,21 @@ class PathResolver:
                 key = name if self.search_config.case_sensitive else name.upper()
                 if key not in candidates:
                     candidates.append(key)
-            best: tuple[int, int, str] | None = None
+            best: tuple[int, int, int, int, str] | None = None
             for order, key in enumerate(candidates):
-                hit = next(
-                    (
-                        path
-                        for path in self._dir_index.get(key, ())
-                        if self._key(path) not in excluded
-                    ),
-                    None,
-                )
-                if hit is None:
-                    continue
-                ranked = (self._directory_rank(hit), order, hit)
-                if best is None or ranked < best:
-                    best = ranked
+                for hit in self._dir_index.get(key, ()):
+                    if self._key(hit) in excluded:
+                        continue
+                    ranked = (
+                        *self._nearness(hit, exclude),
+                        self._directory_rank(hit),
+                        order,
+                        hit,
+                    )
+                    if best is None or ranked < best:
+                        best = ranked
             if best is not None:
-                result = best[2]
+                result = best[-1]
                 self._validate_indexed_result(result)
                 file_size = os.path.getsize(result)
                 if file_size > self.search_config.max_file_size:
@@ -799,10 +874,28 @@ class PathResolver:
                     )
                 return result
 
-        # Tier 3: Full filesystem search (handles library qualifiers and edge cases)
+        # Tier 3: Full filesystem search (handles library qualifiers and edge
+        # cases), in the nearest-first order too when that is asked for
         return find_copybook_file(
-            member_name, self.search_config, library_qualifier, exclude
+            member_name, self._ordered_config(exclude), library_qualifier, exclude
         )
+
+    def _ordered_config(self, exclude: Collection[str]) -> CopybookSearchPath:
+        """The search configuration with its directories nearest the program
+        first (``LUCILLE_COPYBOOK_ORDER=nearest``, stable for ties), so the
+        case-variant and ``COPY X OF LIB`` searches pick the same namesake
+        as the index; the configured order otherwise."""
+        config = self.search_config
+        origin = exclude[0] if isinstance(exclude, Sequence) and exclude else None
+        if not self._nearest or not isinstance(origin, str) or origin[:1] == "<":
+            return config
+        ordered = sorted(
+            config.directories,
+            key=lambda d: self._nearness(
+                os.path.join(os.path.abspath(d), "_"), exclude
+            ),
+        )
+        return replace(config, directories=ordered)
 
     def normalize(self, path: str) -> str:
         """

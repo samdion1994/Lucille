@@ -676,3 +676,14 @@ refuse `REAL_SQL_DDL_NOT_FOUND`, `REAL_SQL_SEED_NOT_FOUND`, or
   `real_cics` (`engine/real_cics.py`, `lu mock screens`) matches its EXEC CICS
   site by exact normalized text, as a `real_sql` one does, and an explicit
   `MOCK CICS` for the same site overrides it (`matching_directives`).
+
+## Host variable shapes
+
+`io_copy.DataLayout.shapes` gives each host variable's shape (`item_shape`:
+numeric digits and scale, or text length; a VARCHAR's from its text item;
+an item whose only children are 88 or 66 entries is elementary; a name two
+declarations give different shapes has none),
+which the splice sends to the DB2 emulator. `mock_contracts` accepts the DB2
+dummy tables (`SYSIBM.SYSDUMMY1`) without a DDL.
+
+A qualified VARCHAR (`REC.V`) keeps its own shape in `DataLayout.shapes` when two VARCHARs of one bare name differ; only the bare alias is dropped as ambiguous.

@@ -377,7 +377,7 @@ class TestIssue119FindingLines:
             (5, "Duplicate step name"),
             (4, "Invalid DD name 'TOOLONGDDNAME'"),
             (4, "Invalid dataset name 'A..B'"),
-            (4, "Invalid DISP parameter '['SHR', 'BOGUS']' on DD TOOLONGDDNAME"),
+            (4, "Invalid DISP parameter '(SHR,BOGUS)' on DD TOOLONGDDNAME"),
         ]
 
     def test_job_validate_str_includes_line(self) -> None:

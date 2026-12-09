@@ -21,6 +21,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from lucille.jcl import api as jcl_api
 from lucille.scan.entry_points import (
     BATCH_JOB,
     CICS_TRANSACTION,
@@ -158,6 +159,12 @@ def category(node: Node) -> str:
         return "unresolved"
     if node.resolution == SYSTEM:
         return "utilities" if node.via == EXECUTES else "system"
+    if node.kind == "program" and node.detail.get("cics_command") == "XCTL":
+        return "transfers"
+    if node.kind == "dataset" and str(
+        node.detail.get("ddname") or node.detail.get("dd_name") or ""
+    ).upper() in ("STEPLIB", "JOBLIB"):
+        return "load_libraries"
     plural = {
         "program": "programs",
         "copybook": "copybooks",
@@ -245,7 +252,7 @@ class _Walk:
     def children(self, rows: list[ConnectionRow], level: int) -> list[Node]:
         nodes: list[Node] = []
         leaves: set[tuple[str, str, str]] = set()
-        walked: set[tuple[str, int]] = set()
+        walked: set[tuple[str, int, bool]] = set()
         # The DD rows name these datasets already: the heuristic rows add none.
         bound = {
             r.target_name
@@ -264,9 +271,15 @@ class _Walk:
                 and row.resolution == RESOLVED
                 and target != row.source_file_id  # an in-stream PROC, a CSECT
             ):
-                if (row.type, target) not in walked:
-                    walked.add((row.type, target))
-                    nodes.append(self.file_node(target, row.type, level + 1))
+                xctl = str(row.detail.get("cics_command", "")).upper() == "XCTL"
+                if (row.type, target, xctl) not in walked:
+                    walked.add((row.type, target, xctl))
+                    node = self.file_node(target, row.type, level + 1)
+                    if xctl:
+                        # control passes on: no call, the caller's code
+                        # never runs again (``category``: transfers)
+                        node.detail["cics_command"] = "XCTL"
+                    nodes.append(node)
                 continue
             key = (row.type, row.target_kind, row.target_name)
             if key in leaves:
@@ -282,9 +295,11 @@ def _leaf(row: ConnectionRow) -> Node:
         for k in ("system_type", "step", "ddname", "dd_name", "cics_command")
         if row.detail.get(k)
     }
-    return Node(
-        row.target_name, row.target_kind, row.type, None, row.resolution, False, detail
-    )
+    name = row.target_name
+    if row.target_kind == "dataset":
+        # a GDG generation is the GDG: G.H(+1) is G.H
+        name = jcl_api.dataset_key(name) or name
+    return Node(name, row.target_kind, row.type, None, row.resolution, False, detail)
 
 
 def build_tree(graph: ScanGraph, entry: EntryPoint, depth: int = MAX_DEPTH) -> CallTree:

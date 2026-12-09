@@ -52,6 +52,7 @@ from .dataset_lifecycle import (
     _on_one_path,
     _Path,
     analyze_dataset_lifecycle,
+    step_paths,
 )
 from .disposition import disposition_role as _role
 from .errors import JCLParseError
@@ -89,6 +90,12 @@ def _new_generation(dsn: str) -> bool:
     """
     ref = gdg_reference(dsn)
     return ref is not None and ref.generation.startswith("+")
+
+
+def _names_generation(dsn: str) -> bool:
+    """True when *dsn* names one GDG generation (relative or absolute), not
+    the whole GDG: deleting it deletes no other job's input."""
+    return gdg_reference(dsn.strip().upper()) is not None
 
 
 def library_of(key: str) -> str:
@@ -144,6 +151,13 @@ class DatasetUse:
     #: dataset (``DEFINE CLUSTER``, ``DELETE``, ``REPRO OUTFILE``); ``""``
     #: for a DD, whose DISP alone says what the use is.
     command: str = ""
+    #: The use deletes one GDG generation (``G(-2)``, ``G.G0001V00``), not
+    #: the whole GDG: it follows the readers of that same generation only.
+    deletes_generation: bool = False
+    #: The ``IF``/``COND`` branch path of the DD's step (outermost first):
+    #: a write on another branch, or on a branch the read is not inside, may
+    #: not run before the read.
+    path: tuple[tuple[int, bool], ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -345,10 +359,13 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 if evt.step_index >= 0
                 else orders.get(evt.step_name, evt.line_number)
             )
-            deletes = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
-            if role == "read" and not deletes:
+            clears = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
+            # deleting one generation (G(-2), G.G0001V00) leaves the GDG
+            deletes = clears and not _names_generation(dsn)
+            if role == "read" and not clears:
                 # A sort's SORTOUT, IEBGENER's SYSUT2 coded SHR / OLD load
-                # an existing dataset: a write, whatever DISP says.
+                # an existing dataset: a write, whatever DISP says (one it
+                # then deletes stays a delete, of the dataset or generation).
                 if (step_order, (evt.dd_name or "").upper()) in outputs:
                     role = "write"
             lineage = datasets.setdefault(key, DatasetLineage(key))
@@ -361,12 +378,16 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 line_number=evt.line_number,
                 deletes=deletes,
                 step_order=step_order,
+                deletes_generation=clears and not deletes,
+                path=evt.path,
             )
             if role == "write":
                 lineage.writers.append(use)
             else:
                 lineage.readers.append(use)
-    _record_idcams_uses(job_id, job, datasets)
+    # each step's IF / COND branch path, for its IDCAMS command uses: known
+    # also for a step with no dataset DD (only SYSIN and SYSPRINT)
+    _record_idcams_uses(job_id, job, datasets, step_paths(job))
 
 
 def _utility_outputs(job: Job) -> set[tuple[int, str]]:
@@ -384,7 +405,10 @@ def _utility_outputs(job: Job) -> set[tuple[int, str]]:
 
 
 def _record_idcams_uses(
-    job_id: str, job: Job, datasets: dict[str, DatasetLineage]
+    job_id: str,
+    job: Job,
+    datasets: dict[str, DatasetLineage],
+    paths: dict[int, tuple[tuple[int, bool], ...]] | None = None,
 ) -> None:
     """Record the datasets IDCAMS commands write and read (issue: CardDemo).
 
@@ -395,14 +419,29 @@ def _record_idcams_uses(
     command's position (``command_order``), so ``DELETE X`` then ``DEFINE
     ... NAME(X)`` in one step ends with the write (#183).
     """
+    from .backward_refs import counted_dataset_name
     from .program_profiles.idcams import idcams_command_uses
 
+    seen: dict[str, str] = {}
     for index, step in enumerate(iter_execution_steps(job.steps)):
+        step_name = (step.name or _UNNAMED_STEP).upper()
+        for dd in step.dd_statements:
+            dsn = dd.dataset_name
+            if dd.name and isinstance(dsn, str) and dsn:
+                found = counted_dataset_name(dsn, step_name, seen)
+                if found is not None:
+                    seen[f"{step_name}.{dd.name.upper()}"] = found
         if (step.program or "").upper() != "IDCAMS":
             continue
         uses = idcams_command_uses(step)
-        for position, (role, dsn, dd_name, command) in enumerate(uses, start=1):
-            if dsn.startswith("&&") or "&" in dsn:
+        for position, (role, raw, dd_name, command) in enumerate(uses, start=1):
+            # a DD coded DSN=*.STEP.DD names the dataset of the DD it points at
+            dsn = (
+                counted_dataset_name(raw, step_name, seen) or ""
+                if raw.startswith("*")
+                else raw
+            )
+            if not dsn or dsn.startswith("&&") or "&" in dsn:
                 continue
             key = dataset_key(dsn)
             lineage = datasets.setdefault(key, DatasetLineage(key))
@@ -413,17 +452,23 @@ def _record_idcams_uses(
                 dataset=dsn,
                 disp=_coded_status(step.get_dd(dd_name), dd_name),
                 line_number=step.line_number,
-                deletes=role == "delete",
+                deletes=role == "delete" and not _names_generation(dsn),
+                deletes_generation=role == "delete" and _names_generation(dsn),
                 step_order=index,
                 command_order=position,
                 command=command,
+                path=(paths or {}).get(index, ()),
             )
             # The step's own DISP use of the DD, found by position: several
             # unnamed steps share one name (#218).
+            # A command naming the dataset in SYSIN has no DD of its own:
+            # it must not take back the step's earlier commands.
             same_dd = [
                 u
                 for u in lineage.readers
                 if (u.job, u.step_order, u.dd) == (job_id, index, dd_name)
+                and dd_name != "SYSIN"
+                and u.command_order == 0
             ]
             if role == "write":
                 for reader in same_dd:
@@ -603,7 +648,10 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
             # A read of a new generation (``G(+1)``) is the job's own
             # write read back, not a read of what another job made.
             consumers = _unique(
-                u.job for u in datasets[read].readers if not _new_generation(u.dataset)
+                u.job
+                for u in datasets[read].readers
+                if not _new_generation(u.dataset)
+                and not _reads_own_write(u, datasets[written])
             )
             if read == library != written:
                 # A job that writes members of the library and reads the
@@ -617,10 +665,39 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
                         if label not in labels:
                             labels.append(label)
     _add_delete_edges(datasets, edges)
+    _add_generation_delete_edges(datasets, edges)
     return [
         JobDependency(producer, consumer, tuple(sorted(keys)))
         for (producer, consumer), keys in sorted(edges.items())
     ]
+
+
+def _reads_own_write(use: DatasetUse, written: DatasetLineage) -> bool:
+    """True when *use* reads back what its own job wrote earlier, or
+    deletes what its own job then makes again (a work file deleted, made
+    again and read in later steps): that use needs no other job's write.
+
+    A read back counts only when the earlier write replaces the dataset
+    (not ``MOD``, which keeps what another job made) and runs on every path
+    to the read (not in another, or a narrower, ``IF`` branch). A GDG
+    generation is never matched to another: ``G(0)`` after ``G(+1)`` is the
+    previous generation, made by whoever made it."""
+    if _names_generation(use.dataset):
+        return False
+    position = _use_position(use)
+    for w in written.writers:
+        if w.job != use.job:
+            continue
+        if (
+            _use_position(w) < position
+            and w.disp != "MOD"
+            and use.path[: len(w.path)] == w.path
+        ):
+            return True
+        if use.deletes and _use_position(w) > position:
+            # clearing its own previous copy before making it again (#183)
+            return True
+    return False
 
 
 def _add_delete_edges(
@@ -654,6 +731,62 @@ def _add_delete_edges(
                         labels = edges.setdefault((user, deleter), [])
                         if label not in labels:
                             labels.append(label)
+
+
+def _add_generation_delete_edges(
+    datasets: Mapping[str, DatasetLineage], edges: dict[tuple[str, str], list[str]]
+) -> None:
+    """A job that deletes one absolute GDG generation (``G.G0001V00``) runs
+    after every other job that reads that same generation; readers of
+    other generations are not ordered against it."""
+    for lineage in datasets.values():
+        for use in lineage.readers:
+            if not use.deletes_generation:
+                continue
+            name = use.dataset.strip().upper()
+            ref = gdg_reference(name)
+            if ref is None or ref.generation[:1] in "+-0":
+                continue  # a relative generation names another one per run
+            if _recreated_after(lineage, use, name):
+                continue  # the job makes this generation again after deleting it
+            for other in (*lineage.readers, *lineage.writers):
+                if other.job != use.job and other.dataset.strip().upper() == name:
+                    labels = edges.setdefault((other.job, use.job), [])
+                    if lineage.dataset not in labels:
+                        labels.append(lineage.dataset)
+
+
+def _recreated_after(lineage: DatasetLineage, delete: DatasetUse, name: str) -> bool:
+    """True when *delete*'s job writes the absolute generation *name* again
+    after deleting it, on every path that runs the delete: a later
+    ``NEW,CATLG`` in the same branch or outside it, or one in each branch of
+    an IF below it. A later read, or a write in one branch only, does not
+    make the generation again."""
+    after = _use_position(delete)
+    paths = [
+        w.path
+        for w in lineage.writers
+        if w.job == delete.job
+        and w.dataset.strip().upper() == name
+        and not w.deletes_generation
+        and _use_position(w) > after
+    ]
+    return _covers(delete.path, paths)
+
+
+def _covers(path: _Path, writes: list[_Path]) -> bool:
+    """Whether every run through *path* passes one of *writes*: one sits on
+    *path* or above it, or below it an IF has both its branches covered (a
+    ``COND`` step, a THEN with no ELSE, covers nothing alone)."""
+    if any(path[: len(w)] == w for w in writes):
+        return True
+    depth = len(path)
+    below = {w[depth][0] for w in writes if len(w) > depth and w[:depth] == path}
+    return any(
+        _covers((*path, (branch, True)), writes)
+        and _covers((*path, (branch, False)), writes)
+        for branch in below
+    )
 
 
 def _last_use_deletes(lineage: DatasetLineage, job: str) -> bool:

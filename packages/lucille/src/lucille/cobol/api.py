@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     # cheap, because lucille mock's hook paths need only a preprocess or layout
     # name and the analyzers, generators and JCL parser cost ~0.1 s more.
     from ._facts_cache import RESULTS_TABLE
+    from ._facts_cache import stamp as facts_stamp
     from ._source_text.columns import (
         code_area,
         has_plain_sequence_area,
@@ -172,6 +173,7 @@ if TYPE_CHECKING:
         classify_view_fields,
         mask_record_dicts,
         mask_rows,
+        set_mask_key,
     )
     from .generators.data.views import PlacedField, build_record_views
     from .generators.program_fixtures import ProgramFixtureGenerator
@@ -382,6 +384,7 @@ _LAZY: dict[str, str] = {
     "repro_commands": ".analysis.lineage_jcl:_repro_commands",
     "source_column_offsets": ".analysis.lint",
     "RESULTS_TABLE": "._facts_cache",
+    "facts_stamp": "._facts_cache:stamp",
     "stamp_body_origins": ".portfolio:_stamp_body_origins",
     "stamp_report_origins": ".analysis.lint",
     "using_site_abend_programs": ".analysis._abend",
@@ -398,6 +401,7 @@ _LAZY: dict[str, str] = {
     "classify_fields": ".generators.data.masking",
     "classify_view_fields": ".generators.data.masking",
     "mask_record_dicts": ".generators.data.masking",
+    "set_mask_key": ".generators.data.masking",
     "decode_field": ".generators.data.decoding",
     "PlacedField": ".generators.data.views",
 }
@@ -447,6 +451,7 @@ __all__ = [
     "detect_fixed_format",
     "CopybookNotFoundError",
     "extract_copy_statements",
+    "facts_stamp",
     "copy_member_key",
     "CopyStatementLexer",
     "SYSTEM_COPYBOOK_DIR",
@@ -605,6 +610,7 @@ __all__ = [
     "classify_fields",
     "classify_view_fields",
     "mask_record_dicts",
+    "set_mask_key",
     "decode_field",
     "PlacedField",
 ]

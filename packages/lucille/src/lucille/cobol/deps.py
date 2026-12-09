@@ -20,7 +20,7 @@ def program_deps(source: str, filename: str) -> dict[str, Any]:
     copies = sorted(
         {
             copy_member_key(c.member_name)
-            for c in extract_copy_statements(source, filename)
+            for c in extract_copy_statements(source, filename, active_only=True)
         }
     )
     result = parse_cobol(

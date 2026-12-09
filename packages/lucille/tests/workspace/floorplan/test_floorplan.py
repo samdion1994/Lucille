@@ -195,9 +195,10 @@ def test_page_policy_allows_exactly_its_scripts() -> None:
         "screens",
         "batch",
         "metrics",
-        "mock",
     ):
         assert f'data-view="{view}"' in page
+    # no "Mock Tests: coming soon" entry (2026-12-08 bug hunt)
+    assert 'data-view="mock"' not in page
 
 
 def test_script_escaping() -> None:

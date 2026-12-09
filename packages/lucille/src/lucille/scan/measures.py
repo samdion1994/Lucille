@@ -33,6 +33,7 @@ programs use each copybook field.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections import defaultdict
@@ -76,7 +77,7 @@ def text_measures(text: str, size: int, language: str) -> dict[str, int]:
     """The size of a file of *size* bytes whose decoded text is *text*.
     Comment lines are told apart for COBOL, JCL and assembler; elsewhere
     every line with text counts as code."""
-    lines = text.splitlines()
+    lines = split_source_lines(text)
     comments = sum(1 for line in lines if _is_comment(line, language))
     blank = sum(1 for line in lines if not line.strip())
     return {
@@ -118,6 +119,20 @@ def _before_inline_comment(code: str) -> str:
     return code
 
 
+#: Listing directives, which a copybook may hold between entries.
+_LISTING = re.compile(r"(EJECT|SKIP[123]|TITLE(\s.*)?)\.?\s*$", re.IGNORECASE)
+
+
+def _fixed_record(line: str) -> bool:
+    """Whether *line* is a fixed-format record: columns 1-6 a sequence area
+    (digits and blanks, or a librarian tag such as ``AB0010`` with no blank
+    in it) and column 7 an indicator."""
+    if len(line) <= 7 or line[6] not in " -dD":
+        return False
+    sequence = line[:6]
+    return not sequence.strip(" 0123456789") or " " not in sequence
+
+
 def copybook_fields(text: str) -> list[list[Any]]:
     """The data items a copybook's text declares: ``[name, level, line]``."""
     fields: list[list[Any]] = []
@@ -129,9 +144,13 @@ def copybook_fields(text: str) -> list[list[Any]]:
     for number, line in enumerate(split_source_lines(text), 1):
         if _is_comment(line, "cobol"):
             continue
-        fixed = not free and len(line) > 7 and not line[:6].strip(" 0123456789")
+        fixed = not free and _fixed_record(line)
         code = line[6:72] if fixed else line
         directive = code.lstrip().upper()
+        if _LISTING.match(directive):
+            # EJECT, SKIP1, TITLE ...: a listing directive is no entry and
+            # leaves the one before it as it was
+            continue
         if directive.startswith(">>"):
             # a compiler directive ends no entry; it may change the format
             if "FORMAT" in directive:
@@ -224,14 +243,50 @@ def _code_shape(ast: Any) -> dict[str, int]:
     }
 
 
+def _units(ast: Any) -> list[Any]:
+    """The program units of *ast*, once each (the outer one first)."""
+    units = [ast]
+    try:
+        found = list(ast.program_units())
+    except (AttributeError, TypeError):
+        return units
+    for unit in found:
+        if not any(unit is u for u in units):
+            units.append(unit)
+    return units
+
+
+def _once(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*items* without repeats (the same name at the same place)."""
+    seen: set[str] = set()
+    out = []
+    for item in items:
+        key = json.dumps(
+            [item.get("qualified_name") or item.get("name"), item.get("location")],
+            sort_keys=True,
+            default=str,
+        )
+        if key not in seen:
+            seen.add(key)
+            out.append(item)
+    return out
+
+
 def _dead_and_unused(result: Any, rel: str) -> dict[str, Any]:
     source_map = getattr(result, "expansion_source_map", None)
-    dead = cobol_api.stamp_report_origins(
-        cobol_api.DeadCodeAnalyzer().analyze(result.ast).to_dict(), source_map
-    )
-    unused = cobol_api.stamp_report_origins(
-        cobol_api.UnusedVariableAnalyzer().analyze(result.ast).to_dict(), source_map
-    )
+    dead: dict[str, Any] = {"dead_code": []}
+    unused: dict[str, Any] = {"unused_variables": []}
+    # each unit, nested programs too: one analysis of the outer program
+    # leaves a nested program's fields and paragraphs out
+    for unit in _units(result.ast):
+        dead["dead_code"] += cobol_api.stamp_report_origins(
+            cobol_api.DeadCodeAnalyzer().analyze(unit).to_dict(), source_map
+        ).get("dead_code", [])
+        unused["unused_variables"] += cobol_api.stamp_report_origins(
+            cobol_api.UnusedVariableAnalyzer().analyze(unit).to_dict(), source_map
+        ).get("unused_variables", [])
+    dead["dead_code"] = _once(dead["dead_code"])
+    unused["unused_variables"] = _once(unused["unused_variables"])
     items = [
         i
         for i in unused.get("unused_variables", [])

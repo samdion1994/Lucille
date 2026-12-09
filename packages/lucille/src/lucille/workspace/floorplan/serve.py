@@ -74,6 +74,7 @@ from lucille.workspace.floorplan.query import (
     flow_instructions,
     load_graph,
 )
+from lucille.workspace.floorplan.scan_data import map_scan_db
 from lucille.workspace.floorplan.scan_facts import (
     Names,
     ScanFacts,
@@ -149,8 +150,12 @@ class MapServer:
             # the startup command counts as given: a switch back finds it
             self.given[engine] = _program(cli)
         #: The scan database answers are checked against.
-        self.db = db or out / SCAN_DB
-        #: ``--db`` as given (None: the map's own), what each agent is made with.
+        self.db = db or map_scan_db(out)
+        #: Whether ``--db`` named it (else it follows the map's database).
+        self._db_explicit = db is not None
+        #: ``--db`` as given, what each agent is made with; None (no
+        #: ``--db``) lets an agent's ``floorplan query`` follow the map's
+        #: database (``map_scan_db``), even after a rebuild moves it.
         self._db_given = db
         #: Saved answers (None: every question is asked).
         self.cache = AnswerCache(out) if cache else None
@@ -612,7 +617,12 @@ class MapServer:
 
     def open_scan(self) -> ScanFacts | None:
         """The scan answers lean on, or None; its names are read once per
-        scan (again only when the database changes)."""
+        scan (again only when the database changes). Without ``--db`` the
+        map's database is looked up each time (``map_scan_db``, as the
+        agents' queries do), so a rebuild that moved it, or a cache that
+        appeared beside the checkout's, is followed."""
+        if not self._db_explicit:
+            self.db = map_scan_db(self.out)
         try:
             stamp = self.db.stat().st_mtime_ns
         except OSError:

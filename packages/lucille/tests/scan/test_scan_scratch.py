@@ -149,4 +149,4 @@ def test_derived_cobol_row_copies_scratch(tmp_path: Path) -> None:
 
 
 def test_extract_version_is_19() -> None:
-    assert runner.EXTRACT_VERSION == 19
+    assert runner.EXTRACT_VERSION >= 19

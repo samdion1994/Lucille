@@ -432,6 +432,10 @@ def _qualifier_tables(refs: list[_TableRef]) -> dict[str, str]:
     return owners
 
 
+#: The one-row table every Db2 has, under the names a program uses.
+_DUMMY_TABLES = frozenset({"SYSIBM.SYSDUMMY1", "SYSDUMMY1"})
+
+
 def _site_sql_issues(site: Any, ddl: _DdlTables) -> list[ContractIssue]:
     structure = _sql_structure((site.match_text or "").strip())
     refs = _table_refs(structure)
@@ -439,6 +443,8 @@ def _site_sql_issues(site: Any, ddl: _DdlTables) -> list[ContractIssue]:
     issues: list[ContractIssue] = []
     for ref in refs:
         cols = ddl.resolve(ref.name)
+        if cols is None and ref.name in _DUMMY_TABLES:
+            cols = {"IBMREQD"}  # Db2 always has it; USE REAL SQL makes it
         if cols is None:
             issues.append(
                 ContractIssue(

@@ -56,10 +56,35 @@ class DataLayout:
     #: items, a binary length then the text) -> (length name, text name).
     #: USE REAL SQL sends and receives its text, not its bytes.
     varchars: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: Uppercased name of an elementary item -> its room, as USE REAL SQL
+    #: checks an answer against it: ``("N", whole digits, decimals)`` or
+    #: ``("X", length)``. A name declared twice with two shapes has none.
+    shapes: dict[str, tuple[Any, ...]] = field(default_factory=dict)
 
 
 _PIC_REPEAT_RE = re.compile(r"\(\d+\)")
 _FLOAT_USAGES = frozenset({"COMP-1", "COMP-2", "COMPUTATIONAL-1", "COMPUTATIONAL-2"})
+
+
+_PIC_EXPAND_RE = re.compile(r"(.)\((\d+)\)")
+_AMBIGUOUS: tuple[Any, ...] = ("?",)
+
+
+def item_shape(item: Any) -> tuple[Any, ...] | None:
+    """``("N", whole digits, decimals)`` for a plain numeric PICTURE (not
+    edited, not scaled with P), ``("X", length)`` for PIC X / A, else None."""
+    picture = getattr(item, "picture_clause", None)
+    pattern = str(getattr(picture, "pattern", "") or "").upper().replace(" ", "")
+    if not pattern:
+        return None
+    expanded = _PIC_EXPAND_RE.sub(lambda m: m.group(1) * int(m.group(2)), pattern)
+    if set(expanded) <= set("XA"):
+        return ("X", len(expanded))
+    plain = expanded.removeprefix("S")
+    if plain and set(plain) <= set("9V") and plain.count("V") <= 1:
+        whole, _, decimals = plain.partition("V")
+        return ("N", len(whole), len(decimals))
+    return None
 
 
 def _holds_number(item: Any) -> bool:
@@ -89,13 +114,44 @@ def data_layout(program: Any) -> DataLayout:
                 layout.file_records[file_name] = name
         for item in items:
             _collect_varchars(item, layout.varchars)
+            _collect_shapes(item, layout.shapes)
             names = _collect_subtree(item, layout.subtrees, layout.numeric)
             metadata = getattr(item, "_metadata", None) or {}
             file_name = str(metadata.get("fd_file_name") or "").upper()
             if file_name:
                 known = layout.file_names.get(file_name, frozenset())
                 layout.file_names[file_name] = known | names
+    for name, (_, text) in layout.varchars.items():
+        # a VARCHAR holds as much as its text item
+        shape = layout.shapes.get(text)
+        if shape is not None and shape[0] == "X":
+            if "." in name:  # REC.V: a qualified host variable finds its own
+                layout.shapes[name] = shape
+            bare = name.rpartition(".")[2]
+            if layout.shapes.setdefault(bare, shape) != shape:
+                # two VARCHARs of one name with other capacities: the bare
+                # name is ambiguous (the qualified ones keep theirs)
+                layout.shapes[bare] = _AMBIGUOUS
+    for name in [n for n, v in layout.shapes.items() if v == _AMBIGUOUS]:
+        del layout.shapes[name]
     return layout
+
+
+def _collect_shapes(item: Any, shapes: dict[str, tuple[Any, ...]]) -> None:
+    name = str(getattr(item, "name", "") or "").upper()
+    # storage children only: an 88 condition name (or 66 RENAMES) under a
+    # PIC 9(3) item leaves it elementary
+    children = [
+        c
+        for c in getattr(item, "children", [])
+        if getattr(c, "level", None) and getattr(c, "level", None) not in (66, 88)
+    ]
+    if name and name != "FILLER" and not children:
+        shape = item_shape(item)
+        if shape is not None and shapes.setdefault(name, shape) != shape:
+            shapes[name] = _AMBIGUOUS
+    for child in children:
+        _collect_shapes(child, shapes)
 
 
 def record_length(item: CobolDataItem) -> int:

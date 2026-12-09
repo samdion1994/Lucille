@@ -484,3 +484,10 @@ item is graded warning there rather than info. `scan --format sarif` runs
 * [../preprocessing.md](../preprocessing.md) -- the expansion source map
 * [../batch.md](../batch.md) -- `scan`, which stamps origins per file
 * [history](../history/analysis.md) -- dated notes behind these rules
+
+## PII names the classifier knows
+
+`analysis/pii.py` also matches `CUSTSSN` / `EMPSSN`, `CC-NUM` / `CC-NO`,
+driver's licence names (`DL-NUM`, `DL-NO`), credit scores (`FICO`, with the
+SALARY rule), `FNAME` / `LNAME` / `CUSTNAME` / `EMPNAME` / maiden names, and
+card expiry dates (category DOB, including CardDemo's spelling `EXPIRAION`).

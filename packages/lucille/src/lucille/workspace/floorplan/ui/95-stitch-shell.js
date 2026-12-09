@@ -1663,10 +1663,6 @@ html.zl-side-collapsed .zl-map-arrow {
           <span class="zl-nav-ico">${ICONS.layers}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">Batch</span><span class="zl-nav-sub">JCL flows</span></span>
         </button>
-        <button type="button" class="zl-nav-item zl-teaser" data-view="mock" title="Mock Tests (Coming soon)">
-          <span class="zl-nav-ico">${ICONS.flask}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Mock Tests</span><span class="zl-nav-sub">Coming soon</span></span>
-        </button>
       </nav>
     </div>
     <div class="zl-side-footer">
@@ -2711,8 +2707,8 @@ html.zl-side-collapsed .zl-map-arrow {
       items.push({
         id: 'n:' + (nodes.find((n) => n.dataset === d.name)?.id || ''),
         name: d.name,
-        type: kind.toUpperCase().includes('DB2') ? 'DB2' : kind.toUpperCase().includes('IMS') ? 'IMS' : kind.toUpperCase().includes('CICS') ? 'CICS' : 'VSAM',
-        badge: kind,
+        type: kind.toUpperCase().includes('DB2') ? 'DB2' : kind.toUpperCase().includes('IMS') ? 'IMS' : (d.cics_files?.length || kind.toUpperCase().includes('CICS')) ? 'CICS' : 'VSAM',
+        badge: d.cics_files?.length ? `CICS ${d.cics_files.join(', ')}` : kind,
         layout,
         usage: `${rCount} readers · ${wCount} writers`,
         score: rCount + wCount,
@@ -3258,7 +3254,12 @@ html.zl-side-collapsed .zl-map-arrow {
 
   // ---------- View: Screens ----------
   function renderScreens() {
-    const items = screens.map((s) => {
+    // An MQ message program has a transaction but no screen (no BMS or MFS map)
+    const shown = screens.filter((s) => {
+      const t = s.tags || [];
+      return !t.includes('MQ') || t.includes('BMS') || t.includes('MFS');
+    });
+    const items = shown.map((s) => {
       const prog = (s.file || '').split('/').pop().replace(/\.[^.]+$/, '');
       const tags = Array.isArray(s.tags) && s.tags.length ? s.tags : (s.fw ? [s.fw] : []);
       const bmsCount = (s.behind || []).filter((b) => b.kind === 'part').length;

@@ -163,9 +163,10 @@ def test_a_record_shorter_than_its_recorded_key_is_skipped(tmp_path: Path) -> No
 
 def test_sharing_a_column_keeps_a_composite_key_s_records_apart() -> None:
     """PRICE is keyed by type and category and looks both up in CATG. Giving
-    each field CATG's values on its own would leave at most nine distinct
-    keys for twelve records, and three would be dropped. The field whose
-    redraw could merge keys keeps its values, and a note says so."""
+    each field CATG's values leaves at most nine distinct keys for twelve
+    records: the links hold in every record kept, no two records share a
+    key, and a note names the records left out (2026-12-08 bug hunt: keeping
+    the field's own values broke the TRANCATG -> TRANTYPE link)."""
 
     def table(name: str, widths: list[int], key: tuple[int, int], rows: list[Any]):
         spans, offset = [], 0
@@ -192,10 +193,12 @@ def test_sharing_a_column_keeps_a_composite_key_s_records_apart() -> None:
         builder._share(
             tables, [("CATG", index), ("PRICE", index)], set(), rng, drawn, notes
         )
-    keys = {(row[0], row[1]) for row in price.data.rows}
-    assert len(keys) == 12
-    assert {row[0] for row in price.data.rows} <= {"T0", "T1", "T2"}
+    rows = price.data.rows
+    keys = {(row[0], row[1]) for row in rows}
+    assert len(keys) == len(rows) <= 9
+    assert {row[0] for row in rows} <= {"T0", "T1", "T2"}
+    assert {row[1] for row in rows} <= {"0000", "0001", "0002"}
     assert notes == [
-        "PRICE: F1 is a field of the file's key and keeps its own values "
-        "(taking those of CATG could give two records one key)"
+        f"PRICE: {12 - len(rows)} record(s) left out: F1 takes the values of "
+        "CATG, and no free key was left for them"
     ]

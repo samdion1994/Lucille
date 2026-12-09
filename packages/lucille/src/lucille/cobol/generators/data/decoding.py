@@ -1035,6 +1035,18 @@ def _binary_over_picture(
 # ---------------------------------------------------------------------------
 
 
+def _rdw_error(position: int, total: int, remaining: int) -> str:
+    """Why the RDW at *position* cannot frame a record."""
+    if total < RDW_SIZE:
+        problem = f"RDW gives a length of {total}, less than its own {RDW_SIZE} bytes"
+    else:
+        problem = f"RDW claims {total} bytes but only {remaining} remain"
+    return (
+        f"record {position}: {problem}; the file is not RECFM=V, or the "
+        "wrong --record-format was asked for"
+    )
+
+
 class RecordDecoder:
     """Reads a record image file back through a copybook layout.
 
@@ -1444,11 +1456,7 @@ class RecordDecoder:
                 # variable-bare framings report a short tail.
                 return None
             if total < RDW_SIZE or total > remaining:
-                raise RecordDecodingError(
-                    f"record {position}: RDW claims {total} bytes but only "
-                    f"{remaining} remain; the file is not RECFM=V, or the "
-                    "wrong --record-format was asked for"
-                )
+                raise RecordDecodingError(_rdw_error(position, total, remaining))
             body = data[position + RDW_SIZE : position + total]
             return (
                 body,

@@ -789,3 +789,13 @@ VARCHAR length and packed bytes with control bytes; the third the cap on an
 absent VARCHAR, KEYLENGTH(0) GTEQ and HIGH-VALUES in a text field (the
 stale-hold test runs DELETE and REWRITE apart, each meeting the hold). None of this was run under GnuCOBOL in
 the cloud.
+
+## Bug hunt regression file
+
+`tests/mock/unit/test_bug_hunt_1208.py` pins the DB2 emulator (durations,
+-304, truncation indicator, functions, SYSDUMMY1, SET) and CICS (PGMIDERR,
+LENGERR, skip-sequential READNEXT, DELETE GENERIC) fixes without GnuCOBOL,
+and the review's cases (DECIMAL -406, infinity, qualified DIGITS, spaced
+function durations, 88 children, DELETE GENERIC keeping a browse).
+
+`tests/mock/unit/test_bug_hunt_1208.py` also pins qualified VARCHAR rooms (layout, splice and engine) from the third review of PR 138.

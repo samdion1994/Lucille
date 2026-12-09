@@ -1104,3 +1104,11 @@ longer than its field instead of cutting it.
 * [cli.md](../cli.md) — `gen-data`, `data-items`
 * [history](../history/generators.md) — archived dated notes (layout_offsets
   task log, encoding and value-generation fix write-ups)
+
+## Reproducible masking
+
+`set_mask_key(key)` (exported from `lucille.cobol.api`) fixes the masking key
+for the process unless `LUCILLE_MASK_KEY` is set; `lu testdata --mask`
+derives it from `--seed`, so two runs with one seed give the same files.
+
+`editing.float_mantissa_digits(picture, decimal_point_is_comma=...)`: the mantissa width of an external floating-point picture, None for any other.

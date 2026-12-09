@@ -30,6 +30,10 @@ CASE_FIELD = "__CASE"
 VARCHAR_FIELD = "__VARCHAR"
 VARCHAR_LENGTH_MARK = "#L"
 
+#: The request field giving the host variables' room (`db2_sqlite.parse_shapes`):
+#: an answer too big for one is -304, a string cut short warns.
+SHAPES_FIELD = "__SHAPES"
+
 #: Characters of a literal per generated line.
 _LITERAL_CHUNK = 60
 
@@ -80,6 +84,19 @@ def _varchar(name: str, varchars: dict[str, tuple[str, str]]) -> tuple[str, str]
         if path.split(".")[-1] == last and all(q in path.split(".")[:-1] for q in quals)
     ]
     return found[0] if len(found) == 1 else None
+
+
+def _shapes_text(names: Sequence[str], shapes: dict[str, tuple[Any, ...]]) -> str:
+    """``NAME:N:3:0,NAME2:X:5`` for the *names* with a known shape."""
+    parts: dict[str, str] = {}
+    for name in names:
+        full = name.upper().lstrip(":")
+        # a qualified host variable (REC.V) by its own shape first
+        key = full if "." in full and full in shapes else full.rpartition(".")[2]
+        shape = shapes.get(key)
+        if shape is not None:
+            parts.setdefault(key, ":".join([key, *map(str, shape)]))
+    return ",".join(parts.values())
 
 
 def _is_numeric(name: str, numeric: Collection[str]) -> bool:
@@ -216,6 +233,7 @@ def broker_dispatch_lines(
     case_id: str | None = None,
     no_answer_status: str | None = None,
     varchars: dict[str, tuple[str, str]] | None = None,
+    shapes: dict[str, tuple[Any, ...]] | None = None,
 ) -> list[str]:
     """Emit COBOL lines that send one broker request and unpack the response.
 
@@ -229,7 +247,8 @@ def broker_dispatch_lines(
     which test case is asking. *no_answer_status* is the status to report
     when no broker answered. *varchars* maps a VARCHAR host variable's
     name (upper case) to its (length, text) items: its text travels, not
-    its bytes.
+    its bytes. *shapes* gives each host variable's room (`io_copy.item_shape`),
+    sent so the handler can check what fits.
     """
     varchars = varchars or {}
     head = f"|{encode_value(category.upper())}|{encode_value(key)}"
@@ -238,6 +257,9 @@ def broker_dispatch_lines(
     back = [name.upper() for name in out_fields if _varchar(name, varchars)]
     if back:
         head += f"|{VARCHAR_FIELD}={encode_value(','.join(back))}"
+    sized = _shapes_text([*out_fields, *in_fields], shapes or {})
+    if sized:
+        head += f"|{SHAPES_FIELD}={encode_value(sized)}"
     lines = [
         "           ADD 1 TO UT-BROKER-SEQ",
         "           MOVE SPACES TO UT-BROKER-REQ",

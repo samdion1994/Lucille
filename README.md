@@ -19,7 +19,7 @@
 **AI agents:** `lu init` raises exact answers from **45/55 → 54/55** while running **4× faster** and **80% cheaper** ([50–5,000 program benchmarks](#benchmark)).
 
 ```bash
-uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
+uv tool install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo && cd aws-mainframe-modernization-carddemo
 lu floorplan serve
 ```
@@ -52,7 +52,7 @@ Each one has its own page: the question, the command, and the output of a real r
 Install the latest version of Lucille and run it:
 
 ```bash
-uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
+uv tool install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 lu --help
 ```
 

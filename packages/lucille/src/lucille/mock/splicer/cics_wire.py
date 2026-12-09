@@ -52,7 +52,16 @@ MAX_OPERAND = 32767
 
 #: Options whose operand is a number, whatever the item's own type.
 NUMERIC_OPTIONS = frozenset(
-    {"LENGTH", "FLENGTH", "KEYLENGTH", "ITEM", "NUMITEMS", "ABSTIME", "MAXLENGTH"}
+    {
+        "LENGTH",
+        "FLENGTH",
+        "KEYLENGTH",
+        "ITEM",
+        "NUMITEMS",
+        "ABSTIME",
+        "MAXLENGTH",
+        "NUMREC",
+    }
 )
 #: Options that say how a failure is reported, not what the command does.
 _HANDLING_OPTIONS = frozenset({"RESP", "RESP2", "NOHANDLE"})
@@ -67,6 +76,7 @@ _WRITTEN: dict[str, frozenset[str]] = {
     "READNEXT": frozenset({"INTO", "LENGTH", "RIDFLD"}),
     "READPREV": frozenset({"INTO", "LENGTH", "RIDFLD"}),
     "READQ": frozenset({"INTO", "LENGTH", "NUMITEMS"}),
+    "DELETE": frozenset({"NUMREC"}),
     "WRITEQ": frozenset({"ITEM", "NUMITEMS"}),
     "RECEIVE": frozenset({"INTO", "LENGTH"}),
     "LINK": frozenset({"COMMAREA"}),
@@ -74,7 +84,7 @@ _WRITTEN: dict[str, frozenset[str]] = {
     "ASKTIME": frozenset({"ABSTIME"}),
 }
 #: Options a command that writes them never reads.
-_WRITE_ONLY = frozenset({"INTO", "NUMITEMS"})
+_WRITE_ONLY = frozenset({"INTO", "NUMITEMS", "NUMREC"})
 #: FORMATTIME reads these and writes every other operand.
 _FORMATTIME_READ = frozenset({"ABSTIME", "DATESEP", "TIMESEP"})
 

@@ -605,6 +605,8 @@ class FactsStore:
                 # A file failed under one cap may parse under another (#42).
                 self.workspace.max_file_bytes,
                 self.timeout_seconds,
+                # which namesake a COPY resolves to (the scan's fill sets it)
+                os.environ.get("LUCILLE_COPYBOOK_ORDER", ""),
             )
         )
         return hashlib.sha256(text.encode()).hexdigest()[:24]
@@ -1325,6 +1327,11 @@ _SAFE_PICKLE_STDLIB: dict[str, frozenset[str]] = {
     "collections": frozenset({"OrderedDict", "defaultdict"}),
     "copyreg": frozenset({"_reconstructor"}),
     "pathlib": frozenset(
+        {"PosixPath", "PurePosixPath", "PureWindowsPath", "WindowsPath"}
+    ),
+    # Python 3.13 moved the path classes to pathlib._local; a cache written
+    # there names them so, and refusing them meant the cache was never reused
+    "pathlib._local": frozenset(
         {"PosixPath", "PurePosixPath", "PureWindowsPath", "WindowsPath"}
     ),
 }

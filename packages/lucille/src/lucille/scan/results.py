@@ -422,15 +422,14 @@ def _stamps_current(raw: str, root: Path) -> bool:
         return False
     if not isinstance(stamps, dict):
         return False
+    from lucille.cobol.api import facts_stamp
+
     for name, held in stamps.items():
         target = Path(name)
         if not target.is_absolute():
             target = root / target
-        try:
-            info = os.stat(target)
-            current: list[int] | None = [info.st_mtime_ns, info.st_size]
-        except OSError:
-            current = None
+        found = facts_stamp(str(target))
+        current = list(found) if found is not None else None
         if current != held:
             return False
     return True
@@ -558,8 +557,9 @@ class _Fill:
     """The fill's commands as they run from *root*; :attr:`error` is why the
     last one that failed to run did (None when all ran)."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, env: dict[str, str] | None = None) -> None:
         self.root = root
+        self.env = env
         self.error: str | None = None
         self.deadline = time.monotonic() + FILL_TIMEOUT
 
@@ -576,6 +576,7 @@ class _Fill:
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=err_file,
+                    env=self.env,
                 )
             except OSError as exc:
                 err_file.close()
@@ -635,8 +636,13 @@ def fill(root: Path, db: Path) -> dict[str, Any]:
     if not _has_cobol_programs(db):
         # Nothing to store: the commands would only report "no COBOL program".
         return {"data_items": 0, "field_flows": 0, "error": None}
-    first, then = _commands(db, _copybook_args(db, root))
-    run = _Fill(root)
+    copybooks = _copybook_args(db, root)
+    first, then = _commands(db, copybooks)
+    # The folders found are passed in path order: each program takes the
+    # member nearest it, as its ``includes`` row does, not the first
+    # folder's namesake.
+    env = {**os.environ, "LUCILLE_COPYBOOK_ORDER": "nearest"} if copybooks else None
+    run = _Fill(root, env)
     running = run.start(first)
     if running:
         run.wait(*running.pop())

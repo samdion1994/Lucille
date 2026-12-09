@@ -103,7 +103,7 @@ from ..preprocess._system_copybooks import (
 from ..preprocess.copy_statement_parser import extract_copy_statements
 from ..preprocess.copybook_expander import read_program_source
 from ..preprocess.models import CopybookSearchPath
-from ..preprocess.path_resolver import PathResolver
+from ..preprocess.path_resolver import PathResolver, may_be_program
 from ._names import callee_names
 from .caveats import error_caveats, merge_caveats
 from .language_env_analyzer import function_references
@@ -343,6 +343,12 @@ class CallEdge:
         )
 
 
+def _nearest_order() -> bool:
+    """Whether ``LUCILLE_COPYBOOK_ORDER=nearest`` ranks namesakes by nearness
+    to the program (the resolver reads the same variable)."""
+    return os.environ.get("LUCILLE_COPYBOOK_ORDER", "") == "nearest"
+
+
 @dataclass(frozen=True)
 class CopyEdge:
     """A ``COPY`` dependency edge.
@@ -355,6 +361,11 @@ class CopyEdge:
     ``parent_path`` (nested edges only) is the file of the outer member. Two
     libraries can each hold a member of one name, so a member name alone does
     not say which file a chain runs through; ``path`` / ``parent_path`` do.
+
+    ``origin`` (nested edges, ``LUCILLE_COPYBOOK_ORDER=nearest`` only) is the
+    program the chain was resolved for: one outer file can lead to a
+    different inner file per program, so a chain only joins edges of its own
+    program (:meth:`_is_parent`).
     """
 
     program: str
@@ -363,6 +374,7 @@ class CopyEdge:
     nested: bool = False
     library: str | None = None
     parent_path: str | None = None
+    origin: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -374,9 +386,10 @@ class CopyEdge:
             "nested": self.nested,
             "library": self.library,
             "parent_path": self.parent_path,
+            **({"origin": self.origin} if self.origin else {}),
         }
 
-    def _sort_key(self) -> tuple[bool, str, str, str, str, str]:
+    def _sort_key(self) -> tuple[bool, str, str, str, str, str, str]:
         return (
             self.nested,
             self.program,
@@ -384,6 +397,7 @@ class CopyEdge:
             self.path or "",
             self.library or "",
             self.parent_path or "",
+            self.origin or "",
         )
 
     def _is_parent(self, parent: CopyEdge) -> bool:
@@ -396,6 +410,11 @@ class CopyEdge:
         """
         if parent.member != self.program:
             return False
+        if self.origin is not None:
+            # resolved for one program: its own chain only
+            theirs = parent.origin if parent.nested else parent.program
+            if theirs is not None and theirs != self.origin:
+                return False
         if self.parent_path is None:
             return True
         return parent.path == self.parent_path
@@ -1040,9 +1059,9 @@ class CodebaseGraphBuilder:
         # COPY REC OF LIBB are two different files (#351). The member is the
         # COPY text as written, not the normalized graph key: the expander
         # resolves `COPY ordrec.` / `COPY "sub/REC.cpy"` as written (#580).
-        self._member_paths: dict[tuple[str, str | None], str | None] = {}
-        # (member as written, library) -> why it could not be resolved
-        self._member_failures: dict[tuple[str, str | None], str] = {}
+        self._member_paths: dict[tuple[str, str | None, str | None], str | None] = {}
+        # (member as written, library, nearest origin) -> why it could not be resolved
+        self._member_failures: dict[tuple[str, str | None, str | None], str] = {}
         # (member, referrer) pairs already reported unresolved this build, so
         # a COPY and an INCLUDE of one missing member give one note, not two
         self._reported_failures: set[tuple[str, str]] = set()
@@ -1344,7 +1363,7 @@ class CodebaseGraphBuilder:
             for filename in sorted(filenames):
                 if Path(filename).suffix.lower() in wanted:
                     found.append(str(Path(dirpath) / filename))
-        return self.build(found)
+        return self.build([p for p in found if may_be_program(p)])
 
     # -- internals --------------------------------------------------------
 
@@ -1746,6 +1765,7 @@ class CodebaseGraphBuilder:
                 unresolved,
                 sql_include=statement.sql_include,
                 written=statement.member_name,
+                origin=path,
             )
             copy_edges.append(
                 CopyEdge(
@@ -1759,7 +1779,13 @@ class CodebaseGraphBuilder:
             for node in owner_nodes:
                 node.copies.append(member)
             self._walk_member(
-                member, member_path, [(member, member_path)], copy_edges, unresolved
+                member,
+                member_path,
+                [(member, member_path)],
+                copy_edges,
+                unresolved,
+                origin=path,
+                owner=owner,
             )
 
     def _resolve_member(
@@ -1771,8 +1797,14 @@ class CodebaseGraphBuilder:
         *,
         sql_include: bool = False,
         written: str | None = None,
+        origin: str | None = None,
     ) -> str | None:
         """Resolve *member* to a file, caching the answer (and the failure).
+
+        *origin* is the program the COPY chain starts at: under
+        ``LUCILLE_COPYBOOK_ORDER=nearest`` the expander ranks namesakes by
+        nearness to it, so the graph resolves (and caches) per program then,
+        and picks the member expansion picks.
 
         *written* is the member as the COPY statement spells it; it is what
         is resolved, exactly as the expander resolves it (#580) -- *member*,
@@ -1790,10 +1822,13 @@ class CodebaseGraphBuilder:
         if self._resolver is None:
             return None
         target = written.strip() if written and written.strip() else member
-        key = (target, library)
+        near = origin if _nearest_order() and origin else None
+        key = (target, library, near)
         if key not in self._member_paths:
             try:
-                self._member_paths[key] = self._resolver.resolve(target, library)
+                self._member_paths[key] = self._resolver.resolve(
+                    target, library, (near,) if near else ()
+                )
             except Exception as exc:  # noqa: BLE001 -- an unresolvable member
                 # is a finding, not a crash: record why and carry on.
                 self._member_paths[key] = None
@@ -1866,8 +1901,13 @@ class CodebaseGraphBuilder:
         stack: list[tuple[str, str | None]],
         copy_edges: list[CopyEdge],
         unresolved: list[str],
+        origin: str | None = None,
+        owner: str | None = None,
     ) -> None:
-        """Emit nested member->member edges below *member*, cycle-safe.
+        """Emit nested member->member edges below *member*, cycle-safe;
+        *origin*, the program file the chain starts at
+        (:meth:`_resolve_member`), *owner* its id (a nested edge's ``origin``
+        under nearest order).
 
         *stack* holds ``(member, file)`` pairs, so ``LIBA/REC`` copying
         ``LIBB/REC`` is a chain, not a cycle.
@@ -1884,6 +1924,7 @@ class CodebaseGraphBuilder:
                 unresolved,
                 sql_include=sql_include,
                 written=written,
+                origin=origin,
             )
             if (nested, library) in seen:
                 # COPY and INCLUDE of one member: one edge, as for a program.
@@ -1897,6 +1938,7 @@ class CodebaseGraphBuilder:
                     nested=True,
                     library=library,
                     parent_path=member_path,
+                    origin=owner if _nearest_order() else None,
                 )
             )
             if (nested, nested_path) in stack:
@@ -1911,6 +1953,8 @@ class CodebaseGraphBuilder:
                 [*stack, (nested, nested_path)],
                 copy_edges,
                 unresolved,
+                origin=origin,
+                owner=owner,
             )
 
 

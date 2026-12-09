@@ -21,7 +21,7 @@ Usage:
     lu jcl analyze sql FILE                          SQL/DB2 detection
     lu jcl analyze utilities FILE [STEPNAME]           Program profile analysis
     lu jcl analyze paths FILE                        RC feasibility path analysis
-    lu jcl analyze DIR [lineage] [dot|mermaid]       Cross-job dataset lineage
+    lu jcl analyze DIR [lineage [DIR2 ...]] [dot|mermaid]   Cross-job dataset lineage
     lu jcl lint DIR [--format sarif]         Lint every job of a directory
     lu jcl analyze --validate DIR [--format sarif]   Validate every file of a directory
 
@@ -298,6 +298,7 @@ _QUERY_WORDS = (
     "datasets",
     "sql",
     "analyze",
+    "utilities",
     "paths",
     "lineage",
 )
@@ -316,6 +317,7 @@ queries (the words after FILE):
   datasets            dataset lifecycle: created, read, deleted, passed
   sql                 DB2 / SQL usage by step
   analyze [STEP]      what each utility step (SORT, IDCAMS, ...) does
+  utilities [STEP]    the same as analyze
   paths               which steps can run, from the COND / IF logic
 
   FILE may be a directory: 'lineage [dot|mermaid]' (the default) maps
@@ -529,7 +531,9 @@ def _run_query(job: Job, args: argparse.Namespace, source: Path | str) -> int:
     if query.lower() == "lint":
         return _cmd_lint(job, args, source)
 
-    if query.lower() == "analyze":
+    if query.lower() in ("analyze", "utilities"):
+        # `lu jcl --help` lists `analyze utilities`: on a file the word is
+        # the query itself (`FILE utilities`, as `FILE datasets`)
         step_filter = tokens[1].upper() if len(tokens) > 1 else None
         return _cmd_analyze(job, out, step_filter=step_filter)
 
@@ -644,7 +648,12 @@ def _cmd_directory(path: Path, args: argparse.Namespace) -> int:
     bad_glob = glob_pattern_error(args.glob)
     if bad_glob is not None:
         return usage_error(args.prog, bad_glob)
-    tokens = [t.lower() for t in args.query]
+    # `DIR lineage DIR2 DIR3 ...`: more folders of jobs, one lineage over all
+    # (a dataset written in one folder and read in another keeps its link)
+    more = [Path(t) for t in args.query[1:] if Path(t).is_dir()]
+    tokens = [t.lower() for t in args.query if not Path(t).is_dir()]
+    if more and tokens[:1] != ["lineage"]:
+        tokens = ["lineage", *tokens]
     if tokens[:1] in (["dot"], ["mermaid"]):
         # DIR [lineage] [dot|mermaid]: lineage is the default query (CMD-J4).
         tokens = ["lineage", *tokens]
@@ -661,14 +670,36 @@ def _cmd_directory(path: Path, args: argparse.Namespace) -> int:
             args.prog,
             f"{path} is a directory; only 'lineage', 'lint' and --validate apply to one",
         )
-    return _cmd_lineage(path, args, tokens[1] if len(tokens) > 1 else "text")
+    return _cmd_lineage(path, args, tokens[1] if len(tokens) > 1 else "text", more)
 
 
-def _cmd_lineage(path: Path, args: argparse.Namespace, fmt: str) -> int:
-    """``lu jcl analyze DIR lineage [dot|mermaid]``, printed in *fmt*."""
+def _merged_stream(paths: list[Path], args: argparse.Namespace) -> JobStream:
+    """The jobs of every folder in *paths*, as one stream: each id is the
+    folder joined to the file's id within it, so two folders' namesakes
+    stay apart."""
+    merged = JobStream(Path("."))
+    for folder in paths:
+        stream = load_job_stream(folder, **_discovery(args))
+        prefix = folder.as_posix().rstrip("/") + "/"
+        merged.jobs.update({prefix + k: v for k, v in stream.jobs.items()})
+        merged.procedures += [prefix + k for k in stream.procedures]
+        merged.errors.update({prefix + k: v for k, v in stream.errors.items()})
+        merged.warnings.update({prefix + k: v for k, v in stream.warnings.items()})
+        merged.includes += [prefix + k for k in stream.includes]
+    return merged
+
+
+def _cmd_lineage(
+    path: Path, args: argparse.Namespace, fmt: str, more: list[Path] | None = None
+) -> int:
+    """``lu jcl analyze DIR lineage [DIR2 ...] [dot|mermaid]``, printed in
+    *fmt*."""
     if fmt not in ("text", "dot", "mermaid"):
         return usage_error(args.prog, f"unknown lineage format: {fmt}")
-    stream = load_job_stream(path, **_discovery(args))
+    if more:
+        stream = _merged_stream([path, *more], args)
+    else:
+        stream = load_job_stream(path, **_discovery(args))
     if not stream.jobs:
         usage_error(args.prog, f"no JCL jobs found in {path}")
         for job_id, message in stream.errors.items():

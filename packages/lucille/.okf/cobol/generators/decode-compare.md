@@ -397,3 +397,27 @@ unsigned zoned field reads "carries a sign zone, but the field is unsigned
 * [cli.md](../cli.md) — `decode`, `compare` (exit codes) and `--list-views`
 * [history](../history/generators.md) — archived dated notes (decoder and
   compare fix write-ups)
+
+## Conversion refusals
+
+`convert.py` refuses rather than guesses: a duplicate CSV header, a column
+that more than one field could take (an exact field name wins; an alias
+counts only when one field has it), a value too wide for a numeric-edited
+field or one that loses its sign, a value with more decimal places than a
+leading-P (`VPP9`) field holds (decimal places are counted off the digits,
+never rounded through `normalize`), and NATIONAL text past the field's
+character positions. An external floating-point picture (`-9.9(5)E-99`)
+skips the fixed-point checks; the encoder checks its exponent. A column's
+own spelling wins over the same name in another case, then over an alias,
+whatever order the input gives them in. A NaN OCCURS DEPENDING ON counter
+is a field error. JSON and JSONL numbers are read as `Decimal` (never float), and a
+boolean, list or object value is refused. Trailing bytes too short to be a
+record are reported in the caveats; an RDW shorter than its own 4 bytes gets
+its own message (`decoding._rdw_error`). Masking (`masking.py`) strips
+leading zeros from an all-digit value before hashing, so `0042` and `42`
+mask alike, and `set_mask_key` replaces the key unless `LUCILLE_MASK_KEY`
+is set.
+
+Convert checks an external floating-point field (`editing.float_mantissa_digits`, decimal comma honoured) for more significant digits than its mantissa holds; the encoder checks the exponent.
+
+An external floating point value counts its significant digits off the Decimal digit tuple (`_significant_digits`), not `normalize()`, which rounds past 28 digits.

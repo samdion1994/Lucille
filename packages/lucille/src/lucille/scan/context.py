@@ -231,7 +231,9 @@ class CopybookFiles:
 
 def members(text: str, rel: str) -> list[str]:
     """The member names the COPY and EXEC SQL INCLUDE statements of *text*
-    name, as written."""
+    name, as written: every branch of a ``>>IF``, active or not, as a nested
+    member inherits compiler symbols its includer defines, which this text
+    alone does not show (a fingerprint may name too much, never too little)."""
     try:
         stmts = cobol_api.extract_copy_statements(text, rel, sql_include=True)
     except Exception:  # an unreadable member names nothing
@@ -248,17 +250,31 @@ def library_fingerprint(env: str, *, several: bool, recursive: bool) -> str:
     dirs = [d for d in (value.split(os.pathsep) if several else [value]) if d.strip()]
     if not dirs:
         return ""
-    parts = [f"{env}={value}"]
+    return digest([f"{env}={value}", directories_fingerprint(dirs, recursive)])
+
+
+def directories_fingerprint(dirs: Iterable[str], recursive: bool = False) -> str:
+    """Every file in *dirs* (and below them, with *recursive*) with its hash:
+    whatever a library lookup there could load, scanned or not."""
+    paths: list[str] = []
     for directory in dirs:
-        paths = (
+        paths.extend(
             [os.path.join(top, f) for top, _d, fs in os.walk(directory) for f in fs]
             if recursive
             else _files_in(directory)
         )
-        for path in paths:
-            try:
-                sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-            except OSError:
-                sha = ""
-            parts.append(f"{path}={sha}")
+    return files_fingerprint(paths)
+
+
+def files_fingerprint(paths: Iterable[str | Path], base: str | None = None) -> str:
+    """Each of *paths* with its hash. With *base*, paths are spelled
+    relative to it, so a moved checkout keeps its value."""
+    parts: list[str] = []
+    for path in sorted(str(p) for p in paths):
+        try:
+            sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        except OSError:
+            sha = ""
+        name = os.path.relpath(path, base) if base else path
+        parts.append(f"{name}={sha}")
     return digest(parts)

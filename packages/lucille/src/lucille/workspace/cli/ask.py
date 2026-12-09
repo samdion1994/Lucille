@@ -34,6 +34,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import sqlite3
 import stat
 import subprocess
@@ -76,7 +77,9 @@ _DSN = re.compile(r"\bDSN(?:AME)?=([A-Z0-9$#@&.()+-]+)", re.IGNORECASE)
 _DISP = re.compile(r"\bDISP=\(?([A-Z]+)", re.IGNORECASE)
 # A COBOL data name or dataset name: two or more parts joined by - or .
 _NAME = re.compile(r"[A-Z][A-Z0-9]*(?:[-.][A-Z0-9]+)+", re.IGNORECASE)
-_OFFSETS = re.compile(r"\boffsets?\b|\bbytes?\b|\blength of\b|record length", re.I)
+_OFFSETS = re.compile(
+    r"\boffsets?\b|\bbytes?\b|\blength of\b|record length|\blayout\b", re.I
+)
 _DEAD = re.compile(r"never run|\bdead\b|unreachable|can never", re.I)
 #: A question about who calls a program, and one about the jobs that run it.
 _CALL = re.compile(r"\b(?:call(?:s|ed|ing|ers?)?|xctls?|links?|invok\w+)\b", re.I)
@@ -196,7 +199,8 @@ class Checkout:
     """What a question can be matched against."""
 
     layout: Layout
-    #: Data names declared with a PICTURE (elementary items).
+    #: Data names declared: elementary items (with a PICTURE) and the
+    #: records and groups holding them.
     fields: set[str] = field(default_factory=set)
     #: Each such name's PICTURE strings, as declared (one, unless two
     #: declarations of the name differ).
@@ -221,15 +225,7 @@ class Checkout:
             for text in _code_lines(_read(path)):
                 if "." in text and path in programs:
                     out.dotted.update(_dotted_names(text.upper()))
-                m = _DECL.match(text)
-                if m and _PIC.search(m.group(3)):
-                    name = m.group(2).upper()
-                    out.fields.add(name)
-                    pic = _PICTURE.search(m.group(3))
-                    if pic:
-                        out.pictures.setdefault(name, set()).add(
-                            pic.group(1).rstrip(".").upper()
-                        )
+                out._declare(text)
         for path in [*layout.jcl, *layout.procs]:
             for line in _read(path).splitlines():
                 if line.startswith("//*"):
@@ -241,6 +237,23 @@ class Checkout:
                     if disp is None or disp.group(1).upper() in ("SHR", "OLD", "MOD"):
                         out.read_datasets.add(dsn)
         return out
+
+    def _declare(self, text: str) -> None:
+        """Note the data item that code line *text* declares, if any."""
+        m = _DECL.match(text)
+        if m is None:
+            return
+        name = m.group(2).upper()
+        if not _PIC.search(m.group(3)):
+            if name != "FILLER":
+                # a record or group item: a data item too (change-scope
+                # and data-items take it), with no PICTURE to resize
+                self.fields.add(name)
+            return
+        self.fields.add(name)
+        pic = _PICTURE.search(m.group(3))
+        if pic:
+            self.pictures.setdefault(name, set()).add(pic.group(1).rstrip(".").upper())
 
     def csd_datasets(self) -> set[str]:
         """The datasets the checkout's CSD members define CICS files on
@@ -380,7 +393,11 @@ def plan(
     if programs and _OFFSETS.search(question):
         return [["data-items", checkout.rel(p), "--format", "text"] for p in programs]
     if programs and _DEAD.search(question):
-        return [["dead-code", checkout.rel(p), "--format", "text"] for p in programs]
+        # `analyze dead-code` is retired: `unused FILE --inside` names it
+        return [
+            ["unused", checkout.rel(p), "--inside", "--format", "text"]
+            for p in programs
+        ]
     fields = [n for n in names if n in checkout.fields]
     starts = [n for n in names if n in checkout.read_datasets]
     matches = {
@@ -449,6 +466,9 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
         return []
     transactions, programs, scanned = found
     pin = [] if scanned is None or scanned.is_relative_to(top) else ["--db", DEFAULT_DB]
+    if os.environ.get("LUCILLE_READ_ONLY") == "1":
+        # started by a read-only tool: read the database as it is
+        pin = ["--db", DEFAULT_DB]
     return [[LU, "call-tree", name, *pin] for name in sorted(words & transactions)] + [
         [LU, "metrics", name, *pin] for name in sorted(words & programs - transactions)
     ]
@@ -510,11 +530,38 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
     names = dict.fromkeys(_dotted_names(question.upper()))
     if any(name not in known for name in names):
         known |= checkout.csd_datasets()
+    found = [n for n in names if n in known]
+    # The floorplan shows a dataset without its high-level qualifiers
+    # (ACCTDATA.VSAM.KSDS for AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS), and SQL
+    # often names a table without its schema: the one known name ending so.
+    for name in names:
+        if name not in known:
+            found += _one_ending(name, known)
+    if not found:
+        words = {
+            w.upper() for w in re.findall(r"[A-Z][A-Z0-9_$#@]{2,}", question, re.I)
+        }
+        # SCHEMA.TABLE and LOCATION.SCHEMA.TABLE (with or without an
+        # underscore), so that a second table of the same name makes the
+        # short name ambiguous
+        qualified = {d for d in checkout.dotted if d.count(".") in (1, 2)}
+        tables = qualified | {d for d in checkout.dotted if "_" in d}
+        for word in sorted(words):
+            # ORDER_ITEMS against any table name; ORDERS only against a
+            # schema-qualified one (an ordinary word ends no such name)
+            found += _one_ending(word, tables if "_" in word else qualified)
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
-        for name in names
-        if name in known
+        for name in dict.fromkeys(found)
     ]
+
+
+def _one_ending(name: str, known: set[str]) -> list[str]:
+    """The one name of *known* that ends with the qualifiers *name* spells
+    (``[]`` when none or several do)."""
+    tail = "." + name
+    found = [k for k in known if k.endswith(tail)]
+    return found if len(found) == 1 else []
 
 
 def _program_plan(
@@ -572,6 +619,7 @@ def _copybook_plan(
 _SHOWN = {
     "data-items": "analyze data-items",
     "dead-code": "analyze dead-code",
+    "unused": "analyze unused",
     "reach": "analyze reach",
     "change-scope": "analyze change-scope",
     "dataset-users": "analyze dataset-users",
@@ -586,16 +634,19 @@ def shown(argv: Sequence[str]) -> str:
     """*argv* (a lucille.cobol subcommand line, after any leading
     ``--config FILE`` / ``--no-config``) as the user would type it."""
     if argv[:1] == [LU]:
-        return "lu " + " ".join(argv[1:])
+        return "lu " + shlex.join(argv[1:])
     lead = 2 if argv[:1] == ["--config"] else 1 if argv[:1] == ["--no-config"] else 0
     flags, rest = list(argv[:lead]), list(argv[lead:])
-    return "lu cobol " + " ".join([*flags, _SHOWN.get(rest[0], rest[0]), *rest[1:]])
+    # shlex: a PICTURE such as 9(13)V99 pasted into a shell must be quoted
+    # only non-empty fragments: a space inside a quoted argument stays
+    fragments = [shlex.join(flags), _SHOWN.get(rest[0], rest[0]), shlex.join(rest[1:])]
+    return "lu cobol " + " ".join(f for f in fragments if f)
 
 
 def jcl_shown(argv: Sequence[str]) -> str:
     """A :func:`lineage_argv` entry (``DIR lineage ...``) as the user would
     type it: ``lu jcl analyze lineage DIR ...``."""
-    return "lu jcl analyze lineage " + " ".join([argv[0], *argv[2:]])
+    return "lu jcl analyze lineage " + shlex.join([argv[0], *argv[2:]])
 
 
 def _clip(text: str, limit: int) -> str:
@@ -662,11 +713,15 @@ def _unfinished(command: str, budget: HookBudget) -> str:
 
 
 def lineage_argv(checkout: Checkout) -> list[list[str]]:
-    """``lu jcl analyze lineage DIR`` (argv after the program name) for each
-    folder of jobs, with ``--proc-path`` when there are PROC libraries."""
+    """``lu jcl analyze lineage DIR [DIR2 ...]`` (argv after the program
+    name) over every folder of jobs, with ``--proc-path`` when there are
+    PROC libraries."""
     base = checkout.proc_base()
     extra = ["--proc-path", base] if base else []
-    return [[d, "lineage", *extra] for d in checkout.job_dirs()]
+    dirs = checkout.job_dirs()
+    # one lineage over every folder: a dataset one folder's job writes and
+    # another's reads keeps its producer and consumer
+    return [[dirs[0], "lineage", *dirs[1:], *extra]] if dirs else []
 
 
 def _related_dependencies(
@@ -704,20 +759,23 @@ def _use_line(role: str, use: Mapping[str, object]) -> str:
     return f"{head} DD {use.get('dd')} DISP={use.get('disp')}, by {command}"
 
 
-def _lineage_text(data: dict[str, object], datasets: list[str]) -> str:
+def _lineage_text(
+    data: dict[str, object], datasets: list[str], named_jobs: Iterable[str] = ()
+) -> str:
     """The writer and reader steps of *datasets* and the job dependencies
-    that lead to or from their jobs, from ``lu jcl analyze lineage DIR
-    --json``; ``''`` when none of them is there."""
+    that lead to or from their jobs and *named_jobs* (job member stems),
+    from ``lu jcl analyze lineage DIR --json``; ``''`` when none of them is
+    there."""
     by_name = {
         str(d.get("dataset")): d
         for d in data.get("datasets", []) or []  # type: ignore[attr-defined]
         if isinstance(d, dict)
     }
     found = [by_name[n] for n in datasets if n in by_name]
-    if not found:
+    jobs: set[str] = set(named_jobs)
+    if not found and not jobs:
         return ""
     lines = []
-    jobs: set[str] = set()
     for d in found:
         lines.append(f"Dataset {d['dataset']}:")
         for role in ("writers", "readers"):
@@ -727,6 +785,8 @@ def _lineage_text(data: dict[str, object], datasets: list[str]) -> str:
     every = [d for d in data.get("dependencies", []) or [] if isinstance(d, dict)]  # type: ignore[attr-defined]
     related = _related_dependencies(every, jobs)
     lines.append("Job dependencies (producer -> consumer: datasets):")
+    if not related:
+        lines.append("  (none: no other job here writes what these jobs read)")
     for dep in related:
         lines.append(
             f"  {Path(str(dep.get('producer'))).stem} -> "
@@ -738,7 +798,31 @@ def _lineage_text(data: dict[str, object], datasets: list[str]) -> str:
             f"  ({len(every) - len(related)} more between jobs these datasets "
             "never pass; --json lists them)"
         )
+    if found:
+        lines.append(_LINEAGE_NOTE)
     return "\n".join(lines)
+
+
+#: What lineage cannot see (``lu jcl analyze lineage`` prints it too): it
+#: reads the JCL, never the programs.
+_LINEAGE_NOTE = (
+    "Note: a step counts as writing a dataset from its DISP (NEW, MOD) or an "
+    "IDCAMS command. A program that opens a DISP=SHR or OLD dataset for output "
+    "is listed as reading it: `lu cobol analyze dataset-users DSN` reads the "
+    "programs too."
+)
+
+
+def _named_jobs(question: str, checkout: Checkout) -> set[str]:
+    """The stems of the job members (with a JOB card) *question* names, as
+    ``POSTTRAN`` or ``POSTTRAN.jcl``."""
+    words = {w.upper() for w in re.findall(r"[\w$#@-]+", question)}
+    stems = {
+        Path(p).stem.upper(): Path(p).stem
+        for p in checkout.layout.jcl
+        if has_job_card(_read(p))
+    }
+    return {stems[w] for w in words if w in stems}
 
 
 def _jcl_lineage(
@@ -748,9 +832,13 @@ def _jcl_lineage(
     max_lines: int,
     budget: HookBudget | None = None,
 ) -> str:
-    """lucille jcl's lineage for the datasets *question* names, or ``''``."""
-    names = list(dict.fromkeys(_DATASET.findall(question.upper())))
-    if not names:
+    """lucille jcl's lineage for the datasets and jobs *question* names, or
+    ``''``."""
+    jobs = _named_jobs(question, checkout)
+    names = [
+        n for n in dict.fromkeys(_DATASET.findall(question.upper())) if n not in jobs
+    ]
+    if not names and not jobs:
         return ""
     parts = []
     for argv in lineage_argv(checkout):
@@ -778,7 +866,7 @@ def _jcl_lineage(
             continue
         except (OSError, json.JSONDecodeError):
             continue
-        text = _lineage_text(data, names) if isinstance(data, dict) else ""
+        text = _lineage_text(data, names, jobs) if isinstance(data, dict) else ""
         if text:
             parts.append(f"$ {jcl_shown(argv)}\n{_clip(text, max_lines)}")
     return "\n\n".join(parts)
@@ -809,6 +897,13 @@ def answer(
     checkout = Checkout.scan(discover_layout(root))
     parts = []
     planned = plan(question, checkout, config)
+    if not planned and (
+        _named_jobs(question, checkout) or _DATASET.search(question.upper())
+    ):
+        # a job (POSTTRAN, POSTTRAN.jcl), or a dataset no program names:
+        # the JCL lineage says which jobs write and read it, and which must
+        # run first
+        return _jcl_lineage(question, checkout, root, max_lines, budget)
     flags = config_flags(config)
     for planned_argv in planned:
         # Shown with the config it ran with, so rerunning it agrees.
@@ -1093,12 +1188,31 @@ def _apply_writes(
         print(f"wrote {os.path.relpath(path, root)}")
 
 
+def _refuse_outside(root: str, files: Sequence[str]) -> None:
+    """``--file`` names a file in the checkout: ``../x`` or an absolute path
+    out of it is refused before anything is written."""
+    top = os.path.realpath(root)
+    for name in files:
+        where = os.path.realpath(os.path.join(root, name))
+        try:
+            inside = os.path.commonpath([top, where]) == top
+        except ValueError:  # another drive (Windows)
+            inside = False
+        if not inside:
+            print(
+                f"lu init: --file {name} is outside the checkout {root}",
+                file=sys.stderr,
+            )
+            sys.exit(USAGE)
+
+
 def _cmd_init(args: argparse.Namespace) -> None:
     given = getattr(args, "root_path", None)
     if given and args.root and os.path.abspath(given) != os.path.abspath(args.root):
         print("lu init: give the checkout once (DIR or --root)", file=sys.stderr)
         sys.exit(2)
     root = os.path.abspath(given or args.root or os.getcwd())
+    _refuse_outside(root, args.files or [])
     checkout = Checkout.scan(discover_layout(root))
     found = None
     if checkout.layout.programs:

@@ -1,0 +1,345 @@
+"""DB2 date arithmetic, scalar functions and syntax that SQLite lacks, for
+`USE REAL SQL` (:mod:`lucille.mock.runtime.db2_sqlite`).
+
+- Labeled durations: ``CURRENT DATE - 30 DAYS`` and ``D + 1 MONTH`` become
+  ``__LU_ADD_DURATION(left, n, 'UNIT')`` (SQLite would read ``- 30 DAYS`` as
+  ``- 30 AS DAYS`` and answer a wrong number with SQLCODE 0).
+- YEAR, MONTH, DAY, DAYS, DATE, TIMESTAMP, CHAR(date, ISO|USA|EUR|JIS),
+  DECIMAL(x, p, s) and the infix ``CONCAT`` operator.
+- ``FOR UPDATE [OF ...]`` at the end of a cursor's SELECT is dropped: the
+  emulation has no locks, and SQLite refuses the clause.
+
+Every rewrite works on the statement with its string literals masked
+(``__LU_STR_n__``); a literal it adds goes to the same list, so the later
+rewrites (host variables, exact arithmetic) never see its text.
+"""
+
+from __future__ import annotations
+
+import calendar
+import datetime as _dt
+import re
+import sqlite3
+from collections.abc import Callable
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from typing import Any
+
+_UNITS = {
+    "YEAR": "YEAR",
+    "MONTH": "MONTH",
+    "DAY": "DAY",
+    "HOUR": "HOUR",
+    "MINUTE": "MINUTE",
+    "SECOND": "SECOND",
+    "MICROSECOND": "MICROSECOND",
+}
+_DURATION_RE = re.compile(
+    r"(?P<op>[+-])\s*(?P<n>\d+(?:\.\d+)?|\?|\([^()]*\))\s+"
+    r"(?P<unit>YEAR|MONTH|DAY|HOUR|MINUTE|SECOND|MICROSECOND)S?\b(?!\s*\()",
+    re.IGNORECASE,
+)
+_OPERAND_CHARS = set(
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.$#@"?'
+)
+_CONCAT_RE = re.compile(r"\bCONCAT\b(?!\s*\()", re.IGNORECASE)
+_CHAR_FORMAT_RE = re.compile(
+    r"(?P<head>\bCHAR\s*\((?:[^(),]|\([^()]*\))+,\s*)(?P<fmt>ISO|USA|EUR|JIS|LOCAL)"
+    r"(?P<tail>\s*\))",
+    re.IGNORECASE,
+)
+_FOR_UPDATE_RE = re.compile(r"\bFOR\s+UPDATE\b(?:\s+OF\s+.*)?$", re.IGNORECASE)
+_DIGITS_RE = re.compile(
+    r"\bDIGITS\s*\(\s*(?P<arg>:?[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?)\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _literal(text: str, literals: list[str]) -> str:
+    literals.append("'" + text.replace("'", "''") + "'")
+    return f"__LU_STR_{len(literals) - 1}__"
+
+
+def _operand_start(text: str, end: int) -> int:
+    """Where the operand that ends at *end* (spaces before it skipped)
+    starts: a name, a host variable's ``?``, a literal's mask, or a call or
+    parenthesised group with the name before it."""
+    while end > 0 and text[end - 1] == " ":
+        end -= 1
+    start = end
+    if start > 0 and text[start - 1] == ")":
+        depth = 0
+        while start > 0:
+            start -= 1
+            if text[start] == ")":
+                depth += 1
+            elif text[start] == "(":
+                depth -= 1
+                if depth == 0:
+                    break
+        start = _function_name_start(text, start)
+    while start > 0 and text[start - 1] in _OPERAND_CHARS:
+        start -= 1
+    return start
+
+
+#: Words that may stand before a parenthesised group without being a
+#: function called on it (``SELECT (A) + 1 DAY``, ``WHERE D > ... AND (X)``).
+_NOT_FUNCTIONS = frozenset(
+    "SELECT WHERE AND OR NOT ON BY SET WHEN THEN ELSE IN BETWEEN VALUES IS "
+    "CASE END AS FROM INTO HAVING LIKE EXISTS ALL ANY SOME DISTINCT".split()
+)
+
+
+def _function_name_start(text: str, paren: int) -> int:
+    """Where the function name before the ``(`` at *paren* starts when a
+    space separates them (``DATE ('2026-01-01')``, as the SQL collector
+    spaces it); *paren* itself when no function name is there."""
+    before = paren
+    while before > 0 and text[before - 1] == " ":
+        before -= 1
+    if before == paren:
+        return paren  # no space: the loop after takes the name
+    word_start = before
+    while word_start > 0 and text[word_start - 1] in _OPERAND_CHARS:
+        word_start -= 1
+    word = text[word_start:before]
+    if not word or not word[0].isalpha() or word.upper() in _NOT_FUNCTIONS:
+        return paren
+    return word_start
+
+
+def rewrite_durations(masked: str, literals: list[str]) -> str:
+    """Each ``left [+-] n UNIT(S)`` as ``__LU_ADD_DURATION(left, [+-]n,
+    'UNIT')``, left to right, so ``D + 1 MONTH - 2 DAYS`` nests."""
+    while (m := _DURATION_RE.search(masked)) is not None:
+        start = _operand_start(masked, m.start())
+        left = masked[start : m.start()].strip()
+        if not left:
+            break  # a leading sign with nothing to add it to
+        unit = _literal(_UNITS[m.group("unit").upper()], literals)
+        call = f"__LU_ADD_DURATION({left}, {m.group('op')}{m.group('n')}, {unit})"
+        masked = masked[:start] + call + masked[m.end() :]
+    return masked
+
+
+def rewrite_syntax(masked: str, literals: list[str]) -> str:
+    """DB2 forms SQLite does not parse: infix CONCAT, CHAR's format word,
+    a trailing FOR UPDATE [OF ...], and DIGITS of a name (which is given
+    the name, so the function finds its precision)."""
+    masked = _FOR_UPDATE_RE.sub("", masked).rstrip()
+    masked = _CONCAT_RE.sub("||", masked)
+    masked = _CHAR_FORMAT_RE.sub(
+        lambda m: (
+            m.group("head")
+            + _literal(m.group("fmt").upper(), literals)
+            + m.group("tail")
+        ),
+        masked,
+    )
+    return _DIGITS_RE.sub(
+        lambda m: (
+            f"__LU_DIGITS({m.group('arg')}, "
+            f"{_literal(m.group('arg').upper(), literals)})"
+        ),
+        masked,
+    )
+
+
+# -- values ------------------------------------------------------------------
+
+_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_TS_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})[- T](\d{2})[.:](\d{2})[.:](\d{2})(?:[.,](\d{1,6}))?$"
+)
+_TIME_RE = re.compile(r"^(\d{2})[.:](\d{2})[.:](\d{2})$")
+
+
+def _parse(value: Any) -> tuple[str, _dt.datetime] | None:
+    """(kind, value) of a DB2 date, timestamp or time in its ISO text."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if m := _DATE_RE.match(text):
+        return "date", _dt.datetime(int(m[1]), int(m[2]), int(m[3]))
+    if m := _TS_RE.match(text):
+        micro = int((m[7] or "0").ljust(6, "0"))
+        year, month, day, hour, minute, second = (int(m[i]) for i in range(1, 7))
+        return "timestamp", _dt.datetime(year, month, day, hour, minute, second, micro)
+    if m := _TIME_RE.match(text):
+        return "time", _dt.datetime(1, 1, 1, int(m[1]), int(m[2]), int(m[3]))
+    return None
+
+
+def _render(kind: str, value: _dt.datetime) -> str:
+    if kind == "date":
+        return value.strftime("%Y-%m-%d")
+    if kind == "time":
+        return value.strftime("%H.%M.%S")
+    return value.strftime("%Y-%m-%d-%H.%M.%S.%f")
+
+
+def _add_months(value: _dt.datetime, months: int) -> _dt.datetime:
+    """Db2's month arithmetic: the day is kept, or the month's last day
+    when the month is shorter (2026-01-31 + 1 MONTH is 2026-02-28)."""
+    total = value.year * 12 + value.month - 1 + months
+    year, month = divmod(total, 12)
+    day = min(value.day, calendar.monthrange(year, month + 1)[1])
+    return value.replace(year=year, month=month + 1, day=day)
+
+
+_STEP = {
+    "DAY": _dt.timedelta(days=1),
+    "HOUR": _dt.timedelta(hours=1),
+    "MINUTE": _dt.timedelta(minutes=1),
+    "SECOND": _dt.timedelta(seconds=1),
+    "MICROSECOND": _dt.timedelta(microseconds=1),
+}
+
+
+def add_duration(value: Any, amount: Any, unit: Any) -> str | None:
+    """*value* (a date, timestamp or time) plus *amount* of *unit*."""
+    parsed = _parse(value)
+    if parsed is None or amount is None:
+        return None
+    kind, moment = parsed
+    try:
+        count = int(Decimal(str(amount)).to_integral_value(rounding=ROUND_DOWN))
+    except InvalidOperation:
+        return None
+    name = str(unit).upper()
+    if name == "YEAR":
+        moment = _add_months(moment, 12 * count)
+    elif name == "MONTH":
+        moment = _add_months(moment, count)
+    else:
+        moment += _STEP[name] * count
+    return _render(kind, moment)
+
+
+def _part(attribute: str) -> Callable[[Any], int | None]:
+    def get(value: Any) -> int | None:
+        parsed = _parse(value)
+        return None if parsed is None else int(getattr(parsed[1], attribute))
+
+    return get
+
+
+def days(value: Any) -> int | None:
+    """DAYS: 1 for 0001-01-01."""
+    parsed = _parse(value)
+    return None if parsed is None else parsed[1].toordinal()
+
+
+def date(value: Any) -> str | None:
+    if isinstance(value, int):
+        return _dt.date.fromordinal(value).strftime("%Y-%m-%d")
+    parsed = _parse(value)
+    return None if parsed is None else parsed[1].strftime("%Y-%m-%d")
+
+
+def timestamp(*args: Any) -> str | None:
+    """TIMESTAMP(ts), TIMESTAMP(date) or TIMESTAMP(date, time)."""
+    parsed = _parse(args[0]) if args else None
+    if parsed is None:
+        return None
+    moment = parsed[1]
+    if len(args) > 1 and (clock := _parse(args[1])) is not None:
+        moment = moment.replace(
+            hour=clock[1].hour, minute=clock[1].minute, second=clock[1].second
+        )
+    return _render("timestamp", moment)
+
+
+_DATE_FORMATS = {
+    "ISO": "%Y-%m-%d",
+    "JIS": "%Y-%m-%d",
+    "USA": "%m/%d/%Y",
+    "EUR": "%d.%m.%Y",
+}
+_TIME_FORMATS = {
+    "ISO": "%H.%M.%S",
+    "EUR": "%H.%M.%S",
+    "JIS": "%H:%M:%S",
+    "USA": "%I:%M %p",
+}
+
+
+def char(value: Any, form: Any = None) -> str | None:
+    """CHAR(x), CHAR(date-or-time, ISO|USA|EUR|JIS) and CHAR(text, length)."""
+    if value is None:
+        return None
+    if form is None:
+        return str(value)
+    if isinstance(form, int):
+        return str(value)[:form].ljust(form)
+    name = str(form).upper()
+    parsed = _parse(value)
+    if parsed is None:
+        return str(value)
+    kind, moment = parsed
+    if kind == "time":
+        return moment.strftime(_TIME_FORMATS.get(name, "%H.%M.%S"))
+    if kind == "timestamp":
+        return _render(kind, moment)
+    return moment.strftime(_DATE_FORMATS.get(name, "%Y-%m-%d"))
+
+
+#: Set when DECIMAL(x, p, s) gets an *x* with more whole digits than
+#: ``p - s``: SQLite reports only that a function raised, and the engine
+#: reads this to answer SQLCODE -406. One flag: SQLite calls functions on
+#: the thread that runs the statement, one statement at a time.
+_RANGE_ERROR = [False]
+
+
+def take_range_error() -> bool:
+    """Whether the statement that just failed was a DECIMAL range error
+    (the flag is cleared)."""
+    was = _RANGE_ERROR[0]
+    _RANGE_ERROR[0] = False
+    return was
+
+
+def decimal(value: Any, precision: Any = 15, scale: Any = 0) -> int | float | None:
+    """DECIMAL(x, p, s): the decimals past *scale* cut, as Db2 does; more
+    whole digits than ``p - s`` is a numeric range error (-406)."""
+    if value is None:
+        return None
+    try:
+        number = Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+    cut = number.quantize(Decimal(1).scaleb(-int(scale)), rounding=ROUND_DOWN)
+    whole = abs(int(cut)) if cut.is_finite() else None
+    if whole is None or len(str(whole)) > int(precision) - int(scale) and whole:
+        _RANGE_ERROR[0] = True
+        raise ValueError(f"DECIMAL: {value} does not fit ({precision},{scale})")
+    return int(cut) if int(scale) == 0 else float(cut)
+
+
+def digits(value: Any, precision: int, scale: int) -> str | None:
+    """DIGITS: the absolute value's digits, *scale* decimals included, with
+    leading zeros up to *precision* (``00042`` for 42 in a DECIMAL(5,0))."""
+    if value is None:
+        return None
+    try:
+        number = abs(Decimal(str(value).strip()))
+    except InvalidOperation:
+        return re.sub(r"[^0-9]", "", str(value))
+    shown = number.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_DOWN)
+    text = format(shown, "f").replace(".", "")
+    return text.zfill(precision)
+
+
+def register_date_functions(conn: sqlite3.Connection) -> None:
+    """The functions above, under their DB2 names."""
+    conn.create_function("__LU_ADD_DURATION", 3, add_duration, deterministic=True)
+    for name, attribute in (("YEAR", "year"), ("MONTH", "month"), ("DAY", "day")):
+        conn.create_function(name, 1, _part(attribute), deterministic=True)
+    conn.create_function("DAYS", 1, days, deterministic=True)
+    conn.create_function("DATE", 1, date, deterministic=True)
+    conn.create_function("TIMESTAMP", -1, timestamp, deterministic=True)
+    conn.create_function("CHAR", 1, char, deterministic=True)
+    conn.create_function("CHAR", 2, char, deterministic=True)
+    for name in ("DECIMAL", "DEC"):
+        conn.create_function(name, 2, decimal, deterministic=True)
+        conn.create_function(name, 3, decimal, deterministic=True)

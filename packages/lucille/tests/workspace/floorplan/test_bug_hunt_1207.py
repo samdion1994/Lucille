@@ -127,9 +127,11 @@ def _pick(options: list[dict[str, str]], typed: str) -> str | None:
         "utf-8"
     )
     start = source.index("  function pickOption(options, typed)")
-    end = source.index("\n  }\n", start) + 4
+    # pickOption falls back on routeOption (a bare transaction id)
+    end = source.index("\n  }\n", source.index("  function routeOption(")) + 4
     script = (
-        source[start:end]
+        "const G = {}; const files = new Map();\n"
+        + source[start:end]
         + f"\nconst hit = pickOption({json.dumps(options)}, {json.dumps(typed)});"
         + "\nprocess.stdout.write(JSON.stringify(hit ? hit.target : null));"
     )

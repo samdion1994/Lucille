@@ -106,6 +106,8 @@ class Plan:
     root: Path = field(default_factory=Path)
     #: The alternate index paths over a dataset (``alternate_paths``).
     paths: list[AlternatePath] = field(default_factory=list)
+    #: Per program path, the copybooks it copies (nested ones included).
+    copybooks: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -515,8 +517,8 @@ def _load_move(
             program.moves.setdefault(target, []).append((source, paragraph))
 
 
-def _include_dirs(con: sqlite3.Connection) -> dict[int, list[str]]:
-    """Per program file, the folders of the copybooks it copies, nested ones
+def _include_books(con: sqlite3.Connection) -> dict[int, list[str]]:
+    """Per program file, the paths of the copybooks it copies, nested ones
     included."""
     paths = dict(_rows(con, "SELECT id, path FROM files"))
     copies: dict[int, set[int]] = {}
@@ -535,8 +537,17 @@ def _include_dirs(con: sqlite3.Connection) -> dict[int, list[str]]:
             if book not in seen and book in paths:
                 seen.add(book)
                 todo += copies.get(book, ())
-        out[start] = sorted({str(PurePosixPath(paths[b]).parent) for b in seen})
+        out[start] = sorted(str(paths[b]) for b in seen)
     return out
+
+
+def _include_dirs(con: sqlite3.Connection) -> dict[int, list[str]]:
+    """Per program file, the folders of the copybooks it copies, nested ones
+    included."""
+    return {
+        start: sorted({str(PurePosixPath(b).parent) for b in books})
+        for start, books in _include_books(con).items()
+    }
 
 
 def _users(con: sqlite3.Connection) -> dict[str, tuple[list[str], list[str]]]:
@@ -770,6 +781,117 @@ def _links(programs: dict[int, _Program], plan: Plan) -> None:
                 continue
             seen.add(pair)
             plan.links.append(link)
+    _same_record_links(plan, seen)
+
+
+def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
+    """A dataset with the same record as a linked one (CardDemo's
+    DALYTRAN.PS.INIT and TRANSACT.DALY are both TRAN-RECORD) holds the same
+    values in its fields: its field takes the link the other's has, unless
+    it has one there of its own.
+
+    Only a record that is demonstrably one record counts: both datasets'
+    layouts come from one program, or both programs take the 01 from the
+    same copybook file (neither declares it itself). Two programs that each
+    declare their own TRAN-RECORD of one length, or COPY two different
+    books declaring it, share nothing."""
+    twins: dict[tuple[str, int], list[str]] = {}
+    for lay in plan.layouts:
+        twins.setdefault((lay.record, lay.length), []).append(lay.dataset)
+    texts: dict[str, str | None] = {}
+    books = {lay.dataset: _record_book(plan, lay, texts) for lay in plan.layouts}
+    programs = {lay.dataset: lay.path for lay in plan.layouts}
+    by_dataset = {lay.dataset: (lay.record, lay.length) for lay in plan.layouts}
+    linked = {(link.source.dataset, link.source.offset) for link in plan.links}
+    for link in list(plan.links):
+        source = link.source
+        for twin in twins.get(by_dataset.get(source.dataset, ("", 0)), []):
+            if twin in (source.dataset, link.target.dataset):
+                continue
+            book = books.get(twin)
+            if programs.get(twin) != programs.get(source.dataset) and (
+                book is None or book != books.get(source.dataset)
+            ):
+                continue  # two records of one name, not one record
+            if (twin, source.offset) in linked:
+                continue
+            column = Column(twin, source.offset, source.length)
+            if (column, link.target) in seen:
+                continue
+            seen.add((column, link.target))
+            linked.add((twin, source.offset))
+            plan.links.append(
+                Link(
+                    column,
+                    link.target,
+                    f"{link.why} (the same record as {source.dataset})",
+                )
+            )
+
+
+def _record_book(
+    plan: Plan, layout: Layout, texts: dict[str, str | None]
+) -> str | None:
+    """The copybook *layout*'s 01 record comes from: the one copybook its
+    program copies that declares it, when the program's own source does not
+    (an unreadable source, no such copybook or several give None)."""
+    own = _text(plan, layout.path, texts)
+    if own is None or _declares_record(own, layout.record):
+        return None
+    books = [
+        book
+        for book in plan.copybooks.get(layout.path, [])
+        if (text := _text(plan, book, texts)) is not None
+        and _declares_record(text, layout.record)
+    ]
+    # two books declaring it (one COPY in an inactive >>IF branch, say):
+    # which one the program uses is not known, so it shares with nobody
+    return books[0] if len(books) == 1 else None
+
+
+def _text(plan: Plan, path: str, texts: dict[str, str | None]) -> str | None:
+    if path not in texts:
+        try:
+            texts[path] = (plan.root / path).read_text("latin-1")
+        except OSError:
+            texts[path] = None
+    return texts[path]
+
+
+#: Columns 1-6 of a fixed-format line: a sequence number or blanks.
+_SEQUENCE_AREA = re.compile(r"[0-9 ]{6}")
+#: ``>>SOURCE [FORMAT] [IS] FREE|FIXED`` and ``$SET SOURCEFORMAT"FREE"``.
+_FORMAT_DIRECTIVE = re.compile(
+    r">>\s*SOURCE\s+(?:FORMAT\s+)?(?:IS\s+)?(FREE|FIXED)\b"
+    r"|\$SET\s+SOURCEFORMAT\s*\(?\s*[\"']?(FREE|FIXED)",
+    re.IGNORECASE,
+)
+
+
+def _declares_record(text: str, record: str) -> bool:
+    """Whether active (uncommented) source *text* declares ``01 record``,
+    the name on the level's line or a later one: the words of the active
+    lines are read in order, so the check is linear in the text. A
+    fixed-format line counts from column 8 to 72 (no sequence number or
+    tag); after ``>>SOURCE FORMAT FREE`` a line counts whole."""
+    wanted = record.upper()
+    previous = ""
+    free = False
+    for line in text.splitlines():
+        if not free and line[6:7] in ("*", "/"):
+            continue  # a fixed-format comment
+        code = line.split("*>", 1)[0]  # a ``*>`` comment, a directive in it too
+        directive = _FORMAT_DIRECTIVE.search(code)
+        if directive:
+            free = (directive.group(1) or directive.group(2)).upper() == "FREE"
+            continue
+        if not free and len(code) > 6 and _SEQUENCE_AREA.fullmatch(code[:6]):
+            code = code[7:72]  # past the sequence and indicator
+        for word in code.upper().split():
+            if previous in ("01", "1") and word.rstrip(".") == wanted:
+                return True
+            previous = word
+    return False
 
 
 def _numeric_reach(program: _Program, start: str) -> _Item | None:
@@ -945,6 +1067,12 @@ def load(con: sqlite3.Connection, root: Path | None = None) -> Plan:
     plan = Plan(root=root or repo_root(con))
     programs = _load_programs(con)
     _layouts(con, programs, plan)
+    paths = dict(_rows(con, "SELECT id, path FROM files"))
+    plan.copybooks = {
+        str(paths[start]): books
+        for start, books in _include_books(con).items()
+        if start in paths
+    }
     _links(programs, plan)
     _digits(programs, plan)
     _loads(con, plan)

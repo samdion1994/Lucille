@@ -137,6 +137,12 @@ def _dd_letter(link: ScanLink) -> str:
     else:
         disp = parse_disposition(raw)
     letters = ""
+    if not link.detail.get("written_by") and (disp.status, disp.normal) == (
+        "MOD",
+        "DELETE",
+    ):
+        # (MOD,DELETE): the clean-up idiom, allocate if missing to delete it
+        return "D"
     if link.detail.get("written_by"):
         letters = "C"
     elif link.type == "creates_dataset":

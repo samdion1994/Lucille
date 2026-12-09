@@ -38,6 +38,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.core.lines import split_source_lines
 from lucille.scan.model import CALLS, Connection
 
 logger = logging.getLogger(__name__)
@@ -178,9 +179,11 @@ def _code_lines(text: str) -> tuple[list[str], bool]:
     """The source lines without sequence area and comments, upper case, and
     whether it is free format (no Area A then)."""
     if _FREE.search(text):
-        return [ln.split("*>", 1)[0].rstrip().upper() for ln in text.splitlines()], True
+        return [
+            ln.split("*>", 1)[0].rstrip().upper() for ln in split_source_lines(text)
+        ], True
     lines = []
-    for raw in text.splitlines():
+    for raw in split_source_lines(text):
         if len(raw) > 6 and raw[6] in "*/":
             continue
         lines.append(raw[7:72].rstrip().upper() if len(raw) > 7 else "")
@@ -209,7 +212,7 @@ def opening(text: str) -> str:
         end = _END_DECLARATIVES.search(rest)
         rest = rest[end.end() :] if end else ""
     out: list[str] = []
-    for line in rest.splitlines()[:MAX_OPENING]:
+    for line in split_source_lines(rest)[:MAX_OPENING]:
         if _label(line, free):
             if any(o.strip() for o in out):
                 break  # the second paragraph starts

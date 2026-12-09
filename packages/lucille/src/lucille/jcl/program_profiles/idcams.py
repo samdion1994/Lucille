@@ -118,6 +118,13 @@ _RE_COPYING_COMMAND = re.compile(
     re.IGNORECASE,
 )
 _COPYING_FULL = {"BIX": "BLDINDEX", "EXP": "EXPORT", "IMP": "IMPORT"}
+#: ``PRINT`` and ``VERIFY``: commands that read the dataset they name.
+_RE_PRINT_OR_VERIFY = re.compile(r"^\s*(PRINT|VERIFY)\b", re.IGNORECASE)
+_RE_READ_OPERAND = re.compile(
+    r"\b(INFILE|IFILE|INDATASET|IDS|FILE|DATASET|DS)\s*\(\s*(" + _ENTRY_NAME + r")",
+    re.IGNORECASE,
+)
+_READ_OPERAND_FULL = {"IFILE": "INFILE", "IDS": "INDATASET", "DS": "DATASET"}
 _RE_NEWNAME = re.compile(
     r"\b(?:NEWNAME|NEWNM)\s*\(\s*('[^']*'|[A-Z0-9.@#$&\-]+)\s*\)", re.IGNORECASE
 )
@@ -324,6 +331,30 @@ def _other_command_uses(step: Step, line: str) -> list[tuple[str, str, str, str]
             operands = re.sub(r"\([^)]*\)", "", line[copying.end() :])
             role = "read" if _RE_TEMPORARY.search(operands) else "delete"
             uses.insert(0, (role, _strip_quotes(entry), "SYSIN", "EXPORT"))
+        return uses
+    printing = _RE_PRINT_OR_VERIFY.match(line)
+    if printing:
+        # PRINT INFILE(dd) / INDATASET(x) and VERIFY FILE(dd) / DATASET(x)
+        # read the dataset, as REPRO's input does
+        verb = printing.group(1).upper()
+        uses = []
+        for match in _RE_READ_OPERAND.finditer(line[printing.end() :]):
+            keyword = match.group(1).upper()
+            operand = _strip_quotes(match.group(2))
+            full = _READ_OPERAND_FULL.get(keyword, keyword)
+            if keyword in ("INDATASET", "IDS", "DATASET", "DS"):
+                uses.append(("read", operand, "SYSIN", f"{verb} {full}"))
+                continue
+            dd = step.get_dd(operand.upper())
+            if dd is not None and isinstance(dd.dataset_name, str) and dd.dataset_name:
+                uses.append(
+                    (
+                        "read",
+                        dd.dataset_name,
+                        dd.name or operand.upper(),
+                        f"{verb} {full}",
+                    )
+                )
         return uses
     alter = _RE_ALTER.match(line)
     newname = _RE_NEWNAME.search(line)

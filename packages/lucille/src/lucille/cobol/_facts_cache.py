@@ -33,7 +33,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
+import stat
 import tempfile
 import zlib
 from collections.abc import Iterable
@@ -70,12 +72,60 @@ def is_database(directory: str | Path) -> bool:
     return path.suffix == ".db" and not path.is_dir()
 
 
+#: Entries of a directory that lucille itself writes there: the scan's
+#: default database (``lucille-connections.db``), the files SQLite keeps
+#: beside it and the scan's ``lucille-connections.db.<random>.tmp`` while it
+#: writes. A directory's stamp leaves them out, so writing the database into
+#: the checkout root (where copybooks may sit) does not make every stored
+#: result stale. Only that exact name is left out: the resolver probes an
+#: exact file name first, so ``COPY "R.db"``, ``COPY "R.tmp"`` or
+#: ``COPY "tmp1.tmp"`` can each be a member and count. A database given
+#: another name with ``--db`` costs cache hits, never a stale result. The
+#: facts cache's own temporaries are hidden (``.lucille-*.tmp``).
+_GENERATED_ENTRY = re.compile(
+    r"lucille-connections\.db(?:-journal|-wal|-shm|\.[^.]+\.tmp)?", re.IGNORECASE
+)
+
+#: Listing stamps by ``(directory, its mtime_ns)``: the names in a directory
+#: change only with its mtime, so a validation pass over thousands of
+#: programs sharing one copybook folder lists it once, not once a program.
+_LISTINGS: dict[tuple[str, int], Stamp] = {}
+
+
+def _listing_stamp(path: str, mtime_ns: int | None = None) -> Stamp:
+    """A directory's stamp: a digest of the names in it that could be a
+    COPY member (hidden entries and :data:`_GENERATED_ENTRY` left out),
+    and how many there are. A member added, removed or renamed changes it;
+    a database written beside the members does not."""
+    if mtime_ns is not None and (path, mtime_ns) in _LISTINGS:
+        return _LISTINGS[(path, mtime_ns)]
+    try:
+        names = sorted(
+            entry.name
+            for entry in os.scandir(path)
+            if not entry.name.startswith(".")
+            and not _GENERATED_ENTRY.fullmatch(entry.name)
+        )
+    except OSError:
+        return None
+    digest = hashlib.sha256("\0".join(names).encode("utf-8")).digest()
+    result: Stamp = (int.from_bytes(digest[:7], "big"), len(names))
+    if mtime_ns is not None:
+        if len(_LISTINGS) > 4096:
+            _LISTINGS.clear()
+        _LISTINGS[(path, mtime_ns)] = result
+    return result
+
+
 def stamp(path: str) -> Stamp:
-    """``(mtime_ns, size)`` of *path*, or None when it does not exist."""
+    """``(mtime_ns, size)`` of *path*, or None when it does not exist; for
+    a directory, :func:`_listing_stamp`."""
     try:
         info = os.stat(path)
     except OSError:
         return None
+    if stat.S_ISDIR(info.st_mode):
+        return _listing_stamp(path, info.st_mtime_ns)
     return (info.st_mtime_ns, info.st_size)
 
 
@@ -108,8 +158,11 @@ class FactsCache:
         self.directory = Path(directory) / namespace
         # The running code's fingerprint, not __version__, which stays put
         # between releases while the analyzers change (#61).
+        # LUCILLE_COPYBOOK_ORDER changes which namesake a COPY resolves to,
+        # so results parsed under one order are not served under the other.
+        order = os.environ.get("LUCILLE_COPYBOOK_ORDER", "")
         self._prefix = json.dumps(
-            [CACHE_FORMAT, build_fingerprint(), namespace, repr(settings)]
+            [CACHE_FORMAT, build_fingerprint(), namespace, repr(settings), order]
         )
         self.hits = 0
         self.misses = 0
@@ -204,7 +257,9 @@ class FactsCache:
             return
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            handle, temporary = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
+            handle, temporary = tempfile.mkstemp(
+                dir=target.parent, prefix=".lucille-", suffix=".tmp"
+            )
             try:
                 with os.fdopen(handle, "w", encoding="utf-8") as out:
                     json.dump(entry, out)

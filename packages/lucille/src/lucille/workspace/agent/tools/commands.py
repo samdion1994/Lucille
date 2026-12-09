@@ -216,6 +216,8 @@ WRITE_FLAGS: tuple[str, ...] = (
     "--junit-xml",
     "--emit-test",
     "--summary-file",
+    # a cache of pickles under the folder given, inside the root
+    "--cache-dir",
 )
 
 #: A long or short option in a ``--help`` options line.
@@ -433,11 +435,18 @@ class CommandTools(MaintenanceTools):
         return Response().build(answer)
 
     def _run_lu(
-        self, argv: list[str], path: str, timeout_seconds: int | None
+        self,
+        argv: list[str],
+        path: str,
+        timeout_seconds: int | None,
+        *,
+        read_only: bool = False,
     ) -> dict[str, Any]:
         timeout = COMMAND_TIMEOUT if timeout_seconds is None else timeout_seconds
         timeout = max(1, min(int(timeout), MAX_TIMEOUT))
-        status, out, err = self._run_child(argv, [], module="lucille", timeout=timeout)
+        status, out, err = self._run_child(
+            argv, [], module="lucille", timeout=timeout, read_only=read_only
+        )
         response = Response()
         answer: dict[str, Any] = {
             "command": "lu " + " ".join(argv),
@@ -484,7 +493,7 @@ class CommandTools(MaintenanceTools):
                     f"{flag!r} writes a file: drop it to read the output here, "
                     "or call run_write_command"
                 )
-        return self._run_lu(argv, path, timeout_seconds)
+        return self._run_lu(argv, path, timeout_seconds, read_only=True)
 
     def run_write_command(
         self, args: list[str] | None = None, timeout_seconds: int | None = None

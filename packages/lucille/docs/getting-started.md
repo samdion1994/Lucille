@@ -46,7 +46,11 @@ The names a language exposes are listed in its `lucille.<lang>.api` module (for 
 
 ## AI agents (MCP)
 
-`lu mcp` starts an MCP server so an assistant can call Lucille as tools. It only answers about the folder you give it with `--root`.
+`lu mcp` starts an MCP server so an assistant can call Lucille as tools. It only answers about the folder you give it with `--root`. It needs the `[mcp]` extra, which the README's install line includes; an install without it adds it with:
+
+```bash
+uv tool install --force "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
+```
 
 ```bash
 lu mcp --root .

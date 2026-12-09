@@ -31,8 +31,9 @@ class MapTools(BaseTools):
     ) -> dict[str, Any]:
         """The map's parts, members and transactions: overview (the parts
         and flows), find (by name and description: *query*), show (one item
-        by *id*: what it uses, what uses it) or path (the shortest chain of
-        calls, copies and data from *id* to *to*)."""
+        by *id*: what it uses, what uses it), path (the shortest chain of
+        calls, copies and data from *id* to *to*) or facts (what the map's
+        scan database records about *id*, or the names in *query*)."""
         file = map_path(self.workspace.root)
         if not file.is_file():
             raise ToolError(
@@ -46,6 +47,28 @@ class MapTools(BaseTools):
             "crud": [id or ""],
         }
         response = Response()
+        if command == "facts":
+            # imported here: the floorplan CLI loads the scan, and with it
+            # every language's parser, which the other commands do not need
+            from lucille.workspace.floorplan.cli import query_facts
+            from lucille.workspace.floorplan.scan_data import map_scan_db
+
+            # the map's scan database, links resolved, must be under the root
+            # resolved once: the path checked is the path opened
+            db = map_scan_db(file.parent).resolve()
+            if not self.workspace.under_root(db):
+                raise ToolError(
+                    f"the map's scan database {db} is outside the root: "
+                    "rebuild the map with lu floorplan build on the root"
+                )
+            names = [n for n in ((query or "").split() or [id or ""]) if n]
+            try:
+                facts = query_facts(load_graph(file), file, str(db), names)
+            except QueryError as exc:
+                raise ToolError(str(exc)) from exc
+            return response.build(
+                {"items": response.cap(facts, clamp_limit(limit), "items")}
+            )
         try:
             graph = GraphQuery(load_graph(file))
             result = graph.run(command, args.get(command, []), kind, clamp_limit(limit))

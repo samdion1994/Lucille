@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille import __version__
+from lucille.asm import DirectoryMacroLibrary
 from lucille.core.config import ConfigError
 from lucille.core.isolated import iter_isolated
 from lucille.core.wrappers import Wrapper, load_wrappers
@@ -86,6 +87,14 @@ class _Inputs:
     nearest: dict[str, list[str]] = field(default_factory=dict)
     #: The site's wrapper programs (``[wrappers]`` in ``lucille.toml``).
     wrappers: dict[str, Wrapper] = field(default_factory=dict)
+    #: Every directory holding a scanned assembler macro or COPY member,
+    #: then ``$HLASM_MACLIB_PATH``'s: the assembler programs' macro library,
+    #: so a library macro call is an ``includes`` row.
+    asm_macro_dirs: list[str] = field(default_factory=list)
+    #: The conditional-compilation symbols ``lucille.toml`` defines
+    #: (``[cobol.project] define``): a program's ``>>IF`` branches pick
+    #: its COPY rows with them, as the parse picks its text.
+    cobol_define: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -111,6 +120,15 @@ def _stem(source: Source) -> str:
     return source.path.stem.upper()
 
 
+def _checkout_root(sources: list[Source]) -> str | None:
+    """The folder the sources' relative paths start from."""
+    for s in sources:
+        depth = len(Path(s.rel).parts)
+        if depth:
+            return str(s.path.parents[depth - 1])
+    return None
+
+
 def _quiet(_phase: str, _done: int, _total: int) -> None:
     """The default progress callback: report nothing."""
 
@@ -131,6 +149,22 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
             if s.kind == "copybook" and s.language != "asm"
         }
     )
+    asm_members = sorted(
+        {
+            str(s.path.parent)
+            for s in sources
+            if s.kind == "copybook" and s.language == "asm"
+        }
+    )
+    from_env = [
+        d
+        for d in os.environ.get(fingerprint.ASM_LIBRARY_ENV, "").split(os.pathsep)
+        if d
+    ]
+    inputs.asm_macro_dirs = [
+        *asm_members,
+        *(d for d in from_env if d not in asm_members),
+    ]
     labels: dict[str, dict[str, str]] = {}
     for number, s in enumerate(sources, 1):
         progress(READ, number, len(sources))
@@ -164,8 +198,19 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
     ctx.jcl_library = fingerprint.library_fingerprint(
         fingerprint.JCL_LIBRARY_ENV, several=False, recursive=True
     )
-    ctx.asm_context = fingerprint.library_fingerprint(
-        fingerprint.ASM_LIBRARY_ENV, several=True, recursive=False
+    # Every member a checkout macro folder can load is part of every
+    # assembler program's context (a .asm or .txt member too, scanned or
+    # not; never the scan database beside it): adding, changing or removing
+    # one extracts again.
+    macro_members = fingerprint.files_fingerprint(
+        DirectoryMacroLibrary(asm_members).member_files(),
+        base=_checkout_root(sources),
+    )[:16]
+    ctx.asm_context = (
+        fingerprint.library_fingerprint(
+            fingerprint.ASM_LIBRARY_ENV, several=True, recursive=False
+        )
+        + f"|members={macro_members}"
     )
     return ctx
 
@@ -225,7 +270,10 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: dataset rows (``step = STEP.PROCSTEP``, ``disp_inherited: True`` when no DISP).
 #: 19: job-internal scratch DDs carry ``scratch: True`` (from ``scratch_dds``),
 #: copied onto derived ``COBOL_DATASET_*`` rows.
-EXTRACT_VERSION = 19
+#: 20: assembler library macros found in the checkout's macro folders,
+#: assembler line numbers after a form feed, COBOL ``++INCLUDE`` / ``-INC``,
+#: PL/I ``EXEC SQL INCLUDE``, no COPY row inside an inactive ``>>IF``.
+EXTRACT_VERSION = 20
 
 
 def _members_tag() -> str:
@@ -282,7 +330,13 @@ def _extract_cobol(
         return
     dirs = _copybook_dirs(source, inputs)
     found = cobol.extract_program(
-        text, source.rel, stem, dirs, inputs.wrappers, str(source.path)
+        text,
+        source.rel,
+        stem,
+        dirs,
+        inputs.wrappers,
+        str(source.path),
+        inputs.cobol_define,
     )
     record.name, record.names = found.name, tuple(found.names)
     record.parse_status, record.error = found.status, found.error
@@ -324,7 +378,9 @@ def _extract_defs(record: ScannedFile, kind: str, text: str) -> None:
         record.parse_status, record.error = PARTIAL, found.warning
 
 
-def _extract_other(record: ScannedFile, source: Source, text: str) -> None:
+def _extract_other(
+    record: ScannedFile, source: Source, text: str, inputs: _Inputs
+) -> None:
     """PL/I, assembler and definition members."""
     kind = defs.detect(text) if source.language in ("asm", "defs") else None
     if kind is not None:
@@ -333,8 +389,13 @@ def _extract_other(record: ScannedFile, source: Source, text: str) -> None:
     if source.language == "defs":
         record.parse_status = NOT_PARSED
         return
-    module = pl1 if source.language == "pl1" else asm
-    found = module.extract_program(text, source.rel, record.name)
+    found: pl1.Pl1Extract | asm.AsmExtract
+    if source.language == "pl1":
+        found = pl1.extract_program(text, source.rel, record.name)
+    else:
+        found = asm.extract_program(
+            text, source.rel, record.name, macro_paths=inputs.asm_macro_dirs
+        )
     record.parse_status, record.error = found.status, found.error
     record.connections = found.connections
     if source.kind == "copybook":  # a macro or COPY member: its member name
@@ -365,7 +426,7 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
         elif source.language == "rexx":
             record.connections = rexx.extract_exec(text, source.rel, stem).connections
         else:
-            _extract_other(record, source, text)
+            _extract_other(record, source, text, inputs)
         sizes = measures.text_measures(text, len(data), source.language)
         record.measures = {**sizes, **record.measures}
     except Exception as exc:  # one bad file must not stop a scan
@@ -536,12 +597,30 @@ def _load_wrappers(root: Path, ctx: _Context) -> str | None:
         logger.warning("wrappers not read: %s", exc)
         return str(exc)[:1000]
     parts = [repr(w) for _, w in sorted(ctx.inputs.wrappers.items())]
+    ctx.inputs.cobol_define = _cobol_define(root)
     settings = _cobol_settings(root)
     if settings:
         parts.append(settings)
     if parts:
         ctx.wrappers_tag = fingerprint.digest(parts)
     return None
+
+
+def _cobol_define(root: Path) -> dict[str, str]:
+    """The ``define`` symbols of the config at or above *root*, as
+    ``--define`` reads ``SYMBOL=VALUE`` (a bare symbol is ``TRUE``)."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        config = load_project_config(root)
+    except ConfigError:
+        logger.debug("cobol define not read", exc_info=True)
+        return {}
+    symbols: dict[str, str] = {}
+    for item in config.define:
+        key, _, value = item.partition("=")
+        symbols[key.strip()] = value.strip() if _ else "TRUE"
+    return symbols
 
 
 def _cobol_settings(root: Path) -> str:

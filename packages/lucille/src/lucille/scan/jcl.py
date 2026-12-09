@@ -25,6 +25,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from lucille.core.lines import split_source_lines
 from lucille.jcl import api as jcl_api
 from lucille.scan import defs, findings
 from lucille.scan.jcl_datasets import (
@@ -616,7 +617,7 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     _mark_scratch(out.connections, job, exploded_job, loader.origins)
     out.connections.extend(heuristic_file_rows(job.steps, name, "job"))
     steps = jcl_api.iter_execution_steps(job.steps)
-    _instream_csd(steps, name, text.splitlines(), out)
+    _instream_csd(steps, name, split_source_lines(text), out)
     out.reads = loader.reads()
     for member in job.includes:
         out.connections.append(

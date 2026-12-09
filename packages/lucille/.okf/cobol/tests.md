@@ -630,3 +630,23 @@ text card numbers.
 ## AST JSON schema (#63)
 
 `tests/cobol/contracts/test_public_api_snapshot.py` lists `AST_JSON_SCHEMA` and `AST_SCHEMA_VERSION` (#63), `widening_text`, `mask_rows`, `PlacedField`, `decode_field`, `classify_fields`, `classify_view_fields`, and `mask_record_dicts`; `unit/analysis/test_field_widening.py::TestImpactSummary` covers the widen report's `impact` summary and its folded text; the corpus check against them is `tests/test_ast_schemas.py`.
+
+## Bug hunt regression files
+
+`unit/generators/test_bug_hunt_1208.py` pins the convert, masking and PII
+fixes (duplicate and ambiguous columns, numeric-edited, leading P, NATIONAL,
+JSON decimals, partial records, EBCDIC newline, the same mask for the same
+key); `unit/test_bug_hunt_1208_discovery.py` pins discovery keeping programs
+beside a stray copybook (and checking them when they change), programs whose
+header comes from a COPY, `++INCLUDE` / `-INC` (CRLF too), COPY in an
+inactive `>>IF`, and the copybook order in the facts cache key. `test_exec_cics_sql_gaps.py`
+and `regression/test_sql_name_chars.py` expect the source's space before a
+`:host` variable. The API snapshot lists `set_mask_key`.
+
+The third review round of PR 138 added float-mantissa and decimal-comma convert cases, commented headers, check discovery of a COPY-headed program, nearest-order fallback and listing-stamp cases to these two files.
+
+`tests/cobol/unit/generators/test_bug_hunt_1208.py` pins float mantissa digits past 28; `test_bug_hunt_1208_discovery.py` pins that `COPY "tmp1.tmp"`, `"R.db"` or `"R.db-journal"` in a nearer folder changes the stamps.
+
+`test_bug_hunt_1208_discovery.py` also pins nearest-order COPY edges in the codebase graph.
+
+`test_bug_hunt_1208_discovery.py` also pins two programs sharing an outer copybook whose nested COPY resolves differently under nearest order.

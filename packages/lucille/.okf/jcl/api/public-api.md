@@ -127,3 +127,28 @@ change.
 
 [1] [core/data-model.md](../core/data-model.md) — field-level detail for the model classes
 [2] [api/cli-reference.md](cli-reference.md) — CLI subcommands
+
+## Lineage edge cases
+
+`lineage.py`: deleting an old GDG generation (`(-2),DISP=(OLD,DELETE)` or
+IDCAMS `DELETE X.G0001V00`) deletes that generation only, never the whole
+GDG, so it makes no false cycle; a step that DEFINEs a dataset keeps its
+earlier IDCAMS reads and deletes of it; a same-job write then read-back of a
+non-GDG dataset is no cycle; a REPRO INFILE through a DD coded `DSN=*.S.DD`
+names the referenced dataset; IDCAMS PRINT and VERIFY are reads.
+A job's read of what it wrote earlier needs no other job only when that
+write replaces the dataset (not `MOD`), runs on every path to the read
+(`DatasetUse.path`: not in another or a narrower `IF` branch), and the read
+is not a GDG generation (`G(0)` after `G(+1)` is another generation). A
+delete of one absolute generation (`deletes_generation`) follows the other
+jobs that use that same generation, and no others.
+
+Lineage: a job that deletes an absolute generation and makes it again later (`_last_use_deletes_generation`) is not ordered after that generation's readers; a terminal delete still is.
+
+An IDCAMS command use carries its step's branch path (taken from the step's lifecycle events), and a utility output DD whose normal disposition is DELETE stays a delete rather than becoming a write.
+
+Lineage reads each step's IF/COND branch path from `dataset_lifecycle.step_paths(job)` for its IDCAMS command uses, so a DEFINE in a step with only SYSIN and SYSPRINT keeps its branch.
+
+A generation delete orders after the generation's other readers unless the same job writes that generation again after it on every path that runs the delete (`_recreated_after`); a read in the other branch does not cancel it.
+
+`_covers` counts a generation recreated in both branches of an IF below the delete as recreated on every path; a THEN without ELSE (or a COND step) covers nothing alone.

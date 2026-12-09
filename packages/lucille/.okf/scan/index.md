@@ -87,7 +87,7 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 
 ## Schema
 
-`PRAGMA user_version = 11` (11 added `dataset_touches.generation` and `dataset_metrics.gdg` / `gdg_limit`, `EXTRACT_VERSION = 15` re-extracted JCL with GDG details, and `EXTRACT_VERSION = 16`/`17` re-extracted JCL so omitted-DISP DDs become `creates_dataset` with `disp_defaulted` and `DD DUMMY,DSN=...` produces no row, and `EXTRACT_VERSION = 18` re-extracts JCL so qualified overrides on unexpanded PROC calls emit dataset rows (`step = STEP.PROCSTEP`, `disp_inherited` when no DISP), and `EXTRACT_VERSION = 19` re-extracts JCL to mark job-internal scratch DDs (`scratch: true`, from `scratch_dds`); 10 added `lint_findings` and `unused_code`,
+`PRAGMA user_version = 11` (11 added `dataset_touches.generation` and `dataset_metrics.gdg` / `gdg_limit`, `EXTRACT_VERSION = 15` re-extracted JCL with GDG details, and `EXTRACT_VERSION = 16`/`17` re-extracted JCL so omitted-DISP DDs become `creates_dataset` with `disp_defaulted` and `DD DUMMY,DSN=...` produces no row, and `EXTRACT_VERSION = 18` re-extracts JCL so qualified overrides on unexpanded PROC calls emit dataset rows (`step = STEP.PROCSTEP`, `disp_inherited` when no DISP), and `EXTRACT_VERSION = 19` re-extracts JCL to mark job-internal scratch DDs (`scratch: true`, from `scratch_dds`), and `EXTRACT_VERSION = 20` re-extracts assembler (library macros, form-feed line numbers), COBOL `++INCLUDE` / `-INC` and inactive `>>IF` COPY, and PL/I `EXEC SQL INCLUDE`; 10 added `lint_findings` and `unused_code`,
 "Lint findings and unused code" below; 9 added `data_items.picture`; 6 added
 the stored results, below; 3 added `files.traits_json`, `entry_points`,
 `flow_nodes` and `entry_point_members`; 4 added `business_rules` and
@@ -720,3 +720,47 @@ differ: the `calls` rows against `CodebaseGraphBuilder`'s call edges (a nested
 program is `OUTER/INNER` in the graph and `INNER` in the scan), and each job's
 `executes` rows against `lucille.cobol`'s `JclParser` (a step's `PGM=` plus
 what a launcher step runs).
+
+## Edge cases the scan handles
+
+* Copybooks in the checkout root: the listing stamp leaves out the database
+  file, so data items are stored (not 0) in a flat checkout.
+* A folder holding a `.cpy` still keeps its programs (a member with a
+  PROGRAM-ID is a program); a copybook saved as `.cbl` is filed as a
+  copybook only with positive evidence: data entries and no division header.
+* Duplicate copybook names: where the scan supplies the copybook folders,
+  `data_items` come from the nearest copybook, the one `includes` resolves
+  to. A configured `copybook_path` is searched in its listed order (a
+  SYSLIB concatenation), so `data_items` take the first folder listed while
+  `includes` still names the nearest file: the two can differ.
+  `copybook_fields` reads past EJECT / SKIP1.
+* HLASM gets the macro path, so a library macro gives an `includes` row;
+  form feeds no longer shift assembler line numbers.
+* `++INCLUDE` / `-INC` and PL/I `EXEC SQL INCLUDE` give `includes` rows; a
+  COPY in an inactive `>>IF` branch of a program does not. A copybook read
+  alone, and the fingerprint's nested members, keep every branch's COPY
+  (the includer's symbols are not known there).
+* Every file in a checkout macro folder is in the assembler context, a
+  `.asm` or `.txt` member too, scanned or not
+  (`context.directories_fingerprint`, paths relative to the checkout). A program's DD opened for input stays a read in the
+  metrics when its DISP deletes the dataset afterwards.
+* A nested program needs no mock of its own, keeps its unused fields, and
+  `lu metrics INNER` finds it in its outer program's file.
+* XCTL is not a dependency in `lu metrics` blast radius and risk; the call
+  tree names XCTL edges.
+* `lu testdata`: a composite key part draws from its target's keys
+  (`build._draw_key_part`, `match.key_parts`, linear in the rows; a part
+  that is also an alternate index key takes each value once), and datasets
+  whose layouts have one record name and length inherit each other's links
+  (`plan._same_record_links`) only when it is one record: both layouts
+  come from the same program (whether it reads or writes them), or neither
+  program declares the 01 itself and both take it from the same copybook
+  file (`plan._record_book`, `Plan.copybooks`; commented lines skipped; a
+  program whose copybooks hold two such 01s, one in an inactive branch
+  say, shares with nobody).
+
+`lu testdata`: `_declares_record` reads active source word by word (a fixed-format line from column 8 to 72, past its sequence number), so `01` with the name on the next line is the program's own record; an alternate-key part (`_draw_key_part(once=True)`) is drawn in one sample without replacement, records past the last value dropped (one `zip`, non-strict).
+
+`_declares_record` honours `>>SOURCE FORMAT FREE|FIXED` and `$SET SOURCEFORMAT`: free-format lines are read whole; a directive inside a comment changes nothing.
+
+A program's `includes` rows pick its `>>IF` branch with the `[cobol.project] define` symbols of `lucille.toml` (`runner._cobol_define`, `_Inputs.cobol_define`); a copybook read alone still keeps every branch. Tests: `tests/scan/test_bug_hunt_1208.py`.

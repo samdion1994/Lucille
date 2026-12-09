@@ -370,7 +370,8 @@ def test_scan_names_are_read_once(server: serve.MapServer) -> None:
     assert second.names() is first.names()
     first.close()
     second.close()
-    server.db = server.db.with_name("missing.db")
+    # a --db that is gone answers nothing (the map's own is looked up again)
+    server.db, server._db_explicit = server.db.with_name("missing.db"), True
     assert server.open_scan() is None
 
 

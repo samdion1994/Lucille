@@ -27,7 +27,12 @@ from lucille.workspace.floorplan.query import (
     QueryError,
     load_graph,
 )
-from lucille.workspace.floorplan.scan_data import ScanData, ScanDataError, load_scan
+from lucille.workspace.floorplan.scan_data import (
+    ScanData,
+    ScanDataError,
+    load_scan,
+    map_scan_db,
+)
 from lucille.workspace.floorplan.scan_facts import (
     ScanError,
     ScanFacts,
@@ -222,11 +227,15 @@ def _serve_verb(verbs: Any) -> None:
     )
 
 
-def _scan(repo: Path, db: Path, prog: str, progress: bool) -> None:
+def _scan(
+    repo: Path, db: Path, prog: str, progress: bool, *, results: bool = False
+) -> None:
     db.parent.mkdir(parents=True, exist_ok=True)
     line = scan_api.ProgressLine(prog=prog) if progress else None
     try:
-        scan_api.scan_repository(repo, db, incremental=True, progress=line)
+        scan_api.scan_repository(
+            repo, db, incremental=True, progress=line, store_results=results
+        )
     finally:
         if line is not None:
             line.close()
@@ -282,10 +291,50 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     if not repo.is_dir():
         raise ScanDataError(f"{repo} is not a directory")
     out = Path(args.out) if args.out else repo / MAP_DIR
-    db = Path(args.db) if args.db else out / CACHE_DB
+    # The checkout's database only when the map sits directly in the
+    # checkout: readers (query, serve, the MCP tool) look for it beside the
+    # map folder (`map_scan_db`), so any other --out keeps its own cache.
+    beside = out.resolve().parent == repo.resolve()
+    checkout_db = _checkout_db(repo) if beside else None
+    db = Path(args.db) if args.db else checkout_db or out / CACHE_DB
     if not args.db:
-        _scan(repo, db, prog, not args.no_progress)
+        # the checkout's own `lu scan` database, brought up to date, is the
+        # one the questions read: one database to keep fresh, not two
+        _scan(repo, db, prog, not args.no_progress, results=db.parent == repo)
+        stale = out / CACHE_DB
+        if db != stale and stale.is_file():
+            stale.unlink()  # a cache of an earlier build: readers take the checkout's
     return repo, out, load_scan(db)
+
+
+def _checkout_db(repo: Path) -> Path | None:
+    """The checkout's ``lucille-connections.db`` when ``lu scan`` wrote one
+    there for this checkout (a file in it, not a link out of it, whose last
+    scan was of *repo*: a database another root's scan left here is not
+    refreshed from this one)."""
+    db = repo / scan_api.DEFAULT_DB
+    if db.is_symlink() or not db.is_file():
+        return None
+    root = _scanned_root(db)
+    if root is not None and Path(root).resolve() != repo.resolve():
+        return None
+    return db
+
+
+def _scanned_root(db: Path) -> str | None:
+    """The root the last scan stored in *db* read (None: none recorded or
+    unreadable, which the scan then rewrites)."""
+    try:
+        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            row = con.execute(
+                "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return str(row[0]) if row and row[0] else None
 
 
 def _build(args: argparse.Namespace, prog: str) -> str:
@@ -347,13 +396,13 @@ def _describe(args: argparse.Namespace, prog: str) -> str:
 def _query(args: argparse.Namespace, prog: str) -> str:
     graph = load_graph(Path(args.map))
     if args.command == "facts":
-        result: Any = _facts(graph, Path(args.map), args.db, args.args)
+        result: Any = query_facts(graph, Path(args.map), args.db, args.args)
     else:
         result = GraphQuery(graph).run(args.command, args.args, args.kind, args.limit)
     return json.dumps(result, indent=1, ensure_ascii=False)
 
 
-def _facts(
+def query_facts(
     graph: dict[str, Any], where: Path, db: str | None, names: list[str]
 ) -> list[dict[str, Any]]:
     """``query facts``: each name's scan facts, with the map's ids."""
@@ -361,17 +410,31 @@ def _facts(
         raise QueryError("facts needs one or more names")
     folder = where if where.is_dir() else where.parent
     try:
-        scan = ScanFacts(Path(db) if db else folder / ".cache" / "scan.db")
+        scan = ScanFacts(Path(db) if db else map_scan_db(folder))
     except ScanError as exc:
         raise QueryError(str(exc)) from exc
     try:
-        found = [scan.about(name) for name in names]
+        found = [scan.about(_scan_name(graph, name, scan)) for name in names]
     finally:
         scan.close()
     ids = map_ids(graph)
     for facts in found:
         add_ids(facts, ids)
     return found
+
+
+def _scan_name(graph: dict[str, Any], name: str, scan: ScanFacts) -> str:
+    """The scan name a map id stands for: ``f:cbl/PGMA.cbl`` is the name the
+    scan files that member under (its PROGRAM-ID), ``r:0`` the transaction
+    of route 0; any other name as given."""
+    if name.startswith("f:"):
+        return scan.name_of_path(name[2:]) or Path(name[2:]).stem.upper() or name
+    if name.startswith("r:") and name[2:].isdigit():
+        routes = graph.get("routes") or []
+        index = int(name[2:])
+        if index < len(routes) and routes[index].get("p"):
+            return str(routes[index]["p"])
+    return name
 
 
 def _serve(args: argparse.Namespace, prog: str) -> str:

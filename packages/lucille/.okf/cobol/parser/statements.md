@@ -446,3 +446,9 @@ statement X followed by a marker statement -- does the marker survive?" probe:
 - [orchestration.md](orchestration.md) — `TokenStream`, registry, `ParseContext`
 - [../ast-models.md](../ast-models.md) — the statement node classes and their fields
 - [history](../history/parser.md) — archived dated notes behind these rules
+
+## Spacing before a host variable
+
+In EXEC SQL text the statement builder keeps a space before `:host` when the
+source had one (`_utils._spaced_colon`): `WHERE ID >= :WS-ID` stays as
+written, `INTO :WS-A` keeps its space, and `A:B` stays glued.

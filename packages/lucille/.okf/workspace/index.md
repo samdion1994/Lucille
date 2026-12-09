@@ -437,3 +437,37 @@ artifacts explicitly.
 Tests: `tests/workspace/bench/` (`test_bench_runner.py`, `test_bench_redact.py`,
 `test_bench_cli.py`, `test_bench_metrics.py`), `tests/cli/test_controller.py`,
 and the `bench` case in `tests/cli/test_e2e_commands.py`.
+
+## ask, init, floorplan and testdata edge cases
+
+* `lu ask` takes a group item, a dataset without its high-level qualifier,
+  an unqualified DB2 table and a job name (answered with its lineage, one
+  lineage over every job folder); it quotes the PICTUREs it shows and sends
+  dead-code questions to `unused`. Read-only runs set `LUCILLE_READ_ONLY`.
+  A dataset answered from JCL lineage carries lineage's DISP-only note.
+* `lu init --file` refuses a path outside the checkout.
+* Floorplan: without `--db`, build refreshes the checkout's own
+  `lucille-connections.db` incrementally (when `lu scan` wrote one and the
+  map folder sits directly in the checkout) instead of keeping a second
+  database; any other `--out` keeps `.cache/scan.db`; `--db` skips scanning.
+  `query facts` (and the MCP `floorplan_map` tool) take map ids (`f:`, `r:`);
+  Impact takes a bare transaction id and a job (`runs` closure for jobs and
+  procs only); a route points at its program and keeps the CSD line apart;
+  CICS file datasets are marked (`cics_files`); a pre-delete step
+  (`DISP=(MOD,DELETE)`) is no writer, unless a utility loads that DD
+  (`written_by`, such as a SORTOUT); the MCP `floorplan_map` refuses
+  `facts` from a scan database linked out of the root; a file id (`f:`)
+  takes the member's PROGRAM-ID (`ScanFacts.name_of_path`); `lu ask`
+  counts a three-part table name (with or without an underscore) when it checks a short name for
+  ambiguity; a running `floorplan serve` looks the map's database up again when
+  the one it chose is gone (a rebuild moved it), unless `--db` named it; boxed `//*` comments lose their closing
+  slashes; the shell has no "coming soon" entry and Screens skip MQ-only
+  entries.
+* `lu testdata --mask` derives its mask key from `--seed`, so runs repeat;
+  a run removes the files an earlier manifest listed that it no longer writes.
+
+`floorplan serve` gives its agents `--db` only when serve itself was given one (`_db_given`), so their facts queries follow `map_scan_db` after a rebuild moves the database.
+
+`floorplan build` uses the checkout's `lucille-connections.db` only when its last scan was of that checkout (`_scanned_root`); serve re-selects `map_scan_db` on every open without `--db`.
+
+The Impact view (`ui/96-crud-impact.js`) walks a job or PROC to the data its programs change and takes a bare transaction id (`routeOption`), as `impact.py` does; `tests/workspace/floorplan/test_bug_hunt_1208.py` runs the page's walk in node against `impact_of`.

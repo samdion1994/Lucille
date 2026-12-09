@@ -737,21 +737,33 @@ def _symbols(file: ScanFile, links: Iterable[ScanLink]) -> list[list[Any]]:
 _SHORT_NAME = 48
 
 
-def _route(link: ScanLink, on: ScanFile, words: _Words | None = None) -> dict[str, Any]:
+def _route(
+    link: ScanLink,
+    on: ScanFile,
+    words: _Words | None = None,
+    defined_in: ScanFile | None = None,
+) -> dict[str, Any]:
     tran = link.source_name
     about = words.about(on.path) if words and on.kind == "program" else ""
     named = about if about and len(about) <= _SHORT_NAME else ""
-    return {
+    # ``l`` is a line of ``f``: the definition's line only when the route
+    # sits on the member defining it; on the program, its top. ``def``
+    # points at the DEFINE TRANSACTION.
+    own = defined_in is None or defined_in.path == on.path
+    route: dict[str, Any] = {
         "f": on.path,
         "m": "TRAN",
         "p": tran,
-        "l": link.line or 0,
+        "l": (link.line or 0) if own else 1,
         "h": link.target_name,
         "name": f"{named} ({tran})" if named else f"Transaction {tran}",
         "d": f"CICS transaction {tran} starts program {link.target_name}"
         + (f": {about}." if about else "."),
         "auto": not about,
     }
+    if not own and defined_in is not None:
+        route["def"] = {"f": defined_in.path, "l": link.line or 0}
+    return route
 
 
 def _routes(builder: _Builder, words: _Words | None = None) -> list[dict[str, Any]]:
@@ -768,7 +780,7 @@ def _routes(builder: _Builder, words: _Words | None = None) -> list[dict[str, An
         if source.kind != "csd" and link.source_kind != "transaction":
             continue
         target = builder.by_id.get(link.target_id) if link.target_id else None
-        route = _route(link, target or source, words)
+        route = _route(link, target or source, words, source)
         (csd if source.kind == "csd" else jobs).append(route)
     seen = {(r["p"], r["h"]) for r in csd}
     for route in jobs:

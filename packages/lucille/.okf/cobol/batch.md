@@ -468,3 +468,17 @@ Backs `lu cobol analyze --tree` (`--analyzer`, `--clones`, `--min-clone-members`
   `warn_dropped_debug_lines`
 * [cli.md](cli.md) — `batch` and `scan` subcommands
 * [history](history/batch.md) — archived dated notes
+
+## Facts cache and listing stamps
+
+`_facts_cache.py` keys a copybook folder by its listing, not the folder's
+mtime alone, and leaves out what lucille writes into that folder (the scan
+database and SQLite's files, pickles, lock and temporary files; a
+`COPY "X.json"` member still counts). A listing is memoised by the folder's
+mtime, so one validation pass lists a shared folder once. The cache key
+includes `LUCILLE_COPYBOOK_ORDER` (nearest or configured order):
+a checkout whose copybooks sit in its root (`--copybook-path=.`) no longer
+looks changed after every scan, while a new member there still does. Cached
+results pickled under Python 3.13 (`pathlib._local` paths) load again.
+
+A facts-cache directory stamp leaves out only the scan's default database (`_GENERATED_ENTRY`: `lucille-connections.db`, its `-journal`/`-wal`/`-shm` and its `<db>.<random>.tmp`; the cache's own temporaries are hidden `.lucille-*.tmp`); any other name, `COPY "R.db"`, `COPY "R.tmp"` or `COPY "tmp1.tmp"` included, can be a member and counts. A database named otherwise with `--db` costs cache hits, never a stale result.

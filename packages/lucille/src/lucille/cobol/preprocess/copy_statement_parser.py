@@ -14,6 +14,7 @@ Properly handles:
 
 import bisect
 import re
+from collections.abc import Mapping
 
 from lucille.core.lines import split_source_lines
 
@@ -22,6 +23,7 @@ from .._source_text.columns import indicator, is_fixed_debug_line
 from .._source_text.normalize import (
     ALL_COMMENT_INDICATORS,
     expand_source_tabs,
+    preprocess_conditional_compilation,
 )
 from .._source_text.source_format import detect_fixed_format
 from ..lexer import mask_comment_entries
@@ -484,7 +486,16 @@ def _exec_sql_start(source: str, end: int) -> int | None:
 #: and stepping one character at a time used to make it quadratic in the
 #: length of a whitespace run.
 _COPY_WORD_RE = re.compile(r"(?<![\w-])COPY(?![\w-])", re.IGNORECASE)
-_SCAN_CANDIDATE_RE = re.compile(r"[\"']|\*>|" + _COPY_WORD_RE.pattern, re.IGNORECASE)
+#: Panvalet ``++INCLUDE member`` and Librarian ``-INC member``: the first
+#: word of their line, copying a member as COPY does (no period needed).
+_LIBRARIAN_RE = re.compile(
+    r"(?:(?<=\n)|^)[ \t]*(\+\+INCLUDE|-INC)[ \t]+([A-Z0-9@#$_-]+)[ \t]*\.?[ \t]*"
+    r"(?=\r?\n|\r|$)",
+    re.IGNORECASE,
+)
+_SCAN_CANDIDATE_RE = re.compile(
+    r"[\"']|\*>|\+\+INCLUDE|-INC\b|" + _COPY_WORD_RE.pattern, re.IGNORECASE
+)
 _SCAN_CANDIDATE_SQL_RE = re.compile(
     _SCAN_CANDIDATE_RE.pattern + r"|(?<![\w-])INCLUDE(?![\w-])", re.IGNORECASE
 )
@@ -768,11 +779,8 @@ class CopyStatementLexer:
                 self._skip_to_candidate(candidates, self.pos)
                 continue
 
-            # 1b. A `*>` inline comment (outside a literal) runs to end of
-            # line: a COPY mentioned there is prose, not a statement.
-            if char == "*" and self._peek(1) == ">":
-                newline = self.source.find("\n", self.pos)
-                self.pos = self.length if newline == -1 else newline
+            # 1b. A `*>` inline comment, or 1c. ++INCLUDE / -INC
+            if self._took_comment_or_librarian(char, statements, newline_positions):
                 self._skip_to_candidate(candidates, self.pos)
                 continue
 
@@ -917,6 +925,51 @@ class CopyStatementLexer:
 
         return statements
 
+    def _took_comment_or_librarian(
+        self,
+        char: str,
+        statements: list[CopyStatement],
+        newline_positions: list[int],
+    ) -> bool:
+        """Move past a ``*>`` inline comment or a ``++INCLUDE`` / ``-INC``
+        statement (appended to *statements*) at the current position.
+
+        A `*>` comment (outside a literal) runs to end of line: a COPY
+        mentioned there is prose, not a statement.  ``++INCLUDE member`` and
+        ``-INC member`` count only as the first word of their line.
+        """
+        if char == "*" and self._peek(1) == ">":
+            newline = self.source.find("\n", self.pos)
+            self.pos = self.length if newline == -1 else newline
+            return True
+        if char in "+-":
+            librarian = self._librarian_statement(newline_positions)
+            if librarian is not None:
+                statements.append(librarian)
+                return True
+        return False
+
+    def _librarian_statement(
+        self, newline_positions: list[int]
+    ) -> CopyStatement | None:
+        """The ``++INCLUDE member`` / ``-INC member`` statement at the
+        current position (moved past it), or None (position unchanged)."""
+        line_start = self.source.rfind("\n", 0, self.pos) + 1
+        if self.source[line_start : self.pos].strip():
+            return None
+        found = _LIBRARIAN_RE.match(self.source, line_start)
+        if found is None or found.start(1) != self.pos:
+            return None
+        self.pos = found.end()
+        line_num, col_num = self._line_col_of(found.start(1), newline_positions)
+        return CopyStatement(
+            member_name=found.group(2).upper(),
+            source_location=(self.source_file, line_num, col_num),
+            original_text=self.source[found.start(1) : found.end()],
+            start_index=found.start(1),
+            end_index=found.end(),
+        )
+
     def _parse_replacing_clauses(
         self, replacing_clauses: list[ReplacingClause]
     ) -> bool:
@@ -980,11 +1033,16 @@ class CopyStatementLexer:
         return bisect.bisect_right(newline_positions, index) + 1
 
 
+_CONDITIONAL_DIRECTIVE = re.compile(r">>\s*(?:IF|EVALUATE)\b", re.IGNORECASE)
+
+
 def extract_copy_statements(
     source_code: str,
     source_file: str = "<main>",
     warnings: list[str] | None = None,
     sql_include: bool = False,
+    active_only: bool = False,
+    defined_symbols: Mapping[str, str] | None = None,
 ) -> list[CopyStatement]:
     """
     Extract all COPY statements from COBOL source code using a robust shallow lexer.
@@ -1004,10 +1062,26 @@ def extract_copy_statements(
         sql_include: Also return each ``EXEC SQL INCLUDE member END-EXEC`` as
             a :class:`CopyStatement` with ``sql_include=True`` -- the same
             members the copybook expander inlines. Off by default.
+        active_only: Leave out a COPY that an inactive ``>>IF`` /
+            ``>>EVALUATE`` branch guards, as the parse does. Off by
+            default: the copybook expander has already applied its own
+            symbols.
+        defined_symbols: With *active_only*, the symbols defined outside
+            the source (``define`` in ``lucille.toml``, ``--define``).
 
     Returns:
         List of CopyStatement objects representing each COPY statement found
     """
+    if active_only and _CONDITIONAL_DIRECTIVE.search(source_code):
+        ended = source_code.endswith("\n")
+        source_code = preprocess_conditional_compilation(
+            source_code,
+            dict(defined_symbols or {}) or None,
+            [],
+            keep_source_format_directives=True,
+        )
+        if ended and not source_code.endswith("\n"):
+            source_code += "\n"
     # Step 1: Remove comment lines FIRST
     source_without_comments = remove_comment_lines(source_code)
 

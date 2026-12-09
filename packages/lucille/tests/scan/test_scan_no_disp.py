@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from lucille.jcl import api as jcl_api
@@ -161,7 +162,7 @@ def test_expanded_proc_inherits_disp_and_standalone_proc_defaults(
     )
     db = tmp_path / "scan.db"
     scan_repository(tmp_path, db)
-    with sqlite3.connect(db) as con:
+    with closing(sqlite3.connect(db)) as con:
         rows = con.execute(
             "SELECT source_name, type, target_name, detail_json "
             "FROM connections WHERE type IN ('creates_dataset', 'depends_on_dataset')"
@@ -225,7 +226,7 @@ def test_derived_cobol_dataset_rows_copy_disp_and_disp_defaulted(
     )
     db = tmp_path / "scan.db"
     scan_repository(tmp_path, db)
-    with sqlite3.connect(db) as con:
+    with closing(sqlite3.connect(db)) as con:
         rows = con.execute(
             "SELECT type, target_name, detail_json FROM connections "
             "WHERE type IN ('COBOL_DATASET_READS', 'COBOL_DATASET_WRITES')"

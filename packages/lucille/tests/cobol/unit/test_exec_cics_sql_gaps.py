@@ -130,17 +130,17 @@ class TestExecSqlSplitRelationalOperators:
 
     def test_greater_or_equal(self):
         text = self._sql_text(">=")
-        assert ">=:WS-ID" in text
+        assert ">= :WS-ID" in text
         assert "> =" not in text
 
     def test_less_or_equal(self):
         text = self._sql_text("<=")
-        assert "<=:WS-ID" in text
+        assert "<= :WS-ID" in text
         assert "< =" not in text
 
     def test_not_equal(self):
         text = self._sql_text("<>")
-        assert "<>:WS-ID" in text
+        assert "<> :WS-ID" in text
         assert "< >" not in text
 
     def test_unrelated_greater_and_equal_not_fused(self):

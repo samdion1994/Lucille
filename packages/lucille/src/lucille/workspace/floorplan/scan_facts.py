@@ -227,6 +227,14 @@ class ScanFacts:
 
     # ---- names ----
 
+    def name_of_path(self, path: str) -> str | None:
+        """The name the scan files the member at *path* under (its
+        PROGRAM-ID, which may differ from the file name), else None."""
+        row = self.con.execute(
+            "SELECT name FROM files WHERE path = ?", (path.replace("\\", "/"),)
+        ).fetchone()
+        return str(row[0]) if row and row[0] else None
+
     def names(self) -> Names:
         """Every name the scan has (members, targets, sources, GDG bases),
         and those only ever met as IBM or vendor programs (``SORT``)."""

@@ -424,6 +424,28 @@ def analyze_dataset_lifecycle(
     return lifecycle
 
 
+def step_paths(job: Job) -> dict[int, _Path]:
+    """The ``IF``/``COND`` branch path of every step of *job*, by its
+    position in :func:`~lucille.jcl.model.iter_execution_steps`: the same
+    path its :class:`DatasetEvent` objects carry, known also for a step
+    that records no event (an IDCAMS step with only SYSIN and SYSPRINT)."""
+    orders = {id(step): i for i, step in enumerate(iter_execution_steps(job.steps))}
+    found: dict[int, _Path] = {}
+
+    def walk(items: Sequence[object], path: _Path) -> None:
+        for item in items:
+            if isinstance(item, ConditionalBlock):
+                walk(item.then_steps, path + ((id(item), True),))
+                walk(item.else_steps, path + ((id(item), False),))
+            elif isinstance(item, Step) and id(item) in orders:
+                bypassable = _cond_may_bypass(item)
+                step_path = path + ((id(item), True),) if bypassable else path
+                found[orders[id(item)]] = step_path
+
+    walk(job.steps, ())
+    return found
+
+
 #: Catalog state of one dataset as the steps run: the event that cataloged it
 #: (None while it is not known to be cataloged by this job) and the event that
 #: last deleted / uncataloged it.  A state, not a count: a delete of a

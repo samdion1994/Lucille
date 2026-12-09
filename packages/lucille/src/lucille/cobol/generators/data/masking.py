@@ -42,12 +42,27 @@ _PSEUDONYMIZED = frozenset({PiiCategory.PAYMENT_CARD})
 _MASK_KEY = os.environ.get("LUCILLE_MASK_KEY", "").encode() or secrets.token_bytes(32)
 
 
+def set_mask_key(key: bytes) -> None:
+    """Use *key* for the stand-ins (``lu testdata`` derives one from its
+    seed, so the same seed writes the same masked files), unless
+    LUCILLE_MASK_KEY names one."""
+    global _MASK_KEY
+    if not os.environ.get("LUCILLE_MASK_KEY"):
+        _MASK_KEY = key
+
+
 def _pseudonym(value: str, width: int) -> str:
-    """*width* digits standing for *value*: the same for the same value."""
+    """*width* digits standing for *value*: the same for the same value.
+    A number is the same card with or without its leading zeros (a PIC
+    9(16) field decodes 0004111... as 4111..., a PIC X(16) one keeps them),
+    so they are not part of what is hashed."""
+    plain = value.strip()
+    if plain.isdigit():
+        plain = plain.lstrip("0") or "0"
     digits = ""
     counter = 0
     while len(digits) < width:
-        mac = hmac.new(_MASK_KEY, f"{counter}:{value.strip()}".encode(), hashlib.sha256)
+        mac = hmac.new(_MASK_KEY, f"{counter}:{plain}".encode(), hashlib.sha256)
         digits += str(int.from_bytes(mac.digest(), "big"))
         counter += 1
     return digits[:width]

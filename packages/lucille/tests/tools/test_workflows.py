@@ -62,6 +62,20 @@ def test_release_please_is_wired() -> None:
     assert changelog.is_file()
 
 
+def test_release_jobs_read_the_package_path_outputs() -> None:
+    # 2026-12-08 hunt: the action prefixes outputs with the package path, so
+    # `outputs.release_created` was never set and no release built anything.
+    workflow = (WORKFLOWS / "release-please.yml").read_text(encoding="utf-8")
+    config = json.loads((REPO / "release-please-config.json").read_text())
+    for path in config["packages"]:
+        if path == ".":
+            continue
+        assert f"outputs['{path}--release_created']" in workflow
+        assert f"outputs['{path}--tag_name']" in workflow
+    assert "steps.release.outputs.release_created" not in workflow
+    assert "steps.release.outputs.tag_name" not in workflow
+
+
 def test_the_portability_workflow_covers_the_declared_platforms() -> None:
     # #64: Windows, macOS and the newest declared Python, on manual dispatch.
     workflow = (WORKFLOWS / "portability.yml").read_text(encoding="utf-8")

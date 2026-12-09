@@ -26,13 +26,16 @@ The database is found as ``lu docs`` finds it. A folder holding a
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
 import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from lucille.cobol import api as cobol_api
 from lucille.scan import api as scan_api
 from lucille.workspace.testdata import build as build_module
 from lucille.workspace.testdata import plan as plan_module
@@ -98,7 +101,8 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     parser.add_argument(
         "--mask",
         action="store_true",
-        help="mask non-key PII fields (SSN, card numbers, emails, DOB, names, ...)",
+        help="mask non-key PII fields (SSN, card numbers, emails, DOB, names, ...); "
+        "card numbers get stand-ins keyed by --seed (or LUCILLE_MASK_KEY)",
     )
     parser.add_argument(
         "--encoding",
@@ -356,7 +360,9 @@ def write(out: Path, result: build_module.Result, rep: dict[str, Any]) -> None:
     """The files, then ``testdata.json`` last: the old one goes first, so a
     run that stops part way leaves no manifest that vouches for files it
     did not finish (``lu mock screens`` trusts what the manifest says)."""
+    earlier = _earlier_files(out)
     (out / MANIFEST).unlink(missing_ok=True)
+    _remove_earlier(out, earlier, {file_name(t.layout) for t in result.tables})
     (out / "readable").mkdir(parents=True, exist_ok=True)
     for table in result.tables:
         name = file_name(table.layout)
@@ -368,6 +374,38 @@ def write(out: Path, result: build_module.Result, rep: dict[str, Any]) -> None:
     (out / MANIFEST).write_text(
         json.dumps(manifest(rep), indent=2) + "\n", encoding="utf-8", newline="\n"
     )
+
+
+#: The file names ``lu testdata`` writes: a dataset name (``A.B.C``).
+_DATASET_FILE = re.compile(r"[A-Z0-9@#$][A-Z0-9@#$.\-]{0,43}", re.IGNORECASE)
+
+
+def _earlier_files(out: Path) -> list[str]:
+    """The data files an earlier run's ``testdata.json`` (version 1) lists:
+    only names this command writes (a dataset name, no folder)."""
+    try:
+        old = json.loads((out / MANIFEST).read_text(encoding="utf-8"))
+        if old.get("version") != 1:
+            return []
+        names = [str(e["file"]) for e in old.get("files", [])]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return []
+    return [n for n in names if _DATASET_FILE.fullmatch(n) and Path(n).name == n]
+
+
+def _remove_earlier(out: Path, earlier: list[str], keep: set[str]) -> None:
+    """The files an earlier run listed (*earlier*, read before its manifest
+    went) that this run does not write: left in place they would read as
+    this run's. Nothing else in *out* is touched, and nothing through a
+    ``readable`` folder that is a link out of it."""
+    readable = out / "readable"
+    inside = readable.is_dir() and not readable.is_symlink()
+    for name in earlier:
+        if name in keep:
+            continue
+        (out / name).unlink(missing_ok=True)
+        if inside:
+            (readable / f"{name}.csv").unlink(missing_ok=True)
 
 
 def manifest(rep: dict[str, Any]) -> dict[str, Any]:
@@ -439,6 +477,11 @@ def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     else:
         root = None
     plan = plan_module.load(con, root)
+    if args.mask:
+        # the same seed writes the same masked files (card stand-ins too)
+        cobol_api.set_mask_key(
+            hashlib.sha256(f"lu testdata {args.seed}".encode()).digest()
+        )
     result = build_module.build(
         plan,
         args.rows,

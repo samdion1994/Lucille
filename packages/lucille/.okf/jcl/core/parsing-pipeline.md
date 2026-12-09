@@ -103,3 +103,15 @@ exploded = lucille.jcl.explode_job(job)  # stage 7 (call separately)
 [1] [core/data-model.md](data-model.md) — the Job object this pipeline produces
 [2] [advanced/proc-expansion.md](../advanced/proc-expansion.md) — stage 7 detail
 [3] [advanced/validation.md](../advanced/validation.md) — stage 6 detail
+
+## Utility outputs coded OLD or SHR
+
+`utility_outputs.py` reads IEBCOPY OUTDD, ICETOOL/SYNCTOOL `TO()`, IEBUPDTE
+SYSUT2 and ADRDSSU OUTDDNAME as writes whatever their DISP (OLD and SHR
+included); comment statements and quoted literals (`HEADER('TO(X)')`) are
+removed before it looks. `program_profiles/idcams.py` keeps each control-card use of a
+dataset apart, and PRINT / VERIFY INFILE/INDATASET are reads.
+
+`utility_outputs` blanks quoted literals and comments in one pass (`_LITERAL_OR_COMMENT`), so `HEADER('/*')` opens no comment and the statements after it still count.
+
+`step_paths(job)` gives every step's IF/COND branch path by execution position, the same path its events carry, also for a step that records no event.
