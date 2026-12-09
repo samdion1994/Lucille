@@ -1120,3 +1120,5 @@ CodeRabbit on PR 140 (2026-12-09): 88-level THRU ranges: quoted operands are alw
 CodeRabbit on PR 140, second review (2026-12-09): `fields.condition_values_exhaustive` is False for a quoted THRU range, whatever it expands to, since its inside depends on the collating sequence; `IF NOT` over such a condition is then left unmodelled rather than `not_in_set` over the listed values.
 
 CodeRabbit on PR 140, third review (2026-12-09): `expand_condition_values` and `condition_values_exhaustive` take the condition's `value_kinds` (`kinds=`): the parser drops a quoted literal's delimiters, so a `"string"` kind marks a text range (parsed `'01.0' THRU '02.0'` gives its endpoints only, never 1.1 to 1.9). `offsets`, `fields` and `ProgramLayoutIndex` pass them.
+
+CodeRabbit on PR 140, fourth review (2026-12-09): A hex THRU range (`X'4141' THRU X'4144'`) keeps its bytes: `expand_condition_values` gives its end points as `LiteralCell`s (no values inside, as before), so an EBCDIC record writes them verbatim instead of re-encoding `AB`/`AC` text; a text range still expands as text.

@@ -658,3 +658,5 @@ CodeRabbit on PR 140 (2026-12-09): Regression tests for the CodeRabbit review of
 CodeRabbit on PR 140, second review (2026-12-09): Second-review regression tests are in tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py (GLOBAL names in contained programs, quoted THRU never exhaustive, per-file lint copybook order).
 
 CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests are in tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py.
+
+CodeRabbit on PR 140, fourth review (2026-12-09): Fourth-review regression tests are in tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py.

@@ -395,6 +395,9 @@ _GLOB_WALK = 20_000
 #: The largest ``--files-from`` list read to check its lines (bytes).
 _LIST_FILE_MAX = 1 << 20
 
+#: The most seconds the glob checks of one command may take.
+_GLOB_SECONDS = 10.0
+
 
 def _check_indirect_paths(args: list[str], root: Path) -> None:
     """Paths an argument names without spelling them: the lines of a
@@ -404,24 +407,28 @@ def _check_indirect_paths(args: list[str], root: Path) -> None:
         name, _, inline = arg.partition("=")
         if _is_list_option(name):
             value = inline or (args[index + 1] if index + 1 < len(args) else "")
-            listed = root / value
-            if value and value != "-" and listed.is_file():
-                if listed.stat().st_size > _LIST_FILE_MAX:
-                    raise ToolError(
-                        f"{value} is larger than {_LIST_FILE_MAX} bytes; "
-                        "list fewer files"
-                    )
-                for line in listed.read_text("utf-8", errors="replace").splitlines():
-                    entry = line.strip()
-                    if entry and not entry.startswith("#") and _outside(entry, root):
-                        raise ToolError(
-                            f"{value} lists {entry!r}, outside the workspace root"
-                        )
+            if value and value != "-" and (root / value).is_file():
+                _check_list_file(value, root)
         pattern = inline if arg.startswith("-") else arg
         if any(ch in pattern for ch in "*?["):
             # an absolute pattern too: one inside the root can still lead
             # out through a link
             _check_glob(pattern, root)
+
+
+def _check_list_file(value: str, root: Path) -> None:
+    """Refuse the ``--files-from`` list *value* when it is too large or
+    names a path outside *root*; the size is checked on the bytes read."""
+    with (root / value).open("rb") as handle:
+        data = handle.read(_LIST_FILE_MAX + 1)
+    if len(data) > _LIST_FILE_MAX:
+        raise ToolError(
+            f"{value} is larger than {_LIST_FILE_MAX} bytes; list fewer files"
+        )
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        entry = line.strip()
+        if entry and not entry.startswith("#") and _outside(entry, root):
+            raise ToolError(f"{value} lists {entry!r}, outside the workspace root")
 
 
 def _rooted_ask(argv: list[str], path: str) -> list[str]:
@@ -452,12 +459,15 @@ def _check_glob(pattern: str, root: Path) -> None:
     root), which follows a linked folder on the way down where
     ``Path.glob`` does not: every match the child reads is checked."""
     import glob
+    import time
 
+    deadline = time.monotonic() + _GLOB_SECONDS
     try:
         if "**" in pattern:
-            _check_walk(pattern, root)
+            _check_walk(pattern, root, deadline)
         found = glob.iglob(pattern, root_dir=root, recursive=True)
         for count, match in enumerate(root / name for name in found):
+            _check_deadline(pattern, deadline)
             if count >= _GLOB_CHECKS:
                 # every match the command would read must be checked
                 raise ToolError(
@@ -473,10 +483,22 @@ def _check_glob(pattern: str, root: Path) -> None:
         logger.debug("cannot expand %r", pattern, exc_info=True)
 
 
-def _check_walk(pattern: str, root: Path) -> None:
+def _check_deadline(pattern: str, deadline: float) -> None:
+    import time
+
+    if time.monotonic() > deadline:
+        raise ToolError(
+            f"{pattern!r} took more than {_GLOB_SECONDS:g} seconds to check; "
+            "narrow the pattern"
+        )
+
+
+def _check_walk(pattern: str, root: Path, deadline: float) -> None:
     """Refuse a recursive *pattern* whose ``**`` would lead through more than
     :data:`_GLOB_WALK` folders (links followed, as ``glob`` follows them),
-    counted before any match is waited for."""
+    counted before any match is waited for. Hidden folders below the
+    pattern's literal start are left out, as ``glob``'s ``**`` leaves them
+    out; one the pattern names itself is still walked."""
     # the walk starts at the pattern's folders before its first wildcard
     literal: list[str] = []
     for part in Path(pattern).parts:
@@ -485,8 +507,10 @@ def _check_walk(pattern: str, root: Path) -> None:
         literal.append(part)
     base = root.joinpath(*literal)  # an absolute pattern keeps its own start
     seen = 0
-    for _folder, _dirs, _files in os.walk(base, followlinks=True):
+    for _folder, dirs, _files in os.walk(base, followlinks=True):
+        dirs[:] = [name for name in dirs if not name.startswith(".")]
         seen += 1
+        _check_deadline(pattern, deadline)
         if seen > _GLOB_WALK:
             raise ToolError(
                 f"{pattern!r} leads through more than {_GLOB_WALK} folders; "

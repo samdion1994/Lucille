@@ -472,3 +472,24 @@ def test_cobol_copybook_order_leaves_pl1_includes_nearest(tmp_path: Path) -> Non
         " WHERE c.type = 'includes'"
     )
     assert _rows(db, edge) == [("z/cpy/REC.inc",)]
+
+
+def test_pl1_include_is_not_matched_to_an_external_cobol_member(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit on PR 140 (fourth review): a PL/I ``%INCLUDE`` no scanned
+    file answers stays unresolved instead of taking a ``.dcl`` member from a
+    configured COBOL copybook folder."""
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "REC.dcl").write_text("       01  REC PIC X(4).\n")
+    root = tmp_path / "checkout"
+    (root / "src").mkdir(parents=True)
+    (root / "lucille.toml").write_text(
+        '[cobol.project]\ncopybook_path = ["../shared"]\n'
+    )
+    (root / "src" / "P.pli").write_text(
+        " P: PROC OPTIONS(MAIN);\n %INCLUDE REC;\n END P;\n"
+    )
+    db = _scan(root, results=False)
+    rows = _rows(db, "SELECT resolution FROM connections WHERE type='includes'")
+    assert rows and "external" not in {row[0] for row in rows}, rows

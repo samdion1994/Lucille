@@ -669,3 +669,5 @@ CodeRabbit on PR 140 (2026-12-09): `run_command`: an `ask` that names no `--root
 CodeRabbit on PR 140, second review (2026-12-09): `run_command` checks a `--glob` pattern by expanding it as the command does (`glob.iglob(..., root_dir=root, recursive=True)`, which follows a linked folder), so a recursive pattern through a link out of the root is refused.
 
 CodeRabbit on PR 140, third review (2026-12-09): `run_command` also checks an absolute glob inside the root match by match; a `**` pattern is refused when its walk (links followed) passes `_GLOB_WALK` folders before it is expanded; a `--files-from` list over `_LIST_FILE_MAX` bytes is refused unread.
+
+CodeRabbit on PR 140, fourth review (2026-12-09): `run_command`'s `**` walk leaves out hidden folders below the pattern's literal start (as glob's `**` does); a hidden folder the pattern names is still walked. The glob checks of one command stop after `_GLOB_SECONDS`, and a `--files-from` list is checked on the bytes read (at most `_LIST_FILE_MAX` + 1). Known limit: the child expands the glob and reads the list again, so a link created between the check and the run is not seen.

@@ -265,3 +265,21 @@ def test_a_globbed_file_still_finds_its_own_copybook_folder(
     assert args.copybook_path == []
     order = _own_copybook_order(args, "apps/aaa/cbl/P.cbl")
     assert order == [str(tmp_path / "apps" / "aaa" / "cpy")]
+
+
+def test_hex_thru_range_keeps_its_bytes() -> None:
+    """CodeRabbit on PR 140 (fourth review): ``X'4141' THRU X'4144'`` names
+    bytes, so the end point and the values inside stay hex cells instead of
+    turning into text an EBCDIC record would re-encode (end points only,
+    as a hex range gave before)."""
+    from lucille.cobol.layout.fields import LiteralCell
+
+    values = expand_condition_values(["X'4141'", "THROUGH:X'4144'"], 2)
+    assert all(isinstance(value, LiteralCell) for value in values)
+    assert [value.data for value in values if isinstance(value, LiteralCell)] == [
+        b"AA",
+        b"AD",
+    ]
+    # a text range still expands as text
+    text = expand_condition_values(["'AA'", "THROUGH:'AD'"], 2)
+    assert not any(isinstance(value, LiteralCell) for value in text)

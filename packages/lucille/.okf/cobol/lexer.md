@@ -587,3 +587,5 @@ CodeRabbit on PR 140 (2026-12-09): Declared-verb retyping (a data item named lik
 CodeRabbit on PR 140, second review (2026-12-09): A legacy-verb data name declared in a GLOBAL record (an 01/77 entry coded GLOBAL and its subordinates) stays a data name in the programs that unit contains (`_declared_in` returns the GLOBAL names; units close at `END PROGRAM`, `_ends_in`); a sibling program and a non-GLOBAL name stay isolated.
 
 CodeRabbit on PR 140, third review (2026-12-09): `END PROGRAM` counts only as two IDENTIFIER words (a `DISPLAY 'END' 'PROGRAM'` ends nothing), and a record under an FD/SD coded GLOBAL is global (`_GlobalRecords`, cleared at the next FD/SD or section).
+
+CodeRabbit on PR 140, fourth review (2026-12-09): Legacy-verb retyping splits program units at an IDENTIFICATION DIVISION or at a PROGRAM-ID / FUNCTION-ID with no header before it (`_unit_starts`); a PROGRAM-ID right after its header stays in that unit.

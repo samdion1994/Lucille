@@ -706,6 +706,13 @@ _FILE_SCOPE_TYPES = frozenset(
 )
 
 
+def _is_unit_id(token: Token) -> bool:
+    """A PROGRAM-ID or FUNCTION-ID paragraph header word."""
+    if token.type == TokenType.PROGRAM_ID:
+        return True
+    return token.type == TokenType.IDENTIFIER and token.value.upper() == "FUNCTION-ID"
+
+
 class _GlobalRecords:
     """The data names of GLOBAL records, collected entry by entry for
     :meth:`CobolLexer._declared_in`."""
@@ -2118,11 +2125,7 @@ class CobolLexer:
         # each program unit (from its IDENTIFICATION DIVISION) on its own: a
         # word one program declares stays a verb in the next, unless the
         # next is contained in it and the name is GLOBAL there
-        starts = [
-            i
-            for i, token in enumerate(tokens)
-            if token.type == TokenType.IDENTIFICATION_DIVISION
-        ]
+        starts = self._unit_starts()
         bounds = [0, *(i for i in starts if i), len(tokens)]
         enclosing: list[set[str]] = []  # GLOBAL names of the open programs
         for begin, end in itertools.pairwise(bounds):
@@ -2130,6 +2133,29 @@ class CobolLexer:
             self._retype_declared_in(begin, end, declared.union(*enclosing))
             enclosing.append(global_names)
             del enclosing[max(0, len(enclosing) - self._ends_in(begin, end)) :]
+
+    def _unit_starts(self) -> list[int]:
+        """Where each program unit starts: its IDENTIFICATION DIVISION, or a
+        PROGRAM-ID / FUNCTION-ID with no header before it (the header is
+        optional); a PROGRAM-ID right after its header stays in that unit."""
+        starts: list[int] = []
+        headed = False  # inside an IDENTIFICATION DIVISION header line
+        previous: TokenType | None = None
+        for i, token in enumerate(self.tokens):
+            kind = token.type
+            if kind in self._LAYOUT_TYPES:
+                continue
+            if kind == TokenType.IDENTIFICATION_DIVISION:
+                starts.append(i)
+                headed = True
+            elif _is_unit_id(token) and previous in (None, TokenType.PERIOD):
+                if not headed:
+                    starts.append(i)
+                headed = False
+            elif kind != TokenType.PERIOD and token.value.upper() != "DIVISION":
+                headed = False
+            previous = kind
+        return starts
 
     def _ends_in(self, begin: int, end: int) -> int:
         """How many ``END PROGRAM`` markers the tokens ``begin:end`` hold."""

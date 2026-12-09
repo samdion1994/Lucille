@@ -800,11 +800,14 @@ def _mark_external_copybooks(files: list[ScannedFile], dirs: list[str]) -> None:
     """An ``includes`` row no scanned copybook answers, whose member is in
     a configured folder outside the checkout, is ``external`` (with that
     member's path), not unresolved. ``COPY X OF LIB`` takes the member the
-    expander takes (`_ExternalMembers`)."""
+    expander takes (`_ExternalMembers`). COBOL rows only: a PL/I
+    ``%INCLUDE`` is not looked up in ``[cobol.project]`` folders."""
     if not dirs:
         return
     members = _ExternalMembers(dirs)
     for record in files:
+        if record.language != "cobol":
+            continue  # the configured folders are COBOL's copybook folders
         for row in record.connections:
             if row.type != INCLUDES or row.resolution not in (None, UNRESOLVED):
                 continue

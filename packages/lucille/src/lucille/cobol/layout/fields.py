@@ -599,36 +599,54 @@ def expand_condition_values(
             previous = cleaned
             quoted = text_at[index]
             continue
-        end = _strip_literal_quotes(match.group(1))
-        start = previous
-        text = quoted or text_at[index]
-        if (
-            start is not None
-            and not text
-            and _INTEGER_LITERAL_RE.match(start)
-            and _INTEGER_LITERAL_RE.match(end)
-        ):
-            low, high = int(start), int(end)
-            if low > high:
-                low, high = high, low
-            # Cap the expansion: the point is a representative domain,
-            # not an exhaustive enumeration of a six-digit range.
-            high = min(high, low + _MAX_RANGE_EXPANSION)
-            # Emit the closed interval, both endpoints included. Iterating
-            # from ``low`` rather than from ``start`` is what makes a
-            # descending ``VALUE 4 THRU 2`` yield 2 as well as 3 and 4;
-            # the ``dict.fromkeys`` dedup below drops the repeated
-            # endpoint that ``start`` already contributed.
-            values.extend(str(value) for value in range(low, high + 1))
-        elif end:
-            # endpoints first: the ones a boundary test wants
-            values.append(end)
-            if start is not None:
-                values.extend(_inner_range_values(start, end, text=text))
+        end = _range_end(match.group(1), width)
+        values.extend(_range_values(previous, end, text=quoted or text_at[index]))
         previous = end
         quoted = text_at[index]
     # Preserve first-seen order while removing duplicates.
     return _dedup_values(values)
+
+
+def _range_end(raw: str, width: int | None) -> str:
+    """A THRU range's end point: a hex literal's cell (its bytes kept), or
+    the literal's text."""
+    cell = hex_literal_cell(raw, width)
+    if cell is not None and not cell.text_runs:
+        return cell
+    return _strip_literal_quotes(raw)
+
+
+def _range_values(start: str | None, end: str, *, text: bool) -> list[str]:
+    """The values a ``start THRU end`` range adds (*start* was already
+    added): end point first, then the values inside."""
+    if isinstance(end, LiteralCell):
+        # a hex range keeps its bytes (X'4141' THRU X'4144' is no text) and
+        # gives its end points only, as before: the bytes inside are not
+        # read back as characters
+        return [end]
+    if (
+        start is not None
+        and not text
+        and _INTEGER_LITERAL_RE.match(start)
+        and _INTEGER_LITERAL_RE.match(end)
+    ):
+        low, high = int(start), int(end)
+        if low > high:
+            low, high = high, low
+        # Cap the expansion: the point is a representative domain,
+        # not an exhaustive enumeration of a six-digit range.
+        high = min(high, low + _MAX_RANGE_EXPANSION)
+        # Emit the closed interval, both endpoints included. Iterating
+        # from ``low`` rather than from ``start`` is what makes a
+        # descending ``VALUE 4 THRU 2`` yield 2 as well as 3 and 4;
+        # the dedup drops the repeated endpoint that ``start`` already
+        # contributed.
+        return [str(value) for value in range(low, high + 1)]
+    if not end:
+        return []
+    # endpoints first: the ones a boundary test wants
+    inside = _inner_range_values(start, end, text=text) if start is not None else []
+    return [end, *inside]
 
 
 _DECIMAL_LITERAL_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)$")

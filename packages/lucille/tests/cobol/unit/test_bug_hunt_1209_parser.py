@@ -232,3 +232,35 @@ def test_global_names_survive_literals_and_come_from_a_global_fd() -> None:
     assert chains == [TokenType.IDENTIFIER, TokenType.IDENTIFIER]
     commits = [t.type for t in tokens if t.value.upper() == "COMMIT"]
     assert commits == [TokenType.IDENTIFIER, TokenType.COMMIT]
+
+
+def test_headerless_program_units_keep_their_own_verb_words() -> None:
+    """CodeRabbit on PR 140 (fourth review): the IDENTIFICATION DIVISION
+    header is optional, so a bare ``PROGRAM-ID`` starts a unit too; one right
+    after its header stays in that unit."""
+    from lucille.cobol.lexer import TokenType, tokenize_cobol
+
+    source = (
+        "       PROGRAM-ID. P1.\n"
+        "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
+        "       01 R.\n          05 COMMIT PIC X.\n"
+        "       PROCEDURE DIVISION.\n           MOVE 'Y' TO COMMIT\n"
+        "           GOBACK.\n       END PROGRAM P1.\n"
+        "       PROGRAM-ID. P2.\n"
+        "       PROCEDURE DIVISION.\n           COMMIT.\n"
+        "           GOBACK.\n       END PROGRAM P2.\n"
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P3.\n"
+        "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
+        "       01 R.\n          05 COMMIT PIC X.\n"
+        "       PROCEDURE DIVISION.\n           MOVE 'Y' TO COMMIT\n"
+        "           GOBACK.\n       END PROGRAM P3.\n"
+    )
+    tokens = tokenize_cobol(source)
+    commits = [t.type for t in tokens if t.value.upper() == "COMMIT"]
+    assert commits == [
+        TokenType.IDENTIFIER,
+        TokenType.IDENTIFIER,
+        TokenType.COMMIT,
+        TokenType.IDENTIFIER,
+        TokenType.IDENTIFIER,
+    ]

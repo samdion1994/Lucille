@@ -375,3 +375,34 @@ def test_a_huge_files_from_list_is_refused_unread(
     (tmp_path / "list.txt").write_text("A.cbl\n" * 10)
     with pytest.raises(ToolError, match="larger than 10 bytes"):
         _tools(tmp_path).run_command(["cobol", "lint", "--files-from", "list.txt"])
+
+
+def test_the_glob_walk_skips_hidden_folders_glob_skips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (fourth review): ``**`` does not go into hidden
+    folders, so a large ``.git`` must not count against the walk; a hidden
+    folder the pattern names itself is still walked."""
+    from lucille.workspace.agent.tools import commands
+
+    monkeypatch.setattr(commands, "_GLOB_WALK", 20)
+    for n in range(40):
+        (tmp_path / ".git" / "objects" / f"{n:02x}").mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "A.cbl").write_text(PROGRAM)
+    _tools(tmp_path).run_command(["cobol", "lint", "--glob", "**/*.cbl"])
+    with pytest.raises(ToolError, match="more than 20 folders"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", ".git/**/*.cbl"])
+
+
+def test_the_glob_checks_have_a_time_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (fourth review): glob discovery in the server
+    had no time limit."""
+    from lucille.workspace.agent.tools import commands
+
+    monkeypatch.setattr(commands, "_GLOB_SECONDS", -1.0)
+    (tmp_path / "A.cbl").write_text(PROGRAM)
+    with pytest.raises(ToolError, match="seconds to check"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "**/*.cbl"])
