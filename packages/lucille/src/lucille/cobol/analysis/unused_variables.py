@@ -1488,7 +1488,9 @@ class UnusedVariableAnalyzer:
                         values.extend(
                             control
                             for control in rd_clauses.get("controls") or []
-                            if control
+                            # ``CONTROLS ARE FINAL x``: FINAL is the report-
+                            # level break, not a data name.
+                            if control and str(control).upper() != "FINAL"
                         )
                     if values:
                         found.append((node, values))

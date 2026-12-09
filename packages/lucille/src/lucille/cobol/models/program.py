@@ -7,6 +7,7 @@ JSON serialization support.
 """
 
 import json
+import re
 from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 from .._version import __version__
@@ -474,6 +475,39 @@ class CobolProgram(ASTNode):
             for entry in repository.get("functions") or []
             if isinstance(entry, dict) and entry.get("name")
         ]
+
+    def user_function_calls(self) -> list[tuple[str, int | None]]:
+        """``(called name, line)`` for each statement of this unit that
+        invokes a user-defined function its REPOSITORY declares.
+
+        A separately compiled function (``FUNCTION-ID``) is a dependency the
+        same as a CALL; the called name is the declaration's ``AS`` literal
+        when it has one. ``FUNCTION NAME(...)`` and the bare ``NAME(...)``
+        the REPOSITORY allows are both found.
+        """
+        repository = self.repository() or {}
+        declared: dict[str, str] = {}
+        for entry in repository.get("functions") or []:
+            if isinstance(entry, dict) and entry.get("name"):
+                name = str(entry["name"]).upper()
+                declared[name] = str(entry.get("external_name") or name).upper()
+        if not declared:
+            return []
+        names = "|".join(re.escape(name) for name in sorted(declared, key=len)[::-1])
+        pattern = re.compile(
+            rf"(?<![A-Z0-9-])(?:FUNCTION\s+({names})(?![A-Z0-9-])|({names})\s*\()"
+        )
+        found: list[tuple[str, int | None]] = []
+        seen: set[tuple[str, int | None]] = set()
+        for statement in self.get_all_statements():
+            text = json.dumps(statement.to_dict()).upper()
+            line = statement.location.line if statement.location else None
+            for match in pattern.finditer(text):
+                key = (declared[match.group(1) or match.group(2)], line)
+                if key not in seen:
+                    seen.add(key)
+                    found.append(key)
+        return found
 
     def get_data_items(self) -> list["CobolDataItem"]:
         """Get all data items defined in the program."""

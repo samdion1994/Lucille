@@ -497,6 +497,10 @@ def _ast_connections(
     rows = _entry_connections(ast, units, names)
     for node in ast.find_all_by_type("CallStatement"):
         rows.extend(_call_connections(node, units))
+    for unit in ast.program_units():
+        for name, line in unit.user_function_calls():
+            mapped = units.line_map(line)
+            rows.extend(_static_call(units.at(mapped).name, name, mapped))
     _mark_wrappers(rows, wrappers)
     cobol_data.add_mq_detail(rows)
     cics_nodes = list(ast.find_all_by_type("ExecCicsStatement"))

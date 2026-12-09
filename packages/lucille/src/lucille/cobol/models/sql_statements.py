@@ -39,6 +39,10 @@ _SQL_ASSIGNMENT_RE = re.compile(r"\s*(?:SET|VALUES)\b", re.IGNORECASE)
 _SQL_INTO_TABLE_RE = re.compile(r"INTO\s+" + _SQL_TABLE_NAME, re.IGNORECASE)
 _SQL_UPDATE_TABLE_RE = re.compile(r"UPDATE\s+" + _SQL_TABLE_NAME, re.IGNORECASE)
 # ``TRUNCATE [TABLE] name [DROP|REUSE STORAGE] ... [IMMEDIATE]`` (DB2 for z/OS).
+_SQL_LOCK_TABLE_RE = re.compile(r"^LOCK\s+TABLE\s+" + _SQL_TABLE_NAME, re.IGNORECASE)
+# ``SET :hv = ...`` / ``SET (:a, :b) = ...``: not SET CONNECTION, SET
+# CURRENT ... (special registers), which stay UNKNOWN.
+_SQL_SET_HOST_RE = re.compile(r"^SET\s+\(?\s*:", re.IGNORECASE)
 _SQL_TRUNCATE_TABLE_RE = re.compile(
     r"^TRUNCATE\s+(?:TABLE\s+)?" + _SQL_TABLE_NAME, re.IGNORECASE
 )
@@ -837,6 +841,10 @@ class SQLStatementType:
     EXECUTE: ClassVar[str] = "EXECUTE"
     INCLUDE: ClassVar[str] = "INCLUDE"
     WHENEVER: ClassVar[str] = "WHENEVER"
+    #: ``LOCK TABLE t IN SHARE|EXCLUSIVE MODE``: names its one table.
+    LOCK_TABLE: ClassVar[str] = "LOCK TABLE"
+    #: ``SET :hv = expression``: an assignment to host variables.
+    SET: ClassVar[str] = "SET"
     UNKNOWN: ClassVar[str] = "UNKNOWN"
 
 
@@ -1264,6 +1272,10 @@ class ExecSQLStatement(CobolStatement):
             return SQLStatementType.INCLUDE
         elif upper_sql.startswith("WHENEVER"):
             return SQLStatementType.WHENEVER
+        elif _SQL_LOCK_TABLE_RE.match(upper_sql):
+            return SQLStatementType.LOCK_TABLE
+        elif _SQL_SET_HOST_RE.match(upper_sql):
+            return SQLStatementType.SET
 
         return SQLStatementType.UNKNOWN
 
@@ -1294,7 +1306,8 @@ class ExecSQLStatement(CobolStatement):
         compiled_patterns = []
 
         if self._sql_type == SQLStatementType.SELECT or (
-            self._sql_type == SQLStatementType.UNKNOWN and _SQL_ASSIGNMENT_RE.match(sql)
+            self._sql_type in (SQLStatementType.UNKNOWN, SQLStatementType.SET)
+            and _SQL_ASSIGNMENT_RE.match(sql)
         ):
             # SET / VALUES: only reads, never a write target.
             compiled_patterns.append(_SQL_FROM_TABLE_RE)
@@ -1317,6 +1330,9 @@ class ExecSQLStatement(CobolStatement):
 
         elif self._sql_type == SQLStatementType.TRUNCATE:
             compiled_patterns.append(_SQL_TRUNCATE_TABLE_RE)
+
+        elif self._sql_type == SQLStatementType.LOCK_TABLE:
+            compiled_patterns.append(_SQL_LOCK_TABLE_RE)
 
         elif self._sql_type == SQLStatementType.MERGE:
             # Tables read by a ``USING (SELECT ... FROM t)`` source.

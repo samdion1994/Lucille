@@ -2162,6 +2162,35 @@ def _fixed_format_directive_text(line: str) -> str | None:
     return text if text.startswith(">>") else None
 
 
+_OPTION_CARD_RE = re.compile(r"^\s{0,10}(?:PROCESS|CBL)\b(.*)$", re.IGNORECASE)
+_DEFINE_OPTION_RE = re.compile(
+    r"(?<![A-Z0-9-])(?:DEFINE|DEF)\s*\(([^)]*)\)", re.IGNORECASE
+)
+
+
+def option_card_defines(source: str) -> dict[str, str]:
+    """The symbols a ``PROCESS`` / ``CBL`` card's ``DEFINE(...)`` option sets.
+
+    ``PROCESS DEFINE(DBG=1)`` defines DBG for ``>>IF`` the way ``--define
+    DBG=1`` does; ``DEFINE(NAME)`` alone gives B'1' (IBM's default). Symbols
+    the caller passes win over the card's.
+    """
+    defined: dict[str, str] = {}
+    if "DEF" not in source.upper():
+        return defined
+    for line in split_source_lines(source):
+        card = _OPTION_CARD_RE.match(line[:72])
+        if card is None:
+            continue
+        for option in _DEFINE_OPTION_RE.finditer(card.group(1)):
+            for item in option.group(1).split(","):
+                name, _, value = item.partition("=")
+                name = name.strip().upper()
+                if name:
+                    defined[name] = _define_literal_value(value or "B'1'")
+    return defined
+
+
 def preprocess_conditional_compilation(
     source: str,
     defined_symbols: (
@@ -2248,8 +2277,10 @@ def preprocess_conditional_compilation(
         >>> preprocess_conditional_compilation(source)
         '\\n\\n       DISPLAY "Debug mode".\\n'
     """
+    defined = option_card_defines(source)
+    defined.update(_normalize_defined_symbols(defined_symbols))
     return _ConditionalCompiler(
-        _normalize_defined_symbols(defined_symbols),
+        defined,
         warnings,
         keep_source_format_directives=keep_source_format_directives,
         define_log=define_log,
