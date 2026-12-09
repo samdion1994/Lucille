@@ -753,4 +753,6 @@ what a launcher step runs).
   (`plan._same_record_links`) only when it is one record: both layouts
   come from the same program (whether it reads or writes them), or neither
   program declares the 01 itself and both take it from the same copybook
-  file (`plan._record_book`, `Plan.copybooks`; commented lines skipped).
+  file (`plan._record_book`, `Plan.copybooks`; commented lines skipped; a
+  program whose copybooks hold two such 01s, one in an inactive branch
+  say, shares with nobody).

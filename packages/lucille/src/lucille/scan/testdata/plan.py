@@ -832,17 +832,21 @@ def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
 def _record_book(
     plan: Plan, layout: Layout, texts: dict[str, str | None]
 ) -> str | None:
-    """The copybook *layout*'s 01 record comes from: the first one its
+    """The copybook *layout*'s 01 record comes from: the one copybook its
     program copies that declares it, when the program's own source does not
-    (an unreadable source, or no such copybook, gives None)."""
+    (an unreadable source, no such copybook or several give None)."""
     own = _text(plan, layout.path, texts)
     if own is None or _declares_record(own, layout.record):
         return None
-    for book in plan.copybooks.get(layout.path, []):
-        text = _text(plan, book, texts)
-        if text is not None and _declares_record(text, layout.record):
-            return book
-    return None
+    books = [
+        book
+        for book in plan.copybooks.get(layout.path, [])
+        if (text := _text(plan, book, texts)) is not None
+        and _declares_record(text, layout.record)
+    ]
+    # two books declaring it (one COPY in an inactive >>IF branch, say):
+    # which one the program uses is not known, so it shares with nobody
+    return books[0] if len(books) == 1 else None
 
 
 def _text(plan: Plan, path: str, texts: dict[str, str | None]) -> str | None:

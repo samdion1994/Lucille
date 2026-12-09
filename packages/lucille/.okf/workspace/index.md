@@ -459,7 +459,8 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
   `facts` from a scan database linked out of the root; a file id (`f:`)
   takes the member's PROGRAM-ID (`ScanFacts.name_of_path`); `lu ask`
   counts a three-part table name when it checks a short name for
-  ambiguity; boxed `//*` comments lose their closing
+  ambiguity; a running `floorplan serve` looks the map's database up again when
+  the one it chose is gone (a rebuild moved it), unless `--db` named it; boxed `//*` comments lose their closing
   slashes; the shell has no "coming soon" entry and Screens skip MQ-only
   entries.
 * `lu testdata --mask` derives its mask key from `--seed`, so runs repeat;

@@ -265,3 +265,20 @@ def test_a_file_id_takes_the_members_program_id(tmp_path: Path) -> None:
     (facts,) = query_facts(graph, root / "floorplan", None, ["f:cbl/MEMBER.cbl"])
     assert facts.get("found") is not False
     assert "PGMX" in json.dumps(facts)
+
+
+def test_a_running_server_follows_the_maps_database_when_it_moves(
+    shop: Path, built: dict[str, Any]
+) -> None:
+    # review of PR 138: serve chose its database at startup; a rebuild that
+    # moved to the checkout's database left it checking against nothing.
+    from lucille.workspace.floorplan import serve
+
+    out = shop / "floorplan"
+    state = serve.MapServer(shop, out, None, cache=False)
+    assert state.db == out / ".cache" / "scan.db"
+    (out / ".cache" / "scan.db").rename(shop / "lucille-connections.db")
+    scan = state.open_scan()
+    assert scan is not None
+    scan.close()
+    assert state.db.name == "lucille-connections.db"

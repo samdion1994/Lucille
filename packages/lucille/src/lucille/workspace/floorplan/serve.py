@@ -151,6 +151,8 @@ class MapServer:
             self.given[engine] = _program(cli)
         #: The scan database answers are checked against.
         self.db = db or map_scan_db(out)
+        #: Whether ``--db`` named it (else it follows the map's database).
+        self._db_explicit = db is not None
         #: ``--db`` as given (None: the map's own), what each agent is made
         #: with; the checkout's database a build read counts as given.
         self._db_given = db if db or self.db == out / SCAN_DB else self.db
@@ -614,7 +616,11 @@ class MapServer:
 
     def open_scan(self) -> ScanFacts | None:
         """The scan answers lean on, or None; its names are read once per
-        scan (again only when the database changes)."""
+        scan (again only when the database changes). A rebuild that moved
+        the map from its own cache to the checkout's database (or back) is
+        followed: the map's database is looked up again when it is gone."""
+        if not self._db_explicit and not self.db.is_file():
+            self.db = map_scan_db(self.out)
         try:
             stamp = self.db.stat().st_mtime_ns
         except OSError:

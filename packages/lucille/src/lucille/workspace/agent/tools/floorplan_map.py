@@ -54,7 +54,8 @@ class MapTools(BaseTools):
             from lucille.workspace.floorplan.scan_data import map_scan_db
 
             # the map's scan database, links resolved, must be under the root
-            db = map_scan_db(file.parent)
+            # resolved once: the path checked is the path opened
+            db = map_scan_db(file.parent).resolve()
             if not self.workspace.under_root(db):
                 raise ToolError(
                     f"the map's scan database {db} is outside the root: "

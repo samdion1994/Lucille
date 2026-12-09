@@ -122,6 +122,29 @@ def test_two_programs_own_records_of_one_name_share_no_links(tmp_path) -> None:
     assert "E" not in sources  # another copybook declaring a record so named
 
 
+def test_a_program_copying_two_books_of_one_record_shares_nothing(tmp_path) -> None:
+    # review of PR 138: a wrapper copying A in an inactive branch and B in
+    # the active one includes both; which one is used is not known.
+    record = "       01  TRAN-RECORD.\n           05 F PIC X.\n"
+    (tmp_path / "A.cpy").write_text(record)
+    (tmp_path / "B.cpy").write_text(record)
+    (tmp_path / "a.cbl").write_text("           COPY A.\n")
+    (tmp_path / "b.cbl").write_text("           COPY WRAP.\n")
+
+    def lay(name: str, path: str) -> Layout:
+        return Layout(name, "P", path, "F", "TRAN-RECORD", 350, [])
+
+    plan = Plan(
+        layouts=[lay("A", "a.cbl"), lay("B", "b.cbl")],
+        root=tmp_path,
+        copybooks={"a.cbl": ["A.cpy"], "b.cbl": ["A.cpy", "B.cpy", "WRAP.cpy"]},
+    )
+    plan.layouts.append(Layout("CARDS", "P", "a.cbl", "F", "CARD-RECORD", 150, []))
+    plan.links.append(Link(Column("A", 262, 16), Column("CARDS", 0, 16), "m"))
+    _same_record_links(plan, {(lk.source, lk.target) for lk in plan.links})
+    assert "B" not in {lk.source.dataset for lk in plan.links}
+
+
 def test_a_key_part_that_is_an_alternate_key_takes_each_value_once() -> None:
     # review of PR 138: per other-part bucket the same value went to two
     # records, which a unique alternate index refuses at staging.
