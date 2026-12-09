@@ -599,11 +599,12 @@ def test_call_inside_a_quoted_tso_parameter_is_no_calls_edge() -> None:
     [
         ("SHR", False),
         ("OLD", False),
-        (None, False),
+        (None, True),
         ("NEW", True),
         (["MOD", "KEEP"], True),
         (["", "CATLG"], True),
         ([], True),
+        ("&D", False),
     ],
 )
 def test_disposition(disp: object, output: bool) -> None:

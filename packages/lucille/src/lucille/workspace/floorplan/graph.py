@@ -68,6 +68,7 @@ from lucille.workspace.floorplan.scan_data import (
     ScanFile,
     ScanLink,
     access_type,
+    is_scratch,
 )
 from lucille.workspace.floorplan.screens import build_screens, mapsets
 
@@ -497,8 +498,14 @@ class _Builder:
         for link in self.scan.links:
             source = self.by_id.get(link.source_id)
             name = _dataset(link.target_name) if link.target_kind == "dataset" else None
-            # a CSD DEFINE FILE names its dataset: it never reads or writes it
-            if source is None or name is None or link.detail.get("definition") == "CSD":
+            # a CSD DEFINE FILE names its dataset: it never reads or writes it;
+            # a scratch DD (DISP=NEW / omitted DISP) dies at step end
+            if (
+                source is None
+                or name is None
+                or link.detail.get("definition") == "CSD"
+                or is_scratch(link)
+            ):
                 continue
             if access_type(link) in _WRITES:
                 writers[name].add(source.path)

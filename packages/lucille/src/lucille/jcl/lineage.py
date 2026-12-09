@@ -49,7 +49,6 @@ from typing import Any
 from .dataset_lifecycle import (
     _UNNAMED_STEP,
     DatasetEvent,
-    _is_dummy,
     _on_one_path,
     _Path,
     analyze_dataset_lifecycle,
@@ -477,7 +476,7 @@ def scratch_dds(job: Job) -> list[DDStatement]:
         owner = ""
         for dd in _dataset_dds(step):
             owner = dd.name or owner
-            if _is_dummy(dd):
+            if dd.is_dummy:
                 continue
             if (step_name, owner, dd.line_number) in keys or (
                 not step.is_procedure and _new_without_disp(dd)

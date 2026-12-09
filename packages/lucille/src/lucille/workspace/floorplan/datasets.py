@@ -40,6 +40,7 @@ from lucille.workspace.floorplan.scan_data import (
     ScanFile,
     ScanLink,
     access_type,
+    is_scratch,
 )
 
 logger = logging.getLogger(__name__)
@@ -269,8 +270,8 @@ def _collect(
             continue
         if kind not in (_READS, _WRITES, _JCL_READS, _JCL_WRITES):
             continue
-        if link.detail.get("definition") == "CSD":  # defines, never opens
-            continue
+        if link.detail.get("definition") == "CSD" or is_scratch(link):
+            continue  # CSD defines without opening; scratch DD dies at step end
         source = by_id.get(link.source_id)
         name = normalize(link.target_name)
         if source is None or not name:
