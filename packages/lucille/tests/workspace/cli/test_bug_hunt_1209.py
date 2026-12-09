@@ -466,3 +466,34 @@ def test_a_named_hidden_folder_after_a_wildcard_is_walked(
         (tmp_path / "src" / ".hidden" / f"d{n}").mkdir(parents=True)
     with pytest.raises(ToolError, match="more than 10 folders"):
         _tools(tmp_path).run_command(["cobol", "lint", "--glob", "*/.hidden/**/*.none"])
+
+
+def test_repeated_recursive_parts_cannot_multiply_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (seventh reply): ``**/**/**/x`` made glob scan
+    the same folders over and over, past what the walk counted. Adjacent
+    ``**`` are checked as one; two that stay apart are refused."""
+    import glob
+
+    from lucille.workspace.agent.tools import commands
+
+    folder = tmp_path
+    for n in range(12):
+        folder = folder / f"d{n}"
+        folder.mkdir()
+    patterns: list[str] = []
+    real = glob.iglob
+
+    def record(pattern: str, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        patterns.append(pattern)
+        return real(pattern, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(glob, "iglob", record)
+    _tools(tmp_path).run_command(
+        ["cobol", "lint", "--glob", "**/**/**/**/**/**/missing.none"]
+    )
+    assert patterns == ["**/missing.none"]
+    with pytest.raises(ToolError, match="more than one `\\*\\*`"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "**/d3/**/x.none"])
+    assert commands._one_recursive_part("src/*.cbl") == "src/*.cbl"

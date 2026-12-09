@@ -463,12 +463,16 @@ def _check_glob(pattern: str, root: Path, deadline: float) -> None:
     root), which follows a linked folder on the way down where
     ``Path.glob`` does not: every match the child reads is checked. The
     folders the expansion lists are walked first, against *deadline* and
-    :data:`_GLOB_WALK`, so a pattern matching nothing is bounded too."""
+    :data:`_GLOB_WALK`, so a pattern matching nothing is bounded too.
+    Repeated ``**`` parts are refused: each one multiplies the folders
+    ``glob`` scans, beyond what the walk counts (adjacent ones, which
+    match what one does, are checked as one)."""
     import glob
 
     try:
-        _check_walk(pattern, root, deadline)
-        found = glob.iglob(pattern, root_dir=root, recursive=True)
+        checked = _one_recursive_part(pattern)
+        _check_walk(checked, root, deadline)
+        found = glob.iglob(checked, root_dir=root, recursive=True)
         for count, match in enumerate(root / name for name in found):
             _check_deadline(pattern, deadline)
             if count >= _GLOB_CHECKS:
@@ -484,6 +488,20 @@ def _check_glob(pattern: str, root: Path, deadline: float) -> None:
                 )
     except (OSError, ValueError, NotImplementedError):
         logger.debug("cannot expand %r", pattern, exc_info=True)
+
+
+def _one_recursive_part(pattern: str) -> str:
+    """*pattern* with adjacent ``**`` parts as one (``**/**/x`` matches what
+    ``**/x`` does); refused when two ``**`` parts are still left."""
+    parts: list[str] = []
+    for part in Path(pattern).parts:
+        if not (part == "**" and parts and parts[-1] == "**"):
+            parts.append(part)
+    if parts.count("**") > 1:
+        raise ToolError(
+            f"{pattern!r} has more than one `**`; use one recursive part per pattern"
+        )
+    return str(Path(*parts)) if parts else pattern
 
 
 def _check_deadline(pattern: str, deadline: float) -> None:

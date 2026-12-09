@@ -675,3 +675,5 @@ CodeRabbit on PR 140, fourth review (2026-12-09): `run_command`'s `**` walk leav
 CodeRabbit on PR 140, fifth review (2026-12-09): every wildcard pattern is walked first (as deep as its parts reach, any depth under `**`), so the folder cap and time budget bound a pattern that matches nothing; all the patterns of one command share one `_GLOB_SECONDS` deadline (set in `_check_indirect_paths`).
 
 CodeRabbit on PR 140, sixth reply (2026-12-09): when a part after the literal start names a hidden folder (`*/.hidden/**`), the walk takes every hidden folder, so it always lists at least what glob lists.
+
+CodeRabbit on PR 140, seventh reply (2026-12-09): adjacent `**` parts are checked as one (`_one_recursive_part`), and a pattern with two separate `**` parts is refused, since each one multiplies the folders glob scans past what the walk counts.
