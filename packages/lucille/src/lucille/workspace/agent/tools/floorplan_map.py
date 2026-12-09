@@ -51,10 +51,18 @@ class MapTools(BaseTools):
             # imported here: the floorplan CLI loads the scan, and with it
             # every language's parser, which the other commands do not need
             from lucille.workspace.floorplan.cli import query_facts
+            from lucille.workspace.floorplan.scan_data import map_scan_db
 
+            # the map's scan database, links resolved, must be under the root
+            db = map_scan_db(file.parent)
+            if not self.workspace.under_root(db):
+                raise ToolError(
+                    f"the map's scan database {db} is outside the root: "
+                    "rebuild the map with lu floorplan build on the root"
+                )
             names = [n for n in ((query or "").split() or [id or ""]) if n]
             try:
-                facts = query_facts(load_graph(file), file, None, names)
+                facts = query_facts(load_graph(file), file, str(db), names)
             except QueryError as exc:
                 raise ToolError(str(exc)) from exc
             return response.build(

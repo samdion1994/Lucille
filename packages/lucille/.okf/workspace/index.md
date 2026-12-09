@@ -455,7 +455,8 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
   procs only); a route points at its program and keeps the CSD line apart;
   CICS file datasets are marked (`cics_files`); a pre-delete step
   (`DISP=(MOD,DELETE)`) is no writer, unless a utility loads that DD
-  (`written_by`, such as a SORTOUT); boxed `//*` comments lose their closing
+  (`written_by`, such as a SORTOUT); the MCP `floorplan_map` refuses
+  `facts` from a scan database linked out of the root; boxed `//*` comments lose their closing
   slashes; the shell has no "coming soon" entry and Screens skip MQ-only
   entries.
 * `lu testdata --mask` derives its mask key from `--seed`, so runs repeat;

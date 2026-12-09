@@ -15,6 +15,7 @@ from lucille.workspace.floorplan.cli import main
 from lucille.workspace.floorplan.describe import header_comments
 from lucille.workspace.floorplan.impact import impact_of
 from lucille.workspace.floorplan.purpose import purpose_of_text
+from tests._platform import symlink
 
 PGMA = """\
        IDENTIFICATION DIVISION.
@@ -226,3 +227,25 @@ def test_a_utility_load_coded_delete_still_writes(tmp_path: Path) -> None:
     graph = json.loads((root / "floorplan" / "graph.json").read_text("utf-8"))
     by_name = {d["name"]: d for d in graph["datasets"]}
     assert by_name["P.TMPOUT"]["writers"] == ["jcl/SORTJOB.jcl"]
+
+
+def test_mcp_facts_refuses_a_scan_database_outside_the_root(
+    tmp_path: Path, shop: Path, built: dict[str, Any]
+) -> None:
+    # Review: the map's cache, linked out of the root, let facts read a scan
+    # database the MCP root does not hold.
+    from lucille.workspace.agent import (
+        CobolTools,
+        ProjectConfig,
+        ToolError,
+        Workspace,
+    )
+
+    cache = shop / "floorplan" / ".cache"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (cache / "scan.db").rename(elsewhere / "scan.db")
+    symlink(cache / "scan.db", elsewhere / "scan.db")
+    tools = CobolTools(Workspace(shop, ProjectConfig()))
+    with pytest.raises(ToolError, match="outside the root"):
+        tools.floorplan_map("facts", id="PGMA")

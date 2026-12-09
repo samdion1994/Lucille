@@ -655,7 +655,9 @@ rather than running its own.
 The MCP `run_command` tool starts its `lu` child with `LUCILLE_READ_ONLY=1`,
 so a read-only command (`ask`, which runs `lu metrics`) no longer refreshes
 the scan database, and `--cache-dir` counts as a write flag. The
-`floorplan_map` tool answers the facts the map's nodes carry. The README
+`floorplan_map` tool answers the facts the map's nodes carry, and refuses
+`facts` when the map's scan database (links resolved) is outside the root
+(`Workspace.under_root`). The README
 install lines take the `[mcp]` extra that `lu mcp` needs.
 The workspace facts key includes `LUCILLE_COPYBOOK_ORDER`, so facts parsed
 under the scan's nearest-copybook order are not served to a plain run.
