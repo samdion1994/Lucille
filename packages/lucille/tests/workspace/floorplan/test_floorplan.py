@@ -297,6 +297,33 @@ def test_a_map_does_not_follow_a_linked_dot_lucille(tmp_path: Path) -> None:
     assert found == repo / "floorplan" / ".cache" / "scan.db"
 
 
+def test_a_map_inside_a_linked_dot_lucille_reads_no_checkout_database(
+    tmp_path: Path,
+) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    repo, away = tmp_path / "repo", tmp_path / "away"
+    repo.mkdir()
+    (away / "floorplan").mkdir(parents=True)
+    (away / "lucille-connections.db").write_bytes(b"")
+    (repo / ".lucille").symlink_to(away, target_is_directory=True)
+    out = repo / ".lucille" / "floorplan"
+    assert map_scan_db(out) == out / ".cache" / "scan.db"
+
+
+def test_a_map_refuses_an_old_database_split_from_its_journal(
+    tmp_path: Path,
+) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    (tmp_path / "floorplan").mkdir()
+    (tmp_path / "lucille-connections.db").write_bytes(b"")
+    (tmp_path / ".lucille").mkdir()
+    (tmp_path / ".lucille" / "lucille-connections.db-wal").write_bytes(b"w")
+    with pytest.raises(OSError, match="move them back by hand"):
+        map_scan_db(tmp_path / "floorplan")
+
+
 def test_command_with_progress_and_db(
     repo: Path, db: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

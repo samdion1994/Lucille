@@ -390,6 +390,19 @@ def test_serve_command_needs_a_map(
 # ---- the MCP tool ----
 
 
+def test_mcp_floorplan_map_refuses_a_linked_map(tmp_path: Path) -> None:
+    from lucille.workspace.agent.envelope import ToolError
+
+    root, away = tmp_path / "root", tmp_path / "away"
+    (root / ".lucille").mkdir(parents=True)
+    away.mkdir()
+    (away / "graph.json").write_text("{}", encoding="utf-8")
+    (root / ".lucille" / "floorplan").symlink_to(away, target_is_directory=True)
+    tools = CobolTools(Workspace(root, ProjectConfig()))
+    with pytest.raises(ToolError, match="leads outside the root"):
+        tools.floorplan_map("overview")
+
+
 def test_mcp_floorplan_map(repo: Path, built: Path) -> None:
     workspace = Workspace(repo, ProjectConfig())
     tools = CobolTools(workspace)

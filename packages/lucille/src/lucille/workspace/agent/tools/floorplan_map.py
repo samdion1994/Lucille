@@ -42,6 +42,12 @@ class MapTools(BaseTools):
             raise ToolError(
                 f"no map at {MAP_DIR}/graph.json: run lu floorplan build on the root"
             )
+        if not self.workspace.under_root(file.resolve()):
+            # a linked .lucille or map folder: its graph is not this root's
+            raise ToolError(
+                f"the map {file} leads outside the root: remove the link and "
+                "run lu floorplan build on the root"
+            )
         args = {
             "find": [query or ""],
             "show": [id or ""],

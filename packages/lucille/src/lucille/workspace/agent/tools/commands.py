@@ -259,6 +259,17 @@ def _command_path(args: list[str]) -> str:
     return words[0] if words else ""
 
 
+#: What the commands write in the root's ``.lucille`` without being told:
+#: the folder itself, the scan database, the map, the pages, the test data.
+_GENERATED: tuple[tuple[str, ...], ...] = (
+    (),
+    (workdir.SCAN_DB_NAME,),
+    (workdir.FLOORPLAN,),
+    ("docs",),
+    ("testdata",),
+)
+
+
 def _resolves_under(path: Path, root: Path) -> bool:
     """Whether *path*, its links followed (a missing file too: a ``.lucille``
     linked out of the root would take the database the CLI creates there),
@@ -404,12 +415,13 @@ class CommandTools(MaintenanceTools):
         if path in NOT_SERVED:
             raise ToolError(f"lu {path} is not offered here: it {NOT_SERVED[path]}")
         root = self.workspace.root
-        if not _resolves_under(workdir.path(root), root) or not _resolves_under(
-            workdir.path(root, workdir.SCAN_DB_NAME), root
+        if not all(
+            _resolves_under(workdir.path(root, *part), root) for part in _GENERATED
         ):
             # the commands write their database, map and pages there unasked
             raise ToolError(
-                f"{workdir.DIR} (or the database in it) leads outside the "
+                f"{workdir.DIR} (or the database, map, pages or test data in "
+                "it) leads outside the "
                 "workspace root; remove the link"
             )
         for arg in args:

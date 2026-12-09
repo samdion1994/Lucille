@@ -354,6 +354,20 @@ class TestScanDatabaseTools:
             tools.run_write_command(["scan", "."])
         assert outside.read_bytes() == b"keep"
 
+    def test_any_command_is_refused_while_the_map_folder_leads_out(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        # a real .lucille with no database yet, the map folder a link
+        outside = tmp_path.parent / f"{tmp_path.name}-map"
+        outside.mkdir()
+        (tmp_path / ".lucille").mkdir(exist_ok=True)
+        (tmp_path / ".lucille" / "floorplan").symlink_to(
+            outside, target_is_directory=True
+        )
+        with pytest.raises(ToolError, match="leads outside the workspace root"):
+            tools.run_write_command(["floorplan", "build", "."])
+        assert list(outside.iterdir()) == []
+
     def test_a_failure_is_a_tool_error(self, tools: CobolTools) -> None:
         with pytest.raises(ToolError, match="lu metrics failed"):
             tools.metrics(by="no-such-ranking")

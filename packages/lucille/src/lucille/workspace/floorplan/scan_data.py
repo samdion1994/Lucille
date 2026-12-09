@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -416,22 +417,17 @@ def map_scan_db(out: Path) -> Path:
     own = out / ".cache" / "scan.db"
     if own.is_file():
         return own
-    beside = out.resolve().parent
-    # the database beside the map, or the other layout's: a map moved into
-    # .lucille/ before its root database was, or a map still at the root
-    # whose database a scan already moved (nothing is moved here)
-    other = (
-        beside.parent / workdir.SCAN_DB_NAME
-        if beside.name == workdir.DIR
-        else beside / workdir.DIR / workdir.SCAN_DB_NAME
-    )
-    for checkout in (beside / workdir.SCAN_DB_NAME, other):
-        # neither the database nor its folder a link: a linked .lucille
-        # would read a database from outside the checkout
-        if (
-            checkout.is_file()
-            and not checkout.is_symlink()
-            and not checkout.parent.is_symlink()
-        ):
-            return checkout
+    # the map folder's parent as written, links not followed: a linked
+    # .lucille must not pick a database outside the checkout
+    beside = Path(os.path.abspath(out)).parent
+    root = beside.parent if beside.name == workdir.DIR else beside
+    if workdir.path(root).is_symlink():
+        return own
+    # the checkout's database in either layout: a map moved into .lucille/
+    # before its root database was, or a map still at the root whose
+    # database a scan already moved; default_db moves nothing here and
+    # refuses an old database whose journal a failed move left in .lucille/
+    checkout = workdir.default_db(root, migrate=False)
+    if checkout.is_file() and not checkout.is_symlink():
+        return checkout
     return own
