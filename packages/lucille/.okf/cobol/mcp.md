@@ -681,3 +681,5 @@ CodeRabbit on PR 140, seventh reply (2026-12-09): adjacent `**` parts are checke
 CodeRabbit on PR 140, eighth review (2026-12-09): the glob walk follows the pattern part by part as glob does (a wildcard part lists only matching folders, a literal part goes straight to its folder, `**` walks the tree below without hidden folders), so unrelated folders no longer count; any pattern with two `**` parts is refused (adjacent too), so the command never expands one the check did not count.
 
 CodeRabbit on PR 140, ninth reply (2026-12-09): the parts after `**` are followed from every folder the `**` walk reaches (`**/.hidden/*/*.none` counts the hidden tree it names), so the walk lists every folder glob lists.
+
+CodeRabbit on PR 140, tenth reply (2026-12-09): the check no longer runs glob; it matches the last part itself in the folders the walk reached (`_matches`: fnmatch with letter case ignored, a superset of glob; hidden names only for a dotted part; a literal last part checked with lexists), with the deadline checked at every entry read, so one large folder with no match is bounded too.

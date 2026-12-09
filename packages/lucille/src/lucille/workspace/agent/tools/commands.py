@@ -33,6 +33,7 @@ import logging
 import os
 import re
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -463,24 +464,25 @@ def _check_glob(pattern: str, root: Path, deadline: float) -> None:
     root), which follows a linked folder on the way down where
     ``Path.glob`` does not: every match the child reads is checked. The
     folders the expansion lists are walked first, against *deadline* and
-    :data:`_GLOB_WALK`, so a pattern matching nothing is bounded too.
-    Repeated ``**`` parts are refused: each one multiplies the folders
-    ``glob`` scans, beyond what the walk counts."""
-    import glob
-
+    :data:`_GLOB_WALK`, and the entries of the last folders are matched
+    here, the deadline checked at each entry, rather than by ``glob``,
+    whose scan checks nothing until it yields a match. The match is a
+    superset of ``glob``'s (letter case ignored), so no path the command
+    reads goes unchecked. Repeated ``**`` parts are refused: each one
+    multiplies the folders ``glob`` scans in the command."""
     try:
         _one_recursive_part(pattern)
-        _check_walk(pattern, root, deadline)
-        found = glob.iglob(pattern, root_dir=root, recursive=True)
-        for count, match in enumerate(root / name for name in found):
-            _check_deadline(pattern, deadline)
+        budget = _Budget(pattern, deadline)
+        folders, last = _check_walk(pattern, root, budget)
+        top = root.resolve()
+        for count, match in enumerate(_matches(folders, last, budget)):
             if count >= _GLOB_CHECKS:
                 # every match the command would read must be checked
                 raise ToolError(
                     f"{pattern!r} matches more than {_GLOB_CHECKS} paths; "
                     "narrow the pattern"
                 )
-            if not match.resolve().is_relative_to(root.resolve()):
+            if not match.resolve().is_relative_to(top):
                 raise ToolError(
                     f"{pattern!r} matches {match}, which leads "
                     "outside the workspace root"
@@ -528,7 +530,7 @@ class _Budget:
             )
 
 
-def _check_walk(pattern: str, root: Path, deadline: float) -> None:
+def _check_walk(pattern: str, root: Path, budget: _Budget) -> tuple[list[Path], str]:
     """Refuse *pattern* when expanding it would list more than
     :data:`_GLOB_WALK` folders (links followed, as ``glob`` follows them) or
     take past *deadline*, counted before any match is waited for. The walk
@@ -537,7 +539,8 @@ def _check_walk(pattern: str, root: Path, deadline: float) -> None:
     a dot), a literal part goes straight to its folder, and ``**`` walks the
     whole tree below, hidden folders left out as ``glob``'s ``**`` leaves
     them out, and the parts after it go on from every folder of that tree.
-    The last part names files: its folders are listed, not entered."""
+    The last part names files: the folders it is matched in come back with
+    it (a last ``**`` matches in every folder of the tree)."""
     parts = Path(pattern).parts
     literal: list[str] = []
     for part in parts:
@@ -545,16 +548,44 @@ def _check_walk(pattern: str, root: Path, deadline: float) -> None:
             break
         literal.append(part)
     rest = parts[len(literal) :]
-    budget = _Budget(pattern, deadline)
     folders = [root.joinpath(*literal)]  # an absolute pattern keeps its start
+    if rest[-1:] == ("**",):
+        rest = (*rest, "*")  # `src/**` yields what is in every folder below
     for part in rest[:-1]:
         if part == "**":
             # the parts after it apply under every folder the tree holds
             folders = [child for f in folders for child in _walk_tree(f, budget)]
             continue
         folders = [child for f in folders for child in _matching(f, part, budget)]
-    for _folder in folders:
-        budget.count()  # glob lists each to match the last part
+    return folders, rest[-1] if rest else ""
+
+
+def _matches(folders: list[Path], last: str, budget: _Budget) -> Iterator[Path]:
+    """The entries of *folders* the last pattern part *last* may match, the
+    deadline checked at each entry read: a literal names one entry; a
+    wildcard matches as ``fnmatch`` does, letter case ignored (a superset of
+    ``glob``), hidden names only when *last* starts with a dot."""
+    import fnmatch
+
+    wild = any(ch in last for ch in "*?[")
+    hidden = last.startswith(".")
+    for folder in folders:
+        budget.count()
+        if not wild:
+            if last and os.path.lexists(folder / last):
+                yield folder / last
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    _check_deadline(budget.pattern, budget.deadline)
+                    name = entry.name
+                    if (hidden or not name.startswith(".")) and fnmatch.fnmatch(
+                        name.lower(), last.lower()
+                    ):
+                        yield folder / name
+        except OSError:
+            logger.debug("cannot list %s", folder, exc_info=True)
 
 
 def _matching(folder: Path, part: str, budget: _Budget) -> list[Path]:

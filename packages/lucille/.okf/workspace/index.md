@@ -495,3 +495,5 @@ CodeRabbit on PR 140, seventh reply (2026-12-09): regression test for repeated `
 CodeRabbit on PR 140, eighth review (2026-12-09): regression tests for the pattern-following glob walk and repeated `**` are in tests/workspace/cli/test_bug_hunt_1209.py.
 
 CodeRabbit on PR 140, ninth reply (2026-12-09): regression test for parts after `**` is in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, tenth reply (2026-12-09): regression test for a slow no-match listing is in tests/workspace/cli/test_bug_hunt_1209.py.

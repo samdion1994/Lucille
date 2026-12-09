@@ -514,3 +514,24 @@ def test_parts_after_the_recursive_part_are_walked_too(
     with pytest.raises(ToolError, match="more than 10 folders"):
         _tools(tmp_path).run_command(["cobol", "lint", "--glob", "**/.hidden/*/*.none"])
     _tools(tmp_path).run_command(["cobol", "lint", "--glob", "**/*.none"])
+
+
+def test_a_slow_listing_with_no_match_hits_the_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (tenth reply): glob checked the deadline only
+    when it yielded a match, so one large folder with no match was
+    unbounded. The check now reads the entries itself, the deadline checked
+    at each one (the clock here moves one second per reading)."""
+    import itertools
+    import time
+
+    from lucille.workspace.agent.tools import commands
+
+    for n in range(100):
+        (tmp_path / f"F{n}.txt").write_text("")
+    clock = itertools.count()
+    monkeypatch.setattr(commands, "_GLOB_SECONDS", 50.0)
+    monkeypatch.setattr(time, "monotonic", lambda: float(next(clock)))
+    with pytest.raises(ToolError, match="seconds to check"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "*.none"])
