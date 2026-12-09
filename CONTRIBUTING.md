@@ -61,7 +61,7 @@ When reporting a parsing or analysis bug, a minimal anonymized snippet (10–30 
 
 ## Licensing of contributions
 
-By submitting a contribution to Lucille, you agree that your contribution is licensed under the GNU Affero General Public License v3.0 or later ([LICENSE](LICENSE)) and may also be included in commercially licensed distributions of Lucille by the project maintainer. Please ensure you have the right to submit the code you contribute.
+By submitting a contribution to Lucille, you agree that your contribution is licensed under the GNU Affero General Public License v3.0 or later ([LICENSE](LICENSE)). Please ensure you have the right to submit the code you contribute.
 
 ## Community
 

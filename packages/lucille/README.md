@@ -15,4 +15,3 @@ replaced by test data. Python 3.11 or later; no runtime dependencies
 
 Licensed under the [GNU AGPL v3.0 or later](https://github.com/samdion1994/Lucille/blob/main/LICENSE).
 Running `lu` on your own COBOL, JCL, PL/I or Assembler code does not relicense your source code.
-For organizations that require a commercial license (for example, to embed Lucille in proprietary or hosted products without AGPL obligations), commercial licensing is available—please contact `@samdion1994` on GitHub.
