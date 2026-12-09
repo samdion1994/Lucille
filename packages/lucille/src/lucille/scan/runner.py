@@ -115,6 +115,15 @@ def _stem(source: Source) -> str:
     return source.path.stem.upper()
 
 
+def _checkout_root(sources: list[Source]) -> str | None:
+    """The folder the sources' relative paths start from."""
+    for s in sources:
+        depth = len(Path(s.rel).parts)
+        if depth:
+            return str(s.path.parents[depth - 1])
+    return None
+
+
 def _quiet(_phase: str, _done: int, _total: int) -> None:
     """The default progress callback: report nothing."""
 
@@ -184,18 +193,13 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
     ctx.jcl_library = fingerprint.library_fingerprint(
         fingerprint.JCL_LIBRARY_ENV, several=False, recursive=True
     )
-    # Every scanned file in a checkout macro folder is part of every
-    # assembler program's context (the assembler may load any of them as a
-    # library macro, a .asm member too): adding, changing or removing one
-    # extracts again.
-    macro_dirs = set(asm_members)
-    macro_members = hashlib.sha256(
-        "\0".join(
-            f"{s.rel}={ctx.sha.get(s.rel, '')}"
-            for s in sources
-            if str(s.path.parent) in macro_dirs
-        ).encode("utf-8")
-    ).hexdigest()[:16]
+    # Every file in a checkout macro folder is part of every assembler
+    # program's context (the assembler may load any of them as a library
+    # macro, a .asm or .txt member too, scanned or not): adding, changing or
+    # removing one extracts again.
+    macro_members = fingerprint.directories_fingerprint(
+        asm_members, base=_checkout_root(sources)
+    )[:16]
     ctx.asm_context = (
         fingerprint.library_fingerprint(
             fingerprint.ASM_LIBRARY_ENV, several=True, recursive=False

@@ -726,8 +726,12 @@ what a launcher step runs).
 * A folder holding a `.cpy` still keeps its programs (a member with a
   PROGRAM-ID is a program); a copybook saved as `.cbl` is filed as a
   copybook only with positive evidence: data entries and no division header.
-* Duplicate copybook names: `data_items` come from the nearest copybook, the
-  one `includes` resolves to. `copybook_fields` reads past EJECT / SKIP1.
+* Duplicate copybook names: where the scan supplies the copybook folders,
+  `data_items` come from the nearest copybook, the one `includes` resolves
+  to. A configured `copybook_path` is searched in its listed order (a
+  SYSLIB concatenation), so `data_items` take the first folder listed while
+  `includes` still names the nearest file: the two can differ.
+  `copybook_fields` reads past EJECT / SKIP1.
 * HLASM gets the macro path, so a library macro gives an `includes` row;
   form feeds no longer shift assembler line numbers.
 * `++INCLUDE` / `-INC` and PL/I `EXEC SQL INCLUDE` give `includes` rows; a
@@ -735,7 +739,8 @@ what a launcher step runs).
   alone, and the fingerprint's nested members, keep every branch's COPY
   (the includer's symbols are not known there).
 * Every file in a checkout macro folder is in the assembler context, a
-  `.asm` member too. A program's DD opened for input stays a read in the
+  `.asm` or `.txt` member too, scanned or not
+  (`context.directories_fingerprint`, paths relative to the checkout). A program's DD opened for input stays a read in the
   metrics when its DISP deletes the dataset afterwards.
 * A nested program needs no mock of its own, keeps its unused fields, and
   `lu metrics INNER` finds it in its outer program's file.

@@ -250,17 +250,27 @@ def library_fingerprint(env: str, *, several: bool, recursive: bool) -> str:
     dirs = [d for d in (value.split(os.pathsep) if several else [value]) if d.strip()]
     if not dirs:
         return ""
-    parts = [f"{env}={value}"]
+    return digest([f"{env}={value}", directories_fingerprint(dirs, recursive)])
+
+
+def directories_fingerprint(
+    dirs: Iterable[str], recursive: bool = False, base: str | None = None
+) -> str:
+    """Every file in *dirs* (and below them, with *recursive*) with its hash:
+    whatever a library lookup there could load, scanned or not. With *base*,
+    paths are spelled relative to it, so a moved checkout keeps its value."""
+    parts: list[str] = []
     for directory in dirs:
         paths = (
             [os.path.join(top, f) for top, _d, fs in os.walk(directory) for f in fs]
             if recursive
             else _files_in(directory)
         )
-        for path in paths:
+        for path in sorted(paths):
             try:
                 sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
             except OSError:
                 sha = ""
-            parts.append(f"{path}={sha}")
+            name = os.path.relpath(path, base) if base else path
+            parts.append(f"{name}={sha}")
     return digest(parts)

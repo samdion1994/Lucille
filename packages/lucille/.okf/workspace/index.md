@@ -454,7 +454,8 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
   Impact takes a bare transaction id and a job (`runs` closure for jobs and
   procs only); a route points at its program and keeps the CSD line apart;
   CICS file datasets are marked (`cics_files`); a pre-delete step
-  (`DISP=(MOD,DELETE)`) is no writer; boxed `//*` comments lose their closing
+  (`DISP=(MOD,DELETE)`) is no writer, unless a utility loads that DD
+  (`written_by`, such as a SORTOUT); boxed `//*` comments lose their closing
   slashes; the shell has no "coming soon" entry and Screens skip MQ-only
   entries.
 * `lu testdata --mask` derives its mask key from `--seed`, so runs repeat;

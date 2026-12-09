@@ -280,7 +280,13 @@ def _collect(
         reads = kind in (_READS, _JCL_READS)
         step = str(link.detail.get("step") or "")
         if kind in (_JCL_READS, _JCL_WRITES) and source.kind == "job":
-            if not reads and _deletes(link.detail):  # a pre-delete step
+            # a pre-delete step; a utility that loads the dataset
+            # (``written_by``) writes it whatever its disposition
+            if (
+                not reads
+                and _deletes(link.detail)
+                and not link.detail.get("written_by")
+            ):
                 continue
             steps.append((name, source.path, step, reads, source.path))
             continue

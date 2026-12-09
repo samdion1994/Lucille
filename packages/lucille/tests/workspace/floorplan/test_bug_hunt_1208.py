@@ -203,3 +203,26 @@ def test_facts_take_the_maps_own_ids(shop: Path, built: dict[str, Any]) -> None:
     answer = tools.floorplan_map("facts", id=file_id)["answer"]
     assert answer["items"][0].get("found") is not False
     assert "PGMA" in json.dumps(answer["items"])
+
+
+SORTJOB = """\
+//SORTJOB  JOB (ACCT),'S',CLASS=A
+//STEP01   EXEC PGM=SORT
+//SORTIN   DD DSN=P.IN,DISP=SHR
+//SORTOUT  DD DSN=P.TMPOUT,DISP=(MOD,DELETE,DELETE),SPACE=(TRK,1)
+//SYSIN    DD *
+  SORT FIELDS=COPY
+/*
+"""
+
+
+def test_a_utility_load_coded_delete_still_writes(tmp_path: Path) -> None:
+    # Review: the pre-delete guard dropped a utility's output (``written_by``)
+    # whose normal disposition is DELETE; the step still writes the records.
+    root = tmp_path / "shop"
+    (root / "jcl").mkdir(parents=True)
+    (root / "jcl" / "SORTJOB.jcl").write_text(SORTJOB)
+    assert main(["build", str(root), "--no-progress"]) == 0
+    graph = json.loads((root / "floorplan" / "graph.json").read_text("utf-8"))
+    by_name = {d["name"]: d for d in graph["datasets"]}
+    assert by_name["P.TMPOUT"]["writers"] == ["jcl/SORTJOB.jcl"]

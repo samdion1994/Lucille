@@ -132,6 +132,29 @@ def test_asm_library_macro_is_an_include(tmp_path: Path) -> None:
     assert {"MYEQU", "MYMAC"} <= names
 
 
+def test_unscanned_macro_member_is_in_the_assembler_context(tmp_path: Path) -> None:
+    # Review: the macro library loads members the scan skips (a .txt), so
+    # adding or changing one must change every assembler program's context;
+    # moving the checkout must not.
+    (tmp_path / "repo" / "maclib").mkdir(parents=True)
+    repo = tmp_path / "repo"
+    (repo / "ASMP.asm").write_text(ASM)
+    (repo / "maclib" / "MYEQU.mac").write_text("R0       EQU   0\n")
+
+    def context(root: Path) -> str:
+        return runner._prepare(runner.discover(root)).asm_context
+
+    before = context(repo)
+    (repo / "maclib" / "MYMAC.txt").write_text("         MACRO\n         MYMAC\n")
+    added = context(repo)
+    assert added != before
+    (repo / "maclib" / "MYMAC.txt").write_text("         MACRO\n         MYMAC2\n")
+    assert context(repo) != added
+    moved = repo.rename(tmp_path / "moved")
+    (moved / "maclib" / "MYMAC.txt").write_text("         MACRO\n         MYMAC\n")
+    assert context(moved) == added
+
+
 def test_copybook_saved_as_cbl_is_a_copybook(tmp_path: Path) -> None:
     # 6: a member with no PROGRAM-ID saved as .cbl was filed as a program.
     (tmp_path / "cbl").mkdir()
