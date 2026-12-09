@@ -1,0 +1,4 @@
+//J1       JOB (A),'J1'
+//S1       EXEC PGM=MAKE
+//         INCLUDE MEMBER=INCDD
+//         INCLUDE MEMBER=INCSTEP

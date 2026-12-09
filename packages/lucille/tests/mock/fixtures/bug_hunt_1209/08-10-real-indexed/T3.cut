@@ -1,0 +1,9 @@
+TESTSUITE "RF dup"
+TESTCASE "duplicate primary key in FROM"
+    USE REAL FILE KS FROM "ksdup.dat"
+    PERFORM ALT-PARA
+    EXPECT WS-NAMES TO BE "001002"
+TESTCASE "short last record in FROM"
+    USE REAL FILE KS FROM "ksshort.dat"
+    PERFORM ALT-PARA
+    EXPECT WS-NAMES TO BE "001"

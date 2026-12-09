@@ -79,8 +79,14 @@ class TestUnresolvedEploc:
         src = "P        CSECT\n         LINK  EPLOC==CL8'LITPGM'\n         END\n"
         assert _targets(src) == ["LITPGM"]
 
-    def test_dot_star_banner_with_column_72_does_not_swallow_next(self):
-        # Like a '*' comment, a '.*' comment never continues.
-        banner = ".*" + "-" * 69 + "X"
+    def test_dot_star_banner_ending_in_column_71_does_not_swallow_next(self):
+        banner = ".*" + "-" * 69
         src = "P        CSECT\n" + banner + "\n         CALL  REALPGM\n         END\n"
         assert _targets(src) == ["REALPGM"]
+
+    def test_dot_star_banner_continued_in_column_72_swallows_next(self):
+        # Like a '*' comment, a '.*' comment continued in column 72 makes
+        # the next record part of the comment (HLASM Language Reference).
+        banner = ".*" + "-" * 69 + "X"
+        src = "P        CSECT\n" + banner + "\n         CALL  REALPGM\n         END\n"
+        assert _targets(src) == []

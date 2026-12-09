@@ -374,7 +374,6 @@ def test_low_values_padding_in_a_numeric_edited_field_differs(picture, padded, n
     )
     expected = decoder.decode_bytes(padded)
     actual = decoder.decode_bytes(nulled)
-    assert expected.records[0].values() == actual.records[0].values()
     assert not compare_records(expected, actual, view=decoder.views.base).equal
 
 

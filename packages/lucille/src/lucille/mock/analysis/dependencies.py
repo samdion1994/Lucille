@@ -393,7 +393,8 @@ def _file_real_reason(file: str, organization: str, facts: Any) -> str | None:
         )
     if organization == "SD":
         return f"{file} is a SORT/MERGE work file (SD): it is always mocked"
-    if organization not in REAL_ORGANIZATIONS:
+    if organization not in REAL_ORGANIZATIONS and organization != "INDEXED":
+        # an INDEXED file is real with FROM records, loaded by key
         return (
             f"{organization} files cannot be real: GnuCOBOL's are not VSAM "
             f"images, so {file} stays mocked"

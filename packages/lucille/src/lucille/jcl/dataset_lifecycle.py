@@ -328,6 +328,26 @@ def _idcams_events(
     return found
 
 
+#: The position :func:`_execution_orders` gives a step that never runs.
+_SKIPPED = -2
+
+
+def _execution_orders(job: Job, *, positions: bool = True) -> dict[int, int]:
+    """Each step's position in :func:`~lucille.jcl.model.iter_execution_steps`
+    by ``id``, or only :data:`_SKIPPED` for the steps whose ``COND=``
+    bypasses them every time (``COND=(0,LE)``, a step switched off): their
+    DDs are never allocated, so they make no dataset event."""
+    from .rc_analysis import always_bypassed_steps
+
+    orders = (
+        {id(step): i for i, step in enumerate(iter_execution_steps(job.steps))}
+        if positions
+        else {}
+    )
+    orders.update((id(step), _SKIPPED) for step in always_bypassed_steps(job))
+    return orders
+
+
 def _collect_events(
     items: Sequence[object],
     lifecycle: dict[str, list[DatasetEvent]],
@@ -376,9 +396,11 @@ def _collect_events(
             continue
         if not isinstance(item, Step):
             continue
+        index = (orders or {}).get(id(item), -1)
+        if index == _SKIPPED:
+            continue  # COND=(0,LE): the step never runs
         bypassable = _cond_may_bypass(item)
         step_path = path + ((id(item), True),) if bypassable else path
-        index = (orders or {}).get(id(item), -1)
         node = _step_events(item, lifecycle, by_dd, step_path, idcams, index)
         if node is None:
             continue
@@ -419,7 +441,7 @@ def analyze_dataset_lifecycle(
             print(dsn, [e.action for e in evts])
     """
     lifecycle: dict[str, list[DatasetEvent]] = {}
-    orders = {id(step): i for i, step in enumerate(iter_execution_steps(job.steps))}
+    orders = _execution_orders(job)
     _collect_events(job.steps, lifecycle, {}, idcams=idcams, orders=orders)
     return lifecycle
 
@@ -784,5 +806,8 @@ def validate_dataset_lifecycle(job: Job) -> list[ValidationError]:
         List of :class:`~lucille.jcl.errors.ValidationError` objects.
     """
     counts: dict[str, int] = {}
-    nodes = _group_by_library(_collect_events(job.steps, {}, {}, idcams=True), counts)
+    orders = _execution_orders(job, positions=False)
+    nodes = _group_by_library(
+        _collect_events(job.steps, {}, {}, idcams=True, orders=orders), counts
+    )
     return _LifecycleChecker(nodes).errors(counts)

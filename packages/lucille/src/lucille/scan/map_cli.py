@@ -43,9 +43,10 @@ def _common(parser: argparse.ArgumentParser) -> None:
         "--db",
         default=None,
         metavar="FILE",
-        help=f"the database `lu scan` wrote, read as it is (default: "
-        f"./{DEFAULT_DB}, written by scanning --repo when it does not exist "
-        "and brought up to date with the files that changed when it does)",
+        help="the database `lu scan` wrote; one named here is read as it is "
+        f"(scanned from --repo first when it does not exist). Default: "
+        f"./{DEFAULT_DB}, scanned from --repo when missing and otherwise "
+        "first brought up to date with the files that changed",
     )
     parser.add_argument(
         "--repo",
@@ -278,7 +279,7 @@ def entry_points_main(argv: Sequence[str], prog: str = "lu entry-points") -> int
     parser = argparse.ArgumentParser(
         prog=prog,
         description=(
-            "List the batch jobs (JCL jobs that run application programs) and "
+            "List the batch jobs (every JCL job, utility-only ones included) and "
             "online transactions (CSD transactions, CICS programs, IMS "
             "message programs, MQ listeners) a `lu scan` database records. "
             "With no database yet, --repo is scanned into --db first."

@@ -449,6 +449,30 @@ def _find_project_file(start_dir: Path | None) -> shared_config.ProjectFile | No
     return shared_config.read_config(path)
 
 
+def _dli_wrappers(found: shared_config.ProjectFile) -> tuple[str, ...]:
+    """The ``[wrappers.NAME] wraps = "dli"`` programs that take CBLTDLI's
+    arguments in its order (no ``*_arg``, ``function`` or ``segments``
+    key): ``lu mock`` mocks a CALL to one as a DL/I call, as
+    ``[mock] ims_call_names`` does. A wrapper with its own argument order
+    is left to ``ims_call_names`` alone (the mock reads CBLTDLI's order)."""
+    from lucille.core.wrappers import wrappers_from
+
+    try:
+        wrappers = wrappers_from(found)
+    except shared_config.ConfigError as exc:
+        raise ConfigError(f"lu mock: {exc}") from exc
+    return tuple(
+        name
+        for name, w in wrappers.items()
+        if w.function is None
+        and not w.segments
+        and (w.function_arg, w.pcb_arg, w.io_area_arg, w.ssa_arg)
+        # CBLTDLI's order; a call with no SSA (GU/GN with no qualification)
+        # names the first three alone
+        in ((None,) * 4, (1, 2, 3, 4), (1, 2, 3, None))
+    )
+
+
 def load_config(start_dir: Path | None = None) -> MockConfig:
     """Search `start_dir` (default: cwd) and its parents for ``lucille.toml``,
     or read the file `--config` named (none at all after `--no-config`).
@@ -468,6 +492,10 @@ def load_config(start_dir: Path | None = None) -> MockConfig:
         mock or {}, found.path, extra_copybook_paths=values.get("copybook_path", ())
     )
     values.update(mock_values)
+    wrapped = _dli_wrappers(found)
+    if wrapped:
+        known = tuple(values.get("ims_call_names", ()))
+        values["ims_call_names"] = known + tuple(n for n in wrapped if n not in known)
     if "ai_mode" in mock_values:
         values["ai_mode_source"] = found.path
     return MockConfig(source=found.path, sources=(found.path,), **values)

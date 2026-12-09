@@ -1,0 +1,4 @@
+TESTSUITE "DL"
+TESTCASE "ebcdic letters before digits"
+    PERFORM MAIN-PARA
+    EXPECT WS-R TO BE "Y"

@@ -260,8 +260,10 @@ def _described(items: list[dict[str, Any]]) -> str:
 
 
 def _health(graph: dict[str, Any]) -> str:
-    issues = graph["health"]["issues"]
-    counts = {
+    health = graph["health"]
+    issues = health["issues"]
+    # what `saved.add_dismissed` counted: the issues not dismissed
+    counts = health.get("summary") or {
         s: sum(1 for i in issues if i["severity"] == s)
         for s in ("high", "medium", "low")
     }

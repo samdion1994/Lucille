@@ -1,0 +1,2 @@
+//J2 JOB
+//S1 EXEC PGM=UTIL

@@ -8,7 +8,9 @@ individual parser files.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, NoReturn, TypeVar
 
 from lucille.cobol._errors import ParseError
@@ -208,7 +210,8 @@ SCOPE_TERMINATORS: frozenset[str] = frozenset(
 #: lexer gives them their own TokenType (so :data:`STATEMENT_TOKEN_TYPES`
 #: still makes them boundaries) except where the program declares one as a
 #: data name, and then it is an IDENTIFIER that must read as an operand
-#: (``MOVE 'ACME' TO CHAIN``, #525).
+#: (``MOVE 'ACME' TO CHAIN``, #525). EXECUTE, RECOVER, COMMIT, ROLLBACK,
+#: ENTER and SEND are left out for the same reason.
 STATEMENT_KEYWORDS: frozenset[str] = frozenset(
     {
         "ACCEPT",
@@ -218,7 +221,6 @@ STATEMENT_KEYWORDS: frozenset[str] = frozenset(
         "CALL",
         "CANCEL",
         "CLOSE",
-        "COMMIT",
         "COMPUTE",
         "CONTINUE",
         "DELETE",
@@ -227,11 +229,9 @@ STATEMENT_KEYWORDS: frozenset[str] = frozenset(
         "DIVIDE",
         "EJECT",
         "ENABLE",
-        "ENTER",
         "ENTRY",
         "EVALUATE",
         "EXEC",
-        "EXECUTE",
         "EXIT",
         "FREE",
         "GENERATE",
@@ -254,15 +254,12 @@ STATEMENT_KEYWORDS: frozenset[str] = frozenset(
         "READ",
         "READY",
         "RECEIVE",
-        "RECOVER",
         "RELEASE",
         "RESET",
         "RESUME",
         "RETURN",
         "REWRITE",
-        "ROLLBACK",
         "SEARCH",
-        "SEND",
         "SERVICE",
         "SET",
         "SKIP1",
@@ -457,6 +454,31 @@ def is_procedure_name_token(token: Token | None) -> bool:
     )
 
 
+#: Words that end a statement only inside an enclosing scope that gives
+#: them that meaning (OS/VS ``ON ... OTHERWISE``): never reserved globally,
+#: so a data-name spelled so stays one elsewhere.
+_SCOPE_WORDS: ContextVar[frozenset[str]] = ContextVar(
+    "lucille_cobol_scope_words", default=frozenset()
+)
+
+
+@contextmanager
+def scope_boundary_words(words: frozenset[str]) -> Iterator[None]:
+    """Within the block, :func:`is_statement_boundary` also stops at an
+    identifier spelled like one of *words* (upper case)."""
+    reset = _SCOPE_WORDS.set(_SCOPE_WORDS.get() | words)
+    try:
+        yield
+    finally:
+        _SCOPE_WORDS.reset(reset)
+
+
+def is_scope_word(value: str) -> bool:
+    """True when *value* (upper case) ends a statement in the enclosing
+    scope (:func:`scope_boundary_words`)."""
+    return value in _SCOPE_WORDS.get()
+
+
 def is_statement_boundary(token: Token | None) -> bool:
     """Return True if *token* begins a new statement or closes an enclosing scope.
 
@@ -488,6 +510,7 @@ def is_statement_boundary(token: Token | None) -> bool:
         value in STATEMENT_KEYWORDS
         or value in SCOPE_TERMINATORS
         or value in CONTROL_FLOW_BOUNDARIES
+        or value in _SCOPE_WORDS.get()
     )
 
 
@@ -2005,6 +2028,20 @@ def _is_end_exec(token: Token) -> bool:
     )
 
 
+def _later_end_exec(stream: ITokenStream, limit: int = 5000) -> bool:
+    """True when another END-EXEC follows the one at the head of *stream*
+    before the next ``EXEC`` (so the head one sits inside an SQL comment)."""
+    for offset in range(1, limit):
+        token = peek_token(stream, offset)
+        if token is None:
+            return False
+        if _is_end_exec(token):
+            return True
+        if token.type == TokenType.EXEC or (token.value or "").upper() == "EXEC":
+            return False
+    return False
+
+
 def exec_sql_interface(token: Any) -> str | None:
     """``"SQL"`` / ``"SQLIMS"`` when *token* names an SQL interface after EXEC.
 
@@ -2018,6 +2055,20 @@ def exec_sql_interface(token: Any) -> str | None:
         return "SQL"
     value = (token.value or "").upper() if token.type == TokenType.IDENTIFIER else ""
     return value if value in ("SQL", "SQLIMS") else None
+
+
+def _skip_sql_line_comment(stream: ITokenStream) -> None:
+    """Drop a ``--`` comment, but not the newline ending it. An END-EXEC
+    inside the comment is comment text when a later END-EXEC still closes
+    the block (the precompiler reads ``--`` to the end of the line);
+    otherwise it is kept as the delimiter."""
+    while not stream.is_empty():
+        pending = stream.peek(0)
+        if pending is None or pending.type == TokenType.NEWLINE:
+            return
+        if _is_end_exec(pending) and not _later_end_exec(stream):
+            return
+        stream.consume()
 
 
 def collect_exec_sql_text(
@@ -2079,16 +2130,7 @@ def collect_exec_sql_text(
             break
 
         if sql and _starts_sql_comment(token, peek_token(stream, 1)):
-            # Drop the comment, but not the newline ending it nor an END-EXEC.
-            while not stream.is_empty():
-                pending = stream.peek(0)
-                if (
-                    pending is None
-                    or pending.type == TokenType.NEWLINE
-                    or _is_end_exec(pending)
-                ):
-                    break
-                stream.consume()
+            _skip_sql_line_comment(stream)
             continue
 
         if sql and _abutting_pair(

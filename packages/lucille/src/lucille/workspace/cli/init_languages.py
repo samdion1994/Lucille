@@ -85,9 +85,9 @@ def _inventory(found: Found) -> str:
     return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
-def _jcl_section(members: list[str], jcl_lines: str, proc_base: str | None) -> str:
+def _jcl_section(members: list[str], jcl_lines: str, proc_bases: list[str]) -> str:
     dirs = " ".join(f"{d}/" for d in _member_dirs(members))
-    proc = f" --proc-path {proc_base}" if proc_base else ""
+    proc = "".join(f" --proc-path {b}" for b in proc_bases)
     return (
         f"{jcl_lines}"
         "```\n"
@@ -137,7 +137,9 @@ def _cobol_section(members: list[str]) -> str:
     )
 
 
-def languages_block(found: Found, jcl_lines: str, proc_base: str | None = None) -> str:
+def languages_block(
+    found: Found, jcl_lines: str, proc_bases: list[str] | None = None
+) -> str:
     """The routing block body (no markers) for a checkout with *found*;
     *jcl_lines* is ``ask._jcl_lines(checkout)`` (empty without jobs)."""
     jcl = found.members.get("jcl") or []
@@ -167,7 +169,7 @@ def languages_block(found: Found, jcl_lines: str, proc_base: str | None = None) 
         "```\n\n",
     ]
     if jcl:
-        parts.append(_jcl_section(jcl, jcl_lines, proc_base))
+        parts.append(_jcl_section(jcl, jcl_lines, proc_bases or []))
     if pl1:
         parts.append(_pl1_section(pl1))
     if asm:

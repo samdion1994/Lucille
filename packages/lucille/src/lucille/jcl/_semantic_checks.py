@@ -76,6 +76,9 @@ def check_step_operands(step: Step) -> list[ValidationError]:
     """The operand findings of one step and its DDs."""
     errors = _check_parm(step)
     errors.extend(_check_program(step))
+    errors.extend(
+        check_time_region(step.parameters, step.line_number, f"step {_label(step)}")
+    )
     for key, value in step.parameters.items():
         if key == "COND" or key.startswith("COND."):
             errors.extend(
@@ -86,6 +89,48 @@ def check_step_operands(step: Step) -> list[ValidationError]:
         errors.extend(_check_dd_keywords(dd))
     for dd in step.dd_overrides.values():
         errors.extend(_check_dd_keywords(dd))
+    return errors
+
+
+#: ``TIME=`` minutes above this is an error (JCL Reference: 0 to 357912;
+#: 1440 means no limit).
+_MAX_TIME_MINUTES = 357912
+#: ``TIME=`` seconds stay below 60.
+_MAX_TIME_SECONDS = 59
+#: ``REGION=`` maxima: 2047M (2096128K, 2147483647 bytes... in K and M).
+_MAX_REGION = {"K": 2096128, "M": 2047}
+_RE_REGION = re.compile(r"^(\d+)([KM])$", re.IGNORECASE)
+
+
+def check_time_region(
+    parameters: dict[str, Any], line: int, label: str
+) -> list[ValidationError]:
+    """``TIME=`` above 357912 minutes (or 59 seconds) and ``REGION=`` above
+    2047M / 2096128K are errors: z/OS rejects them (JCL Reference, EXEC
+    and JOB statements)."""
+    errors: list[ValidationError] = []
+    time = parameters.get("TIME")
+    parts = time if isinstance(time, list) else [time] if time is not None else []
+    texts = [jcl_value_text(p).strip() for p in parts]
+    if texts and texts[0].isdigit() and int(texts[0]) > _MAX_TIME_MINUTES:
+        errors.append(
+            _finding(
+                f"TIME={texts[0]} on {label}: minutes go up to {_MAX_TIME_MINUTES} "
+                "(1440 = no limit)",
+                line,
+            )
+        )
+    if len(texts) > 1 and texts[1].isdigit() and int(texts[1]) > _MAX_TIME_SECONDS:
+        errors.append(_finding(f"TIME seconds {texts[1]} on {label}: at most 59", line))
+    region = jcl_value_text(parameters.get("REGION") or "").strip()
+    match = _RE_REGION.match(region)
+    if match and int(match.group(1)) > _MAX_REGION[match.group(2).upper()]:
+        errors.append(
+            _finding(
+                f"REGION={region} on {label}: at most 2047M (2096128K)",
+                line,
+            )
+        )
     return errors
 
 
@@ -313,6 +358,15 @@ def _check_dd_operands(dd: DDStatement) -> list[ValidationError]:
                 )
             )
     generation = _gdg_generation(dd)
+    if generation is not None and generation <= 0 and _disp_status(dd) == "NEW":
+        errors.append(
+            _finding(
+                f"{dd.dataset_name} on DD {name} is coded DISP=NEW: a new "
+                "generation is a positive relative number, (+1), not "
+                f"({generation:+d})".replace("(+0)", "(0)"),
+                dd.line_number,
+            )
+        )
     if generation is not None:
         number = abs(generation)
         if number > MAX_EXTENDED_GDG_GENERATIONS:
@@ -364,6 +418,9 @@ def check_job_references(
         errors.extend(_StepReferenceChecker().walk(job.steps))
         errors.extend(_check_restart(job))
         errors.extend(_check_job_cond(job))
+        errors.extend(
+            check_time_region(job.parameters, job.line_number, f"JOB {job.name}")
+        )
         errors.extend(_check_generations_read(flow_job or job))
     errors.extend(_check_cntl_refs(job))
     errors.extend(_check_duplicate_outputs(job))

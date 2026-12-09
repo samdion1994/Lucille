@@ -464,8 +464,10 @@ def test_a_sign_zone_outside_the_sign_position_is_an_error_not_a_negation():
     field = _one_field(
         SIGNED_ZONED, b"\xd1\xf2\xf3", EncodingOptions(charset=Charset.EBCDIC)
     )
-    assert field.value == "123"  # not "-123"
+    # bad bytes hold no value; the error keeps the reading (not "-123")
+    assert field.value == ""
     assert field.error is not None and "sign zone" in field.error
+    assert "read as '123'" in field.error
 
 
 TRAILING_SEPARATE = (
@@ -515,8 +517,9 @@ def test_sign_separate_digits_are_unsigned_so_an_overpunch_is_an_error(
 )
 def test_a_blank_sign_separate_byte_is_an_error(source, charset, raw):
     field = _one_field(source, raw, EncodingOptions(charset=charset))
-    assert field.value == "123"
+    assert field.value == ""
     assert field.error is not None and "sign byte" in field.error
+    assert "read as '123'" in field.error
 
 
 # ---------------------------------------------------------------------------
@@ -529,8 +532,9 @@ def test_a_non_zero_packed_pad_nibble_is_reported_not_read_as_a_digit():
     # it as a digit made PIC S9(2)V99 hold 123.45, which it cannot.
     source = "       01  R.\n           05  P PIC S9(2)V99 COMP-3.\n"
     field = _one_field(source, bytes.fromhex("12345c"), EncodingOptions())
-    assert field.value == "23.45"
+    assert field.value == ""
     assert field.error is not None and "pad nibble" in field.error
+    assert "read as '23.45'" in field.error
     clean = _one_field(source, bytes.fromhex("01234d"), EncodingOptions())
     assert (clean.value, clean.error) == ("-12.34", None)
 
@@ -538,8 +542,9 @@ def test_a_non_zero_packed_pad_nibble_is_reported_not_read_as_a_digit():
 def test_a_bad_packed_sign_nibble_is_reported_with_a_best_effort_value():
     source = "       01  R.\n           05  P PIC S9(3) COMP-3.\n"
     field = _one_field(source, b"\x12\x35", EncodingOptions())
-    assert field.value == "123"
+    assert field.value == ""
     assert field.error is not None and "sign nibble" in field.error
+    assert "read as '123'" in field.error
 
 
 def test_a_non_digit_packed_nibble_is_reported():
@@ -552,7 +557,7 @@ def test_spaces_in_a_numeric_field_are_reported_rather_than_read_as_zero():
     field = _one_field(
         SIGNED_ZONED, b"\x40\x40\x40", EncodingOptions(charset=Charset.EBCDIC)
     )
-    assert field.value == "0"
+    assert field.value == ""
     assert field.error is not None and "space" in field.error
 
 
@@ -891,8 +896,9 @@ def test_a_negative_sign_nibble_on_an_unsigned_packed_field_is_an_error():
     source = "       01  R.\n           05  P PIC 9(3) COMP-3.\n"
     for raw in (b"\x12\x3d", b"\x12\x3b"):
         field = _one_field(source, raw, EncodingOptions())
-        assert field.value == "123"  # not "-123": the field cannot hold it
+        assert field.value == ""  # not "-123": the field cannot hold it
         assert field.error is not None and "unsigned" in field.error
+        assert "read as '123'" in field.error
     clean = _one_field(source, b"\x12\x3f", EncodingOptions())
     assert (clean.value, clean.error) == ("123", None)
 

@@ -1,0 +1,24 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQ3.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+           EXEC SQL INCLUDE SQLCA END-EXEC.
+       01  DCLCUST.
+           10 CUST-ID         PIC X(4).
+           10 CUST-NAME       PIC X(10).
+           10 CUST-BAL        PIC S9(7)V99 COMP-3.
+       01  WS-OTHER.
+           10 CUST-ID         PIC X(4).
+       01  WS-IND-ARR.
+           10 WS-IND          PIC S9(4) COMP OCCURS 3.
+       PROCEDURE DIVISION.
+       STRUCT-PARA.
+           EXEC SQL SELECT ID, NAME, BAL INTO :DCLCUST
+               FROM CUST WHERE ID = '0002' END-EXEC.
+       QUAL-PARA.
+           MOVE '0001' TO CUST-ID OF WS-OTHER
+           EXEC SQL SELECT NAME INTO :DCLCUST.CUST-NAME
+               FROM CUST WHERE ID = :WS-OTHER.CUST-ID END-EXEC.
+       INDARR-PARA.
+           EXEC SQL SELECT ID, NAME, BAL INTO :DCLCUST :WS-IND-ARR
+               FROM CUST WHERE ID = '0001' END-EXEC.

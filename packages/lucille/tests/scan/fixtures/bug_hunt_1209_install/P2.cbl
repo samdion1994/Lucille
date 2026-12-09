@@ -1,0 +1,15 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. P2.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUTF ASSIGN TO OUTDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  OUTF.
+       01  OUT-REC PIC X(80).
+       PROCEDURE DIVISION.
+           OPEN OUTPUT OUTF.
+           WRITE OUT-REC.
+           CLOSE OUTF.
+           GOBACK.

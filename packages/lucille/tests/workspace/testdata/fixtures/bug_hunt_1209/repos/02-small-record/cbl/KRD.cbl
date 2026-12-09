@@ -1,0 +1,24 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. KRD.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT KFILE ASSIGN TO KSDSIN
+              ORGANIZATION IS INDEXED ACCESS IS RANDOM
+              RECORD KEY IS K-ID
+              FILE STATUS IS WS-FS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD KFILE.
+       01 K-REC.
+          05 K-TYPE  PIC X(2).
+          05 K-ID    PIC S9(5) COMP-3.
+          05 K-NAME  PIC X(10).
+       WORKING-STORAGE SECTION.
+       01 WS-FS PIC XX.
+       PROCEDURE DIVISION.
+           OPEN INPUT KFILE
+           MOVE 1 TO K-ID
+           READ KFILE
+           CLOSE KFILE
+           GOBACK.

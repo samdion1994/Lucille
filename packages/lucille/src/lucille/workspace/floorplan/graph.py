@@ -1129,14 +1129,19 @@ def _add_measures(
 
 
 def _add_bms_links(builder: _Builder, scan: ScanData, root: Path) -> None:
-    """Link each BMS screen map to the program(s) sending it, so screens
-    connect directly to their backing programs in Analyst and Developer views."""
+    """Link each program to the BMS screen map(s) it sends, so screens
+    connect directly to their backing programs in Analyst and Developer views.
+    The program uses the map (as the scan's ``sends_map`` row says), like a
+    copybook it copies: an ``import`` from program to map, never a call
+    from the map."""
     defined, sends = mapsets(scan, root)
     for prog_path, names in sends.items():
         for name in names:
             bms_path = defined.get(name)
             if bms_path and bms_path != prog_path:
-                builder.links.add(f"f:{bms_path}", f"f:{prog_path}", "call", name=name)
+                builder.links.add(
+                    f"f:{prog_path}", f"f:{bms_path}", "import", name=name
+                )
 
 
 _IMS_FIELD_TYPE = {

@@ -341,17 +341,40 @@ def _reach(graph: Graph) -> None:
             graph.jobs_mask |= graph.bit[file_id]
 
 
-def _blast_datasets(graph: Graph) -> dict[int, int]:
-    """Per file, how many datasets it and its dependents write."""
-    names = sorted({n for found in graph.writes.values() for n in found})
+def _blast_datasets(
+    graph: Graph, job_writes: dict[int, set[str]] | None = None
+) -> dict[int, int]:
+    """Per file, how many datasets it and its dependents write; a job also
+    counts the datasets its own steps write (*job_writes*: a utility's
+    output, a program's DD), which no program row carries for it."""
+    job_writes = job_writes or {}
+    names = sorted(
+        {n for found in graph.writes.values() for n in found}
+        | {n for found in job_writes.values() for n in found}
+    )
     index = {name: 1 << i for i, name in enumerate(names)}
     own = {f: sum(index[n] for n in found) for f, found in graph.writes.items()}
     reached = closure(graph.dependents, own, sorted(graph.files))
+    for file_id, found in job_writes.items():
+        if file_id in reached:
+            reached[file_id] |= sum(index[n] for n in found)
     return {file_id: value.bit_count() for file_id, value in reached.items()}
 
 
+def _job_writes(touches: list[tuple[Any, ...]]) -> dict[int, set[str]]:
+    """Per job file, the datasets its steps write or update (`dataset_touches`)."""
+    out: dict[int, set[str]] = defaultdict(set)
+    for dataset, file_id, _job, _step, _seq, _dd, mode, *_ in touches:
+        if mode in ("write", "update"):
+            out[file_id].add(dataset)
+    return out
+
+
 def _file_rows(
-    con: sqlite3.Connection, graph: Graph, measures: dict[int, dict[str, Any]]
+    con: sqlite3.Connection,
+    graph: Graph,
+    measures: dict[int, dict[str, Any]],
+    touches: list[tuple[Any, ...]] | None = None,
 ) -> list[tuple[Any, ...]]:
     try:
         entry_points = dict(
@@ -362,7 +385,7 @@ def _file_rows(
         )
     except sqlite3.Error:  # the flows were not stored (``flows.write_flows``)
         entry_points = {}
-    datasets = _blast_datasets(graph)
+    datasets = _blast_datasets(graph, _job_writes(touches or []))
     rows = []
     for file_id in sorted(graph.files):
         size = measures.get(file_id, {})
@@ -749,7 +772,7 @@ def _store(
     measures = {ids[f.path]: f.measures for f in files if f.path in ids}
     touches = _touch_rows(con)
     tables: dict[str, list[tuple[Any, ...]]] = {
-        "file_metrics": _file_rows(con, graph, measures),
+        "file_metrics": _file_rows(con, graph, measures, touches),
         "program_code": _code_rows(measures),
         "field_metrics": _field_rows(graph, measures),
         "dataset_touches": touches,

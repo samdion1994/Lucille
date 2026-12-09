@@ -1395,3 +1395,7 @@ a table built once per search path, not by scanning the directories again.
 `path_resolver.ANY_DIVISION_RE` skips fixed-format comment lines (`*` or `/` in column 7) and `*>` lines. With `LUCILLE_COPYBOOK_ORDER=nearest` the Tier 3 filesystem search (case variants, `COPY X OF LIB`) also takes the directories nearest the program first (`PathResolver._ordered_config`).
 
 `extract_copy_statements(active_only=True, defined_symbols=...)` evaluates `>>IF` / `>>EVALUATE` with symbols defined outside the source (the scan passes `[cobol.project] define`).
+
+2026-12-09 (bug hunt 1209): `REPLACE ALSO` stacks on the active REPLACE and `REPLACE LAST OFF.` pops the last one (`_ReplaceScanner._off_statement`, `_read_pair`); neither leaks into the code as operands.
+
+CodeRabbit on PR 140 (2026-12-09): PathResolver: the program-source classifier reads records with `split_source_lines` (a form feed no longer splits a comment record) and ignores `PROGRAM-ID` inside literals; the case-variant fallback searches in library-first order and skips program sources inside its loop instead of stopping at the first one.

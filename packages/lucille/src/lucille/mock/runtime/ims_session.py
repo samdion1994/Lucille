@@ -380,6 +380,13 @@ class ImsSession:
         for segment, data in zip(mod.segments, message.segments, strict=False):
             at = 0
             for item in segment.fields:
+                if item.system or (item.literal is not None and not item.source):
+                    # MFS supplies a system literal (DATE2, TIME...) or a
+                    # literal itself: the program's segment has no room for
+                    # it, so nothing of the message is read for it
+                    if item.source and item.system:
+                        fields[item.source] = _system_literal(item.system, self)
+                    continue
                 attributes = data[at : at + item.attribute_bytes]
                 at += item.attribute_bytes
                 value = data[at : at + item.length]
@@ -546,6 +553,10 @@ def _input_field(
     else:
         value = item.literal
     text = value or ""
+    if item.fill == "\x00":
+        # FILL=NULL: IMS compresses the field out of the message, so what
+        # was entered goes in unpadded and an empty field takes no room
+        return text.rstrip("\x00")[: item.length]
     if item.justify == "R":
         text = text.strip()[-item.length :].rjust(item.length, item.fill)
     else:

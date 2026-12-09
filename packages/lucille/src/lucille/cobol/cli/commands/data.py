@@ -314,6 +314,9 @@ def _cmd_gen_data(args: argparse.Namespace) -> None:
             unique_fields=tuple(args.unique),
             blank_rate=args.blank_rate,
             record_varying=_parse_record_varying(args.record_varying),
+            # CSV and JSON keep the record's own columns, the ones convert
+            # and decode read back; only bytes go through a numeric overlay
+            numeric_overlay=wants_record_image,
         )
     except ValueError as exc:
         _fail(str(exc))

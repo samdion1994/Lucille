@@ -29,9 +29,11 @@ cannot be left off by accident.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,8 @@ from lucille.core import workdir
 
 from ..envelope import Response, ToolError, clamp_limit
 from .maintenance import COMMAND_TIMEOUT, MaintenanceTools
+
+logger = logging.getLogger(__name__)
 
 #: Every command path ``run_command`` offers (retired aliases and command
 #: groups left out: a group's own ``--help`` still runs).
@@ -56,6 +60,7 @@ COMMANDS: tuple[str, ...] = (
     "cobol analyze language-env",
     "cobol analyze ims-dli",
     "cobol analyze data-items",
+    "cobol analyze",
     "cobol analyze signature",
     "cobol analyze xref",
     "cobol analyze business-rules",
@@ -82,6 +87,7 @@ COMMANDS: tuple[str, ...] = (
     "cobol generate fixtures",
     "cobol generate schema",
     "jcl parse",
+    "jcl analyze",
     "jcl analyze steps",
     "jcl analyze procs",
     "jcl analyze detect",
@@ -190,6 +196,8 @@ READ_COMMANDS: frozenset[str] = frozenset(
         or p.startswith("cobol check ")
     }
     | {
+        # the group's own report: `lu cobol analyze FILE` (health)
+        "cobol analyze",
         "cobol parse",
         "cobol preprocess",
         "cobol tokenize",
@@ -397,6 +405,258 @@ def _help_only(args: list[str]) -> bool:
     return "--help" in head or "-h" in head
 
 
+#: Options whose value is a file listing more paths, one per line.
+_LIST_OPTIONS = ("--files-from",)
+
+#: The most glob matches checked for a link out of the root.
+_GLOB_CHECKS = 2000
+
+#: The most folders a recursive (``**``) pattern may lead through, links
+#: followed, before it is expanded: aliased folder links multiply the walk
+#: with no match for the match limit to count.
+_GLOB_WALK = 20_000
+
+#: The largest ``--files-from`` list read to check its lines (bytes).
+_LIST_FILE_MAX = 1 << 20
+
+#: The most seconds the glob checks of one command may take.
+_GLOB_SECONDS = 10.0
+
+
+def _check_indirect_paths(args: list[str], root: Path) -> None:
+    """Paths an argument names without spelling them: the lines of a
+    ``--files-from`` list, and what a ``--glob`` pattern (any word with a
+    wildcard) matches, through links too. Refused when one leaves *root*.
+    All the patterns of one command share one :data:`_GLOB_SECONDS` budget."""
+    import time
+
+    deadline = time.monotonic() + _GLOB_SECONDS
+    for index, arg in enumerate(args):
+        name, _, inline = arg.partition("=")
+        if _is_list_option(name):
+            value = inline or (args[index + 1] if index + 1 < len(args) else "")
+            if value and value != "-" and (root / value).is_file():
+                _check_list_file(value, root)
+        pattern = inline if arg.startswith("-") else arg
+        if any(ch in pattern for ch in "*?["):
+            # an absolute pattern too: one inside the root can still lead
+            # out through a link
+            _check_glob(pattern, root, deadline)
+
+
+def _check_list_file(value: str, root: Path) -> None:
+    """Refuse the ``--files-from`` list *value* when it is too large or
+    names a path outside *root*; the size is checked on the bytes read."""
+    with (root / value).open("rb") as handle:
+        data = handle.read(_LIST_FILE_MAX + 1)
+    if len(data) > _LIST_FILE_MAX:
+        raise ToolError(
+            f"{value} is larger than {_LIST_FILE_MAX} bytes; list fewer files"
+        )
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        entry = line.strip()
+        if entry and not entry.startswith("#") and _outside(entry, root):
+            raise ToolError(f"{value} lists {entry!r}, outside the workspace root")
+
+
+def _rooted_ask(argv: list[str], path: str) -> list[str]:
+    """*argv* with ``--root .`` when it is ``ask`` naming no root: ``lu
+    ask`` alone looks for a checkout in the folders above, and the tool
+    stays inside the workspace root (as the typed ``ask`` tool does)."""
+    if path != "ask" or not argv or argv[0] != "ask":
+        return argv
+    head = _before_double_dash(argv)
+    if any(a == "--root" or a.startswith("--root=") for a in head):
+        return argv
+    return [argv[0], "--root", ".", *argv[1:]]
+
+
+def _is_list_option(name: str) -> bool:
+    """Whether *name* is a list option or a prefix argparse takes for one
+    (``--files`` is ``--files-from``: abbreviations are allowed)."""
+    return (
+        len(name) > 2
+        and name.startswith("--")
+        and any(option.startswith(name) for option in _LIST_OPTIONS)
+    )
+
+
+def _check_glob(pattern: str, root: Path, deadline: float) -> None:
+    """Refuse *pattern* when a match leaves *root*. Expanded as the commands
+    expand ``--glob`` (``glob.glob(..., recursive=True)``, run from the
+    root), which follows a linked folder on the way down where
+    ``Path.glob`` does not: every match the child reads is checked. The
+    folders the expansion lists are walked first, against *deadline* and
+    :data:`_GLOB_WALK`, and the entries of the last folders are matched
+    here, the deadline checked at each entry, rather than by ``glob``,
+    whose scan checks nothing until it yields a match. The match is a
+    superset of ``glob``'s (letter case ignored), so no path the command
+    reads goes unchecked. Repeated ``**`` parts are refused: each one
+    multiplies the folders ``glob`` scans in the command."""
+    try:
+        _one_recursive_part(pattern)
+        budget = _Budget(pattern, deadline)
+        folders, last = _check_walk(pattern, root, budget)
+        top = root.resolve()
+        for count, match in enumerate(_matches(folders, last, budget)):
+            if count >= _GLOB_CHECKS:
+                # every match the command would read must be checked
+                raise ToolError(
+                    f"{pattern!r} matches more than {_GLOB_CHECKS} paths; "
+                    "narrow the pattern"
+                )
+            if not match.resolve().is_relative_to(top):
+                raise ToolError(
+                    f"{pattern!r} matches {match}, which leads "
+                    "outside the workspace root"
+                )
+    except (OSError, ValueError, NotImplementedError):
+        logger.debug("cannot expand %r", pattern, exc_info=True)
+
+
+def _one_recursive_part(pattern: str) -> None:
+    """Refuse *pattern* when it has more than one ``**`` part: each one
+    multiplies the folders ``glob`` scans, in the check and in the command,
+    past what the walk counts (``**/**/x`` included)."""
+    if Path(pattern).parts.count("**") > 1:
+        raise ToolError(
+            f"{pattern!r} has more than one `**`; use one recursive part per pattern"
+        )
+
+
+def _check_deadline(pattern: str, deadline: float) -> None:
+    import time
+
+    if time.monotonic() > deadline:
+        raise ToolError(
+            f"{pattern!r} took more than {_GLOB_SECONDS:g} seconds to check; "
+            "narrow the pattern"
+        )
+
+
+class _Budget:
+    """The folders a pattern's check has listed, against :data:`_GLOB_WALK`
+    and the command's deadline."""
+
+    def __init__(self, pattern: str, deadline: float) -> None:
+        self.pattern = pattern
+        self.deadline = deadline
+        self.seen = 0
+
+    def count(self) -> None:
+        self.seen += 1
+        _check_deadline(self.pattern, self.deadline)
+        if self.seen > _GLOB_WALK:
+            raise ToolError(
+                f"{self.pattern!r} leads through more than {_GLOB_WALK} folders; "
+                "narrow the pattern"
+            )
+
+
+def _check_walk(pattern: str, root: Path, budget: _Budget) -> tuple[list[Path], str]:
+    """Refuse *pattern* when expanding it would list more than
+    :data:`_GLOB_WALK` folders (links followed, as ``glob`` follows them) or
+    take past *deadline*, counted before any match is waited for. The walk
+    follows the pattern part by part as ``glob`` does: a wildcard part lists
+    only the folders it matches (hidden ones only when the part starts with
+    a dot), a literal part goes straight to its folder, and ``**`` walks the
+    whole tree below, hidden folders left out as ``glob``'s ``**`` leaves
+    them out, and the parts after it go on from every folder of that tree.
+    The last part names files: the folders it is matched in come back with
+    it (a last ``**`` matches in every folder of the tree)."""
+    parts = Path(pattern).parts
+    literal: list[str] = []
+    for part in parts:
+        if any(ch in part for ch in "*?["):
+            break
+        literal.append(part)
+    rest = parts[len(literal) :]
+    folders = [root.joinpath(*literal)]  # an absolute pattern keeps its start
+    if rest[-1:] == ("**",):
+        rest = (*rest, "*")  # `src/**` yields what is in every folder below
+    for part in rest[:-1]:
+        if part == "**":
+            # the parts after it apply under every folder the tree holds
+            folders = [child for f in folders for child in _walk_tree(f, budget)]
+            continue
+        folders = [child for f in folders for child in _matching(f, part, budget)]
+    return folders, rest[-1] if rest else ""
+
+
+def _matches(folders: list[Path], last: str, budget: _Budget) -> Iterator[Path]:
+    """The entries of *folders* the last pattern part *last* may match, the
+    deadline checked at each entry read: a literal names one entry; a
+    wildcard matches as ``glob`` does, or with letter case ignored
+    (:func:`_glob_match`)."""
+    wild = any(ch in last for ch in "*?[")
+    for folder in folders:
+        budget.count()
+        if not wild:
+            if last and os.path.lexists(folder / last):
+                yield folder / last
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    _check_deadline(budget.pattern, budget.deadline)
+                    if _glob_match(entry.name, last):
+                        yield folder / entry.name
+        except OSError:
+            logger.debug("cannot list %s", folder, exc_info=True)
+
+
+def _matching(folder: Path, part: str, budget: _Budget) -> list[Path]:
+    """The folders under *folder* that the pattern part *part* names, the
+    deadline checked at each entry read."""
+    if not any(ch in part for ch in "*?["):
+        child = folder / part
+        return [child] if child.is_dir() else []
+    budget.count()
+    found: list[Path] = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                _check_deadline(budget.pattern, budget.deadline)
+                if _glob_match(entry.name, part) and entry.is_dir():
+                    found.append(folder / entry.name)
+    except OSError:
+        logger.debug("cannot list %s", folder, exc_info=True)
+    return found
+
+
+def _glob_match(name: str, part: str) -> bool:
+    """Whether the wildcard pattern part *part* may match *name*: as
+    ``glob`` matches (``fnmatch``, hidden names only for a part starting
+    with a dot), or with letter case ignored, so never fewer names than
+    ``glob``."""
+    import fnmatch
+
+    if name.startswith(".") and not part.startswith("."):
+        return False
+    return fnmatch.fnmatch(name, part) or fnmatch.fnmatch(name.lower(), part.lower())
+
+
+def _walk_tree(base: Path, budget: _Budget) -> list[Path]:
+    """Every folder ``**`` passes under *base* (hidden ones left out, links
+    followed as ``glob`` follows them), each counted, the deadline checked
+    at each entry read."""
+    found: list[Path] = []
+    stack = [base]
+    while stack:
+        folder = stack.pop()
+        budget.count()
+        found.append(folder)
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    _check_deadline(budget.pattern, budget.deadline)
+                    if not entry.name.startswith(".") and entry.is_dir():
+                        stack.append(folder / entry.name)
+        except OSError:
+            logger.debug("cannot list %s", folder, exc_info=True)
+    return found
+
+
 class CommandTools(MaintenanceTools):
     """``run_command``, ``run_write_command`` and the scan database tools
     (``entry_points``, ``call_tree``, ``metrics``)."""
@@ -411,6 +671,15 @@ class CommandTools(MaintenanceTools):
                 f"unknown command {args[0]!r}: call run_command with no "
                 "args for the list"
             )
+        if "--" in args:
+            # `cache -- clear --all`: argparse still routes to `cache clear`,
+            # but the command path stops at the `--`, past every refusal
+            words = len(_command_path([a for a in args if a != "--"]).split())
+            if args.index("--") < words:
+                raise ToolError(
+                    "a `--` before the command's own words is not taken: put it "
+                    "after them (`ask -- QUESTION`)"
+                )
         path = _command_path(args)
         if path in NOT_SERVED:
             raise ToolError(f"lu {path} is not offered here: it {NOT_SERVED[path]}")
@@ -436,6 +705,7 @@ class CommandTools(MaintenanceTools):
                 raise ToolError(
                     f"{arg!r} is outside the workspace root; name files relative to it"
                 )
+        _check_indirect_paths(args, root)
         return path
 
     def _options(self, path: str) -> tuple[list[frozenset[str]], frozenset[str]]:
@@ -476,6 +746,7 @@ class CommandTools(MaintenanceTools):
     ) -> dict[str, Any]:
         timeout = COMMAND_TIMEOUT if timeout_seconds is None else timeout_seconds
         timeout = max(1, min(int(timeout), MAX_TIMEOUT))
+        argv = _rooted_ask(argv, path)
         status, out, err = self._run_child(
             argv, [], module="lucille", timeout=timeout, read_only=read_only
         )
@@ -514,7 +785,8 @@ class CommandTools(MaintenanceTools):
         path = self._check_args(argv)
         if not argv:
             return self._listing(read_only=True)
-        if not _help_only(argv):
+        # `--version` alone names no command: it only prints
+        if path and not _help_only(argv):
             if path not in READ_COMMANDS:
                 raise ToolError(
                     f"lu {path} can write files: call run_write_command for it"

@@ -1,0 +1,1 @@
+   DCL 1 LAY, 2 A CHAR(10), 2 B FIXED DEC(5);

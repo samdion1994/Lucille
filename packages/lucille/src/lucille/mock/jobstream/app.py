@@ -418,6 +418,38 @@ def _only(job_files: list[Path], only_jobs: list[Path] | None) -> list[Path]:
     return [p for p in job_files if p.resolve() in wanted]
 
 
+#: What a folder holding only the app's own files may hold beside its
+#: inputs and expected folders.
+_APP_FILE_SUFFIXES = frozenset({".toml", ".json", ".md", ".txt", ".log"})
+
+
+class OrderError(ValueError):
+    """``--order`` names a job the module does not have: a usage error."""
+
+
+def _app_folders(root: Path, inputs: Path, expected: Path) -> list[Path]:
+    """The folders `map_application` leaves out of discovery: the inputs
+    and expected folders, the probes folder `write_probes` writes beside
+    the inputs (its records are not application code), and their parent
+    when everything in it is one of them or an app file (app.toml, a
+    report)."""
+    probes = inputs.parent / "probes"
+    own = [d for d in (inputs, expected, probes) if d.resolve().is_relative_to(root)]
+    found = [d for d in own if d.resolve() != root]
+    for parent in {d.parent.resolve() for d in own}:
+        if parent == root or not parent.is_relative_to(root) or not parent.is_dir():
+            continue
+        mine = {d.resolve() for d in own}
+        if all(
+            child.resolve() in mine
+            or child.name.startswith(".")
+            or (child.is_file() and child.suffix.lower() in _APP_FILE_SUFFIXES)
+            for child in parent.iterdir()
+        ):
+            found.append(parent)
+    return found
+
+
 def map_application(
     root: Path,
     *,
@@ -474,14 +506,12 @@ def map_application(
         src=src,
         copybook_paths=copybook_paths,
         proclib=proclib,
-        # The app's own folders, and the folder that holds them, when inside
-        # the root and not the root itself (inputs in ROOT/data, or outside
-        # ROOT, must not hide the whole tree).
-        exclude=[
-            d
-            for d in (app_inputs, app_expected, app_inputs.parent, app_expected.parent)
-            if d.resolve() != root and d.resolve().is_relative_to(root)
-        ],
+        # The app's own folders, and the folder that holds them when it
+        # holds nothing else, inside the root and not the root itself
+        # (inputs in ROOT/data, or outside ROOT, must not hide the whole
+        # tree; nor must the default app/inputs hide a checkout that keeps
+        # its code under app/, as CardDemo does).
+        exclude=_app_folders(root, app_inputs, app_expected),
     )
     job_files = _only(job_files, only_jobs)
     app = AppMap(
@@ -733,7 +763,7 @@ def _apply_job_order(
         wanted = [name.upper() for name in order]
         unknown = [name for name in wanted if name not in jobs]
         if unknown:
-            raise ValueError(
+            raise OrderError(
                 f"--order names jobs that are not here: {', '.join(unknown)}"
             )
         app.order = wanted

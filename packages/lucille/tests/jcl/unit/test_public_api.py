@@ -47,6 +47,7 @@ EXPECTED = {
     "explode_job",
     "SymbolScope",
     "ParserConfig",
+    "KeepSymbolProvider",
     "SystemSymbolProvider",
     "__version__",
     # Errors

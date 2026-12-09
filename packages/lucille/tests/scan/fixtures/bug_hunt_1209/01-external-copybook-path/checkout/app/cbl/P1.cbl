@@ -1,0 +1,9 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. P1.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       COPY EXTREC.
+       PROCEDURE DIVISION.
+           MOVE 'A' TO EX-A
+           DISPLAY EX-B
+           GOBACK.

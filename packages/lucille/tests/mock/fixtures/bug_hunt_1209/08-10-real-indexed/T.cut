@@ -1,0 +1,24 @@
+TESTSUITE "RF"
+TESTCASE "extend appends to FROM data"
+    USE REAL FILE LOG-FILE FROM "log.txt"
+    PERFORM APPEND-PARA
+    PERFORM COUNT-PARA
+    EXPECT WS-CNT TO BE 3
+TESTCASE "second case starts from FROM data again"
+    USE REAL FILE LOG-FILE FROM "log.txt"
+    PERFORM COUNT-PARA
+    EXPECT WS-CNT TO BE 2
+TESTCASE "no FROM starts empty"
+    USE REAL FILE LOG-FILE
+    PERFORM APPEND-PARA
+    PERFORM COUNT-PARA
+    EXPECT WS-CNT TO BE 1
+TESTCASE "optional missing file"
+    USE REAL FILE OPT-FILE
+    PERFORM OPT-PARA
+    EXPECT WS-OPT-STAT TO BE "00"
+    EXPECT WS-EOF TO BE "Y"
+TESTCASE "duplicates on alternate key in arrival order"
+    USE REAL FILE KS FROM "ks.dat"
+    PERFORM ALT-PARA
+    EXPECT WS-NAMES TO BE "003002"

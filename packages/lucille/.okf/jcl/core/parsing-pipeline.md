@@ -115,3 +115,11 @@ dataset apart, and PRINT / VERIFY INFILE/INDATASET are reads.
 `utility_outputs` blanks quoted literals and comments in one pass (`_LITERAL_OR_COMMENT`), so `HEADER('/*')` opens no comment and the statements after it still count.
 
 `step_paths(job)` gives every step's IF/COND branch path by execution position, the same path its events carry, also for a step that records no event.
+
+2026-12-09 (bug hunt 1209): an undefined symbol in a DSN stays as written in lineage (`system_symbols.KeepSymbolProvider`), and `--validate` warns about it, an ERROR when blanking it leaves an empty qualifier (`parser._undefined_symbol_findings`, `_blank_symbols`). `_semantic_checks.check_time_region` flags TIME= past 1440 minutes / 59 seconds and REGION= past 2047M; `G(0)` coded `DISP=(NEW,...)` is flagged. ICETOOL `USING(xxxx)` reads `xxxxCNTL`'s OUTFIL FNAMES / FILES as outputs (`utility_outputs._tool_using_outputs`). `dataset_lifecycle._execution_orders` gives positions in execution order.
+
+CodeRabbit on PR 140 (2026-12-09): TIME= accepts up to 357912 minutes. Undefined-symbol checks read the coded DSN (before SET substitution). Failure-only COND classification: only RC=0, RC<=N and RC<N (N>=1) count as clean-run success, a NOT over a group is left unclassified, and a 3-part test naming a step that may not run is not failure-only. DFSORT OUTFIL FNAMES are read from parsed OUTFIL operands only (not remarks).
+
+CodeRabbit on PR 140, second review (2026-12-09): COND/IF RUN tests accept an exploded `STEP.PROCSTEP.RUN` name (clean when the full name or its first part is clean); OUTFIL operands are read from the raw continued text before literals are blanked (column-72 continuation kept); a kept symbol (`&SYSUID..&MISSING.X`) is replaced before the empty-qualifier check, so it warns instead of erroring.
+
+CodeRabbit on PR 140, third review (2026-12-09): Control statements: a comment card (`*` in column 1) between the cards of a continued statement is skipped without ending the continuation (OUTFIL ... `* remark` ... FNAMES=OUT keeps OUT).

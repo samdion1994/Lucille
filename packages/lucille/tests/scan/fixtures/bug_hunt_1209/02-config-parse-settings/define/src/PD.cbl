@@ -1,0 +1,11 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PD.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       >>IF PROD DEFINED
+       COPY PRODREC.
+       >>ELSE
+       COPY TESTREC.
+       >>END-IF
+       PROCEDURE DIVISION.
+           GOBACK.

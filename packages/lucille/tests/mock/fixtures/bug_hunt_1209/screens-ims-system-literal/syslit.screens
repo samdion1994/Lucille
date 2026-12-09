@@ -1,0 +1,13 @@
+SCREENS "an output system literal is MFS's, not the program's"
+PROGRAMS "src"
+MFS "mfs"
+PSB "psb"
+DBD "dbd"
+RESOURCES "ims/IMST.gen"
+DATABASE ACCTDB FROM "data/acctdb.txt"
+START FORMAT ACCTOUT
+
+TURN "the date MFS adds, and the message text where the program put it"
+    TYPE "9" INTO ACCTNO
+    EXPECT FIELD DATEF TO BE "01/15/26"
+    EXPECT FIELD MSG TO BE "C9 LL=0035"

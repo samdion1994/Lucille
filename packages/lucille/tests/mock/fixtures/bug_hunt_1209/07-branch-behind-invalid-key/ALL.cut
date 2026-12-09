@@ -1,0 +1,899 @@
+TESTSUITE "BATCH1"
+
+TESTCASE "happy path"
+    MOCK OPEN TRAN-FILE
+    END-MOCK
+    MOCK OPEN MAST-FILE
+    END-MOCK
+    MOCK OPEN RPT-FILE
+    END-MOCK
+    MOCK READ TRAN-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-TRAN-FILE-TALLY = 1
+                MOVE "WS001" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 74906.71 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 2
+                MOVE "WS002" TO WS-T-KEY
+                MOVE "T" TO WS-T-CODE
+                MOVE 218198.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 3
+                MOVE "WS003" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE -602291.40 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 4
+                MOVE "WS004" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 380418.68 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 5
+                MOVE "WS005" TO WS-T-KEY
+                MOVE "Q" TO WS-T-CODE
+                MOVE -453660.58 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 6
+                MOVE "WS006" TO WS-T-KEY
+                MOVE "C" TO WS-T-CODE
+                MOVE 937246.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 7
+                MOVE "WS007" TO WS-T-KEY
+                MOVE "V" TO WS-T-CODE
+                MOVE 546142.20 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 8
+                MOVE "WS008" TO WS-T-KEY
+                MOVE "K" TO WS-T-CODE
+                MOVE 751656.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 9
+                MOVE "WS009" TO WS-T-KEY
+                MOVE "Y" TO WS-T-CODE
+                MOVE 477596.54 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 10
+                MOVE "WS010" TO WS-T-KEY
+                MOVE "W" TO WS-T-CODE
+                MOVE -993999.95 TO WS-T-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-TRAN-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 67) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK READ MAST-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-MAST-FILE-TALLY = 1
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 746978.31 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 2
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 776136.82 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 3
+                MOVE "WILLIAM TA" TO MAST-NAME
+                MOVE 522610.44 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 4
+                MOVE "PATRICIA T" TO MAST-NAME
+                MOVE 999732.98 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 5
+                MOVE "MICHAEL RO" TO MAST-NAME
+                MOVE 444643.50 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 6
+                MOVE "ROBERT GAR" TO MAST-NAME
+                MOVE 366053.55 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 7
+                MOVE "KAREN THOM" TO MAST-NAME
+                MOVE 124801.56 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 8
+                MOVE "ELIZABETH" TO MAST-NAME
+                MOVE -940434.89 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 9
+                MOVE "JOSEPH JOH" TO MAST-NAME
+                MOVE 196776.20 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 10
+                MOVE "ROBERT WIL" TO MAST-NAME
+                MOVE 609016.88 TO MAST-BAL
+            WHEN OTHER
+                MOVE "23" TO UT-MOCK-STATUS
+                MOVE "23" TO WS-MAST-STAT
+        END-EVALUATE
+    END-MOCK
+    MOCK CLOSE TRAN-FILE
+    END-MOCK
+    MOCK WRITE MAST-REC
+    END-MOCK
+    MOCK REWRITE MAST-REC
+    END-MOCK
+    MOCK WRITE RPT-REC
+    END-MOCK
+    PERFORM 0000-MAIN
+    VERIFY OPEN TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN MAST-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN RPT-FILE WAS CALLED 1 TIMES
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT RPT-REC TO BE "WS010  UPDATED       -384983.07"
+
+    VERIFY CLOSE TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY READ TRAN-FILE WAS CALLED 11 TIMES
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    VERIFY READ MAST-FILE WAS CALLED 10 TIMES
+
+TESTCASE "3100-ADD: IF@79 ELSE"
+    MOCK OPEN TRAN-FILE
+    END-MOCK
+    MOCK OPEN MAST-FILE
+    END-MOCK
+    MOCK OPEN RPT-FILE
+    END-MOCK
+    MOCK READ TRAN-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-TRAN-FILE-TALLY = 1
+                MOVE "WS001" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE 74906.71 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 2
+                MOVE "WS002" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE 218198.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 3
+                MOVE "WS003" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE -602291.40 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 4
+                MOVE "WS004" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE 380418.68 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 5
+                MOVE "WS005" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE -453660.58 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 6
+                MOVE "WS006" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE 937246.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 7
+                MOVE "WS007" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE 546142.20 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 8
+                MOVE "WS008" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE 751656.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 9
+                MOVE "WS009" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE 477596.54 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 10
+                MOVE "WS010" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE -993999.95 TO WS-T-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-TRAN-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 67) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK READ MAST-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-MAST-FILE-TALLY = 1
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 746978.31 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 2
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 776136.82 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 3
+                MOVE "WILLIAM TA" TO MAST-NAME
+                MOVE 522610.44 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 4
+                MOVE "PATRICIA T" TO MAST-NAME
+                MOVE 999732.98 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 5
+                MOVE "MICHAEL RO" TO MAST-NAME
+                MOVE 444643.50 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 6
+                MOVE "ROBERT GAR" TO MAST-NAME
+                MOVE 366053.55 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 7
+                MOVE "KAREN THOM" TO MAST-NAME
+                MOVE 124801.56 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 8
+                MOVE "ELIZABETH" TO MAST-NAME
+                MOVE -940434.89 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 9
+                MOVE "JOSEPH JOH" TO MAST-NAME
+                MOVE 196776.20 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 10
+                MOVE "ROBERT WIL" TO MAST-NAME
+                MOVE 609016.88 TO MAST-BAL
+            WHEN OTHER
+                MOVE "23" TO UT-MOCK-STATUS
+                MOVE "23" TO WS-MAST-STAT
+        END-EVALUATE
+    END-MOCK
+    MOCK CLOSE TRAN-FILE
+    END-MOCK
+    MOCK WRITE MAST-REC
+    END-MOCK
+    MOCK REWRITE MAST-REC
+    END-MOCK
+    MOCK WRITE RPT-REC
+    END-MOCK
+    PERFORM 0000-MAIN
+    VERIFY OPEN TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN MAST-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN RPT-FILE WAS CALLED 1 TIMES
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT RPT-REC TO BE "WS010  UPDATED       -384983.07"
+
+    VERIFY CLOSE TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY READ TRAN-FILE WAS CALLED 11 TIMES
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    VERIFY READ MAST-FILE WAS CALLED 10 TIMES
+    *> NOTE: this case never reached the arm it is named for, so its generated data does not drive the program there (run --record-expectations demoted the failed check: VERIFY BRANCH "3100-ADD@79:5/ELSE" WAS TAKEN AT LEAST ONCE)
+
+TESTCASE "3100-ADD: IF@79 THEN"
+    MOCK OPEN TRAN-FILE
+    END-MOCK
+    MOCK OPEN MAST-FILE
+    END-MOCK
+    MOCK OPEN RPT-FILE
+    END-MOCK
+    MOCK READ TRAN-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-TRAN-FILE-TALLY = 1
+                MOVE "WS001" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 74906.71 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 2
+                MOVE "WS002" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 218198.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 3
+                MOVE "WS003" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE -602291.40 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 4
+                MOVE "WS004" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 380418.68 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 5
+                MOVE "WS005" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE -453660.58 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 6
+                MOVE "WS006" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 937246.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 7
+                MOVE "WS007" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 546142.20 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 8
+                MOVE "WS008" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 751656.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 9
+                MOVE "WS009" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 477596.54 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 10
+                MOVE "WS010" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE -993999.95 TO WS-T-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-TRAN-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 67) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK READ MAST-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-MAST-FILE-TALLY = 1
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 746978.31 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 2
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 776136.82 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 3
+                MOVE "WILLIAM TA" TO MAST-NAME
+                MOVE 522610.44 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 4
+                MOVE "PATRICIA T" TO MAST-NAME
+                MOVE 999732.98 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 5
+                MOVE "MICHAEL RO" TO MAST-NAME
+                MOVE 444643.50 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 6
+                MOVE "ROBERT GAR" TO MAST-NAME
+                MOVE 366053.55 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 7
+                MOVE "KAREN THOM" TO MAST-NAME
+                MOVE 124801.56 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 8
+                MOVE "ELIZABETH" TO MAST-NAME
+                MOVE -940434.89 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 9
+                MOVE "JOSEPH JOH" TO MAST-NAME
+                MOVE 196776.20 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 10
+                MOVE "ROBERT WIL" TO MAST-NAME
+                MOVE 609016.88 TO MAST-BAL
+            WHEN OTHER
+                MOVE "23" TO UT-MOCK-STATUS
+                MOVE "23" TO WS-MAST-STAT
+        END-EVALUATE
+    END-MOCK
+    MOCK CLOSE TRAN-FILE
+    END-MOCK
+    MOCK WRITE MAST-REC
+    END-MOCK
+    MOCK REWRITE MAST-REC
+    END-MOCK
+    MOCK WRITE RPT-REC
+    END-MOCK
+    PERFORM 0000-MAIN
+    VERIFY OPEN TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN MAST-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN RPT-FILE WAS CALLED 1 TIMES
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT RPT-REC TO BE "WS010  UPDATED       -384983.07"
+
+    VERIFY CLOSE TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY READ TRAN-FILE WAS CALLED 11 TIMES
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    VERIFY READ MAST-FILE WAS CALLED 10 TIMES
+    *> NOTE: this case never reached the arm it is named for, so its generated data does not drive the program there (run --record-expectations demoted the failed check: VERIFY BRANCH "3100-ADD@79:5/THEN" WAS TAKEN AT LEAST ONCE)
+
+TESTCASE "empty input"
+    MOCK OPEN TRAN-FILE
+    END-MOCK
+    MOCK OPEN MAST-FILE
+    END-MOCK
+    MOCK OPEN RPT-FILE
+    END-MOCK
+    MOCK READ TRAN-FILE
+        MOVE "10" TO WS-TRAN-STAT
+        *> end of file: the splice runs this READ's own AT END clause (line 67) after the mock
+    END-MOCK
+    MOCK READ MAST-FILE
+        MOVE "23" TO UT-MOCK-STATUS
+        MOVE "23" TO WS-MAST-STAT
+    END-MOCK
+    MOCK CLOSE TRAN-FILE
+    END-MOCK
+    MOCK WRITE MAST-REC
+    END-MOCK
+    MOCK REWRITE MAST-REC
+    END-MOCK
+    MOCK WRITE RPT-REC
+    END-MOCK
+    PERFORM 0000-MAIN
+    VERIFY OPEN TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN MAST-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN RPT-FILE WAS CALLED 1 TIMES
+    *> STUB EXPECT MAST-REC -- last record written by WRITE MAST-REC
+    *> STUB EXPECT MAST-REC -- last record written by REWRITE MAST-REC
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT RPT-REC TO BE SPACES
+
+    VERIFY CLOSE TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY READ TRAN-FILE WAS CALLED 1 TIMES
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    VERIFY READ MAST-FILE WAS CALLED 0 TIMES
+
+TESTCASE "error status: OPEN TRAN-FILE not found"
+    MOCK OPEN TRAN-FILE
+        FILE-STATUS IS "35"
+    END-MOCK
+    MOCK OPEN MAST-FILE
+    END-MOCK
+    MOCK OPEN RPT-FILE
+    END-MOCK
+    MOCK READ TRAN-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-TRAN-FILE-TALLY = 1
+                MOVE "WS001" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 74906.71 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 2
+                MOVE "WS002" TO WS-T-KEY
+                MOVE "T" TO WS-T-CODE
+                MOVE 218198.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 3
+                MOVE "WS003" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE -602291.40 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 4
+                MOVE "WS004" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 380418.68 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 5
+                MOVE "WS005" TO WS-T-KEY
+                MOVE "Q" TO WS-T-CODE
+                MOVE -453660.58 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 6
+                MOVE "WS006" TO WS-T-KEY
+                MOVE "C" TO WS-T-CODE
+                MOVE 937246.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 7
+                MOVE "WS007" TO WS-T-KEY
+                MOVE "V" TO WS-T-CODE
+                MOVE 546142.20 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 8
+                MOVE "WS008" TO WS-T-KEY
+                MOVE "K" TO WS-T-CODE
+                MOVE 751656.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 9
+                MOVE "WS009" TO WS-T-KEY
+                MOVE "Y" TO WS-T-CODE
+                MOVE 477596.54 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 10
+                MOVE "WS010" TO WS-T-KEY
+                MOVE "W" TO WS-T-CODE
+                MOVE -993999.95 TO WS-T-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-TRAN-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 67) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK READ MAST-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-MAST-FILE-TALLY = 1
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 746978.31 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 2
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 776136.82 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 3
+                MOVE "WILLIAM TA" TO MAST-NAME
+                MOVE 522610.44 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 4
+                MOVE "PATRICIA T" TO MAST-NAME
+                MOVE 999732.98 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 5
+                MOVE "MICHAEL RO" TO MAST-NAME
+                MOVE 444643.50 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 6
+                MOVE "ROBERT GAR" TO MAST-NAME
+                MOVE 366053.55 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 7
+                MOVE "KAREN THOM" TO MAST-NAME
+                MOVE 124801.56 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 8
+                MOVE "ELIZABETH" TO MAST-NAME
+                MOVE -940434.89 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 9
+                MOVE "JOSEPH JOH" TO MAST-NAME
+                MOVE 196776.20 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 10
+                MOVE "ROBERT WIL" TO MAST-NAME
+                MOVE 609016.88 TO MAST-BAL
+            WHEN OTHER
+                MOVE "23" TO UT-MOCK-STATUS
+                MOVE "23" TO WS-MAST-STAT
+        END-EVALUATE
+    END-MOCK
+    MOCK CLOSE TRAN-FILE
+    END-MOCK
+    MOCK WRITE MAST-REC
+    END-MOCK
+    MOCK REWRITE MAST-REC
+    END-MOCK
+    MOCK WRITE RPT-REC
+    END-MOCK
+    PERFORM 0000-MAIN
+    VERIFY OPEN TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN MAST-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN RPT-FILE WAS CALLED 1 TIMES
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT RPT-REC TO BE "WS010  UPDATED       -384983.07"
+
+    VERIFY CLOSE TRAN-FILE WAS CALLED 1 TIMES
+
+TESTCASE "error status: OPEN MAST-FILE not found"
+    MOCK OPEN TRAN-FILE
+    END-MOCK
+    MOCK OPEN MAST-FILE
+        FILE-STATUS IS "35"
+    END-MOCK
+    MOCK OPEN RPT-FILE
+    END-MOCK
+    MOCK READ TRAN-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-TRAN-FILE-TALLY = 1
+                MOVE "WS001" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 74906.71 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 2
+                MOVE "WS002" TO WS-T-KEY
+                MOVE "T" TO WS-T-CODE
+                MOVE 218198.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 3
+                MOVE "WS003" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE -602291.40 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 4
+                MOVE "WS004" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 380418.68 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 5
+                MOVE "WS005" TO WS-T-KEY
+                MOVE "Q" TO WS-T-CODE
+                MOVE -453660.58 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 6
+                MOVE "WS006" TO WS-T-KEY
+                MOVE "C" TO WS-T-CODE
+                MOVE 937246.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 7
+                MOVE "WS007" TO WS-T-KEY
+                MOVE "V" TO WS-T-CODE
+                MOVE 546142.20 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 8
+                MOVE "WS008" TO WS-T-KEY
+                MOVE "K" TO WS-T-CODE
+                MOVE 751656.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 9
+                MOVE "WS009" TO WS-T-KEY
+                MOVE "Y" TO WS-T-CODE
+                MOVE 477596.54 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 10
+                MOVE "WS010" TO WS-T-KEY
+                MOVE "W" TO WS-T-CODE
+                MOVE -993999.95 TO WS-T-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-TRAN-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 67) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK READ MAST-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-MAST-FILE-TALLY = 1
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 746978.31 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 2
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 776136.82 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 3
+                MOVE "WILLIAM TA" TO MAST-NAME
+                MOVE 522610.44 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 4
+                MOVE "PATRICIA T" TO MAST-NAME
+                MOVE 999732.98 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 5
+                MOVE "MICHAEL RO" TO MAST-NAME
+                MOVE 444643.50 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 6
+                MOVE "ROBERT GAR" TO MAST-NAME
+                MOVE 366053.55 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 7
+                MOVE "KAREN THOM" TO MAST-NAME
+                MOVE 124801.56 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 8
+                MOVE "ELIZABETH" TO MAST-NAME
+                MOVE -940434.89 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 9
+                MOVE "JOSEPH JOH" TO MAST-NAME
+                MOVE 196776.20 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 10
+                MOVE "ROBERT WIL" TO MAST-NAME
+                MOVE 609016.88 TO MAST-BAL
+            WHEN OTHER
+                MOVE "23" TO UT-MOCK-STATUS
+                MOVE "23" TO WS-MAST-STAT
+        END-EVALUATE
+    END-MOCK
+    MOCK CLOSE TRAN-FILE
+    END-MOCK
+    MOCK WRITE MAST-REC
+    END-MOCK
+    MOCK REWRITE MAST-REC
+    END-MOCK
+    MOCK WRITE RPT-REC
+    END-MOCK
+    PERFORM 0000-MAIN
+    VERIFY OPEN TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN MAST-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN RPT-FILE WAS CALLED 1 TIMES
+    *> STUB EXPECT MAST-REC -- last record written by WRITE MAST-REC
+    *> STUB EXPECT MAST-REC -- last record written by REWRITE MAST-REC
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT RPT-REC TO BE SPACES
+
+    VERIFY CLOSE TRAN-FILE WAS CALLED 1 TIMES
+
+TESTCASE "error status: READ MAST-FILE INVALID KEY"
+    MOCK OPEN TRAN-FILE
+    END-MOCK
+    MOCK OPEN MAST-FILE
+    END-MOCK
+    MOCK OPEN RPT-FILE
+    END-MOCK
+    MOCK READ TRAN-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-TRAN-FILE-TALLY = 1
+                MOVE "WS001" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 74906.71 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 2
+                MOVE "WS002" TO WS-T-KEY
+                MOVE "T" TO WS-T-CODE
+                MOVE 218198.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 3
+                MOVE "WS003" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE -602291.40 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 4
+                MOVE "WS004" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 380418.68 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 5
+                MOVE "WS005" TO WS-T-KEY
+                MOVE "Q" TO WS-T-CODE
+                MOVE -453660.58 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 6
+                MOVE "WS006" TO WS-T-KEY
+                MOVE "C" TO WS-T-CODE
+                MOVE 937246.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 7
+                MOVE "WS007" TO WS-T-KEY
+                MOVE "V" TO WS-T-CODE
+                MOVE 546142.20 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 8
+                MOVE "WS008" TO WS-T-KEY
+                MOVE "K" TO WS-T-CODE
+                MOVE 751656.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 9
+                MOVE "WS009" TO WS-T-KEY
+                MOVE "Y" TO WS-T-CODE
+                MOVE 477596.54 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 10
+                MOVE "WS010" TO WS-T-KEY
+                MOVE "W" TO WS-T-CODE
+                MOVE -993999.95 TO WS-T-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-TRAN-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 67) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK READ MAST-FILE
+        MOVE "23" TO WS-MAST-STAT
+    END-MOCK
+    MOCK CLOSE TRAN-FILE
+    END-MOCK
+    MOCK WRITE MAST-REC
+    END-MOCK
+    MOCK REWRITE MAST-REC
+    END-MOCK
+    MOCK WRITE RPT-REC
+    END-MOCK
+    PERFORM 0000-MAIN
+    VERIFY OPEN TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN MAST-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN RPT-FILE WAS CALLED 1 TIMES
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT RPT-REC TO BE "WS010  NOT FOUND      380418.68"
+
+    VERIFY CLOSE TRAN-FILE WAS CALLED 1 TIMES
+
+TESTCASE "error status: WRITE MAST-REC INVALID KEY"
+    MOCK OPEN TRAN-FILE
+    END-MOCK
+    MOCK OPEN MAST-FILE
+    END-MOCK
+    MOCK OPEN RPT-FILE
+    END-MOCK
+    MOCK READ TRAN-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-TRAN-FILE-TALLY = 1
+                MOVE "WS001" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 74906.71 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 2
+                MOVE "WS002" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 218198.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 3
+                MOVE "WS003" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE -602291.40 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 4
+                MOVE "WS004" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 380418.68 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 5
+                MOVE "WS005" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE -453660.58 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 6
+                MOVE "WS006" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 937246.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 7
+                MOVE "WS007" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 546142.20 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 8
+                MOVE "WS008" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 751656.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 9
+                MOVE "WS009" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 477596.54 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 10
+                MOVE "WS010" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE -993999.95 TO WS-T-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-TRAN-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 67) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK READ MAST-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-MAST-FILE-TALLY = 1
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 746978.31 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 2
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 776136.82 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 3
+                MOVE "WILLIAM TA" TO MAST-NAME
+                MOVE 522610.44 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 4
+                MOVE "PATRICIA T" TO MAST-NAME
+                MOVE 999732.98 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 5
+                MOVE "MICHAEL RO" TO MAST-NAME
+                MOVE 444643.50 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 6
+                MOVE "ROBERT GAR" TO MAST-NAME
+                MOVE 366053.55 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 7
+                MOVE "KAREN THOM" TO MAST-NAME
+                MOVE 124801.56 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 8
+                MOVE "ELIZABETH" TO MAST-NAME
+                MOVE -940434.89 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 9
+                MOVE "JOSEPH JOH" TO MAST-NAME
+                MOVE 196776.20 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 10
+                MOVE "ROBERT WIL" TO MAST-NAME
+                MOVE 609016.88 TO MAST-BAL
+            WHEN OTHER
+                MOVE "23" TO UT-MOCK-STATUS
+                MOVE "23" TO WS-MAST-STAT
+        END-EVALUATE
+    END-MOCK
+    MOCK WRITE MAST-REC
+        FILE-STATUS IS "22"
+    END-MOCK
+    MOCK CLOSE TRAN-FILE
+    END-MOCK
+    MOCK REWRITE MAST-REC
+    END-MOCK
+    MOCK WRITE RPT-REC
+    END-MOCK
+    PERFORM 0000-MAIN
+    VERIFY OPEN TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN MAST-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN RPT-FILE WAS CALLED 1 TIMES
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT RPT-REC TO BE "WS010  UPDATED       -384983.07"
+
+    VERIFY CLOSE TRAN-FILE WAS CALLED 1 TIMES
+
+TESTCASE "error status: REWRITE MAST-REC INVALID KEY"
+    MOCK OPEN TRAN-FILE
+    END-MOCK
+    MOCK OPEN MAST-FILE
+    END-MOCK
+    MOCK OPEN RPT-FILE
+    END-MOCK
+    MOCK READ TRAN-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-TRAN-FILE-TALLY = 1
+                MOVE "WS001" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 74906.71 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 2
+                MOVE "WS002" TO WS-T-KEY
+                MOVE "T" TO WS-T-CODE
+                MOVE 218198.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 3
+                MOVE "WS003" TO WS-T-KEY
+                MOVE "X" TO WS-T-CODE
+                MOVE -602291.40 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 4
+                MOVE "WS004" TO WS-T-KEY
+                MOVE "A" TO WS-T-CODE
+                MOVE 380418.68 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 5
+                MOVE "WS005" TO WS-T-KEY
+                MOVE "Q" TO WS-T-CODE
+                MOVE -453660.58 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 6
+                MOVE "WS006" TO WS-T-KEY
+                MOVE "C" TO WS-T-CODE
+                MOVE 937246.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 7
+                MOVE "WS007" TO WS-T-KEY
+                MOVE "V" TO WS-T-CODE
+                MOVE 546142.20 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 8
+                MOVE "WS008" TO WS-T-KEY
+                MOVE "K" TO WS-T-CODE
+                MOVE 751656.47 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 9
+                MOVE "WS009" TO WS-T-KEY
+                MOVE "Y" TO WS-T-CODE
+                MOVE 477596.54 TO WS-T-AMT
+            WHEN UT-READ-TRAN-FILE-TALLY = 10
+                MOVE "WS010" TO WS-T-KEY
+                MOVE "W" TO WS-T-CODE
+                MOVE -993999.95 TO WS-T-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-TRAN-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 67) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK READ MAST-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-MAST-FILE-TALLY = 1
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 746978.31 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 2
+                MOVE "DOROTHY LO" TO MAST-NAME
+                MOVE 776136.82 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 3
+                MOVE "WILLIAM TA" TO MAST-NAME
+                MOVE 522610.44 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 4
+                MOVE "PATRICIA T" TO MAST-NAME
+                MOVE 999732.98 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 5
+                MOVE "MICHAEL RO" TO MAST-NAME
+                MOVE 444643.50 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 6
+                MOVE "ROBERT GAR" TO MAST-NAME
+                MOVE 366053.55 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 7
+                MOVE "KAREN THOM" TO MAST-NAME
+                MOVE 124801.56 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 8
+                MOVE "ELIZABETH" TO MAST-NAME
+                MOVE -940434.89 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 9
+                MOVE "JOSEPH JOH" TO MAST-NAME
+                MOVE 196776.20 TO MAST-BAL
+            WHEN UT-READ-MAST-FILE-TALLY = 10
+                MOVE "ROBERT WIL" TO MAST-NAME
+                MOVE 609016.88 TO MAST-BAL
+            WHEN OTHER
+                MOVE "23" TO UT-MOCK-STATUS
+                MOVE "23" TO WS-MAST-STAT
+        END-EVALUATE
+    END-MOCK
+    MOCK REWRITE MAST-REC
+        FILE-STATUS IS "23"
+    END-MOCK
+    MOCK CLOSE TRAN-FILE
+    END-MOCK
+    MOCK WRITE MAST-REC
+    END-MOCK
+    MOCK WRITE RPT-REC
+    END-MOCK
+    PERFORM 0000-MAIN
+    VERIFY OPEN TRAN-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN MAST-FILE WAS CALLED 1 TIMES
+    VERIFY OPEN RPT-FILE WAS CALLED 1 TIMES
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> NOT RECORDABLE MAST-REC -- its value holds bytes that are not text (HIGH-VALUES, binary or packed data) and the run's output could not carry them -- write this EXPECT by hand (e.g. TO BE HIGH-VALUES)
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT RPT-REC TO BE "WS010  UPDATED       -384983.07"
+
+    VERIFY CLOSE TRAN-FILE WAS CALLED 1 TIMES

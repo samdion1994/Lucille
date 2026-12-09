@@ -776,10 +776,23 @@ class _StaticChecks:
         from lucille.mock.project.config import load_config
 
         cfg = load_config(self.cut_path.parent)
-        problems, notes, active = apply_profiles(self.suite, cfg.profiles)
+        problems, notes, active = apply_profiles(
+            self.suite, cfg.profiles, self.cut_path.resolve().parent
+        )
         self.out.notes.extend(notes)
         self.out.active_profiles.extend(active)
-        return problems
+        if problems:
+            return problems
+        # a profile's FROM CSV lines: read now (the suite's own were read
+        # in step 4a), against the program's PICTUREs
+        from lucille.mock.engine.csv_rows import resolve_csv_rows
+
+        return resolve_csv_rows(
+            self.suite,
+            self.cut_path.parent,
+            self.parse_result.ast,
+            decimal_comma=decimal_point_is_comma(self.parse_result.ast),
+        )
 
     def _check_contracts(self) -> list[str]:
         """The mock contracts: SQL against each case's own DDL, and a
@@ -1363,8 +1376,12 @@ class _CaseGate:
                         "PERFORMs"
                     )
                     self.stepped_ids.discard(id(directive))
+        overridden: set[int] = getattr(self.run.suite, "overridden_defaults", set())
         for directive in self.shared_mocks:
-            if id(directive) not in self.matched_ids:
+            if (
+                id(directive) not in self.matched_ids
+                and id(directive) not in overridden
+            ):
                 out.problems.append(
                     f"refused (UNMATCHED_MOCK): {self._block_of(directive)} MOCK "
                     f"{directive.describe()} is not reached by any test case or "
@@ -1560,6 +1577,37 @@ def _file_layout(index: Any, file: str, organization: str, length: int | None) -
     return FileLayout(organization, length, specs=diff_specs(index, file, length))
 
 
+def _drop_shared_mocks(
+    suite: Any, case: Any, mocked: list[Any], names: set[str] | None = None
+) -> list[Any]:
+    """*mocked* (the case's MOCKs of a file it uses for real), unless every
+    one is a BEFORE-EACH / BEFORE-ALL / profile MOCK: such a MOCK is a
+    default, and the case's own USE REAL FILE wins over it, as any case
+    directive does (it is then taken off the case)."""
+    from lucille.mock.model import FILE_OP_CATEGORIES
+
+    shared = {id(d) for d in (*suite.before_each_mocks, *suite.before_all_mocks)}
+    if not mocked or not all(id(d) in shared for d in mocked):
+        return mocked
+    dropped = {id(d) for d in mocked}
+    # every default for the file goes, also one a more specific default hid
+    # from `matching_directives` at this site
+    dropped |= {
+        id(d)
+        for d in case.mocks
+        if id(d) in shared
+        and names
+        # a file operation's default only: a CALL "IN-FILE" stays
+        and d.category in FILE_OP_CATEGORIES
+        and str(d.file_key or "").upper() in names
+    }
+    case.mocks = [d for d in case.mocks if id(d) not in dropped]
+    overridden = getattr(suite, "overridden_defaults", None)
+    if overridden is not None:
+        overridden |= dropped
+    return []
+
+
 def expand_real_files(
     suite: MockTestSuite,
     units: list[tuple[str | None, Any, MockSurface]],
@@ -1730,6 +1778,7 @@ def expand_real_files(
                     for d in matching_directives(case.mocks, site)
                     if d.file_key.upper() in names
                 ]
+                mocked = _drop_shared_mocks(suite, case, mocked, names)
                 if mocked:
                     problems.append(
                         f"refused (REAL_FILE_ALSO_MOCKED): TESTCASE {case.name!r}: "

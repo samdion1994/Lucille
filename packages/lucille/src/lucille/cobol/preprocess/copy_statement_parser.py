@@ -1043,6 +1043,8 @@ def extract_copy_statements(
     sql_include: bool = False,
     active_only: bool = False,
     defined_symbols: Mapping[str, str] | None = None,
+    free_form: bool = False,
+    debug_lines: bool = False,
 ) -> list[CopyStatement]:
     """
     Extract all COPY statements from COBOL source code using a robust shallow lexer.
@@ -1068,6 +1070,11 @@ def extract_copy_statements(
             symbols.
         defined_symbols: With *active_only*, the symbols defined outside
             the source (``define`` in ``lucille.toml``, ``--define``).
+        free_form: The source is free format (``source_format = "free"``
+            with no ``>>SOURCE`` directive): no sequence area or indicator
+            column is cut.
+        debug_lines: Debugging lines (``D`` in column 7) are code, as
+            ``debug_lines = true`` compiles them.
 
     Returns:
         List of CopyStatement objects representing each COPY statement found
@@ -1082,11 +1089,26 @@ def extract_copy_statements(
         )
         if ended and not source_code.endswith("\n"):
             source_code += "\n"
-    # Step 1: Remove comment lines FIRST
-    source_without_comments = remove_comment_lines(source_code)
+    if free_form:
+        # Free format: no indicator column, so each line goes in behind a
+        # blank one (the stripped shape below keeps the indicator at 0).
+        source_stripped = "\n".join(
+            " " + line if line.strip() else ""
+            for line in _records(_expand_tabs(source_code))
+        )
+    else:
+        # Step 1: Remove comment lines FIRST
+        source_without_comments = remove_comment_lines(
+            source_code, keep_debug_lines=debug_lines
+        )
 
-    # Step 2: Strip sequence areas
-    source_stripped = strip_sequence_area(source_without_comments)
+        # Step 2: Strip sequence areas
+        source_stripped = strip_sequence_area(source_without_comments)
+        if debug_lines:
+            source_stripped = "\n".join(
+                " " + line[1:] if line[:1] in ("D", "d") else line
+                for line in source_stripped.split("\n")
+            )
 
     # Step 3: Normalize continuation lines
     normalized_source = normalize_continuation_lines(

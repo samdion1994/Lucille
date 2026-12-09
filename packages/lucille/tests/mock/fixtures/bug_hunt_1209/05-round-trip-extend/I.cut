@@ -1,0 +1,240 @@
+TESTSUITE "RTX"
+
+TESTCASE "happy path"
+    MOCK OPEN LOG-FILE EXTEND
+    END-MOCK
+    MOCK CLOSE LOG-FILE
+    END-MOCK
+    MOCK OPEN LOG-FILE INPUT
+    END-MOCK
+    MOCK READ LOG-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-LOG-FILE-TALLY = 1
+                MOVE "LOG1" TO LOG-ID
+                MOVE 79976 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 2
+                MOVE "LOG2" TO LOG-ID
+                MOVE 25302 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 3
+                MOVE "LOG3" TO LOG-ID
+                MOVE 40339 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 4
+                MOVE "LOG4" TO LOG-ID
+                MOVE 91900 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 5
+                MOVE "LOG5" TO LOG-ID
+                MOVE 84872 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 6
+                MOVE "LOG6" TO LOG-ID
+                MOVE 90237 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 7
+                MOVE "LOG7" TO LOG-ID
+                MOVE 41514 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 8
+                MOVE "LOG8" TO LOG-ID
+                MOVE 94044 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 9
+                MOVE "LOG9" TO LOG-ID
+                MOVE 47793 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 10
+                MOVE "LOG1" TO LOG-ID
+                MOVE 85257 TO LOG-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-LOG-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 33) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK WRITE LOG-REC
+    END-MOCK
+    PERFORM MAIN-PARA
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT LOG-REC TO BE "LOG185257"
+    VERIFY CLOSE LOG-FILE WAS CALLED 2 TIMES
+    VERIFY READ LOG-FILE WAS CALLED 11 TIMES
+
+    VERIFY OPEN LOG-FILE EXTEND WAS CALLED 1 TIMES
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    VERIFY OPEN LOG-FILE INPUT WAS CALLED 1 TIMES
+
+TESTCASE "empty input"
+    MOCK OPEN LOG-FILE EXTEND
+    END-MOCK
+    MOCK CLOSE LOG-FILE
+    END-MOCK
+    MOCK OPEN LOG-FILE INPUT
+    END-MOCK
+    MOCK READ LOG-FILE
+        MOVE "10" TO WS-LOG-STAT
+        *> end of file: the splice runs this READ's own AT END clause (line 33) after the mock
+    END-MOCK
+    MOCK WRITE LOG-REC
+    END-MOCK
+    PERFORM MAIN-PARA
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT LOG-REC TO BE "R00100125"
+    VERIFY CLOSE LOG-FILE WAS CALLED 2 TIMES
+    VERIFY READ LOG-FILE WAS CALLED 1 TIMES
+
+    VERIFY OPEN LOG-FILE EXTEND WAS CALLED 1 TIMES
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    VERIFY OPEN LOG-FILE INPUT WAS CALLED 1 TIMES
+
+TESTCASE "error status: OPEN LOG-FILE not found"
+    MOCK OPEN LOG-FILE EXTEND
+        FILE-STATUS IS "35"
+    END-MOCK
+    MOCK CLOSE LOG-FILE
+    END-MOCK
+    MOCK OPEN LOG-FILE INPUT
+    END-MOCK
+    MOCK READ LOG-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-LOG-FILE-TALLY = 1
+                MOVE "LOG1" TO LOG-ID
+                MOVE 79976 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 2
+                MOVE "LOG2" TO LOG-ID
+                MOVE 25302 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 3
+                MOVE "LOG3" TO LOG-ID
+                MOVE 40339 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 4
+                MOVE "LOG4" TO LOG-ID
+                MOVE 91900 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 5
+                MOVE "LOG5" TO LOG-ID
+                MOVE 84872 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 6
+                MOVE "LOG6" TO LOG-ID
+                MOVE 90237 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 7
+                MOVE "LOG7" TO LOG-ID
+                MOVE 41514 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 8
+                MOVE "LOG8" TO LOG-ID
+                MOVE 94044 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 9
+                MOVE "LOG9" TO LOG-ID
+                MOVE 47793 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 10
+                MOVE "LOG1" TO LOG-ID
+                MOVE 85257 TO LOG-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-LOG-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 33) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK WRITE LOG-REC
+    END-MOCK
+    PERFORM MAIN-PARA
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT LOG-REC TO BE "    00000"
+
+TESTCASE "error status: OPEN LOG-FILE not found-2"
+    MOCK OPEN LOG-FILE EXTEND
+    END-MOCK
+    MOCK CLOSE LOG-FILE
+    END-MOCK
+    MOCK OPEN LOG-FILE INPUT
+        FILE-STATUS IS "35"
+    END-MOCK
+    MOCK READ LOG-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-LOG-FILE-TALLY = 1
+                MOVE "LOG1" TO LOG-ID
+                MOVE 79976 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 2
+                MOVE "LOG2" TO LOG-ID
+                MOVE 25302 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 3
+                MOVE "LOG3" TO LOG-ID
+                MOVE 40339 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 4
+                MOVE "LOG4" TO LOG-ID
+                MOVE 91900 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 5
+                MOVE "LOG5" TO LOG-ID
+                MOVE 84872 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 6
+                MOVE "LOG6" TO LOG-ID
+                MOVE 90237 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 7
+                MOVE "LOG7" TO LOG-ID
+                MOVE 41514 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 8
+                MOVE "LOG8" TO LOG-ID
+                MOVE 94044 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 9
+                MOVE "LOG9" TO LOG-ID
+                MOVE 47793 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 10
+                MOVE "LOG1" TO LOG-ID
+                MOVE 85257 TO LOG-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-LOG-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 33) after the mock
+        END-EVALUATE
+    END-MOCK
+    MOCK WRITE LOG-REC
+    END-MOCK
+    PERFORM MAIN-PARA
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    EXPECT LOG-REC TO BE "LOG185257"
+
+TESTCASE "file status 34: WRITE LOG-REC"
+    MOCK OPEN LOG-FILE EXTEND
+    END-MOCK
+    MOCK WRITE LOG-REC
+        FILE-STATUS IS "34"
+    END-MOCK
+    MOCK CLOSE LOG-FILE
+    END-MOCK
+    MOCK OPEN LOG-FILE INPUT
+    END-MOCK
+    MOCK READ LOG-FILE
+        EVALUATE TRUE
+            WHEN UT-READ-LOG-FILE-TALLY = 1
+                MOVE "LOG1" TO LOG-ID
+                MOVE 79976 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 2
+                MOVE "LOG2" TO LOG-ID
+                MOVE 25302 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 3
+                MOVE "LOG3" TO LOG-ID
+                MOVE 40339 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 4
+                MOVE "LOG4" TO LOG-ID
+                MOVE 91900 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 5
+                MOVE "LOG5" TO LOG-ID
+                MOVE 84872 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 6
+                MOVE "LOG6" TO LOG-ID
+                MOVE 90237 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 7
+                MOVE "LOG7" TO LOG-ID
+                MOVE 41514 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 8
+                MOVE "LOG8" TO LOG-ID
+                MOVE 94044 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 9
+                MOVE "LOG9" TO LOG-ID
+                MOVE 47793 TO LOG-AMT
+            WHEN UT-READ-LOG-FILE-TALLY = 10
+                MOVE "LOG1" TO LOG-ID
+                MOVE 85257 TO LOG-AMT
+            WHEN OTHER
+                MOVE "10" TO WS-LOG-STAT
+                *> end of file: the splice runs this READ's own AT END clause (line 33) after the mock
+        END-EVALUATE
+    END-MOCK
+    PERFORM MAIN-PARA
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
+    VERIFY WRITE LOG-REC WAS CALLED 1 TIMES
+    EXPECT LOG-REC TO BE "LOG185257"
+
+TESTCASE "round trip: LOG-FILE real"
+    USE REAL FILE LOG-FILE
+    PERFORM MAIN-PARA
+    EXPECT WS-LOG-STAT TO BE "00"
+    EXPECT WS-CNT TO BE 1

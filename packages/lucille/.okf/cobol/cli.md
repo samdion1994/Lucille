@@ -1376,3 +1376,17 @@ PROGRAM-ID (a program whose header comes from a COPY keeps its own
 PROCEDURE DIVISION).
 
 `check`'s discovery keeps a member under a copybook folder when `may_be_program` says it may be one (a division header or PROGRAM-ID, comments excluded), so a program whose IDENTIFICATION DIVISION comes from a COPY stays a program.
+
+2026-12-09 (bug hunt 1209):
+
+- `--changed-since HEAD` (lint, `_changed_files`, `_new_code`) and `check edits` in a repository with no commit yet diff against the empty tree (`_changed_files.unborn_head_base`, sha1 or sha256 by `rev-parse --show-object-format`): the first commit's pre-commit hooks no longer exit 2.
+- `check edits` quotes each path of its `Rerun:` line (`shlex.quote`).
+- `lint` with no copybook path given or configured looks for the conventional folders (`cpy`, `copy`, `copybook(s)`, `copylib`, `cpy-bms`) beside each named program's folder and under the current folder, one level down too (`lint._discover_copybook_path`); nothing is walked.
+- `check widen --to` refuses a malformed PICTURE (exit 2).
+- `python -m lucille.cobol.cli.coverage validate|render` says it needs a source checkout (exit 2) instead of an import traceback in an installed lucille.
+
+CodeRabbit on PR 140 (2026-12-09): `lu cobol lint` copybook discovery orders folders nearest-first (the named files' folders, then the working folder and its sorted subfolders), without repeats; explicit `--copybook-path` keeps its order. `generate data` keeps the base layout's CSV columns: the numeric REDEFINES overlay is used only when record bytes are written (`numeric_overlay=wants_record_image`).
+
+CodeRabbit on PR 140, second review (2026-12-09): `lu cobol lint` over several files puts each file's own discovered copybook folders first again (`_own_copybook_order`, from `args.copybook_discovered`), so another input never changes a program's copybooks; a given or configured `--copybook-path` keeps its order.
+
+CodeRabbit on PR 140, third review (2026-12-09): Lint marks copybook discovery as automatic (`copybook_discovered`) even when nothing is found up front, so a file a `--glob` selects still finds the cpy folder beside it.

@@ -614,7 +614,11 @@ def _build_widen_check_parser(subparsers: Subparsers) -> None:
 
 
 def _cmd_widen_check(args: argparse.Namespace) -> None:
-    from ...analysis.field_widening import FieldWideningAnalyzer
+    from ...analysis.field_widening import (
+        FieldWideningAnalyzer,
+        normalize_picture,
+        picture_problem,
+    )
     from ...analysis.lineage_graph import LineageGraph
 
     targets = list(args.targets)
@@ -623,6 +627,9 @@ def _cmd_widen_check(args: argparse.Namespace) -> None:
         _fail("--workers must be >= 1")
     if args.depth is not None and args.depth < 0:
         _fail("--depth must be >= 0")
+    bad_picture = picture_problem(normalize_picture(args.new_picture))
+    if bad_picture is not None:
+        _fail(f"--to: {bad_picture}")
     reports, problems, copybook_caveat = _lineage_reports(args, targets)
     bindings, passthroughs, jcl_problems, jcl_caveats = _load_bindings(args)
     graph = LineageGraph(reports, bindings, passthroughs, join_caveats=jcl_caveats)

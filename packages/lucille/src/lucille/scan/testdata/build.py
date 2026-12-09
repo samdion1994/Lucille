@@ -157,7 +157,15 @@ def _encode(
     options = cobol_api.EncodingOptions(charset=charset)
     raw = table.data.to_records(options)
     size = table.length
-    return [raw[i : i + size] for i in range(0, len(raw), size)] if size else []
+    images = [raw[i : i + size] for i in range(0, len(raw), size)] if size else []
+    lrecl = table.layout.lrecl
+    if lrecl > size:
+        # read INTO a shorter area: the rest of the file's record is spaces
+        pad = (b"\x40" if charset is cobol_api.Charset.EBCDIC else b" ") * (
+            lrecl - size
+        )
+        images = [image + pad for image in images]
+    return images
 
 
 def finish(table: Table, charset: cobol_api.Charset = cobol_api.Charset.EBCDIC) -> None:
@@ -501,6 +509,34 @@ def _digits_for(
     return str(number % top if key else rng.randrange(top)).zfill(length)
 
 
+def _layout_notes(dataset: str, table: Table) -> list[str]:
+    """What the generator says about how it wrote a layout that a reader of
+    the files must know: COMP-1/COMP-2 written as IEEE 754, not z/OS
+    hexadecimal floating point; a record generated through a REDEFINES."""
+    notes = [
+        f"{dataset}: {caveat}"
+        for caveat in table.data.caveats
+        if " generated through " in caveat
+    ]
+    floats = sorted(
+        {
+            spec.qualified_name
+            for spec in table.data.fields
+            if spec.usage.upper().replace("COMPUTATIONAL", "COMP") in _FLOAT_USAGES
+        }
+    )
+    if floats:
+        notes.append(
+            f"{dataset}: COMP-1/COMP-2 written as IEEE 754, not z/OS hexadecimal "
+            f"floating point (a program compiled without FLOAT(IEEE) reads other "
+            f"numbers): {', '.join(floats)}"
+        )
+    return notes
+
+
+_FLOAT_USAGES = frozenset({"COMP-1", "COMP-2", "FLOAT-SHORT", "FLOAT-LONG"})
+
+
 def build(
     plan: Plan,
     rows: int,
@@ -531,6 +567,7 @@ def build(
                 )
             )
             continue
+        result.notes.extend(_layout_notes(layout.dataset, table))
         if table.length != layout.length:
             result.notes.append(
                 f"{layout.dataset}: {layout.record} generates {table.length} bytes, "

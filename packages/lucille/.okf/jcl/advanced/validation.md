@@ -227,3 +227,5 @@ Each SARIF `tool.driver.rules[]` entry (a `core.output.sarif.SarifRule`) has `na
 
 A DISP with more than three subparameters is an error (z/OS rejects it,
 IEFC009I), not a warning; the message prints the DISP as coded.
+
+CodeRabbit on PR 140, third review (2026-12-09): `lint_job(..., skip_procedures=)` leaves out the bodies of the named PROCs (a deck's preamble PROCs, linted once with the first job).

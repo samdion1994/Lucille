@@ -223,6 +223,7 @@ from .sql_detector import (
     is_db2_program,
 )
 from .system_symbols import (
+    KeepSymbolProvider,
     SystemSymbolProvider,
 )
 from .utility_outputs import utility_output_dds
@@ -298,6 +299,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "create_default_loader",
     "BUILTIN_UTILITY_PROCS",
     "create_builtin_proc_loader",
+    "KeepSymbolProvider",
     "SystemSymbolProvider",
     "ParserConfig",
     "SymbolScope",

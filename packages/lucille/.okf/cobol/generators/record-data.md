@@ -1112,3 +1112,13 @@ for the process unless `LUCILLE_MASK_KEY` is set; `lu testdata --mask`
 derives it from `--seed`, so two runs with one seed give the same files.
 
 `editing.float_mantissa_digits(picture, decimal_point_is_comma=...)`: the mantissa width of an external floating-point picture, None for any other.
+
+2026-12-09 (bug hunt 1209): a record whose first REDEFINES overlay puts numeric fields over text-only base fields is generated through that overlay (`copybook._numeric_overlay`, with a caveat "generated through REC.X (REDEFINES Y)"), so a record-type view holds valid packed data; not with max_occurs, expanded OCCURS off or include_redefines. A decimal or text 88 `THRU` range gives values inside it, not only its end points (`fields._inner_range_values`).
+
+CodeRabbit on PR 140 (2026-12-09): 88-level THRU ranges: quoted operands are always text, expanded by the text rule (endpoints that differ only in a last letter or digit give the values between: `'01.0' THRU '01.9'` adds 01.1 to 01.8, while `'01.0' THRU '02.0'` gives its endpoints only because its prefixes differ), never read as decimals; decimal ranges are expanded under a `localcontext` with enough precision (digits + places + 10) for large ranges.
+
+CodeRabbit on PR 140, second review (2026-12-09): `fields.condition_values_exhaustive` is False for a quoted THRU range, whatever it expands to, since its inside depends on the collating sequence; `IF NOT` over such a condition is then left unmodelled rather than `not_in_set` over the listed values.
+
+CodeRabbit on PR 140, third review (2026-12-09): `expand_condition_values` and `condition_values_exhaustive` take the condition's `value_kinds` (`kinds=`): the parser drops a quoted literal's delimiters, so a `"string"` kind marks a text range (parsed `'01.0' THRU '02.0'` gives its endpoints only, never 1.1 to 1.9). `offsets`, `fields` and `ProgramLayoutIndex` pass them.
+
+CodeRabbit on PR 140, fourth review (2026-12-09): A hex THRU range (`X'4141' THRU X'4144'`) keeps its bytes: `expand_condition_values` gives its end points as `LiteralCell`s (no values inside, as before), so an EBCDIC record writes them verbatim instead of re-encoding `AB`/`AC` text; a text range still expands as text.

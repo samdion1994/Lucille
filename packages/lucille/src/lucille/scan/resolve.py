@@ -67,6 +67,8 @@ def _index_kind(target_kind: str, scanned: ScannedFile, position: int) -> str:
         return "proc:label"
     if target_kind == "copybook" and scanned.language == "asm":
         return "copybook:asm"
+    if target_kind == "copybook" and scanned.language == "pl1":
+        return "copybook:pl1"
     return target_kind
 
 
@@ -76,7 +78,8 @@ def build_index(files: Iterable[ScannedFile]) -> Index:
     name) go under ``proc:label``: a procedure library finds a PROC by
     member name, so a label answers only where no member has the name. An
     assembler copybook (a ``.mac`` member) goes under ``copybook:asm``, so a
-    COBOL COPY never resolves to it."""
+    COBOL COPY never resolves to it; a PL/I include member (``.inc``) under
+    ``copybook:pl1``, likewise."""
     index: Index = {kind: {} for kind in _TARGETS}
     for scanned in files:
         for target_kind, file_kinds in _TARGETS.items():
@@ -129,8 +132,13 @@ def _copybook_members(index: Index, name: str, language: str | None) -> list[str
     assembler source its macro library first, then the other members;
     anything else never an assembler member."""
     found = index["copybook"].get(name, [])
+    pl1 = index.get("copybook:pl1", {}).get(name, [])
     if language == "asm":
-        return index.get("copybook:asm", {}).get(name) or found
+        return index.get("copybook:asm", {}).get(name) or found or pl1
+    if language == "pl1":
+        # A PL/I %INCLUDE takes a PL/I member over a COBOL copybook of the
+        # same name (a shop often has both DCLGENs under one member name).
+        return pl1 or found
     return found
 
 
@@ -215,6 +223,7 @@ def resolve_connection(
     index: Index,
     source_path: str | None = None,
     language: str | None = None,
+    copybook_order: tuple[str, ...] = (),
 ) -> None:
     """Set *conn*'s resolution (and target path) unless already decided.
 
@@ -226,6 +235,10 @@ def resolve_connection(
     says how the first was chosen. Without *source_path* the first by path
     wins. A table name only a DDL view defines makes the row a ``uses_view``.
     *language* is the source's: it decides which copybooks a COPY can reach.
+    *copybook_order* is the project config's ``copybook_path`` (folders
+    relative to the checkout): when set, a COPY takes the member of the
+    first of them that has one, then the first other folder by path, as
+    the stored fields do (``lucille.scan.results.fill``).
     """
     if conn.resolution is not None:
         return
@@ -237,6 +250,25 @@ def resolve_connection(
         if len(candidates) > 1 and source_path is not None:
             candidates, choice = nearest_files(source_path, candidates)
             conn.detail["candidate_choice"] = choice
+            # the COBOL config's order is for COBOL's COPY only: a PL/I or
+            # assembler include keeps the nearest member
+            if (
+                copybook_order
+                and conn.target_kind == "copybook"
+                and language == "cobol"
+            ):
+                configured = _configured_first(candidates, copybook_order)
+                if configured[0] != candidates[0]:
+                    conn.detail["candidate_choice"] = "configured"
+                candidates = configured
+            library = (
+                conn.detail.get("library") if conn.target_kind == "copybook" else None
+            )
+            in_library = _in_library(candidates, library)
+            if in_library and in_library[0] != candidates[0]:
+                # ``COPY X OF LIB``: the member in a folder named LIB.
+                candidates = in_library + [c for c in candidates if c not in in_library]
+                conn.detail["candidate_choice"] = "library"
         conn.resolution, conn.target_path = RESOLVED, candidates[0]
         if conn.target_kind == "copybook" and not _copybook_members(
             index, conn.target_name, language
@@ -248,8 +280,34 @@ def resolve_connection(
     conn.resolution = _fallback(conn)
 
 
-def resolve(files: list[ScannedFile]) -> None:
-    """Resolve every connection of *files* against *files*."""
+def _configured_first(candidates: list[str], order: tuple[str, ...]) -> list[str]:
+    """*candidates* as the COPY expander searches them under a configured
+    ``copybook_path`` *order*: its folders first, in their order, then the
+    other folders by path."""
+
+    def key(path: str) -> tuple[int, str]:
+        folder = path.rpartition("/")[0]
+        return (order.index(folder) if folder in order else len(order), folder)
+
+    return sorted(candidates, key=key)
+
+
+def _in_library(candidates: list[str], library: object) -> list[str]:
+    """The *candidates* whose own folder is named like *library*: the
+    preprocessor finds ``COPY X OF LIB`` in a search folder named LIB or in
+    its direct subfolder LIB, never in a folder further up."""
+    if not library:
+        return []
+    wanted = str(library).upper()
+    return [
+        c for c in candidates if c.count("/") and c.split("/")[-2].upper() == wanted
+    ]
+
+
+def resolve(files: list[ScannedFile], copybook_order: Iterable[str] = ()) -> None:
+    """Resolve every connection of *files* against *files* (*copybook_order*:
+    see :func:`resolve_connection`)."""
+    order = tuple(copybook_order)
     index = build_index(files)
     for scanned in files:
         nested = set(scanned.defines.get(NESTED_PROGRAM, ()))
@@ -263,7 +321,7 @@ def resolve(files: list[ScannedFile]) -> None:
                     conn.detail["candidates"] = [scanned.path, *others]
                     conn.detail["candidate_choice"] = SAME_FILE
                 continue
-            resolve_connection(conn, index, scanned.path, scanned.language)
+            resolve_connection(conn, index, scanned.path, scanned.language, order)
         if any(c.detail.get(SPECULATIVE) for c in scanned.connections):
             scanned.connections = [
                 c

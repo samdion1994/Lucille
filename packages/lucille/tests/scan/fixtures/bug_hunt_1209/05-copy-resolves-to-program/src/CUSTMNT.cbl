@@ -1,0 +1,9 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CUSTMNT.
+       DATA DIVISION.
+       LINKAGE SECTION.
+       COPY OTHER.
+       01 WS-X PIC X.
+       PROCEDURE DIVISION USING CM-PARM.
+           MOVE 'X' TO WS-X
+           GOBACK.

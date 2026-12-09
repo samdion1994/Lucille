@@ -133,12 +133,16 @@ class _Index:
         wanted = item.strip().replace("\\", "/").removeprefix("f:")
         if wanted in self.files:
             return wanted
-        named = [
+        named = self.named(wanted)
+        return named[0] if len(named) == 1 else None
+
+    def named(self, name: str) -> list[str]:
+        """The paths of every member called *name*."""
+        return sorted(
             p
             for p, f in self.files.items()
-            if f.get("name", "").upper() == wanted.upper()
-        ]
-        return named[0] if len(named) == 1 else None
+            if f.get("name", "").upper() == name.upper()
+        )
 
 
 def _programs_reached(ix: _Index, path: str) -> tuple[set[str], set[str]]:
@@ -214,6 +218,13 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
         # a bare transaction id (CAUP): its program, as ``TRAN CAUP`` gives
         path = ix.route_program(item)
     if path is None and store is None:
+        shared = ix.named(item.strip().removeprefix("f:"))
+        if len(shared) > 1:
+            listed = ", ".join(f"f:{p} ({ix.kind(p)})" for p in shared)
+            return {
+                "error": f"more than one member named {item!r}: {listed}; name "
+                "one by its id"
+            }
         return {"error": f"no member or store named {item!r} on the map"}
     groups: dict[str, list[dict[str, str]]] = {}
     if path is not None:

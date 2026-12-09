@@ -498,6 +498,7 @@ def compile_source(
     debug: bool = False,
     extra_sources: Sequence[Path] = (),
     mainframe_signs: bool = False,
+    dialect: Any | None = None,
 ) -> CompileResult:
     """Compile a free-form COBOL source file (which must live under
     WORK_ROOT) inside the container. The binary is written next to the
@@ -580,6 +581,14 @@ def compile_source(
         cmd.append("-g")
     if mainframe_signs:
         cmd.append(MAINFRAME_SIGN_FLAG)
+    if dialect is not None:
+        # [mock.dialect] (collating sequence, TRUNC, signs, ARITH), the same
+        # flags the native compile adds.
+        for flag in dialect.cobc_flags():
+            if flag == "-farithmetic-osvs" and "-fno-arithmetic-osvs" in cmd:
+                cmd.remove("-fno-arithmetic-osvs")
+            if flag not in cmd:
+                cmd.append(flag)
     # `extra_sources` (USE REAL CALL, design/mock/2026-11-01-real-call-integration-
     # design.md): the instrumented real subprograms, compiled into the same
     # executable so the program's CALL resolves to them.

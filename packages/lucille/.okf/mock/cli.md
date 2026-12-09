@@ -3084,3 +3084,9 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
 report, `--save-data` still needs a TESTDATA line, so it is refused there.
 Its `ProgramBuilder` gets `ims=script.is_ims`, so only an IMS scenario's
 programs have their DL/I CALLs answered by the session.
+
+2026-12-09 (bug hunt 1209): `lu mock run` passes `[mock.dialect]` to the compile; both the native and the Docker toolchain take it (a stand-in compile without the parameter gets none). `lu mock app` leaves out the folder holding the inputs and expected folders only when it holds nothing else (`jobstream.app._app_folders`), so a checkout keeping its code under `app/` (CardDemo) is mapped. `app diff` with no step run in either run reports a problem naming the toolchain (`app_diff._nothing_ran`, exit 2) instead of "No catalogued dataset comes out different"; an unknown `--order` job is a usage error (`OrderError`). `[wrappers.NAME] wraps = "dli"` programs count as IMS call names (`project.config`).
+
+CodeRabbit on PR 140 (2026-12-09): `lu mock run`: SELECT OPTIONAL is looked for in the declaring USE REAL CALL program and matched to the whole COBOL name. `lu mock app`: the probes folder beside the inputs is left out of discovery. `app diff`: an unknown --order job is a usage error on the full-map path too; "nothing ran" says when every step was bypassed, names the toolchain only when a step could not run, and lists the gaps. `[wrappers.*]` with the no-SSA layout (1,2,3) is a DL/I wrapper for the mock.
+
+CodeRabbit on PR 140, second review (2026-12-09): `app diff` "nothing ran" names the toolchain reason and still lists the gaps. `apply_real_subset` sizes records by `max(length, lrecl)`, so a short READ INTO record keeps its full LRECL.

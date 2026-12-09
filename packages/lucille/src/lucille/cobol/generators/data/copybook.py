@@ -20,6 +20,7 @@ from ...layout.copybook import (
 )
 from ...layout.errors import CopybookLayoutError
 from ...layout.fields import (
+    FieldCategory,
     FieldSpec,
     VaryingLength,
     flatten_record,
@@ -245,6 +246,9 @@ class CopybookDataGenerator:
             CopybookLayoutError: when *view* names no ``REDEFINES`` of the
                 record.
         """
+        auto_note = None
+        if view is None:
+            view, auto_note = self._numeric_overlay(record)
         fields = self._fields_for(record, view)
         if not fields:
             raise CopybookLayoutError(
@@ -269,6 +273,7 @@ class CopybookDataGenerator:
             occurs_expansion_caveats(record, self.options)
             + pictureless_field_caveats(fields)
             + self._unique_caveats(record, fields, factory)
+            + ([auto_note] if auto_note else [])
         )
         varying = self._varying_for(record, fields, caveats)
         lengths = self._draw_lengths(varying, fields, rng)
@@ -303,6 +308,38 @@ class CopybookDataGenerator:
             for placed in chosen.fields
             if self.options.include_filler or not placed.spec.is_filler
         ]
+
+    def _numeric_overlay(self, record: CobolDataItem) -> tuple[str | None, str | None]:
+        """A REDEFINES that reads numbers over text (`BODY PIC X(6)` and
+        `BODY-A REDEFINES BODY` with a COMP-3 field): the rows are generated
+        through it, so a program reading that view finds valid numeric data.
+        Read as text the bytes are still legal; the other way round, letters
+        under a packed or zoned field are a data exception (S0C7). The
+        first such overlay is taken; none when the options cannot lay a view
+        out, or when the record has no nested REDEFINES. Returns the view's
+        name and the caveat saying so."""
+        opts = self.options
+        if (
+            not opts.numeric_overlay
+            or opts.max_occurs is not None
+            or not opts.expand_occurs
+            or opts.include_redefines
+            or not _has_nested_redefines(record)
+        ):
+            return None, None
+        try:
+            views = build_record_views(record, opts)
+        except CopybookLayoutError:
+            return None, None
+        for overlay in views.overlays:
+            if overlay.widens or overlay.offset_ambiguous or overlay.hidden_counters:
+                continue
+            if _numbers_over_text(views.base, overlay):
+                return overlay.name, (
+                    f"{record.name}: generated through {overlay.name} (REDEFINES "
+                    f"{overlay.redefines}), so its numeric fields hold valid data"
+                )
+        return None, None
 
     def _check_view_options(self, record: CobolDataItem, chosen: RecordView) -> None:
         """A view is laid out as a record image: every OCCURS expanded and
@@ -481,3 +518,30 @@ class CopybookDataGenerator:
         """Kept as a method for callers that already had it; see
         :func:`select_record`, which is the implementation."""
         return select_record(records, record, filename)
+
+
+_TEXT_CATEGORIES = frozenset({FieldCategory.ALPHANUMERIC, FieldCategory.ALPHABETIC})
+_NUMBER_CATEGORIES = frozenset({FieldCategory.NUMERIC, FieldCategory.FLOAT})
+
+
+def _has_nested_redefines(record: CobolDataItem) -> bool:
+    """Whether an item below *record* carries REDEFINES."""
+    stack = [c for c in record.children if isinstance(c, CobolDataItem)]
+    while stack:
+        item = stack.pop()
+        if item.redefines:
+            return True
+        stack.extend(c for c in item.children if isinstance(c, CobolDataItem))
+    return False
+
+
+def _numbers_over_text(base: RecordView, overlay: RecordView) -> bool:
+    """*overlay* puts a numeric field where *base* holds only text."""
+    start, end = overlay.offset, overlay.overlay_end
+    under = [p for p in base.fields if p.offset < end and p.end > start]
+    over = [p for p in overlay.fields if start <= p.offset < end]
+    return (
+        bool(under)
+        and all(p.spec.category in _TEXT_CATEGORIES for p in under)
+        and any(p.spec.category in _NUMBER_CATEGORIES for p in over)
+    )

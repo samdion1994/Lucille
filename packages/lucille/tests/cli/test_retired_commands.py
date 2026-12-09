@@ -141,14 +141,15 @@ def _undated(out: str) -> str:
 def test_change_scope_to_prints_the_widen_check_with_jobs_and_tests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`change-scope --to` is `check widen` over the same files, with the
-    job folders found under --root and the tests to rerun added."""
+    """`change-scope --to` is `check widen --fail-on warning` over the same
+    files, with the job folders found under --root and the tests to rerun
+    added."""
     import json
 
     monkeypatch.chdir(Path(__file__).parents[2])
     old_code, old_out, _ = _run(
         *["cobol", "check", "widen", "WS-FEE", str(SAMPLES), "--to", "9(7)V99"],
-        *["--jcl", str(SAMPLES)],
+        *["--jcl", str(SAMPLES), "--fail-on", "warning"],
     )
     new_code, new_out, new_err = _run(
         *["cobol", "analyze", "change-scope", "WS-FEE", "--root", str(SAMPLES)],

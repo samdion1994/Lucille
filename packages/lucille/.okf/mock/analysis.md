@@ -687,3 +687,11 @@ which the splice sends to the DB2 emulator. `mock_contracts` accepts the DB2
 dummy tables (`SYSIBM.SYSDUMMY1`) without a DDL.
 
 A qualified VARCHAR (`REC.V`) keeps its own shape in `DataLayout.shapes` when two VARCHARs of one bare name differ; only the bare alias is dropped as ambiguous.
+
+2026-12-09 (bug hunt 1209): `io_copy.DataLayout` keeps `groups` (a host structure's elementary items, an indicator array's elements) and `occurs`; a READ INTO mock also fills the FD record (`into_move`); VARCHAR shapes are `_varchar_shapes`. `cics_handle.aid_states` tracks HANDLE AID per site (none under PUSH/POP), set on `cics_aid_state` with the handle state by `mock_surface._mark_cics_states`. `DFHRESP_VALUES` moved to `runtime.cics_resp_codes` (runtime may not import analysis). `dependencies` says an INDEXED file can be real with FROM records; a PROVIDER template's assertions count once per row (`assertion_labels`).
+
+CodeRabbit on PR 140 (2026-12-09): HANDLE AID: a key cancelled while ANYKEY has a label stays in `aid_states` with label "" so ANYKEY does not take it; `handler_labels` adds the AID labels of a RECEIVE with no RESP/NOHANDLE (reachability follows them). CICS sites of a PUSH/POP program get no HANDLE CONDITION state. Assertion counts multiply only provider rows. READ INTO copies back from the INTO item only when the body assigns it (`_assigned`). Declined: tracking HANDLE AID registrations at run time (the static source-order model is shared with HANDLE CONDITION); qualified group identity in `io_copy` (host variables are at most two-part names).
+
+CodeRabbit on PR 140, second review (2026-12-09): HANDLE AID targets read the RESP option itself (`_RESP_OPTION_RE`), not a variable named WS-RESP. `io_copy._assigned` splits a line into statement segments and finds receiving items per verb (`_receivers`: COMPUTE, SET, INITIALIZE, and TO/INTO/GIVING receivers), so IF and ON SIZE ERROR bodies count.
+
+CodeRabbit on PR 140, third review (2026-12-09): `io_copy._assigned` tokenizes a quoted literal as one word, so a verb inside it (`MOVE "please DISPLAY this" TO WS-IN`) starts no statement.

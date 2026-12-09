@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 from lucille.jcl import api as jcl_api
@@ -323,9 +323,46 @@ def _rules_tokens(con: sqlite3.Connection) -> dict[int, int]:
     return found
 
 
+def _executed_files(con: sqlite3.Connection) -> dict[str, dict[int, set[str]]]:
+    """Program name -> the files a job's ``executes`` rows resolve it to,
+    each with the jobs whose EXEC resolved to that file."""
+    found: dict[str, dict[int, set[str]]] = defaultdict(lambda: defaultdict(set))
+    try:
+        rows = con.execute(
+            "SELECT target_name, target_file_id, source_name, source_kind"
+            " FROM connections"
+            " WHERE type = 'executes' AND target_file_id IS NOT NULL"
+        ).fetchall()
+    except sqlite3.Error:
+        return found
+    for name, file_id, source, kind in rows:
+        jobs = found[str(name)][int(file_id)]
+        if kind == "job":
+            jobs.add(str(source).upper())
+    return found
+
+
+def _own_starters(
+    row: sqlite3.Row,
+    starters: dict[str, list[str]],
+    executed: dict[str, dict[int, set[str]]],
+    shared: set[str],
+) -> list[str]:
+    """What starts the program in *row*. Where several program files share
+    its name, a job counts only for the file its EXEC resolved to: both
+    UTIL programs were said to be started by the job that runs one, and two
+    jobs each running their own copy were each listed for both."""
+    found = starters.get(row["name"], [])
+    if row["name"] not in shared or row["name"] not in executed:
+        return found
+    jobs = executed[row["name"]].get(row["id"], set())
+    return [s for s in found if not s.startswith("job ") or s[4:].upper() in jobs]
+
+
 def summary_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
     """The ``summaries`` rows: one per program, exec and job."""
     uses, starters, rules = _uses(con), _starters(con), _rules_tokens(con)
+    executed = _executed_files(con)
     con.row_factory = sqlite3.Row
     try:
         found = con.execute(
@@ -339,12 +376,16 @@ def summary_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
         ).fetchall()
     finally:
         con.row_factory = None
+    counts = Counter(r["name"] for r in found if r["kind"] == "program")
+    shared = {n for n, c in counts.items() if c > 1}
     rows = []
     for row in found:
         mine = uses.get(row["id"]) or _Uses()
         if row["kind"] == "job":
             text = _job_text(row, mine)
         else:
-            text = _program_text(row, mine, starters.get(row["name"], []))
+            text = _program_text(
+                row, mine, _own_starters(row, starters, executed, shared)
+            )
         rows.append((row["id"], text, estimate_tokens(text), rules.get(row["id"], 0)))
     return rows

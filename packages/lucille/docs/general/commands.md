@@ -78,8 +78,8 @@ copybook_paths:
 ```text
 # Migrated by `lu config migrate` from: cobol.yml
 
-[cobol]
-copybook_paths = ["copy"]
+[cobol.project]
+copybook_path = ["copy"]
 ```
 
 ## `lu cache`

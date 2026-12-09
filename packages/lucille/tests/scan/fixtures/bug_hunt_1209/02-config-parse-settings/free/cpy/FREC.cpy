@@ -1,0 +1,3 @@
+01 FR-REC.
+   05 FR-A PIC X(4).
+   05 FR-B PIC X(4).
