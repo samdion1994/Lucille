@@ -115,3 +115,5 @@ dataset apart, and PRINT / VERIFY INFILE/INDATASET are reads.
 `utility_outputs` blanks quoted literals and comments in one pass (`_LITERAL_OR_COMMENT`), so `HEADER('/*')` opens no comment and the statements after it still count.
 
 `step_paths(job)` gives every step's IF/COND branch path by execution position, the same path its events carry, also for a step that records no event.
+
+2026-12-09 (bug hunt 1209): an undefined symbol in a DSN stays as written in lineage (`system_symbols.KeepSymbolProvider`), and `--validate` warns about it, an ERROR when blanking it leaves an empty qualifier (`parser._undefined_symbol_findings`, `_blank_symbols`). `_semantic_checks.check_time_region` flags TIME= past 1440 minutes / 59 seconds and REGION= past 2047M; `G(0)` coded `DISP=(NEW,...)` is flagged. ICETOOL `USING(xxxx)` reads `xxxxCNTL`'s OUTFIL FNAMES / FILES as outputs (`utility_outputs._tool_using_outputs`). `dataset_lifecycle._execution_orders` gives positions in execution order.

@@ -178,7 +178,7 @@ src/lucille/cobol/parsers/divisions/procedure.py::ProcedureDivisionParser._parse
 src/lucille/cobol/parsers/divisions/procedure.py::ProcedureDivisionParser.parse_division 37
 src/lucille/cobol/parsers/divisions/procedure_boundaries.py::is_paragraph_or_section_start 17
 src/lucille/cobol/parsers/statements/_conditions.py::build_condition_expression 24
-src/lucille/cobol/parsers/statements/_utils.py::collect_exec_sql_text 17
+src/lucille/cobol/parsers/statements/_utils.py::collect_exec_sql_text 15
 src/lucille/cobol/parsers/statements/_utils.py::collect_operands 13
 src/lucille/cobol/parsers/statements/_utils.py::parse_size_error_clauses 17
 src/lucille/cobol/parsers/statements/accept_parser.py::AcceptStatementParser.parse 24
@@ -222,7 +222,6 @@ src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer.tokeni
 src/lucille/cobol/preprocess/copy_statement_parser.py::apply_replacing_clauses 21
 src/lucille/cobol/preprocess/copybook_expander.py::_expand_source_recursive 41
 src/lucille/cobol/preprocess/path_resolver.py::find_copybook_file 14
-src/lucille/cobol/preprocess/replace_statement.py::_ReplaceScanner._parse_replace_at 13
 src/lucille/defs/ddl.py::_lex 19
 src/lucille/mock/analysis/assertion_labels.py::scan_label_placement 20
 src/lucille/mock/analysis/clause_bodies.py::_lift 27

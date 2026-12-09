@@ -70,7 +70,9 @@ def test_config_parse_settings_reach_the_copy_rows(
     assert (member,) not in unused
 
 
-def test_migrated_cobol_yml_is_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_migrated_cobol_yml_is_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     # 3
     root = _copy(tmp_path, "03-migrated-config-rejected")
     assert migrate_command([str(root)]) == 0
@@ -81,7 +83,9 @@ def test_migrated_cobol_yml_is_read(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert load_project_config(root).copybook_path
 
 
-def test_unreadable_config_fails_the_scan(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_unreadable_config_fails_the_scan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     # 3: an unknown key emptied every field and the scan still exited 0
     root = _copy(tmp_path, "03-migrated-config-rejected")
     (root / "lucille.toml").write_text('[cobol]\ncopybook_paths = ["copy"]\n')

@@ -240,6 +240,9 @@ class CsvRows:
     line: int = 0
     position: int = 0
     """How many inline rows came before this line: the CSV's rows go there."""
+    base: str = ""
+    """The folder `path` is relative to when it is not the suite's `.cut`
+    folder: a profile `.cut`'s own folder (`engine.profiles`)."""
     positional: bool = False
     """`FROM CSV "<path>" BY POSITION` (MOCK READ only): no header row; the
     columns are the file record's elementary fields in declaration order,

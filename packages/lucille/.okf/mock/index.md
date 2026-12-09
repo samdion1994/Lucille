@@ -200,3 +200,5 @@ for reachability, refuses a schema the emulator cannot hold
 `engine/build.py`'s `BuildOptions.count_targets` (2026-12-04) carries the
 mocks whose call counts `run --record-expectations` records to the driver
 (see [splicer](splicer.md), [report](report.md)).
+
+2026-12-09 (bug hunt 1209): profile paths (ROWS FROM CSV, USE REAL FILE FROM) are relative to the profile `.cut` (`engine.profiles`, `model` base folder), its CSV rows are read after the profile is applied (`checks`, `csv_rows`), and its BEFORE-EACH USE REAL FILE / SQL reach the cases; a case's own USE REAL FILE wins over a BEFORE-EACH / BEFORE-ALL / profile MOCK of the file (`checks._drop_shared_mocks`).

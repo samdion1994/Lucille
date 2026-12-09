@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lucille.core.recovery import ErrorRecoveryMode
@@ -190,3 +191,33 @@ def _preamble_procedures(
     except (JCLParseError, ValueError):
         return []
     return list(head.procedures)
+
+
+def deck_parts(path: str | Path) -> list[tuple[int, str, str]] | None:
+    """``(line offset, job name, text)`` of each job of the file *path* when
+    it holds more than one JOB statement (a deck), else ``None``.
+
+    The commands that read one job per file (lineage, lint, deps, analyze)
+    call this when the parser reports "Multiple JOB statements", and treat
+    each part as its own job.
+    """
+    from .utils import _read_file_with_fallback
+
+    try:
+        text = _read_file_with_fallback(path)
+    except (OSError, UnicodeError, ValueError):
+        return None
+    chunks = split_deck(text)
+    if len(chunks) <= 1:
+        return None
+    out: list[tuple[int, str, str]] = []
+    for offset, chunk in chunks:
+        match = JOB_CARD.search(chunk)
+        name = (match.group(1) or "") if match else ""
+        out.append((offset, name.upper(), chunk))
+    return out
+
+
+def is_multiple_jobs_error(error: BaseException) -> bool:
+    """True when *error* is the parser's "Multiple JOB statements" error."""
+    return "Multiple JOB statements" in str(error)

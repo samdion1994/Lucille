@@ -42,7 +42,7 @@ python tools/mypy_ratchet.py                  # strict mypy against mypy-baselin
 # CLI
 lu pl1 parse <file.pli> [--errors] [--stats]   # full AST as JSON
 lu pl1 deps <file.pli> [--calls-only]         # dependency list only
-lu pl1 parse <dir> [--extensions ...] [--glob ...] [--exclude ...] [-j N] [-o out.json]
+lu pl1 parse <dir> [--extensions ...] [--glob ...] [--exclude ...] [-j N] [-o out.json]   # a folder runs batch: flags in `lu pl1 batch --help`
 lu pl1 tokenize <file.pli>
 # global flags go before or after the subcommand: --format json/--json, -o, --indent N,
 # --no-raw, --margins, --config/--no-config ([pl1] table),

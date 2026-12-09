@@ -81,6 +81,12 @@ AID_BYTES: dict[str, str] = {
 #: and change nothing: a failure the program then leaves to them is a
 #: journal problem (see `CicsTask._finish`).
 _ACCEPTED = frozenset({"HANDLE", "IGNORE", "PUSH", "POP"})
+#: The options of HANDLE AID: the attention keys.
+_AID_OPTIONS = frozenset(
+    {"ANYKEY", "CLEAR", "CLRPARTN", "ENTER", "LIGHTPEN", "OPERID", "TRIGGER"}
+    | {f"PA{n}" for n in range(1, 4)}
+    | {f"PF{n}" for n in range(1, 25)}
+)
 _FILE_COMMANDS = frozenset(
     {
         "READ",
@@ -141,6 +147,11 @@ class CicsTask(WireTask):
         self._commarea_waiting_length = 0
         #: The RETURN / XCTL / ABEND that ended this program, with its line.
         self._ended_by: str | None = None
+        #: The keys a HANDLE AID names (PF5, CLEAR, ANYKEY...), for a
+        #: program whose HANDLE AID the splicer could not follow.
+        self._aid_handlers: set[str] = set()
+        #: The last RECEIVE went to a HANDLE AID label.
+        self._aid_hit = False
 
     # -- the wire ------------------------------------------------------------
 
@@ -162,7 +173,11 @@ class CicsTask(WireTask):
 
     def _finish(self, command: _Command, resp: int) -> None:
         super()._finish(command, resp)
-        if resp != RESP_NORMAL and not command.handled:
+        if (
+            resp != RESP_NORMAL
+            and not command.handled
+            and not self._is_ignored(command, resp)
+        ):
             self.journal.problem(
                 f"{self.program} line {command.line}: {command.verb} ended with "
                 f"RESP {resp} and the command names no RESP or NOHANDLE; under "
@@ -172,8 +187,11 @@ class CicsTask(WireTask):
 
     def _handlers(self, command: _Command) -> None:
         """Whether an ABEND would go to a handler, through HANDLE ABEND and
-        the PUSH HANDLE / POP HANDLE that set it aside and bring it back."""
+        the PUSH HANDLE / POP HANDLE that set it aside and bring it back;
+        and the keys a HANDLE AID names."""
         verb = command.verb
+        if verb == "HANDLE" and command.has("AID"):
+            self._aid_handlers.update(k for k in _AID_OPTIONS if command.has(k))
         if verb == "HANDLE" and command.has("ABEND"):
             self._abend_handler = command.has("LABEL") or command.has("PROGRAM")
         elif verb == "PUSH":
@@ -230,7 +248,9 @@ class CicsTask(WireTask):
         if verb == "SEND":
             return self._send(command)
         if verb == "RECEIVE":
-            return self._receive(command)
+            resp = self._receive(command)
+            # a HANDLE AID label taken wins over the condition (CICS)
+            return RESP_NORMAL if self._aid_hit else resp
         if verb == "SYNCPOINT":
             return self._control(command)
         if verb in ("ASSIGN", "ASKTIME", "FORMATTIME"):
@@ -275,8 +295,9 @@ class CicsTask(WireTask):
             "MAP": command.name("MAP"),
             "MAPSET": command.name("MAPSET") or command.name("MAP"),
         }
-        if command.has("ERASE"):
-            args["ERASE"] = "1"
+        for flag in ("ERASE", "DATAONLY", "MAPONLY"):
+            if command.has(flag):
+                args[flag] = "1"
         if "FROM" in command.data:
             fields = self._layout(command.names.get("FROM", ""))
             if fields is None:
@@ -293,7 +314,13 @@ class CicsTask(WireTask):
                 if name.endswith("O") and value.strip(b"\x00"):
                     args[name] = _text(value).rstrip()
             args.update(self._attributes(command.names.get("FROM", ""), area))
-        resp, _ = self.session.execute_command("SEND MAP", args)
+        resp, out = self.session.execute_command("SEND MAP", args)
+        if "UNKNOWN MAP" in out:
+            self.journal.problem(
+                f"{self.program} line {command.line}: SEND MAP names "
+                f"{out['UNKNOWN MAP']}, which no BMS source in MAPS defines; "
+                "under CICS the mapset load fails (abend APCT)"
+            )
         return resp
 
     def _attributes(self, area_name: str, area: bytes) -> dict[str, str]:
@@ -315,7 +342,47 @@ class CicsTask(WireTask):
                 found[item] = byte.decode("latin-1")
         return found
 
+    @staticmethod
+    def _is_ignored(command: _Command, resp: int) -> bool:
+        """Whether an IGNORE CONDITION in force at the command covers
+        *resp*: the program goes on after it, as it asked. The splicer
+        sends the ignored EIBRESP numbers (`IGNORED=13,20`), worked out
+        from the HANDLE / IGNORE CONDITION statements before the command."""
+        ignored = command.text.get("IGNORED", "").split(",")
+        return str(resp) in ignored
+
+    def _aid_handled(self, command: _Command) -> None:
+        """A RECEIVE with no RESP / NOHANDLE after HANDLE AID for the key
+        pressed: CICS goes to the key's label, not the next statement. The
+        splicer sends the keys in force (`AIDS=PF5,ANYKEY`); the session
+        answers AIDGO, the place of the one that applies (the key's own
+        entry before ANYKEY, which covers every key but ENTER)."""
+        self._aid_hit = False
+        if command.handled:
+            return
+        key = self.session.eibaid.upper().removeprefix("DFH")
+        if "AIDS" in command.text:
+            listed = command.text["AIDS"].split(",")
+            for name in (key, "ANYKEY" if key != "ENTER" else ""):
+                if name and name in listed:
+                    self._numbers["AIDGO"] = listed.index(name) + 1
+                    self._aid_hit = True
+                    return
+            return
+        names = {key}
+        if key != "ENTER":
+            names.add("ANYKEY")
+        hit = sorted(names & self._aid_handlers)
+        if hit:
+            self.journal.problem(
+                f"{self.program} line {command.line}: RECEIVE with {key} "
+                f"pressed: HANDLE AID {hit[0]} sends CICS to its label here, "
+                "which is not emulated (the program went on with the next "
+                "statement); test the key with EIBAID, or code RESP"
+            )
+
     def _receive(self, command: _Command) -> int:
+        self._aid_handled(command)
         if not command.has("MAP"):
             return self._not_emulated(command, "RECEIVE with no MAP")
         resp, out = self.session.execute_command(
@@ -481,10 +548,14 @@ class CicsTask(WireTask):
             args["CHANNEL"] = command.name("CHANNEL")
         if command.verb == "PUT":
             args["FROM"] = command.bytes_of("FROM", "FLENGTH").decode("latin-1")
+        room = command.number("INTOLEN")
+        if room is not None:
+            args["INTOLEN"] = str(room)
         resp, out = self.session.execute_command(f"{command.verb} CONTAINER", args)
-        if resp == RESP_NORMAL and "INTO" in out:
-            self._write("INTO", out["INTO"], pad=False)
-            self._numbers["FLENGTH"] = len(out["INTO"])
+        if resp in (RESP_NORMAL, RESP_LENGERR) and "INTO" in out:
+            data = out["INTO"]
+            self._write("INTO", data[:room] if room is not None else data, pad=False)
+            self._numbers["FLENGTH"] = len(data)
         return resp
 
     def _file(self, command: _Command) -> int:

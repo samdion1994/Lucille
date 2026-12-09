@@ -269,7 +269,6 @@ class IfStatement(CobolStatement):
         return result
 
 
-
 class OnStatement(IfStatement):
     """The OS/VS COBOL ``ON integer [AND EVERY integer] [UNTIL integer]``
     statement: its statements run only on the counted passes, its ELSE (or
@@ -290,6 +289,7 @@ class OnStatement(IfStatement):
             "until": self.until,
         }
         return result
+
 
 class PerformStatement(CobolStatement):
     """AST node for PERFORM statements."""

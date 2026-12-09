@@ -27,10 +27,12 @@ LOW-VALUES, which a text line would not carry.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from lucille.mock.analysis.cics_handle import label_in_state
 from lucille.mock.runtime.broker import REQ_PREFIX, RES_PREFIX, encode_value
+from lucille.mock.runtime.cics_resp_codes import DFHRESP_VALUES
 
 #: The request field naming the test case that sent it.
 CASE_FIELD = "__CASE"
@@ -230,14 +232,34 @@ def _implied_map_area(
     return None
 
 
+def _into_length(verb: str, operands: Sequence[CicsOperand]) -> list[CicsOperand]:
+    """GET CONTAINER INTO(area): the area's length, which the session
+    needs for the LENGERR CICS gives when the container is longer."""
+    if verb != "GET" or not any(op.option == "CONTAINER" for op in operands):
+        return []
+    into = next((op for op in operands if op.option == "INTO"), None)
+    if into is None or into.kind != "data":
+        return []
+    return [CicsOperand("INTOLEN", f"LENGTH OF {into.text}")]
+
+
 def _command_text(
-    verb: str, line: int, operands: Sequence[CicsOperand], handled: bool
+    verb: str,
+    line: int,
+    operands: Sequence[CicsOperand],
+    handled: bool,
+    ignored: Sequence[int] = (),
+    aids: Sequence[str] = (),
 ) -> str:
     """The command request's key and literal fields, as the wire carries
     them (values percent-encoded)."""
     fields = [("LINE", str(line))]
     if handled:
         fields.append(("HANDLED", "1"))
+    if ignored:
+        fields.append(("IGNORED", ",".join(str(code) for code in ignored)))
+    if aids:
+        fields.append(("AIDS", ",".join(aids)))
     for operand in operands:
         kind = operand.kind
         if kind == "flag":
@@ -324,6 +346,18 @@ def _get_lines(option: str, target: str, number: bool) -> list[str]:
     ]
 
 
+def ignored_codes(state: Mapping[str, str | None]) -> list[int]:
+    """The EIBRESP numbers an IGNORE CONDITION in force covers, under one
+    condition map (`analysis.cics_handle.handle_states`): a condition's
+    own entry first, then ERROR's, as in CICS."""
+    codes = {
+        code
+        for name, code in DFHRESP_VALUES.items()
+        if code and label_in_state(dict(state), name) == (None, True)
+    }
+    return sorted(codes)
+
+
 def real_cics_site_lines(
     statement_text: str,
     line: int,
@@ -331,6 +365,8 @@ def real_cics_site_lines(
     numeric: Collection[str] = (),
     known: Collection[str] = (),
     eib_names: Sequence[str] = (),
+    handle_state: Mapping[str, str | None] | None = None,
+    aid_state: Mapping[str, str] | None = None,
 ) -> list[str]:
     """The lines that run one EXEC CICS command against the session, with
     no indentation: send what the command reads, the command, then take
@@ -338,11 +374,16 @@ def real_cics_site_lines(
 
     `numeric` names the program's numeric items, `known` every data name
     it declares (to find the map area a SEND MAP or RECEIVE MAP implies),
-    `eib_names` whichever of EIBRESP / EIBRESP2 it has."""
+    `eib_names` whichever of EIBRESP / EIBRESP2 it has, `handle_state` the
+    HANDLE / IGNORE CONDITION map in force at the command (the session goes
+    on, with no problem, after a condition it ignores), `aid_state` the
+    HANDLE AID keys in force (a RECEIVE with no RESP / NOHANDLE goes to the
+    pressed key's label, as under CICS)."""
     verb, operands = parse_cics_command(statement_text)
     implied = _implied_map_area(verb, operands, known)
     if implied is not None:
         operands = [*operands, implied]
+    operands = [*operands, *_into_length(verb, operands)]
     handled = any(op.option in _HANDLING_OPTIONS for op in operands)
     responses = {
         op.option: op.text
@@ -350,6 +391,7 @@ def real_cics_site_lines(
         if op.option in ("RESP", "RESP2") and op.text
     }
     operands = [op for op in operands if op.option not in _HANDLING_OPTIONS]
+    aid_labels = dict(aid_state or {}) if verb == "RECEIVE" and not handled else {}
     data_operands = [] if verb in _LABEL_COMMANDS else operands
     lines: list[str] = []
     for operand in data_operands:
@@ -368,7 +410,17 @@ def real_cics_site_lines(
     if verb == "RETURN":
         lines.append("PERFORM UT-CICS-RETURN-AREA")
     lines.extend(
-        _move_literal(_command_text(verb, line, operands, handled), "UT-CICS-CMD")
+        _move_literal(
+            _command_text(
+                verb,
+                line,
+                operands,
+                handled,
+                ignored_codes(handle_state or {}),
+                list(aid_labels),
+            ),
+            "UT-CICS-CMD",
+        )
     )
     lines.append("PERFORM UT-CICS-EXEC")
     for eib, value in (("EIBRESP", "UT-CICS-RESP"), ("EIBRESP2", "0")):
@@ -383,7 +435,20 @@ def real_cics_site_lines(
         lines.extend(
             _get_lines(operand.option, operand.text or "", _is_number(operand, numeric))
         )
-    return lines
+    return lines + _aid_go_lines(list(aid_labels.values()))
+
+
+def _aid_go_lines(labels: Sequence[str]) -> list[str]:
+    """The GO TO a HANDLE AID label: the session answers AIDGO, the place
+    in the AIDS list of the key that applies (0 for none)."""
+    if not labels:
+        return []
+    lines = ["MOVE 0 TO UT-CICS-AIDGO"]
+    lines += _get_lines("AIDGO", "UT-CICS-AIDGO", number=True)
+    lines.append("EVALUATE UT-CICS-AIDGO")
+    for place, label in enumerate(labels, start=1):
+        lines += [f"    WHEN {place}", f"        GO TO {label}"]
+    return [*lines, "END-EVALUATE"]
 
 
 def working_storage_lines() -> list[str]:
@@ -396,6 +461,7 @@ def working_storage_lines() -> list[str]:
         "01  UT-CICS-MAX            PIC 9(9) VALUE 0.",
         "01  UT-CICS-TOT            PIC 9(9) VALUE 0.",
         "01  UT-CICS-GOT            PIC 9(9) VALUE 0.",
+        "01  UT-CICS-AIDGO          PIC 9(4) VALUE 0.",
         "01  UT-CICS-NUMV           PIC S9(18) VALUE 0.",
         "01  UT-CICS-NUMED          PIC -(18)9.",
         "01  UT-CICS-EDIT           PIC Z(8)9.",

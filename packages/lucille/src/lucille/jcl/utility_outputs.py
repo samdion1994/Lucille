@@ -20,6 +20,15 @@ TOOL_PROGRAMS = frozenset({"ICETOOL", "SYNCTOOL"})
 _IEBCOPY_OUT = re.compile(r"\b(?:OUTDD|O)\s*=\s*\(?\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
 #: ICETOOL / SYNCTOOL ``TO(dd[,dd...])``.
 _TOOL_TO = re.compile(r"\bTO\s*\(([^)]*)\)", re.I)
+#: ICETOOL ``USING(xxxx)``: the operator's DFSORT statements are in DD
+#: ``xxxxCNTL``.
+_TOOL_USING = re.compile(r"\bUSING\s*\(\s*([A-Z@#$][A-Z0-9@#$]{0,3})\s*\)", re.I)
+#: DFSORT ``OUTFIL FNAMES=dd`` / ``FNAMES=(dd,dd)``.
+_OUTFIL_FNAMES = re.compile(
+    r"\bFNAMES\s*=\s*(\([^)]*\)|[A-Z@#$][A-Z0-9@#$]{0,7})", re.I
+)
+#: DFSORT ``OUTFIL FILES=nn`` / ``FILES=(nn,x)``: DD ``SORTOFnn``.
+_OUTFIL_FILES = re.compile(r"\bFILES\s*=\s*(\([^)]*\)|[A-Z0-9@#$]{1,2})", re.I)
 #: ADRDSSU ``OUTDDNAME(dd[,dd])`` / ``OUTDD(dd)`` / ``ODD(dd)``.
 _DSS_OUT = re.compile(r"\b(?:OUTDDNAME|OUTDD|ODD)\s*\(([^)]*)\)", re.I)
 _DDNAME = re.compile(r"[A-Z@#$][A-Z0-9@#$]{0,7}", re.I)
@@ -74,7 +83,7 @@ def utility_output_dds(step: Any) -> dict[str, str]:
         outputs = _named_dds(step, "SYSIN", (_IEBCOPY_OUT,))
         return {n: program for n in names if n and n in outputs}
     if program in TOOL_PROGRAMS:
-        outputs = _named_dds(step, "TOOLIN", (_TOOL_TO,))
+        outputs = _named_dds(step, "TOOLIN", (_TOOL_TO,)) | _tool_using_outputs(step)
         return {n: program for n in names if n and n in outputs}
     if program == "ADRDSSU":
         outputs = _named_dds(step, "SYSIN", (_DSS_OUT,))
@@ -86,3 +95,24 @@ def utility_output_dds(step: Any) -> dict[str, str]:
             if role == "write" and dd.upper() != "SYSIN"
         }
     return {}
+
+
+def _tool_using_outputs(step: Any) -> set[str]:
+    """The DDs the ``OUTFIL`` statements of each ICETOOL operator's
+    ``USING(xxxx)`` DD ``xxxxCNTL`` write: ``FNAMES=dd`` and ``FILES=nn``
+    (``SORTOFnn``)."""
+    from .program_profiles.base import _concatenated_inline_data
+
+    tool = _blank_literals_and_comments(_concatenated_inline_data(step, "TOOLIN") or "")
+    found: set[str] = set()
+    for prefix in {m.group(1).upper() for m in _TOOL_USING.finditer(tool)}:
+        text = _concatenated_inline_data(step, f"{prefix}CNTL") or ""
+        text = _blank_literals_and_comments(text)
+        for match in _OUTFIL_FNAMES.finditer(text):
+            found.update(n.upper() for n in _DDNAME.findall(match.group(1)))
+        for match in _OUTFIL_FILES.finditer(text):
+            found.update(
+                f"SORTOF{n.upper()}"
+                for n in re.findall(r"[A-Z0-9@#$]{1,2}", match.group(1), re.I)
+            )
+    return found

@@ -119,7 +119,11 @@ def test_a_dataset_gets_the_copybook_and_layout_of_its_fd(graph: dict) -> None:
     assert person["redefines"] == "CUST-DATA"
     assert [f["n"] for f in person["fields"]][2:5] == ["CP-NAME", "CP-AGE", "FILLER"]
     assert person["fields"][4]["filler"] is True
-    assert layout["sample"]["csv"].startswith("CUST-ID,CUST-TYPE,CUST-DATA,CUST-BAL\n")
+    # generated through CUST-PERSON, whose CP-AGE is a number over the text
+    # CUST-DATA (bug hunt 2026-12-09)
+    assert layout["sample"]["csv"].startswith(
+        "CUST-ID,CUST-TYPE,CP-NAME,CP-AGE,CUST-BAL\n"
+    )
     assert layout["command"] == (
         "lu cobol generate data cbl/CUSTUPD.cbl --record CUST-REC -n 100 "
         "--copybook-path cpy"

@@ -45,7 +45,9 @@ def test_end_exec_inside_sql_comment_does_not_end_the_block() -> None:
     then, other = statements[0]["then_statements"], statements[0]["else_statements"]
     assert "WHERE NOTE" in then[0]["sql_text"]
     assert [s["statement_type"] for s in then] == ["EXEC-SQL", "DISPLAY"]
-    assert [s.get("statement_type") or s.get("node_type") for s in other] == ["EXEC_CICS"]
+    assert [s.get("statement_type") or s.get("node_type") for s in other] == [
+        "EXEC_CICS"
+    ]
 
 
 def test_replace_also_and_last_off() -> None:
@@ -66,7 +68,9 @@ def test_replace_also_and_last_off() -> None:
         "           MOVE 'F' TO W1\n"
         "           GOBACK.\n"
     )
-    targets = [s.get("targets") for s in _statements(source) if s["statement_type"] == "MOVE"]
+    targets = [
+        s.get("targets") for s in _statements(source) if s["statement_type"] == "MOVE"
+    ]
     assert targets == [["V1"], ["V2"], ["V1"], ["W2"], ["W1"]]
 
 
@@ -92,7 +96,10 @@ def test_verb_shaped_words_declared_as_data_names() -> None:
     result = parse_cobol(source, error_recovery=ErrorRecoveryMode.COLLECT_ALL)
     assert not result.errors
     data = result.ast.to_dict()
-    names = [i["name"] for i in data["divisions"]["DATA"]["sections"]["WORKING-STORAGE"]["data_items"]]
+    names = [
+        i["name"]
+        for i in data["divisions"]["DATA"]["sections"]["WORKING-STORAGE"]["data_items"]
+    ]
     assert names[:2] == ["EXECUTE", "COMMIT"]
     kinds = [s["statement_type"] for s in _statements(source)]
     assert kinds == ["MOVE", "ADD", "ADD", "GOBACK"]

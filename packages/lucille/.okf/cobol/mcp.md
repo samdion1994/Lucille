@@ -661,3 +661,5 @@ the scan database, and `--cache-dir` counts as a write flag. The
 install lines take the `[mcp]` extra that `lu mcp` needs.
 The workspace facts key includes `LUCILLE_COPYBOOK_ORDER`, so facts parsed
 under the scan's nearest-copybook order are not served to a plain run.
+
+2026-12-09 (bug hunt 1209): the `ask` tool runs `lu ask` read-only (`_run_cli(read_only=True)`). `run_command` / `run_write_command` refuse a `--` before the command's own words, refuse a `--files-from` list naming a path outside the root and a glob matching through a link out of it (`_check_indirect_paths`), and offer `cobol analyze FILE` (read-only), `jcl analyze` and `--version`.

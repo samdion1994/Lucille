@@ -347,10 +347,19 @@ def _program_entries(graph: ScanGraph) -> Iterator[EntryPoint]:
     for f in sorted(graph.files.values(), key=lambda f: f.path):
         if f.id not in taken and f.traits.get("cics", {}).get("startup"):
             yield _program_entry(f)
+    # An IMS program a job runs (DFSRRC00 PARM='DLI,PGM') is the job's: its
+    # ENTRY 'DLITCBL' is how IMS calls it, not a second way in.
+    run_by_job = {
+        r.target_file_id
+        for r in graph.rows
+        if r.type == EXECUTES and r.source_kind == "job"
+    }
     for f in sorted(graph.files.values(), key=lambda f: f.path):
         for name in f.traits.get("entries", ()):
             detail: dict[str, Any] = {"entry": name}
             if name in DLI_ENTRIES:
+                if f.id in run_by_job:
+                    continue
                 detail["dli_batch"] = True
             yield EntryPoint(PROGRAM_ENTRY, f.name, f.id, f.path, [f.name], detail)
 

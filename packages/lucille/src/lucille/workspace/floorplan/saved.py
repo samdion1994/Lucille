@@ -150,6 +150,10 @@ def dismissal_for(issue: dict[str, Any], dismissed: list[dict[str, Any]]) -> boo
     d = next((x for x in dismissed if x.get("id") == issue["id"]), None)
     if d is None or (d.get("severity") and d["severity"] != issue["severity"]):
         return False
+    then, now = d.get("file_counts"), issue.get("file_counts")
+    if isinstance(then, dict) and isinstance(now, dict):
+        # every finding counted, not the first MAX_ITEMS locations
+        return all(n <= _count(then.get(f)) for f, n in now.items())
     left: dict[str, int] = {}
     for loc in d.get("locations") or []:
         f = re.sub(r":[^:]*$", "", str(loc))
@@ -159,6 +163,10 @@ def dismissal_for(issue: dict[str, Any], dismissed: list[dict[str, Any]]) -> boo
             return False
         left[loc["file"]] -= 1
     return True
+
+
+def _count(value: Any) -> int:
+    return value if isinstance(value, int) else 0
 
 
 def add_dismissed(out: Path, health: dict[str, Any], warnings: list[str]) -> None:

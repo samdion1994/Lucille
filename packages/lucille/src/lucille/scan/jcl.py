@@ -70,16 +70,7 @@ _NULL_MARK = re.compile("\x1a([A-Z0-9@#$]+)\x1a")
 _DSN_SHAPE = re.compile(r"([^()]+)(\([^()]*\))?")
 
 
-class _KeepSymbols(jcl_api.SystemSymbolProvider):
-    """Answers every symbol nothing else defines with the symbol itself, so
-    a scan keeps ``&SYSUID`` or an undefined ``&HLQ`` as written rather than
-    blanking it or inventing a value (``TESTUSER``)."""
-
-    def get_symbol(self, symbol_name: str) -> str | None:
-        return f"&{symbol_name.upper()}"
-
-
-_KEEP_SYMBOLS = _KeepSymbols()
+_KEEP_SYMBOLS = jcl_api.KeepSymbolProvider()
 
 
 @dataclass
@@ -584,7 +575,44 @@ def _joblib_rows(job: jcl_api.Job, name: str) -> list[Connection]:
 
 def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> JclExtract:
     """Parse the job in *text* and list its connections. *procs* maps the
-    scanned PROC members' names to their text."""
+    scanned PROC members' names to their text.
+
+    A multi-job deck (several JOB statements in one member) gives every job's
+    connections, each under its own job name, with lines counted in the
+    whole member; the member is known by every job name and its stem."""
+    parts = jcl_api.split_deck(text)
+    if len(parts) <= 1:
+        return _extract_one_job(text, rel, stem, procs)
+    out: JclExtract | None = None
+    warnings: list[str] = []
+    for offset, chunk in parts:
+        one = _extract_one_job(chunk, rel, stem, procs)
+        for conn in one.connections:
+            if conn.line is not None:
+                conn.line += offset
+        for finding in one.lint:  # [code, severity, file, line, ...]
+            if len(finding) > 3 and isinstance(finding[3], int):
+                finding[3] += offset
+        if one.warning:
+            warnings.append(one.warning)
+        if out is None:
+            out = one
+            continue
+        out.names.extend(n for n in one.names if n not in out.names)
+        out.connections.extend(one.connections)
+        out.lint.extend(one.lint)
+        out.reads.extend(r for r in one.reads if r not in out.reads)
+        for kind, names in one.defines.items():
+            known = out.defines.setdefault(kind, [])
+            known.extend(n for n in names if n not in known)
+    assert out is not None
+    out.warning = "; ".join(warnings) or None
+    return out
+
+
+def _extract_one_job(
+    text: str, rel: str, stem: str, procs: Mapping[str, str]
+) -> JclExtract:
     job, skipped = _parse(text)
     # Linted before the step names change.
     found = findings.jcl_lint(job, text, rel, skipped, validate=True)

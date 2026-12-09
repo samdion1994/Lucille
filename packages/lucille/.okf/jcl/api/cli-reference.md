@@ -144,3 +144,5 @@ uppercase query tries names first, a lowercase one query words first.
 every folder (ids prefixed by folder), so a dataset written in one folder and
 read in another keeps its edge. `lu jcl analyze FILE utilities` works as the
 help lists it (the same as `analyze` on a file).
+
+2026-12-09 (bug hunt 1209): a file holding several jobs (a multi-job deck) is linted, analysed and listed in `deps` job by job (`deck.deck_parts`, `checks._lint_deck`, `cli._run_deck`, `deps._deck_deps`); before, every job after the first was lost.

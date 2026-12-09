@@ -27,7 +27,6 @@ from lucille.cobol.ast import CallStatement, ClauseAttr
 from lucille.mock._literals import split_long_move
 from lucille.mock.analysis.cics_handle import label_in_state
 from lucille.mock.analysis.cics_resp import (
-    DFHRESP_VALUES,
     cics_resp_mirror,
     cics_success_defaults,
 )
@@ -51,6 +50,7 @@ from lucille.mock.model import (
     MockDirective,
     MockTestSuite,
 )
+from lucille.mock.runtime.cics_resp_codes import DFHRESP_VALUES
 from lucille.mock.splicer.behaviour import site_lines as behaviour_site_lines
 from lucille.mock.splicer.naming import TallyRegistry, assign
 
@@ -405,10 +405,19 @@ class _SiteDispatch:
         sends the host variables of its cursor's DECLARE as they are at the
         OPEN, which is when Db2 reads them. The response's SQLCODE, SQLSTATE
         and SQLERRD(3) go to the SQLCA fields the program has."""
-        from lucille.mock.runtime.db2_sqlite import real_sql_text, translate_db2_sql
+        from lucille.mock.runtime.db2_sqlite import (
+            expand_host_structures,
+            real_sql_text,
+            translate_db2_sql,
+        )
         from lucille.mock.splicer.broker_splice import broker_dispatch_lines
 
         raw_sql = real_sql_text(self.site)
+        if self.layout is not None:
+            # INTO :DCLCUST is its elementary items, as Db2 reads it
+            raw_sql = expand_host_structures(
+                raw_sql, self.layout.groups, self.layout.occurs, self.layout.varchars
+            )
         translated = translate_db2_sql(raw_sql)
         in_vars = translated.in_vars
         if translated.kind == "OPEN":
@@ -456,6 +465,8 @@ class _SiteDispatch:
                 numeric=layout.numeric if layout else (),
                 known=layout.subtrees if layout else (),
                 eib_names=self.eib_resp_names,
+                handle_state=self.site.cics_handle_state,
+                aid_state=self.site.cics_aid_state,
             )
         )
 

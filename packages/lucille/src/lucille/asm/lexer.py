@@ -490,9 +490,7 @@ class HlasmLexer:
                 while has_continuation(lines[i]) and i + 1 < len(lines):
                     i += 1
                     text = lines[i].rstrip("\n\r")
-                    self._tokens.append(
-                        Token(TokenType.BLANK_COMMENT, text, i + 1, 1)
-                    )
+                    self._tokens.append(Token(TokenType.BLANK_COMMENT, text, i + 1, 1))
                 i += 1
                 continue
             while has_continuation(lines[i]) and i + 1 < len(lines):

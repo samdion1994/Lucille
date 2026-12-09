@@ -292,11 +292,16 @@ def summarize_assertion_quality(cut_text: str, suite: Any) -> dict[str, Any]:
     # them. Count the assertions of the selected ones, so both numbers
     # describe the same cases. A provider row answers to its template's
     # name, which is the name the text records.
-    selected = {getattr(case, "template_name", None) or case.name for case in cases}
+    runs: dict[str, int] = {}
+    for case in cases:
+        name = getattr(case, "template_name", None) or case.name
+        runs[name] = runs.get(name, 0) + 1
+    # a provider template's assertions run once per row
     items = [
         item
         for item in scan_assertion_labels(cut_text)
-        if not item.case_name or item.case_name in selected
+        if not item.case_name or item.case_name in runs
+        for _ in range(runs.get(item.case_name, 1) if item.case_name else 1)
     ]
     counts = summarize_labels(items)
     vacuous = [case.name for case in cases if getattr(case, "assertion_count", 0) == 0]

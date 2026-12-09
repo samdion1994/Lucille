@@ -23,7 +23,7 @@ _INVUPDT = _EXAMPLES / "invupdt" / "INVUPDT.cbl"
 _ORACLEMIX = _EXAMPLES / "oraclemix" / "src"
 
 #: Every kind the list folds into, and the shapes that stay mocked: an
-#: indexed file, a SORT work file, a dynamic CALL, EXEC CICS, an ACCEPT.
+#: relative file, a SORT work file, a dynamic CALL, EXEC CICS, an ACCEPT.
 _MIXED = """\
        IDENTIFICATION DIVISION.
        PROGRAM-ID. MIXED.
@@ -35,9 +35,9 @@ _MIXED = """\
            SELECT OUT-FILE ASSIGN TO OUTFILE
                ORGANIZATION IS SEQUENTIAL.
            SELECT KEY-FILE ASSIGN TO KEYFILE
-               ORGANIZATION IS INDEXED
+               ORGANIZATION IS RELATIVE
                ACCESS MODE IS RANDOM
-               RECORD KEY IS KEY-ID.
+               RELATIVE KEY IS WS-RRN.
        DATA DIVISION.
        FILE SECTION.
        FD  IN-FILE.
@@ -49,6 +49,7 @@ _MIXED = """\
            05  KEY-ID        PIC X(5).
            05  KEY-DATA      PIC X(15).
        WORKING-STORAGE SECTION.
+       01  WS-RRN            PIC 9(4) VALUE 1.
        01  WS-PGM            PIC X(8) VALUE 'SUBPGM'.
        01  WS-ANSWER         PIC X.
        01  WS-EOF            PIC X VALUE 'N'.
@@ -111,7 +112,7 @@ def test_one_entry_per_thing_decided(mixed: Path, capsys) -> None:
 def test_what_cannot_be_real_says_why(mixed: Path, capsys) -> None:
     _code, doc = _listed(capsys, str(mixed))
     deps = _by_id(doc)
-    assert "INDEXED" in deps["file:KEY-FILE"]["real"]["reason"]
+    assert "RELATIVE" in deps["file:KEY-FILE"]["real"]["reason"]
     assert "dynamic CALL" in deps["dyncall:WS-PGM"]["real"]["reason"]
     assert "ACCEPT" in deps["accept:WS-ANSWER"]["real"]["reason"]
     cics = next(d for d in doc["dependencies"] if d["kind"] == "cics")
@@ -123,7 +124,7 @@ def test_files_closed_together_with_one_that_cannot_be_real_stay_mocked(
     mixed: Path, capsys
 ) -> None:
     # CLOSE IN-FILE OUT-FILE KEY-FILE runs once for all three, and KEY-FILE
-    # (indexed) cannot be real, so neither can the other two.
+    # (relative) cannot be real, so neither can the other two.
     _code, doc = _listed(capsys, str(mixed))
     deps = _by_id(doc)
     assert "KEY-FILE" in deps["file:IN-FILE"]["real"]["reason"]
@@ -450,7 +451,7 @@ def test_real_file_refuses_files_that_cannot_be_real(
 ) -> None:
     _code, doc = _listed(capsys, str(mixed))
     reason = _by_id(doc)["file:KEY-FILE"]["real"]["reason"]
-    assert "INDEXED" in reason
+    assert "RELATIVE" in reason
     out = tmp_path / "out.cut"
     code = main(["generate", str(mixed), "-o", str(out), "--real-file", "KEY-FILE"])
     assert code == 2

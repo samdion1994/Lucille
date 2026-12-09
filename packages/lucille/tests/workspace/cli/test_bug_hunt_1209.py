@@ -1,0 +1,204 @@
+"""Regression tests for the MCP, ``run_command``, ``lu ask``, ``lu init`` and
+hook findings of the 2026-12-09 bug hunt (bug-hunt-1209/mcp-ask-agent)."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from lucille.cobol.api import discover_layout
+from lucille.workspace.agent import CobolTools, ProjectConfig, ToolError, Workspace
+from lucille.workspace.cli import ask as agent
+
+from .test_agent_cli import COPYBOOK, JCL, PROGRAM
+
+
+def _checkout(root: Path) -> agent.Checkout:
+    return agent.Checkout.scan(discover_layout(str(root)))
+
+
+def _tools(root: Path) -> CobolTools:
+    return CobolTools(Workspace(root, ProjectConfig()))
+
+
+# -- 1: `lu mock app` sees a checkout that keeps its code under app/ ---------
+
+
+# -- 2: the MCP ask tool runs `lu ask` read-only -----------------------------
+
+
+def test_the_ask_tool_starts_its_child_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake(self: object, argv: list[str], flags: list[str], **kw: object):
+        seen.update(kw)
+        return 0, "answer", ""
+
+    monkeypatch.setattr(CobolTools, "_run_child", fake)
+    _tools(tmp_path).ask("what is STAGE1")
+    assert seen["read_only"] is True
+
+
+# -- 3: `--` does not get past the refusals ----------------------------------
+
+
+def test_a_double_dash_before_the_command_words_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ToolError, match="before the command's own words"):
+        _tools(tmp_path).run_write_command(["cache", "--", "clear", "--all"])
+
+
+# -- 4: run_command reads nothing outside the root ---------------------------
+
+
+def test_a_files_from_list_naming_a_file_outside_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "SECRET.cbl").write_text(PROGRAM)
+    (root / "list.txt").write_text("../SECRET.cbl\n")
+    with pytest.raises(ToolError, match="outside the workspace root"):
+        _tools(root).run_command(["cobol", "lint", "--files-from", "list.txt"])
+
+
+def test_a_glob_through_a_link_out_of_the_root_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root).mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "SECRET.cbl").write_text(PROGRAM)
+    try:
+        os.symlink(outside, root / "link")
+    except OSError:
+        pytest.skip("no symlinks here")
+    with pytest.raises(ToolError, match="leads outside the workspace root"):
+        _tools(root).run_command(["cobol", "lint", "--glob", "link/*.cbl"])
+
+
+# -- 5: lu ask from a subfolder finds the checkout ---------------------------
+
+
+def test_ask_from_a_subfolder_uses_the_checkout_root(tmp_path: Path) -> None:
+    (tmp_path / "lucille.toml").write_text("[cobol]\nversion = 1\n")
+    sub = tmp_path / "app" / "cbl"
+    sub.mkdir(parents=True)
+    assert Path(agent._checkout_of(str(sub))) == tmp_path.resolve()
+    other = tmp_path / "proj"
+    (other / "deep").mkdir(parents=True)
+    assert Path(agent._checkout_of(str(other / "deep"), str(other))) == (
+        other.resolve()
+    )
+
+
+# -- 6: the hook ignores everyday words and has a total cap ------------------
+
+
+def test_the_hook_takes_a_member_only_when_spelled_as_the_source() -> None:
+    argv = ["unused", "TEST", "--format", "text"]
+    assert not agent._spelled_as_source(argv, "please write a test for this")
+    assert agent._spelled_as_source(argv, "is TEST used anywhere?")
+    assert agent._spelled_as_source(argv, "look at cbl/test.cbl")
+
+
+def test_the_hook_output_has_a_total_cap() -> None:
+    parts = [f"$ lu x{i}\n" + "y" * 5000 for i in range(5)]
+    kept = agent._within_hook_cap(parts)
+    assert sum(len(p) for p in kept[:-1]) <= agent.HOOK_MAX_CHARS
+    assert kept[-1].startswith("(3 more command(s) left out")
+    assert agent._INCOMPLETE_RE.search(kept[-1])
+
+
+# -- 7: run_command takes the read-only commands init recommends -------------
+
+
+def test_run_command_takes_the_analyze_group_report_and_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(CobolTools, "_run_child", lambda *a, **k: (0, "ok", ""))
+    tools = _tools(tmp_path)
+    (tmp_path / "A.cbl").write_text(PROGRAM)
+    tools.run_command(["cobol", "analyze", "A.cbl"])
+    tools.run_command(["--version"])
+
+
+# -- 8: every PROC folder is named -------------------------------------------
+
+
+@pytest.fixture
+def two_proc_folders(tmp_path: Path) -> Path:
+    for folder, name, text in (
+        ("app/cbl", "STAGE1.cbl", PROGRAM),
+        ("app/cpy", "INREC.cpy", COPYBOOK),
+        ("app/jcl", "NIGHT.jcl", JCL),
+        ("app/proc", "PA.prc", "//PA       PROC\n//S1       EXEC PGM=IEFBR14\n"),
+        ("samples/proc", "PB.prc", "//PB       PROC\n//S1       EXEC PGM=IEFBR14\n"),
+        (
+            "samples/jcl",
+            "J2.jcl",
+            "//J2       JOB (A),'B'\n//S1       EXEC PB\n",
+        ),
+    ):
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+        (tmp_path / folder / name).write_text(text)
+    return tmp_path
+
+
+def test_lineage_and_init_name_every_proc_folder(two_proc_folders: Path) -> None:
+    checkout = _checkout(two_proc_folders)
+    assert checkout.proc_bases() == ["app/proc", "samples/proc"]
+    (argv,) = agent.lineage_argv(checkout)
+    assert argv[-4:] == ["--proc-path", "app/proc", "--proc-path", "samples/proc"]
+    assert "--proc-path app/proc --proc-path samples/proc" in agent._jcl_lines(checkout)
+
+
+def test_reach_gets_the_proc_folders(two_proc_folders: Path) -> None:
+    checkout = _checkout(two_proc_folders)
+    (argv,) = agent.plan(
+        "If IN-A in P.MASTER changes which fields of P.REPORT change?",
+        checkout,
+        None,
+    )
+    assert argv[0] == "reach"
+    assert "--proc-path" in argv and "samples/proc" in argv
+
+
+# -- 9: DISP on the next line; GDG generations -------------------------------
+
+
+def test_disp_on_a_continuation_line_is_read(tmp_path: Path) -> None:
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "jcl" / "J.jcl").write_text(
+        "//J        JOB (A),'B'\n"
+        "//PREDEL   EXEC PGM=IEFBR14\n"
+        "//DD01     DD DSN=P.PSCOMP,\n"
+        "//            DISP=(MOD,DELETE,DELETE)\n"
+        "//S2       EXEC PGM=X\n"
+        "//OUT      DD DSN=P.PSCOMP,\n"
+        "//            DISP=(NEW,CATLG,DELETE),\n"
+        "//            SPACE=(CYL,(1,1))\n"
+        "//IN       DD DSN=P.BKUP(0),\n"
+        "//            DISP=SHR\n"
+        "//IN2      DD DISP=SHR,\n"
+        "//            DSN=P.OTHER\n"
+    )
+    checkout = _checkout(tmp_path)
+    assert "P.PSCOMP" in checkout.datasets
+    assert "P.PSCOMP" not in checkout.read_datasets
+    assert {"P.BKUP", "P.OTHER"} <= checkout.read_datasets
+
+
+# -- 10: smaller ones --------------------------------------------------------
+
+
+def test_init_reads_a_settings_file_with_a_bom(tmp_path: Path) -> None:
+    claude = tmp_path / ".claude"
+    claude.mkdir()
+    (claude / "settings.json").write_bytes(
+        b"\xef\xbb\xbf" + json.dumps({"permissions": {}}).encode()
+    )
+    ((path, text),) = agent._hook_writes(str(tmp_path))
+    assert json.loads(text)["permissions"] == {}
+    assert "hooks" in json.loads(text)

@@ -203,13 +203,21 @@ def _build_argparser(prog: str = PROG) -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="command", required=True)
 
     def add_parser(
-        name: str, help: str, *, json_out: bool = True
+        name: str, help: str, *, json_out: bool = True, epilog: str | None = None
     ) -> argparse.ArgumentParser:
         parents = [common, output] if json_out else [common]
-        return sub.add_parser(name, help=help, parents=parents)
+        return sub.add_parser(name, help=help, parents=parents, epilog=epilog)
 
-    p_parse = add_parser("parse", help="Parse PL/1 file(s) and output full JSON")
-    p_parse.add_argument("files", nargs="+", help="PL/1 source file(s) to parse")
+    p_parse = add_parser(
+        "parse",
+        help="Parse PL/1 file(s) and output full JSON",
+        # a folder among the arguments runs batch, whose flags it then takes
+        epilog="A folder among FILES runs `batch` over it, with its flags: "
+        "--extensions, --glob, --exclude and -j N (see lu pl1 batch --help).",
+    )
+    p_parse.add_argument(
+        "files", nargs="+", help="PL/1 source file(s) to parse, or a folder"
+    )
     p_parse.add_argument(
         "--errors",
         action="store_true",

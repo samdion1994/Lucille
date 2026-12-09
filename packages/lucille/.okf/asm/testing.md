@@ -107,3 +107,5 @@ TDD is the standard workflow: write a failing test first, then implement.
 
 - [lexer.md](lexer.md), [parser.md](parser.md), [deps.md](deps.md) — concepts under test
 - Source of truth: `tests/asm/` directory and `pyproject.toml` (`[tool.pytest.ini_options]`, `[tool.coverage.report]`). Originally distilled from the pre-merge docs/okf/testing.md (since superseded by this file).
+
+2026-12-09: `tests/asm/unit/test_lexer.py` covers continued comment records (column 72), and `test_phantom_dependencies.py` the duplicated `DC 2V(X)` V-constant.

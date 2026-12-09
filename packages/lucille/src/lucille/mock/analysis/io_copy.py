@@ -60,6 +60,14 @@ class DataLayout:
     #: checks an answer against it: ``("N", whole digits, decimals)`` or
     #: ``("X", length)``. A name declared twice with two shapes has none.
     shapes: dict[str, tuple[Any, ...]] = field(default_factory=dict)
+    #: Uppercased group name -> its storage children's names, in order
+    #: (FILLER, 66 and 88 left out): a host structure (``INTO :DCLCUST``)
+    #: stands for its elementary items, an indicator array (a group of one
+    #: ``OCCURS n`` item) for that item's n elements. A name declared twice
+    #: as two different groups has none.
+    groups: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Uppercased name of an item with a fixed ``OCCURS n`` -> n.
+    occurs: dict[str, int] = field(default_factory=dict)
 
 
 _PIC_REPEAT_RE = re.compile(r"\(\d+\)")
@@ -115,26 +123,66 @@ def data_layout(program: Any) -> DataLayout:
         for item in items:
             _collect_varchars(item, layout.varchars)
             _collect_shapes(item, layout.shapes)
+            _collect_groups(item, layout)
             names = _collect_subtree(item, layout.subtrees, layout.numeric)
             metadata = getattr(item, "_metadata", None) or {}
             file_name = str(metadata.get("fd_file_name") or "").upper()
             if file_name:
                 known = layout.file_names.get(file_name, frozenset())
                 layout.file_names[file_name] = known | names
-    for name, (_, text) in layout.varchars.items():
-        # a VARCHAR holds as much as its text item
-        shape = layout.shapes.get(text)
-        if shape is not None and shape[0] == "X":
-            if "." in name:  # REC.V: a qualified host variable finds its own
-                layout.shapes[name] = shape
-            bare = name.rpartition(".")[2]
-            if layout.shapes.setdefault(bare, shape) != shape:
-                # two VARCHARs of one name with other capacities: the bare
-                # name is ambiguous (the qualified ones keep theirs)
-                layout.shapes[bare] = _AMBIGUOUS
+    _varchar_shapes(layout)
     for name in [n for n, v in layout.shapes.items() if v == _AMBIGUOUS]:
         del layout.shapes[name]
+    for name in [n for n, v in layout.groups.items() if v == _AMBIGUOUS]:
+        del layout.groups[name]
     return layout
+
+
+def _varchar_shapes(layout: DataLayout) -> None:
+    """A VARCHAR holds as much as its text item: give it that shape."""
+    for name, (_, text) in layout.varchars.items():
+        shape = layout.shapes.get(text)
+        if shape is None or shape[0] != "X":
+            continue
+        if "." in name:  # REC.V: a qualified host variable finds its own
+            layout.shapes[name] = shape
+        bare = name.rpartition(".")[2]
+        if layout.shapes.setdefault(bare, shape) != shape:
+            # two VARCHARs of one name with other capacities: the bare
+            # name is ambiguous (the qualified ones keep theirs)
+            layout.shapes[bare] = _AMBIGUOUS
+
+
+def _storage_children(item: Any) -> list[Any]:
+    return [
+        c
+        for c in getattr(item, "children", [])
+        if getattr(c, "level", None) and getattr(c, "level", None) not in (66, 88)
+    ]
+
+
+def _collect_groups(item: Any, layout: DataLayout) -> None:
+    """Record every group under *item* (itself included) in
+    :attr:`DataLayout.groups`, and every fixed OCCURS in ``occurs``."""
+    name = str(getattr(item, "name", "") or "").upper()
+    occurs = getattr(item, "occurs_clause", None)
+    times = getattr(occurs, "max_times", None)
+    if name and name != "FILLER" and isinstance(times, int) and times > 0:
+        if getattr(occurs, "min_times", None) in (None, times):
+            layout.occurs[name] = times
+    children = _storage_children(item)
+    if not children:
+        return
+    if name and name != "FILLER":
+        members = tuple(
+            str(getattr(c, "name", "") or "").upper()
+            for c in children
+            if str(getattr(c, "name", "") or "").upper() not in ("", "FILLER")
+        )
+        if layout.groups.setdefault(name, members) != members:
+            layout.groups[name] = _AMBIGUOUS
+    for child in children:
+        _collect_groups(child, layout)
 
 
 def _collect_shapes(item: Any, shapes: dict[str, tuple[Any, ...]]) -> None:
@@ -254,8 +302,10 @@ def into_move(
     status_field: str | None = None,
 ) -> str | None:
     """`MOVE <record> TO <into>` for a READ/RETURN ... INTO, or None when
-    there is nothing to copy -- including when the mock already writes the
-    INTO item itself (`mentioned_text`: its body lines and ROWS fields).
+    there is nothing to copy. When the mock writes the INTO item itself
+    (`mentioned_text`: its body lines and ROWS fields) it is the other way
+    round, `MOVE <into> TO <record>`, as a real READ INTO fills both; None
+    when the mock writes both.
     With a `status_field`, the MOVE only runs when the status is a success
     ("0x"), as a failed READ leaves the INTO item alone."""
     if layout is None or not isinstance(statement, (IOReadStatement, ReturnStatement)):
@@ -267,10 +317,15 @@ def into_move(
         return None
     base = _base_name(target)
     inside = layout.subtrees.get(base, frozenset({base}))
-    for text in mentioned_text:
-        if _names_any(text, inside):
-            return None
     move = f"MOVE {record} TO {target}"
+    if any(_names_any(text, inside) for text in mentioned_text):
+        # The mock fills the INTO item: a real READ INTO leaves the record
+        # holding the same data, so the record gets it too (unless the
+        # mock writes the record as well).
+        fields = layout.subtrees.get(record, frozenset({record}))
+        if any(_names_any(text, fields) for text in mentioned_text):
+            return None
+        move = f"MOVE {target} TO {record}"
     if status_field:
         return f'IF {status_field}(1:1) = "0" {move} END-IF'
     return move

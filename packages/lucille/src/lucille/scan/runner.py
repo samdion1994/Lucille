@@ -18,7 +18,7 @@ import logging
 import os
 import pickle
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -470,7 +470,21 @@ def _reuse(
 #: Below this many files to extract, starting worker processes costs more
 #: than it saves.
 PARALLEL_MIN = 64
+#: ... unless the files are big: an incremental scan after a shared copybook
+#: changes re-extracts the programs that COPY it, which are the biggest, and
+#: twenty of them take longer here than across the workers (2026-12-09).
+PARALLEL_MIN_BYTES = 256 * 1024
 _worker_inputs: _Inputs | None = None
+
+
+def _worth_workers(sources: Sequence[Source], ctx: _Context, jobs: int) -> bool:
+    """Whether worker processes pay for themselves: many files, or a few
+    big ones (see `PARALLEL_MIN_BYTES`)."""
+    if jobs <= 1 or len(sources) < 2:
+        return False
+    if len(sources) >= PARALLEL_MIN:
+        return True
+    return sum(ctx.size.get(s.rel, 0) for s in sources) >= PARALLEL_MIN_BYTES
 
 
 def default_jobs() -> int:
@@ -518,7 +532,7 @@ def _extract(
     the end. When no worker process can start, the files not yet extracted
     are extracted here. *tick* is called once per file extracted, in the
     order they finish."""
-    if jobs <= 1 or len(sources) < PARALLEL_MIN:
+    if not _worth_workers(sources, ctx, jobs):
         return _extract_here(sources, ctx, tick)
     order = sorted(range(len(sources)), key=lambda i: -ctx.size.get(sources[i].rel, 0))
     results: list[ScannedFile | None] = [None] * len(sources)
@@ -728,12 +742,13 @@ def _mark_external_copybooks(files: list[ScannedFile], dirs: list[str]) -> None:
                 and row.target_name.upper() in members
             ):
                 row.resolution = EXTERNAL
-                row.detail = {**(row.detail or {}), "path": members[row.target_name.upper()]}
+                row.detail = {
+                    **(row.detail or {}),
+                    "path": members[row.target_name.upper()],
+                }
 
 
-def _cobol_project_settings(
-    root: Path, define: dict[str, str]
-) -> cobol.CobolSettings:
+def _cobol_project_settings(root: Path, define: dict[str, str]) -> cobol.CobolSettings:
     """How the config at or above *root* says programs read."""
     from lucille.cobol.api import load_project_config
 

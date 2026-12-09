@@ -429,3 +429,17 @@ def test_merge_base_and_tree_listing_refuse_an_option(estate: Path) -> None:
     for call in (merge_base, tree_listing):
         with pytest.raises(CheckError, match="not a git revision"):
             call("--output=x", str(estate))
+
+
+@needs_git
+def test_hook_rerun_line_quotes_a_path_with_a_space(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bug hunt 2026-12-09 (mcp #10): the Rerun line is a command to paste."""
+    folder = repo / "new dir"
+    folder.mkdir()
+    target = folder / "PROG1.cbl"
+    target.write_text(PROG1.replace("       DONE-PARA.\n", "       END-PARA.\n"))
+    assert _exit_code("check", "--hook", stdin=_event(target, repo)) == 2
+    err = capsys.readouterr().err
+    assert "Rerun: lu cobol check edits 'new dir/PROG1.cbl'" in err

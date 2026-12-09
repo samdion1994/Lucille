@@ -245,7 +245,9 @@ def resolve_connection(
         if len(candidates) > 1 and source_path is not None:
             candidates, choice = nearest_files(source_path, candidates)
             conn.detail["candidate_choice"] = choice
-            library = conn.detail.get("library") if conn.target_kind == "copybook" else None
+            library = (
+                conn.detail.get("library") if conn.target_kind == "copybook" else None
+            )
             in_library = _in_library(candidates, library)
             if in_library and in_library[0] != candidates[0]:
                 # ``COPY X OF LIB``: the member in a folder named LIB.
@@ -267,9 +269,7 @@ def _in_library(candidates: list[str], library: object) -> list[str]:
     if not library:
         return []
     wanted = str(library).upper()
-    return [
-        c for c in candidates if wanted in (p.upper() for p in c.split("/")[:-1])
-    ]
+    return [c for c in candidates if wanted in (p.upper() for p in c.split("/")[:-1])]
 
 
 def resolve(files: list[ScannedFile]) -> None:

@@ -140,12 +140,27 @@ def cmd_generate(args: argparse.Namespace) -> int:
         return 1
 
 
+def _in_source_checkout(folder: Path) -> bool:
+    """Whether *folder* (a repository script folder) is here: validate and
+    render use scripts the wheel does not ship. Says so when not."""
+    if folder.is_dir():
+        return True
+    print(
+        "error: this command needs a source checkout of lucille (it runs "
+        f"{folder.name}/ scripts, which an installed lucille does not ship)",
+        file=sys.stderr,
+    )
+    return False
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     """Validate coverage artifact against schema."""
     # `scripts/` isn't a package on sys.path unless invoked from the repo
     # root (where `-m` puts the CWD on sys.path) -- add the repo root
     # explicitly so this resolves from any working directory.
     repo_root = str(Path(__file__).resolve().parents[4])
+    if not _in_source_checkout(Path(repo_root) / "scripts" / "cobol"):
+        return 2
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
     from scripts.cobol.validate_io_coverage import CoverageSchemaValidator
@@ -166,6 +181,8 @@ def cmd_validate(args: argparse.Namespace) -> int:
 def cmd_render(args: argparse.Namespace) -> int:
     """Render coverage artifact as Markdown/CSV."""
     repo_root = Path(__file__).resolve().parents[4]
+    if not _in_source_checkout(repo_root / "tools" / "cobol" / "io_coverage"):
+        return 2
     sys.path.insert(0, str(repo_root / "tools" / "cobol" / "io_coverage"))
     from render_markdown import CoverageRenderer  # type: ignore[import-not-found]
 

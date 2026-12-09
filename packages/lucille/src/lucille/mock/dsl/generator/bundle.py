@@ -550,7 +550,19 @@ def _bundle_mock_directives(
     pinned = _pinned_fields(scenario)
     fixtures_by_site: dict[int, list[BoundaryFixture]] = {}
     site_order: list[int] = []
-    for fixture in scenario.fixtures:
+    # an arm reached only through a keyed READ's INVALID KEY clause needs
+    # that READ to find no record
+    from lucille.mock.dsl.generator.branch_reach import _targeted_arms
+    from lucille.mock.dsl.generator.files import (
+        invalid_key_routes,
+        route_through_invalid_key,
+    )
+
+    targets = {arm[0] for arm in _targeted_arms(scenario.intent or "")}
+    fixtures = route_through_invalid_key(
+        list(scenario.fixtures), invalid_key_routes(targets, source)
+    )
+    for fixture in fixtures:
         try:
             category = MockCategory(fixture.category)
         except ValueError:

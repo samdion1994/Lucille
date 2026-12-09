@@ -114,6 +114,7 @@ from .utils import (
 
 if TYPE_CHECKING:
     from ._include_origins import IncludeLineMap
+    from .errors import ValidationError as _ValidationError
     from .include_loader import IncludeMemberLoader
 
 logger = logging.getLogger(__name__)
@@ -773,7 +774,10 @@ def _add_job_findings(
     parse fail; structure and semantic report every finding, warnings
     included.
     """
-    for err in job.validate():
+    found = list(job.validate())
+    if level != ValidationLevel.BASIC:
+        found.extend(_undefined_symbol_findings(job))
+    for err in found:
         if level == ValidationLevel.BASIC and err.severity != Severity.ERROR:
             continue
         errors.append(
@@ -784,6 +788,65 @@ def _add_job_findings(
                 severity=err.severity,
             )
         )
+
+
+_DSN_SYMBOL = re.compile(r"(?<!&)&([A-Z@#$][A-Z0-9@#$]{0,7})\.?", re.IGNORECASE)
+
+
+def _blank_symbols(dsn: str, gone: frozenset[str]) -> str:
+    """*dsn* with each symbol in *gone* replaced by nothing."""
+
+    def blank(m: re.Match[str]) -> str:
+        return "" if m.group(1).upper() in gone else m.group(0)
+
+    return _DSN_SYMBOL.sub(blank, dsn)
+
+
+def _undefined_symbol_findings(job: Job) -> list[_ValidationError]:
+    """A WARNING for each symbol a job step's dataset name uses that no
+    ``SET`` defines and that is not a system symbol: z/OS stops the job
+    with "symbol not defined", and blanking it (as an analysis would) makes
+    another name (an ERROR when that name has an empty qualifier,
+    ``&HLQ..X.OUT`` -> ``.X.OUT``). Steps that call a PROC, and the PROCs
+    themselves, are not checked: their symbols come from the PROC."""
+    from .errors import ErrorType, ValidationError
+    from .model import iter_execution_steps
+    from .system_symbols import is_system_symbol_name
+
+    defined = {name.upper() for name in job.set_statements}
+    out: list[_ValidationError] = []
+    for step in iter_execution_steps(job.steps):
+        if step.is_procedure:
+            continue
+        for dd in step.dd_statements:
+            dsn = dd.dataset_name
+            if not isinstance(dsn, str) or "&" not in dsn.replace("&&", ""):
+                continue
+            missing = [
+                m.group(1).upper()
+                for m in _DSN_SYMBOL.finditer(dsn)
+                if m.group(1).upper() not in defined
+                and not is_system_symbol_name(m.group(1))
+            ]
+            if not missing:
+                continue
+            blanked = _blank_symbols(dsn, frozenset(missing))
+            base = blanked.split("(", 1)[0]
+            empty = base.startswith(".") or base.endswith(".") or ".." in base
+            names = ", ".join(f"&{name}" for name in dict.fromkeys(missing))
+            out.append(
+                ValidationError(
+                    message=(
+                        f"DD {dd.name or '(concatenated)'} in step {step.name}: "
+                        f"symbol {names} in '{dsn}' is not defined"
+                        + (f" (the name would be '{blanked}')" if empty else "")
+                    ),
+                    error_type=ErrorType.VALIDATION_ERROR,
+                    line_number=dd.line_number or None,
+                    severity=Severity.ERROR if empty else Severity.WARNING,
+                )
+            )
+    return out
 
 
 #: How many "must start with //" errors the line-by-line pass reports

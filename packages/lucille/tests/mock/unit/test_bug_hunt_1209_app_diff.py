@@ -1,0 +1,62 @@
+"""Regression tests for `lu mock app` findings of the 2026-12-09 bug hunts:
+the app/ folder (mcp-ask-agent #1, install-release-cli #1) and `app diff`
+with no step run or a bad --order (install-release-cli #2)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from lucille.mock.jobstream import app_diff
+from lucille.mock.jobstream.app import _app_folders
+
+JCL = "//NIGHT    JOB (ACCT),'N'\n//STEP1    EXEC PGM=STAGE1\n"
+RUNP2 = """\
+//RUNP2    JOB (ACCT),'T',CLASS=A
+//STEP01   EXEC PGM=P2
+//OUTDD    DD DSN=MY.P2OUT,DISP=(NEW,CATLG,DELETE)
+"""
+
+
+def test_the_app_folder_is_left_out_only_when_it_holds_nothing_else(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve()
+    app = root / "app"
+    (app / "inputs").mkdir(parents=True)
+    (app / "expected").mkdir()
+    (app / "app.toml").write_text("")
+    found = _app_folders(root, app / "inputs", app / "expected")
+    assert app in found
+    (app / "jcl").mkdir()
+    (app / "jcl" / "JOB1.jcl").write_text(JCL)
+    found = _app_folders(root, app / "inputs", app / "expected")
+    assert app not in found
+    assert {p.resolve() for p in found} == {app / "inputs", app / "expected"}
+
+
+def test_app_diff_with_no_step_run_is_a_problem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Down:
+        @staticmethod
+        def toolchain_failure() -> str:
+            return "no GnuCOBOL found"
+
+    import lucille.mock.runtime.toolchain as toolchain
+
+    monkeypatch.setattr(toolchain, "active", lambda: Down)
+    report = {"jobs": [{"name": "J", "steps": [{"name": "S", "status": "gap"}]}]}
+    assert app_diff._step_statuses(report) == ["gap"]
+    problem = app_diff._nothing_ran()
+    assert "nothing was compared" in problem and "no GnuCOBOL found" in problem
+    ran = {"jobs": [{"name": "J", "steps": [{"name": "S", "status": "ran"}]}]}
+    assert app_diff._step_statuses(ran) == ["ran"]
+
+
+def test_an_unknown_order_job_is_a_usage_error(tmp_path: Path) -> None:
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "jcl" / "RUNP2.jcl").write_text(RUNP2)
+    with pytest.raises(app_diff.OrderError, match="NOPE"):
+        app_diff._reached_job_files(tmp_path, tmp_path / "inputs", [], ["NOPE"])

@@ -1,0 +1,207 @@
+"""Regression tests (no compiler) for the `lu mock` batch findings of the
+2026-12-09 bug hunt (project files bug-hunt-1209/mock-batch). The compile
+and run checks are in tests/mock/integration/test_bug_hunt_1209.py."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from lucille.mock.analysis.assertion_labels import summarize_assertion_quality
+from lucille.mock.analysis.dependencies import _file_real_reason
+from lucille.mock.analysis.io_copy import DataLayout, into_move
+from lucille.mock.cli.commands.run import _not_optional, _takes, indexed_fixture_notes
+from lucille.mock.dsl.parser import parse_cut
+from lucille.mock.engine.profiles import apply_profiles
+from lucille.mock.project.config import MockProfile, load_config
+from lucille.mock.runtime.db2_sqlite import Db2SqliteEngine, expand_host_structures
+from lucille.mock.splicer.real_files import (
+    EMPTY_FIXTURE,
+    IndexedFile,
+    IndexedKey,
+    insert_case_staging,
+)
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "bug_hunt_1209"
+
+
+def test_host_structure_and_indicator_array_are_written_out() -> None:
+    groups = {
+        "DCLCUST": ("CUST-ID", "CUST-NAME", "CUST-BAL"),
+        "WS-IND-ARR": ("WS-IND",),
+    }
+    sql = "SELECT ID, NAME, BAL INTO :DCLCUST :WS-IND-ARR FROM CUST WHERE ID = '1'"
+    assert expand_host_structures(sql, groups, {"WS-IND": 3}) == (
+        "SELECT ID, NAME, BAL INTO :DCLCUST.CUST-ID :WS-IND(1), "
+        ":DCLCUST.CUST-NAME :WS-IND(2), :DCLCUST.CUST-BAL :WS-IND(3) "
+        "FROM CUST WHERE ID = '1'"
+    )
+    # elementary host variables and a VARCHAR stay as they are
+    plain = "SELECT A INTO :X FROM T"
+    assert expand_host_structures(plain, groups, {}) == plain
+    varchar = "SELECT A INTO :V FROM T"
+    assert (
+        expand_host_structures(varchar, {"V": ("V-LEN", "V-TEXT")}, {}, {"V": 1})
+        == varchar
+    )
+
+
+def test_host_structure_fills_each_column() -> None:
+    engine = Db2SqliteEngine()
+    engine.load_ddl(
+        "CREATE TABLE CUST (ID CHAR(4) NOT NULL, NAME CHAR(10), BAL DECIMAL(9,2));"
+    )
+    engine.seed_rows("CUST", [{"ID": "0002", "NAME": "BOB", "BAL": None}])
+    sql = expand_host_structures(
+        "SELECT ID, NAME, BAL INTO :DCLCUST :IND FROM CUST WHERE ID = '0002'",
+        {"DCLCUST": ("CUST-ID", "CUST-NAME", "CUST-BAL"), "IND": ("WS-IND",)},
+        {"WS-IND": 3},
+    )
+    result = engine.execute_sql(sql, {})
+    assert result.sqlcode == 0, result.message
+    assert result.outputs["DCLCUST.CUST-ID"] == "0002"
+    assert result.outputs["DCLCUST.CUST-NAME"] == "BOB"
+    assert result.indicators["WS-IND(3)"] == -1
+    assert result.indicators["WS-IND(1)"] == 0
+
+
+def test_real_sql_orders_and_compares_character_data_in_ebcdic() -> None:
+    engine = Db2SqliteEngine()
+    engine.load_ddl("CREATE TABLE CUST (ID CHAR(4) NOT NULL PRIMARY KEY);")
+    engine.seed_rows("CUST", [{"ID": "1001"}, {"ID": "A001"}, {"ID": "a001"}])
+    rows = engine._conn.execute('SELECT "ID" FROM "CUST" ORDER BY "ID"').fetchall()
+    assert [r[0] for r in rows] == ["a001", "A001", "1001"]
+    count = engine._conn.execute(
+        """SELECT COUNT(*) FROM "CUST" WHERE "ID" > '9999'"""
+    ).fetchone()
+    assert count == (0,)
+
+
+def test_read_into_mock_fills_the_record_too() -> None:
+    from lucille.cobol.ast import IOReadStatement
+
+    statement = IOReadStatement.__new__(IOReadStatement)
+    statement.into_target = "WS-IN"
+    statement.file_name = "IN-FILE"
+    layout = DataLayout(
+        file_records={"IN-FILE": "IN-REC"},
+        subtrees={
+            "WS-IN": frozenset({"WS-IN", "WS-IN-KEY"}),
+            "IN-REC": frozenset({"IN-REC", "IN-KEY"}),
+        },
+    )
+    assert into_move(statement, layout, ["IN-KEY"]) == "MOVE IN-REC TO WS-IN"
+    assert into_move(statement, layout, ["WS-IN-KEY"]) == "MOVE WS-IN TO IN-REC"
+    assert into_move(statement, layout, ["WS-IN-KEY", "IN-KEY"]) is None
+
+
+def test_profile_paths_are_relative_to_the_profile(tmp_path: Path) -> None:
+    root = FIXTURES / "04-profile-csv-and-paths" / "real-call"
+    suite = parse_cut((root / "tests" / "MAINP.cut").read_text())
+    profile = MockProfile("real", cut_path=root / "profiles" / "sub" / "real.cut")
+    problems, _notes, active = apply_profiles(
+        suite, {"real": profile}, (root / "tests").resolve()
+    )
+    assert problems == [] and active == ["real"]
+    (real,) = [d for d in suite.test_cases[0].mocks if d.real_source]
+    assert real.real_source == "../SUBP.cbl"
+
+
+def test_profile_csv_rows_read_from_the_profile_folder() -> None:
+    root = FIXTURES / "04-profile-csv-and-paths"
+    suite = parse_cut((root / "tests" / "BATCH2.cut").read_text())
+    profile = MockProfile("infile", cut_path=root / "profiles" / "infile.cut")
+    apply_profiles(suite, {"infile": profile}, (root / "tests").resolve())
+    (read,) = [d for d in suite.test_cases[0].mocks if d.csv_rows]
+    assert Path(read.csv_rows[0].base) == (root / "profiles").resolve()
+
+
+def test_profile_before_each_real_sql_reaches_the_cases(tmp_path: Path) -> None:
+    (tmp_path / "p").mkdir()
+    (tmp_path / "t").mkdir()
+    (tmp_path / "p" / "db.cut").write_text(
+        'TESTSUITE "p"\nBEFORE-EACH\n    USE REAL SQL FROM "schema.sql"\n'
+        'END-BEFORE\nTESTCASE "x"\n    PERFORM MAIN-PARA\n'
+    )
+    suite = parse_cut(
+        'TESTSUITE "s"\nUSE PROFILE "db"\nTESTCASE "a"\n    PERFORM MAIN-PARA\n'
+    )
+    profile = MockProfile("db", cut_path=tmp_path / "p" / "db.cut")
+    assert apply_profiles(suite, {"db": profile}, (tmp_path / "t").resolve())[0] == []
+    sql = suite.test_cases[0].real_sql
+    assert sql is not None and sql.ddl == "../p/schema.sql"
+
+
+def test_real_file_without_from_starts_empty_unless_optional() -> None:
+    lines = [
+        "           SELECT LOG-FILE ASSIGN TO LOGFILE",
+        "           SELECT OPTIONAL OPT-FILE ASSIGN TO OPTFILE",
+    ]
+    empty = _not_optional(lines, {"LOG-FILE": 1, "OPT-FILE": 2})
+    assert empty == frozenset({"LOG-FILE"})
+    suite = parse_cut(
+        'TESTSUITE "s"\nTESTCASE "a"\n    USE REAL FILE LOG-FILE\n'
+        "    PERFORM MAIN-PARA\n"
+    )
+    source = ["       UT-TESTCASE-001.", '           MOVE "001" TO UT-CURRENT-CASE']
+    staged = insert_case_staging(source, suite, {}, start_empty=empty)
+    assert any(EMPTY_FIXTURE in line for line in staged)
+
+
+def test_dli_wrappers_are_ims_call_names(tmp_path: Path) -> None:
+    (tmp_path / "lucille.toml").write_text(
+        '[wrappers.DBIO]\nwraps = "dli"\n\n'
+        '[wrappers.ODD]\nwraps = "dli"\npcb_arg = 1\nfunction_arg = 2\n'
+    )
+    assert load_config(tmp_path).ims_call_names == ("DBIO",)
+
+
+def test_indexed_files_can_be_real() -> None:
+    assert _file_real_reason("KS", "INDEXED", object()) is None
+    assert "cannot be real" in (_file_real_reason("RR", "RELATIVE", object()) or "")
+
+
+def test_case_real_file_overrides_a_before_each_mock() -> None:
+    from lucille.mock.engine.checks import expand_real_files  # noqa: F401 - imported
+
+    suite = parse_cut((FIXTURES / "08-10-real-indexed" / "BE.cut").read_text())
+    shared = {id(d) for d in suite.before_each_mocks}
+    case = suite.test_cases[1]
+    assert case.real_files and any(id(d) in shared for d in case.mocks)
+
+
+def test_indexed_from_data_problems_are_noted() -> None:
+    folder = FIXTURES / "08-10-real-indexed"
+    layout = IndexedFile("KS", 11, (IndexedKey(0, 3),))
+    notes = indexed_fixture_notes(
+        {
+            (1, "KS"): (folder / "ksdup.dat", "f1"),
+            (2, "KS"): (folder / "ksshort.dat", "f2"),
+        },
+        {"KS": layout},
+    )
+    assert any("repeats the primary key of record 1" in n for n in notes)
+    assert any("10 of 11 bytes" in n for n in notes)
+
+
+def test_provider_rows_count_their_assertions() -> None:
+    text = (FIXTURES / "11-provider-count" / "PV.cut").read_text()
+    cases = [
+        SimpleNamespace(
+            name=f"row {n}", template_name="copies {TEXT}", assertion_count=2
+        )
+        for n in range(3)
+    ]
+    summary = summarize_assertion_quality(text, SimpleNamespace(test_cases=cases))
+    assert summary["total"] == 6
+
+
+def test_dialect_goes_to_a_compile_that_takes_one() -> None:
+    def native(source, coverage=False, dialect=None):  # noqa: ANN001, ANN202
+        return None
+
+    def docker(source, coverage=False):  # noqa: ANN001, ANN202
+        return None
+
+    assert _takes(native, "dialect")
+    assert not _takes(docker, "dialect")

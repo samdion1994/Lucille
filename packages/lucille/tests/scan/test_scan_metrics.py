@@ -534,7 +534,9 @@ def test_a_database_from_before_the_metrics(
     assert metrics_main(["--db", str(old)]) == 2
     assert "holds no metrics" in capsys.readouterr().err
     assert metrics_main(["--db", str(tmp_path / "missing.db"), "--repo", "nope"]) == 2
-    assert "is not a directory" in capsys.readouterr().err
+    # a named database is read as it is: one that is not there is not made
+    assert "no database at" in capsys.readouterr().err
+    assert not (tmp_path / "missing.db").exists()
     assert metrics_main(["--by", "nonsense"]) == 2
 
 

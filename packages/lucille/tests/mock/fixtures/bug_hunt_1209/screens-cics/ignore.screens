@@ -1,0 +1,14 @@
+SCREENS "11: IGNORE CONDITION NOTFND lets a READ with no RESP go on"
+PROGRAMS "src"
+COPYBOOKS "copybooks"
+MAPS "bms"
+TRANSACTION ZTST RUNS ZT
+FILE USERS FROM "data/users4.txt" RECORD 36 KEY 1 8 LINES
+START ZTST
+
+TURN "start"
+    EXPECT FIELD MSG TO BE "START"
+TURN "the READ of a missing key is ignored, as the program asked"
+    TYPE "IGN" INTO USERID
+    EXPECT FIELD MSG TO BE "IGNORED OK"
+*> passes its checks, but the scenario fails with a problem line

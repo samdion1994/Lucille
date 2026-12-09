@@ -436,6 +436,35 @@ class _ReplaceScanner:
             i += 1
         return None
 
+    def _read_pair(self) -> _ReplacePair | None:
+        """One ``[LEADING|TRAILING] ==x== BY ==y==`` operand pair, or None.
+        ``LEADING`` / ``TRAILING`` (IBM, COBOL 2002) qualify one pair: its
+        pseudo-text-1 is then a single text word matched against the start /
+        end of each source word."""
+        mode = "ALL"
+        if self._match_word("LEADING"):
+            mode = "LEADING"
+        elif self._match_word("TRAILING"):
+            mode = "TRAILING"
+        find_text = self._read_pseudo_text()
+        if find_text is None or not self._match_word("BY"):
+            return None
+        replace_text = self._read_pseudo_text()
+        if replace_text is None:
+            return None
+        if mode != "ALL" and not _is_partial_operand(find_text, replace_text):
+            return None
+        return _ReplacePair(find_text, replace_text, mode)
+
+    def _off_statement(self, start: int, *, last: bool) -> _ReplaceStatement | None:
+        """``REPLACE [LAST] OFF.`` once its words are read: the period
+        must follow."""
+        self._skip_separators()
+        if self._peek() != ".":
+            return None
+        self.pos += 1
+        return _ReplaceStatement(start, self.pos, [], is_off=True, last=last)
+
     def _parse_replace_at(self, start: int) -> _ReplaceStatement | None:
         """Try to parse a REPLACE statement whose ``REPLACE`` keyword has just
         been consumed (``self.pos`` points just past it). ``start`` is the index
@@ -447,40 +476,17 @@ class _ReplaceScanner:
             if not self._match_word("OFF"):
                 self.pos = save
                 return None
-            self._skip_separators()
-            if self._peek() == ".":
-                self.pos += 1
-                return _ReplaceStatement(start, self.pos, [], is_off=True, last=True)
-            return None
+            return self._off_statement(start, last=True)
         if self._match_word("OFF"):
-            self._skip_separators()
-            if self._peek() == ".":
-                self.pos += 1
-                return _ReplaceStatement(start, self.pos, [], is_off=True)
-            return None
+            return self._off_statement(start, last=False)
         also = self._match_word("ALSO")
 
         pairs: list[_ReplacePair] = []
         while True:
-            # ``LEADING`` / ``TRAILING`` (IBM, COBOL 2002) qualify one pair:
-            # its pseudo-text-1 is then a single text word matched against
-            # the start / end of each source word.
-            mode = "ALL"
-            if self._match_word("LEADING"):
-                mode = "LEADING"
-            elif self._match_word("TRAILING"):
-                mode = "TRAILING"
-            find_text = self._read_pseudo_text()
-            if find_text is None:
+            pair = self._read_pair()
+            if pair is None:
                 return None
-            if not self._match_word("BY"):
-                return None
-            replace_text = self._read_pseudo_text()
-            if replace_text is None:
-                return None
-            if mode != "ALL" and not _is_partial_operand(find_text, replace_text):
-                return None
-            pairs.append(_ReplacePair(find_text, replace_text, mode))
+            pairs.append(pair)
 
             self._skip_separators()
             if self._peek() == ".":

@@ -1,0 +1,2 @@
+[mock.profiles.infile]
+cut = "profiles/infile.cut"

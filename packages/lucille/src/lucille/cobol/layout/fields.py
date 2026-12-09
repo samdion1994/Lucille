@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import string
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -609,10 +610,58 @@ def expand_condition_values(
             # endpoint that ``start`` already contributed.
             values.extend(str(value) for value in range(low, high + 1))
         elif end:
+            # endpoints first: the ones a boundary test wants
             values.append(end)
+            if start is not None:
+                values.extend(_inner_range_values(start, end))
         previous = end
     # Preserve first-seen order while removing duplicates.
     return _dedup_values(values)
+
+
+_DECIMAL_LITERAL_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)$")
+
+
+def _inner_range_values(start: str, end: str) -> list[str]:
+    """Values strictly inside a non-integer ``THRU`` range: a decimal range
+    (``-5.5 THRU 5.5``) in steps of its smallest decimal place, or evenly
+    spaced when wider than the expansion cap; a text range whose endpoints
+    differ only in a last letter or digit (``'AA' THRU 'AZ'``), every one
+    between (letters and digits keep their order under ASCII and EBCDIC
+    alike). Any other range gives none: its inside depends on the collating
+    sequence."""
+    if _DECIMAL_LITERAL_RE.match(start) and _DECIMAL_LITERAL_RE.match(end):
+        return _inner_decimals(Decimal(start), Decimal(end))
+    if len(start) != len(end) or not start or start[:-1] != end[:-1]:
+        return []
+    first, last = sorted((start[-1], end[-1]))
+    same_class = any(
+        all(ch in chars for ch in (first, last))
+        for chars in (string.ascii_uppercase, string.ascii_lowercase, string.digits)
+    )
+    if not same_class:
+        return []
+    return [start[:-1] + chr(code) for code in range(ord(first) + 1, ord(last))]
+
+
+def _inner_decimals(low: Decimal, high: Decimal) -> list[str]:
+    if low > high:
+        low, high = high, low
+    places = max(
+        -int(value.as_tuple().exponent) for value in (low, high)
+    )  # exponent is an int for a finite literal
+    step = Decimal(1).scaleb(-places)
+    count = int((high - low) / step) - 1
+    if count <= 0:
+        return []
+    if count > _MAX_RANGE_EXPANSION:
+        step = ((high - low) / (_MAX_RANGE_EXPANSION + 1)).quantize(step)
+        count = _MAX_RANGE_EXPANSION
+        if step <= 0:
+            return []
+    quantum = Decimal(1).scaleb(-places)
+    inside = (low + step * n for n in range(1, count + 1))
+    return [str(value.quantize(quantum)) for value in inside if low < value < high]
 
 
 def condition_ranges(raw_values: list[str]) -> list[tuple[str, str]]:

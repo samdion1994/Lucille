@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import shutil
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -823,6 +823,10 @@ class _SuiteRun:
             if staged is None:
                 return FINDINGS
             self.lines, self.real_fixtures = staged
+            for note in indexed_fixture_notes(
+                self.real_fixtures, checked.real_file_indexed
+            ):
+                print(f"lu mock run: {note}")
 
         # --record-baseline / --baseline: every mocked boundary reports what it
         # was sent (splicer.behaviour, report.baseline). A baseline to compare
@@ -901,6 +905,7 @@ class _SuiteRun:
                 self.suite,
                 {key: sandbox for key, (_, sandbox) in self.real_fixtures.items()},
                 checked.real_file_indexed,
+                start_empty=_not_optional(self.lines, checked.real_file_selects),
             )
             instrumented, loader_problems = insert_indexed_declarations(
                 instrumented, checked.real_file_indexed
@@ -969,12 +974,18 @@ class _SuiteRun:
         """Write the fixtures and real programs into the sandbox, compile."""
         args, toolchain = self.args, self.toolchain
         if self.checked.real_file_selects:
-            from lucille.mock.splicer.real_files import FILES_DIR, FIXTURES_DIR, OUT_DIR
+            from lucille.mock.splicer.real_files import (
+                EMPTY_FIXTURE,
+                FILES_DIR,
+                FIXTURES_DIR,
+                OUT_DIR,
+            )
 
             for folder in (FILES_DIR, FIXTURES_DIR, OUT_DIR):
                 (tmp / folder).mkdir(exist_ok=True)
             for source, sandbox in self.real_fixtures.values():
                 shutil.copyfile(source, tmp / sandbox)
+            (tmp / EMPTY_FIXTURE).write_bytes(b"")
         extra_sources = []
         for name, real_lines in self._built().extra_sources:
             real_path = tmp / name
@@ -990,6 +1001,10 @@ class _SuiteRun:
             options["extra_sources"] = extra_sources
         if getattr(args, "signs", "native") == "mainframe":
             options["mainframe_signs"] = True
+        dialect = _run_dialect(args)
+        if dialect is not None and _takes(toolchain.compile_source, "dialect"):
+            # [mock.dialect]: collating sequence, TRUNC, signs, ARITH
+            options["dialect"] = dialect
         return toolchain.compile_source(
             instrumented_path,
             coverage=args.coverage,
@@ -2324,3 +2339,86 @@ def register_run(
         ),
     )
     run_parser.set_defaults(func=_cmd_run)
+
+
+def _run_dialect(args: argparse.Namespace) -> Any | None:
+    """The ``[mock.dialect]`` of the run's lucille.toml (the one
+    ``lu mock`` read, else the one above the ``.cut``), or ``None``."""
+    config = getattr(args, "_config", None)
+    if config is not None and config.dialect is not None:
+        return config.dialect
+    cut = getattr(args, "cut", None)
+    if not cut or config is not None:
+        return None
+    from lucille.mock.project.config import ConfigError, load_config
+
+    try:
+        return load_config(Path(cut).resolve().parent).dialect
+    except ConfigError:
+        logger.debug("no [mock.dialect] read for %s", cut, exc_info=True)
+        return None
+
+
+def _takes(function: Any, name: str) -> bool:
+    """True when *function* has a parameter *name* (the Docker toolchain's
+    compile takes no dialect)."""
+    import inspect
+
+    try:
+        return name in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _not_optional(lines: Sequence[str], selects: Mapping[str, int]) -> frozenset[str]:
+    """The real files whose SELECT is not ``SELECT OPTIONAL``: with no FROM
+    they start as an empty file (an OPTIONAL one starts absent, status 05)."""
+    text = "\n".join(lines)
+    return frozenset(
+        name.upper()
+        for name in selects
+        if not re.search(
+            rf"\bSELECT\s+OPTIONAL\s+{re.escape(name)}\b", text, re.IGNORECASE
+        )
+    )
+
+
+def indexed_fixture_notes(
+    fixtures: Mapping[tuple[int, str], tuple[Path, str]],
+    indexed: Mapping[str, Any],
+) -> list[str]:
+    """A note for each INDEXED real file's FROM data that the load changes:
+    a record whose primary key an earlier record has (the second WRITE is
+    INVALID KEY, so it is not loaded), and a last record shorter than the
+    record length (padded with spaces)."""
+    notes: list[str] = []
+    seen: set[tuple[Path, str]] = set()
+    for (_case, file), (source, _sandbox) in sorted(fixtures.items()):
+        layout = indexed.get(file)
+        if layout is None or not layout.keys or (source, file) in seen:
+            continue
+        seen.add((source, file))
+        try:
+            data = source.read_bytes()
+        except OSError:
+            continue
+        size = layout.record_length
+        key = layout.keys[0]
+        keys: dict[bytes, int] = {}
+        for number, start in enumerate(range(0, len(data), size), start=1):
+            record = data[start : start + size]
+            if len(record) < size:
+                notes.append(
+                    f"USE REAL FILE {file} FROM {source.name}: record {number} has "
+                    f"{len(record)} of {size} bytes; it is loaded padded with spaces"
+                )
+            value = record[key.offset : key.offset + key.length]
+            if value in keys:
+                notes.append(
+                    f"USE REAL FILE {file} FROM {source.name}: record {number} "
+                    f"repeats the primary key of record {keys[value]} "
+                    f"({value.decode('latin-1')!r}); it is not loaded "
+                    "(a duplicate key is INVALID KEY)"
+                )
+            keys.setdefault(value, number)
+    return notes

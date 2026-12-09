@@ -30,6 +30,7 @@ from lucille.core.config import ConfigError, legacy_config_hint
 from lucille.core.exit_codes import exit_for
 from lucille.core.output import emit
 
+from .deck import is_multiple_jobs_error
 from .errors import (
     ErrorType,
     JCLParseError,
@@ -240,11 +241,40 @@ def _lint_file(
         if explode:
             job = job.explode()
     except _UNREADABLE as exc:
+        if is_multiple_jobs_error(exc):
+            return _lint_deck(path, config, explode, proc_base_path)
         bare = _bare_member_job(path)
         if bare is None:
             return FileReport(_uri(path), [_parse_failure(exc)])
         return _lint_one(path, bare, config)
     return _lint_one(path, job, config, validate=True, proc_base_path=proc_base_path)
+
+
+def _lint_deck(
+    path: Path, config: LintConfig, explode: bool, proc_base_path: ProcBasePath
+) -> FileReport:
+    """Lint each job of the multi-job deck *path* on its own, its findings'
+    lines counted in the whole file."""
+    from .deck import deck_parts
+
+    findings: list[ValidationError] = []
+    for offset, _name, text in deck_parts(path) or []:
+        try:
+            job = parse_jcl(text, proc_base_path=proc_base_path)
+            if explode:
+                job = job.explode()
+        except _UNREADABLE as exc:
+            found = [_parse_failure(exc)]
+        else:
+            found = [
+                *invalid_jcl_findings(text, config, proc_base_path),
+                *lint_job(job, config, source=text),
+            ]
+        for finding in found:
+            if finding.line_number:
+                finding.line_number += offset
+        findings.extend(found)
+    return FileReport(_uri(path), findings)
 
 
 def _bare_member_job(path: Path) -> Job | None:

@@ -67,6 +67,7 @@ from .checks import (
     validate_paths,
 )
 from .dataset_lifecycle import analyze_dataset_lifecycle, validate_dataset_lifecycle
+from .deck import deck_parts
 from .errors import (
     CircularProcedureError,
     ExplosionDepthError,
@@ -219,7 +220,39 @@ def _run(args: argparse.Namespace) -> int:
             return usage_error(args.prog, f"file not found: {source}")
         if source.is_dir():
             return _cmd_directory(source, args)
+        deck = deck_parts(source) if source.is_file() else None
+        if deck:
+            return _run_deck(deck, args)
+    return _run_source(source, args)
 
+
+def _run_deck(deck: list[tuple[int, str, str]], args: argparse.Namespace) -> int:
+    """Answer the query about each job of a multi-job deck in turn: in text,
+    each under a ``== JOB NAME (line N)`` heading (line numbers below count
+    from the job's JOB statement); in JSON, a list of ``{"job", "line",
+    "result"}``. The exit status is the worst of the jobs'."""
+    status = OK
+    results: list[dict[str, object]] = []
+    for offset, name, text in deck:
+        if not args.out.json:
+            print(f"== JOB {name or '(unnamed)'} (line {offset + 1})")
+            status = max(status, _run_source(text, args))
+            continue
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            status = max(status, _run_source(text, args))
+        raw = buffer.getvalue()
+        try:
+            result: object = json.loads(raw) if raw.strip() else None
+        except ValueError:
+            result = raw
+        results.append({"job": name, "line": offset + 1, "result": result})
+    if args.out.json:
+        args.out.emit(results)
+    return status
+
+
+def _run_source(source: Path | str, args: argparse.Namespace) -> int:
     if args.validate:
         return _cmd_validate(
             source,

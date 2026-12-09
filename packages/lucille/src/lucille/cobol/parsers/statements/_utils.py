@@ -2029,6 +2029,20 @@ def exec_sql_interface(token: Any) -> str | None:
     return value if value in ("SQL", "SQLIMS") else None
 
 
+def _skip_sql_line_comment(stream: ITokenStream) -> None:
+    """Drop a ``--`` comment, but not the newline ending it. An END-EXEC
+    inside the comment is comment text when a later END-EXEC still closes
+    the block (the precompiler reads ``--`` to the end of the line);
+    otherwise it is kept as the delimiter."""
+    while not stream.is_empty():
+        pending = stream.peek(0)
+        if pending is None or pending.type == TokenType.NEWLINE:
+            return
+        if _is_end_exec(pending) and not _later_end_exec(stream):
+            return
+        stream.consume()
+
+
 def collect_exec_sql_text(
     stream: ITokenStream, sql: bool = False, quoted_text: list[str] | None = None
 ) -> str:
@@ -2088,17 +2102,7 @@ def collect_exec_sql_text(
             break
 
         if sql and _starts_sql_comment(token, peek_token(stream, 1)):
-            # Drop the comment, but not the newline ending it. An END-EXEC
-            # inside the comment is comment text when a later END-EXEC
-            # still closes the block (the precompiler reads ``--`` to the
-            # end of the line); otherwise it is kept as the delimiter.
-            while not stream.is_empty():
-                pending = stream.peek(0)
-                if pending is None or pending.type == TokenType.NEWLINE:
-                    break
-                if _is_end_exec(pending) and not _later_end_exec(stream):
-                    break
-                stream.consume()
+            _skip_sql_line_comment(stream)
             continue
 
         if sql and _abutting_pair(

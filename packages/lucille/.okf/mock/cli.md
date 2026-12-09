@@ -3082,3 +3082,5 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
 report, `--save-data` still needs a TESTDATA line, so it is refused there.
 Its `ProgramBuilder` gets `ims=script.is_ims`, so only an IMS scenario's
 programs have their DL/I CALLs answered by the session.
+
+2026-12-09 (bug hunt 1209): `lu mock run` passes `[mock.dialect]` to a compile that takes one. `lu mock app` leaves out the folder holding the inputs and expected folders only when it holds nothing else (`jobstream.app._app_folders`), so a checkout keeping its code under `app/` (CardDemo) is mapped. `app diff` with no step run in either run reports a problem naming the toolchain (`app_diff._nothing_ran`, exit 2) instead of "No catalogued dataset comes out different"; an unknown `--order` job is a usage error (`OrderError`). `[wrappers.NAME] wraps = "dli"` programs count as IMS call names (`project.config`).

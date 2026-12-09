@@ -128,7 +128,7 @@ def _entry(table: build_module.Table) -> dict[str, Any]:
         "file": file_name(layout),
         "dataset": layout.dataset,
         "records": len(table.data.rows),
-        "record_length": table.length,
+        "record_length": max(table.length, table.layout.lrecl),
         "key": list(layout.key) if layout.key else None,
         "record": layout.record,
         "program": layout.program,

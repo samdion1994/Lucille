@@ -41,6 +41,7 @@ datasets it names, as a ``DISP=(...,DELETE)`` DD does.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,6 +55,7 @@ from .dataset_lifecycle import (
     analyze_dataset_lifecycle,
     step_paths,
 )
+from .deck import is_multiple_jobs_error
 from .disposition import disposition_role as _role
 from .errors import JCLParseError
 from .explosion import _job_proc_loader
@@ -66,6 +68,7 @@ from .proc_loader import (
     InlineProcedureLoader,
     ProcedureLoader,
 )
+from .system_symbols import KeepSymbolProvider
 from .utils import ProcBasePath, glob_files, proc_base_paths
 
 #: Normal dispositions that leave a dataset behind when the job ends.
@@ -158,6 +161,10 @@ class DatasetUse:
     #: a write on another branch, or on a branch the read is not inside, may
     #: not run before the read.
     path: tuple[tuple[int, bool], ...] = field(default=(), compare=False)
+    #: The DD's step runs only when the job fails (``IF (S1.RC > 4) THEN``,
+    #: ``COND=ONLY``): a delete there is failure cleanup, so the job does
+    #: not delete the dataset on its normal run.
+    failure_only: bool = field(default=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -338,9 +345,23 @@ class _StepOrders:
         return self.by_name.get(step_name, 0) if index is None else index
 
 
+def _failure_only_positions(job: Job) -> set[int]:
+    """Positions (in execution order) of the steps that run only when the
+    job fails (:func:`~lucille.jcl.rc_analysis.failure_only_steps`)."""
+    from .rc_analysis import failure_only_steps
+
+    failing = {id(step) for step in failure_only_steps(job)}
+    return {
+        i
+        for i, step in enumerate(iter_execution_steps(job.steps))
+        if id(step) in failing
+    }
+
+
 def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> None:
     orders = _StepOrders.of_job(job)
     outputs = _utility_outputs(job)
+    failing = _failure_only_positions(job)
     for dsn, events in analyze_dataset_lifecycle(job).items():
         if dsn.startswith("&&"):
             continue
@@ -380,14 +401,101 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 step_order=step_order,
                 deletes_generation=clears and not deletes,
                 path=evt.path,
+                failure_only=step_order in failing,
             )
             if role == "write":
                 lineage.writers.append(use)
             else:
                 lineage.readers.append(use)
+    _record_model_uses(job_id, job, datasets, failing)
+    _record_path_uses(job_id, job, datasets, failing)
     # each step's IF / COND branch path, for its IDCAMS command uses: known
     # also for a step with no dataset DD (only SYSIN and SYSPRINT)
-    _record_idcams_uses(job_id, job, datasets, step_paths(job))
+    _record_idcams_uses(job_id, job, datasets, step_paths(job), failing)
+
+
+#: A dataset name a ``LIKE=`` or ``DCB=`` names as its model (not a
+#: backward reference, not DCB subparameters).
+_MODEL_DSN = re.compile(r"^[A-Z@#$][A-Z0-9@#$-]{0,7}(?:\.[A-Z@#$][A-Z0-9@#$-]{0,7})*$")
+
+
+def _model_names(dd: DDStatement) -> list[str]:
+    """The datasets *dd* copies its attributes from: ``LIKE=dsn``, and
+    ``DCB=dsn`` (or ``DCB=(dsn,...)``'s first positional): the model is
+    read from the catalog when the DD is allocated."""
+    found: list[str] = []
+    for key in ("LIKE", "DCB"):
+        value = dd.parameters.get(key)
+        first = value[0] if isinstance(value, list) and value else value
+        text = str(first or "").strip().upper()
+        if text and "=" not in text and _MODEL_DSN.match(text):
+            found.append(text)
+    return found
+
+
+def _record_model_uses(
+    job_id: str, job: Job, datasets: dict[str, DatasetLineage], failing: set[int]
+) -> None:
+    """A DD coded ``LIKE=X.MODEL`` (or ``DCB=X.MODEL``) reads X.MODEL's
+    attributes: a read of the model, so the job that makes it runs first."""
+    for index, step in enumerate(iter_execution_steps(job.steps)):
+        for dd in step.dd_statements:
+            for name in _model_names(dd):
+                key = dataset_key(name)
+                datasets.setdefault(key, DatasetLineage(key)).readers.append(
+                    DatasetUse(
+                        job=job_id,
+                        step=step.name or _UNNAMED_STEP,
+                        dd=dd.name or "",
+                        dataset=name,
+                        disp="SHR",
+                        line_number=dd.line_number,
+                        step_order=index,
+                        command="",
+                        failure_only=index in failing,
+                    )
+                )
+
+
+#: ``PATHOPTS`` flags that open a z/OS UNIX file for output.
+_PATH_WRITE_OPTIONS = frozenset({"OWRONLY", "ORDWR", "OCREAT", "OAPPEND", "OTRUNC"})
+
+
+def _record_path_uses(
+    job_id: str, job: Job, datasets: dict[str, DatasetLineage], failing: set[int]
+) -> None:
+    """A z/OS UNIX file DD (``PATH='/u/x'``) is a use of that file, keyed by
+    its path: a write when its ``PATHOPTS`` opens it for output
+    (``OWRONLY``, ``ORDWR``, ``OCREAT``, ``OAPPEND``, ``OTRUNC``), else a
+    read (with no ``PATHOPTS`` the file must exist). Another job's write of
+    the same path feeds the read."""
+    for index, step in enumerate(iter_execution_steps(job.steps)):
+        for dd in step.dd_statements:
+            raw = dd.parameters.get("PATH")
+            path = str(raw or "").strip().strip("'")
+            if not path.startswith("/") or "&" in path:
+                continue
+            opts = dd.parameters.get("PATHOPTS")
+            flags = {
+                str(o).strip().upper()
+                for o in (opts if isinstance(opts, list) else [opts])
+                if o is not None
+            }
+            lineage = datasets.setdefault(path, DatasetLineage(path))
+            use = DatasetUse(
+                job=job_id,
+                step=step.name or _UNNAMED_STEP,
+                dd=dd.name or "",
+                dataset=path,
+                disp="PATH",
+                line_number=dd.line_number,
+                step_order=index,
+                failure_only=index in failing,
+            )
+            if flags & _PATH_WRITE_OPTIONS:
+                lineage.writers.append(use)
+            else:
+                lineage.readers.append(use)
 
 
 def _utility_outputs(job: Job) -> set[tuple[int, str]]:
@@ -409,6 +517,7 @@ def _record_idcams_uses(
     job: Job,
     datasets: dict[str, DatasetLineage],
     paths: dict[int, tuple[tuple[int, bool], ...]] | None = None,
+    failing: set[int] | None = None,
 ) -> None:
     """Record the datasets IDCAMS commands write and read (issue: CardDemo).
 
@@ -421,9 +530,13 @@ def _record_idcams_uses(
     """
     from .backward_refs import counted_dataset_name
     from .program_profiles.idcams import idcams_command_uses
+    from .rc_analysis import always_bypassed_steps
 
     seen: dict[str, str] = {}
+    never = {id(step) for step in always_bypassed_steps(job)}
     for index, step in enumerate(iter_execution_steps(job.steps)):
+        if id(step) in never:
+            continue
         step_name = (step.name or _UNNAMED_STEP).upper()
         for dd in step.dd_statements:
             dsn = dd.dataset_name
@@ -458,6 +571,7 @@ def _record_idcams_uses(
                 command_order=position,
                 command=command,
                 path=(paths or {}).get(index, ()),
+                failure_only=index in (failing or set()),
             )
             # The step's own DISP use of the DD, found by position: several
             # unnamed steps share one name (#218).
@@ -666,6 +780,7 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
                             labels.append(label)
     _add_delete_edges(datasets, edges)
     _add_generation_delete_edges(datasets, edges)
+    _add_create_edges(datasets, edges)
     return [
         JobDependency(producer, consumer, tuple(sorted(keys)))
         for (producer, consumer), keys in sorted(edges.items())
@@ -733,6 +848,48 @@ def _add_delete_edges(
                             labels.append(label)
 
 
+def _creates(use: DatasetUse) -> bool:
+    """True when *use* makes the dataset: an IDCAMS ``DEFINE`` (a cluster, a
+    GDG base) or a ``DISP=NEW`` DD of a dataset that is not a generation."""
+    if use.command:
+        return use.command.startswith("DEFINE")
+    return use.disp == "NEW" and not _names_generation(use.dataset)
+
+
+def _needs_existing(use: DatasetUse, creator: DatasetUse) -> bool:
+    """True when write *use* needs the dataset *creator* makes to exist: it
+    loads it (``OLD`` / ``SHR`` / ``MOD``, IDCAMS ``REPRO OUTFILE``), or it
+    makes a new generation of the GDG base *creator* defines."""
+    if use.command.startswith(("DEFINE", "ALTER")):
+        return False
+    if use.disp in ("OLD", "SHR", "MOD") or use.command:
+        return True
+    return _new_generation(use.dataset) and creator.command == "DEFINE GDG"
+
+
+def _add_create_edges(
+    datasets: Mapping[str, DatasetLineage], edges: dict[tuple[str, str], list[str]]
+) -> None:
+    """A job that writes into a dataset another job makes runs after it.
+
+    Lineage links a writer to its readers; a write that needs the dataset
+    to exist (``REPRO`` into a cluster another job DEFINEs, a ``(+1)`` of a
+    GDG base another job defines, a ``MOD`` append to a dataset another job
+    creates) is linked to the job that makes it. A job that makes the
+    dataset itself is not ordered after another maker.
+    """
+    for key, lineage in datasets.items():
+        creators = [u for u in lineage.writers if _creates(u)]
+        makers = {u.job for u in creators}
+        for creator in creators:
+            for use in lineage.writers:
+                if use.job in makers or not _needs_existing(use, creator):
+                    continue
+                labels = edges.setdefault((creator.job, use.job), [])
+                if key not in labels:
+                    labels.append(key)
+
+
 def _add_generation_delete_edges(
     datasets: Mapping[str, DatasetLineage], edges: dict[tuple[str, str], list[str]]
 ) -> None:
@@ -795,8 +952,18 @@ def _last_use_deletes(lineage: DatasetLineage, job: str) -> bool:
     A job that deletes a dataset and then creates it again in a later step
     (IEFBR14 ``MOD,DELETE`` then ``NEW,CATLG``) only clears its own previous
     copy: the other jobs read its new one and run after it, not before (#183).
+
+    A delete in a step that runs only when the job fails (cleanup under
+    ``IF (S1.RC > 4)`` or ``COND=ONLY``) is not counted: on its normal run
+    the job leaves the dataset for the jobs that read it.
     """
-    uses = [u for u in (*lineage.readers, *lineage.writers) if u.job == job]
+    uses = [
+        u
+        for u in (*lineage.readers, *lineage.writers)
+        if u.job == job and not (u.failure_only and u.deletes)
+    ]
+    if not uses:
+        return False
     # Execution order first: a PROC step's DD carries the PROC's line
     # number, which may sit above the steps that run before it (#189).
     last = max(_use_position(u) for u in uses)
@@ -908,12 +1075,39 @@ def _explode(job: Job, job_id: str, stream: JobStream, members: ProcedureLoader)
         ]
     )
     try:
-        return job.explode(audit=False, loader=loader)
+        # Undefined and system symbols stay as written (&SYSUID is no user,
+        # an undefined &HLQ is not blank): see KeepSymbolProvider.
+        exploded = job.explode(
+            audit=False, loader=loader, system_provider=KeepSymbolProvider()
+        )
     except JCLParseError as exc:
-        note = f"not exploded: {exc}"
-        earlier = stream.warnings.get(job_id)
-        stream.warnings[job_id] = f"{earlier}; {note}" if earlier else note
+        _warn(stream, job_id, f"not exploded: {exc}")
         return job
+    kept = sorted(
+        {
+            m.group(0).rstrip(".").upper()
+            for step in iter_execution_steps(exploded.steps)
+            for dd in step.dd_statements
+            if isinstance(dd.dataset_name, str)
+            for m in _KEPT_SYMBOL.finditer(dd.dataset_name)
+        }
+    )
+    if kept:
+        _warn(
+            stream,
+            job_id,
+            f"dataset names keep the unresolved symbols {', '.join(kept)} "
+            "(defined at run time or nowhere)",
+        )
+    return exploded
+
+
+_KEPT_SYMBOL = re.compile(r"(?<!&)&[A-Z@#$][A-Z0-9@#$]{0,7}", re.IGNORECASE)
+
+
+def _warn(stream: JobStream, job_id: str, note: str) -> None:
+    earlier = stream.warnings.get(job_id)
+    stream.warnings[job_id] = f"{earlier}; {note}" if earlier else note
 
 
 class _MemberLoader(ProcedureLoader):
@@ -967,19 +1161,77 @@ def _bare_procedure_member(path: Path) -> Procedure | None:
         return None
 
 
+def _deck_jobs(
+    path: Path, job_id: str, stream: JobStream, includes: JCLLIBMemberLoader
+) -> dict[str, Job]:
+    """Each job of the multi-job deck *path*, keyed ``FILE#JOBNAME`` (a
+    second job of the same name gets ``#2``...); a job that does not parse
+    is an error under its own key."""
+    from .deck import deck_parts
+
+    found: dict[str, Job] = {}
+    for offset, name, text in deck_parts(path) or []:
+        key = f"{job_id}#{name or offset + 1}"
+        if key in found or key in stream.errors:
+            key = f"{key}@{offset + 1}"
+        try:
+            found[key] = parse_jcl(text, include_loader=includes)
+        except (JCLParseError, ValueError) as exc:
+            stream.errors[key] = _first_line(str(exc))
+    return found
+
+
 def _move_included_members(stream: JobStream, loaded: set[Path]) -> None:
     """A file that fails to parse as a job because it is the INCLUDE member
     a job read (*loaded*: the resolved files the INCLUDE loader returned) is
     listed in :attr:`JobStream.includes`. Another file with the member's
     name that no INCLUDE read keeps its error."""
-    for job_id in list(stream.errors):
+    for job_id in _included(stream, loaded, list(stream.errors)):
+        del stream.errors[job_id]
+        stream.includes.append(job_id)
+
+
+def _included(stream: JobStream, loaded: set[Path], job_ids: list[str]) -> list[str]:
+    """The files of *job_ids* that are an INCLUDE member a job read."""
+    found: list[str] = []
+    for job_id in job_ids:
         try:
             resolved = (stream.root / job_id).resolve()
         except OSError:
             continue
         if resolved in loaded:
-            del stream.errors[job_id]
-            stream.includes.append(job_id)
+            found.append(job_id)
+    return found
+
+
+def _unparsed(
+    path: Path,
+    job_id: str,
+    exc: Exception,
+    stream: JobStream,
+    includes: JCLLIBMemberLoader,
+    parsed: dict[str, Job],
+    members: dict[str, Procedure],
+    bare_members: dict[str, str],
+) -> None:
+    """A member `parse_jcl` refused: a deck of several jobs (each kept), a
+    PROC member with no PROC statement, else an error of the stream."""
+    deck = (
+        _deck_jobs(path, job_id, stream, includes)
+        if is_multiple_jobs_error(exc)
+        else None
+    )
+    if deck:
+        parsed.update(deck)
+        return
+    bare = _bare_procedure_member(path)
+    if bare is None:
+        stream.errors[job_id] = _first_line(str(exc))
+        return
+    stream.procedures.append(job_id)
+    if path.stem.upper() not in members:
+        members[path.stem.upper()] = bare
+        bare_members[job_id] = path.stem.upper()
 
 
 def load_job_stream(
@@ -1012,6 +1264,7 @@ def load_job_stream(
     stream = JobStream(root)
     parsed: dict[str, Job] = {}
     members: dict[str, Procedure] = {}
+    bare_members: dict[str, str] = {}
     labels: dict[str, Procedure] = {}
     # INCLUDE members are found in the directory too, as PROC members are.
     # The checkout is searched only because it is analysed: a member found
@@ -1031,12 +1284,9 @@ def load_job_stream(
         # OSError too: one unreadable or vanished file is a per-file error,
         # not the end of the directory (#81).
         except (JCLParseError, UnicodeError, ValueError, OSError) as exc:
-            bare = _bare_procedure_member(path)
-            if bare is None:
-                stream.errors[job_id] = _first_line(str(exc))
-            else:
-                stream.procedures.append(job_id)
-                members.setdefault(path.stem.upper(), bare)
+            _unparsed(
+                path, job_id, exc, stream, includes, parsed, members, bare_members
+            )
             continue
         if job.is_procedure_member:
             stream.procedures.append(job_id)
@@ -1051,6 +1301,13 @@ def load_job_stream(
         missing = [w for w in job.warnings if "INCLUDE member" in w]
         if missing:
             stream.warnings[job_id] = "; ".join(_first_line(w) for w in missing)
+    # A JOB-less member a job INCLUDEd is an INCLUDE member, even when it
+    # opens with an EXEC (it then also reads as a PROC with no PROC
+    # statement): it is no PROC member to call.
+    for job_id in _included(stream, includes.loaded, list(bare_members)):
+        stream.procedures.remove(job_id)
+        stream.includes.append(job_id)
+        members.pop(bare_members[job_id], None)
     member_loader = _MemberLoader({**labels, **members})
     for job_id, job in parsed.items():
         stream.jobs[job_id] = (

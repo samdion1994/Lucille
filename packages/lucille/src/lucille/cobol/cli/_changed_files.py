@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -80,6 +80,35 @@ def _git(args: Sequence[str], cwd: str | None = None) -> str:
     return done.stdout
 
 
+#: The empty tree of each object format: what a first commit is diffed against.
+_EMPTY_TREES = {
+    "sha1": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "sha256": "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+}
+
+
+def unborn_head_base(
+    ref: str,
+    run: Callable[[list[str]], str],
+    error: type[Exception],
+) -> str | None:
+    """The empty tree when *ref* is ``HEAD`` and the repository has no
+    commit yet (a pre-commit hook on the first commit): everything is new.
+    None otherwise. *run* runs git and raises *error* when it fails."""
+    if ref.upper() != "HEAD":
+        return None
+    try:
+        run(["rev-parse", "--verify", "-q", "HEAD^{commit}"])
+        return None
+    except error:
+        logger.debug("HEAD has no commit yet", exc_info=True)
+    try:
+        fmt = run(["rev-parse", "--show-object-format"]).strip() or "sha1"
+    except error:
+        fmt = "sha1"  # git older than 2.25 knows only sha1
+    return _EMPTY_TREES.get(fmt)
+
+
 def changed_files(ref: str) -> list[str]:
     """Files changed since the merge base of *ref* and ``HEAD``, relative to
     the current directory: committed, staged, unstaged and untracked (not
@@ -95,7 +124,9 @@ def changed_files(ref: str) -> list[str]:
         raise ChangedFilesError(f"not a git revision: {ref!r}")
     top = _git(["rev-parse", "--show-toplevel"]).strip()
     try:
-        base = _git(["merge-base", ref, "HEAD"]).strip()
+        base = unborn_head_base(ref, _git, ChangedFilesError) or (
+            _git(["merge-base", ref, "HEAD"]).strip()
+        )
     except ChangedFilesError as exc:
         raise ChangedFilesError(
             f"cannot find where HEAD left {ref!r} ({exc}). In CI, check out "

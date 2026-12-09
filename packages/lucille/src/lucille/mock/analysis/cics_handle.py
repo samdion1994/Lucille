@@ -141,6 +141,36 @@ def handle_states(program: Any) -> dict[int, dict[str, str | None]]:
     return states
 
 
+_AID_ENTRY_RE = re.compile(
+    r"\s*(?P<key>[A-Z][A-Z0-9]*)(?:\s*\(\s*(?P<label>[A-Z0-9][A-Z0-9-]*)\s*\))?",
+    re.IGNORECASE,
+)
+
+
+def aid_states(program: Any) -> dict[int, dict[str, str]]:
+    """id(CICS command) -> the HANDLE AID key -> label map in force at it,
+    in physical source order like `handle_states`. A key named with no
+    label cancels its entry. Empty for a program using PUSH/POP HANDLE,
+    whose handler stack is not modelled."""
+    if uses_push_pop(program):
+        return {}
+    active: dict[str, str] = {}
+    states: dict[int, dict[str, str]] = {}
+    for statement in _procedure_cics_statements(program):
+        text = _text(statement)
+        if _command(statement) == "HANDLE" and text.upper().startswith("AID"):
+            for m in _AID_ENTRY_RE.finditer(text[len("AID") :]):
+                key, label = m.group("key").upper(), m.group("label")
+                if label:
+                    active[key] = label.upper()
+                else:
+                    active.pop(key, None)
+            continue
+        if active:
+            states[id(statement)] = dict(active)
+    return states
+
+
 def uses_push_pop(program: Any) -> bool:
     return any(
         _command(statement) in ("PUSH", "POP")

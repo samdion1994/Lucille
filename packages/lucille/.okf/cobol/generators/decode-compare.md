@@ -421,3 +421,5 @@ is set.
 Convert checks an external floating-point field (`editing.float_mantissa_digits`, decimal comma honoured) for more significant digits than its mantissa holds; the encoder checks the exponent.
 
 An external floating point value counts its significant digits off the Decimal digit tuple (`_significant_digits`), not `normalize()`, which rounds past 28 digits.
+
+2026-12-09 (bug hunt 1209): `convert` reads CSV/JSON/JSONL as UTF-8 (BOM allowed), then cp1252 with a caveat, else refuses (`_input_text`); a number with an underscore is refused (`_cell_number`). A non-text field whose bytes fail to decode comes back with an empty value and the error (no made-up digits); an RDW body shorter than an ODO counter says so (`decode_record(..., missing=)`). `--mask` writes digits, not letters, into bytes a REDEFINES declares numeric (`masking.digits_only_fields`). `decode_field`'s USAGE ladder is `_decode_by_usage`.

@@ -94,7 +94,11 @@ from lucille.mock.analysis._program_walk import (
     _nested_statement_lists as _nested_statement_lists,
 )
 from lucille.mock.analysis._program_walk import file_selects as file_selects
-from lucille.mock.analysis.cics_handle import handle_states, is_handle_declaration
+from lucille.mock.analysis.cics_handle import (
+    aid_states,
+    handle_states,
+    is_handle_declaration,
+)
 from lucille.mock.analysis.io_copy import DataLayout, data_layout
 from lucille.mock.analysis.sql_whenever import (
     Whenever,
@@ -292,6 +296,9 @@ class BoundarySite:
     # force at it (issue #268, analysis.cics_handle), for the GO TO a mock
     # raising a condition (`CONDITION IS`) ends with.
     cics_handle_state: dict[str, str | None] = field(default_factory=dict)
+    # A CICS site: the HANDLE AID key -> label map in force at it, for the
+    # GO TO a RECEIVE with no RESP / NOHANDLE takes in `lu mock screens`.
+    cics_aid_state: dict[str, str] = field(default_factory=dict)
     # A mockable SQL site: the (condition, GO TO target) checks the WHENEVER
     # declarations above it in the source put after it, in DB2's order.
     whenever_checks: tuple[tuple[str, str], ...] = ()
@@ -1115,12 +1122,7 @@ def analyze(program: CobolProgram) -> MockSurface:
             site.open_modes = open_modes_of(site.statement)
 
     _mark_dynamic_mq_calls(program, surface)
-
-    states = handle_states(program)
-    if states:
-        for site in surface.boundary_sites:
-            if site.category is MockCategory.CICS:
-                site.cics_handle_state = states.get(id(site.statement), {})
+    _mark_cics_states(program, surface)
 
     if surface.whenever_sites:
         actions = whenever_actions(program)
@@ -1129,6 +1131,19 @@ def analyze(program: CobolProgram) -> MockSurface:
                 site.whenever_checks = actions.get(id(site.statement), ())
 
     return surface
+
+
+def _mark_cics_states(program: CobolProgram, surface: MockSurface) -> None:
+    """Give each CICS site the HANDLE CONDITION / IGNORE and HANDLE AID
+    state in force where it runs."""
+    states = handle_states(program)
+    aids = aid_states(program)
+    if not states and not aids:
+        return
+    for site in surface.boundary_sites:
+        if site.category is MockCategory.CICS:
+            site.cics_handle_state = states.get(id(site.statement), {})
+            site.cics_aid_state = aids.get(id(site.statement), {})
 
 
 def promote_clock_accepts(surface: MockSurface, mocks: Any) -> list[BoundarySite]:

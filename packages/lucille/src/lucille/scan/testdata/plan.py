@@ -42,6 +42,11 @@ from typing import Any
 
 from lucille.jcl import api as jcl_api
 
+#: A field named as a block of bytes another layout describes (FD-ACCT-DATA,
+#: IN-REST, CUST-AREA), not as one value (K-NAME, CODE-DESC).
+_BLOCK_NAME = re.compile(
+    r"(?:^|-)(?:DATA|REST|AREA|BODY|REC|RECORD|DETAIL|DTL|INFO|BUF|BUFFER)$"
+)
 _DSN = re.compile(r"^[A-Z0-9@#$][A-Z0-9@#$.\-]*$")
 _REPRO = re.compile(
     r"\bREPRO\s+(?:-\s*)?INFILE\s*\(\s*(\w+)\s*\)\s*(?:-\s*)?"
@@ -93,6 +98,9 @@ class Layout:
     #: The flat dataset a job copies into this one (``REPRO``), and the job.
     load_from: str | None = None
     load_job: str | None = None
+    #: The file's record length, when *record* is a shorter area it is
+    #: read INTO: each record is padded with spaces to it.
+    lrecl: int = 0
 
 
 @dataclass
@@ -200,7 +208,21 @@ class _Program:
         own = sorted(
             self.fd_records.get(fd, ()), key=lambda r: (-self.record_length(r), r)
         )
-        best = sorted(held, key=lambda r: (-self.named_fields(r), r)) + own
+        # A record read INTO a shorter area (CBTRN03C's 21-byte
+        # WS-DATEPARM-RECORD from an 80-byte FD) still says what the first
+        # bytes hold; it is padded to the file's length when written. It
+        # comes after an own record that describes the data itself.
+        shorter = sorted(
+            (r for r in self.into.get(fd, ()) if 0 < self.record_length(r) < full),
+            key=lambda r: (-self.named_fields(r), -self.record_length(r), r),
+        )
+        described = [r for r in own if self.block(fd, r) is None]
+        best = (
+            sorted(held, key=lambda r: (-self.named_fields(r), r))
+            + described
+            + shorter
+            + own
+        )
         return best[0] if best else None
 
     def named_fields(self, record: str) -> int:
@@ -212,18 +234,33 @@ class _Program:
 
     def block(self, fd: str, record: str) -> str | None:
         """Why *record* does not say what *fd*'s data is: more than half of
-        it is one named field, and either the record is the file's own (the
-        program never moves it to a described one) or that field is
-        redefined (the file holds several layouts)."""
+        it is one named field, and either that field is redefined (the file
+        holds several layouts) or the record is the file's own and the
+        field is named as a block (`FD-ACCT-DATA`: the program describes
+        the bytes elsewhere)."""
         own = record in self.fd_records.get(fd, ())
         for qualified, item in self.items.items():
             named = item.record == record and item.name != "FILLER"
             wide = 2 * item.length > self.record_length(record)
+            redefined = qualified in self.redefined
+            # A file's own record with a long field of its own (a code and
+            # its description) is a layout; one whose long field is named
+            # as a block (FD-ACCT-DATA), or is its only field, holds a
+            # layout described elsewhere.
             if (
                 named
                 and wide
                 and not item.is_group
-                and (own or qualified in self.redefined)
+                and (
+                    redefined
+                    or (
+                        own
+                        and (
+                            _BLOCK_NAME.search(item.name)
+                            or self.named_fields(record) <= 1
+                        )
+                    )
+                )
             ):
                 what = (
                     "which other fields redefine"
@@ -639,6 +676,7 @@ def _layouts(
                 fd=fd,
                 record=record,
                 length=program.record_length(record),
+                lrecl=program.fd_length(fd),
                 dirs=dirs.get(program.file_id, []),
                 key=_key(programs, dataset),
                 readers=readers,

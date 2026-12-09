@@ -701,3 +701,62 @@ def _merged_status_only_body(fixtures: list[BoundaryFixture]) -> list[str]:
         else:
             body.append(f'MOVE "{code}" TO {name}')
     return body
+
+
+def _clause_performs(statement: Any, attr: str) -> set[str]:
+    """The paragraphs *statement*'s *attr* clause (INVALID KEY, NOT
+    INVALID KEY) PERFORMs, nested bodies included."""
+    from lucille.cobol.ast import PerformStatement
+
+    body = list(getattr(statement, attr, None) or [])
+    return {
+        str(s.target_paragraph).upper()
+        for s in walk_statements(body)
+        if isinstance(s, PerformStatement) and s.target_paragraph
+    }
+
+
+def invalid_key_routes(
+    paragraphs: set[str], source: ProgramContext | None
+) -> dict[str, str]:
+    """``{READ mock key: FILE STATUS field or UT-MOCK-STATUS}`` for each
+    keyed READ whose INVALID KEY clause PERFORMs one of *paragraphs* and
+    whose NOT INVALID KEY clause does not: a branch scenario targeting an
+    arm in such a paragraph reaches it only when that READ finds no record
+    (bug hunt 2026-12-09: the "3100-ADD" cases answered every READ with a
+    record and never ran the arm)."""
+    if source is None or source.surface is None or not paragraphs:
+        return {}
+    split = split_read_files(source.surface)
+    statuses = (
+        analyze_file_status_fields(source.program) if source.program is not None else {}
+    )
+    routes: dict[str, str] = {}
+    for site in source.surface.boundary_sites:
+        if site.category is not MockCategory.READ:
+            continue
+        statement = site.statement
+        invalid = _clause_performs(statement, ClauseAttr.INVALID_KEY)
+        if not invalid & paragraphs:
+            continue
+        if _clause_performs(statement, ClauseAttr.NOT_INVALID_KEY) & paragraphs:
+            continue
+        key = _read_mock_key(site, split)
+        file_key = key.split(" ", 1)[0]
+        routes[key] = statuses.get(file_key) or OUTCOME_FIELD
+    return routes
+
+
+def route_through_invalid_key(
+    fixtures: list[BoundaryFixture], routes: dict[str, str]
+) -> list[BoundaryFixture]:
+    """*fixtures* with each READ in *routes* answering "23" (record not
+    found) and no record, so the splice runs its INVALID KEY clause."""
+    out: list[BoundaryFixture] = []
+    for fixture in fixtures:
+        field = routes.get(fixture.key.upper()) if fixture.category == "READ" else None
+        if field is None:
+            out.append(fixture)
+            continue
+        out.append(replace(fixture, sequence=[], terminal=None, status={field: "23"}))
+    return out

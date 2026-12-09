@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from lucille.cobol._source_text.normalize import CopybookNotFoundError
 from lucille.cobol.preprocess.copybook_expander import expand_copybooks
 from lucille.cobol.preprocess.models import CopybookSearchPath
 from lucille.cobol.preprocess.path_resolver import PathResolver
@@ -74,10 +75,14 @@ class TestC7CopyMemberNamedLikeAProgram:
         assert "INQ-REC" in result.expanded_source
         assert result.expanded_source.count("PROGRAM-ID") == 1
 
-    def test_a_program_file_is_still_found_when_nothing_else_matches(self, tmp_path):
+    def test_a_program_file_is_never_a_copybook(self, tmp_path):
+        # Bug hunt 2026-12-09 (scan #5): COPY X with no copybook X used to
+        # expand the whole program X.cbl. A file with a PROGRAM-ID is a
+        # program, never a member to copy.
         src, _ = self._layout(tmp_path)
         resolver = PathResolver(CopybookSearchPath(directories=[str(src)]))
-        assert resolver.resolve("OTHER").endswith("OTHER.cbl")
+        with pytest.raises(CopybookNotFoundError):
+            resolver.resolve("OTHER")
 
     def test_a_resolver_without_exclude_still_works(self, tmp_path):
         _, copy = self._layout(tmp_path)

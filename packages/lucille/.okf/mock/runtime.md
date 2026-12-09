@@ -1376,3 +1376,9 @@ browse keeps its place) and returns a failed DELETE's status (NOTOPEN). A
 RIDFLD is compared blank-padded: a NUL byte is part of the key.
 
 Host-variable shapes are looked up qualified first (`db2_sqlite._host_shape`: `A.V`, then `V`), and the splice sends a qualified one under its qualified name.
+
+2026-12-09 (bug hunt 1209):
+
+- USE REAL SQL writes a host structure in an INTO list out as its columns and an indicator array as its elements (`db2_sqlite`); character columns compare and sort in EBCDIC 037 order.
+- IMS: an output MFLD with a system literal (DATE2, TIME...) or a literal reads nothing of the program's message; an input `FILL=NULL` field is compressed out.
+- CICS (`cics_session`, `cics_wire`): IGNORE CONDITION codes reach the wire per command (`IGNORED`); HANDLE AID is emulated (`AIDS`, `UT-CICS-AIDGO`); an unknown map is INVREQ plus a problem; CLEAR/PA keys give MAPFAIL; DATAONLY over another map keeps that map's constants and name; a WRITE/REWRITE past the record length is LENGERR; a second STARTBR, or READNEXT/READPREV with no STARTBR, is INVREQ (`_browse_command`; browses end at each task); INVOKINGPROG is set on XCTL; GET CONTAINER INTO shorter than the data is LENGERR.

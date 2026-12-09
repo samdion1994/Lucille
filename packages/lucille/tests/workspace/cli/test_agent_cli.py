@@ -613,12 +613,15 @@ def test_ask_answers_what_breaks_at_the_new_size(
 def test_change_scope_to_finds_the_copybook_folder(
     shop: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    out = _run(
-        ["cobol", "analyze", "change-scope", "IN-B", "--to", "9(6)", "--json"],
-        capsys,
-        shop,
-    )
-    data = json.loads(out)
+    old = os.getcwd()
+    os.chdir(shop)
+    try:
+        argv = ["cobol", "analyze", "change-scope", "IN-B", "--to", "9(6)", "--json"]
+        # exit 1: the record grows, a warning finding (bug hunt 2026-12-09)
+        assert lucille_main(argv) == 1
+    finally:
+        os.chdir(old)
+    data = json.loads(capsys.readouterr().out)
     assert data["start_found"] is True
     assert data["impact"]["recompile"] == ["STAGE1"]
     assert data["impact"]["jobs"] == ["NIGHT"]

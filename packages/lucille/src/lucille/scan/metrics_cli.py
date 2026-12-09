@@ -59,11 +59,29 @@ def _listed(names: Sequence[str], limit: int = LISTED) -> str:
     return f"{shown} (+{more} more)" if more > 0 else shown
 
 
+def _top_count(text: str) -> int:
+    """``--top N``: a whole number, 1 or more (``-3`` printed "top 0")."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1: {value}")
+    return value
+
+
 def open_database(db: str | None, repo: str) -> sqlite3.Connection | str:
     """A read-only connection to the database (the default one scanned or
     brought up to date first), or why it cannot be read."""
     named = db is not None
     path = Path(db or map_cli.DEFAULT_DB)
+    if named and not path.is_file():
+        # a named database is read as it is: a typo must not scan the
+        # folder into a new file
+        return (
+            f"no database at {path}: run `lu scan --db {path}` first, or leave "
+            "--db off to use (and scan) the default one"
+        )
     if not path.is_file():
         problem = map_cli._scan_first(str(path), repo)
         if problem is not None:
@@ -752,7 +770,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--top",
-        type=int,
+        type=_top_count,
         default=10,
         metavar="N",
         help="how many programs (default 10)",
@@ -846,7 +864,7 @@ def main(argv: Sequence[str], prog: str = "lu metrics") -> int:
         if missing is not None:
             print(f"{prog}: {missing}", file=sys.stderr)
             return 2
-        data = overview(con, args.by, max(args.top, 0))
+        data = overview(con, args.by, args.top)
         print(
             json.dumps(data, indent=2)
             if args.format == "json"

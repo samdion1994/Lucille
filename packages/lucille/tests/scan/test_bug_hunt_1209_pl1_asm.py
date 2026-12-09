@@ -67,7 +67,9 @@ def test_pli_write_is_a_write(tmp_path: Path) -> None:
     assert rows == [("COBOL_DATASET_WRITES",)]
 
 
-def test_package_exports_are_names(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_package_exports_are_names(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     # 3
     db = _scan(_copy(tmp_path, "03-pli-package-exports"))
     assert _rows(
@@ -96,7 +98,11 @@ def test_pli_include_prefers_pli_member(tmp_path: Path) -> None:
 def test_file_io_inside_select_units() -> None:
     # 5
     rows = _kinds(_extract("05-pli-select-when-io/SELIO.pli"))
-    assert {("reads_file", "INFILE"), ("writes_file", "OUTFILE"), ("writes_file", "RPT")} <= rows
+    assert {
+        ("reads_file", "INFILE"),
+        ("writes_file", "OUTFILE"),
+        ("writes_file", "RPT"),
+    } <= rows
 
 
 def test_open_title_names_the_dd() -> None:
@@ -130,7 +136,9 @@ def test_pli_online_screens_and_init_xctl() -> None:
     } <= rows
 
 
-def test_entry_names_are_found(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_entry_names_are_found(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     # 8
     db = _scan(_copy(tmp_path, "09-entry-names-and-ask"))
     assert metrics_cli.main(["ALT", "--db", str(db)]) == 0

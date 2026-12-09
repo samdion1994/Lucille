@@ -29,10 +29,14 @@ def test_a_body_qualified_by_the_record_still_copies() -> None:
     assert move == "MOVE IN-REC TO WS-REC"
 
 
-def test_a_body_naming_the_into_item_suppresses_the_copy() -> None:
+def test_a_body_naming_the_into_item_copies_it_back_to_the_record() -> None:
+    # READ INTO leaves the record in the FD too (bug hunt 2026-12-09): a
+    # body that fills the INTO item is copied back to the FD record.
     program, read = _read(RINTO_CBL)
     layout = data_layout(program)
-    assert into_move(read, layout, ["MOVE 5 TO R-AMT OF WS-REC"]) is None
+    back = "MOVE WS-REC TO IN-REC"
+    assert into_move(read, layout, ["MOVE 5 TO R-AMT OF WS-REC"]) == back
+    # R-AMT alone could be either record's: no copy is guessed
     assert into_move(read, layout, ["MOVE 5 TO R-AMT"]) is None
 
 

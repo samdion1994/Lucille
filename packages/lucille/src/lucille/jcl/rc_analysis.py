@@ -41,6 +41,8 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -714,6 +716,11 @@ def _covers_every_rc(tests: list[tuple[int, str]]) -> bool:
 
 
 def _cond_always_bypassed(job: Job) -> list[str]:
+    """Names of the steps :func:`always_bypassed_steps` finds."""
+    return [step.name or "" for step in always_bypassed_steps(job)]
+
+
+def always_bypassed_steps(job: Job) -> list[Step]:
     """Steps whose ``COND=`` (with the JOB statement's) bypasses them every time.
 
     z/OS bypasses a step when any of its tests ``code op RC`` is true for a
@@ -732,7 +739,7 @@ def _cond_always_bypassed(job: Job) -> list[str]:
     if job.parameters.get("COND") is None or not job_judged:
         job_tests = []
     certain: list[str] = []
-    bypassed: list[str] = []
+    bypassed: list[Step] = []
     for step in iter_execution_steps(job.steps):
         name = (step.name or "").upper()
         cond = step.parameters.get("COND")
@@ -742,7 +749,7 @@ def _cond_always_bypassed(job: Job) -> list[str]:
                 applies = [(c, op) for c, op, s in tests if s in (None, pred)]
                 applies += [(c, op) for c, op, _ in job_tests]
                 if _covers_every_rc(applies):
-                    bypassed.append(step.name or "")
+                    bypassed.append(step)
                     break
         if (
             name
@@ -760,3 +767,102 @@ __all__ = [
     "FeasibilityReport",
     "compute_feasible_paths",
 ]
+
+
+# ---------------------------------------------------------------------------
+# Steps that run only when the job fails
+# ---------------------------------------------------------------------------
+
+#: One term of an IF condition that holds only after a failure: a return
+#: code above zero, an abend, a step that did not run.
+_FAILURE_TERM = re.compile(
+    r"^(?:(?:[\w#@$]+\.){0,2}RC\s*(?:>|GT)\s*\d+"
+    r"|(?:[\w#@$]+\.){0,2}RC\s*(?:>=|GE)\s*0*[1-9]\d*"
+    r"|(?:[\w#@$]+\.){0,2}ABEND(?:\s*=\s*TRUE)?"
+    r"|(?:[\w#@$]+\.){0,2}ABENDCC\s*(?:=|EQ)\s*[SU]?\w+"
+    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.){0,2}RUN"
+    r"|(?:[\w#@$]+\.){0,2}RUN\s*=\s*FALSE"
+    r"|(?:[\w#@$]+\.){0,2}ABEND\s*=\s*TRUE)$"
+)
+#: One term that holds on a clean run: a return code of zero (or up to a
+#: limit), no abend, the step ran. The ELSE of such a test is failure-only.
+_SUCCESS_TERM = re.compile(
+    r"^(?:(?:[\w#@$]+\.){0,2}RC\s*(?:=|EQ|<=|LE|<|LT)\s*\d+"
+    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.){0,2}ABEND"
+    r"|(?:[\w#@$]+\.){0,2}ABEND\s*=\s*FALSE"
+    r"|(?:[\w#@$]+\.){0,2}RUN(?:\s*=\s*TRUE)?)$"
+)
+_AND = re.compile(r"\s*(?:&|\bAND\b)\s*")
+_OR = re.compile(r"\s*(?:\||\bOR\b)\s*")
+
+
+def _condition_terms(condition: str) -> tuple[list[str], str] | None:
+    """The terms of *condition* and how they join (``"and"`` / ``"or"``);
+    ``None`` when it mixes the two (its grouping would matter)."""
+    text = " ".join(condition.upper().split())
+    text = re.sub(r"\bTHEN\b\s*$", "", text).strip()
+    has_and, has_or = bool(_AND.search(text)), bool(_OR.search(text))
+    if has_and and has_or:
+        return None
+    text = text.replace("(", " ").replace(")", " ")
+    splitter = _AND if has_and else _OR
+    terms = [" ".join(t.split()) for t in splitter.split(text) if t.strip()]
+    return terms, "and" if has_and else "or"
+
+
+def _condition_kind(condition: str) -> str:
+    """``"failure"`` when *condition* holds only after a failure,
+    ``"success"`` when it holds on every clean run, else ``""``."""
+    found = _condition_terms(condition)
+    if found is None or not found[0]:
+        return ""
+    terms, join = found
+    fail = [bool(_FAILURE_TERM.match(t)) for t in terms]
+    good = [bool(_SUCCESS_TERM.match(t)) for t in terms]
+    if (join == "and" and any(fail)) or all(fail):
+        return "failure"
+    if (join == "or" and any(good)) or all(good):
+        return "success"
+    return ""
+
+
+def _cond_failure_only(step: Step) -> bool:
+    """True when *step*'s ``COND=`` bypasses it on a clean run (every return
+    code 0, no abend): ``COND=ONLY``, or an RC test true at RC 0 such as
+    ``(0,EQ)`` or ``(4,GT)``. A COND that bypasses it every time is
+    :func:`always_bypassed_steps`' business, not this."""
+    cond = step.parameters.get("COND")
+    if cond is None:
+        return False
+    from ._semantic_checks import cond_tests
+
+    tests, flags = cond_tests(cond)
+    if any(str(flag).upper() == "ONLY" for flag in flags):
+        return True
+    for test in tests:
+        if len(test) in (2, 3) and test[0].isdigit():
+            op = _COND_OPS.get(test[1].upper())
+            if op is not None and op(int(test[0]), 0):
+                return True
+    return False
+
+
+def failure_only_steps(job: Job) -> list[Step]:
+    """The steps of *job* that run only when an earlier step failed: in the
+    THEN of ``IF (S1.RC > 4)`` / ``IF ABEND`` / ``IF \u00acS1.RUN``, in the
+    ELSE of ``IF (RC = 0)``, or coded ``COND=ONLY`` / ``COND=(0,EQ)``
+    (bypassed on a clean run). A cleanup step there (delete what the job
+    made when it fails) does not run on the normal path."""
+    found: list[Step] = []
+
+    def walk(items: Sequence[object], failing: bool) -> None:
+        for item in items:
+            if isinstance(item, ConditionalBlock):
+                kind = _condition_kind(item.condition or "")
+                walk(item.then_steps, failing or kind == "failure")
+                walk(item.else_steps, failing or kind == "success")
+            elif isinstance(item, Step) and (failing or _cond_failure_only(item)):
+                found.append(item)
+
+    walk(job.steps, False)
+    return found

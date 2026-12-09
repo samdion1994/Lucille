@@ -65,6 +65,9 @@ HOP_LIMIT_ABEND = "AICA"
 
 #: A file request CICS answers INVREQ (an ENDBR with no browse to end).
 _INVALID_REQUEST = VsamResult("90", message="invalid request")
+#: A WRITE / REWRITE longer than the file's record: CICS answers LENGERR
+#: and writes nothing.
+_TOO_LONG = VsamResult("44", message="record longer than the file's")
 #: Commands that change a file or a queue: what a backout may put back.
 _CHANGES = frozenset(
     {
@@ -267,11 +270,21 @@ def _owner(key: str, names: set[str]) -> str:
 
 
 def _render_bms_grid(
-    bms_map: BmsMap | None, field_values: Mapping[str, str]
+    bms_map: BmsMap | None,
+    field_values: Mapping[str, str],
+    base: Sequence[str] | None = None,
 ) -> tuple[int, int, tuple[str, ...]]:
+    """The screen *bms_map* paints with *field_values*. With *base* (a
+    SEND MAP DATAONLY over another map's screen) only the data fields the
+    program sent are written over what the screen shows: no constants,
+    no INITIAL values."""
     rows = bms_map.rows if bms_map is not None else 24
     cols = bms_map.columns if bms_map is not None else 80
     canvas = [[" "] * cols for _ in range(rows)]
+    if base is not None:
+        rows, cols = max(rows, len(base)), max(cols, *(len(r) for r in base), 0)
+        canvas = [list(row.ljust(cols)) for row in base]
+        canvas += [[" "] * cols for _ in range(rows - len(canvas))]
     if bms_map is None:
         return rows, cols, tuple("".join(r) for r in canvas)
     upper_vals = {k.upper(): v for k, v in field_values.items()}
@@ -282,23 +295,32 @@ def _render_bms_grid(
         c = fld.column - 1
         if not (0 <= r < rows and 0 <= c < cols):
             continue
-        text = ""
-        if fld.name:
-            name_up = fld.name.upper()
-            text = upper_vals.get(
-                f"{name_up}O",
-                upper_vals.get(name_up, fld.initial or ""),
-            )
-            if _dark(fld.attributes, upper_vals.get(f"{name_up}A")):
-                text = ""
-        elif fld.initial:
-            text = fld.initial
+        text = _field_text(fld, upper_vals, data_only=base is not None)
+        if text is None:
+            continue
         max_len = fld.length if fld.length is not None else len(text)
         clipped = text[:max_len]
         for idx, ch in enumerate(clipped):
             if c + idx < cols:
                 canvas[r][c + idx] = ch
     return rows, cols, tuple("".join(r) for r in canvas)
+
+
+def _field_text(
+    fld: BmsField, upper_vals: Mapping[str, str], *, data_only: bool
+) -> str | None:
+    """What one map field paints, None for nothing (DATAONLY leaves a
+    constant, and a field the program did not send, as the screen has it)."""
+    if not fld.name:
+        return None if data_only else (fld.initial or "")
+    name_up = fld.name.upper()
+    sent = upper_vals.get(f"{name_up}O", upper_vals.get(name_up))
+    if sent is None and data_only:
+        return None
+    text = sent if sent is not None else (fld.initial or "")
+    if _dark(fld.attributes, upper_vals.get(f"{name_up}A")):
+        return ""
+    return text
 
 
 class CicsSession:
@@ -499,11 +521,27 @@ class CicsSession:
             )
             if found is not None:
                 mapset, bms_map = found
+        if bms_map is None:
+            # CICS cannot load the mapset (APCT) or find the map in it.
+            return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
         fields = {
             k: v
             for k, v in args.items()
             if k not in ("MAP", "MAPSET", "ERASE", "MAPONLY", "DATAONLY", "CURSOR")
         }
+        previous = self._active_screen
+        if (
+            args.get("DATAONLY")
+            and previous is not None
+            and not self._shows(mapset, map_name)
+        ):
+            # DATAONLY sends the data fields alone: the other map's
+            # constants stay on the screen, and so does that map.
+            _, _, grid = _render_bms_grid(bms_map, fields, base=previous.grid)
+            screen = replace(previous, fields={**previous.fields, **fields}, grid=grid)
+            self._active_screen = screen
+            self.screens.append(screen)
+            return RESP_NORMAL, {"MAP": map_name, "MAPSET": mapset}
         if not args.get("ERASE") and self._shows(mapset, map_name):
             fields = _overlay(self._active_screen, bms_map, fields)
         rows, cols, grid = _render_bms_grid(bms_map, fields)
@@ -554,10 +592,8 @@ class CicsSession:
     def _receive_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
         map_name = args.get("MAP", "").upper()
         mapset = args.get("MAPSET", map_name).upper()
-        if (
-            self.eibaid in ("DFHCLEAR", "DFHPA1", "DFHPA2", "DFHPA3")
-            and not self._active_inputs
-        ):
+        if self.eibaid in ("DFHCLEAR", "DFHPA1", "DFHPA2", "DFHPA3"):
+            # a short read: the terminal sends no data, typed or not
             return RESP_MAPFAIL, {"EIBAID": self.eibaid}
         bms_map = self.bms_maps.get((mapset, map_name))
         if bms_map is not None and not self._sends_data(bms_map, mapset, map_name):
@@ -828,6 +864,13 @@ class CicsSession:
                 self.pending_transition = None
         return RESP_NORMAL, {"PROGRAM": target, "COMMAREA": self.commarea}
 
+    def end_browses(self) -> None:
+        """A new task: no browse is going on (a browse ends with the task
+        that started it)."""
+        self._browsing.clear()
+        self._browse_key.clear()
+        self._browse_way.clear()
+
     def _pending_xctl_target(self) -> str | None:
         """The program a pending XCTL names (the program just run sets it
         through its own commands), or None."""
@@ -858,7 +901,13 @@ class CicsSession:
             del bucket[name]
             return RESP_NORMAL, {}
         val = bucket[name]
-        return RESP_NORMAL, {"INTO": val, "FLENGTH": str(len(val))}
+        out = {"INTO": val, "FLENGTH": str(len(val))}
+        room = args.get("INTOLEN", "")
+        if room.isdigit() and int(room) < len(val):
+            # INTO too short: CICS gives what fits, FLENGTH the whole
+            # length, and LENGERR (RESP2 11).
+            return RESP_LENGERR, out
+        return RESP_NORMAL, out
 
     # -- TSQ / TDQ -----------------------------------------------------------
 
@@ -991,6 +1040,8 @@ class CicsSession:
         resp = (
             RESP_INVREQ
             if res is _INVALID_REQUEST
+            else RESP_LENGERR
+            if res is _TOO_LONG
             else _VSAM_TO_CICS_RESP.get(res.status, RESP_ERROR)
         )
         out: dict[str, str] = {"FILE_STATUS": res.status}
@@ -1025,24 +1076,43 @@ class CicsSession:
         key_name = args.get("KEY_NAME") or None
         if cmd == "READ":
             return self._read(target, key_bytes, key_name, args, browse)
-        if cmd == "WRITE":
-            return store.write(target, args.get("FROM", "").encode("latin-1"))
-        if cmd == "REWRITE":
-            return self._rewrite(target, args.get("FROM", "").encode("latin-1"), browse)
+        if cmd in ("WRITE", "REWRITE"):
+            record = args.get("FROM", "").encode("latin-1")
+            if len(record) > store._spec(target).record_length:
+                return _TOO_LONG
+            if cmd == "WRITE":
+                return store.write(target, record)
+            return self._rewrite(target, record, browse)
         if cmd == "DELETE":
             generic = _generic_length(args)
             if generic is not None and key_bytes:
                 return self._delete_generic(target, key_bytes, key_name, generic)
             return self._delete(target, key_bytes, key_name, browse)
-        if cmd == "STARTBR":
-            self._browse_way.pop(browse, None)
-            return self._start_browse(target, key_bytes, key_name, args, browse)
-        if cmd in ("READNEXT", "READPREV"):
-            return self._browse_read(cmd, target, key_bytes, key_name, browse)
+        if cmd in ("STARTBR", "READNEXT", "READPREV"):
+            return self._browse_command(cmd, target, key_bytes, key_name, args, browse)
         if cmd == "UNLOCK":
             self._held.pop(browse, None)
             return VsamResult("00")
         return _INVALID_REQUEST
+
+    def _browse_command(
+        self,
+        cmd: str,
+        target: str,
+        key_bytes: bytes,
+        key_name: str | None,
+        args: dict[str, str],
+        browse: str,
+    ) -> Any:
+        """STARTBR, READNEXT or READPREV: a second STARTBR with no ENDBR
+        (RESP2 33), or a READNEXT / READPREV with no browse started (RESP2
+        34), is an invalid request."""
+        if (cmd == "STARTBR") == (browse in self._browsing):
+            return _INVALID_REQUEST
+        if cmd == "STARTBR":
+            self._browse_way.pop(browse, None)
+            return self._start_browse(target, key_bytes, key_name, args, browse)
+        return self._browse_read(cmd, target, key_bytes, key_name, browse)
 
     def _browse_read(
         self,
@@ -1364,6 +1434,10 @@ class CicsChainRunner:
         abend_code: str | None = None
         current_prog: str | None = program
         hops = 0
+        # A task's first program was started by no program.
+        self.session.invoking_program = ""
+        # Browses belong to the task that started them.
+        self.session.end_browses()
         while current_prog is not None and hops < self.max_hops_per_turn:
             hops += 1
             programs.append(current_prog)
@@ -1381,6 +1455,8 @@ class CicsChainRunner:
                     # RETURN with no next transaction.
                     abend_code = HOP_LIMIT_ABEND
                     break
+                # ASSIGN INVOKINGPROG names the program that XCTLed.
+                self.session.invoking_program = tr.from_program or ""
                 current_prog = tr.to_program
                 continue
             if tr.kind == "RETURN":

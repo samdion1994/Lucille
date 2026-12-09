@@ -42,6 +42,7 @@ from lucille.core.exit_codes import OK
 from .backward_refs import resolve_backward_reference
 from .builtin_procs import create_builtin_proc_loader
 from .checks import add_proc_path, emit_or_error
+from .deck import is_multiple_jobs_error
 from .errors import JCLParseError
 from .explosion import explode_job
 from .model import DDStatement, Job, Step, iter_execution_steps
@@ -208,6 +209,12 @@ def job_deps(path: str | Path, proc_base_path: ProcBasePath = None) -> dict[str,
     ``PGM=*.STEP.DD`` backward reference with the program it runs, and what
     each launcher step runs."""
     job = parse_jcl(Path(path), proc_base_path=proc_base_path)
+    return _deps_of(job, path, proc_base_path)
+
+
+def _deps_of(
+    job: Job, path: str | Path, proc_base_path: ProcBasePath
+) -> dict[str, Any]:
     run = list(iter_execution_steps(job.steps))
     programs, unresolved, warnings, references, launched = _exploded_programs(
         job, proc_base_path
@@ -241,7 +248,28 @@ def deps(
     for path in paths:
         if not Path(path).is_file():
             raise FileNotFoundError(f"file not found: {path}")
-        out.append(job_deps(path, proc_base_path))
+        try:
+            out.append(job_deps(path, proc_base_path))
+        except JCLParseError as exc:
+            if not is_multiple_jobs_error(exc):
+                raise
+            # a deck: each of its jobs
+            out.extend(_deck_deps(path, proc_base_path))
+    return out
+
+
+def _deck_deps(path: str | Path, proc_base_path: ProcBasePath) -> list[dict[str, Any]]:
+    """:func:`job_deps` of each job of the multi-job deck *path*, each with
+    the ``line`` its JOB statement sits on."""
+    from .deck import deck_parts
+
+    out = []
+    for offset, _name, text in deck_parts(path) or []:
+        entry = _deps_of(
+            parse_jcl(text, proc_base_path=proc_base_path), path, proc_base_path
+        )
+        entry["line"] = offset + 1
+        out.append(entry)
     return out
 
 

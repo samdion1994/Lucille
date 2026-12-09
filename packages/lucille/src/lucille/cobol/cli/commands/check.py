@@ -35,6 +35,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,7 @@ from lucille.core.severity import Severity
 from lucille.core.source_io import read_source
 
 from ...preprocess.path_resolver import may_be_program
+from .._changed_files import unborn_head_base
 from .._common import (
     _add_compact_arg,
     _add_copybook_args,
@@ -128,7 +130,8 @@ def merge_base(ref: str, top: str) -> str:
     if is_option_like(ref):
         raise CheckError(f"not a git revision: {ref!r}")
     try:
-        return _git(["merge-base", ref, "HEAD"], top).decode().strip()
+        empty = unborn_head_base(ref, lambda args: _git(args, top).decode(), CheckError)
+        return empty or _git(["merge-base", ref, "HEAD"], top).decode().strip()
     except CheckError as exc:
         raise CheckError(
             f"cannot find where HEAD left {ref!r} ({exc}). In CI, check out the "
@@ -788,7 +791,13 @@ def _run(args: argparse.Namespace, hook: bool) -> None:
                 "not inside a git work tree: name the changed files, or run in a "
                 "checkout"
             )
-        since = merge_base(args.since, top) if args.since else (baseline or "HEAD")
+        # merge_base("HEAD") with no commit yet (the first commit's hook) is
+        # the empty tree: everything is new
+        since = (
+            merge_base(args.since or "HEAD", top)
+            if args.since or not baseline
+            else baseline
+        )
         changed_rel, deleted_rel, renamed_rel = changes_since(since, top)
         files = [os.path.join(top, p) for p in changed_rel]
         deleted = [os.path.join(top, p) for p in deleted_rel]
@@ -837,7 +846,7 @@ def _run(args: argparse.Namespace, hook: bool) -> None:
                 lines.append(f"  {where}: {f.severity} [{f.rule}] {f.message}{via}")
             lines.append(
                 "Fix them, or say why they are intended. Rerun: lu cobol check edits "
-                + " ".join(_posix_rel(f, root) for f in files)
+                + " ".join(shlex.quote(_posix_rel(f, root)) for f in files)
             )
             print("\n".join(lines), file=sys.stderr)
             sys.exit(2)

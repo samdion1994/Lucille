@@ -471,3 +471,9 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
 `floorplan build` uses the checkout's `lucille-connections.db` only when its last scan was of that checkout (`_scanned_root`); serve re-selects `map_scan_db` on every open without `--db`.
 
 The Impact view (`ui/96-crud-impact.js`) walks a job or PROC to the data its programs change and takes a bare transaction id (`routeOption`), as `impact.py` does; `tests/workspace/floorplan/test_bug_hunt_1208.py` runs the page's walk in node against `impact_of`.
+
+2026-12-09 (bug hunt 1209):
+
+- `lu ask`: from a subfolder it works on the checkout (`_checkout_of`: CLAUDE_PROJECT_DIR, else the nearest lucille.toml); the hook keeps only commands for names spelled as the source does (`_spelled_as_source`) and caps its output (`HOOK_MAX_CHARS`); `Checkout.proc_bases` names every PROC folder for lineage, init's CLAUDE.md and reach; DISP is read per JCL statement with continuations joined (`_jcl_statements`), `DISP=(MOD,DELETE)` is no read, and a GDG generation is read under its base name; init reads a settings.json with a BOM.
+- floorplan: export without "datasets" drops only source text; Health issues carry counts per file and a dismissal ends when they grow; Metrics counts findings and honours dismissals; CRUD letters come from the file I/O verbs; a BMS link runs program to map; a shared name is an error listing the candidates; search puts an exact name first.
+- `lu testdata` takes the record length from the FD.

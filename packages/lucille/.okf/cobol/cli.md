@@ -1376,3 +1376,11 @@ PROGRAM-ID (a program whose header comes from a COPY keeps its own
 PROCEDURE DIVISION).
 
 `check`'s discovery keeps a member under a copybook folder when `may_be_program` says it may be one (a division header or PROGRAM-ID, comments excluded), so a program whose IDENTIFICATION DIVISION comes from a COPY stays a program.
+
+2026-12-09 (bug hunt 1209):
+
+- `--changed-since HEAD` (lint, `_changed_files`, `_new_code`) and `check edits` in a repository with no commit yet diff against the empty tree (`_changed_files.unborn_head_base`, sha1 or sha256 by `rev-parse --show-object-format`): the first commit's pre-commit hooks no longer exit 2.
+- `check edits` quotes each path of its `Rerun:` line (`shlex.quote`).
+- `lint` with no copybook path given or configured looks for the conventional folders (`cpy`, `copy`, `copybook(s)`, `copylib`, `cpy-bms`) beside each named program's folder and under the current folder, one level down too (`lint._discover_copybook_path`); nothing is walked.
+- `check widen --to` refuses a malformed PICTURE (exit 2).
+- `python -m lucille.cobol.cli.coverage validate|render` says it needs a source checkout (exit 2) instead of an import traceback in an installed lucille.

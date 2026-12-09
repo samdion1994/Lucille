@@ -12,6 +12,7 @@ import json
 import os
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from lucille.core.cli_flags import git_revision
@@ -746,8 +747,44 @@ def _lint_wants_many(args: argparse.Namespace) -> bool:
     )
 
 
+#: Folder names that hold copybooks by convention.
+_COPYBOOK_FOLDERS = ("cpy", "copy", "copybook", "copybooks", "copylib", "cpy-bms")
+
+
+def _discover_copybook_path(args: argparse.Namespace) -> None:
+    """With no copybook path given or configured, the conventional copybook
+    folders (`cpy/`, `copy/`, ...) beside each named program's folder and
+    under the current folder (one level down too, as in `app/cpy`), as
+    `check edits` finds them: else the `cobol-lint` hook and `cobol-check`
+    give the same commit different answers. Nothing is walked."""
+    if getattr(args, "copybook_path", None) or not hasattr(args, "copybook_path"):
+        return
+    bases = {Path.cwd(), *(p for p in Path.cwd().iterdir() if _plain_dir(p))}
+    for name in getattr(args, "files", None) or []:
+        folder = Path(name).resolve().parent
+        bases |= {folder, folder.parent}
+    found = sorted(
+        {
+            str(base / name)
+            for base in bases
+            for name in _COPYBOOK_FOLDERS
+            if _plain_dir(base / name)
+        }
+    )
+    if found:
+        args.copybook_path = found
+
+
+def _plain_dir(path: Path) -> bool:
+    try:
+        return path.is_dir() and not path.name.startswith(".")
+    except OSError:
+        return False
+
+
 def _cmd_lint(args: argparse.Namespace) -> None:
     _limit_kwargs(args)  # refuse a bad --timeout / --max-file-bytes up front
+    _discover_copybook_path(args)
     if not _lint_wants_many(args):
         args.file = args.files[0]
         _lint_single(args)

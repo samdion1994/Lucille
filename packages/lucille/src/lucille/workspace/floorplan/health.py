@@ -49,6 +49,9 @@ class _Issue:
     fix: str
     notes: dict[str, list[str]] = field(default_factory=dict)
     locations: list[dict[str, Any]] = field(default_factory=list)
+    #: Findings per file, every one counted: `notes` and `locations` keep
+    #: at most MAX_ITEMS, so a dismissal compares these.
+    counts: dict[str, int] = field(default_factory=dict)
 
     def add(
         self, path: str, note: str, line: int | None, at: str | None = None
@@ -56,6 +59,8 @@ class _Issue:
         """A *note* under the member *path*; the location is file *at* (the
         copybook a finding is in, say) when given, else *path*, at *line*."""
         ref = f"f:{path}"
+        where = at or path
+        self.counts[where] = self.counts.get(where, 0) + 1
         if ref not in self.notes and len(self.notes) >= MAX_ITEMS:
             return
         listed = self.notes.setdefault(ref, [])
@@ -74,6 +79,8 @@ class _Issue:
             "items": list(self.notes),
             "notes": {ref: "; ".join(notes) for ref, notes in self.notes.items()},
             "locations": self.locations,
+            "count": sum(self.counts.values()),
+            "file_counts": dict(sorted(self.counts.items())),
             "fix": self.fix,
         }
 

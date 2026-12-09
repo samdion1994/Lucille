@@ -319,24 +319,33 @@ def _ast_rows(ast: Any, name: str, names: list[str]) -> list[Connection]:
                     detail,
                 )
             )
+    rows.extend(_entry_rows(ast, name, names))
+    return rows
+
+
+def _entry_rows(ast: Any, name: str, names: list[str]) -> list[Connection]:
+    """A SUBROUTINE row per ENTRY of the program; each ENTRY name (not a
+    standard one) is also one of its *names*."""
+    rows: list[Connection] = []
     for entry in getattr(ast, "entry_points", None) or ():
         entry_name = _upper(getattr(entry, "name", ""))
-        if entry_name and entry_name != name:
-            if entry_name not in names and entry_name not in STANDARD_ENTRIES:
-                names.append(entry_name)
-            rows.append(
-                Connection(
-                    name,
-                    "program",
-                    SUBROUTINE,
-                    entry_name,
-                    "entry",
-                    0.95,
-                    _line(entry),
-                    {"entry_point": entry_name},
-                    resolution=INTERNAL,
-                )
+        if not entry_name or entry_name == name:
+            continue
+        if entry_name not in names and entry_name not in STANDARD_ENTRIES:
+            names.append(entry_name)
+        rows.append(
+            Connection(
+                name,
+                "program",
+                SUBROUTINE,
+                entry_name,
+                "entry",
+                0.95,
+                _line(entry),
+                {"entry_point": entry_name},
+                resolution=INTERNAL,
             )
+        )
     return rows
 
 
@@ -354,8 +363,7 @@ def _package_exports(code: str, ast: Any) -> list[str]:
     if match is None:
         return []
     procedures = [
-        _upper(getattr(p, "name", ""))
-        for p in getattr(ast, "procedures", None) or ()
+        _upper(getattr(p, "name", "")) for p in getattr(ast, "procedures", None) or ()
     ]
     exports = _EXPORTS.search(match.group(2))
     if exports is not None and exports.group(1).strip() != "*":

@@ -478,6 +478,10 @@ def _map_new_tree(
     return True
 
 
+class OrderError(ValueError):
+    """``--order`` names a job the module does not have: a usage error."""
+
+
 def _reached_job_files(
     root: Path, inputs: Path, changed: list[Path], order: list[str]
 ) -> tuple[int, list[Path], list[str]] | None:
@@ -501,7 +505,7 @@ def _reached_job_files(
     names = {job.name for job in light.jobs}
     unknown = [name.upper() for name in order if name.upper() not in names]
     if unknown:
-        raise ValueError(f"--order names jobs that are not here: {', '.join(unknown)}")
+        raise OrderError(f"--order names jobs that are not here: {', '.join(unknown)}")
     direct = directly_reached(light, changed) if light.jobs else None
     if direct is None:
         return None
@@ -608,6 +612,39 @@ def _run_both(run: _Run) -> None:
     ]
     result.differs, result.details = differing_datasets(compared)
     result.restored = restored_datasets(compared)
+    steps = _step_statuses(recorded) + _step_statuses(compared)
+    if steps and "ran" not in steps:
+        result.problem = _nothing_ran()
+
+
+def _step_statuses(report: dict[str, Any]) -> list[str]:
+    """The status of every step a run report holds."""
+    return [
+        str(step.get("status"))
+        for job in report.get("jobs", [])
+        for step in job.get("steps", [])
+    ]
+
+
+def _nothing_ran() -> str:
+    """The problem when no step ran with or without the change: nothing was
+    compared, so "no dataset comes out different" would be a false answer
+    (a missing compiler fails every step the same way in both runs)."""
+    from lucille.mock.runtime.toolchain import active, decision
+
+    try:
+        failure = active().toolchain_failure()
+        why = (
+            f"the {decision().backend} COBOL toolchain cannot run ({failure}); "
+            "see lu mock setup"
+            if failure
+            else None
+        )
+    except Exception as exc:  # the probe failing is itself the reason
+        why = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    return "no step ran, with or without the change, so nothing was compared" + (
+        f": {why}" if why else " (every step failed in both runs; --json lists them)"
+    )
 
 
 def _share_generated_inputs(base_app: Any, new_app: Any) -> list[str]:

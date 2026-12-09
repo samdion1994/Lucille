@@ -29,6 +29,7 @@ cannot be left off by accident.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -37,6 +38,8 @@ from typing import Any
 
 from ..envelope import Response, ToolError, clamp_limit
 from .maintenance import COMMAND_TIMEOUT, MaintenanceTools
+
+logger = logging.getLogger(__name__)
 
 #: Every command path ``run_command`` offers (retired aliases and command
 #: groups left out: a group's own ``--help`` still runs).
@@ -54,6 +57,7 @@ COMMANDS: tuple[str, ...] = (
     "cobol analyze language-env",
     "cobol analyze ims-dli",
     "cobol analyze data-items",
+    "cobol analyze",
     "cobol analyze signature",
     "cobol analyze xref",
     "cobol analyze business-rules",
@@ -80,6 +84,7 @@ COMMANDS: tuple[str, ...] = (
     "cobol generate fixtures",
     "cobol generate schema",
     "jcl parse",
+    "jcl analyze",
     "jcl analyze steps",
     "jcl analyze procs",
     "jcl analyze detect",
@@ -188,6 +193,8 @@ READ_COMMANDS: frozenset[str] = frozenset(
         or p.startswith("cobol check ")
     }
     | {
+        # the group's own report: `lu cobol analyze FILE` (health)
+        "cobol analyze",
         "cobol parse",
         "cobol preprocess",
         "cobol tokenize",
@@ -374,6 +381,49 @@ def _help_only(args: list[str]) -> bool:
     return "--help" in head or "-h" in head
 
 
+#: Options whose value is a file listing more paths, one per line.
+_LIST_OPTIONS = ("--files-from",)
+
+#: The most glob matches checked for a link out of the root.
+_GLOB_CHECKS = 2000
+
+
+def _check_indirect_paths(args: list[str], root: Path) -> None:
+    """Paths an argument names without spelling them: the lines of a
+    ``--files-from`` list, and what a ``--glob`` pattern (any word with a
+    wildcard) matches, through links too. Refused when one leaves *root*."""
+    for index, arg in enumerate(args):
+        name, _, inline = arg.partition("=")
+        if name in _LIST_OPTIONS:
+            value = inline or (args[index + 1] if index + 1 < len(args) else "")
+            listed = root / value
+            if value and value != "-" and listed.is_file():
+                for line in listed.read_text("utf-8", errors="replace").splitlines():
+                    entry = line.strip()
+                    if entry and not entry.startswith("#") and _outside(entry, root):
+                        raise ToolError(
+                            f"{value} lists {entry!r}, outside the workspace root"
+                        )
+        pattern = inline if arg.startswith("-") else arg
+        if any(ch in pattern for ch in "*?[") and not Path(pattern).is_absolute():
+            _check_glob(pattern, root)
+
+
+def _check_glob(pattern: str, root: Path) -> None:
+    try:
+        matches = root.glob(pattern)
+        for count, match in enumerate(matches):
+            if count >= _GLOB_CHECKS:
+                break
+            if not match.resolve().is_relative_to(root.resolve()):
+                raise ToolError(
+                    f"{pattern!r} matches {match.relative_to(root)}, which leads "
+                    "outside the workspace root"
+                )
+    except (OSError, ValueError, NotImplementedError):
+        logger.debug("cannot expand %r", pattern, exc_info=True)
+
+
 class CommandTools(MaintenanceTools):
     """``run_command``, ``run_write_command`` and the scan database tools
     (``entry_points``, ``call_tree``, ``metrics``)."""
@@ -388,6 +438,15 @@ class CommandTools(MaintenanceTools):
                 f"unknown command {args[0]!r}: call run_command with no "
                 "args for the list"
             )
+        if "--" in args:
+            # `cache -- clear --all`: argparse still routes to `cache clear`,
+            # but the command path stops at the `--`, past every refusal
+            words = len(_command_path([a for a in args if a != "--"]).split())
+            if args.index("--") < words:
+                raise ToolError(
+                    "a `--` before the command's own words is not taken: put it "
+                    "after them (`ask -- QUESTION`)"
+                )
         path = _command_path(args)
         if path in NOT_SERVED:
             raise ToolError(f"lu {path} is not offered here: it {NOT_SERVED[path]}")
@@ -404,6 +463,7 @@ class CommandTools(MaintenanceTools):
                 raise ToolError(
                     f"{arg!r} is outside the workspace root; name files relative to it"
                 )
+        _check_indirect_paths(args, root)
         return path
 
     def _options(self, path: str) -> tuple[list[frozenset[str]], frozenset[str]]:
@@ -482,7 +542,8 @@ class CommandTools(MaintenanceTools):
         path = self._check_args(argv)
         if not argv:
             return self._listing(read_only=True)
-        if not _help_only(argv):
+        # `--version` alone names no command: it only prints
+        if path and not _help_only(argv):
             if path not in READ_COMMANDS:
                 raise ToolError(
                     f"lu {path} can write files: call run_write_command for it"

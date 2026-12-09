@@ -127,6 +127,24 @@ def _program(command: list[str]) -> str | None:
     return None
 
 
+def _drop_source_text(g: dict[str, Any]) -> None:
+    """An export without the "datasets" part keeps every dataset, its
+    readers, writers and record layouts (the Resources view is built from
+    them), and leaves out only the source lines shown with them: the
+    copybook or FD text of a layout and the DDL / DBD / PSB text of a
+    table or segment."""
+    for dataset in g.get("datasets") or []:
+        for layout in dataset.get("layouts") or []:
+            source = layout.get("source")
+            if isinstance(source, dict):
+                source.pop("text", None)
+                source.pop("more", None)
+    for resource in g.get("devres") or []:
+        schema = resource.get("schema")
+        if isinstance(schema, dict):
+            schema.pop("text", None)
+
+
 class MapServer:
     """The state one served map shares across requests."""
 
@@ -451,8 +469,8 @@ class MapServer:
             g.pop("recent", None)
         if "health" not in on:
             g.pop("health", None)
-        if "datasets" not in on:  # holds copybook and program source
-            g.pop("datasets", None)
+        if "datasets" not in on:
+            _drop_source_text(g)
         name = re.sub(r"[^a-z0-9]+", "-", str(g["project"]["name"]).lower()).strip("-")
         return f"{name or 'floorplan'}-map.html", render_page(g)
 

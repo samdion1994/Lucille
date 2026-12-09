@@ -80,9 +80,13 @@ def _row(
     if not dynamic:
         detail = {**base, "is_dynamic": False}
         return [
-            Connection(source, "program", conn_type, names[0], kind, confidence, line, detail)
+            Connection(
+                source, "program", conn_type, names[0], kind, confidence, line, detail
+            )
         ]
     variable = value[0]
+    if not names and conn_type != CALLS:
+        return []  # a file, map or transaction held in an unknown variable
     if not names:
         detail = {**base, "is_dynamic": True, "variable_name": variable}
         detail["resolution_status"] = "unresolved_dynamic"

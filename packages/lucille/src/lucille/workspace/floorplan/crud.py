@@ -4,8 +4,11 @@ updates or deletes which dataset, DB2 table or IMS segment.
 From the scan's connection rows, one letter per kind of access:
 
 - COBOL files: the ``COBOL_DATASET_READS`` / ``_WRITES`` rows bind an FD to
-  the dataset its job's DD names; the FD's ``OPEN`` mode decides the
-  letters (``INPUT`` R, ``OUTPUT`` C, ``I-O`` R and U, ``EXTEND`` U).
+  the dataset its job's DD names; the I/O statements the program runs on
+  the FD (its ``file_io_manifest`` row) decide the letters (``READ`` R,
+  ``WRITE`` C, ``REWRITE`` U, ``DELETE`` D); with none of those, the FD's
+  ``OPEN`` mode does (``INPUT`` R, ``OUTPUT`` C, ``I-O`` R and U,
+  ``EXTEND`` U).
 - ``EXEC CICS`` file commands, through the CSD's ``DEFINE FILE ... DSNAME``
   to the dataset: ``READ`` / ``READNEXT`` / ``READPREV`` / ``STARTBR`` R,
   ``WRITE`` C, ``REWRITE`` U, ``DELETE`` D.
@@ -197,14 +200,42 @@ class _Matrix:
 
 
 def _fd_modes(links: list[ScanLink]) -> dict[tuple[int, str], set[str]]:
-    """(program id, FD name) -> the OPEN modes the program uses it in."""
+    """(program id, FD name) -> what the program does with it: the CRUD
+    letters its READ / WRITE / REWRITE / DELETE statements give, else
+    the OPEN modes it uses it in."""
     modes: dict[tuple[int, str], set[str]] = defaultdict(set)
+    verbs: dict[tuple[int, str], set[str]] = defaultdict(set)
     for link in links:
         if link.target_kind == "file" and link.type in ("reads_file", "writes_file"):
             ops = link.detail.get("operations") or []
             fd = str(link.detail.get("cobol_file_name") or link.target_name).upper()
             modes[(link.source_id, fd)].update(str(o).upper() for o in ops)
-    return modes
+        elif link.type == "file_io_manifest":
+            for fd, letters in _manifest_letters(link.detail).items():
+                verbs[(link.source_id, fd)].update(letters)
+    return {key: verbs.get(key) or found for key, found in modes.items()}
+
+
+#: The CRUD letter of each COBOL I/O statement on a file.
+_FILE_VERBS = {"READ": "R", "WRITE": "C", "REWRITE": "U", "DELETE": "D"}
+
+
+def _manifest_letters(detail: dict[str, Any]) -> dict[str, set[str]]:
+    """FD name -> the letters of the I/O statements a ``file_io_manifest``
+    row lists for it (an empty set: no READ, WRITE, REWRITE or DELETE)."""
+    found: dict[str, set[str]] = {}
+    files = detail.get("files")
+    if not isinstance(files, dict):
+        return found
+    for fd, entry in files.items():
+        ops = entry.get("operations") if isinstance(entry, dict) else None
+        found[str(fd).upper()] = {
+            _FILE_VERBS[verb]
+            for op in ops or []
+            if isinstance(op, dict)
+            and (verb := str(op.get("verb") or "").upper()) in _FILE_VERBS
+        }
+    return found
 
 
 def _utility_steps(scan: ScanData, kinds: dict[int, str]) -> set[tuple[int, str]]:
@@ -246,7 +277,8 @@ def _program_access(
             return None
         fd = str(link.detail.get("cobol_file_name") or "").upper()
         modes = fd_modes.get((link.source_id, fd), set())
-        letters = "".join(_FILE_MODES.get(m, "") for m in sorted(modes))
+        held = {c for m in modes for c in _FILE_MODES.get(m, m)}
+        letters = "".join(c for c in LETTERS if c in held)
         if not letters:
             letters = "R" if link.type == "COBOL_DATASET_READS" else "C"
         return (name, "dataset"), letters
@@ -525,5 +557,13 @@ def crud_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
                 if si == s
             ],
         }
-    found = "more than one" if len(rows) > 1 or len(cols) > 1 else "no"
-    return {"error": f"{found} member or store named {item!r} in the CRUD matrix"}
+    if len(rows) > 1 or len(cols) > 1:
+        named = [
+            f"{x['ref']} ({x.get('kind', '')})".replace(" ()", "")
+            for x in [*(members[i] for i in rows), *(stores[i] for i in cols)]
+        ]
+        return {
+            "error": f"more than one member or store named {item!r} in the CRUD "
+            f"matrix: {', '.join(named)}; name one by its id"
+        }
+    return {"error": f"no member or store named {item!r} in the CRUD matrix"}

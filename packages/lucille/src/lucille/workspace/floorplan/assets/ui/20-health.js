@@ -28,14 +28,20 @@
   const dismissalOf = (issue) => {
     const d = dismissed.find((x) => x.id === issue.id);
     if (!d || (d.severity && d.severity !== issue.severity)) return null;
+    // every finding counted per file (issue.file_counts), not the first 40 locations
+    if (d.file_counts && issue.file_counts) {
+      return Object.entries(issue.file_counts).every(([f, n]) => n <= (d.file_counts[f] || 0)) ? d : null;
+    }
     const left = new Map();
     for (const loc of d.locations || []) { const f = String(loc).replace(/:[^:]*$/, ''); left.set(f, (left.get(f) || 0) + 1); }
     for (const l of issue.locations || []) { const n = left.get(l.file) || 0; if (!n) return null; left.set(l.file, n - 1); }
     return d;
   };
   const canDismiss = !SC.exported;
+  // the Metrics view leaves dismissed issues out as this view does
+  SC.healthDismissed = (issue) => !!dismissalOf(issue);
   async function saveDismissal(issue, reason) {
-    const rec = { id: issue.id, severity: issue.severity, locations: locsOf(issue), ...(reason ? { reason } : {}) };
+    const rec = { id: issue.id, severity: issue.severity, locations: locsOf(issue), ...(issue.file_counts ? { file_counts: issue.file_counts } : {}), ...(reason ? { reason } : {}) };
     if (SERVER) {
       const r = await fetch('/api/health/dismissed', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify(rec) }).then((x) => x.json()).catch(() => null);
       if (!r) { SC.toast('Couldn’t reach the map server, so this wasn’t saved.'); return false; }

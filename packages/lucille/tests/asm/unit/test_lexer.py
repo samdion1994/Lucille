@@ -202,7 +202,20 @@ class TestContinuationRecordsAreMerged:
         ]
         assert len([t for t in tokens if t.type == TokenType.CONTINUATION]) == 2
 
-    def test_a_comment_line_is_never_treated_as_continued(self):
+    def test_a_comment_ending_in_column_71_is_not_continued(self):
+        source = "\n".join(
+            [
+                "*" + "-" * 70,
+                "         CALL  SUBPGM1",
+            ]
+        )
+        tokens = tokenize_hlasm(source)
+        assert [t.value for t in tokens if t.type == TokenType.OPCODE] == ["CALL"]
+
+    def test_a_comment_continued_in_column_72_swallows_the_next_record(self):
+        # HLASM Language Reference, comment statements: a nonblank column 72
+        # makes the next record a continuation of the comment (bug hunt
+        # 2026-12-09, pl1-asm #11).
         source = "\n".join(
             [
                 "*" + "-" * 71,
@@ -210,7 +223,7 @@ class TestContinuationRecordsAreMerged:
             ]
         )
         tokens = tokenize_hlasm(source)
-        assert [t.value for t in tokens if t.type == TokenType.OPCODE] == ["CALL"]
+        assert [t.value for t in tokens if t.type == TokenType.OPCODE] == []
 
     def test_trailing_continuation_with_no_following_record(self):
         tokens = tokenize_hlasm(self._continued("         CALL  SUBPGM1,"))

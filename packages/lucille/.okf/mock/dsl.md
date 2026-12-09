@@ -2181,3 +2181,5 @@ the IMS system definition there. `TYPE "<text>"` with no INTO sets
 refused in an IMS scenario (a later TRANSACTION line for a code replaces
 its SPA too). `engine/ims_chain.py` runs it
 (`prepare_ims_session`, `run_ims_screens`).
+
+2026-12-09 (bug hunt 1209): generated branch cases reach an arm behind a keyed READ's INVALID KEY by answering that READ "23" with no record (`generator.files`).

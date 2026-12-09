@@ -650,3 +650,5 @@ The third review round of PR 138 added float-mantissa and decimal-comma convert 
 `test_bug_hunt_1208_discovery.py` also pins nearest-order COPY edges in the codebase graph.
 
 `test_bug_hunt_1208_discovery.py` also pins two programs sharing an outer copybook whose nested COPY resolves differently under nearest order.
+
+2026-12-09: `tests/cobol/unit/test_bug_hunt_1209_parser.py` (END-EXEC in an SQL comment, REPLACE ALSO / LAST OFF, STOP literal, verb-shaped data names, OS/VS ON, floating comment after a period); `tests/cobol/unit/cli/test_check_cli.py::test_hook_rerun_line_quotes_a_path_with_a_space`; `tests/cobol/unit/test_bug_hunt_1209_install.py` for change-scope `--to`, the first-commit hooks, lint copybook folders and the coverage module.

@@ -1,0 +1,2 @@
+[mock.profiles.real]
+cut = "profiles/sub/real.cut"
