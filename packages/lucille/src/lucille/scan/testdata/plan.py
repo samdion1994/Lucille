@@ -858,6 +858,10 @@ def _text(plan: Plan, path: str, texts: dict[str, str | None]) -> str | None:
     return texts[path]
 
 
+#: Columns 1-6 of a fixed-format line: a sequence number or blanks.
+_SEQUENCE_AREA = re.compile(r"[0-9 ]{6}")
+
+
 def _declares_record(text: str, record: str) -> bool:
     """Whether active (uncommented) source *text* declares ``01 record``,
     the name on the level's line or a later one: the words of the active
@@ -867,6 +871,8 @@ def _declares_record(text: str, record: str) -> bool:
     for line in text.splitlines():
         if line[6:7] in ("*", "/") or line.lstrip().startswith("*>"):
             continue  # a fixed-format or a ``*>`` comment
+        if len(line) > 6 and _SEQUENCE_AREA.fullmatch(line[:6]):
+            line = line[7:72]  # fixed format: past the sequence and indicator
         for word in line.split("*>", 1)[0].upper().split():
             if previous in ("01", "1") and word.rstrip(".") == wanted:
                 return True

@@ -156,19 +156,24 @@ def test_a_record_named_on_the_line_after_its_level_is_the_programs_own(
     (tmp_path / "b.cbl").write_text(
         "       01\n           TRAN-RECORD.\n           05 F PIC X.\n"
     )
+    # numbered fixed-format lines: the sequence number is no word
+    (tmp_path / "c.cbl").write_text(
+        "000100 01".ljust(72) + "TRANS001\n"
+        "000200     TRAN-RECORD.\n000300     05 F PIC X.\n"
+    )
 
     def lay(name: str, path: str) -> Layout:
         return Layout(name, "P", path, "F", "TRAN-RECORD", 350, [])
 
     plan = Plan(
-        layouts=[lay("A", "a.cbl"), lay("B", "b.cbl")],
+        layouts=[lay("A", "a.cbl"), lay("B", "b.cbl"), lay("C", "c.cbl")],
         root=tmp_path,
-        copybooks={"a.cbl": ["S.cpy"], "b.cbl": ["S.cpy"]},
+        copybooks={"a.cbl": ["S.cpy"], "b.cbl": ["S.cpy"], "c.cbl": ["S.cpy"]},
     )
     plan.layouts.append(Layout("CARDS", "P", "a.cbl", "F", "CARD-RECORD", 150, []))
     plan.links.append(Link(Column("A", 262, 16), Column("CARDS", 0, 16), "m"))
     _same_record_links(plan, {(lk.source, lk.target) for lk in plan.links})
-    assert "B" not in {lk.source.dataset for lk in plan.links}
+    assert not {"B", "C"} & {lk.source.dataset for lk in plan.links}
 
 
 def test_a_key_part_that_is_an_alternate_key_takes_each_value_once() -> None:
