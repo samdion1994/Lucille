@@ -72,17 +72,18 @@ def is_database(directory: str | Path) -> bool:
     return path.suffix == ".db" and not path.is_dir()
 
 
-#: Entries of a directory that lucille itself writes there: a SQLite
-#: database (the scan's) and the files SQLite keeps beside it, the scan's
-#: ``<db>.<random>.tmp`` while it writes. The facts cache's own temporary
-#: files are hidden (``.lucille-*.tmp``), so no member name is reserved for
-#: them: ``COPY "tmp1.tmp"`` counts like any other.
-#: A directory's stamp leaves them out, so writing the database into the
-#: checkout root (where copybooks may sit) does not make every stored result
-#: stale. Every other name counts, ``COPY "R.tmp"`` or ``COPY "X.json"``
-#: included: the resolver probes an exact file name first.
+#: Entries of a directory that lucille itself writes there: the scan's
+#: default database (``lucille-connections.db``), the files SQLite keeps
+#: beside it and the scan's ``lucille-connections.db.<random>.tmp`` while it
+#: writes. A directory's stamp leaves them out, so writing the database into
+#: the checkout root (where copybooks may sit) does not make every stored
+#: result stale. Only that exact name is left out: the resolver probes an
+#: exact file name first, so ``COPY "R.db"``, ``COPY "R.tmp"`` or
+#: ``COPY "tmp1.tmp"`` can each be a member and count. A database given
+#: another name with ``--db`` costs cache hits, never a stale result. The
+#: facts cache's own temporaries are hidden (``.lucille-*.tmp``).
 _GENERATED_ENTRY = re.compile(
-    r".+\.db(?:-journal|-wal|-shm)?|.+\.db\.[^.]+\.tmp", re.IGNORECASE
+    r"lucille-connections\.db(?:-journal|-wal|-shm|\.[^.]+\.tmp)?", re.IGNORECASE
 )
 
 #: Listing stamps by ``(directory, its mtime_ns)``: the names in a directory

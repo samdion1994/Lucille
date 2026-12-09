@@ -481,4 +481,4 @@ a checkout whose copybooks sit in its root (`--copybook-path=.`) no longer
 looks changed after every scan, while a new member there still does. Cached
 results pickled under Python 3.13 (`pathlib._local` paths) load again.
 
-A facts-cache directory stamp leaves out only the files lucille writes (`_GENERATED_ENTRY`: a SQLite database and its `-journal`/`-wal`/`-shm`, the scan's `<db>.<random>.tmp`; the cache's own temporaries are hidden `.lucille-*.tmp`); any other name, `COPY "R.tmp"` or `COPY "tmp1.tmp"` included, can be a member and counts.
+A facts-cache directory stamp leaves out only the scan's default database (`_GENERATED_ENTRY`: `lucille-connections.db`, its `-journal`/`-wal`/`-shm` and its `<db>.<random>.tmp`; the cache's own temporaries are hidden `.lucille-*.tmp`); any other name, `COPY "R.db"`, `COPY "R.tmp"` or `COPY "tmp1.tmp"` included, can be a member and counts. A database named otherwise with `--db` costs cache hits, never a stale result.

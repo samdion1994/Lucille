@@ -198,19 +198,20 @@ def test_a_listing_stamp_counts_any_member_name_but_the_scan_database(
     assert _listing_stamp(str(tmp_path)) != before
 
 
+@pytest.mark.parametrize("member", ["tmp1.tmp", "R.db", "R.db-journal"])
 def test_a_tmp_named_member_in_a_nearer_folder_changes_the_stamps(
-    tmp_path: Path,
+    tmp_path: Path, member: str
 ) -> None:
     # review of PR 138: tmp*.tmp was left out as a facts-cache temporary,
     # so COPY "tmp1.tmp" added to the first folder kept a result that had
-    # resolved it from the second.
+    # resolved it from the second; the same held for any name ending .db.
     from lucille.cobol._facts_cache import directory_stamps
 
     first, second = tmp_path / "a", tmp_path / "b"
     first.mkdir()
     second.mkdir()
-    (second / "tmp1.tmp").write_text(CPYA)
+    (second / member).write_text(CPYA)
     dirs = [str(first), str(second)]
     before = directory_stamps(dirs)
-    (first / "tmp1.tmp").write_text(CPYA)
+    (first / member).write_text(CPYA)
     assert directory_stamps(dirs)[str(first)] != before[str(first)]
