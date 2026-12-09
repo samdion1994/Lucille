@@ -324,6 +324,18 @@ def test_a_map_refuses_an_old_database_split_from_its_journal(
         map_scan_db(tmp_path / "floorplan")
 
 
+def test_a_link_to_the_map_folder_finds_the_checkout_database(tmp_path: Path) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    (tmp_path / ".lucille" / "floorplan").mkdir(parents=True)
+    db = tmp_path / ".lucille" / "lucille-connections.db"
+    db.write_bytes(b"")
+    (tmp_path / "maps").mkdir()
+    alias = tmp_path / "maps" / "current"
+    alias.symlink_to(tmp_path / ".lucille" / "floorplan", target_is_directory=True)
+    assert map_scan_db(alias).resolve() == db.resolve()
+
+
 def test_command_with_progress_and_db(
     repo: Path, db: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -331,6 +343,21 @@ def test_command_with_progress_and_db(
     assert main(["build", str(repo), "--db", str(db), "--out", str(out)]) == 0
     assert (out / "index.html").is_file()
     assert main(["build", str(repo), "--out", str(tmp_path / "m2")]) == 0
+
+
+def test_a_named_old_database_is_not_moved(
+    repo: Path, db: Path, tmp_path: Path
+) -> None:
+    import shutil
+
+    checkout = tmp_path / "checkout"
+    shutil.copytree(repo, checkout)
+    old = checkout / "lucille-connections.db"
+    shutil.copyfile(db, old)
+    assert main(["build", str(checkout), "--db", str(old), "--no-progress"]) == 0
+    assert old.is_file()
+    assert not (checkout / ".lucille" / "lucille-connections.db").exists()
+    assert (checkout / ".lucille" / "floorplan" / "index.html").is_file()
 
 
 def test_command_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

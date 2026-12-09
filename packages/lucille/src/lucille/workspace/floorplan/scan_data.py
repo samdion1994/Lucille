@@ -419,7 +419,12 @@ def map_scan_db(out: Path) -> Path:
         return own
     # the map folder's parent as written, links not followed: a linked
     # .lucille must not pick a database outside the checkout
-    beside = Path(os.path.abspath(out)).parent
+    written = Path(os.path.abspath(out)).parent
+    if written.name == workdir.DIR and written.is_symlink():
+        return own
+    # then the map's real place: a link to the map folder (maps/current ->
+    # .lucille/floorplan) still finds the checkout it belongs to
+    beside = out.resolve().parent
     root = beside.parent if beside.name == workdir.DIR else beside
     if workdir.path(root).is_symlink():
         return own

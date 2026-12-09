@@ -299,7 +299,9 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     # beside the map folder (`map_scan_db`), so any other --out keeps its own
     # cache.
     beside = out.resolve().parent == workdir.path(repo).resolve()
-    checkout_db = _checkout_db(repo) if beside else None
+    # a named --db is read as it is: the default one is not looked up (nor
+    # moved, which could move the very file named)
+    checkout_db = _checkout_db(repo) if beside and not args.db else None
     db = Path(args.db) if args.db else checkout_db or out / CACHE_DB
     if not args.db:
         # the checkout's own `lu scan` database, brought up to date, is the
