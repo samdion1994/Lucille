@@ -432,9 +432,15 @@ def _is_list_option(name: str) -> bool:
 
 
 def _check_glob(pattern: str, root: Path) -> None:
+    """Refuse *pattern* when a match leaves *root*. Expanded as the commands
+    expand ``--glob`` (``glob.glob(..., recursive=True)``, run from the
+    root), which follows a linked folder on the way down where
+    ``Path.glob`` does not: every match the child reads is checked."""
+    import glob
+
     try:
-        matches = root.glob(pattern)
-        for count, match in enumerate(matches):
+        found = glob.iglob(pattern, root_dir=root, recursive=True)
+        for count, match in enumerate(root / name for name in found):
             if count >= _GLOB_CHECKS:
                 # every match the command would read must be checked
                 raise ToolError(

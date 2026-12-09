@@ -255,7 +255,7 @@ def _aid_targets(program: Any, statement: Any) -> set[str]:
     """The HANDLE AID labels a RECEIVE with no RESP / NOHANDLE can jump to."""
     if _command(statement) != "RECEIVE":
         return set()
-    if re.search(r"\b(?:RESP|NOHANDLE)\b", _text(statement), re.IGNORECASE):
+    if _RESP_OPTION_RE.search(_text(statement)):  # not WS-RESP
         return set()
     return {v for v in aid_states(program).get(id(statement), {}).values() if v}
 

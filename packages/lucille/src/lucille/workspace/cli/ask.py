@@ -262,10 +262,12 @@ class Checkout:
         """Note the datasets one JCL statement (continuations joined) codes,
         and those it reads: DISP is often on the next line of the DD."""
         disp = _DISP.search(statement)
+        status = disp.group(1).upper() if disp else ""
         reads = disp is None or (
-            disp.group(1).upper() in ("SHR", "OLD", "MOD")
-            # DISP=(MOD,DELETE): the IEFBR14 clean-up of a dataset, not a read
-            and (disp.group(2) or "").upper() != "DELETE"
+            status in ("SHR", "OLD", "MOD")
+            # DISP=(MOD,DELETE): the IEFBR14 clean-up idiom, not a read; an
+            # OLD or SHR input deleted after its step is still read
+            and not (status == "MOD" and (disp.group(2) or "").upper() == "DELETE")
         )
         for m in _DSN.finditer(statement):
             dsn = m.group(1).upper()
@@ -1081,15 +1083,25 @@ def _within_hook_cap(parts: list[str]) -> list[str]:
 
 def _cut_to(text: str, room: int) -> str:
     """*text* cut at a line to at most *room* characters, ending with the
-    line saying how many lines were left out."""
+    line saying how many lines were left out. One pass over the line
+    lengths: the head is joined once (``--max-lines 0`` can pass every
+    line of a command's output here)."""
     lines = text.splitlines()
-    for keep in range(len(lines) - 1, -1, -1):
-        tail = f"... ({len(lines) - keep} more lines; run it yourself)"
-        head = "\n".join(lines[:keep])
-        cut = f"{head}\n{tail}" if head else tail
-        if len(cut) <= room or keep == 0:
-            return cut[: max(room, 0)] if keep == 0 else cut
-    return text[: max(room, 0)]
+    if not lines:
+        return text[: max(room, 0)]
+
+    def tail(keep: int) -> str:
+        return f"... ({len(lines) - keep} more lines; run it yourself)"
+
+    best = 0
+    head_len = -1  # the head of `keep` lines is their lengths + keep - 1 newlines
+    for keep in range(1, len(lines)):
+        head_len += len(lines[keep - 1]) + 1
+        if head_len + 1 + len(tail(keep)) <= room:
+            best = keep
+    if best == 0:
+        return tail(0)[: max(room, 0)]
+    return "\n".join(lines[:best]) + "\n" + tail(best)
 
 
 def _left_out(parts: list[str], room: int) -> str:

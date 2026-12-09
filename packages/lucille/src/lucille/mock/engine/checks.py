@@ -1577,7 +1577,9 @@ def _file_layout(index: Any, file: str, organization: str, length: int | None) -
     return FileLayout(organization, length, specs=diff_specs(index, file, length))
 
 
-def _drop_shared_mocks(suite: Any, case: Any, mocked: list[Any]) -> list[Any]:
+def _drop_shared_mocks(
+    suite: Any, case: Any, mocked: list[Any], names: set[str] | None = None
+) -> list[Any]:
     """*mocked* (the case's MOCKs of a file it uses for real), unless every
     one is a BEFORE-EACH / BEFORE-ALL / profile MOCK: such a MOCK is a
     default, and the case's own USE REAL FILE wins over it, as any case
@@ -1586,6 +1588,13 @@ def _drop_shared_mocks(suite: Any, case: Any, mocked: list[Any]) -> list[Any]:
     if not mocked or not all(id(d) in shared for d in mocked):
         return mocked
     dropped = {id(d) for d in mocked}
+    # every default for the file goes, also one a more specific default hid
+    # from `matching_directives` at this site
+    dropped |= {
+        id(d)
+        for d in case.mocks
+        if id(d) in shared and names and str(d.file_key or "").upper() in names
+    }
     case.mocks = [d for d in case.mocks if id(d) not in dropped]
     overridden = getattr(suite, "overridden_defaults", None)
     if overridden is not None:
@@ -1763,7 +1772,7 @@ def expand_real_files(
                     for d in matching_directives(case.mocks, site)
                     if d.file_key.upper() in names
                 ]
-                mocked = _drop_shared_mocks(suite, case, mocked)
+                mocked = _drop_shared_mocks(suite, case, mocked, names)
                 if mocked:
                     problems.append(
                         f"refused (REAL_FILE_ALSO_MOCKED): TESTCASE {case.name!r}: "

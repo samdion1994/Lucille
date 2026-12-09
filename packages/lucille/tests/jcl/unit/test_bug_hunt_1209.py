@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -361,3 +362,114 @@ def test_deck_lint_sarif_is_one_log_in_file_lines(
     assert any(line >= 7 for line in lines)
     assert len(uris) == 1
     assert uris.pop().endswith("decks/A.jcl")
+
+
+def test_cond_naming_an_exploded_proc_step_is_failure_only() -> None:
+    """CodeRabbit on PR 140: after explosion the COND names P.S1, which is
+    sure to run, so the cleanup is failure-only."""
+    from lucille.jcl._semantic_checks import exploded_for_checks
+    from lucille.jcl.parser import parse_jcl
+    from lucille.jcl.rc_analysis import failure_only_steps
+
+    text = (
+        "//J        JOB (A),'J'\n//Q        PROC\n//S1       EXEC PGM=A\n"
+        "//S2       EXEC PGM=B,COND=(0,EQ,S1)\n//         PEND\n//P        EXEC Q\n"
+    )
+    job = exploded_for_checks(parse_jcl(text))
+    assert job is not None
+    assert [s.name for s in failure_only_steps(job)] == ["P.S2"]
+
+
+def test_lineage_deck_jobs_get_the_preamble_procs(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: a PROC before the first JOB serves the later
+    jobs of the deck in lineage too."""
+    (tmp_path / "D.jcl").write_text(
+        "//MYPROC   PROC\n//P1       EXEC PGM=PROCPGM\n"
+        "//OUT      DD DSN=D.PROC.OUT,DISP=(NEW,CATLG)\n//         PEND\n"
+        "//JA       JOB (A),'A'\n//S1       EXEC PGM=X\n"
+        "//JB       JOB (A),'B'\n//S1       EXEC MYPROC\n"
+    )
+    stream = load_job_stream(tmp_path)
+    assert not stream.errors, stream.errors
+    assert "D.PROC.OUT" in str(stream.lineage())
+
+
+def test_merged_sarif_rule_indices_point_at_their_rules() -> None:
+    """CodeRabbit on PR 140: each job's log numbers its rules from 0."""
+    from lucille.jcl.cli import _merged_sarif
+
+    def log(rule: str) -> dict[str, Any]:
+        return {
+            "runs": [
+                {
+                    "tool": {"driver": {"rules": [{"id": rule}]}},
+                    "results": [{"ruleId": rule, "ruleIndex": 0}],
+                }
+            ]
+        }
+
+    empty: dict[str, Any] = {"runs": [{"tool": {"driver": {}}, "results": []}]}
+    merged = _merged_sarif(_merged_sarif(empty, log("A")), log("B"))
+    assert merged is not None
+    (run,) = merged["runs"]
+    rules = [r["id"] for r in run["tool"]["driver"]["rules"]]
+    assert all(rules[r["ruleIndex"]] == r["ruleId"] for r in run["results"])
+
+
+def test_deck_validate_sarif_names_the_file_and_its_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deck = tmp_path / "D.jcl"
+    deck.write_text(
+        "//JA       JOB (A),'A'\n//S1       EXEC PGM=X\n"
+        "//JB       JOB (A),'B'\n//S1       EXEC PGM=Y,TIME=999999\n"
+    )
+    jcl_main([str(deck), "--validate", "--format", "sarif"])
+    (run,) = json.loads(capsys.readouterr().out)["runs"]
+    places = [r["locations"][0]["physicalLocation"] for r in run["results"]]
+    assert places and all(
+        p["artifactLocation"]["uri"].endswith("D.jcl") for p in places
+    )
+    assert {p["region"]["startLine"] for p in places} == {4}
+
+
+def test_a_hash_in_a_file_name_is_no_deck_job(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit on PR 140: PAY#1.jcl is an ordinary job file."""
+    (tmp_path / "PAY#1.jcl").write_text(
+        "//PAY1     JOB (A),'P'\n//S1       EXEC PGM=X,TIME=999999\n"
+    )
+    lint_main([str(tmp_path)])
+    assert "PAY#1.jcl" in capsys.readouterr().out
+
+
+def test_outfil_continued_in_column_72_keeps_its_output() -> None:
+    """CodeRabbit on PR 140: masking a literal must not move the column-72
+    continuation of a card."""
+    from lucille.jcl.parser import parse_jcl
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    first = "  OUTFIL INCLUDE=(1,3,CH,EQ,C'ABCDEFGHIJ')"
+    card = first.ljust(71) + "X" + "00000010"
+    job = parse_jcl(
+        "//T        JOB (A),'T'\n//S1       EXEC PGM=ICETOOL\n"
+        "//IN       DD DSN=T.IN,DISP=SHR\n//OUT      DD DSN=T.OUT,DISP=OLD\n"
+        "//TOOLIN   DD *\n  SORT FROM(IN) USING(CTL1)\n/*\n"
+        f"//CTL1CNTL DD *\n  SORT FIELDS=(1,10,CH,A)\n{card}\n"
+        "               FNAMES=OUT\n/*\n"
+    )
+    (step,) = job.steps
+    assert "OUT" in utility_output_dds(step)
+
+
+def test_a_system_symbol_kept_in_the_name_is_no_empty_qualifier(
+    tmp_path: Path,
+) -> None:
+    jcl = tmp_path / "J.jcl"
+    jcl.write_text(
+        "//J        JOB (A),'J'\n//         SET HLQ=PROD\n//S1       EXEC PGM=MAKE\n"
+        "//OUT      DD DSN=&SYSUID..&MISSING.X,DISP=(NEW,CATLG)\n"
+    )
+    found = [e for e in validate_jcl(jcl, level="structure") if "MISSING" in e.message]
+    assert found and all(e.severity.name == "WARNING" for e in found)

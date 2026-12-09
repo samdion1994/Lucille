@@ -347,25 +347,46 @@ _RECEIVING_WORDS = {
 }
 
 
+#: Words that start a statement inside one body line (IF ... MOVE ...
+#: END-IF, ADD ... ON SIZE ERROR MOVE ...).
+_STATEMENT_VERBS = frozenset(
+    {*_READ_ONLY_VERBS, *_RECEIVING_WORDS, "COMPUTE", "SET", "INITIALIZE"}
+)
+
+
 def _assigned(text: str) -> str:
-    """The part of a mock body line (or ROWS field name) that receives a
-    value: after TO in a MOVE, before = in a COMPUTE, between SET and TO;
-    nothing for a DISPLAY or IF; the whole text otherwise (a ROWS name,
-    INITIALIZE, a verb not listed)."""
+    """The receiving items of a mock body line (or a ROWS field name), each
+    statement in it taken alone (an IF holding a MOVE, an ADD with an ON
+    SIZE ERROR MOVE): after TO in a MOVE, before = in a COMPUTE, between
+    SET and TO; nothing for a DISPLAY or an IF condition; the whole text
+    when it starts with no verb listed (a ROWS name)."""
     words = text.split()
-    verb = words[0].upper() if words else ""
+    if not words or words[0].upper() not in _STATEMENT_VERBS:
+        return text
+    segments: list[list[str]] = []
+    for word in words:
+        if word.upper() in _STATEMENT_VERBS or not segments:
+            segments.append([word])
+        else:
+            segments[-1].append(word)
+    return " ".join(_receivers(segment) for segment in segments)
+
+
+def _receivers(words: list[str]) -> str:
+    """The receiving items of one statement (*words*, its verb first)."""
+    verb = words[0].upper()
+    upper = [w.upper() for w in words]
     if verb in _READ_ONLY_VERBS:
         return ""
     if verb == "COMPUTE":
-        return text.split("=", 1)[0]
-    upper = [w.upper() for w in words]
-    if verb == "SET" and "TO" in upper:
-        return " ".join(words[1 : upper.index("TO")])
+        return " ".join(words[1:]).split("=", 1)[0]
+    if verb == "SET":
+        return " ".join(words[1 : upper.index("TO")]) if "TO" in upper else ""
     receiving = _RECEIVING_WORDS.get(verb)
     if receiving:
         at = max((i for i, w in enumerate(upper) if w in receiving), default=-1)
         return " ".join(words[at + 1 :]) if at >= 0 else ""
-    return text
+    return " ".join(words[1:])  # INITIALIZE
 
 
 def _names_any(text: str, names: frozenset[str]) -> bool:

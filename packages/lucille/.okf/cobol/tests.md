@@ -654,3 +654,5 @@ The third review round of PR 138 added float-mantissa and decimal-comma convert 
 2026-12-09: `tests/cobol/unit/test_bug_hunt_1209_parser.py` (END-EXEC in an SQL comment, REPLACE ALSO / LAST OFF, STOP literal, verb-shaped data names, OS/VS ON, floating comment after a period); `tests/cobol/unit/cli/test_check_cli.py::test_hook_rerun_line_quotes_a_path_with_a_space`; `tests/cobol/unit/test_bug_hunt_1209_install.py` for change-scope `--to`, the first-commit hooks, lint copybook folders and the coverage module.
 
 CodeRabbit on PR 140 (2026-12-09): Regression tests for the CodeRabbit review of PR 140 are in tests/cobol/regression/test_copybook_case_fallback.py and tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py.
+
+CodeRabbit on PR 140, second review (2026-12-09): Second-review regression tests are in tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py (GLOBAL names in contained programs, quoted THRU never exhaustive, per-file lint copybook order).

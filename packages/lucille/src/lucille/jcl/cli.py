@@ -266,12 +266,25 @@ def _run_deck(deck: list[tuple[int, str, str]], args: argparse.Namespace) -> int
 
 
 def _merged_sarif(log: dict[str, Any] | None, more: object) -> dict[str, Any] | None:
-    """*log* with the results of the SARIF log *more* added to its run."""
+    """*log* with the results of the SARIF log *more* added to its run: the
+    rule tables merged, each added result's ``ruleIndex`` pointing at its
+    rule in the merged table (each job's log numbers its rules from 0)."""
     if not isinstance(more, dict) or not more.get("runs"):
         return log
     if log is None:
         return more
-    log["runs"][0].setdefault("results", []).extend(more["runs"][0].get("results", []))
+    run, other = log["runs"][0], more["runs"][0]
+    driver = run.setdefault("tool", {}).setdefault("driver", {})
+    rules = driver.setdefault("rules", [])
+    index = {rule.get("id"): at for at, rule in enumerate(rules)}
+    for rule in other.get("tool", {}).get("driver", {}).get("rules", []):
+        if rule.get("id") not in index:
+            index[rule.get("id")] = len(rules)
+            rules.append(rule)
+    for result in other.get("results", []):
+        if result.get("ruleId") in index:
+            result["ruleIndex"] = index[result["ruleId"]]
+        run.setdefault("results", []).append(result)
     return log
 
 
@@ -283,6 +296,7 @@ def _run_source(source: Path | str, args: argparse.Namespace) -> int:
             proc_path=args.proc_path,
             sarif=args.sarif,
             fail_on=_validate_fail_on(args),
+            deck=getattr(args, "deck", None),
         )
 
     # --- detect mode (no parse needed) ---
@@ -896,6 +910,7 @@ def _cmd_validate(
     proc_path: Sequence[str] | None = None,
     sarif: bool = False,
     fail_on: Severity | str = DEFAULT_FAIL_ON,
+    deck: tuple[Path, int] | None = None,
 ) -> int:
     # --proc-path is the base for external PROCs and INCLUDE members, as for
     # every other command; without it JCL_PROCLIB_PATH still applies (#129).
@@ -904,6 +919,12 @@ def _cmd_validate(
     if sarif:
         uri = path.as_posix() if isinstance(path, Path) else None
         findings = [as_finding(err) for err in errors]
+        if deck is not None:
+            # one job of a deck: the file's own path, lines counted in it
+            uri = deck[0].as_posix()
+            for finding in findings:
+                if finding.line_number:
+                    finding.line_number += deck[1]
         out.emit(to_sarif(findings, artifact_uri=uri))
         return status
     if out.json:

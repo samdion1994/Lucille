@@ -2061,23 +2061,46 @@ class CobolLexer:
         if not any(token.type in legacy for token in tokens):
             return
         # each program unit (from its IDENTIFICATION DIVISION) on its own: a
-        # word one program declares stays a verb in the next
+        # word one program declares stays a verb in the next, unless the
+        # next is contained in it and the name is GLOBAL there
         starts = [
             i
             for i, token in enumerate(tokens)
             if token.type == TokenType.IDENTIFICATION_DIVISION
         ]
         bounds = [0, *(i for i in starts if i), len(tokens)]
+        enclosing: list[set[str]] = []  # GLOBAL names of the open programs
         for begin, end in itertools.pairwise(bounds):
-            self._retype_declared_in(begin, end)
+            declared, global_names = self._declared_in(begin, end)
+            self._retype_declared_in(begin, end, declared.union(*enclosing))
+            enclosing.append(global_names)
+            del enclosing[max(0, len(enclosing) - self._ends_in(begin, end)) :]
 
-    def _retype_declared_in(self, begin: int, end: int) -> None:
-        """:meth:`_retype_legacy_verb_data_names` for the tokens
-        ``begin:end`` (one program unit)."""
+    def _ends_in(self, begin: int, end: int) -> int:
+        """How many ``END PROGRAM`` markers the tokens ``begin:end`` hold."""
+        tokens = self.tokens
+        found = 0
+        previous = None
+        for token in tokens[begin:end]:
+            if token.type in self._LAYOUT_TYPES:
+                continue
+            if previous == "END" and token.value.upper() == "PROGRAM":
+                found += 1
+            previous = token.value.upper()
+        return found
+
+    def _declared_in(self, begin: int, end: int) -> tuple[set[str], set[str]]:
+        """The legacy-verb words declared as data names in the tokens
+        ``begin:end`` (one program unit), and those of them declared in a
+        GLOBAL record (an 01 or 77 entry coded GLOBAL, and what it holds),
+        which the programs it contains see too."""
         tokens = self.tokens
         legacy = self._LEGACY_VERB_TYPES
         layout = self._LAYOUT_TYPES
         declared: set[str] = set()
+        global_names: set[str] = set()
+        record: list[str] = []
+        record_global = False
         in_procedure = False
         # An entry starts a line or follows a period; only a level number
         # there opens a data-name slot (``IF 1 = 1 EXHIBIT ...`` must not).
@@ -2085,20 +2108,36 @@ class CobolLexer:
         after_level = False
         for token in tokens[begin:end]:
             kind = token.type
-            if kind == TokenType.PROCEDURE_DIVISION:
-                in_procedure = True
-            elif kind == TokenType.DATA_DIVISION:
-                in_procedure = False
+            if kind in (TokenType.PROCEDURE_DIVISION, TokenType.DATA_DIVISION):
+                in_procedure = kind == TokenType.PROCEDURE_DIVISION
             if kind in layout:
-                if kind == TokenType.NEWLINE:
-                    entry_start = True
+                entry_start = entry_start or kind == TokenType.NEWLINE
                 continue
-            if kind in legacy and after_level and not in_procedure:
+            opens = kind == TokenType.LEVEL_NUMBER and entry_start
+            if opens and token.value.lstrip("0") in ("1", "77"):
+                if record_global:
+                    global_names.update(record)
+                record, record_global = [], False
+            if in_procedure:
+                pass
+            elif kind in legacy and after_level:
                 declared.add(token.value.upper())
-            after_level = kind == TokenType.LEVEL_NUMBER and entry_start
+                record.append(token.value.upper())
+            elif kind == TokenType.GLOBAL:
+                record_global = True
+            after_level = opens
             entry_start = kind == TokenType.PERIOD
+        if record_global:
+            global_names.update(record)
+        return declared, global_names
+
+    def _retype_declared_in(self, begin: int, end: int, declared: set[str]) -> None:
+        """Make the *declared* legacy-verb words of the tokens ``begin:end``
+        (one program unit) identifiers."""
         if not declared:
             return
+        tokens = self.tokens
+        legacy = self._LEGACY_VERB_TYPES
         for index in range(begin, end):
             token = tokens[index]
             if token.type in legacy and token.value.upper() in declared:

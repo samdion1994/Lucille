@@ -724,15 +724,17 @@ def condition_values_exhaustive(raw_values: list[str], decimal_digits: int) -> b
     ``WHEN OTHER`` after ``WHEN COND``) is modelled as ``not_in_set`` over the
     listed values, which is only sound when nothing else satisfies ``COND``.
     That fails for a ``THRU`` range the expansion cannot enumerate: a
-    non-integer range (only its endpoints are listed), one wider than the
+    non-integer or quoted (text) range, one wider than the
     expansion cap, or any range over a field with decimal places (``VALUE 1
     THRU 2`` on ``PIC 9V9`` also admits 1.5). A figurative constant
     (``VALUE SPACES``) is not a literal value at all.
     """
     previous: str | None = None
+    quoted = False
     for raw in raw_values:
         match = _THROUGH_RE.match(raw)
         if match is None:
+            quoted = _is_quoted(raw)
             operand = all_literal_operand(raw)
             if operand is not None:
                 # ``ALL "X"`` is one exact value (the literal filled to the
@@ -750,6 +752,10 @@ def condition_values_exhaustive(raw_values: list[str], decimal_digits: int) -> b
         if (
             decimal_digits > 0
             or previous is None
+            # a quoted range is text: its inside depends on the collating
+            # sequence, so the listed values never cover it
+            or quoted
+            or _is_quoted(match.group(1))
             or not _INTEGER_LITERAL_RE.match(previous)
             or not _INTEGER_LITERAL_RE.match(end)
             or abs(int(end) - int(previous)) > _MAX_RANGE_EXPANSION

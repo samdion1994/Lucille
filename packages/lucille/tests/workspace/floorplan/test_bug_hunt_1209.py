@@ -227,3 +227,13 @@ def test_a_saved_dismissal_keeps_its_file_counts() -> None:
     assert clean["file_counts"] == {"cbl/P00.cbl": 1, "cbl/P59.cbl": 3}
     record["file_counts"] = {"cbl/P00.cbl": "lots"}
     assert "file_counts" not in serve._clean_dismissal(record)
+
+
+def test_a_dismissal_with_every_file_count_fits_the_request_limit() -> None:
+    """CodeRabbit on PR 140 (second review): the whole file_counts map was
+    refused with 413 past 100 KB (about 1,500 files)."""
+    import json
+
+    counts = {f"app/{n:05d}/{'x' * 100}.cbl": 99 for n in range(20_000)}
+    record = {"id": "i" * 2000, "locations": list(counts)[:40], "file_counts": counts}
+    assert len(json.dumps(record)) <= serve._LIMITS["/api/dismissed"]

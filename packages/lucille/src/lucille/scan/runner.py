@@ -673,6 +673,30 @@ def _cobol_config_error(root: Path) -> str | None:
     return None
 
 
+def _configured_copybook_dirs(root: Path) -> list[str]:
+    """The config's ``copybook_path`` folders inside *root*, relative to it
+    (posix), in their order: COPY resolution follows them as the stored
+    fields do."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        configured = load_project_config(root).copybook_path
+    except ConfigError:
+        logger.debug("cobol copybook_path not read", exc_info=True)
+        return []
+    found = []
+    for entry in configured:
+        path = Path(entry)
+        try:
+            resolved = (path if path.is_absolute() else root / path).resolve()
+        except OSError:
+            continue
+        if resolved.is_relative_to(root):
+            rel = resolved.relative_to(root).as_posix()
+            found.append("" if rel == "." else rel)
+    return found
+
+
 def _external_copybook_dirs(root: Path) -> list[str]:
     """The config's ``copybook_path`` folders that exist outside *root*."""
     from lucille.cobol.api import load_project_config
@@ -734,40 +758,54 @@ def _members_digest(dirs: list[str]) -> str:
     return "external:" + fingerprint.digest(parts)
 
 
-def _external_members(dirs: list[str]) -> dict[tuple[str, str], str]:
-    """``(library, member)`` (upper case, no extension) -> path, first folder
-    first; library ``""`` holds the members of the folders themselves (an
-    unqualified ``COPY X``)."""
-    from lucille.cobol.api import COPYBOOK_SUFFIXES
+class _ExternalMembers:
+    """The copybook members of configured folders outside the checkout,
+    looked up as the COPY expander does (`find_copybook_file`): folders
+    named like the library first; in each, its library subfolder before the
+    folder itself, so ``COPY REC OF LIB`` also finds a plain ``REC.cpy``."""
 
-    found: dict[tuple[str, str], str] = {}
-    for folder in dirs:
-        top = Path(folder).name.upper()
-        for library, entry in _member_files(folder):
-            suffix = entry.suffix.lower()
-            if suffix and suffix not in COPYBOOK_SUFFIXES:
-                continue
-            stem = entry.stem.upper()
-            found.setdefault((library, stem), str(entry))
-            if library == top and entry.parent == Path(folder):
-                found.setdefault(("", stem), str(entry))
-    return found
+    def __init__(self, dirs: list[str]) -> None:
+        from lucille.cobol.api import COPYBOOK_SUFFIXES
+
+        self.dirs = list(dirs)
+        #: folder -> (library subfolder or "", member) -> path
+        self.index: dict[str, dict[tuple[str, str], str]] = {}
+        for folder in self.dirs:
+            own: dict[tuple[str, str], str] = {}
+            for library, entry in _member_files(folder):
+                suffix = entry.suffix.lower()
+                if suffix and suffix not in COPYBOOK_SUFFIXES:
+                    continue
+                where = "" if entry.parent == Path(folder) else library
+                own.setdefault((where, entry.stem.upper()), str(entry))
+            self.index[folder] = own
+
+    def find(self, library: str, member: str) -> str | None:
+        wanted = library.strip("'\"").upper()
+        named = [d for d in self.dirs if Path(d).name.upper() == wanted]
+        for folder in [*named, *(d for d in self.dirs if d not in named)]:
+            own = self.index[folder]
+            for where in [wanted, ""] if wanted else [""]:
+                path = own.get((where, member))
+                if path is not None:
+                    return path
+        return None
 
 
 def _mark_external_copybooks(files: list[ScannedFile], dirs: list[str]) -> None:
     """An ``includes`` row no scanned copybook answers, whose member is in
     a configured folder outside the checkout, is ``external`` (with that
-    member's path), not unresolved. ``COPY X OF LIB`` takes the member of
-    library LIB (a folder named LIB, or a subfolder LIB of one)."""
+    member's path), not unresolved. ``COPY X OF LIB`` takes the member the
+    expander takes (`_ExternalMembers`)."""
     if not dirs:
         return
-    members = _external_members(dirs)
+    members = _ExternalMembers(dirs)
     for record in files:
         for row in record.connections:
             if row.type != INCLUDES or row.resolution not in (None, UNRESOLVED):
                 continue
             library = str((row.detail or {}).get("library") or "").upper()
-            path = members.get((library, row.target_name.upper()))
+            path = members.find(library, row.target_name.upper())
             if path is None:
                 continue
             row.resolution = EXTERNAL
@@ -879,7 +917,7 @@ def scan_repository(
         report,
     )
     report(RESOLVE, 0, 1)
-    resolve(files)
+    resolve(files, _configured_copybook_dirs(root))
     _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
     datasets.resolve_datasets(files)
     detail = _scan_detail(stats, incremental, reason, root)

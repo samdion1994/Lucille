@@ -78,6 +78,28 @@ def test_a_glob_through_a_link_out_of_the_root_is_refused(tmp_path: Path) -> Non
         _tools(root).run_command(["cobol", "lint", "--glob", "link/*.cbl"])
 
 
+def test_a_recursive_glob_through_a_link_out_of_the_root_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (second review): ``**/*.cbl`` is checked as the
+    command expands it (glob.glob follows the link; Path.glob did not)."""
+    monkeypatch.setattr(CobolTools, "_run_child", lambda *a, **k: (0, "ok", ""))
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "A.cbl").write_text(PROGRAM)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "SECRET.cbl").write_text(PROGRAM)
+    try:
+        os.symlink(outside, root / "link")
+    except OSError:
+        pytest.skip("no symlinks here")
+    with pytest.raises(ToolError, match="leads outside the workspace root"):
+        _tools(root).run_command(["cobol", "lint", "--glob", "**/*.cbl"])
+    os.unlink(root / "link")
+    _tools(root).run_command(["cobol", "lint", "--glob", "**/*.cbl"])
+
+
 # -- 5: lu ask from a subfolder finds the checkout ---------------------------
 
 
@@ -257,6 +279,18 @@ def test_disp_on_a_continuation_line_is_read(tmp_path: Path) -> None:
     assert {"P.BKUP", "P.OTHER"} <= checkout.read_datasets
 
 
+def test_an_old_input_deleted_after_its_step_is_still_read(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140 (second review): DISP=(OLD,DELETE,KEEP) reads
+    the dataset; only (MOD,DELETE) is the clean-up idiom."""
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "jcl" / "J.jcl").write_text(
+        "//J        JOB (A),'B'\n"
+        "//S1       EXEC PGM=ORDPOST\n"
+        "//IN       DD DSN=P.ORDERS,DISP=(OLD,DELETE,KEEP)\n"
+    )
+    assert "P.ORDERS" in _checkout(tmp_path).read_datasets
+
+
 # -- 10: smaller ones --------------------------------------------------------
 
 
@@ -269,3 +303,20 @@ def test_init_reads_a_settings_file_with_a_bom(tmp_path: Path) -> None:
     ((path, text),) = agent._hook_writes(str(tmp_path))
     assert json.loads(text)["permissions"] == {}
     assert "hooks" in json.loads(text)
+
+
+def test_cutting_a_long_hook_output_is_linear() -> None:
+    """CodeRabbit on PR 140 (second review): with ``--max-lines 0`` every
+    output line reaches the cut, which joined every prefix again."""
+    import time
+
+    from lucille.workspace.cli.ask import _cut_to
+
+    text = "\n".join(f"line {n} of the output" for n in range(50_000))
+    started = time.monotonic()
+    cut = _cut_to(text, 12_000)
+    assert time.monotonic() - started < 3
+    assert len(cut) <= 12_000
+    kept = cut.splitlines()
+    assert kept[0] == "line 0 of the output"
+    assert kept[-1] == f"... ({50_000 - len(kept) + 1} more lines; run it yourself)"

@@ -1386,3 +1386,5 @@ Host-variable shapes are looked up qualified first (`db2_sqlite._host_shape`: `A
 2026-12-09 (bug hunt 1209): `docker_toolchain.compile_source` takes `dialect=` like the native compile and adds the same `DialectConfig.cobc_flags()` (an `arith = "COMPAT"` drops the default `-fno-arithmetic-osvs`). Before, the container compile ignored `[mock.dialect]`, so EBCDIC collating held only on a native GnuCOBOL.
 
 CodeRabbit on PR 140 (2026-12-09): `expand_host_structures` writes nested groups out to their elementary items and finds the INTO list with literals masked. A RECEIVE's AIDS list marks a cancelled key `-PF10`: no label and no ANYKEY fallback. HANDLE AID on the wire adds labelled keys and removes bare (cancelled) ones. SEND MAP paints the whole field length (DATAONLY over another map leaves blanks after shorter text).
+
+CodeRabbit on PR 140, second review (2026-12-09): `expand_host_structures` treats a member as VARCHAR when its bare or group-qualified name is a declared VARCHAR (nested groups).

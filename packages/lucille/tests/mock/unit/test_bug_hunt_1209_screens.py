@@ -134,11 +134,13 @@ AID_PROGRAM = """\
        WORKING-STORAGE SECTION.
        01  SIGNI   PIC X(20).
        01  WS-R    PIC S9(8) COMP.
+       01  WS-RESP PIC X(20).
        PROCEDURE DIVISION.
        MAIN-PARA.
            EXEC CICS HANDLE AID ANYKEY(OTHER-PARA) PF10 END-EXEC.
            EXEC CICS RECEIVE MAP('SIGN') INTO(SIGNI) END-EXEC.
            EXEC CICS RECEIVE MAP('SIGN') INTO(SIGNI) RESP(WS-R) END-EXEC.
+           EXEC CICS RECEIVE MAP('SIGN') INTO(WS-RESP) END-EXEC.
            EXEC CICS RETURN END-EXEC.
        OTHER-PARA.
            EXEC CICS RETURN END-EXEC.
@@ -161,12 +163,14 @@ def test_a_key_cancelled_under_anykey_stays_listed_with_no_label() -> None:
     )
 
     program = _aid_program()
-    receive, with_resp = _procedure_cics_statements(program)[1:3]
+    receive, with_resp, resp_named = _procedure_cics_statements(program)[1:4]
     state = aid_states(program)[id(receive)]
     assert state == {"ANYKEY": "OTHER-PARA", "PF10": ""}
     # the AID label is a place the RECEIVE can jump to (reachability)
     assert handler_labels(program, receive, frozenset()) == {"OTHER-PARA"}
     assert handler_labels(program, with_resp, frozenset()) == set()
+    # INTO(WS-RESP) is a data name, not the RESP option
+    assert handler_labels(program, resp_named, frozenset()) == {"OTHER-PARA"}
 
 
 def test_a_cancelled_key_is_sent_marked_and_has_no_go_to() -> None:

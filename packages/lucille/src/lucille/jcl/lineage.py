@@ -1075,6 +1075,9 @@ class JobStream:
     #: Ids of the INCLUDE members found (JOB-less files a job includes);
     #: last, so positional constructor calls keep their meaning.
     includes: list[str] = field(default_factory=list)
+    #: Deck job key (``FILE#JOB``) -> the file it came from, for each job
+    #: of a multi-job deck (a ``#`` in a file name alone marks none).
+    deck_jobs: dict[str, str] = field(default_factory=dict)
 
     def lineage(self) -> LineageReport:
         """:func:`build_lineage` over :attr:`jobs`."""
@@ -1203,23 +1206,37 @@ def _deck_jobs(
 ) -> dict[str, Job]:
     """Each job of the multi-job deck *path*, keyed ``FILE#JOBNAME`` (a
     second job of the same name gets ``#2``...); a job that does not parse
-    is an error under its own key."""
-    from .deck import deck_parts
+    is an error under its own key. Parsed as :func:`~lucille.jcl.deck.
+    parse_deck` does: a PROC coded before the first JOB serves every job
+    (a job's own PROC of that name wins)."""
+    from .deck import JOB_CARD, parse_deck
+    from .utils import _read_file_with_fallback
 
     found: dict[str, Job] = {}
-    for offset, name, text in deck_parts(path) or []:
-        key = f"{job_id}#{name or offset + 1}"
+    try:
+        text = _read_file_with_fallback(path)
+    except (OSError, UnicodeError, ValueError):
+        return found
+    entries = parse_deck(
+        text,
+        proc_base_path=proc_base_path,
+        enable_external_procs=proc_base_path is not None,
+        include_loader=includes,
+    )
+    if len(entries) <= 1:
+        return found
+    for entry in entries:
+        match = JOB_CARD.search(entry.text)
+        name = (match.group(1) or "") if match else ""
+        key = f"{job_id}#{name or entry.offset + 1}"
         if key in found or key in stream.errors:
-            key = f"{key}@{offset + 1}"
-        try:
-            found[key] = parse_jcl(
-                text,
-                proc_base_path=proc_base_path,
-                enable_external_procs=proc_base_path is not None,
-                include_loader=includes,
-            )
-        except (JCLParseError, ValueError) as exc:
-            stream.errors[key] = _first_line(str(exc))
+            key = f"{key}@{entry.offset + 1}"
+        stream.deck_jobs[key] = job_id
+        if entry.job is not None:
+            found[key] = entry.job
+        else:
+            message = entry.errors[0].message if entry.errors else "does not parse"
+            stream.errors[key] = _first_line(message)
     return found
 
 

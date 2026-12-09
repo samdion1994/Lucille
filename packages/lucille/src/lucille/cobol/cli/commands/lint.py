@@ -760,16 +760,26 @@ def _discover_copybook_path(args: argparse.Namespace) -> None:
     nearest the named programs come first."""
     if getattr(args, "copybook_path", None) or not hasattr(args, "copybook_path"):
         return
-    # nearest first: the named programs' own folders (in the order named),
-    # then the current folder and its subfolders, so a program takes the
-    # copybook beside it over another application's namesake
+    found = _conventional_folders(getattr(args, "files", None) or [])
+    if found:
+        args.copybook_path = found
+        # each file of a multi-file run puts its own folders first again
+        # (`_lint_one_isolated`): another input must not change its copybooks
+        args.copybook_discovered = True
+
+
+def _conventional_folders(files: list[str]) -> list[str]:
+    """The conventional copybook folders for *files*, nearest first: the
+    programs' own folders (in the order named), then the current folder and
+    its subfolders, so a program takes the copybook beside it over another
+    application's namesake."""
     bases: list[Path] = []
-    for name in getattr(args, "files", None) or []:
+    for name in files:
         folder = Path(name).resolve().parent
         bases += [folder, folder.parent]
     cwd = Path.cwd()
     bases += [cwd, *sorted(p for p in cwd.iterdir() if _plain_dir(p))]
-    found = list(
+    return list(
         dict.fromkeys(
             str(base / name)
             for base in bases
@@ -777,8 +787,15 @@ def _discover_copybook_path(args: argparse.Namespace) -> None:
             if _plain_dir(base / name)
         )
     )
-    if found:
-        args.copybook_path = found
+
+
+def _own_copybook_order(args: argparse.Namespace, path: str) -> list[str]:
+    """*args*' copybook folders for linting *path*: discovered ones with
+    *path*'s own first; a given or configured list unchanged."""
+    given = list(getattr(args, "copybook_path", None) or [])
+    if not getattr(args, "copybook_discovered", False):
+        return given
+    return list(dict.fromkeys([*_conventional_folders([path]), *given]))
 
 
 def _plain_dir(path: Path) -> bool:
@@ -956,6 +973,7 @@ def _lint_one_isolated(
         return None, None, oversize
     one = argparse.Namespace(**vars(args))
     one.file = path
+    one.copybook_path = _own_copybook_order(args, path)
     one.profile = False
     one.profile_top_n = _DEFAULT_PROFILE_TOP_N
     one.profile_output = None

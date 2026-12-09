@@ -177,3 +177,32 @@ def test_declared_verb_word_stays_a_verb_in_the_next_program() -> None:
     commits = [t.type for t in tokens if t.value.upper() == "COMMIT"]
     assert commits[:2] == [TokenType.IDENTIFIER, TokenType.IDENTIFIER]
     assert commits[2] == TokenType.COMMIT
+
+
+def test_global_verb_word_reaches_a_contained_program_only() -> None:
+    """CodeRabbit on PR 140 (second review): a GLOBAL record's ``CHAIN``
+    stays a data name in a contained program, not in a sibling of the
+    outer program; a non-GLOBAL one does not reach the contained one."""
+    from lucille.cobol.lexer import TokenType, tokenize_cobol
+
+    source = (
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. OUTER.\n"
+        "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
+        "       01 G GLOBAL.\n          05 CHAIN PIC X.\n"
+        "       01 L.\n          05 COMMIT PIC X.\n"
+        "       PROCEDURE DIVISION.\n           GOBACK.\n"
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. INNER.\n"
+        "       PROCEDURE DIVISION.\n           MOVE 'A' TO CHAIN\n"
+        "           COMMIT.\n           GOBACK.\n       END PROGRAM INNER.\n"
+        "       END PROGRAM OUTER.\n"
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. OTHER.\n"
+        "       PROCEDURE DIVISION.\n           CHAIN 'X'.\n"
+        "           GOBACK.\n       END PROGRAM OTHER.\n"
+    )
+    tokens = tokenize_cobol(source)
+    chains = [t.type for t in tokens if t.value.upper() == "CHAIN"]
+    assert chains == [TokenType.IDENTIFIER, TokenType.IDENTIFIER, TokenType.CHAIN]
+    commits = [t.type for t in tokens if t.value.upper() == "COMMIT"]
+    assert commits == [TokenType.IDENTIFIER, TokenType.COMMIT]
+    inner = parse_cobol(source, error_recovery=ErrorRecoveryMode.COLLECT_ALL)
+    assert not [e for e in inner.errors if "MOVE" in str(e)]

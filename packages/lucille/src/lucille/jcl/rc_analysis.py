@@ -799,7 +799,7 @@ _AND = re.compile(r"\s*(?:&|\bAND\b)\s*")
 #: would change what it negates, so such a condition is not classified.
 _GROUP_NOT = re.compile(r"(?:\u00ac|\bNOT\b|!)\s*\(")
 #: The step a ``RUN`` term names (``S1.RUN``, ``S1.P1.RUN``).
-_RUN_STEP = re.compile(r"([\w#@$]+)(?:\.[\w#@$]+)?\.RUN\b")
+_RUN_STEP = re.compile(r"([\w#@$]+(?:\.[\w#@$]+)?)\.RUN\b")
 _OR = re.compile(r"\s*(?:\||\bOR\b)\s*")
 
 
@@ -825,7 +825,15 @@ def _run_term_known(term: str, clean: frozenset[str] | None) -> bool:
     if clean is None or "RUN" not in term:
         return True
     match = _RUN_STEP.search(term)
-    return match is None or match.group(1) in clean
+    return match is None or _is_clean(match.group(1), clean)
+
+
+def _is_clean(step: str, clean: frozenset[str]) -> bool:
+    """Whether the step a test names (``S1``, or ``P.S1`` for a PROC step
+    as explosion names it) is sure to run: its full name, or the job step
+    that runs its PROC."""
+    step = step.upper()
+    return step in clean or step.split(".")[0] in clean
 
 
 def _condition_kind(condition: str, clean: frozenset[str] | None = None) -> str:
@@ -867,7 +875,7 @@ def _cond_failure_only(step: Step, clean: frozenset[str] = frozenset()) -> bool:
     if any(str(flag).upper() == "ONLY" for flag in flags):
         return True
     for test in tests:
-        if len(test) == 3 and str(test[2]).upper().split(".")[0] not in clean:
+        if len(test) == 3 and not _is_clean(str(test[2]), clean):
             continue
         if len(test) in (2, 3) and test[0].isdigit():
             op = _COND_OPS.get(test[1].upper())

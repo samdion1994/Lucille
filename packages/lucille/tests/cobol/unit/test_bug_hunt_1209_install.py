@@ -188,3 +188,37 @@ def test_quoted_thru_range_is_text_and_wide_decimals_are_exact() -> None:
         "9999999999999999999999999999.99",
     ]
     assert len(wide) > 2
+
+
+def test_quoted_thru_range_is_never_exhaustive() -> None:
+    """CodeRabbit on PR 140 (second review): ``'09' THRU '11'`` lists its
+    end points only, so ``IF NOT`` over it must not exclude just those."""
+    from lucille.cobol.layout.fields import condition_values_exhaustive
+
+    assert expand_condition_values(["'09'", "THROUGH:'11'"]) == ["09", "11"]
+    assert not condition_values_exhaustive(["'09'", "THROUGH:'11'"], 0)
+    assert not condition_values_exhaustive(["'AA'", "THROUGH:'AD'"], 0)
+    assert condition_values_exhaustive(["9", "THROUGH:11"], 0)
+
+
+def test_each_linted_file_puts_its_own_copybook_folder_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (second review): in ``lint zzz/cbl/Q.cbl
+    aaa/cbl/P.cbl`` P still takes aaa/cpy first; a given list is kept."""
+    from lucille.cobol.cli.commands.lint import _own_copybook_order
+
+    for app in ("aaa", "zzz"):
+        (tmp_path / app / "cbl").mkdir(parents=True)
+        (tmp_path / app / "cpy").mkdir()
+    monkeypatch.chdir(tmp_path)
+    args = argparse.Namespace(
+        copybook_path=[], files=["zzz/cbl/Q.cbl", "aaa/cbl/P.cbl"]
+    )
+    _discover_copybook_path(args)
+    assert args.copybook_path[0] == str(tmp_path / "zzz" / "cpy")
+    order = _own_copybook_order(args, "aaa/cbl/P.cbl")
+    assert order[0] == str(tmp_path / "aaa" / "cpy")
+    assert sorted(order) == sorted(args.copybook_path)
+    given = argparse.Namespace(copybook_path=["zzz/cpy", "aaa/cpy"])
+    assert _own_copybook_order(given, "aaa/cbl/P.cbl") == ["zzz/cpy", "aaa/cpy"]

@@ -7,6 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from lucille.mock.analysis.assertion_labels import summarize_assertion_quality
 from lucille.mock.analysis.dependencies import _file_real_reason
 from lucille.mock.analysis.io_copy import DataLayout, into_move
@@ -52,6 +54,14 @@ def test_nested_host_structure_is_written_out_to_its_elementary_items() -> None:
     assert expand_host_structures(sql, groups, {}) == (
         "SELECT ID, STREET, CITY INTO :DCLCUST.CUST-ID, :CUST-ADDR.STREET, "
         ":CUST-ADDR.CITY FROM CUST"
+    )
+
+
+def test_a_nested_varchar_stays_one_host_variable() -> None:
+    groups = {"DCLCUST": ("CUST-ID", "CUST-NAME"), "CUST-NAME": ("LEN", "TEXT")}
+    sql = "SELECT ID, NAME INTO :DCLCUST FROM CUST"
+    assert expand_host_structures(sql, groups, {}, {"DCLCUST.CUST-NAME": 1}) == (
+        "SELECT ID, NAME INTO :DCLCUST.CUST-ID, :DCLCUST.CUST-NAME FROM CUST"
     )
 
 
@@ -118,6 +128,13 @@ def test_read_into_mock_fills_the_record_too() -> None:
     assert into_move(statement, layout, reads) == "MOVE IN-REC TO WS-IN"
     fills = ['MOVE "K1" TO WS-IN-KEY']
     assert into_move(statement, layout, fills) == "MOVE WS-IN TO IN-REC"
+    # a statement inside an IF, or before ON SIZE ERROR, counts too
+    inside = ['IF WS-FLAG = 1 MOVE "K1" TO WS-IN-KEY END-IF']
+    assert into_move(statement, layout, inside) == "MOVE WS-IN TO IN-REC"
+    size = ["ADD 1 TO WS-IN-KEY ON SIZE ERROR MOVE 0 TO WS-ERR"]
+    assert into_move(statement, layout, size) == "MOVE WS-IN TO IN-REC"
+    only_reads = ["IF WS-IN-KEY = 1 DISPLAY WS-IN-KEY END-IF"]
+    assert into_move(statement, layout, only_reads) == "MOVE IN-REC TO WS-IN"
 
 
 def test_profile_paths_are_relative_to_the_profile(tmp_path: Path) -> None:
@@ -425,3 +442,40 @@ def test_a_default_mock_overridden_by_use_real_file_is_not_unmatched(
     cut.write_text(OVERRIDE_CUT)
     checked = run_static_checks(program, cut, None)
     assert not [p for p in checked.problems if "UNMATCHED_MOCK" in p], checked.problems
+
+
+def test_every_default_for_a_real_file_is_dropped() -> None:
+    from lucille.mock.engine.checks import _drop_shared_mocks
+
+    seen = SimpleNamespace(file_key="IN-FILE")
+    hidden = SimpleNamespace(file_key="IN-REC")
+    other = SimpleNamespace(file_key="OUT-FILE")
+    suite = SimpleNamespace(
+        before_each_mocks=[seen, hidden, other],
+        before_all_mocks=[],
+        overridden_defaults=set(),
+    )
+    case = SimpleNamespace(mocks=[seen, hidden, other])
+    assert _drop_shared_mocks(suite, case, [seen], {"IN-FILE", "IN-REC"}) == []
+    assert case.mocks == [other]
+    assert suite.overridden_defaults == {id(seen), id(hidden)}
+
+
+def test_a_short_read_into_layout_keeps_the_files_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.mock.jobstream import linked_inputs
+
+    layout = SimpleNamespace(dataset="APP.DATEPARM", length=21, lrecl=80)
+    plan = SimpleNamespace(links=[], layouts=[layout])
+    monkeypatch.setattr(linked_inputs, "_scan_plan", lambda root: plan)
+    seen: dict[str, int] = {}
+
+    def subset(inputs, links, lrecls, limit, **kw):  # noqa: ANN001, ANN003, ANN202
+        seen.update(lrecls)
+        return {}
+
+    monkeypatch.setattr(linked_inputs, "subset_linked_inputs", subset)
+    app = SimpleNamespace(root=tmp_path, inputs=[], notes=[])
+    linked_inputs.apply_real_subset(app, tmp_path, 5)
+    assert seen == {"APP.DATEPARM": 80}

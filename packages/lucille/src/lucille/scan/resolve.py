@@ -223,6 +223,7 @@ def resolve_connection(
     index: Index,
     source_path: str | None = None,
     language: str | None = None,
+    copybook_order: tuple[str, ...] = (),
 ) -> None:
     """Set *conn*'s resolution (and target path) unless already decided.
 
@@ -234,6 +235,10 @@ def resolve_connection(
     says how the first was chosen. Without *source_path* the first by path
     wins. A table name only a DDL view defines makes the row a ``uses_view``.
     *language* is the source's: it decides which copybooks a COPY can reach.
+    *copybook_order* is the project config's ``copybook_path`` (folders
+    relative to the checkout): when set, a COPY takes the member of the
+    first of them that has one, then the first other folder by path, as
+    the stored fields do (``lucille.scan.results.fill``).
     """
     if conn.resolution is not None:
         return
@@ -245,6 +250,11 @@ def resolve_connection(
         if len(candidates) > 1 and source_path is not None:
             candidates, choice = nearest_files(source_path, candidates)
             conn.detail["candidate_choice"] = choice
+            if copybook_order and conn.target_kind == "copybook":
+                configured = _configured_first(candidates, copybook_order)
+                if configured[0] != candidates[0]:
+                    conn.detail["candidate_choice"] = "configured"
+                candidates = configured
             library = (
                 conn.detail.get("library") if conn.target_kind == "copybook" else None
             )
@@ -264,6 +274,18 @@ def resolve_connection(
     conn.resolution = _fallback(conn)
 
 
+def _configured_first(candidates: list[str], order: tuple[str, ...]) -> list[str]:
+    """*candidates* as the COPY expander searches them under a configured
+    ``copybook_path`` *order*: its folders first, in their order, then the
+    other folders by path."""
+
+    def key(path: str) -> tuple[int, str]:
+        folder = path.rpartition("/")[0]
+        return (order.index(folder) if folder in order else len(order), folder)
+
+    return sorted(candidates, key=key)
+
+
 def _in_library(candidates: list[str], library: object) -> list[str]:
     """The *candidates* whose own folder is named like *library*: the
     preprocessor finds ``COPY X OF LIB`` in a search folder named LIB or in
@@ -276,8 +298,10 @@ def _in_library(candidates: list[str], library: object) -> list[str]:
     ]
 
 
-def resolve(files: list[ScannedFile]) -> None:
-    """Resolve every connection of *files* against *files*."""
+def resolve(files: list[ScannedFile], copybook_order: Iterable[str] = ()) -> None:
+    """Resolve every connection of *files* against *files* (*copybook_order*:
+    see :func:`resolve_connection`)."""
+    order = tuple(copybook_order)
     index = build_index(files)
     for scanned in files:
         nested = set(scanned.defines.get(NESTED_PROGRAM, ()))
@@ -291,7 +315,7 @@ def resolve(files: list[ScannedFile]) -> None:
                     conn.detail["candidates"] = [scanned.path, *others]
                     conn.detail["candidate_choice"] = SAME_FILE
                 continue
-            resolve_connection(conn, index, scanned.path, scanned.language)
+            resolve_connection(conn, index, scanned.path, scanned.language, order)
         if any(c.detail.get(SPECULATIVE) for c in scanned.connections):
             scanned.connections = [
                 c

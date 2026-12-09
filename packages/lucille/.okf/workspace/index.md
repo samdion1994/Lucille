@@ -479,3 +479,5 @@ The Impact view (`ui/96-crud-impact.js`) walks a job or PROC to the data its pro
 - `lu testdata` takes the record length from the FD.
 
 CodeRabbit on PR 140 (2026-12-09): `lu ask` hook: a path-valued member (`src/TEST.cbl`) is checked by its name; the hook output (preamble, separators and the closing note included) stays within HOOK_MAX_CHARS, an oversized first result is cut at a line, and the JCL lineage path is capped too. Floorplan CRUD maps OPEN modes, COBOL and PL/I verbs explicitly (no verb read as letters) and keeps SORT/MERGE GIVING (C) and USING (R) beside I/O statements; saved dismissals keep `file_counts`.
+
+CodeRabbit on PR 140, second review (2026-12-09): `lu ask` keeps DISP=(OLD|SHR,DELETE) inputs in `read_datasets`; only (MOD,DELETE) is the clean-up idiom. The hook cut (`_cut_to`) is one pass over line lengths. Floorplan `/api/dismissed` accepts up to 4 MB (`_LIMITS`), room for a full `file_counts` map.

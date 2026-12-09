@@ -101,6 +101,9 @@ _LIMITS = {
     "/api/mockdata": 5_000,
     "/api/mock/dependencies": 5_000,
     "/api/mock/generate": 20_000,
+    # a dismissal carries its issue's whole file_counts map (up to 20,000
+    # files, `_clean_file_counts`): about 135 KB for 2,000 files
+    "/api/dismissed": 4_000_000,
 }
 #: How long, and how much, the server reads of what a client still sends
 #: before it closes the connection.
@@ -1019,7 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(self.server.map.flows(self.command, body))
 
     def dismissed(self) -> None:
-        body = self._body(100_000) if self.command != "GET" else {}
+        body = self._body(_LIMITS["/api/dismissed"]) if self.command != "GET" else {}
         if body is None:
             return
         result = self.server.map.dismissed(self.command, body)

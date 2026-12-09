@@ -86,3 +86,11 @@ def test_nothing_ran_names_the_real_reason() -> None:
         ["failed"], ["in both runs: STEP1: PROC MISSING not found"]
     )
     assert "PROC MISSING not found" in gaps and "--json" in gaps
+
+
+def test_nothing_ran_keeps_the_gaps_beside_the_toolchain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_diff, "_toolchain_reason", lambda: "no GnuCOBOL found")
+    problem = app_diff._nothing_ran(["gap"], ["in both runs: PROC MISSING not found"])
+    assert "no GnuCOBOL found" in problem and "PROC MISSING not found" in problem

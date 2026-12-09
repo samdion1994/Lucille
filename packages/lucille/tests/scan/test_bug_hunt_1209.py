@@ -195,6 +195,21 @@ def test_deck_preamble_proc_serves_every_job_in_scan_and_deps(tmp_path: Path) ->
     assert all("PROCPGM" in str(e) for e in entries), entries
 
 
+def test_deck_preamble_survives_a_recovered_statement() -> None:
+    """CodeRabbit on PR 140 (second review): jobs that each need a rejected
+    statement skipped still expand the preamble PROC."""
+    from lucille.scan.jcl import extract_job
+
+    bad = "//BAD      EXEC\n"
+    deck = _PREAMBLE_DECK.replace(
+        "//S1       EXEC MYPROC\n", "//S1       EXEC MYPROC\n" + bad
+    )
+    out = extract_job(deck, "D.jcl", "D", {})
+    sources = {c.source_name for c in out.connections if c.target_name == "PROCPGM"}
+    assert sources == {"JA", "JB"}
+    assert out.warning and "skipped" in out.warning
+
+
 def test_two_jobs_running_their_own_copies_are_listed_once_each(
     tmp_path: Path,
 ) -> None:
@@ -357,6 +372,12 @@ def test_configured_copybook_path_wins_over_a_found_folder(tmp_path: Path) -> No
     db = _scan(root)
     sql = "SELECT length FROM data_items WHERE qualified_name = 'REC-A'"
     assert _rows(db, sql) == [(5,)]
+    # CodeRabbit (second review): the includes edge names the same member.
+    edge = (
+        "SELECT f.path FROM connections c JOIN files f ON f.id = c.target_file_id"
+        " WHERE c.type = 'includes'"
+    )
+    assert _rows(db, edge) == [("cpy/REC.cpy",)]
 
 
 def test_bad_wrappers_table_keeps_the_cobol_settings(tmp_path: Path) -> None:
@@ -380,3 +401,39 @@ def test_bad_wrappers_table_keeps_the_cobol_settings(tmp_path: Path) -> None:
     assert scan_cli.main([str(root), "--db", str(db), "--no-progress"]) == 1
     calls = _rows(db, "SELECT target_name FROM connections WHERE type='calls'")
     assert calls == [("PRODPGM",)]
+
+
+def _external_includes(tmp_path: Path, dirs: list[str], copy: str) -> str:
+    root = tmp_path / "checkout"
+    (root / "src").mkdir(parents=True)
+    listed = ", ".join(f'"../{d}"' for d in dirs)
+    (root / "lucille.toml").write_text(f"[cobol.project]\ncopybook_path = [{listed}]\n")
+    (root / "src" / "P.cbl").write_text(_COPY_PROGRAM.format(copy=copy))
+    db = _scan(root, results=False)
+    (row,) = _rows(
+        db, "SELECT resolution, detail_json FROM connections WHERE type='includes'"
+    )
+    assert row[0] == "external", row
+    return str(row[1])
+
+
+def test_copy_of_library_falls_back_to_a_plain_external_member(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit on PR 140 (second review): ``COPY REC OF LIBB`` with only
+    ``shared/REC.cpy`` is external, as the COPY expander finds it."""
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "REC.cpy").write_text("       01  REC PIC X(4).\n")
+    detail = _external_includes(tmp_path, ["shared"], "COPY REC OF LIBB.")
+    assert "REC.cpy" in detail
+
+
+def test_external_folder_named_like_the_library_wins(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140 (second review): a configured folder named LIBB
+    is searched before a LIBB subfolder of an earlier folder for
+    ``COPY REC OF LIBB``, as the COPY expander does."""
+    for folder in ("first/LIBB", "LIBB"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "REC.cpy").write_text("       01  REC PIC X(4).\n")
+    detail = _external_includes(tmp_path, ["first", "LIBB"], "COPY REC OF LIBB.")
+    assert "first" not in detail

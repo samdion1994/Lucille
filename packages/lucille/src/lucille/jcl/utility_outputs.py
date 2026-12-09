@@ -128,10 +128,15 @@ def _outfil_operands(text: str) -> str:
     are left out (a ``FNAMES=`` in a remark names no output)."""
     from .program_profiles._control import parse_control_statements
 
-    statements = parse_control_statements(
-        _blank_literals_and_comments(text), _DFSORT_OPERATIONS
+    # parsed as coded: the card columns and the column-72 continuation stay
+    # where they are (the parser keeps quoted text together itself); the
+    # literals are blanked in the operands found
+    statements = parse_control_statements(text, _DFSORT_OPERATIONS)
+    return "\n".join(
+        _blank_literals_and_comments(s.operands)
+        for s in statements
+        if s.operation == "OUTFIL"
     )
-    return "\n".join(s.operands for s in statements if s.operation == "OUTFIL")
 
 
 def _tool_using_outputs(step: Any) -> set[str]:

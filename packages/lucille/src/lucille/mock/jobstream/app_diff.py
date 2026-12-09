@@ -644,10 +644,13 @@ def _nothing_ran(steps: list[str] | None = None, gaps: list[str] | None = None) 
     if all(status == "bypassed" for status in steps):
         return lead + ": every step was bypassed (COND / IF) in both runs"
     why = _toolchain_reason() if "gap" in steps else None
+    shown = "; ".join((gaps or [])[:3]) + ("; ..." if len(gaps or []) > 3 else "")
+    if why and shown:
+        # both: a missing PROC stays a gap once the toolchain is fixed
+        return f"{lead}: {why}. Gaps: {shown} (--json lists every gap)"
     if why:
         return f"{lead}: {why}"
-    if gaps:
-        shown = "; ".join(gaps[:3]) + ("; ..." if len(gaps) > 3 else "")
+    if shown:
         return f"{lead}: {shown} (--json lists every gap)"
     return lead + " (every step failed in both runs; --json lists the gaps)"
 

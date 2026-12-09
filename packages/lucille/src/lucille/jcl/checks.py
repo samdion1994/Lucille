@@ -329,13 +329,15 @@ def _lint_stream_decks(
     errors: dict[str, str],
     config: LintConfig,
     proc_base_path: ProcBasePath,
+    decks: dict[str, str],
 ) -> list[FileReport]:
     """One report per multi-job deck of a directory: each job linted with
     its own text, lines counted in the file, the file's own directives
-    applied (*jobs* / *errors*: the stream's ``FILE#JOB`` entries)."""
+    applied (*jobs* / *errors*: the stream's ``FILE#JOB`` entries; *decks*:
+    each entry's file)."""
     by_file: dict[str, list[ValidationError]] = {}
     for key in [*jobs, *errors]:
-        by_file.setdefault(key.split("#", 1)[0], [])
+        by_file.setdefault(decks[key], [])
     for file_id, findings in by_file.items():
         for key, (offset, text) in _deck_chunks(directory, file_id).items():
             if key in jobs:
@@ -394,12 +396,14 @@ def _lint_directory(
         extensions=extensions,
     )
     # a multi-job deck's jobs are keyed FILE#JOB: linted with their own text
+    decks = stream.deck_jobs
     reports = _lint_stream_decks(
         directory,
-        {k: j for k, j in stream.jobs.items() if "#" in k},
-        {k: m for k, m in stream.errors.items() if "#" in k},
+        {k: j for k, j in stream.jobs.items() if k in decks},
+        {k: m for k, m in stream.errors.items() if k in decks},
         config,
         proc_base_path,
+        decks,
     )
     reports += [
         _lint_one(
@@ -410,13 +414,13 @@ def _lint_directory(
             proc_base_path=proc_base_path,
         )
         for job_id, job in stream.jobs.items()
-        if "#" not in job_id
+        if job_id not in decks
     ]
     reports += [
         _lint_member(directory / member_id, config) for member_id in stream.procedures
     ]
     for job_id, message in stream.errors.items():
-        if "#" in job_id:
+        if job_id in decks:
             continue
         failure = _parse_failure(ValueError(message))
         reports.append(FileReport(_uri(directory / job_id), [failure]))

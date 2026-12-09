@@ -613,10 +613,18 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
 
 def _deck_preamble(text: str) -> list[jcl_api.Procedure]:
     """The in-stream PROCs coded before a deck's first JOB card, which every
-    job of the deck may call (:func:`lucille.jcl.api.parse_deck`'s rule)."""
+    job of the deck may call (:func:`lucille.jcl.api.parse_deck`'s rule).
+    Read past the statements the parser rejects, as :func:`_parse` reads
+    each job: a job needing that recovery still gets the preamble."""
+    from lucille.core.recovery import ErrorRecoveryMode
+
     found: dict[str, jcl_api.Procedure] = {}
     try:
-        parts = jcl_api.parse_deck(text)
+        parts = jcl_api.parse_deck(
+            text,
+            error_recovery=ErrorRecoveryMode.COLLECT_ALL,
+            enable_external_procs=False,
+        )
     except (jcl_api.JCLParseError, ValueError):
         logger.debug("deck preamble not read", exc_info=True)
         return []

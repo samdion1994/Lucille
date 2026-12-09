@@ -802,6 +802,10 @@ def _blank_symbols(dsn: str, gone: frozenset[str]) -> str:
     return _DSN_SYMBOL.sub(blank, dsn)
 
 
+#: A symbol left in a dataset name, with its delimiting period.
+_KEPT_SYMBOL = re.compile(r"&[A-Z@#$][A-Z0-9@#$]*\.?", re.IGNORECASE)
+
+
 def _undefined_symbol_findings(job: Job) -> list[_ValidationError]:
     """A WARNING for each symbol a job step's dataset name uses that no
     ``SET`` defines and that is not a system symbol: z/OS stops the job
@@ -836,7 +840,9 @@ def _undefined_symbol_findings(job: Job) -> list[_ValidationError]:
                 if dd.coded_dataset_name and isinstance(dd.dataset_name, str)
                 else _blank_symbols(dsn, frozenset(missing))
             )
-            base = blanked.split("(", 1)[0]
+            # a symbol still in the name (a system one, &SYSUID..) stands for
+            # a value: its delimiting period makes no empty qualifier
+            base = _KEPT_SYMBOL.sub("X", blanked.split("(", 1)[0])
             empty = base.startswith(".") or base.endswith(".") or ".." in base
             names = ", ".join(f"&{name}" for name in dict.fromkeys(missing))
             out.append(

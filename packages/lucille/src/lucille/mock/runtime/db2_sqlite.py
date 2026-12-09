@@ -226,10 +226,12 @@ def _elementary_items(
     depth: int = 0,
 ) -> list[tuple[str, str]]:
     """(parent, item) for each elementary item of *group*, subgroups
-    written out in order (a VARCHAR stays one item)."""
+    written out in order (a VARCHAR stays one item, named bare or as
+    ``GROUP.ITEM`` as `data_layout` records a nested one)."""
     leaves: list[tuple[str, str]] = []
     for member in groups.get(group, ()):
-        if member in groups and member not in varchars and depth < 16:
+        varchar = member in varchars or f"{group}.{member}" in varchars
+        if member in groups and not varchar and depth < 16:
             leaves += _elementary_items(member, groups, varchars, depth + 1)
         else:
             leaves.append((group, member))
