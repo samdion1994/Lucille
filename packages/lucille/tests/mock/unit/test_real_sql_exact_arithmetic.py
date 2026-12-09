@@ -370,7 +370,8 @@ def test_text_in_a_literal_is_not_arithmetic() -> None:
         "UPDATE T SET NOTE = 'A - B * C', N = N + :STEP WHERE K = 'x+y'"
     )
     assert translated.sql == (
-        "UPDATE T SET NOTE = 'A - B * C', N = __LU_ADD(N, ?) WHERE K = 'x+y'"
+        "UPDATE T SET NOTE = 'A - B * C', N = __LU_ADD(N, ?) "
+        "WHERE K = 'x+y' COLLATE EBCDIC"
     )
     assert translated.in_vars == (("STEP", None),)
 

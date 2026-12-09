@@ -3090,3 +3090,14 @@ programs have their DL/I CALLs answered by the session.
 CodeRabbit on PR 140 (2026-12-09): `lu mock run`: SELECT OPTIONAL is looked for in the declaring USE REAL CALL program and matched to the whole COBOL name. `lu mock app`: the probes folder beside the inputs is left out of discovery. `app diff`: an unknown --order job is a usage error on the full-map path too; "nothing ran" says when every step was bypassed, names the toolchain only when a step could not run, and lists the gaps. `[wrappers.*]` with the no-SSA layout (1,2,3) is a DL/I wrapper for the mock.
 
 CodeRabbit on PR 140, second review (2026-12-09): `app diff` "nothing ran" names the toolchain reason and still lists the gaps. `apply_real_subset` sizes records by `max(length, lrecl)`, so a short READ INTO record keeps its full LRECL.
+
+## 2026-12-09 second bug hunt
+
+- `lu mock run` stages a VB (RECORD VARYING) FROM file through
+  `_stage_fixture` (GnuCOBOL record headers; [splicer](splicer.md)).
+- `lu mock generate` passes `MockConfig.dli_orders` (DL/I wrappers with their
+  own argument order, `project.config._dli_orders`) to `ProgramContext`.
+- `lu mock job`: a step reading `G.H(0)` / `G.H(-n)` after a step of the
+  same job wrote `G.H(+1)` reads the job-start generation
+  (`JobRun.gdg_previous`, kept by `_keep_previous_generation`, read through
+  `previous_generation`), as z/OS fixes relative numbers at job start.

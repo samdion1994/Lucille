@@ -2116,3 +2116,15 @@ a numeric option written back by DELETE.
 2026-12-09 (bug hunt 1209): a CICS site carries its ignored codes and HANDLE AID labels to the wire (`cics_wire._command_text`, `_aid_go_lines`, `INTOLEN` for GET CONTAINER); a non-OPTIONAL real file with no FROM starts as an empty file (`real_files.EMPTY_FIXTURE`), so OPEN EXTEND works.
 
 CodeRabbit on PR 140 (2026-12-09): `real_cics_site_lines` sends a key cancelled under ANYKEY as `-KEY` in AIDS and writes no WHEN for it.
+
+## Variable-length (VB) real files (2026-12-09)
+
+GnuCOBOL keeps a `RECORD VARYING` sequential file with a 4-byte header per
+record (COB_VARSEQ_FORMAT 0: 2-byte big-endian data length, two NULs).
+`real_files.to_gnucobol_variable` writes a FROM file in that form (the run
+command's `_stage_fixture`); the input may be RDW records (each length
+counting its 4-byte RDW, as a VB dataset is transferred), one record per
+line, or fixed records of the longest length (`variable_records`). A
+snapshot is turned into RDW records (`from_gnucobol_variable`) before SAVE
+FILE writes it or EXPECT FILE compares it record by record, the golden file
+read the same three ways.

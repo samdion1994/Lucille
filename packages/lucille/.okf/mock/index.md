@@ -208,3 +208,12 @@ CodeRabbit on PR 140 (2026-12-09): A BEFORE-EACH/BEFORE-ALL MOCK that a case's U
 CodeRabbit on PR 140, second review (2026-12-09): `_drop_shared_mocks` also drops shared case mocks named by the case's USE REAL FILE (`names`), so every overridden default is recorded.
 
 CodeRabbit on PR 140, third review (2026-12-09): `_drop_shared_mocks` drops extra defaults by name only for file operations (`FILE_OP_CATEGORIES`): a `CALL "IN-FILE"` default stays.
+
+## Real files: SORT work files and VB files (2026-12-09)
+
+`engine.checks.expand_real_files` accepts an SD as a real file (the SORT,
+RELEASE and RETURN run as written; see [analysis](analysis.md)), and marks
+a sequential file declared `RECORD VARYING` / `RECORD CONTAINS m TO n`
+(m below n, not LINE SEQUENTIAL) `FileLayout.variable` (`_is_variable`), so
+its FROM data and snapshots go through GnuCOBOL's record headers
+([splicer](splicer.md)).

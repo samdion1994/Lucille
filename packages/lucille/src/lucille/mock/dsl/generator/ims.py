@@ -83,6 +83,41 @@ def dli_interfaces(context: ProgramContext | None) -> frozenset[str]:
     return context.dli_interfaces if context is not None else _DLI_CALL_INTERFACES
 
 
+def dli_call_names(site: BoundarySite, context: ProgramContext | None) -> list[str]:
+    """The USING names of a DL/I call in CBLTDLI's order (function, PCB,
+    I/O area, SSAs...): a `[wrappers.NAME]` with its own `*_arg` positions
+    is read through them, and its fixed `function` stands as a literal."""
+    using = list(getattr(site.statement, "using_parameters", None) or [])
+    names = [str(getattr(param, "name", "") or "") for param in using]
+    key = site.keys[0].upper() if site.keys else ""
+    order = context.dli_orders.get(key) if context is not None else None
+    if order is None:
+        return names
+    function_arg, pcb_arg, io_arg, ssa_arg, fixed = order
+
+    def at(position: int | None) -> str:
+        return names[position - 1] if position and position <= len(names) else ""
+
+    function = f'"{fixed}"' if fixed else at(function_arg)
+    ordered = [function, at(pcb_arg), at(io_arg)]
+    if ssa_arg:
+        ordered += names[ssa_arg - 1 :]
+    while ordered and not ordered[-1]:
+        ordered.pop()
+    return ordered
+
+
+def dli_arg_position(key: str, role: int, context: ProgramContext | None) -> int | None:
+    """The 1-based CALL argument holding CBLTDLI argument *role* (1 the
+    function, 2 the PCB) for the interface *key*; None when a wrapper has
+    no such argument (a fixed function)."""
+    order = context.dli_orders.get(key.upper()) if context is not None else None
+    if order is None:
+        return role
+    position = order[role - 1]
+    return position if isinstance(position, int) else None
+
+
 #: The PCB status a DL/I call reports once nothing more matches: GB (end of
 #: database) for an unqualified get-next, GE (not found) for the rest.
 _DLI_CALL_END = {
@@ -110,8 +145,7 @@ def _dli_success_reply(
         return body
     if site.keys[0].upper() not in dli_interfaces(context):
         return body
-    using = list(getattr(site.statement, "using_parameters", None) or [])
-    names = [str(getattr(param, "name", "") or "") for param in using]
+    names = dli_call_names(site, context)
     if len(names) < 2 or not names[1]:
         return body
     return body + [f"MOVE SPACES TO {names[1]}(11:2)"]
@@ -138,6 +172,7 @@ def _call_end_reply(
             return None
         return (("2", names[7]), ("2033", names[8])), {names[7], names[8]}
     if key in dli_interfaces(context):
+        names = dli_call_names(site, context)
         if len(names) < 2 or not names[0] or not names[1]:
             return None
         function = _dli_function(names[0], context).strip().upper()
@@ -300,7 +335,15 @@ def _dli_guard_end_status(
     watched = context.names_under(pcb)
     flags: set[str] = set()
     pairs: list[tuple[str, str]] = []
-    for guard in context.guards:
+    # the loops this call runs in: a GN loop's `UNTIL ... = 'GB'` says
+    # nothing about the GNP loop nested in it (a GNP ends with GE)
+    own = [
+        guard
+        for guard in context.guards
+        if site.paragraph_name in guard.paragraphs
+        or id(site.statement) in guard.statement_ids
+    ]
+    for guard in own or context.guards:
         pairs += _STATUS_COMPARE_RE.findall(guard.until_text.upper())
         for word in guard.words:
             owners = context.condition_owners(word)
@@ -316,6 +359,8 @@ def _dli_guard_end_status(
     accepted = _DLI_NOT_FOUND | (
         {_DLI_MESSAGE_END[function]} if function in _DLI_MESSAGE_END else set()
     )
+    if function in ("GNP", "GHNP"):
+        accepted -= {"GB"}  # within its parent: the end is GE
     found = {status for name, status in pairs if name in watched and status in accepted}
     return found.pop() if len(found) == 1 else None
 
@@ -363,8 +408,7 @@ def _dli_sites(context: ProgramContext) -> list[tuple[BoundarySite, list[str]]]:
             continue
         if site.keys[0].upper() not in dli_interfaces(context):
             continue
-        using = list(getattr(site.statement, "using_parameters", None) or [])
-        sites.append((site, [str(getattr(p, "name", "") or "") for p in using]))
+        sites.append((site, dli_call_names(site, context)))
     return sites
 
 
@@ -531,9 +575,9 @@ def _dli_needs_gate(
     whose function code and PCB no looped call shares."""
 
     def call_of(other: BoundarySite) -> tuple[str, str]:
-        using = list(getattr(other.statement, "using_parameters", None) or [])
-        function = _dli_function(str(using[0].name), context) if using else ""
-        pcb = str(using[1].name) if len(using) > 1 else ""
+        names = dli_call_names(other, context)
+        function = _dli_function(names[0], context) if names else ""
+        pcb = names[1] if len(names) > 1 else ""
         return function.strip().upper(), pcb.upper()
 
     looped = {
@@ -544,6 +588,52 @@ def _dli_needs_gate(
         for other, flag, reply in zip(sites, watched, replies, strict=True)
         if not flag
     )
+
+
+def _function_capture(site: BoundarySite, context: ProgramContext) -> str | None:
+    """The capture item holding the DL/I function code a call passed."""
+    position = dli_arg_position(site.keys[0], 1, context)
+    return next(
+        (
+            line.split(" INTO ", 1)[1].strip()
+            for line in context.captures_for(MockCategory.CALL, site.keys[0])
+            if line.upper().startswith(f"CAPTURE ARG {position} INTO ")
+        ),
+        None,
+    )
+
+
+def _end_reply_condition(
+    site: BoundarySite,
+    capture: str,
+    literals: list[str],
+    moves: tuple[tuple[str, str], ...],
+    pcbs_of: dict[str, set[str]],
+    order: list[str],
+    tally: str | None,
+    context: ProgramContext,
+) -> str:
+    """The IF condition one end-of-data reply of `_dli_end_lines_by_function`
+    is gated on: the function codes it answers, the PCB when one function
+    is used on several, and the tally past the function's first call."""
+    condition = " OR ".join(f"{capture} = {literal}" for literal in literals)
+    if len(literals) > 1:
+        condition = f"({condition})"
+    shared = any(len(pcbs_of.get(literal.strip('"'), ())) > 1 for literal in literals)
+    target = moves[0][1] if moves else ""
+    if shared and target.endswith("(11:2)"):
+        # One function on several PCBs (an MPP's message GU and its GU on a
+        # database PCB): only the call on the PCB this reply is for ends
+        # the loop.
+        pcb_arg = dli_arg_position(site.keys[0], 2, context)
+        condition = f'{condition} AND UT-PASSED-ARG-{pcb_arg} = "{target[:-6].upper()}"'
+    if tally is not None:
+        # each function returns one row first: a GN loop over roots with a
+        # GNP loop over children runs GN, GNP (rows), then GNP's GE and GN's
+        # GB; the n-th function first called ends after call n
+        first = min(order.index(lit.strip('"')) + 1 for lit in literals)
+        condition = f"{tally} > {first} AND {condition}"
+    return condition
 
 
 def _dli_end_lines_by_function(
@@ -562,24 +652,21 @@ def _dli_end_lines_by_function(
     not a literal."""
     if site.keys[0].upper() not in dli_interfaces(context):
         return None
-    capture = next(
-        (
-            line.split(" INTO ", 1)[1].strip()
-            for line in context.captures_for(MockCategory.CALL, site.keys[0])
-            if line.upper().startswith("CAPTURE ARG 1 INTO ")
-        ),
-        None,
-    )
+    capture = _function_capture(site, context)
     if capture is None:
         return None
     functions: dict[tuple[tuple[str, str], ...], list[str]] = {}
+    #: get functions in the order the program first calls them
+    order: list[str] = []
     for other, reply in zip(sites, replies, strict=True):
         if reply is None:
             continue  # ISRT, REPL, ...: answered by the blank status
-        using = list(getattr(other.statement, "using_parameters", None) or [])
-        function = _dli_function(str(using[0].name), context).strip().upper()
+        names = dli_call_names(other, context)
+        function = _dli_function(names[0] if names else "", context).strip().upper()
         if function not in _DLI_CALL_END:
             return None
+        if function not in order:
+            order.append(function)
         literal = f'"{function}"'
         if literal not in functions.setdefault(reply[0], []):
             functions[reply[0]].append(literal)
@@ -596,20 +683,9 @@ def _dli_end_lines_by_function(
             function = _dli_function(names[0], context).strip().upper()
             pcbs_of.setdefault(function, set()).add(names[1].upper())
     for moves, literals in functions.items():
-        condition = " OR ".join(f"{capture} = {literal}" for literal in literals)
-        if len(literals) > 1:
-            condition = f"({condition})"
-        shared = any(
-            len(pcbs_of.get(literal.strip('"'), ())) > 1 for literal in literals
+        condition = _end_reply_condition(
+            site, capture, literals, moves, pcbs_of, order, tally, context
         )
-        target = moves[0][1] if moves else ""
-        if shared and target.endswith("(11:2)"):
-            # One function on several PCBs (an MPP's message GU and its
-            # GU on a database PCB): only the call on the PCB this reply
-            # is for ends the loop.
-            condition = f'{condition} AND UT-PASSED-ARG-2 = "{target[:-6].upper()}"'
-        if tally is not None:
-            condition = f"{tally} > 1 AND {condition}"
         lines.append(f"IF {condition}")
         lines.extend(f"    MOVE {value} TO {target}" for value, target in moves)
         lines.append("END-IF")

@@ -399,6 +399,11 @@ class MockSurface:
     #: ALTER changes: each case starts with the GO TOs as written
     #: (`analysis.alter.alter_reset_lines`).
     alter_resets: tuple[str, ...] = ()
+    #: The SD names and SD record names of every pure-procedure SORT
+    #: (INPUT and OUTPUT PROCEDURE, no USING / GIVING): such a sort needs
+    #: no file, so `lu mock generate` leaves its RELEASE / RETURN unmocked
+    #: and the run sorts the records for real (`engine.checks._add_real_sorts`).
+    pure_sort_keys: frozenset[str] = frozenset()
 
     def static_call_sites(self) -> list[CallSite]:
         return [c for c in self.call_sites if c.kind is CallKind.STATIC]
@@ -1116,6 +1121,7 @@ def analyze(program: CobolProgram) -> MockSurface:
     from lucille.mock.analysis.alter import alter_reset_lines
 
     surface.alter_resets = tuple(alter_reset_lines(program))
+    surface.pure_sort_keys = _pure_sort_keys(program, procedure)
     for site in surface.boundary_sites:
         if site.category is MockCategory.READ:
             site.read_form = read_form_of(site.statement, selects)
@@ -1132,6 +1138,28 @@ def analyze(program: CobolProgram) -> MockSurface:
                 site.whenever_checks = actions.get(id(site.statement), ())
 
     return surface
+
+
+def _pure_sort_keys(program: CobolProgram, procedure: Any) -> frozenset[str]:
+    """`MockSurface.pure_sort_keys`."""
+    sorts = [
+        s
+        for s in procedure.find_all_by_type("SortStatement")
+        if _is_pure_procedure_sort(s) and s.file_name
+    ]
+    if not sorts:
+        return frozenset()
+    from lucille.cobol.api import ProgramLayoutIndex
+
+    index = ProgramLayoutIndex.build(program)
+    keys: set[str] = set()
+    for statement in sorts:
+        sd = str(statement.file_name).upper()
+        keys.add(sd)
+        facts = index.file_facts(sd)
+        if facts is not None:
+            keys.update(name.upper() for name in facts.record_names)
+    return frozenset(keys)
 
 
 def _mark_cics_states(program: CobolProgram, surface: MockSurface) -> None:

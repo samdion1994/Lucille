@@ -566,7 +566,7 @@ for `CALL`) — see `_resolve_category` in `parser.py`:
 | `DYNCALL` | `CALL` | `MOCK CALL WS-PGM` (bare key) — **never written as `DYNCALL`** in `.cut` files |
 | `SQL`, `CICS`, `DLI` | `SQL`, `CICS`, `DLI` | quoted key, prefix-matches normalized EXEC text |
 | `OPEN`,`CLOSE`,`READ`,`WRITE`,`REWRITE`,`DELETE`,`START`,`UNLOCK` | same | bare key = file/record name |
-| `SORT`, `MERGE` | same | bare key = the SORT/MERGE statement's own SD file name -- only a plain-file-form site (`USING ... GIVING ...`, no INPUT/OUTPUT PROCEDURE) is ever classified into these categories; a mixed-form site (a USING/GIVING file paired with a procedure clause on the other side) stays `category=None`/`UNSUPPORTED_SORT_MERGE`, see [analysis](analysis.md) |
+| `SORT`, `MERGE` | same | bare key = the SORT/MERGE statement's own SD file name -- the plain file form (`USING ... GIVING ...`) and the mixed form (a USING/GIVING file with a procedure on the other side, whose procedure the splice PERFORMs) are classified into these categories; a case that makes the SD real (`USE REAL FILE <sd>`, or implied: see [analysis](analysis.md)) runs the SORT as written instead |
 | `RELEASE`, `RETURN` | same | RELEASE keys on the record name (WRITE-shaped); RETURN keys on the SD file name (READ-shaped, `ROWS ( ... ) TERMINAL ( ... )` sugar reused from READ -- see below -- but RETURN always needs its own `TERMINAL` group since it is never in `FILE_STATUS_CATEGORIES`). Both only ever appear inside a SORT's INPUT/OUTPUT PROCEDURE, but are mockable independent of whether the enclosing SORT/MERGE turned out pure-procedure (left real) or mixed-form (still refused) |
 | `ACCEPT` | `ACCEPT` | bare key = data-name being accepted into |
 | `INITIATE`, `GENERATE`, `TERMINATE` | same | Report Writer (2026-09-02). Bare key = the report name (INITIATE/TERMINATE; a statement naming several reports is one site with several keys, like a multi-file OPEN) or the report/detail-group name (GENERATE). Grouped as `REPORT_WRITER_CATEGORIES` in `model.py`: bare-word keys, free-form body, no ROWS/TERMINAL/FILE-STATUS sugar (an RD has no status field) -- the splice alone is the mock, the RD/FD stay declared and the report file is never touched. Needs a lu cobol that parses the REPORT SECTION (the 2026-09-02 release); earlier releases warn on it and the whole program refuses PARSE_WARNING before any directive is considered |
@@ -2185,3 +2185,20 @@ its SPA too). `engine/ims_chain.py` runs it
 2026-12-09 (bug hunt 1209): generated branch cases reach an arm behind a keyed READ's INVALID KEY by answering that READ "23" with no record (`generator.files`).
 
 CodeRabbit on PR 140 (2026-12-09): Generated INVALID KEY routes skip a READ whose INVALID KEY goes back to its own or an earlier paragraph (a retry), and keep a 2x status a fixture already gives (e.g. 24) instead of forcing 23.
+
+## Generated batch cases (2026-12-09)
+
+- DL/I end reply: `ims._dli_guard_end_status` reads only the loop guards
+  holding the site and gives GNP / GHNP no GB; `_dli_end_lines_by_function`
+  gates each get function on the tally passing the order of its first call
+  (GN > 1, GNP > 2), so a GN loop over roots with a GNP loop over children
+  runs both.
+- `state.state_stub_lines`: a `*> STUB EXPECT` for each WORKING-STORAGE item
+  the program stores a result in (arithmetic, COMPUTE, a literal MOVE; no
+  table element or subscripted target; at most 12) and RETURN-CODE
+  (`pictures._SPECIAL_REGISTERS`). `scaffold._uncounted_output_lines`: a
+  count placeholder for each WRITE / REWRITE / DELETE mock no VERIFY counts.
+- `[wrappers.NAME] wraps = "dli"` with its own `*_arg` positions or a fixed
+  `function`: `config._dli_orders` -> `ProgramContext.dli_orders`;
+  `ims.dli_call_names` reads a call in CBLTDLI's order through them and
+  `dli_arg_position` names the CAPTURE / `UT-PASSED-ARG-n` positions.

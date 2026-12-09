@@ -810,3 +810,14 @@ CodeRabbit on PR 140 (2026-12-09): Regression tests for the CodeRabbit review of
 CodeRabbit on PR 140, second review (2026-12-09): Second-review regression tests are in tests/mock/unit/test_bug_hunt_1209{,_app_diff,_screens}.py.
 
 CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests are in tests/mock/unit/test_bug_hunt_1209.py.
+
+## Second 2026-12-09 bug hunt regressions
+
+`tests/mock/unit/test_bug_hunt_1209b.py` (no compiler: LIKE, blank padding,
+EBCDIC expressions, INSERT host structures, VB record helpers, state stubs,
+GNP end reply, wrapper argument order) and
+`tests/mock/integration/test_bug_hunt_1209b.py` (the hunt's repros from
+`tests/mock/fixtures/bug_hunt_1209b/`, compiled: real SQL, real SORT, VB
+files, generated DL/I and wrapper suites, GDG `(0)` after `(+1)`). Cases
+whose expectation was itself wrong (an UPPER tie in ORDER BY, two EBCDIC
+counts) were left out of the fixtures.

@@ -108,6 +108,70 @@ class FileLayout:
     organization: str
     record_length: int | None
     specs: tuple[Any, ...] = ()
+    #: A sequential file with `RECORD VARYING` / `RECORD CONTAINS m TO n`
+    #: (a VB dataset): GnuCOBOL keeps it with a 4-byte header per record,
+    #: which `to_gnucobol_variable` / `from_gnucobol_variable` translate.
+    variable: bool = False
+
+
+def _rdw_records(data: bytes) -> list[bytes] | None:
+    """*data* as z/OS RDW records (2-byte big-endian length counting the
+    4-byte RDW, then two zero bytes), or None when it is not exactly that."""
+    records: list[bytes] = []
+    at = 0
+    while at < len(data):
+        if at + 4 > len(data) or data[at + 2 : at + 4] != b"\0\0":
+            return None
+        size = int.from_bytes(data[at : at + 2], "big")
+        if size < 4 or at + size > len(data):
+            return None
+        records.append(data[at + 4 : at + size])
+        at += size
+    return records if records else None
+
+
+def variable_records(data: bytes, max_length: int | None) -> list[bytes]:
+    """The records of a variable-length (VB) file a user supplied: RDW
+    records (a VB dataset downloaded with its RDWs, what SAVE FILE writes),
+    else one record per line when the data has line ends, else fixed
+    records of the longest record length."""
+    if not data:
+        return []
+    rdw = _rdw_records(data)
+    if rdw is not None:
+        return rdw
+    if b"\n" in data:
+        lines = data.replace(b"\r\n", b"\n").split(b"\n")
+        if lines and lines[-1] == b"":
+            lines.pop()
+        return lines
+    size = max_length or len(data)
+    return [data[i : i + size] for i in range(0, len(data), size)]
+
+
+def to_gnucobol_variable(data: bytes, max_length: int | None) -> bytes:
+    """User VB data (see `variable_records`) in GnuCOBOL's own variable
+    sequential format (COB_VARSEQ_FORMAT 0: 2-byte big-endian length of
+    the data, two zero bytes, the data)."""
+    out = bytearray()
+    for record in variable_records(data, max_length):
+        if max_length:
+            record = record[:max_length]
+        out += len(record).to_bytes(2, "big") + b"\0\0" + record
+    return bytes(out)
+
+
+def from_gnucobol_variable(data: bytes) -> bytes:
+    """GnuCOBOL's variable sequential file as RDW records (each length
+    counts its 4-byte RDW), the form a VB dataset is transferred in."""
+    out = bytearray()
+    at = 0
+    while at + 4 <= len(data):
+        size = int.from_bytes(data[at : at + 2], "big")
+        record = data[at + 4 : at + 4 + size]
+        out += (len(record) + 4).to_bytes(2, "big") + b"\0\0" + record
+        at += 4 + size
+    return bytes(out)
 
 
 def diff_specs(index: Any, file: str, length: int | None) -> tuple[Any, ...]:
@@ -270,6 +334,8 @@ def insert_case_staging(
 
 
 def _records(data: bytes, layout: FileLayout | None) -> list[bytes]:
+    if layout is not None and layout.variable:
+        return variable_records(data, layout.record_length)
     if layout is not None and "LINE" in layout.organization.upper():
         text = data.replace(b"\r\n", b"\n")
         records = text.split(b"\n")
@@ -341,6 +407,8 @@ def _check_one_file(
         )
         return
     target = candidate.resolve()
+    if layout is not None and layout.variable:
+        data = from_gnucobol_variable(data)
     if check.kind == "SAVE":
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)

@@ -1,0 +1,12 @@
+TESTSUITE "S2"
+BEFORE-EACH
+    USE REAL SQL FROM "schema.sql" SEED "seed.json"
+END-BEFORE
+TESTCASE "insert host structure"
+    PERFORM INS-STRUCT
+    EXPECT WS-CODE TO BE 0
+    EXPECT WS-CNT TO BE 5
+TESTCASE "insert host structure with columns"
+    PERFORM INS-STRUCT2
+    EXPECT WS-CODE TO BE 0
+    EXPECT WS-NAME TO BE "ZED"

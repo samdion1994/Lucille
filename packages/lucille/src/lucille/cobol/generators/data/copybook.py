@@ -252,8 +252,9 @@ class CopybookDataGenerator:
         if view is None:
             view, auto_note = self._numeric_overlay(record)
         fields = self._fields_for(record, view)
-        if self._selector is not None:
-            name, values = self._selector
+        selector = self._chosen_selector()
+        if selector is not None:
+            name, values = selector
             fields = [
                 replace(spec, condition_values=list(values))
                 if spec.name.upper() == name and self.options.use_condition_values
@@ -318,6 +319,10 @@ class CopybookDataGenerator:
             for placed in chosen.fields
             if self.options.include_filler or not placed.spec.is_filler
         ]
+
+    def _chosen_selector(self) -> tuple[str, list[str]] | None:
+        """The record-type field restriction `_numeric_overlay` chose."""
+        return self._selector
 
     def _numeric_overlay(self, record: CobolDataItem) -> tuple[str | None, str | None]:
         """A REDEFINES that reads numbers over text (`BODY PIC X(6)` and

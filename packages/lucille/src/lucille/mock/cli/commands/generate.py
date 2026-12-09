@@ -605,6 +605,7 @@ class _Scaffold:
             lines,
             surface,
             ims_call_names=config.ims_call_names if config is not None else (),
+            dli_orders=config.dli_orders if config is not None else None,
         )
         placeholders = frozenset(placeholder_pairs)
         self.cut_text = scaffold_cut(

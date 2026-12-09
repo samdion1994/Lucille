@@ -528,7 +528,7 @@ def deck_job_texts(path: str | Path) -> list[tuple[int, str, str, int]] | None:
 
 def validate_file(
     path: str | Path, proc_base_path: ProcBasePath = None
-) -> list[ValidationError]:
+) -> list[ParseError]:
     """:func:`~lucille.jcl.parser.validate_jcl` of one file; a multi-job
     deck is validated job by job (lines counted in the file; the shared
     PROCs before the first JOB card are seen by every job and reported
@@ -538,7 +538,7 @@ def validate_file(
     if jobs is None:
         errors = validate_jcl(path, level="structure", proc_base_path=proc_base_path)
         return [e for e in errors if not _names_shared_proc(e, shared)]
-    found: list[ValidationError] = []
+    found: list[ParseError] = []
     for offset, _name, text, preamble in jobs:
         for err in validate_jcl(text, level="structure", proc_base_path=proc_base_path):
             line = getattr(err, "line_number", None)
@@ -568,7 +568,7 @@ def _preamble_proc_names(text: str) -> set[str]:
     return names
 
 
-def _names_shared_proc(err: ValidationError, shared: set[str]) -> bool:
+def _names_shared_proc(err: ParseError, shared: set[str]) -> bool:
     """True for a "Procedure 'X' not found" about a PROC the file codes
     before its first JOB card (the parser does not see it from the job)."""
     match = _PROC_NOT_FOUND.search(getattr(err, "message", "") or "")

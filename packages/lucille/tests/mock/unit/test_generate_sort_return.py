@@ -48,8 +48,25 @@ SORT_CBL = """\
 """
 
 
+MIXED_CBL = (
+    SORT_CBL.replace(
+        '           SELECT SORT-FILE ASSIGN TO "SORTWK".',
+        '           SELECT SORT-FILE ASSIGN TO "SORTWK".\n'
+        '           SELECT IN-FILE ASSIGN TO "INFILE".',
+    )
+    .replace(
+        "       SD  SORT-FILE.",
+        "       FD  IN-FILE.\n       01  IN-REC PIC 9(3).\n       SD  SORT-FILE.",
+    )
+    .replace(
+        "               INPUT PROCEDURE IS LOAD-PARA", "               USING IN-FILE"
+    )
+)
+
+
 def test_return_placeholder_ends_the_output_procedure_loop(tmp_path) -> None:
-    cut = _generate(tmp_path, "SRT", SORT_CBL, "--seed", "1")
+    # USING + OUTPUT PROCEDURE: the SORT is mocked, so its RETURN is too
+    cut = _generate(tmp_path, "SRT", MIXED_CBL, "--seed", "1")
     begin = cut.index("MOCK RETURN SORT-FILE")
     body = [
         line.strip()
@@ -57,6 +74,14 @@ def test_return_placeholder_ends_the_output_procedure_loop(tmp_path) -> None:
     ]
     assert 'MOVE "10" TO UT-MOCK-STATUS' in body
     assert 'MOVE "Y" TO WS-EOF' in body
+
+
+def test_pure_procedure_sort_runs_for_real(tmp_path) -> None:
+    # bug hunt 2026-12-09b mock #7: INPUT and OUTPUT PROCEDURE need no file,
+    # so RELEASE / RETURN stay unmocked and GnuCOBOL sorts the records
+    cut = _generate(tmp_path, "SRT", SORT_CBL, "--seed", "1")
+    assert "MOCK RETURN" not in cut
+    assert "MOCK RELEASE" not in cut
 
 
 def test_sort_release_return_are_not_a_key_mismatch(tmp_path, capsys) -> None:

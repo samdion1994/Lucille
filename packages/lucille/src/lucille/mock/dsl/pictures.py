@@ -440,12 +440,19 @@ def picture_for(data_name: str, pictures: dict[str, str] | None) -> str | None:
     PICTURE map, ignoring any subscript/reference-modification group: a
     table element shares its item's PICTURE. A reference-modified name is
     alphanumeric by definition, so it gets no PICTURE."""
+    base, paren, subscript = data_name.partition("(")
+    if base.strip().upper() in _SPECIAL_REGISTERS and not paren:
+        return _SPECIAL_REGISTERS[base.strip().upper()]
     if not pictures:
         return None
-    base, paren, subscript = data_name.partition("(")
     if paren and ":" in subscript:
         return None
     return qualified_lookup(base, pictures)
+
+
+#: Special registers a stub can name, with the PICTURE their value has
+#: (IBM: RETURN-CODE is a binary fullword), so a recorded value is a number.
+_SPECIAL_REGISTERS = {"RETURN-CODE": "S9(9)"}
 
 
 def leaf_name(data_name: str) -> str:

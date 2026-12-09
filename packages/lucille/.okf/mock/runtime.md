@@ -1388,3 +1388,15 @@ Host-variable shapes are looked up qualified first (`db2_sqlite._host_shape`: `A
 CodeRabbit on PR 140 (2026-12-09): `expand_host_structures` writes nested groups out to their elementary items and finds the INTO list with literals masked. A RECEIVE's AIDS list marks a cancelled key `-PF10`: no label and no ANYKEY fallback. HANDLE AID on the wire adds labelled keys and removes bare (cancelled) ones. SEND MAP paints the whole field length (DATAONLY over another map leaves blanks after shorter text).
 
 CodeRabbit on PR 140, second review (2026-12-09): `expand_host_structures` treats a member as VARCHAR when its bare or group-qualified name is a declared VARCHAR (nested groups).
+
+## Db2 text semantics in USE REAL SQL (2026-12-09)
+
+`Db2SqliteEngine` registers `like` (2 and 3 arguments, `_db2_like`): Db2
+matches case as written, SQLite's own LIKE ignores ASCII case. The EBCDIC
+collation (`_ebcdic_collation`) compares blank-padded (trailing blanks
+dropped), as Db2 compares CHAR. `_rewrite_db2_idioms` adds `COLLATE EBCDIC`
+after a literal or host variable compared with anything (`_ebcdic_compares`,
+BETWEEN too; an UPDATE's SET is left alone) and to every ORDER BY term
+(`_ebcdic_order_by`), so an expression (`SUBSTR`, `UPPER`) keeps EBCDIC
+order. `expand_host_structures` also writes out a host structure in an
+INSERT's VALUES list.

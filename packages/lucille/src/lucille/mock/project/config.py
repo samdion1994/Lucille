@@ -123,6 +123,11 @@ class MockConfig:
     copybook_extensions: tuple[str, ...] | None = None
     # Upper-cased program names `generate` treats like CBLTDLI/CEETDLI.
     ims_call_names: tuple[str, ...] = field(default_factory=tuple)
+    # `[wrappers.NAME] wraps = "dli"` with its own argument order: NAME ->
+    # (function, PCB, I/O area, first SSA) positions and fixed function.
+    dli_orders: dict[
+        str, tuple[int | None, int | None, int | None, int | None, str | None]
+    ] = field(default_factory=dict)
     # Shop compiler parity options from `[mock.dialect]`.
     dialect: DialectConfig | None = None
     # Reusable opt-in mock profiles from `[mock.profiles.<name>]`.
@@ -473,6 +478,35 @@ def _dli_wrappers(found: shared_config.ProjectFile) -> tuple[str, ...]:
     )
 
 
+def _dli_orders(
+    found: shared_config.ProjectFile,
+) -> dict[str, tuple[int | None, int | None, int | None, int | None, str | None]]:
+    """The DL/I wrappers `_dli_wrappers` leaves out (their own argument
+    order or a fixed function), each as (function, PCB, I/O area, first
+    SSA) argument positions and its fixed function: `lu mock generate`
+    reads their calls through these. One that names neither its function
+    nor its PCB stays a plain CALL."""
+    from lucille.core.wrappers import wrappers_from
+
+    plain = set(_dli_wrappers(found))
+    orders: dict[
+        str, tuple[int | None, int | None, int | None, int | None, str | None]
+    ] = {}
+    for name, w in wrappers_from(found).items():
+        if name in plain or w.pcb_arg is None:
+            continue
+        if w.function_arg is None and w.function is None:
+            continue
+        orders[name.upper()] = (
+            w.function_arg,
+            w.pcb_arg,
+            w.io_area_arg,
+            w.ssa_arg,
+            w.function,
+        )
+    return orders
+
+
 def load_config(start_dir: Path | None = None) -> MockConfig:
     """Search `start_dir` (default: cwd) and its parents for ``lucille.toml``,
     or read the file `--config` named (none at all after `--no-config`).
@@ -493,6 +527,7 @@ def load_config(start_dir: Path | None = None) -> MockConfig:
     )
     values.update(mock_values)
     wrapped = _dli_wrappers(found)
+    values["dli_orders"] = _dli_orders(found)
     if wrapped:
         known = tuple(values.get("ims_call_names", ()))
         values["ims_call_names"] = known + tuple(n for n in wrapped if n not in known)

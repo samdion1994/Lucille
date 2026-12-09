@@ -1,0 +1,32 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. S2.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+           EXEC SQL INCLUDE SQLCA END-EXEC.
+       01  DCLCUST.
+           10 CUST-ID         PIC X(4).
+           10 CUST-NAME       PIC X(10).
+           10 CUST-BAL        PIC S9(7)V99 COMP-3.
+           10 CUST-QTY        PIC S9(9) COMP.
+       01  WS-CNT             PIC S9(9) COMP.
+       01  WS-CODE            PIC S9(9) COMP.
+       01  WS-NAME            PIC X(10).
+       PROCEDURE DIVISION.
+       INS-STRUCT.
+           MOVE 'Z009' TO CUST-ID
+           MOVE 'ZED' TO CUST-NAME
+           MOVE 9.99 TO CUST-BAL
+           MOVE 1 TO CUST-QTY
+           EXEC SQL INSERT INTO CUST VALUES (:DCLCUST) END-EXEC
+           MOVE SQLCODE TO WS-CODE
+           EXEC SQL SELECT COUNT(*) INTO :WS-CNT FROM CUST END-EXEC.
+       INS-STRUCT2.
+           MOVE 'Z009' TO CUST-ID
+           MOVE 'ZED' TO CUST-NAME
+           MOVE 9.99 TO CUST-BAL
+           MOVE 1 TO CUST-QTY
+           EXEC SQL INSERT INTO CUST (ID, NAME, BAL, QTY)
+               VALUES (:DCLCUST) END-EXEC
+           MOVE SQLCODE TO WS-CODE
+           EXEC SQL SELECT NAME INTO :WS-NAME FROM CUST
+               WHERE ID = 'Z009' END-EXEC.

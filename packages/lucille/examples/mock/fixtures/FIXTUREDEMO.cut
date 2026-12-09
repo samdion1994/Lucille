@@ -62,3 +62,5 @@ TESTCASE "happy path"
     VERIFY CALL "LOGALERT" WAS CALLED 1 TIMES
     *> STUB EXPECT WS-ALERT-STATUS -- bidirectional: the OUT aspect (value the caller supplies) is not asserted in v1 (provenance=assumed-bidirectional)
     VERIFY READ ORDER-FILE WAS CALLED 11 TIMES
+    *> STUB EXPECT WS-EOF -- a result the program computes itself
+    *> STUB EXPECT WS-ORDER-TOTAL -- a result the program computes itself

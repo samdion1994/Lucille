@@ -423,8 +423,8 @@ def _file_uses(
     for text, line in lines:
         _label, operation, operands = _statement_parts(text)
         if operation == "OPEN":
-            for name, directions in _open_uses(operands):
-                for direction in directions if name in blocks else ():
+            for name, opened in _open_uses(operands):
+                for direction in opened if name in blocks else ():
                     add(name, direction, line, "OPEN")
         elif operation in _IO_MACROS:
             name = operands.split(",", 1)[0].strip("()")

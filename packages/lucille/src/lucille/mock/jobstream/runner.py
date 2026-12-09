@@ -200,6 +200,12 @@ class JobOptions:
 _GDG_RE = re.compile(r"^(?P<base>[^(]+)\((?P<generation>[+-]?\d+)\)$")
 
 
+def gdg_generation(dsn: str) -> int | None:
+    """The relative generation *dsn* names (`G.H(+1)` is 1), or None."""
+    match = _GDG_RE.match(dsn.strip().upper())
+    return int(match.group("generation")) if match else None
+
+
 def dataset_key(dsn: str) -> str:
     """The name a dataset is kept under: upper case, a relative GDG
     generation dropped (`G.H(+1)` and `G.H(0)` are both `G.H`, as
@@ -256,6 +262,11 @@ class JobRun:
         #: Datasets a step wrote (compared at the end), in first-write order.
         self.written: dict[str, None] = {}
         self.deleted: set[str] = set()
+        #: GDG base -> the generation that was (0) when the job started,
+        #: kept once a step writes a new one: z/OS fixes relative numbers
+        #: at job start, so a later `(0)` still reads it (the new one is
+        #: `(+1)` until the job ends).
+        self.gdg_previous: dict[str, list[bytes]] = {}
         self.rcs: dict[str, int | None] = {}
         #: Steps a condition bypassed: a COND test naming one is ignored.
         self.bypassed: set[str] = set()
@@ -564,6 +575,13 @@ class JobRun:
             if not dd.dataset:
                 return None, f"DD {ddname} names no dataset"
             key = self.base_of(dataset_key(dd.dataset))
+            kept = self.previous_generation(
+                dd.dataset, key, record_length, bool(line_sequential)
+            )
+            if kept is not None:
+                parts.append(kept)
+                names.append(dd.dataset)
+                continue
             path = self.datasets.get(key)
             if path is None or not path.exists() or key in self.deleted:
                 return None, f"input dataset {dd.dataset} (DD {ddname}) does not exist"
@@ -898,6 +916,7 @@ class JobRun:
             and key not in self.deleted
         ):
             data = path.read_bytes() + data
+        self._keep_previous_generation(dd.dataset, key, path)
         path.write_bytes(data)
         self.deleted.discard(key)
         self.written[key] = None
@@ -908,6 +927,41 @@ class JobRun:
             key, status, dd.record_length, lrecl, line_sequential
         )
         return key
+
+    def _keep_previous_generation(
+        self, dataset: str | None, key: str, path: Path
+    ) -> None:
+        """Before a step writes a new generation (`G.H(+1)`) of a GDG that
+        has one, keep the old one for the rest of the job (`gdg_previous`)."""
+        generation = gdg_generation(dataset or "")
+        if (
+            generation is None
+            or generation <= 0
+            or key in self.gdg_previous
+            or key in self.deleted
+            or not path.exists()
+        ):
+            return
+        try:
+            self.gdg_previous[key] = self.records_of(key)
+        except UtilityGap:
+            logger.debug("generation 0 of %s not kept", key, exc_info=True)
+
+    def previous_generation(
+        self, dataset: str, key: str, record_length: int | None, line_sequential: bool
+    ) -> bytes | None:
+        """What a step reading *dataset* (as coded) reads when it names the
+        job-start generation (`(0)`, `(-n)`) of a GDG a step of this job
+        wrote a new generation of; None otherwise."""
+        generation = gdg_generation(dataset)
+        records = self.gdg_previous.get(key)
+        if generation is None or generation > 0 or records is None:
+            return None
+        if line_sequential:
+            return b"".join(r + b"\n" for r in records)
+        if record_length:
+            return b"".join(r[:record_length].ljust(record_length) for r in records)
+        return b"".join(records)
 
     def _record_output_metadata(
         self,

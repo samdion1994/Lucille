@@ -1,0 +1,37 @@
+TESTSUITE "S1"
+BEFORE-EACH
+    USE REAL SQL FROM "schema.sql" SEED "seed.json"
+END-BEFORE
+TESTCASE "numeric compare stays numeric"
+    PERFORM NUM-CMP
+    EXPECT WS-CNT TO BE 2
+TESTCASE "max min integer"
+    PERFORM MAXQ
+    EXPECT WS-MAXQ TO BE 10
+    EXPECT WS-MINQ TO BE 2
+TESTCASE "avg integer truncates"
+    PERFORM AVGQ
+    EXPECT WS-AVG TO BE 6
+TESTCASE "max char in ebcdic"
+    PERFORM MAXID
+    EXPECT WS-ID TO BE "0002"
+TESTCASE "insert host structure"
+    PERFORM INS-STRUCT
+    EXPECT SQLCODE TO BE 0
+    EXPECT WS-CNT TO BE 5
+TESTCASE "insert null via indicator"
+    PERFORM INS-NULL
+    EXPECT WS-CNT TO BE 1
+TESTCASE "char compare pads blanks"
+    PERFORM TRAIL
+    EXPECT WS-CNT TO BE 1
+TESTCASE "varchar host var with trailing blanks"
+    PERFORM VTRAIL
+    EXPECT WS-CNT TO BE 1
+TESTCASE "sum of no rows no indicator is -305"
+    PERFORM SUMB
+    EXPECT SQLCODE TO BE -305
+TESTCASE "sum of no rows is null"
+    PERFORM SUMBI
+    EXPECT SQLCODE TO BE 0
+    EXPECT WS-IND TO BE -1
