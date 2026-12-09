@@ -31,6 +31,9 @@ class BmsField:
     picout: str | None = None
     color: str | None = None
     occurs: int | None = None
+    #: JUSTIFY=(RIGHT|LEFT, BLANK|ZERO): how RECEIVE MAP aligns and pads
+    #: what was typed (empty: BMS's default, LEFT and BLANK).
+    justify: tuple[str, ...] = ()
 
     @property
     def kind(self) -> str:
@@ -64,6 +67,7 @@ class BmsField:
             "color": self.color,
             "occurs": self.occurs,
             "line": self.line,
+            **({"justify": list(self.justify)} if self.justify else {}),
         }
 
 
@@ -244,6 +248,9 @@ class _BmsBuilder:
                 picout=stmt.text("PICOUT"),
                 color=stmt.text("COLOR"),
                 occurs=as_int(stmt.keyword("OCCURS")),
+                justify=tuple(
+                    str(a).upper() for a in flatten(stmt.keyword("JUSTIFY") or [])
+                ),
             )
         )
 

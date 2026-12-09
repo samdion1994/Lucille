@@ -217,3 +217,7 @@ a sequential file declared `RECORD VARYING` / `RECORD CONTAINS m TO n`
 (m below n, not LINE SEQUENTIAL) `FileLayout.variable` (`_is_variable`), so
 its FROM data and snapshots go through GnuCOBOL's record headers
 ([splicer](splicer.md)).
+
+`engine.checks` (`_rebind_address_of`) passes `cics_sets=out.uses_cics_session`
+to `rebindable_sites`, so a pointer an EXEC CICS `SET(...)` fills can be
+re-addressed through ([analysis](analysis.md)).

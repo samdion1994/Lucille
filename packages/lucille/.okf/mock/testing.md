@@ -821,3 +821,8 @@ GNP end reply, wrapper argument order) and
 files, generated DL/I and wrapper suites, GDG `(0)` after `(+1)`). Cases
 whose expectation was itself wrong (an UPPER tie in ORDER BY, two EBCDIC
 counts) were left out of the fixtures.
+
+`tests/mock/fixtures/bug_hunt_1209b/screens/` holds the hunt's CICS
+scenarios (MDT after DATAONLY, channels, RESP2, no-ERASE, READ SET,
+JUSTIFY), run by `test_screens_repro_passes`; the turns about name case
+were left out (not confirmed on real CICS).

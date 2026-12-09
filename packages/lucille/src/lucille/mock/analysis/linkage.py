@@ -434,7 +434,7 @@ def procedure_header_clause_spans(
 
 
 def rebindable_sites(
-    lines: list[str], sites: list[AddressOfSite]
+    lines: list[str], sites: list[AddressOfSite], *, cics_sets: bool = False
 ) -> list[AddressOfSite]:
     """The receiving `SET ADDRESS OF` sites that can keep their real meaning
     (issue #226): the address they bind to is one the program itself takes,
@@ -446,7 +446,10 @@ def rebindable_sites(
     rebind). Any other source -- a pointer a CALL fills in (the IMS
     `UIBPCBAL` idiom, NULL from a mocked CBLTDLI), one a MOVE or an EXEC
     touches, `NULL` -- keeps the old redirect into `UT-ADDR-SINK`, which can
-    never dereference an address the test run does not have."""
+    never dereference an address the test run does not have. With
+    *cics_sets* (EXEC CICS runs against `lu mock screens`' session, which
+    fills a `SET(<ptr>)` with storage of its own) such a pointer counts as
+    the program's own too."""
     tokens = _tokenize(lines)
     procedure = _procedure_start(tokens)
     by_position = {(t.line, t.start): i for i, t in enumerate(tokens)}
@@ -465,7 +468,7 @@ def rebindable_sites(
     def program_owned(pointer: str) -> bool:
         if pointer not in owned:
             owned[pointer] = _only_set_to_addresses(
-                tokens, procedure, pointer, rebind_source_positions
+                tokens, procedure, pointer, rebind_source_positions, cics_sets
             )
         return owned[pointer]
 
@@ -523,7 +526,11 @@ def _set_source(tokens: list[_Token], index: int) -> tuple[str, int] | None:
 
 
 def _only_set_to_addresses(
-    tokens: list[_Token], procedure: int, pointer: str, rebind_sources: set[int]
+    tokens: list[_Token],
+    procedure: int,
+    pointer: str,
+    rebind_sources: set[int],
+    cics_sets: bool = False,
 ) -> bool:
     """True when every PROCEDURE DIVISION occurrence of `pointer` is either
     the receiving operand of `SET <pointer> TO ADDRESS OF <item>` or the
@@ -537,6 +544,11 @@ def _only_set_to_addresses(
             continue
         previous = tokens[i - 1].text if i > 0 else ""
         following = [t.text for t in tokens[i + 1 : i + 4]]
+        if cics_sets and previous == "(" and i > 1 and tokens[i - 2].text == "SET":
+            assigned = True  # EXEC CICS ... SET(<pointer>)
+            continue
+        if cics_sets and previous in ("IF", "AND", "OR", "WHEN", "NOT"):
+            continue  # a test of the pointer (`IF WS-PTR = NULL`)
         if (
             previous == "SET"
             and following[:3] == ["TO", "ADDRESS", "OF"]

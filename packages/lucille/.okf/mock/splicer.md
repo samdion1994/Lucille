@@ -2128,3 +2128,16 @@ line, or fixed records of the longest length (`variable_records`). A
 snapshot is turned into RDW records (`from_gnucobol_variable`) before SAVE
 FILE writes it or EXPECT FILE compares it record by record, the golden file
 read the same three ways.
+
+## EXEC CICS SET (2026-12-09)
+
+`cics_wire._set_lines`: `SET(ptr)` on READ / READNEXT / READPREV / READQ /
+RECEIVE / GET gets the data the session returns (as INTO) in storage
+`ALLOCATE`d for it, through the BASED `UT-CICS-SETAREA`, and the pointer
+set to it; with SET the LENGTH / FLENGTH is an output only. `SET(ADDRESS OF
+item)` of a LINKAGE item the test folds into WORKING-STORAGE (it has
+storage and cannot be re-addressed) gets the data moved into the item.
+`analysis.linkage.rebindable_sites(cics_sets=True)` (when EXEC CICS runs
+against the session) counts a pointer an EXEC CICS `SET(...)` fills, and
+tested against NULL, as the program's own, so `SET ADDRESS OF item TO ptr`
+keeps its meaning. RESP2 comes from the session (`_response_lines`).

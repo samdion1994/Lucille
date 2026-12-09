@@ -185,3 +185,112 @@ def test_wrapper_with_its_own_argument_order_is_a_dli_call(
     assert 'UT-CAP-DBIO-2 = "GNP"' in cut
     assert "MOVE SPACES TO DB-PCB(11:2)" in cut
     assert 'MOVE "GE" TO DB-PCB(11:2)' in cut
+
+
+# -- lu mock screens (second 2026-12-09 hunt) ---------------------------------
+
+SIGN_BMS = """\
+SIGN     DFHMSD TYPE=MAP,MODE=INOUT,LANG=COBOL
+SIGNA    DFHMDI SIZE=(24,80)
+         DFHMDF POS=(1,1),LENGTH=9,ATTRB=ASKIP,INITIAL='PASSWORD:'
+USERID   DFHMDF POS=(2,1),LENGTH=8,ATTRB=(UNPROT,NORM)
+AMT      DFHMDF POS=(3,1),LENGTH=7,ATTRB=(UNPROT,NUM),JUSTIFY=(RIGHT,ZERO)
+MSG      DFHMDF POS=(4,1),LENGTH=20,ATTRB=(ASKIP,NORM)
+MENUA    DFHMDI SIZE=(24,80)
+TITLE    DFHMDF POS=(10,1),LENGTH=5,ATTRB=ASKIP,INITIAL='MENU '
+         DFHMSD TYPE=FINAL
+"""
+
+
+def _sign_session() -> object:
+    from lucille.mock.runtime.cics_session import CicsSession
+
+    session = CicsSession()
+    session.load_bms(SIGN_BMS)
+    session.execute_command(
+        "SEND MAP", {"MAP": "SIGNA", "MAPSET": "SIGN", "ERASE": "1"}
+    )
+    return session
+
+
+def _receive(session: object, inputs: dict[str, str]) -> dict[str, str]:
+    from lucille.mock.runtime.cics_session import CicsUserTurn
+
+    session.set_turn_input(CicsUserTurn(inputs=inputs))  # type: ignore[attr-defined]
+    _, out = session.execute_command(  # type: ignore[attr-defined]
+        "RECEIVE MAP", {"MAP": "SIGNA", "MAPSET": "SIGN"}
+    )
+    return out
+
+
+def test_bms_justify_is_parsed_and_applied() -> None:
+    from lucille.defs.api import parse_bms
+
+    fields = {f.name: f for f in parse_bms(SIGN_BMS).mapsets[0].maps[0].fields}
+    assert fields["AMT"].justify == ("RIGHT", "ZERO")
+    assert _receive(_sign_session(), {"AMT": "125"})["AMTI"] == "0000125"
+
+
+def test_typed_field_keeps_its_modified_tag_after_dataonly() -> None:
+    session = _sign_session()
+    assert _receive(session, {"USERID": "ALICE"})["USERIDI"] == "ALICE"
+    session.execute_command(  # type: ignore[attr-defined]
+        "SEND MAP", {"MAP": "SIGNA", "MAPSET": "SIGN", "DATAONLY": "1", "MSGO": "X"}
+    )
+    assert _receive(session, {})["USERIDI"] == "ALICE"
+    # ERASE resets the tags
+    session.execute_command(  # type: ignore[attr-defined]
+        "SEND MAP", {"MAP": "SIGNA", "MAPSET": "SIGN", "ERASE": "1"}
+    )
+    assert _receive(session, {}).get("USERIDI", "") == ""
+
+
+def test_send_map_without_erase_keeps_the_other_maps_text() -> None:
+    session = _sign_session()
+    session.execute_command("SEND MAP", {"MAP": "MENUA", "MAPSET": "SIGN"})  # type: ignore[attr-defined]
+    grid = "\n".join(session.screens[-1].grid)  # type: ignore[attr-defined]
+    assert "PASSWORD:" in grid and "MENU" in grid
+
+
+def test_impossible_typing_is_noted() -> None:
+    session = _sign_session()
+    _receive(session, {"MSG": "HACK", "USERID": "ABCDEFGHIJKL"})
+    warnings = " ".join(session.scenario_warnings)  # type: ignore[attr-defined]
+    assert "MSG, a protected field" in warnings
+    assert "12 characters into USERID, which holds 8" in warnings
+
+
+def test_channels_end_with_their_task_and_resp2_is_known() -> None:
+    from lucille.mock.runtime.cics_session import CicsSession
+
+    session = CicsSession()
+    put = {"CONTAINER": "C1", "CHANNEL": "CH", "FROM": "HELLO"}
+    assert session.execute_command("PUT CONTAINER", put)[0] == 0
+    session.execute_command("RETURN", {"TRANSID": "ZBST"})
+    get = {"CONTAINER": "C1", "CHANNEL": "CH"}
+    assert session.execute_command("GET CONTAINER", get)[0] == 122  # CHANNELERR
+    assert session.execute_command("GET CONTAINER", {"CONTAINER": "C1"})[0] == 16
+    assert session.last_resp2 == 4
+    # a channel RETURN passes on survives as the next task's current one
+    session.execute_command("PUT CONTAINER", put)
+    session.execute_command("RETURN", {"TRANSID": "ZBST", "CHANNEL": "CH"})
+    assert session.execute_command("GET CONTAINER", {"CONTAINER": "C1"})[0] == 0
+
+
+def test_set_operand_gets_storage_of_its_own() -> None:
+    from lucille.mock.splicer.cics_wire import real_cics_site_lines
+
+    lines = real_cics_site_lines(
+        "EXEC CICS READ FILE('USERS') SET(WS-PTR) RIDFLD(WS-KEY) "
+        "LENGTH(WS-LEN) END-EXEC",
+        10,
+    )
+    text = "\n".join(lines)
+    assert "ALLOCATE UT-CICS-MAX CHARACTERS RETURNING UT-CICS-PTR" in text
+    assert "SET WS-PTR TO UT-CICS-PTR" in text
+    assert "HEX-OF(WS-PTR)" not in text and "HEX-OF(WS-LEN)" not in text
+    folded = real_cics_site_lines(
+        "EXEC CICS READ FILE('USERS') SET(ADDRESS OF LK-REC) RIDFLD(K) END-EXEC", 11
+    )
+    assert "ADDRESS OF LK-REC" not in "\n".join(folded)
+    assert "MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO LK-REC" in "\n".join(folded)

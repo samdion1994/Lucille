@@ -229,6 +229,18 @@ def _modified_tag(attributes: Sequence[str], attribute_byte: str | None) -> bool
     return "FSET" in attributes
 
 
+def _protected(attributes: Sequence[str], attribute_byte: str | None) -> bool:
+    """Whether a field is protected: the attribute byte the program set
+    (bit X'20'; LOW-VALUES keeps the map's), else PROT / ASKIP or no
+    ATTRB in the map."""
+    if attribute_byte and attribute_byte.strip("\x00 "):
+        try:
+            return bool(attribute_byte.encode("cp037")[0] & 0x20)
+        except UnicodeEncodeError:
+            return False
+    return not attributes or "PROT" in attributes or "ASKIP" in attributes
+
+
 def _dark(attributes: Sequence[str], attribute_byte: str | None) -> bool:
     """Whether a field is nondisplay: the attribute byte the program set
     (intensity bits X'0C' both on, as DFHBMDAR), else DRK in the map. A
@@ -269,15 +281,37 @@ def _owner(key: str, names: set[str]) -> str:
     return key
 
 
+def _justified(fld: BmsField, value: str) -> str:
+    """*value* as RECEIVE MAP gives it for a field with JUSTIFY: right
+    aligned (or left), padded to the field's length with blanks or zeros."""
+    if not fld.justify or not value.strip() or not fld.length:
+        return value
+    fill = "0" if "ZERO" in fld.justify else " "
+    text = value.strip(" \x00")[: fld.length]
+    if "RIGHT" in fld.justify:
+        return text.rjust(fld.length, fill)
+    return text.ljust(fld.length, fill)
+
+
+_SEND_MAP_OPTIONS = frozenset(
+    {"MAP", "MAPSET", "ERASE", "MAPONLY", "DATAONLY", "CURSOR", "FRSET"}
+)
+
+
 def _render_bms_grid(
     bms_map: BmsMap | None,
     field_values: Mapping[str, str],
     base: Sequence[str] | None = None,
+    *,
+    data_only: bool | None = None,
 ) -> tuple[int, int, tuple[str, ...]]:
     """The screen *bms_map* paints with *field_values*. With *base* (a
     SEND MAP DATAONLY over another map's screen) only the data fields the
     program sent are written over what the screen shows: no constants,
-    no INITIAL values."""
+    no INITIAL values, unless *data_only* is False (a SEND MAP with no
+    ERASE over another map: the whole map is painted over it)."""
+    if data_only is None:
+        data_only = base is not None
     rows = bms_map.rows if bms_map is not None else 24
     cols = bms_map.columns if bms_map is not None else 80
     canvas = [[" "] * cols for _ in range(rows)]
@@ -295,7 +329,7 @@ def _render_bms_grid(
         c = fld.column - 1
         if not (0 <= r < rows and 0 <= c < cols):
             continue
-        text = _field_text(fld, upper_vals, data_only=base is not None)
+        text = _field_text(fld, upper_vals, data_only=data_only)
         if text is None:
             continue
         max_len = fld.length if fld.length is not None else len(text)
@@ -402,6 +436,17 @@ class CicsSession:
         self.tdq: dict[str, deque[str]] = {}
         self._active_inputs: dict[str, str] = {}
         self._active_screen: CicsScreenState | None = None
+        #: Fields of the screen shown whose modified tag (MDT) the user's
+        #: typing set: the terminal sends them on every later read until a
+        #: SEND erases the screen, resets the tags (FRSET) or sends the
+        #: field a new attribute byte.
+        self._typed_mdt: set[str] = set()
+        #: The RESP2 of the last command (EIBRESP2), when the session knows
+        #: it: 11 LENGERR, 33 / 34 a browse out of order, 4 no channel.
+        self.last_resp2 = 0
+        #: What the scenario typed that a 3270 could not send (a protected
+        #: field, more characters than the field holds), for the problems.
+        self.scenario_warnings: list[str] = []
         self.screens: list[CicsScreenState] = []
         self.pending_transition: CicsTransition | None = None
         self._link_runner: Callable[[str], None] | None = None
@@ -463,6 +508,7 @@ class CicsSession:
         if self.eibaid == "DFHCLEAR":
             # CLEAR erases the terminal: nothing it showed comes back.
             self._active_screen = None
+            self._typed_mdt = set()
 
     def clear_pending_transition(self) -> None:
         self.pending_transition = None
@@ -476,6 +522,7 @@ class CicsSession:
         """Execute one CICS command and return ``(EIBRESP, output_fields)``."""
         cmd = " ".join(command.upper().split())
         args = {k.upper(): v for k, v in (params or {}).items()}
+        self.last_resp2 = 0
         if cmd in ("SEND MAP", "SEND"):
             return self._send_map(args)
         if cmd in ("RECEIVE MAP", "RECEIVE"):
@@ -526,12 +573,9 @@ class CicsSession:
         if bms_map is None:
             # CICS cannot load the mapset (APCT) or find the map in it.
             return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
-        fields = {
-            k: v
-            for k, v in args.items()
-            if k not in ("MAP", "MAPSET", "ERASE", "MAPONLY", "DATAONLY", "CURSOR")
-        }
+        fields = {k: v for k, v in args.items() if k not in _SEND_MAP_OPTIONS}
         previous = self._active_screen
+        self._reset_typed_mdt(args, fields, mapset, map_name)
         if (
             args.get("DATAONLY")
             and previous is not None
@@ -544,9 +588,14 @@ class CicsSession:
             self._active_screen = screen
             self.screens.append(screen)
             return RESP_NORMAL, {"MAP": map_name, "MAPSET": mapset}
+        base = None
         if not args.get("ERASE") and self._shows(mapset, map_name):
             fields = _overlay(self._active_screen, bms_map, fields)
-        rows, cols, grid = _render_bms_grid(bms_map, fields)
+        elif not args.get("ERASE") and previous is not None:
+            # A write with no ERASE leaves whatever the new map does not
+            # overwrite: the other map's text stays on the screen.
+            base = previous.grid
+        rows, cols, grid = _render_bms_grid(bms_map, fields, base=base, data_only=False)
         screen = CicsScreenState(
             mapset=mapset,
             map_name=map_name,
@@ -614,7 +663,9 @@ class CicsSession:
                 val = self._received_value(fld, shown, on_screen)
                 if val is None:
                     continue
+                val = _justified(fld, val)
                 if fname in self._active_inputs or f"{fname}I" in self._active_inputs:
+                    self._check_typed(fld, shown.get(f"{fname}A"), val)
                     typed_now[f"{fname}O"] = val
                 out[f"{fname}I"] = val
                 out[f"{fname}L"] = str(len(val))
@@ -627,11 +678,44 @@ class CicsSession:
                 out.setdefault(f"{key}L", str(len(val)))
         return RESP_NORMAL, out
 
+    def _reset_typed_mdt(
+        self, args: Mapping[str, str], fields: Mapping[str, str], mapset: str, name: str
+    ) -> None:
+        """A SEND MAP that erases or replaces the screen, or says FRSET,
+        turns off the modified tags typing set; a new attribute byte for a
+        field decides that field's tag itself."""
+        if args.get("ERASE") or args.get("FRSET") or not self._shows(mapset, name):
+            if not (args.get("DATAONLY") and not self._shows(mapset, name)):
+                self._typed_mdt = set()
+                return
+        for key in fields:
+            if key.upper().endswith("A"):
+                self._typed_mdt.discard(key.upper()[:-1])
+
+    def _check_typed(self, fld: BmsField, attribute: str | None, value: str) -> None:
+        """Note what the scenario typed that a terminal could not."""
+        name = (fld.name or "").upper()
+        if _protected(fld.attributes, attribute):
+            self.scenario_warnings.append(
+                f"the scenario types into {name}, a protected field (the map "
+                "and the program leave it PROT or ASKIP): a 3270 keyboard "
+                "locks there, so this input cannot happen"
+            )
+        typed = self._active_inputs.get(name, self._active_inputs.get(f"{name}I", ""))
+        if fld.length and len(typed) > fld.length:
+            self.scenario_warnings.append(
+                f"the scenario types {len(typed)} characters into {name}, which "
+                f"holds {fld.length}: the terminal takes only the first "
+                f"{fld.length}"
+            )
+
     def _sends_data(self, bms_map: BmsMap, mapset: str, map_name: str) -> bool:
         """Whether the terminal sends any field of *bms_map*: one the user
         typed in, or one whose modified tag is on (FSET, or an attribute
         byte the program set)."""
         if self._active_inputs:
+            return True
+        if self._typed_mdt and self._shows(mapset, map_name):
             return True
         shown = self._shown_fields(mapset, map_name)
         return any(
@@ -651,6 +735,9 @@ class CicsSession:
             return self._active_inputs.get(
                 fname, self._active_inputs.get(f"{fname}I", "")
             )
+        if fname in self._typed_mdt and on_screen:
+            # typed in earlier, its modified tag still on: sent again
+            return shown.get(f"{fname}O", shown.get(fname, ""))
         if _modified_tag(fld.attributes, shown.get(f"{fname}A")):
             # FSET (or an attribute byte the program set with the modified
             # tag on) makes the terminal return what it shows; a map that is
@@ -668,6 +755,7 @@ class CicsSession:
         screen = self._active_screen
         if not typed or not on_screen or screen is None:
             return
+        self._typed_mdt.update(key[:-1] for key in typed)
         self._active_screen = replace(screen, fields={**screen.fields, **typed})
 
     def _shows(self, mapset: str, map_name: str) -> bool:
@@ -804,6 +892,7 @@ class CicsSession:
         # program returns to its caller.
         if self.link_depth == 0:
             self.commit()
+            self._end_task_channels(args)
         next_tid = args.get("TRANSID", "").upper() or None
         self.pending_transition = CicsTransition(
             kind="RETURN",
@@ -813,6 +902,14 @@ class CicsSession:
             channel=self.current_channel,
         )
         return RESP_NORMAL, {"TRANSID": next_tid or ""}
+
+    def _end_task_channels(self, args: Mapping[str, str]) -> None:
+        """A channel lives as long as its task: at the task's end only the
+        one `RETURN TRANSID ... CHANNEL` passes on is kept, as the next
+        task's current channel."""
+        kept = (args.get("CHANNEL") or "").upper()
+        self.channels = {kept: self.channels.get(kept, {})} if kept else {}
+        self.current_channel = kept or None
 
     def _do_link(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
         target = args.get("PROGRAM", "").upper()
@@ -886,10 +983,18 @@ class CicsSession:
     def _container_op(
         self, cmd: str, args: dict[str, str]
     ) -> tuple[int, dict[str, str]]:
-        channel = (args.get("CHANNEL") or self.current_channel or "DFHDEFAULT").upper()
         name = args.get("CONTAINER", "").upper()
         if not name:
             return RESP_CONTAINERERR, {}
+        if (
+            cmd != "PUT CONTAINER"
+            and not args.get("CHANNEL")
+            and self.current_channel is None
+        ):
+            # no CHANNEL and no current channel (outside BTS): INVREQ 4
+            self.last_resp2 = 4
+            return RESP_INVREQ, {}
+        channel = (args.get("CHANNEL") or self.current_channel or "DFHDEFAULT").upper()
         if cmd == "PUT CONTAINER":
             self.channels.setdefault(channel, {})[name] = args.get("FROM", "")
             self.current_channel = channel
@@ -908,6 +1013,7 @@ class CicsSession:
         if room.isdigit() and int(room) < len(val):
             # INTO too short: CICS gives what fits, FLENGTH the whole
             # length, and LENGERR (RESP2 11).
+            self.last_resp2 = 11
             return RESP_LENGERR, out
         return RESP_NORMAL, out
 
@@ -1110,6 +1216,7 @@ class CicsSession:
         (RESP2 33), or a READNEXT / READPREV with no browse started (RESP2
         34), is an invalid request."""
         if (cmd == "STARTBR") == (browse in self._browsing):
+            self.last_resp2 = 33 if cmd == "STARTBR" else 34
             return _INVALID_REQUEST
         if cmd == "STARTBR":
             self._browse_way.pop(browse, None)

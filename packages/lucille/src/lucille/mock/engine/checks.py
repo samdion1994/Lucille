@@ -952,7 +952,9 @@ class _StaticChecks:
         # meaning: the item is made BASED over its own backing storage
         # instead (issue #226). Every other site -- above all a pointer a
         # mocked CALL fills in, NULL in a test run -- is still redirected.
-        rebindable = rebindable_sites(self.lines, address_of)
+        rebindable = rebindable_sites(
+            self.lines, address_of, cics_sets=out.uses_cics_session
+        )
         if not self.model_rebinds:
             # `export` (issue #321): BASED and SET ADDRESS OF a
             # WORKING-STORAGE item are GnuCOBOL / Micro Focus only, so the

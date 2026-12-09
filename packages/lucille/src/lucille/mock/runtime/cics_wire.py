@@ -173,6 +173,9 @@ class CicsTask(WireTask):
 
     def _finish(self, command: _Command, resp: int) -> None:
         super()._finish(command, resp)
+        if resp == RESP_LENGERR and not self.session.last_resp2:
+            self.session.last_resp2 = 11  # area shorter than the data
+        self._numbers["RESP2"] = 0 if resp == RESP_NORMAL else self.session.last_resp2
         if (
             resp != RESP_NORMAL
             and not command.handled
@@ -400,6 +403,9 @@ class CicsTask(WireTask):
                 "MAPSET": command.name("MAPSET") or command.name("MAP"),
             },
         )
+        for warning in self.session.scenario_warnings:
+            self.journal.problem(f"{self.program} line {command.line}: {warning}")
+        self.session.scenario_warnings.clear()
         if resp != RESP_NORMAL:
             return resp
         target = command.names.get("INTO", "")

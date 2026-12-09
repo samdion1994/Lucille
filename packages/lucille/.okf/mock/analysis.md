@@ -708,3 +708,8 @@ records and every USING / GIVING file of the sort is real (a pure sort
 qualifies when a RELEASE / RETURN names it). A case naming the SD real
 while a USING / GIVING file is mocked is refused REAL_FILE_MIXED_STATEMENT;
 an SD takes no FROM data and no EXPECT / SAVE FILE.
+
+`linkage.rebindable_sites(..., cics_sets=True)`: with EXEC CICS answered
+by the screens session, a pointer that an EXEC CICS `SET(ptr)` fills (and
+the program otherwise only tests, `IF ptr = NULL`) is the program's own,
+so a `SET ADDRESS OF <item> TO ptr` rebinds instead of being redirected.

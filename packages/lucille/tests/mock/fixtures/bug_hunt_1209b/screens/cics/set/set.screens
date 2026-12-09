@@ -1,0 +1,13 @@
+SCREENS "READ SET(pointer)"
+PROGRAMS "src"
+COPYBOOKS "../copybooks"
+MAPS "../bms"
+TRANSACTION ZBST RUNS ZB
+FILE USERS FROM "../data/users4.txt" RECORD 36 KEY 1 8 LINES
+START ZBST
+
+TURN "start"
+    EXPECT FIELD MSG TO BE "START"
+TURN "F: READ SET(pointer) points the pointer at BOB's record"
+    TYPE "SETR" INTO PASSWD
+    EXPECT FIELD MSG TO CONTAIN "Bob Tremblay"

@@ -102,3 +102,42 @@ def test_gdg_zero_after_plus_one_reads_the_job_start_generation(
     copies = list((work / "out").glob("*/datasets/MY.PREV.COPY"))
     assert copies
     assert copies[0].read_bytes().startswith(b"OLD0000001")
+
+
+SCREENS = FIXTURES / "screens"
+
+
+@requires_docker
+@pytest.mark.parametrize(
+    ("folder", "scenario", "turns"),
+    [
+        # MDT after DATAONLY, channels end with their task, RESP2, no-ERASE
+        ("cics", "zb.screens", 12),
+        # READ SET(pointer) and SET(ADDRESS OF item)
+        ("cics/set", "set.screens", 2),
+        ("cics/set-address", "set.screens", 2),
+        # JUSTIFY=(RIGHT,ZERO) on RECEIVE MAP
+        ("cics-justify", "justify.screens", 2),
+    ],
+)
+def test_screens_repro_passes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    folder: str,
+    scenario: str,
+    turns: int,
+) -> None:
+    work = tmp_path / "w"
+    shutil.copytree(SCREENS, work)
+    monkeypatch.chdir(work / folder)
+    rc = main(["screens", scenario])
+    out = capsys.readouterr().out
+    # zb.screens types into a protected field and past a field's end on
+    # purpose: those problems make the run fail
+    assert rc == (1 if scenario == "zb.screens" else 0), out
+    assert f"{turns} turns, {turns} passed, 0 failed" in out
+    if scenario == "zb.screens":
+        # a scenario a terminal could not send is named, not taken silently
+        assert "types into MSG, a protected field" in out
+        assert "types 12 characters into USERID, which holds 8" in out

@@ -448,3 +448,9 @@ the PSBs a `BUILD DBD=` rebuilds unless `BLDPSB=NO`, and `needs_dbds`),
 * Tests: `tests/defs/` (`unit/` for the parsers, `unit/test_ims.py` and `unit/test_ims_acb_link.py` for IMS, `test_api.py` for the public surface); samples in `tests/defs/samples/` (`ACCTSET.bms`, `BANKCSD.csd`, `BANKPCT.asm`, `BANKDDL.ddl`, `CUSTDBD.dbd`, `CUSTPSB.psb`, and `ims/`: an order application with a HIDAM database `ORDDB`, its primary index `ORDIX`, a secondary index `ORDCUSX`, an HDAM `PARTDB` in a virtual logical relationship with it, a logical DBD `ORDLDB`, the PSB `ORDPSB` and `ACBGEN.acb`, which `link_ims` checks clean; the cobol CLI tests and README examples read them too, with the two programs checked against them in `tests/cobol/samples/definitions/`)
   (shared with the cobol tests, which check `ACCTUPD.cbl` and `CUSTUPD.cbl`
   against them)
+
+## BMS JUSTIFY (2026-12-09)
+
+`BmsField.justify` holds a DFHMDF's `JUSTIFY=(RIGHT|LEFT, BLANK|ZERO)`
+(empty: BMS's default); `to_dict` names it only when set. `lu mock screens`
+aligns and pads what RECEIVE MAP returns with it.

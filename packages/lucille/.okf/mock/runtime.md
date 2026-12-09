@@ -1400,3 +1400,25 @@ BETWEEN too; an UPDATE's SET is left alone) and to every ORDER BY term
 (`_ebcdic_order_by`), so an expression (`SUBSTR`, `UPPER`) keeps EBCDIC
 order. `expand_host_structures` also writes out a host structure in an
 INSERT's VALUES list.
+
+## lu mock screens: 3270 and CICS details (2026-12-09)
+
+- Modified tags: `CicsSession._typed_mdt` holds the fields the user typed
+  in; the terminal sends them on every later RECEIVE MAP until a SEND MAP
+  erases or replaces the screen, says FRSET, or sends that field an
+  attribute byte (`_reset_typed_mdt`).
+- A SEND MAP with no ERASE over another map paints the new map over the old
+  screen (`_render_bms_grid(base=..., data_only=False)`).
+- RECEIVE MAP applies `JUSTIFY` (`_justified`) and notes what a terminal
+  could not send in `scenario_warnings` (typing into a protected field,
+  more characters than the field holds), which the wire task reports as
+  problems.
+- Channels live as long as their task: a top-level RETURN keeps only the
+  channel it passes on (`_end_task_channels`). GET / DELETE CONTAINER with
+  no CHANNEL and no current channel is INVREQ RESP2 4 (PUT still uses
+  DFHDEFAULT).
+- `CicsSession.last_resp2` is the command's RESP2 when known (11 LENGERR,
+  33 / 34 a browse out of order, 4 no channel); the wire task returns it
+  as RESP2 and the splice moves it to EIBRESP2 and the RESP2 item.
+- Container, channel and TS queue names are still upper-cased: whether
+  CICS folds case was not confirmed.
