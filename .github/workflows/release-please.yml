@@ -20,7 +20,9 @@ name: release-please
 # no workflow for a PR or push made with that token: CI's lint job does not
 # run on it by itself. Start it by hand (Actions > CI > Run workflow on the
 # release-please--branches--main branch) before merging, or give the action
-# a GitHub App / fine-grained token through its `token:` input.
+# a GitHub App / fine-grained token through its `token:` input. When CI or
+# CodeQL do show a run on that PR as "action required", it is waiting for
+# approval: open the run and press "Approve and run".
 #
 # bootstrap-sha in release-please-config.json is Lucille's first commit (the
 # zlens snapshot, 87b0297): the first release collects every commit after it.

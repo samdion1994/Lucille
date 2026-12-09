@@ -29,6 +29,9 @@ jobs:
         working-directory: packages/lucille
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # a pull request's merge commit and its base: the OKF staleness step
+          fetch-depth: 2
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -60,6 +63,10 @@ jobs:
 
       - name: OKF content
         run: python tools/okf_check.py
+
+      - name: OKF staleness (the pre-commit hook's rule, for PRs made without it)
+        if: github.event_name == 'pull_request'
+        run: python tools/okf_staleness_check.py --mode=diff HEAD^1
 
   tests:
     # One job per test area; the large areas are split with --shard

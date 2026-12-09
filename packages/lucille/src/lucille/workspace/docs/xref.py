@@ -92,6 +92,8 @@ def data_users(book: Book) -> dict[tuple[str, str], dict[str, dict[int, None]]]:
             for kind, how in _uses(link, dd_uses):
                 side = "writes" if how == "writes" else "reads"
                 name = dataset_label(link.target) if kind == "dataset" else link.target
+                if kind == "dataset" and "&" in name:
+                    continue  # a PROC symbolic left unresolved names no dataset
                 found[kind, name][side][source] = None
     # A dataset a CSD defines as a CICS file is read and written by the
     # online programs using that file, not by the CSD member.

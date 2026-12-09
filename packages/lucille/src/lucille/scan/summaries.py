@@ -158,6 +158,14 @@ def _starters(con: sqlite3.Connection) -> dict[str, list[str]]:
     return found
 
 
+#: DD names of load, IMS and system libraries: never data a job reads
+#: (``call-tree --summary`` files STEPLIB / JOBLIB under ``load_libraries``).
+LIBRARY_DDS = frozenset(
+    {"STEPLIB", "JOBLIB", "DFSRESL", "DFSRESLB", "IMS", "PROCLIB", "IMSACB",
+     "DFSVSAMP", "IEFRDER", "SYSLIB", "SYSLMOD"}
+)  # fmt: skip
+
+
 class _Uses:
     """What one file's rows name, by sentence."""
 
@@ -220,11 +228,13 @@ def _uses(con: sqlite3.Connection) -> dict[int, _Uses]:
                 continue
         step = str(json.loads(detail).get("step", "")) if row[1] == EXECUTES else ""
         found[file_id].add((*row, step))
-    for file_id, step, dataset, mode in con.execute(
-        "SELECT file_id, step, dataset, mode FROM dataset_touches ORDER BY id"
+    for file_id, step, dataset, mode, dd in con.execute(
+        "SELECT file_id, step, dataset, mode, ddname FROM dataset_touches ORDER BY id"
     ):
         uses = found[file_id]
         uses.steps.add(step)
+        if str(dd or "").upper() in LIBRARY_DDS:
+            continue  # a load or system library, not data the job reads
         if mode in ("read", "update"):
             uses.reads.add(dataset)
         if mode in ("write", "update"):

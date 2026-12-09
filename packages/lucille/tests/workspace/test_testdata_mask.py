@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 from pathlib import Path
 
@@ -66,15 +68,19 @@ def test_lu_testdata_mask_masks_pii_and_preserves_ebcdic_output(tmp_path: Path) 
     )
     assert rc == 0
     readable = (out / "readable" / "APP.CUST.MASTER.csv").read_text(encoding="utf-8")
-    assert "XXX-XX-XXXX" in readable
-    assert "redacted@example.invalid" in readable
+    # each value gets a stand-in of its own (second 2026-12-09 bug hunt):
+    # pseudonym digits for the SSN, an @ex.invalid address for the email
+    rows = list(csv.DictReader(io.StringIO(readable)))
+    assert all(r["CUST-EMAIL"].endswith("@ex.invalid") for r in rows)
+    assert len({r["CUST-SSN"] for r in rows}) == len(rows)
     raw = (out / "APP.CUST.MASTER").read_bytes()
     rec_len = 6 + 11 + 24 + 7
     assert len(raw) == 3 * rec_len
     for i in range(3):
         rec = raw[i * rec_len : (i + 1) * rec_len]
-        assert rec[6:17].decode("cp037").strip() == "XXX-XX-XXXX"
-        assert rec[17:41].decode("cp037").strip() == "redacted@example.invalid"
+        ssn = rec[6:17].decode("cp037").strip()
+        assert ssn == rows[i]["CUST-SSN"] and ssn.replace("-", "").isdigit()
+        assert rec[17:41].decode("cp037").strip().endswith("@ex.invalid")
     # Verify README was written too
     assert (out / "README.md").exists()
     assert json.dumps({"ok": True})
@@ -142,4 +148,4 @@ def test_lu_testdata_mask_preserves_composite_key_pii_fields(tmp_path: Path) -> 
     # CUST-SSN is part of composite RECORD KEY CUST-KEY so it must NOT be masked.
     assert "XXX-XX-XXXX" not in readable
     # Non-key PII column CUST-EMAIL MUST still be masked.
-    assert "redacted@example.invalid" in readable
+    assert "@ex.invalid" in readable

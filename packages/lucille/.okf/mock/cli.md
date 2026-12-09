@@ -3101,3 +3101,10 @@ CodeRabbit on PR 140, second review (2026-12-09): `app diff` "nothing ran" names
   same job wrote `G.H(+1)` reads the job-start generation
   (`JobRun.gdg_previous`, kept by `_keep_previous_generation`, read through
   `previous_generation`), as z/OS fixes relative numbers at job start.
+
+Second 2026-12-09 install/CLI bug hunt:
+- `app diff` reports a problem when no step running a changed program ran (an IEFBR14 or
+  SORT step that ran no longer makes it "no difference").
+- `app init`: a control member's file skips empty namesakes, prefers a ctl/cntl/parm folder or
+  suffix at a tie, and names a remaining tie in the notes.
+- `setup --check` shows the toolchain choice as `[ USE]`, not `[  OK]`.

@@ -294,3 +294,49 @@ def test_set_operand_gets_storage_of_its_own() -> None:
     )
     assert "ADDRESS OF LK-REC" not in "\n".join(folded)
     assert "MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO LK-REC" in "\n".join(folded)
+
+
+# -- install/CLI hunt 1: app diff when the changed program's steps never ran --
+
+
+def test_app_diff_says_the_changed_program_never_ran() -> None:
+    from lucille.mock.jobstream import app_diff
+
+    report = {
+        "jobs": [
+            {
+                "name": "PAYJOB",
+                "steps": [
+                    {"name": "CLEAN", "program": "IEFBR14", "status": "ran"},
+                    {"name": "RUN", "program": "PAY", "status": "gap"},
+                ],
+            }
+        ]
+    }
+    assert app_diff._step_statuses(report) == ["ran", "gap"]
+    assert app_diff._step_statuses(report, {"PAY"}) == ["gap"]
+    said = app_diff._changed_never_ran(["PAY"], ["gap", "gap"], ["a gap"])
+    assert said.startswith("no step running the changed program (PAY) ran")
+
+
+# -- install/CLI hunt 2: a control member's namesake at the same depth -------
+
+
+def test_a_control_member_skips_empty_namesakes_and_prefers_ctl(
+    tmp_path: Path,
+) -> None:
+    from lucille.mock.jobstream.app import _member_file
+
+    (tmp_path / "ctl").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "ctl" / "REPROCT.ctl").write_text(" REPRO INFILE(A) OUTFILE(B)\n")
+    (tmp_path / "scripts" / "REPROCT").write_text("")
+    assert _member_file(tmp_path, "MY.CNTL(REPROCT)") == tmp_path / "ctl/REPROCT.ctl"
+    (tmp_path / "scripts" / "REPROCT").write_text("x\n")
+    assert _member_file(tmp_path, "MY.CNTL(REPROCT)") == tmp_path / "ctl/REPROCT.ctl"
+    (tmp_path / "other").mkdir()
+    (tmp_path / "ctl" / "REPROCT.ctl").unlink()
+    (tmp_path / "other" / "REPROCT.txt").write_text("y\n")
+    notes: list[str] = []
+    assert _member_file(tmp_path, "MY.CNTL(REPROCT)", notes) is None
+    assert "several files could hold the member" in notes[0]

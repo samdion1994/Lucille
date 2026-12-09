@@ -522,3 +522,7 @@ Second 2026-12-09 bug hunt, ask and the prompt hook (tests/workspace/cli/test_bu
 - Routes: "steps of job X" runs `lu jcl analyze X --explode`; "where does F come from" runs
   `where-from`; "record layout of COPYBOOK" runs data-items on the copybook; offsets of a
   named record add `--record`.
+
+Second 2026-12-09 install/CLI bug hunt: `lu docs` lists no dataset spelled with an unresolved PROC symbolic and treats PROCLIB
+and IMS library DDs as libraries; "reached through" uses the XCTL-free entry points. A job's
+purpose skips commented-out JCL statements. The testdata mask tests expect distinct stand-ins.

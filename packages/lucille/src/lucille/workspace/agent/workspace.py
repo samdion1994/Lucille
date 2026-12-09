@@ -38,6 +38,7 @@ import contextlib
 import logging
 import os
 import re
+import stat as stat_module
 import sys
 import threading
 import time
@@ -53,6 +54,7 @@ from lucille.cobol.api import (
     ConfigError,
     ProjectConfig,
     code_area,
+    facts_stamp,
     is_fixed_comment_line,
     load_project_config,
 )
@@ -151,11 +153,16 @@ def _has_program_id(path: Path) -> bool:
 
 
 def _stamp(path: str) -> Stamp:
+    """A file's ``(content digest, size)`` (the stamp the COBOL facts cache
+    keeps, so a part kept here is valid there), a directory's ``(mtime_ns,
+    size)``, None for a missing path."""
     try:
-        stat = Path(path).stat()
+        info = os.stat(path)
     except OSError:
         return None
-    return (stat.st_mtime_ns, stat.st_size)
+    if not stat_module.S_ISREG(info.st_mode):
+        return (info.st_mtime_ns, info.st_size)
+    return facts_stamp(path)
 
 
 def _under(path: Path, base: Path) -> bool:

@@ -424,22 +424,21 @@ def _stored(facts: bytes) -> Any:
 
 
 def _stamps_current(raw: str, root: Path) -> bool:
-    """Whether every ``(mtime_ns, size)`` stamp in *raw* still holds on disk."""
+    """Whether every ``(mtime_ns, size)`` stamp in *raw* still holds on disk
+    (or the file's content does, when only its mtime moved)."""
     try:
         stamps = json.loads(raw)
     except ValueError:
         return False
     if not isinstance(stamps, dict):
         return False
-    from lucille.cobol.api import facts_stamp
+    from lucille.cobol.api import facts_stamp_holds
 
     for name, held in stamps.items():
         target = Path(name)
         if not target.is_absolute():
             target = root / target
-        found = facts_stamp(str(target))
-        current = list(found) if found is not None else None
-        if current != held:
+        if not facts_stamp_holds(str(target), held):
             return False
     return True
 

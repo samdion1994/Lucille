@@ -370,21 +370,42 @@ def _job_writes(touches: list[tuple[Any, ...]]) -> dict[int, set[str]]:
     return out
 
 
+def entry_points_reaching(con: sqlite3.Connection) -> dict[int, set[int]]:
+    """Per file id, the ids of the entry points whose flow reaches it
+    without an ``EXEC CICS XCTL`` on the way: control passes there and never
+    comes back, so the entry point does not run the file (as
+    ``_hands_control`` keeps an XCTL out of the blast radius). A menu
+    XCTLing to every screen would otherwise give every screen every
+    transaction. The root of a flow counts; ``{}`` without stored flows."""
+    try:
+        rows = con.execute(
+            "SELECT id, entry_point_id, parent_id, file_id, detail_json"
+            " FROM flow_nodes ORDER BY id"
+        ).fetchall()
+    except sqlite3.Error:  # the flows were not stored (``flows.write_flows``)
+        return {}
+    handed: set[int] = set()
+    reaching: dict[int, set[int]] = defaultdict(set)
+    for node_id, entry_id, parent, file_id, detail in rows:
+        if parent in handed or _hands_control(detail or ""):
+            handed.add(node_id)
+            continue
+        if file_id is not None:
+            reaching[file_id].add(entry_id)
+    return dict(reaching)
+
+
+def _entry_points_reaching(con: sqlite3.Connection) -> dict[int, int]:
+    return {f: len(found) for f, found in entry_points_reaching(con).items()}
+
+
 def _file_rows(
     con: sqlite3.Connection,
     graph: Graph,
     measures: dict[int, dict[str, Any]],
     touches: list[tuple[Any, ...]] | None = None,
 ) -> list[tuple[Any, ...]]:
-    try:
-        entry_points = dict(
-            con.execute(
-                "SELECT file_id, COUNT(DISTINCT entry_point_id) FROM flow_nodes"
-                " WHERE file_id IS NOT NULL GROUP BY file_id"
-            )
-        )
-    except sqlite3.Error:  # the flows were not stored (``flows.write_flows``)
-        entry_points = {}
+    entry_points = _entry_points_reaching(con)
     datasets = _blast_datasets(graph, _job_writes(touches or []))
     rows = []
     for file_id in sorted(graph.files):

@@ -44,6 +44,13 @@ RANKS = {
     "dead": "dead_paragraphs",
     "lint": "lint_issues",
 }
+#: The ranking keys the overview's columns do not show: (column, label).
+_SHOWN_KEY = {
+    "complexity": ("max_complexity", "complexity"),
+    "fan-in": ("fan_in", "fan-in"),
+    "dead": ("dead_paragraphs", "dead paragraphs"),
+    "lint": ("lint_issues", "lint issues"),
+}
 #: How many names a line lists before "+N more".
 LISTED = 8
 
@@ -145,7 +152,8 @@ def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
         con,
         "SELECT o.name, o.path, o.risk, o.risk_level, o.lines, o.tokens,"
         " o.max_complexity, o.fan_in, o.blast_files, o.blast_programs,"
-        " o.blast_jobs, o.blast_entry_points, o.dead_paragraphs, o.test_result,"
+        " o.blast_jobs, o.blast_entry_points, o.dead_paragraphs, o.lint_issues,"
+        " o.test_result,"
         " COALESCE(r.reasons_json, '[]') AS reasons"
         " FROM program_overview o LEFT JOIN risk r ON r.file_id = o.file_id"
         f" ORDER BY COALESCE(o.{RANKS[by]}, -1) DESC, o.name LIMIT ?",
@@ -280,10 +288,13 @@ def _overview_text(data: dict[str, Any]) -> str:
     )
     lines += _findings_text(data)
     lines.append(f"top {len(data['programs'])} programs by {data['ranked_by']}:")
+    shown = _SHOWN_KEY.get(data["ranked_by"])
     for p in data["programs"]:
         risk = "-" if p["risk"] is None else f"{p['risk']} {p['risk_level']}"
+        # the key the list is ranked by, when the columns below leave it out
+        key = f"{shown[1]} {p.get(shown[0]) or 0:>4}  " if shown else ""
         lines.append(
-            f"  {p['name']:<10} risk {risk:<9} {p['lines'] or 0:>6} lines"
+            f"  {p['name']:<10} {key}risk {risk:<9} {p['lines'] or 0:>6} lines"
             f" ~{p['tokens'] or 0:>6} tokens  reach {p['blast_files'] or 0:>3}"
             f"  {'; '.join(p['reasons'])}"
         )

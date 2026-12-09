@@ -696,3 +696,7 @@ Second 2026-12-09 bug hunt (tests/mcp/test_bug_hunt_1209b.py, tests/workspace/cl
   `LUCILLE_READ_ONLY=1`, and `scope_store.synced` then returns None (the facts store answers)
   instead of writing missing rows.
 - `lu mcp` refuses a root that is the disk root or the home folder.
+
+Second 2026-12-09 install/CLI bug hunt: `Workspace._stamp` stamps a file by content (`facts_stamp`, the same stamp the COBOL
+facts cache keeps, so parts kept from the workspace stay valid there); a directory by
+`(mtime_ns, size)` as before. An mtime-only change no longer invalidates a parse.

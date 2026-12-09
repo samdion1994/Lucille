@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     # name and the analyzers, generators and JCL parser cost ~0.1 s more.
     from ._facts_cache import RESULTS_TABLE
     from ._facts_cache import stamp as facts_stamp
+    from ._facts_cache import stamp_holds as facts_stamp_holds
     from ._source_text.columns import (
         code_area,
         has_plain_sequence_area,
@@ -389,6 +390,7 @@ _LAZY: dict[str, str] = {
     "source_column_offsets": ".analysis.lint",
     "RESULTS_TABLE": "._facts_cache",
     "facts_stamp": "._facts_cache:stamp",
+    "facts_stamp_holds": "._facts_cache:stamp_holds",
     "stamp_body_origins": ".portfolio:_stamp_body_origins",
     "stamp_report_origins": ".analysis.lint",
     "using_site_abend_programs": ".analysis._abend",
@@ -456,6 +458,7 @@ __all__ = [
     "CopybookNotFoundError",
     "extract_copy_statements",
     "facts_stamp",
+    "facts_stamp_holds",
     "copy_member_key",
     "CopyStatementLexer",
     "SYSTEM_COPYBOOK_DIR",

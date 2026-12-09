@@ -780,3 +780,11 @@ CodeRabbit on PR 140, fourth review (2026-12-09): External copybook members are 
 
 Second 2026-12-09 bug hunt: `discover` leaves out a file whose link leads outside the scanned root, so the database
 (and the agent tools reading it) never stores what lies outside.
+
+Second 2026-12-09 install/CLI bug hunt (tests/scan/test_bug_hunt_1209b_install.py):
+- `blast_entry_points` counts the entry points whose flow reaches a file without an EXEC CICS
+  XCTL on the way (`metrics.entry_points_reaching`, also in `scan.api`; `lu docs` reads it).
+- Job summaries leave library DDs (STEPLIB, JOBLIB, IMS libraries, PROCLIB) out of "Reads".
+- `lu metrics --by complexity|fan-in|dead|lint` prints the key on each row.
+- Stored results hold while a file's content does (content stamps), so a touch costs ~2 s,
+  not a re-parse.

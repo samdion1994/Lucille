@@ -42,7 +42,7 @@
   name: cobol-check (broken references)
   description: Flag COBOL and JCL references the staged change breaks (missing copybooks, undefined names, CALL mismatches, missing PROCs, programs and DDs).
   entry: lu cobol check edits
-  args: [--fail-on, error]
+  args: [--fail-on, error, --format, text]
   language: python
   additional_dependencies: [./packages/lucille]
   pass_filenames: false

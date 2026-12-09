@@ -223,3 +223,16 @@ def test_the_3270_preview_grid_reaches_a_map_placed_with_line() -> None:
     # 4: a 10-row map at LINE=13 drew its fields below a 10-row grid.
     source = (UI / "95-stitch-shell.js").read_text("utf-8")
     assert "Math.max(24, ol - 1 + (m ? (m.rows || 24) : 24))" in source
+
+
+def test_a_jobs_purpose_skips_commented_out_jcl() -> None:
+    # install/CLI hunt 4b: "Mylibs jcllib order=sys1.my.proclib" as a purpose.
+    from lucille.workspace.floorplan.purpose import _comment
+
+    assert _comment("//*MYLIBS JCLLIB ORDER=SYS1.MY.PROCLIB", "jcl") == ""
+    assert _comment("//*RESTART=STEP30", "jcl") == ""
+    assert _comment("//* STEP2 EXEC PGM=X", "jcl") == ""
+    assert _comment("//* Process the daily file", "jcl") == "Process the daily file"
+    assert _comment("//* DD names below are fixed", "jcl") == (
+        "DD names below are fixed"
+    )

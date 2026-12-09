@@ -826,3 +826,5 @@ counts) were left out of the fixtures.
 scenarios (MDT after DATAONLY, channels, RESP2, no-ERASE, READ SET,
 JUSTIFY), run by `test_screens_repro_passes`; the turns about name case
 were left out (not confirmed on real CICS).
+
+Second 2026-12-09 install/CLI bug hunt: tests/mock/unit/test_bug_hunt_1209b.py also covers app diff and control-member ties.

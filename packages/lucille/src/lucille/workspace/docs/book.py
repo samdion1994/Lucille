@@ -296,12 +296,12 @@ def _load_entry_points(con: sqlite3.Connection, book: Book) -> None:
     for entry in book.entry_points:
         if entry.file_id is not None:
             book.entries_of[entry.file_id].append(entry)
-    for row in _rows(
-        con,
-        "SELECT DISTINCT entry_point_id, file_id FROM entry_point_members"
-        " WHERE file_id IS NOT NULL ORDER BY entry_point_id",
-    ):
-        book.reached_by[row["file_id"]].append(by_id[row["entry_point_id"]])
+    # not through an EXEC CICS XCTL: the entry point does not run what it
+    # hands control to (as `lu metrics` counts them)
+    for file_id, found in scan_api.entry_points_reaching(con).items():
+        book.reached_by[file_id].extend(
+            by_id[entry_id] for entry_id in sorted(found) if entry_id in by_id
+        )
 
 
 def load(con: sqlite3.Connection) -> Book:
