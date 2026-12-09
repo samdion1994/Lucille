@@ -242,3 +242,32 @@ def test_deleting_then_recreating_a_generation_makes_no_cycle() -> None:
     edges = _edges(_lineage(D=deleter, R=reader))
     assert ("D", "R") in edges
     assert ("R", "D") not in edges
+
+
+def test_an_idcams_write_in_then_does_not_satisfy_a_read_in_else() -> None:
+    # review of PR 138: IDCAMS command uses had no branch path, so a REPRO
+    # in THEN looked unconditional to a read in ELSE.
+    a = (
+        "//A JOB 1\n//CHK EXEC PGM=CHK\n"
+        "//IF1 IF (CHK.RC = 0) THEN\n"
+        "//S1 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+        "//IN DD DSN=APP.SRC,DISP=SHR\n//OUT DD DSN=APP.DATA,DISP=SHR\n"
+        "//SYSIN DD *\n  REPRO INFILE(IN) OUTFILE(OUT)\n/*\n"
+        "//    ELSE\n"
+        "//S2 EXEC PGM=R\n//IN DD DSN=APP.DATA,DISP=SHR\n"
+        "//    ENDIF\n"
+    )
+    assert ("B", "A") in _edges(_lineage(A=a, B=_MAKER.format(dsn="APP.DATA")))
+
+
+def test_a_utility_output_coded_delete_on_a_generation_follows_its_reader() -> None:
+    # review of PR 138: IEBGENER SYSUT2 DISP=(OLD,DELETE) on one generation
+    # became a writer, so the delete ran before the generation's reader.
+    deleter = (
+        "//D JOB 1\n//S1 EXEC PGM=IEBGENER\n//SYSPRINT DD SYSOUT=*\n"
+        "//SYSIN DD DUMMY\n//SYSUT1 DD DSN=APP.IN,DISP=SHR\n"
+        "//SYSUT2 DD DSN=APP.HIST.G0001V00,DISP=(OLD,DELETE)\n"
+    )
+    reader = "//R JOB 1\n//S1 EXEC PGM=R\n//IN DD DSN=APP.HIST.G0001V00,DISP=SHR\n"
+    edges = _edges(_lineage(D=deleter, R=reader))
+    assert ("R", "D") in edges and ("D", "R") not in edges

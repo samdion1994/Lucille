@@ -175,4 +175,4 @@ cases: `G(0)` after `G(+1)`, append then read, THEN/ELSE branches, deleting
 one generation, and a quoted `TO()` in ICETOOL report text. The DISP validator
 tests expect an error for a four-part DISP.
 
-It also pins one-pass literal and comment handling and a delete-then-recreate of one generation in one job.
+It also pins one-pass literal and comment handling and a delete-then-recreate of one generation in one job. It pins an IDCAMS write in THEN against a read in ELSE, and IEBGENER SYSUT2 `(OLD,DELETE)` on one generation.

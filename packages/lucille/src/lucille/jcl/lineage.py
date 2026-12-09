@@ -340,6 +340,8 @@ class _StepOrders:
 def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> None:
     orders = _StepOrders.of_job(job)
     outputs = _utility_outputs(job)
+    #: each step's IF / COND branch path, for its IDCAMS command uses
+    paths: dict[int, tuple[tuple[int, bool], ...]] = {}
     for dsn, events in analyze_dataset_lifecycle(job).items():
         if dsn.startswith("&&"):
             continue
@@ -361,9 +363,11 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
             clears = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
             # deleting one generation (G(-2), G.G0001V00) leaves the GDG
             deletes = clears and not _names_generation(dsn)
-            if role == "read" and not deletes:
+            paths.setdefault(step_order, evt.path)
+            if role == "read" and not clears:
                 # A sort's SORTOUT, IEBGENER's SYSUT2 coded SHR / OLD load
-                # an existing dataset: a write, whatever DISP says.
+                # an existing dataset: a write, whatever DISP says (one it
+                # then deletes stays a delete, of the dataset or generation).
                 if (step_order, (evt.dd_name or "").upper()) in outputs:
                     role = "write"
             lineage = datasets.setdefault(key, DatasetLineage(key))
@@ -383,7 +387,7 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 lineage.writers.append(use)
             else:
                 lineage.readers.append(use)
-    _record_idcams_uses(job_id, job, datasets)
+    _record_idcams_uses(job_id, job, datasets, paths)
 
 
 def _utility_outputs(job: Job) -> set[tuple[int, str]]:
@@ -401,7 +405,10 @@ def _utility_outputs(job: Job) -> set[tuple[int, str]]:
 
 
 def _record_idcams_uses(
-    job_id: str, job: Job, datasets: dict[str, DatasetLineage]
+    job_id: str,
+    job: Job,
+    datasets: dict[str, DatasetLineage],
+    paths: dict[int, tuple[tuple[int, bool], ...]] | None = None,
 ) -> None:
     """Record the datasets IDCAMS commands write and read (issue: CardDemo).
 
@@ -450,6 +457,7 @@ def _record_idcams_uses(
                 step_order=index,
                 command_order=position,
                 command=command,
+                path=(paths or {}).get(index, ()),
             )
             # The step's own DISP use of the DD, found by position: several
             # unnamed steps share one name (#218).
