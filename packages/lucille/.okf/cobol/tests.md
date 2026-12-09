@@ -644,3 +644,5 @@ and `regression/test_sql_name_chars.py` expect the source's space before a
 `:host` variable. The API snapshot lists `set_mask_key`.
 
 The third review round of PR 138 added float-mantissa and decimal-comma convert cases, commented headers, check discovery of a COPY-headed program, nearest-order fallback and listing-stamp cases to these two files.
+
+`tests/cobol/unit/generators/test_bug_hunt_1208.py` pins float mantissa digits past 28; `test_bug_hunt_1208_discovery.py` pins that `COPY "tmp1.tmp"` in a nearer folder changes the stamps.

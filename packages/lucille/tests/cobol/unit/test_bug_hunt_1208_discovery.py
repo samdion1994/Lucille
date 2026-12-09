@@ -190,9 +190,27 @@ def test_a_listing_stamp_counts_any_member_name_but_the_scan_database(
         "lucille-connections.db",
         "lucille-connections.db-journal",
         "lucille-connections.db.k3j2.tmp",
-        "tmpx1y2.tmp",
+        ".lucille-x1y2.tmp",
     ):
         (tmp_path / name).write_text("")
     assert _listing_stamp(str(tmp_path)) == before
     (tmp_path / "R.tmp").write_text(CPYA)
     assert _listing_stamp(str(tmp_path)) != before
+
+
+def test_a_tmp_named_member_in_a_nearer_folder_changes_the_stamps(
+    tmp_path: Path,
+) -> None:
+    # review of PR 138: tmp*.tmp was left out as a facts-cache temporary,
+    # so COPY "tmp1.tmp" added to the first folder kept a result that had
+    # resolved it from the second.
+    from lucille.cobol._facts_cache import directory_stamps
+
+    first, second = tmp_path / "a", tmp_path / "b"
+    first.mkdir()
+    second.mkdir()
+    (second / "tmp1.tmp").write_text(CPYA)
+    dirs = [str(first), str(second)]
+    before = directory_stamps(dirs)
+    (first / "tmp1.tmp").write_text(CPYA)
+    assert directory_stamps(dirs)[str(first)] != before[str(first)]

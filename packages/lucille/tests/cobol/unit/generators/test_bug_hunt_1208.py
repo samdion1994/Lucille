@@ -215,6 +215,16 @@ def test_an_external_float_rejects_digits_the_mantissa_cannot_hold() -> None:
     assert "significant digit" in _errors(report)[(0, "FL")]
 
 
+def test_an_external_float_counts_mantissa_digits_past_28_unrounded() -> None:
+    # review of PR 138: normalize() rounded 1.00000000000000000000000000001
+    # to 1 under the 28-digit context, so it passed and lost its last digit.
+    cpy = "       01  R.\n           05  FL  PIC -9.9(5)E-99.\n"
+    _, report = _convert(cpy, "FL\n1.00000000000000000000000000001\n")
+    assert "significant digit" in _errors(report)[(0, "FL")]
+    _, report = _convert(cpy, "FL\n0.00012300000000000000000000000000\n")
+    assert report.errors == []
+
+
 COMMA_PROGRAM = """\
        IDENTIFICATION DIVISION.
        PROGRAM-ID. CP.

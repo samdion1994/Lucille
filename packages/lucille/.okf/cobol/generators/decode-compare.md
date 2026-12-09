@@ -419,3 +419,5 @@ mask alike, and `set_mask_key` replaces the key unless `LUCILLE_MASK_KEY`
 is set.
 
 Convert checks an external floating-point field (`editing.float_mantissa_digits`, decimal comma honoured) for more significant digits than its mantissa holds; the encoder checks the exponent.
+
+An external floating point value counts its significant digits off the Decimal digit tuple (`_significant_digits`), not `normalize()`, which rounds past 28 digits.

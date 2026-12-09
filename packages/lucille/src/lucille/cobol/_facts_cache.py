@@ -74,13 +74,15 @@ def is_database(directory: str | Path) -> bool:
 
 #: Entries of a directory that lucille itself writes there: a SQLite
 #: database (the scan's) and the files SQLite keeps beside it, the scan's
-#: ``<db>.<random>.tmp`` while it writes, and the facts cache's ``tmp*.tmp``.
+#: ``<db>.<random>.tmp`` while it writes. The facts cache's own temporary
+#: files are hidden (``.lucille-*.tmp``), so no member name is reserved for
+#: them: ``COPY "tmp1.tmp"`` counts like any other.
 #: A directory's stamp leaves them out, so writing the database into the
 #: checkout root (where copybooks may sit) does not make every stored result
 #: stale. Every other name counts, ``COPY "R.tmp"`` or ``COPY "X.json"``
 #: included: the resolver probes an exact file name first.
 _GENERATED_ENTRY = re.compile(
-    r".+\.db(?:-journal|-wal|-shm)?|.+\.db\.[^.]+\.tmp|tmp[^.]*\.tmp", re.IGNORECASE
+    r".+\.db(?:-journal|-wal|-shm)?|.+\.db\.[^.]+\.tmp", re.IGNORECASE
 )
 
 #: Listing stamps by ``(directory, its mtime_ns)``: the names in a directory
@@ -254,7 +256,9 @@ class FactsCache:
             return
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            handle, temporary = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
+            handle, temporary = tempfile.mkstemp(
+                dir=target.parent, prefix=".lucille-", suffix=".tmp"
+            )
             try:
                 with os.fdopen(handle, "w", encoding="utf-8") as out:
                     json.dump(entry, out)

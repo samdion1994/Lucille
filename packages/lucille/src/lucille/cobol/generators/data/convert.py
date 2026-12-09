@@ -519,6 +519,17 @@ def _decimal_places(value: Decimal) -> int:
     return max(0, -(int(exponent) + len(digits) - significant))
 
 
+def _significant_digits(value: Decimal) -> int:
+    """How many digits *value* has from its first non-zero digit to its last,
+    read off its digits (``normalize`` would round past 28 digits)."""
+    digits = value.as_tuple().digits
+    first = next((i for i, d in enumerate(digits) if d), len(digits))
+    last = len(digits)
+    while last > first and digits[last - 1] == 0:
+        last -= 1
+    return last - first
+
+
 def _trailing_p_misfit(spec: FieldSpec, magnitude: Decimal) -> str | None:
     """Why a value cannot sit in a field with trailing P positions, which
     stores only its high-order digits (``9(3)PP`` holds 12300, not 12345)."""
@@ -558,7 +569,7 @@ def _edited_misfit(spec: FieldSpec, cell: str) -> str | None:
     )
     if mantissa is not None:  # external floating point: the encoder checks
         # the exponent, but cuts mantissa digits it has no room for
-        if value and len(value.normalize().as_tuple().digits) > mantissa:
+        if value and _significant_digits(value) > mantissa:
             return f"has more than {mantissa} significant digit(s)"
         return None
     if value != 0 and value.adjusted() >= spec.integer_digits:
