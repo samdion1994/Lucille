@@ -248,6 +248,25 @@ def test_build_moves_an_old_map_folder_into_dot_lucille(
     assert (repo / ".lucille" / "floorplan" / "graph.json").is_file()
 
 
+def test_build_leaves_an_old_map_alone_while_its_server_runs(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.floorplan import serve
+
+    assert (
+        main(["build", str(repo), "--no-progress", "--out", str(repo / "floorplan")])
+        == 0
+    )
+    (repo / "floorplan" / ".cache").mkdir(exist_ok=True)
+    (repo / "floorplan" / ".cache" / "server.json").write_text('{"port": 1}', "utf-8")
+    monkeypatch.setattr(serve, "_serving", lambda state: True)
+    capsys.readouterr()
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    assert "while its server runs" in capsys.readouterr().err
+    assert (repo / "floorplan" / "graph.json").is_file()
+    assert not (repo / ".lucille" / "floorplan").exists()
+
+
 def test_a_map_finds_the_checkout_database_in_either_layout(tmp_path: Path) -> None:
     from lucille.workspace.floorplan.scan_data import map_scan_db
 

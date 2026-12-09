@@ -109,6 +109,18 @@ def default_db(root: str | Path, *, migrate: bool = True) -> Path:
     old = legacy_db(root)
     if old.is_symlink() or not old.is_file():
         return new
+    stranded = [
+        Path(f"{new}{suffix}")
+        for suffix in _SIDECARS
+        if Path(f"{new}{suffix}").exists()
+    ]
+    if stranded:
+        # an earlier move that could not put these back: the old database
+        # must not be read without them
+        raise OSError(
+            f"lucille: {', '.join(map(str, stranded))} belong beside {old}: "
+            "move them back by hand"
+        )
     if not migrate or not _safe_target(root):
         return old
     moved: list[tuple[Path, Path]] = []

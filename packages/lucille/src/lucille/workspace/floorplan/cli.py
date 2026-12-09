@@ -291,7 +291,7 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     repo = Path(args.repo)
     if not repo.is_dir():
         raise ScanDataError(f"{repo} is not a directory")
-    out = Path(args.out) if args.out else workdir.floorplan_dir(repo)
+    out = Path(args.out) if args.out else _default_out(repo, prog)
     # The checkout's database only when the map sits directly in the
     # checkout's .lucille/: readers (query, serve, the MCP tool) look for it
     # beside the map folder (`map_scan_db`), so any other --out keeps its own
@@ -307,6 +307,27 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
         if db != stale and stale.is_file():
             stale.unlink()  # a cache of an earlier build: readers take the checkout's
     return repo, out, load_scan(db)
+
+
+def _default_out(repo: Path, prog: str) -> Path:
+    """The map folder a build writes: ``.lucille/floorplan``, an older
+    ``<repo>/floorplan`` moved there first, unless a server started on that
+    old folder is still running (it reloads and saves flows there): then
+    the old folder, until the server stops."""
+    from lucille.workspace.floorplan import saved, serve
+
+    old = workdir.floorplan_dir(repo, migrate=False)
+    if old != workdir.path(repo, workdir.FLOORPLAN):
+        state = saved.read_json(old / serve.STATE)
+        if isinstance(state, dict) and serve._serving(state):
+            print(
+                f"{prog}: note: the map stays in {old} while its server runs; "
+                f"stop it (lu floorplan serve {repo} --stop) and build again "
+                f"to move it to {workdir.path(repo, workdir.FLOORPLAN)}",
+                file=sys.stderr,
+            )
+            return old
+    return workdir.floorplan_dir(repo)
 
 
 def _checkout_db(repo: Path) -> Path | None:
