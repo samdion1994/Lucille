@@ -507,10 +507,12 @@ class _Builder:
         for link in self.scan.links:
             source = self.by_id.get(link.source_id)
             name = _dataset(link.target_name) if link.target_kind == "dataset" else None
-            # a CSD DEFINE FILE names its dataset: it never reads or writes it;
-            # a scratch DD (DISP=NEW / omitted DISP) dies at step end
+            # a PROC never runs by itself (the calling job carries any handoff);
+            # a CSD DEFINE FILE names its dataset without opening it;
+            # a scratch DD (DISP=NEW / omitted DISP / unkept PASS) dies in-job
             if (
                 source is None
+                or source.kind == "proc"
                 or name is None
                 or link.detail.get("definition") == "CSD"
                 or is_scratch(link)

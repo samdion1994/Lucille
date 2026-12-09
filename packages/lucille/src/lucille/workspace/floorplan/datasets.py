@@ -42,6 +42,7 @@ from lucille.workspace.floorplan.scan_data import (
     ScanLink,
     access_type,
     is_scratch,
+    run_procs,
 )
 
 logger = logging.getLogger(__name__)
@@ -266,11 +267,20 @@ def cics_dataset(link: ScanLink, files: dict[str, str]) -> str | None:
 _CICS_OPS = {"reads_file": _READS, "writes_file": _WRITES}
 
 
+def _skipped_procs(scan: ScanData, called: set[int] | None) -> set[int]:
+    return run_procs(scan) if called is None else called
+
+
 def _collect(
-    scan: ScanData, by_id: dict[int, ScanFile], normalize: Callable[[str], str | None]
+    scan: ScanData,
+    by_id: dict[int, ScanFile],
+    normalize: Callable[[str], str | None],
+    *,
+    called: set[int] | None = None,
 ) -> dict[str, _Dataset]:
     found: dict[str, _Dataset] = {}
     files = cics_datasets(scan, normalize)
+    skip = _skipped_procs(scan, called)
     # A job step whose program's own link names the dataset is that program:
     # listing the job too counted one user twice.
     covered: set[tuple[str, str, str, bool]] = set()
@@ -283,7 +293,9 @@ def _collect(
             continue
         if (
             kind not in (_READS, _WRITES, _JCL_READS, _JCL_WRITES)
-            # CSD defines without opening; a scratch DD dies at step end
+            # a run PROC (its job carries the use), a CSD define (no open),
+            # a scratch DD (dies at step end)
+            or link.source_id in skip
             or link.detail.get("definition") == "CSD"
             or is_scratch(link)
         ):
@@ -505,14 +517,17 @@ def _gdg_uses(
     by_id: dict[int, ScanFile],
     normalize: Callable[[str], str | None],
     gdg: dict[str, dict[str, Any]],
+    *,
+    called: set[int] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Generation-level uses for each GDG base in *gdg*, sorted by member and line."""
+    skip = _skipped_procs(scan, called)
     raw: dict[str, list[dict[str, Any]]] = {}
     seen: dict[str, set[tuple[Any, ...]]] = {}
     for link in scan.links:
         source = by_id.get(link.source_id)
         name = normalize(link.target_name)
-        if source is None or not name or name not in gdg:
+        if source is None or source.id in skip or not name or name not in gdg:
             continue
         row = _gdg_use_row(link, source)
         if row is None:
@@ -552,8 +567,9 @@ def build_datasets(
     docstring), a copybook's and the fullest first. Those with a layout come
     first. GDG entries also carry ``gdg`` and generation-level ``uses``."""
     layouts = _Layouts(scan, root)
-    collected = _collect(scan, by_id, normalize)
-    gdg_uses = _gdg_uses(scan, by_id, normalize, gdg) if gdg else {}
+    called = run_procs(scan)
+    collected = _collect(scan, by_id, normalize, called=called)
+    gdg_uses = _gdg_uses(scan, by_id, normalize, gdg, called=called) if gdg else {}
     if gdg:
         for name in gdg:
             collected.setdefault(name, _Dataset(name))

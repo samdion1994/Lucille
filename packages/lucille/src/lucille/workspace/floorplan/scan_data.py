@@ -101,6 +101,30 @@ def is_scratch(link: ScanLink) -> bool:
     return eff.status == "NEW" and eff.normal == "DELETE"
 
 
+def run_procs(scan: ScanData) -> set[int]:
+    """File ids of PROC members a job runs, directly or through other PROCs
+    (closure over ``includes`` links to ``proc`` files starting from ``job``
+    files)."""
+    kinds = {f.id: f.kind for f in scan.files}
+    calls: dict[int, set[int]] = {}
+    for link in scan.links:
+        if (
+            link.type == "includes"
+            and link.target_id is not None
+            and kinds.get(link.target_id) == "proc"
+        ):
+            calls.setdefault(link.source_id, set()).add(link.target_id)
+    seen: set[int] = set()
+    todo = [f.id for f in scan.files if f.kind == "job"]
+    while todo:
+        cur = todo.pop()
+        for nxt in calls.get(cur, ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return seen
+
+
 @dataclass(frozen=True)
 class FlowNode:
     """One node of an entry point's call tree (scan schema 3,
