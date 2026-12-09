@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from lucille.workspace.testdata.cli import _remove_earlier
+import pytest
+
+from lucille.workspace.testdata.cli import _earlier_files, _remove_earlier
 
 
 def test_files_of_an_earlier_run_are_removed(tmp_path: Path) -> None:
@@ -15,10 +17,30 @@ def test_files_of_an_earlier_run_are_removed(tmp_path: Path) -> None:
         (tmp_path / name).write_bytes(b"x")
         (tmp_path / "readable" / f"{name}.csv").write_text("x")
     (tmp_path / "testdata.json").write_text(
-        '{"files": [{"file": "OLD.PS"}, {"file": "KEEP.PS"}, {"file": "../x"}]}'
+        '{"version": 1, "files": [{"file": "OLD.PS"}, {"file": "KEEP.PS"},'
+        ' {"file": "../x"}, {"file": "notes.txt "}]}'
     )
     (tmp_path / "notes.txt").write_text("mine")
-    _remove_earlier(tmp_path, {"KEEP.PS"})
+    earlier = _earlier_files(tmp_path)
+    assert earlier == ["OLD.PS", "KEEP.PS"]  # no path, nothing but dataset names
+    _remove_earlier(tmp_path, earlier, {"KEEP.PS"})
     assert not (tmp_path / "OLD.PS").exists()
     assert not (tmp_path / "readable" / "OLD.PS.csv").exists()
     assert (tmp_path / "KEEP.PS").exists() and (tmp_path / "notes.txt").exists()
+
+
+def test_cleanup_goes_through_no_readable_link(tmp_path: Path) -> None:
+    # review of PR 138: a readable folder that links out of --out is left.
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "OLD.PS.csv").write_text("theirs")
+    out = tmp_path / "out"
+    out.mkdir()
+    try:
+        (out / "readable").symlink_to(elsewhere, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links not available")
+    (out / "OLD.PS").write_bytes(b"x")
+    _remove_earlier(out, ["OLD.PS"], set())
+    assert not (out / "OLD.PS").exists()
+    assert (elsewhere / "OLD.PS.csv").exists()

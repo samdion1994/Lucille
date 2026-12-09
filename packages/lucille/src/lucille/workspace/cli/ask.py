@@ -542,9 +542,11 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
             w.upper() for w in re.findall(r"[A-Z][A-Z0-9_$#@]{2,}", question, re.I)
         }
         tables = {d for d in checkout.dotted if "_" in d or d.count(".") == 1}
+        qualified = {d for d in tables if d.count(".") == 1}  # SCHEMA.TABLE
         for word in sorted(words):
-            if "_" in word:
-                found += _one_ending(word, tables)
+            # ORDER_ITEMS against any table name; ORDERS only against a
+            # schema-qualified one (an ordinary word ends no such name)
+            found += _one_ending(word, tables if "_" in word else qualified)
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
         for name in dict.fromkeys(found)
@@ -633,14 +635,9 @@ def shown(argv: Sequence[str]) -> str:
     lead = 2 if argv[:1] == ["--config"] else 1 if argv[:1] == ["--no-config"] else 0
     flags, rest = list(argv[:lead]), list(argv[lead:])
     # shlex: a PICTURE such as 9(13)V99 pasted into a shell must be quoted
-    return (
-        "lu cobol "
-        + " ".join(
-            [shlex.join(flags), _SHOWN.get(rest[0], rest[0]), shlex.join(rest[1:])]
-        )
-        .replace("  ", " ")
-        .strip()
-    )
+    # only non-empty fragments: a space inside a quoted argument stays
+    fragments = [shlex.join(flags), _SHOWN.get(rest[0], rest[0]), shlex.join(rest[1:])]
+    return "lu cobol " + " ".join(f for f in fragments if f)
 
 
 def jcl_shown(argv: Sequence[str]) -> str:
@@ -798,7 +795,19 @@ def _lineage_text(
             f"  ({len(every) - len(related)} more between jobs these datasets "
             "never pass; --json lists them)"
         )
+    if found:
+        lines.append(_LINEAGE_NOTE)
     return "\n".join(lines)
+
+
+#: What lineage cannot see (``lu jcl analyze lineage`` prints it too): it
+#: reads the JCL, never the programs.
+_LINEAGE_NOTE = (
+    "Note: a step counts as writing a dataset from its DISP (NEW, MOD) or an "
+    "IDCAMS command. A program that opens a DISP=SHR or OLD dataset for output "
+    "is listed as reading it: `lu cobol analyze dataset-users DSN` reads the "
+    "programs too."
+)
 
 
 def _named_jobs(question: str, checkout: Checkout) -> set[str]:

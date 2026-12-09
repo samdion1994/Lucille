@@ -173,3 +173,36 @@ def test_the_same_seed_masks_card_numbers_the_same_way(monkeypatch: Any) -> None
     assert masking._pseudonym("0004111222233334444", 16) == first
     cobol_api.set_mask_key(b"seed-2")
     assert masking._pseudonym("0004111222233334444", 16) != first
+
+
+# -- review of PR 138 ---------------------------------------------------------
+
+
+def test_the_columns_own_spelling_wins_over_another_case() -> None:
+    cpy = "       01  R.\n           05  V  PIC X(1).\n"
+    for text in ('[{"V": "A", "v": "B"}]', '[{"v": "B", "V": "A"}]'):
+        out, _ = _convert(cpy, text, source=ConvertFormat.JSON)
+        assert out == b"A"
+
+
+def test_decimal_places_past_28_digits_are_counted_not_rounded() -> None:
+    cpy = "       01  R.\n           05  LEADP  PIC VPP9.\n"
+    _, report = _convert(
+        cpy, '[{"LEADP": 0.00999999999999999999999999999999}]', ConvertFormat.JSON
+    )
+    assert "decimal place" in _errors(report)[(0, "LEADP")]
+
+
+def test_an_external_floating_point_picture_takes_a_large_value() -> None:
+    cpy = "       01  R.\n           05  FL  PIC -9.9(5)E-99.\n"
+    out, report = _convert(cpy, "FL\n123000\n")
+    assert report.errors == [] and out.strip() == b"1.23000E 05"
+
+
+def test_a_nan_odo_counter_is_a_field_error() -> None:
+    cpy = (
+        "       01  R.\n           05  N   PIC 9.\n"
+        "           05  T   OCCURS 1 TO 3 DEPENDING ON N PIC X.\n"
+    )
+    _, report = _convert(cpy, "N,T(1)\nNaN,A\n", target=ConvertFormat.CSV)
+    assert "outside OCCURS 1 TO 3" in _errors(report)[(0, "N")]

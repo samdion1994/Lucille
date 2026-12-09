@@ -133,3 +133,9 @@ GDG, so it makes no false cycle; a step that DEFINEs a dataset keeps its
 earlier IDCAMS reads and deletes of it; a same-job write then read-back of a
 non-GDG dataset is no cycle; a REPRO INFILE through a DD coded `DSN=*.S.DD`
 names the referenced dataset; IDCAMS PRINT and VERIFY are reads.
+A job's read of what it wrote earlier needs no other job only when that
+write replaces the dataset (not `MOD`), runs on every path to the read
+(`DatasetUse.path`: not in another or a narrower `IF` branch), and the read
+is not a GDG generation (`G(0)` after `G(+1)` is another generation). A
+delete of one absolute generation (`deletes_generation`) follows the other
+jobs that use that same generation, and no others.

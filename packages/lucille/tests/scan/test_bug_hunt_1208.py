@@ -256,3 +256,37 @@ def test_xctl_is_not_a_dependency_in_the_blast_radius(tmp_path: Path) -> None:
         con.close()
     assert ids["PGMB"] in graph.targets[ids["PGMA"]]  # still a target
     assert ids["PGMA"] not in graph.dependents[ids["PGMB"]]
+
+
+def test_scan_keeps_a_program_whose_header_comes_from_copy(tmp_path: Path) -> None:
+    # review of PR 138: no PROGRAM-ID in the unexpanded text, but its own
+    # PROCEDURE DIVISION; a member with no data entries is not a copybook.
+    from lucille.scan.discover import discover
+
+    (tmp_path / "MAIN.cbl").write_text(
+        "       COPY HDR.\n       PROCEDURE DIVISION.\n           GOBACK.\n"
+    )
+    (tmp_path / "ODD.cbl").write_text("      * only a comment\n")
+    (tmp_path / "REC.cbl").write_text("       01  REC.\n           05  F PIC X.\n")
+    kinds = {s.path.name: s.kind for s in discover(tmp_path)}
+    assert kinds == {"MAIN.cbl": "program", "ODD.cbl": "program", "REC.cbl": "copybook"}
+
+
+def test_a_copybook_read_alone_keeps_both_branches_copies(tmp_path: Path) -> None:
+    # review of PR 138: the includer's symbols are not known when the
+    # copybook is extracted alone, so neither branch is dropped.
+    (tmp_path / "copy").mkdir()
+    (tmp_path / "copy" / "C.cpy").write_text(
+        "       >>IF FEATURE DEFINED\n           COPY A.\n       >>ELSE\n"
+        "           COPY B.\n       >>END-IF\n"
+    )
+    for name in ("A", "B"):
+        (tmp_path / "copy" / f"{name}.cpy").write_text("           05  X PIC X.\n")
+    db = tmp_path / "x.db"
+    runner.scan_repository(tmp_path, db, jobs=1)
+    rows = _rows(
+        db,
+        "SELECT target_name FROM connections WHERE type = 'includes'"
+        " AND source_name = 'C' ORDER BY target_name",
+    )
+    assert rows == [("A",), ("B",)]

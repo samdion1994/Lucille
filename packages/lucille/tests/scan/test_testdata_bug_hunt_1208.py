@@ -75,3 +75,34 @@ def test_a_file_with_the_same_record_takes_the_links_of_the_other() -> None:
     plan.links.append(link)
     _same_record_links(plan, {(link.source, link.target)})
     assert Column("INIT", 262, 16) in {lk.source for lk in plan.links}
+
+
+def test_two_programs_own_records_of_one_name_share_no_links(tmp_path) -> None:
+    # review of PR 138: each program declares its own TRAN-RECORD; only a
+    # record from a COPY (or one program's) is one record.
+    for name in ("a.cbl", "b.cbl"):
+        (tmp_path / name).write_text(
+            "       01  TRAN-RECORD.\n           05 F PIC X.\n"
+        )
+    (tmp_path / "c.cbl").write_text("           COPY TRANREC.\n")
+    (tmp_path / "d.cbl").write_text("           COPY TRANREC.\n")
+
+    def lay(name: str, path: str) -> Layout:
+        return Layout(name, "P", path, "F", "TRAN-RECORD", 350, [])
+
+    plan = Plan(
+        layouts=[
+            lay("A", "a.cbl"),
+            lay("B", "b.cbl"),
+            lay("C", "c.cbl"),
+            lay("D", "d.cbl"),
+        ],
+        root=tmp_path,
+    )
+    plan.layouts.append(Layout("CARDS", "P", "a.cbl", "F", "CARD-RECORD", 150, []))
+    for source in ("A", "C"):
+        plan.links.append(Link(Column(source, 262, 16), Column("CARDS", 0, 16), "m"))
+    _same_record_links(plan, {(lk.source, lk.target) for lk in plan.links})
+    sources = {lk.source.dataset for lk in plan.links}
+    assert "B" not in sources  # its own record, not A's
+    assert "D" in sources  # the same copybook as C

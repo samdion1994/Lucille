@@ -605,6 +605,8 @@ class FactsStore:
                 # A file failed under one cap may parse under another (#42).
                 self.workspace.max_file_bytes,
                 self.timeout_seconds,
+                # which namesake a COPY resolves to (the scan's fill sets it)
+                os.environ.get("LUCILLE_COPYBOOK_ORDER", ""),
             )
         )
         return hashlib.sha256(text.encode()).hexdigest()[:24]

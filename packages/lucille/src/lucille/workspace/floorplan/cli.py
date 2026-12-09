@@ -291,7 +291,12 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     if not repo.is_dir():
         raise ScanDataError(f"{repo} is not a directory")
     out = Path(args.out) if args.out else repo / MAP_DIR
-    db = Path(args.db) if args.db else _checkout_db(repo) or out / CACHE_DB
+    # The checkout's database only when the map sits directly in the
+    # checkout: readers (query, serve, the MCP tool) look for it beside the
+    # map folder (`map_scan_db`), so any other --out keeps its own cache.
+    beside = out.resolve().parent == repo.resolve()
+    checkout_db = _checkout_db(repo) if beside else None
+    db = Path(args.db) if args.db else checkout_db or out / CACHE_DB
     if not args.db:
         # the checkout's own `lu scan` database, brought up to date, is the
         # one the questions read: one database to keep fresh, not two
@@ -388,13 +393,26 @@ def query_facts(
     except ScanError as exc:
         raise QueryError(str(exc)) from exc
     try:
-        found = [scan.about(name) for name in names]
+        found = [scan.about(_scan_name(graph, name)) for name in names]
     finally:
         scan.close()
     ids = map_ids(graph)
     for facts in found:
         add_ids(facts, ids)
     return found
+
+
+def _scan_name(graph: dict[str, Any], name: str) -> str:
+    """The scan name a map id stands for: ``f:cbl/PGMA.cbl`` is PGMA, ``r:0``
+    the transaction of route 0; any other name as given."""
+    if name.startswith("f:"):
+        return Path(name[2:]).stem.upper() or name
+    if name.startswith("r:") and name[2:].isdigit():
+        routes = graph.get("routes") or []
+        index = int(name[2:])
+        if index < len(routes) and routes[index].get("p"):
+            return str(routes[index]["p"])
+    return name
 
 
 def _serve(args: argparse.Namespace, prog: str) -> str:

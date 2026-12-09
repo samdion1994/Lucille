@@ -1365,3 +1365,12 @@ A READNEXT after the program changed RIDFLD repositions to the record at or
 after it (ENDFILE when none); `cics_session._browse_read` does this.
 `DELETE ... GENERIC KEYLENGTH(n)` deletes every record with the key prefix
 and returns NUMREC.
+DECIMAL(x, p, s) with more whole digits than `p - s` answers -406 (the
+function sets `db2_functions._RANGE_ERROR`, which the error mapping reads).
+A non-finite value (`1e999`) fits no numeric host variable (-304). DIGITS of
+`:host` takes the host variable's picture, of `TABLE.COL` that column's,
+of a bare column name only when every table declares it alike. A duration
+after a spaced function call (`DATE ('2026-01-01') + 1 DAY`) takes the call.
+DELETE GENERIC finds its records with a cursor of its own (the program's
+browse keeps its place) and returns a failed DELETE's status (NOTOPEN). A
+RIDFLD is compared blank-padded: a NUL byte is part of the key.

@@ -1197,7 +1197,9 @@ class CicsSession:
         last = self._browse_key.get(browse)
         if not given or last is None:
             return False
-        return given.rstrip(b" \x00") != last.rstrip(b" \x00")
+        # blank-padded to one width: a NUL is a byte of the key, not padding
+        width = max(len(given), len(last))
+        return given.ljust(width, b" ") != last.ljust(width, b" ")
 
     def _delete_generic(
         self, target: str, key: bytes, key_name: str | None, length: int
@@ -1208,17 +1210,28 @@ class CicsSession:
         store = self.vsam_store
         count = 0
         while True:
-            found = store.read_key(target, key, key_name=key_name, generic=length)
+            # a cursor of its own: the program's browses keep their place
+            found = store.read_key(
+                target, key, key_name=key_name, generic=length, browse=_GENERIC_SCAN
+            )
             if found.record is None:
                 break
             pk = store.key_of(target, found.record)
-            if pk is None or store.delete(target, pk).status != "00":
+            if pk is None:
                 break
+            deleted = store.delete(target, pk)
+            if deleted.status not in ("00", "02"):
+                self.numrec = count
+                return deleted  # NOTOPEN and the like, as a plain DELETE says
             count += 1
         self.numrec = count
         if count == 0:
             return VsamResult("23", message="no record has the generic key")
         return VsamResult("00")
+
+
+#: The store cursor a DELETE GENERIC finds its records with.
+_GENERIC_SCAN = "\x00generic-delete"
 
 
 def _generic_length(args: Mapping[str, str]) -> int | None:

@@ -125,7 +125,10 @@ def data_layout(program: Any) -> DataLayout:
         # a VARCHAR holds as much as its text item
         shape = layout.shapes.get(text)
         if shape is not None and shape[0] == "X":
-            layout.shapes.setdefault(name.rpartition(".")[2], shape)
+            bare = name.rpartition(".")[2]
+            if layout.shapes.setdefault(bare, shape) != shape:
+                # two VARCHARs of one name with other capacities: neither
+                layout.shapes[bare] = _AMBIGUOUS
     for name in [n for n, v in layout.shapes.items() if v == _AMBIGUOUS]:
         del layout.shapes[name]
     return layout
@@ -133,7 +136,13 @@ def data_layout(program: Any) -> DataLayout:
 
 def _collect_shapes(item: Any, shapes: dict[str, tuple[Any, ...]]) -> None:
     name = str(getattr(item, "name", "") or "").upper()
-    children = [c for c in getattr(item, "children", []) if getattr(c, "level", None)]
+    # storage children only: an 88 condition name (or 66 RENAMES) under a
+    # PIC 9(3) item leaves it elementary
+    children = [
+        c
+        for c in getattr(item, "children", [])
+        if getattr(c, "level", None) and getattr(c, "level", None) not in (66, 88)
+    ]
     if name and name != "FILLER" and not children:
         shape = item_shape(item)
         if shape is not None and shapes.setdefault(name, shape) != shape:

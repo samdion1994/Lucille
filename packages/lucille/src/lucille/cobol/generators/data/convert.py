@@ -22,6 +22,7 @@ from ..._storage import BINARY_USAGES, PACKED_USAGES
 from ...layout.errors import CopybookLayoutError
 from ...layout.fields import FieldCategory, FieldSpec, is_initial_value
 from .decoding import RecordDecoder, RecordDecodingError
+from .editing import _float_layout
 from .encoding import (
     EBCDIC_CODEC,
     Charset,
@@ -323,13 +324,17 @@ def _canonicalize_rows(
     out: list[dict[str, str]] = []
     for row in rows:
         canonical: dict[str, str] = {}
-        exact: set[str] = set()
+        ranks: dict[str, int] = {}
         for key, value in row.items():
             column, is_exact = targets.get(key.upper(), (None, False))
-            if column is None or (column in exact and not is_exact):
-                continue  # an exact column wins over an alias of it
-            if is_exact:
-                exact.add(column)
+            if column is None:
+                continue
+            # the column's own spelling wins, then it in another case, then
+            # an alias of it, whatever order the input gives them in
+            rank = (2 if key == column else 1) if is_exact else 0
+            if rank < ranks.get(column, -1):
+                continue
+            ranks[column] = rank
             canonical[column] = value
         out.append(canonical)
     return out
@@ -362,10 +367,14 @@ def _ambiguous_columns(
     fields = [spec for spec in specs if not spec.is_filler]
     exact = {spec.column.upper() for spec in fields}
     found: dict[str, tuple[int, list[str]]] = {}
+    checked: set[str] = set()  # each column looked up once, not once a row
     for idx, row in enumerate(rows):
         for key in row:
+            if key in checked:
+                continue
+            checked.add(key)
             upper = key.upper()
-            if upper in exact or key in found:
+            if upper in exact:
                 continue
             named = [
                 s.column
@@ -411,7 +420,7 @@ def _odo_errors(
                 value = Decimal(cell)
             except (InvalidOperation, ValueError):
                 continue
-            if not bounds[0] <= value <= bounds[1]:
+            if not value.is_finite() or not bounds[0] <= value <= bounds[1]:
                 out.append(
                     FieldConversionError(
                         record_index=idx,
@@ -495,9 +504,19 @@ def _scaled_misfit(spec: FieldSpec, magnitude: Decimal) -> str | None:
             f"first {-spec.scaling_positions} decimal place(s) are always zero"
         )
     places = -spec.scaling_positions + spec.stored_digits
-    if magnitude and -int(magnitude.normalize().as_tuple().exponent) > places:
+    if magnitude and _decimal_places(magnitude) > places:
         return f"has more than {places} decimal place(s)"
     return None
+
+
+def _decimal_places(value: Decimal) -> int:
+    """How many decimal places *value* has, trailing zeros left out, read
+    off its digits (``normalize`` would round past 28 digits)."""
+    _, digits, exponent = value.as_tuple()
+    significant = len(digits)
+    while significant and digits[significant - 1] == 0:
+        significant -= 1
+    return max(0, -(int(exponent) + len(digits) - significant))
 
 
 def _trailing_p_misfit(spec: FieldSpec, magnitude: Decimal) -> str | None:
@@ -534,10 +553,11 @@ def _edited_misfit(spec: FieldSpec, cell: str) -> str | None:
         return "is not a number"
     if value < 0 and not spec.is_signed:
         return "is negative and the picture has no sign symbol"
+    if _float_layout(spec.picture) is not None:
+        return None  # an external floating-point picture: the encoder checks
     if value != 0 and value.adjusted() >= spec.integer_digits:
         return f"has more than {spec.integer_digits} digit(s) before the point"
-    exponent = int(value.normalize().as_tuple().exponent) if value else 0
-    if -exponent > spec.decimal_digits:
+    if value and _decimal_places(value) > spec.decimal_digits:
         return f"has more than {spec.decimal_digits} decimal place(s)"
     return None
 

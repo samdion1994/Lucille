@@ -69,6 +69,17 @@ _SNIFF_LINES = 200
 _COBOL_HEADER = re.compile(
     r"^.{0,7}\s*(?:IDENTIFICATION|ID)\s+DIVISION\b", re.IGNORECASE | re.MULTILINE
 )
+#: Any division header: a program whose IDENTIFICATION DIVISION comes from a
+#: COPY still names its own PROCEDURE DIVISION.
+_ANY_DIVISION = re.compile(
+    r"^.{0,7}\s*(?:IDENTIFICATION|ID|ENVIRONMENT|DATA|PROCEDURE)\s+DIVISION\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+#: A data description entry (``01 NAME``): positive evidence of a copybook.
+_DATA_ENTRY = re.compile(
+    r"^[^*\n]{0,7}\s*(?:0?[1-9]|[1-4][0-9]|66|77|88)\s+[A-Z0-9][A-Z0-9-]*[\s.]",
+    re.IGNORECASE | re.MULTILINE,
+)
 _PLI_MAIN = re.compile(
     r"^\s*[A-Z@#$][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE | re.MULTILINE
 )
@@ -183,7 +194,12 @@ def _cobol_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
     if len(head) >= SNIFF_BYTES:
         return language, kind  # a header past the bytes read is not known missing
     text = decode(head)
-    if not text.strip() or _PROGRAM_ID.search(text) or _COBOL_HEADER.search(text):
+    if (
+        not text.strip()
+        or _PROGRAM_ID.search(text)
+        or _ANY_DIVISION.search(text)
+        or not _DATA_ENTRY.search(text)  # no positive copybook evidence
+    ):
         return language, kind
     return "cobol", "copybook"
 

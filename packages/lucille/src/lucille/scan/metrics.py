@@ -504,14 +504,14 @@ def _touch_mode(
     OPEN modes, *opens*; a utility's output DD, ``written_by``): a DISP of
     SHR or OLD does not say a dataset is only read, and a VSAM file a
     program writes is nearly always coded SHR. Else the DISP decides."""
-    disposition = jcl_api.parse_disposition(facts.get("disp"))
-    deletes = (disposition.normal or "").upper() == "DELETE"
     if opens:
         if opens >= {"read", "write"}:
             return "update"
         if "write" in opens:
             return "write"
-        return "delete" if deletes and disposition.status != "NEW" else "read"
+        return "read"  # a later DISP DELETE does not undo the read
+    disposition = jcl_api.parse_disposition(facts.get("disp"))
+    deletes = (disposition.normal or "").upper() == "DELETE"
     if kind == NAMES_DATASET:
         if facts.get("gdg"):
             return "define"

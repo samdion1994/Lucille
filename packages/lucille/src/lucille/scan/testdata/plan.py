@@ -777,11 +777,18 @@ def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
     """A dataset written with the same record as a linked one (CardDemo's
     DALYTRAN.PS.INIT and TRANSACT.DALY are both TRAN-RECORD) holds the same
     values in its fields: its field takes the link the other's has, unless
-    it has one there of its own."""
-    shape = {(lay.record, lay.length) for lay in plan.layouts}
-    twins: dict[tuple[str, int], list[str]] = {key: [] for key in shape}
+    it has one there of its own.
+
+    Only a record that is demonstrably shared counts: both datasets written
+    by one program, or both records coming from a COPY (neither program
+    declares the 01 itself). Two programs that each declare their own
+    TRAN-RECORD of one length share nothing."""
+    shared = [lay for lay in plan.layouts if _record_is_shared(plan, lay)]
+    twins: dict[tuple[str, int], list[str]] = {}
     for lay in plan.layouts:
-        twins[(lay.record, lay.length)].append(lay.dataset)
+        twins.setdefault((lay.record, lay.length), []).append(lay.dataset)
+    shared_names = {lay.dataset for lay in shared}
+    programs = {lay.dataset: lay.path for lay in plan.layouts}
     by_dataset = {lay.dataset: (lay.record, lay.length) for lay in plan.layouts}
     linked = {(link.source.dataset, link.source.offset) for link in plan.links}
     for link in list(plan.links):
@@ -789,6 +796,10 @@ def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
         for twin in twins.get(by_dataset.get(source.dataset, ("", 0)), []):
             if twin in (source.dataset, link.target.dataset):
                 continue
+            if programs.get(twin) != programs.get(source.dataset) and not (
+                twin in shared_names and source.dataset in shared_names
+            ):
+                continue  # two records of one name, not one record
             if (twin, source.offset) in linked:
                 continue
             column = Column(twin, source.offset, source.length)
@@ -803,6 +814,20 @@ def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
                     f"{link.why} (the same record as {source.dataset})",
                 )
             )
+
+
+def _record_is_shared(plan: Plan, layout: Layout) -> bool:
+    """Whether *layout*'s 01 record comes from a COPY: its program's own
+    source does not declare it (an unreadable source counts as not)."""
+    try:
+        text = (plan.root / layout.path).read_text("latin-1")
+    except OSError:
+        return False
+    own = re.compile(
+        r"^.{0,7}\s*0?1\s+" + re.escape(layout.record) + r"[\s.]",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    return own.search(text) is None
 
 
 def _numeric_reach(program: _Program, start: str) -> _Item | None:

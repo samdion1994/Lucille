@@ -2105,6 +2105,8 @@ TRAILING` keeps the last VARCHAR's trailing blanks.
 ## Shapes and SQLWARN
 
 `broker_splice` sends `__SHAPES` (`NAME:N:3:0,NAME2:X:5`) with each SQL call,
-and the injector adds SQLWARN0 and SQLWARN1 to the named outputs when the
-program has an SQLCA or names SQLWARN1. `splicer/cics_wire` passes NUMREC as
+and the injector adds each SQL warning flag the program has (SQLWARN0,
+SQLWARN1; an SQLCA has both) to the named outputs, and clears them (MOVE
+SPACE) before a mocked SQL answer, so a real answer's warning does not
+carry over. `splicer/cics_wire` passes NUMREC as
 a numeric option written back by DELETE.

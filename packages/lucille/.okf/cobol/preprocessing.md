@@ -1384,8 +1384,10 @@ slicing (`lucille.jcl`, `mock/jobstream/idcams.py`, the agent's
 ## Librarian includes, inactive branches, copybooks as .cbl
 
 `copy_statement_parser` also returns Panvalet `++INCLUDE member` and
-Librarian `-INC member` when they are the first word of their line, and
+Librarian `-INC member` when they are the first word of their line (a CRLF
+ends them too), and
 `extract_copy_statements(active_only=True)` leaves out a COPY inside an
 inactive `>>IF` / `>>EVALUATE` branch. `path_resolver.may_be_program` treats
 a member as a copybook only when it has data entries and no division header
-or PROGRAM-ID.
+(any of the four) or PROGRAM-ID. The resolver ranks a hit's directory from
+a table built once per search path, not by scanning the directories again.

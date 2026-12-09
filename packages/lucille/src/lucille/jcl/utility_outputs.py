@@ -23,6 +23,11 @@ _TOOL_TO = re.compile(r"\bTO\s*\(([^)]*)\)", re.I)
 #: ADRDSSU ``OUTDDNAME(dd[,dd])`` / ``OUTDD(dd)`` / ``ODD(dd)``.
 _DSS_OUT = re.compile(r"\b(?:OUTDDNAME|OUTDD|ODD)\s*\(([^)]*)\)", re.I)
 _DDNAME = re.compile(r"[A-Z@#$][A-Z0-9@#$]{0,7}", re.I)
+#: A quoted literal (``HEADER('TO(X)')``): report text, never a DD name.
+_LITERAL = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"")
+#: A comment statement: ``*`` in column 1 (ICETOOL, IEBCOPY, ADRDSSU) or a
+#: ``/* ... */`` comment (ADRDSSU).
+_COMMENT = re.compile(r"^\*[^\n]*$|/\*.*?\*/", re.M | re.S)
 
 
 def _named_dds(step: Any, dd: str, patterns: tuple[re.Pattern[str], ...]) -> set[str]:
@@ -30,6 +35,7 @@ def _named_dds(step: Any, dd: str, patterns: tuple[re.Pattern[str], ...]) -> set
     from .program_profiles.base import _concatenated_inline_data
 
     text = _concatenated_inline_data(step, dd) or ""
+    text = _LITERAL.sub("''", _COMMENT.sub("", text))
     found: set[str] = set()
     for pattern in patterns:
         for match in pattern.finditer(text):

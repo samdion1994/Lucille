@@ -637,6 +637,8 @@ text card numbers.
 fixes (duplicate and ambiguous columns, numeric-edited, leading P, NATIONAL,
 JSON decimals, partial records, EBCDIC newline, the same mask for the same
 key); `unit/test_bug_hunt_1208_discovery.py` pins discovery keeping programs
-beside a stray copybook, `++INCLUDE` / `-INC`, and COPY in an inactive `>>IF`. `test_exec_cics_sql_gaps.py`
+beside a stray copybook (and checking them when they change), programs whose
+header comes from a COPY, `++INCLUDE` / `-INC` (CRLF too), COPY in an
+inactive `>>IF`, and the copybook order in the facts cache key. `test_exec_cics_sql_gaps.py`
 and `regression/test_sql_name_chars.py` expect the source's space before a
 `:host` variable. The API snapshot lists `set_mask_key`.

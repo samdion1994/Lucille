@@ -239,7 +239,7 @@ class _Splice:
     dibstat: bool = False
     cursor_hosts: dict[str, list[str]] | None = None
     sqlerrd: bool = False
-    sqlwarn: bool = False
+    sqlwarn: tuple[str, ...] = ()
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
     open_rewinds: dict[int, list[str]] = dataclasses.field(default_factory=dict)
     # Pass 1: which sites get a splice, and how ("mock", "exec", "trap").
@@ -271,8 +271,10 @@ class _Splice:
         # field (the generated SQLCA, or its own), and an OPEN sends its
         # cursor's DECLARE host variables.
         self.sqlerrd = bool({"SQLCA", "SQLERRD"} & program_words)
-        # ... and SQLWARN1 where an SQLCA has it (INCLUDE SQLCA's does)
-        self.sqlwarn = bool({"SQLCA", "SQLWARN1"} & program_words)
+        # ... and each SQL warning flag the program has (an SQLCA has both)
+        self.sqlwarn = tuple(
+            name for name in ("SQLWARN0", "SQLWARN1") if {"SQLCA", name} & program_words
+        )
         if any(d.real_sql for case in self.suite.test_cases for d in case.mocks):
             from lucille.mock.runtime.db2_sqlite import (
                 declared_cursors,

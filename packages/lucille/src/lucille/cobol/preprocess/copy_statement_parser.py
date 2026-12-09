@@ -488,7 +488,8 @@ _COPY_WORD_RE = re.compile(r"(?<![\w-])COPY(?![\w-])", re.IGNORECASE)
 #: Panvalet ``++INCLUDE member`` and Librarian ``-INC member``: the first
 #: word of their line, copying a member as COPY does (no period needed).
 _LIBRARIAN_RE = re.compile(
-    r"(?:(?<=\n)|^)[ \t]*(\+\+INCLUDE|-INC)[ \t]+([A-Z0-9@#$_-]+)[ \t]*\.?[ \t]*(?=\n|$)",
+    r"(?:(?<=\n)|^)[ \t]*(\+\+INCLUDE|-INC)[ \t]+([A-Z0-9@#$_-]+)[ \t]*\.?[ \t]*"
+    r"(?=\r?\n|\r|$)",
     re.IGNORECASE,
 )
 _SCAN_CANDIDATE_RE = re.compile(

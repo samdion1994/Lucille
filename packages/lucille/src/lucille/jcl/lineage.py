@@ -150,6 +150,13 @@ class DatasetUse:
     #: dataset (``DEFINE CLUSTER``, ``DELETE``, ``REPRO OUTFILE``); ``""``
     #: for a DD, whose DISP alone says what the use is.
     command: str = ""
+    #: The use deletes one GDG generation (``G(-2)``, ``G.G0001V00``), not
+    #: the whole GDG: it follows the readers of that same generation only.
+    deletes_generation: bool = False
+    #: The ``IF``/``COND`` branch path of the DD's step (outermost first):
+    #: a write on another branch, or on a branch the read is not inside, may
+    #: not run before the read.
+    path: tuple[tuple[int, bool], ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -351,12 +358,9 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 if evt.step_index >= 0
                 else orders.get(evt.step_name, evt.line_number)
             )
-            deletes = (
-                evt.disp_normal == "DELETE"
-                and evt.disp_status != "NEW"
-                # deleting one generation (G(-2), G.G0001V00) leaves the GDG
-                and not _names_generation(dsn)
-            )
+            clears = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
+            # deleting one generation (G(-2), G.G0001V00) leaves the GDG
+            deletes = clears and not _names_generation(dsn)
             if role == "read" and not deletes:
                 # A sort's SORTOUT, IEBGENER's SYSUT2 coded SHR / OLD load
                 # an existing dataset: a write, whatever DISP says.
@@ -372,6 +376,8 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 line_number=evt.line_number,
                 deletes=deletes,
                 step_order=step_order,
+                deletes_generation=clears and not deletes,
+                path=evt.path,
             )
             if role == "write":
                 lineage.writers.append(use)
@@ -440,6 +446,7 @@ def _record_idcams_uses(
                 disp=_coded_status(step.get_dd(dd_name), dd_name),
                 line_number=step.line_number,
                 deletes=role == "delete" and not _names_generation(dsn),
+                deletes_generation=role == "delete" and _names_generation(dsn),
                 step_order=index,
                 command_order=position,
                 command=command,
@@ -650,6 +657,7 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
                         if label not in labels:
                             labels.append(label)
     _add_delete_edges(datasets, edges)
+    _add_generation_delete_edges(datasets, edges)
     return [
         JobDependency(producer, consumer, tuple(sorted(keys)))
         for (producer, consumer), keys in sorted(edges.items())
@@ -659,12 +667,24 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
 def _reads_own_write(use: DatasetUse, written: DatasetLineage) -> bool:
     """True when *use* reads back what its own job wrote earlier, or
     deletes what its own job then makes again (a work file deleted, made
-    again and read in later steps): that use needs no other job's write."""
+    again and read in later steps): that use needs no other job's write.
+
+    A read back counts only when the earlier write replaces the dataset
+    (not ``MOD``, which keeps what another job made) and runs on every path
+    to the read (not in another, or a narrower, ``IF`` branch). A GDG
+    generation is never matched to another: ``G(0)`` after ``G(+1)`` is the
+    previous generation, made by whoever made it."""
+    if _names_generation(use.dataset):
+        return False
     position = _use_position(use)
     for w in written.writers:
         if w.job != use.job:
             continue
-        if _use_position(w) < position:
+        if (
+            _use_position(w) < position
+            and w.disp != "MOD"
+            and use.path[: len(w.path)] == w.path
+        ):
             return True
         if use.deletes and _use_position(w) > position:
             # clearing its own previous copy before making it again (#183)
@@ -703,6 +723,27 @@ def _add_delete_edges(
                         labels = edges.setdefault((user, deleter), [])
                         if label not in labels:
                             labels.append(label)
+
+
+def _add_generation_delete_edges(
+    datasets: Mapping[str, DatasetLineage], edges: dict[tuple[str, str], list[str]]
+) -> None:
+    """A job that deletes one absolute GDG generation (``G.G0001V00``) runs
+    after every other job that reads that same generation; readers of
+    other generations are not ordered against it."""
+    for lineage in datasets.values():
+        for use in lineage.readers:
+            if not use.deletes_generation:
+                continue
+            name = use.dataset.strip().upper()
+            ref = gdg_reference(name)
+            if ref is None or ref.generation[:1] in "+-0":
+                continue  # a relative generation names another one per run
+            for other in (*lineage.readers, *lineage.writers):
+                if other.job != use.job and other.dataset.strip().upper() == name:
+                    labels = edges.setdefault((other.job, use.job), [])
+                    if lineage.dataset not in labels:
+                        labels.append(lineage.dataset)
 
 
 def _last_use_deletes(lineage: DatasetLineage, job: str) -> bool:

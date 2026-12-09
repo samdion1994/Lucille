@@ -1369,3 +1369,8 @@ branch is active (`extract_copy_statements(active_only=True)`).
 `data convert` / `data generate` with `--record-separator newline` write
 X'15' (NL) when the output code page is EBCDIC and `\n` otherwise; `--mask`
 help names `LUCILLE_MASK_KEY`.
+`check`'s `Layout.kind_of` calls a member a program when discovery kept it
+as one beside copybooks, so a change to it alone is checked and its callers
+found. A member is a copybook only with no division header and no
+PROGRAM-ID (a program whose header comes from a COPY keeps its own
+PROCEDURE DIVISION).

@@ -150,3 +150,64 @@ def test_file_utilities_query(tmp_path, capsys) -> None:
     path.write_text(UTILS)
     assert main([str(path), "utilities"]) == 0
     assert "IEBCOPY" in capsys.readouterr().out
+
+
+# -- review of PR 138 ---------------------------------------------------------
+
+_MAKER = "//B JOB 1\n//S1 EXEC PGM=MAKE\n//OUT DD DSN={dsn},DISP=(NEW,CATLG)\n"
+
+
+def test_reading_generation_zero_after_writing_plus_one_needs_its_maker() -> None:
+    a = (
+        "//A JOB 1\n//S1 EXEC PGM=W\n//OUT DD DSN=APP.HIST(+1),DISP=(NEW,CATLG)\n"
+        "//S2 EXEC PGM=R\n//IN DD DSN=APP.HIST(0),DISP=SHR\n"
+    )
+    report = _lineage(A=a, B=_MAKER.format(dsn="APP.HIST(+1)"))
+    assert ("B", "A") in _edges(report)
+
+
+def test_an_append_then_read_still_needs_the_maker() -> None:
+    a = (
+        "//A JOB 1\n//S1 EXEC PGM=ADD\n//OUT DD DSN=APP.DATA,DISP=MOD\n"
+        "//S2 EXEC PGM=R\n//IN DD DSN=APP.DATA,DISP=SHR\n"
+    )
+    assert ("B", "A") in _edges(_lineage(A=a, B=_MAKER.format(dsn="APP.DATA")))
+
+
+def test_a_write_in_then_does_not_satisfy_a_read_in_else() -> None:
+    a = (
+        "//A JOB 1\n//CHK EXEC PGM=CHK\n"
+        "//IF1 IF (CHK.RC = 0) THEN\n"
+        "//S1 EXEC PGM=W\n//OUT DD DSN=APP.DATA,DISP=(NEW,CATLG)\n"
+        "//    ELSE\n"
+        "//S2 EXEC PGM=R\n//IN DD DSN=APP.DATA,DISP=SHR\n"
+        "//    ENDIF\n"
+    )
+    assert ("B", "A") in _edges(_lineage(A=a, B=_MAKER.format(dsn="APP.DATA")))
+
+
+def test_deleting_one_generation_follows_its_reader() -> None:
+    deleter = (
+        "//D JOB 1\n//S1 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n//SYSIN DD *\n"
+        "  DELETE APP.HIST.G0001V00\n/*\n"
+    )
+    reader = "//R JOB 1\n//S1 EXEC PGM=R\n//IN DD DSN=APP.HIST.G0001V00,DISP=SHR\n"
+    other = "//O JOB 1\n//S1 EXEC PGM=R\n//IN DD DSN=APP.HIST.G0002V00,DISP=SHR\n"
+    edges = _edges(_lineage(D=deleter, R=reader, O=other))
+    assert ("R", "D") in edges
+    assert ("O", "D") not in edges
+
+
+def test_a_quoted_to_in_icetool_report_text_is_no_output() -> None:
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    job = parse_jcl(
+        "//T JOB 1\n//S1 EXEC PGM=ICETOOL\n//TOOLMSG DD SYSOUT=*\n"
+        "//IN1 DD DSN=APP.IN,DISP=SHR\n//OUT1 DD DSN=APP.OUT,DISP=SHR\n"
+        "//TOOLIN DD *\n"
+        "  DISPLAY FROM(IN1) LIST(OUT1) ON(1,8,CH) HEADER('TO(IN1)')\n"
+        "* COPY FROM(IN1) TO(IN1)\n"
+        "  COPY FROM(IN1) TO(OUT1)\n/*\n"
+    )
+    (step,) = job.steps
+    assert set(utility_output_dds(step)) == {"OUT1"}

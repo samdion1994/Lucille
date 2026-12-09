@@ -339,8 +339,9 @@ class _SiteDispatch:
     sqlcode: bool
     dibstat: bool
     sqlerrd: bool = False
-    #: The program has SQLWARN0 and SQLWARN1 (an SQLCA).
-    sqlwarn: bool = False
+    #: The SQL warning flags the program has (SQLWARN0, SQLWARN1: an SQLCA
+    #: has both), set by a real SQL answer and cleared by a mocked one.
+    sqlwarn: tuple[str, ...] = ()
     #: Cursor name -> the (host variable, indicator) pairs of its DECLARE,
     #: for the cursors a `USE REAL SQL` case opens.
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
@@ -422,8 +423,8 @@ class _SiteDispatch:
             named.append(("SQLSTATE", "SQLSTATE", False))
         if self.sqlerrd:
             named.append(("SQLERRD3", "SQLERRD(3)", True))
-        if self.sqlwarn:  # a string cut to fit its host variable warns
-            named += [("SQLWARN0", "SQLWARN0", False), ("SQLWARN1", "SQLWARN1", False)]
+        # a string cut to fit its host variable warns
+        named += [(name, name, False) for name in self.sqlwarn]
         dispatched = broker_dispatch_lines(
             "SQL",
             raw_sql,
@@ -559,6 +560,9 @@ class _SiteDispatch:
                 )
             )
         )
+        if directive.category is MockCategory.SQL:
+            # a warning an earlier real answer set does not carry over
+            lines.extend(_in_branch([f"MOVE SPACE TO {n}" for n in self.sqlwarn]))
         return lines
 
     def _file_status_lines(
@@ -821,7 +825,7 @@ def build_site_dispatch(
     dibstat: bool = False,
     sqlerrd: bool = False,
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None,
-    sqlwarn: bool = False,
+    sqlwarn: tuple[str, ...] = (),
 ) -> list[str]:
     """EVALUATE block replacing one mocked boundary statement.
 

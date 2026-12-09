@@ -289,3 +289,70 @@ def test_delete_generic_deletes_every_record_of_the_generic_key() -> None:
     wire.put("RIDFLD", b"Z    ")
     resp = wire.command("DELETE", FILE="USERS", KEYLENGTH="1", GENERIC="1", HANDLED="1")
     assert resp == RESP_NOTFND
+
+
+# -- review of PR 138 ---------------------------------------------------------
+
+
+def test_delete_generic_leaves_the_programs_browse_in_place() -> None:
+    wire = _people()
+    wire.put("RIDFLD", b"ALICE")
+    wire.command("STARTBR", FILE="USERS", HANDLED="1")
+    wire.command("READNEXT", FILE="USERS", HANDLED="1")
+    wire.put("RIDFLD", b"C    ")
+    wire.command("DELETE", FILE="USERS", KEYLENGTH="1", GENERIC="1", HANDLED="1")
+    wire.put("RIDFLD", b"ALICE")  # as the READNEXT left it: no reposition
+    assert wire.command("READNEXT", FILE="USERS", HANDLED="1") == RESP_NORMAL
+    assert wire.get("INTO") == b"BOB  222"
+
+
+def test_a_ridfld_differing_only_in_a_nul_byte_has_moved() -> None:
+    session = CicsSession()
+    session._browse_key["B"] = b"A "
+    assert session._moved("B", b"A\x00")
+    assert not session._moved("B", b"A")
+
+
+@pytest.mark.parametrize(
+    ("sql", "sqlcode", "outputs"),
+    [
+        ("SELECT DECIMAL(1234, 3, 0) INTO :X FROM T", -406, {}),
+        ("SELECT DECIMAL(123, 3, 0) INTO :X FROM T", 0, {"X": "123"}),
+        ("SELECT DATE ('2026-01-01') + 1 DAY INTO :X FROM T", 0, {"X": "2026-01-02"}),
+    ],
+)
+def test_decimal_precision_and_a_spaced_function_duration(
+    engine: Db2SqliteEngine, sql: str, sqlcode: int, outputs: dict[str, str]
+) -> None:
+    result = engine.execute_sql(sql, {})
+    assert (result.sqlcode, result.outputs) == (sqlcode, outputs)
+
+
+def test_an_infinite_value_does_not_fit_a_numeric_host_variable(
+    engine: Db2SqliteEngine,
+) -> None:
+    result = engine.execute_sql("SELECT 1e999 INTO :N FROM T", {}, {"N": ("N", 5, 0)})
+    assert result.sqlcode == -304
+
+
+def test_digits_takes_the_qualified_columns_precision() -> None:
+    db = Db2SqliteEngine(current_date="2026-01-15")
+    db.load_ddl("CREATE TABLE T1 (C DECIMAL(5,0));\nCREATE TABLE T2 (C DECIMAL(9,2));")
+    db.seed_rows("T1", [{"C": 42}])
+    assert _one(db, "SELECT DIGITS(T1.C) INTO :X FROM T1") == "00042"
+    # the bare name is either table's: no precision is guessed
+    assert _one(db, "SELECT DIGITS(C) INTO :X FROM T1") == "42"
+
+
+def test_a_numeric_item_with_88_conditions_keeps_its_shape() -> None:
+    from lucille.mock.analysis.io_copy import _collect_shapes
+
+    flag = SimpleNamespace(
+        name="WS-FLAG",
+        level=5,
+        picture_clause=SimpleNamespace(pattern="9(3)"),
+        children=[SimpleNamespace(name="FLAG-ON", level=88, children=[])],
+    )
+    shapes: dict[str, tuple[object, ...]] = {}
+    _collect_shapes(flag, shapes)
+    assert shapes == {"WS-FLAG": ("N", 3, 0)}

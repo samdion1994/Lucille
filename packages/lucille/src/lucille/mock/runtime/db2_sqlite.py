@@ -21,6 +21,7 @@ import json
 import math
 import re
 import sqlite3
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal, localcontext
@@ -40,6 +41,7 @@ from lucille.mock.runtime.db2_functions import (
     register_date_functions,
     rewrite_durations,
     rewrite_syntax,
+    take_range_error,
 )
 from lucille.mock.runtime.executor import fixed_now
 
@@ -859,6 +861,8 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str) -> int:
         return SQLCODE_NOT_NULL
     if "check constraint failed" in msg and _DECIMAL_CHECK_PREFIX.lower() in msg:
         return SQLCODE_NUMERIC_RANGE
+    if "user-defined function raised exception" in msg and take_range_error():
+        return SQLCODE_NUMERIC_RANGE  # DECIMAL(x, p, s) with x too big
     if "no such table" in msg:
         return SQLCODE_NO_SUCH_TABLE
     if "no such column" in msg:
@@ -910,6 +914,8 @@ def _whole_digits(value: Any) -> int:
         number = abs(Decimal(str(value).strip()))
     except ArithmeticError:
         return 0
+    if not number.is_finite():
+        return sys.maxsize  # infinity or NaN fits no host variable
     return len(str(int(number))) if number >= 1 else 0
 
 
@@ -999,6 +1005,9 @@ class Db2SqliteEngine:
         self.schema_map: dict[str, str] = {}
         #: Fixed-point and integer columns -> (whole digits, decimals).
         self._column_shapes: dict[str, tuple[int, int]] = {}
+        #: Column names two tables declare with different shapes: DIGITS
+        #: of the bare name takes neither.
+        self._ambiguous_columns: set[str] = set()
         #: The host variables' shapes the statement running now was sent.
         self._shapes: dict[str, Shape] = {}
         self._in_txn = False
@@ -1011,13 +1020,20 @@ class Db2SqliteEngine:
     def _digits(self, value: Any, name: Any) -> str | None:
         """DIGITS of a host variable or column: as many digits as it holds
         (its precision), leading zeros included."""
-        key = str(name).upper().rpartition(".")[2]
-        shape = self._shapes.get(key)
-        if shape is not None and shape[0] == "N":
-            return digits(value, shape[1] + shape[2], shape[2])
-        if key in self._column_shapes:
-            whole, scale = self._column_shapes[key]
-            return digits(value, whole + scale, scale)
+        text = str(name).upper()
+        if text.startswith(":"):  # a host variable: its own picture
+            shape = self._shapes.get(text[1:].rpartition(".")[2])
+            if shape is not None and shape[0] == "N":
+                return digits(value, shape[1] + shape[2], shape[2])
+        else:
+            # TABLE.COL first; a bare name only when every table's column
+            # of that name has one shape (an alias is not resolved)
+            column = self._column_shapes.get(text) or self._column_shapes.get(
+                text.rpartition(".")[2]
+            )
+            if column is not None:
+                whole, scale = column
+                return digits(value, whole + scale, scale)
         if value is None:
             return None
         return re.sub(r"[^0-9]", "", str(value))
@@ -1070,8 +1086,16 @@ class Db2SqliteEngine:
         for table in parsed.tables:
             for col in table.columns:
                 shape = _column_shape(col.data_type)
-                if shape is not None:
-                    self._column_shapes[col.name.upper()] = shape
+                if shape is None:
+                    continue
+                bare = col.name.upper()
+                self._column_shapes[f"{table.name.upper()}.{bare}"] = shape
+                if self._column_shapes.get(bare, shape) != shape:
+                    self._ambiguous_columns.add(bare)
+                if bare in self._ambiguous_columns:
+                    self._column_shapes.pop(bare, None)
+                else:
+                    self._column_shapes[bare] = shape
         self._dummy_table()
         return created
 

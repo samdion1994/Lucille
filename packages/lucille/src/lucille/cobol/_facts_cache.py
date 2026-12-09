@@ -71,29 +71,35 @@ def is_database(directory: str | Path) -> bool:
     return path.suffix == ".db" and not path.is_dir()
 
 
-#: Entries of a directory that are never a COPY member: the scan database
-#: and SQLite's files beside it, and what ``lu init`` writes. A directory's
-#: stamp leaves them out, so writing the database into the checkout root
-#: (where copybooks may sit) does not make every stored result stale.
+#: Entries of a directory that lucille itself writes there and that are
+#: never a COPY member: the scan database and SQLite's files beside it, the
+#: facts cache's pickles and lock and temporary files. A directory's stamp
+#: leaves them out, so writing the database into the checkout root (where
+#: copybooks may sit) does not make every stored result stale. Other names
+#: count, ``COPY "X.json"`` included.
 _NOT_MEMBER_SUFFIXES = (
     ".db",
     ".db-journal",
     ".db-wal",
     ".db-shm",
-    ".md",
-    ".toml",
-    ".json",
     ".pickle",
     ".lock",
     ".tmp",
 )
 
+#: Listing stamps by ``(directory, its mtime_ns)``: the names in a directory
+#: change only with its mtime, so a validation pass over thousands of
+#: programs sharing one copybook folder lists it once, not once a program.
+_LISTINGS: dict[tuple[str, int], Stamp] = {}
 
-def _listing_stamp(path: str) -> Stamp:
+
+def _listing_stamp(path: str, mtime_ns: int | None = None) -> Stamp:
     """A directory's stamp: a digest of the names in it that could be a
     COPY member (hidden entries and :data:`_NOT_MEMBER_SUFFIXES` left out),
     and how many there are. A member added, removed or renamed changes it;
     a database written beside the members does not."""
+    if mtime_ns is not None and (path, mtime_ns) in _LISTINGS:
+        return _LISTINGS[(path, mtime_ns)]
     try:
         names = sorted(
             entry.name
@@ -104,7 +110,12 @@ def _listing_stamp(path: str) -> Stamp:
     except OSError:
         return None
     digest = hashlib.sha256("\0".join(names).encode("utf-8")).digest()
-    return (int.from_bytes(digest[:7], "big"), len(names))
+    result: Stamp = (int.from_bytes(digest[:7], "big"), len(names))
+    if mtime_ns is not None:
+        if len(_LISTINGS) > 4096:
+            _LISTINGS.clear()
+        _LISTINGS[(path, mtime_ns)] = result
+    return result
 
 
 def stamp(path: str) -> Stamp:
@@ -115,7 +126,7 @@ def stamp(path: str) -> Stamp:
     except OSError:
         return None
     if stat.S_ISDIR(info.st_mode):
-        return _listing_stamp(path)
+        return _listing_stamp(path, info.st_mtime_ns)
     return (info.st_mtime_ns, info.st_size)
 
 
@@ -148,8 +159,11 @@ class FactsCache:
         self.directory = Path(directory) / namespace
         # The running code's fingerprint, not __version__, which stays put
         # between releases while the analyzers change (#61).
+        # LUCILLE_COPYBOOK_ORDER changes which namesake a COPY resolves to,
+        # so results parsed under one order are not served under the other.
+        order = os.environ.get("LUCILLE_COPYBOOK_ORDER", "")
         self._prefix = json.dumps(
-            [CACHE_FORMAT, build_fingerprint(), namespace, repr(settings)]
+            [CACHE_FORMAT, build_fingerprint(), namespace, repr(settings), order]
         )
         self.hits = 0
         self.misses = 0

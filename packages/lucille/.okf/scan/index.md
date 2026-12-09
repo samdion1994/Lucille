@@ -724,17 +724,25 @@ what a launcher step runs).
 * Copybooks in the checkout root: the listing stamp leaves out the database
   file, so data items are stored (not 0) in a flat checkout.
 * A folder holding a `.cpy` still keeps its programs (a member with a
-  PROGRAM-ID is a program); a copybook saved as `.cbl` is filed as a copybook.
+  PROGRAM-ID is a program); a copybook saved as `.cbl` is filed as a
+  copybook only with positive evidence: data entries and no division header.
 * Duplicate copybook names: `data_items` come from the nearest copybook, the
   one `includes` resolves to. `copybook_fields` reads past EJECT / SKIP1.
 * HLASM gets the macro path, so a library macro gives an `includes` row;
   form feeds no longer shift assembler line numbers.
 * `++INCLUDE` / `-INC` and PL/I `EXEC SQL INCLUDE` give `includes` rows; a
-  COPY in an inactive `>>IF` branch does not.
+  COPY in an inactive `>>IF` branch of a program does not. A copybook read
+  alone, and the fingerprint's nested members, keep every branch's COPY
+  (the includer's symbols are not known there).
+* Every file in a checkout macro folder is in the assembler context, a
+  `.asm` member too. A program's DD opened for input stays a read in the
+  metrics when its DISP deletes the dataset afterwards.
 * A nested program needs no mock of its own, keeps its unused fields, and
   `lu metrics INNER` finds it in its outer program's file.
 * XCTL is not a dependency in `lu metrics` blast radius and risk; the call
   tree names XCTL edges.
 * `lu testdata`: a composite key part draws from its target's keys
-  (`build._draw_key_part`, `match.key_parts`), and datasets with one record
-  layout inherit each other's links (`plan._same_record_links`).
+  (`build._draw_key_part`, `match.key_parts`, linear in the rows), and
+  datasets with one record inherit each other's links
+  (`plan._same_record_links`) when the record is demonstrably shared: one
+  program writes both, or both programs take the 01 from a COPY.

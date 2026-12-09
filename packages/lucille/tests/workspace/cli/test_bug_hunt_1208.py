@@ -184,3 +184,39 @@ def test_init_still_writes_a_file_in_a_subfolder(
     (shop / "docs").mkdir()
     assert lucille_main(["init", str(shop), "--file", "docs/AGENTS.md"]) == 0
     assert (shop / "docs" / "AGENTS.md").is_file()
+
+
+# -- review of PR 138 ---------------------------------------------------------
+
+
+def test_ask_takes_a_bare_table_name_without_an_underscore(shop: Path) -> None:
+    checkout = _checkout(shop)
+    checkout.dotted |= {"APP.ORDERS", "APP.ORDER_ITEMS"}
+    assert agent._dataset_plan("Who reads ORDERS?", checkout) == [
+        ["dataset-users", "APP.ORDERS", "--root", ".", "--format", "text"]
+    ]
+    # an ordinary word of the question ends no table's name
+    assert agent._dataset_plan("Who reads THE table?", checkout) == []
+
+
+def test_a_shown_command_keeps_two_spaces_inside_a_quoted_path() -> None:
+    shown = agent.shown(["--config", "my  config.toml", "data-items", "A.cbl"])
+    assert "'my  config.toml'" in shown
+    assert "  " not in shown.replace("my  config", "")
+
+
+def test_a_dataset_answered_from_lineage_says_what_lineage_cannot_see() -> None:
+    data = {
+        "datasets": [
+            {
+                "dataset": "P.REPORT",
+                "writers": [],
+                "readers": [
+                    {"job": "DAY.jcl", "step": "S1", "dd": "IN", "disp": "SHR"}
+                ],
+            }
+        ],
+        "dependencies": [],
+    }
+    text = agent._lineage_text(data, ["P.REPORT"])
+    assert "DISP=SHR or OLD dataset for output" in text

@@ -184,13 +184,16 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
     ctx.jcl_library = fingerprint.library_fingerprint(
         fingerprint.JCL_LIBRARY_ENV, several=False, recursive=True
     )
-    # A macro member scanned in the checkout is part of every assembler
-    # program's context: adding, changing or removing one extracts again.
+    # Every scanned file in a checkout macro folder is part of every
+    # assembler program's context (the assembler may load any of them as a
+    # library macro, a .asm member too): adding, changing or removing one
+    # extracts again.
+    macro_dirs = set(asm_members)
     macro_members = hashlib.sha256(
         "\0".join(
             f"{s.rel}={ctx.sha.get(s.rel, '')}"
             for s in sources
-            if s.kind == "copybook" and s.language == "asm"
+            if str(s.path.parent) in macro_dirs
         ).encode("utf-8")
     ).hexdigest()[:16]
     ctx.asm_context = (

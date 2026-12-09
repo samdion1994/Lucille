@@ -296,16 +296,17 @@ def _draw_key_part(
     The value a link wants then holds in every record (TRANCATG's type is
     a TRANTYPE type), at the cost of records. The number of records left
     out, or None, changing nothing, when no record would be left."""
-    parts = sorted(key_parts(table) | {index})
-    taken: set[tuple[str, ...]] = set()
+    others = [p for p in sorted(key_parts(table)) if p != index]
+    distinct = list(dict.fromkeys(pool))
+    # per value of the key's other parts, the values of *index* taken so far
+    taken: dict[tuple[Any, ...], set[str]] = {}
     kept: list[tuple[list[Any], str]] = []
     for row in table.data.rows:
-        for value in rng.sample(pool, len(pool)):
-            key = tuple(value if p == index else row[p] for p in parts)
-            if key not in taken:
-                taken.add(key)
-                kept.append((row, value))
-                break
+        used = taken.setdefault(tuple(row[p] for p in others), set())
+        value = _free_value(distinct, used, rng)
+        if value is not None:
+            used.add(value)
+            kept.append((row, value))
     if not kept:
         return None
     dropped = len(table.data.rows) - len(kept)
@@ -313,6 +314,19 @@ def _draw_key_part(
         row[index] = value
     table.data.rows = [row for row, _ in kept]
     return dropped
+
+
+def _free_value(distinct: list[str], used: set[str], rng: random.Random) -> str | None:
+    """A random value of *distinct* not in *used*, None when none is left:
+    a few random draws first (cheap while most are free), then a draw from
+    the values left."""
+    if len(used) >= len(distinct):
+        return None
+    for _ in range(8):
+        value = rng.choice(distinct)
+        if value not in used:
+            return value
+    return rng.choice([v for v in distinct if v not in used])
 
 
 def _distinct_first(pool: list[str], count: int, rng: random.Random) -> list[str]:

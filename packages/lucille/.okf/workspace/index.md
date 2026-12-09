@@ -444,8 +444,13 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
   an unqualified DB2 table and a job name (answered with its lineage, one
   lineage over every job folder); it quotes the PICTUREs it shows and sends
   dead-code questions to `unused`. Read-only runs set `LUCILLE_READ_ONLY`.
+  A dataset answered from JCL lineage carries lineage's DISP-only note.
 * `lu init --file` refuses a path outside the checkout.
-* Floorplan: build reads the checkout's scan database instead of rescanning;
+* Floorplan: without `--db`, build refreshes the checkout's own
+  `lucille-connections.db` incrementally (when `lu scan` wrote one and the
+  map folder sits directly in the checkout) instead of keeping a second
+  database; any other `--out` keeps `.cache/scan.db`; `--db` skips scanning.
+  `query facts` (and the MCP `floorplan_map` tool) take map ids (`f:`, `r:`);
   Impact takes a bare transaction id and a job (`runs` closure for jobs and
   procs only); a route points at its program and keeps the CSD line apart;
   CICS file datasets are marked (`cics_files`); a pre-delete step

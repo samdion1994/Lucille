@@ -76,9 +76,36 @@ def _operand_start(text: str, end: int) -> int:
                 depth -= 1
                 if depth == 0:
                     break
+        start = _function_name_start(text, start)
     while start > 0 and text[start - 1] in _OPERAND_CHARS:
         start -= 1
     return start
+
+
+#: Words that may stand before a parenthesised group without being a
+#: function called on it (``SELECT (A) + 1 DAY``, ``WHERE D > ... AND (X)``).
+_NOT_FUNCTIONS = frozenset(
+    "SELECT WHERE AND OR NOT ON BY SET WHEN THEN ELSE IN BETWEEN VALUES IS "
+    "CASE END AS FROM INTO HAVING LIKE EXISTS ALL ANY SOME DISTINCT".split()
+)
+
+
+def _function_name_start(text: str, paren: int) -> int:
+    """Where the function name before the ``(`` at *paren* starts when a
+    space separates them (``DATE ('2026-01-01')``, as the SQL collector
+    spaces it); *paren* itself when no function name is there."""
+    before = paren
+    while before > 0 and text[before - 1] == " ":
+        before -= 1
+    if before == paren:
+        return paren  # no space: the loop after takes the name
+    word_start = before
+    while word_start > 0 and text[word_start - 1] in _OPERAND_CHARS:
+        word_start -= 1
+    word = text[word_start:before]
+    if not word or not word[0].isalpha() or word.upper() in _NOT_FUNCTIONS:
+        return paren
+    return word_start
 
 
 def rewrite_durations(masked: str, literals: list[str]) -> str:
@@ -112,7 +139,7 @@ def rewrite_syntax(masked: str, literals: list[str]) -> str:
     return _DIGITS_RE.sub(
         lambda m: (
             f"__LU_DIGITS({m.group('arg')}, "
-            f"{_literal(m.group('arg').lstrip(':').upper(), literals)})"
+            f"{_literal(m.group('arg').upper(), literals)})"
         ),
         masked,
     )
@@ -257,8 +284,24 @@ def char(value: Any, form: Any = None) -> str | None:
     return moment.strftime(_DATE_FORMATS.get(name, "%Y-%m-%d"))
 
 
+#: Set when DECIMAL(x, p, s) gets an *x* with more whole digits than
+#: ``p - s``: SQLite reports only that a function raised, and the engine
+#: reads this to answer SQLCODE -406. One flag: SQLite calls functions on
+#: the thread that runs the statement, one statement at a time.
+_RANGE_ERROR = [False]
+
+
+def take_range_error() -> bool:
+    """Whether the statement that just failed was a DECIMAL range error
+    (the flag is cleared)."""
+    was = _RANGE_ERROR[0]
+    _RANGE_ERROR[0] = False
+    return was
+
+
 def decimal(value: Any, precision: Any = 15, scale: Any = 0) -> int | float | None:
-    """DECIMAL(x, p, s): the decimals past *scale* cut, as Db2 does."""
+    """DECIMAL(x, p, s): the decimals past *scale* cut, as Db2 does; more
+    whole digits than ``p - s`` is a numeric range error (-406)."""
     if value is None:
         return None
     try:
@@ -266,6 +309,10 @@ def decimal(value: Any, precision: Any = 15, scale: Any = 0) -> int | float | No
     except InvalidOperation:
         return None
     cut = number.quantize(Decimal(1).scaleb(-int(scale)), rounding=ROUND_DOWN)
+    whole = abs(int(cut)) if cut.is_finite() else None
+    if whole is None or len(str(whole)) > int(precision) - int(scale) and whole:
+        _RANGE_ERROR[0] = True
+        raise ValueError(f"DECIMAL: {value} does not fit ({precision},{scale})")
     return int(cut) if int(scale) == 0 else float(cut)
 
 

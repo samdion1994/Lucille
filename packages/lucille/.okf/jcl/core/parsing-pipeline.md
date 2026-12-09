@@ -108,5 +108,6 @@ exploded = lucille.jcl.explode_job(job)  # stage 7 (call separately)
 
 `utility_outputs.py` reads IEBCOPY OUTDD, ICETOOL/SYNCTOOL `TO()`, IEBUPDTE
 SYSUT2 and ADRDSSU OUTDDNAME as writes whatever their DISP (OLD and SHR
-included). `program_profiles/idcams.py` keeps each control-card use of a
+included); comment statements and quoted literals (`HEADER('TO(X)')`) are
+removed before it looks. `program_profiles/idcams.py` keeps each control-card use of a
 dataset apart, and PRINT / VERIFY INFILE/INDATASET are reads.

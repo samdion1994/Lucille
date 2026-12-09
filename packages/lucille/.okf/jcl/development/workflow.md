@@ -170,5 +170,7 @@ checkout).
 
 `tests/jcl/unit/test_bug_hunt_1208.py` pins the GDG old-generation delete,
 IDCAMS DEFINE after reads, utility outputs coded OLD, backward-reference
-REPRO, same-job read-back and `FILE utilities` fixes. The DISP validator
+REPRO, same-job read-back and `FILE utilities` fixes, and the review's
+cases: `G(0)` after `G(+1)`, append then read, THEN/ELSE branches, deleting
+one generation, and a quoted `TO()` in ICETOOL report text. The DISP validator
 tests expect an error for a four-part DISP.

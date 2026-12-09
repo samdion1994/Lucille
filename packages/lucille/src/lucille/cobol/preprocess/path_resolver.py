@@ -403,6 +403,14 @@ def _is_program_source(path: str) -> bool:
 _PROGRAM_ID_RE = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)
 
 
+#: Any division header: a program whose IDENTIFICATION DIVISION and
+#: PROGRAM-ID come from a COPY still names its own PROCEDURE DIVISION.
+ANY_DIVISION_RE = re.compile(
+    r"^.{0,7}?[ \t]*(?:IDENTIFICATION|ID|ENVIRONMENT|DATA|PROCEDURE)[ \t]+DIVISION\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
 _DATA_ENTRY_RE = re.compile(
     r"^[^*\n]{0,7}\s*(?:0?[1-9]|[1-4][0-9]|66|77|88)\s+[A-Z0-9][A-Z0-9-]*[\s.]",
     re.IGNORECASE | re.MULTILINE,
@@ -411,10 +419,11 @@ _DATA_ENTRY_RE = re.compile(
 
 def may_be_program(path: str) -> bool:
     """Whether a member found by a directory walk may be a program: it has
-    an ``IDENTIFICATION DIVISION`` header or a ``PROGRAM-ID`` in its first
-    64 KB (or is longer, so one may come later). A member with neither is a
-    copybook saved under a program suffix (exports often give every member
-    ``.cbl``): parsing it as a program only fails."""
+    a division header or a ``PROGRAM-ID`` in its first 64 KB (or is longer,
+    so one may come later). A member with neither, holding data entries, is
+    a copybook saved under a program suffix (exports often give every member
+    ``.cbl``): parsing it as a program only fails. A program whose header
+    comes from a COPY keeps its own PROCEDURE DIVISION, so it stays."""
     try:
         with open(path, encoding="latin-1") as handle:
             head = handle.read(65536)
@@ -422,7 +431,7 @@ def may_be_program(path: str) -> bool:
         return True  # the parse says what is wrong
     if len(head) >= 65536 or not head.strip():
         return True
-    if _PROGRAM_START_RE.search(head) or _PROGRAM_ID_RE.search(head):
+    if ANY_DIVISION_RE.search(head) or _PROGRAM_ID_RE.search(head):
         return True
     # no program header: a copybook when it holds data entries (01 X ...);
     # anything else is left to the parse, which reports what it is
@@ -587,6 +596,8 @@ class PathResolver:
         # program, the candidate and its search directory again. Kept for the
         # resolver's lifetime, like the caches above.
         self._real_paths: dict[str, str] = {}
+        #: (number of directories, first rank of each absolute directory)
+        self._directory_ranks: tuple[int, dict[str, int]] | None = None
         self._contained: set[str] = set()
         self._nearest = os.environ.get("LUCILLE_COPYBOOK_ORDER", "") == "nearest"
 
@@ -637,11 +648,14 @@ class PathResolver:
     def _directory_rank(self, path: str) -> int:
         """Position of *path*'s directory in the configured search order
         (``len(directories)`` when it is in none of them)."""
-        parent = os.path.dirname(path)
-        for rank, search_dir in enumerate(self.search_config.directories):
-            if os.path.abspath(search_dir) == parent:
-                return rank
-        return len(self.search_config.directories)
+        directories = self.search_config.directories
+        ranks = self._directory_ranks
+        if ranks is None or ranks[0] != len(directories):
+            table: dict[str, int] = {}
+            for rank, search_dir in enumerate(directories):
+                table.setdefault(os.path.abspath(search_dir), rank)
+            ranks = self._directory_ranks = (len(directories), table)
+        return ranks[1].get(os.path.dirname(path), len(directories))
 
     def _nearness(self, hit: str, exclude: Collection[str]) -> tuple[int, int]:
         """How far *hit*'s directory is from the program being expanded

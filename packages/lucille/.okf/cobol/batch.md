@@ -472,7 +472,11 @@ Backs `lu cobol analyze --tree` (`--analyzer`, `--clones`, `--min-clone-members`
 ## Facts cache and listing stamps
 
 `_facts_cache.py` keys a copybook folder by its listing, not the folder's
-mtime alone, and leaves out the scan database a run writes into that folder:
+mtime alone, and leaves out what lucille writes into that folder (the scan
+database and SQLite's files, pickles, lock and temporary files; a
+`COPY "X.json"` member still counts). A listing is memoised by the folder's
+mtime, so one validation pass lists a shared folder once. The cache key
+includes `LUCILLE_COPYBOOK_ORDER` (nearest or configured order):
 a checkout whose copybooks sit in its root (`--copybook-path=.`) no longer
 looks changed after every scan, while a new member there still does. Cached
 results pickled under Python 3.13 (`pathlib._local` paths) load again.

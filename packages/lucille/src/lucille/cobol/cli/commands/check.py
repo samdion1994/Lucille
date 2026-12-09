@@ -259,6 +259,11 @@ class Layout:
             )
         if suffix in PROC_EXTENSIONS:
             return "proc"
+        if _under(path, self.copybook_dirs) and os.path.abspath(path) in {
+            os.path.abspath(p) for p in self.programs
+        }:
+            # a program kept beside copybooks (it declares a PROGRAM-ID)
+            return "program"
         if _under(path, self.copybook_dirs) or suffix in COPYBOOK_EXTENSIONS:
             return "copybook"
         if suffix in self.program_exts:

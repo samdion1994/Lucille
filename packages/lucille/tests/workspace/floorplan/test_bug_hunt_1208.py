@@ -176,3 +176,30 @@ def test_the_mcp_map_tool_answers_facts(shop: Path, built: dict[str, Any]) -> No
     tools = CobolTools(Workspace(shop, ProjectConfig()))
     answer = tools.floorplan_map("facts", id="PGMA")["answer"]
     assert answer["items"] and "PGMA" in json.dumps(answer["items"])
+
+
+# -- review of PR 138 ---------------------------------------------------------
+
+
+def test_a_map_outside_the_checkout_root_keeps_its_own_database(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scan_repository(shop, shop / "lucille-connections.db", jobs=1)
+    out = shop / "docs" / "map"
+    assert main(["build", str(shop), "--out", str(out), "--no-progress"]) == 0
+    assert (out / ".cache" / "scan.db").is_file()
+    capsys.readouterr()
+    assert main(["query", str(out), "facts", "PGMA"]) == 0
+    assert '"found": false' not in capsys.readouterr().out
+
+
+def test_facts_take_the_maps_own_ids(shop: Path, built: dict[str, Any]) -> None:
+    from lucille.workspace.agent import CobolTools, ProjectConfig, Workspace
+
+    tools = CobolTools(Workspace(shop, ProjectConfig()))
+    file_id = next(
+        "f:" + f["p"] for f in built["files"] if str(f["p"]).endswith("PGMA.cbl")
+    )
+    answer = tools.floorplan_map("facts", id=file_id)["answer"]
+    assert answer["items"][0].get("found") is not False
+    assert "PGMA" in json.dumps(answer["items"])

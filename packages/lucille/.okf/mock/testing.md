@@ -794,4 +794,6 @@ the cloud.
 
 `tests/mock/unit/test_bug_hunt_1208.py` pins the DB2 emulator (durations,
 -304, truncation indicator, functions, SYSDUMMY1, SET) and CICS (PGMIDERR,
-LENGERR, skip-sequential READNEXT, DELETE GENERIC) fixes without GnuCOBOL.
+LENGERR, skip-sequential READNEXT, DELETE GENERIC) fixes without GnuCOBOL,
+and the review's cases (DECIMAL -406, infinity, qualified DIGITS, spaced
+function durations, 88 children, DELETE GENERIC keeping a browse).

@@ -657,3 +657,5 @@ so a read-only command (`ask`, which runs `lu metrics`) no longer refreshes
 the scan database, and `--cache-dir` counts as a write flag. The
 `floorplan_map` tool answers the facts the map's nodes carry. The README
 install lines take the `[mcp]` extra that `lu mcp` needs.
+The workspace facts key includes `LUCILLE_COPYBOOK_ORDER`, so facts parsed
+under the scan's nearest-copybook order are not served to a plain run.

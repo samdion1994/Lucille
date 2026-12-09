@@ -231,11 +231,11 @@ class CopybookFiles:
 
 def members(text: str, rel: str) -> list[str]:
     """The member names the COPY and EXEC SQL INCLUDE statements of *text*
-    name, as written."""
+    name, as written: every branch of a ``>>IF``, active or not, as a nested
+    member inherits compiler symbols its includer defines, which this text
+    alone does not show (a fingerprint may name too much, never too little)."""
     try:
-        stmts = cobol_api.extract_copy_statements(
-            text, rel, sql_include=True, active_only=True
-        )
+        stmts = cobol_api.extract_copy_statements(text, rel, sql_include=True)
     except Exception:  # an unreadable member names nothing
         logger.debug("cannot read COPY statements of %s", rel, exc_info=True)
         return []

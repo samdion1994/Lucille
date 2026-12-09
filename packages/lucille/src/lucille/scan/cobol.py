@@ -363,8 +363,11 @@ def copy_connections(
     member names, as written, are appended to *members* when given.
     """
     rows = []
+    # A program's own >>IF branches decide its COPYs (no symbol comes from
+    # outside it, as for the parse). A copybook read alone does not know
+    # the symbols its includer defines, so it keeps every branch's COPY.
     for stmt in cobol_api.extract_copy_statements(
-        text, rel, sql_include=True, active_only=True
+        text, rel, sql_include=True, active_only=source_kind == "program"
     ):
         if members is not None and stmt.member_name:
             members.append(stmt.member_name)
