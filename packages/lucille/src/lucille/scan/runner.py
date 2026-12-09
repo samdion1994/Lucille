@@ -283,7 +283,8 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 20: assembler library macros found in the checkout's macro folders,
 #: assembler line numbers after a form feed, COBOL ``++INCLUDE`` / ``-INC``,
 #: PL/I ``EXEC SQL INCLUDE``, no COPY row inside an inactive ``>>IF``.
-#: 21: the config's source_format / debug_lines read for COPY rows and the
+#: 21: PL/I margins, PACKAGE exports, OPEN TITLE, SELECT units, CICS screens
+#: and files in PL/I and assembler text; the config's source_format / debug_lines read for COPY rows and the
 #: scan's parse, its copybook folders outside the checkout searched, the
 #: CICS copybooks lucille ships expanded.
 EXTRACT_VERSION = 21

@@ -1,0 +1,6 @@
+ SEQP: PROC OPTIONS(MAIN);                                              SEQ00010
+   DCL F FILE RECORD INPUT;                                             SEQ00020
+   DCL R CHAR(10);                                                      SEQ00030
+   CALL SUBX(R);                                                        SEQ00040
+   READ FILE(F) INTO(R);                                                SEQ00050
+ END SEQP;                                                              SEQ00060

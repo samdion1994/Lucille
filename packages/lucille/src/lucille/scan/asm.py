@@ -21,6 +21,7 @@ from typing import Any
 
 from lucille.asm import api as asm_api
 from lucille.core.lines import split_source_lines
+from lucille.scan import cics_text
 from lucille.scan.cobol_sql import text_sql_connections
 from lucille.scan.model import (
     ACCESSES_DATABASE,
@@ -42,8 +43,10 @@ from lucille.scan.systems import STANDARD_ENTRIES
 #: GOFF), starting with a letter, a national character or an underscore.
 _SYMBOL = r"[A-Z@#$_][A-Z0-9@#$_]{0,62}"
 _STATEMENT = re.compile(r"^(\S*)\s+([A-Z]+)\s*(.*)$", re.IGNORECASE)
+#: A V-type constant, with a duplication factor too (``DC 2V(SUB)``).
 _VCON = re.compile(
-    rf"\bVD?(?:L[348])?\(({_SYMBOL}(?:\s*,\s*{_SYMBOL})*)\)", re.IGNORECASE
+    rf"(?:\b|(?<=\d))VD?(?:L[348])?\(({_SYMBOL}(?:\s*,\s*{_SYMBOL})*)\)",
+    re.IGNORECASE,
 )
 #: A V-type literal in an instruction's operands: ``L 15,=V(SUBPGM)``,
 #: with a length too (``=VL4(SUBPGM)``), and the 8-byte ``=VD(SUBPGM)``.
@@ -89,6 +92,11 @@ def _dependency_row(dep: Any, source: str) -> Connection | None:
         return Connection(
             source, "program", CALLS, target, "program", 0.9, line, detail
         )
+    if kind in _SYSTEM_DEPS and target == _SYSTEM_DEPS[kind]:
+        # ``EXEC CICS`` itself: the interface, not a program it calls (its
+        # LINK / XCTL target is a row of its own, its file and map
+        # commands rows from the text).
+        return None
     if kind in _SYSTEM_DEPS:
         detail.update(is_system_interface=True, system_type=_SYSTEM_DEPS[kind])
         return Connection(
@@ -134,8 +142,13 @@ def _logical_lines(text: str) -> list[tuple[str, int]]:
     pending: list[str] = []
     start = 0
     # physical records: str.splitlines also breaks at a form feed
+    comment = False
     for number, raw in enumerate(split_source_lines(text), 1):
-        if not pending and (raw.startswith("*") or raw.startswith(".*")):
+        continued = len(raw) > 71 and raw[71] != " "
+        if comment or (not pending and (raw.startswith("*") or raw.startswith(".*"))):
+            # A comment record continued in column 72 makes the next record
+            # part of the comment too.
+            comment = continued
             continue
         body = raw[:71] if not pending else raw[15:71]
         if not pending:
@@ -222,6 +235,40 @@ def _ref_rows(
     return rows
 
 
+_DC_CHAR = re.compile(
+    r"^([A-Z@#$_][A-Z0-9@#$_]*)\s+DC\s+\d*C(?:L\d+)?'([^']*)'", re.IGNORECASE
+)
+
+
+def cics_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
+    """The file, map and TRANSID rows of the program's EXEC CICS commands
+    (``cics_text``); a variable option is traced to its ``DC C'...'``. The
+    parser already gives LINK / XCTL / LOAD their ``calls`` rows."""
+    constants: dict[str, list[str]] = {}
+    for text, _line_no in lines:
+        match = _DC_CHAR.match(text)
+        if match and match.group(2).strip():
+            constants.setdefault(match.group(1).upper(), []).append(
+                match.group(2).strip().upper()
+            )
+    rows: list[Connection] = []
+    for text, line in lines:
+        match = cics_text.COMMAND.search(text)
+        if match is None:
+            continue
+        rows.extend(
+            cics_text.command_rows(
+                match.group(1),
+                text[match.end() :],
+                source,
+                line,
+                lambda name: list(constants.get(name, [])),
+                calls=False,
+            )
+        )
+    return rows
+
+
 def sql_statements(lines: list[tuple[str, int]]) -> list[tuple[str, int]]:
     """``(statement text, line)`` for each EXEC SQL statement."""
     out = []
@@ -291,5 +338,6 @@ def extract_program(
     out.names = [*names, *local[len(names) + len(csects) :]]
     out.connections.extend(refs)
     out.connections.extend(text_sql_connections(sql_statements(lines), out.name))
+    out.connections.extend(cics_rows(lines, out.name))
     _local_calls(out, rel)
     return out

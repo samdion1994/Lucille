@@ -482,12 +482,22 @@ class HlasmLexer:
             line_text = lines[i]
             line_num = i + 1
             continuations: list[tuple[str, int]] = []
-            # A comment line never continues, so only real statements gather
-            # the records that column 72 flags as theirs.
-            if not _is_comment_record(_statement_area(line_text)):
+            if _is_comment_record(_statement_area(line_text)):
+                # A comment that reaches column 72 continues the comment on
+                # the next record (HLASM Language Reference, "Comment
+                # statements"): that record is comment text, never code.
+                self._tokens.extend(_parse_line(line_text, line_num, []))
                 while has_continuation(lines[i]) and i + 1 < len(lines):
                     i += 1
-                    continuations.append((lines[i], i + 1))
+                    text = lines[i].rstrip("\n\r")
+                    self._tokens.append(
+                        Token(TokenType.BLANK_COMMENT, text, i + 1, 1)
+                    )
+                i += 1
+                continue
+            while has_continuation(lines[i]) and i + 1 < len(lines):
+                i += 1
+                continuations.append((lines[i], i + 1))
             try:
                 stmt_tokens = _parse_line(line_text, line_num, continuations)
             except Exception as exc:

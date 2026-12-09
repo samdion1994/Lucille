@@ -475,8 +475,9 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
 
 
 def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
-    """The CICS transactions, the non-COBOL programs and the folder of the
-    last scan of database *db*; None when it cannot be read."""
+    """The CICS transactions, the non-COBOL programs and members (by every
+    name they answer to) and the folder of the last scan of database *db*;
+    None when it cannot be read."""
     try:
         # as_uri: a '#' or '?' in the path would end a raw file: URI.
         con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
@@ -487,13 +488,18 @@ def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
                     "SELECT name FROM entry_points WHERE kind = 'cics_transaction'"
                 )
             }
-            programs = {
-                str(name or Path(path).stem).upper()
-                for name, path in con.execute(
-                    "SELECT name, path FROM files WHERE kind = 'program'"
-                    " AND language <> 'cobol'"
-                )
-            }
+            # Their other names too (ENTRY names, exported PL/I PACKAGE
+            # procedures) and the PL/I / assembler members they include.
+            programs: set[str] = set()
+            for name, path, names_json in con.execute(
+                "SELECT name, path, names_json FROM files"
+                " WHERE kind IN ('program', 'copybook') AND language <> 'cobol'"
+            ):
+                programs.add(str(name or Path(path).stem).upper())
+                try:
+                    programs.update(str(n).upper() for n in json.loads(names_json or "[]"))
+                except (TypeError, ValueError):
+                    logger.debug("bad names_json for %s", path, exc_info=True)
             row = _last_scan_root(con)
         finally:
             con.close()

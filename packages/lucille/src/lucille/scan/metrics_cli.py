@@ -436,6 +436,22 @@ def _nested_owner(con: sqlite3.Connection, upper: str) -> list[dict[str, Any]]:
     ]
 
 
+def _other_name_owner(con: sqlite3.Connection, upper: str) -> list[dict[str, Any]]:
+    """The files that answer to *upper* by another of their names: an ENTRY
+    name, an exported PL/I PACKAGE procedure, a second PROGRAM-ID."""
+    return [
+        row
+        for row in _rows(
+            con,
+            "SELECT id, path, language, kind, name, parse_status,"
+            " COALESCE(error, '') AS error, names_json FROM files"
+            " WHERE names_json LIKE ? ORDER BY path",
+            f"%{upper}%",
+        )
+        if upper in (json.loads(row.pop("names_json") or "[]") or [])
+    ]
+
+
 def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
     """What *raw* names: files (by name or path), a dataset, copybook
     fields (``COPYBOOK.FIELD`` or the bare field name)."""
@@ -451,6 +467,8 @@ def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
     )
     if not files:
         files = _nested_owner(con, upper)
+    if not files:
+        files = _other_name_owner(con, upper)
     items = [_file_item(con, row) for row in files]
     # a GDG generation is stored under its base: APP.HIST(+1) is APP.HIST
     upper = jcl_api.dataset_key(upper) or upper

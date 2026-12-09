@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.pl1 import api as pl1_api
+from lucille.scan import cics_text
 from lucille.scan.cobol_sql import text_sql_connections
 from lucille.scan.model import (
     CALLS,
@@ -178,13 +179,10 @@ def _blank(text: str, strings: bool) -> str:
 
 
 _EXEC_CICS = re.compile(r"\bEXEC\s+CICS\s+([A-Z]+)\b([^;]*)", re.IGNORECASE)
-_CICS_PROGRAM = re.compile(r"\bPROGRAM\s*\(\s*([^)]*?)\s*\)", re.IGNORECASE)
-_CICS_FILE = re.compile(r"\b(?:FILE|DATASET)\s*\(\s*([^)]*?)\s*\)", re.IGNORECASE)
-_CICS_CALLS = frozenset({"LINK", "XCTL", "LOAD"})
-_CICS_READS = frozenset({"READ", "READNEXT", "READPREV", "STARTBR", "RESETBR"})
-_CICS_WRITES = frozenset({"WRITE", "REWRITE", "DELETE"})
 _FILE_IO = re.compile(
-    r"(?:^|[;:]|\b(?:THEN|ELSE|DO)\b"
+    r"(?:^|[;:]|\b(?:THEN|ELSE|DO|OTHERWISE|OTHER)\b"
+    # a SELECT group's unit: WHEN (1) READ FILE(IN) ...;
+    r"|\bWHEN\s*\([^)]*\)"
     # an ON-unit of one statement: ON ENDFILE(IN) PUT FILE(OUT) ...;
     r"|\bON\s+[A-Z]+\s*(?:\([^)]*\))?(?:\s+SNAP\b)?)\s*"
     r"(READ|GET|WRITE|REWRITE|DELETE|LOCATE|PUT)\b[^;]*?"
@@ -196,60 +194,61 @@ _FILE_READS = frozenset({"READ", "GET"})
 _STANDARD_FILES = frozenset({"SYSPRINT", "SYSIN"})
 
 
+_INIT = re.compile(
+    r"\b(?:DCL|DECLARE)\s+([A-Z@#$_][A-Z0-9@#$_]*)\b[^;]*?"
+    r"\bINIT(?:IAL)?\s*\(\s*'([^']*)'\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _initial_values(code: str) -> dict[str, list[str]]:
+    """``DCL name ... INIT('value')`` -> the value, by name."""
+    found: dict[str, list[str]] = {}
+    for match in _INIT.finditer(code):
+        value = match.group(2).strip().upper()
+        if value:
+            found.setdefault(match.group(1).upper(), []).append(value)
+    return found
+
+
 def _cics_rows(code: str, bare: str, source: str) -> list[Connection]:
+    initial = _initial_values(code)
     rows: list[Connection] = []
     for match in _EXEC_CICS.finditer(bare):
-        verb = match.group(1).upper()
         operands = code[match.start(2) : match.end(2)]
         line = code.count("\n", 0, match.start()) + 1
-        base: dict[str, Any] = {"cics_command": verb, "interface": "CICS"}
-        if verb in _CICS_CALLS:
-            named = _CICS_PROGRAM.search(operands)
-            if named is None or not named.group(1):
-                continue
-            target, literal = _upper(named.group(1)), named.group(1)[0] in "'\""
-            detail = {**base, "call_type": "EXEC CICS", "dep_type": "program_call"}
-            if literal:
-                detail["is_dynamic"] = False
-                rows.append(
-                    Connection(
-                        source, "program", CALLS, target, "program", 0.9, line, detail
-                    )
-                )
-            else:
-                detail.update(is_dynamic=True, variable_name=target)
-                detail["resolution_status"] = "unresolved_dynamic"
-                rows.append(
-                    Connection(
-                        source,
-                        "program",
-                        CALLS,
-                        target,
-                        "variable",
-                        0.3,
-                        line,
-                        detail,
-                        resolution=UNRESOLVED,
-                    )
-                )
-        elif verb in _CICS_READS or verb in _CICS_WRITES:
-            named = _CICS_FILE.search(operands)
-            if named is None or named.group(1)[:1] not in ("'", '"'):
-                continue  # a file named in a variable: not followed here
-            name = _upper(named.group(1))
-            detail = {**base, "access_method": "CICS", "cics_file": name}
-            detail.update(is_dynamic=False, system_type="CICS")
-            kind = READS_FILE if verb in _CICS_READS else WRITES_FILE
-            rows.append(
-                Connection(
-                    source, "program", kind, name, "cics_file", 0.8, line, detail
-                )
+        rows.extend(
+            cics_text.command_rows(
+                match.group(1),
+                operands,
+                source,
+                line,
+                lambda name: list(initial.get(name, [])),
             )
+        )
     return rows
 
 
-def _file_rows(bare: str, source: str) -> list[Connection]:
-    """One row per file and direction, at its first statement."""
+_OPEN_TITLE = re.compile(
+    r"\bOPEN\b[^;]*?\bFILE\s*\(\s*([A-Z@#$_][A-Z0-9@#$_]*)\s*\)[^;]*?"
+    r"\bTITLE\s*\(\s*'([^']*)'\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _titles(code: str) -> dict[str, str]:
+    """File name -> the DD an ``OPEN FILE(f) TITLE('dd')`` names."""
+    return {
+        m.group(1).upper(): m.group(2).strip().upper()[:8]
+        for m in _OPEN_TITLE.finditer(code)
+        if m.group(2).strip()
+    }
+
+
+def _file_rows(bare: str, source: str, code: str | None = None) -> list[Connection]:
+    """One row per file and direction, at its first statement. The DD is
+    the TITLE an OPEN gives the file, else its name cut to eight."""
+    titles = _titles(code if code is not None else bare)
     found: dict[tuple[str, str], tuple[int, list[str]]] = {}
     for match in _FILE_IO.finditer(bare):
         verb, name = match.group(1).upper(), match.group(2).upper()
@@ -269,7 +268,11 @@ def _file_rows(bare: str, source: str) -> list[Connection]:
             "file",
             0.85,
             line,
-            {"ddname": name[:8], "pl1_file_name": name, "operations": sorted(verbs)},
+            {
+                "ddname": titles.get(name, name[:8]),
+                "pl1_file_name": name,
+                "operations": sorted(verbs),
+            },
             resolution=INTERNAL,
         )
         for (name, kind), (line, verbs) in found.items()
@@ -279,14 +282,22 @@ def _file_rows(bare: str, source: str) -> list[Connection]:
 def text_rows(text: str, source: str) -> list[Connection]:
     """The EXEC CICS and file I/O rows of PL/I *text* (module doc)."""
     code, bare = _blank(text, strings=False), _blank(text, strings=True)
-    return [*_cics_rows(code, bare, source), *_file_rows(bare, source)]
+    return [*_cics_rows(code, bare, source), *_file_rows(bare, source, code)]
 
 
 def _ast_rows(ast: Any, name: str, names: list[str]) -> list[Connection]:
     rows: list[Connection] = []
+    seen: set[tuple[str, int | None]] = set()
     for call in getattr(ast, "calls", None) or ():
         if not getattr(call, "is_builtin", False) and call.target:
-            rows.extend(_call_rows(call, name, "CALL"))
+            for row in _call_rows(call, name, "CALL"):
+                # ENTRY EXTERNAL('x'): the parser gives the local and the
+                # external name; both map to x, one row is kept.
+                key = (row.type + ":" + row.target_name, row.line)
+                if row.type == CALLS and key in seen:
+                    continue
+                seen.add(key)
+                rows.append(row)
     for fetch in getattr(ast, "fetches", None) or ():
         if fetch.target:
             rows.extend(_call_rows(fetch, name, "FETCH"))
@@ -329,8 +340,33 @@ def _ast_rows(ast: Any, name: str, names: list[str]) -> list[Connection]:
     return rows
 
 
+_PACKAGE = re.compile(
+    r"^\s*([A-Z@#$_][A-Z0-9@#$_]*)\s*:\s*PACKAGE\b([^;]*);",
+    re.IGNORECASE | re.MULTILINE,
+)
+_EXPORTS = re.compile(r"\bEXPORTS\s*\(([^)]*)\)", re.IGNORECASE)
+
+
+def _package_exports(code: str, ast: Any) -> list[str]:
+    """The procedures a ``PACKAGE`` exports: those its EXPORTS lists, or
+    every procedure for ``EXPORTS(*)`` or none (the default exports all)."""
+    match = _PACKAGE.search(code)
+    if match is None:
+        return []
+    procedures = [
+        _upper(getattr(p, "name", ""))
+        for p in getattr(ast, "procedures", None) or ()
+    ]
+    exports = _EXPORTS.search(match.group(2))
+    if exports is not None and exports.group(1).strip() != "*":
+        return [_upper(n) for n in exports.group(1).split(",") if _upper(n)]
+    return [p for p in procedures if p]
+
+
 def extract_program(text: str, rel: str, stem: str) -> Pl1Extract:
-    """Parse the PL/I program in *text* and list its names and connections."""
+    """Parse the PL/I program in *text* and list its names and connections.
+    The text-read rows (EXEC SQL, EXEC CICS, file I/O) read the source
+    within its margins: sequence numbers in columns 73-80 broke them."""
     result = pl1_api.parse_pl1(
         text, filename=rel, error_recovery=pl1_api.ErrorRecoveryMode.COLLECT_ALL
     )
@@ -344,10 +380,14 @@ def extract_program(text: str, rel: str, stem: str) -> Pl1Extract:
         if errors:
             out.status, out.error = PARTIAL, str(errors[0])[:1000]
         out.connections.extend(_ast_rows(ast, name, out.names))
-    statements = sql_statements(text)
+    code = pl1_api.apply_margins(text, "auto")
+    for exported in _package_exports(code, ast):
+        if exported not in out.names:
+            out.names.append(exported)
+    statements = sql_statements(code)
     out.connections.extend(text_sql_connections(statements, name))
     out.connections.extend(_sql_include_rows(statements, name, out.connections))
-    out.connections.extend(text_rows(text, name))
+    out.connections.extend(text_rows(code, name))
     return out
 
 
