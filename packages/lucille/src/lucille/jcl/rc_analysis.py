@@ -787,12 +787,19 @@ _FAILURE_TERM = re.compile(
 #: One term that holds on a clean run: a return code of zero (or up to a
 #: limit), no abend, the step ran. The ELSE of such a test is failure-only.
 _SUCCESS_TERM = re.compile(
-    r"^(?:(?:[\w#@$]+\.){0,2}RC\s*(?:=|EQ|<=|LE|<|LT)\s*\d+"
+    r"^(?:(?:[\w#@$]+\.){0,2}RC\s*(?:=|EQ)\s*0+"
+    r"|(?:[\w#@$]+\.){0,2}RC\s*(?:<=|LE)\s*\d+"
+    r"|(?:[\w#@$]+\.){0,2}RC\s*(?:<|LT)\s*0*[1-9]\d*"
     r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.){0,2}ABEND"
     r"|(?:[\w#@$]+\.){0,2}ABEND\s*=\s*FALSE"
     r"|(?:[\w#@$]+\.){0,2}RUN(?:\s*=\s*TRUE)?)$"
 )
 _AND = re.compile(r"\s*(?:&|\bAND\b)\s*")
+#: A negation applied to a parenthesized group: removing the parentheses
+#: would change what it negates, so such a condition is not classified.
+_GROUP_NOT = re.compile(r"(?:\u00ac|\bNOT\b|!)\s*\(")
+#: The step a ``RUN`` term names (``S1.RUN``, ``S1.P1.RUN``).
+_RUN_STEP = re.compile(r"([\w#@$]+)(?:\.[\w#@$]+)?\.RUN\b")
 _OR = re.compile(r"\s*(?:\||\bOR\b)\s*")
 
 
@@ -801,6 +808,8 @@ def _condition_terms(condition: str) -> tuple[list[str], str] | None:
     ``None`` when it mixes the two (its grouping would matter)."""
     text = " ".join(condition.upper().split())
     text = re.sub(r"\bTHEN\b\s*$", "", text).strip()
+    if _GROUP_NOT.search(text):
+        return None
     has_and, has_or = bool(_AND.search(text)), bool(_OR.search(text))
     if has_and and has_or:
         return None
@@ -810,15 +819,31 @@ def _condition_terms(condition: str) -> tuple[list[str], str] | None:
     return terms, "and" if has_and else "or"
 
 
-def _condition_kind(condition: str) -> str:
+def _run_term_known(term: str, clean: frozenset[str] | None) -> bool:
+    """False for a ``RUN`` term naming a step that may not run on a clean
+    path (``¬S1.RUN`` then says nothing about a failure)."""
+    if clean is None or "RUN" not in term:
+        return True
+    match = _RUN_STEP.search(term)
+    return match is None or match.group(1) in clean
+
+
+def _condition_kind(condition: str, clean: frozenset[str] | None = None) -> str:
     """``"failure"`` when *condition* holds only after a failure,
-    ``"success"`` when it holds on every clean run, else ``""``."""
+    ``"success"`` when it holds on every clean run, else ``""``. *clean*:
+    the steps that run on every clean path (a ``RUN`` term naming another
+    step is not classified)."""
     found = _condition_terms(condition)
     if found is None or not found[0]:
         return ""
     terms, join = found
-    fail = [bool(_FAILURE_TERM.match(t)) for t in terms]
-    good = [bool(_SUCCESS_TERM.match(t)) for t in terms]
+    known = [_run_term_known(t, clean) for t in terms]
+    fail = [
+        k and bool(_FAILURE_TERM.match(t)) for t, k in zip(terms, known, strict=True)
+    ]
+    good = [
+        k and bool(_SUCCESS_TERM.match(t)) for t, k in zip(terms, known, strict=True)
+    ]
     if (join == "and" and any(fail)) or all(fail):
         return "failure"
     if (join == "or" and any(good)) or all(good):
@@ -826,10 +851,12 @@ def _condition_kind(condition: str) -> str:
     return ""
 
 
-def _cond_failure_only(step: Step) -> bool:
+def _cond_failure_only(step: Step, clean: frozenset[str] = frozenset()) -> bool:
     """True when *step*'s ``COND=`` bypasses it on a clean run (every return
     code 0, no abend): ``COND=ONLY``, or an RC test true at RC 0 such as
-    ``(0,EQ)`` or ``(4,GT)``. A COND that bypasses it every time is
+    ``(0,EQ)`` or ``(4,GT)``. A test naming a step that may not run on a
+    clean path (not in *clean*) is ignored when that step is skipped, so it
+    proves nothing. A COND that bypasses it every time is
     :func:`always_bypassed_steps`' business, not this."""
     cond = step.parameters.get("COND")
     if cond is None:
@@ -840,11 +867,24 @@ def _cond_failure_only(step: Step) -> bool:
     if any(str(flag).upper() == "ONLY" for flag in flags):
         return True
     for test in tests:
+        if len(test) == 3 and str(test[2]).upper().split(".")[0] not in clean:
+            continue
         if len(test) in (2, 3) and test[0].isdigit():
             op = _COND_OPS.get(test[1].upper())
             if op is not None and op(int(test[0]), 0):
                 return True
     return False
+
+
+def _clean_run_steps(job: Job) -> frozenset[str]:
+    """Names of the steps sure to run on a clean run: outside every IF and
+    coding no ``COND=`` (a negated ``RUN`` test, or a COND test, naming any
+    other step proves no failure)."""
+    return frozenset(
+        (item.name or "").upper()
+        for item in job.steps
+        if isinstance(item, Step) and item.name and "COND" not in item.parameters
+    )
 
 
 def failure_only_steps(job: Job) -> list[Step]:
@@ -854,14 +894,17 @@ def failure_only_steps(job: Job) -> list[Step]:
     (bypassed on a clean run). A cleanup step there (delete what the job
     made when it fails) does not run on the normal path."""
     found: list[Step] = []
+    clean = _clean_run_steps(job)
 
     def walk(items: Sequence[object], failing: bool) -> None:
         for item in items:
             if isinstance(item, ConditionalBlock):
-                kind = _condition_kind(item.condition or "")
+                kind = _condition_kind(item.condition or "", clean)
                 walk(item.then_steps, failing or kind == "failure")
                 walk(item.else_steps, failing or kind == "success")
-            elif isinstance(item, Step) and (failing or _cond_failure_only(item)):
+            elif isinstance(item, Step) and (
+                failing or _cond_failure_only(item, clean)
+            ):
                 found.append(item)
 
     walk(job.steps, False)

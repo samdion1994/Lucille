@@ -82,7 +82,7 @@ def test_round_trip_case_of_an_extend_file_runs(
 def test_branch_behind_invalid_key_is_reached(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _run(
+    rc = _run(
         tmp_path,
         monkeypatch,
         "07-branch-behind-invalid-key",
@@ -95,11 +95,16 @@ def test_branch_behind_invalid_key_is_reached(
         "--scenarios",
         "all",
     )
-    capsys.readouterr()
+    out = capsys.readouterr().out
+    assert rc == 0, out
     text = (tmp_path / "w" / "X.cut").read_text()
     for arm in ("THEN", "ELSE"):
         assert f'VERIFY BRANCH "3100-ADD@79:5/{arm}" WAS TAKEN' in text
     assert "never reached" not in text
+    # the suite runs, so both arms were really taken (not only written down)
+    assert main(["run", "BATCH1.cbl", "--cut", "X.cut"]) == 0
+    out = capsys.readouterr().out
+    assert " 0 failed" in out, out
 
 
 def test_wrappers_table_makes_the_dli_aware_mock(
@@ -147,8 +152,10 @@ def test_screens_repro_passes(
     scenario: str,
     turns: int | None,
 ) -> None:
-    _run(tmp_path, monkeypatch, folder, "screens", scenario)
+    rc = _run(tmp_path, monkeypatch, folder, "screens", scenario)
     out = capsys.readouterr().out
+    # hunt.screens sends an unknown map on purpose: that problem exits 1
+    assert rc == (1 if scenario == "hunt.screens" else 0), out
     assert " 0 failed" in out, out
     if turns is not None:
         assert f"{turns} turns, {turns} passed, 0 failed" in out

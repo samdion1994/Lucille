@@ -756,20 +756,26 @@ def _discover_copybook_path(args: argparse.Namespace) -> None:
     folders (`cpy/`, `copy/`, ...) beside each named program's folder and
     under the current folder (one level down too, as in `app/cpy`), as
     `check edits` finds them: else the `cobol-lint` hook and `cobol-check`
-    give the same commit different answers. Nothing is walked."""
+    give the same commit different answers. Nothing is walked. The folders
+    nearest the named programs come first."""
     if getattr(args, "copybook_path", None) or not hasattr(args, "copybook_path"):
         return
-    bases = {Path.cwd(), *(p for p in Path.cwd().iterdir() if _plain_dir(p))}
+    # nearest first: the named programs' own folders (in the order named),
+    # then the current folder and its subfolders, so a program takes the
+    # copybook beside it over another application's namesake
+    bases: list[Path] = []
     for name in getattr(args, "files", None) or []:
         folder = Path(name).resolve().parent
-        bases |= {folder, folder.parent}
-    found = sorted(
-        {
+        bases += [folder, folder.parent]
+    cwd = Path.cwd()
+    bases += [cwd, *sorted(p for p in cwd.iterdir() if _plain_dir(p))]
+    found = list(
+        dict.fromkeys(
             str(base / name)
             for base in bases
             for name in _COPYBOOK_FOLDERS
             if _plain_dir(base / name)
-        }
+        )
     )
     if found:
         args.copybook_path = found

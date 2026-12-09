@@ -819,7 +819,8 @@ def _undefined_symbol_findings(job: Job) -> list[_ValidationError]:
         if step.is_procedure:
             continue
         for dd in step.dd_statements:
-            dsn = dd.dataset_name
+            # the name as coded: a SET substitution blanks a missing symbol
+            dsn = dd.coded_dataset_name or dd.dataset_name
             if not isinstance(dsn, str) or "&" not in dsn.replace("&&", ""):
                 continue
             missing = [
@@ -830,7 +831,11 @@ def _undefined_symbol_findings(job: Job) -> list[_ValidationError]:
             ]
             if not missing:
                 continue
-            blanked = _blank_symbols(dsn, frozenset(missing))
+            blanked = (
+                dd.dataset_name
+                if dd.coded_dataset_name and isinstance(dd.dataset_name, str)
+                else _blank_symbols(dsn, frozenset(missing))
+            )
             base = blanked.split("(", 1)[0]
             empty = base.startswith(".") or base.endswith(".") or ".." in base
             names = ", ".join(f"&{name}" for name in dict.fromkeys(missing))

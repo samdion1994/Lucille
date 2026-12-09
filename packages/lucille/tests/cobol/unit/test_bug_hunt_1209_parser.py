@@ -137,3 +137,43 @@ def test_floating_comment_after_period_is_terminated(tmp_path: Path) -> None:
         source, "T.cbl", [str(tmp_path)], error_recovery=ErrorRecoveryMode.COLLECT_ALL
     )
     assert not [w for w in result.warnings if "terminating period" in str(w)]
+
+
+def test_on_statement_separators_and_otherwise() -> None:
+    """CodeRabbit on PR 140: a comma after the count stays inside the guard,
+    and OTHERWISE after a MOVE opens the other branch."""
+    source = _program(
+        "       01 A PIC 9.\n       01 B PIC 9.\n       01 C PIC 9.\n"
+        "       01 D PIC 9.\n       01 OTHERWISE PIC 9.\n",
+        "           ON 2, MOVE A TO B; DISPLAY 'IN'.\n"
+        "           ON 1 MOVE A TO B OTHERWISE MOVE C TO D.\n"
+        "           MOVE A TO OTHERWISE\n           GOBACK.\n",
+    )
+    statements = _statements(source)
+    assert [s["statement_type"] for s in statements] == ["IF", "IF", "MOVE", "GOBACK"]
+    first, second, move = statements[:3]
+    assert len(first["then_statements"]) == 2
+    assert len(second["then_statements"]) == 1
+    assert len(second["else_statements"]) == 1
+    assert "OTHERWISE" in str(move)
+
+
+def test_declared_verb_word_stays_a_verb_in_the_next_program() -> None:
+    """CodeRabbit on PR 140: ``05 COMMIT`` in one program unit no longer
+    retypes ``COMMIT`` in the next unit of the same source."""
+    source = (
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P1.\n"
+        "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
+        "       01 R.\n          05 COMMIT PIC X.\n"
+        "       PROCEDURE DIVISION.\n           MOVE 'Y' TO COMMIT\n"
+        "           GOBACK.\n       END PROGRAM P1.\n"
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P2.\n"
+        "       PROCEDURE DIVISION.\n           COMMIT.\n"
+        "           GOBACK.\n       END PROGRAM P2.\n"
+    )
+    from lucille.cobol.lexer import TokenType, tokenize_cobol
+
+    tokens = tokenize_cobol(source)
+    commits = [t.type for t in tokens if t.value.upper() == "COMMIT"]
+    assert commits[:2] == [TokenType.IDENTIFIER, TokenType.IDENTIFIER]
+    assert commits[2] == TokenType.COMMIT

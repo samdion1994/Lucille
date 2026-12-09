@@ -111,7 +111,7 @@ def test_validate_gdg_zero_new_time_and_region() -> None:
     errors = validate_jcl(FIXTURES / "08-validation-gaps" / "J.jcl", level="structure")
     text = "\n".join(e.message for e in errors)
     assert "PROD.GDG(0) on DD E is coded DISP=NEW" in text
-    assert "TIME=1441" in text
+    assert "TIME=357913" in text
     assert "REGION=9999M" in text
 
 
@@ -129,3 +129,235 @@ def test_uss_path_files_are_in_lineage() -> None:
         "J2.jcl",
         ("/u/prod/extract.txt",),
     )
+
+
+def test_time_up_to_357912_minutes_is_valid() -> None:
+    """CodeRabbit on PR 140: TIME minutes run from 0 to 357912 (JCL Reference)."""
+    from lucille.jcl._semantic_checks import check_time_region
+
+    assert check_time_region({"TIME": "2000"}, 1, "S") == []
+    assert check_time_region({"TIME": "357912"}, 1, "S") == []
+    assert check_time_region({"TIME": "357913"}, 1, "S")
+
+
+def _write_jobs(root: Path, jobs: dict[str, str]) -> Path:
+    for name, text in jobs.items():
+        (root / name).write_text(text)
+    return root
+
+
+_MAKER = """//J1       JOB (A),'J1'
+//S1       EXEC PGM=BPXBATCH
+//OUT      DD PATH='/u/prod/x.txt',PATHOPTS=(OWRONLY,OCREAT,OTRUNC)
+//M        DD DSN=PROD.MODEL,DISP=(NEW,CATLG)
+"""
+
+
+def test_like_in_a_never_run_step_is_no_read(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: a COND=(0,LE) step never runs, so its LIKE=
+    model is no read."""
+    root = _write_jobs(
+        tmp_path,
+        {
+            "J1.jcl": _MAKER,
+            "J2.jcl": "//J2       JOB (A),'J2'\n"
+            "//S0       EXEC PGM=IEFBR14\n"
+            "//S1       EXEC PGM=IEFBR14,COND=(0,LE)\n"
+            "//NEW      DD DSN=PROD.COPY,LIKE=PROD.MODEL,DISP=(NEW,CATLG)\n",
+        },
+    )
+    report = load_job_stream(root).lineage()
+    assert report.dependencies == []
+
+
+def test_conditional_path_write_is_no_own_write(tmp_path: Path) -> None:
+    """A PATH write inside IF does not feed a read after ENDIF: the other
+    job's write still does."""
+    root = _write_jobs(
+        tmp_path,
+        {
+            "J1.jcl": _MAKER,
+            "J2.jcl": "//J2       JOB (A),'J2'\n"
+            "//S0       EXEC PGM=CHK\n"
+            "//         IF (S0.RC = 4) THEN\n"
+            "//S1       EXEC PGM=BPXBATCH\n"
+            "//OUT      DD PATH='/u/prod/x.txt',PATHOPTS=(OWRONLY,OCREAT,OTRUNC)\n"
+            "//         ENDIF\n"
+            "//S2       EXEC PGM=RD\n"
+            "//IN       DD PATH='/u/prod/x.txt',PATHOPTS=ORDONLY\n",
+        },
+    )
+    report = load_job_stream(root).lineage()
+    assert ("J1.jcl", "J2.jcl") in {
+        (d.producer, d.consumer) for d in report.dependencies
+    }
+
+
+def test_oappend_write_keeps_the_maker(tmp_path: Path) -> None:
+    """An OAPPEND write keeps what the other job made, like DISP=MOD."""
+    root = _write_jobs(
+        tmp_path,
+        {
+            "J1.jcl": _MAKER,
+            "J2.jcl": "//J2       JOB (A),'J2'\n"
+            "//S1       EXEC PGM=BPXBATCH\n"
+            "//OUT      DD PATH='/u/prod/x.txt',PATHOPTS=(OWRONLY,OAPPEND)\n"
+            "//S2       EXEC PGM=RD\n"
+            "//IN       DD PATH='/u/prod/x.txt',PATHOPTS=ORDONLY\n",
+        },
+    )
+    report = load_job_stream(root).lineage()
+    assert ("J1.jcl", "J2.jcl") in {
+        (d.producer, d.consumer) for d in report.dependencies
+    }
+
+
+def test_deck_jobs_use_the_proc_search(tmp_path: Path) -> None:
+    """A multi-job deck's jobs expand PROCs from proc_base_path too."""
+    procs = tmp_path / "procs"
+    procs.mkdir()
+    (procs / "MKPROC.jcl").write_text(
+        "//MKPROC   PROC\n//S1       EXEC PGM=IEFBR14\n"
+        "//OUT      DD DSN=PROD.FROM.PROC,DISP=(NEW,CATLG)\n//         PEND\n"
+    )
+    jcl = tmp_path / "jcl"
+    jcl.mkdir()
+    (jcl / "DECK.jcl").write_text(
+        "//JA       JOB (A),'A'\n//S1       EXEC MKPROC\n"
+        "//JB       JOB (A),'B'\n//S1       EXEC PGM=RD\n"
+        "//IN       DD DSN=PROD.FROM.PROC,DISP=SHR\n"
+    )
+    report = load_job_stream(jcl, proc_base_path=procs).lineage()
+    assert ("DECK.jcl#JA", "DECK.jcl#JB") in {
+        (d.producer, d.consumer) for d in report.dependencies
+    }
+
+
+def _failing(text: str) -> list[str]:
+    from lucille.jcl.parser import parse_jcl
+    from lucille.jcl.rc_analysis import failure_only_steps
+
+    return [s.name for s in failure_only_steps(parse_jcl(text))]
+
+
+_HEAD = "//J        JOB (A),'J'\n//S0       EXEC PGM=A\n"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    ["(S0.RC = 4)", "(S0.RC < 0)", "NOT (S0.RC = 0 AND S0.RC = 0)"],
+)
+def test_else_of_a_non_success_test_is_not_failure_only(condition: str) -> None:
+    """CodeRabbit on PR 140: RC = 4 and RC < 0 do not hold on a clean run,
+    and a NOT over a group is left unclassified."""
+    text = (
+        _HEAD + f"//         IF {condition} THEN\n//S1       EXEC PGM=B\n"
+        "//         ELSE\n//S2       EXEC PGM=C\n//         ENDIF\n"
+    )
+    assert "S2" not in _failing(text)
+
+
+def test_not_run_of_a_conditional_step_is_not_failure_only() -> None:
+    text = (
+        _HEAD + "//         IF (S0.RC = 4) THEN\n//S1       EXEC PGM=B\n"
+        "//         ENDIF\n//         IF (¬S1.RUN) THEN\n"
+        "//S2       EXEC PGM=C\n//         ENDIF\n"
+    )
+    assert "S2" not in _failing(text)
+
+
+def test_cond_naming_a_step_that_may_not_run_is_not_failure_only() -> None:
+    text = (
+        _HEAD + "//S1       EXEC PGM=B,COND=(4,LT)\n"
+        "//S2       EXEC PGM=C,COND=(0,EQ,S1)\n"
+    )
+    assert "S2" not in _failing(text)
+    sure = _HEAD + "//S2       EXEC PGM=C,COND=(0,EQ,S0)\n"
+    assert _failing(sure) == ["S2"]
+
+
+def test_outfil_fnames_in_a_remark_is_no_output() -> None:
+    """CodeRabbit on PR 140: a FNAMES= in the remark after OUTFIL's operands
+    names no output, so its DD stays a read."""
+    from lucille.jcl.parser import parse_jcl
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    job = parse_jcl(
+        "//T        JOB (A),'T'\n//S1       EXEC PGM=ICETOOL\n"
+        "//IN       DD DSN=T.IN,DISP=SHR\n//OUT      DD DSN=T.OUT,DISP=OLD\n"
+        "//TOOLIN   DD *\n  SORT FROM(IN) USING(CTL1)\n/*\n"
+        "//CTL1CNTL DD *\n  SORT FIELDS=(1,10,CH,A)\n"
+        "  OUTFIL FNAMES=OUT     NOT FNAMES=IN\n/*\n"
+    )
+    (step,) = job.steps
+    assert set(utility_output_dds(step)) == {"OUT"}
+
+
+def test_undefined_symbol_is_found_when_a_set_substitutes(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: with a SET in the job the substituted name has
+    the missing symbol blanked; the check reads the name as coded."""
+    jcl = tmp_path / "J.jcl"
+    jcl.write_text(
+        "//J        JOB (A),'J'\n//         SET HLQ=PROD\n"
+        "//S1       EXEC PGM=MAKE\n"
+        "//OUT      DD DSN=&HLQ..&MISSING..OUT,DISP=(NEW,CATLG)\n"
+    )
+    text = "\n".join(e.message for e in validate_jcl(jcl, level="structure"))
+    assert "symbol &MISSING in '&HLQ..&MISSING..OUT' is not defined" in text
+    assert "(the name would be 'PROD..OUT')" in text
+
+
+def _deck_copy(tmp_path: Path, preamble: str = "") -> Path:
+    folder = tmp_path / "decks"
+    folder.mkdir()
+    deck = folder / "A.jcl"
+    text = (FIXTURES / "03-multi-job-deck" / "A.jcl").read_text()
+    deck.write_text(preamble + text)
+    return deck
+
+
+def test_deck_directory_lint_reports_file_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit on PR 140: a folder's deck jobs are linted with their own
+    text, findings at their lines in the file."""
+    deck = _deck_copy(tmp_path)
+    lint_main([str(deck.parent)])
+    out = capsys.readouterr().out
+    assert "A.jcl#" not in out
+    assert "A.jcl:7:" in out
+
+
+@pytest.mark.parametrize("mode", ["file", "folder", "query"])
+def test_deck_disable_file_before_the_first_job_holds_for_every_job(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: str
+) -> None:
+    deck = _deck_copy(tmp_path, "//* jcl-lint: disable-file=all\n")
+    if mode == "query":
+        jcl_main([str(deck), "lint", "--format", "json"])
+        jobs = json.loads(capsys.readouterr().out)
+        assert [j["result"]["count"] for j in jobs] == [0, 0]
+        return
+    lint_main([str(deck if mode == "file" else deck.parent)])
+    out = capsys.readouterr().out
+    assert "A.jcl:" not in out
+
+
+def test_deck_lint_sarif_is_one_log_in_file_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deck = _deck_copy(tmp_path)
+    jcl_main([str(deck), "lint", "--format", "sarif"])
+    log = json.loads(capsys.readouterr().out)
+    (run,) = log["runs"]
+    lines = {
+        r["locations"][0]["physicalLocation"]["region"]["startLine"]
+        for r in run["results"]
+    }
+    uris = {
+        r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        for r in run["results"]
+    }
+    assert any(line >= 7 for line in lines)
+    assert len(uris) == 1
+    assert uris.pop().endswith("decks/A.jcl")

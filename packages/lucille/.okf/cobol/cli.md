@@ -1384,3 +1384,5 @@ PROCEDURE DIVISION).
 - `lint` with no copybook path given or configured looks for the conventional folders (`cpy`, `copy`, `copybook(s)`, `copylib`, `cpy-bms`) beside each named program's folder and under the current folder, one level down too (`lint._discover_copybook_path`); nothing is walked.
 - `check widen --to` refuses a malformed PICTURE (exit 2).
 - `python -m lucille.cobol.cli.coverage validate|render` says it needs a source checkout (exit 2) instead of an import traceback in an installed lucille.
+
+CodeRabbit on PR 140 (2026-12-09): `lu cobol lint` copybook discovery orders folders nearest-first (the named files' folders, then the working folder and its sorted subfolders), without repeats; explicit `--copybook-path` keeps its order. `generate data` keeps the base layout's CSV columns: the numeric REDEFINES overlay is used only when record bytes are written (`numeric_overlay=wants_record_image`).

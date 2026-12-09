@@ -61,7 +61,14 @@ from .errors import JCLParseError
 from .explosion import _job_proc_loader
 from .gdg import gdg_reference
 from .include_loader import JCLLIBMemberLoader
-from .model import DDStatement, Job, Procedure, _dataset_dds, iter_execution_steps
+from .model import (
+    DDStatement,
+    Job,
+    Procedure,
+    Step,
+    _dataset_dds,
+    iter_execution_steps,
+)
 from .parser import parse_jcl
 from .proc_loader import (
     ChainedProcLoader,
@@ -407,11 +414,25 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 lineage.writers.append(use)
             else:
                 lineage.readers.append(use)
-    _record_model_uses(job_id, job, datasets, failing)
-    _record_path_uses(job_id, job, datasets, failing)
-    # each step's IF / COND branch path, for its IDCAMS command uses: known
-    # also for a step with no dataset DD (only SYSIN and SYSPRINT)
-    _record_idcams_uses(job_id, job, datasets, step_paths(job), failing)
+    # each step's IF / COND branch path, for its IDCAMS command and PATH
+    # uses: known also for a step with no dataset DD (only SYSIN and SYSPRINT)
+    paths = step_paths(job)
+    _record_model_uses(job_id, job, datasets, failing, paths)
+    _record_path_uses(job_id, job, datasets, failing, paths)
+    _record_idcams_uses(job_id, job, datasets, paths, failing)
+
+
+def _steps_that_may_run(job: Job) -> list[tuple[int, Step]]:
+    """``(position, step)`` of each step in execution order, leaving out the
+    steps no return code can run (``always_bypassed_steps``)."""
+    from .rc_analysis import always_bypassed_steps
+
+    never = {id(step) for step in always_bypassed_steps(job)}
+    return [
+        (index, step)
+        for index, step in enumerate(iter_execution_steps(job.steps))
+        if id(step) not in never
+    ]
 
 
 #: A dataset name a ``LIKE=`` or ``DCB=`` names as its model (not a
@@ -434,11 +455,15 @@ def _model_names(dd: DDStatement) -> list[str]:
 
 
 def _record_model_uses(
-    job_id: str, job: Job, datasets: dict[str, DatasetLineage], failing: set[int]
+    job_id: str,
+    job: Job,
+    datasets: dict[str, DatasetLineage],
+    failing: set[int],
+    paths: dict[int, tuple[tuple[int, bool], ...]],
 ) -> None:
     """A DD coded ``LIKE=X.MODEL`` (or ``DCB=X.MODEL``) reads X.MODEL's
     attributes: a read of the model, so the job that makes it runs first."""
-    for index, step in enumerate(iter_execution_steps(job.steps)):
+    for index, step in _steps_that_may_run(job):
         for dd in step.dd_statements:
             for name in _model_names(dd):
                 key = dataset_key(name)
@@ -452,6 +477,7 @@ def _record_model_uses(
                         line_number=dd.line_number,
                         step_order=index,
                         command="",
+                        path=paths.get(index, ()),
                         failure_only=index in failing,
                     )
                 )
@@ -462,14 +488,20 @@ _PATH_WRITE_OPTIONS = frozenset({"OWRONLY", "ORDWR", "OCREAT", "OAPPEND", "OTRUN
 
 
 def _record_path_uses(
-    job_id: str, job: Job, datasets: dict[str, DatasetLineage], failing: set[int]
+    job_id: str,
+    job: Job,
+    datasets: dict[str, DatasetLineage],
+    failing: set[int],
+    paths: dict[int, tuple[tuple[int, bool], ...]],
 ) -> None:
     """A z/OS UNIX file DD (``PATH='/u/x'``) is a use of that file, keyed by
     its path: a write when its ``PATHOPTS`` opens it for output
     (``OWRONLY``, ``ORDWR``, ``OCREAT``, ``OAPPEND``, ``OTRUNC``), else a
     read (with no ``PATHOPTS`` the file must exist). Another job's write of
-    the same path feeds the read."""
-    for index, step in enumerate(iter_execution_steps(job.steps)):
+    the same path feeds the read. An ``OAPPEND`` write without ``OTRUNC``
+    keeps what was there, like ``DISP=MOD``, and is recorded as ``MOD`` so
+    a later read still needs the job that made the file."""
+    for index, step in _steps_that_may_run(job):
         for dd in step.dd_statements:
             raw = dd.parameters.get("PATH")
             path = str(raw or "").strip().strip("'")
@@ -487,9 +519,10 @@ def _record_path_uses(
                 step=step.name or _UNNAMED_STEP,
                 dd=dd.name or "",
                 dataset=path,
-                disp="PATH",
+                disp="MOD" if "OAPPEND" in flags and "OTRUNC" not in flags else "PATH",
                 line_number=dd.line_number,
                 step_order=index,
+                path=paths.get(index, ()),
                 failure_only=index in failing,
             )
             if flags & _PATH_WRITE_OPTIONS:
@@ -1162,7 +1195,11 @@ def _bare_procedure_member(path: Path) -> Procedure | None:
 
 
 def _deck_jobs(
-    path: Path, job_id: str, stream: JobStream, includes: JCLLIBMemberLoader
+    path: Path,
+    job_id: str,
+    stream: JobStream,
+    includes: JCLLIBMemberLoader,
+    proc_base_path: ProcBasePath = None,
 ) -> dict[str, Job]:
     """Each job of the multi-job deck *path*, keyed ``FILE#JOBNAME`` (a
     second job of the same name gets ``#2``...); a job that does not parse
@@ -1175,7 +1212,12 @@ def _deck_jobs(
         if key in found or key in stream.errors:
             key = f"{key}@{offset + 1}"
         try:
-            found[key] = parse_jcl(text, include_loader=includes)
+            found[key] = parse_jcl(
+                text,
+                proc_base_path=proc_base_path,
+                enable_external_procs=proc_base_path is not None,
+                include_loader=includes,
+            )
         except (JCLParseError, ValueError) as exc:
             stream.errors[key] = _first_line(str(exc))
     return found
@@ -1213,11 +1255,13 @@ def _unparsed(
     parsed: dict[str, Job],
     members: dict[str, Procedure],
     bare_members: dict[str, str],
+    proc_base_path: ProcBasePath = None,
 ) -> None:
-    """A member `parse_jcl` refused: a deck of several jobs (each kept), a
-    PROC member with no PROC statement, else an error of the stream."""
+    """A member `parse_jcl` refused: a deck of several jobs (each kept,
+    parsed with the same PROC search as a one-job file), a PROC member with
+    no PROC statement, else an error of the stream."""
     deck = (
-        _deck_jobs(path, job_id, stream, includes)
+        _deck_jobs(path, job_id, stream, includes, proc_base_path)
         if is_multiple_jobs_error(exc)
         else None
     )
@@ -1285,7 +1329,15 @@ def load_job_stream(
         # not the end of the directory (#81).
         except (JCLParseError, UnicodeError, ValueError, OSError) as exc:
             _unparsed(
-                path, job_id, exc, stream, includes, parsed, members, bare_members
+                path,
+                job_id,
+                exc,
+                stream,
+                includes,
+                parsed,
+                members,
+                bare_members,
+                proc_base_path,
             )
             continue
         if job.is_procedure_member:

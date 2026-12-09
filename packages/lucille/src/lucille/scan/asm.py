@@ -240,6 +240,16 @@ _DC_CHAR = re.compile(
 )
 
 
+def _operation(text: str) -> str:
+    """The operation field of the statement *text* (upper case): the first
+    word, or the second when column 1 holds a label."""
+    words = text.split(None, 2)
+    if not words:
+        return ""
+    index = 0 if text[:1].isspace() else 1
+    return words[index].upper() if len(words) > index else ""
+
+
 def cics_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
     """The file, map and TRANSID rows of the program's EXEC CICS commands
     (``cics_text``); a variable option is traced to its ``DC C'...'``. The
@@ -253,6 +263,9 @@ def cics_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
             )
     rows: list[Connection] = []
     for text, line in lines:
+        if _operation(text) != "EXEC":
+            # "EXEC CICS" in a DC literal or a remark is no command
+            continue
         match = cics_text.COMMAND.search(text)
         if match is None:
             continue

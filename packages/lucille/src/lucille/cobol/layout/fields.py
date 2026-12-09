@@ -6,7 +6,7 @@ import re
 import string
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from enum import StrEnum
 from typing import Any
 
@@ -571,6 +571,8 @@ def expand_condition_values(
     """
     values: list[str] = []
     previous: str | None = None
+    # a quoted endpoint is text: '01.0' THRU '02.0' is no decimal range
+    quoted = False
     for raw in raw_values:
         match = _THROUGH_RE.match(raw)
         if match is None:
@@ -589,11 +591,14 @@ def expand_condition_values(
             cleaned = hex_literal_cell(raw, width) or _strip_literal_quotes(raw)
             values.append(cleaned)
             previous = cleaned
+            quoted = _is_quoted(raw)
             continue
         end = _strip_literal_quotes(match.group(1))
         start = previous
+        text = quoted or _is_quoted(match.group(1))
         if (
             start is not None
+            and not text
             and _INTEGER_LITERAL_RE.match(start)
             and _INTEGER_LITERAL_RE.match(end)
         ):
@@ -613,8 +618,9 @@ def expand_condition_values(
             # endpoints first: the ones a boundary test wants
             values.append(end)
             if start is not None:
-                values.extend(_inner_range_values(start, end))
+                values.extend(_inner_range_values(start, end, text=text))
         previous = end
+        quoted = _is_quoted(match.group(1))
     # Preserve first-seen order while removing duplicates.
     return _dedup_values(values)
 
@@ -622,15 +628,20 @@ def expand_condition_values(
 _DECIMAL_LITERAL_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)$")
 
 
-def _inner_range_values(start: str, end: str) -> list[str]:
+def _is_quoted(raw: str) -> bool:
+    """True for a quoted literal (text, whatever its characters)."""
+    return raw.strip()[:1] in ("'", '"')
+
+
+def _inner_range_values(start: str, end: str, *, text: bool = False) -> list[str]:
     """Values strictly inside a non-integer ``THRU`` range: a decimal range
     (``-5.5 THRU 5.5``) in steps of its smallest decimal place, or evenly
     spaced when wider than the expansion cap; a text range whose endpoints
     differ only in a last letter or digit (``'AA' THRU 'AZ'``), every one
     between (letters and digits keep their order under ASCII and EBCDIC
     alike). Any other range gives none: its inside depends on the collating
-    sequence."""
-    if _DECIMAL_LITERAL_RE.match(start) and _DECIMAL_LITERAL_RE.match(end):
+    sequence. A quoted range (*text*) is never read as numbers."""
+    if not text and _DECIMAL_LITERAL_RE.match(start) and _DECIMAL_LITERAL_RE.match(end):
         return _inner_decimals(Decimal(start), Decimal(end))
     if len(start) != len(end) or not start or start[:-1] != end[:-1]:
         return []
@@ -650,18 +661,23 @@ def _inner_decimals(low: Decimal, high: Decimal) -> list[str]:
     places = max(
         -int(value.as_tuple().exponent) for value in (low, high)
     )  # exponent is an int for a finite literal
-    step = Decimal(1).scaleb(-places)
-    count = int((high - low) / step) - 1
-    if count <= 0:
-        return []
-    if count > _MAX_RANGE_EXPANSION:
-        step = ((high - low) / (_MAX_RANGE_EXPANSION + 1)).quantize(step)
-        count = _MAX_RANGE_EXPANSION
-        if step <= 0:
+    # exact arithmetic: the default 28 digits rounded a wide range (31-digit
+    # COBOL literals) and quantize then raised InvalidOperation
+    digits = max(len(value.as_tuple().digits) for value in (low, high))
+    with localcontext() as ctx:
+        ctx.prec = digits + places + 10
+        step = Decimal(1).scaleb(-places)
+        count = int((high - low) / step) - 1
+        if count <= 0:
             return []
-    quantum = Decimal(1).scaleb(-places)
-    inside = (low + step * n for n in range(1, count + 1))
-    return [str(value.quantize(quantum)) for value in inside if low < value < high]
+        if count > _MAX_RANGE_EXPANSION:
+            step = ((high - low) / (_MAX_RANGE_EXPANSION + 1)).quantize(step)
+            count = _MAX_RANGE_EXPANSION
+            if step <= 0:
+                return []
+        quantum = Decimal(1).scaleb(-places)
+        inside = [low + step * n for n in range(1, count + 1)]
+        return [str(value.quantize(quantum)) for value in inside if low < value < high]
 
 
 def condition_ranges(raw_values: list[str]) -> list[tuple[str, str]]:

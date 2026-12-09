@@ -146,3 +146,5 @@ read in another keeps its edge. `lu jcl analyze FILE utilities` works as the
 help lists it (the same as `analyze` on a file).
 
 2026-12-09 (bug hunt 1209): a file holding several jobs (a multi-job deck) is linted, analysed and listed in `deps` job by job (`deck.deck_parts`, `checks._lint_deck`, `cli._run_deck`, `deps._deck_deps`); before, every job after the first was lost.
+
+CodeRabbit on PR 140 (2026-12-09): Multi-job decks: `lu jcl lint` on a folder lints each deck job with its own chunk text and file-relative lines; whole-file `lucille: disable-file` directives before the first JOB apply to every job; `--format sarif` writes one SARIF log for the deck with the deck's own path. `deps` parses deck jobs with the PROC search options.

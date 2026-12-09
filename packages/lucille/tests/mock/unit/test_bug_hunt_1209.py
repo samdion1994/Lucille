@@ -46,6 +46,26 @@ def test_host_structure_and_indicator_array_are_written_out() -> None:
     )
 
 
+def test_nested_host_structure_is_written_out_to_its_elementary_items() -> None:
+    groups = {"DCLCUST": ("CUST-ID", "CUST-ADDR"), "CUST-ADDR": ("STREET", "CITY")}
+    sql = "SELECT ID, STREET, CITY INTO :DCLCUST FROM CUST"
+    assert expand_host_structures(sql, groups, {}) == (
+        "SELECT ID, STREET, CITY INTO :DCLCUST.CUST-ID, :CUST-ADDR.STREET, "
+        ":CUST-ADDR.CITY FROM CUST"
+    )
+
+
+def test_into_inside_a_literal_is_not_the_into_list() -> None:
+    groups = {"DCLCUST": ("CUST-ID", "CUST-NAME")}
+    sql = "SELECT ID, NAME INTO :DCLCUST FROM CUST WHERE NOTE = 'X INTO :DCLCUST'"
+    assert expand_host_structures(sql, groups, {}) == (
+        "SELECT ID, NAME INTO :DCLCUST.CUST-ID, :DCLCUST.CUST-NAME FROM CUST "
+        "WHERE NOTE = 'X INTO :DCLCUST'"
+    )
+    values = "VALUES ('A INTO :DCLCUST') INTO :X"
+    assert expand_host_structures(values, groups, {}) == values
+
+
 def test_host_structure_fills_each_column() -> None:
     engine = Db2SqliteEngine()
     engine.load_ddl(
@@ -93,6 +113,11 @@ def test_read_into_mock_fills_the_record_too() -> None:
     assert into_move(statement, layout, ["IN-KEY"]) == "MOVE IN-REC TO WS-IN"
     assert into_move(statement, layout, ["WS-IN-KEY"]) == "MOVE WS-IN TO IN-REC"
     assert into_move(statement, layout, ["WS-IN-KEY", "IN-KEY"]) is None
+    # a body that only reads the INTO item does not fill it
+    reads = ["DISPLAY WS-IN-KEY", "MOVE WS-IN-KEY TO WS-OTHER"]
+    assert into_move(statement, layout, reads) == "MOVE IN-REC TO WS-IN"
+    fills = ['MOVE "K1" TO WS-IN-KEY']
+    assert into_move(statement, layout, fills) == "MOVE WS-IN TO IN-REC"
 
 
 def test_profile_paths_are_relative_to_the_profile(tmp_path: Path) -> None:
@@ -130,6 +155,44 @@ def test_profile_before_each_real_sql_reaches_the_cases(tmp_path: Path) -> None:
     assert apply_profiles(suite, {"db": profile}, (tmp_path / "t").resolve())[0] == []
     sql = suite.test_cases[0].real_sql
     assert sql is not None and sql.ddl == "../p/schema.sql"
+    # the path is the profile's own: it may leave the suite's folder
+    from lucille.mock.engine.real_sql import _expand_case_real_sql
+
+    (tmp_path / "p" / "schema.sql").write_text("CREATE TABLE T (A CHAR(1));\n")
+    cut_dir = (tmp_path / "t").resolve()
+    surface = SimpleNamespace(boundary_sites=[])
+    problems, _ = _expand_case_real_sql(
+        suite.test_cases[0], None, surface, cut_dir, cut_dir
+    )
+    assert not [p for p in problems if "OUTSIDE_ROOT" in p], problems
+
+
+def test_a_profile_real_file_may_leave_the_suite_folder(tmp_path: Path) -> None:
+    from lucille.mock.cli.commands.run import _collect_real_file_fixtures
+    from lucille.mock.model import RealFile
+
+    (tmp_path / "p").mkdir()
+    (tmp_path / "t").mkdir()
+    (tmp_path / "p" / "in.dat").write_text("A\n")
+    suite = parse_cut('TESTSUITE "s"\nTESTCASE "a"\n    PERFORM MAIN-PARA\n')
+    case = suite.test_cases[0]
+    case.real_files = [RealFile("IN-FILE", "../p/in.dat", anchor=str(tmp_path / "p"))]
+    fixtures, problems = _collect_real_file_fixtures(suite, tmp_path / "t")
+    assert problems == [] and fixtures
+    case.real_files = [RealFile("IN-FILE", "../p/in.dat")]  # the suite's own
+    assert _collect_real_file_fixtures(suite, tmp_path / "t")[1]
+
+
+def test_optional_is_read_from_the_owner_and_matches_the_whole_name() -> None:
+    main = [
+        "           SELECT OPTIONAL IN-FILE-2 ASSIGN TO X",
+        "           SELECT IN-FILE ASSIGN TO Y",
+    ]
+    assert _not_optional(main, {"IN-FILE": 1}) == frozenset({"IN-FILE"})
+    callee = ["           SELECT OPTIONAL SUB-FILE ASSIGN TO Z"]
+    selects = {"SUB-FILE": 1}
+    assert _not_optional(main, selects) == frozenset({"SUB-FILE"})
+    assert _not_optional(main, selects, {"SUB-FILE": callee}) == frozenset()
 
 
 def test_real_file_without_from_starts_empty_unless_optional() -> None:
@@ -151,9 +214,11 @@ def test_real_file_without_from_starts_empty_unless_optional() -> None:
 def test_dli_wrappers_are_ims_call_names(tmp_path: Path) -> None:
     (tmp_path / "lucille.toml").write_text(
         '[wrappers.DBIO]\nwraps = "dli"\n\n'
-        '[wrappers.ODD]\nwraps = "dli"\npcb_arg = 1\nfunction_arg = 2\n'
+        '[wrappers.ODD]\nwraps = "dli"\npcb_arg = 1\nfunction_arg = 2\n\n'
+        '[wrappers.NOSSA]\nwraps = "dli"\nfunction_arg = 1\npcb_arg = 2\n'
+        "io_area_arg = 3\n"
     )
-    assert load_config(tmp_path).ims_call_names == ("DBIO",)
+    assert load_config(tmp_path).ims_call_names == ("DBIO", "NOSSA")
 
 
 def test_indexed_files_can_be_real() -> None:
@@ -196,6 +261,17 @@ def test_provider_rows_count_their_assertions() -> None:
     assert summary["total"] == 6
 
 
+def test_two_ordinary_cases_sharing_a_name_are_not_multiplied() -> None:
+    text = (
+        'TESTSUITE "s"\n'
+        'TESTCASE "same"\n    PERFORM MAIN-PARA\n    EXPECT WS-A = 1\n'
+        'TESTCASE "same"\n    PERFORM MAIN-PARA\n    EXPECT WS-A = 2\n'
+    )
+    cases = [SimpleNamespace(name="same", assertion_count=1) for _ in range(2)]
+    summary = summarize_assertion_quality(text, SimpleNamespace(test_cases=cases))
+    assert summary["total"] == 2
+
+
 def test_dialect_goes_to_a_compile_that_takes_one() -> None:
     def native(source, coverage=False, dialect=None):  # noqa: ANN001, ANN202
         return None
@@ -235,3 +311,117 @@ def test_docker_compile_passes_the_mock_dialect(tmp_path, monkeypatch):
     assert "-febcdic-table=default" in cmd
     assert "-farithmetic-osvs" in cmd
     assert "-fno-arithmetic-osvs" not in cmd
+
+
+INVALID_KEY_PROGRAM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. IKR.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT CUST ASSIGN TO CUSTDD ORGANIZATION IS INDEXED
+               ACCESS MODE IS RANDOM RECORD KEY IS CUST-ID
+               FILE STATUS IS WS-FS.
+           SELECT RETRY ASSIGN TO RETRYDD ORGANIZATION IS INDEXED
+               ACCESS MODE IS RANDOM RECORD KEY IS RETRY-ID
+               FILE STATUS IS WS-FS2.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  CUST.
+       01  CUST-REC.
+           05 CUST-ID   PIC X(4).
+           05 CUST-NAME PIC X(10).
+       FD  RETRY.
+       01  RETRY-REC.
+           05 RETRY-ID  PIC X(4).
+       WORKING-STORAGE SECTION.
+       01  WS-FS   PIC XX.
+       01  WS-FS2  PIC XX.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN INPUT CUST RETRY.
+           READ CUST INVALID KEY PERFORM ADD-PARA END-READ.
+       RETRY-PARA.
+           READ RETRY INVALID KEY PERFORM ADD-PARA GO TO RETRY-PARA
+           END-READ.
+           STOP RUN.
+       ADD-PARA.
+           DISPLAY 'ADD'.
+"""
+
+
+def _invalid_key_source():
+    from lucille.mock.analysis.mock_surface import analyze
+    from lucille.mock.dsl.generator._context import ProgramContext
+    from tests.cobol._builders import FAIL_FAST, parse
+
+    program = parse(INVALID_KEY_PROGRAM, recovery=FAIL_FAST, filename="ikr.cbl").ast
+    return ProgramContext(
+        lines=[], statement_starts=[], program=program, surface=analyze(program)
+    )
+
+
+def test_a_retrying_invalid_key_read_is_not_forced_to_not_found() -> None:
+    from lucille.mock.dsl.generator.files import invalid_key_routes
+
+    routes = invalid_key_routes({"ADD-PARA"}, _invalid_key_source())
+    assert [key.split(" ", 1)[0] for key in routes] == ["CUST"]
+
+
+def test_an_invalid_key_route_keeps_a_2x_status_already_given() -> None:
+    from lucille.mock.dsl.fixture_bundle import BoundaryFixture
+    from lucille.mock.dsl.generator.files import route_through_invalid_key
+
+    given = BoundaryFixture("READ", "CUST", None, None, "IN", status={"WS-FS": "24"})
+    plain = BoundaryFixture("READ", "CUST", None, None, "IN", status={"WS-FS": "00"})
+    out = route_through_invalid_key([given, plain], {"CUST": "WS-FS"})
+    assert [f.status for f in out] == [{"WS-FS": "24"}, {"WS-FS": "23"}]
+
+
+OVERRIDE_PROGRAM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. OVR.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IN-FILE ASSIGN TO "IN.DAT"
+               ORGANIZATION IS LINE SEQUENTIAL.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  IN-FILE.
+       01  IN-REC PIC X(10).
+       WORKING-STORAGE SECTION.
+       01  WS-EOF PIC X VALUE "N".
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN INPUT IN-FILE
+           READ IN-FILE AT END MOVE "Y" TO WS-EOF END-READ
+           CLOSE IN-FILE
+           GOBACK.
+"""
+
+OVERRIDE_CUT = """\
+TESTSUITE "ovr"
+BEFORE-EACH
+    MOCK READ IN-FILE
+        FILE-STATUS IS "10"
+    END-MOCK
+END-BEFORE
+TESTCASE "real"
+    USE REAL FILE IN-FILE
+    PERFORM MAIN-PARA
+    EXPECT WS-EOF TO BE "Y"
+"""
+
+
+def test_a_default_mock_overridden_by_use_real_file_is_not_unmatched(
+    tmp_path: Path,
+) -> None:
+    from lucille.mock.engine.checks import run_static_checks
+
+    program = tmp_path / "OVR.cbl"
+    program.write_text(OVERRIDE_PROGRAM)
+    cut = tmp_path / "OVR.cut"
+    cut.write_text(OVERRIDE_CUT)
+    checked = run_static_checks(program, cut, None)
+    assert not [p for p in checked.problems if "UNMATCHED_MOCK" in p], checked.problems

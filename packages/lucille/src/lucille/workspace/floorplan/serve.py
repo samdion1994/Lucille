@@ -791,8 +791,25 @@ def _clean_dismissal(d: dict[str, Any]) -> dict[str, Any]:
         out["severity"] = str(d["severity"])[:20]
     if d.get("reason"):
         out["reason"] = str(d["reason"])[:1000]
+    counts = _clean_file_counts(d.get("file_counts"))
+    if counts is not None:
+        # every finding counted, past the capped location list
+        out["file_counts"] = counts
     out["at"] = _now()
     return out
+
+
+def _clean_file_counts(value: Any) -> dict[str, int] | None:
+    """A dismissal's ``file_counts`` (file -> findings), kept whole when
+    every entry is a file name and a count; None otherwise."""
+    if not isinstance(value, dict) or len(value) > 20_000:
+        return None
+    counts: dict[str, int] = {}
+    for name, count in value.items():
+        if not isinstance(name, str) or type(count) is not int or count < 0:
+            return None
+        counts[name[:1000]] = count
+    return counts
 
 
 def _clean_flows(flows: list[Any]) -> list[dict[str, Any]]:

@@ -592,3 +592,5 @@ fixtures in `tests/cobol/samples/lineage/`.
 * [history](../history/analysis.md) -- archived dated notes
 
 2026-12-09 (bug hunt 1209): `field_widening.picture_problem` refuses a `--to` that is no PICTURE character-string (`GARBAGE`, `9()`, one with no A/X/N/9/Z/* position); `check widen` exits 2 on it. `impact_summary` leaves out of `recompile` a start whose PICTURE and USAGE stay as they are (`_changes`), so `--to` a field's own PICTURE recompiles nothing. A layout finding names the copy as the code spells it (`_overlay_words`: `READ ... INTO ACCOUNT-RECORD (from the record FD-ACCTFILE-REC)`, `WRITE FD-REC FROM WS-REC`). `change-scope --to` passes `--fail-on warning` to `check widen`, so it exits 1 on a warning or error finding, as its help says.
+
+CodeRabbit on PR 140 (2026-12-09): `field_widening` takes the UTF-8 (`U`) and DBCS (`G`) PICTURE symbols in its validation and position checks; `GARBAGE` and `9()` are still refused.

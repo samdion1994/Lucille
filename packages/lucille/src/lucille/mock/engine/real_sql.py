@@ -138,7 +138,8 @@ def _expand_case_real_sql(
             path_val,
             kind=kind,
             cut_dir=cut_dir,
-            anchor=anchor,
+            # a profile's paths stay inside the profile's own folder
+            anchor=Path(real_sql.anchor).resolve() if real_sql.anchor else anchor,
             case_name=case.name,
             line=real_sql.line,
         )

@@ -205,19 +205,48 @@ def _fd_modes(links: list[ScanLink]) -> dict[tuple[int, str], set[str]]:
     the OPEN modes it uses it in."""
     modes: dict[tuple[int, str], set[str]] = defaultdict(set)
     verbs: dict[tuple[int, str], set[str]] = defaultdict(set)
+    sorted_: dict[tuple[int, str], set[str]] = defaultdict(set)
     for link in links:
-        if link.target_kind == "file" and link.type in ("reads_file", "writes_file"):
+        if link.type == "sorts_file":
+            # SORT/MERGE GIVING creates the file, USING reads it: effects
+            # no READ/WRITE statement shows
+            for fd in link.detail.get("giving_files") or []:
+                sorted_[(link.source_id, str(fd).upper())].add("C")
+            for fd in link.detail.get("using_files") or []:
+                sorted_[(link.source_id, str(fd).upper())].add("R")
+        elif link.target_kind == "file" and link.type in ("reads_file", "writes_file"):
             ops = link.detail.get("operations") or []
             fd = str(link.detail.get("cobol_file_name") or link.target_name).upper()
             modes[(link.source_id, fd)].update(str(o).upper() for o in ops)
         elif link.type == "file_io_manifest":
             for fd, letters in _manifest_letters(link.detail).items():
                 verbs[(link.source_id, fd)].update(letters)
-    return {key: verbs.get(key) or found for key, found in modes.items()}
+    return {
+        key: (verbs[key] | sorted_.get(key, set())) if verbs.get(key) else found
+        for key, found in modes.items()
+    }
 
 
 #: The CRUD letter of each COBOL I/O statement on a file.
 _FILE_VERBS = {"READ": "R", "WRITE": "C", "REWRITE": "U", "DELETE": "D"}
+
+
+#: PL/I's own OPEN modes and I/O statements, beside COBOL's.
+_PL1_MODES = {"UPDATE": "RU", "LOCATE": "C"}
+
+
+def _mode_letters(mode: str) -> str:
+    """The CRUD letters of one entry of a file's modes: an OPEN mode, an
+    I/O verb (COBOL or PL/I), or a CRUD letter already; nothing for any
+    other word (a verb name is never read as letters)."""
+    mode = mode.upper()
+    if mode in _FILE_MODES:
+        return _FILE_MODES[mode]
+    if mode in _FILE_VERBS:
+        return _FILE_VERBS[mode]
+    if mode in _PL1_MODES:
+        return _PL1_MODES[mode]
+    return mode if len(mode) == 1 and mode in LETTERS else ""
 
 
 def _manifest_letters(detail: dict[str, Any]) -> dict[str, set[str]]:
@@ -277,7 +306,7 @@ def _program_access(
             return None
         fd = str(link.detail.get("cobol_file_name") or "").upper()
         modes = fd_modes.get((link.source_id, fd), set())
-        held = {c for m in modes for c in _FILE_MODES.get(m, m)}
+        held = {c for m in modes for c in _mode_letters(m)}
         letters = "".join(c for c in LETTERS if c in held)
         if not letters:
             letters = "R" if link.type == "COBOL_DATASET_READS" else "C"

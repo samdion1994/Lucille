@@ -1045,3 +1045,5 @@ conjuncts must hold simultaneously) and lands in `coverage.missed` with
 
 `--record-separator newline` writes X'15' when the output is EBCDIC
 (`data._newline`), so a generated file splits into records on the host.
+
+CodeRabbit on PR 140 (2026-12-09): `generate data` CSV output keeps the default (base) view's columns; the numeric-over-text overlay applies to record images only, so conversion and decoding read back what was generated.

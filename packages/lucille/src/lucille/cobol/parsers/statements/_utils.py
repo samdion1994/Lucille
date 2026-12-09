@@ -8,7 +8,9 @@ individual parser files.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, NoReturn, TypeVar
 
 from lucille.cobol._errors import ParseError
@@ -452,6 +454,31 @@ def is_procedure_name_token(token: Token | None) -> bool:
     )
 
 
+#: Words that end a statement only inside an enclosing scope that gives
+#: them that meaning (OS/VS ``ON ... OTHERWISE``): never reserved globally,
+#: so a data-name spelled so stays one elsewhere.
+_SCOPE_WORDS: ContextVar[frozenset[str]] = ContextVar(
+    "lucille_cobol_scope_words", default=frozenset()
+)
+
+
+@contextmanager
+def scope_boundary_words(words: frozenset[str]) -> Iterator[None]:
+    """Within the block, :func:`is_statement_boundary` also stops at an
+    identifier spelled like one of *words* (upper case)."""
+    reset = _SCOPE_WORDS.set(_SCOPE_WORDS.get() | words)
+    try:
+        yield
+    finally:
+        _SCOPE_WORDS.reset(reset)
+
+
+def is_scope_word(value: str) -> bool:
+    """True when *value* (upper case) ends a statement in the enclosing
+    scope (:func:`scope_boundary_words`)."""
+    return value in _SCOPE_WORDS.get()
+
+
 def is_statement_boundary(token: Token | None) -> bool:
     """Return True if *token* begins a new statement or closes an enclosing scope.
 
@@ -483,6 +510,7 @@ def is_statement_boundary(token: Token | None) -> bool:
         value in STATEMENT_KEYWORDS
         or value in SCOPE_TERMINATORS
         or value in CONTROL_FLOW_BOUNDARIES
+        or value in _SCOPE_WORDS.get()
     )
 
 

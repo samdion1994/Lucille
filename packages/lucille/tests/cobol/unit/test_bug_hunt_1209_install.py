@@ -73,6 +73,9 @@ def test_picture_problem() -> None:
     assert picture_problem("GARBAGE")
     assert picture_problem("9()")
     assert picture_problem("SV")
+    # CodeRabbit on PR 140: DBCS and UTF-8 positions are PICTURE symbols
+    assert picture_problem("G(10)") is None
+    assert picture_problem("U(10)") is None
 
 
 def test_the_same_picture_recompiles_nothing() -> None:
@@ -156,3 +159,32 @@ def test_decimal_and_text_thru_ranges_give_inside_values() -> None:
     assert expand_condition_values(["'AA'", "THROUGH:'AD'"]) == ["AA", "AD", "AB", "AC"]
     # a range whose inside depends on the collating sequence gives none
     assert expand_condition_values(["'A1'", "THROUGH:'AZ'"]) == ["A1", "AZ"]
+
+
+def test_discovered_copybook_folders_put_the_programs_own_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140: with two applications' cpy folders, the one
+    beside the named program comes first (sorted order picked aaa/cpy)."""
+    for app in ("aaa", "zzz"):
+        (tmp_path / app / "cbl").mkdir(parents=True)
+        (tmp_path / app / "cpy").mkdir()
+    monkeypatch.chdir(tmp_path)
+    args = argparse.Namespace(copybook_path=[], files=["zzz/cbl/P.cbl"])
+    _discover_copybook_path(args)
+    assert args.copybook_path[0] == str(tmp_path / "zzz" / "cpy")
+    assert str(tmp_path / "aaa" / "cpy") in args.copybook_path
+
+
+def test_quoted_thru_range_is_text_and_wide_decimals_are_exact() -> None:
+    """CodeRabbit on PR 140: '01.0' THRU '02.0' is a text range (its
+    endpoints only), and a wide decimal range no longer raises."""
+    assert expand_condition_values(["'01.0'", "THROUGH:'02.0'"]) == ["01.0", "02.0"]
+    wide = expand_condition_values(
+        ["-9999999999999999999999999999.99", "THROUGH:9999999999999999999999999999.99"]
+    )
+    assert wide[:2] == [
+        "-9999999999999999999999999999.99",
+        "9999999999999999999999999999.99",
+    ]
+    assert len(wide) > 2

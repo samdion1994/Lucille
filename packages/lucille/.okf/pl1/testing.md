@@ -92,3 +92,5 @@ Write a failing test in the appropriate file first, then implement. If a new sta
 `test_parser.py::test_to_dict_structure` expects `schema_version` among the root keys (#63); the schema check over the corpora is `tests/test_ast_schemas.py`.
 
 2026-12-09: `tests/pl1/test_bug_hunt_1209.py` checks that `lu pl1 parse --help` names the folder flags a folder argument takes (bug hunt 1209, mcp-ask-agent #10).
+
+CodeRabbit on PR 140 (2026-12-09): tests/pl1/test_bug_hunt_1209.py normalizes whitespace in the help text check.

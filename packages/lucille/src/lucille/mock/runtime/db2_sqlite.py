@@ -187,8 +187,12 @@ def expand_host_structures(
     ``INTO :DCLCUST.ID :IND(1), :DCLCUST.NAME :IND(2), ...`` (*groups*:
     group -> its children in order; *occurs*: item -> its OCCURS count; an
     indicator array is a group of one OCCURS item, or that item itself).
-    A VARCHAR (*varchars*) is one host variable, not a structure."""
-    match = _INTO_LIST_RE.search(sql)
+    A VARCHAR (*varchars*) is one host variable, not a structure. A
+    subgroup is written out as its own elementary items (Db2 reads a
+    nested structure that way), and the INTO list is found with string
+    literals masked, so an ``INTO`` inside one is left alone."""
+    masked, literals = _mask_string_literals(sql)
+    match = _INTO_LIST_RE.search(masked)
     if match is None:
         return sql
     entries: list[str] = []
@@ -202,15 +206,34 @@ def expand_host_structures(
             entries.append(f":{var}" + (f" :{ind}" if ind else ""))
             continue
         changed = True
-        indicators = _indicator_elements(ind, groups, occurs, len(members))
-        for pos, member in enumerate(members):
-            entry = f":{bare}.{member}"
+        leaves = _elementary_items(bare, groups, varchars)
+        indicators = _indicator_elements(ind, groups, occurs, len(leaves))
+        for pos, (parent, member) in enumerate(leaves):
+            entry = f":{parent}.{member}"
             if indicators is not None and pos < len(indicators):
                 entry += f" :{indicators[pos]}"
             entries.append(entry)
     if not changed:
         return sql
-    return sql[: match.start(2)] + ", ".join(entries) + sql[match.end(2) :]
+    rewritten = masked[: match.start(2)] + ", ".join(entries) + masked[match.end(2) :]
+    return _unmask_string_literals(rewritten, literals)
+
+
+def _elementary_items(
+    group: str,
+    groups: Mapping[str, Sequence[str]],
+    varchars: Mapping[str, Any],
+    depth: int = 0,
+) -> list[tuple[str, str]]:
+    """(parent, item) for each elementary item of *group*, subgroups
+    written out in order (a VARCHAR stays one item)."""
+    leaves: list[tuple[str, str]] = []
+    for member in groups.get(group, ()):
+        if member in groups and member not in varchars and depth < 16:
+            leaves += _elementary_items(member, groups, varchars, depth + 1)
+        else:
+            leaves.append((group, member))
+    return leaves
 
 
 def _indicator_elements(

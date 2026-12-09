@@ -252,4 +252,4 @@ lu pl1 --no-raw parse prog.pl1
 
 The pre-2.0 single-command form (`lu pl1 <file.pli> --recover`, `--pretty`) no longer exists; argparse rejects it. A subcommand is required. `src/lucille/pl1/CLAUDE.md` and `src/lucille/pl1/README.md` were corrected to the subcommand form on 2026-10-04.
 
-2026-12-09: `lu pl1 parse --help` says a folder among FILES runs `batch` with its flags (--extensions, --glob, --exclude, -j N).
+2026-12-09: `lu pl1 parse --help` says a folder given as the only FILE runs `batch` with its flags (--extensions, --glob, --exclude, -j N), and that parse's --errors and --stats then do not apply.

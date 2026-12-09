@@ -318,7 +318,7 @@ def into_move(
     base = _base_name(target)
     inside = layout.subtrees.get(base, frozenset({base}))
     move = f"MOVE {record} TO {target}"
-    if any(_names_any(text, inside) for text in mentioned_text):
+    if any(_names_any(_assigned(text), inside) for text in mentioned_text):
         # The mock fills the INTO item: a real READ INTO leaves the record
         # holding the same data, so the record gets it too (unless the
         # mock writes the record as well).
@@ -329,6 +329,43 @@ def into_move(
     if status_field:
         return f'IF {status_field}(1:1) = "0" {move} END-IF'
     return move
+
+
+#: Body verbs that assign nothing (a name in them is only read).
+_READ_ONLY_VERBS = frozenset(
+    {"DISPLAY", "IF", "ELSE", "END-IF", "EVALUATE", "WHEN", "PERFORM", "CALL"}
+)
+#: Where the receiving items start, per verb (the last such word).
+_RECEIVING_WORDS = {
+    "MOVE": ("TO",),
+    "ADD": ("TO", "GIVING"),
+    "SUBTRACT": ("FROM", "GIVING"),
+    "MULTIPLY": ("BY", "GIVING"),
+    "DIVIDE": ("INTO", "GIVING"),
+    "STRING": ("INTO",),
+    "UNSTRING": ("INTO",),
+}
+
+
+def _assigned(text: str) -> str:
+    """The part of a mock body line (or ROWS field name) that receives a
+    value: after TO in a MOVE, before = in a COMPUTE, between SET and TO;
+    nothing for a DISPLAY or IF; the whole text otherwise (a ROWS name,
+    INITIALIZE, a verb not listed)."""
+    words = text.split()
+    verb = words[0].upper() if words else ""
+    if verb in _READ_ONLY_VERBS:
+        return ""
+    if verb == "COMPUTE":
+        return text.split("=", 1)[0]
+    upper = [w.upper() for w in words]
+    if verb == "SET" and "TO" in upper:
+        return " ".join(words[1 : upper.index("TO")])
+    receiving = _RECEIVING_WORDS.get(verb)
+    if receiving:
+        at = max((i for i, w in enumerate(upper) if w in receiving), default=-1)
+        return " ".join(words[at + 1 :]) if at >= 0 else ""
+    return text
 
 
 def _names_any(text: str, names: frozenset[str]) -> bool:

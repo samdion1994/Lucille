@@ -108,3 +108,49 @@ def test_among_case_variants_the_earlier_directory_wins(tmp_path: Path) -> None:
         directories=[str(first), str(second)], case_sensitive=True
     )
     assert Path(find_copybook_file("LGCMAREA", config)).parent == first
+
+
+@needs_case_sensitive_fs
+def test_case_fallback_takes_the_library_folder_first(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: ``COPY REC OF LIBB`` folded in LIBB first, as the
+    exact search does, not in the first configured folder."""
+    for lib in ("LIBA", "LIBB"):
+        (tmp_path / lib).mkdir()
+        (tmp_path / lib / "rec.cpy").write_text("       01 R PIC 9.\n")
+    config = CopybookSearchPath(
+        directories=[str(tmp_path / "LIBA"), str(tmp_path / "LIBB")],
+        case_sensitive=True,
+    )
+    found = find_copybook_file("REC", config, library_qualifier="LIBB")
+    assert Path(found).parent.name == "LIBB"
+
+
+@needs_case_sensitive_fs
+def test_case_fallback_passes_over_a_program(tmp_path: Path) -> None:
+    """A program whose name folds to the member is skipped; the search goes
+    on to the copybook in the next folder."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "a" / "rec.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. REC.\n"
+    )
+    (tmp_path / "b" / "rec.cpy").write_text("       01 R PIC 9.\n")
+    config = CopybookSearchPath(
+        directories=[str(tmp_path / "a"), str(tmp_path / "b")], case_sensitive=True
+    )
+    assert Path(find_copybook_file("REC", config)).parent.name == "b"
+
+
+def test_program_id_in_a_literal_or_after_a_form_feed_is_no_program(
+    tmp_path: Path,
+) -> None:
+    from lucille.cobol.preprocess.path_resolver import is_program_source
+
+    literal = tmp_path / "MSGS.cbl"
+    literal.write_text("       01  MSG PIC X(20) VALUE 'PROGRAM-ID MISSING'.\n")
+    assert not is_program_source(str(literal))
+    feed = tmp_path / "FEED.cbl"
+    feed.write_text(
+        "      * NOTE\x0c PROGRAM-ID IS IN THIS COMMENT\n       01 X PIC 9.\n"
+    )
+    assert not is_program_source(str(feed))

@@ -32,9 +32,11 @@ def _rows(db: Path, sql: str, *args: Any) -> list[tuple[Any, ...]]:
         con.close()
 
 
-def _scan(root: Path, results: bool = True) -> Path:
+def _scan(root: Path, results: bool = True, incremental: bool = False) -> Path:
     db = root / "lucille-connections.db"
-    runner.scan_repository(root, db, jobs=1, store_results=results)
+    runner.scan_repository(
+        root, db, jobs=1, store_results=results, incremental=incremental
+    )
     return db
 
 
@@ -50,7 +52,8 @@ def test_external_copybook_folder_is_searched_and_fingerprinted(tmp_path: Path) 
     member = base / "shared" / "copy" / "EXTREC.cpy"
     time.sleep(0.01)
     member.write_text(member.read_text() + "           05 EX-C   PIC X(20).\n")
-    db = _scan(root)
+    # the incremental scan must see the edited member (CodeRabbit on PR 140)
+    db = _scan(root, incremental=True)
     sql = "SELECT length FROM data_items WHERE qualified_name = 'EX-REC'"
     assert _rows(db, sql) == [(27,)]
 
@@ -164,3 +167,216 @@ def test_bundled_cics_copybooks_expand(tmp_path: Path) -> None:
     assert _rows(db, "SELECT parse_status, error FROM files WHERE kind='program'") == [
         ("ok", None)
     ]
+
+
+_PREAMBLE_DECK = (
+    "//MYPROC   PROC\n//P1       EXEC PGM=PROCPGM\n//         PEND\n"
+    "//JA       JOB (A),'A'\n//S1       EXEC MYPROC\n"
+    "//JB       JOB (A),'B'\n//S1       EXEC MYPROC\n"
+)
+
+
+def test_deck_preamble_proc_serves_every_job_in_scan_and_deps(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: a PROC coded before the first JOB card is
+    expanded for the later jobs too (parse_deck's rule)."""
+    from lucille.jcl.api import deps
+    from lucille.scan.jcl import extract_job
+
+    out = extract_job(_PREAMBLE_DECK, "D.jcl", "D", {})
+    runs = {
+        (c.source_name, c.target_name)
+        for c in out.connections
+        if c.target_name == "PROCPGM"
+    }
+    assert {source for source, _ in runs} == {"JA", "JB"}
+    deck = tmp_path / "D.jcl"
+    deck.write_text(_PREAMBLE_DECK)
+    entries = deps([deck])
+    assert all("PROCPGM" in str(e) for e in entries), entries
+
+
+def test_two_jobs_running_their_own_copies_are_listed_once_each(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit on PR 140: each copy of a shared program name lists only
+    the job whose EXEC resolved to it."""
+    root = _copy(tmp_path, "06-duplicate-program-names")
+    (root / "app1" / "jcl").mkdir()
+    (root / "app1" / "jcl" / "J1.jcl").write_text("//J1 JOB\n//S1 EXEC PGM=UTIL\n")
+    db = _scan(root, results=False)
+    texts = dict(
+        _rows(
+            db,
+            "SELECT f.path, s.text FROM summaries s JOIN files f ON f.id = s.file_id"
+            " WHERE f.name = 'UTIL'",
+        )
+    )
+    targets = dict(
+        _rows(
+            db,
+            "SELECT c.source_name, t.path FROM connections c"
+            " JOIN files t ON t.id = c.target_file_id WHERE c.type = 'executes'",
+        )
+    )
+    assert targets == {"J1": "app1/cbl/UTIL.cbl", "J2": "app2/cbl/UTIL.cbl"}
+    assert "J1" in texts["app1/cbl/UTIL.cbl"]
+    assert "J2" not in texts["app1/cbl/UTIL.cbl"]
+    assert "J2" in texts["app2/cbl/UTIL.cbl"]
+    assert "J1" not in texts["app2/cbl/UTIL.cbl"]
+
+
+_READER = """       IDENTIFICATION DIVISION.
+       PROGRAM-ID. {name}.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IN-FILE ASSIGN TO INDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  IN-FILE.
+       01  IN-REC PIC X(80).
+       PROCEDURE DIVISION.
+           OPEN INPUT IN-FILE
+           READ IN-FILE
+           CLOSE IN-FILE
+           GOBACK.
+"""
+
+
+def test_deck_jobs_sharing_a_step_name_keep_their_own_datasets(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit on PR 140: two jobs of one deck, each with a step S1,
+    bind INDD to their own datasets."""
+    root = tmp_path / "repo"
+    (root / "cbl").mkdir(parents=True)
+    (root / "jcl").mkdir()
+    for name in ("PA", "PB"):
+        (root / "cbl" / f"{name}.cbl").write_text(_READER.format(name=name))
+    (root / "jcl" / "DECK.jcl").write_text(
+        "//JA       JOB (A),'A'\n//S1       EXEC PGM=PA\n"
+        "//INDD     DD DSN=PROD.FOR.A,DISP=SHR\n"
+        "//JB       JOB (A),'B'\n//S1       EXEC PGM=PB\n"
+        "//INDD     DD DSN=PROD.FOR.B,DISP=SHR\n"
+    )
+    db = _scan(root, results=False)
+    reads = set(
+        _rows(
+            db,
+            "SELECT c.source_name, c.target_name FROM connections c"
+            " WHERE c.type = 'COBOL_DATASET_READS'",
+        )
+    )
+    assert reads == {("PA", "PROD.FOR.A"), ("PB", "PROD.FOR.B")}
+
+
+def test_define_applies_with_no_copybook_folder(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: with no copybook folder the plain parse ignored
+    [cobol.project] define, so a >>IF in the procedure took the other
+    branch."""
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "lucille.toml").write_text('[cobol.project]\ndefine = { PROD = "1" }\n')
+    (root / "src" / "PD.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. PD.\n"
+        "       PROCEDURE DIVISION.\n       >>IF PROD DEFINED\n"
+        "           CALL 'PRODPGM'\n       >>ELSE\n"
+        "           CALL 'TESTPGM'\n       >>END-IF\n           GOBACK.\n"
+    )
+    db = _scan(root, results=False)
+    calls = _rows(db, "SELECT target_name FROM connections WHERE type='calls'")
+    assert calls == [("PRODPGM",)]
+
+
+def test_external_library_member_is_fingerprinted_and_matched(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: ``COPY REC OF LIBB`` takes LIBB/REC.cpy of an
+    external folder, and editing it refreshes an incremental scan."""
+    root = tmp_path / "checkout"
+    (root / "src").mkdir(parents=True)
+    shared = tmp_path / "shared"
+    for lib, width in (("LIBA", 5), ("LIBB", 7)):
+        (shared / lib).mkdir(parents=True)
+        (shared / lib / "REC.cpy").write_text(
+            f"       01  REC-{lib}.\n           05 R-A PIC X({width}).\n"
+        )
+    (root / "lucille.toml").write_text(
+        '[cobol.project]\ncopybook_path = ["../shared"]\n'
+    )
+    (root / "src" / "P.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P.\n"
+        "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
+        "       COPY REC OF LIBB.\n       PROCEDURE DIVISION.\n           GOBACK.\n"
+    )
+    db = _scan(root)
+    (detail,) = _rows(db, "SELECT detail_json FROM connections WHERE type='includes'")
+    assert "LIBB" in detail[0] and "LIBA" not in detail[0]
+    member = shared / "LIBB" / "REC.cpy"
+    time.sleep(0.01)
+    member.write_text(member.read_text() + "           05 R-B PIC X(20).\n")
+    db = _scan(root, incremental=True)
+    sql = "SELECT length FROM data_items WHERE qualified_name = 'REC-LIBB'"
+    assert _rows(db, sql) == [(27,)]
+
+
+_COPY_PROGRAM = (
+    "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P.\n"
+    "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
+    "       {copy}\n       PROCEDURE DIVISION.\n           GOBACK.\n"
+)
+
+
+def test_copy_of_library_ignores_a_library_further_up(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: ``COPY X OF LIBB`` matches a member whose own
+    folder is LIBB, not one in a folder below a LIBB."""
+    root = tmp_path / "repo"
+    for folder in ("LIBB/deep", "AAA", "src"):
+        (root / folder).mkdir(parents=True)
+    (root / "LIBB" / "deep" / "X.cpy").write_text("       01  X-REC PIC X(4).\n")
+    (root / "AAA" / "X.cpy").write_text("       01  X-REC PIC X(4).\n")
+    (root / "src" / "P.cbl").write_text(_COPY_PROGRAM.format(copy="COPY X OF LIBB."))
+    db = _scan(root, results=False)
+    (detail,) = _rows(db, "SELECT detail_json FROM connections WHERE type='includes'")
+    assert '"candidate_choice": "library"' not in detail[0]
+
+
+def test_configured_copybook_path_wins_over_a_found_folder(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: a folder found besides the configured
+    copybook_path no longer reorders it (nearest order is for the
+    unconfigured case)."""
+    root = tmp_path / "repo"
+    for folder in ("cpy", "src"):
+        (root / folder).mkdir(parents=True)
+    (root / "cpy" / "REC.cpy").write_text(
+        "       01  REC-A.\n           05 R-A PIC X(5).\n"
+    )
+    (root / "src" / "REC.cpy").write_text(
+        "       01  REC-A.\n           05 R-A PIC X(9).\n"
+    )
+    (root / "lucille.toml").write_text('[cobol.project]\ncopybook_path = ["cpy"]\n')
+    (root / "src" / "P.cbl").write_text(_COPY_PROGRAM.format(copy="COPY REC."))
+    db = _scan(root)
+    sql = "SELECT length FROM data_items WHERE qualified_name = 'REC-A'"
+    assert _rows(db, sql) == [(5,)]
+
+
+def test_bad_wrappers_table_keeps_the_cobol_settings(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140: an invalid [wrappers] entry left the COBOL
+    settings unread (define ignored) while the scan went on."""
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "lucille.toml").write_text(
+        '[cobol.project]\ndefine = { PROD = "1" }\n\n'
+        '[wrappers.MYDLI]\nwraps = "dli"\nfunction_arg = 0\n'
+    )
+    (root / "src" / "PD.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. PD.\n"
+        "       PROCEDURE DIVISION.\n       >>IF PROD DEFINED\n"
+        "           CALL 'PRODPGM'\n       >>ELSE\n"
+        "           CALL 'TESTPGM'\n       >>END-IF\n           GOBACK.\n"
+    )
+    db = root / "lucille-connections.db"
+    summary = runner.scan_repository(root, db, jobs=1)
+    assert "function_arg" in summary.detail.get("wrappers_error", "")
+    assert scan_cli.main([str(root), "--db", str(db), "--no-progress"]) == 1
+    calls = _rows(db, "SELECT target_name FROM connections WHERE type='calls'")
+    assert calls == [("PRODPGM",)]

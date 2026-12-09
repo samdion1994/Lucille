@@ -1114,3 +1114,5 @@ derives it from `--seed`, so two runs with one seed give the same files.
 `editing.float_mantissa_digits(picture, decimal_point_is_comma=...)`: the mantissa width of an external floating-point picture, None for any other.
 
 2026-12-09 (bug hunt 1209): a record whose first REDEFINES overlay puts numeric fields over text-only base fields is generated through that overlay (`copybook._numeric_overlay`, with a caveat "generated through REC.X (REDEFINES Y)"), so a record-type view holds valid packed data; not with max_occurs, expanded OCCURS off or include_redefines. A decimal or text 88 `THRU` range gives values inside it, not only its end points (`fields._inner_range_values`).
+
+CodeRabbit on PR 140 (2026-12-09): 88-level THRU ranges: quoted operands (`'01.0' THRU '02.0'`) keep the endpoint-only behaviour; decimal ranges are expanded under a `localcontext` with enough precision (digits + places + 10) for large ranges.

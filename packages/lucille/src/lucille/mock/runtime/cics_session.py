@@ -299,7 +299,9 @@ def _render_bms_grid(
         if text is None:
             continue
         max_len = fld.length if fld.length is not None else len(text)
-        clipped = text[:max_len]
+        # the whole field is painted: shorter text leaves blanks, not what
+        # a DATAONLY base showed there
+        clipped = text[:max_len].ljust(max_len)
         for idx, ch in enumerate(clipped):
             if c + idx < cols:
                 canvas[r][c + idx] = ch

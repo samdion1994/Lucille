@@ -583,10 +583,11 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     parts = jcl_api.split_deck(text)
     if len(parts) <= 1:
         return _extract_one_job(text, rel, stem, procs)
+    preamble = _deck_preamble(text)
     out: JclExtract | None = None
     warnings: list[str] = []
     for offset, chunk in parts:
-        one = _extract_one_job(chunk, rel, stem, procs)
+        one = _extract_one_job(chunk, rel, stem, procs, preamble)
         for conn in one.connections:
             if conn.line is not None:
                 conn.line += offset
@@ -610,10 +611,32 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     return out
 
 
+def _deck_preamble(text: str) -> list[jcl_api.Procedure]:
+    """The in-stream PROCs coded before a deck's first JOB card, which every
+    job of the deck may call (:func:`lucille.jcl.api.parse_deck`'s rule)."""
+    found: dict[str, jcl_api.Procedure] = {}
+    try:
+        parts = jcl_api.parse_deck(text)
+    except (jcl_api.JCLParseError, ValueError):
+        logger.debug("deck preamble not read", exc_info=True)
+        return []
+    for part in parts:
+        for proc in part.preamble:
+            found.setdefault(proc.name.upper(), proc)
+    return list(found.values())
+
+
 def _extract_one_job(
-    text: str, rel: str, stem: str, procs: Mapping[str, str]
+    text: str,
+    rel: str,
+    stem: str,
+    procs: Mapping[str, str],
+    preamble: Sequence[jcl_api.Procedure] = (),
 ) -> JclExtract:
     job, skipped = _parse(text)
+    own = {p.name.upper() for p in job.procedures if p.name}
+    # a later deck job may call a PROC coded before the first JOB card
+    job.procedures[:0] = [p for p in preamble if p.name.upper() not in own]
     # Linted before the step names change.
     found = findings.jcl_lint(job, text, rel, skipped, validate=True)
     _unique_step_names(job.steps)

@@ -663,3 +663,5 @@ The workspace facts key includes `LUCILLE_COPYBOOK_ORDER`, so facts parsed
 under the scan's nearest-copybook order are not served to a plain run.
 
 2026-12-09 (bug hunt 1209): the `ask` tool runs `lu ask` read-only (`_run_cli(read_only=True)`). `run_command` / `run_write_command` refuse a `--` before the command's own words, refuse a `--files-from` list naming a path outside the root and a glob matching through a link out of it (`_check_indirect_paths`), and offer `cobol analyze FILE` (read-only), `jcl analyze` and `--version`.
+
+CodeRabbit on PR 140 (2026-12-09): `run_command`: an `ask` that names no `--root` gets `--root .` (stays in the workspace, as the typed `ask` tool does); every abbreviation argparse takes for `--files-from` gets the list-file containment check; a glob matching more than the checked limit is refused instead of half-checked.

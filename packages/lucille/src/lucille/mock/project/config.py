@@ -467,7 +467,9 @@ def _dli_wrappers(found: shared_config.ProjectFile) -> tuple[str, ...]:
         if w.function is None
         and not w.segments
         and (w.function_arg, w.pcb_arg, w.io_area_arg, w.ssa_arg)
-        in ((None,) * 4, (1, 2, 3, 4))
+        # CBLTDLI's order; a call with no SSA (GU/GN with no qualification)
+        # names the first three alone
+        in ((None,) * 4, (1, 2, 3, 4), (1, 2, 3, None))
     )
 
 

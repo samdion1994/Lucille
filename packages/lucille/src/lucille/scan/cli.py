@@ -185,8 +185,9 @@ def format_summary(summary: ScanSummary) -> str:
 
 def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     """Run ``lu scan``; 0 when the database was written, 1 when it was
-    written but ``lucille.toml`` could not be read (its settings ignored),
-    2 for a usage error or a database that cannot be written."""
+    written but ``lucille.toml`` could not be read (its settings ignored,
+    or only its ``[wrappers]``), 2 for a usage error or a database that
+    cannot be written."""
     try:
         args = _parser(prog).parse_args(argv)
     except SystemExit as exc:
@@ -217,6 +218,13 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
         print(
             f"{prog}: error: lucille.toml could not be read: "
             f"{summary.detail['config_error']}",
+            file=sys.stderr,
+        )
+        return 1
+    if summary.detail.get("wrappers_error"):
+        print(
+            f"{prog}: error: [wrappers] in lucille.toml ignored: "
+            f"{summary.detail['wrappers_error']}",
             file=sys.stderr,
         )
         return 1

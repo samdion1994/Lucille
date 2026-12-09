@@ -67,7 +67,11 @@ def _real_uses(
     """The USE REAL FILE / USE REAL SQL of a profile's BEFORE-EACH (on its
     placeholder case), their paths made relative to the suite's ``.cut``."""
     files = [
-        replace(f, source=_from_cut_dir(f.source, profile_dir, cut_dir))
+        replace(
+            f,
+            source=_from_cut_dir(f.source, profile_dir, cut_dir),
+            anchor=str(profile_dir),
+        )
         for f in case.real_files
     ]
     sql = case.real_sql
@@ -76,6 +80,7 @@ def _real_uses(
             sql,
             ddl=_from_cut_dir(sql.ddl, profile_dir, cut_dir),
             seed=_from_cut_dir(sql.seed, profile_dir, cut_dir),
+            anchor=str(profile_dir),
         )
     return files, sql
 

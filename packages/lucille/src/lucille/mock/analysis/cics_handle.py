@@ -150,8 +150,10 @@ _AID_ENTRY_RE = re.compile(
 def aid_states(program: Any) -> dict[int, dict[str, str]]:
     """id(CICS command) -> the HANDLE AID key -> label map in force at it,
     in physical source order like `handle_states`. A key named with no
-    label cancels its entry. Empty for a program using PUSH/POP HANDLE,
-    whose handler stack is not modelled."""
+    label cancels its entry; while ANYKEY has a label the key stays, with
+    the label ``""``, so it keeps ANYKEY from taking it (``HANDLE AID
+    ANYKEY(OTHER) PF10``: PF10 goes on after the RECEIVE). Empty for a
+    program using PUSH/POP HANDLE, whose handler stack is not modelled."""
     if uses_push_pop(program):
         return {}
     active: dict[str, str] = {}
@@ -163,6 +165,8 @@ def aid_states(program: Any) -> dict[int, dict[str, str]]:
                 key, label = m.group("key").upper(), m.group("label")
                 if label:
                     active[key] = label.upper()
+                elif key != "ANYKEY" and active.get("ANYKEY"):
+                    active[key] = ""
                 else:
                     active.pop(key, None)
             continue
@@ -231,18 +235,29 @@ def handler_labels(
     program: Any, statement: Any, conditions: frozenset[str] | None
 ) -> set[str]:
     """The labels `statement` can jump to when a mock raises one of
-    `conditions` (None: any condition -- every label in force)."""
+    `conditions` (None: any condition -- every label in force), and, for a
+    RECEIVE with no RESP / NOHANDLE, the HANDLE AID labels in force (the
+    key pressed sends it there whatever the mocks raise)."""
+    labels = _aid_targets(program, statement)
     state = handle_states(program).get(id(statement))
     if not state:
-        return set()
+        return labels
     if conditions is None:
-        return {v for v in state.values() if v is not None and v != IGNORED}
-    labels: set[str] = set()
+        return labels | {v for v in state.values() if v is not None and v != IGNORED}
     for condition in conditions:
         label, problem = resolve_condition(program, statement, condition)
         if label and problem is None:
             labels.add(label)
     return labels
+
+
+def _aid_targets(program: Any, statement: Any) -> set[str]:
+    """The HANDLE AID labels a RECEIVE with no RESP / NOHANDLE can jump to."""
+    if _command(statement) != "RECEIVE":
+        return set()
+    if re.search(r"\b(?:RESP|NOHANDLE)\b", _text(statement), re.IGNORECASE):
+        return set()
+    return {v for v in aid_states(program).get(id(statement), {}).values() if v}
 
 
 def all_handler_labels(

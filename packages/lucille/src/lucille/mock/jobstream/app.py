@@ -423,11 +423,18 @@ def _only(job_files: list[Path], only_jobs: list[Path] | None) -> list[Path]:
 _APP_FILE_SUFFIXES = frozenset({".toml", ".json", ".md", ".txt", ".log"})
 
 
+class OrderError(ValueError):
+    """``--order`` names a job the module does not have: a usage error."""
+
+
 def _app_folders(root: Path, inputs: Path, expected: Path) -> list[Path]:
     """The folders `map_application` leaves out of discovery: the inputs
-    and expected folders, and their parent when everything in it is one of
-    them or an app file (app.toml, a report)."""
-    own = [d for d in (inputs, expected) if d.resolve().is_relative_to(root)]
+    and expected folders, the probes folder `write_probes` writes beside
+    the inputs (its records are not application code), and their parent
+    when everything in it is one of them or an app file (app.toml, a
+    report)."""
+    probes = inputs.parent / "probes"
+    own = [d for d in (inputs, expected, probes) if d.resolve().is_relative_to(root)]
     found = [d for d in own if d.resolve() != root]
     for parent in {d.parent.resolve() for d in own}:
         if parent == root or not parent.is_relative_to(root) or not parent.is_dir():
@@ -756,7 +763,7 @@ def _apply_job_order(
         wanted = [name.upper() for name in order]
         unknown = [name for name in wanted if name not in jobs]
         if unknown:
-            raise ValueError(
+            raise OrderError(
                 f"--order names jobs that are not here: {', '.join(unknown)}"
             )
         app.order = wanted

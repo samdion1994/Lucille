@@ -104,9 +104,9 @@ def normalize_picture(text: str) -> str:
 
 #: A PICTURE character-string: its symbols, each optionally repeated with
 #: ``(n)`` (``CR`` and ``DB`` are two-letter symbols, ``E`` the floating
-#: exponent).
+#: exponent, ``G`` and ``U`` DBCS and UTF-8 positions).
 _PICTURE_STRING_RE = re.compile(
-    r"(?:(?:CR|DB|[ABENPSVXZ90/,.+*$-])(?:\(0*[1-9]\d*\))?)+"
+    r"(?:(?:CR|DB|[ABEGNPSUVXZ90/,.+*$-])(?:\(0*[1-9]\d*\))?)+"
 )
 
 
@@ -129,8 +129,10 @@ def picture_problem(picture: str) -> str | None:
         return "the PICTURE is empty"
     if not _PICTURE_STRING_RE.fullmatch(picture):
         return f"{picture!r} is not a PICTURE character-string"
-    if not re.search(r"[AXN9Z*]", picture):
-        return f"{picture!r} holds no character or digit position (A, X, N, 9, Z, *)"
+    if not re.search(r"[AXNGU9Z*]", picture):
+        return (
+            f"{picture!r} holds no character or digit position (A, X, N, G, U, 9, Z, *)"
+        )
     return None
 
 

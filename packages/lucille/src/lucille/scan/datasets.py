@@ -39,8 +39,9 @@ _QUALIFIER = re.compile(r"^[A-Z@#$][A-Z0-9@#$-]{0,7}$")
 _MAX_CALL_DEPTH = 3
 _DIRECTIONS = {READS_FILE: COBOL_DATASET_READS, WRITES_FILE: COBOL_DATASET_WRITES}
 
-#: (JCL file, step) -> ddname -> the dataset rows of that DD.
-_StepDds = dict[tuple[str, str], dict[str, list[Connection]]]
+#: (JCL file, job or PROC, step) -> ddname -> the dataset rows of that DD
+#: (a multi-job deck's jobs may share step names).
+_StepDds = dict[tuple[str, str, str], dict[str, list[Connection]]]
 #: program file -> the (JCL file, step, job) running it.
 _Runs = dict[str, list[tuple[str, str, str]]]
 
@@ -71,7 +72,7 @@ def _index_jcl(files: Iterable[ScannedFile]) -> tuple[_StepDds, _Runs]:
             elif c.type in (DEPENDS_ON_DATASET, CREATES_DATASET):
                 ddname = str(c.detail.get("ddname") or "").upper()
                 if ddname and not c.detail.get("temporary"):
-                    dds[(f.path, step)][ddname].append(c)
+                    dds[(f.path, c.source_name, step)][ddname].append(c)
     return dds, runs
 
 
@@ -137,7 +138,7 @@ def _lookup(
     ddname = str(row.detail.get("ddname") or "")
     out = []
     for jcl_path, step, job in runs:
-        for ds in dds.get((jcl_path, step), {}).get(ddname, ()):
+        for ds in dds.get((jcl_path, job, step), {}).get(ddname, ()):
             detail = {
                 "dd_name": ddname,
                 "dsn": ds.target_name,

@@ -184,3 +184,5 @@ It also pins one-pass literal and comment handling and a delete-then-recreate of
 `tests/jcl/unit/test_bug_hunt_1208.py` also pins recreation in both branches (no cycle) and in one branch only.
 
 2026-12-09: the bug hunt 1209 repros live in `tests/jcl/fixtures/bug_hunt_1209/` (one folder per finding) and run from `tests/jcl/unit/test_bug_hunt_1209.py`; `test_public_api.py` lists the new `api` names.
+
+CodeRabbit on PR 140 (2026-12-09): Regression tests for the CodeRabbit review of PR 140 are in tests/jcl/unit/test_bug_hunt_1209.py (fixture 08-validation-gaps/J.jcl now codes TIME=357913).

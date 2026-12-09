@@ -741,6 +741,8 @@ def invalid_key_routes(
             continue
         if _clause_performs(statement, ClauseAttr.NOT_INVALID_KEY) & paragraphs:
             continue
+        if _clause_goes_back(site, source.program):
+            continue  # a retry: not found every time would loop forever
         key = _read_mock_key(site, split)
         file_key = key.split(" ", 1)[0]
         routes[key] = statuses.get(file_key) or OUTCOME_FIELD
@@ -751,12 +753,16 @@ def route_through_invalid_key(
     fixtures: list[BoundaryFixture], routes: dict[str, str]
 ) -> list[BoundaryFixture]:
     """*fixtures* with each READ in *routes* answering "23" (record not
-    found) and no record, so the splice runs its INVALID KEY clause."""
+    found) and no record, so the splice runs its INVALID KEY clause. A
+    fixture already answering an invalid-key status (2x, such as 24)
+    keeps it: that also runs the clause."""
     out: list[BoundaryFixture] = []
     for fixture in fixtures:
         field = routes.get(fixture.key.upper()) if fixture.category == "READ" else None
         if field is None:
             out.append(fixture)
             continue
-        out.append(replace(fixture, sequence=[], terminal=None, status={field: "23"}))
+        code = str(fixture.status.get(field) or "")
+        status = code if len(code) == 2 and code.startswith("2") else "23"
+        out.append(replace(fixture, sequence=[], terminal=None, status={field: status}))
     return out

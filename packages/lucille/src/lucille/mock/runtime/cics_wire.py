@@ -191,7 +191,11 @@ class CicsTask(WireTask):
         and the keys a HANDLE AID names."""
         verb = command.verb
         if verb == "HANDLE" and command.has("AID"):
-            self._aid_handlers.update(k for k in _AID_OPTIONS if command.has(k))
+            for key in _AID_OPTIONS:
+                if key in command.names or key in command.data:
+                    self._aid_handlers.add(key)  # PF5(LABEL)
+                elif key in command.text:
+                    self._aid_handlers.discard(key)  # a bare PF5 cancels it
         if verb == "HANDLE" and command.has("ABEND"):
             self._abend_handler = command.has("LABEL") or command.has("PROGRAM")
         elif verb == "PUSH":
@@ -356,13 +360,17 @@ class CicsTask(WireTask):
         pressed: CICS goes to the key's label, not the next statement. The
         splicer sends the keys in force (`AIDS=PF5,ANYKEY`); the session
         answers AIDGO, the place of the one that applies (the key's own
-        entry before ANYKEY, which covers every key but ENTER)."""
+        entry before ANYKEY, which covers every key but ENTER). A key sent
+        as ``-PF10`` was cancelled while ANYKEY has a label: the program
+        goes on after the RECEIVE, conditions raised as usual."""
         self._aid_hit = False
         if command.handled:
             return
         key = self.session.eibaid.upper().removeprefix("DFH")
         if "AIDS" in command.text:
             listed = command.text["AIDS"].split(",")
+            if f"-{key}" in listed:
+                return
             for name in (key, "ANYKEY" if key != "ENTER" else ""):
                 if name and name in listed:
                     self._numbers["AIDGO"] = listed.index(name) + 1

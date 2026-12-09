@@ -174,3 +174,56 @@ def test_the_shell_counts_findings_and_says_health_was_left_out() -> None:
     assert "findingsOf" in text and "SC.healthDismissed" in text
     assert "left out of this copy of the map" in text
     assert "cmdRank" in text
+
+
+def _link(kind: str, target: str, detail: dict[str, Any], tkind: str = "file") -> Any:
+    from lucille.workspace.floorplan.scan_data import ScanLink
+
+    return ScanLink(1, "P", kind, target, tkind, None, "internal", 5, detail)
+
+
+def test_a_sort_giving_file_read_later_keeps_its_create() -> None:
+    from lucille.workspace.floorplan.crud import _fd_modes
+
+    links = [
+        _link("reads_file", "OUT-FILE", {"operations": ["OUTPUT", "INPUT"]}),
+        _link(
+            "sorts_file",
+            "SORT-WORK",
+            {
+                "statement": "SORT",
+                "using_files": ["IN-FILE"],
+                "giving_files": ["OUT-FILE"],
+            },
+        ),
+        _link(
+            "file_io_manifest",
+            "P",
+            {"files": {"OUT-FILE": {"operations": [{"verb": "READ"}]}}},
+            "program",
+        ),
+    ]
+    assert _fd_modes(links)[(1, "OUT-FILE")] == {"C", "R"}
+
+
+def test_verb_names_are_not_read_as_crud_letters() -> None:
+    from lucille.workspace.floorplan.crud import _mode_letters
+
+    assert _mode_letters("WRITE") == "C"  # not W, R, I, T, E
+    assert _mode_letters("READ") == "R"
+    assert _mode_letters("UPDATE") == "RU"
+    assert _mode_letters("U") == "U"
+    assert _mode_letters("SEQUENTIAL") == ""
+
+
+def test_a_saved_dismissal_keeps_its_file_counts() -> None:
+    record = {
+        "id": "unused",
+        "severity": "medium",
+        "locations": ["cbl/P00.cbl:1"],
+        "file_counts": {"cbl/P00.cbl": 1, "cbl/P59.cbl": 3},
+    }
+    clean = serve._clean_dismissal(record)
+    assert clean["file_counts"] == {"cbl/P00.cbl": 1, "cbl/P59.cbl": 3}
+    record["file_counts"] = {"cbl/P00.cbl": "lots"}
+    assert "file_counts" not in serve._clean_dismissal(record)

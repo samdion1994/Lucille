@@ -905,7 +905,11 @@ class _SuiteRun:
                 self.suite,
                 {key: sandbox for key, (_, sandbox) in self.real_fixtures.items()},
                 checked.real_file_indexed,
-                start_empty=_not_optional(self.lines, checked.real_file_selects),
+                start_empty=_not_optional(
+                    self.lines,
+                    checked.real_file_selects,
+                    _owner_lines(checked),
+                ),
             )
             instrumented, loader_problems = insert_indexed_declarations(
                 instrumented, checked.real_file_indexed
@@ -1725,10 +1729,12 @@ def _collect_real_file_fixtures(
             if real.source is None:
                 continue
             candidate = cut_dir / real.source
-            if not is_within_directory(candidate, anchor):
+            # a profile's file stays inside the profile's own folder
+            inside = Path(real.anchor).resolve() if real.anchor else anchor
+            if not is_within_directory(candidate, inside):
                 problems.append(
                     f"USE REAL FILE {real.file} FROM {real.source!r} "
-                    f"(.cut line {real.line}): path escapes test directory {anchor}"
+                    f"(.cut line {real.line}): path escapes test directory {inside}"
                 )
                 continue
             fixture = candidate.resolve()
@@ -2370,17 +2376,39 @@ def _takes(function: Any, name: str) -> bool:
         return False
 
 
-def _not_optional(lines: Sequence[str], selects: Mapping[str, int]) -> frozenset[str]:
+def _not_optional(
+    lines: Sequence[str],
+    selects: Mapping[str, int],
+    owner_lines: Mapping[str, Sequence[str]] | None = None,
+) -> frozenset[str]:
     """The real files whose SELECT is not ``SELECT OPTIONAL``: with no FROM
-    they start as an empty file (an OPTIONAL one starts absent, status 05)."""
+    they start as an empty file (an OPTIONAL one starts absent, status 05).
+    A file a USE REAL CALL program declares is looked for in that
+    program's lines (*owner_lines*: file -> them), and the name must end
+    where a COBOL word ends (``SELECT OPTIONAL IN-FILE-2`` is not
+    ``IN-FILE``)."""
+    owned = owner_lines or {}
     text = "\n".join(lines)
+    texts = {file: "\n".join(own) for file, own in owned.items()}
     return frozenset(
         name.upper()
         for name in selects
         if not re.search(
-            rf"\bSELECT\s+OPTIONAL\s+{re.escape(name)}\b", text, re.IGNORECASE
+            rf"\bSELECT\s+OPTIONAL\s+{re.escape(name)}(?![A-Za-z0-9_-])",
+            texts.get(name, text),
+            re.IGNORECASE,
         )
     )
+
+
+def _owner_lines(checked: Any) -> dict[str, Sequence[str]]:
+    """file -> the lines of the USE REAL CALL program declaring it."""
+    by_program = {p.program_id: p.lines for p in checked.real_programs}
+    return {
+        file: by_program[owner]
+        for file, owner in checked.real_file_owners.items()
+        if owner in by_program
+    }
 
 
 def indexed_fixture_notes(

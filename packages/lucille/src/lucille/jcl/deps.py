@@ -260,15 +260,24 @@ def deps(
 
 def _deck_deps(path: str | Path, proc_base_path: ProcBasePath) -> list[dict[str, Any]]:
     """:func:`job_deps` of each job of the multi-job deck *path*, each with
-    the ``line`` its JOB statement sits on."""
-    from .deck import deck_parts
+    the ``line`` its JOB statement sits on; a PROC coded before the first
+    JOB card serves every job (:func:`~lucille.jcl.deck.parse_deck`)."""
+    from lucille.core.recovery import ErrorRecoveryMode
+
+    from .deck import parse_deck
+    from .utils import _read_file_with_fallback
 
     out = []
-    for offset, _name, text in deck_parts(path) or []:
-        entry = _deps_of(
-            parse_jcl(text, proc_base_path=proc_base_path), path, proc_base_path
-        )
-        entry["line"] = offset + 1
+    for part in parse_deck(
+        _read_file_with_fallback(path),
+        error_recovery=ErrorRecoveryMode.FAIL_FAST,
+        proc_base_path=proc_base_path,
+    ):
+        if part.job is None:
+            failure = part.errors[-1].error if part.errors else None
+            raise failure or JCLParseError(f"job at line {part.offset + 1}")
+        entry = _deps_of(part.job, path, proc_base_path)
+        entry["line"] = part.offset + 1
         out.append(entry)
     return out
 

@@ -2183,3 +2183,5 @@ its SPA too). `engine/ims_chain.py` runs it
 (`prepare_ims_session`, `run_ims_screens`).
 
 2026-12-09 (bug hunt 1209): generated branch cases reach an arm behind a keyed READ's INVALID KEY by answering that READ "23" with no record (`generator.files`).
+
+CodeRabbit on PR 140 (2026-12-09): Generated INVALID KEY routes skip a READ whose INVALID KEY goes back to its own or an earlier paragraph (a retry), and keep a 2x status a fixture already gives (e.g. 24) instead of forcing 23.

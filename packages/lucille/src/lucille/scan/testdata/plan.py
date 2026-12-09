@@ -545,9 +545,16 @@ def _load_move(
     program: _Program, source: str, target: str, statement: str, paragraph: str | None
 ) -> None:
     if statement == "READ INTO":
+        into = program.items[target]
+        if into.offset != program.items[source].offset:
+            # READ INTO a part of a record (a 05 under WS-REC): each field
+            # lands at an offset of that record other than its own in the
+            # file, so the record is no layout of the file; left out until
+            # generation can place a part
+            return
         for fd, records in program.fd_records.items():
             if program.items[source].record in records:
-                program.into.setdefault(fd, set()).add(program.items[target].record)
+                program.into.setdefault(fd, set()).add(into.record)
     elif statement == "MOVE":
         program.onward.setdefault(source, set()).add(target)
         if paragraph is not None:

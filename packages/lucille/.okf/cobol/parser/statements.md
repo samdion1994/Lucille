@@ -454,3 +454,5 @@ source had one (`_utils._spaced_colon`): `WHERE ID >= :WS-ID` stays as
 written, `INTO :WS-A` keeps its space, and `A:B` stays glued.
 
 2026-12-09 (bug hunt 1209): an `END-EXEC` inside an SQL `--` comment is comment text when a later END-EXEC closes the block (`_skip_sql_line_comment`), so it no longer ends EXEC SQL early and breaks an enclosing IF/ELSE.
+
+CodeRabbit on PR 140 (2026-12-09): `_utils.scope_boundary_words(words)` (a ContextVar context manager) and `is_scope_word` let one construct make a word a statement boundary while it parses (ON ... OTHERWISE).

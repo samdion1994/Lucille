@@ -228,9 +228,11 @@ def _parse(
         options["free_form"] = True
     if settings.debug_lines:
         options["debug_lines"] = True
-    if copybook_dirs:
+    if copybook_dirs or settings.define:
         # The CICS copybooks lucille ships (DFHAID, DFHBMSCA) complete the
-        # path last, as the fill commands' parse has them.
+        # path last, as the fill commands' parse has them. With no copybook
+        # folder, a configured define still goes through this parse: only
+        # it applies the symbols to >>IF ... IS DEFINED.
         dirs = cobol_api.with_system_copybooks(list(copybook_dirs))
         try:
             result = cobol_api.parse_cobol_with_expansion(
@@ -253,7 +255,7 @@ def _parse(
             return plain, note[:1000]
         warnings = [str(w) for w in getattr(result, "warnings", None) or ()]
         missing = [w for w in warnings if any(m in w for m in _NOT_EXPANDED)]
-        if not missing:
+        if not missing or not copybook_dirs:
             return result, None
         more = f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""
         return result, f"{missing[0]}{more}"[:1000]

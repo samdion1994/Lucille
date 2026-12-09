@@ -211,9 +211,10 @@ def _build_argparser(prog: str = PROG) -> argparse.ArgumentParser:
     p_parse = add_parser(
         "parse",
         help="Parse PL/1 file(s) and output full JSON",
-        # a folder among the arguments runs batch, whose flags it then takes
-        epilog="A folder among FILES runs `batch` over it, with its flags: "
-        "--extensions, --glob, --exclude and -j N (see lu pl1 batch --help).",
+        # a folder as the only argument runs batch, whose flags it then takes
+        epilog="A folder given as the only FILE runs `batch` over it: batch's "
+        "flags then apply (--extensions, --glob, --exclude, -j N; see lu pl1 "
+        "batch --help), and parse's own --errors and --stats do not.",
     )
     p_parse.add_argument(
         "files", nargs="+", help="PL/1 source file(s) to parse, or a folder"

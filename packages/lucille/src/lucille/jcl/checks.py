@@ -264,17 +264,89 @@ def _lint_deck(
             if explode:
                 job = job.explode()
         except _UNREADABLE as exc:
-            found = [_parse_failure(exc)]
+            findings.extend(_shifted([_parse_failure(exc)], offset))
         else:
-            found = [
-                *invalid_jcl_findings(text, config, proc_base_path),
-                *lint_job(job, config, source=text),
-            ]
-        for finding in found:
-            if finding.line_number:
-                finding.line_number += offset
-        findings.extend(found)
-    return FileReport(_uri(path), findings)
+            findings.extend(_lint_chunk(job, text, offset, config, proc_base_path))
+    return FileReport(_uri(path), _file_suppressed(path, findings))
+
+
+def _shifted(found: list[ValidationError], offset: int) -> list[ValidationError]:
+    """*found* with each line counted in the whole deck (*offset*: the line
+    index of the job's first line)."""
+    for finding in found:
+        if finding.line_number:
+            finding.line_number += offset
+    return found
+
+
+def _lint_chunk(
+    job: Job,
+    text: str,
+    offset: int,
+    config: LintConfig,
+    proc_base_path: ProcBasePath,
+) -> list[ValidationError]:
+    """The findings of one deck job (its own *text*), lines in the deck."""
+    return _shifted(
+        [
+            *invalid_jcl_findings(text, config, proc_base_path),
+            *lint_job(job, config, source=text),
+        ],
+        offset,
+    )
+
+
+def _file_suppressed(
+    path: Path, findings: list[ValidationError]
+) -> list[ValidationError]:
+    """*findings* (lines in the whole file) less those the file's own
+    directives switch off: a ``disable-file`` before the first JOB holds for
+    every job of a deck."""
+    try:
+        source = read_source(path)
+    except _UNREADABLE:
+        return findings
+    return parse_suppressions(source).filter(findings)
+
+
+def _deck_chunks(directory: Path, file_id: str) -> dict[str, tuple[int, str]]:
+    """``job key -> (offset, text)`` for the deck *file_id*, keyed as
+    :func:`~lucille.jcl.lineage.load_job_stream` keys a deck's jobs."""
+    from .deck import deck_parts
+
+    chunks: dict[str, tuple[int, str]] = {}
+    for offset, name, text in deck_parts(directory / file_id) or []:
+        key = f"{file_id}#{name or offset + 1}"
+        if key in chunks:
+            key = f"{key}@{offset + 1}"
+        chunks[key] = (offset, text)
+    return chunks
+
+
+def _lint_stream_decks(
+    directory: Path,
+    jobs: dict[str, Job],
+    errors: dict[str, str],
+    config: LintConfig,
+    proc_base_path: ProcBasePath,
+) -> list[FileReport]:
+    """One report per multi-job deck of a directory: each job linted with
+    its own text, lines counted in the file, the file's own directives
+    applied (*jobs* / *errors*: the stream's ``FILE#JOB`` entries)."""
+    by_file: dict[str, list[ValidationError]] = {}
+    for key in [*jobs, *errors]:
+        by_file.setdefault(key.split("#", 1)[0], [])
+    for file_id, findings in by_file.items():
+        for key, (offset, text) in _deck_chunks(directory, file_id).items():
+            if key in jobs:
+                findings += _lint_chunk(jobs[key], text, offset, config, proc_base_path)
+            elif key in errors:
+                failure = _parse_failure(ValueError(errors[key]))
+                findings += _shifted([failure], offset)
+    return [
+        FileReport(_uri(directory / f), _file_suppressed(directory / f, found))
+        for f, found in by_file.items()
+    ]
 
 
 def _bare_member_job(path: Path) -> Job | None:
@@ -321,7 +393,15 @@ def _lint_directory(
         exclude=exclude,
         extensions=extensions,
     )
-    reports = [
+    # a multi-job deck's jobs are keyed FILE#JOB: linted with their own text
+    reports = _lint_stream_decks(
+        directory,
+        {k: j for k, j in stream.jobs.items() if "#" in k},
+        {k: m for k, m in stream.errors.items() if "#" in k},
+        config,
+        proc_base_path,
+    )
+    reports += [
         _lint_one(
             directory / job_id,
             job,
@@ -330,11 +410,14 @@ def _lint_directory(
             proc_base_path=proc_base_path,
         )
         for job_id, job in stream.jobs.items()
+        if "#" not in job_id
     ]
     reports += [
         _lint_member(directory / member_id, config) for member_id in stream.procedures
     ]
     for job_id, message in stream.errors.items():
+        if "#" in job_id:
+            continue
         failure = _parse_failure(ValueError(message))
         reports.append(FileReport(_uri(directory / job_id), [failure]))
     return sorted(reports, key=lambda r: r.uri)

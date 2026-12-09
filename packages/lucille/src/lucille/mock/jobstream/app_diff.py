@@ -436,6 +436,7 @@ def _map_new_tree(
     """Copy the work tree to ``new/`` and make sure it holds an ``app.toml``
     of the jobs to run. False when there is nothing to run: the result says
     why (a problem, or a change no job reaches)."""
+    from lucille.mock.jobstream.app import OrderError as UnknownJobs
     from lucille.mock.jobstream.app import (
         load_app_toml,
         map_application,
@@ -464,13 +465,16 @@ def _map_new_tree(
             if not only_jobs:
                 return _unreached(result)
     run.say("mapping the module (app init) with the change in place")
-    app = map_application(
-        new_root,
-        inputs_dir=folder,
-        command=run.command,
-        order=order,
-        only_jobs=only_jobs,
-    )
+    try:
+        app = map_application(
+            new_root,
+            inputs_dir=folder,
+            command=run.command,
+            order=order,
+            only_jobs=only_jobs,
+        )
+    except UnknownJobs as exc:
+        raise OrderError(str(exc)) from exc
     if not app.jobs:
         result.problem = f"no JCL job under {result.root}"
         return False
@@ -479,7 +483,9 @@ def _map_new_tree(
 
 
 class OrderError(ValueError):
-    """``--order`` names a job the module does not have: a usage error."""
+    """``--order`` names a job the module does not have: a usage error,
+    whichever map finds it (the light map of `_reached_job_files`, or the
+    full map that --all-jobs and a whole-module change go through)."""
 
 
 def _reached_job_files(
@@ -614,7 +620,7 @@ def _run_both(run: _Run) -> None:
     result.restored = restored_datasets(compared)
     steps = _step_statuses(recorded) + _step_statuses(compared)
     if steps and "ran" not in steps:
-        result.problem = _nothing_ran()
+        result.problem = _nothing_ran(steps, result.gaps)
 
 
 def _step_statuses(report: dict[str, Any]) -> list[str]:
@@ -626,24 +632,39 @@ def _step_statuses(report: dict[str, Any]) -> list[str]:
     ]
 
 
-def _nothing_ran() -> str:
+def _nothing_ran(steps: list[str] | None = None, gaps: list[str] | None = None) -> str:
     """The problem when no step ran with or without the change: nothing was
-    compared, so "no dataset comes out different" would be a false answer
-    (a missing compiler fails every step the same way in both runs)."""
+    compared, so "no dataset comes out different" would be a false answer.
+    The reason follows the step statuses: every step bypassed (COND / IF)
+    says so; the toolchain is named only when a step could not run (a
+    missing compiler fails every step the same way in both runs); the
+    gaps found (a missing PROC...) are listed."""
+    steps = steps if steps is not None else ["gap"]
+    lead = "no step ran, with or without the change, so nothing was compared"
+    if all(status == "bypassed" for status in steps):
+        return lead + ": every step was bypassed (COND / IF) in both runs"
+    why = _toolchain_reason() if "gap" in steps else None
+    if why:
+        return f"{lead}: {why}"
+    if gaps:
+        shown = "; ".join(gaps[:3]) + ("; ..." if len(gaps) > 3 else "")
+        return f"{lead}: {shown} (--json lists every gap)"
+    return lead + " (every step failed in both runs; --json lists the gaps)"
+
+
+def _toolchain_reason() -> str | None:
+    """Why the COBOL toolchain cannot run, or None when it can."""
     from lucille.mock.runtime.toolchain import active, decision
 
     try:
         failure = active().toolchain_failure()
-        why = (
-            f"the {decision().backend} COBOL toolchain cannot run ({failure}); "
-            "see lu mock setup"
-            if failure
-            else None
-        )
     except Exception as exc:  # the probe failing is itself the reason
-        why = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
-    return "no step ran, with or without the change, so nothing was compared" + (
-        f": {why}" if why else " (every step failed in both runs; --json lists them)"
+        return str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    if not failure:
+        return None
+    return (
+        f"the {decision().backend} COBOL toolchain cannot run ({failure}); "
+        "see lu mock setup"
     )
 
 

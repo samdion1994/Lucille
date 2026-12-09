@@ -98,6 +98,7 @@ from lucille.mock.analysis.cics_handle import (
     aid_states,
     handle_states,
     is_handle_declaration,
+    uses_push_pop,
 )
 from lucille.mock.analysis.io_copy import DataLayout, data_layout
 from lucille.mock.analysis.sql_whenever import (
@@ -1135,8 +1136,10 @@ def analyze(program: CobolProgram) -> MockSurface:
 
 def _mark_cics_states(program: CobolProgram, surface: MockSurface) -> None:
     """Give each CICS site the HANDLE CONDITION / IGNORE and HANDLE AID
-    state in force where it runs."""
-    states = handle_states(program)
+    state in force where it runs. None for a program using PUSH/POP
+    HANDLE (like `aid_states`): its runtime handler stack is not modelled,
+    so a static map could send the wrong label or ignore the wrong code."""
+    states = {} if uses_push_pop(program) else handle_states(program)
     aids = aid_states(program)
     if not states and not aids:
         return

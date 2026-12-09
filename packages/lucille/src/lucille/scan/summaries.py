@@ -323,36 +323,40 @@ def _rules_tokens(con: sqlite3.Connection) -> dict[int, int]:
     return found
 
 
-def _executed_files(con: sqlite3.Connection) -> dict[str, set[int]]:
-    """Program name -> the files a job's ``executes`` rows resolve it to."""
-    found: dict[str, set[int]] = defaultdict(set)
+def _executed_files(con: sqlite3.Connection) -> dict[str, dict[int, set[str]]]:
+    """Program name -> the files a job's ``executes`` rows resolve it to,
+    each with the jobs whose EXEC resolved to that file."""
+    found: dict[str, dict[int, set[str]]] = defaultdict(lambda: defaultdict(set))
     try:
         rows = con.execute(
-            "SELECT target_name, target_file_id FROM connections"
+            "SELECT target_name, target_file_id, source_name, source_kind"
+            " FROM connections"
             " WHERE type = 'executes' AND target_file_id IS NOT NULL"
         ).fetchall()
     except sqlite3.Error:
         return found
-    for name, file_id in rows:
-        found[str(name)].add(int(file_id))
+    for name, file_id, source, kind in rows:
+        jobs = found[str(name)][int(file_id)]
+        if kind == "job":
+            jobs.add(str(source).upper())
     return found
 
 
 def _own_starters(
     row: sqlite3.Row,
     starters: dict[str, list[str]],
-    executed: dict[str, set[int]],
+    executed: dict[str, dict[int, set[str]]],
     shared: set[str],
 ) -> list[str]:
     """What starts the program in *row*. Where several program files share
     its name, a job counts only for the file its EXEC resolved to: both
-    UTIL programs were said to be started by the job that runs one."""
+    UTIL programs were said to be started by the job that runs one, and two
+    jobs each running their own copy were each listed for both."""
     found = starters.get(row["name"], [])
     if row["name"] not in shared or row["name"] not in executed:
         return found
-    if row["id"] in executed[row["name"]]:
-        return found
-    return [s for s in found if not s.startswith("job ")]
+    jobs = executed[row["name"]].get(row["id"], set())
+    return [s for s in found if not s.startswith("job ") or s[4:].upper() in jobs]
 
 
 def summary_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:

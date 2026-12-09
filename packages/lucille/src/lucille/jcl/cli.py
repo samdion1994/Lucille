@@ -36,6 +36,7 @@ import argparse
 import contextlib
 import io
 import json
+import logging
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -111,6 +112,8 @@ from .utils import (
     read_source,
     split_source_lines,
 )
+
+logger = logging.getLogger(__name__)
 
 #: The program name in usage lines; ``lucille`` sets the verb the user typed.
 PROG = "lu jcl"
@@ -230,11 +233,15 @@ def _run_deck(deck: list[tuple[int, str, str]], args: argparse.Namespace) -> int
     """Answer the query about each job of a multi-job deck in turn: in text,
     each under a ``== JOB NAME (line N)`` heading (line numbers below count
     from the job's JOB statement); in JSON, a list of ``{"job", "line",
-    "result"}``. The exit status is the worst of the jobs'."""
+    "result"}``; in SARIF, one log of every job's results, lines counted in
+    the file. Lint reads its configuration from the deck's own folder. The
+    exit status is the worst of the jobs'."""
     status = OK
     results: list[dict[str, object]] = []
+    sarif: dict[str, Any] | None = None
     for offset, name, text in deck:
-        if not args.out.json:
+        args.deck = (Path(args.file), offset)
+        if not args.out.json and not args.sarif:
             print(f"== JOB {name or '(unnamed)'} (line {offset + 1})")
             status = max(status, _run_source(text, args))
             continue
@@ -246,10 +253,26 @@ def _run_deck(deck: list[tuple[int, str, str]], args: argparse.Namespace) -> int
             result: object = json.loads(raw) if raw.strip() else None
         except ValueError:
             result = raw
-        results.append({"job": name, "line": offset + 1, "result": result})
-    if args.out.json:
+        if args.sarif:
+            sarif = _merged_sarif(sarif, result)
+        else:
+            results.append({"job": name, "line": offset + 1, "result": result})
+    args.deck = None
+    if args.sarif and sarif is not None:
+        args.out.emit(sarif, "sarif")
+    elif args.out.json:
         args.out.emit(results)
     return status
+
+
+def _merged_sarif(log: dict[str, Any] | None, more: object) -> dict[str, Any] | None:
+    """*log* with the results of the SARIF log *more* added to its run."""
+    if not isinstance(more, dict) or not more.get("runs"):
+        return log
+    if log is None:
+        return more
+    log["runs"][0].setdefault("results", []).extend(more["runs"][0].get("results", []))
+    return log
 
 
 def _run_source(source: Path | str, args: argparse.Namespace) -> int:
@@ -983,7 +1006,8 @@ def _cmd_lint(job: Job, args: argparse.Namespace, source: Path | str) -> int:
     """``FILE lint``: exit 1 if a finding reaches the configured ``fail-on``
     severity (by default warning); 2 if the config is unusable."""
     out: _Out = args.out
-    path = source if isinstance(source, Path) else None
+    deck: tuple[Path, int] | None = getattr(args, "deck", None)
+    path = source if isinstance(source, Path) else deck[0] if deck else None
     config = _lint_config(args, path)
     if config is None:
         return USAGE
@@ -992,6 +1016,8 @@ def _cmd_lint(job: Job, args: argparse.Namespace, source: Path | str) -> int:
         *invalid_jcl_findings(text, config, args.proc_path),
         *lint_job(job, config, source=text),
     ]
+    if deck is not None:
+        findings = _deck_suppressed(findings, *deck, sarif=args.sarif)
     if args.min_severity is not None:
         findings = [f for f in findings if f.severity.at_least(args.min_severity)]
     status = exit_for((f.severity for f in findings), config.fail_on)
@@ -1012,6 +1038,31 @@ def _cmd_lint(job: Job, args: argparse.Namespace, source: Path | str) -> int:
     else:
         _print_lint_findings(findings)
     return status
+
+
+def _deck_suppressed(
+    findings: list[Any], path: Path, offset: int, *, sarif: bool
+) -> list[Any]:
+    """One deck job's *findings* less those the whole file's directives
+    switch off (a ``disable-file`` before the first JOB holds for every
+    job); lines stay counted from the job's JOB statement, except in SARIF,
+    where they count in the file."""
+    from .lint.suppress import parse_suppressions
+
+    try:
+        suppressions = parse_suppressions(read_source(path))
+    except (OSError, UnicodeError, ValueError):
+        logger.debug("deck %s not read for its directives", path, exc_info=True)
+        return findings
+    for f in findings:
+        if f.line_number:
+            f.line_number += offset
+    kept = suppressions.filter(findings)
+    if not sarif:
+        for f in kept:
+            if f.line_number:
+                f.line_number -= offset
+    return list(kept)
 
 
 def _print_lint_findings(findings: list[Any]) -> None:

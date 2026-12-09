@@ -10,6 +10,7 @@ This module provides comprehensive tokenization of COBOL source code including:
 - Picture clauses and data definitions
 """
 
+import itertools
 import re
 import sys
 from dataclasses import dataclass, field
@@ -2059,6 +2060,22 @@ class CobolLexer:
         legacy = self._LEGACY_VERB_TYPES
         if not any(token.type in legacy for token in tokens):
             return
+        # each program unit (from its IDENTIFICATION DIVISION) on its own: a
+        # word one program declares stays a verb in the next
+        starts = [
+            i
+            for i, token in enumerate(tokens)
+            if token.type == TokenType.IDENTIFICATION_DIVISION
+        ]
+        bounds = [0, *(i for i in starts if i), len(tokens)]
+        for begin, end in itertools.pairwise(bounds):
+            self._retype_declared_in(begin, end)
+
+    def _retype_declared_in(self, begin: int, end: int) -> None:
+        """:meth:`_retype_legacy_verb_data_names` for the tokens
+        ``begin:end`` (one program unit)."""
+        tokens = self.tokens
+        legacy = self._LEGACY_VERB_TYPES
         layout = self._LAYOUT_TYPES
         declared: set[str] = set()
         in_procedure = False
@@ -2066,7 +2083,7 @@ class CobolLexer:
         # there opens a data-name slot (``IF 1 = 1 EXHIBIT ...`` must not).
         entry_start = True
         after_level = False
-        for token in tokens:
+        for token in tokens[begin:end]:
             kind = token.type
             if kind == TokenType.PROCEDURE_DIVISION:
                 in_procedure = True
@@ -2082,7 +2099,8 @@ class CobolLexer:
             entry_start = kind == TokenType.PERIOD
         if not declared:
             return
-        for index, token in enumerate(tokens):
+        for index in range(begin, end):
+            token = tokens[index]
             if token.type in legacy and token.value.upper() in declared:
                 tokens[index] = Token(
                     TokenType.IDENTIFIER, token.value, token.location, token.raw_value

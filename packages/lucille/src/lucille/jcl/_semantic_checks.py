@@ -92,8 +92,9 @@ def check_step_operands(step: Step) -> list[ValidationError]:
     return errors
 
 
-#: ``TIME=`` minutes above this is an error (1440 means no limit).
-_MAX_TIME_MINUTES = 1440
+#: ``TIME=`` minutes above this is an error (JCL Reference: 0 to 357912;
+#: 1440 means no limit).
+_MAX_TIME_MINUTES = 357912
 #: ``TIME=`` seconds stay below 60.
 _MAX_TIME_SECONDS = 59
 #: ``REGION=`` maxima: 2047M (2096128K, 2147483647 bytes... in K and M).
@@ -104,7 +105,7 @@ _RE_REGION = re.compile(r"^(\d+)([KM])$", re.IGNORECASE)
 def check_time_region(
     parameters: dict[str, Any], line: int, label: str
 ) -> list[ValidationError]:
-    """``TIME=`` above 1440 minutes (or 59 seconds) and ``REGION=`` above
+    """``TIME=`` above 357912 minutes (or 59 seconds) and ``REGION=`` above
     2047M / 2096128K are errors: z/OS rejects them (JCL Reference, EXEC
     and JOB statements)."""
     errors: list[ValidationError] = []

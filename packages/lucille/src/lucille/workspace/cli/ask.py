@@ -41,7 +41,7 @@ import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from lucille.cobol.api import QUESTIONS_HELP as QUESTIONS
 from lucille.cobol.api import (
@@ -927,6 +927,8 @@ def _jcl_lineage(
         text = _lineage_text(data, names, jobs) if isinstance(data, dict) else ""
         if text:
             parts.append(f"$ {jcl_shown(argv)}\n{_clip(text, max_lines)}")
+    if budget is not None:
+        parts = _within_hook_cap(parts)
     return "\n\n".join(parts)
 
 
@@ -1022,7 +1024,9 @@ def _spelled_as_source(argv: Sequence[str], question: str) -> bool:
     it (upper case), or as a file (``test.cbl``, ``cbl/TEST``); a planned
     command that names nothing keeps its place."""
     names = [
-        a for a in argv[1:] if _NAME_TOKEN.fullmatch(a) and any(c.isalpha() for c in a)
+        n
+        for n in (_member_name(a) for a in argv[1:])
+        if _NAME_TOKEN.fullmatch(n) and any(c.isalpha() for c in n)
     ]
     if not names:
         return True
@@ -1033,24 +1037,73 @@ def _spelled_as_source(argv: Sequence[str], question: str) -> bool:
     )
 
 
+def _member_name(arg: str) -> str:
+    """The member a planned command's argument names: ``src/TEST.cbl`` is
+    ``TEST`` (a path is checked by its member's name like a bare name);
+    a folder (``src/``), an option or any other word stays as it is."""
+    if arg.startswith("-"):
+        return arg
+    path = PurePosixPath(arg.replace("\\", "/"))
+    if not path.suffix or arg.endswith(("/", "\\")):
+        return arg
+    return path.stem.upper()
+
+
+#: Room kept for the line naming the commands left out.
+_LEFT_OUT_ROOM = 400
+
+
 def _within_hook_cap(parts: list[str]) -> list[str]:
-    """*parts* up to :data:`HOOK_MAX_CHARS`, then a line naming what was
-    left out (each command's output is already clipped to its lines)."""
+    """*parts* up to :data:`HOOK_MAX_CHARS` all told (the preamble, the
+    blank lines between them and the closing note included), then a line
+    naming what was left out. A first part longer than that is cut at a
+    line, with the ``... (N more lines; run it yourself)`` line."""
+    limit = HOOK_MAX_CHARS - len(HOOK_PREAMBLE)
     kept: list[str] = []
     used = 0
     for index, part in enumerate(parts):
-        if kept and used + len(part) > HOOK_MAX_CHARS:
-            left = [p.split("\n", 1)[0].removeprefix("$ ") for p in parts[index:]]
-            kept.append(
-                f"({len(left)} more command(s) left out to keep this short: "
-                + "; ".join(left[:5])
-                + ("; ..." if len(left) > 5 else "")
-                + ". Run the one you need.)"
-            )
-            break
-        kept.append(part)
-        used += len(part)
+        sep = 2 if kept else 0
+        more = index + 1 < len(parts)
+        room = limit - used - sep - (_LEFT_OUT_ROOM if more else 0)
+        if len(part) <= room:
+            kept.append(part)
+            used += sep + len(part)
+            continue
+        if not kept:
+            kept.append(_cut_to(part, room))
+            used = len(kept[0])
+            index += 1
+        if index < len(parts):
+            kept.append(_left_out(parts[index:], limit - used - 2))
+        break
     return kept
+
+
+def _cut_to(text: str, room: int) -> str:
+    """*text* cut at a line to at most *room* characters, ending with the
+    line saying how many lines were left out."""
+    lines = text.splitlines()
+    for keep in range(len(lines) - 1, -1, -1):
+        tail = f"... ({len(lines) - keep} more lines; run it yourself)"
+        head = "\n".join(lines[:keep])
+        cut = f"{head}\n{tail}" if head else tail
+        if len(cut) <= room or keep == 0:
+            return cut[: max(room, 0)] if keep == 0 else cut
+    return text[: max(room, 0)]
+
+
+def _left_out(parts: list[str], room: int) -> str:
+    """The line naming the commands of *parts*, in at most *room*
+    characters."""
+    left = [p.split("\n", 1)[0].removeprefix("$ ") for p in parts]
+    lead = f"({len(left)} more command(s) left out to keep this short"
+    note = (
+        f"{lead}: "
+        + "; ".join(left[:5])
+        + ("; ..." if len(left) > 5 else "")
+        + ". Run the one you need.)"
+    )
+    return note if len(note) <= room else f"{lead}.)"
 
 
 def config_flags(config: ProjectConfig | None) -> list[str]:

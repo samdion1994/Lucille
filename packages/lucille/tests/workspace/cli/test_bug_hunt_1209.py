@@ -103,12 +103,79 @@ def test_the_hook_takes_a_member_only_when_spelled_as_the_source() -> None:
     assert agent._spelled_as_source(argv, "look at cbl/test.cbl")
 
 
+def _hook_total(kept: list[str]) -> int:
+    return len(agent.HOOK_PREAMBLE) + len("\n\n".join(kept))
+
+
 def test_the_hook_output_has_a_total_cap() -> None:
     parts = [f"$ lu x{i}\n" + "y" * 5000 for i in range(5)]
     kept = agent._within_hook_cap(parts)
-    assert sum(len(p) for p in kept[:-1]) <= agent.HOOK_MAX_CHARS
+    assert _hook_total(kept) <= agent.HOOK_MAX_CHARS
     assert kept[-1].startswith("(3 more command(s) left out")
     assert agent._INCOMPLETE_RE.search(kept[-1])
+
+
+def test_one_oversized_part_is_cut_to_the_cap() -> None:
+    lines = "\n".join(f"line {n} " + "z" * 60 for n in range(1000))
+    kept = agent._within_hook_cap([f"$ lu big\n{lines}"])
+    assert len(kept) == 1 and _hook_total(kept) <= agent.HOOK_MAX_CHARS
+    assert kept[0].startswith("$ lu big")
+    assert agent._INCOMPLETE_RE.search(kept[0])
+    # and with more commands after it, the closing note fits too
+    kept = agent._within_hook_cap([f"$ lu big\n{lines}", "$ lu next\nok"])
+    assert _hook_total(kept) <= agent.HOOK_MAX_CHARS
+    assert kept[-1].startswith("(1 more command(s) left out")
+
+
+def test_parts_near_the_cap_leave_room_for_the_note() -> None:
+    room = agent.HOOK_MAX_CHARS - len(agent.HOOK_PREAMBLE)
+    first = "$ lu a\n" + "y" * (room - 900)
+    parts = [first, "$ lu b\n" + "y" * 700, "$ lu c\n" + "y" * 700]
+    kept = agent._within_hook_cap(parts)
+    assert _hook_total(kept) <= agent.HOOK_MAX_CHARS
+    assert kept[0] == first and "left out" in kept[-1]
+
+
+def test_a_path_named_member_is_checked_by_its_name() -> None:
+    argv = ["unused", "src/TEST.cbl"]
+    assert not agent._spelled_as_source(argv, "please write a test for this")
+    assert agent._spelled_as_source(argv, "is src/TEST.cbl used anywhere?")
+    assert agent._spelled_as_source(["unused", "src/"], "anything unused?")
+
+
+def test_run_command_ask_stays_in_the_workspace_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[list[str]] = []
+
+    def fake(self: object, argv: list[str], flags: list[str], **kw: object):
+        seen.append(argv)
+        return 0, "answer", ""
+
+    monkeypatch.setattr(CobolTools, "_run_child", fake)
+    _tools(tmp_path).run_command(["ask", "--", "what is STAGE1"])
+    assert seen[-1][:3] == ["ask", "--root", "."]
+
+
+def test_a_files_from_prefix_is_checked_too(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "SECRET.cbl").write_text(PROGRAM)
+    (root / "list.txt").write_text("../SECRET.cbl\n")
+    with pytest.raises(ToolError, match="outside the workspace root"):
+        _tools(root).run_command(["cobol", "lint", "--files-f", "list.txt"])
+
+
+def test_a_glob_matching_more_than_the_limit_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.agent.tools import commands
+
+    monkeypatch.setattr(commands, "_GLOB_CHECKS", 3)
+    for n in range(5):
+        (tmp_path / f"P{n}.cbl").write_text(PROGRAM)
+    with pytest.raises(ToolError, match="more than 3 paths"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "*.cbl"])
 
 
 # -- 7: run_command takes the read-only commands init recommends -------------

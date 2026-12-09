@@ -16,6 +16,7 @@ from dataclasses import replace
 from difflib import get_close_matches
 from pathlib import Path
 
+from lucille.core.lines import split_source_lines
 from lucille.core.paths import is_within_directory
 
 from .._source_text.normalize import (
@@ -208,6 +209,7 @@ def _find_case_variant(
     member_name: str,
     search_config: CopybookSearchPath,
     library_qualifier: str | None,
+    excluded: Collection[str] = (),
 ) -> str | None:
     """The file whose name differs from *member_name* + an extension only in
     letter case, or None.
@@ -219,14 +221,17 @@ def _find_case_variant(
     first (the SYSLIB concatenation), then extension order; two files in one
     directory that differ only in case are taken in sorted order, so the
     pick does not depend on ``os.scandir()``. A path literal
-    (``COPY "sub/mem.cpy"``) names a file and is never folded.
+    (``COPY "sub/mem.cpy"``) names a file and is never folded. Folders
+    named like the library come first (as in the exact search), and a
+    program source or an *excluded* file is passed over, not the end of
+    the search.
     """
     if not (search_config.case_sensitive and search_config.case_fallback):
         return None
     if _is_path_literal(member_name):
         return None
     wanted = [f"{member_name}{ext}".casefold() for ext in search_config.extensions]
-    for configured_dir in search_config.directories:
+    for configured_dir in _library_first(search_config.directories, library_qualifier):
         search_dir = os.path.abspath(configured_dir)
         candidate_dirs = [search_dir]
         if library_qualifier:
@@ -247,6 +252,8 @@ def _find_case_variant(
                 if hit is None:
                     continue
                 file_path = os.path.join(actual_dir, hit)
+                if _path_key(file_path) in excluded or is_program_source(file_path):
+                    continue
                 validate_path_within_directory(file_path, search_dir)
                 file_size = os.path.getsize(file_path)
                 if file_size > search_config.max_file_size:
@@ -444,6 +451,7 @@ def may_be_program(path: str) -> bool:
 
 _PROGRAM_ID_RE = re.compile(r"(?<![\w-])PROGRAM-ID(?![\w-])", re.IGNORECASE)
 _PROGRAM_SUFFIXES = (".cbl", ".cob", ".cobol")
+_LITERAL_RE = re.compile(r"'[^']*'?|\"[^\"]*\"?")
 
 
 @functools.lru_cache(maxsize=4096)
@@ -454,11 +462,15 @@ def _program_source_cached(path: str, mtime_ns: int) -> bool:
     except OSError:
         return False
     text = head.decode("latin-1")
-    for line in text.splitlines():
+    # source records: a form feed does not end one (str.splitlines broke a
+    # comment record in two and read its tail as code)
+    for line in split_source_lines(text):
         # A comment line (``*`` or ``/`` in column 7) says nothing.
         if len(line) > 6 and line[6] in "*/":
             continue
-        if _PROGRAM_ID_RE.search(line.split("*>", 1)[0]):
+        # nor does 'PROGRAM-ID' in a literal
+        code = _LITERAL_RE.sub("''", line.split("*>", 1)[0])
+        if _PROGRAM_ID_RE.search(code):
             return True
     return False
 
@@ -591,12 +603,10 @@ def find_copybook_file(
 
                     return _on_disk_casing(os.path.abspath(file_path))
 
-    folded_hit = _find_case_variant(member_name, search_config, library_qualifier)
-    if (
-        folded_hit is not None
-        and _path_key(folded_hit) not in excluded
-        and not is_program_source(folded_hit)
-    ):
+    folded_hit = _find_case_variant(
+        member_name, search_config, library_qualifier, excluded
+    )
+    if folded_hit is not None:
         return folded_hit
 
     # Copybook not found - get suggestions

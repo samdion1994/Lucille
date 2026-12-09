@@ -464,6 +464,9 @@ class RealFile:
     file: str
     source: str | None = None
     line: int = 0
+    anchor: str | None = None
+    """The folder `source` must stay inside: a profile's own folder for a
+    profile's USE REAL FILE (None: the suite's `.cut` folder)."""
 
 
 @dataclass
@@ -476,6 +479,9 @@ class RealSql:
     ddl: str | None = None
     seed: str | None = None
     line: int = 0
+    anchor: str | None = None
+    """The folder `ddl` / `seed` must stay inside: a profile's own folder
+    for a profile's USE REAL SQL (None: the suite's root)."""
 
 
 @dataclass
@@ -607,6 +613,12 @@ class MockTestSuite:
     """BEFORE-ALL's MOCK blocks. Besides being desugared into every test
     case (parser._apply_before_blocks), they are the mocks in force while
     the BEFORE-ALL and AFTER-ALL steps run (dispatch id SUITE_PHASE_ID)."""
+    overridden_defaults: set[int] = field(
+        default_factory=set, compare=False, repr=False
+    )
+    """id() of each BEFORE-EACH / BEFORE-ALL MOCK a case's USE REAL FILE
+    took off it (`expand_real_files`): a default validly overridden, which
+    the unmatched-mock check does not refuse for that reason."""
     profiles: list[str] = field(default_factory=list)
     """Explicit opt-in profile names declared via `USE PROFILE "<name>"`."""
     profile_lines: list[int] = field(default_factory=list)

@@ -169,3 +169,63 @@ def test_a_number_with_an_underscore_is_refused(
     rc = _convert("-c", str(INPUTS / "B.cpy"), "--from", "csv", "--to", "record",
                   str(csv), "-o", str(tmp_path / "u.dat"))  # fmt: skip
     assert rc != 0
+
+
+def test_generate_data_csv_keeps_the_record_columns(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit on PR 140: generate data's CSV kept the overlay's columns,
+    which convert and decode do not read back; the overlay is now only for
+    byte output (record, hex) and lu testdata."""
+    csv_out = tmp_path / "g.csv"
+    assert lu_main(
+        ["cobol", "generate", "data", str(INPUTS / "RT.cpy"), "--rows", "3",
+         "--seed", "1", "-o", str(csv_out)]
+    ) == 0  # fmt: skip
+    header = csv_out.read_text().splitlines()[0]
+    assert "BODY" in header and "AMT" not in header
+    back = tmp_path / "g.dat"
+    assert _convert(
+        "-c", str(INPUTS / "RT.cpy"), "--from", "csv", "--to", "record",
+        str(csv_out), "-o", str(back),
+    ) == 0  # fmt: skip
+    rec = tmp_path / "g.rec"
+    assert lu_main(
+        ["cobol", "generate", "data", str(INPUTS / "RT.cpy"), "--rows", "3",
+         "--seed", "1", "--format", "record", "-o", str(rec)]
+    ) == 0  # fmt: skip
+    report = tmp_path / "rep.json"
+    _convert(
+        "-c", str(INPUTS / "RT.cpy"), "--from", "record", "--view", "BODY-A",
+        "--to", "csv", str(rec), "-o", str(tmp_path / "v.csv"),
+        "--report", str(report),
+    )  # fmt: skip
+    assert json.loads(report.read_text())["error_count"] == 0
+    capsys.readouterr()
+
+
+def test_a_read_into_part_of_a_record_is_not_the_files_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit on PR 140: READ INTO a 05 under a working-storage record
+    made the whole record the file's layout, its bytes at the wrong place."""
+    program = _DATEPARM_PROGRAM.replace(
+        "       01  WS-DATEPARM-RECORD.\n"
+        "           05  WS-START-DATE   PIC X(10).\n"
+        "           05  FILLER          PIC X(01).\n"
+        "           05  WS-END-DATE     PIC X(10).\n",
+        "       01  WS-HOLDER.\n"
+        "           05  WS-PREFIX       PIC X(30).\n"
+        "           05  WS-DATEPARM-RECORD.\n"
+        "               10  WS-START-DATE   PIC X(10).\n"
+        "               10  FILLER          PIC X(01).\n"
+        "               10  WS-END-DATE     PIC X(10).\n",
+    )
+    assert "WS-HOLDER" in program
+    (tmp_path / "DPREAD.cbl").write_text(program)
+    (tmp_path / "DPJOB.jcl").write_text(_DATEPARM_JOB)
+    monkeypatch.chdir(tmp_path)
+    assert lu_main(["init", "."]) == 0
+    lu_main(["testdata", "--out", "out"])
+    said = capsys.readouterr().out
+    assert "WS-HOLDER" not in said

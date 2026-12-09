@@ -265,11 +265,15 @@ def resolve_connection(
 
 
 def _in_library(candidates: list[str], library: object) -> list[str]:
-    """The *candidates* in a folder named like *library* (any depth)."""
+    """The *candidates* whose own folder is named like *library*: the
+    preprocessor finds ``COPY X OF LIB`` in a search folder named LIB or in
+    its direct subfolder LIB, never in a folder further up."""
     if not library:
         return []
     wanted = str(library).upper()
-    return [c for c in candidates if wanted in (p.upper() for p in c.split("/")[:-1])]
+    return [
+        c for c in candidates if c.count("/") and c.split("/")[-2].upper() == wanted
+    ]
 
 
 def resolve(files: list[ScannedFile]) -> None:

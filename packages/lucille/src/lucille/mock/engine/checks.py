@@ -1376,8 +1376,12 @@ class _CaseGate:
                         "PERFORMs"
                     )
                     self.stepped_ids.discard(id(directive))
+        overridden: set[int] = getattr(self.run.suite, "overridden_defaults", set())
         for directive in self.shared_mocks:
-            if id(directive) not in self.matched_ids:
+            if (
+                id(directive) not in self.matched_ids
+                and id(directive) not in overridden
+            ):
                 out.problems.append(
                     f"refused (UNMATCHED_MOCK): {self._block_of(directive)} MOCK "
                     f"{directive.describe()} is not reached by any test case or "
@@ -1583,6 +1587,9 @@ def _drop_shared_mocks(suite: Any, case: Any, mocked: list[Any]) -> list[Any]:
         return mocked
     dropped = {id(d) for d in mocked}
     case.mocks = [d for d in case.mocks if id(d) not in dropped]
+    overridden = getattr(suite, "overridden_defaults", None)
+    if overridden is not None:
+        overridden |= dropped
     return []
 
 

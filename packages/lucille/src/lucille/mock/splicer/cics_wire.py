@@ -417,7 +417,7 @@ def real_cics_site_lines(
                 operands,
                 handled,
                 ignored_codes(handle_state or {}),
-                list(aid_labels),
+                [key if label else f"-{key}" for key, label in aid_labels.items()],
             ),
             "UT-CICS-CMD",
         )
@@ -440,14 +440,17 @@ def real_cics_site_lines(
 
 def _aid_go_lines(labels: Sequence[str]) -> list[str]:
     """The GO TO a HANDLE AID label: the session answers AIDGO, the place
-    in the AIDS list of the key that applies (0 for none)."""
-    if not labels:
+    in the AIDS list of the key that applies (0 for none). A key listed
+    with no label (cancelled while ANYKEY has one, sent as ``-PF10``) goes
+    on with the next statement."""
+    if not any(labels):
         return []
     lines = ["MOVE 0 TO UT-CICS-AIDGO"]
     lines += _get_lines("AIDGO", "UT-CICS-AIDGO", number=True)
     lines.append("EVALUATE UT-CICS-AIDGO")
     for place, label in enumerate(labels, start=1):
-        lines += [f"    WHEN {place}", f"        GO TO {label}"]
+        if label:
+            lines += [f"    WHEN {place}", f"        GO TO {label}"]
     return [*lines, "END-EVALUATE"]
 
 

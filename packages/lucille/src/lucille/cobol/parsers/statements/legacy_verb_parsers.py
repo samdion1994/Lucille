@@ -32,6 +32,8 @@ from ._utils import (
     peek_past_noise,
     peek_token,
     peek_value_upper,
+    scope_boundary_words,
+    skip_statement_separators,
     skip_whitespace,
     token_column,
     token_location,
@@ -196,30 +198,44 @@ class OnStatementParser(IStatementParser):
         if peek_value_upper(token_stream) == "UNTIL":
             token_stream.consume()
             stmt.until = _consume_one_operand(token_stream)
-        in_else = False
-        while not token_stream.is_empty():
-            skip_whitespace(token_stream)
-            word = peek_value_upper(token_stream)
-            token = peek_token(token_stream)
-            if token is None or token.type == TokenType.EOF:
-                break
-            if token.type == TokenType.PERIOD:
-                token_stream.consume()
-                break
-            if word in ("ELSE", "OTHERWISE") and not in_else:
-                token_stream.consume()
-                in_else = True
-                continue
-            nested = try_parse_nested_statement(token_stream)
-            if nested is None:
-                break
-            if in_else:
-                stmt.add_else_statement(nested)
-            else:
-                stmt.add_then_statement(nested)
-            if _last_consumed_is_period(token_stream):
-                break
+        _parse_on_branches(token_stream, stmt)
         return stmt
+
+
+#: ``OTHERWISE`` ends the guarded statements of an ``ON`` (and only there).
+_ON_OTHERWISE = frozenset({"OTHERWISE"})
+
+
+def _parse_on_branches(token_stream: ITokenStream, stmt: OnStatement) -> None:
+    """The statements an ``ON`` guards, then those of its ``ELSE`` /
+    ``OTHERWISE``; ``,`` and ``;`` between them are separators."""
+    in_else = False
+    while not token_stream.is_empty():
+        skip_statement_separators(token_stream)
+        word = peek_value_upper(token_stream)
+        token = peek_token(token_stream)
+        if token is None or token.type == TokenType.EOF:
+            break
+        if token.type == TokenType.PERIOD:
+            token_stream.consume()
+            break
+        if word in ("ELSE", "OTHERWISE") and not in_else:
+            token_stream.consume()
+            in_else = True
+            continue
+        if in_else:
+            nested = try_parse_nested_statement(token_stream)
+        else:
+            with scope_boundary_words(_ON_OTHERWISE):
+                nested = try_parse_nested_statement(token_stream)
+        if nested is None:
+            break
+        if in_else:
+            stmt.add_else_statement(nested)
+        else:
+            stmt.add_then_statement(nested)
+        if _last_consumed_is_period(token_stream):
+            break
 
 
 class TransformStatementParser(IStatementParser):

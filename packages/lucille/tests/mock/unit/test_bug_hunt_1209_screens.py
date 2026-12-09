@@ -125,3 +125,100 @@ def test_receive_sends_the_handle_aid_keys_and_goes_to_the_label() -> None:
         aid_state={"PF5": "PF5-PARA"},
     )
     assert "GO TO" not in "\n".join(handled)
+
+
+AID_PROGRAM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. AIDPGM.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  SIGNI   PIC X(20).
+       01  WS-R    PIC S9(8) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC CICS HANDLE AID ANYKEY(OTHER-PARA) PF10 END-EXEC.
+           EXEC CICS RECEIVE MAP('SIGN') INTO(SIGNI) END-EXEC.
+           EXEC CICS RECEIVE MAP('SIGN') INTO(SIGNI) RESP(WS-R) END-EXEC.
+           EXEC CICS RETURN END-EXEC.
+       OTHER-PARA.
+           EXEC CICS RETURN END-EXEC.
+"""
+
+
+def _aid_program():
+    from tests.cobol._builders import FAIL_FAST, parse
+
+    result = parse(AID_PROGRAM, recovery=FAIL_FAST, filename="aidpgm.cbl")
+    assert result.success, result.errors
+    return result.ast
+
+
+def test_a_key_cancelled_under_anykey_stays_listed_with_no_label() -> None:
+    from lucille.mock.analysis.cics_handle import (
+        _procedure_cics_statements,
+        aid_states,
+        handler_labels,
+    )
+
+    program = _aid_program()
+    receive, with_resp = _procedure_cics_statements(program)[1:3]
+    state = aid_states(program)[id(receive)]
+    assert state == {"ANYKEY": "OTHER-PARA", "PF10": ""}
+    # the AID label is a place the RECEIVE can jump to (reachability)
+    assert handler_labels(program, receive, frozenset()) == {"OTHER-PARA"}
+    assert handler_labels(program, with_resp, frozenset()) == set()
+
+
+def test_a_cancelled_key_is_sent_marked_and_has_no_go_to() -> None:
+    lines = real_cics_site_lines(
+        "EXEC CICS RECEIVE MAP('SIGN') INTO(SIGNI) END-EXEC",
+        10,
+        aid_state={"ANYKEY": "OTHER-PARA", "PF10": ""},
+    )
+    text = "\n".join(lines)
+    assert "-PF10" in text
+    assert text.count("GO TO") == 1 and "WHEN 2" not in text
+
+
+def test_the_session_does_not_take_anykey_for_a_cancelled_key() -> None:
+    from lucille.mock.runtime.broker import BrokerRequest
+    from lucille.mock.runtime.cics_wire import CicsJournal, CicsTask
+
+    session = _session()
+    session.set_turn_input(CicsUserTurn(aid="DFHPF10", inputs={"USERID": "X"}))
+    session.eibaid = "DFHPF10"
+    task = CicsTask(session, "prog", CicsJournal())
+    request = BrokerRequest(
+        1,
+        "CICS",
+        "RECEIVE",
+        {"LINE": "7", "MAP": "SIGN", "MAPSET": "SET1", "AIDS": "ANYKEY,-PF10"},
+    )
+    task.handle(request)
+    answer = task.handle(BrokerRequest(2, "CICS", "GETN", {"N": "AIDGO"}))
+    assert answer.status != "0" or int(answer.fields["V"]) == 0
+
+
+def test_a_bare_key_in_handle_aid_cancels_the_wire_handler() -> None:
+    from lucille.mock.runtime.broker import BrokerRequest
+    from lucille.mock.runtime.cics_wire import CicsJournal, CicsTask
+
+    task = CicsTask(_session(), "prog", CicsJournal())
+    task.handle(
+        BrokerRequest(1, "CICS", "HANDLE", {"LINE": "5", "AID": "1", "PF5@": "LBL"})
+    )
+    assert "PF5" in task._aid_handlers
+    task.handle(
+        BrokerRequest(2, "CICS", "HANDLE", {"LINE": "6", "AID": "1", "PF5": "1"})
+    )
+    assert "PF5" not in task._aid_handlers
+
+
+def test_dataonly_paints_the_whole_field_with_blanks_after_the_text() -> None:
+    session = _session()
+    session.execute_command("SEND MAP", {"MAP": "SIGN", "MAPSET": "SET1", "ERASE": "1"})
+    dataonly = {"MAP": "MENU", "MAPSET": "SET1", "DATAONLY": "1"}
+    session.execute_command("SEND MAP", {**dataonly, "NOTEO": "HELLOWORLD"})
+    assert session.screens[-1].grid[4][:10] == "HELLOWORLD"
+    session.execute_command("SEND MAP", {**dataonly, "NOTEO": "HI"})
+    assert session.screens[-1].grid[4][:11] == "HI         "

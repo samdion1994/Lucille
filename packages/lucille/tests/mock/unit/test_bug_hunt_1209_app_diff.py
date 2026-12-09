@@ -27,13 +27,20 @@ def test_the_app_folder_is_left_out_only_when_it_holds_nothing_else(
     (app / "inputs").mkdir(parents=True)
     (app / "expected").mkdir()
     (app / "app.toml").write_text("")
+    (app / "probes").mkdir()
+    (app / "probes" / "P1.INDD").write_text("REC")
     found = _app_folders(root, app / "inputs", app / "expected")
     assert app in found
     (app / "jcl").mkdir()
     (app / "jcl" / "JOB1.jcl").write_text(JCL)
     found = _app_folders(root, app / "inputs", app / "expected")
     assert app not in found
-    assert {p.resolve() for p in found} == {app / "inputs", app / "expected"}
+    # the probes `write_probes` puts beside the inputs are never app code
+    assert {p.resolve() for p in found} == {
+        app / "inputs",
+        app / "expected",
+        app / "probes",
+    }
 
 
 def test_app_diff_with_no_step_run_is_a_problem(
@@ -60,3 +67,22 @@ def test_an_unknown_order_job_is_a_usage_error(tmp_path: Path) -> None:
     (tmp_path / "jcl" / "RUNP2.jcl").write_text(RUNP2)
     with pytest.raises(app_diff.OrderError, match="NOPE"):
         app_diff._reached_job_files(tmp_path, tmp_path / "inputs", [], ["NOPE"])
+
+
+def test_an_unknown_order_job_is_a_usage_error_with_all_jobs(tmp_path: Path) -> None:
+    top = tmp_path / "work"
+    (top / "jcl").mkdir(parents=True)
+    (top / "jcl" / "RUNP2.jcl").write_text(RUNP2)
+    result = app_diff.AppDiff(root=top, base="HEAD")
+    run = app_diff._Run(result, top, tmp_path / "scratch", None, None)
+    with pytest.raises(app_diff.OrderError, match="NOPE"):
+        app_diff._map_new_tree(run, None, ["NOPE"], True)
+
+
+def test_nothing_ran_names_the_real_reason() -> None:
+    bypassed = app_diff._nothing_ran(["bypassed", "bypassed"])
+    assert "bypassed" in bypassed and "toolchain" not in bypassed
+    gaps = app_diff._nothing_ran(
+        ["failed"], ["in both runs: STEP1: PROC MISSING not found"]
+    )
+    assert "PROC MISSING not found" in gaps and "--json" in gaps

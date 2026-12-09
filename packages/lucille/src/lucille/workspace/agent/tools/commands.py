@@ -394,7 +394,7 @@ def _check_indirect_paths(args: list[str], root: Path) -> None:
     wildcard) matches, through links too. Refused when one leaves *root*."""
     for index, arg in enumerate(args):
         name, _, inline = arg.partition("=")
-        if name in _LIST_OPTIONS:
+        if _is_list_option(name):
             value = inline or (args[index + 1] if index + 1 < len(args) else "")
             listed = root / value
             if value and value != "-" and listed.is_file():
@@ -409,12 +409,38 @@ def _check_indirect_paths(args: list[str], root: Path) -> None:
             _check_glob(pattern, root)
 
 
+def _rooted_ask(argv: list[str], path: str) -> list[str]:
+    """*argv* with ``--root .`` when it is ``ask`` naming no root: ``lu
+    ask`` alone looks for a checkout in the folders above, and the tool
+    stays inside the workspace root (as the typed ``ask`` tool does)."""
+    if path != "ask" or not argv or argv[0] != "ask":
+        return argv
+    head = _before_double_dash(argv)
+    if any(a == "--root" or a.startswith("--root=") for a in head):
+        return argv
+    return [argv[0], "--root", ".", *argv[1:]]
+
+
+def _is_list_option(name: str) -> bool:
+    """Whether *name* is a list option or a prefix argparse takes for one
+    (``--files`` is ``--files-from``: abbreviations are allowed)."""
+    return (
+        len(name) > 2
+        and name.startswith("--")
+        and any(option.startswith(name) for option in _LIST_OPTIONS)
+    )
+
+
 def _check_glob(pattern: str, root: Path) -> None:
     try:
         matches = root.glob(pattern)
         for count, match in enumerate(matches):
             if count >= _GLOB_CHECKS:
-                break
+                # every match the command would read must be checked
+                raise ToolError(
+                    f"{pattern!r} matches more than {_GLOB_CHECKS} paths; "
+                    "narrow the pattern"
+                )
             if not match.resolve().is_relative_to(root.resolve()):
                 raise ToolError(
                     f"{pattern!r} matches {match.relative_to(root)}, which leads "
@@ -504,6 +530,7 @@ class CommandTools(MaintenanceTools):
     ) -> dict[str, Any]:
         timeout = COMMAND_TIMEOUT if timeout_seconds is None else timeout_seconds
         timeout = max(1, min(int(timeout), MAX_TIMEOUT))
+        argv = _rooted_ask(argv, path)
         status, out, err = self._run_child(
             argv, [], module="lucille", timeout=timeout, read_only=read_only
         )

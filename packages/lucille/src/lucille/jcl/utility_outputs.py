@@ -97,6 +97,43 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     return {}
 
 
+#: DFSORT control statement operations, so one coded in column 1 reads as
+#: the operation (``parse_control_statements``).
+_DFSORT_OPERATIONS = frozenset(
+    {
+        "ALTSEQ",
+        "DEBUG",
+        "END",
+        "INCLUDE",
+        "INREC",
+        "JOINKEYS",
+        "JOIN",
+        "MERGE",
+        "MODS",
+        "OMIT",
+        "OPTION",
+        "OUTFIL",
+        "OUTREC",
+        "RECORD",
+        "REFORMAT",
+        "SORT",
+        "SUM",
+    }
+)
+
+
+def _outfil_operands(text: str) -> str:
+    """The operand fields of *text*'s ``OUTFIL`` statements, one a line:
+    remarks after the operands, comment statements and quoted literals
+    are left out (a ``FNAMES=`` in a remark names no output)."""
+    from .program_profiles._control import parse_control_statements
+
+    statements = parse_control_statements(
+        _blank_literals_and_comments(text), _DFSORT_OPERATIONS
+    )
+    return "\n".join(s.operands for s in statements if s.operation == "OUTFIL")
+
+
 def _tool_using_outputs(step: Any) -> set[str]:
     """The DDs the ``OUTFIL`` statements of each ICETOOL operator's
     ``USING(xxxx)`` DD ``xxxxCNTL`` write: ``FNAMES=dd`` and ``FILES=nn``
@@ -106,8 +143,7 @@ def _tool_using_outputs(step: Any) -> set[str]:
     tool = _blank_literals_and_comments(_concatenated_inline_data(step, "TOOLIN") or "")
     found: set[str] = set()
     for prefix in {m.group(1).upper() for m in _TOOL_USING.finditer(tool)}:
-        text = _concatenated_inline_data(step, f"{prefix}CNTL") or ""
-        text = _blank_literals_and_comments(text)
+        text = _outfil_operands(_concatenated_inline_data(step, f"{prefix}CNTL") or "")
         for match in _OUTFIL_FNAMES.finditer(text):
             found.update(n.upper() for n in _DDNAME.findall(match.group(1)))
         for match in _OUTFIL_FILES.finditer(text):

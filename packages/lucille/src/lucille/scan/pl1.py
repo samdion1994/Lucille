@@ -194,20 +194,45 @@ _FILE_READS = frozenset({"READ", "GET"})
 _STANDARD_FILES = frozenset({"SYSPRINT", "SYSIN"})
 
 
-_INIT = re.compile(
-    r"\b(?:DCL|DECLARE)\s+([A-Z@#$_][A-Z0-9@#$_]*)\b[^;]*?"
-    r"\bINIT(?:IAL)?\s*\(\s*'([^']*)'\s*\)",
-    re.IGNORECASE,
-)
+_DECLARE = re.compile(r"\b(?:DCL|DECLARE)\b([^;]*);", re.IGNORECASE)
+_ITEM_NAME = re.compile(r"^\s*(?:\d+\s+)?([A-Z@#$_][A-Z0-9@#$_]*)\b", re.IGNORECASE)
+_ITEM_INIT = re.compile(r"\bINIT(?:IAL)?\s*\(\s*'([^']*)'\s*\)", re.IGNORECASE)
+
+
+def _declaration_items(body: str) -> list[str]:
+    """The items of one ``DCL`` statement's *body*, split at the commas
+    outside parentheses and quotes (``A CHAR(3), B CHAR(4) INIT('X')``)."""
+    items: list[str] = []
+    depth, start, quote = 0, 0, ""
+    for i, char in enumerate(body):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        elif char == "," and depth == 0:
+            items.append(body[start:i])
+            start = i + 1
+    items.append(body[start:])
+    return items
 
 
 def _initial_values(code: str) -> dict[str, list[str]]:
-    """``DCL name ... INIT('value')`` -> the value, by name."""
+    """``DCL name ... INIT('value')`` -> the value, by name: each item of a
+    declaration keeps its own initial value (a later item's is never the
+    first's); an item whose name cannot be read gives none."""
     found: dict[str, list[str]] = {}
-    for match in _INIT.finditer(code):
-        value = match.group(2).strip().upper()
-        if value:
-            found.setdefault(match.group(1).upper(), []).append(value)
+    for statement in _DECLARE.finditer(code):
+        for item in _declaration_items(statement.group(1)):
+            name, init = _ITEM_NAME.match(item), _ITEM_INIT.search(item)
+            if name is None or init is None:
+                continue
+            value = init.group(1).strip().upper()
+            if value:
+                found.setdefault(name.group(1).upper(), []).append(value)
     return found
 
 
@@ -359,7 +384,8 @@ _EXPORTS = re.compile(r"\bEXPORTS\s*\(([^)]*)\)", re.IGNORECASE)
 def _package_exports(code: str, ast: Any) -> list[str]:
     """The procedures a ``PACKAGE`` exports: those its EXPORTS lists, or
     every procedure for ``EXPORTS(*)`` or none (the default exports all)."""
-    match = _PACKAGE.search(code)
+    # a commented-out PACKAGE statement exports nothing
+    match = _PACKAGE.search(_blank(code, strings=False))
     if match is None:
         return []
     procedures = [

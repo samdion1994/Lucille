@@ -581,3 +581,5 @@ its operator. `tests/cobol/regression/test_currency_sign_picture_symbol.py`.
 * [parser.md](parser.md) — consumes `list[Token]` via `TokenStream`
 * [ast-models.md](ast-models.md) — `PictureClause` (currency symbols, DECIMAL-POINT IS COMMA)
 * [history](history/lexer.md) — archived dated notes (accelerator bugs, keyword sweeps, audit findings)
+
+CodeRabbit on PR 140 (2026-12-09): Declared-verb retyping (a data item named like a statement verb, e.g. COMMIT) is scoped to each program unit: the token stream is split at IDENTIFICATION DIVISION and `_retype_declared_in(begin, end)` runs per unit.

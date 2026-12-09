@@ -162,3 +162,36 @@ def test_duplicated_vcon() -> None:
 def test_continued_comment_is_not_code() -> None:
     # 11
     assert ("calls", "FAKEPGM") not in _kinds(_extract("10-small/CMT.asm"))
+
+
+def test_pli_init_stays_with_its_own_item() -> None:
+    """CodeRabbit on PR 140: in ``DCL A CHAR(8), B CHAR(8) INIT('X')`` the
+    value is B's, never A's."""
+    from lucille.scan.pl1 import _initial_values
+
+    assert _initial_values("DCL A CHAR(8), B CHAR(8) INIT('ONLSUB');") == {
+        "B": ["ONLSUB"]
+    }
+    nested = "DCL 1 REC, 2 C CHAR(4) INIT('ABCD'), 2 D FIXED BIN(31);"
+    assert _initial_values(nested) == {"C": ["ABCD"]}
+
+
+def test_pli_commented_package_exports_nothing() -> None:
+    from lucille.scan.pl1 import extract_program
+
+    text = (
+        " /*\n PKG: PACKAGE EXPORTS(GHOST);\n */\n P1: PROC OPTIONS(MAIN);\n END P1;\n"
+    )
+    assert "GHOST" not in extract_program(text, "P1.pli", "P1").names
+
+
+def test_asm_exec_cics_in_a_remark_is_no_command() -> None:
+    """CodeRabbit on PR 140: only a statement whose operation is EXEC is an
+    EXEC CICS command."""
+    lines = [
+        ("         LA    1,X      EXEC CICS READ FILE('GHOST')", 1),
+        ("         EXEC  CICS READ FILE('ACCTF') INTO(A) RIDFLD(K)", 2),
+    ]
+    rows = {(c.type, c.target_name) for c in asm.cics_rows(lines, "P")}
+    assert ("reads_file", "ACCTF") in rows
+    assert all(name != "GHOST" for _, name in rows)
