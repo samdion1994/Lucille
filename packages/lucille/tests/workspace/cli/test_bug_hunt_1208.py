@@ -202,6 +202,18 @@ def test_ask_takes_a_bare_table_name_without_an_underscore(shop: Path) -> None:
     assert agent._dataset_plan("Who reads ORDERS?", checkout) == []
 
 
+def test_a_three_part_name_without_an_underscore_counts_too(shop: Path) -> None:
+    # review of PR 138: LOC.APP.ORDERS was left out of the candidates, so
+    # APP.ORDERS was picked although the short name is ambiguous
+    checkout = _checkout(shop)
+    checkout.dotted |= {"LOC.APP.ORDERS"}
+    assert agent._dataset_plan("Who reads ORDERS?", checkout) == [
+        ["dataset-users", "LOC.APP.ORDERS", "--root", ".", "--format", "text"]
+    ]
+    checkout.dotted |= {"APP.ORDERS"}
+    assert agent._dataset_plan("Who reads ORDERS?", checkout) == []
+
+
 def test_a_shown_command_keeps_two_spaces_inside_a_quoted_path() -> None:
     shown = agent.shown(["--config", "my  config.toml", "data-items", "A.cbl"])
     assert "'my  config.toml'" in shown
