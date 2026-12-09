@@ -557,6 +557,8 @@ def expand_condition_values(
     raw_values: list[str],
     width: int | None = None,
     kinds: list[str | None] | None = None,
+    *,
+    scale: int = 0,
 ) -> list[str]:
     """Expand one condition name's raw VALUE literals, THRU ranges included.
 
@@ -573,6 +575,8 @@ def expand_condition_values(
 
     *kinds* is the condition's ``value_kinds``: the parser drops a quoted
     literal's delimiters, so a ``"string"`` kind is what says it was text.
+    *scale* is the field's decimal places: ``0 THRU 1`` on ``PIC V999``
+    holds every thousandth between, not only its integer end points.
     """
     values: list[str] = []
     previous: str | None = None
@@ -600,7 +604,9 @@ def expand_condition_values(
             quoted = text_at[index]
             continue
         end = _range_end(match.group(1), width)
-        values.extend(_range_values(previous, end, text=quoted or text_at[index]))
+        values.extend(
+            _range_values(previous, end, text=quoted or text_at[index], scale=scale)
+        )
         previous = end
         quoted = text_at[index]
     # Preserve first-seen order while removing duplicates.
@@ -616,9 +622,12 @@ def _range_end(raw: str, width: int | None) -> str:
     return _strip_literal_quotes(raw)
 
 
-def _range_values(start: str | None, end: str, *, text: bool) -> list[str]:
+def _range_values(
+    start: str | None, end: str, *, text: bool, scale: int = 0
+) -> list[str]:
     """The values a ``start THRU end`` range adds (*start* was already
-    added): end point first, then the values inside."""
+    added): end point first, then the values inside. *scale*: the field's
+    decimal places (an integer range on a decimal field steps by them)."""
     if isinstance(end, LiteralCell):
         # a hex range keeps its bytes (X'4141' THRU X'4144' is no text) and
         # gives its end points only, as before: the bytes inside are not
@@ -627,21 +636,22 @@ def _range_values(start: str | None, end: str, *, text: bool) -> list[str]:
     if (
         start is not None
         and not text
+        and scale <= 0
         and _INTEGER_LITERAL_RE.match(start)
         and _INTEGER_LITERAL_RE.match(end)
     ):
-        low, high = int(start), int(end)
-        if low > high:
-            low, high = high, low
-        # Cap the expansion: the point is a representative domain,
-        # not an exhaustive enumeration of a six-digit range.
-        high = min(high, low + _MAX_RANGE_EXPANSION)
-        # Emit the closed interval, both endpoints included. Iterating
-        # from ``low`` rather than from ``start`` is what makes a
-        # descending ``VALUE 4 THRU 2`` yield 2 as well as 3 and 4;
-        # the dedup drops the repeated endpoint that ``start`` already
-        # contributed.
-        return [str(value) for value in range(low, high + 1)]
+        return _integer_range(int(start), int(end))
+    if (
+        start is not None
+        and not text
+        and scale > 0
+        and _DECIMAL_LITERAL_RE.match(start)
+        and _DECIMAL_LITERAL_RE.match(end)
+    ):
+        # the field's own decimal places set the step
+        quantum = Decimal(1).scaleb(-scale)
+        low, high = (Decimal(v).quantize(quantum) for v in (start, end))
+        return [str(high), *_inner_decimals(low, high)]
     if not end:
         return []
     # endpoints first: the ones a boundary test wants
@@ -692,6 +702,26 @@ def _inner_range_values(start: str, end: str, *, text: bool = False) -> list[str
     return [start[:-1] + chr(code) for code in range(ord(first) + 1, ord(last))]
 
 
+def _integer_range(low: int, high: int) -> list[str]:
+    """The closed interval *low* to *high* (either order), both end points
+    included; past the expansion cap, evenly spaced values between them, so
+    the upper end point, the one a boundary test wants, still appears.
+    Iterating from the lower end is what makes a descending ``VALUE 4 THRU
+    2`` yield 2 as well as 3 and 4; the dedup drops the repeated end point
+    that the range's start already contributed."""
+    if low > high:
+        low, high = high, low
+    if high - low <= _MAX_RANGE_EXPANSION:
+        return [str(value) for value in range(low, high + 1)]
+    span = high - low
+    picked = {
+        low + span * n // _MAX_RANGE_EXPANSION for n in range(_MAX_RANGE_EXPANSION + 1)
+    }
+    if low < 0 < high:
+        picked.add(0)
+    return [str(value) for value in sorted(picked)]
+
+
 def _inner_decimals(low: Decimal, high: Decimal) -> list[str]:
     if low > high:
         low, high = high, low
@@ -707,13 +737,21 @@ def _inner_decimals(low: Decimal, high: Decimal) -> list[str]:
         count = int((high - low) / step) - 1
         if count <= 0:
             return []
-        if count > _MAX_RANGE_EXPANSION:
-            step = ((high - low) / (_MAX_RANGE_EXPANSION + 1)).quantize(step)
-            count = _MAX_RANGE_EXPANSION
-            if step <= 0:
-                return []
         quantum = Decimal(1).scaleb(-places)
-        inside = [low + step * n for n in range(1, count + 1)]
+        if count > _MAX_RANGE_EXPANSION:
+            # evenly spaced points of the range's own grid (a rounded-up
+            # step skipped every other value, 0 among them)
+            total = count + 1
+            indexes = {
+                total * n // (_MAX_RANGE_EXPANSION + 1)
+                for n in range(1, _MAX_RANGE_EXPANSION + 1)
+            }
+            inside = [low + step * n for n in sorted(indexes)]
+            if low < 0 < high:
+                inside.append(Decimal(0))
+                inside.sort()
+        else:
+            inside = [low + step * n for n in range(1, count + 1)]
         return [str(value.quantize(quantum)) for value in inside if low < value < high]
 
 
@@ -919,10 +957,15 @@ def _condition_values(item: CobolDataItem) -> list[str]:
     values: list[str] = []
     picture = item.picture_clause
     width = picture.size if picture is not None and picture.size else 0
+    scale = (picture.decimal_digits or 0) if picture is not None else 0
     for child in item.children:
         if not isinstance(child, ConditionNameItem):
             continue
-        values.extend(expand_condition_values(child.values, width, child.value_kinds))
+        values.extend(
+            expand_condition_values(
+                child.values, width, child.value_kinds, scale=max(scale, 0)
+            )
+        )
     # Preserve first-seen order while removing duplicates.
     return _dedup_values(values)
 

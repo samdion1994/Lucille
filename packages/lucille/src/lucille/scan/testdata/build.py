@@ -130,12 +130,31 @@ def _spans(specs: list[Any]) -> list[tuple[int, int]]:
     return out
 
 
+def _record_item(records: list[Any], name: str) -> Any:
+    """The 01 *name* of *records*, or the group a dotted *name* paths to
+    within one (a group at the start of a record, read INTO)."""
+    first, *rest = name.split(".")
+    item = next((r for r in records if str(r.name).upper() == first), None)
+    for part in rest:
+        if item is None:
+            return None
+        item = next(
+            (
+                c
+                for c in getattr(item, "children", [])
+                if str(getattr(c, "name", "")).upper() == part
+            ),
+            None,
+        )
+    return item
+
+
 def generate(layout: Layout, root: Path, rows: int, seed: int) -> Table:
     """*rows* records of *layout*'s record; raises :class:`MockDataError`
     when the record cannot be read or is not fixed length."""
     dirs = [str(root / d) for d in layout.dirs]
     records = program_records(root / layout.path, dirs)
-    record = next((r for r in records if str(r.name).upper() == layout.record), None)
+    record = _record_item(records, layout.record)
     if record is None:
         raise MockDataError(f"{layout.program} has no record {layout.record}")
     options = cobol_api.DataGeneratorOptions(rows=rows, seed=seed).for_record_image()
@@ -165,7 +184,47 @@ def _encode(
             lrecl - size
         )
         images = [image + pad for image in images]
+        images = _padding_keys(images, table, charset)
     return images
+
+
+def _key_misfit(layout: Layout, table: Table) -> str | None:
+    """Why no generated record of *table* can hold *layout*'s key, if none
+    can. A key past the end of a record read INTO a shorter area lies in
+    the padding, which :func:`_encode` fills with a key per record."""
+    if layout.key is None:
+        return None
+    start, end = layout.key[0], sum(layout.key)
+    if end <= table.length:
+        return None
+    if start >= table.length and end <= layout.lrecl:
+        return None
+    if start < table.length:
+        return (
+            f"{layout.record} ends at byte {table.length}, inside the key at "
+            f"bytes {start + 1}..{end}: no generated record holds a whole key"
+        )
+    return (
+        f"{layout.record} generates {table.length} bytes and the file's record "
+        f"is {layout.lrecl}, too short for the key at bytes {start + 1}..{end}"
+    )
+
+
+def _padding_keys(
+    images: list[bytes], table: Table, charset: cobol_api.Charset
+) -> list[bytes]:
+    """*images* with a key of its own in each record's padding, when the
+    key lies past the generated record (a shorter area read INTO)."""
+    key = table.layout.key
+    if key is None or key[0] < table.length:
+        return images
+    start, length = key
+    codec = "cp037" if charset is cobol_api.Charset.EBCDIC else "latin-1"
+    out = []
+    for number, image in enumerate(images, 1):
+        value = str(number).zfill(length)[-length:].encode(codec)
+        out.append(image[:start] + value + image[start + length :])
+    return out
 
 
 def finish(table: Table, charset: cobol_api.Charset = cobol_api.Charset.EBCDIC) -> None:
@@ -555,17 +614,11 @@ def build(
         except MockDataError as exc:
             plan.skipped.append((layout.dataset, str(exc)))
             continue
-        if layout.key is not None and sum(layout.key) > table.length:
+        reason = _key_misfit(layout, table)
+        if reason is not None:
             # Every key slice would be short or empty, and `finish` would
             # keep one record for all of them.
-            plan.skipped.append(
-                (
-                    layout.dataset,
-                    f"{layout.record} now generates {table.length} bytes, too "
-                    f"short for the key the scan recorded at bytes "
-                    f"{layout.key[0] + 1}..{sum(layout.key)}; scan again",
-                )
-            )
+            plan.skipped.append((layout.dataset, reason))
             continue
         result.notes.extend(_layout_notes(layout.dataset, table))
         if table.length != layout.length:

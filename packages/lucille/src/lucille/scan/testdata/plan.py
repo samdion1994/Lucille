@@ -153,10 +153,18 @@ class _Program:
     files: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: COBOL file name -> the 01 records under its FD.
     fd_records: dict[str, set[str]] = field(default_factory=dict)
-    #: COBOL file name -> the records it is READ INTO.
+    #: COBOL file name -> the records it is READ INTO (or the group at the
+    #: start of one: ``READ F INTO WS-IN``, WS-IN a 05 at offset 0).
     into: dict[str, set[str]] = field(default_factory=dict)
+    #: COBOL file name -> the fields its READ INTO flows reach.
+    into_fields: dict[str, set[str]] = field(default_factory=dict)
     #: Qualified names other items redefine.
     redefined: set[str] = field(default_factory=set)
+    #: Qualified name -> the items redefining it (exact or partly).
+    redefiners: dict[str, set[str]] = field(default_factory=dict)
+    #: Records whose fields a statement other than READ, WRITE or REDEFINES
+    #: names: the records the program uses.
+    used: set[str] = field(default_factory=set)
     #: Qualified name -> the items over exactly its bytes in another record
     #: (an ``01`` that REDEFINES another; the scan's exact REDEFINES flows).
     overlays: dict[str, set[str]] = field(default_factory=dict)
@@ -216,7 +224,12 @@ class _Program:
             (r for r in self.into.get(fd, ()) if 0 < self.record_length(r) < full),
             key=lambda r: (-self.named_fields(r), -self.record_length(r), r),
         )
-        described = [r for r in own if self.block(fd, r) is None]
+        # of the records that describe the data, one the program uses (a
+        # header 01 beside the detail 01 the program ADDs from) first
+        described = sorted(
+            (r for r in own if self.block(fd, r) is None),
+            key=lambda r: (r not in self.used, -self.record_length(r), r),
+        )
         best = (
             sorted(held, key=lambda r: (-self.named_fields(r), r))
             + described
@@ -226,11 +239,46 @@ class _Program:
         return best[0] if best else None
 
     def named_fields(self, record: str) -> int:
+        """Named elementary fields of *record* (an 01, or a group's path)."""
+        inside = record + "."
         return sum(
             1
-            for item in self.items.values()
-            if item.record == record and not item.is_group and item.name != "FILLER"
+            for qualified, item in self.items.items()
+            if (
+                item.record == record
+                if "." not in record
+                else qualified.startswith(inside)
+            )
+            and not item.is_group
+            and item.name != "FILLER"
         )
+
+    def add_into_parts(self) -> None:
+        """A READ INTO a group at the start of a longer record (``READ F
+        INTO WS-IN``, WS-IN the first 05 of WS-AREA): the group is a record
+        of the file. A group at any other offset puts each field elsewhere
+        than in the file, so it stays out."""
+        for fd, targets in self.into_fields.items():
+            parts = [t.split(".") for t in targets]
+            common: list[str] = []
+            for names in zip(*parts, strict=False):
+                if len(set(names)) != 1:
+                    break
+                common.append(names[0])
+            while common and not getattr(
+                self.items.get(".".join(common)), "is_group", False
+            ):
+                common.pop()
+            group = ".".join(common)
+            item = self.items.get(group)
+            if (
+                len(common) > 1
+                and item is not None
+                and item.is_group
+                and item.offset == 0
+                and 0 < item.length <= self.fd_length(fd)
+            ):
+                self.into.setdefault(fd, set()).add(group)
 
     def block(self, fd: str, record: str) -> str | None:
         """Why *record* does not say what *fd*'s data is: more than half of
@@ -242,7 +290,7 @@ class _Program:
         for qualified, item in self.items.items():
             named = item.record == record and item.name != "FILLER"
             wide = 2 * item.length > self.record_length(record)
-            redefined = qualified in self.redefined
+            redefined = self._redefined_elsewhere(fd, qualified)
             # A file's own record with a long field of its own (a code and
             # its description) is a layout; one whose long field is named
             # as a block (FD-ACCT-DATA), or is its only field, holds a
@@ -272,6 +320,18 @@ class _Program:
                     f"{item.length} of {self.record_length(record)} bytes) {what}"
                 )
         return None
+
+    def _redefined_elsewhere(self, fd: str, qualified: str) -> bool:
+        """Whether an item outside *fd*'s own records redefines *qualified*:
+        the 01s under one FD share their bytes (the scan stores them as
+        REDEFINES of each other), which says nothing about a block."""
+        if qualified not in self.redefined:
+            return False
+        own = self.fd_records.get(fd, set())
+        by = self.redefiners.get(qualified, set())
+        return not by or any(
+            self.items[o].record not in own for o in by if o in self.items
+        )
 
     def key(self, fd: str) -> tuple[int, int] | None:
         """``(offset, length)`` of *fd*'s RECORD KEY in its record, when the
@@ -348,6 +408,7 @@ def _load_programs(con: sqlite3.Connection) -> dict[int, _Program]:
         _load_items(con, program)
         _load_files(con, program)
         _load_flows(con, program)
+        program.add_into_parts()
         _resolve_cics(program)
     return programs
 
@@ -533,9 +594,14 @@ def _load_flows(con: sqlite3.Connection, program: _Program) -> None:
     for _, source, _, target, statement, paragraph, exact in flows:
         if statement == "REDEFINES":
             program.redefined.add(source)
+            program.redefiners.setdefault(source, set()).add(target)
             if exact and source in program.items and target in program.items:
                 program.overlays.setdefault(source, set()).add(target)
         elif source in program.items and target in program.items:
+            if statement not in ("READ", "WRITE", "REWRITE", "READ INTO"):
+                program.used.update(
+                    (program.items[source].record, program.items[target].record)
+                )
             _load_move(
                 program, source, target, statement, (paragraph or "") if exact else None
             )
@@ -546,14 +612,11 @@ def _load_move(
 ) -> None:
     if statement == "READ INTO":
         into = program.items[target]
-        if into.offset != program.items[source].offset:
-            # READ INTO a part of a record (a 05 under WS-REC): each field
-            # lands at an offset of that record other than its own in the
-            # file, so the record is no layout of the file; left out until
-            # generation can place a part
-            return
         for fd, records in program.fd_records.items():
-            if program.items[source].record in records:
+            if program.items[source].record not in records:
+                continue
+            program.into_fields.setdefault(fd, set()).add(target)
+            if into.offset == program.items[source].offset:
                 program.into.setdefault(fd, set()).add(into.record)
     elif statement == "MOVE":
         program.onward.setdefault(source, set()).add(target)
@@ -881,13 +944,14 @@ def _record_book(
     program copies that declares it, when the program's own source does not
     (an unreadable source, no such copybook or several give None)."""
     own = _text(plan, layout.path, texts)
-    if own is None or _declares_record(own, layout.record):
+    record = layout.record.split(".")[0]  # a group read INTO: its 01
+    if own is None or _declares_record(own, record):
         return None
     books = [
         book
         for book in plan.copybooks.get(layout.path, [])
         if (text := _text(plan, book, texts)) is not None
-        and _declares_record(text, layout.record)
+        and _declares_record(text, record)
     ]
     # two books declaring it (one COPY in an inactive >>IF branch, say):
     # which one the program uses is not known, so it shares with nobody

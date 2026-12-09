@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+from dataclasses import replace
 
 from lucille.core.source_io import read_source
 
@@ -29,7 +30,7 @@ from ...layout.fields import (
 )
 from ...layout.options import DataGeneratorOptions
 from ...layout.values import ValueFactory
-from ...models.data_items import CobolDataItem
+from ...models.data_items import CobolDataItem, ConditionNameItem
 from .dataset import GeneratedDataset
 from .encoding import record_length
 from .views import RecordView, build_record_views
@@ -247,9 +248,18 @@ class CopybookDataGenerator:
                 record.
         """
         auto_note = None
+        self._selector: tuple[str, list[str]] | None = None
         if view is None:
             view, auto_note = self._numeric_overlay(record)
         fields = self._fields_for(record, view)
+        if self._selector is not None:
+            name, values = self._selector
+            fields = [
+                replace(spec, condition_values=list(values))
+                if spec.name.upper() == name and self.options.use_condition_values
+                else spec
+                for spec in fields
+            ]
         if not fields:
             raise CopybookLayoutError(
                 f"{record.name}: record has no generatable fields "
@@ -331,15 +341,48 @@ class CopybookDataGenerator:
             views = build_record_views(record, opts)
         except CopybookLayoutError:
             return None, None
-        for overlay in views.overlays:
-            if overlay.widens or overlay.offset_ambiguous or overlay.hidden_counters:
-                continue
-            if _numbers_over_text(views.base, overlay):
-                return overlay.name, (
-                    f"{record.name}: generated through {overlay.name} (REDEFINES "
-                    f"{overlay.redefines}), so its numeric fields hold valid data"
-                )
-        return None, None
+        usable = [
+            o
+            for o in views.overlays
+            if not (o.widens or o.offset_ambiguous or o.hidden_counters)
+            and _numbers_over_text(views.base, o)
+        ]
+        if not usable:
+            return None, None
+        overlay = usable[0]
+        note = (
+            f"{record.name}: generated through {overlay.name} (REDEFINES "
+            f"{overlay.redefines}), so its numeric fields hold valid data"
+        )
+        rivals = [o for o in usable[1:] if o.redefines == overlay.redefines]
+        if rivals:
+            note += self._record_type_note(record, overlay, rivals)
+        return overlay.name, note
+
+    def _record_type_note(
+        self, record: CobolDataItem, overlay: RecordView, rivals: list[RecordView]
+    ) -> str:
+        """Tie the record type to the view generated through: with another
+        numeric REDEFINES of the same bytes (BODY-A and BODY-C), the level-88
+        naming the chosen view (TYPE-AMT over AMT in BODY-A) is the only one
+        the type field is generated with (:attr:`_selector`), so no record
+        claims the other type over bytes that type cannot read."""
+        tied = _tied_condition(record, overlay)
+        others = ", ".join(r.name for r in rivals)
+        if tied is None or any(_tied_condition(record, r) is None for r in rivals):
+            return (
+                f"; {others} (another REDEFINES of {overlay.redefines}) reads "
+                "these bytes as invalid numbers: no record type field ties a "
+                "record to its view"
+            )
+        field, condition, values = tied
+        self._selector = (field, values)
+        shown = ", ".join(repr(v) for v in values)
+        return (
+            f"; every record is {field} {shown} ({condition}), the type "
+            f"{overlay.name} describes: records read through {others} are not "
+            "generated"
+        )
 
     def _check_view_options(self, record: CobolDataItem, chosen: RecordView) -> None:
         """A view is laid out as a record image: every OCCURS expanded and
@@ -533,6 +576,53 @@ def _has_nested_redefines(record: CobolDataItem) -> bool:
             return True
         stack.extend(c for c in item.children if isinstance(c, CobolDataItem))
     return False
+
+
+#: Name parts too common to tie a level-88 to a view (TYPE-AMT: AMT counts).
+_GENERIC_PARTS = frozenset({"TYPE", "REC", "RECORD", "CODE", "IS", "KIND", "BODY"})
+
+
+def _parts(name: str) -> set[str]:
+    return {p for p in name.upper().split("-") if p and p not in _GENERIC_PARTS}
+
+
+def _conditions(item: CobolDataItem) -> list[tuple[str, str, list[str]]]:
+    """Every level-88 under *item*: (field, condition name, values)."""
+    found: list[tuple[str, str, list[str]]] = []
+    for child in item.children:
+        if isinstance(child, ConditionNameItem):
+            values = [str(v).strip("'\" ") for v in getattr(child, "values", [])]
+            found.append((item.name.upper(), child.name.upper(), values))
+        elif isinstance(child, CobolDataItem):
+            found += _conditions(child)
+    return found
+
+
+def _tied_condition(
+    record: CobolDataItem, overlay: RecordView
+) -> tuple[str, str, list[str]] | None:
+    """The level-88 that names *overlay*: its name shares a part with the
+    overlay's own name or one of its fields (TYPE-AMT and AMT), or its
+    value is the overlay name's last part (BODY-A and 'A'). ``None`` when
+    no condition, or more than one field's, does."""
+    start, end = overlay.offset, overlay.overlay_end
+    inside = {
+        part
+        for p in overlay.fields
+        if start <= p.offset < end
+        for part in _parts(p.spec.name)
+    } | _parts(overlay.name.split(".")[-1])
+    last = overlay.name.split(".")[-1].upper().rsplit("-", 1)[-1]
+    hits = [
+        (field, name, values)
+        for field, name, values in _conditions(record)
+        if _parts(name) & inside or (len(values) == 1 and values[0].upper() == last)
+    ]
+    if not hits or len({h[0] for h in hits}) != 1:
+        return None
+    field = hits[0][0]
+    values = [v for h in hits for v in h[2]]
+    return field, " / ".join(h[1] for h in hits), values
 
 
 def _numbers_over_text(base: RecordView, overlay: RecordView) -> bool:

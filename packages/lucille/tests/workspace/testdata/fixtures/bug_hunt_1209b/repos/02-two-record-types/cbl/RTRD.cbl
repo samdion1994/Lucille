@@ -1,0 +1,23 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RTRD.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT RT-FILE ASSIGN TO RTIN.
+       DATA DIVISION.
+       FILE SECTION.
+       FD RT-FILE RECORDING MODE F.
+       COPY RTREC.
+       WORKING-STORAGE SECTION.
+       01 WS-TOT PIC S9(11)V99 COMP-3 VALUE 0.
+       PROCEDURE DIVISION.
+           OPEN INPUT RT-FILE
+           READ RT-FILE
+           IF TYPE-AMT
+              ADD AMT TO WS-TOT
+           END-IF
+           IF TYPE-CNT
+              ADD CNT TO WS-TOT
+           END-IF
+           CLOSE RT-FILE
+           GOBACK.

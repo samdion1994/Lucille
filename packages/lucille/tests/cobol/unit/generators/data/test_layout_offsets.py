@@ -657,7 +657,9 @@ class TestConditionRanges:
 
     def test_condition_values_is_unchanged(self):
         by_name, _ = self._report()
-        assert by_name["A-OK"]["condition_values"] == [str(n) for n in range(1, 66)]
+        # a range past the cap: evenly spaced, both end points kept (1209b)
+        values = by_name["A-OK"]["condition_values"]
+        assert len(values) == 65 and values[0] == "1" and values[-1] == "99999"
         assert by_name["A-SMALL"]["condition_values"] == ["1", "2", "3", "7"]
         # the end points first, then the letters inside (bug hunt 1209)
         assert by_name["B-ALPHA"]["condition_values"][:3] == ["A", "Z", "B"]
