@@ -1,0 +1,9 @@
+IMSA     CSECT
+         CALL  ASMTDLI,(GU,PCB,IOAREA,SSA1),VL
+         CALL  CBLTDLI,(GN,PCB,IOAREA,SSA2),VL
+         BR    14
+GU       DC    CL4'GU  '
+GN       DC    CL4'GN  '
+SSA1     DC    CL9'CUSTSEG '
+SSA2     DC    C'ACCTSEG (ACCTKEY =12345)'
+         END

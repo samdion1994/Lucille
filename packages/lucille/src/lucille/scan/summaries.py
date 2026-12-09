@@ -56,6 +56,9 @@ _LANGUAGES = {"cobol": "COBOL", "pl1": "PL/I", "asm": "assembler", "rexx": "REXX
 
 def _complexity_part(row: sqlite3.Row) -> tuple[float, list[str]]:
     if row["max_complexity"] is None:
+        if row["language"] != "cobol":
+            language = _LANGUAGES.get(row["language"], row["language"])
+            return 20.0, [f"complexity not measured for {language}"]
         return 20.0, ["could not be measured (" + row["parse_status"] + ")"]
     highest, total = row["max_complexity"], row["total_complexity"]
     part = 40 * (0.6 * min(1, highest / 40) + 0.4 * min(1, total / 400))
@@ -103,18 +106,20 @@ def _test_part(row: sqlite3.Row) -> tuple[float, list[str]]:
 
 
 def risk_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
-    """The ``risk`` rows: one per COBOL program."""
+    """The ``risk`` rows: one per COBOL, PL/I or assembler program (only
+    COBOL's complexity is measured; the others count reach and tests)."""
     con.row_factory = sqlite3.Row
     try:
         found = con.execute(
-            "SELECT f.id, f.parse_status, pm.max_complexity, pm.total_complexity,"
+            "SELECT f.id, f.language, f.parse_status, pm.max_complexity, pm.total_complexity,"
             " pm.worst_paragraph, pc.gotos, pc.alters, fm.blast_programs,"
             " fm.blast_entry_points, t.result, t.mutation_score"
             " FROM files f LEFT JOIN program_metrics pm ON pm.file_id = f.id"
             " LEFT JOIN program_code pc ON pc.file_id = f.id"
             " LEFT JOIN file_metrics fm ON fm.file_id = f.id"
             " LEFT JOIN test_status t ON t.file_id = f.id"
-            " WHERE f.language = 'cobol' AND f.kind = 'program' ORDER BY f.id"
+            " WHERE f.language IN ('cobol', 'pl1', 'asm') AND f.kind = 'program'"
+            " ORDER BY f.id"
         ).fetchall()
     finally:
         con.row_factory = None

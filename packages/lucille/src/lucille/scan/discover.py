@@ -132,6 +132,8 @@ def sniff(text: str) -> tuple[str, str] | None:
         return "rexx", "exec"
     if _COBOL_HEADER.search(text):
         return "cobol", "program"
+    if _asm_statements(text)[:1] == ["MACRO"]:
+        return "asm", "copybook"
     if _ASM_SECTION.search(text) or len(_ASM_OPS.findall(text)) >= 3:
         return "asm", "program"
     if _PLI_MAIN.search(text):
@@ -177,6 +179,56 @@ def _pl1_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
     return language, kind
 
 
+_ASM_PROGRAM_OPS = re.compile(
+    r"^\S*\s+(?:CSECT|RSECT|START|ENTRY|END)\b", re.IGNORECASE | re.MULTILINE
+)
+_ASM_MEMBER_OPS = frozenset({"DS", "DC", "EQU", "ORG", "DSECT", "SPACE", "EJECT"})
+
+
+def _asm_statements(text: str) -> list[str]:
+    """The operation of each assembler statement read (comments skipped)."""
+    ops = []
+    for line in split_source_lines(text)[:_SNIFF_LINES]:
+        if not line.strip() or line.startswith(("*", ".*")):
+            continue
+        words = line.split()
+        index = 0 if line[:1].isspace() else 1
+        if len(words) > index:
+            ops.append(words[index].upper())
+    return ops
+
+
+def asm_member_kind(text: str) -> str | None:
+    """``"copybook"`` when assembler *text* is a macro definition (its first
+    statement is MACRO) or a COPY member (only storage definitions, no
+    CSECT/START/END), else None. A MACLIB exported with ``.asm`` or no
+    suffix was filed as programs, its macros never expanded."""
+    ops = _asm_statements(text)
+    if not ops:
+        return None
+    if ops[0] == "MACRO":
+        return "copybook"
+    if _ASM_PROGRAM_OPS.search(text):
+        return None
+    return "copybook" if all(op in _ASM_MEMBER_OPS for op in ops) else None
+
+
+def _asm_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
+    """*language* and *kind* of an assembler member, told by its content."""
+    if language != "asm" or kind != "program":
+        return language, kind
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(SNIFF_BYTES)
+    except OSError:
+        return language, kind
+    if asm_member_kind(decode(head)) == "copybook" and (
+        len(head) < SNIFF_BYTES or _asm_statements(decode(head))[:1] == ["MACRO"]
+    ):
+        return "asm", "copybook"
+    return language, kind
+
+
 _PROGRAM_ID = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)
 
 
@@ -214,6 +266,7 @@ def discover(root: Path, *, sniff_extensionless: bool = True) -> list[Source]:
         suffix = path.suffix.lower()
         if suffix in table:
             language, kind = _cobol_kind(path, *_pl1_kind(path, *table[suffix]))
+            language, kind = _asm_kind(path, language, kind)
         elif suffix or not (found := _sniff_file(path)):
             continue
         else:

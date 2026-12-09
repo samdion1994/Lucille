@@ -19,6 +19,7 @@ from lucille.core.frontend import ParseResult as _FrontEndParseResult
 from lucille.core.source_io import read_source
 
 from ._margins import Margins, apply_margins, margins_notes
+from ._preprocess import apply_preprocessor
 from ._source_manager import extract_source_manager_includes
 from .lexer import Lexer, Token, TokenType
 from .models.ast_base import SourceLocation
@@ -166,6 +167,7 @@ class PL1Parser:
                 for margins_note in margins_notes(source):
                     self.add_note(margins_note)
             source = apply_margins(source, self.margins)
+            source = apply_preprocessor(source)
             lexer = Lexer(source, warn=False)
             tokens = lexer.tokenize()
             for problem in lexer.get_errors():

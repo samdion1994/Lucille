@@ -70,12 +70,17 @@ def _is_comment(line: str, language: str) -> bool:
         return line.startswith("//*")
     if language == "asm":
         return line.startswith(("*", ".*"))
+    if language == "pl1":
+        # a line holding only a comment (a multi-line comment's inner lines
+        # are counted as code: telling them needs the comment state)
+        stripped = line.strip()
+        return stripped.startswith("/*") and stripped.endswith("*/")
     return False
 
 
 def text_measures(text: str, size: int, language: str) -> dict[str, int]:
     """The size of a file of *size* bytes whose decoded text is *text*.
-    Comment lines are told apart for COBOL, JCL and assembler; elsewhere
+    Comment lines are told apart for COBOL, JCL, assembler and PL/I; elsewhere
     every line with text counts as code."""
     lines = split_source_lines(text)
     comments = sum(1 for line in lines if _is_comment(line, language))

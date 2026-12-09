@@ -195,9 +195,10 @@ def resolve_datasets(files: list[ScannedFile]) -> None:
     callers = _callers(files)
     names = {f.path: f.name for f in files}
     for f in files:
-        # PL/I file rows join the same way (the DD is the file's TITLE or
-        # name): a PL/I WRITE to a DISP=SHR dataset was stored as a read.
-        if f.language not in ("cobol", "pl1") or f.kind != "program":
+        # PL/I and assembler file rows join the same way (the DD is the
+        # file's TITLE or name, a DCB's DDNAME=): a WRITE to a DISP=SHR
+        # dataset was stored as a read.
+        if f.language not in ("cobol", "pl1", "asm") or f.kind != "program":
             continue
         seen: set[tuple[str, str, str, str, str, str, str]] = set()
         derived = []

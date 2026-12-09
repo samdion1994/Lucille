@@ -1,0 +1,4 @@
+         MACRO
+&L       MYMAC2 &EP
+&L       CALL  &EP
+         MEND

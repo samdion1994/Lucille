@@ -18,6 +18,7 @@ from . import (
     parse_pl1,
 )
 from ._margins import apply_margins
+from ._preprocess import apply_preprocessor
 from .models.schema import AST_JSON_SCHEMA, AST_SCHEMA_VERSION
 
 #: The suffixes a PL/I program is kept under on a PC checkout.
@@ -64,6 +65,7 @@ __all__ = [
     "AST_SCHEMA_VERSION",
     "LIMITS",
     "apply_margins",
+    "apply_preprocessor",
     "MEMBER_SUFFIXES",
     "SOURCE_SUFFIXES",
     "BatchResult",

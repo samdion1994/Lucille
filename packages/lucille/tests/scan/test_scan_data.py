@@ -305,7 +305,9 @@ def test_sql_procedure_dynamic_and_other_statements(db: sqlite3.Connection) -> N
     assert _one(_of(db, DP, "prepares_statement"))["target_name"] == "S1"
     assert _one(_of(db, DP, "executes_statement"))["target_name"] == "S1"
     other = {r["target_name"]: r for r in _of(db, DP, "executes_sql")}
-    assert sorted(other) == ["COMMIT", "LOCK"]
+    # LOCK TABLE names its table (second 2026-12-09 bug hunt)
+    assert sorted(other) == ["COMMIT"]
+    assert "EMP" in {r["target_name"] for r in _of(db, DP, "reads_table")}
     assert other["COMMIT"]["detail"]["operation"] == "CONTROL"
     connect = _one(_of(db, DP, "connects_to"))
     assert (connect["target_name"], connect["resolution"]) == ("DB2P", "external")
