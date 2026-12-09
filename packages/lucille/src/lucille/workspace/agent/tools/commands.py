@@ -502,8 +502,9 @@ def _check_walk(pattern: str, root: Path, deadline: float) -> None:
     take past *deadline*, counted before any match is waited for. The walk
     goes as deep as the pattern's parts reach (any depth under ``**``).
     Hidden folders below the pattern's literal start are left out, as
-    ``glob``'s wildcards leave them out; one the pattern names itself is
-    still walked."""
+    ``glob``'s wildcards leave them out, unless a part after it names a
+    hidden folder; the walk then takes every hidden folder, so it always
+    lists at least the folders the expansion lists."""
     # the walk starts at the pattern's folders before its first wildcard
     parts = Path(pattern).parts
     literal: list[str] = []
@@ -513,12 +514,17 @@ def _check_walk(pattern: str, root: Path, deadline: float) -> None:
         literal.append(part)
     rest = parts[len(literal) :]
     depth = None if "**" in rest else len(rest) - 1  # ** is a whole part
+    # a part naming a hidden folder (`*/.hidden/**`) makes glob enter hidden
+    # folders: walk them all then, so the walk still covers what glob lists
+    hidden = any(part.startswith(".") for part in rest)
     base = root.joinpath(*literal)  # an absolute pattern keeps its own start
     seen = 0
     for folder, dirs, _files in os.walk(base, followlinks=True):
         below = len(Path(folder).relative_to(base).parts)
         keep = depth is None or below < depth
-        dirs[:] = [name for name in dirs if keep and not name.startswith(".")]
+        dirs[:] = [
+            name for name in dirs if keep and (hidden or not name.startswith("."))
+        ]
         seen += 1
         _check_deadline(pattern, deadline)
         if seen > _GLOB_WALK:

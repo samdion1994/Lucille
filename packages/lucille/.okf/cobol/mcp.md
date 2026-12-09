@@ -673,3 +673,5 @@ CodeRabbit on PR 140, third review (2026-12-09): `run_command` also checks an ab
 CodeRabbit on PR 140, fourth review (2026-12-09): `run_command`'s `**` walk leaves out hidden folders below the pattern's literal start (as glob's `**` does); a hidden folder the pattern names is still walked. The glob checks of one command stop after `_GLOB_SECONDS`, and a `--files-from` list is checked on the bytes read (at most `_LIST_FILE_MAX` + 1). Known limit: the child expands the glob and reads the list again, so a link created between the check and the run is not seen.
 
 CodeRabbit on PR 140, fifth review (2026-12-09): every wildcard pattern is walked first (as deep as its parts reach, any depth under `**`), so the folder cap and time budget bound a pattern that matches nothing; all the patterns of one command share one `_GLOB_SECONDS` deadline (set in `_check_indirect_paths`).
+
+CodeRabbit on PR 140, sixth reply (2026-12-09): when a part after the literal start names a hidden folder (`*/.hidden/**`), the walk takes every hidden folder, so it always lists at least what glob lists.

@@ -487,3 +487,5 @@ CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests f
 CodeRabbit on PR 140, fourth review (2026-12-09): Fourth-review regression tests for run_command globs are in tests/workspace/cli/test_bug_hunt_1209.py.
 
 CodeRabbit on PR 140, fifth review (2026-12-09): regression tests for a glob matching nothing and for one shared glob budget per command are in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, sixth reply (2026-12-09): regression test for a named hidden folder after a wildcard is in tests/workspace/cli/test_bug_hunt_1209.py.

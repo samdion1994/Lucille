@@ -451,3 +451,18 @@ def test_the_patterns_of_one_command_share_one_budget(
     (tmp_path / "B.cob").write_text(PROGRAM)
     _tools(tmp_path).run_command(["cobol", "lint", "*.cbl", "*.cob"])
     assert len(seen) == 1
+
+
+def test_a_named_hidden_folder_after_a_wildcard_is_walked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (sixth reply): ``*/.hidden/**`` makes glob go
+    into ``.hidden``, so the bounded walk must count that tree too, even
+    when it holds no match."""
+    from lucille.workspace.agent.tools import commands
+
+    monkeypatch.setattr(commands, "_GLOB_WALK", 10)
+    for n in range(20):
+        (tmp_path / "src" / ".hidden" / f"d{n}").mkdir(parents=True)
+    with pytest.raises(ToolError, match="more than 10 folders"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "*/.hidden/**/*.none"])
