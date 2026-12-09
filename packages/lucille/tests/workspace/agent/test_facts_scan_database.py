@@ -502,3 +502,29 @@ def test_workspace_display_invalidates_changed_symlink(tmp_path: Path) -> None:
     link.unlink()
     link.symlink_to(new)
     assert ws.display(link) == "new.cpy"
+
+
+def test_a_linked_dot_lucille_is_not_written_through(
+    root: Path, tmp_path: Path
+) -> None:
+    from lucille.workspace.agent import scope_store
+
+    db = _filled(root, tmp_path)
+
+    class _Here:
+        scan_db = None
+
+    _Here.root = root  # type: ignore[attr-defined]
+    assert scope_store.open_for(_Here(), "key") is not None  # contained: used
+    away = tmp_path / "away"
+    away.mkdir()
+    db.rename(away / db.name)
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / ".lucille").symlink_to(away, target_is_directory=True)
+
+    class _Workspace:
+        root = checkout
+        scan_db = None
+
+    assert scope_store.open_for(_Workspace(), "key") is None

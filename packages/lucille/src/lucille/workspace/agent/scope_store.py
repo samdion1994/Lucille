@@ -764,6 +764,14 @@ def stored_graph_parts(
     }
 
 
+def _stays_under(path: Path, root: Path) -> bool:
+    """Whether *path*, its links followed, stays under *root*."""
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
 def open_for(workspace: Any, key: str) -> ScopeDatabase | None:
     """The scope tables of *workspace*'s scan database, or None when it has
     no scan database or one from before the tables as they are now."""
@@ -774,6 +782,9 @@ def open_for(workspace: Any, key: str) -> ScopeDatabase | None:
         else workdir.default_db(workspace.root, migrate=False)
     )
     if not path.is_file():
+        return None
+    if custom is None and not _stays_under(path, Path(workspace.root)):
+        # a linked .lucille (or database) would take the rows outside
         return None
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)

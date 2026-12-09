@@ -426,6 +426,12 @@ def map_scan_db(out: Path) -> Path:
         else beside / workdir.DIR / workdir.SCAN_DB_NAME
     )
     for checkout in (beside / workdir.SCAN_DB_NAME, other):
-        if checkout.is_file() and not checkout.is_symlink():
+        # neither the database nor its folder a link: a linked .lucille
+        # would read a database from outside the checkout
+        if (
+            checkout.is_file()
+            and not checkout.is_symlink()
+            and not checkout.parent.is_symlink()
+        ):
             return checkout
     return own

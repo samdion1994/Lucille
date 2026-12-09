@@ -404,10 +404,13 @@ class CommandTools(MaintenanceTools):
         if path in NOT_SERVED:
             raise ToolError(f"lu {path} is not offered here: it {NOT_SERVED[path]}")
         root = self.workspace.root
-        if not _resolves_under(workdir.path(root), root):
+        if not _resolves_under(workdir.path(root), root) or not _resolves_under(
+            workdir.path(root, workdir.SCAN_DB_NAME), root
+        ):
             # the commands write their database, map and pages there unasked
             raise ToolError(
-                f"{workdir.DIR} leads outside the workspace root; remove the link"
+                f"{workdir.DIR} (or the database in it) leads outside the "
+                "workspace root; remove the link"
             )
         for arg in args:
             if arg.startswith("--"):

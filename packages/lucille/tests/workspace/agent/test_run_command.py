@@ -341,6 +341,19 @@ class TestScanDatabaseTools:
             tools.run_write_command(["scan", "."])
         assert list(outside.iterdir()) == []
 
+    def test_any_command_is_refused_while_the_default_db_leads_out(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        # a real .lucille, the database in it a link: a scan would replace
+        # the file outside
+        outside = tmp_path.parent / f"{tmp_path.name}-target.db"
+        outside.write_bytes(b"keep")
+        (tmp_path / ".lucille").mkdir(exist_ok=True)
+        (tmp_path / ".lucille" / "lucille-connections.db").symlink_to(outside)
+        with pytest.raises(ToolError, match="leads outside the workspace root"):
+            tools.run_write_command(["scan", "."])
+        assert outside.read_bytes() == b"keep"
+
     def test_a_failure_is_a_tool_error(self, tools: CobolTools) -> None:
         with pytest.raises(ToolError, match="lu metrics failed"):
             tools.metrics(by="no-such-ranking")

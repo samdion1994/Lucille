@@ -285,6 +285,18 @@ def test_a_map_finds_the_checkout_database_in_either_layout(tmp_path: Path) -> N
     assert map_scan_db(new_map) == new_map / ".cache" / "scan.db"
 
 
+def test_a_map_does_not_follow_a_linked_dot_lucille(tmp_path: Path) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    repo, away = tmp_path / "repo", tmp_path / "away"
+    (repo / "floorplan").mkdir(parents=True)
+    away.mkdir()
+    (away / "lucille-connections.db").write_bytes(b"")
+    (repo / ".lucille").symlink_to(away, target_is_directory=True)
+    found = map_scan_db(repo / "floorplan")
+    assert found == repo / "floorplan" / ".cache" / "scan.db"
+
+
 def test_command_with_progress_and_db(
     repo: Path, db: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
