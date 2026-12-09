@@ -656,3 +656,5 @@ The third review round of PR 138 added float-mantissa and decimal-comma convert 
 CodeRabbit on PR 140 (2026-12-09): Regression tests for the CodeRabbit review of PR 140 are in tests/cobol/regression/test_copybook_case_fallback.py and tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py.
 
 CodeRabbit on PR 140, second review (2026-12-09): Second-review regression tests are in tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py (GLOBAL names in contained programs, quoted THRU never exhaustive, per-file lint copybook order).
+
+CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests are in tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py.

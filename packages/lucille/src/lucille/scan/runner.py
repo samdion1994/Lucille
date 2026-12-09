@@ -764,21 +764,25 @@ class _ExternalMembers:
     named like the library first; in each, its library subfolder before the
     folder itself, so ``COPY REC OF LIB`` also finds a plain ``REC.cpy``."""
 
-    def __init__(self, dirs: list[str]) -> None:
-        from lucille.cobol.api import COPYBOOK_SUFFIXES
+    #: The copybook extensions the expander tries, in its order
+    #: (``CopybookSearchPath.extensions``; ``.cbl``/``.cob`` are programs).
+    _SUFFIXES = (".cpy", ".copy", ".dcl", "")
 
+    def __init__(self, dirs: list[str]) -> None:
         self.dirs = list(dirs)
         #: folder -> (library subfolder or "", member) -> path
         self.index: dict[str, dict[tuple[str, str], str]] = {}
         for folder in self.dirs:
-            own: dict[tuple[str, str], str] = {}
+            ranked: dict[tuple[str, str], tuple[int, str]] = {}
             for library, entry in _member_files(folder):
                 suffix = entry.suffix.lower()
-                if suffix and suffix not in COPYBOOK_SUFFIXES:
+                if suffix not in self._SUFFIXES:
                     continue
                 where = "" if entry.parent == Path(folder) else library
-                own.setdefault((where, entry.stem.upper()), str(entry))
-            self.index[folder] = own
+                key = (where, entry.stem.upper())
+                rank = (self._SUFFIXES.index(suffix), str(entry))
+                ranked[key] = min(ranked.get(key, rank), rank)
+            self.index[folder] = {key: path for key, (_, path) in ranked.items()}
 
     def find(self, library: str, member: str) -> str | None:
         wanted = library.strip("'\"").upper()

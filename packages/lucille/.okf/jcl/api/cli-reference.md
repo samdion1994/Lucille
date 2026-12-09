@@ -150,3 +150,5 @@ help lists it (the same as `analyze` on a file).
 CodeRabbit on PR 140 (2026-12-09): Multi-job decks: `lu jcl lint` on a folder lints each deck job with its own chunk text and file-relative lines; whole-file `lucille: disable-file` directives before the first JOB apply to every job; `--format sarif` writes one SARIF log for the deck with the deck's own path. `deps` parses deck jobs with the PROC search options.
 
 CodeRabbit on PR 140, second review (2026-12-09): Folder lint groups deck jobs by `JobStream.deck_jobs` (not by a '#' in the key, so `PAY#1.jcl` is one job); `validate --format sarif` on a deck merges each job's rule table and remaps `ruleIndex`, with deck lines and the deck's URI.
+
+CodeRabbit on PR 140, third review (2026-12-09): Folder lint of a deck lints the preamble PROC bodies only with the first job (offset 0); later jobs skip them (`JobStream.deck_preambles`), so a preamble finding is reported once, at its deck line.

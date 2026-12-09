@@ -437,3 +437,38 @@ def test_external_folder_named_like_the_library_wins(tmp_path: Path) -> None:
         (tmp_path / folder / "REC.cpy").write_text("       01  REC PIC X(4).\n")
     detail = _external_includes(tmp_path, ["first", "LIBB"], "COPY REC OF LIBB.")
     assert "first" not in detail
+
+
+def test_external_members_follow_the_expanders_extensions(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140 (third review): a ``.dcl`` member is found, and
+    ``REC.cpy`` wins over ``REC.copy`` as the expander picks it."""
+    (tmp_path / "shared").mkdir()
+    for name in ("REC.copy", "REC.cpy", "DCLT.dcl"):
+        (tmp_path / "shared" / name).write_text("       01  REC PIC X(4).\n")
+    detail = _external_includes(tmp_path, ["shared"], "COPY REC OF LIBB.")
+    assert "REC.cpy" in detail
+    other = tmp_path / "again"
+    (other / "shared").mkdir(parents=True)
+    (other / "shared" / "DCLT.dcl").write_text("       01  DCLT PIC X(4).\n")
+    detail = _external_includes(other, ["shared"], "COPY DCLT.")
+    assert "DCLT.dcl" in detail
+
+
+def test_cobol_copybook_order_leaves_pl1_includes_nearest(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140 (third review): ``[cobol.project]`` order does
+    not redirect a PL/I ``%INCLUDE``."""
+    root = tmp_path / "repo"
+    for folder in ("a/cpy", "z/cpy", "z/src"):
+        (root / folder).mkdir(parents=True)
+    for folder in ("a/cpy", "z/cpy"):
+        (root / folder / "REC.inc").write_text("DCL X CHAR(4);\n")
+    (root / "lucille.toml").write_text('[cobol.project]\ncopybook_path = ["a/cpy"]\n')
+    (root / "z" / "src" / "P.pli").write_text(
+        " P: PROC OPTIONS(MAIN);\n %INCLUDE REC;\n END P;\n"
+    )
+    db = _scan(root, results=False)
+    edge = (
+        "SELECT f.path FROM connections c JOIN files f ON f.id = c.target_file_id"
+        " WHERE c.type = 'includes'"
+    )
+    assert _rows(db, edge) == [("z/cpy/REC.inc",)]

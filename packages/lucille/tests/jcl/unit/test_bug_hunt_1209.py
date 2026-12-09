@@ -473,3 +473,51 @@ def test_a_system_symbol_kept_in_the_name_is_no_empty_qualifier(
     )
     found = [e for e in validate_jcl(jcl, level="structure") if "MISSING" in e.message]
     assert found and all(e.severity.name == "WARNING" for e in found)
+
+
+_PREAMBLE_DECK = (
+    "//MYPROC   PROC\n//P1       EXEC PGM=PROCPGM\n"
+    "//DD1      DD DSN=A.B,DISP=SHR,UNIT=SYSDA\n//         PEND\n"
+    "//{a}       JOB (A),'A'\n//S1       EXEC MYPROC\n"
+    "//{b}       JOB (A),'B'\n//S1       EXEC MYPROC\n"
+)
+
+
+def test_deck_preamble_findings_are_reported_once_in_deck_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit on PR 140 (third review): a later job's copy of the
+    preamble PROC was linted again and shifted past the file's end."""
+    (tmp_path / "D.jcl").write_text(_PREAMBLE_DECK.format(a="JA", b="JB"))
+    lint_main([str(tmp_path)])
+    out = capsys.readouterr().out
+    assert out.count("uses UNIT=SYSDA") == 1
+    assert "D.jcl:3:" in out and "D.jcl:9:" not in out
+
+
+def test_lower_case_deck_job_names_are_linted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit on PR 140 (third review): lineage keyed jobs ``ja`` and
+    ``jb`` as coded while lint looked for ``JA`` and ``JB``."""
+    (tmp_path / "D.jcl").write_text(_PREAMBLE_DECK.format(a="ja", b="jb"))
+    lint_main([str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "JOB 'ja' has no TIME=" in out and "JOB 'jb' has no TIME=" in out
+
+
+def test_outfil_continued_past_a_comment_card_keeps_its_output() -> None:
+    """CodeRabbit on PR 140 (third review): a comment card inside a
+    continued OUTFIL ended the statement and lost FNAMES=OUT."""
+    from lucille.jcl.parser import parse_jcl
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    job = parse_jcl(
+        "//T        JOB (A),'T'\n//S1       EXEC PGM=ICETOOL\n"
+        "//IN       DD DSN=T.IN,DISP=SHR\n//OUT      DD DSN=T.OUT,DISP=OLD\n"
+        "//TOOLIN   DD *\n  SORT FROM(IN) USING(CTL1)\n/*\n"
+        "//CTL1CNTL DD *\n  SORT FIELDS=(1,10,CH,A)\n  OUTFIL BUILD=(1,10),\n"
+        "* output selection\n         FNAMES=OUT\n/*\n"
+    )
+    (step,) = job.steps
+    assert "OUT" in utility_output_dds(step)

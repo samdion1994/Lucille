@@ -807,3 +807,5 @@ function durations, 88 children, DELETE GENERIC keeping a browse).
 CodeRabbit on PR 140 (2026-12-09): Regression tests for the CodeRabbit review of PR 140: tests/mock/unit/test_bug_hunt_1209{,_app_diff,_screens}.py; the integration repro now asserts exit codes (hunt.screens exits 1 by design: unknown map) and runs the generated INVALID KEY suite.
 
 CodeRabbit on PR 140, second review (2026-12-09): Second-review regression tests are in tests/mock/unit/test_bug_hunt_1209{,_app_diff,_screens}.py.
+
+CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests are in tests/mock/unit/test_bug_hunt_1209.py.

@@ -585,3 +585,5 @@ its operator. `tests/cobol/regression/test_currency_sign_picture_symbol.py`.
 CodeRabbit on PR 140 (2026-12-09): Declared-verb retyping (a data item named like a statement verb, e.g. COMMIT) is scoped to each program unit: the token stream is split at IDENTIFICATION DIVISION and `_retype_declared_in(begin, end)` runs per unit.
 
 CodeRabbit on PR 140, second review (2026-12-09): A legacy-verb data name declared in a GLOBAL record (an 01/77 entry coded GLOBAL and its subordinates) stays a data name in the programs that unit contains (`_declared_in` returns the GLOBAL names; units close at `END PROGRAM`, `_ends_in`); a sibling program and a non-GLOBAL name stay isolated.
+
+CodeRabbit on PR 140, third review (2026-12-09): `END PROGRAM` counts only as two IDENTIFIER words (a `DISPLAY 'END' 'PROGRAM'` ends nothing), and a record under an FD/SD coded GLOBAL is global (`_GlobalRecords`, cleared at the next FD/SD or section).

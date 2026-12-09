@@ -1584,6 +1584,8 @@ def _drop_shared_mocks(
     one is a BEFORE-EACH / BEFORE-ALL / profile MOCK: such a MOCK is a
     default, and the case's own USE REAL FILE wins over it, as any case
     directive does (it is then taken off the case)."""
+    from lucille.mock.model import FILE_OP_CATEGORIES
+
     shared = {id(d) for d in (*suite.before_each_mocks, *suite.before_all_mocks)}
     if not mocked or not all(id(d) in shared for d in mocked):
         return mocked
@@ -1593,7 +1595,11 @@ def _drop_shared_mocks(
     dropped |= {
         id(d)
         for d in case.mocks
-        if id(d) in shared and names and str(d.file_key or "").upper() in names
+        if id(d) in shared
+        and names
+        # a file operation's default only: a CALL "IN-FILE" stays
+        and d.category in FILE_OP_CATEGORIES
+        and str(d.file_key or "").upper() in names
     }
     case.mocks = [d for d in case.mocks if id(d) not in dropped]
     overridden = getattr(suite, "overridden_defaults", None)

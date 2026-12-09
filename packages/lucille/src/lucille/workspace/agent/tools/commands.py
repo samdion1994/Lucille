@@ -387,6 +387,14 @@ _LIST_OPTIONS = ("--files-from",)
 #: The most glob matches checked for a link out of the root.
 _GLOB_CHECKS = 2000
 
+#: The most folders a recursive (``**``) pattern may lead through, links
+#: followed, before it is expanded: aliased folder links multiply the walk
+#: with no match for the match limit to count.
+_GLOB_WALK = 20_000
+
+#: The largest ``--files-from`` list read to check its lines (bytes).
+_LIST_FILE_MAX = 1 << 20
+
 
 def _check_indirect_paths(args: list[str], root: Path) -> None:
     """Paths an argument names without spelling them: the lines of a
@@ -398,6 +406,11 @@ def _check_indirect_paths(args: list[str], root: Path) -> None:
             value = inline or (args[index + 1] if index + 1 < len(args) else "")
             listed = root / value
             if value and value != "-" and listed.is_file():
+                if listed.stat().st_size > _LIST_FILE_MAX:
+                    raise ToolError(
+                        f"{value} is larger than {_LIST_FILE_MAX} bytes; "
+                        "list fewer files"
+                    )
                 for line in listed.read_text("utf-8", errors="replace").splitlines():
                     entry = line.strip()
                     if entry and not entry.startswith("#") and _outside(entry, root):
@@ -405,7 +418,9 @@ def _check_indirect_paths(args: list[str], root: Path) -> None:
                             f"{value} lists {entry!r}, outside the workspace root"
                         )
         pattern = inline if arg.startswith("-") else arg
-        if any(ch in pattern for ch in "*?[") and not Path(pattern).is_absolute():
+        if any(ch in pattern for ch in "*?["):
+            # an absolute pattern too: one inside the root can still lead
+            # out through a link
             _check_glob(pattern, root)
 
 
@@ -439,6 +454,8 @@ def _check_glob(pattern: str, root: Path) -> None:
     import glob
 
     try:
+        if "**" in pattern:
+            _check_walk(pattern, root)
         found = glob.iglob(pattern, root_dir=root, recursive=True)
         for count, match in enumerate(root / name for name in found):
             if count >= _GLOB_CHECKS:
@@ -449,11 +466,32 @@ def _check_glob(pattern: str, root: Path) -> None:
                 )
             if not match.resolve().is_relative_to(root.resolve()):
                 raise ToolError(
-                    f"{pattern!r} matches {match.relative_to(root)}, which leads "
+                    f"{pattern!r} matches {match}, which leads "
                     "outside the workspace root"
                 )
     except (OSError, ValueError, NotImplementedError):
         logger.debug("cannot expand %r", pattern, exc_info=True)
+
+
+def _check_walk(pattern: str, root: Path) -> None:
+    """Refuse a recursive *pattern* whose ``**`` would lead through more than
+    :data:`_GLOB_WALK` folders (links followed, as ``glob`` follows them),
+    counted before any match is waited for."""
+    # the walk starts at the pattern's folders before its first wildcard
+    literal: list[str] = []
+    for part in Path(pattern).parts:
+        if any(ch in part for ch in "*?["):
+            break
+        literal.append(part)
+    base = root.joinpath(*literal)  # an absolute pattern keeps its own start
+    seen = 0
+    for _folder, _dirs, _files in os.walk(base, followlinks=True):
+        seen += 1
+        if seen > _GLOB_WALK:
+            raise ToolError(
+                f"{pattern!r} leads through more than {_GLOB_WALK} folders; "
+                "narrow the pattern"
+            )
 
 
 class CommandTools(MaintenanceTools):

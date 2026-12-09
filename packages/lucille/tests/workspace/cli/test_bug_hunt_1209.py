@@ -320,3 +320,58 @@ def test_cutting_a_long_hook_output_is_linear() -> None:
     kept = cut.splitlines()
     assert kept[0] == "line 0 of the output"
     assert kept[-1] == f"... ({50_000 - len(kept) + 1} more lines; run it yourself)"
+
+
+def test_a_recursive_glob_through_aliased_links_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (third review): links aliasing folders made
+    ``**`` walk exponentially with no match to count; the walk is bounded
+    before the pattern is expanded."""
+    from lucille.workspace.agent.tools import commands
+
+    monkeypatch.setattr(commands, "_GLOB_WALK", 50)
+    level = tmp_path / "0"
+    level.mkdir()
+    try:
+        for _depth in range(8):
+            nxt = level / "n"
+            nxt.mkdir()
+            os.symlink(nxt, level / "a")
+            os.symlink(nxt, level / "b")
+            level = nxt
+    except OSError:
+        pytest.skip("no symlinks here")
+    with pytest.raises(ToolError, match="more than 50 folders"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "0/**/*.cbl"])
+
+
+def test_an_absolute_glob_through_a_link_out_of_the_root_is_refused(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit on PR 140 (third review): an absolute pattern inside the
+    root was not checked match by match."""
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "SECRET.cbl").write_text(PROGRAM)
+    try:
+        os.symlink(outside, root / "link")
+    except OSError:
+        pytest.skip("no symlinks here")
+    with pytest.raises(ToolError, match="leads outside the workspace root"):
+        _tools(root).run_command(["cobol", "lint", "--glob", f"{root}/**/*.cbl"])
+
+
+def test_a_huge_files_from_list_is_refused_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (third review): the list was read whole in the
+    server before any limit applied."""
+    from lucille.workspace.agent.tools import commands
+
+    monkeypatch.setattr(commands, "_LIST_FILE_MAX", 10)
+    (tmp_path / "list.txt").write_text("A.cbl\n" * 10)
+    with pytest.raises(ToolError, match="larger than 10 bytes"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--files-from", "list.txt"])

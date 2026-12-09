@@ -1595,8 +1595,9 @@ def _extract_condition_name_value(
         return FieldConstraint(
             resolved, "figurative", (figuratives[0],), origin, negated=negate
         )
+    kinds = index.condition_raw_kinds(name.strip())
     exhaustive = condition_values_exhaustive(
-        list(raw_values), resolved.spec.decimal_digits
+        list(raw_values), resolved.spec.decimal_digits, list(kinds or ())
     )
     if negate and not exhaustive:
         # `NOT <88>` as a not_in_set over the listed values is only sound

@@ -1078,6 +1078,10 @@ class JobStream:
     #: Deck job key (``FILE#JOB``) -> the file it came from, for each job
     #: of a multi-job deck (a ``#`` in a file name alone marks none).
     deck_jobs: dict[str, str] = field(default_factory=dict)
+    #: Deck job key -> the names (upper case) of the PROCs coded before the
+    #: deck's first JOB card that the job was given: their lines are the
+    #: deck's, and the first job lints them.
+    deck_preambles: dict[str, list[str]] = field(default_factory=dict)
 
     def lineage(self) -> LineageReport:
         """:func:`build_lineage` over :attr:`jobs`."""
@@ -1227,11 +1231,15 @@ def _deck_jobs(
         return found
     for entry in entries:
         match = JOB_CARD.search(entry.text)
-        name = (match.group(1) or "") if match else ""
+        # upper case, as `deck.deck_parts` names the job (the job keeps
+        # its name as coded, for validation to report)
+        name = (match.group(1) or "").upper() if match else ""
         key = f"{job_id}#{name or entry.offset + 1}"
         if key in found or key in stream.errors:
             key = f"{key}@{entry.offset + 1}"
         stream.deck_jobs[key] = job_id
+        if entry.preamble:
+            stream.deck_preambles[key] = [p.name.upper() for p in entry.preamble]
         if entry.job is not None:
             found[key] = entry.job
         else:

@@ -206,3 +206,29 @@ def test_global_verb_word_reaches_a_contained_program_only() -> None:
     assert commits == [TokenType.IDENTIFIER, TokenType.COMMIT]
     inner = parse_cobol(source, error_recovery=ErrorRecoveryMode.COLLECT_ALL)
     assert not [e for e in inner.errors if "MOVE" in str(e)]
+
+
+def test_global_names_survive_literals_and_come_from_a_global_fd() -> None:
+    """CodeRabbit on PR 140 (third review): ``DISPLAY 'END' 'PROGRAM'`` ends
+    no program, and a record under ``FD F GLOBAL`` is global."""
+    from lucille.cobol.lexer import TokenType, tokenize_cobol
+
+    source = (
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. OUTER.\n"
+        "       ENVIRONMENT DIVISION.\n       INPUT-OUTPUT SECTION.\n"
+        "       FILE-CONTROL.\n           SELECT F ASSIGN TO X.\n"
+        "       DATA DIVISION.\n       FILE SECTION.\n"
+        "       FD F GLOBAL.\n       01 R.\n          05 CHAIN PIC X.\n"
+        "       WORKING-STORAGE SECTION.\n       01 L.\n          05 COMMIT PIC X.\n"
+        "       PROCEDURE DIVISION.\n           DISPLAY 'END' 'PROGRAM'.\n"
+        "           GOBACK.\n"
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. INNER.\n"
+        "       PROCEDURE DIVISION.\n           MOVE 'A' TO CHAIN\n"
+        "           COMMIT.\n           GOBACK.\n       END PROGRAM INNER.\n"
+        "       END PROGRAM OUTER.\n"
+    )
+    tokens = tokenize_cobol(source)
+    chains = [t.type for t in tokens if t.value.upper() == "CHAIN"]
+    assert chains == [TokenType.IDENTIFIER, TokenType.IDENTIFIER]
+    commits = [t.type for t in tokens if t.value.upper() == "COMMIT"]
+    assert commits == [TokenType.IDENTIFIER, TokenType.COMMIT]

@@ -285,12 +285,16 @@ def _lint_chunk(
     offset: int,
     config: LintConfig,
     proc_base_path: ProcBasePath,
+    shared: Sequence[str] = (),
 ) -> list[ValidationError]:
-    """The findings of one deck job (its own *text*), lines in the deck."""
+    """The findings of one deck job (its own *text*), lines in the deck;
+    the bodies of the *shared* (preamble) PROCs, already in deck lines, are
+    linted only with the first job (offset 0, which codes them)."""
+    skip = set(shared) if offset else set()
     return _shifted(
         [
             *invalid_jcl_findings(text, config, proc_base_path),
-            *lint_job(job, config, source=text),
+            *lint_job(job, config, source=text, skip_procedures=skip),
         ],
         offset,
     )
@@ -330,18 +334,23 @@ def _lint_stream_decks(
     config: LintConfig,
     proc_base_path: ProcBasePath,
     decks: dict[str, str],
+    preambles: dict[str, list[str]] | None = None,
 ) -> list[FileReport]:
     """One report per multi-job deck of a directory: each job linted with
     its own text, lines counted in the file, the file's own directives
     applied (*jobs* / *errors*: the stream's ``FILE#JOB`` entries; *decks*:
-    each entry's file)."""
+    each entry's file; *preambles*: the deck PROCs each job was given,
+    linted once, with the first job, in deck lines)."""
+    shared = preambles or {}
     by_file: dict[str, list[ValidationError]] = {}
     for key in [*jobs, *errors]:
         by_file.setdefault(decks[key], [])
     for file_id, findings in by_file.items():
         for key, (offset, text) in _deck_chunks(directory, file_id).items():
             if key in jobs:
-                findings += _lint_chunk(jobs[key], text, offset, config, proc_base_path)
+                findings += _lint_chunk(
+                    jobs[key], text, offset, config, proc_base_path, shared.get(key, ())
+                )
             elif key in errors:
                 failure = _parse_failure(ValueError(errors[key]))
                 findings += _shifted([failure], offset)
@@ -404,6 +413,7 @@ def _lint_directory(
         config,
         proc_base_path,
         decks,
+        stream.deck_preambles,
     )
     reports += [
         _lint_one(

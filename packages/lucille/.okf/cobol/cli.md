@@ -1388,3 +1388,5 @@ PROCEDURE DIVISION).
 CodeRabbit on PR 140 (2026-12-09): `lu cobol lint` copybook discovery orders folders nearest-first (the named files' folders, then the working folder and its sorted subfolders), without repeats; explicit `--copybook-path` keeps its order. `generate data` keeps the base layout's CSV columns: the numeric REDEFINES overlay is used only when record bytes are written (`numeric_overlay=wants_record_image`).
 
 CodeRabbit on PR 140, second review (2026-12-09): `lu cobol lint` over several files puts each file's own discovered copybook folders first again (`_own_copybook_order`, from `args.copybook_discovered`), so another input never changes a program's copybooks; a given or configured `--copybook-path` keeps its order.
+
+CodeRabbit on PR 140, third review (2026-12-09): Lint marks copybook discovery as automatic (`copybook_discovered`) even when nothing is found up front, so a file a `--glob` selects still finds the cpy folder beside it.

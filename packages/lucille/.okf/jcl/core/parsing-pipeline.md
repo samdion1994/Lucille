@@ -121,3 +121,5 @@ dataset apart, and PRINT / VERIFY INFILE/INDATASET are reads.
 CodeRabbit on PR 140 (2026-12-09): TIME= accepts up to 357912 minutes. Undefined-symbol checks read the coded DSN (before SET substitution). Failure-only COND classification: only RC=0, RC<=N and RC<N (N>=1) count as clean-run success, a NOT over a group is left unclassified, and a 3-part test naming a step that may not run is not failure-only. DFSORT OUTFIL FNAMES are read from parsed OUTFIL operands only (not remarks).
 
 CodeRabbit on PR 140, second review (2026-12-09): COND/IF RUN tests accept an exploded `STEP.PROCSTEP.RUN` name (clean when the full name or its first part is clean); OUTFIL operands are read from the raw continued text before literals are blanked (column-72 continuation kept); a kept symbol (`&SYSUID..&MISSING.X`) is replaced before the empty-qualifier check, so it warns instead of erroring.
+
+CodeRabbit on PR 140, third review (2026-12-09): Control statements: a comment card (`*` in column 1) between the cards of a continued statement is skipped without ending the continuation (OUTFIL ... `* remark` ... FNAMES=OUT keeps OUT).

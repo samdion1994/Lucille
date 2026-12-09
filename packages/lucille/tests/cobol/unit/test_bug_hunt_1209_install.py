@@ -222,3 +222,46 @@ def test_each_linted_file_puts_its_own_copybook_folder_first(
     assert sorted(order) == sorted(args.copybook_path)
     given = argparse.Namespace(copybook_path=["zzz/cpy", "aaa/cpy"])
     assert _own_copybook_order(given, "aaa/cbl/P.cbl") == ["zzz/cpy", "aaa/cpy"]
+
+
+def test_parsed_quoted_thru_range_stays_text() -> None:
+    """CodeRabbit on PR 140 (third review): the parser drops the quotes, so
+    the range's ``value_kinds`` say it is text: no 1.1 to 1.9 from
+    ``'01.0' THRU '02.0'``, and an incomplete text range."""
+    from lucille.cobol import ErrorRecoveryMode, parse_cobol
+    from lucille.cobol.layout.program import ProgramLayoutIndex
+
+    source = (
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. T.\n"
+        "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
+        "       01 F PIC X(4).\n           88 MID VALUE '01.0' THRU '02.0'.\n"
+        "       01 N PIC 99.\n           88 LOW-N VALUE 1 THRU 3.\n"
+        "       PROCEDURE DIVISION.\n           GOBACK.\n"
+    )
+    result = parse_cobol(source, error_recovery=ErrorRecoveryMode.FAIL_FAST)
+    index = ProgramLayoutIndex.build(result.ast)
+    assert index.condition_raw_values("MID") == ("01.0", "THROUGH:02.0")
+    assert index.condition_values("MID") == ("01.0", "02.0")
+    kinds = index.condition_raw_kinds("MID")
+    assert kinds == ("string", "string")
+    from lucille.cobol.layout.fields import condition_values_exhaustive
+
+    assert not condition_values_exhaustive(["01", "THROUGH:03"], 0, list(kinds))
+    assert index.condition_values("LOW-N") == ("1", "2", "3")
+
+
+def test_a_globbed_file_still_finds_its_own_copybook_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (third review): with nothing found up front
+    (``--glob`` names no file), each file still finds the cpy beside it."""
+    from lucille.cobol.cli.commands.lint import _own_copybook_order
+
+    (tmp_path / "apps" / "aaa" / "cbl").mkdir(parents=True)
+    (tmp_path / "apps" / "aaa" / "cpy").mkdir()
+    monkeypatch.chdir(tmp_path)
+    args = argparse.Namespace(copybook_path=[], files=[])
+    _discover_copybook_path(args)
+    assert args.copybook_path == []
+    order = _own_copybook_order(args, "apps/aaa/cbl/P.cbl")
+    assert order == [str(tmp_path / "apps" / "aaa" / "cpy")]

@@ -693,6 +693,61 @@ def _looks_like_digit_leading_identifier(text: str, pos: int, length: int) -> bo
     return False
 
 
+#: Tokens that end a file description's scope (its GLOBAL no longer applies
+#: to the records that follow).
+_FILE_SCOPE_TYPES = frozenset(
+    {
+        TokenType.FILE_SECTION,
+        TokenType.WORKING_STORAGE_SECTION,
+        TokenType.LOCAL_STORAGE_SECTION,
+        TokenType.LINKAGE_SECTION,
+        TokenType.PROCEDURE_DIVISION,
+    }
+)
+
+
+class _GlobalRecords:
+    """The data names of GLOBAL records, collected entry by entry for
+    :meth:`CobolLexer._declared_in`."""
+
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+        self.record: list[str] = []
+        self.record_global = False
+        self.file_global = False
+        self.in_fd_entry = False
+
+    def _flush(self) -> None:
+        if self.record_global:
+            self.names.update(self.record)
+        self.record, self.record_global = [], False
+
+    def see(self, kind: TokenType, starts_record: bool) -> None:
+        """Note a token of kind *kind* (*starts_record*: an 01/77 level)."""
+        if kind in (TokenType.FD, TokenType.SD):
+            self._flush()
+            self.file_global, self.in_fd_entry = False, True
+        elif kind in _FILE_SCOPE_TYPES:
+            self._flush()
+            self.file_global = self.in_fd_entry = False
+        if starts_record:
+            self._flush()
+            self.record_global, self.in_fd_entry = self.file_global, False
+
+    def name(self, word: str) -> None:
+        self.record.append(word)
+
+    def mark_global(self) -> None:
+        if self.in_fd_entry:
+            self.file_global = True
+        else:
+            self.record_global = True
+
+    def done(self) -> set[str]:
+        self._flush()
+        return self.names
+
+
 class CobolLexer:
     """COBOL lexical analyzer with support for multiple dialects.
 
@@ -2084,29 +2139,29 @@ class CobolLexer:
         for token in tokens[begin:end]:
             if token.type in self._LAYOUT_TYPES:
                 continue
-            if previous == "END" and token.value.upper() == "PROGRAM":
+            # words, not literals: DISPLAY 'END' 'PROGRAM' ends nothing
+            word = token.value.upper() if token.type == TokenType.IDENTIFIER else None
+            if previous == "END" and word == "PROGRAM":
                 found += 1
-            previous = token.value.upper()
+            previous = word
         return found
 
     def _declared_in(self, begin: int, end: int) -> tuple[set[str], set[str]]:
         """The legacy-verb words declared as data names in the tokens
         ``begin:end`` (one program unit), and those of them declared in a
-        GLOBAL record (an 01 or 77 entry coded GLOBAL, and what it holds),
-        which the programs it contains see too."""
-        tokens = self.tokens
+        GLOBAL record (an 01 or 77 entry coded GLOBAL, or a record of an
+        FD/SD coded GLOBAL, and what it holds), which the programs it
+        contains see too."""
         legacy = self._LEGACY_VERB_TYPES
         layout = self._LAYOUT_TYPES
         declared: set[str] = set()
-        global_names: set[str] = set()
-        record: list[str] = []
-        record_global = False
+        records = _GlobalRecords()
         in_procedure = False
         # An entry starts a line or follows a period; only a level number
         # there opens a data-name slot (``IF 1 = 1 EXHIBIT ...`` must not).
         entry_start = True
         after_level = False
-        for token in tokens[begin:end]:
+        for token in self.tokens[begin:end]:
             kind = token.type
             if kind in (TokenType.PROCEDURE_DIVISION, TokenType.DATA_DIVISION):
                 in_procedure = kind == TokenType.PROCEDURE_DIVISION
@@ -2114,22 +2169,15 @@ class CobolLexer:
                 entry_start = entry_start or kind == TokenType.NEWLINE
                 continue
             opens = kind == TokenType.LEVEL_NUMBER and entry_start
-            if opens and token.value.lstrip("0") in ("1", "77"):
-                if record_global:
-                    global_names.update(record)
-                record, record_global = [], False
-            if in_procedure:
-                pass
-            elif kind in legacy and after_level:
+            records.see(kind, opens and token.value.lstrip("0") in ("1", "77"))
+            if not in_procedure and kind in legacy and after_level:
                 declared.add(token.value.upper())
-                record.append(token.value.upper())
-            elif kind == TokenType.GLOBAL:
-                record_global = True
+                records.name(token.value.upper())
+            elif not in_procedure and kind == TokenType.GLOBAL:
+                records.mark_global()
             after_level = opens
             entry_start = kind == TokenType.PERIOD
-        if record_global:
-            global_names.update(record)
-        return declared, global_names
+        return declared, records.done()
 
     def _retype_declared_in(self, begin: int, end: int, declared: set[str]) -> None:
         """Make the *declared* legacy-verb words of the tokens ``begin:end``

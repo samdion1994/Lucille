@@ -667,3 +667,5 @@ under the scan's nearest-copybook order are not served to a plain run.
 CodeRabbit on PR 140 (2026-12-09): `run_command`: an `ask` that names no `--root` gets `--root .` (stays in the workspace, as the typed `ask` tool does); every abbreviation argparse takes for `--files-from` gets the list-file containment check; a glob matching more than the checked limit is refused instead of half-checked.
 
 CodeRabbit on PR 140, second review (2026-12-09): `run_command` checks a `--glob` pattern by expanding it as the command does (`glob.iglob(..., root_dir=root, recursive=True)`, which follows a linked folder), so a recursive pattern through a link out of the root is refused.
+
+CodeRabbit on PR 140, third review (2026-12-09): `run_command` also checks an absolute glob inside the root match by match; a `**` pattern is refused when its walk (links followed) passes `_GLOB_WALK` folders before it is expanded; a `--files-from` list over `_LIST_FILE_MAX` bytes is refused unread.

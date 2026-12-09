@@ -188,3 +188,5 @@ It also pins one-pass literal and comment handling and a delete-then-recreate of
 CodeRabbit on PR 140 (2026-12-09): Regression tests for the CodeRabbit review of PR 140 are in tests/jcl/unit/test_bug_hunt_1209.py (fixture 08-validation-gaps/J.jcl now codes TIME=357913).
 
 CodeRabbit on PR 140, second review (2026-12-09): Second-review regression tests are in tests/jcl/unit/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests are in tests/jcl/unit/test_bug_hunt_1209.py.

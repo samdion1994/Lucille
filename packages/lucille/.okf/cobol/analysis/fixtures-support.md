@@ -1333,3 +1333,5 @@ characters, `X'41'` is `A`), and `_is_literal_operand` accepts one (#331).
 `_leaves_list` (an arm that always leaves its statement list, so what follows
 needs another arm) counts the same three CICS commands with GO TO, GOBACK,
 STOP RUN and EXIT PARAGRAPH / SECTION (#109).
+
+CodeRabbit on PR 140, third review (2026-12-09): `IF NOT <88>` reads the condition's `value_kinds` (`ProgramLayoutIndex.condition_raw_kinds`): a parsed text THRU range has lost its quotes, and only the kind says it is text, so it is never treated as exhaustive.

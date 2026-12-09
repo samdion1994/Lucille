@@ -158,3 +158,5 @@ A generation delete orders after the generation's other readers unless the same 
 CodeRabbit on PR 140 (2026-12-09): Lineage: steps that can never run (`always_bypassed_steps`) record no LIKE/DCB/PATH uses; PATH uses carry their IF branch path; a PATH write with OAPPEND and no OTRUNC is recorded as MOD (keeps the dependency on earlier writers); deck jobs get `proc_base_path` and the same external-PROC option as single jobs.
 
 CodeRabbit on PR 140, second review (2026-12-09): `JobStream.deck_jobs` maps each stream key of a multi-job deck to its job id; lineage parses decks with `parse_deck` (PROC options and include loader passed) and turns a job's entry error into `stream.errors`.
+
+CodeRabbit on PR 140, third review (2026-12-09): Lineage keys deck jobs by the upper-case JOB name, as `deck_parts` does (the job keeps its name as coded), and records `JobStream.deck_preambles` (key -> preamble PROC names given to that job).

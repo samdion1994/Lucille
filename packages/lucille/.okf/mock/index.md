@@ -206,3 +206,5 @@ mocks whose call counts `run --record-expectations` records to the driver
 CodeRabbit on PR 140 (2026-12-09): A BEFORE-EACH/BEFORE-ALL MOCK that a case's USE REAL FILE overrides is recorded in `MockTestSuite.overridden_defaults` and not refused as unmatched for that. A profile's USE REAL FILE / USE REAL SQL paths carry `anchor` (the profile folder) and are checked against it, not the suite folder.
 
 CodeRabbit on PR 140, second review (2026-12-09): `_drop_shared_mocks` also drops shared case mocks named by the case's USE REAL FILE (`names`), so every overridden default is recorded.
+
+CodeRabbit on PR 140, third review (2026-12-09): `_drop_shared_mocks` drops extra defaults by name only for file operations (`FILE_OP_CATEGORIES`): a `CALL "IN-FILE"` default stays.

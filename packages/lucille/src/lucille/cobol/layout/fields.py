@@ -554,7 +554,9 @@ def layout_segment(item: CobolDataItem, parent: CobolDataItem | None) -> str:
 
 
 def expand_condition_values(
-    raw_values: list[str], width: int | None = None
+    raw_values: list[str],
+    width: int | None = None,
+    kinds: list[str | None] | None = None,
 ) -> list[str]:
     """Expand one condition name's raw VALUE literals, THRU ranges included.
 
@@ -568,12 +570,16 @@ def expand_condition_values(
     (``XXX``), and ``ALL SPACES`` to the figurative word ``SPACES``; without
     one it is kept as written (an entry whose width is unknown is dropped
     rather than guessed when a *width* of 0 or less is given).
+
+    *kinds* is the condition's ``value_kinds``: the parser drops a quoted
+    literal's delimiters, so a ``"string"`` kind is what says it was text.
     """
     values: list[str] = []
     previous: str | None = None
     # a quoted endpoint is text: '01.0' THRU '02.0' is no decimal range
     quoted = False
-    for raw in raw_values:
+    text_at = _text_flags(raw_values, kinds)
+    for index, raw in enumerate(raw_values):
         match = _THROUGH_RE.match(raw)
         if match is None:
             operand = all_literal_operand(raw)
@@ -591,11 +597,11 @@ def expand_condition_values(
             cleaned = hex_literal_cell(raw, width) or _strip_literal_quotes(raw)
             values.append(cleaned)
             previous = cleaned
-            quoted = _is_quoted(raw)
+            quoted = text_at[index]
             continue
         end = _strip_literal_quotes(match.group(1))
         start = previous
-        text = quoted or _is_quoted(match.group(1))
+        text = quoted or text_at[index]
         if (
             start is not None
             and not text
@@ -620,7 +626,7 @@ def expand_condition_values(
             if start is not None:
                 values.extend(_inner_range_values(start, end, text=text))
         previous = end
-        quoted = _is_quoted(match.group(1))
+        quoted = text_at[index]
     # Preserve first-seen order while removing duplicates.
     return _dedup_values(values)
 
@@ -631,6 +637,19 @@ _DECIMAL_LITERAL_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)$")
 def _is_quoted(raw: str) -> bool:
     """True for a quoted literal (text, whatever its characters)."""
     return raw.strip()[:1] in ("'", '"')
+
+
+def _text_flags(raw_values: list[str], kinds: list[str | None] | None) -> list[bool]:
+    """Whether each of *raw_values* was a text literal: still quoted, or
+    recorded with the ``"string"`` kind (parsed values lose their quotes)."""
+    known = list(kinds or [])
+    flags = []
+    for index, raw in enumerate(raw_values):
+        match = _THROUGH_RE.match(raw)
+        literal = match.group(1) if match else raw
+        string = index < len(known) and known[index] == "string"
+        flags.append(string or _is_quoted(literal))
+    return flags
 
 
 def _inner_range_values(start: str, end: str, *, text: bool = False) -> list[str]:
@@ -715,7 +734,11 @@ def _range_endpoint(value: str) -> str:
     return _strip_literal_quotes(value)
 
 
-def condition_values_exhaustive(raw_values: list[str], decimal_digits: int) -> bool:
+def condition_values_exhaustive(
+    raw_values: list[str],
+    decimal_digits: int,
+    kinds: list[str | None] | None = None,
+) -> bool:
     """Whether :func:`expand_condition_values` lists *every* value the
     condition name admits, for a field with *decimal_digits* decimals.
 
@@ -731,10 +754,11 @@ def condition_values_exhaustive(raw_values: list[str], decimal_digits: int) -> b
     """
     previous: str | None = None
     quoted = False
-    for raw in raw_values:
+    text_at = _text_flags(raw_values, kinds)
+    for index, raw in enumerate(raw_values):
         match = _THROUGH_RE.match(raw)
         if match is None:
-            quoted = _is_quoted(raw)
+            quoted = text_at[index]
             operand = all_literal_operand(raw)
             if operand is not None:
                 # ``ALL "X"`` is one exact value (the literal filled to the
@@ -755,7 +779,7 @@ def condition_values_exhaustive(raw_values: list[str], decimal_digits: int) -> b
             # a quoted range is text: its inside depends on the collating
             # sequence, so the listed values never cover it
             or quoted
-            or _is_quoted(match.group(1))
+            or text_at[index]
             or not _INTEGER_LITERAL_RE.match(previous)
             or not _INTEGER_LITERAL_RE.match(end)
             or abs(int(end) - int(previous)) > _MAX_RANGE_EXPANSION
@@ -880,7 +904,7 @@ def _condition_values(item: CobolDataItem) -> list[str]:
     for child in item.children:
         if not isinstance(child, ConditionNameItem):
             continue
-        values.extend(expand_condition_values(child.values, width))
+        values.extend(expand_condition_values(child.values, width, child.value_kinds))
     # Preserve first-seen order while removing duplicates.
     return _dedup_values(values)
 

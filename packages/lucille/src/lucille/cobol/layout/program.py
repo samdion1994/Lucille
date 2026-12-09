@@ -163,6 +163,8 @@ class ProgramLayoutIndex:
         #: :meth:`condition_raw_values` hands a caller that must know whether
         #: the expanded list above is the whole set or only a sample of it.
         self._condition_raw_values: dict[str, list[list[str]]] = {}
+        #: Their ``value_kinds`` (a parsed text literal has lost its quotes).
+        self._condition_raw_kinds: dict[str, list[list[str | None]]] = {}
         self._records_by_name: dict[str, list[tuple[str, CobolDataItem]]] = {}
         self._section_records: dict[str, list[CobolDataItem]] = {
             attr: [] for attr in _SECTION_NAMES.values()
@@ -512,6 +514,17 @@ class ProgramLayoutIndex:
         values = self._condition_raw_values.get(base) or []
         return tuple(values[position]) if position < len(values) else None
 
+    def condition_raw_kinds(self, name: str) -> tuple[str | None, ...] | None:
+        """The ``value_kinds`` of :meth:`condition_raw_values` (``"string"``
+        for a quoted literal), same lookup; None when not found."""
+        if self.condition_values(name) is None:
+            return None
+        found = self._condition_entry(name)
+        assert found is not None  # condition_values() just found it
+        base, position = found
+        kinds = self._condition_raw_kinds.get(base) or []
+        return tuple(kinds[position]) if position < len(kinds) else None
+
     def resolve(self, name: str) -> ResolvedField | None:
         """Resolve a data-name (bare, ``A OF B``, or dotted ``B.A``) to a field.
 
@@ -737,7 +750,12 @@ class ProgramLayoutIndex:
                     key = child.name.upper()
                     self._condition_index.setdefault(key, []).append(owners[0])
                     self._condition_values.setdefault(key, []).append(
-                        expand_condition_values(child.values, owners[0].spec.size)
+                        expand_condition_values(
+                            child.values, owners[0].spec.size, child.value_kinds
+                        )
+                    )
+                    self._condition_raw_kinds.setdefault(key, []).append(
+                        list(child.value_kinds)
                     )
                     self._condition_raw_values.setdefault(key, []).append(
                         list(child.values)

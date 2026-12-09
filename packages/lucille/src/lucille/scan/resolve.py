@@ -250,7 +250,13 @@ def resolve_connection(
         if len(candidates) > 1 and source_path is not None:
             candidates, choice = nearest_files(source_path, candidates)
             conn.detail["candidate_choice"] = choice
-            if copybook_order and conn.target_kind == "copybook":
+            # the COBOL config's order is for COBOL's COPY only: a PL/I or
+            # assembler include keeps the nearest member
+            if (
+                copybook_order
+                and conn.target_kind == "copybook"
+                and language == "cobol"
+            ):
                 configured = _configured_first(candidates, copybook_order)
                 if configured[0] != candidates[0]:
                     conn.detail["candidate_choice"] = "configured"

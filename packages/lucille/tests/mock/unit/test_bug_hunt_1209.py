@@ -135,6 +135,9 @@ def test_read_into_mock_fills_the_record_too() -> None:
     assert into_move(statement, layout, size) == "MOVE WS-IN TO IN-REC"
     only_reads = ["IF WS-IN-KEY = 1 DISPLAY WS-IN-KEY END-IF"]
     assert into_move(statement, layout, only_reads) == "MOVE IN-REC TO WS-IN"
+    # CodeRabbit (third review): a verb inside a literal starts nothing
+    quoted = ['MOVE "please DISPLAY this" TO WS-IN-KEY']
+    assert into_move(statement, layout, quoted) == "MOVE WS-IN TO IN-REC"
 
 
 def test_profile_paths_are_relative_to_the_profile(tmp_path: Path) -> None:
@@ -446,18 +449,22 @@ def test_a_default_mock_overridden_by_use_real_file_is_not_unmatched(
 
 def test_every_default_for_a_real_file_is_dropped() -> None:
     from lucille.mock.engine.checks import _drop_shared_mocks
+    from lucille.mock.model import MockCategory
 
-    seen = SimpleNamespace(file_key="IN-FILE")
-    hidden = SimpleNamespace(file_key="IN-REC")
-    other = SimpleNamespace(file_key="OUT-FILE")
+    read, call = MockCategory.READ, MockCategory.CALL
+    seen = SimpleNamespace(file_key="IN-FILE", category=read)
+    hidden = SimpleNamespace(file_key="IN-REC", category=read)
+    other = SimpleNamespace(file_key="OUT-FILE", category=read)
+    # CodeRabbit (third review): a CALL "IN-FILE" is no default of the file
+    called = SimpleNamespace(file_key="IN-FILE", category=call)
     suite = SimpleNamespace(
-        before_each_mocks=[seen, hidden, other],
+        before_each_mocks=[seen, hidden, other, called],
         before_all_mocks=[],
         overridden_defaults=set(),
     )
-    case = SimpleNamespace(mocks=[seen, hidden, other])
+    case = SimpleNamespace(mocks=[seen, hidden, other, called])
     assert _drop_shared_mocks(suite, case, [seen], {"IN-FILE", "IN-REC"}) == []
-    assert case.mocks == [other]
+    assert case.mocks == [other, called]
     assert suite.overridden_defaults == {id(seen), id(hidden)}
 
 

@@ -354,13 +354,18 @@ _STATEMENT_VERBS = frozenset(
 )
 
 
+#: A word of a mock body line, a quoted literal (spaces and all) as one.
+_BODY_TOKEN_RE = re.compile(r"""[^\s'"]*(?:"(?:[^"]|"")*"|'(?:[^']|'')*')\S*|\S+""")
+
+
 def _assigned(text: str) -> str:
     """The receiving items of a mock body line (or a ROWS field name), each
     statement in it taken alone (an IF holding a MOVE, an ADD with an ON
     SIZE ERROR MOVE): after TO in a MOVE, before = in a COMPUTE, between
     SET and TO; nothing for a DISPLAY or an IF condition; the whole text
-    when it starts with no verb listed (a ROWS name)."""
-    words = text.split()
+    when it starts with no verb listed (a ROWS name). A verb inside a
+    quoted literal starts nothing."""
+    words = _BODY_TOKEN_RE.findall(text)
     if not words or words[0].upper() not in _STATEMENT_VERBS:
         return text
     segments: list[list[str]] = []

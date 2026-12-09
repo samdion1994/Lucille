@@ -763,9 +763,10 @@ def _discover_copybook_path(args: argparse.Namespace) -> None:
     found = _conventional_folders(getattr(args, "files", None) or [])
     if found:
         args.copybook_path = found
-        # each file of a multi-file run puts its own folders first again
-        # (`_lint_one_isolated`): another input must not change its copybooks
-        args.copybook_discovered = True
+    # each file of a multi-file run looks for its own folders again, first
+    # (`_lint_one_isolated`): another input must not change its copybooks,
+    # and a file a --glob selects finds the folders beside it
+    args.copybook_discovered = True
 
 
 def _conventional_folders(files: list[str]) -> list[str]:
