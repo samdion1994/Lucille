@@ -498,3 +498,19 @@ def test_the_glob_walk_follows_the_pattern_parts(
     _tools(tmp_path).run_command(["cobol", "lint", "--glob", "*/wanted/*.cbl"])
     with pytest.raises(ToolError, match="more than 10 folders"):
         _tools(tmp_path).run_command(["cobol", "lint", "--glob", "*/*/*.cbl"])
+
+
+def test_parts_after_the_recursive_part_are_walked_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (ninth reply): for ``**/.hidden/*/*.none`` glob
+    goes on into ``.hidden`` from every folder ``**`` reaches; the walk now
+    follows the parts after ``**`` too, so a no-match hidden tree counts."""
+    from lucille.workspace.agent.tools import commands
+
+    monkeypatch.setattr(commands, "_GLOB_WALK", 10)
+    for n in range(20):
+        (tmp_path / "src" / ".hidden" / f"d{n}").mkdir(parents=True)
+    with pytest.raises(ToolError, match="more than 10 folders"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "**/.hidden/*/*.none"])
+    _tools(tmp_path).run_command(["cobol", "lint", "--glob", "**/*.none"])

@@ -536,8 +536,8 @@ def _check_walk(pattern: str, root: Path, deadline: float) -> None:
     only the folders it matches (hidden ones only when the part starts with
     a dot), a literal part goes straight to its folder, and ``**`` walks the
     whole tree below, hidden folders left out as ``glob``'s ``**`` leaves
-    them out. The last part names files: its folders are listed, not
-    entered."""
+    them out, and the parts after it go on from every folder of that tree.
+    The last part names files: its folders are listed, not entered."""
     parts = Path(pattern).parts
     literal: list[str] = []
     for part in parts:
@@ -549,9 +549,9 @@ def _check_walk(pattern: str, root: Path, deadline: float) -> None:
     folders = [root.joinpath(*literal)]  # an absolute pattern keeps its start
     for part in rest[:-1]:
         if part == "**":
-            for folder in folders:
-                _walk_tree(folder, budget)
-            return
+            # the parts after it apply under every folder the tree holds
+            folders = [child for f in folders for child in _walk_tree(f, budget)]
+            continue
         folders = [child for f in folders for child in _matching(f, part, budget)]
     for _folder in folders:
         budget.count()  # glob lists each to match the last part
@@ -578,11 +578,15 @@ def _matching(folder: Path, part: str, budget: _Budget) -> list[Path]:
     ]
 
 
-def _walk_tree(base: Path, budget: _Budget) -> None:
-    """Count every folder ``**`` passes under *base* (hidden ones left out)."""
-    for _folder, dirs, _files in os.walk(base, followlinks=True):
+def _walk_tree(base: Path, budget: _Budget) -> list[Path]:
+    """Every folder ``**`` passes under *base* (hidden ones left out), each
+    counted."""
+    found: list[Path] = []
+    for folder, dirs, _files in os.walk(base, followlinks=True):
         dirs[:] = [name for name in dirs if not name.startswith(".")]
         budget.count()
+        found.append(Path(folder))
+    return found
 
 
 class CommandTools(MaintenanceTools):
