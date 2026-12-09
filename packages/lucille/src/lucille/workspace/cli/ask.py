@@ -41,7 +41,7 @@ import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from lucille.cobol.api import QUESTIONS_HELP as QUESTIONS
 from lucille.cobol.api import (
@@ -56,6 +56,7 @@ from lucille.cobol.api import (
     sequence_area,
 )
 from lucille.core import state
+from lucille.core.config import find_config
 from lucille.core.exit_codes import USAGE
 from lucille.core.hook_budget import HookBudget, budget_seconds
 from lucille.core.source_io import read_source
@@ -74,7 +75,33 @@ _DECL = re.compile(
 )
 _PIC = re.compile(r"\bPIC(TURE)?\b", re.IGNORECASE)
 _DSN = re.compile(r"\bDSN(?:AME)?=([A-Z0-9$#@&.()+-]+)", re.IGNORECASE)
-_DISP = re.compile(r"\bDISP=\(?([A-Z]+)", re.IGNORECASE)
+_DISP = re.compile(r"\bDISP=\(?([A-Z]+)(?:,([A-Z]*))?", re.IGNORECASE)
+_GENERATION = re.compile(r"\([+-]?\d+\)$")
+#: The operand field of a JCL line: after ``//NAME OP`` or, on a
+#: continuation, after ``//`` and blanks.
+_OPERAND = re.compile(r"^//(?:\S*\s+\S+\s+|\s+)(\S*)")
+
+
+def _jcl_statements(text: str) -> list[str]:
+    """*text*'s JCL statements, each with its continuation lines joined
+    (a line whose operands end with a comma goes on); comment lines left
+    out."""
+    out: list[str] = []
+    current: list[str] = []
+    for raw in text.splitlines():
+        if raw.startswith("//*") or not raw.startswith("//"):
+            continue
+        line = raw[:71].rstrip()
+        current.append(line)
+        m = _OPERAND.match(line)
+        if m is None or not m.group(1).endswith(","):
+            out.append(" ".join(current))
+            current = []
+    if current:
+        out.append(" ".join(current))
+    return out
+
+
 # A COBOL data name or dataset name: two or more parts joined by - or .
 _NAME = re.compile(r"[A-Z][A-Z0-9]*(?:[-.][A-Z0-9]+)+", re.IGNORECASE)
 _OFFSETS = re.compile(
@@ -227,16 +254,28 @@ class Checkout:
                     out.dotted.update(_dotted_names(text.upper()))
                 out._declare(text)
         for path in [*layout.jcl, *layout.procs]:
-            for line in _read(path).splitlines():
-                if line.startswith("//*"):
-                    continue
-                for m in _DSN.finditer(line):
-                    dsn = m.group(1).upper()
-                    out.datasets.add(dsn)
-                    disp = _DISP.search(line)
-                    if disp is None or disp.group(1).upper() in ("SHR", "OLD", "MOD"):
-                        out.read_datasets.add(dsn)
+            for statement in _jcl_statements(_read(path)):
+                out._note_datasets(statement)
         return out
+
+    def _note_datasets(self, statement: str) -> None:
+        """Note the datasets one JCL statement (continuations joined) codes,
+        and those it reads: DISP is often on the next line of the DD."""
+        disp = _DISP.search(statement)
+        status = disp.group(1).upper() if disp else ""
+        reads = disp is None or (
+            status in ("SHR", "OLD", "MOD")
+            # DISP=(MOD,DELETE): the IEFBR14 clean-up idiom, not a read; an
+            # OLD or SHR input deleted after its step is still read
+            and not (status == "MOD" and (disp.group(2) or "").upper() == "DELETE")
+        )
+        for m in _DSN.finditer(statement):
+            dsn = m.group(1).upper()
+            self.datasets.add(dsn)
+            if reads:
+                # a GDG generation (TRANSACT.BKUP(0)) is read under its base
+                # name, as a question spells it
+                self.read_datasets.add(_GENERATION.sub("", dsn))
 
     def _declare(self, text: str) -> None:
         """Note the data item that code line *text* declares, if any."""
@@ -311,19 +350,29 @@ class Checkout:
         )
 
     def proc_base(self) -> str | None:
-        """The ``--proc-path`` for lu jcl: the folder holding the JCLLIB
-        libraries (``BASE/SYS1.PROCLIB/MEMBER.jcl``), else the folder of the
-        JOB-less members."""
+        """The first of :meth:`proc_bases`."""
+        bases = self.proc_bases()
+        return bases[0] if bases else None
+
+    def proc_bases(self) -> list[str]:
+        """Every ``--proc-path`` for lu jcl, in name order: one per folder of
+        JOB-less members (a JCLLIB library ``BASE/SYS1.PROCLIB`` gives its
+        base). A checkout with ``app/proc`` and ``samples/proc`` needs both,
+        or the jobs calling the other folder's PROCs are not exploded."""
         libs = {
             os.path.dirname(p)
             for p in [*self.layout.jcl, *self.layout.procs]
             if not has_job_card(_read(p))
         }
-        if not libs:
-            return None
-        lib = sorted(libs)[0]
-        base = os.path.dirname(lib) if "." in os.path.basename(lib) else lib
-        return self.rel(base)
+        bases = {
+            os.path.dirname(lib) if "." in os.path.basename(lib) else lib
+            for lib in libs
+        }
+        return sorted(self.rel(b) for b in bases)
+
+    def proc_argv(self) -> list[str]:
+        """``--proc-path DIR`` for every PROC folder."""
+        return [part for b in self.proc_bases() for part in ("--proc-path", b)]
 
 
 # -- routing ----------------------------------------------------------------
@@ -425,7 +474,8 @@ def plan(
                 # --jcl takes one folder per flag.
                 jcl_flags = [part for d in jcl for part in ("--jcl", d)]
                 cmds.append(
-                    ["reach", name, *src, *jcl_flags, "--dataset", dsn]
+                    ["reach", name, *src, *jcl_flags, *checkout.proc_argv()]
+                    + ["--dataset", dsn]
                     + [*copy, "--format", "text"]
                 )
         else:
@@ -475,8 +525,9 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
 
 
 def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
-    """The CICS transactions, the non-COBOL programs and the folder of the
-    last scan of database *db*; None when it cannot be read."""
+    """The CICS transactions, the non-COBOL programs and members (by every
+    name they answer to) and the folder of the last scan of database *db*;
+    None when it cannot be read."""
     try:
         # as_uri: a '#' or '?' in the path would end a raw file: URI.
         con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
@@ -487,13 +538,23 @@ def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
                     "SELECT name FROM entry_points WHERE kind = 'cics_transaction'"
                 )
             }
-            programs = {
-                str(name or Path(path).stem).upper()
-                for name, path in con.execute(
-                    "SELECT name, path FROM files WHERE kind = 'program'"
-                    " AND language <> 'cobol'"
-                )
-            }
+            # Their other names too (ENTRY names, exported PL/I PACKAGE
+            # procedures) and the PL/I / assembler members they include.
+            programs: set[str] = set()
+            columns = {row[1] for row in con.execute("PRAGMA table_info(files)")}
+            # a database from before names_json has the name alone
+            names = "names_json" if "names_json" in columns else "NULL"
+            for name, path, names_json in con.execute(
+                f"SELECT name, path, {names} FROM files"
+                " WHERE kind IN ('program', 'copybook') AND language <> 'cobol'"
+            ):
+                programs.add(str(name or Path(path).stem).upper())
+                try:
+                    programs.update(
+                        str(n).upper() for n in json.loads(names_json or "[]")
+                    )
+                except (TypeError, ValueError):
+                    logger.debug("bad names_json for %s", path, exc_info=True)
             row = _last_scan_root(con)
         finally:
             con.close()
@@ -716,8 +777,7 @@ def lineage_argv(checkout: Checkout) -> list[list[str]]:
     """``lu jcl analyze lineage DIR [DIR2 ...]`` (argv after the program
     name) over every folder of jobs, with ``--proc-path`` when there are
     PROC libraries."""
-    base = checkout.proc_base()
-    extra = ["--proc-path", base] if base else []
+    extra = checkout.proc_argv()
     dirs = checkout.job_dirs()
     # one lineage over every folder: a dataset one folder's job writes and
     # another's reads keeps its producer and consumer
@@ -869,6 +929,8 @@ def _jcl_lineage(
         text = _lineage_text(data, names, jobs) if isinstance(data, dict) else ""
         if text:
             parts.append(f"$ {jcl_shown(argv)}\n{_clip(text, max_lines)}")
+    if budget is not None:
+        parts = _within_hook_cap(parts)
     return "\n\n".join(parts)
 
 
@@ -895,8 +957,12 @@ def answer(
     left does not cover is named as not finished, with what to do, instead
     of being waited for."""
     checkout = Checkout.scan(discover_layout(root))
-    parts = []
+    parts: list[str] = []
     planned = plan(question, checkout, config)
+    if budget is not None:
+        # the hook reads every prompt: a member named like a word (TEST,
+        # DATE) is meant only when the prompt spells it as the source does
+        planned = [argv for argv in planned if _spelled_as_source(argv, question)]
     if not planned and (
         _named_jobs(question, checkout) or _DATASET.search(question.upper())
     ):
@@ -944,7 +1010,112 @@ def answer(
         if not out.strip():
             continue
         parts.append(f"$ {shown(argv)}\n{_clip(out, max_lines)}")
+    if budget is not None:
+        parts = _within_hook_cap(parts)
     return "\n\n".join(parts)
+
+
+#: The most characters the prompt hook puts into the agent's context.
+HOOK_MAX_CHARS = 12_000
+
+_NAME_TOKEN = re.compile(r"[A-Z0-9$#@][A-Z0-9$#@-]*")
+
+
+def _spelled_as_source(argv: Sequence[str], question: str) -> bool:
+    """Whether a name *argv* runs for is in *question* as the source spells
+    it (upper case), or as a file (``test.cbl``, ``cbl/TEST``); a planned
+    command that names nothing keeps its place."""
+    names = [
+        n
+        for n in (_member_name(a) for a in argv[1:])
+        if _NAME_TOKEN.fullmatch(n) and any(c.isalpha() for c in n)
+    ]
+    if not names:
+        return True
+    return any(
+        re.search(rf"(?<![\w$#@-]){re.escape(n)}(?![\w$#@-])", question)
+        or re.search(rf"(?:/{re.escape(n)}\b|\b{re.escape(n)}\.\w)", question, re.I)
+        for n in names
+    )
+
+
+def _member_name(arg: str) -> str:
+    """The member a planned command's argument names: ``src/TEST.cbl`` is
+    ``TEST`` (a path is checked by its member's name like a bare name);
+    a folder (``src/``), an option or any other word stays as it is."""
+    if arg.startswith("-"):
+        return arg
+    path = PurePosixPath(arg.replace("\\", "/"))
+    if not path.suffix or arg.endswith(("/", "\\")):
+        return arg
+    return path.stem.upper()
+
+
+#: Room kept for the line naming the commands left out.
+_LEFT_OUT_ROOM = 400
+
+
+def _within_hook_cap(parts: list[str]) -> list[str]:
+    """*parts* up to :data:`HOOK_MAX_CHARS` all told (the preamble, the
+    blank lines between them and the closing note included), then a line
+    naming what was left out. A first part longer than that is cut at a
+    line, with the ``... (N more lines; run it yourself)`` line."""
+    limit = HOOK_MAX_CHARS - len(HOOK_PREAMBLE)
+    kept: list[str] = []
+    used = 0
+    for index, part in enumerate(parts):
+        sep = 2 if kept else 0
+        more = index + 1 < len(parts)
+        room = limit - used - sep - (_LEFT_OUT_ROOM if more else 0)
+        if len(part) <= room:
+            kept.append(part)
+            used += sep + len(part)
+            continue
+        if not kept:
+            kept.append(_cut_to(part, room))
+            used = len(kept[0])
+            index += 1
+        if index < len(parts):
+            kept.append(_left_out(parts[index:], limit - used - 2))
+        break
+    return kept
+
+
+def _cut_to(text: str, room: int) -> str:
+    """*text* cut at a line to at most *room* characters, ending with the
+    line saying how many lines were left out. One pass over the line
+    lengths: the head is joined once (``--max-lines 0`` can pass every
+    line of a command's output here)."""
+    lines = text.splitlines()
+    if not lines:
+        return text[: max(room, 0)]
+
+    def tail(keep: int) -> str:
+        return f"... ({len(lines) - keep} more lines; run it yourself)"
+
+    best = 0
+    head_len = -1  # the head of `keep` lines is their lengths + keep - 1 newlines
+    for keep in range(1, len(lines)):
+        head_len += len(lines[keep - 1]) + 1
+        if head_len + 1 + len(tail(keep)) <= room:
+            best = keep
+    if best == 0:
+        return tail(0)[: max(room, 0)]
+    return "\n".join(lines[:best]) + "\n" + tail(best)
+
+
+def _left_out(parts: list[str], room: int) -> str:
+    """The line naming the commands of *parts*, in at most *room*
+    characters."""
+    left = [p.split("\n", 1)[0].removeprefix("$ ") for p in parts]
+    lead = f"({len(left)} more command(s) left out to keep this short"
+    note = (
+        f"{lead}: "
+        + "; ".join(left[:5])
+        + ("; ..." if len(left) > 5 else "")
+        + ". Run the one you need.)"
+    )
+    return note if len(note) <= room else f"{lead}.)"
 
 
 def config_flags(config: ProjectConfig | None) -> list[str]:
@@ -991,17 +1162,37 @@ def _explicit_config(args: argparse.Namespace) -> ProjectConfig | None:
 
 
 _INCOMPLETE_RE = re.compile(
-    r"^(?:\((?:not finished: lu ask|the command failed with exit status|stopped after)\b"
+    r"^(?:\((?:not finished: lu ask|the command failed with exit status|stopped after"
+    r"|\d+ more command\(s\) left out)\b"
     r"|\.\.\. \(\d+ more lines; run it yourself\)$)",
     re.M,
 )
+
+
+def _checkout_of(cwd: str, project: str | None = None) -> str:
+    """The checkout a question is about, from the folder it was asked in:
+    the agent's project folder (Claude Code's ``CLAUDE_PROJECT_DIR``) when
+    *cwd* is inside it, else the nearest folder above with a
+    ``lucille.toml``, else *cwd*. Asked from a subfolder, the copybooks and
+    JCL elsewhere in the checkout are still known."""
+    here = Path(cwd).resolve()
+    if project:
+        top = Path(project).resolve()
+        if here.is_relative_to(top) and top.is_dir():
+            return str(top)
+    config = find_config(here)
+    if config is not None and config.name == "lucille.toml":
+        return str(config.parent)
+    return cwd
 
 
 def _cmd_ask(args: argparse.Namespace) -> None:
     if args.hook:
         budget = HookBudget(budget_seconds(ASK_HOOK_BUDGET))
         prompt, cwd = _hook_prompt()
-        root = args.root or cwd or os.getcwd()
+        root = args.root or _checkout_of(
+            cwd or os.getcwd(), os.environ.get("CLAUDE_PROJECT_DIR")
+        )
         try:
             found = (
                 answer(prompt, root, args.max_lines, _explicit_config(args), budget)
@@ -1028,7 +1219,7 @@ def _cmd_ask(args: argparse.Namespace) -> None:
     if not question:
         print("lu ask: give a question (or --hook)", file=sys.stderr)
         sys.exit(2)
-    root = args.root or os.getcwd()
+    root = args.root or _checkout_of(os.getcwd())
     found = answer(question, root, args.max_lines, _explicit_config(args))
     if not found:
         print(
@@ -1048,8 +1239,7 @@ def _jcl_lines(checkout: Checkout) -> str:
     argv = lineage_argv(checkout)
     if not argv:
         return ""
-    base = checkout.proc_base()
-    proc = f" --proc-path {base}" if base else ""
+    proc = "".join(f" --proc-path {b}" for b in checkout.proc_bases())
     job = f"{argv[0][0]}/JOB.jcl"
     return (
         "JCL, with every PROC, nested PROC, symbol, SET and INCLUDE resolved:\n\n"
@@ -1150,7 +1340,9 @@ def _hook_writes(root: str) -> list[tuple[str, str]]:
     path = os.path.join(root, *SETTINGS_FILE.split("/"))
     try:
         # JSON is UTF-8: not `_read`, which detects a source member's encoding.
-        old = Path(path).read_text(encoding="utf-8") if os.path.exists(path) else ""
+        # utf-8-sig: Windows PowerShell 5.1's `Out-File -Encoding utf8`
+        # starts the file with a BOM.
+        old = Path(path).read_text(encoding="utf-8-sig") if os.path.exists(path) else ""
         new = merge_settings(old)
     except (OSError, UnicodeDecodeError, SettingsError) as exc:
         print(
@@ -1227,7 +1419,7 @@ def _cmd_init(args: argparse.Namespace) -> None:
                 file=sys.stderr,
             )
             sys.exit(USAGE)
-        body = languages_block(found, _jcl_lines(checkout), checkout.proc_base())
+        body = languages_block(found, _jcl_lines(checkout), checkout.proc_bases())
         block = f"{MARK_START}\n{body}{MARK_END}\n"
     writes = _block_writes(root, args.files or ["AGENTS.md", "CLAUDE.md"], block)
     has_config = os.path.exists(os.path.join(root, "lucille.toml"))

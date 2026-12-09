@@ -37,8 +37,9 @@ class TestExpandConditionValues:
     def test_descending_thru_range_still_expands_ascending(self):
         assert expand_condition_values(["4", "THROUGH:2"]) == ["4", "2", "3"]
 
-    def test_non_numeric_thru_range_keeps_only_endpoints(self):
-        assert expand_condition_values(['"A"', 'THROUGH:"C"']) == ["A", "C"]
+    def test_non_numeric_thru_range_gives_its_inside_values_too(self):
+        # bug hunt 2026-12-09 (testdata #9): not only the two end points
+        assert expand_condition_values(['"A"', 'THROUGH:"C"']) == ["A", "C", "B"]
 
     def test_duplicates_removed_preserving_first_seen_order(self):
         assert expand_condition_values(['"Y"', '"Y"', '"N"']) == ["Y", "N"]

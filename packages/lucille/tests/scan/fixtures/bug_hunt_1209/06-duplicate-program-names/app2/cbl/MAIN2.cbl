@@ -1,0 +1,5 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. MAIN2.
+       PROCEDURE DIVISION.
+           CALL 'UTIL'
+           GOBACK.

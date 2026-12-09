@@ -712,7 +712,9 @@ class TestImpactSummary:
             "WS-ID-TEXT", "X(6)", "CUSTWRT"
         )
         assert report.impact["change"] == []
-        assert report.impact["recompile"] == ["CUSTWRT"]
+        # X(6) is the field's own PICTURE: nothing changes, so nothing to
+        # recompile (bug hunt 2026-12-09)
+        assert report.impact["recompile"] == []
         assert report.impact["records"] == []
         assert "  programs to change: none" in report.to_text()
 

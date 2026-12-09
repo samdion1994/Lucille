@@ -2112,3 +2112,7 @@ carry over. `splicer/cics_wire` passes NUMREC as
 a numeric option written back by DELETE.
 
 `broker_splice._shapes_text` sends a qualified host variable (`A.V`) under its qualified name when the layout has its shape, else the bare name's.
+
+2026-12-09 (bug hunt 1209): a CICS site carries its ignored codes and HANDLE AID labels to the wire (`cics_wire._command_text`, `_aid_go_lines`, `INTOLEN` for GET CONTAINER); a non-OPTIONAL real file with no FROM starts as an empty file (`real_files.EMPTY_FIXTURE`), so OPEN EXTEND works.
+
+CodeRabbit on PR 140 (2026-12-09): `real_cics_site_lines` sends a key cancelled under ANYKEY as `-KEY` in AIDS and writes no WHEN for it.

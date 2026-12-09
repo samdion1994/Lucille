@@ -1,0 +1,3 @@
+[cobol.project]
+source_format = "free"
+copybook_path = ["cpy"]

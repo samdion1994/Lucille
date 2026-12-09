@@ -12,6 +12,7 @@ import json
 import os
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from lucille.core.cli_flags import git_revision
@@ -746,8 +747,68 @@ def _lint_wants_many(args: argparse.Namespace) -> bool:
     )
 
 
+#: Folder names that hold copybooks by convention.
+_COPYBOOK_FOLDERS = ("cpy", "copy", "copybook", "copybooks", "copylib", "cpy-bms")
+
+
+def _discover_copybook_path(args: argparse.Namespace) -> None:
+    """With no copybook path given or configured, the conventional copybook
+    folders (`cpy/`, `copy/`, ...) beside each named program's folder and
+    under the current folder (one level down too, as in `app/cpy`), as
+    `check edits` finds them: else the `cobol-lint` hook and `cobol-check`
+    give the same commit different answers. Nothing is walked. The folders
+    nearest the named programs come first."""
+    if getattr(args, "copybook_path", None) or not hasattr(args, "copybook_path"):
+        return
+    found = _conventional_folders(getattr(args, "files", None) or [])
+    if found:
+        args.copybook_path = found
+    # each file of a multi-file run looks for its own folders again, first
+    # (`_lint_one_isolated`): another input must not change its copybooks,
+    # and a file a --glob selects finds the folders beside it
+    args.copybook_discovered = True
+
+
+def _conventional_folders(files: list[str]) -> list[str]:
+    """The conventional copybook folders for *files*, nearest first: the
+    programs' own folders (in the order named), then the current folder and
+    its subfolders, so a program takes the copybook beside it over another
+    application's namesake."""
+    bases: list[Path] = []
+    for name in files:
+        folder = Path(name).resolve().parent
+        bases += [folder, folder.parent]
+    cwd = Path.cwd()
+    bases += [cwd, *sorted(p for p in cwd.iterdir() if _plain_dir(p))]
+    return list(
+        dict.fromkeys(
+            str(base / name)
+            for base in bases
+            for name in _COPYBOOK_FOLDERS
+            if _plain_dir(base / name)
+        )
+    )
+
+
+def _own_copybook_order(args: argparse.Namespace, path: str) -> list[str]:
+    """*args*' copybook folders for linting *path*: discovered ones with
+    *path*'s own first; a given or configured list unchanged."""
+    given = list(getattr(args, "copybook_path", None) or [])
+    if not getattr(args, "copybook_discovered", False):
+        return given
+    return list(dict.fromkeys([*_conventional_folders([path]), *given]))
+
+
+def _plain_dir(path: Path) -> bool:
+    try:
+        return path.is_dir() and not path.name.startswith(".")
+    except OSError:
+        return False
+
+
 def _cmd_lint(args: argparse.Namespace) -> None:
     _limit_kwargs(args)  # refuse a bad --timeout / --max-file-bytes up front
+    _discover_copybook_path(args)
     if not _lint_wants_many(args):
         args.file = args.files[0]
         _lint_single(args)
@@ -913,6 +974,7 @@ def _lint_one_isolated(
         return None, None, oversize
     one = argparse.Namespace(**vars(args))
     one.file = path
+    one.copybook_path = _own_copybook_order(args, path)
     one.profile = False
     one.profile_top_n = _DEFAULT_PROFILE_TOP_N
     one.profile_output = None

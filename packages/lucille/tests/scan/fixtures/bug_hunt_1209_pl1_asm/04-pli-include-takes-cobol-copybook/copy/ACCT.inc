@@ -1,0 +1,1 @@
+   DCL 1 ACCT_REC, 2 ACCT_ID CHAR(10);

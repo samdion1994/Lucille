@@ -182,6 +182,16 @@ _DYNAMIC_SYSTEM_SYMBOLS = frozenset(
 )
 
 
+class KeepSymbolProvider(SystemSymbolProvider):
+    """Answers every symbol nothing else defines with the symbol itself, so
+    an analysis keeps ``&SYSUID`` or an undefined ``&HLQ`` as written rather
+    than blanking it or inventing a value (``TESTUSER``): two jobs coding
+    ``&HLQA..X`` and ``&HLQB..X`` keep two different names."""
+
+    def get_symbol(self, symbol_name: str) -> str | None:
+        return f"&{symbol_name.upper()}"
+
+
 def is_system_symbol_name(symbol_name: str) -> bool:
     """Return True when *symbol_name* names a z/OS system symbol.
 

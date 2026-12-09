@@ -128,16 +128,19 @@ class MaintenanceTools(BaseTools):
                         "programs or PROCs there count as missing",
                     )
 
-    def _run_cli(self, argv: list[str]) -> tuple[int, str, str]:
+    def _run_cli(
+        self, argv: list[str], *, read_only: bool = False
+    ) -> tuple[int, str, str]:
         """``(exit status, stdout, stderr)`` of ``lu cobol *argv*`` run in
         the workspace root, with the server's effective config (#102): the
         child never reads a ``lucille.toml`` itself, so ``--config`` /
-        ``--no-config`` and the copybook guard hold for it too."""
+        ``--no-config`` and the copybook guard hold for it too. *read_only*:
+        the child reads the scan database as it is (see `_run_child`)."""
         with tempfile.TemporaryDirectory(prefix="lucille-mcp-") as scratch:
             config = Path(scratch) / "lucille.toml"
             config.write_text(self._effective_config(), encoding="utf-8")
             # Before the subcommand: `ask` ends its line with `-- QUESTION`.
-            return self._run_child(argv, ["--config", str(config)])
+            return self._run_child(argv, ["--config", str(config)], read_only=read_only)
 
     def _run_child(
         self,
@@ -320,8 +323,11 @@ class MaintenanceTools(BaseTools):
         if not question.strip():
             raise ToolError("no question given")
         keep = ASK_MAX_LINES if max_lines is None else max(0, max_lines)
+        # the tool is read-only: `lu ask` must not bring the scan database
+        # up to date when it routes to `lu metrics`
         status, out, err = self._run_cli(
-            ["ask", "--root", ".", "--max-lines", str(keep), "--", question]
+            ["ask", "--root", ".", "--max-lines", str(keep), "--", question],
+            read_only=True,
         )
         if status != 0:
             raise ToolError(f"lu ask failed (exit {status}): {err.strip()}")

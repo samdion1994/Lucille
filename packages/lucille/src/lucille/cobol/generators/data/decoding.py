@@ -674,6 +674,45 @@ def _decode_text_field(raw: bytes, spec: FieldSpec, opts: EncodingOptions) -> st
     return literal if literal is not None else value
 
 
+def _decode_by_usage(
+    raw: bytes, spec: FieldSpec, usage: str, opts: EncodingOptions
+) -> tuple[str, str | None, bool]:
+    """``(value, error, is_text)`` of *raw*, by the field's USAGE then
+    category (the ladder `encode_field` follows)."""
+    error: str | None = None
+    is_text = False
+    if usage == "INDEX" or usage in POINTER_USAGES:
+        value = "0x" + raw.hex().upper() if raw else ""
+    elif usage in FIXED_SIZE_USAGES:
+        value, error = _decode_fixed_size(raw, spec, usage, opts)
+    elif usage in FLOAT_USAGES:
+        value, error = _decode_float(raw, spec, opts)
+    elif usage in PACKED_USAGES:
+        value, error = _decode_packed(raw, spec)
+    elif usage in BINARY_USAGES:
+        value, error = _decode_binary(raw, spec, opts)
+    elif usage == "NATIONAL":
+        # The encoder writes national data as text (see ``encode_field``).
+        value = _decode_text(raw, opts, justified=spec.justified)
+        is_text = True
+    elif (
+        spec.blank_when_zero
+        and spec.category in (FieldCategory.NUMERIC, FieldCategory.NUMERIC_EDITED)
+        and raw
+        and raw == bytes([opts.space]) * len(raw)
+    ):
+        # BLANK WHEN ZERO: all spaces is how the item stores zero.
+        value = _field_number(0, False, spec)
+    elif spec.category is FieldCategory.NUMERIC:
+        value, error = _decode_zoned(raw, spec, opts)
+    elif spec.category is FieldCategory.NUMERIC_EDITED:
+        value, error = _decode_edited(raw, spec, opts)
+    else:
+        value = _decode_text_field(raw, spec, opts)
+        is_text = True
+    return value, error, is_text
+
+
 def decode_field(
     placed: PlacedField,
     raw: bytes,
@@ -707,39 +746,16 @@ def decode_field(
     spec = placed.spec
     usage = _normalized_usage(spec)
     width = spec.storage_size
-    error: str | None = None
-    is_text = False
+    value, error, is_text = _decode_by_usage(raw, spec, usage, opts)
 
-    if usage == "INDEX" or usage in POINTER_USAGES:
-        value = "0x" + raw.hex().upper() if raw else ""
-    elif usage in FIXED_SIZE_USAGES:
-        value, error = _decode_fixed_size(raw, spec, usage, opts)
-    elif usage in FLOAT_USAGES:
-        value, error = _decode_float(raw, spec, opts)
-    elif usage in PACKED_USAGES:
-        value, error = _decode_packed(raw, spec)
-    elif usage in BINARY_USAGES:
-        value, error = _decode_binary(raw, spec, opts)
-    elif usage == "NATIONAL":
-        # The encoder writes national data as text (see ``encode_field``).
-        value = _decode_text(raw, opts, justified=spec.justified)
-        is_text = True
-    elif (
-        spec.blank_when_zero
-        and spec.category in (FieldCategory.NUMERIC, FieldCategory.NUMERIC_EDITED)
-        and raw
-        and raw == bytes([opts.space]) * len(raw)
-    ):
-        # BLANK WHEN ZERO: all spaces is how the item stores zero.
-        value = _field_number(0, False, spec)
-    elif spec.category is FieldCategory.NUMERIC:
-        value, error = _decode_zoned(raw, spec, opts)
-    elif spec.category is FieldCategory.NUMERIC_EDITED:
-        value, error = _decode_edited(raw, spec, opts)
-    else:
-        value = _decode_text_field(raw, spec, opts)
-        is_text = True
-
+    if error is not None and not is_text:
+        # Bytes that are no valid number hold no value: the digits a bad
+        # byte would decode to (`-12` read as 12, `1 2` as 102) are made up,
+        # and writing them back would store a plausible wrong number. The
+        # error keeps the reading, as a clue to what went wrong.
+        if value:
+            error = f"{error} (read as {value!r} at best)"
+        value = ""
     truncated = len(raw) < width
     if truncated and not cut_ok:
         # Whatever the partial bytes decoded to, the field is not there.
@@ -811,6 +827,7 @@ def decode_record(
     *,
     trim_tables: bool = True,
     cut_ok: bool = False,
+    missing: list[str] | None = None,
 ) -> list[DecodedField]:
     """Decode *data* through *view*, field by field, in byte order.
 
@@ -833,7 +850,9 @@ def decode_record(
     short record is a fact about the file, and the fields that *were* there
     are still worth reading.  A field *data* ends inside carries an error
     unless *cut_ok* says the record's length permits it (see
-    :func:`decode_field`).
+    :func:`decode_field`). *missing*, when given, collects the fields the
+    record's own counters include but its bytes do not reach (an RDW body
+    shorter than its DEPENDING ON counter says).
     """
     counts: _Counts = {}
     out: list[DecodedField] = []
@@ -857,6 +876,8 @@ def decode_record(
             out.append(_absent_field(placed, position))
             continue
         if position >= len(data):
+            if missing is not None and not cut_ok:
+                missing.append(spec.column)
             out.append(_absent_field(placed, position))
             continue
         raw = data[position : position + spec.storage_size]
@@ -1324,11 +1345,13 @@ class RecordDecoder:
                 break
             body, consumed, rdw = frame
             if index >= skip:
+                missing: list[str] = []
                 fields = decode_record(
                     chosen,
                     body,
                     options,
                     trim_tables=trim_tables,
+                    missing=missing if rdw is not None else None,
                     cut_ok=self._cut_by_design(
                         body,
                         rdw is not None
@@ -1356,6 +1379,13 @@ class RecordDecoder:
                             f"record: {extra} byte(s) after the last field "
                             f"(RDW body is {len(body)}, the layout reads {used})"
                         )
+                if missing and not any(f.error for f in fields):
+                    # (a record cut inside a field already says it ends early)
+                    record_errors.append(
+                        f"record: RDW body is {len(body)} bytes and ends before "
+                        f"{missing[0]}, which its counters include "
+                        f"({len(missing)} field(s) missing)"
+                    )
                 if separator:
                     record_errors.extend(
                         self._separator_errors(

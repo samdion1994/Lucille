@@ -102,6 +102,40 @@ def normalize_picture(text: str) -> str:
     return _PIC_PREFIX_RE.sub("", text.strip()).rstrip(".").strip().upper()
 
 
+#: A PICTURE character-string: its symbols, each optionally repeated with
+#: ``(n)`` (``CR`` and ``DB`` are two-letter symbols, ``E`` the floating
+#: exponent, ``G`` and ``U`` DBCS and UTF-8 positions).
+_PICTURE_STRING_RE = re.compile(
+    r"(?:(?:CR|DB|[ABEGNPSUVXZ90/,.+*$-])(?:\(0*[1-9]\d*\))?)+"
+)
+
+
+def _overlay_words(statement: str, src: str, tgt: str) -> str:
+    """How the code spells a byte-for-byte copy from *src* to *tgt*:
+    ``READ INTO`` names the INTO item, the file's record is implied
+    (``READ f INTO ACCOUNT-RECORD``, from FD-ACCTFILE-REC)."""
+    verb, _, word = statement.partition(" ")
+    if word in ("INTO", "GIVING"):
+        return f"{verb} ... {word} {tgt} (from the record {src})"
+    if word in ("FROM", "USING"):
+        return f"{verb} {tgt} {word} {src}"
+    return f"{statement} {src} -> {tgt}"
+
+
+def picture_problem(picture: str) -> str | None:
+    """Why *picture* (normalized) is not a PICTURE character-string, or
+    None: ``GARBAGE`` or ``9()`` would otherwise be sized as some field."""
+    if not picture:
+        return "the PICTURE is empty"
+    if not _PICTURE_STRING_RE.fullmatch(picture):
+        return f"{picture!r} is not a PICTURE character-string"
+    if not re.search(r"[AXNGU9Z*]", picture):
+        return (
+            f"{picture!r} holds no character or digit position (A, X, N, G, U, 9, Z, *)"
+        )
+    return None
+
+
 # --------------------------------------------------------------------------
 # Capacity: what a value of an item can hold
 # --------------------------------------------------------------------------
@@ -462,6 +496,14 @@ def widening_text(data: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _changes(start: dict[str, Any]) -> bool:
+    """Whether a start's new PICTURE or USAGE differs from its old one."""
+    old_pic = normalize_picture(str(start.get("old_picture") or ""))
+    old_usage = str(start.get("old_usage") or "").upper()
+    new_usage = str(start.get("new_usage") or "").upper()
+    return old_pic != str(start.get("new_picture") or "") or old_usage != new_usage
+
+
 def impact_summary(
     report: WideningReport,
     records: dict[tuple[str, int, int], set[str]],
@@ -479,7 +521,11 @@ def impact_summary(
             if f.program and not f.pre_existing and f.severity != "info"
         }
     )
-    recompile = sorted({str(s["program"]) for s in report.starts} | set(change))
+    # a start whose PICTURE and USAGE stay as they are changes nothing:
+    # `--to` its own PICTURE recompiles nothing
+    recompile = sorted(
+        {str(s["program"]) for s in report.starts if _changes(s)} | set(change)
+    )
     files = []
     for finding in report.findings:
         if not finding.field.startswith("file:") or not finding.program:
@@ -1076,7 +1122,8 @@ class FieldWideningAnalyzer:
                     "warning",
                     program,
                     other,
-                    f"{overlay['statement']} {src} -> {tgt} pairs bytes by position: "
+                    f"{_overlay_words(str(overlay['statement']), src, tgt)} pairs "
+                    "bytes by position: "
                     f"{size}, so the fields of {other} after the change no longer "
                     "line up unless it changes too",
                     line,

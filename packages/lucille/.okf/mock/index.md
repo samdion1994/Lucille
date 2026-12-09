@@ -200,3 +200,11 @@ for reachability, refuses a schema the emulator cannot hold
 `engine/build.py`'s `BuildOptions.count_targets` (2026-12-04) carries the
 mocks whose call counts `run --record-expectations` records to the driver
 (see [splicer](splicer.md), [report](report.md)).
+
+2026-12-09 (bug hunt 1209): profile paths (ROWS FROM CSV, USE REAL FILE FROM) are relative to the profile `.cut` (`engine.profiles`, `model` base folder), its CSV rows are read after the profile is applied (`checks`, `csv_rows`), and its BEFORE-EACH USE REAL FILE / SQL reach the cases; a case's own USE REAL FILE wins over a BEFORE-EACH / BEFORE-ALL / profile MOCK of the file (`checks._drop_shared_mocks`).
+
+CodeRabbit on PR 140 (2026-12-09): A BEFORE-EACH/BEFORE-ALL MOCK that a case's USE REAL FILE overrides is recorded in `MockTestSuite.overridden_defaults` and not refused as unmatched for that. A profile's USE REAL FILE / USE REAL SQL paths carry `anchor` (the profile folder) and are checked against it, not the suite folder.
+
+CodeRabbit on PR 140, second review (2026-12-09): `_drop_shared_mocks` also drops shared case mocks named by the case's USE REAL FILE (`names`), so every overridden default is recorded.
+
+CodeRabbit on PR 140, third review (2026-12-09): `_drop_shared_mocks` drops extra defaults by name only for file operations (`FILE_OP_CATEGORIES`): a `CALL "IN-FILE"` default stays.

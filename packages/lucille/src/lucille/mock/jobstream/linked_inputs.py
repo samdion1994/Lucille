@@ -220,8 +220,10 @@ def apply_real_subset(
     links = list(plan.links)
     lrecls: dict[str, int] = {}
     for layout in plan.layouts:
-        if layout.length > 0:
-            lrecls[layout.dataset.upper()] = layout.length
+        # a READ INTO record shorter than the file: the file's own length
+        length = max(layout.length, layout.lrecl or 0)
+        if length > 0:
+            lrecls[layout.dataset.upper()] = length
     for entry in app.inputs:
         if entry.lrecl and entry.dataset.upper() not in lrecls:
             lrecls[entry.dataset.upper()] = entry.lrecl

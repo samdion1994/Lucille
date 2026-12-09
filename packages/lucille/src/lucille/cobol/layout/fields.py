@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+import string
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from enum import StrEnum
 from typing import Any
 
@@ -553,7 +554,9 @@ def layout_segment(item: CobolDataItem, parent: CobolDataItem | None) -> str:
 
 
 def expand_condition_values(
-    raw_values: list[str], width: int | None = None
+    raw_values: list[str],
+    width: int | None = None,
+    kinds: list[str | None] | None = None,
 ) -> list[str]:
     """Expand one condition name's raw VALUE literals, THRU ranges included.
 
@@ -567,10 +570,16 @@ def expand_condition_values(
     (``XXX``), and ``ALL SPACES`` to the figurative word ``SPACES``; without
     one it is kept as written (an entry whose width is unknown is dropped
     rather than guessed when a *width* of 0 or less is given).
+
+    *kinds* is the condition's ``value_kinds``: the parser drops a quoted
+    literal's delimiters, so a ``"string"`` kind is what says it was text.
     """
     values: list[str] = []
     previous: str | None = None
-    for raw in raw_values:
+    # a quoted endpoint is text: '01.0' THRU '02.0' is no decimal range
+    quoted = False
+    text_at = _text_flags(raw_values, kinds)
+    for index, raw in enumerate(raw_values):
         match = _THROUGH_RE.match(raw)
         if match is None:
             operand = all_literal_operand(raw)
@@ -588,31 +597,124 @@ def expand_condition_values(
             cleaned = hex_literal_cell(raw, width) or _strip_literal_quotes(raw)
             values.append(cleaned)
             previous = cleaned
+            quoted = text_at[index]
             continue
-        end = _strip_literal_quotes(match.group(1))
-        start = previous
-        if (
-            start is not None
-            and _INTEGER_LITERAL_RE.match(start)
-            and _INTEGER_LITERAL_RE.match(end)
-        ):
-            low, high = int(start), int(end)
-            if low > high:
-                low, high = high, low
-            # Cap the expansion: the point is a representative domain,
-            # not an exhaustive enumeration of a six-digit range.
-            high = min(high, low + _MAX_RANGE_EXPANSION)
-            # Emit the closed interval, both endpoints included. Iterating
-            # from ``low`` rather than from ``start`` is what makes a
-            # descending ``VALUE 4 THRU 2`` yield 2 as well as 3 and 4;
-            # the ``dict.fromkeys`` dedup below drops the repeated
-            # endpoint that ``start`` already contributed.
-            values.extend(str(value) for value in range(low, high + 1))
-        elif end:
-            values.append(end)
+        end = _range_end(match.group(1), width)
+        values.extend(_range_values(previous, end, text=quoted or text_at[index]))
         previous = end
+        quoted = text_at[index]
     # Preserve first-seen order while removing duplicates.
     return _dedup_values(values)
+
+
+def _range_end(raw: str, width: int | None) -> str:
+    """A THRU range's end point: a hex literal's cell (its bytes kept), or
+    the literal's text."""
+    cell = hex_literal_cell(raw, width)
+    if cell is not None and not cell.text_runs:
+        return cell
+    return _strip_literal_quotes(raw)
+
+
+def _range_values(start: str | None, end: str, *, text: bool) -> list[str]:
+    """The values a ``start THRU end`` range adds (*start* was already
+    added): end point first, then the values inside."""
+    if isinstance(end, LiteralCell):
+        # a hex range keeps its bytes (X'4141' THRU X'4144' is no text) and
+        # gives its end points only, as before: the bytes inside are not
+        # read back as characters
+        return [end]
+    if (
+        start is not None
+        and not text
+        and _INTEGER_LITERAL_RE.match(start)
+        and _INTEGER_LITERAL_RE.match(end)
+    ):
+        low, high = int(start), int(end)
+        if low > high:
+            low, high = high, low
+        # Cap the expansion: the point is a representative domain,
+        # not an exhaustive enumeration of a six-digit range.
+        high = min(high, low + _MAX_RANGE_EXPANSION)
+        # Emit the closed interval, both endpoints included. Iterating
+        # from ``low`` rather than from ``start`` is what makes a
+        # descending ``VALUE 4 THRU 2`` yield 2 as well as 3 and 4;
+        # the dedup drops the repeated endpoint that ``start`` already
+        # contributed.
+        return [str(value) for value in range(low, high + 1)]
+    if not end:
+        return []
+    # endpoints first: the ones a boundary test wants
+    inside = _inner_range_values(start, end, text=text) if start is not None else []
+    return [end, *inside]
+
+
+_DECIMAL_LITERAL_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)$")
+
+
+def _is_quoted(raw: str) -> bool:
+    """True for a quoted literal (text, whatever its characters)."""
+    return raw.strip()[:1] in ("'", '"')
+
+
+def _text_flags(raw_values: list[str], kinds: list[str | None] | None) -> list[bool]:
+    """Whether each of *raw_values* was a text literal: still quoted, or
+    recorded with the ``"string"`` kind (parsed values lose their quotes)."""
+    known = list(kinds or [])
+    flags = []
+    for index, raw in enumerate(raw_values):
+        match = _THROUGH_RE.match(raw)
+        literal = match.group(1) if match else raw
+        string = index < len(known) and known[index] == "string"
+        flags.append(string or _is_quoted(literal))
+    return flags
+
+
+def _inner_range_values(start: str, end: str, *, text: bool = False) -> list[str]:
+    """Values strictly inside a non-integer ``THRU`` range: a decimal range
+    (``-5.5 THRU 5.5``) in steps of its smallest decimal place, or evenly
+    spaced when wider than the expansion cap; a text range whose endpoints
+    differ only in a last letter or digit (``'AA' THRU 'AZ'``), every one
+    between (letters and digits keep their order under ASCII and EBCDIC
+    alike). Any other range gives none: its inside depends on the collating
+    sequence. A quoted range (*text*) is never read as numbers."""
+    if not text and _DECIMAL_LITERAL_RE.match(start) and _DECIMAL_LITERAL_RE.match(end):
+        return _inner_decimals(Decimal(start), Decimal(end))
+    if len(start) != len(end) or not start or start[:-1] != end[:-1]:
+        return []
+    first, last = sorted((start[-1], end[-1]))
+    same_class = any(
+        all(ch in chars for ch in (first, last))
+        for chars in (string.ascii_uppercase, string.ascii_lowercase, string.digits)
+    )
+    if not same_class:
+        return []
+    return [start[:-1] + chr(code) for code in range(ord(first) + 1, ord(last))]
+
+
+def _inner_decimals(low: Decimal, high: Decimal) -> list[str]:
+    if low > high:
+        low, high = high, low
+    places = max(
+        -int(value.as_tuple().exponent) for value in (low, high)
+    )  # exponent is an int for a finite literal
+    # exact arithmetic: the default 28 digits rounded a wide range (31-digit
+    # COBOL literals) and quantize then raised InvalidOperation
+    digits = max(len(value.as_tuple().digits) for value in (low, high))
+    with localcontext() as ctx:
+        ctx.prec = digits + places + 10
+        step = Decimal(1).scaleb(-places)
+        count = int((high - low) / step) - 1
+        if count <= 0:
+            return []
+        if count > _MAX_RANGE_EXPANSION:
+            step = ((high - low) / (_MAX_RANGE_EXPANSION + 1)).quantize(step)
+            count = _MAX_RANGE_EXPANSION
+            if step <= 0:
+                return []
+        quantum = Decimal(1).scaleb(-places)
+        inside = [low + step * n for n in range(1, count + 1)]
+        return [str(value.quantize(quantum)) for value in inside if low < value < high]
 
 
 def condition_ranges(raw_values: list[str]) -> list[tuple[str, str]]:
@@ -650,7 +752,11 @@ def _range_endpoint(value: str) -> str:
     return _strip_literal_quotes(value)
 
 
-def condition_values_exhaustive(raw_values: list[str], decimal_digits: int) -> bool:
+def condition_values_exhaustive(
+    raw_values: list[str],
+    decimal_digits: int,
+    kinds: list[str | None] | None = None,
+) -> bool:
     """Whether :func:`expand_condition_values` lists *every* value the
     condition name admits, for a field with *decimal_digits* decimals.
 
@@ -659,15 +765,18 @@ def condition_values_exhaustive(raw_values: list[str], decimal_digits: int) -> b
     ``WHEN OTHER`` after ``WHEN COND``) is modelled as ``not_in_set`` over the
     listed values, which is only sound when nothing else satisfies ``COND``.
     That fails for a ``THRU`` range the expansion cannot enumerate: a
-    non-integer range (only its endpoints are listed), one wider than the
+    non-integer or quoted (text) range, one wider than the
     expansion cap, or any range over a field with decimal places (``VALUE 1
     THRU 2`` on ``PIC 9V9`` also admits 1.5). A figurative constant
     (``VALUE SPACES``) is not a literal value at all.
     """
     previous: str | None = None
-    for raw in raw_values:
+    quoted = False
+    text_at = _text_flags(raw_values, kinds)
+    for index, raw in enumerate(raw_values):
         match = _THROUGH_RE.match(raw)
         if match is None:
+            quoted = text_at[index]
             operand = all_literal_operand(raw)
             if operand is not None:
                 # ``ALL "X"`` is one exact value (the literal filled to the
@@ -685,6 +794,10 @@ def condition_values_exhaustive(raw_values: list[str], decimal_digits: int) -> b
         if (
             decimal_digits > 0
             or previous is None
+            # a quoted range is text: its inside depends on the collating
+            # sequence, so the listed values never cover it
+            or quoted
+            or text_at[index]
             or not _INTEGER_LITERAL_RE.match(previous)
             or not _INTEGER_LITERAL_RE.match(end)
             or abs(int(end) - int(previous)) > _MAX_RANGE_EXPANSION
@@ -809,7 +922,7 @@ def _condition_values(item: CobolDataItem) -> list[str]:
     for child in item.children:
         if not isinstance(child, ConditionNameItem):
             continue
-        values.extend(expand_condition_values(child.values, width))
+        values.extend(expand_condition_values(child.values, width, child.value_kinds))
     # Preserve first-seen order while removing duplicates.
     return _dedup_values(values)
 

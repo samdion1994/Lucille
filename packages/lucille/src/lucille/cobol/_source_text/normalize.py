@@ -105,6 +105,21 @@ ID_DIVISION_HEADER_RE = re.compile(
 _LEVEL_NUMBER_RE = re.compile(r"^\s*(\d{2})\s+[A-Za-z]", re.MULTILINE)
 
 
+def _strip_floating_comment(line: str) -> str:
+    """*line* without a ``*>`` floating comment (one outside a literal):
+    ``05 A PIC X.   *> note`` is a terminated entry."""
+    quote = ""
+    for index, char in enumerate(line):
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char == "*" and line.startswith("*>", index):
+            return line[:index]
+    return line
+
+
 def _unterminated_data_entries(content: str) -> list[int]:
     """Line numbers (1-based) of PICTURE entries with no terminating period.
 
@@ -135,7 +150,9 @@ def _unterminated_data_entries(content: str) -> list[int]:
         while last < limit and not _NON_ENTRY_LINE_RE.match(lines[last]):
             last += 1
 
-        entry = "\n".join(lines[first:last]).rstrip()
+        entry = "\n".join(
+            _strip_floating_comment(line) for line in lines[first:last]
+        ).rstrip()
         if entry.endswith("."):
             continue
         if _DATA_DEF_RE.match(entry):

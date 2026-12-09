@@ -3806,8 +3806,12 @@ html.zl-side-collapsed .zl-map-arrow {
     const totalLoc = files.reduce((s, f) => s + (f.loc || 0), 0);
     const pct = (n, d) => ((n / (d || 1)) * 100).toFixed(1);
 
-    const healthItems = G.health?.issues || G.health?.items || [];
-    const issueCount = healthItems.reduce((s, it) => s + ((it.items && it.items.length) || it.count || 1), 0);
+    // findings, not files: an issue lists at most 40 files, `count` is all of them;
+    // a dismissed issue is left out, as in the Health view
+    const healthLeftOut = !G.health;
+    const findingsOf = (it) => it.count || (it.items && it.items.length) || 1;
+    const healthItems = (G.health?.issues || G.health?.items || []).filter((it) => !(SC.healthDismissed && SC.healthDismissed(it)));
+    const issueCount = healthItems.reduce((s, it) => s + findingsOf(it), 0);
 
     // Complexity & coupling hotspots (prefer G.architect.hot, fallback to LOC + links)
     const linkDeg = new Map();
@@ -3993,14 +3997,14 @@ html.zl-side-collapsed .zl-map-arrow {
           <section class="zl-metric-card">
             <div class="zl-metric-hdr">
               <div>
-                <h2>Unresolved &amp; Dynamic Dependencies</h2>
-                <p>${issueCount} total findings across ${healthItems.length} categories</p>
+                <h2>Health Findings</h2>
+                <p>${healthLeftOut ? 'The health check was left out of this copy of the map' : `${issueCount} total findings across ${healthItems.length} categories`}</p>
               </div>
-              <span class="zl-mono" style="font-size:12px;color:${healthItems.length ? 'var(--frappe-peach)' : 'var(--frappe-green)'}">${healthItems.length ? 'Click to expand' : 'Clean'}</span>
+              <span class="zl-mono" style="font-size:12px;color:${healthLeftOut ? 'var(--frappe-subtext0)' : healthItems.length ? 'var(--frappe-peach)' : 'var(--frappe-green)'}">${healthLeftOut ? 'Not included' : healthItems.length ? 'Click to expand' : 'Clean'}</span>
             </div>
             <div class="zl-prog-list">
               ${healthItems.map((it, idx) => {
-                const n = (it.items && it.items.length) || it.count || 1;
+                const n = findingsOf(it);
                 const sevColor = it.severity === 'high' ? 'var(--frappe-red)' : it.severity === 'medium' ? 'var(--frappe-peach)' : 'var(--frappe-yellow)';
                 const notes = it.notes || {};
                 const locsByRef = new Map();
@@ -4031,7 +4035,7 @@ html.zl-side-collapsed .zl-map-arrow {
                     </div>
                   </div>
                 `;
-              }).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No missing calls, missing copybooks, or unresolved links.</p>'}
+              }).join('') || `<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">${healthLeftOut ? 'Export the map with the health check ticked to see its findings here.' : 'Nothing the health check looks for was found.'}</p>`}
             </div>
           </section>
 
@@ -4405,7 +4409,10 @@ html.zl-side-collapsed .zl-map-arrow {
   let cmdActive = 0;
   function renderCmdList() {
     const q = cmdInput.value.trim().toLowerCase();
-    cmdMatches = (q ? cmdIndex.filter((x) => x.label.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q)) : cmdIndex).slice(0, 24);
+    // an exact name first, then names that start with the text, then the rest (stable within each)
+    const cmdRank = (x) => { const l = x.label.toLowerCase(); return l === q ? 0 : l.startsWith(q) ? 1 : l.includes(q) ? 2 : 3; };
+    const cmdFound = q ? cmdIndex.filter((x) => x.label.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q)) : cmdIndex;
+    cmdMatches = (q ? cmdFound.map((x, i) => [cmdRank(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((e) => e[2]) : cmdFound).slice(0, 24);
     if (cmdActive >= cmdMatches.length) cmdActive = 0;
     cmdResults.innerHTML = cmdMatches.map((m, i) => `
       <button type="button" class="zl-cmd-item ${i === cmdActive ? 'active' : ''}" data-cidx="${i}">

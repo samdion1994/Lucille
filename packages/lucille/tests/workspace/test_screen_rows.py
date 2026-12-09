@@ -32,8 +32,11 @@ def test_floorplan_reads_the_mapsets_from_the_rows(
     scan = scan_data.load_scan(path)
     defined, sends = screens.mapsets(scan, tmp_path)  # no source to read
     assert defined == {"LISTSET": "bms/LISTSET.bms", "SIGNSET": "bms/SIGNSET.bms"}
-    assert sends == {"cobol/ONLINE.cbl": ["ALONE", "LISTSET", "SIGNSET"]}
-    # PL/I yields no screen rows: its source is read
+    # PL/I has screen rows too (bug hunt 2026-12-09, PL/I + HLASM #7)
+    assert sends == {
+        "cobol/ONLINE.cbl": ["ALONE", "LISTSET", "SIGNSET"],
+        "pli/PLISCR.pli": ["LISTSET"],
+    }
     pli = screens.mapsets(scan, root)[1]["pli/PLISCR.pli"]
     assert pli == ["LISTSET"]
     # a scan from before the rows: the source is read, and MAPSET(WS-MAPSET)

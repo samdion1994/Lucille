@@ -32,6 +32,7 @@ from lucille.mock.runtime.cics_session import (
     RESP_CONTAINERERR,
     RESP_DUPKEY,
     RESP_ENDFILE,
+    RESP_INVREQ,
     RESP_ITEMERR,
     RESP_MAPFAIL,
     RESP_NORMAL,
@@ -603,6 +604,13 @@ def test_cics_session_bms_queues_containers_clock_and_vsam() -> None:
     )
     assert r_rd == RESP_DUPKEY
     assert rd_out["INTO"].startswith("0001NYALICE")
+    # READNEXT with no STARTBR is INVREQ (bug hunt 2026-12-09)
+    assert session.execute_command("READNEXT", {"FILE": "ACCTDAT"})[0] == RESP_INVREQ
+    browse = {"FILE": "ACCTDAT", "RIDFLD": "NY", "KEY_NAME": "BRANCH"}
+    assert session.execute_command("STARTBR", browse)[0] == RESP_NORMAL
+    r_rn, rn_out = session.execute_command("READNEXT", {"FILE": "ACCTDAT"})
+    assert r_rn in (RESP_NORMAL, RESP_DUPKEY)
+    assert rn_out["INTO"].startswith("0001NYALICE")
     r_rn, rn_out = session.execute_command("READNEXT", {"FILE": "ACCTDAT"})
     assert r_rn == RESP_NORMAL
     assert rn_out["INTO"].startswith("0002NYBOB")

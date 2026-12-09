@@ -152,3 +152,11 @@ Lineage reads each step's IF/COND branch path from `dataset_lifecycle.step_paths
 A generation delete orders after the generation's other readers unless the same job writes that generation again after it on every path that runs the delete (`_recreated_after`); a read in the other branch does not cancel it.
 
 `_covers` counts a generation recreated in both branches of an IF below the delete as recreated on every path; a THEN without ELSE (or a COND step) covers nothing alone.
+
+2026-12-09 (bug hunt 1209): `load_job_stream` / lineage: a step that runs only when the job fails (`rc_analysis.failure_only_steps`: IF on RC > 0 / ABEND / not RUN, its ELSE of a clean-run test, `COND=ONLY`) makes no deleter (`DatasetUse.failure_only`), so failure cleanup is no false cycle; a step `COND=(0,LE)` always bypasses (`always_bypassed_steps`) makes no use; a job that DEFINEs or allocates a dataset runs before the jobs that later write into it (`_add_create_edges`); a multi-job deck keeps every job (`_deck_jobs`); `LIKE=` / `DCB=dsn` read the model (`_record_model_uses`); USS `PATH=` files are datasets (`_record_path_uses`); an INCLUDE member opening with an EXEC is an include, not a PROC member (`_included`); a member parse refusal is handled by `_unparsed`.
+
+CodeRabbit on PR 140 (2026-12-09): Lineage: steps that can never run (`always_bypassed_steps`) record no LIKE/DCB/PATH uses; PATH uses carry their IF branch path; a PATH write with OAPPEND and no OTRUNC is recorded as MOD (keeps the dependency on earlier writers); deck jobs get `proc_base_path` and the same external-PROC option as single jobs.
+
+CodeRabbit on PR 140, second review (2026-12-09): `JobStream.deck_jobs` maps each stream key of a multi-job deck to its job id; lineage parses decks with `parse_deck` (PROC options and include loader passed) and turns a job's entry error into `stream.errors`.
+
+CodeRabbit on PR 140, third review (2026-12-09): Lineage keys deck jobs by the upper-case JOB name, as `deck_parts` does (the job keeps its name as coded), and records `JobStream.deck_preambles` (key -> preamble PROC names given to that job).

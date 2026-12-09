@@ -62,10 +62,10 @@ def test_unused_code_runs_with_the_servers_config_issue_102(tree: Path) -> None:
     tools = CobolTools(Workspace(tree))
     real = tools._run_child
 
-    def spy(argv: list[str], flags: list[str]) -> tuple[int, str, str]:
+    def spy(argv: list[str], flags: list[str], **kw: bool) -> tuple[int, str, str]:
         config = Path(flags[1]).read_text()
         calls.append([*flags, *argv, config])
-        return real(argv, flags)
+        return real(argv, flags, **kw)
 
     tools._run_child = spy  # type: ignore[method-assign]
     tools.unused_code()

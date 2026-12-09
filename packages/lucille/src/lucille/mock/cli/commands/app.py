@@ -288,11 +288,26 @@ def _cmd_app_diff(args: argparse.Namespace) -> int:
     module could not be run. As a hook it never blocks the prompt: any
     problem exits 0 with nothing added."""
     from lucille.core.output import emit
-    from lucille.mock.jobstream.app_diff import app_diff, format_app_diff
+    from lucille.mock.jobstream.app_diff import OrderError, app_diff, format_app_diff
 
     if args.hook:
         return _app_diff_hook(args)
-    diff = app_diff(
+    try:
+        diff = _run_app_diff(args, app_diff)
+    except OrderError as exc:
+        print(f"lu mock app diff: {exc}", file=sys.stderr)
+        return USAGE
+    if args.json:
+        emit(diff.to_dict())
+    else:
+        print(format_app_diff(diff))
+    # 2 here means the comparison could not be made (`diff.problem`), the
+    # same value as a usage error.
+    return USAGE if diff.problem else OK
+
+
+def _run_app_diff(args: argparse.Namespace, app_diff: Any) -> Any:
+    return app_diff(
         Path(args.root),
         base=args.base,
         inputs=args.inputs,
@@ -307,13 +322,6 @@ def _cmd_app_diff(args: argparse.Namespace) -> int:
         ),
         all_jobs=args.all_jobs,
     )
-    if args.json:
-        emit(diff.to_dict())
-    else:
-        print(format_app_diff(diff))
-    # 2 here means the comparison could not be made (`diff.problem`), the
-    # same value as a usage error.
-    return USAGE if diff.problem else OK
 
 
 #: Seconds the hook works before it says it cannot answer in time (the

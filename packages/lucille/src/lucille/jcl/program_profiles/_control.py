@@ -125,7 +125,9 @@ def parse_control_statements(
         body, col72 = _card_body(line)
         if not body.strip():
             continue
-        if body.lstrip().startswith("*") and not continued:
+        # a comment statement (``*`` in column 1) may sit between the cards
+        # of a continued statement: skipped without ending the continuation
+        if body.startswith("*") or (body.lstrip().startswith("*") and not continued):
             continue
         if continued:
             more, _ = _next_field(body)

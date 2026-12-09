@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from lucille.core.output.sarif import SarifResult, SarifRule, sarif_log
@@ -177,7 +177,11 @@ def _at_calling_lines(job: Job) -> Job:
 
 
 def lint_job(
-    job: Job, config: LintConfig | None = None, *, source: str | None = None
+    job: Job,
+    config: LintConfig | None = None,
+    *,
+    source: str | None = None,
+    skip_procedures: Collection[str] = (),
 ) -> list[ValidationError]:
     """Run every enabled :class:`LintRule` against *job* and collect findings.
 
@@ -189,13 +193,16 @@ def lint_job(
     With *source* (the JCL text *job* was parsed from), findings switched off
     by its ``//* jcl-lint: disable=...`` comments are left out (see
     :mod:`lucille.jcl.lint.suppress`).
+
+    *skip_procedures* names (upper case) PROCs whose bodies are linted
+    elsewhere: a deck's preamble PROCs, linted once with the first job.
     """
     cfg = config or LintConfig()
     findings = _run_rules(_at_calling_lines(job), cfg)
     seen = {(f.error_code, f.line_number) for f in findings}
     for proc in job.procedures:
-        if proc.is_external:
-            continue  # its lines are another file's
+        if proc.is_external or (proc.name or "").upper() in skip_procedures:
+            continue  # its lines are another file's, or linted elsewhere
         for finding in _run_rules(procedure_body_job(proc), cfg):
             key = (finding.error_code, finding.line_number)
             if finding.line_number and key in seen:

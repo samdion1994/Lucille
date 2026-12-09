@@ -517,10 +517,11 @@ def test_bms_screens_link_to_their_programs(tmp_path: Path) -> None:
         [],
     )
     graph = build_graph(scan, tmp_path)
+    # the program uses its map (bug hunt 2026-12-09: no call from the map)
     assert any(
-        link["a"] == "f:bms/COUSR00.bms"
-        and link["b"] == "f:cbl/COUSR00C.cbl"
-        and link["k"] == "call"
+        link["a"] == "f:cbl/COUSR00C.cbl"
+        and link["b"] == "f:bms/COUSR00.bms"
+        and link["k"] == "import"
         for link in graph["links"]
     )
 

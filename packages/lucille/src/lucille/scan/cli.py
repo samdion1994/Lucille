@@ -160,6 +160,11 @@ def format_summary(summary: ScanSummary) -> str:
         lines.append(f"wrappers: {names} (declared in lucille.toml)")
     if summary.detail.get("wrappers_error"):
         lines.append(f"wrappers: not read ({summary.detail['wrappers_error']})")
+    if summary.detail.get("config_error"):
+        lines.append(
+            f"config: NOT READ ({summary.detail['config_error']}); its COBOL "
+            "settings were ignored and the COBOL results are incomplete"
+        )
     ambiguous = summary.ambiguous
     if ambiguous:
         ties = sum(1 for c in ambiguous if c.detail.get("candidate_choice") == TIE)
@@ -179,8 +184,10 @@ def format_summary(summary: ScanSummary) -> str:
 
 
 def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
-    """Run ``lu scan``; 0 when the database was written, 2 for a usage
-    error or a database that cannot be written."""
+    """Run ``lu scan``; 0 when the database was written, 1 when it was
+    written but ``lucille.toml`` could not be read (its settings ignored,
+    or only its ``[wrappers]``), 2 for a usage error or a database that
+    cannot be written."""
     try:
         args = _parser(prog).parse_args(argv)
     except SystemExit as exc:
@@ -207,4 +214,18 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
         if line is not None:
             line.close()
     print(format_summary(summary))
+    if summary.detail.get("config_error"):
+        print(
+            f"{prog}: error: lucille.toml could not be read: "
+            f"{summary.detail['config_error']}",
+            file=sys.stderr,
+        )
+        return 1
+    if summary.detail.get("wrappers_error"):
+        print(
+            f"{prog}: error: [wrappers] in lucille.toml ignored: "
+            f"{summary.detail['wrappers_error']}",
+            file=sys.stderr,
+        )
+        return 1
     return 0

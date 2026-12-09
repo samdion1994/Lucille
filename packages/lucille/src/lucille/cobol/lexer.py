@@ -10,6 +10,7 @@ This module provides comprehensive tokenization of COBOL source code including:
 - Picture clauses and data definitions
 """
 
+import itertools
 import re
 import sys
 from dataclasses import dataclass, field
@@ -690,6 +691,68 @@ def _looks_like_digit_leading_identifier(text: str, pos: int, length: int) -> bo
                 return True
             scan_pos += 1
     return False
+
+
+#: Tokens that end a file description's scope (its GLOBAL no longer applies
+#: to the records that follow).
+_FILE_SCOPE_TYPES = frozenset(
+    {
+        TokenType.FILE_SECTION,
+        TokenType.WORKING_STORAGE_SECTION,
+        TokenType.LOCAL_STORAGE_SECTION,
+        TokenType.LINKAGE_SECTION,
+        TokenType.PROCEDURE_DIVISION,
+    }
+)
+
+
+def _is_unit_id(token: Token) -> bool:
+    """A PROGRAM-ID or FUNCTION-ID paragraph header word."""
+    if token.type == TokenType.PROGRAM_ID:
+        return True
+    return token.type == TokenType.IDENTIFIER and token.value.upper() == "FUNCTION-ID"
+
+
+class _GlobalRecords:
+    """The data names of GLOBAL records, collected entry by entry for
+    :meth:`CobolLexer._declared_in`."""
+
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+        self.record: list[str] = []
+        self.record_global = False
+        self.file_global = False
+        self.in_fd_entry = False
+
+    def _flush(self) -> None:
+        if self.record_global:
+            self.names.update(self.record)
+        self.record, self.record_global = [], False
+
+    def see(self, kind: TokenType, starts_record: bool) -> None:
+        """Note a token of kind *kind* (*starts_record*: an 01/77 level)."""
+        if kind in (TokenType.FD, TokenType.SD):
+            self._flush()
+            self.file_global, self.in_fd_entry = False, True
+        elif kind in _FILE_SCOPE_TYPES:
+            self._flush()
+            self.file_global = self.in_fd_entry = False
+        if starts_record:
+            self._flush()
+            self.record_global, self.in_fd_entry = self.file_global, False
+
+    def name(self, word: str) -> None:
+        self.record.append(word)
+
+    def mark_global(self) -> None:
+        if self.in_fd_entry:
+            self.file_global = True
+        else:
+            self.record_global = True
+
+    def done(self) -> set[str]:
+        self._flush()
+        return self.names
 
 
 class CobolLexer:
@@ -2022,6 +2085,15 @@ class CobolLexer:
             TokenType.EXHIBIT,
             TokenType.EXAMINE,
             TokenType.TRANSFORM,
+            # Verb-shaped words IBM Enterprise COBOL does not reserve (or
+            # reserves only for the communication feature): a program that
+            # declares one as a data name means the data name.
+            TokenType.EXECUTE,
+            TokenType.RECOVER,
+            TokenType.COMMIT,
+            TokenType.ROLLBACK,
+            TokenType.ENTER,
+            TokenType.SEND,
         }
     )
     _LAYOUT_TYPES = frozenset(
@@ -2050,30 +2122,98 @@ class CobolLexer:
         legacy = self._LEGACY_VERB_TYPES
         if not any(token.type in legacy for token in tokens):
             return
+        # each program unit (from its IDENTIFICATION DIVISION) on its own: a
+        # word one program declares stays a verb in the next, unless the
+        # next is contained in it and the name is GLOBAL there
+        starts = self._unit_starts()
+        bounds = [0, *(i for i in starts if i), len(tokens)]
+        enclosing: list[set[str]] = []  # GLOBAL names of the open programs
+        for begin, end in itertools.pairwise(bounds):
+            declared, global_names = self._declared_in(begin, end)
+            self._retype_declared_in(begin, end, declared.union(*enclosing))
+            enclosing.append(global_names)
+            del enclosing[max(0, len(enclosing) - self._ends_in(begin, end)) :]
+
+    def _unit_starts(self) -> list[int]:
+        """Where each program unit starts: its IDENTIFICATION DIVISION, or a
+        PROGRAM-ID / FUNCTION-ID with no header before it (the header is
+        optional); a PROGRAM-ID right after its header stays in that unit."""
+        starts: list[int] = []
+        headed = False  # inside an IDENTIFICATION DIVISION header line
+        previous: TokenType | None = None
+        for i, token in enumerate(self.tokens):
+            kind = token.type
+            if kind in self._LAYOUT_TYPES:
+                continue
+            if kind == TokenType.IDENTIFICATION_DIVISION:
+                starts.append(i)
+                headed = True
+            elif _is_unit_id(token) and previous in (None, TokenType.PERIOD):
+                if not headed:
+                    starts.append(i)
+                headed = False
+            elif kind != TokenType.PERIOD and token.value.upper() != "DIVISION":
+                headed = False
+            previous = kind
+        return starts
+
+    def _ends_in(self, begin: int, end: int) -> int:
+        """How many ``END PROGRAM`` markers the tokens ``begin:end`` hold."""
+        tokens = self.tokens
+        found = 0
+        previous = None
+        for token in tokens[begin:end]:
+            if token.type in self._LAYOUT_TYPES:
+                continue
+            # words, not literals: DISPLAY 'END' 'PROGRAM' ends nothing
+            word = token.value.upper() if token.type == TokenType.IDENTIFIER else None
+            if previous == "END" and word == "PROGRAM":
+                found += 1
+            previous = word
+        return found
+
+    def _declared_in(self, begin: int, end: int) -> tuple[set[str], set[str]]:
+        """The legacy-verb words declared as data names in the tokens
+        ``begin:end`` (one program unit), and those of them declared in a
+        GLOBAL record (an 01 or 77 entry coded GLOBAL, or a record of an
+        FD/SD coded GLOBAL, and what it holds), which the programs it
+        contains see too."""
+        legacy = self._LEGACY_VERB_TYPES
         layout = self._LAYOUT_TYPES
         declared: set[str] = set()
+        records = _GlobalRecords()
         in_procedure = False
         # An entry starts a line or follows a period; only a level number
         # there opens a data-name slot (``IF 1 = 1 EXHIBIT ...`` must not).
         entry_start = True
         after_level = False
-        for token in tokens:
+        for token in self.tokens[begin:end]:
             kind = token.type
-            if kind == TokenType.PROCEDURE_DIVISION:
-                in_procedure = True
-            elif kind == TokenType.DATA_DIVISION:
-                in_procedure = False
+            if kind in (TokenType.PROCEDURE_DIVISION, TokenType.DATA_DIVISION):
+                in_procedure = kind == TokenType.PROCEDURE_DIVISION
             if kind in layout:
-                if kind == TokenType.NEWLINE:
-                    entry_start = True
+                entry_start = entry_start or kind == TokenType.NEWLINE
                 continue
-            if kind in legacy and after_level and not in_procedure:
+            opens = kind == TokenType.LEVEL_NUMBER and entry_start
+            records.see(kind, opens and token.value.lstrip("0") in ("1", "77"))
+            if not in_procedure and kind in legacy and after_level:
                 declared.add(token.value.upper())
-            after_level = kind == TokenType.LEVEL_NUMBER and entry_start
+                records.name(token.value.upper())
+            elif not in_procedure and kind == TokenType.GLOBAL:
+                records.mark_global()
+            after_level = opens
             entry_start = kind == TokenType.PERIOD
+        return declared, records.done()
+
+    def _retype_declared_in(self, begin: int, end: int, declared: set[str]) -> None:
+        """Make the *declared* legacy-verb words of the tokens ``begin:end``
+        (one program unit) identifiers."""
         if not declared:
             return
-        for index, token in enumerate(tokens):
+        tokens = self.tokens
+        legacy = self._LEGACY_VERB_TYPES
+        for index in range(begin, end):
+            token = tokens[index]
             if token.type in legacy and token.value.upper() in declared:
                 tokens[index] = Token(
                     TokenType.IDENTIFIER, token.value, token.location, token.raw_value

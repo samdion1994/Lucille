@@ -378,7 +378,7 @@ CASES: dict[str, Case] = {
     ),
     # -- shared -----------------------------------------------------------
     "config": Case((), 0, "No lucille.toml found"),
-    "config migrate": Case(("{ws}/cfg", "--dry-run"), 0, "[cobol]"),
+    "config migrate": Case(("{ws}/cfg", "--dry-run"), 0, "[cobol.project]"),
     "cache": Case((), 2, "choose an action: info or clear"),
     "cache info": Case(("--json",), 0, '"cache_max_bytes": 2147483648'),
     # The plugin export fills plugins/; --all removes it with the caches.

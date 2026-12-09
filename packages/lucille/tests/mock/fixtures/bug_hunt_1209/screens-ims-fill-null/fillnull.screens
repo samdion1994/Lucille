@@ -1,0 +1,12 @@
+SCREENS "FILL=NULL takes an empty field out of the input message"
+PROGRAMS "src"
+MFS "mfs"
+PSB "psb"
+DBD "dbd"
+RESOURCES "ims/IMST.gen"
+DATABASE ACCTDB FROM "data/acctdb.txt"
+START FORMAT ACCTOUT
+
+TURN "AMOUNT left empty: IMS compresses it away, ACCTNO follows the PF key field"
+    TYPE "9" INTO ACCTNO
+    EXPECT FIELD MSG TO BE "C9 LL=0026"

@@ -7,6 +7,7 @@ paths to prevent security vulnerabilities like path traversal attacks,
 and providing fuzzy matching suggestions for misspelled copybook names.
 """
 
+import functools
 import os
 import re
 import sys
@@ -15,6 +16,7 @@ from dataclasses import replace
 from difflib import get_close_matches
 from pathlib import Path
 
+from lucille.core.lines import split_source_lines
 from lucille.core.paths import is_within_directory
 
 from .._source_text.normalize import (
@@ -207,6 +209,7 @@ def _find_case_variant(
     member_name: str,
     search_config: CopybookSearchPath,
     library_qualifier: str | None,
+    excluded: Collection[str] = (),
 ) -> str | None:
     """The file whose name differs from *member_name* + an extension only in
     letter case, or None.
@@ -218,14 +221,17 @@ def _find_case_variant(
     first (the SYSLIB concatenation), then extension order; two files in one
     directory that differ only in case are taken in sorted order, so the
     pick does not depend on ``os.scandir()``. A path literal
-    (``COPY "sub/mem.cpy"``) names a file and is never folded.
+    (``COPY "sub/mem.cpy"``) names a file and is never folded. Folders
+    named like the library come first (as in the exact search), and a
+    program source or an *excluded* file is passed over, not the end of
+    the search.
     """
     if not (search_config.case_sensitive and search_config.case_fallback):
         return None
     if _is_path_literal(member_name):
         return None
     wanted = [f"{member_name}{ext}".casefold() for ext in search_config.extensions]
-    for configured_dir in search_config.directories:
+    for configured_dir in _library_first(search_config.directories, library_qualifier):
         search_dir = os.path.abspath(configured_dir)
         candidate_dirs = [search_dir]
         if library_qualifier:
@@ -246,6 +252,8 @@ def _find_case_variant(
                 if hit is None:
                     continue
                 file_path = os.path.join(actual_dir, hit)
+                if _path_key(file_path) in excluded or is_program_source(file_path):
+                    continue
                 validate_path_within_directory(file_path, search_dir)
                 file_size = os.path.getsize(file_path)
                 if file_size > search_config.max_file_size:
@@ -441,6 +449,55 @@ def may_be_program(path: str) -> bool:
     return not _DATA_ENTRY_RE.search(head)
 
 
+_PROGRAM_ID_RE = re.compile(r"(?<![\w-])PROGRAM-ID(?![\w-])", re.IGNORECASE)
+_PROGRAM_SUFFIXES = (".cbl", ".cob", ".cobol")
+_LITERAL_RE = re.compile(r"'[^']*'?|\"[^\"]*\"?")
+
+
+@functools.lru_cache(maxsize=4096)
+def _program_source_cached(path: str, mtime_ns: int) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(65536)
+    except OSError:
+        return False
+    text = head.decode("latin-1")
+    # source records: a form feed does not end one (str.splitlines broke a
+    # comment record in two and read its tail as code)
+    for line in split_source_lines(text):
+        # A comment line (``*`` or ``/`` in column 7) says nothing.
+        if len(line) > 6 and line[6] in "*/":
+            continue
+        # nor does 'PROGRAM-ID' in a literal
+        code = _LITERAL_RE.sub("''", line.split("*>", 1)[0])
+        if _PROGRAM_ID_RE.search(code):
+            return True
+    return False
+
+
+def is_program_source(path: str) -> bool:
+    """True when *path*, a ``.cbl`` / ``.cob`` file, is a program (it has a
+    PROGRAM-ID), not a copybook stored under a program suffix. ``COPY X``
+    with no copybook X used to inline the program ``X.cbl`` whole."""
+    if not path.lower().endswith(_PROGRAM_SUFFIXES):
+        return False
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        return False
+    return _program_source_cached(path, mtime)
+
+
+def _library_first(dirs: Sequence[str], library: str | None) -> list[str]:
+    """*dirs* with the folders named like *library* first (``COPY X OF
+    LIBB`` takes ``LIBB/X.cpy`` over ``LIBA/X.cpy``)."""
+    if not library:
+        return list(dirs)
+    wanted = library.strip("'\"").upper()
+    named = [d for d in dirs if os.path.basename(os.path.normpath(d)).upper() == wanted]
+    return named + [d for d in dirs if d not in named]
+
+
 def find_copybook_file(
     member_name: str,
     search_config: CopybookSearchPath,
@@ -496,8 +553,8 @@ def find_copybook_file(
                     if name_with_ext not in possible_names:
                         possible_names.append(name_with_ext)
 
-    # Search in each directory
-    for configured_dir in search_dirs:
+    # Search in each directory (a folder named like the library first)
+    for configured_dir in _library_first(search_dirs, library_qualifier):
         # Joined and validated in absolute form: a *configured* directory
         # may legitimately be spelled with ".." (`--copybook-path
         # ../copybooks`, or a lucille.toml entry resolved against the config
@@ -528,6 +585,7 @@ def find_copybook_file(
                 if (
                     os.path.isfile(file_path)
                     and _path_key(file_path) not in excluded
+                    and not is_program_source(file_path)
                     and (
                         not search_config.case_sensitive
                         or _spelled_as_on_disk(file_path, search_dir)
@@ -545,8 +603,10 @@ def find_copybook_file(
 
                     return _on_disk_casing(os.path.abspath(file_path))
 
-    folded_hit = _find_case_variant(member_name, search_config, library_qualifier)
-    if folded_hit is not None and _path_key(folded_hit) not in excluded:
+    folded_hit = _find_case_variant(
+        member_name, search_config, library_qualifier, excluded
+    )
+    if folded_hit is not None:
         return folded_hit
 
     # Copybook not found - get suggestions
@@ -854,7 +914,7 @@ class PathResolver:
             best: tuple[int, int, int, int, str] | None = None
             for order, key in enumerate(candidates):
                 for hit in self._dir_index.get(key, ()):
-                    if self._key(hit) in excluded:
+                    if self._key(hit) in excluded or is_program_source(hit):
                         continue
                     ranked = (
                         *self._nearness(hit, exclude),

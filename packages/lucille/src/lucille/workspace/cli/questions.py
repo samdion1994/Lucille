@@ -657,7 +657,7 @@ def _build_change_scope_parser(subparsers: Subparsers) -> None:
         default=None,
         metavar="PIC",
         help="The new PICTURE: report what breaks at that size (exit 1 on a "
-        "finding), not what refers to the field",
+        "warning or error finding), not what refers to the field",
     )
     p.add_argument(
         "--usage",
@@ -707,10 +707,9 @@ def _widen_jcl(args: argparse.Namespace, root: Path) -> tuple[list[str], list[st
     from .ask import Checkout
 
     checkout = Checkout(discover_layout(str(root)))
-    base = checkout.proc_base()
     return (
         [str(root / d) for d in checkout.job_dirs()],
-        [str(root / base)] if base else [],
+        [str(root / b) for b in checkout.proc_bases()],
     )
 
 
@@ -741,6 +740,9 @@ def _widen_argv(args: argparse.Namespace, result: str) -> list[str]:
         args.root,
         "--to",
         args.to,
+        # `--to`'s help promises exit 1 on a finding: a warning or an error
+        "--fail-on",
+        "warning",
         *_widen_extra_flags(args),
     ]
     if args.program:

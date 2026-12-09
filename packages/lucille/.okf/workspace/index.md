@@ -471,3 +471,33 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
 `floorplan build` uses the checkout's `lucille-connections.db` only when its last scan was of that checkout (`_scanned_root`); serve re-selects `map_scan_db` on every open without `--db`.
 
 The Impact view (`ui/96-crud-impact.js`) walks a job or PROC to the data its programs change and takes a bare transaction id (`routeOption`), as `impact.py` does; `tests/workspace/floorplan/test_bug_hunt_1208.py` runs the page's walk in node against `impact_of`.
+
+2026-12-09 (bug hunt 1209):
+
+- `lu ask`: from a subfolder it works on the checkout (`_checkout_of`: CLAUDE_PROJECT_DIR, else the nearest lucille.toml); the hook keeps only commands for names spelled as the source does (`_spelled_as_source`) and caps its output (`HOOK_MAX_CHARS`); `Checkout.proc_bases` names every PROC folder for lineage, init's CLAUDE.md and reach; DISP is read per JCL statement with continuations joined (`_jcl_statements`), `DISP=(MOD,DELETE)` is no read, and a GDG generation is read under its base name; init reads a settings.json with a BOM.
+- floorplan: export without "datasets" drops only source text; Health issues carry counts per file and a dismissal ends when they grow; Metrics counts findings and honours dismissals; CRUD letters come from the file I/O verbs; a BMS link runs program to map; a shared name is an error listing the candidates; search puts an exact name first.
+- `lu testdata` takes the record length from the FD.
+
+CodeRabbit on PR 140 (2026-12-09): `lu ask` hook: a path-valued member (`src/TEST.cbl`) is checked by its name; the hook output (preamble, separators and the closing note included) stays within HOOK_MAX_CHARS, an oversized first result is cut at a line, and the JCL lineage path is capped too. Floorplan CRUD maps OPEN modes, COBOL and PL/I verbs explicitly (no verb read as letters) and keeps SORT/MERGE GIVING (C) and USING (R) beside I/O statements; saved dismissals keep `file_counts`.
+
+CodeRabbit on PR 140, second review (2026-12-09): `lu ask` keeps DISP=(OLD|SHR,DELETE) inputs in `read_datasets`; only (MOD,DELETE) is the clean-up idiom. The hook cut (`_cut_to`) is one pass over line lengths. Floorplan `/api/dismissed` accepts up to 4 MB (`_LIMITS`), room for a full `file_counts` map.
+
+CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests for run_command globs and lists are in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, fourth review (2026-12-09): Fourth-review regression tests for run_command globs are in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, fifth review (2026-12-09): regression tests for a glob matching nothing and for one shared glob budget per command are in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, sixth reply (2026-12-09): regression test for a named hidden folder after a wildcard is in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, seventh reply (2026-12-09): regression test for repeated `**` parts is in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, eighth review (2026-12-09): regression tests for the pattern-following glob walk and repeated `**` are in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, ninth reply (2026-12-09): regression test for parts after `**` is in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, tenth reply (2026-12-09): regression test for a slow no-match listing is in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, eleventh reply (2026-12-09): regression tests for folder-wildcard deadlines and glob-rule matching are in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, twelfth reply (2026-12-09): regression test for the recursive walk deadline is in tests/workspace/cli/test_bug_hunt_1209.py.

@@ -191,14 +191,19 @@ class GraphQuery:
     def _named(self, item: str) -> str | None:
         """The file id of a member named *item* (``CBTRN02C``,
         ``CBTRN02C.cbl``), as ``impact`` and ``crud`` take names."""
+        found = self.members_named(item)
+        # two members of one name: the caller must give the path
+        return "f:" + found[0] if len(found) == 1 else None
+
+    def members_named(self, item: str) -> list[str]:
+        """The paths of the members named *item* (``CBTRN02C``,
+        ``CBTRN02C.cbl``)."""
         wanted = item.upper()
-        found = [
+        return sorted(
             path
             for path, file in self.files.items()
             if wanted in _names(str(file.get("name") or ""), path.rsplit("/", 1)[-1])
-        ]
-        # two members of one name: the caller must give the path
-        return "f:" + found[0] if len(found) == 1 else None
+        )
 
     def _member_name(self, text: str) -> str:
         """*text* for ``impact`` / ``crud``: a transaction (``r:<n>`` or
@@ -341,6 +346,13 @@ class GraphQuery:
         item = self.norm_id(item)
         b = self.brief(item)
         if b is None:
+            shared = self.members_named(item)
+            if len(shared) > 1:
+                raise QueryError(
+                    f'More than one member is named "{item}": '
+                    + ", ".join(f"f:{p}" for p in shared)
+                    + "; show one by its id."
+                )
             raise QueryError(
                 f'Unknown id "{item}". Use find first; ids look like '
                 "n:programs, f:cbl/ORDMAIN.cbl, r:0 or TRAN ORD1."

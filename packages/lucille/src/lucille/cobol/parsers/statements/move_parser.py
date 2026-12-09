@@ -9,6 +9,7 @@ from lucille.cobol.parsers.statements._utils import (
     STATEMENT_TOKEN_TYPES,
     consume_optional_qualifiers,
     get_parse_context,
+    is_scope_word,
     join_source_parts,
     looks_dedented_relative_to,
     looks_like_paragraph_boundary,
@@ -71,8 +72,10 @@ def _is_stop_token(token: Any) -> bool:
         return True
     if token.type == TokenType.IDENTIFIER and token.value:
         val_upper = token.value.upper()
-        return val_upper in _STOP_KEYWORDS or (
-            val_upper in SCOPE_TERMINATORS and val_upper != "END-MOVE"
+        return (
+            val_upper in _STOP_KEYWORDS
+            or (val_upper in SCOPE_TERMINATORS and val_upper != "END-MOVE")
+            or is_scope_word(val_upper)
         )
     return False
 
@@ -162,7 +165,11 @@ class MoveStatementParser(IStatementParser):
             # Also check for keywords by value for non-statement types
             if token.type == TokenType.IDENTIFIER and token.value:
                 val_upper = token.value.upper()
-                if val_upper in _STOP_KEYWORDS or val_upper in SCOPE_TERMINATORS:
+                if (
+                    val_upper in _STOP_KEYWORDS
+                    or val_upper in SCOPE_TERMINATORS
+                    or is_scope_word(val_upper)
+                ):
                     break
 
             # A missing period on this MOVE followed by what looks like the

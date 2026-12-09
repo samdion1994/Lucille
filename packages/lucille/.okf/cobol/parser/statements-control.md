@@ -388,3 +388,5 @@ arm.
 - [../analysis.md](../analysis.md) — program-flow / dead-code consumers of these nodes
 - [orchestration.md](orchestration.md#core-infrastructure) — `IStatementParser` / `ITokenStream` / `ParseContext`, which every parser here implements or takes (`lucille.cobol.frontend.interfaces`)
 - [history](../history/parser.md) — archived dated notes behind these rules
+
+CodeRabbit on PR 140 (2026-12-09): Legacy `ON` statement: the body skips statement separators (commas, semicolons) before dispatch, and while an ON scope is open `OTHERWISE` ends the THEN branch (`scope_boundary_words`), without reserving OTHERWISE elsewhere.

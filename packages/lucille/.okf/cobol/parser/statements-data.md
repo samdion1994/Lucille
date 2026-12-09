@@ -364,3 +364,5 @@ WS-PTR.` does not).
 - [../analysis.md](../analysis.md) — ConstantFolder, MoveTypeChecker and other consumers
 - [orchestration.md](orchestration.md#core-infrastructure) — `IStatementParser` / `ITokenStream` / `ParseContext`, which every parser here implements or takes (`lucille.cobol.frontend.interfaces`)
 - [history](../history/parser.md) — archived dated notes behind these rules
+
+CodeRabbit on PR 140 (2026-12-09): MOVE operand collection stops at a scope word that a surrounding legacy `ON` made a boundary (`is_scope_word`).

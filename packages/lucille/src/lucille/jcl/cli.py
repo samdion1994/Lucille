@@ -36,6 +36,7 @@ import argparse
 import contextlib
 import io
 import json
+import logging
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -67,6 +68,7 @@ from .checks import (
     validate_paths,
 )
 from .dataset_lifecycle import analyze_dataset_lifecycle, validate_dataset_lifecycle
+from .deck import deck_parts
 from .errors import (
     CircularProcedureError,
     ExplosionDepthError,
@@ -110,6 +112,8 @@ from .utils import (
     read_source,
     split_source_lines,
 )
+
+logger = logging.getLogger(__name__)
 
 #: The program name in usage lines; ``lucille`` sets the verb the user typed.
 PROG = "lu jcl"
@@ -219,7 +223,72 @@ def _run(args: argparse.Namespace) -> int:
             return usage_error(args.prog, f"file not found: {source}")
         if source.is_dir():
             return _cmd_directory(source, args)
+        deck = deck_parts(source) if source.is_file() else None
+        if deck:
+            return _run_deck(deck, args)
+    return _run_source(source, args)
 
+
+def _run_deck(deck: list[tuple[int, str, str]], args: argparse.Namespace) -> int:
+    """Answer the query about each job of a multi-job deck in turn: in text,
+    each under a ``== JOB NAME (line N)`` heading (line numbers below count
+    from the job's JOB statement); in JSON, a list of ``{"job", "line",
+    "result"}``; in SARIF, one log of every job's results, lines counted in
+    the file. Lint reads its configuration from the deck's own folder. The
+    exit status is the worst of the jobs'."""
+    status = OK
+    results: list[dict[str, object]] = []
+    sarif: dict[str, Any] | None = None
+    for offset, name, text in deck:
+        args.deck = (Path(args.file), offset)
+        if not args.out.json and not args.sarif:
+            print(f"== JOB {name or '(unnamed)'} (line {offset + 1})")
+            status = max(status, _run_source(text, args))
+            continue
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            status = max(status, _run_source(text, args))
+        raw = buffer.getvalue()
+        try:
+            result: object = json.loads(raw) if raw.strip() else None
+        except ValueError:
+            result = raw
+        if args.sarif:
+            sarif = _merged_sarif(sarif, result)
+        else:
+            results.append({"job": name, "line": offset + 1, "result": result})
+    args.deck = None
+    if args.sarif and sarif is not None:
+        args.out.emit(sarif, "sarif")
+    elif args.out.json:
+        args.out.emit(results)
+    return status
+
+
+def _merged_sarif(log: dict[str, Any] | None, more: object) -> dict[str, Any] | None:
+    """*log* with the results of the SARIF log *more* added to its run: the
+    rule tables merged, each added result's ``ruleIndex`` pointing at its
+    rule in the merged table (each job's log numbers its rules from 0)."""
+    if not isinstance(more, dict) or not more.get("runs"):
+        return log
+    if log is None:
+        return more
+    run, other = log["runs"][0], more["runs"][0]
+    driver = run.setdefault("tool", {}).setdefault("driver", {})
+    rules = driver.setdefault("rules", [])
+    index = {rule.get("id"): at for at, rule in enumerate(rules)}
+    for rule in other.get("tool", {}).get("driver", {}).get("rules", []):
+        if rule.get("id") not in index:
+            index[rule.get("id")] = len(rules)
+            rules.append(rule)
+    for result in other.get("results", []):
+        if result.get("ruleId") in index:
+            result["ruleIndex"] = index[result["ruleId"]]
+        run.setdefault("results", []).append(result)
+    return log
+
+
+def _run_source(source: Path | str, args: argparse.Namespace) -> int:
     if args.validate:
         return _cmd_validate(
             source,
@@ -227,6 +296,7 @@ def _run(args: argparse.Namespace) -> int:
             proc_path=args.proc_path,
             sarif=args.sarif,
             fail_on=_validate_fail_on(args),
+            deck=getattr(args, "deck", None),
         )
 
     # --- detect mode (no parse needed) ---
@@ -840,6 +910,7 @@ def _cmd_validate(
     proc_path: Sequence[str] | None = None,
     sarif: bool = False,
     fail_on: Severity | str = DEFAULT_FAIL_ON,
+    deck: tuple[Path, int] | None = None,
 ) -> int:
     # --proc-path is the base for external PROCs and INCLUDE members, as for
     # every other command; without it JCL_PROCLIB_PATH still applies (#129).
@@ -848,6 +919,12 @@ def _cmd_validate(
     if sarif:
         uri = path.as_posix() if isinstance(path, Path) else None
         findings = [as_finding(err) for err in errors]
+        if deck is not None:
+            # one job of a deck: the file's own path, lines counted in it
+            uri = deck[0].as_posix()
+            for finding in findings:
+                if finding.line_number:
+                    finding.line_number += deck[1]
         out.emit(to_sarif(findings, artifact_uri=uri))
         return status
     if out.json:
@@ -950,7 +1027,8 @@ def _cmd_lint(job: Job, args: argparse.Namespace, source: Path | str) -> int:
     """``FILE lint``: exit 1 if a finding reaches the configured ``fail-on``
     severity (by default warning); 2 if the config is unusable."""
     out: _Out = args.out
-    path = source if isinstance(source, Path) else None
+    deck: tuple[Path, int] | None = getattr(args, "deck", None)
+    path = source if isinstance(source, Path) else deck[0] if deck else None
     config = _lint_config(args, path)
     if config is None:
         return USAGE
@@ -959,6 +1037,8 @@ def _cmd_lint(job: Job, args: argparse.Namespace, source: Path | str) -> int:
         *invalid_jcl_findings(text, config, args.proc_path),
         *lint_job(job, config, source=text),
     ]
+    if deck is not None:
+        findings = _deck_suppressed(findings, *deck, sarif=args.sarif)
     if args.min_severity is not None:
         findings = [f for f in findings if f.severity.at_least(args.min_severity)]
     status = exit_for((f.severity for f in findings), config.fail_on)
@@ -979,6 +1059,31 @@ def _cmd_lint(job: Job, args: argparse.Namespace, source: Path | str) -> int:
     else:
         _print_lint_findings(findings)
     return status
+
+
+def _deck_suppressed(
+    findings: list[Any], path: Path, offset: int, *, sarif: bool
+) -> list[Any]:
+    """One deck job's *findings* less those the whole file's directives
+    switch off (a ``disable-file`` before the first JOB holds for every
+    job); lines stay counted from the job's JOB statement, except in SARIF,
+    where they count in the file."""
+    from .lint.suppress import parse_suppressions
+
+    try:
+        suppressions = parse_suppressions(read_source(path))
+    except (OSError, UnicodeError, ValueError):
+        logger.debug("deck %s not read for its directives", path, exc_info=True)
+        return findings
+    for f in findings:
+        if f.line_number:
+            f.line_number += offset
+    kept = suppressions.filter(findings)
+    if not sarif:
+        for f in kept:
+            if f.line_number:
+                f.line_number -= offset
+    return list(kept)
 
 
 def _print_lint_findings(findings: list[Any]) -> None:

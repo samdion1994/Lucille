@@ -1,0 +1,4 @@
+//J2       JOB (A),'J2'
+//S1       EXEC PGM=RD
+//A        DD DSN=PROD.D&LYYMMDD..RPT,DISP=SHR
+//B        DD DSN=&HLQB..X.OUT,DISP=SHR

@@ -269,6 +269,28 @@ class IfStatement(CobolStatement):
         return result
 
 
+class OnStatement(IfStatement):
+    """The OS/VS COBOL ``ON integer [AND EVERY integer] [UNTIL integer]``
+    statement: its statements run only on the counted passes, its ELSE (or
+    OTHERWISE) statements on the others. It is an :class:`IfStatement` with
+    no condition, so flow and dataflow treat both branches as possible."""
+
+    def __init__(self, location: SourceLocation):
+        super().__init__(location)
+        self.on_count: str | None = None
+        self.every: str | None = None
+        self.until: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result["osvs_on"] = {
+            "count": self.on_count,
+            "every": self.every,
+            "until": self.until,
+        }
+        return result
+
+
 class PerformStatement(CobolStatement):
     """AST node for PERFORM statements."""
 

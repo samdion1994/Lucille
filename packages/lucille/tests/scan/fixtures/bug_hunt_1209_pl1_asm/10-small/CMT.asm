@@ -1,0 +1,5 @@
+CMT      CSECT
+* A COMMENT THAT IS CONTINUED ONTO THE NEXT RECORD WITH COLUMN 72      X
+               CALL FAKEPGM
+         BR    14
+         END

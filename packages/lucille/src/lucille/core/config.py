@@ -389,13 +389,50 @@ def _migrate_cobol_yml(
     document = read_yaml(text, str(path)) or {}
     if not isinstance(document, Mapping):
         raise ConfigError(f"{path}: the top level must be a mapping")
-    cobol = dict(document)
+    cobol = _cobol_tables(dict(document))
     mock = cobol.pop("mockymock", None)
     if cobol:
         _merge(out, "cobol", cobol)
     if isinstance(mock, Mapping) and mock:
         _merge(out, "mock", mock)
     return path
+
+
+#: ``cobol.yml``'s flat keys that ``lucille.toml`` reads under
+#: ``[cobol.project]``, with their new spelling: copied as written they made
+#: a ``lucille.toml`` every ``lu cobol`` command rejected (unknown key).
+_COBOL_PROJECT_KEYS = {
+    "copybook_paths": "copybook_path",
+    "copybook_path": "copybook_path",
+    "callee_paths": "callee_path",
+    "callee_path": "callee_path",
+    "proc_paths": "proc_path",
+    "proc_path": "proc_path",
+    "source_format": "source_format",
+    "debug_lines": "debug_lines",
+    "dialect": "dialect",
+    "error_recovery": "error_recovery",
+    "seed": "seed",
+    "extensions": "extensions",
+    "define": "define",
+    "abend_programs": "abend_programs",
+}
+
+
+def _cobol_tables(document: dict[str, Any]) -> dict[str, Any]:
+    """*document* (a ``cobol.yml``) with its flat project keys moved under
+    ``project``, in ``lucille.toml``'s spelling."""
+    project = dict(document.get("project") or {})
+    out: dict[str, Any] = {}
+    for key, value in document.items():
+        new = _COBOL_PROJECT_KEYS.get(key)
+        if new is not None:
+            project.setdefault(new, value)
+        elif key != "project":
+            out[key] = value
+    if project:
+        out["project"] = project
+    return out
 
 
 def _migrate_pyproject(pyproject: Path, out: dict[str, Any]) -> bool:

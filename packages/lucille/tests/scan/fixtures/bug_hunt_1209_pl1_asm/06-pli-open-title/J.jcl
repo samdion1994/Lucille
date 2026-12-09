@@ -1,0 +1,3 @@
+//J        JOB (A),'T'
+//S1       EXEC PGM=TITL
+//CUSTIN   DD DSN=PROD.CUSTOMER,DISP=SHR

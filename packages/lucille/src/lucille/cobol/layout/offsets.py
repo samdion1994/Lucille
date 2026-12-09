@@ -141,7 +141,7 @@ def _condition_item(
         offset_ambiguous=offset_ambiguous,
         redefines_chain=[],
         occurs=None,
-        condition_values=expand_condition_values(cond.values),
+        condition_values=expand_condition_values(cond.values, kinds=cond.value_kinds),
         parent_qualified_name=parent_qualified_name,
         condition_ranges=ranges,
         # Only a THRU range makes the list partial here: a figurative
@@ -152,7 +152,9 @@ def _condition_item(
         condition_values_complete=not ranges
         or (
             _is_numeric_field(parent)
-            and condition_values_exhaustive(cond.values, decimal_digits)
+            and condition_values_exhaustive(
+                cond.values, decimal_digits, cond.value_kinds
+            )
         ),
     )
 

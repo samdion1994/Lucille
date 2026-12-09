@@ -1,0 +1,9 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. DLIPGM.
+       DATA DIVISION.
+       LINKAGE SECTION.
+       01  PCB1           PIC X(40).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           ENTRY 'DLITCBL' USING PCB1.
+           GOBACK.

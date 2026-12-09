@@ -167,8 +167,12 @@ def test_readme_examples_run(tmp_path: Path) -> None:
                 capture_output=True,
                 text=True,
             )
-            # check records exits like cmp: 1 means "the files differ".
-            allowed = {0, 1} if args.startswith("cobol check records ") else {0}
+            # check records exits like cmp: 1 means "the files differ";
+            # change-scope --to exits 1 on a warning or error finding.
+            findings = args.startswith("cobol check records ") or (
+                "change-scope" in args and " --to " in args
+            )
+            allowed = {0, 1} if findings else {0}
         else:
             if not has_jcl and "lucille.cobol.jcl" in example:
                 continue

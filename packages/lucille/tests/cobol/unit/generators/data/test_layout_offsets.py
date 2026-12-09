@@ -659,13 +659,16 @@ class TestConditionRanges:
         by_name, _ = self._report()
         assert by_name["A-OK"]["condition_values"] == [str(n) for n in range(1, 66)]
         assert by_name["A-SMALL"]["condition_values"] == ["1", "2", "3", "7"]
-        assert by_name["B-ALPHA"]["condition_values"] == ["A", "Z"]
+        # the end points first, then the letters inside (bug hunt 1209)
+        assert by_name["B-ALPHA"]["condition_values"][:3] == ["A", "Z", "B"]
+        assert len(by_name["B-ALPHA"]["condition_values"]) == 26
 
     def test_only_partial_lists_are_flagged(self):
         _, unresolved = self._report()
         flagged = sorted(line.split(":", 1)[0] for line in unresolved)
-        # A-OK is past the expansion cap, B-ALPHA and C-MID list only their
-        # endpoints, and C-ONE's field has decimals (1.5 is also a value).
+        # A-OK is past the expansion cap, B-ALPHA's field holds more than
+        # letters between A and Z, C-MID lists a sample of its decimals, and
+        # C-ONE's field has decimals (1.5 is also a value).
         # A-SMALL and FLAG-ON are enumerated in full; VALUE SPACES is no
         # range at all.
         assert flagged == ["REC.A.A-OK", "REC.B.B-ALPHA", "REC.C.C-MID", "REC.C.C-ONE"]

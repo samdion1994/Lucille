@@ -43,6 +43,11 @@ class DataGeneratorOptions:
             when the source is a whole program the clause is read off the
             record itself.  ``None`` (the default) means "take whatever the
             source says", which for a copybook is a fixed-length record.
+        numeric_overlay: Generate a record through its first REDEFINES that
+            puts numbers over text, so that view holds valid numeric data
+            (``CopybookDataGenerator._numeric_overlay``). Cleared by
+            :meth:`for_record_image` where the CSV options could not take
+            it, so a record image and the CSV of the same options agree.
     """
 
     rows: int = 10
@@ -59,6 +64,7 @@ class DataGeneratorOptions:
     unique_fields: tuple[str, ...] = ()
     blank_rate: float = 0.0
     record_varying: tuple[int, int] | None = None
+    numeric_overlay: bool = True
 
     def for_record_image(self) -> DataGeneratorOptions:
         """A copy of these options that describes every byte of the record.
@@ -78,6 +84,10 @@ class DataGeneratorOptions:
             include_redefines=False,
             expand_occurs=True,
             max_occurs=None,
+            numeric_overlay=self.numeric_overlay
+            and self.max_occurs is None
+            and self.expand_occurs
+            and not self.include_redefines,
         )
 
     def __post_init__(self) -> None:

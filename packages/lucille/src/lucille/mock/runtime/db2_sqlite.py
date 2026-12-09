@@ -165,10 +165,96 @@ _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _STRING_LIT_RE = re.compile(r"'(?:[^']|'')*'")
 _MASK_RE = re.compile(r"__LU_STR_(\d+)__")
 _HOST_VAR_RE = re.compile(
-    r":(?P<var>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?)"
-    r"(?:\s*(?:INDICATOR\s+)?:\s*(?P<ind>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?))?",
+    r":(?P<var>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?(?:\(\d+\))?)"
+    r"(?:\s*(?:INDICATOR\s+)?:\s*(?P<ind>[A-Za-z][A-Za-z0-9_-]*"
+    r"(?:\.[A-Za-z][A-Za-z0-9_-]*)?(?:\(\d+\))?))?",
     re.IGNORECASE,
 )
+#: The INTO list of a SELECT / FETCH / VALUES INTO, up to FROM or the end.
+_INTO_LIST_RE = re.compile(
+    r"(\bINTO\s+)(:.*?)(?=\s+FROM\b|\s*$)", re.IGNORECASE | re.DOTALL
+)
+
+
+def expand_host_structures(
+    sql: str,
+    groups: Mapping[str, Sequence[str]],
+    occurs: Mapping[str, int],
+    varchars: Mapping[str, Any] = {},  # noqa: B006 - read only
+) -> str:
+    """*sql* with each host structure of its INTO list written out as its
+    elementary items, as Db2 reads it: ``INTO :DCLCUST :IND-ARR`` becomes
+    ``INTO :DCLCUST.ID :IND(1), :DCLCUST.NAME :IND(2), ...`` (*groups*:
+    group -> its children in order; *occurs*: item -> its OCCURS count; an
+    indicator array is a group of one OCCURS item, or that item itself).
+    A VARCHAR (*varchars*) is one host variable, not a structure. A
+    subgroup is written out as its own elementary items (Db2 reads a
+    nested structure that way), and the INTO list is found with string
+    literals masked, so an ``INTO`` inside one is left alone."""
+    masked, literals = _mask_string_literals(sql)
+    match = _INTO_LIST_RE.search(masked)
+    if match is None:
+        return sql
+    entries: list[str] = []
+    changed = False
+    for target in _HOST_VAR_RE.finditer(match.group(2)):
+        var = target.group("var").upper()
+        ind = (target.group("ind") or "").upper()
+        bare = var.rpartition(".")[2]
+        members = groups.get(bare)
+        if not members or "(" in var or bare in varchars or var in varchars:
+            entries.append(f":{var}" + (f" :{ind}" if ind else ""))
+            continue
+        changed = True
+        leaves = _elementary_items(bare, groups, varchars)
+        indicators = _indicator_elements(ind, groups, occurs, len(leaves))
+        for pos, (parent, member) in enumerate(leaves):
+            entry = f":{parent}.{member}"
+            if indicators is not None and pos < len(indicators):
+                entry += f" :{indicators[pos]}"
+            entries.append(entry)
+    if not changed:
+        return sql
+    rewritten = masked[: match.start(2)] + ", ".join(entries) + masked[match.end(2) :]
+    return _unmask_string_literals(rewritten, literals)
+
+
+def _elementary_items(
+    group: str,
+    groups: Mapping[str, Sequence[str]],
+    varchars: Mapping[str, Any],
+    depth: int = 0,
+) -> list[tuple[str, str]]:
+    """(parent, item) for each elementary item of *group*, subgroups
+    written out in order (a VARCHAR stays one item, named bare or as
+    ``GROUP.ITEM`` as `data_layout` records a nested one)."""
+    leaves: list[tuple[str, str]] = []
+    for member in groups.get(group, ()):
+        varchar = member in varchars or f"{group}.{member}" in varchars
+        if member in groups and not varchar and depth < 16:
+            leaves += _elementary_items(member, groups, varchars, depth + 1)
+        else:
+            leaves.append((group, member))
+    return leaves
+
+
+def _indicator_elements(
+    ind: str, groups: Mapping[str, Sequence[str]], occurs: Mapping[str, int], count: int
+) -> list[str] | None:
+    """The indicator array *ind*'s elements (``IND(1)``...), or ``None``."""
+    if not ind:
+        return None
+    bare = ind.rpartition(".")[2]
+    item = bare
+    members = groups.get(bare)
+    if members and len(members) == 1:
+        item = members[0]
+    times = occurs.get(item)
+    if not times:
+        return None
+    return [f"{item}({n})" for n in range(1, min(times, count) + 1)]
+
+
 _DECLARE_CURSOR_RE = re.compile(
     r"^DECLARE\s+(?P<name>[A-Za-z0-9_#$@-]+)\s+CURSOR\s+"
     r"(?:(?P<hold>WITH\s+HOLD)\s+)?FOR\s+(?P<body>.+)$",
@@ -555,6 +641,26 @@ def _sqlite_type(db2_type: str) -> str:
     return "TEXT"
 
 
+#: Character column types: Db2 for z/OS compares and sorts them in EBCDIC.
+_CHARACTER_TYPES = frozenset(
+    {"CHAR", "CHARACTER", "VARCHAR", "LONG", "CLOB", "GRAPHIC", "VARGRAPHIC"}
+)
+
+
+def _is_character(db2_type: str) -> bool:
+    words = db2_type.upper().split("(", 1)[0].split()
+    return bool(words) and words[0] in _CHARACTER_TYPES
+
+
+def _ebcdic_collation(left: str, right: str) -> int:
+    """Db2 for z/OS's order of character data: by EBCDIC (code page 037)
+    bytes, so lower case sorts before upper case and letters before
+    digits (``a001 < A001 < 1001``)."""
+    a = left.encode("cp037", errors="replace")
+    b = right.encode("cp037", errors="replace")
+    return (a > b) - (a < b)
+
+
 def _sqlite_default(col: DdlColumn, col_type: str) -> str:
     if col.default is None:
         return ""
@@ -680,7 +786,10 @@ def _build_create_table_sql(
         nullable = "" if col.nullable else " NOT NULL"
         default = _sqlite_default(col, col_type)
         check = _decimal_check(col)
-        defs.append(f'"{col.name.upper()}" {col_type}{nullable}{default}{check}')
+        collate = " COLLATE EBCDIC" if _is_character(col.data_type) else ""
+        defs.append(
+            f'"{col.name.upper()}" {col_type}{collate}{nullable}{default}{check}'
+        )
     if table.primary_key:
         cols = ", ".join(f'"{c.upper()}"' for c in table.primary_key)
         defs.append(f"PRIMARY KEY ({cols})")
@@ -1007,6 +1116,7 @@ class Db2SqliteEngine:
     ) -> None:
         self._conn = sqlite3.connect(str(db_path), isolation_level=None)
         self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.create_collation("EBCDIC", _ebcdic_collation)
         _register_db2_functions(self._conn, current_date)
         self._conn.create_function("__LU_DIGITS", 2, self._digits)
         self.schema_map: dict[str, str] = {}

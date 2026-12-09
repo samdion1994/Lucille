@@ -661,3 +661,29 @@ the scan database, and `--cache-dir` counts as a write flag. The
 install lines take the `[mcp]` extra that `lu mcp` needs.
 The workspace facts key includes `LUCILLE_COPYBOOK_ORDER`, so facts parsed
 under the scan's nearest-copybook order are not served to a plain run.
+
+2026-12-09 (bug hunt 1209): the `ask` tool runs `lu ask` read-only (`_run_cli(read_only=True)`). `run_command` / `run_write_command` refuse a `--` before the command's own words, refuse a `--files-from` list naming a path outside the root and a glob matching through a link out of it (`_check_indirect_paths`), and offer `cobol analyze FILE` (read-only), `jcl analyze` and `--version`.
+
+CodeRabbit on PR 140 (2026-12-09): `run_command`: an `ask` that names no `--root` gets `--root .` (stays in the workspace, as the typed `ask` tool does); every abbreviation argparse takes for `--files-from` gets the list-file containment check; a glob matching more than the checked limit is refused instead of half-checked.
+
+CodeRabbit on PR 140, second review (2026-12-09): `run_command` checks a `--glob` pattern by expanding it as the command does (`glob.iglob(..., root_dir=root, recursive=True)`, which follows a linked folder), so a recursive pattern through a link out of the root is refused.
+
+CodeRabbit on PR 140, third review (2026-12-09): `run_command` also checks an absolute glob inside the root match by match; a `**` pattern is refused when its walk (links followed) passes `_GLOB_WALK` folders before it is expanded; a `--files-from` list over `_LIST_FILE_MAX` bytes is refused unread.
+
+CodeRabbit on PR 140, fourth review (2026-12-09): `run_command`'s `**` walk leaves out hidden folders below the pattern's literal start (as glob's `**` does); a hidden folder the pattern names is still walked. The glob checks of one command stop after `_GLOB_SECONDS`, and a `--files-from` list is checked on the bytes read (at most `_LIST_FILE_MAX` + 1). Known limit: the child expands the glob and reads the list again, so a link created between the check and the run is not seen.
+
+CodeRabbit on PR 140, fifth review (2026-12-09): every wildcard pattern is walked first (as deep as its parts reach, any depth under `**`), so the folder cap and time budget bound a pattern that matches nothing; all the patterns of one command share one `_GLOB_SECONDS` deadline (set in `_check_indirect_paths`).
+
+CodeRabbit on PR 140, sixth reply (2026-12-09): when a part after the literal start names a hidden folder (`*/.hidden/**`), the walk takes every hidden folder, so it always lists at least what glob lists.
+
+CodeRabbit on PR 140, seventh reply (2026-12-09): adjacent `**` parts are checked as one (`_one_recursive_part`), and a pattern with two separate `**` parts is refused, since each one multiplies the folders glob scans past what the walk counts.
+
+CodeRabbit on PR 140, eighth review (2026-12-09): the glob walk follows the pattern part by part as glob does (a wildcard part lists only matching folders, a literal part goes straight to its folder, `**` walks the tree below without hidden folders), so unrelated folders no longer count; any pattern with two `**` parts is refused (adjacent too), so the command never expands one the check did not count.
+
+CodeRabbit on PR 140, ninth reply (2026-12-09): the parts after `**` are followed from every folder the `**` walk reaches (`**/.hidden/*/*.none` counts the hidden tree it names), so the walk lists every folder glob lists.
+
+CodeRabbit on PR 140, tenth reply (2026-12-09): the check no longer runs glob; it matches the last part itself in the folders the walk reached (`_matches`: fnmatch with letter case ignored, a superset of glob; hidden names only for a dotted part; a literal last part checked with lexists), with the deadline checked at every entry read, so one large folder with no match is bounded too.
+
+CodeRabbit on PR 140, eleventh reply (2026-12-09): `_glob_match` matches as glob does (fnmatch) or with letter case ignored, so never fewer names than glob (lowercasing alone missed `İ.cbl` for `?.cbl`); folder wildcard listings check the deadline at every entry too.
+
+CodeRabbit on PR 140, twelfth reply (2026-12-09): the `**` walk (`_walk_tree`) reads folders with its own scandir stack, the deadline checked at each entry, instead of os.walk (which reads a whole folder before yielding it).

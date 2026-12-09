@@ -59,11 +59,29 @@ def _listed(names: Sequence[str], limit: int = LISTED) -> str:
     return f"{shown} (+{more} more)" if more > 0 else shown
 
 
+def _top_count(text: str) -> int:
+    """``--top N``: a whole number, 1 or more (``-3`` printed "top 0")."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1: {value}")
+    return value
+
+
 def open_database(db: str | None, repo: str) -> sqlite3.Connection | str:
     """A read-only connection to the database (the default one scanned or
     brought up to date first), or why it cannot be read."""
     named = db is not None
     path = Path(db or map_cli.DEFAULT_DB)
+    if named and not path.is_file():
+        # a named database is read as it is: a typo must not scan the
+        # folder into a new file
+        return (
+            f"no database at {path}: run `lu scan --db {path}` first, or leave "
+            "--db off to use (and scan) the default one"
+        )
     if not path.is_file():
         problem = map_cli._scan_first(str(path), repo)
         if problem is not None:
@@ -436,6 +454,22 @@ def _nested_owner(con: sqlite3.Connection, upper: str) -> list[dict[str, Any]]:
     ]
 
 
+def _other_name_owner(con: sqlite3.Connection, upper: str) -> list[dict[str, Any]]:
+    """The files that answer to *upper* by another of their names: an ENTRY
+    name, an exported PL/I PACKAGE procedure, a second PROGRAM-ID."""
+    return [
+        row
+        for row in _rows(
+            con,
+            "SELECT id, path, language, kind, name, parse_status,"
+            " COALESCE(error, '') AS error, names_json FROM files"
+            " WHERE names_json LIKE ? ORDER BY path",
+            f"%{upper}%",
+        )
+        if upper in (json.loads(row.pop("names_json") or "[]") or [])
+    ]
+
+
 def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
     """What *raw* names: files (by name or path), a dataset, copybook
     fields (``COPYBOOK.FIELD`` or the bare field name)."""
@@ -451,6 +485,8 @@ def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
     )
     if not files:
         files = _nested_owner(con, upper)
+    if not files:
+        files = _other_name_owner(con, upper)
     items = [_file_item(con, row) for row in files]
     # a GDG generation is stored under its base: APP.HIST(+1) is APP.HIST
     upper = jcl_api.dataset_key(upper) or upper
@@ -734,7 +770,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--top",
-        type=int,
+        type=_top_count,
         default=10,
         metavar="N",
         help="how many programs (default 10)",
@@ -780,8 +816,24 @@ def _named(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     if args.format == "json":
         print(json.dumps(items, indent=2))
     elif items:
+        for note in _shared_name_notes(items):
+            print(note)
         print("\n\n".join(item_text(item, args.fields) for item in items))
     return 2 if missing else 0
+
+
+def _shared_name_notes(items: list[dict[str, Any]]) -> list[str]:
+    """A line for each name several scanned files share, so the reader
+    knows the answer covers more than one member."""
+    paths: dict[str, list[str]] = {}
+    for item in items:
+        if item.get("type") not in ("dataset", "data", "field") and item.get("path"):
+            paths.setdefault(str(item.get("name")), []).append(str(item["path"]))
+    return [
+        f"note: {len(found)} files are named {name}: {', '.join(found)}"
+        for name, found in paths.items()
+        if len(found) > 1
+    ]
 
 
 def _missing_rank(con: sqlite3.Connection, by: str) -> str | None:
@@ -812,7 +864,7 @@ def main(argv: Sequence[str], prog: str = "lu metrics") -> int:
         if missing is not None:
             print(f"{prog}: {missing}", file=sys.stderr)
             return 2
-        data = overview(con, args.by, max(args.top, 0))
+        data = overview(con, args.by, args.top)
         print(
             json.dumps(data, indent=2)
             if args.format == "json"

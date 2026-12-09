@@ -1,0 +1,9 @@
+ SEQT: PROC OPTIONS(MAIN);                                              SEQ00010
+   DCL A CHAR(10);                                                      SEQ00020
+   EXEC SQL SELECT COL1 INTO :A FROM                                    SEQ00030
+            ACCT_TABLE;                                                 SEQ00040
+   EXEC CICS READ FILE('ACCTF') INTO(A)                                 SEQ00050
+             RIDFLD(A);                                                 SEQ00060
+   EXEC CICS LINK                                                       SEQ00070
+             PROGRAM('CICSSUB');                                        SEQ00080
+ END SEQT;                                                              SEQ00090

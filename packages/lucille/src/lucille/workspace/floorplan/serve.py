@@ -101,6 +101,9 @@ _LIMITS = {
     "/api/mockdata": 5_000,
     "/api/mock/dependencies": 5_000,
     "/api/mock/generate": 20_000,
+    # a dismissal carries its issue's whole file_counts map (up to 20,000
+    # files, `_clean_file_counts`): about 135 KB for 2,000 files
+    "/api/dismissed": 4_000_000,
 }
 #: How long, and how much, the server reads of what a client still sends
 #: before it closes the connection.
@@ -125,6 +128,24 @@ def _program(command: list[str]) -> str | None:
     if len(command) == 2 and command[0] == sys.executable:
         return command[1]
     return None
+
+
+def _drop_source_text(g: dict[str, Any]) -> None:
+    """An export without the "datasets" part keeps every dataset, its
+    readers, writers and record layouts (the Resources view is built from
+    them), and leaves out only the source lines shown with them: the
+    copybook or FD text of a layout and the DDL / DBD / PSB text of a
+    table or segment."""
+    for dataset in g.get("datasets") or []:
+        for layout in dataset.get("layouts") or []:
+            source = layout.get("source")
+            if isinstance(source, dict):
+                source.pop("text", None)
+                source.pop("more", None)
+    for resource in g.get("devres") or []:
+        schema = resource.get("schema")
+        if isinstance(schema, dict):
+            schema.pop("text", None)
 
 
 class MapServer:
@@ -451,8 +472,8 @@ class MapServer:
             g.pop("recent", None)
         if "health" not in on:
             g.pop("health", None)
-        if "datasets" not in on:  # holds copybook and program source
-            g.pop("datasets", None)
+        if "datasets" not in on:
+            _drop_source_text(g)
         name = re.sub(r"[^a-z0-9]+", "-", str(g["project"]["name"]).lower()).strip("-")
         return f"{name or 'floorplan'}-map.html", render_page(g)
 
@@ -773,8 +794,25 @@ def _clean_dismissal(d: dict[str, Any]) -> dict[str, Any]:
         out["severity"] = str(d["severity"])[:20]
     if d.get("reason"):
         out["reason"] = str(d["reason"])[:1000]
+    counts = _clean_file_counts(d.get("file_counts"))
+    if counts is not None:
+        # every finding counted, past the capped location list
+        out["file_counts"] = counts
     out["at"] = _now()
     return out
+
+
+def _clean_file_counts(value: Any) -> dict[str, int] | None:
+    """A dismissal's ``file_counts`` (file -> findings), kept whole when
+    every entry is a file name and a count; None otherwise."""
+    if not isinstance(value, dict) or len(value) > 20_000:
+        return None
+    counts: dict[str, int] = {}
+    for name, count in value.items():
+        if not isinstance(name, str) or type(count) is not int or count < 0:
+            return None
+        counts[name[:1000]] = count
+    return counts
 
 
 def _clean_flows(flows: list[Any]) -> list[dict[str, Any]]:
@@ -984,7 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(self.server.map.flows(self.command, body))
 
     def dismissed(self) -> None:
-        body = self._body(100_000) if self.command != "GET" else {}
+        body = self._body(_LIMITS["/api/dismissed"]) if self.command != "GET" else {}
         if body is None:
             return
         result = self.server.map.dismissed(self.command, body)

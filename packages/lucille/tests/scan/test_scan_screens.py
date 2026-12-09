@@ -164,12 +164,19 @@ def test_receive_map(db: sqlite3.Connection) -> None:
 
 
 def test_mapset_in_a_data_name_is_traced(db: sqlite3.Connection) -> None:
-    row = _one(_rows(db, "sends_map"), target_name="LISTSET")
+    row = _one(_rows(db, "sends_map"), target_name="LISTSET", source_name="ONLINE")
     assert row["confidence"] == 0.7
     assert row["target_path"] == "bms/LISTSET.bms"
     assert row["detail"]["variable_name"] == "WS-MAPSET"
     assert row["detail"]["maps"] == ["LISTMAP"]
     assert row["detail"]["possible_values_incomplete"] is False
+
+
+def test_pl1_send_map_is_a_row(db: sqlite3.Connection) -> None:
+    # bug hunt 2026-12-09 (pl1-asm #7): PL/I SEND MAP made no row
+    row = _one(_rows(db, "sends_map"), target_name="LISTSET", source_name="PLISCR")
+    assert row["target_path"] == "bms/LISTSET.bms"
+    assert row["detail"]["maps"] == ["LISTMAP"]
 
 
 def test_map_without_mapset_names_the_mapset_after_it(db: sqlite3.Connection) -> None:

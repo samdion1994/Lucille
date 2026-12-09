@@ -47,6 +47,9 @@ logger = logging.getLogger(__name__)
 FILES_DIR = "ut-files"
 FIXTURES_DIR = "ut-fixtures"
 OUT_DIR = "ut-out"
+#: An empty file in the fixtures folder: the start of a non-OPTIONAL real
+#: file with no FROM (`insert_case_staging`).
+EMPTY_FIXTURE = f"{FIXTURES_DIR}/EMPTY"
 
 #: Organizations a real file may have only when the program builds it
 #: itself: no `FROM` data and no EXPECT / SAVE FILE (GnuCOBOL's indexed and
@@ -206,6 +209,7 @@ def insert_case_staging(
     suite: MockTestSuite,
     fixtures: dict[tuple[int, str], str],
     indexed: dict[str, IndexedFile] | None = None,
+    start_empty: frozenset[str] = frozenset(),
 ) -> list[str]:
     """The instrumented source with each case's file staging added.
 
@@ -214,7 +218,9 @@ def insert_case_staging(
     driver's `MOVE "<id>" TO UT-CURRENT-CASE` (before it resets
     RETURN-CODE, which the file routines set); the snapshots right before
     the case's END marker. An *indexed* file (see `insert_indexed_declarations`,
-    whose numbering this shares) is loaded and unloaded record by record."""
+    whose numbering this shares) is loaded and unloaded record by record.
+    A file in *start_empty* with no FROM starts as an empty file
+    (`EMPTY_FIXTURE`, which the harness writes); any other starts absent."""
     indexed = indexed or {}
     number = {file: n for n, file in enumerate(sorted(indexed), start=1)}
     out = list(instrumented)
@@ -230,6 +236,12 @@ def insert_case_staging(
                 setup += _load_lines(number[real.file], fixture)
             elif fixture is not None:
                 setup.append(_call("CBL_COPY_FILE", fixture, sandbox_name(real.file)))
+            elif real.file.upper() in start_empty:
+                # no FROM: a cataloged empty dataset (DISP=MOD on a new one
+                # opens EXTEND fine), not a missing file (status 35)
+                setup.append(
+                    _call("CBL_COPY_FILE", EMPTY_FIXTURE, sandbox_name(real.file))
+                )
         teardown: list[str] = []
         for n, check in enumerate(case.file_checks):
             if check.file in number:

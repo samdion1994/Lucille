@@ -354,7 +354,9 @@ class TestManyFiles:
     def test_text_prints_one_total(self, estate: Path, capsys) -> None:
         _run("--glob", str(estate / "src" / "*.cbl"), "--format", "text")
         lines = capsys.readouterr().out.strip().splitlines()
-        assert lines[-1].startswith("0 finding(s) in 2 file(s)")
+        # each globbed file finds the copybooks/ folder beside its own, as a
+        # file named on the command line does (CUST-ID is then read unset)
+        assert lines[-1].startswith("1 finding(s) in 2 file(s)")
         assert sum("finding(s)" in line for line in lines) == 1
 
     def test_text_names_a_failed_file(self, estate: Path, capsys) -> None:

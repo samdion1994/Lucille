@@ -232,15 +232,25 @@ class _ReplaceStatement:
     """A parsed ``REPLACE`` compiler-directing statement occupying
     ``source[start:end]``. ``pairs`` is empty for ``REPLACE OFF.``."""
 
-    __slots__ = ("start", "end", "pairs", "is_off")
+    __slots__ = ("start", "end", "pairs", "is_off", "also", "last")
 
     def __init__(
-        self, start: int, end: int, pairs: list[_ReplacePair], is_off: bool
+        self,
+        start: int,
+        end: int,
+        pairs: list[_ReplacePair],
+        is_off: bool,
+        also: bool = False,
+        last: bool = False,
     ) -> None:
         self.start = start
         self.end = end
         self.pairs = pairs
         self.is_off = is_off
+        # ``REPLACE ALSO ...`` pushes its set onto the active ones and
+        # ``REPLACE LAST OFF`` pops the latest (COBOL 2002, GnuCOBOL).
+        self.also = also
+        self.last = last
 
 
 # ``EXEC SQL ... END-EXEC`` (or CICS, DLI, ...): the text between is not
@@ -426,45 +436,64 @@ class _ReplaceScanner:
             i += 1
         return None
 
+    def _read_pair(self) -> _ReplacePair | None:
+        """One ``[LEADING|TRAILING] ==x== BY ==y==`` operand pair, or None.
+        ``LEADING`` / ``TRAILING`` (IBM, COBOL 2002) qualify one pair: its
+        pseudo-text-1 is then a single text word matched against the start /
+        end of each source word."""
+        mode = "ALL"
+        if self._match_word("LEADING"):
+            mode = "LEADING"
+        elif self._match_word("TRAILING"):
+            mode = "TRAILING"
+        find_text = self._read_pseudo_text()
+        if find_text is None or not self._match_word("BY"):
+            return None
+        replace_text = self._read_pseudo_text()
+        if replace_text is None:
+            return None
+        if mode != "ALL" and not _is_partial_operand(find_text, replace_text):
+            return None
+        return _ReplacePair(find_text, replace_text, mode)
+
+    def _off_statement(self, start: int, *, last: bool) -> _ReplaceStatement | None:
+        """``REPLACE [LAST] OFF.`` once its words are read: the period
+        must follow."""
+        self._skip_separators()
+        if self._peek() != ".":
+            return None
+        self.pos += 1
+        return _ReplaceStatement(start, self.pos, [], is_off=True, last=last)
+
     def _parse_replace_at(self, start: int) -> _ReplaceStatement | None:
         """Try to parse a REPLACE statement whose ``REPLACE`` keyword has just
         been consumed (``self.pos`` points just past it). ``start`` is the index
         of the ``R`` in ``REPLACE``. Returns the statement or ``None`` when the
         text is not a well-formed REPLACE (leaving ``self.pos`` unchanged is the
         caller's responsibility)."""
+        save = self.pos
+        if self._match_word("LAST"):
+            if not self._match_word("OFF"):
+                self.pos = save
+                return None
+            return self._off_statement(start, last=True)
         if self._match_word("OFF"):
-            self._skip_separators()
-            if self._peek() == ".":
-                self.pos += 1
-                return _ReplaceStatement(start, self.pos, [], is_off=True)
-            return None
+            return self._off_statement(start, last=False)
+        also = self._match_word("ALSO")
 
         pairs: list[_ReplacePair] = []
         while True:
-            # ``LEADING`` / ``TRAILING`` (IBM, COBOL 2002) qualify one pair:
-            # its pseudo-text-1 is then a single text word matched against
-            # the start / end of each source word.
-            mode = "ALL"
-            if self._match_word("LEADING"):
-                mode = "LEADING"
-            elif self._match_word("TRAILING"):
-                mode = "TRAILING"
-            find_text = self._read_pseudo_text()
-            if find_text is None:
+            pair = self._read_pair()
+            if pair is None:
                 return None
-            if not self._match_word("BY"):
-                return None
-            replace_text = self._read_pseudo_text()
-            if replace_text is None:
-                return None
-            if mode != "ALL" and not _is_partial_operand(find_text, replace_text):
-                return None
-            pairs.append(_ReplacePair(find_text, replace_text, mode))
+            pairs.append(pair)
 
             self._skip_separators()
             if self._peek() == ".":
                 self.pos += 1
-                return _ReplaceStatement(start, self.pos, pairs, is_off=False)
+                return _ReplaceStatement(
+                    start, self.pos, pairs, is_off=False, also=also
+                )
             # Otherwise another operand pair must follow (its opening ``==``,
             # possibly qualified by LEADING / TRAILING).
             if not (self._peek() == "=" and self._peek(1) == "="):
@@ -671,6 +700,7 @@ def apply_replace_statements(source: str, warnings: list[str] | None = None) -> 
     out: list[str] = []
     cursor = 0
     active: list[_ReplacePair] = []
+    stack: list[list[_ReplacePair]] = []
     for stmt in statements:
         # Emit the segment before this REPLACE statement with the currently
         # active substitutions applied.
@@ -678,7 +708,9 @@ def apply_replace_statements(source: str, warnings: list[str] | None = None) -> 
         out.append(_apply_pairs_to_segment(segment, active))
         # Remove the REPLACE statement itself (preserving its newlines).
         out.append(_blank_span(source[stmt.start : stmt.end]))
-        active = [] if stmt.is_off else list(stmt.pairs)
+        _update_replace_stack(stack, stmt)
+        # The latest set is searched first.
+        active = [pair for pairs in reversed(stack) for pair in pairs]
         cursor = stmt.end
 
     out.append(_apply_pairs_to_segment(source[cursor:], active))
@@ -688,6 +720,22 @@ def apply_replace_statements(source: str, warnings: list[str] | None = None) -> 
             "(no closing 'REPLACE OFF.'); substitutions applied through EOF"
         )
     return "".join(out)
+
+
+def _update_replace_stack(
+    stack: list[list[_ReplacePair]], stmt: _ReplaceStatement
+) -> None:
+    """Apply one REPLACE statement to the stack of active sets."""
+    if stmt.is_off:
+        if stmt.last:
+            if stack:
+                stack.pop()
+        else:
+            stack.clear()
+    elif stmt.also:
+        stack.append(list(stmt.pairs))
+    else:
+        stack[:] = [list(stmt.pairs)]
 
 
 def find_replace_statement_spans(source: str) -> list[tuple[int, int]]:

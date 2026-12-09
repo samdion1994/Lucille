@@ -32,7 +32,7 @@ from .encoding import (
     encode_record,
     record_length,
 )
-from .masking import classify_view_fields, mask_record_dicts
+from .masking import classify_view_fields, digits_only_fields, mask_record_dicts
 
 
 class ConvertFormat(StrEnum):
@@ -119,8 +119,7 @@ class ConversionReport:
         }
 
 
-def _read_csv_rows(raw: bytes) -> list[dict[str, str]]:
-    text = raw.decode("utf-8-sig")
+def _read_csv_rows(text: str) -> list[dict[str, str]]:
     reader = csv.DictReader(io.StringIO(text))
     if reader.fieldnames is None:
         return []
@@ -139,9 +138,9 @@ def _read_csv_rows(raw: bytes) -> list[dict[str, str]]:
     ]
 
 
-def _read_json_rows(raw: bytes) -> list[dict[str, str]]:
+def _read_json_rows(text: str) -> list[dict[str, str]]:
     try:
-        parsed = json.loads(raw.decode("utf-8-sig"), parse_float=Decimal)
+        parsed = json.loads(text, parse_float=Decimal)
     except json.JSONDecodeError as exc:
         raise ConversionError(f"Invalid JSON input: {exc}") from exc
     if isinstance(parsed, dict) and isinstance(parsed.get("records"), list):
@@ -177,8 +176,7 @@ def _json_row(entry: dict[str, Any], where: str) -> dict[str, str]:
     return row
 
 
-def _read_jsonl_rows(raw: bytes) -> list[dict[str, str]]:
-    text = raw.decode("utf-8-sig")
+def _read_jsonl_rows(text: str) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for line_no, line in enumerate(split_source_lines(text), start=1):
         stripped = line.strip()
@@ -442,6 +440,22 @@ def _is_fixed_point(spec: FieldSpec) -> bool:
     return usage in PACKED_USAGES or usage in BINARY_USAGES or usage == "DISPLAY"
 
 
+def _cell_number(text: str) -> Decimal | str:
+    """The number a non-blank cell holds, or why it holds none."""
+    if not text.isascii():
+        # Decimal reads any script's digits (Arabic-Indic ١٢٣ is 123): in a
+        # file meant for a mainframe that is a mistake, not a number.
+        return "is not a number (it holds characters other than ASCII)"
+    if "_" in text:
+        # Python's Decimal reads `1_0` as 10; no COBOL number has one.
+        return "is not a number (it holds an underscore)"
+    try:
+        value = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return "is not a number"
+    return value if value.is_finite() else "is not a number"
+
+
 def _numeric_misfit(spec: FieldSpec, cell: str) -> str | None:
     """Why *cell* cannot be stored in *spec* as the number it says, or None.
 
@@ -456,16 +470,9 @@ def _numeric_misfit(spec: FieldSpec, cell: str) -> str | None:
     text = (cell or "").strip()
     if not text:
         return None
-    if not text.isascii():
-        # Decimal reads any script's digits (Arabic-Indic ١٢٣ is 123): in a
-        # file meant for a mainframe that is a mistake, not a number.
-        return "is not a number (it holds characters other than ASCII)"
-    try:
-        value = Decimal(text)
-    except (InvalidOperation, ValueError):
-        return "is not a number"
-    if not value.is_finite():
-        return "is not a number"
+    value = _cell_number(text)
+    if isinstance(value, str):
+        return value
     if value < 0 and not spec.is_signed:
         return "is negative and the field is unsigned"
     bounds = spec.odo_counter_bounds
@@ -556,6 +563,8 @@ def _edited_misfit(spec: FieldSpec, cell: str) -> str | None:
     text = (cell or "").strip()
     if not text or is_initial_value(cell):
         return None
+    if "_" in text:
+        return "is not a number (it holds an underscore)"
     try:
         value = Decimal(text)
     except (InvalidOperation, ValueError):
@@ -735,11 +744,35 @@ def _read_input_rows(
             caveats=caveats,
             masked_cols=masked_cols,
         )
+    text = _input_text(raw, caveats)
     if source_format is ConvertFormat.CSV:
-        return _read_csv_rows(raw), [], 0
+        return _read_csv_rows(text), [], 0
     if source_format is ConvertFormat.JSON:
-        return _read_json_rows(raw), [], 0
-    return _read_jsonl_rows(raw), [], 0
+        return _read_json_rows(text), [], 0
+    return _read_jsonl_rows(text), [], 0
+
+
+def _input_text(raw: bytes, caveats: list[str]) -> str:
+    """A CSV or JSON file's text: UTF-8 (a BOM allowed), else Windows-1252,
+    what Excel on Windows saves (`café` as one byte E9), with a caveat
+    saying so. Neither reads it: a clean error, not a traceback."""
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        first = exc
+    try:
+        text = raw.decode("cp1252")
+    except UnicodeDecodeError:
+        raise ConversionError(
+            f"the input is neither UTF-8 nor Windows-1252 text (byte "
+            f"{raw[first.start]:#04x} at offset {first.start}): save it as UTF-8"
+        ) from first
+    caveats.append(
+        "the input is not UTF-8: it was read as Windows-1252 (as Excel saves "
+        f"a CSV); the first such byte is {raw[first.start]:#04x} at offset "
+        f"{first.start}"
+    )
+    return text
 
 
 def convert_bytes(
@@ -809,7 +842,12 @@ def convert_bytes(
         errors.extend(_odo_errors(specs, rows))  # --to record checks its own
     masked_map: dict[str, str] = {}
     if mask_pii:
-        rows, masked_map = mask_record_dicts(specs, rows, classified=classified)
+        rows, masked_map = mask_record_dicts(
+            specs,
+            rows,
+            classified=classified,
+            digits_only=digits_only_fields(chosen, decoder.views),
+        )
 
     if target_format is ConvertFormat.RECORD:
         out_bytes, written = _encode_rows(

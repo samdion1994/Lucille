@@ -32,7 +32,7 @@ from lucille.core.cli_flags import is_option_like
 # SCOPES and parse_scopes live in config (which validates ``lint.scope``) so
 # config never imports from cli; re-exported here for the lint subcommand.
 from ..config._lint_scope import SCOPES, parse_scopes  # noqa: F401
-from ._changed_files import ChangedFilesError, _git
+from ._changed_files import ChangedFilesError, _git, unborn_head_base
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -125,7 +125,9 @@ def new_code_since(ref: str) -> NewCode:
         raise ChangedFilesError(f"not a git revision: {ref!r}")
     top = _git(["rev-parse", "--show-toplevel"]).strip()
     try:
-        base = _git(["merge-base", ref, "HEAD"]).strip()
+        base = unborn_head_base(ref, _git, ChangedFilesError) or (
+            _git(["merge-base", ref, "HEAD"]).strip()
+        )
     except ChangedFilesError as exc:
         raise ChangedFilesError(
             f"cannot find where HEAD left {ref!r} ({exc}). In CI, check out "

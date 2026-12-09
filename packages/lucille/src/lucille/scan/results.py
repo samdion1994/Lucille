@@ -483,19 +483,15 @@ def write_tables(db: Path, root: Path) -> dict[str, int]:
 
 
 def _copybook_args(db: Path, root: Path) -> list[str]:
-    """``--copybook-path DIR`` for each folder of the checkout's copybooks,
-    when the project config names none: the scan resolves COPY against them
-    itself, so the stored fields include what the copybooks declare (with
-    no flag the commands expand no copybook at all). Empty when the config
-    names its own folders, which the commands then read as a later question
-    does."""
-    from lucille.cobol.api import ConfigError, load_project_config
-
-    try:
-        if load_project_config(root).copybook_path:
-            return []
-    except ConfigError:
-        log.debug("cobol config not read", exc_info=True)
+    """``--copybook-path DIR`` for each folder of the checkout's copybooks:
+    the scan resolves COPY against them itself, so the stored fields include
+    what the copybooks declare (with no flag the commands expand no copybook
+    at all). When the project config names its own folders they come first,
+    in their order, and the checkout's other copybook folders follow: a
+    folder added after ``lu init`` wrote the list used to be left out, and
+    its copybooks' fields with it."""
+    configured = _configured_folders(root)
+    if configured is None:
         return []
     try:
         con = sqlite3.connect(db, timeout=30.0)
@@ -509,8 +505,35 @@ def _copybook_args(db: Path, root: Path) -> list[str]:
         log.debug("copybook folders not read", exc_info=True)
         return []
     folders = sorted({Path(rel).parent.as_posix() for (rel,) in rows})
+    if configured:
+        seen = {_same_dir(root, entry) for entry in configured}
+        extra = [f for f in folders if _same_dir(root, f) not in seen]
+        if not extra:
+            return []
+        folders = [*configured, *extra]
     # --copybook-path=DIR: a folder named -cpy is not read as an option
     return [f"--copybook-path={folder}" for folder in folders]
+
+
+def _configured_folders(root: Path) -> list[str] | None:
+    """The project config's ``copybook_path`` (``[]`` when it names none);
+    ``None`` when the config cannot be read."""
+    from lucille.cobol.api import ConfigError, load_project_config
+
+    try:
+        return list(load_project_config(root).copybook_path)
+    except ConfigError:
+        log.debug("cobol config not read", exc_info=True)
+        return None
+
+
+def _same_dir(root: Path, entry: str) -> str:
+    """*entry* (relative to *root*, or absolute) as a comparable path."""
+    path = Path(entry)
+    try:
+        return str((path if path.is_absolute() else root / path).resolve())
+    except OSError:
+        return str(path)
 
 
 def _commands(
@@ -640,8 +663,10 @@ def fill(root: Path, db: Path) -> dict[str, Any]:
     first, then = _commands(db, copybooks)
     # The folders found are passed in path order: each program takes the
     # member nearest it, as its ``includes`` row does, not the first
-    # folder's namesake.
-    env = {**os.environ, "LUCILLE_COPYBOOK_ORDER": "nearest"} if copybooks else None
+    # folder's namesake. A configured copybook_path keeps its own order: a
+    # folder found besides it must not change which member supplies fields.
+    nearest = copybooks and not _configured_folders(root)
+    env = {**os.environ, "LUCILLE_COPYBOOK_ORDER": "nearest"} if nearest else None
     run = _Fill(root, env)
     running = run.start(first)
     if running:

@@ -726,7 +726,10 @@ class _Scaffold:
             )
             return USAGE
         if every:
-            plans, file_notes = plan_real_files(self.result.ast, self.surface)
+            # an INDEXED file can be real with FROM records (loaded by key)
+            plans, file_notes = plan_real_files(
+                self.result.ast, self.surface, keyed=True
+            )
         else:
             plans, file_notes = self.real_file_plans or [], []
         self.cut_text, self.data_files, more_notes = make_real_file_suite(
@@ -829,7 +832,7 @@ def _checked_real_files(
     from lucille.mock.analysis.dependencies import group_dependencies
     from lucille.mock.dsl.real_file_suite import plan_real_files
 
-    plans, _notes = plan_real_files(ast, surface)
+    plans, _notes = plan_real_files(ast, surface, keyed=True)
     chosen = _chosen_real_files(args.real_file, plans, group_dependencies(ast, surface))
     if isinstance(chosen, str):
         print(f"lu mock generate: --real-file: {chosen}")

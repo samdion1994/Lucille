@@ -216,32 +216,71 @@ def classify_view_fields(
     return classified
 
 
+def digits_only_fields(view: Any, all_views: Any | None) -> set[int]:
+    """*view*'s text fields whose bytes another REDEFINES view reads as a
+    number (`IDNUM PIC X(9)` under `CUST-SSN PIC 9(9)`): their mask must be
+    digits, or a program reading that view gets a data exception."""
+    if all_views is None:
+        return set()
+    spans = [
+        (pf.offset, pf.offset + pf.length)
+        for other in (all_views.base, *getattr(all_views, "overlays", ()))
+        if other is not view
+        for pf in other.fields
+        if pf.spec.category is FieldCategory.NUMERIC and pf.length > 0
+    ]
+    found: set[int] = set()
+    for idx, pf in enumerate(view.fields):
+        if pf.spec.category not in (
+            FieldCategory.ALPHANUMERIC,
+            FieldCategory.ALPHABETIC,
+        ):
+            continue
+        end = pf.offset + pf.length
+        if any(
+            pf.offset < span_end and span_start < end for span_start, span_end in spans
+        ):
+            found.add(idx)
+    return found
+
+
+def _digit_mask(spec: FieldSpec, value: str) -> str:
+    """A text field another view reads as a number: digits standing for
+    *value* (the same for the same value), as wide as the field."""
+    return _pseudonym(value, spec.size) if value.strip() else "0" * spec.size
+
+
 def mask_record_dicts(
     fields: Sequence[FieldSpec],
     records: list[dict[str, str]],
     *,
     skip_columns: Collection[str] = (),
     classified: dict[int, PiiCategory] | None = None,
+    digits_only: Collection[int] = (),
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
-    """Mask PII keys in dict-shaped *records*, returning ``(records, masked_map)``."""
+    """Mask PII keys in dict-shaped *records*, returning ``(records, masked_map)``.
+    A field in *digits_only* (``digits_only_fields``) is masked with digits."""
     skip = {c.upper() for c in skip_columns}
     effective = classify_fields(fields) if classified is None else classified
-    by_col: dict[str, tuple[FieldSpec, PiiCategory]] = {}
+    by_col: dict[str, tuple[FieldSpec, PiiCategory, bool]] = {}
     for idx, cat in effective.items():
         spec = fields[idx]
         if spec.column.upper() in skip or spec.name.upper() in skip:
             continue
-        by_col[spec.column] = (spec, cat)
+        by_col[spec.column] = (spec, cat, idx in digits_only)
     if not by_col:
         return [dict(rec) for rec in records], {}
     actually_masked: dict[str, str] = {}
     out: list[dict[str, str]] = []
     for rec in records:
         copied = dict(rec)
-        for col, (spec, cat) in by_col.items():
+        for col, (spec, cat, digits) in by_col.items():
             matched_keys = _matching_record_keys(copied, spec)
             for key in matched_keys:
-                copied[key] = mask_value(spec, str(copied[key]), cat)
+                value = str(copied[key])
+                copied[key] = (
+                    _digit_mask(spec, value) if digits else mask_value(spec, value, cat)
+                )
                 actually_masked[col] = cat.value
         out.append(copied)
     return out, actually_masked
