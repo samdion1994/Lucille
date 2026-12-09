@@ -13,7 +13,7 @@ from lucille.cli import main as lu_main
 from lucille.jcl.checks import validate_file
 from lucille.jcl.cli import main as jcl_main
 from lucille.jcl.lineage import generic_name_pattern, load_job_stream
-from lucille.scan import runner
+from lucille.scan.api import scan_repository
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "bug_hunt_1209b"
 
@@ -64,7 +64,7 @@ def test_intrdr_submitted_job_is_a_job(tmp_path: Path) -> None:
     root = tmp_path / "j"
     shutil.copytree(FIXTURES / "04-intrdr-submitted-job", root)
     db = root / "x.db"
-    runner.scan_repository(root, db, jobs=1)
+    scan_repository(root, db, jobs=1)
     con = sqlite3.connect(db)
     try:
         jobs = {r[0] for r in con.execute("SELECT job FROM dataset_touches")}
@@ -90,7 +90,7 @@ def test_scan_skips_bypassed_steps_and_single_amp_temps(tmp_path: Path) -> None:
     root = tmp_path / "j"
     shutil.copytree(FIXTURES / "06-scan-disabled-step-and-temp", root)
     db = root / "x.db"
-    runner.scan_repository(root, db, jobs=1)
+    scan_repository(root, db, jobs=1)
     con = sqlite3.connect(db)
     try:
         rows = set(con.execute("SELECT dataset, job, mode FROM dataset_touches"))

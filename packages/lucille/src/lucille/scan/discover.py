@@ -265,6 +265,18 @@ def _cobol_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
     return "cobol", "copybook"
 
 
+def _resolved(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _stays_under(path: Path, home: Path) -> bool:
+    found = _resolved(path)
+    return found is not None and found.is_relative_to(home)
+
+
 def discover(
     root: Path,
     *,
@@ -275,13 +287,18 @@ def discover(
     path: the files with a known suffix and, with *sniff_extensionless*, the
     files without one whose content ``sniff`` recognizes. *program_suffixes*
     adds COBOL program suffixes (``[cobol.project] extensions``, such as
-    ``.pco`` or ``.sqb``)."""
+    ``.pco`` or ``.sqb``). A file linked from outside *root* is left out."""
     table = _suffix_table()
     for suffix in program_suffixes:
         dotted = (suffix if suffix.startswith(".") else f".{suffix}").lower()
         table[dotted] = ("cobol", "program")
     sources = []
+    home = _resolved(root)
     for path in iter_sources([root], suffixes=None if sniff_extensionless else table):
+        if home is not None and not _stays_under(path, home):
+            # a link to a file outside the checkout: the scan (and the agent
+            # tools reading its database) would store what lies outside
+            continue
         suffix = path.suffix.lower()
         if suffix in table:
             language, kind = _cobol_kind(path, *_pl1_kind(path, *table[suffix]))

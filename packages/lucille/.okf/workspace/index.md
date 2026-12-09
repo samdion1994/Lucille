@@ -512,3 +512,13 @@ Second 2026-12-09 floorplan bug hunt (tests/workspace/floorplan/test_bug_hunt_12
   since the last build are kept, summary recounted).
 - The 3270 preview draws on the terminal (24x80 at least, LINE=/COLUMN= offsets inside it),
   repeats OCCURS fields one attribute byte apart and wraps a field past column 80.
+
+Second 2026-12-09 bug hunt, ask and the prompt hook (tests/workspace/cli/test_bug_hunt_1209b.py):
+- The hook trusts a name by its shape: a plain word (letters only) only in upper case, a dotted
+  name only in upper case by two or more of its last qualifiers (bob@example.org no longer
+  stands for WWW.APACHE.ORG), any other name (ACCT-CURR-BAL, CBACT01C) in any case.
+- Job lineage keeps the producers of a named job (any depth) and its direct consumers; a
+  dataset's jobs are followed both ways, each in its own direction (no siblings).
+- Routes: "steps of job X" runs `lu jcl analyze X --explode`; "where does F come from" runs
+  `where-from`; "record layout of COPYBOOK" runs data-items on the copybook; offsets of a
+  named record add `--record`.

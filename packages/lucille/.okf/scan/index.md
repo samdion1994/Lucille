@@ -777,3 +777,6 @@ CodeRabbit on PR 140, second review (2026-12-09): External copybooks are looked 
 CodeRabbit on PR 140, third review (2026-12-09): External copybook members: `.cpy`, `.copy`, `.dcl` and no extension, chosen in that order when a member has several (`_ExternalMembers._SUFFIXES`, the expander's order). The configured copybook_path order applies to COBOL COPY only; PL/I and assembler includes keep the nearest member.
 
 CodeRabbit on PR 140, fourth review (2026-12-09): External copybook members are looked up for COBOL `includes` rows only: a PL/I `%INCLUDE` stays unresolved rather than taking a member from a `[cobol.project]` folder.
+
+Second 2026-12-09 bug hunt: `discover` leaves out a file whose link leads outside the scanned root, so the database
+(and the agent tools reading it) never stores what lies outside.

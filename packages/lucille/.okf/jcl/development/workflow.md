@@ -190,3 +190,6 @@ CodeRabbit on PR 140 (2026-12-09): Regression tests for the CodeRabbit review of
 CodeRabbit on PR 140, second review (2026-12-09): Second-review regression tests are in tests/jcl/unit/test_bug_hunt_1209.py.
 
 CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests are in tests/jcl/unit/test_bug_hunt_1209.py.
+
+Second 2026-12-09 bug hunt: tests/jcl/unit/test_bug_hunt_1209b.py scans through `lucille.scan.api.scan_repository`
+(the public module), not `lucille.scan.runner`.

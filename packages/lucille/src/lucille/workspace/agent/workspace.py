@@ -573,6 +573,9 @@ class Workspace:
         #: Set by the server when the request the running call serves is
         #: cancelled (#59); None outside a call. See :meth:`check_cancelled`.
         self.cancel: threading.Event | None = None
+        #: Set by the MCP server while a read-only tool runs: the scan
+        #: database is then read as it is, never brought up to date.
+        self.read_only = False
         #: The cancel flag of a call that runs without :attr:`lock` (a child
         #: process tool), per thread: see :meth:`cancel_scope`.
         self._unlocked_call = threading.local()

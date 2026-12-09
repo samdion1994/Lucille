@@ -255,6 +255,23 @@ def _file_limits(
     return (max_bytes or None), (timeout or None)
 
 
+def _check_root(root: str) -> None:
+    """Refuse a root that is the whole disk or the home folder: a client
+    that starts the server from ``/`` turns ``--root .`` into an index of
+    everything, and the first answer never comes."""
+    try:
+        found = Path(root).resolve()
+        home = Path.home().resolve()
+    except (OSError, RuntimeError):
+        return
+    if found == Path(found.anchor) or found == home:
+        where = "the root of the disk" if found != home else "the home folder"
+        raise _UsageError(
+            f"workspace root {found} is {where}: start the server in the "
+            "checkout, or name it with --root /path/to/checkout"
+        )
+
+
 def _serve(args: argparse.Namespace) -> None:
     try:
         from lucille.mcp.cobol import run_stdio
@@ -269,6 +286,7 @@ def _serve(args: argparse.Namespace) -> None:
         configure_logging(args.log_level, args.log_file)
     except OSError as exc:
         raise _UsageError(f"--log-file: {exc}") from exc
+    _check_root(args.root)
     # Checked before any branch, so --tools none rejects a bad config too.
     config = _project_config(args)
     if args.tools.strip().lower() == "none":

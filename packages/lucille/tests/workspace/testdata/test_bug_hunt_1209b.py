@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 from lucille.cli import main as lu_main
-from lucille.cobol.layout.fields import expand_condition_values
 
 FIXTURES = Path(__file__).parent / "fixtures" / "bug_hunt_1209b"
 INPUTS = FIXTURES / "inputs"
@@ -116,13 +115,6 @@ def test_mask_alternate_key_stays_unique(
     assert lu_main(["testdata", "--out", "out", "--mask"]) == 0
     rows = _csv_rows(work / "out" / "readable" / "MY.EMP.KSDS.csv")
     assert len({r["EMP-SSN"] for r in rows}) == len(rows)
-
-
-def test_thru_ranges_keep_their_end_points_and_scale() -> None:
-    """#6: the upper end point, the field's decimal places, zero."""
-    assert expand_condition_values(["1", "THROUGH:99999"])[-1] == "99999"
-    assert "1.000" in expand_condition_values(["0", "THROUGH:1"], scale=3)
-    assert "0.0" in expand_condition_values(["-5.5", "THROUGH:5.5"])
 
 
 def test_record_to_record_keeps_undecodable_number_bytes(tmp_path: Path) -> None:

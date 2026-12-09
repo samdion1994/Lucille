@@ -158,12 +158,14 @@ def test_lineage_lists_only_the_dependencies_the_datasets_jobs_lead_to() -> None
     ):
         assert line in text
     assert "OTHER1" not in text
-    assert "(2 more between jobs these datasets never pass; --json lists them)" in text
+    assert (
+        "(2 more, further downstream or between other jobs; --json lists them)" in text
+    )
 
 
 def test_lineage_of_every_job_counts_nothing_as_left_out() -> None:
     text = ask._lineage_text(_lineage(), ["PROD.A", "PROD.Z"])
-    assert "  OTHER2 -> OTHER3: PROD.Y" in text and "more between jobs" not in text
+    assert "  OTHER2 -> OTHER3: PROD.Y" in text and "more, further" not in text
     assert ask._lineage_text(_lineage(), ["PROD.NONE"]) == ""
 
 

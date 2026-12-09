@@ -660,3 +660,6 @@ CodeRabbit on PR 140, second review (2026-12-09): Second-review regression tests
 CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests are in tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py.
 
 CodeRabbit on PR 140, fourth review (2026-12-09): Fourth-review regression tests are in tests/cobol/unit/test_bug_hunt_1209_{install,parser}.py.
+
+Second 2026-12-09 bug hunt: tests/cobol/unit/test_bug_hunt_1209b_conditions.py (88 THRU ranges, moved from the testdata
+tests to keep tests on public imports) and test_bug_hunt_1209b_widening.py.

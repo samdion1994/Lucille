@@ -941,6 +941,12 @@ class FieldWideningAnalyzer:
             new_losses = [x for x in lost if x not in carried_old.losses(last)]
             pre_existing = not new_losses
             derived = hit.derived
+            if pre_existing and any(h.confidence == "overlap" for h in hit.path):
+                # Reached through bytes a group MOVE / READ INTO / WRITE FROM
+                # lays over other fields, and the old value overran it too:
+                # the record's layout (the ``layout`` finding), not a value
+                # the change now cuts.
+                continue
             if pre_existing and derived:
                 # A computed value the old PICTURE already overflowed is the
                 # arithmetic's business (a rate, a running total), not the
