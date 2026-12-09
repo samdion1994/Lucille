@@ -406,3 +406,48 @@ def test_the_glob_checks_have_a_time_budget(
     (tmp_path / "A.cbl").write_text(PROGRAM)
     with pytest.raises(ToolError, match="seconds to check"):
         _tools(tmp_path).run_command(["cobol", "lint", "--glob", "**/*.cbl"])
+
+
+def test_a_glob_matching_nothing_is_still_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (fifth reply): the time budget was checked only
+    when a match came back, so a pattern matching nothing was unbounded;
+    the folders it lists are walked first, against the budget."""
+    from lucille.workspace.agent.tools import commands
+
+    monkeypatch.setattr(commands, "_GLOB_SECONDS", -1.0)
+    (tmp_path / "src").mkdir()
+    with pytest.raises(ToolError, match="seconds to check"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "*/*.none"])
+    monkeypatch.setattr(commands, "_GLOB_SECONDS", 10.0)
+    monkeypatch.setattr(commands, "_GLOB_WALK", 6)
+    for n in range(5):
+        (tmp_path / "src" / f"d{n}").mkdir()
+    for n in range(3):
+        (tmp_path / "src" / "d0" / f"e{n}").mkdir()
+    # one wildcard folder level lists the root and src's 5: within the cap
+    _tools(tmp_path).run_command(["cobol", "lint", "--glob", "src/*/*.none"])
+    with pytest.raises(ToolError, match="more than 6 folders"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "src/*/*/*.none"])
+
+
+def test_the_patterns_of_one_command_share_one_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (fifth reply): each pattern had a deadline of
+    its own; one command's patterns now share one."""
+    from lucille.workspace.agent.tools import commands
+
+    seen: set[float] = set()
+    real = commands._check_deadline
+
+    def record(pattern: str, deadline: float) -> None:
+        seen.add(deadline)
+        real(pattern, deadline)
+
+    monkeypatch.setattr(commands, "_check_deadline", record)
+    (tmp_path / "A.cbl").write_text(PROGRAM)
+    (tmp_path / "B.cob").write_text(PROGRAM)
+    _tools(tmp_path).run_command(["cobol", "lint", "*.cbl", "*.cob"])
+    assert len(seen) == 1

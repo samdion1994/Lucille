@@ -402,7 +402,11 @@ _GLOB_SECONDS = 10.0
 def _check_indirect_paths(args: list[str], root: Path) -> None:
     """Paths an argument names without spelling them: the lines of a
     ``--files-from`` list, and what a ``--glob`` pattern (any word with a
-    wildcard) matches, through links too. Refused when one leaves *root*."""
+    wildcard) matches, through links too. Refused when one leaves *root*.
+    All the patterns of one command share one :data:`_GLOB_SECONDS` budget."""
+    import time
+
+    deadline = time.monotonic() + _GLOB_SECONDS
     for index, arg in enumerate(args):
         name, _, inline = arg.partition("=")
         if _is_list_option(name):
@@ -413,7 +417,7 @@ def _check_indirect_paths(args: list[str], root: Path) -> None:
         if any(ch in pattern for ch in "*?["):
             # an absolute pattern too: one inside the root can still lead
             # out through a link
-            _check_glob(pattern, root)
+            _check_glob(pattern, root, deadline)
 
 
 def _check_list_file(value: str, root: Path) -> None:
@@ -453,18 +457,17 @@ def _is_list_option(name: str) -> bool:
     )
 
 
-def _check_glob(pattern: str, root: Path) -> None:
+def _check_glob(pattern: str, root: Path, deadline: float) -> None:
     """Refuse *pattern* when a match leaves *root*. Expanded as the commands
     expand ``--glob`` (``glob.glob(..., recursive=True)``, run from the
     root), which follows a linked folder on the way down where
-    ``Path.glob`` does not: every match the child reads is checked."""
+    ``Path.glob`` does not: every match the child reads is checked. The
+    folders the expansion lists are walked first, against *deadline* and
+    :data:`_GLOB_WALK`, so a pattern matching nothing is bounded too."""
     import glob
-    import time
 
-    deadline = time.monotonic() + _GLOB_SECONDS
     try:
-        if "**" in pattern:
-            _check_walk(pattern, root, deadline)
+        _check_walk(pattern, root, deadline)
         found = glob.iglob(pattern, root_dir=root, recursive=True)
         for count, match in enumerate(root / name for name in found):
             _check_deadline(pattern, deadline)
@@ -494,21 +497,28 @@ def _check_deadline(pattern: str, deadline: float) -> None:
 
 
 def _check_walk(pattern: str, root: Path, deadline: float) -> None:
-    """Refuse a recursive *pattern* whose ``**`` would lead through more than
-    :data:`_GLOB_WALK` folders (links followed, as ``glob`` follows them),
-    counted before any match is waited for. Hidden folders below the
-    pattern's literal start are left out, as ``glob``'s ``**`` leaves them
-    out; one the pattern names itself is still walked."""
+    """Refuse *pattern* when expanding it would list more than
+    :data:`_GLOB_WALK` folders (links followed, as ``glob`` follows them) or
+    take past *deadline*, counted before any match is waited for. The walk
+    goes as deep as the pattern's parts reach (any depth under ``**``).
+    Hidden folders below the pattern's literal start are left out, as
+    ``glob``'s wildcards leave them out; one the pattern names itself is
+    still walked."""
     # the walk starts at the pattern's folders before its first wildcard
+    parts = Path(pattern).parts
     literal: list[str] = []
-    for part in Path(pattern).parts:
+    for part in parts:
         if any(ch in part for ch in "*?["):
             break
         literal.append(part)
+    rest = parts[len(literal) :]
+    depth = None if "**" in rest else len(rest) - 1  # ** is a whole part
     base = root.joinpath(*literal)  # an absolute pattern keeps its own start
     seen = 0
-    for _folder, dirs, _files in os.walk(base, followlinks=True):
-        dirs[:] = [name for name in dirs if not name.startswith(".")]
+    for folder, dirs, _files in os.walk(base, followlinks=True):
+        below = len(Path(folder).relative_to(base).parts)
+        keep = depth is None or below < depth
+        dirs[:] = [name for name in dirs if keep and not name.startswith(".")]
         seen += 1
         _check_deadline(pattern, deadline)
         if seen > _GLOB_WALK:

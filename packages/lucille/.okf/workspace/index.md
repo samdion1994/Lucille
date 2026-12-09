@@ -485,3 +485,5 @@ CodeRabbit on PR 140, second review (2026-12-09): `lu ask` keeps DISP=(OLD|SHR,D
 CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests for run_command globs and lists are in tests/workspace/cli/test_bug_hunt_1209.py.
 
 CodeRabbit on PR 140, fourth review (2026-12-09): Fourth-review regression tests for run_command globs are in tests/workspace/cli/test_bug_hunt_1209.py.
+
+CodeRabbit on PR 140, fifth review (2026-12-09): regression tests for a glob matching nothing and for one shared glob budget per command are in tests/workspace/cli/test_bug_hunt_1209.py.
