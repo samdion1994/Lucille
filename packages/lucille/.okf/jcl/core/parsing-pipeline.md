@@ -101,3 +101,10 @@ exploded = lucille.jcl.explode_job(job)  # stage 7 (call separately)
 [1] [core/data-model.md](data-model.md) — the Job object this pipeline produces
 [2] [advanced/proc-expansion.md](../advanced/proc-expansion.md) — stage 7 detail
 [3] [advanced/validation.md](../advanced/validation.md) — stage 6 detail
+
+## Utility outputs coded OLD or SHR
+
+`utility_outputs.py` reads IEBCOPY OUTDD, ICETOOL/SYNCTOOL `TO()`, IEBUPDTE
+SYSUT2 and ADRDSSU OUTDDNAME as writes whatever their DISP (OLD and SHR
+included). `program_profiles/idcams.py` keeps each control-card use of a
+dataset apart, and PRINT / VERIFY INFILE/INDATASET are reads.

@@ -649,3 +649,11 @@ rather than running its own.
 `lu mcp --tools none` checks `--root` is a directory before starting the mock-only server, so a bad root is the usual `error:` line and exit 2, not a `MockyToolError` traceback (#103).
 
 `check_changes`, `unused_code` and `ask` (`src/lucille/workspace/agent/tools/maintenance.py`) run their child `lu cobol` with `--config <temp>/lucille.toml` holding the server's effective config (`_effective_config`: refused copybook directories already dropped, `callee_path` / `proc_path` only under the root), written outside the root; the child never reads a `lucille.toml` itself, so `lu mcp --config` / `--no-config` and the copybook guard hold for these tools too (#102). Each answer names a dropped outside-root callee / PROC directory in an `incomplete-analysis` caveat, an unwritable config value is a `ToolError`, and `ask`'s `ran[].command` is shown without the temporary `--config`.
+
+## run_command is read-only by default
+
+The MCP `run_command` tool starts its `lu` child with `LUCILLE_READ_ONLY=1`,
+so a read-only command (`ask`, which runs `lu metrics`) no longer refreshes
+the scan database, and `--cache-dir` counts as a write flag. The
+`floorplan_map` tool answers the facts the map's nodes carry. The README
+install lines take the `[mcp]` extra that `lu mcp` needs.

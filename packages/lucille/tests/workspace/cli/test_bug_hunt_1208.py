@@ -70,9 +70,7 @@ def test_cache_dir_is_a_write_flag() -> None:
     assert "--cache-dir" in WRITE_FLAGS
     tools = CobolTools(Workspace(Path.cwd(), ProjectConfig()))
     with pytest.raises(ToolError, match="--cache-dir"):
-        tools.run_command(
-            ["cobol", "analyze", "brief", "X.cbl", "--cache-dir", "c"]
-        )
+        tools.run_command(["cobol", "analyze", "brief", "X.cbl", "--cache-dir", "c"])
 
 
 def test_a_read_only_ask_does_not_refresh_the_scan_database(
@@ -91,7 +89,9 @@ def test_a_read_only_ask_does_not_refresh_the_scan_database(
     monkeypatch.setenv("LUCILLE_READ_ONLY", "1")
     planned = agent._scan_db_plan({"TRN1"}, str(shop))
     # scanned here, so normally not pinned: read-only pins it (no refresh)
-    assert planned == [[agent.LU, "call-tree", "TRN1", "--db", "lucille-connections.db"]]
+    assert planned == [
+        [agent.LU, "call-tree", "TRN1", "--db", "lucille-connections.db"]
+    ]
 
 
 def test_run_command_starts_its_child_read_only(

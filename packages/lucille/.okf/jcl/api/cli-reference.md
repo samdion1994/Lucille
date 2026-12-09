@@ -137,3 +137,10 @@ uppercase query tries names first, a lowercase one query words first.
 
 [1] [api/public-api.md](public-api.md) — importable Python API (Tier 1/2/3 tables)
 [2] [core/parsing-pipeline.md](../core/parsing-pipeline.md) — what the CLI drives under the hood
+
+## lineage over several folders, utilities on a file
+
+`lu jcl analyze DIR lineage DIR2 ...` builds one lineage over the jobs of
+every folder (ids prefixed by folder), so a dataset written in one folder and
+read in another keeps its edge. `lu jcl analyze FILE utilities` works as the
+help lists it (the same as `analyze` on a file).

@@ -334,3 +334,8 @@ bumps; the contract records two such cases and why:
 `lucille.cobol.api` also exports `start_names` and `may_start` (the names a `reach` start can be found under in one program, and whether a start may be one of them): the MCP `value_reach` tool keeps the names per program and parses only the programs that may declare the start.
 
 `lucille.cobol.api` also exports `ProcedureIndex`, `enclosing_section` and `statement_qualifier` (PERFORM / GO TO target resolution, read by lucille mock's reachability BFS, R10). It exports `AST_SCHEMA_VERSION` and `AST_JSON_SCHEMA`: the backend can check a program dict's `schema_version` before reading it (see `design/cobol/interface-contract.md`, "AST JSON schema").
+
+## Masking key
+
+`lucille.cobol.api.set_mask_key` sets the key masked values are hashed with;
+the environment's `LUCILLE_MASK_KEY` wins over it.

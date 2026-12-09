@@ -777,21 +777,10 @@ class CopyStatementLexer:
                 self._skip_to_candidate(candidates, self.pos)
                 continue
 
-            # 1b. A `*>` inline comment (outside a literal) runs to end of
-            # line: a COPY mentioned there is prose, not a statement.
-            if char == "*" and self._peek(1) == ">":
-                newline = self.source.find("\n", self.pos)
-                self.pos = self.length if newline == -1 else newline
+            # 1b. A `*>` inline comment, or 1c. ++INCLUDE / -INC
+            if self._took_comment_or_librarian(char, statements, newline_positions):
                 self._skip_to_candidate(candidates, self.pos)
                 continue
-
-            # 1c. ++INCLUDE / -INC, the first word of its line
-            if char in "+-":
-                librarian = self._librarian_statement(newline_positions)
-                if librarian is not None:
-                    statements.append(librarian)
-                    self._skip_to_candidate(candidates, self.pos)
-                    continue
 
             # 2. Find next 'COPY' -- or, when enabled, an EXEC SQL INCLUDE
             is_include = False
@@ -933,6 +922,30 @@ class CopyStatementLexer:
             self._abandoned_pseudo = False
 
         return statements
+
+    def _took_comment_or_librarian(
+        self,
+        char: str,
+        statements: list[CopyStatement],
+        newline_positions: list[int],
+    ) -> bool:
+        """Move past a ``*>`` inline comment or a ``++INCLUDE`` / ``-INC``
+        statement (appended to *statements*) at the current position.
+
+        A `*>` comment (outside a literal) runs to end of line: a COPY
+        mentioned there is prose, not a statement.  ``++INCLUDE member`` and
+        ``-INC member`` count only as the first word of their line.
+        """
+        if char == "*" and self._peek(1) == ">":
+            newline = self.source.find("\n", self.pos)
+            self.pos = self.length if newline == -1 else newline
+            return True
+        if char in "+-":
+            librarian = self._librarian_statement(newline_positions)
+            if librarian is not None:
+                statements.append(librarian)
+                return True
+        return False
 
     def _librarian_statement(
         self, newline_positions: list[int]

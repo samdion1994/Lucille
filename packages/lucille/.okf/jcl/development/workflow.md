@@ -165,3 +165,10 @@ checkout).
 [1] [development/workflow.md](workflow.md) — full workflow doc
 [2] [development/invariants.md](invariants.md) — non-obvious behaviors
 [3] [integration/backend-contract.md](../integration/backend-contract.md) — vendor sync and interface contract
+
+## Bug hunt regression file
+
+`tests/jcl/unit/test_bug_hunt_1208.py` pins the GDG old-generation delete,
+IDCAMS DEFINE after reads, utility outputs coded OLD, backward-reference
+REPRO, same-job read-back and `FILE utilities` fixes. The DISP validator
+tests expect an error for a four-part DISP.

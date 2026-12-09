@@ -2101,3 +2101,10 @@ handler. `DataLayout.varchars` is keyed by the path from the 01 (`REC.V`):
 qualifier to tell them apart is none). A request that sends a VARCHAR ends
 with a `|` (an empty segment the handler skips), so the request's `TRIM
 TRAILING` keeps the last VARCHAR's trailing blanks.
+
+## Shapes and SQLWARN
+
+`broker_splice` sends `__SHAPES` (`NAME:N:3:0,NAME2:X:5`) with each SQL call,
+and the injector adds SQLWARN0 and SQLWARN1 to the named outputs when the
+program has an SQLCA or names SQLWARN1. `splicer/cics_wire` passes NUMREC as
+a numeric option written back by DELETE.

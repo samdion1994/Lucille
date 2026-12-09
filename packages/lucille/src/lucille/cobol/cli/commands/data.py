@@ -28,6 +28,14 @@ from .._help import Subparsers
 # -- Subcommand: gen-data -----------------------------------------------------
 
 
+def _newline(args: argparse.Namespace, charset: object) -> bytes:
+    """The record separator ``--record-separator newline`` asks for: the
+    code page's own new line, X'15' (NL) in EBCDIC, X'0A' in ASCII."""
+    if args.record_separator != "newline":
+        return b""
+    return b"\x15" if str(getattr(charset, "value", charset)) == "ebcdic" else b"\n"
+
+
 def _build_gen_data_parser(
     subparsers: Subparsers,
 ) -> None:
@@ -248,7 +256,7 @@ def _encoding_options(args: argparse.Namespace) -> Any:
     return EncodingOptions(
         charset=Charset(args.charset),
         endian=Endian(args.endian),
-        record_separator=b"\n" if args.record_separator == "newline" else b"",
+        record_separator=_newline(args, args.charset),
         record_format=RecordFormat(chosen),
     )
 
@@ -631,7 +639,7 @@ def _decode_encoding_options(args: argparse.Namespace) -> Any:
     return EncodingOptions(
         charset=Charset(args.charset),
         endian=Endian(args.endian),
-        record_separator=b"\n" if args.record_separator == "newline" else b"",
+        record_separator=_newline(args, args.charset),
         record_format=RecordFormat(args.record_format or "fixed"),
     )
 
@@ -1424,7 +1432,9 @@ def _build_convert_parser(subparsers: Subparsers) -> None:
     p.add_argument(
         "--mask",
         action="store_true",
-        help="Mask sensitive/PII fields during conversion",
+        help="Mask sensitive/PII fields during conversion (card numbers get "
+        "stand-ins keyed per run; set LUCILLE_MASK_KEY to join files masked "
+        "by separate runs)",
     )
     p.add_argument(
         "--report",
@@ -1520,7 +1530,7 @@ def _cmd_convert(args: argparse.Namespace) -> None:
     out_opts = EncodingOptions(
         charset=out_charset,
         endian=Endian(args.endian),
-        record_separator=b"\n" if args.record_separator == "newline" else b"",
+        record_separator=_newline(args, out_charset),
         record_format=RecordFormat(args.record_format or "fixed"),
     )
     try:

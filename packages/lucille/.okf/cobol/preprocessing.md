@@ -1380,3 +1380,12 @@ own slices (they sample many lines).
 JCL's column 72 is a different rule (continuation, not a cut): JCL card
 slicing (`lucille.jcl`, `mock/jobstream/idcams.py`, the agent's
 `jcl_common.py` / `jcl_datasets.py` / `link_decks.py`) does not use them.
+
+## Librarian includes, inactive branches, copybooks as .cbl
+
+`copy_statement_parser` also returns Panvalet `++INCLUDE member` and
+Librarian `-INC member` when they are the first word of their line, and
+`extract_copy_statements(active_only=True)` leaves out a COPY inside an
+inactive `>>IF` / `>>EVALUATE` branch. `path_resolver.may_be_program` treats
+a member as a copybook only when it has data entries and no division header
+or PROGRAM-ID.

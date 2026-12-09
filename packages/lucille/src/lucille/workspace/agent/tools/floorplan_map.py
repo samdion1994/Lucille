@@ -6,7 +6,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from lucille.workspace.floorplan.cli import query_facts
 from lucille.workspace.floorplan.query import GraphQuery, QueryError, load_graph
 
 from ..envelope import Response, ToolError, clamp_limit
@@ -49,12 +48,18 @@ class MapTools(BaseTools):
         }
         response = Response()
         if command == "facts":
+            # imported here: the floorplan CLI loads the scan, and with it
+            # every language's parser, which the other commands do not need
+            from lucille.workspace.floorplan.cli import query_facts
+
             names = [n for n in ((query or "").split() or [id or ""]) if n]
             try:
                 facts = query_facts(load_graph(file), file, None, names)
             except QueryError as exc:
                 raise ToolError(str(exc)) from exc
-            return response.build({"items": response.cap(facts, clamp_limit(limit), "items")})
+            return response.build(
+                {"items": response.cap(facts, clamp_limit(limit), "items")}
+            )
         try:
             graph = GraphQuery(load_graph(file))
             result = graph.run(command, args.get(command, []), kind, clamp_limit(limit))

@@ -121,9 +121,7 @@ _COPYING_FULL = {"BIX": "BLDINDEX", "EXP": "EXPORT", "IMP": "IMPORT"}
 #: ``PRINT`` and ``VERIFY``: commands that read the dataset they name.
 _RE_PRINT_OR_VERIFY = re.compile(r"^\s*(PRINT|VERIFY)\b", re.IGNORECASE)
 _RE_READ_OPERAND = re.compile(
-    r"\b(INFILE|IFILE|INDATASET|IDS|FILE|DATASET|DS)\s*\(\s*("
-    + _ENTRY_NAME
-    + r")",
+    r"\b(INFILE|IFILE|INDATASET|IDS|FILE|DATASET|DS)\s*\(\s*(" + _ENTRY_NAME + r")",
     re.IGNORECASE,
 )
 _READ_OPERAND_FULL = {"IFILE": "INFILE", "IDS": "INDATASET", "DS": "DATASET"}
@@ -349,7 +347,14 @@ def _other_command_uses(step: Step, line: str) -> list[tuple[str, str, str, str]
                 continue
             dd = step.get_dd(operand.upper())
             if dd is not None and isinstance(dd.dataset_name, str) and dd.dataset_name:
-                uses.append(("read", dd.dataset_name, dd.name or operand.upper(), f"{verb} {full}"))
+                uses.append(
+                    (
+                        "read",
+                        dd.dataset_name,
+                        dd.name or operand.upper(),
+                        f"{verb} {full}",
+                    )
+                )
         return uses
     alter = _RE_ALTER.match(line)
     newname = _RE_NEWNAME.search(line)

@@ -123,6 +123,15 @@ def _read_csv_rows(raw: bytes) -> list[dict[str, str]]:
     reader = csv.DictReader(io.StringIO(text))
     if reader.fieldnames is None:
         return []
+    seen: set[str] = set()
+    for name in reader.fieldnames:
+        if name.upper() in seen:
+            raise ConversionError(
+                f"column {name!r} appears twice in the CSV header: one value "
+                f"would be lost; name each field by its column (qualified "
+                f"name)"
+            )
+        seen.add(name.upper())
     return [
         {k: (v if v is not None else "") for k, v in row.items() if k is not None}
         for row in reader
@@ -131,7 +140,7 @@ def _read_csv_rows(raw: bytes) -> list[dict[str, str]]:
 
 def _read_json_rows(raw: bytes) -> list[dict[str, str]]:
     try:
-        parsed = json.loads(raw.decode("utf-8-sig"))
+        parsed = json.loads(raw.decode("utf-8-sig"), parse_float=Decimal)
     except json.JSONDecodeError as exc:
         raise ConversionError(f"Invalid JSON input: {exc}") from exc
     if isinstance(parsed, dict) and isinstance(parsed.get("records"), list):
@@ -146,8 +155,25 @@ def _read_json_rows(raw: bytes) -> list[dict[str, str]]:
     for idx, entry in enumerate(items):
         if not isinstance(entry, dict):
             raise ConversionError(f"JSON record {idx} is not an object")
-        rows.append({str(k): "" if v is None else str(v) for k, v in entry.items()})
+        rows.append(_json_row(entry, f"JSON record {idx}"))
     return rows
+
+
+def _json_row(entry: dict[str, Any], where: str) -> dict[str, str]:
+    """A JSON object's values as cells: a number keeps every digit it was
+    written with (parsed as Decimal, not float); true/false, a list or an
+    object is no field value and is refused."""
+    row: dict[str, str] = {}
+    for key, value in entry.items():
+        if isinstance(value, bool | list | dict):
+            kind = "a boolean" if isinstance(value, bool) else type(value).__name__
+            raise ConversionError(
+                f"{where}: {key!r} holds {kind}, which is no field value "
+                f"(give a string or a number; a table's occurrences are "
+                f"columns of their own)"
+            )
+        row[str(key)] = "" if value is None else str(value)
+    return row
 
 
 def _read_jsonl_rows(raw: bytes) -> list[dict[str, str]]:
@@ -158,12 +184,12 @@ def _read_jsonl_rows(raw: bytes) -> list[dict[str, str]]:
         if not stripped:
             continue
         try:
-            obj = json.loads(stripped)
+            obj = json.loads(stripped, parse_float=Decimal)
         except json.JSONDecodeError as exc:
             raise ConversionError(f"Invalid JSONL on line {line_no}: {exc}") from exc
         if not isinstance(obj, dict):
             raise ConversionError(f"JSONL line {line_no} is not an object")
-        rows.append({str(k): "" if v is None else str(v) for k, v in obj.items()})
+        rows.append(_json_row(obj, f"JSONL line {line_no}"))
     return rows
 
 
@@ -214,6 +240,14 @@ def _read_record_rows(
         else:
             lengths.append(None)
     caveats.extend(_lost_caveats(lost))
+    if decoded.trailing:
+        size = decoder.record_length
+        caveats.append(
+            f"{len(decoded.trailing)} byte(s) after the last whole record were "
+            f"not converted"
+            + (f" (a record is {size} bytes)" if size else "")
+            + ": is the copybook or the record length (LRECL) right?"
+        )
     return rows, lengths, len(decoded.trailing)
 
 
@@ -285,22 +319,62 @@ def _canonicalize_rows(
     aliases so masking, record encoding, and text serialization all see the
     exact same values.
     """
-    non_filler = [spec for spec in specs if not spec.is_filler]
+    targets = _column_targets([spec for spec in specs if not spec.is_filler])
     out: list[dict[str, str]] = []
     for row in rows:
-        upper_map = {k.upper(): v for k, v in row.items()}
         canonical: dict[str, str] = {}
-        for spec in non_filler:
-            val = _lookup_cell(row, upper_map, spec, default="")
-            if (
-                spec.column in row
-                or spec.column.upper() in upper_map
-                or spec.name.upper() in upper_map
-                or spec.qualified_name.upper() in upper_map
-            ):
-                canonical[spec.column] = val
+        exact: set[str] = set()
+        for key, value in row.items():
+            column, is_exact = targets.get(key.upper(), (None, False))
+            if column is None or (column in exact and not is_exact):
+                continue  # an exact column wins over an alias of it
+            if is_exact:
+                exact.add(column)
+            canonical[column] = value
         out.append(canonical)
     return out
+
+
+def _column_targets(specs: list[FieldSpec]) -> dict[str, tuple[str, bool]]:
+    """Input column (upper case) -> (the field column it fills, whether it
+    is that column's own name). An alias (a field's short or qualified
+    name) counts only when one field has it."""
+    exact = {spec.column.upper(): spec.column for spec in specs}
+    aliases: dict[str, set[str]] = {}
+    for spec in specs:
+        for name in (spec.name, spec.qualified_name):
+            aliases.setdefault(name.upper(), set()).add(spec.column)
+    out = {
+        name: (next(iter(columns)), False)
+        for name, columns in aliases.items()
+        if len(columns) == 1
+    }
+    out.update({name: (column, True) for name, column in exact.items()})
+    return out
+
+
+def _ambiguous_columns(
+    specs: list[FieldSpec], rows: list[dict[str, str]]
+) -> list[tuple[int, str, list[str]]]:
+    """(first record, column, fields) for each input column that is a short
+    name several fields share and no field's own column: it would fill one
+    of them by chance."""
+    fields = [spec for spec in specs if not spec.is_filler]
+    exact = {spec.column.upper() for spec in fields}
+    found: dict[str, tuple[int, list[str]]] = {}
+    for idx, row in enumerate(rows):
+        for key in row:
+            upper = key.upper()
+            if upper in exact or key in found:
+                continue
+            named = [
+                s.column
+                for s in fields
+                if upper in (s.name.upper(), s.qualified_name.upper())
+            ]
+            if len(named) > 1:
+                found[key] = (idx, named)
+    return [(idx, key, named) for key, (idx, named) in found.items()]
 
 
 def _unknown_columns(
@@ -319,6 +393,36 @@ def _unknown_columns(
             if key.upper() not in known and key not in found:
                 found[key] = idx
     return [(idx, key) for key, idx in found.items()]
+
+
+def _odo_errors(
+    specs: list[FieldSpec], rows: list[dict[str, str]]
+) -> list[FieldConversionError]:
+    """An OCCURS DEPENDING ON counter outside its table's bounds, for a
+    text-to-text conversion (a record would refuse it)."""
+    out = []
+    for idx, row in enumerate(rows):
+        for spec in specs:
+            bounds = spec.odo_counter_bounds
+            cell = row.get(spec.column, "").strip()
+            if bounds is None or not cell:
+                continue
+            try:
+                value = Decimal(cell)
+            except (InvalidOperation, ValueError):
+                continue
+            if not bounds[0] <= value <= bounds[1]:
+                out.append(
+                    FieldConversionError(
+                        record_index=idx,
+                        field=spec.column,
+                        message=(
+                            f"value {cell!r} is outside OCCURS {bounds[0]} TO "
+                            f"{bounds[1]}, the table this field counts"
+                        ),
+                    )
+                )
+    return out
 
 
 def _is_fixed_point(spec: FieldSpec) -> bool:
@@ -390,6 +494,9 @@ def _scaled_misfit(spec: FieldSpec, magnitude: Decimal) -> str | None:
             f"is not below {Decimal(10) ** spec.scaling_positions}: the field's "
             f"first {-spec.scaling_positions} decimal place(s) are always zero"
         )
+    places = -spec.scaling_positions + spec.stored_digits
+    if magnitude and -int(magnitude.normalize().as_tuple().exponent) > places:
+        return f"has more than {places} decimal place(s)"
     return None
 
 
@@ -410,6 +517,31 @@ def _trailing_p_misfit(spec: FieldSpec, magnitude: Decimal) -> str | None:
     return None
 
 
+def _edited_misfit(spec: FieldSpec, cell: str) -> str | None:
+    """Why *cell* cannot be shown by numeric-edited field *spec* as the
+    number it says (an edited MOVE drops high-order digits, decimals and,
+    with no sign symbol, the sign), or None."""
+    if spec.is_filler or spec.category is not FieldCategory.NUMERIC_EDITED:
+        return None
+    text = (cell or "").strip()
+    if not text or is_initial_value(cell):
+        return None
+    try:
+        value = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return "is not a number"
+    if not value.is_finite():
+        return "is not a number"
+    if value < 0 and not spec.is_signed:
+        return "is negative and the picture has no sign symbol"
+    if value != 0 and value.adjusted() >= spec.integer_digits:
+        return f"has more than {spec.integer_digits} digit(s) before the point"
+    exponent = int(value.normalize().as_tuple().exponent) if value else 0
+    if -exponent > spec.decimal_digits:
+        return f"has more than {spec.decimal_digits} decimal place(s)"
+    return None
+
+
 _TEXT_CATEGORIES = (FieldCategory.ALPHANUMERIC, FieldCategory.ALPHABETIC)
 
 
@@ -417,10 +549,11 @@ def _text_misfit(spec: FieldSpec, cell: str, opts: EncodingOptions) -> str | Non
     """Why *cell* cannot be stored in text field *spec* as it is, or None:
     a character the code page has no byte for, or more bytes than the
     field holds (a COBOL MOVE truncates; a converted file must not)."""
+    national = spec.category is FieldCategory.NATIONAL
     if (
         spec.is_filler
-        or spec.category not in _TEXT_CATEGORIES
-        or _normalized_usage(spec) != "DISPLAY"
+        or (spec.category not in _TEXT_CATEGORIES and not national)
+        or (_normalized_usage(spec) != "DISPLAY" and not national)
         or is_initial_value(cell)
         or type(cell) is not str  # a hex literal names bytes, not text
     ):
@@ -432,8 +565,10 @@ def _text_misfit(spec: FieldSpec, cell: str, opts: EncodingOptions) -> str | Non
         data = text.encode(codec)
     except UnicodeEncodeError as exc:
         return f"holds {text[exc.start]!r}, which code page {codec} has no byte for"
-    if len(data) > spec.storage_size:
-        return f"is {len(data)} characters long and the field holds {spec.storage_size}"
+    # national text is written a byte a character (see `encoding`)
+    room = spec.character_positions if national else spec.storage_size
+    if len(data) > room:
+        return f"is {len(data)} characters long and the field holds {room}"
     return None
 
 
@@ -447,7 +582,11 @@ def _row_misfits(
     """(field, message) for every cell of a row that does not fit."""
     out: list[tuple[str, str]] = []
     for spec, cell in zip(specs, cells, strict=True):
-        reason = _numeric_misfit(spec, cell) or _text_misfit(spec, cell, opts)
+        reason = (
+            _numeric_misfit(spec, cell)
+            or _edited_misfit(spec, cell)
+            or _text_misfit(spec, cell, opts)
+        )
         if reason is None:
             continue
         shown = str(cell).strip()
@@ -615,8 +754,22 @@ def convert_bytes(
             )
             for idx, key in _unknown_columns(specs, rows)
         )
+        errors.extend(
+            FieldConversionError(
+                record_index=idx,
+                field=key,
+                message=(
+                    f"column {key!r} could be any of {', '.join(named)}; its "
+                    f"values were not written: name the column as the field's "
+                    f"column"
+                ),
+            )
+            for idx, key, named in _ambiguous_columns(specs, rows)
+        )
     rows = _canonicalize_rows(specs, rows)
 
+    if ConvertFormat.RECORD not in (source_format, target_format):
+        errors.extend(_odo_errors(specs, rows))  # --to record checks its own
     masked_map: dict[str, str] = {}
     if mask_pii:
         rows, masked_map = mask_record_dicts(specs, rows, classified=classified)

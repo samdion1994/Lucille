@@ -1343,3 +1343,25 @@ an alternate PCB for the same transaction.
 (CLEAR, PA1); an abend ends the terminal conversation only when the
 abended transaction owns it; a system message keeps the screen's dark and
 modified fields.
+
+## DB2 emulator: durations, overflow, functions
+
+`db2_functions.py` rewrites labeled durations (`CURRENT DATE - 30 DAYS`,
+`+ 1 MONTH`) into `__LU_ADD_DURATION`, `CONCAT` into `||`, drops
+`FOR UPDATE [OF ...]`, and registers YEAR, MONTH, DAY, DAYS, DATE,
+TIMESTAMP, CHAR(date, ISO), DECIMAL(x, p, s) and DIGITS padded to the host
+variable's precision. `db2_sqlite.py` reads the `__SHAPES` field: a value
+too big for its host variable gives SQLCODE -304, a truncated string sets
+its indicator and SQLWARN1/SQLWARN0. `SYSIBM.SYSDUMMY1` holds one row, and
+`SET :hv = expr` is supported. VARCHAR keeps no trailing blanks on purpose
+(blank-padded compares depend on it).
+
+## CICS: PGMIDERR, LENGERR, skip-sequential, DELETE GENERIC
+
+`cics_wire._control` answers PGMIDERR for an XCTL (as for a LINK) to a program the
+run does not know, instead of abending. READQ TS/TD with an item longer than
+LENGTH fills the area, sets LENGTH to the item's length and answers LENGERR.
+A READNEXT after the program changed RIDFLD repositions to the record at or
+after it (ENDFILE when none); `cics_session._browse_read` does this.
+`DELETE ... GENERIC KEYLENGTH(n)` deletes every record with the key prefix
+and returns NUMREC.

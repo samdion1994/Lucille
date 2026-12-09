@@ -110,7 +110,9 @@ class _Rule:
 _RULES: tuple[_Rule, ...] = (
     _Rule(
         category=PiiCategory.SSN,
-        exact_tokens=frozenset({"SSN", "SSNO", "SSNUM", "SOCSEC", "SIN", "TIN"}),
+        exact_tokens=frozenset(
+            {"SSN", "SSNO", "SSNUM", "SOCSEC", "SIN", "TIN", "CUSTSSN", "EMPSSN"}
+        ),
         pair_tokens=(
             ("SOC", "SEC"),
             ("SOCIAL", "SEC"),
@@ -128,6 +130,8 @@ _RULES: tuple[_Rule, ...] = (
             {"PAN", "CARDNUM", "CARDNO", "CCNUM", "CCNO", "CVV", "CVC"}
         ),
         pair_tokens=(
+            ("CC", "NUM"),
+            ("CC", "NO"),
             ("CARD", "NUM"),
             ("CARD", "NO"),
             ("CARD", "NUMBER"),
@@ -170,6 +174,20 @@ _RULES: tuple[_Rule, ...] = (
         min_size=6,
         confidence="high",
         reason="date-of-birth field name",
+    ),
+    _Rule(
+        # a card's expiry date: masked as a date, as a birth date is
+        category=PiiCategory.DOB,
+        exact_tokens=frozenset({"CARDEXP"}),
+        pair_tokens=(
+            ("CARD", "EXP"),
+            ("CARD", "EXPIRY"),
+            ("CARD", "EXPIRATION"),
+            ("CARD", "EXPIRAION"),  # CardDemo's spelling
+        ),
+        min_size=4,
+        confidence="medium",
+        reason="payment card expiry date",
     ),
     _Rule(
         category=PiiCategory.EMAIL,
@@ -215,8 +233,14 @@ _RULES: tuple[_Rule, ...] = (
     ),
     _Rule(
         category=PiiCategory.GOVERNMENT_ID,
-        exact_tokens=frozenset({"PASSPORT", "DRIVLIC", "DLNUM", "NATID"}),
+        exact_tokens=frozenset(
+            {"PASSPORT", "DRIVLIC", "DLNUM", "DLNO", "NATID", "DRIVERSLICENSE"}
+        ),
         pair_tokens=(
+            ("DRIVERS", "LICENSE"),
+            ("DRIVER", "LICENSE"),
+            ("DL", "NUM"),
+            ("DL", "NO"),
             ("PASSPORT", "NUM"),
             ("PASSPORT", "NO"),
             ("DRIVER", "LIC"),
@@ -233,9 +257,10 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         category=PiiCategory.SALARY,
         exact_tokens=frozenset(
-            {"SALARY", "WAGE", "WAGES", "COMPENSATION", "PAYRATE", "INCOME"}
+            {"SALARY", "WAGE", "WAGES", "COMPENSATION", "PAYRATE", "INCOME", "FICO"}
         ),
         pair_tokens=(
+            ("CREDIT", "SCORE"),
             ("ANNUAL", "SAL"),
             ("BASE", "SAL"),
             ("GROSS", "PAY"),
@@ -245,14 +270,25 @@ _RULES: tuple[_Rule, ...] = (
         ),
         min_size=3,
         confidence="medium",
-        reason="salary / compensation field name",
+        reason="salary / compensation / credit score field name",
     ),
     _Rule(
         category=PiiCategory.PERSON_NAME,
         exact_tokens=frozenset(
-            {"SURNAME", "FIRSTNAME", "LASTNAME", "FULLNAME", "MIDNAME"}
+            {
+                "SURNAME",
+                "FIRSTNAME",
+                "LASTNAME",
+                "FULLNAME",
+                "MIDNAME",
+                "FNAME",
+                "LNAME",
+                "CUSTNAME",
+                "EMPNAME",
+            }
         ),
         pair_tokens=(
+            ("MAIDEN", "NAME"),
             ("FIRST", "NAME"),
             ("LAST", "NAME"),
             ("FULL", "NAME"),

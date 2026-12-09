@@ -59,7 +59,7 @@ class _Feed:
     parts: list[int]
 
 
-def _key_parts(table: Table) -> set[int]:
+def key_parts(table: Table) -> set[int]:
     """The fields inside *table*'s key that are not the whole key."""
     if table.layout.key is None:
         return set()
@@ -78,7 +78,7 @@ def _feeds(
     parts. A file feeding a part from two of its columns counts the first."""
     found: dict[str, dict[str, dict[int, int]]] = {}
     for (source, column), (target, part) in sorted(pairs):
-        if part in _key_parts(tables[target]) and source != target:
+        if part in key_parts(tables[target]) and source != target:
             found.setdefault(target, {}).setdefault(source, {}).setdefault(part, column)
     out = {}
     for target, by_source in found.items():
@@ -129,7 +129,7 @@ def keeps_keys_apart(
     those already *drawn*, tell every record apart on their own."""
     if any(table.is_key(column) for column in columns):
         return False
-    parts = _key_parts(table)
+    parts = key_parts(table)
     if not parts.intersection(columns):
         return True
     rest = sorted(

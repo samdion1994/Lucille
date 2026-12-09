@@ -225,19 +225,7 @@ class Checkout:
             for text in _code_lines(_read(path)):
                 if "." in text and path in programs:
                     out.dotted.update(_dotted_names(text.upper()))
-                m = _DECL.match(text)
-                if m and not _PIC.search(m.group(3)) and m.group(2).upper() != "FILLER":
-                    # a record or group item: a data item too (change-scope
-                    # and data-items take it), with no PICTURE to resize
-                    out.fields.add(m.group(2).upper())
-                if m and _PIC.search(m.group(3)):
-                    name = m.group(2).upper()
-                    out.fields.add(name)
-                    pic = _PICTURE.search(m.group(3))
-                    if pic:
-                        out.pictures.setdefault(name, set()).add(
-                            pic.group(1).rstrip(".").upper()
-                        )
+                out._declare(text)
         for path in [*layout.jcl, *layout.procs]:
             for line in _read(path).splitlines():
                 if line.startswith("//*"):
@@ -249,6 +237,23 @@ class Checkout:
                     if disp is None or disp.group(1).upper() in ("SHR", "OLD", "MOD"):
                         out.read_datasets.add(dsn)
         return out
+
+    def _declare(self, text: str) -> None:
+        """Note the data item that code line *text* declares, if any."""
+        m = _DECL.match(text)
+        if m is None:
+            return
+        name = m.group(2).upper()
+        if not _PIC.search(m.group(3)):
+            if name != "FILLER":
+                # a record or group item: a data item too (change-scope
+                # and data-items take it), with no PICTURE to resize
+                self.fields.add(name)
+            return
+        self.fields.add(name)
+        pic = _PICTURE.search(m.group(3))
+        if pic:
+            self.pictures.setdefault(name, set()).add(pic.group(1).rstrip(".").upper())
 
     def csd_datasets(self) -> set[str]:
         """The datasets the checkout's CSD members define CICS files on
@@ -390,7 +395,8 @@ def plan(
     if programs and _DEAD.search(question):
         # `analyze dead-code` is retired: `unused FILE --inside` names it
         return [
-            ["unused", checkout.rel(p), "--inside", "--format", "text"] for p in programs
+            ["unused", checkout.rel(p), "--inside", "--format", "text"]
+            for p in programs
         ]
     fields = [n for n in names if n in checkout.fields]
     starts = [n for n in names if n in checkout.read_datasets]
@@ -532,7 +538,9 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
         if name not in known:
             found += _one_ending(name, known)
     if not found:
-        words = {w.upper() for w in re.findall(r"[A-Z][A-Z0-9_$#@]{2,}", question, re.I)}
+        words = {
+            w.upper() for w in re.findall(r"[A-Z][A-Z0-9_$#@]{2,}", question, re.I)
+        }
         tables = {d for d in checkout.dotted if "_" in d or d.count(".") == 1}
         for word in sorted(words):
             if "_" in word:
@@ -625,9 +633,14 @@ def shown(argv: Sequence[str]) -> str:
     lead = 2 if argv[:1] == ["--config"] else 1 if argv[:1] == ["--no-config"] else 0
     flags, rest = list(argv[:lead]), list(argv[lead:])
     # shlex: a PICTURE such as 9(13)V99 pasted into a shell must be quoted
-    return "lu cobol " + " ".join(
-        [shlex.join(flags), _SHOWN.get(rest[0], rest[0]), shlex.join(rest[1:])]
-    ).replace("  ", " ").strip()
+    return (
+        "lu cobol "
+        + " ".join(
+            [shlex.join(flags), _SHOWN.get(rest[0], rest[0]), shlex.join(rest[1:])]
+        )
+        .replace("  ", " ")
+        .strip()
+    )
 
 
 def jcl_shown(argv: Sequence[str]) -> str:
@@ -872,7 +885,9 @@ def answer(
     checkout = Checkout.scan(discover_layout(root))
     parts = []
     planned = plan(question, checkout, config)
-    if not planned and (_named_jobs(question, checkout) or _DATASET.search(question.upper())):
+    if not planned and (
+        _named_jobs(question, checkout) or _DATASET.search(question.upper())
+    ):
         # a job (POSTTRAN, POSTTRAN.jcl), or a dataset no program names:
         # the JCL lineage says which jobs write and read it, and which must
         # run first

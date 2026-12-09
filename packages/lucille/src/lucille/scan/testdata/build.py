@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
-from lucille.scan.testdata.match import keeps_keys_apart, match_keys
+from lucille.scan.testdata.match import keeps_keys_apart, key_parts, match_keys
 from lucille.scan.testdata.plan import AlternatePath, Column, Layout, Link, Plan
 
 _Node = tuple[str, int]
@@ -256,12 +256,21 @@ def _share(
             del table.data.rows[len(pool) :]
             values = rng.sample(pool, len(table.data.rows))
         elif not keeps_keys_apart(dataset, table, [index], drawn):
-            name = getattr(table.data.fields[index], "name", index)
-            notes.append(
-                f"{dataset}: {name} is a field of the file's key and keeps its "
-                f"own values (taking those of {giver[0]} could give two records "
-                "one key)"
-            )
+            dropped = _draw_key_part(table, index, pool, rng)
+            name = _field_name(table, index)
+            if dropped is None:
+                notes.append(
+                    f"{dataset}: {name} is a field of the file's key and keeps "
+                    f"its own values (taking those of {giver[0]} would give "
+                    "every record one key)"
+                )
+                continue
+            if dropped:
+                notes.append(
+                    f"{dataset}: {dropped} record(s) left out: {name} takes the "
+                    f"values of {giver[0]}, and no free key was left for them"
+                )
+            drawn.add((dataset, index))
             continue
         elif (dataset, index) in alternate:
             values = _distinct_first(pool, len(table.data.rows), rng)
@@ -270,6 +279,40 @@ def _share(
         drawn.add((dataset, index))
         for row, value in zip(table.data.rows, values, strict=True):
             row[index] = value
+
+
+def _field_name(table: Table, index: int) -> Any:
+    """Field *index*'s name, or the index where the table has no names."""
+    fields = getattr(table.data, "fields", None) or []
+    return getattr(fields[index], "name", index) if index < len(fields) else index
+
+
+def _draw_key_part(
+    table: Table, index: int, pool: list[str], rng: random.Random
+) -> int | None:
+    """Give field *index*, a part of *table*'s key, values of *pool* so no
+    two records get one key: each record the first value (in random order)
+    whose whole key is still free, and a record with none left is dropped.
+    The value a link wants then holds in every record (TRANCATG's type is
+    a TRANTYPE type), at the cost of records. The number of records left
+    out, or None, changing nothing, when no record would be left."""
+    parts = sorted(key_parts(table) | {index})
+    taken: set[tuple[str, ...]] = set()
+    kept: list[tuple[list[Any], str]] = []
+    for row in table.data.rows:
+        for value in rng.sample(pool, len(pool)):
+            key = tuple(value if p == index else row[p] for p in parts)
+            if key not in taken:
+                taken.add(key)
+                kept.append((row, value))
+                break
+    if not kept:
+        return None
+    dropped = len(table.data.rows) - len(kept)
+    for row, value in kept:
+        row[index] = value
+    table.data.rows = [row for row, _ in kept]
+    return dropped
 
 
 def _distinct_first(pool: list[str], count: int, rng: random.Random) -> list[str]:

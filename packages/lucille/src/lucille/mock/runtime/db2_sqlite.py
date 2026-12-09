@@ -29,17 +29,17 @@ from typing import Any
 
 from lucille.defs.api import SYSTEM_DEFAULT, DdlColumn, DdlTable, parse_ddl
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
-from lucille.mock.runtime.db2_functions import (
-    digits,
-    register_date_functions,
-    rewrite_durations,
-    rewrite_syntax,
-)
 from lucille.mock.runtime.db2_exact import (
     FLOAT_DIGITS,
     float_decimal,
     register_exact_arithmetic,
     rewrite_arithmetic,
+)
+from lucille.mock.runtime.db2_functions import (
+    digits,
+    register_date_functions,
+    rewrite_durations,
+    rewrite_syntax,
 )
 from lucille.mock.runtime.executor import fixed_now
 
@@ -439,7 +439,9 @@ def translate_db2_sql(
             out_vars=_parse_into_targets(m.group("into")),
         )
     if (m := _SET_HOST_RE.match(shape)) is not None:  # SET :HV = expression
-        sql, in_vars = _rewrite_db2_idioms(f"SELECT {text(m.group('expr'))}", schema_map)
+        sql, in_vars = _rewrite_db2_idioms(
+            f"SELECT {text(m.group('expr'))}", schema_map
+        )
         return TranslatedSql(
             kind="SELECT_INTO",
             sql=sql,
@@ -911,7 +913,9 @@ def _whole_digits(value: Any) -> int:
     return len(str(int(number))) if number >= 1 else 0
 
 
-def _fit(var: str, ind: str | None, val: Any, shape: Shape | None, out: _Sink) -> SqlExecResult | None:
+def _fit(
+    var: str, ind: str | None, val: Any, shape: Shape | None, out: _Sink
+) -> SqlExecResult | None:
     """Db2's assignment to a host variable of *shape*: a number with more
     whole digits than it holds is SQLCODE -304 (nothing assigned); a string
     longer than it is cut, its indicator set to the full length and SQLWARN1

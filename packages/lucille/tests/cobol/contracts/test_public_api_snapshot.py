@@ -181,6 +181,7 @@ API = [
     "repro_commands",
     "resolve_dd_bindings",
     "sequence_area",
+    "set_mask_key",
     "set_site_abend_programs",
     "site_abend_programs",
     "source_column_offsets",

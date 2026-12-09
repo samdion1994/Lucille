@@ -38,7 +38,9 @@ _DURATION_RE = re.compile(
     r"(?P<unit>YEAR|MONTH|DAY|HOUR|MINUTE|SECOND|MICROSECOND)S?\b(?!\s*\()",
     re.IGNORECASE,
 )
-_OPERAND_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.$#@\"?")
+_OPERAND_CHARS = set(
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.$#@"?'
+)
 _CONCAT_RE = re.compile(r"\bCONCAT\b(?!\s*\()", re.IGNORECASE)
 _CHAR_FORMAT_RE = re.compile(
     r"(?P<head>\bCHAR\s*\((?:[^(),]|\([^()]*\))+,\s*)(?P<fmt>ISO|USA|EUR|JIS|LOCAL)"
@@ -100,14 +102,18 @@ def rewrite_syntax(masked: str, literals: list[str]) -> str:
     masked = _FOR_UPDATE_RE.sub("", masked).rstrip()
     masked = _CONCAT_RE.sub("||", masked)
     masked = _CHAR_FORMAT_RE.sub(
-        lambda m: m.group("head")
-        + _literal(m.group("fmt").upper(), literals)
-        + m.group("tail"),
+        lambda m: (
+            m.group("head")
+            + _literal(m.group("fmt").upper(), literals)
+            + m.group("tail")
+        ),
         masked,
     )
     return _DIGITS_RE.sub(
-        lambda m: f"__LU_DIGITS({m.group('arg')}, "
-        f"{_literal(m.group('arg').lstrip(':').upper(), literals)})",
+        lambda m: (
+            f"__LU_DIGITS({m.group('arg')}, "
+            f"{_literal(m.group('arg').lstrip(':').upper(), literals)})"
+        ),
         masked,
     )
 
@@ -130,8 +136,8 @@ def _parse(value: Any) -> tuple[str, _dt.datetime] | None:
         return "date", _dt.datetime(int(m[1]), int(m[2]), int(m[3]))
     if m := _TS_RE.match(text):
         micro = int((m[7] or "0").ljust(6, "0"))
-        parts = [int(m[i]) for i in range(1, 7)]
-        return "timestamp", _dt.datetime(*parts, micro)
+        year, month, day, hour, minute, second = (int(m[i]) for i in range(1, 7))
+        return "timestamp", _dt.datetime(year, month, day, hour, minute, second, micro)
     if m := _TIME_RE.match(text):
         return "time", _dt.datetime(1, 1, 1, int(m[1]), int(m[2]), int(m[3]))
     return None
@@ -217,8 +223,18 @@ def timestamp(*args: Any) -> str | None:
     return _render("timestamp", moment)
 
 
-_DATE_FORMATS = {"ISO": "%Y-%m-%d", "JIS": "%Y-%m-%d", "USA": "%m/%d/%Y", "EUR": "%d.%m.%Y"}
-_TIME_FORMATS = {"ISO": "%H.%M.%S", "EUR": "%H.%M.%S", "JIS": "%H:%M:%S", "USA": "%I:%M %p"}
+_DATE_FORMATS = {
+    "ISO": "%Y-%m-%d",
+    "JIS": "%Y-%m-%d",
+    "USA": "%m/%d/%Y",
+    "EUR": "%d.%m.%Y",
+}
+_TIME_FORMATS = {
+    "ISO": "%H.%M.%S",
+    "EUR": "%H.%M.%S",
+    "JIS": "%H:%M:%S",
+    "USA": "%I:%M %p",
+}
 
 
 def char(value: Any, form: Any = None) -> str | None:

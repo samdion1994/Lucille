@@ -240,7 +240,9 @@ def test_readq_into_a_short_area_is_lengerr(kind: str) -> None:
     wire.put("FROM", b"0123456789")
     assert wire.command("WRITEQ", QUEUE="Q", **{kind: "1"}) == RESP_NORMAL
     extra = {"ITEM": "1"} if kind == "TS" else {}
-    resp = wire.command("READQ", QUEUE="Q", LENGTH="4", HANDLED="1", **extra, **{kind: "1"})
+    resp = wire.command(
+        "READQ", QUEUE="Q", LENGTH="4", HANDLED="1", **extra, **{kind: "1"}
+    )
     assert resp == RESP_LENGERR
     assert wire.get("INTO") == b"0123"
     assert wire.number("LENGTH") == 10

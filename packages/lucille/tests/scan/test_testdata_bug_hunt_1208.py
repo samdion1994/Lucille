@@ -1,0 +1,77 @@
+"""Regression tests for the `lu testdata` builder findings of the 2026-12-08
+bug hunt: a key part linked to another file's key takes its values, and a
+file with the same record as a linked one takes its links."""
+
+from __future__ import annotations
+
+import random
+from types import SimpleNamespace
+from typing import Any
+
+from lucille.scan.testdata import build as build_impl
+from lucille.scan.testdata.build import Result, Table
+from lucille.scan.testdata.match import match_keys
+from lucille.scan.testdata.plan import Column, Layout, Link, Plan, _same_record_links
+
+
+def _table(
+    name: str, widths: list[int], key: tuple[int, int] | None, rows: list[list[str]]
+) -> Table:
+    spans, offset = [], 0
+    for width in widths:
+        spans.append((offset, width))
+        offset += width
+    layout: Any = SimpleNamespace(dataset=name, key=key)
+    return Table(layout, SimpleNamespace(rows=[list(r) for r in rows]), spans)
+
+
+def _values(table: Table, column: int) -> set[str]:
+    return {row[column] for row in table.data.rows}
+
+
+def test_a_composite_key_part_takes_the_linked_files_key_values() -> None:
+    # 1: TRANCATG's type (part of its type + category key) kept its own
+    # values, and matching TRAN's (type, category) to TRANCATG then put
+    # types TRANTYPE does not have into TRAN.
+    ttype = _table("TTYPE", [2, 10], (0, 2), [[f"{i:02d}", "d"] for i in range(5)])
+    catg = _table(
+        "CATG",
+        [2, 4],
+        (0, 6),
+        [[f"Z{i % 3}", f"{i % 4:04d}"] for i in range(12)],
+    )
+    tran = _table(
+        "TRAN", [8, 2, 4], None, [[f"ID{i:06d}", "QQ", "0000"] for i in range(40)]
+    )
+    tables = {"TTYPE": ttype, "CATG": catg, "TRAN": tran}
+    pairs = [
+        (("TRAN", 1), ("TTYPE", 0)),
+        (("CATG", 0), ("TTYPE", 0)),
+        (("TRAN", 1), ("CATG", 0)),
+        (("TRAN", 2), ("CATG", 1)),
+    ]
+    targets = {target for _, target in pairs}
+    rng, drawn, notes = random.Random(3), set(), []  # type: ignore[var-annotated]
+    for group in build_impl._groups(pairs):  # type: ignore[arg-type]
+        build_impl._share(tables, group, targets, rng, drawn, notes)
+    result = Result()
+    match_keys(tables, pairs, 40, 3, result)
+    known = _values(ttype, 0)
+    assert _values(catg, 0) <= known
+    assert _values(tran, 1) <= known
+    keys = [(r[0], r[1]) for r in catg.data.rows]
+    assert len(keys) == len(set(keys))  # no two records with one key
+
+
+def test_a_file_with_the_same_record_takes_the_links_of_the_other() -> None:
+    # 8: DALYTRAN.PS.INIT and TRANSACT.DALY are both TRAN-RECORD; only the
+    # second had the card-number link.
+    def lay(name: str) -> Layout:
+        return Layout(name, "P", "p.cbl", "F", "TRAN-RECORD", 350, [])
+
+    plan = Plan(layouts=[lay("DALY"), lay("INIT"), lay("CARDS")])
+    plan.layouts[2] = Layout("CARDS", "P", "p.cbl", "F", "CARD-RECORD", 150, [])
+    link = Link(Column("DALY", 262, 16), Column("CARDS", 0, 16), "moves")
+    plan.links.append(link)
+    _same_record_links(plan, {(link.source, link.target)})
+    assert Column("INIT", 262, 16) in {lk.source for lk in plan.links}

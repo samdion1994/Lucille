@@ -437,3 +437,20 @@ artifacts explicitly.
 Tests: `tests/workspace/bench/` (`test_bench_runner.py`, `test_bench_redact.py`,
 `test_bench_cli.py`, `test_bench_metrics.py`), `tests/cli/test_controller.py`,
 and the `bench` case in `tests/cli/test_e2e_commands.py`.
+
+## ask, init, floorplan and testdata edge cases
+
+* `lu ask` takes a group item, a dataset without its high-level qualifier,
+  an unqualified DB2 table and a job name (answered with its lineage, one
+  lineage over every job folder); it quotes the PICTUREs it shows and sends
+  dead-code questions to `unused`. Read-only runs set `LUCILLE_READ_ONLY`.
+* `lu init --file` refuses a path outside the checkout.
+* Floorplan: build reads the checkout's scan database instead of rescanning;
+  Impact takes a bare transaction id and a job (`runs` closure for jobs and
+  procs only); a route points at its program and keeps the CSD line apart;
+  CICS file datasets are marked (`cics_files`); a pre-delete step
+  (`DISP=(MOD,DELETE)`) is no writer; boxed `//*` comments lose their closing
+  slashes; the shell has no "coming soon" entry and Screens skip MQ-only
+  entries.
+* `lu testdata --mask` derives its mask key from `--seed`, so runs repeat;
+  a run removes the files an earlier manifest listed that it no longer writes.

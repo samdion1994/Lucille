@@ -1038,21 +1038,35 @@ class CicsSession:
             self._browse_way.pop(browse, None)
             return self._start_browse(target, key_bytes, key_name, args, browse)
         if cmd in ("READNEXT", "READPREV"):
-            if cmd == "READNEXT" and self._moved(browse, key_bytes):
-                # skip-sequential: the program changed RIDFLD during the
-                # browse, so CICS goes on from the record at or after it
-                moved = store.start(target, key_bytes, key_name=key_name, browse=browse)
-                self._browse_way.pop(browse, None)
-                if moved.status != "00":
-                    return VsamResult("10", message="no record at or after RIDFLD")
-            result = self._read_on(target, 1 if cmd == "READNEXT" else -1, browse)
-            if result.record is not None:
-                self._browse_key[browse] = self.record_key(browse, result.record)
-            return result
+            return self._browse_read(cmd, target, key_bytes, key_name, browse)
         if cmd == "UNLOCK":
             self._held.pop(browse, None)
             return VsamResult("00")
         return _INVALID_REQUEST
+
+    def _browse_read(
+        self,
+        cmd: str,
+        target: str,
+        key_bytes: bytes,
+        key_name: str | None,
+        browse: str,
+    ) -> Any:
+        """READNEXT / READPREV in browse *browse*."""
+        assert self.vsam_store is not None
+        if cmd == "READNEXT" and self._moved(browse, key_bytes):
+            # skip-sequential: the program changed RIDFLD during the
+            # browse, so CICS goes on from the record at or after it
+            moved = self.vsam_store.start(
+                target, key_bytes, key_name=key_name, browse=browse
+            )
+            self._browse_way.pop(browse, None)
+            if moved.status != "00":
+                return VsamResult("10", message="no record at or after RIDFLD")
+        result = self._read_on(target, 1 if cmd == "READNEXT" else -1, browse)
+        if result.record is not None:
+            self._browse_key[browse] = self.record_key(browse, result.record)
+        return result
 
     def _delete(
         self, target: str, key: bytes, key_name: str | None, browse: str

@@ -668,3 +668,11 @@ The codebase graph is not joined to it: see "Not yet joined to JCL" above.
 * [../cli.md](../cli.md) -- `codebase-graph`, `copybook-impact`,
   `program-signature`, `diff`, `check`, `unused`
 * [history](../history/analysis.md) -- archived dated notes
+
+## Copybooks saved under a program suffix
+
+`codebase` discovery keeps a member only when `may_be_program` (in
+`preprocess/path_resolver.py`) says it can be a program: a member with data
+entries and no division header or PROGRAM-ID is a copybook saved as `.cbl`
+and is left out of the program list. A file that is neither (garbage, a
+half-written member) still goes to the parse and is reported as an error.

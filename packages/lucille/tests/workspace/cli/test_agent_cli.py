@@ -92,7 +92,8 @@ def _run(argv: list[str], capsys: pytest.CaptureFixture[str], cwd: Path) -> str:
 def test_checkout_scan_finds_fields_and_datasets(shop: Path) -> None:
     checkout = agent.Checkout.scan(discover_layout(str(shop)))
     assert {"IN-A", "IN-B", "OUT-A", "OUT-B"} <= checkout.fields
-    assert "IN-REC" not in checkout.fields  # a group: no PICTURE
+    # a group is a data item too (2026-12-08 bug hunt), with no PICTURE
+    assert "IN-REC" in checkout.fields and "IN-REC" not in checkout.pictures
     assert checkout.datasets == {"P.MASTER", "P.REPORT"}
     assert checkout.read_datasets == {"P.MASTER"}
     assert checkout.program_dirs() == ["src"] and checkout.jcl_dirs() == ["jcl"]
@@ -109,7 +110,7 @@ def test_plan_routes_each_kind_of_question(shop: Path) -> None:
         ["data-items", "src/STAGE1.cbl", "--format", "text"]
     ]
     assert agent.plan("Which paragraphs of STAGE1 can never run?", checkout) == [
-        ["dead-code", "src/STAGE1.cbl", "--format", "text"]
+        ["unused", "src/STAGE1.cbl", "--inside", "--format", "text"]
     ]
     # Names the checkout does not declare are never guessed at.
     assert agent.plan("What does CUST-BAL feed in X.Y?", checkout) == []
@@ -278,8 +279,8 @@ def test_init_creates_no_folder_outside_the_root(
     shop: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     outside = shop.parent / "elsewhere"
-    assert _init_fails(["init", "--file", "../elsewhere/AGENTS.md"], shop) == 1
-    assert "lu init: cannot write" in capsys.readouterr().err
+    assert _init_fails(["init", "--file", "../elsewhere/AGENTS.md"], shop) == 2
+    assert "is outside the checkout" in capsys.readouterr().err
     assert not outside.exists()
 
 
@@ -599,7 +600,7 @@ def test_ask_answers_what_breaks_at_the_new_size(
     (shop / "tests" / "STAGE1.cut").write_text("TESTCASE one\n")
     (shop / "tests" / "OTHER.cut").write_text("TESTCASE one\n")
     out = _run(["ask", "What breaks if I widen OUT-B to 6 digits?"], capsys, shop)
-    assert out.startswith("$ lu cobol analyze change-scope OUT-B --root . --to 9(6)")
+    assert out.startswith("$ lu cobol analyze change-scope OUT-B --root . --to '9(6)'")
     assert "OUT-B -> PIC 9(6)" in out
     assert "  programs to recompile (1): STAGE1" in out
     assert "  record OUT-REC: 8 -> 10 bytes in 1 program(s)" in out

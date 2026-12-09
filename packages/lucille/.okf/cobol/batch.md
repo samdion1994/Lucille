@@ -468,3 +468,11 @@ Backs `lu cobol analyze --tree` (`--analyzer`, `--clones`, `--min-clone-members`
   `warn_dropped_debug_lines`
 * [cli.md](cli.md) — `batch` and `scan` subcommands
 * [history](history/batch.md) — archived dated notes
+
+## Facts cache and listing stamps
+
+`_facts_cache.py` keys a copybook folder by its listing, not the folder's
+mtime alone, and leaves out the scan database a run writes into that folder:
+a checkout whose copybooks sit in its root (`--copybook-path=.`) no longer
+looks changed after every scan, while a new member there still does. Cached
+results pickled under Python 3.13 (`pathlib._local` paths) load again.

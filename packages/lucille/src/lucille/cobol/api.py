@@ -173,6 +173,7 @@ if TYPE_CHECKING:
         classify_view_fields,
         mask_record_dicts,
         mask_rows,
+        set_mask_key,
     )
     from .generators.data.views import PlacedField, build_record_views
     from .generators.program_fixtures import ProgramFixtureGenerator
@@ -400,6 +401,7 @@ _LAZY: dict[str, str] = {
     "classify_fields": ".generators.data.masking",
     "classify_view_fields": ".generators.data.masking",
     "mask_record_dicts": ".generators.data.masking",
+    "set_mask_key": ".generators.data.masking",
     "decode_field": ".generators.data.decoding",
     "PlacedField": ".generators.data.views",
 }
@@ -608,6 +610,7 @@ __all__ = [
     "classify_fields",
     "classify_view_fields",
     "mask_record_dicts",
+    "set_mask_key",
     "decode_field",
     "PlacedField",
 ]

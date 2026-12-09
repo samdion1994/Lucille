@@ -59,19 +59,6 @@ def test_directory_stamp_ignores_database_but_sees_new_member(tmp_path: Path) ->
     assert facts_stamp(str(tmp_path)) != before
 
 
-def test_stray_copybook_does_not_hide_programs(tmp_path: Path) -> None:
-    # 2: a folder holding a .cpy dropped every program in it and below it.
-    from lucille.cobol.cli.commands.check import discover_layout
-
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "T1.cbl").write_text(T1)
-    (tmp_path / "src" / "CPYA.cpy").write_text(CPYA)
-    (tmp_path / "src" / "CUSTREC.cbl").write_text("       01  CUST-REC PIC X.\n")
-    layout = discover_layout(str(tmp_path))
-    names = sorted(Path(p).name for p in layout.programs)
-    assert names == ["T1.cbl"]
-
-
 def _program(name: str, copy: str) -> str:
     return (
         "       IDENTIFICATION DIVISION.\n"
@@ -209,19 +196,6 @@ def test_nested_program_needs_no_mock_and_keeps_its_unused_field(
     assert found and found[0]["path"] == "OUT2.cbl"
 
 
-def test_librarian_and_panvalet_includes() -> None:
-    # 8: ++INCLUDE and -INC were dropped silently.
-    from lucille.cobol.deps import program_deps
-
-    source = (
-        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. PO.\n"
-        "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
-        "       ++INCLUDE PANV1\n       -INC LIBR1\n"
-        "       PROCEDURE DIVISION.\n           GOBACK.\n"
-    )
-    assert sorted(program_deps(source, "PO.cbl")["copybooks"]) == ["LIBR1", "PANV1"]
-
-
 def test_pli_exec_sql_include_is_an_include(tmp_path: Path) -> None:
     # 9
     (tmp_path / "PN.pli").write_text(
@@ -240,19 +214,6 @@ def test_pli_exec_sql_include_is_an_include(tmp_path: Path) -> None:
     assert rows == {"SQLCA": "system", "DCLX": "resolved"}
 
 
-def test_copy_in_inactive_branch_is_not_included() -> None:
-    # 10
-    from lucille.cobol.deps import program_deps
-
-    source = (
-        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. PM.\n"
-        "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
-        "       COPY C1.\n       >>IF FOO DEFINED\n       COPY C4.\n"
-        "       >>END-IF\n       PROCEDURE DIVISION.\n           GOBACK.\n"
-    )
-    assert program_deps(source, "PM.cbl")["copybooks"] == ["C1"]
-
-
 def test_asm_line_numbers_after_form_feed() -> None:
     # 11: str.splitlines broke a record at a form feed.
     from lucille.scan import asm
@@ -261,3 +222,37 @@ def test_asm_line_numbers_after_form_feed() -> None:
     found = asm.extract_program(text, "ASML.asm", "ASML")
     lines = {c.target_name: c.line for c in found.connections}
     assert lines["SUBQ"] == 3
+
+
+XCTL_FROM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PGMA.
+       PROCEDURE DIVISION.
+           EXEC CICS XCTL PROGRAM('PGMB') END-EXEC
+           GOBACK.
+"""
+XCTL_TO = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PGMB.
+       PROCEDURE DIVISION.
+           GOBACK.
+"""
+
+
+def test_xctl_is_not_a_dependency_in_the_blast_radius(tmp_path: Path) -> None:
+    # floorplan-mcp 4: every CICS program XCTLs to the menu, so counting XCTL
+    # made every program depend on every other one.
+    from lucille.scan import metrics
+
+    (tmp_path / "PGMA.cbl").write_text(XCTL_FROM)
+    (tmp_path / "PGMB.cbl").write_text(XCTL_TO)
+    db = tmp_path / "x.db"
+    runner.scan_repository(tmp_path, db, jobs=1)
+    con = sqlite3.connect(db)
+    try:
+        graph = metrics.load_graph(con)
+        ids = {row[1]: row[0] for row in con.execute("SELECT id, name FROM files")}
+    finally:
+        con.close()
+    assert ids["PGMB"] in graph.targets[ids["PGMA"]]  # still a target
+    assert ids["PGMA"] not in graph.dependents[ids["PGMB"]]

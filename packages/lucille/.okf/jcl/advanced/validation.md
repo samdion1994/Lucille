@@ -222,3 +222,8 @@ Each SARIF `tool.driver.rules[]` entry (a `core.output.sarif.SarifRule`) has `na
 [1] [development/invariants.md](../development/invariants.md) — invariant 7 (validate_jcl return shape)
 [2] [api/public-api.md](../api/public-api.md) — Tier 1/2 validation export table
 [3] [integration/backend-contract.md](../integration/backend-contract.md) — how backend uses `job.validate()`
+
+## Four-part DISP
+
+A DISP with more than three subparameters is an error (z/OS rejects it,
+IEFC009I), not a warning; the message prints the DISP as coded.

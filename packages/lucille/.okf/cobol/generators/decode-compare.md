@@ -397,3 +397,18 @@ unsigned zoned field reads "carries a sign zone, but the field is unsigned
 * [cli.md](../cli.md) — `decode`, `compare` (exit codes) and `--list-views`
 * [history](../history/generators.md) — archived dated notes (decoder and
   compare fix write-ups)
+
+## Conversion refusals
+
+`convert.py` refuses rather than guesses: a duplicate CSV header, a column
+that more than one field could take (an exact field name wins; an alias
+counts only when one field has it), a value too wide for a numeric-edited
+field or one that loses its sign, a value with more decimal places than a
+leading-P (`VPP9`) field holds, and NATIONAL text past the field's character
+positions. JSON and JSONL numbers are read as `Decimal` (never float), and a
+boolean, list or object value is refused. Trailing bytes too short to be a
+record are reported in the caveats; an RDW shorter than its own 4 bytes gets
+its own message (`decoding._rdw_error`). Masking (`masking.py`) strips
+leading zeros from an all-digit value before hashing, so `0042` and `42`
+mask alike, and `set_mask_key` replaces the key unless `LUCILLE_MASK_KEY`
+is set.

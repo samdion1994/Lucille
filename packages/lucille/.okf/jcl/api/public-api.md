@@ -124,3 +124,12 @@ change.
 
 [1] [core/data-model.md](../core/data-model.md) — field-level detail for the model classes
 [2] [api/cli-reference.md](cli-reference.md) — CLI subcommands
+
+## Lineage edge cases
+
+`lineage.py`: deleting an old GDG generation (`(-2),DISP=(OLD,DELETE)` or
+IDCAMS `DELETE X.G0001V00`) deletes that generation only, never the whole
+GDG, so it makes no false cycle; a step that DEFINEs a dataset keeps its
+earlier IDCAMS reads and deletes of it; a same-job write then read-back of a
+non-GDG dataset is no cycle; a REPRO INFILE through a DD coded `DSN=*.S.DD`
+names the referenced dataset; IDCAMS PRINT and VERIFY are reads.

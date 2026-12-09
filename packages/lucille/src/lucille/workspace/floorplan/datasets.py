@@ -262,14 +262,12 @@ def _collect(
         kind = access_type(link)
         online = cics_dataset(link, files)
         if online is not None:  # EXEC CICS READ / WRITE ... FILE(name)
-            source = by_id.get(link.source_id)
-            if source is not None:
-                ds = found.setdefault(online, _Dataset(online))
-                ds.add(ds.readers if kind == "reads_file" else ds.writers, source.path)
+            _add_online(found, online, kind, by_id.get(link.source_id))
             continue
-        if kind not in (_READS, _WRITES, _JCL_READS, _JCL_WRITES):
-            continue
-        if link.detail.get("definition") == "CSD":  # defines, never opens
+        if (
+            kind not in (_READS, _WRITES, _JCL_READS, _JCL_WRITES)
+            or link.detail.get("definition") == "CSD"  # defines, never opens
+        ):
             continue
         source = by_id.get(link.source_id)
         name = normalize(link.target_name)
@@ -293,6 +291,15 @@ def _collect(
             ds = found[name]
             ds.add(ds.readers if reads else ds.writers, path)
     return found
+
+
+def _add_online(
+    found: dict[str, _Dataset], name: str, kind: str, source: ScanFile | None
+) -> None:
+    """Note *source* as a reader or writer of CICS file dataset *name*."""
+    if source is not None:
+        ds = found.setdefault(name, _Dataset(name))
+        ds.add(ds.readers if kind == "reads_file" else ds.writers, source.path)
 
 
 def _deletes(detail: dict[str, Any]) -> bool:

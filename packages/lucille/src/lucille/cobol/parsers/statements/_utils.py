@@ -1992,8 +1992,6 @@ def _spaced_colon(prev: Token | None, token: Token) -> bool:
     if prev is None or token.type != TokenType.COLON:
         return False
     loc, prev_loc = token.location, prev.location
-    if loc is None or prev_loc is None:
-        return False
     if loc.line != prev_loc.line:
         return True
     return loc.column > prev_loc.column + len(prev.value or "")

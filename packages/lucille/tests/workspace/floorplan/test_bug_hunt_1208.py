@@ -4,14 +4,11 @@
 from __future__ import annotations
 
 import json
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from lucille.scan import metrics
 from lucille.scan.api import scan_repository
 from lucille.workspace.floorplan import page
 from lucille.workspace.floorplan.cli import main
@@ -91,18 +88,6 @@ def built(shop: Path) -> dict[str, Any]:
         (shop / "floorplan" / "graph.json").read_text("utf-8")
     )
     return graph
-
-
-def test_xctl_is_not_a_dependency_in_the_blast_radius(shop: Path) -> None:
-    # 4: every CICS program XCTLs to the menu, so counting XCTL made every
-    # program depend on every other one.
-    db = shop / "lucille-connections.db"
-    scan_repository(shop, db, jobs=1)
-    with closing(sqlite3.connect(db)) as con:
-        graph = metrics.load_graph(con)
-        ids = {row[1]: row[0] for row in con.execute("SELECT id, name FROM files")}
-    assert ids["PGMB"] in graph.targets[ids["PGMA"]]  # still a target
-    assert ids["PGMA"] not in graph.dependents[ids["PGMB"]]
 
 
 def test_the_call_tree_names_xctl_and_leaves_out_the_load_library(

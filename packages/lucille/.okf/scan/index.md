@@ -717,3 +717,23 @@ differ: the `calls` rows against `CodebaseGraphBuilder`'s call edges (a nested
 program is `OUTER/INNER` in the graph and `INNER` in the scan), and each job's
 `executes` rows against `lucille.cobol`'s `JclParser` (a step's `PGM=` plus
 what a launcher step runs).
+
+## Edge cases the scan handles
+
+* Copybooks in the checkout root: the listing stamp leaves out the database
+  file, so data items are stored (not 0) in a flat checkout.
+* A folder holding a `.cpy` still keeps its programs (a member with a
+  PROGRAM-ID is a program); a copybook saved as `.cbl` is filed as a copybook.
+* Duplicate copybook names: `data_items` come from the nearest copybook, the
+  one `includes` resolves to. `copybook_fields` reads past EJECT / SKIP1.
+* HLASM gets the macro path, so a library macro gives an `includes` row;
+  form feeds no longer shift assembler line numbers.
+* `++INCLUDE` / `-INC` and PL/I `EXEC SQL INCLUDE` give `includes` rows; a
+  COPY in an inactive `>>IF` branch does not.
+* A nested program needs no mock of its own, keeps its unused fields, and
+  `lu metrics INNER` finds it in its outer program's file.
+* XCTL is not a dependency in `lu metrics` blast radius and risk; the call
+  tree names XCTL edges.
+* `lu testdata`: a composite key part draws from its target's keys
+  (`build._draw_key_part`, `match.key_parts`), and datasets with one record
+  layout inherit each other's links (`plan._same_record_links`).

@@ -770,6 +770,39 @@ def _links(programs: dict[int, _Program], plan: Plan) -> None:
                 continue
             seen.add(pair)
             plan.links.append(link)
+    _same_record_links(plan, seen)
+
+
+def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
+    """A dataset written with the same record as a linked one (CardDemo's
+    DALYTRAN.PS.INIT and TRANSACT.DALY are both TRAN-RECORD) holds the same
+    values in its fields: its field takes the link the other's has, unless
+    it has one there of its own."""
+    shape = {(lay.record, lay.length) for lay in plan.layouts}
+    twins: dict[tuple[str, int], list[str]] = {key: [] for key in shape}
+    for lay in plan.layouts:
+        twins[(lay.record, lay.length)].append(lay.dataset)
+    by_dataset = {lay.dataset: (lay.record, lay.length) for lay in plan.layouts}
+    linked = {(link.source.dataset, link.source.offset) for link in plan.links}
+    for link in list(plan.links):
+        source = link.source
+        for twin in twins.get(by_dataset.get(source.dataset, ("", 0)), []):
+            if twin in (source.dataset, link.target.dataset):
+                continue
+            if (twin, source.offset) in linked:
+                continue
+            column = Column(twin, source.offset, source.length)
+            if (column, link.target) in seen:
+                continue
+            seen.add((column, link.target))
+            linked.add((twin, source.offset))
+            plan.links.append(
+                Link(
+                    column,
+                    link.target,
+                    f"{link.why} (the same record as {source.dataset})",
+                )
+            )
 
 
 def _numeric_reach(program: _Program, start: str) -> _Item | None:

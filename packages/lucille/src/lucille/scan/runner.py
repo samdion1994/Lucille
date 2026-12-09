@@ -186,7 +186,7 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
     )
     # A macro member scanned in the checkout is part of every assembler
     # program's context: adding, changing or removing one extracts again.
-    members = hashlib.sha256(
+    macro_members = hashlib.sha256(
         "\0".join(
             f"{s.rel}={ctx.sha.get(s.rel, '')}"
             for s in sources
@@ -197,7 +197,7 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
         fingerprint.library_fingerprint(
             fingerprint.ASM_LIBRARY_ENV, several=True, recursive=False
         )
-        + f"|members={members}"
+        + f"|members={macro_members}"
     )
     return ctx
 

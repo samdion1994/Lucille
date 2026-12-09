@@ -1040,3 +1040,8 @@ conjuncts must hold simultaneously) and lands in `coverage.missed` with
 * [`design/cobol/fixture-bundle-schema.md`](../../../design/cobol/fixture-bundle-schema.md) —
   the full `FixtureBundle` JSON shape, key by key, with a worked example
 * [history](../history/generators.md) — archived dated notes
+
+## Record separators in EBCDIC
+
+`--record-separator newline` writes X'15' when the output is EBCDIC
+(`data._newline`), so a generated file splits into records on the host.

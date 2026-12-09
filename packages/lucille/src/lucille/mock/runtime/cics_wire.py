@@ -546,13 +546,13 @@ class CicsTask(WireTask):
             if option in out:
                 self._numbers[option] = int(out[option])
         if "INTO" in out:
-            item = out["INTO"]
+            data: str = out["INTO"]
             # An item longer than LENGTH says the area is: CICS fills the
             # area, sets LENGTH to the item's length and answers LENGERR.
             room = command.number("LENGTH") if command.has("LENGTH") else None
-            cut = room is not None and 0 <= room < len(item)
-            self._write("INTO", item[:room] if cut else item, pad=False)
-            self._numbers["LENGTH"] = len(item)
+            cut = room is not None and 0 <= room < len(data)
+            self._write("INTO", data[:room] if cut else data, pad=False)
+            self._numbers["LENGTH"] = len(data)
             if cut:
                 return RESP_LENGERR
         return resp
