@@ -244,6 +244,22 @@ def test_deleting_then_recreating_a_generation_makes_no_cycle() -> None:
     assert ("R", "D") not in edges
 
 
+def test_a_read_in_the_other_branch_does_not_cancel_a_generation_delete() -> None:
+    # review of PR 138: D deletes G0001V00 in THEN and reads it in ELSE;
+    # the ELSE read came last in flattened order and cancelled R -> D.
+    deleter = (
+        "//D JOB 1\n//CHK EXEC PGM=CHK\n"
+        "//IF1 IF (CHK.RC = 0) THEN\n"
+        "//S1 EXEC PGM=IEFBR14\n"
+        "//DD1 DD DSN=APP.HIST.G0001V00,DISP=(OLD,DELETE)\n"
+        "//    ELSE\n"
+        "//S2 EXEC PGM=R\n//IN DD DSN=APP.HIST.G0001V00,DISP=SHR\n"
+        "//    ENDIF\n"
+    )
+    reader = "//R JOB 1\n//S1 EXEC PGM=R\n//IN DD DSN=APP.HIST.G0001V00,DISP=SHR\n"
+    assert ("R", "D") in _edges(_lineage(D=deleter, R=reader))
+
+
 def test_an_idcams_write_in_then_does_not_satisfy_a_read_in_else() -> None:
     # review of PR 138: IDCAMS command uses had no branch path, so a REPRO
     # in THEN looked unconditional to a read in ELSE.

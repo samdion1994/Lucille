@@ -145,3 +145,5 @@ Lineage: a job that deletes an absolute generation and makes it again later (`_l
 An IDCAMS command use carries its step's branch path (taken from the step's lifecycle events), and a utility output DD whose normal disposition is DELETE stays a delete rather than becoming a write.
 
 Lineage reads each step's IF/COND branch path from `dataset_lifecycle.step_paths(job)` for its IDCAMS command uses, so a DEFINE in a step with only SYSIN and SYSPRINT keeps its branch.
+
+A generation delete orders after the generation's other readers unless the same job writes that generation again after it on every path that runs the delete (`_recreated_after`); a read in the other branch does not cancel it.

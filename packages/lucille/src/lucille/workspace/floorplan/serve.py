@@ -153,9 +153,10 @@ class MapServer:
         self.db = db or map_scan_db(out)
         #: Whether ``--db`` named it (else it follows the map's database).
         self._db_explicit = db is not None
-        #: ``--db`` as given (None: the map's own), what each agent is made
-        #: with; the checkout's database a build read counts as given.
-        self._db_given = db if db or self.db == out / SCAN_DB else self.db
+        #: ``--db`` as given, what each agent is made with; None (no
+        #: ``--db``) lets an agent's ``floorplan query`` follow the map's
+        #: database (``map_scan_db``), even after a rebuild moves it.
+        self._db_given = db
         #: Saved answers (None: every question is asked).
         self.cache = AnswerCache(out) if cache else None
         #: The scan's names, read once per database (its mtime).

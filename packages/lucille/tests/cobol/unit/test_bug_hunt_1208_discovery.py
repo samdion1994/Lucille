@@ -215,3 +215,25 @@ def test_a_tmp_named_member_in_a_nearer_folder_changes_the_stamps(
     before = directory_stamps(dirs)
     (first / member).write_text(CPYA)
     assert directory_stamps(dirs)[str(first)] != before[str(first)]
+
+
+def test_the_graph_resolves_copy_edges_nearest_to_the_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # review of PR 138: under nearest order expansion took B/copy/CPYA.cpy for
+    # B/src/P.cbl, but the graph resolved without the program and kept A's.
+    from lucille.cobol.analysis.codebase import CodebaseGraphBuilder
+
+    monkeypatch.setenv("LUCILLE_COPYBOOK_ORDER", "nearest")
+    dirs = []
+    for top in ("A", "B"):
+        copy = tmp_path / top / "copy"
+        copy.mkdir(parents=True)
+        (copy / "CPYA.cpy").write_text(CPYA)
+        dirs.append(str(copy))
+    program = tmp_path / "B" / "src" / "P.cbl"
+    program.parent.mkdir()
+    program.write_text(T1)
+    graph = CodebaseGraphBuilder(copybook_paths=dirs).build([str(program)])
+    edge = next(e for e in graph.copy_edges if e.member == "CPYA" and not e.nested)
+    assert Path(edge.path or "").parent == tmp_path / "B" / "copy"

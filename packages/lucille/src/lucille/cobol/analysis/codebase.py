@@ -1040,9 +1040,9 @@ class CodebaseGraphBuilder:
         # COPY REC OF LIBB are two different files (#351). The member is the
         # COPY text as written, not the normalized graph key: the expander
         # resolves `COPY ordrec.` / `COPY "sub/REC.cpy"` as written (#580).
-        self._member_paths: dict[tuple[str, str | None], str | None] = {}
-        # (member as written, library) -> why it could not be resolved
-        self._member_failures: dict[tuple[str, str | None], str] = {}
+        self._member_paths: dict[tuple[str, str | None, str | None], str | None] = {}
+        # (member as written, library, nearest origin) -> why it could not be resolved
+        self._member_failures: dict[tuple[str, str | None, str | None], str] = {}
         # (member, referrer) pairs already reported unresolved this build, so
         # a COPY and an INCLUDE of one missing member give one note, not two
         self._reported_failures: set[tuple[str, str]] = set()
@@ -1746,6 +1746,7 @@ class CodebaseGraphBuilder:
                 unresolved,
                 sql_include=statement.sql_include,
                 written=statement.member_name,
+                origin=path,
             )
             copy_edges.append(
                 CopyEdge(
@@ -1759,7 +1760,12 @@ class CodebaseGraphBuilder:
             for node in owner_nodes:
                 node.copies.append(member)
             self._walk_member(
-                member, member_path, [(member, member_path)], copy_edges, unresolved
+                member,
+                member_path,
+                [(member, member_path)],
+                copy_edges,
+                unresolved,
+                origin=path,
             )
 
     def _resolve_member(
@@ -1771,8 +1777,14 @@ class CodebaseGraphBuilder:
         *,
         sql_include: bool = False,
         written: str | None = None,
+        origin: str | None = None,
     ) -> str | None:
         """Resolve *member* to a file, caching the answer (and the failure).
+
+        *origin* is the program the COPY chain starts at: under
+        ``LUCILLE_COPYBOOK_ORDER=nearest`` the expander ranks namesakes by
+        nearness to it, so the graph resolves (and caches) per program then,
+        and picks the member expansion picks.
 
         *written* is the member as the COPY statement spells it; it is what
         is resolved, exactly as the expander resolves it (#580) -- *member*,
@@ -1790,10 +1802,14 @@ class CodebaseGraphBuilder:
         if self._resolver is None:
             return None
         target = written.strip() if written and written.strip() else member
-        key = (target, library)
+        nearest = os.environ.get("LUCILLE_COPYBOOK_ORDER", "") == "nearest"
+        near = origin if nearest and origin else None
+        key = (target, library, near)
         if key not in self._member_paths:
             try:
-                self._member_paths[key] = self._resolver.resolve(target, library)
+                self._member_paths[key] = self._resolver.resolve(
+                    target, library, (near,) if near else ()
+                )
             except Exception as exc:  # noqa: BLE001 -- an unresolvable member
                 # is a finding, not a crash: record why and carry on.
                 self._member_paths[key] = None
@@ -1866,8 +1882,10 @@ class CodebaseGraphBuilder:
         stack: list[tuple[str, str | None]],
         copy_edges: list[CopyEdge],
         unresolved: list[str],
+        origin: str | None = None,
     ) -> None:
-        """Emit nested member->member edges below *member*, cycle-safe.
+        """Emit nested member->member edges below *member*, cycle-safe;
+        *origin*, the program the chain starts at (:meth:`_resolve_member`).
 
         *stack* holds ``(member, file)`` pairs, so ``LIBA/REC`` copying
         ``LIBB/REC`` is a chain, not a cycle.
@@ -1884,6 +1902,7 @@ class CodebaseGraphBuilder:
                 unresolved,
                 sql_include=sql_include,
                 written=written,
+                origin=origin,
             )
             if (nested, library) in seen:
                 # COPY and INCLUDE of one member: one edge, as for a program.
@@ -1911,6 +1930,7 @@ class CodebaseGraphBuilder:
                 [*stack, (nested, nested_path)],
                 copy_edges,
                 unresolved,
+                origin=origin,
             )
 
 

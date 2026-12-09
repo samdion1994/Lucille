@@ -747,7 +747,7 @@ def _add_generation_delete_edges(
             ref = gdg_reference(name)
             if ref is None or ref.generation[:1] in "+-0":
                 continue  # a relative generation names another one per run
-            if not _last_use_deletes_generation(lineage, use.job, name):
+            if _recreated_after(lineage, use, name):
                 continue  # the job makes this generation again after deleting it
             for other in (*lineage.readers, *lineage.writers):
                 if other.job != use.job and other.dataset.strip().upper() == name:
@@ -756,16 +756,20 @@ def _add_generation_delete_edges(
                         labels.append(lineage.dataset)
 
 
-def _last_use_deletes_generation(lineage: DatasetLineage, job: str, name: str) -> bool:
-    """True when *job*'s last use of the absolute generation *name* deletes
-    it (a later ``NEW,CATLG`` of the same generation makes it again)."""
-    uses = [
-        u
-        for u in (*lineage.readers, *lineage.writers)
-        if u.job == job and u.dataset.strip().upper() == name
-    ]
-    last = max(_use_position(u) for u in uses)
-    return any(u.deletes_generation for u in uses if _use_position(u) == last)
+def _recreated_after(lineage: DatasetLineage, delete: DatasetUse, name: str) -> bool:
+    """True when *delete*'s job writes the absolute generation *name* again
+    after deleting it, on every path that runs the delete (a later
+    ``NEW,CATLG`` in the same branch or outside it). A later use in another
+    branch, or a read, does not make the generation again."""
+    after = _use_position(delete)
+    return any(
+        w.job == delete.job
+        and w.dataset.strip().upper() == name
+        and not w.deletes_generation
+        and _use_position(w) > after
+        and delete.path[: len(w.path)] == w.path
+        for w in lineage.writers
+    )
 
 
 def _last_use_deletes(lineage: DatasetLineage, job: str) -> bool:

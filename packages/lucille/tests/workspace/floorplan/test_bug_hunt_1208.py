@@ -282,3 +282,19 @@ def test_a_running_server_follows_the_maps_database_when_it_moves(
     assert scan is not None
     scan.close()
     assert state.db.name == "lucille-connections.db"
+
+
+def test_agents_follow_the_maps_database_unless_db_names_one(
+    shop: Path, built: dict[str, Any], tmp_path: Path
+) -> None:
+    # review of PR 138: started on the checkout's database, serve made later
+    # agents with that path; a rebuild that removed it broke their facts.
+    from lucille.workspace.floorplan import serve
+
+    out = shop / "floorplan"
+    (out / ".cache" / "scan.db").rename(shop / "lucille-connections.db")
+    state = serve.MapServer(shop, out, None, cache=False)
+    assert state.db.name == "lucille-connections.db"
+    assert state._db_given is None
+    given = tmp_path / "other.db"
+    assert serve.MapServer(shop, out, None, db=given, cache=False)._db_given == given

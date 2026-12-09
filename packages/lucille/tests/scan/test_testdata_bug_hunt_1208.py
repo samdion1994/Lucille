@@ -145,6 +145,32 @@ def test_a_program_copying_two_books_of_one_record_shares_nothing(tmp_path) -> N
     assert "B" not in {lk.source.dataset for lk in plan.links}
 
 
+def test_a_record_named_on_the_line_after_its_level_is_the_programs_own(
+    tmp_path,
+) -> None:
+    # review of PR 138: ``01`` with TRAN-RECORD on the next line was not seen
+    # as b.cbl's own record, so a copybook it includes became its origin.
+    record = "       01  TRAN-RECORD.\n           05 F PIC X.\n"
+    (tmp_path / "S.cpy").write_text(record)
+    (tmp_path / "a.cbl").write_text("           COPY S.\n")
+    (tmp_path / "b.cbl").write_text(
+        "       01\n           TRAN-RECORD.\n           05 F PIC X.\n"
+    )
+
+    def lay(name: str, path: str) -> Layout:
+        return Layout(name, "P", path, "F", "TRAN-RECORD", 350, [])
+
+    plan = Plan(
+        layouts=[lay("A", "a.cbl"), lay("B", "b.cbl")],
+        root=tmp_path,
+        copybooks={"a.cbl": ["S.cpy"], "b.cbl": ["S.cpy"]},
+    )
+    plan.layouts.append(Layout("CARDS", "P", "a.cbl", "F", "CARD-RECORD", 150, []))
+    plan.links.append(Link(Column("A", 262, 16), Column("CARDS", 0, 16), "m"))
+    _same_record_links(plan, {(lk.source, lk.target) for lk in plan.links})
+    assert "B" not in {lk.source.dataset for lk in plan.links}
+
+
 def test_a_key_part_that_is_an_alternate_key_takes_each_value_once() -> None:
     # review of PR 138: per other-part bucket the same value went to two
     # records, which a unique alternate index refuses at staging.
@@ -160,3 +186,20 @@ def test_a_key_part_that_is_an_alternate_key_takes_each_value_once() -> None:
         "F", [1, 1], (0, 2), [["A", "x"], ["B", "x"], ["C", "y"], ["D", "y"]]
     )
     assert build_impl._draw_key_part(table, 1, pool, random.Random(1)) == 0
+
+
+def test_an_alternate_key_part_is_drawn_without_rescanning_the_pool(
+    monkeypatch: Any,
+) -> None:
+    # review of PR 138: near exhaustion each record rescanned the whole pool
+    # (11 million candidates for 10,000 rows); one sample draws them all.
+    def rescan(*_: Any) -> str:
+        raise AssertionError("once=True rescans the pool")
+
+    monkeypatch.setattr(build_impl, "_free_value", rescan)
+    rows = [[str(i % 2), ""] for i in range(10_000)]
+    table = _table("F", [1, 5], (0, 6), rows)
+    pool = [f"{i:05d}" for i in range(9_000)]
+    dropped = build_impl._draw_key_part(table, 1, pool, random.Random(3), once=True)
+    values = [row[1] for row in table.data.rows]
+    assert dropped == 1_000 and len(values) == len(set(values)) == 9_000

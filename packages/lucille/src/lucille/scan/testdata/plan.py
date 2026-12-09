@@ -859,17 +859,18 @@ def _text(plan: Plan, path: str, texts: dict[str, str | None]) -> str | None:
 
 
 def _declares_record(text: str, record: str) -> bool:
-    """Whether active (uncommented) source *text* declares ``01 record``:
-    one line at a time, so no match scans past its own line."""
-    own = re.compile(
-        r"[^*]{0,7}?[ \t]*0?1[ \t]+" + re.escape(record) + r"(?:[ \t.]|$)",
-        re.IGNORECASE,
-    )
+    """Whether active (uncommented) source *text* declares ``01 record``,
+    the name on the level's line or a later one: the words of the active
+    lines are read in order, so the check is linear in the text."""
+    wanted = record.upper()
+    previous = ""
     for line in text.splitlines():
         if line[6:7] in ("*", "/") or line.lstrip().startswith("*>"):
             continue  # a fixed-format or a ``*>`` comment
-        if own.match(line):
-            return True
+        for word in line.split("*>", 1)[0].upper().split():
+            if previous in ("01", "1") and word.rstrip(".") == wanted:
+                return True
+            previous = word
     return False
 
 

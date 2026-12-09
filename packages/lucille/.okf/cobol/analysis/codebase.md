@@ -676,3 +676,5 @@ The codebase graph is not joined to it: see "Not yet joined to JCL" above.
 entries and no division header or PROGRAM-ID is a copybook saved as `.cbl`
 and is left out of the program list. A file that is neither (garbage, a
 half-written member) still goes to the parse and is reported as an error.
+
+Under `LUCILLE_COPYBOOK_ORDER=nearest` the graph resolves COPY edges per program (`origin`, nested members too) and keys `_member_paths` by it, so it picks the namesake expansion picks.

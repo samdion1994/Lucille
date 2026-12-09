@@ -301,8 +301,13 @@ def _draw_key_part(
     *once* (the field is also an alternate index key, where two records of
     one value answer DUPKEY or are refused) each value goes to one record
     only, whatever the key's other parts hold."""
-    others = [] if once else [p for p in sorted(key_parts(table)) if p != index]
     distinct = list(dict.fromkeys(pool))
+    if once:  # one draw without replacement: no rescans of the pool
+        values = rng.sample(distinct, min(len(table.data.rows), len(distinct)))
+        # fewer values than records: the records past the last value drop
+        kept = list(zip(table.data.rows, values, strict=False))
+        return _keep_drawn(table, index, kept)
+    others = [p for p in sorted(key_parts(table)) if p != index]
     # per value of the key's other parts, the values of *index* taken so far
     taken: dict[tuple[Any, ...], set[str]] = {}
     kept: list[tuple[list[Any], str]] = []
@@ -312,6 +317,14 @@ def _draw_key_part(
         if value is not None:
             used.add(value)
             kept.append((row, value))
+    return _keep_drawn(table, index, kept)
+
+
+def _keep_drawn(
+    table: Table, index: int, kept: list[tuple[list[Any], str]]
+) -> int | None:
+    """Set field *index* of the *kept* records, drop the others; how many
+    were dropped, or None, changing nothing, when none is kept."""
     if not kept:
         return None
     dropped = len(table.data.rows) - len(kept)

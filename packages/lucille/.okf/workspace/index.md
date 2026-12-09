@@ -465,3 +465,5 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
   entries.
 * `lu testdata --mask` derives its mask key from `--seed`, so runs repeat;
   a run removes the files an earlier manifest listed that it no longer writes.
+
+`floorplan serve` gives its agents `--db` only when serve itself was given one (`_db_given`), so their facts queries follow `map_scan_db` after a rebuild moves the database.
