@@ -210,6 +210,7 @@ def test_floorplan_no_disp_fixture_end_to_end(tmp_path: Path) -> None:
     assert "cobol/PAYWR.cbl" not in by_name["PROD.PAY.MASTER"]["readers"]
     assert by_name["PROD.PAY.CODEDNEW"]["writers"] == []
     assert by_name["PROD.PAY.COPY"]["writers"] == []
+    assert "jcl/NODISP.jcl" in by_name["PROD.PAY.MISSING"]["readers"]
     assert "PROD.PAY.DUMMY" not in by_name
     assert "PROD.PAY.CTL(S1)" not in by_name
 
@@ -225,6 +226,12 @@ def test_floorplan_no_disp_fixture_end_to_end(tmp_path: Path) -> None:
     assert cells[("NODISP", "PROD.PAY.CODEDNEW")] == "CD"
     assert cells[("NODISP", "PROD.PAY.COPY")] == "CD"
     assert cells[("NODISP", "PROD.PAY.KEPT")] == "C"
+    assert ("NODISP", "PROD.PAY.MISSING") in cells
+    disp = {
+        (crud["members"][m]["name"], crud["stores"][s]["name"]): uses
+        for m, s, uses in crud["disp"]
+    }
+    assert disp[("NODISP", "PROD.PAY.MISSING")][0][:2] == ["S5.STEP", "PAYIN"]
     assert ("NODISP", "PROD.PAY.DUMMY") not in cells
     assert cells[("PAYWR", "PROD.PAY.MASTER")] == "R"
     assert cells[("PAYWR", "PROD.PAY.OUT")] == "C"

@@ -83,11 +83,15 @@ def access_type(link: ScanLink) -> str:
 
 
 def is_scratch(link: ScanLink) -> bool:
-    """True when a dataset row (JCL DD or derived ``COBOL_DATASET_*``) is bound
-    to a DD that z/OS deletes at step end (``DISP=NEW``, ``DISP=(NEW,DELETE)``,
-    or omitted DISP marked ``disp_defaulted``). False when neither ``disp`` nor
+    """True when a dataset row (JCL DD or derived ``COBOL_DATASET_*``) is
+    job-internal scratch: marked ``scratch`` by the scan (``scratch_dds``),
+    or bound to a DD that z/OS deletes at step end (``DISP=NEW``,
+    ``DISP=(NEW,DELETE)``, or omitted DISP marked ``disp_defaulted``; fallback
+    for older scan databases). False when neither ``scratch``, ``disp`` nor
     ``disp_defaulted`` is present (literal DSN, older scan database, or
     unexpanded PROC override)."""
+    if link.detail.get("scratch"):
+        return True
     disp = link.detail.get("disp")
     if not disp and not link.detail.get("disp_defaulted"):
         return False

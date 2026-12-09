@@ -262,10 +262,14 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: spelling (COPY REPLACING), PL/I include members.
 #: 17: omitted-DISP DDs become ``creates_dataset`` with ``disp_defaulted: True``,
 #: and ``DD DUMMY,DSN=...`` produces no dataset row.
-#: 18: assembler library macros found in the checkout's macro folders,
+#: 18: qualified DD overrides and concatenations on unexpanded PROC calls emit
+#: dataset rows (``step = STEP.PROCSTEP``, ``disp_inherited: True`` when no DISP).
+#: 19: job-internal scratch DDs carry ``scratch: True`` (from ``scratch_dds``),
+#: copied onto derived ``COBOL_DATASET_*`` rows.
+#: 20: assembler library macros found in the checkout's macro folders,
 #: assembler line numbers after a form feed, COBOL ``++INCLUDE`` / ``-INC``,
 #: PL/I ``EXEC SQL INCLUDE``, no COPY row inside an inactive ``>>IF``.
-EXTRACT_VERSION = 18
+EXTRACT_VERSION = 20
 
 
 def _members_tag() -> str:

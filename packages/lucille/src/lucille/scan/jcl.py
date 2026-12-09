@@ -30,11 +30,13 @@ from lucille.jcl import api as jcl_api
 from lucille.scan import defs, findings
 from lucille.scan.jcl_datasets import (
     dataset_connections,
+    dd_labels,
     heuristic_file_rows,
     symbol_text,
 )
 from lucille.scan.model import (
     ACCESSES_DATABASE,
+    CREATES_DATASET,
     DEPENDS_ON_DATASET,
     EXECUTES,
     EXTERNAL,
@@ -260,16 +262,18 @@ def _scrub_null_marks(steps: Iterable[Any]) -> None:
             dd.parameters = _scrub(dd.parameters)
 
 
-def _explode(job: jcl_api.Job, loader: _ScanLoader) -> tuple[list[Any], str | None]:
+def _explode(
+    job: jcl_api.Job, loader: _ScanLoader
+) -> tuple[list[Any], jcl_api.Job | None, str | None]:
     try:
         exploded = jcl_api.explode_job(job, loader, system_provider=_KEEP_SYMBOLS)
     except Exception as exc:  # reported as a warning on the file
-        return [], f"PROC expansion failed: {type(exc).__name__}: {exc}"
+        return [], None, f"PROC expansion failed: {type(exc).__name__}: {exc}"
     # the JOBLIB names with the job's SET symbols in, as the steps' DDs have
     job.joblib_dds = exploded.joblib_dds
     steps = list(jcl_api.iter_execution_steps(exploded.steps))
     _scrub_null_marks(s for s in steps if s.is_exploded)
-    return steps, None
+    return steps, exploded, None
 
 
 def _launched(step: Any) -> Iterable[tuple[str, str, dict[str, Any]]]:
@@ -516,6 +520,59 @@ def _steps_before(
     return coded
 
 
+def _scratch_keys(job: jcl_api.Job) -> set[tuple[str, str, str]]:
+    """``(step, ddname, dsn)`` of every DD in *job* that ``scratch_dds`` deems
+    job-internal scratch, labelled the same way as ``dataset_connections``."""
+    scratch_ids = {id(dd) for dd in jcl_api.scratch_dds(job)}
+    if not scratch_ids:
+        return set()
+    return {
+        (eff_step, ddname.upper(), dsn)
+        for step in jcl_api.iter_execution_steps(job.steps)
+        for dd, eff_step, ddname, dsn in dd_labels(step, step.name or "")
+        if id(dd) in scratch_ids
+    }
+
+
+def _all_scratch_keys(
+    job: jcl_api.Job, exploded: jcl_api.Job | None, origins: Mapping[str, str]
+) -> set[tuple[str, str, str]]:
+    keys = _scratch_keys(exploded or job)
+    if exploded is None:
+        return keys
+    missing = {
+        s.name or ""
+        for s in jcl_api.iter_execution_steps(job.steps)
+        if s.procedure and origins.get(s.procedure.upper()) == "missing"
+    }
+    if missing:
+        keys |= {k for k in _scratch_keys(job) if k[0].split(".")[0] in missing}
+    return keys
+
+
+def _mark_scratch(
+    connections: Sequence[Connection],
+    job: jcl_api.Job,
+    exploded: jcl_api.Job | None,
+    origins: Mapping[str, str],
+) -> None:
+    """Mark every job dataset row whose DD ``scratch_dds`` deems job-internal
+    scratch with ``detail["scratch"] = True``."""
+    keys = _all_scratch_keys(job, exploded, origins)
+    if not keys:
+        return
+    for conn in connections:
+        if conn.type not in (CREATES_DATASET, DEPENDS_ON_DATASET):
+            continue
+        key = (
+            str(conn.detail.get("step") or ""),
+            str(conn.detail.get("ddname") or "").upper(),
+            conn.target_name,
+        )
+        if key in keys:
+            conn.detail["scratch"] = True
+
+
 def _joblib_rows(job: jcl_api.Job, name: str) -> list[Connection]:
     """The JOBLIB concatenation's datasets: the job's load libraries, coded
     before its first step and so in none."""
@@ -537,7 +594,7 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     out.lint = found
     inline = {p.name.upper() for p in job.procedures if p.name}
     loader = _ScanLoader(job.procedures, procs)
-    expanded, failure = _explode(job, loader)
+    expanded, exploded_job, failure = _explode(job, loader)
     out.warning = failure or _skipped_warning(skipped)
     calls: dict[str, tuple[str, int | None]] = {}
     out.connections.extend(_joblib_rows(job, name))
@@ -557,6 +614,7 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     out.connections.extend(
         _unexpanded_overrides(job, name, loader.origins, failure is not None)
     )
+    _mark_scratch(out.connections, job, exploded_job, loader.origins)
     out.connections.extend(heuristic_file_rows(job.steps, name, "job"))
     steps = jcl_api.iter_execution_steps(job.steps)
     _instream_csd(steps, name, split_source_lines(text), out)
@@ -684,7 +742,7 @@ def extract_proc(
         enable_external_procs=False,
     )
     loader = _ScanLoader([procedure], procs)
-    expanded, out.warning = _explode(wrapper, loader)
+    expanded, _, out.warning = _explode(wrapper, loader)
     if out.warning:
         expanded = [s for s in raw.values() if not s.procedure]
     out.warning = out.warning or _skipped_warning(skipped)

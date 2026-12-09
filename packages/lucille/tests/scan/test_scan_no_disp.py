@@ -130,14 +130,16 @@ def test_unexpanded_proc_override_does_not_default_to_create() -> None:
     rows = jcl_datasets.dataset_connections(step, "NODISP", "job", None, {"step": "S5"})
     by_dd = {r.detail["ddname"]: r for r in rows}
 
-    # Inherited DISP is unknown -> keep depends_on_dataset, no disp_defaulted
+    # Inherited DISP is unknown -> keep depends_on_dataset + disp_inherited, no disp_defaulted
     assert by_dd["PAYIN"].type == "depends_on_dataset"
     assert by_dd["PAYIN"].detail["disp"] is None
+    assert by_dd["PAYIN"].detail.get("disp_inherited") is True
     assert "disp_defaulted" not in by_dd["PAYIN"].detail
 
     # Explicit DISP on an unexpanded PROC override still follows coded DISP
     assert by_dd["PAYOUT"].type == "creates_dataset"
     assert "disp_defaulted" not in by_dd["PAYOUT"].detail
+    assert "disp_inherited" not in by_dd["PAYOUT"].detail
 
 
 def test_expanded_proc_inherits_disp_and_standalone_proc_defaults(

@@ -4,12 +4,15 @@ handoffs) puts the jobs in.
 
 How a step uses a dataset (its *role*):
 
-* ``creates``: a DD with DISP NEW or MOD;
+* ``creates``: a DD with DISP NEW or MOD (unless scratch);
 * ``writes``: the step's program (or a program it CALLs) opens the DD for
-  OUTPUT or EXTEND, or an IDCAMS step's in-stream ``REPRO ... OUTFILE(dd)``
-  loads it;
+  OUTPUT or EXTEND, a utility's output DD (``written_by``) is written whatever
+  its DISP (on a non-create row), or an IDCAMS step's in-stream
+  ``REPRO ... OUTFILE(dd)`` loads it;
 * ``updates``: the program opens it I-O (a VSAM master updated in place);
-* ``reads``: anything else.
+* ``deletes``: a DD deleting an existing dataset (``DISP=(MOD,DELETE)``);
+* ``reads``: anything else. A scratch DD (``scratch`` or #137's effective-DISP
+  rule, via ``scan_data.is_scratch``) has no role and makes no handoff.
 
 A dataset one job creates or writes and another reads or updates is a
 *handoff*, except when the reader only reads back what it made itself: a GDG
@@ -28,7 +31,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.jcl.api import effective_disposition, gdg_reference, parse_disposition
-from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
+from lucille.workspace.floorplan.scan_data import (
+    ScanData,
+    ScanFile,
+    ScanLink,
+    is_scratch,
+)
 from lucille.workspace.floorplan.schedules import ScheduledChain
 
 _MEMBER = re.compile(r"\([A-Z0-9@#$]{1,8}\)$")
@@ -231,13 +239,20 @@ def _disp(row: ScanLink) -> tuple[str, str]:
 
 
 def _role(row: ScanLink) -> str | None:
-    """creates / deletes / reads from the DD's DISP; None for a work file
-    created and deleted in one step. A file read and then deleted
-    (OLD/SHR,DELETE) is read: the delete is the step's action."""
+    """creates / writes / deletes / reads from the DD's DISP and ``written_by``;
+    None for a scratch DD (``scratch`` or #137's DISP rule, via
+    ``scan_data.is_scratch``). A utility's output DD (``written_by``) is
+    written whatever its DISP (``writes`` on SHR/OLD, keeping ``creates`` on
+    NEW/MOD). A file read and then deleted (OLD/SHR,DELETE) is read: the delete
+    is the step's action."""
+    if is_scratch(row):
+        return None
     status, normal = _disp(row)
-    if normal == "DELETE" and status in ("NEW", "MOD"):
-        return None if status == "NEW" else "deletes"
-    return "creates" if row.type == "creates_dataset" else "reads"
+    if normal == "DELETE" and status == "MOD":
+        return "deletes"
+    if row.type == "creates_dataset":
+        return "creates"
+    return "writes" if row.detail.get("written_by") else "reads"
 
 
 def build_batch(scan: ScanData, root: Path) -> BatchModel:
