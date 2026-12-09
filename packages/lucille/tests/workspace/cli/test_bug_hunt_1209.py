@@ -570,3 +570,24 @@ def test_a_link_out_glob_matches_by_its_own_rules_is_refused(tmp_path: Path) -> 
         pytest.skip("no such link here")
     with pytest.raises(ToolError, match="leads outside the workspace root"):
         _tools(root).run_command(["cobol", "lint", "--glob", "?.cbl"])
+
+
+def test_a_recursive_walk_listing_hits_the_deadline_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (twelfth reply): the ``**`` walk read a whole
+    folder before its first deadline check; ``**/*.none`` over one large
+    folder of files is now bounded while it is read."""
+    import itertools
+    import time
+
+    from lucille.workspace.agent.tools import commands
+
+    for n in range(100):
+        (tmp_path / f"F{n}.txt").write_text("")
+    clock = itertools.count()
+    monkeypatch.setattr(commands, "_GLOB_SECONDS", 50.0)
+    monkeypatch.setattr(time, "monotonic", lambda: float(next(clock)))
+    monkeypatch.setattr(commands, "_matches", lambda *a: iter(()))  # walk only
+    with pytest.raises(ToolError, match="seconds to check"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "**/*.none"])

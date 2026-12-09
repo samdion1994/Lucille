@@ -685,3 +685,5 @@ CodeRabbit on PR 140, ninth reply (2026-12-09): the parts after `**` are followe
 CodeRabbit on PR 140, tenth reply (2026-12-09): the check no longer runs glob; it matches the last part itself in the folders the walk reached (`_matches`: fnmatch with letter case ignored, a superset of glob; hidden names only for a dotted part; a literal last part checked with lexists), with the deadline checked at every entry read, so one large folder with no match is bounded too.
 
 CodeRabbit on PR 140, eleventh reply (2026-12-09): `_glob_match` matches as glob does (fnmatch) or with letter case ignored, so never fewer names than glob (lowercasing alone missed `İ.cbl` for `?.cbl`); folder wildcard listings check the deadline at every entry too.
+
+CodeRabbit on PR 140, twelfth reply (2026-12-09): the `**` walk (`_walk_tree`) reads folders with its own scandir stack, the deadline checked at each entry, instead of os.walk (which reads a whole folder before yielding it).

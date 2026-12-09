@@ -614,13 +614,23 @@ def _glob_match(name: str, part: str) -> bool:
 
 
 def _walk_tree(base: Path, budget: _Budget) -> list[Path]:
-    """Every folder ``**`` passes under *base* (hidden ones left out), each
-    counted."""
+    """Every folder ``**`` passes under *base* (hidden ones left out, links
+    followed as ``glob`` follows them), each counted, the deadline checked
+    at each entry read."""
     found: list[Path] = []
-    for folder, dirs, _files in os.walk(base, followlinks=True):
-        dirs[:] = [name for name in dirs if not name.startswith(".")]
+    stack = [base]
+    while stack:
+        folder = stack.pop()
         budget.count()
-        found.append(Path(folder))
+        found.append(folder)
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    _check_deadline(budget.pattern, budget.deadline)
+                    if not entry.name.startswith(".") and entry.is_dir():
+                        stack.append(folder / entry.name)
+        except OSError:
+            logger.debug("cannot list %s", folder, exc_info=True)
     return found
 
 
