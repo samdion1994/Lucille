@@ -677,3 +677,5 @@ CodeRabbit on PR 140, fifth review (2026-12-09): every wildcard pattern is walke
 CodeRabbit on PR 140, sixth reply (2026-12-09): when a part after the literal start names a hidden folder (`*/.hidden/**`), the walk takes every hidden folder, so it always lists at least what glob lists.
 
 CodeRabbit on PR 140, seventh reply (2026-12-09): adjacent `**` parts are checked as one (`_one_recursive_part`), and a pattern with two separate `**` parts is refused, since each one multiplies the folders glob scans past what the walk counts.
+
+CodeRabbit on PR 140, eighth review (2026-12-09): the glob walk follows the pattern part by part as glob does (a wildcard part lists only matching folders, a literal part goes straight to its folder, `**` walks the tree below without hidden folders), so unrelated folders no longer count; any pattern with two `**` parts is refused (adjacent too), so the command never expands one the check did not count.

@@ -465,14 +465,13 @@ def _check_glob(pattern: str, root: Path, deadline: float) -> None:
     folders the expansion lists are walked first, against *deadline* and
     :data:`_GLOB_WALK`, so a pattern matching nothing is bounded too.
     Repeated ``**`` parts are refused: each one multiplies the folders
-    ``glob`` scans, beyond what the walk counts (adjacent ones, which
-    match what one does, are checked as one)."""
+    ``glob`` scans, beyond what the walk counts."""
     import glob
 
     try:
-        checked = _one_recursive_part(pattern)
-        _check_walk(checked, root, deadline)
-        found = glob.iglob(checked, root_dir=root, recursive=True)
+        _one_recursive_part(pattern)
+        _check_walk(pattern, root, deadline)
+        found = glob.iglob(pattern, root_dir=root, recursive=True)
         for count, match in enumerate(root / name for name in found):
             _check_deadline(pattern, deadline)
             if count >= _GLOB_CHECKS:
@@ -490,18 +489,14 @@ def _check_glob(pattern: str, root: Path, deadline: float) -> None:
         logger.debug("cannot expand %r", pattern, exc_info=True)
 
 
-def _one_recursive_part(pattern: str) -> str:
-    """*pattern* with adjacent ``**`` parts as one (``**/**/x`` matches what
-    ``**/x`` does); refused when two ``**`` parts are still left."""
-    parts: list[str] = []
-    for part in Path(pattern).parts:
-        if not (part == "**" and parts and parts[-1] == "**"):
-            parts.append(part)
-    if parts.count("**") > 1:
+def _one_recursive_part(pattern: str) -> None:
+    """Refuse *pattern* when it has more than one ``**`` part: each one
+    multiplies the folders ``glob`` scans, in the check and in the command,
+    past what the walk counts (``**/**/x`` included)."""
+    if Path(pattern).parts.count("**") > 1:
         raise ToolError(
             f"{pattern!r} has more than one `**`; use one recursive part per pattern"
         )
-    return str(Path(*parts)) if parts else pattern
 
 
 def _check_deadline(pattern: str, deadline: float) -> None:
@@ -514,16 +509,35 @@ def _check_deadline(pattern: str, deadline: float) -> None:
         )
 
 
+class _Budget:
+    """The folders a pattern's check has listed, against :data:`_GLOB_WALK`
+    and the command's deadline."""
+
+    def __init__(self, pattern: str, deadline: float) -> None:
+        self.pattern = pattern
+        self.deadline = deadline
+        self.seen = 0
+
+    def count(self) -> None:
+        self.seen += 1
+        _check_deadline(self.pattern, self.deadline)
+        if self.seen > _GLOB_WALK:
+            raise ToolError(
+                f"{self.pattern!r} leads through more than {_GLOB_WALK} folders; "
+                "narrow the pattern"
+            )
+
+
 def _check_walk(pattern: str, root: Path, deadline: float) -> None:
     """Refuse *pattern* when expanding it would list more than
     :data:`_GLOB_WALK` folders (links followed, as ``glob`` follows them) or
     take past *deadline*, counted before any match is waited for. The walk
-    goes as deep as the pattern's parts reach (any depth under ``**``).
-    Hidden folders below the pattern's literal start are left out, as
-    ``glob``'s wildcards leave them out, unless a part after it names a
-    hidden folder; the walk then takes every hidden folder, so it always
-    lists at least the folders the expansion lists."""
-    # the walk starts at the pattern's folders before its first wildcard
+    follows the pattern part by part as ``glob`` does: a wildcard part lists
+    only the folders it matches (hidden ones only when the part starts with
+    a dot), a literal part goes straight to its folder, and ``**`` walks the
+    whole tree below, hidden folders left out as ``glob``'s ``**`` leaves
+    them out. The last part names files: its folders are listed, not
+    entered."""
     parts = Path(pattern).parts
     literal: list[str] = []
     for part in parts:
@@ -531,25 +545,44 @@ def _check_walk(pattern: str, root: Path, deadline: float) -> None:
             break
         literal.append(part)
     rest = parts[len(literal) :]
-    depth = None if "**" in rest else len(rest) - 1  # ** is a whole part
-    # a part naming a hidden folder (`*/.hidden/**`) makes glob enter hidden
-    # folders: walk them all then, so the walk still covers what glob lists
-    hidden = any(part.startswith(".") for part in rest)
-    base = root.joinpath(*literal)  # an absolute pattern keeps its own start
-    seen = 0
-    for folder, dirs, _files in os.walk(base, followlinks=True):
-        below = len(Path(folder).relative_to(base).parts)
-        keep = depth is None or below < depth
-        dirs[:] = [
-            name for name in dirs if keep and (hidden or not name.startswith("."))
-        ]
-        seen += 1
-        _check_deadline(pattern, deadline)
-        if seen > _GLOB_WALK:
-            raise ToolError(
-                f"{pattern!r} leads through more than {_GLOB_WALK} folders; "
-                "narrow the pattern"
-            )
+    budget = _Budget(pattern, deadline)
+    folders = [root.joinpath(*literal)]  # an absolute pattern keeps its start
+    for part in rest[:-1]:
+        if part == "**":
+            for folder in folders:
+                _walk_tree(folder, budget)
+            return
+        folders = [child for f in folders for child in _matching(f, part, budget)]
+    for _folder in folders:
+        budget.count()  # glob lists each to match the last part
+
+
+def _matching(folder: Path, part: str, budget: _Budget) -> list[Path]:
+    """The folders under *folder* that the pattern part *part* names."""
+    import fnmatch
+
+    if not any(ch in part for ch in "*?["):
+        child = folder / part
+        return [child] if child.is_dir() else []
+    budget.count()
+    try:
+        with os.scandir(folder) as entries:
+            names = [e.name for e in entries if e.is_dir()]
+    except OSError:
+        return []
+    hidden = part.startswith(".")
+    return [
+        folder / name
+        for name in names
+        if (hidden or not name.startswith(".")) and fnmatch.fnmatch(name, part)
+    ]
+
+
+def _walk_tree(base: Path, budget: _Budget) -> None:
+    """Count every folder ``**`` passes under *base* (hidden ones left out)."""
+    for _folder, dirs, _files in os.walk(base, followlinks=True):
+        dirs[:] = [name for name in dirs if not name.startswith(".")]
+        budget.count()
 
 
 class CommandTools(MaintenanceTools):
