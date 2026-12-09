@@ -143,3 +143,5 @@ jobs that use that same generation, and no others.
 Lineage: a job that deletes an absolute generation and makes it again later (`_last_use_deletes_generation`) is not ordered after that generation's readers; a terminal delete still is.
 
 An IDCAMS command use carries its step's branch path (taken from the step's lifecycle events), and a utility output DD whose normal disposition is DELETE stays a delete rather than becoming a write.
+
+Lineage reads each step's IF/COND branch path from `dataset_lifecycle.step_paths(job)` for its IDCAMS command uses, so a DEFINE in a step with only SYSIN and SYSPRINT keeps its branch.

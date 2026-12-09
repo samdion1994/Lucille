@@ -113,3 +113,5 @@ removed before it looks. `program_profiles/idcams.py` keeps each control-card us
 dataset apart, and PRINT / VERIFY INFILE/INDATASET are reads.
 
 `utility_outputs` blanks quoted literals and comments in one pass (`_LITERAL_OR_COMMENT`), so `HEADER('/*')` opens no comment and the statements after it still count.
+
+`step_paths(job)` gives every step's IF/COND branch path by execution position, the same path its events carry, also for a step that records no event.

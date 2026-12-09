@@ -52,6 +52,7 @@ from .dataset_lifecycle import (
     _on_one_path,
     _Path,
     analyze_dataset_lifecycle,
+    step_paths,
 )
 from .disposition import disposition_role as _role
 from .errors import JCLParseError
@@ -340,8 +341,6 @@ class _StepOrders:
 def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> None:
     orders = _StepOrders.of_job(job)
     outputs = _utility_outputs(job)
-    #: each step's IF / COND branch path, for its IDCAMS command uses
-    paths: dict[int, tuple[tuple[int, bool], ...]] = {}
     for dsn, events in analyze_dataset_lifecycle(job).items():
         if dsn.startswith("&&"):
             continue
@@ -363,7 +362,6 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
             clears = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
             # deleting one generation (G(-2), G.G0001V00) leaves the GDG
             deletes = clears and not _names_generation(dsn)
-            paths.setdefault(step_order, evt.path)
             if role == "read" and not clears:
                 # A sort's SORTOUT, IEBGENER's SYSUT2 coded SHR / OLD load
                 # an existing dataset: a write, whatever DISP says (one it
@@ -387,7 +385,9 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 lineage.writers.append(use)
             else:
                 lineage.readers.append(use)
-    _record_idcams_uses(job_id, job, datasets, paths)
+    # each step's IF / COND branch path, for its IDCAMS command uses: known
+    # also for a step with no dataset DD (only SYSIN and SYSPRINT)
+    _record_idcams_uses(job_id, job, datasets, step_paths(job))
 
 
 def _utility_outputs(job: Job) -> set[tuple[int, str]]:

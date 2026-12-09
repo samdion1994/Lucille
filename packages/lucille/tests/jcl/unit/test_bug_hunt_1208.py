@@ -260,6 +260,21 @@ def test_an_idcams_write_in_then_does_not_satisfy_a_read_in_else() -> None:
     assert ("B", "A") in _edges(_lineage(A=a, B=_MAKER.format(dsn="APP.DATA")))
 
 
+def test_an_idcams_define_in_then_with_only_sysin_keeps_its_branch() -> None:
+    # review of PR 138: a step with no dataset DD recorded no branch path,
+    # so DEFINE in THEN still looked unconditional to a read in ELSE.
+    a = (
+        "//A JOB 1\n//CHK EXEC PGM=CHK\n"
+        "//IF1 IF (CHK.RC = 0) THEN\n"
+        "//S1 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+        "//SYSIN DD *\n  DEFINE CLUSTER (NAME(APP.DATA) INDEXED)\n/*\n"
+        "//    ELSE\n"
+        "//S2 EXEC PGM=R\n//IN DD DSN=APP.DATA,DISP=SHR\n"
+        "//    ENDIF\n"
+    )
+    assert ("B", "A") in _edges(_lineage(A=a, B=_MAKER.format(dsn="APP.DATA")))
+
+
 def test_a_utility_output_coded_delete_on_a_generation_follows_its_reader() -> None:
     # review of PR 138: IEBGENER SYSUT2 DISP=(OLD,DELETE) on one generation
     # became a writer, so the delete ran before the generation's reader.

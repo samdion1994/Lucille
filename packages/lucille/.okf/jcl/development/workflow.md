@@ -176,3 +176,5 @@ one generation, and a quoted `TO()` in ICETOOL report text. The DISP validator
 tests expect an error for a four-part DISP.
 
 It also pins one-pass literal and comment handling and a delete-then-recreate of one generation in one job. It pins an IDCAMS write in THEN against a read in ELSE, and IEBGENER SYSUT2 `(OLD,DELETE)` on one generation.
+
+`tests/jcl/unit/test_bug_hunt_1208.py` also pins an IDCAMS DEFINE in THEN with only SYSIN against a read in ELSE.
