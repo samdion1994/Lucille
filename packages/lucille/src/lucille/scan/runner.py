@@ -251,10 +251,12 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: file extension, free-format COPY, unused fields and paragraphs leave out
 #: USING parameters and THRU range ends, copybook fields by their own
 #: spelling (COPY REPLACING), PL/I include members.
-#: 17: assembler library macros found in the checkout's macro folders,
+#: 17: omitted-DISP DDs become ``creates_dataset`` with ``disp_defaulted: True``,
+#: and ``DD DUMMY,DSN=...`` produces no dataset row.
+#: 18: assembler library macros found in the checkout's macro folders,
 #: assembler line numbers after a form feed, COBOL ``++INCLUDE`` / ``-INC``,
 #: PL/I ``EXEC SQL INCLUDE``, no COPY row inside an inactive ``>>IF``.
-EXTRACT_VERSION = 17
+EXTRACT_VERSION = 18
 
 
 def _members_tag() -> str:

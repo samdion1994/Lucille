@@ -1,9 +1,10 @@
 """The dataset rows of JCL steps: what each DD statement's dataset is to the
-step (``creates_dataset`` / ``depends_on_dataset`` by DISP, with
-``written_by`` in the detail of a DD a utility writes whatever its DISP,
-rows for the datasets an IDCAMS step names only in its control cards,
-``reads_file`` for a control-card DD), and the LandParty backend's DD dataset-name
-heuristic (``creates_file`` / ``accesses_file``)."""
+step (``creates_dataset`` / ``depends_on_dataset`` by DISP -- no DISP is NEW,
+z/OS's default, marked ``disp_defaulted``, with ``written_by`` in the detail of
+a DD a utility writes whatever its DISP, rows for the datasets an IDCAMS step
+names only in its control cards, ``reads_file`` for a control-card DD), and the
+LandParty backend's DD dataset-name heuristic (``creates_file`` /
+``accesses_file``)."""
 
 from __future__ import annotations
 
@@ -38,10 +39,7 @@ def symbol_text(value: str) -> str:
 
 
 def _is_output(disposition: object) -> bool:
-    status = jcl_api.parse_disposition(disposition).status
-    return status in jcl_api.WRITE_STATUSES or (
-        isinstance(disposition, list) and not status
-    )
+    return jcl_api.effective_disposition(disposition).status in jcl_api.WRITE_STATUSES
 
 
 def _disp_text(disposition: object) -> str | None:
@@ -181,9 +179,13 @@ def iehprogm_named_rows(
 
 
 def _names_no_dataset(dd: Any, dsn: str) -> bool:
-    return (
-        not dsn or dsn == "NULLFILE" or dsn.startswith("*.") or "DUMMY" in dd.parameters
-    )
+    return not dsn or dsn == "NULLFILE" or dsn.startswith("*.") or bool(dd.is_dummy)
+
+
+def _disp_inherited(step: Any) -> bool:
+    """True for an EXEC PROC step that did not expand: its DD overrides inherit
+    the PROC DD's DISP rather than defaulting to NEW."""
+    return bool(getattr(step, "procedure", None)) and not getattr(step, "program", None)
 
 
 def dataset_connections(
@@ -191,10 +193,13 @@ def dataset_connections(
 ) -> list[Connection]:
     """``creates_dataset`` / ``depends_on_dataset`` for each DD of *step* that
     names a dataset (SYSOUT, DUMMY, in-stream data and back references name
-    none). *line* overrides the DD's own line (for expanded PROC steps)."""
+    none). No DISP is NEW (z/OS's default), marked ``disp_defaulted``, unless
+    *step* is an unexpanded EXEC PROC whose DD overrides inherit the PROC DD's
+    DISP. *line* overrides the DD's own line (for expanded PROC steps)."""
     rows = []
     previous = ""
     written = utility_output_dds(step)
+    inherited = _disp_inherited(step)
     for dd in step.dd_statements:
         ddname = dd.name or previous
         previous = ddname
@@ -206,6 +211,8 @@ def dataset_connections(
             "ddname": ddname,
             "disp": _disp_text(dd.disposition),
         }
+        if not dd.disposition and not inherited:
+            detail["disp_defaulted"] = True
         if dsn.startswith("&&"):
             detail["temporary"] = True
         else:
@@ -217,7 +224,11 @@ def dataset_connections(
             detail["coded_dataset_name"] = dd.coded_dataset_name
         if ddname.upper() in written:
             detail["written_by"] = written[ddname.upper()]
-        kind = CREATES_DATASET if _is_output(dd.disposition) else DEPENDS_ON_DATASET
+        kind = (
+            CREATES_DATASET
+            if not (inherited and not dd.disposition) and _is_output(dd.disposition)
+            else DEPENDS_ON_DATASET
+        )
         at = line if line is not None else dd.line_number or None
         rows.append(
             Connection(

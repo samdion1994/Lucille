@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from lucille.jcl.api import gdg_reference, parse_disposition
+from lucille.jcl.api import effective_disposition, gdg_reference, parse_disposition
 from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
 from lucille.workspace.floorplan.schedules import ScheduledChain
 
@@ -217,9 +217,16 @@ def _library(name: str) -> bool:
 
 
 def _disp(row: ScanLink) -> tuple[str, str]:
-    """(status, normal disposition) of the DD's DISP; an omitted status is
-    NEW."""
-    parsed = parse_disposition(str(row.detail.get("disp") or "").strip())
+    """(status, normal disposition) of the DD's DISP; uses the effective
+    disposition when ``disp`` or ``disp_defaulted`` is present so coded
+    ``DISP=NEW`` and omitted DISP resolve to ``(NEW, DELETE)``."""
+    raw = str(row.detail.get("disp") or "").strip()
+    if raw or row.detail.get("disp_defaulted"):
+        eff = effective_disposition(
+            raw or None, temporary=bool(row.detail.get("temporary"))
+        )
+        return eff.status, eff.normal
+    parsed = parse_disposition(raw)
     return parsed.status, parsed.normal
 
 

@@ -152,6 +152,9 @@ def _lookup(
                 detail["gdg_base"] = ds.detail["gdg_base"]
             if "generation" in ds.detail:
                 detail["generation"] = ds.detail["generation"]
+            for key in ("disp", "disp_defaulted"):
+                if ds.detail.get(key):
+                    detail[key] = ds.detail[key]
             confidence = 0.6 if "call_path" in extra else 0.75
             out.append(_row(row, kind, ds.target_name, confidence, detail))
     return out
