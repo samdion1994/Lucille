@@ -305,8 +305,8 @@ def _draw_key_part(
     if once:  # one draw without replacement: no rescans of the pool
         values = rng.sample(distinct, min(len(table.data.rows), len(distinct)))
         # fewer values than records: the records past the last value drop
-        kept = list(zip(table.data.rows, values, strict=False))
-        return _keep_drawn(table, index, kept)
+        drawn = list(zip(table.data.rows, values, strict=False))
+        return _keep_drawn(table, index, drawn)
     others = [p for p in sorted(key_parts(table)) if p != index]
     # per value of the key's other parts, the values of *index* taken so far
     taken: dict[tuple[Any, ...], set[str]] = {}

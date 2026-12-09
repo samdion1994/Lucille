@@ -757,4 +757,4 @@ what a launcher step runs).
   program whose copybooks hold two such 01s, one in an inactive branch
   say, shares with nobody).
 
-`lu testdata`: `_declares_record` reads active source word by word, so `01` with the name on the next line is the program's own record; an alternate-key part (`_draw_key_part(once=True)`) is drawn in one sample without replacement, records past the last value dropped.
+`lu testdata`: `_declares_record` reads active source word by word, so `01` with the name on the next line is the program's own record; an alternate-key part (`_draw_key_part(once=True)`) is drawn in one sample without replacement, records past the last value dropped (one `zip`, non-strict).
