@@ -108,14 +108,19 @@ def default_db(root: str | Path, *, migrate: bool = True) -> Path:
         return new
     if not migrate:
         return old
+    moved: list[tuple[Path, Path]] = []
     try:
         ensure_dir(root)
         for suffix in _SIDECARS:
             side = Path(f"{old}{suffix}")
             if side.is_file() and not side.is_symlink():
                 os.replace(side, f"{new}{suffix}")
+                moved.append((side, Path(f"{new}{suffix}")))
         os.replace(old, new)
     except OSError as exc:
+        # SQLite needs a journal or WAL beside its database: put back the
+        # ones already moved before reading the old one where it is
+        _put_back(moved)
         print(
             f"lucille: could not move {old} to {new} ({exc}); reading it where it is",
             file=sys.stderr,
@@ -123,6 +128,14 @@ def default_db(root: str | Path, *, migrate: bool = True) -> Path:
         return old if old.is_file() else new
     print(f"lucille: moved {old} to {new}", file=sys.stderr)
     return new
+
+
+def _put_back(moved: list[tuple[Path, Path]]) -> None:
+    for source, target in reversed(moved):
+        try:
+            os.replace(target, source)
+        except OSError as exc:
+            print(f"lucille: could not put {target} back: {exc}", file=sys.stderr)
 
 
 def floorplan_dir(root: str | Path, *, migrate: bool = True) -> Path:
@@ -163,13 +176,15 @@ def _is_old_map(folder: Path) -> bool:
     return head == [FLOORPLAN_MARK]
 
 
-def note_old_output(old: str | Path, new: str | Path, prog: str) -> None:
+def note_old_output(
+    old: str | Path, new: str | Path, prog: str, also: str = ""
+) -> None:
     """Say on stderr that *old*, where an older version wrote this command's
-    output by default, is left as it is now that it goes to *new* (once: not
-    when *new* already exists)."""
-    if Path(old).is_dir() and not Path(new).exists():
+    output by default, is left as it is now that it goes to *new* (each run
+    while *old* is there; *also*: a sentence more on what still names it)."""
+    if Path(old).is_dir():
         print(
             f"{prog}: note: the output now goes to {new}; {old}, written by an "
-            "older version, is left as it is (delete it when done with it)",
+            f"older version, is left as it is (delete it when done with it){also}",
             file=sys.stderr,
         )

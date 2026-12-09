@@ -32,7 +32,10 @@ written. The command prints a short summary: files by kind, the mode
 `incremental (N reused, N extracted, N deleted)`), connections by
 resolution and by type, how many connections chose among several files
 of one name (and how many of those were ties), the failed files, the
-database path.
+database path. Without `--db` the database is `./.lucille/lucille-connections.db`
+(`lucille.core.workdir.default_db`: an older version's `./lucille-connections.db`
+is moved in first); `scan_repository` makes a `.lucille/` parent and its
+`.gitignore` (`workdir.ensure_dir`), also when `lu mock` made the folder first.
 
 `lucille.scan` sits between `mock` and `cobol` in the layers
 (`cli > mcp > mock > scan > cobol > (jcl | pl1 | asm | defs) > core` in

@@ -392,7 +392,8 @@ def test_up_to_date_invalidates_on_deleted_artifacts_and_config_without_suites(
     tmp_path: Path,
 ) -> None:
     root = _make_checkout(tmp_path)
-    db = root / ".lucille" / "lucille-connections.db"
+    # outside the artifact folder this test deletes
+    db = tmp_path / "scan.db"
 
     # With no .cut suites present, deleting a recorded .run.json or .lucille/
     # directory must still invalidate _up_to_date().
@@ -410,6 +411,7 @@ def test_up_to_date_invalidates_on_deleted_artifacts_and_config_without_suites(
     assert map_cli._up_to_date(db, root) is True
 
     shutil.rmtree(art_dir)
+    assert db.is_file()
     assert map_cli._up_to_date(db, root) is False
 
     # Deleting a previously present lucille.toml (with no .cut suites)

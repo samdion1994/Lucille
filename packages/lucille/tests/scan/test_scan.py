@@ -719,6 +719,15 @@ def test_cli_moves_an_old_root_database_into_dot_lucille(
     assert "lucille-connections.db" in (repo / ".lucille" / ".gitignore").read_text()
 
 
+def test_cli_writes_the_gitignore_into_a_dot_lucille_mock_made(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".lucille").mkdir()  # lu mock's reports came first
+    monkeypatch.chdir(repo)
+    assert main(["--no-progress"]) == 0
+    assert "lucille-connections.db" in (repo / ".lucille" / ".gitignore").read_text()
+
+
 def test_cli_reports_failed_files(
     repo: Path,
     tmp_path: Path,

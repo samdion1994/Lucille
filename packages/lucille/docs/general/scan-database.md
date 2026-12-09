@@ -11,6 +11,8 @@ lu scan .
 sqlite3 .lucille/lucille-connections.db ".tables"
 ```
 
+Open the file `lu scan` names on its `database:` line. That is `.lucille/lucille-connections.db` unless `--db` names another, or an older version's `./lucille-connections.db` could not be moved into `.lucille/` (the scan then says so and writes that one).
+
 - **Incremental updates:** `lu scan . --incremental` reuses extracted data for unchanged files and only reparses modified or new files.
 - **Atomic writes:** The database is built in a temporary file beside the target and renamed over it only when complete.
 - **Schema version:** Stored in `PRAGMA user_version` (currently `8`).

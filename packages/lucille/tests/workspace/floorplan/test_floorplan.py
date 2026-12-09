@@ -248,6 +248,24 @@ def test_build_moves_an_old_map_folder_into_dot_lucille(
     assert (repo / ".lucille" / "floorplan" / "graph.json").is_file()
 
 
+def test_a_map_finds_the_checkout_database_in_either_layout(tmp_path: Path) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    new_map, old_map = tmp_path / ".lucille" / "floorplan", tmp_path / "floorplan"
+    new_map.mkdir(parents=True)
+    old_map.mkdir()
+    old_db = tmp_path / "lucille-connections.db"
+    old_db.write_bytes(b"")
+    assert map_scan_db(new_map) == old_db  # map moved, database not yet
+    new_db = tmp_path / ".lucille" / "lucille-connections.db"
+    old_db.rename(new_db)
+    assert map_scan_db(old_map) == new_db  # database moved, map not yet
+    assert map_scan_db(new_map) == new_db
+    (new_map / ".cache").mkdir()
+    (new_map / ".cache" / "scan.db").write_bytes(b"")
+    assert map_scan_db(new_map) == new_map / ".cache" / "scan.db"
+
+
 def test_command_with_progress_and_db(
     repo: Path, db: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -66,6 +66,24 @@ def test_a_failed_move_reads_the_old_database(
     assert "could not move" in capsys.readouterr().err
 
 
+def test_a_failed_move_puts_the_moved_journal_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "lucille-connections.db").write_bytes(b"db")
+    (tmp_path / "lucille-connections.db-wal").write_bytes(b"wal")
+    real = workdir.os.replace
+
+    def refuse_the_database(source: object, target: object) -> None:
+        if str(source).endswith(".db"):
+            raise OSError("busy")
+        real(source, target)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(workdir.os, "replace", refuse_the_database)
+    assert workdir.default_db(tmp_path) == tmp_path / "lucille-connections.db"
+    assert (tmp_path / "lucille-connections.db-wal").read_bytes() == b"wal"
+    assert not (tmp_path / ".lucille" / "lucille-connections.db-wal").exists()
+
+
 def test_an_old_floorplan_map_is_moved_in(tmp_path: Path) -> None:
     old = tmp_path / "floorplan"
     old.mkdir()
@@ -98,6 +116,5 @@ def test_note_old_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     old.mkdir()
     workdir.note_old_output(old, new, "lu docs")
     assert "left as it is" in capsys.readouterr().err
-    new.mkdir(parents=True)
-    workdir.note_old_output(old, new, "lu docs")
-    assert capsys.readouterr().err == ""
+    workdir.note_old_output(old, new, "lu testdata", "; and more")
+    assert capsys.readouterr().err.rstrip().endswith("; and more")

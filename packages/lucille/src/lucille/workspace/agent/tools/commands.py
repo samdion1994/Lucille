@@ -257,6 +257,16 @@ def _command_path(args: list[str]) -> str:
     return words[0] if words else ""
 
 
+def _resolves_under(path: Path, root: Path) -> bool:
+    """Whether *path*, its links followed (a missing file too: a ``.lucille``
+    linked out of the root would take the database the CLI creates there),
+    stays under *root*."""
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
 def _outside(value: str, root: Path) -> bool:
     """Whether *value* reads as a path that leaves *root*: absolute, from
     the home folder, or climbing out with ``..``."""
@@ -556,7 +566,9 @@ class CommandTools(MaintenanceTools):
         # this lookup moves nothing
         path = workdir.default_db(self.workspace.root, migrate=False)
         name = path.relative_to(self.workspace.root).as_posix()
-        if _outside(name, self.workspace.root):
+        if _outside(name, self.workspace.root) or not _resolves_under(
+            path, self.workspace.root
+        ):
             # A link out of the root: the CLI would read and refresh its target.
             raise ToolError(
                 f"{name} leads outside the workspace root; remove the "

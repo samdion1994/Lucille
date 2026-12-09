@@ -416,7 +416,16 @@ def map_scan_db(out: Path) -> Path:
     own = out / ".cache" / "scan.db"
     if own.is_file():
         return own
-    checkout = out.resolve().parent / workdir.SCAN_DB_NAME
-    if checkout.is_file() and not checkout.is_symlink():
-        return checkout
+    beside = out.resolve().parent
+    # the database beside the map, or the other layout's: a map moved into
+    # .lucille/ before its root database was, or a map still at the root
+    # whose database a scan already moved (nothing is moved here)
+    other = (
+        beside.parent / workdir.SCAN_DB_NAME
+        if beside.name == workdir.DIR
+        else beside / workdir.DIR / workdir.SCAN_DB_NAME
+    )
+    for checkout in (beside / workdir.SCAN_DB_NAME, other):
+        if checkout.is_file() and not checkout.is_symlink():
+            return checkout
     return own

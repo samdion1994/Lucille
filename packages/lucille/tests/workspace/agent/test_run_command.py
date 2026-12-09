@@ -320,6 +320,17 @@ class TestScanDatabaseTools:
             tools.entry_points()
         assert outside.read_bytes() == b""
 
+    def test_a_dot_lucille_linked_out_of_the_root_is_refused(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        # no database yet: the CLI would create it through the link
+        outside = tmp_path.parent / f"{tmp_path.name}-elsewhere"
+        outside.mkdir()
+        (tmp_path / ".lucille").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(ToolError, match="leads outside the workspace root"):
+            tools.entry_points()
+        assert list(outside.iterdir()) == []
+
     def test_a_failure_is_a_tool_error(self, tools: CobolTools) -> None:
         with pytest.raises(ToolError, match="lu metrics failed"):
             tools.metrics(by="no-such-ranking")

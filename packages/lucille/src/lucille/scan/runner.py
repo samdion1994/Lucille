@@ -693,8 +693,10 @@ def scan_repository(
     report = progress or _quiet
     root = Path(repo).resolve()
     db = Path(db_path).resolve()
-    if db.parent.name == workdir.DIR and not db.parent.is_dir():
-        workdir.ensure_dir(db.parent.parent)  # the default .lucille/ database
+    if db.parent.name == workdir.DIR:
+        # the default .lucille/ database: the folder and its .gitignore (which
+        # lu mock, writing its reports there first, does not make)
+        workdir.ensure_dir(db.parent.parent)
     started = time.monotonic()
     started_at = _now()
     report(DISCOVER, 0, 1)

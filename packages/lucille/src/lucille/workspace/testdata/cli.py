@@ -467,7 +467,13 @@ def _text(rep: dict[str, Any]) -> str:
 def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     out = Path(args.out)
     if args.out == DEFAULT_OUT:
-        workdir.note_old_output(OLD_OUT, out, prog)
+        workdir.note_old_output(
+            OLD_OUT,
+            out,
+            prog,
+            f'; a .screens TESTDATA "{OLD_OUT}" line still reads the old '
+            f'folder: change it to TESTDATA "{DEFAULT_OUT}"',
+        )
     if _blocked(out):
         print(
             f"{prog}: {out} holds a README.md `lu testdata` did not write: "
