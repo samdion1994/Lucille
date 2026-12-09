@@ -366,6 +366,15 @@ def _item_rows(file_id: int, report: dict[str, Any]) -> list[tuple[Any, ...]]:
     ]
 
 
+def _origin_line(edge: dict[str, Any]) -> Any:
+    """The line of *edge*'s statement in the file holding it (``origin``),
+    not in the source with the copybooks expanded; that one without it."""
+    origin = edge.get("origin")
+    if isinstance(origin, dict) and isinstance(origin.get("line"), int):
+        return origin["line"]
+    return edge.get("line")
+
+
 def _flow_rows(file_id: int, report: dict[str, Any]) -> list[tuple[Any, ...]]:
     program = str(report.get("program_id") or "")
     rows = []
@@ -385,7 +394,7 @@ def _flow_rows(file_id: int, report: dict[str, Any]) -> list[tuple[Any, ...]]:
                 _field(target.get("name")),
                 str(edge.get("kind") or ""),
                 str(edge.get("statement") or ""),
-                edge.get("line"),
+                _origin_line(edge),
                 str(edge.get("paragraph") or ""),
                 1 if edge.get("guarded") else 0,
                 1 if edge.get("exact") else 0,

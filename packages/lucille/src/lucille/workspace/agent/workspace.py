@@ -138,6 +138,18 @@ def stdout_to_stderr() -> Iterator[None]:
 _SETTLED_NS = 3_000_000_000
 
 
+_PROGRAM_ID = re.compile(rb"\bPROGRAM-ID\b", re.IGNORECASE)
+
+
+def _has_program_id(path: Path) -> bool:
+    """True when the first 64 KiB of *path* name a PROGRAM-ID."""
+    try:
+        with path.open("rb") as handle:
+            return _PROGRAM_ID.search(handle.read(65536)) is not None
+    except OSError:
+        return False
+
+
 def _stamp(path: str) -> Stamp:
     try:
         stat = Path(path).stat()
@@ -901,16 +913,22 @@ class Workspace:
 
     def _walk(self) -> Iterator[tuple[str, list[str]]]:
         """``(directory, file names)`` under the root, sorted, skipping hidden
-        directories (``.git``, ``.venv``) and copybook directories inside the
-        root: a member there is not a program, whatever its suffix."""
-        skip = {p for p in self._copybook_roots() if p != self.root}
+        directories (``.git``, ``.venv``). A copybook directory is walked
+        too: a flat export keeps programs beside their copybooks, and
+        :meth:`_resolved_in` keeps only the members there with a PROGRAM-ID
+        as programs (skipping the folder made it hold none)."""
         for directory, dirnames, filenames in os.walk(self.root):
-            dirnames[:] = sorted(
-                d
-                for d in dirnames
-                if not d.startswith(".") and Path(directory, d).resolve() not in skip
-            )
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
             yield directory, sorted(filenames)
+
+    def _in_copybook_folder(self, directory: str) -> bool:
+        """True for a configured copybook folder inside the root (not the
+        root itself)."""
+        try:
+            resolved = Path(directory).resolve()
+        except (OSError, RuntimeError):
+            return False
+        return resolved != self.root and resolved in set(self._copybook_roots())
 
     def program_files(self) -> list[Path]:
         """Every COBOL program under the root, by ``lucille.toml``'s
@@ -962,13 +980,20 @@ class Workspace:
         if held is not None and stamp is not None and held[0] == stamp:
             return held[1]
         resolved: list[Path] = []
+        sniff = bool(suffixes & self._program_suffixes()) and self._in_copybook_folder(
+            directory
+        )
         for name in names:
-            if Path(name).suffix.lower() not in suffixes:
+            suffix = Path(name).suffix.lower()
+            if suffix not in suffixes:
                 continue
             try:
-                resolved.append(Path(directory, name).resolve())
+                path = Path(directory, name).resolve()
             except (OSError, RuntimeError):
                 continue
+            if sniff and suffix in self._program_suffixes() and not _has_program_id(path):
+                continue  # a copybook saved with a program suffix
+            resolved.append(path)
         if stamp is not None and time.time_ns() - stamp[0] > _SETTLED_NS:
             self._listing[key] = (stamp, resolved)
         else:

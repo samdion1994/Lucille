@@ -430,23 +430,32 @@ _DATA_ENTRY_RE = re.compile(
 
 def may_be_program(path: str) -> bool:
     """Whether a member found by a directory walk may be a program: it has
-    a division header or a ``PROGRAM-ID`` in its first 64 KB (or is longer,
+    a division header or a ``PROGRAM-ID`` in its first 4 MiB (or is longer,
     so one may come later). A member with neither, holding data entries, is
     a copybook saved under a program suffix (exports often give every member
     ``.cbl``): parsing it as a program only fails. A program whose header
     comes from a COPY keeps its own PROCEDURE DIVISION, so it stays."""
     try:
         with open(path, encoding="latin-1") as handle:
-            head = handle.read(65536)
+            head = handle.read(_WHOLE_MEMBER)
     except OSError:
         return True  # the parse says what is wrong
-    if len(head) >= 65536 or not head.strip():
+    if len(head) >= _WHOLE_MEMBER or not head.strip():
         return True
     if ANY_DIVISION_RE.search(head) or _PROGRAM_ID_RE.search(head):
         return True
-    # no program header: a copybook when it holds data entries (01 X ...);
-    # anything else is left to the parse, which reports what it is
-    return not _DATA_ENTRY_RE.search(head)
+    # no program header: a copybook when it holds data entries (01 X ...)
+    # or only paragraphs (a PROCEDURE DIVISION copybook); anything else is
+    # left to the parse, which reports what it is
+    return not (_DATA_ENTRY_RE.search(head) or _PARAGRAPH_RE.search(head))
+
+
+#: A member is read whole up to this size: a 22 KB record layout saved as
+#: ``.cbl`` has no PROGRAM-ID past 64 KB either.
+_WHOLE_MEMBER = 4 * 1024 * 1024
+_PARAGRAPH_RE = re.compile(
+    r"^(?:[\d ]{6} )?\s{0,3}[A-Z0-9][A-Z0-9-]*\.\s*$", re.IGNORECASE | re.MULTILINE
+)
 
 
 _PROGRAM_ID_RE = re.compile(r"(?<![\w-])PROGRAM-ID(?![\w-])", re.IGNORECASE)

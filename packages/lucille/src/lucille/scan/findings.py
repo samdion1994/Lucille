@@ -40,10 +40,13 @@ file. The rest are read off the stored connections and flows.
 
 from __future__ import annotations
 
+import fnmatch
+import functools
 import logging
 import os
 import sqlite3
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
@@ -134,8 +137,44 @@ def _on_disk(result: Any, rel: str, abs_path: str) -> dict[int, tuple[str, int]]
     }
 
 
+@functools.lru_cache(maxsize=64)
+def _lint_policy(folder: str) -> Any:
+    """The ``[cobol.lint]`` settings of the config at or above *folder*
+    (``None`` when there is none or it cannot be read)."""
+    try:
+        return cobol_api.load_project_config(Path(folder)).lint
+    except Exception:  # ConfigError, an unreadable file
+        logger.debug("lint settings not read for %s", folder, exc_info=True)
+        return None
+
+
+def _lint_excluded(abs_path: str, patterns: Sequence[str]) -> bool:
+    """Whether *abs_path* matches a ``lint.exclude`` glob, as ``lu cobol
+    lint`` matches it (the config's patterns are absolute)."""
+    path = abs_path.replace("\\", "/")
+    return any(
+        fnmatch.fnmatch(candidate, pattern)
+        or fnmatch.fnmatch(candidate, pattern + "/*")
+        for pattern in patterns
+        for candidate in (abs_path, path)
+    )
+
+
+def _selected_rules(policy: Any) -> list[str] | None:
+    """The rules ``lu cobol lint`` runs under *policy*: ``lint.rules`` (or
+    all) less ``lint.disable``; ``None`` for the default set."""
+    if policy is None or not (policy.rules or policy.disable):
+        return None
+    disabled = set(policy.disable)
+    return [r for r in (policy.rules or cobol_api.LINT_RULES) if r not in disabled]
+
+
 def _cobol_report(result: Any, rel: str, abs_path: str, text: str) -> Any:
-    report = cobol_api.LintAnalyzer().analyze(
+    policy = _lint_policy(os.path.dirname(abs_path))
+    if policy is not None and _lint_excluded(abs_path, policy.exclude):
+        return None
+    selected = _selected_rules(policy)
+    report = cobol_api.LintAnalyzer(selected).analyze(
         result.ast,
         copybook_item_names=cobol_api.copybook_item_names(
             result.ast, getattr(result, "expansion_source_map", None), rel
@@ -158,6 +197,11 @@ def _cobol_report(result: Any, rel: str, abs_path: str, text: str) -> Any:
         None,
         getattr(result, "expansion_copybooks", None) or (),
     )
+    if selected is not None:  # line-length is added outside the analyzer
+        kept = {*selected, "parse"}
+        report.findings = [f for f in report.findings if f.rule in kept]
+    if policy is not None and policy.severity:
+        cobol_api.apply_severity_overrides(report, dict(policy.severity))
     cobol_api.apply_suppressions(report, abs_path, _reader(abs_path, text))
     return report
 
@@ -187,6 +231,8 @@ def cobol_lint(result: Any, rel: str, abs_path: str, text: str) -> list[LintRow]
         report = _cobol_report(result, rel, abs_path, text)
     except Exception:
         logger.debug("lint failed for %s", rel, exc_info=True)
+        return []
+    if report is None:  # lint.exclude names it
         return []
     rows: list[LintRow] = []
     for f in report.findings:

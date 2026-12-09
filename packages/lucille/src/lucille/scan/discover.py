@@ -230,6 +230,14 @@ def _asm_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
 
 
 _PROGRAM_ID = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)
+#: A ``.cbl`` member is read whole (up to 4 MiB) to tell a copybook: a big
+#: DCLGEN or record layout has no PROGRAM-ID past the first 16 KiB either.
+_WHOLE_MEMBER_BYTES = 4 * 1024 * 1024
+#: A paragraph header in area A (``9000-ABEND.``): a PROCEDURE DIVISION
+#: copybook holds only paragraphs.
+_PARAGRAPH = re.compile(
+    r"^(?:[\d ]{6} )?\s{0,3}[A-Z0-9][A-Z0-9-]*\.\s*$", re.IGNORECASE | re.MULTILINE
+)
 
 
 def _cobol_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
@@ -240,27 +248,38 @@ def _cobol_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
         return language, kind
     try:
         with path.open("rb") as handle:
-            head = handle.read(SNIFF_BYTES)
+            head = handle.read(_WHOLE_MEMBER_BYTES)
     except OSError:
         return language, kind
-    if len(head) >= SNIFF_BYTES:
+    if len(head) >= _WHOLE_MEMBER_BYTES:
         return language, kind  # a header past the bytes read is not known missing
     text = decode(head)
     if (
         not text.strip()
         or _PROGRAM_ID.search(text)
         or _ANY_DIVISION.search(text)
-        or not _DATA_ENTRY.search(text)  # no positive copybook evidence
+        # no positive copybook evidence: a record layout or paragraphs
+        or not (_DATA_ENTRY.search(text) or _PARAGRAPH.search(text))
     ):
         return language, kind
     return "cobol", "copybook"
 
 
-def discover(root: Path, *, sniff_extensionless: bool = True) -> list[Source]:
+def discover(
+    root: Path,
+    *,
+    sniff_extensionless: bool = True,
+    program_suffixes: tuple[str, ...] = (),
+) -> list[Source]:
     """Every source file under *root* (hidden directories skipped), sorted by
     path: the files with a known suffix and, with *sniff_extensionless*, the
-    files without one whose content ``sniff`` recognizes."""
+    files without one whose content ``sniff`` recognizes. *program_suffixes*
+    adds COBOL program suffixes (``[cobol.project] extensions``, such as
+    ``.pco`` or ``.sqb``)."""
     table = _suffix_table()
+    for suffix in program_suffixes:
+        dotted = (suffix if suffix.startswith(".") else f".{suffix}").lower()
+        table[dotted] = ("cobol", "program")
     sources = []
     for path in iter_sources([root], suffixes=None if sniff_extensionless else table):
         suffix = path.suffix.lower()

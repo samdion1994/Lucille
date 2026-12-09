@@ -328,3 +328,63 @@ def resolve(files: list[ScannedFile], copybook_order: Iterable[str] = ()) -> Non
                 for c in scanned.connections
                 if c.resolution == RESOLVED or not c.detail.get(SPECULATIVE)
             ]
+    _resolve_nested_copies(files, index, order)
+
+
+#: ``candidate_choice`` of a nested COPY resolved from its including program.
+INCLUDING_PROGRAM = "including program"
+
+
+def _including_program(
+    path: str, parents: dict[str, list[str]], kinds: dict[str, str]
+) -> str | None:
+    """The first program (by path) whose COPY chain reaches copybook *path*."""
+    seen = {path}
+    queue = [path]
+    found: list[str] = []
+    while queue:
+        current = queue.pop()
+        for parent in parents.get(current, ()):
+            if parent in seen:
+                continue
+            seen.add(parent)
+            if kinds.get(parent) == "program":
+                found.append(parent)
+            else:
+                queue.append(parent)
+    return min(found) if found else None
+
+
+def _resolve_nested_copies(
+    files: list[ScannedFile], index: Index, order: tuple[str, ...]
+) -> None:
+    """A COBOL copybook's own COPY resolves as its including program's
+    compile would find it: on z/OS a nested COPY searches the program's
+    SYSLIB, so the member nearest the program (as the stored fields expand
+    it), not the one nearest the copybook. With several including programs
+    the first by path decides."""
+    kinds = {f.path: f.kind for f in files}
+    parents: dict[str, list[str]] = {}
+    for scanned in files:
+        for conn in scanned.connections:
+            if conn.target_kind == "copybook" and conn.target_path:
+                parents.setdefault(conn.target_path, []).append(scanned.path)
+    for scanned in files:
+        if scanned.language != "cobol" or scanned.kind != "copybook":
+            continue
+        nested = [
+            c
+            for c in scanned.connections
+            if c.target_kind == "copybook" and len(c.detail.get("candidates", ())) > 1
+        ]
+        program = _including_program(scanned.path, parents, kinds) if nested else None
+        if program is None:
+            continue
+        for conn in nested:
+            before = conn.target_path
+            conn.resolution = None
+            conn.detail.pop("candidates", None)
+            resolve_connection(conn, index, program, "cobol", order)
+            if conn.target_path != before:
+                conn.detail["candidate_choice"] = INCLUDING_PROGRAM
+                conn.detail["resolved_for"] = program

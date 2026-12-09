@@ -662,6 +662,18 @@ def _cobol_define(root: Path) -> dict[str, str]:
     return symbols
 
 
+def configured_extensions(root: Path) -> tuple[str, ...]:
+    """The config's ``[cobol.project] extensions``: the COBOL program
+    suffixes the scan reads beside its own (``.cbl``, ``.cob``, ``.cobol``)."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        return tuple(load_project_config(root).extensions or ())
+    except ConfigError:
+        logger.debug("cobol extensions not read", exc_info=True)
+        return ()
+
+
 def _cobol_config_error(root: Path) -> str | None:
     """Why the ``[cobol]`` config at or above *root* cannot be read, if it
     cannot: every COBOL setting is then ignored and no field is stored."""
@@ -839,7 +851,8 @@ def _cobol_project_settings(root: Path, define: dict[str, str]) -> cobol.CobolSe
 def _cobol_settings(root: Path) -> str:
     """The ``[cobol]`` settings of the config at or above *root* that change
     what a COBOL program's stored results hold (its copybook folders, source
-    format, ``define`` symbols, debugging lines); ``""`` when none is set.
+    format, ``define`` symbols, debugging lines, the ``[cobol.lint]`` rules
+    its lint findings follow); ``""`` when none is set.
 
     Part of every COBOL program's context, so a scan after ``lu init``
     writes ``copybook_path`` reads every program again instead of carrying
@@ -856,6 +869,11 @@ def _cobol_settings(root: Path) -> str:
         config.source_format,
         config.define,
         config.debug_lines,
+        # lint_findings follow [cobol.lint] (rules, disable, severity, exclude)
+        config.lint.rules,
+        config.lint.disable,
+        config.lint.severity,
+        config.lint.exclude,
     )
     return "" if not any(fields) else f"cobol:{fields!r}"
 
@@ -912,7 +930,11 @@ def scan_repository(
     started = time.monotonic()
     started_at = _now()
     report(DISCOVER, 0, 1)
-    sources = discover(root, sniff_extensionless=sniff_extensionless)
+    sources = discover(
+        root,
+        sniff_extensionless=sniff_extensionless,
+        program_suffixes=configured_extensions(root),
+    )
     ctx = _prepare(sources, report)
     wrappers_error = _load_wrappers(root, ctx)
     previous, history, reason = (

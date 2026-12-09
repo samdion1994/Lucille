@@ -241,7 +241,9 @@ def _build_field_impact_parser(subparsers: Subparsers) -> None:
     _add_output_arg(p)
     _add_source_format_args(p)
     _add_define_args(p)
-    p.set_defaults(func=_cmd_field_impact)
+    # ``[cobol.project] extensions`` fills it: the program suffixes a folder
+    # argument expands to (the scan reads the same ones).
+    p.set_defaults(func=_cmd_field_impact, extensions=None)
 
 
 def _add_binding_args(p: argparse.ArgumentParser) -> None:
@@ -282,7 +284,7 @@ def _lineage_reports(
     from ...analysis.lineage_graph import reports_from_scan
     from ...portfolio import ScanOptions, scan_files
 
-    files = _cobol_files(targets)
+    files = _cobol_files(targets, getattr(args, "extensions", None))
     source_format = _source_format_kwargs(args)
     scan = scan_files(
         files,
@@ -359,7 +361,12 @@ def _missing_field_hint(copybook_caveat: str | None) -> str:
     )
 
 
-def _cobol_files(paths: list[str]) -> list[str]:
+def _cobol_files(paths: list[str], extensions: list[str] | None = None) -> list[str]:
+    """*paths*, each folder expanded to its COBOL programs: the default
+    suffixes plus *extensions* (``[cobol.project] extensions``)."""
+    suffixes = _COBOL_EXTENSIONS + tuple(
+        (e if e.startswith(".") else f".{e}").lower() for e in extensions or ()
+    )
     files: list[str] = []
     for raw in paths:
         if os.path.isdir(raw):
@@ -367,7 +374,7 @@ def _cobol_files(paths: list[str]) -> list[str]:
                 files += [
                     os.path.join(root, n)
                     for n in sorted(names)
-                    if n.lower().endswith(_COBOL_EXTENSIONS)
+                    if n.lower().endswith(suffixes)
                 ]
         else:
             files.append(raw)
@@ -610,7 +617,7 @@ def _build_widen_check_parser(subparsers: Subparsers) -> None:
     _add_output_arg(p)
     _add_source_format_args(p)
     _add_define_args(p)
-    p.set_defaults(func=_cmd_widen_check)
+    p.set_defaults(func=_cmd_widen_check, extensions=None)
 
 
 def _cmd_widen_check(args: argparse.Namespace) -> None:
@@ -739,7 +746,7 @@ def _build_reach_parser(subparsers: Subparsers) -> None:
     _add_source_format_args(p)
     _add_define_args(p)
     _add_cache_args(p)
-    p.set_defaults(func=_cmd_reach)
+    p.set_defaults(func=_cmd_reach, extensions=None)
 
 
 def _origin_of(
@@ -987,7 +994,7 @@ def _cmd_reach(args: argparse.Namespace) -> None:
     from ...analysis.lineage_graph import DatasetBinding, Passthrough
     from ...analysis.value_reach_jobs import reach_across_jobs
 
-    files = _cobol_files(args.paths)
+    files = _cobol_files(args.paths, args.extensions)
     if not files:
         _fail("no COBOL sources given")
     # With a start (a program or a dataset) the flow names the programs it

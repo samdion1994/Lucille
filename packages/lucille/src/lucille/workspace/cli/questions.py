@@ -155,7 +155,10 @@ def _add_full_paths(p: argparse.ArgumentParser) -> None:
 def _discover_copybook_dirs(root: Path) -> tuple[str, ...]:
     """Conventional copybook directories under *root* (``copy/``, ``cpy/``,
     ``copybooks/``, case-insensitive) plus any copybook-only directories
-    :func:`discover_layout` finds, sorted and resolved."""
+    :func:`discover_layout` finds, sorted and resolved; then the program
+    directories that hold copybooks too, so a program's own folder is
+    searched (ranked nearest first, as the scan ranks them: see
+    :func:`_config_for`)."""
     discovered: set[Path] = set()
     program_dirs: set[Path] = set()
     for dirpath, dirnames, filenames in os.walk(root):
@@ -173,11 +176,14 @@ def _discover_copybook_dirs(root: Path) -> tuple[str, ...]:
         if any(Path(name).suffix.lower() in _PROGRAM_SUFFIXES for name in filenames):
             program_dirs.add(current.resolve())
     layout = discover_layout(str(root))
+    shared: set[Path] = set()
     for entry in layout.copybook_dirs:
         candidate = Path(entry).resolve()
         if candidate == root or candidate not in program_dirs:
             discovered.add(candidate)
-    return tuple(str(p) for p in sorted(discovered))
+        else:
+            shared.add(candidate)
+    return tuple(str(p) for p in [*sorted(discovered), *sorted(shared - discovered)])
 
 
 def _config_for(args: argparse.Namespace, root: Path) -> ProjectConfig:
@@ -204,6 +210,9 @@ def _config_for(args: argparse.Namespace, root: Path) -> ProjectConfig:
         discovered = _discover_copybook_dirs(root)
         if discovered:
             config = replace(config, copybook_path=discovered)
+            # Found folders have no order of their own: a COPY takes the
+            # namesake nearest the program, as the scan's rows say.
+            os.environ.setdefault("LUCILLE_COPYBOOK_ORDER", "nearest")
     return config
 
 

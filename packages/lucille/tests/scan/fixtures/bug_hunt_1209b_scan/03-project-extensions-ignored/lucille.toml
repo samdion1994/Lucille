@@ -1,0 +1,3 @@
+[cobol.project]
+copybook_path = ["cpy"]
+extensions = [".pco"]
