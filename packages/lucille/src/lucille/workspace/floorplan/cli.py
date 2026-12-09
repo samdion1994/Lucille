@@ -393,7 +393,7 @@ def query_facts(
     except ScanError as exc:
         raise QueryError(str(exc)) from exc
     try:
-        found = [scan.about(_scan_name(graph, name)) for name in names]
+        found = [scan.about(_scan_name(graph, name, scan)) for name in names]
     finally:
         scan.close()
     ids = map_ids(graph)
@@ -402,11 +402,12 @@ def query_facts(
     return found
 
 
-def _scan_name(graph: dict[str, Any], name: str) -> str:
-    """The scan name a map id stands for: ``f:cbl/PGMA.cbl`` is PGMA, ``r:0``
-    the transaction of route 0; any other name as given."""
+def _scan_name(graph: dict[str, Any], name: str, scan: ScanFacts) -> str:
+    """The scan name a map id stands for: ``f:cbl/PGMA.cbl`` is the name the
+    scan files that member under (its PROGRAM-ID), ``r:0`` the transaction
+    of route 0; any other name as given."""
     if name.startswith("f:"):
-        return Path(name[2:]).stem.upper() or name
+        return scan.name_of_path(name[2:]) or Path(name[2:]).stem.upper() or name
     if name.startswith("r:") and name[2:].isdigit():
         routes = graph.get("routes") or []
         index = int(name[2:])

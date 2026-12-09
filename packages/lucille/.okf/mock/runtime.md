@@ -1374,3 +1374,5 @@ after a spaced function call (`DATE ('2026-01-01') + 1 DAY`) takes the call.
 DELETE GENERIC finds its records with a cursor of its own (the program's
 browse keeps its place) and returns a failed DELETE's status (NOTOPEN). A
 RIDFLD is compared blank-padded: a NUL byte is part of the key.
+
+Host-variable shapes are looked up qualified first (`db2_sqlite._host_shape`: `A.V`, then `V`), and the splice sends a qualified one under its qualified name.

@@ -1391,3 +1391,5 @@ inactive `>>IF` / `>>EVALUATE` branch. `path_resolver.may_be_program` treats
 a member as a copybook only when it has data entries and no division header
 (any of the four) or PROGRAM-ID. The resolver ranks a hit's directory from
 a table built once per search path, not by scanning the directories again.
+
+`path_resolver.ANY_DIVISION_RE` skips fixed-format comment lines (`*` or `/` in column 7) and `*>` lines. With `LUCILLE_COPYBOOK_ORDER=nearest` the Tier 3 filesystem search (case variants, `COPY X OF LIB`) also takes the directories nearest the program first (`PathResolver._ordered_config`).

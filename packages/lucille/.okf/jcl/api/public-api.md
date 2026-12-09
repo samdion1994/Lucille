@@ -139,3 +139,5 @@ write replaces the dataset (not `MOD`), runs on every path to the read
 is not a GDG generation (`G(0)` after `G(+1)` is another generation). A
 delete of one absolute generation (`deletes_generation`) follows the other
 jobs that use that same generation, and no others.
+
+Lineage: a job that deletes an absolute generation and makes it again later (`_last_use_deletes_generation`) is not ordered after that generation's readers; a terminal delete still is.

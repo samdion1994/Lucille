@@ -356,3 +356,46 @@ def test_a_numeric_item_with_88_conditions_keeps_its_shape() -> None:
     shapes: dict[str, tuple[object, ...]] = {}
     _collect_shapes(flag, shapes)
     assert shapes == {"WS-FLAG": ("N", 3, 0)}
+
+
+def test_a_qualified_varchar_keeps_its_own_room(engine: Db2SqliteEngine) -> None:
+    # review of PR 138: A.V and B.V of other sizes lost both rooms with the
+    # bare name V, so a cut value set no indicator.
+    lines = broker_dispatch_lines(
+        "SQL",
+        "SELECT NAME INTO :A.V :I FROM T",
+        out_fields=["A.V"],
+        shapes={"A.V": ("X", 3), "B.V": ("X", 8)},
+    )
+    assert any("__SHAPES=A.V:X:3" in line for line in lines)
+    result = engine.execute_sql(
+        "SELECT NAME INTO :A.V :I FROM T", {}, {"A.V": ("X", 3)}
+    )
+    assert result.indicators.get("I", 0) > 0 and result.sqlwarn1 == "W"
+
+
+def test_the_layout_keeps_qualified_varchar_rooms_when_bare_names_clash() -> None:
+    from lucille.mock.analysis.io_copy import data_layout
+
+    def item(name: str, level: int, pic: str | None = None, children=()):
+        clause = SimpleNamespace(pattern=pic) if pic else None
+        return SimpleNamespace(
+            name=name, level=level, picture_clause=clause, children=list(children)
+        )
+
+    def record(top: str, text: str, size: int) -> SimpleNamespace:
+        varchar = item(
+            "V",
+            5,
+            children=[item(f"{top}-LEN", 49, "S9(4)"), item(text, 49, f"X({size})")],
+        )
+        return item(top, 1, children=[varchar])
+
+    section = SimpleNamespace(
+        children=[record("A", "A-TEXT", 3), record("B", "B-TEXT", 8)]
+    )
+    data = SimpleNamespace(sections=[section], children=[section])
+    program = SimpleNamespace(get_division=lambda name: data)
+    shapes = data_layout(program).shapes
+    assert shapes["A.V"] == ("X", 3) and shapes["B.V"] == ("X", 8)
+    assert "V" not in shapes

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille import __version__
+from lucille.asm import DirectoryMacroLibrary
 from lucille.core.config import ConfigError
 from lucille.core.isolated import iter_isolated
 from lucille.core.wrappers import Wrapper, load_wrappers
@@ -193,12 +194,13 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
     ctx.jcl_library = fingerprint.library_fingerprint(
         fingerprint.JCL_LIBRARY_ENV, several=False, recursive=True
     )
-    # Every file in a checkout macro folder is part of every assembler
-    # program's context (the assembler may load any of them as a library
-    # macro, a .asm or .txt member too, scanned or not): adding, changing or
-    # removing one extracts again.
-    macro_members = fingerprint.directories_fingerprint(
-        asm_members, base=_checkout_root(sources)
+    # Every member a checkout macro folder can load is part of every
+    # assembler program's context (a .asm or .txt member too, scanned or
+    # not; never the scan database beside it): adding, changing or removing
+    # one extracts again.
+    macro_members = fingerprint.files_fingerprint(
+        DirectoryMacroLibrary(asm_members).member_files(),
+        base=_checkout_root(sources),
     )[:16]
     ctx.asm_context = (
         fingerprint.library_fingerprint(

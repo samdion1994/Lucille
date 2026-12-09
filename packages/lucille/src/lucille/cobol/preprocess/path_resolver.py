@@ -406,7 +406,10 @@ _PROGRAM_ID_RE = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)
 #: Any division header: a program whose IDENTIFICATION DIVISION and
 #: PROGRAM-ID come from a COPY still names its own PROCEDURE DIVISION.
 ANY_DIVISION_RE = re.compile(
-    r"^.{0,7}?[ \t]*(?:IDENTIFICATION|ID|ENVIRONMENT|DATA|PROCEDURE)[ \t]+DIVISION\b",
+    # a fixed-format comment (``*`` or ``/`` in column 7) or a ``*>`` comment
+    # holds no header
+    r"^(?![^\n]{6}[*/])[^*\n]{0,7}?[ \t]*"
+    r"(?:IDENTIFICATION|ID|ENVIRONMENT|DATA|PROCEDURE)[ \t]+DIVISION\b",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -871,10 +874,28 @@ class PathResolver:
                     )
                 return result
 
-        # Tier 3: Full filesystem search (handles library qualifiers and edge cases)
+        # Tier 3: Full filesystem search (handles library qualifiers and edge
+        # cases), in the nearest-first order too when that is asked for
         return find_copybook_file(
-            member_name, self.search_config, library_qualifier, exclude
+            member_name, self._ordered_config(exclude), library_qualifier, exclude
         )
+
+    def _ordered_config(self, exclude: Collection[str]) -> CopybookSearchPath:
+        """The search configuration with its directories nearest the program
+        first (``LUCILLE_COPYBOOK_ORDER=nearest``, stable for ties), so the
+        case-variant and ``COPY X OF LIB`` searches pick the same namesake
+        as the index; the configured order otherwise."""
+        config = self.search_config
+        origin = exclude[0] if isinstance(exclude, Sequence) and exclude else None
+        if not self._nearest or not isinstance(origin, str) or origin[:1] == "<":
+            return config
+        ordered = sorted(
+            config.directories,
+            key=lambda d: self._nearness(
+                os.path.join(os.path.abspath(d), "_"), exclude
+            ),
+        )
+        return replace(config, directories=ordered)
 
     def normalize(self, path: str) -> str:
         """

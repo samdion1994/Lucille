@@ -685,3 +685,5 @@ an item whose only children are 88 or 66 entries is elementary; a name two
 declarations give different shapes has none),
 which the splice sends to the DB2 emulator. `mock_contracts` accepts the DB2
 dummy tables (`SYSIBM.SYSDUMMY1`) without a DDL.
+
+A qualified VARCHAR (`REC.V`) keeps its own shape in `DataLayout.shapes` when two VARCHARs of one bare name differ; only the bare alias is dropped as ambiguous.

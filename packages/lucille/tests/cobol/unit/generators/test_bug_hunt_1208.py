@@ -206,3 +206,33 @@ def test_a_nan_odo_counter_is_a_field_error() -> None:
     )
     _, report = _convert(cpy, "N,T(1)\nNaN,A\n", target=ConvertFormat.CSV)
     assert "outside OCCURS 1 TO 3" in _errors(report)[(0, "N")]
+
+
+def test_an_external_float_rejects_digits_the_mantissa_cannot_hold() -> None:
+    # review of PR 138: 1.234567 was written as 1.23456E 00, a digit lost.
+    cpy = "       01  R.\n           05  FL  PIC -9.9(5)E-99.\n"
+    _, report = _convert(cpy, "FL\n1.234567\n")
+    assert "significant digit" in _errors(report)[(0, "FL")]
+
+
+COMMA_PROGRAM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CP.
+       ENVIRONMENT DIVISION.
+       CONFIGURATION SECTION.
+       SPECIAL-NAMES.
+           DECIMAL-POINT IS COMMA.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  R.
+           05  FL  PIC -9,9(5)E-99.
+       PROCEDURE DIVISION.
+           GOBACK.
+"""
+
+
+def test_an_external_float_with_a_decimal_comma_takes_a_large_value() -> None:
+    # review of PR 138: the comma spelling was no float picture, so 123000
+    # failed the fixed-point check.
+    _, report = _convert(COMMA_PROGRAM, "FL\n123000\n")
+    assert report.errors == []

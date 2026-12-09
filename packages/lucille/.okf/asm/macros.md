@@ -73,3 +73,5 @@ Any other opcode the library does not hold is left as a `MachineInstruction`: wi
 - [parser.md](parser.md) — where expansion sits in `parse()`
 - [deps.md](deps.md) — dependency types
 - [integration.md](integration.md) — how the backend feeds its library members in
+
+`DirectoryMacroLibrary.member_files()` lists every file a member name can load from (one per member, the winning extension); the scan fingerprints exactly these, so a `.txt` member counts and a scan database beside the macros does not.

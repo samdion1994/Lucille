@@ -22,7 +22,7 @@ from ..._storage import BINARY_USAGES, PACKED_USAGES
 from ...layout.errors import CopybookLayoutError
 from ...layout.fields import FieldCategory, FieldSpec, is_initial_value
 from .decoding import RecordDecoder, RecordDecodingError
-from .editing import _float_layout
+from .editing import float_mantissa_digits
 from .encoding import (
     EBCDIC_CODEC,
     Charset,
@@ -553,8 +553,14 @@ def _edited_misfit(spec: FieldSpec, cell: str) -> str | None:
         return "is not a number"
     if value < 0 and not spec.is_signed:
         return "is negative and the picture has no sign symbol"
-    if _float_layout(spec.picture) is not None:
-        return None  # an external floating-point picture: the encoder checks
+    mantissa = float_mantissa_digits(
+        spec.picture, decimal_point_is_comma=spec.decimal_point_is_comma
+    )
+    if mantissa is not None:  # external floating point: the encoder checks
+        # the exponent, but cuts mantissa digits it has no room for
+        if value and len(value.normalize().as_tuple().digits) > mantissa:
+            return f"has more than {mantissa} significant digit(s)"
+        return None
     if value != 0 and value.adjusted() >= spec.integer_digits:
         return f"has more than {spec.integer_digits} digit(s) before the point"
     if value and _decimal_places(value) > spec.decimal_digits:

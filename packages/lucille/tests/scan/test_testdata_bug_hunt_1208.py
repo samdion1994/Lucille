@@ -84,8 +84,15 @@ def test_two_programs_own_records_of_one_name_share_no_links(tmp_path) -> None:
         (tmp_path / name).write_text(
             "       01  TRAN-RECORD.\n           05 F PIC X.\n"
         )
-    (tmp_path / "c.cbl").write_text("           COPY TRANREC.\n")
+    (tmp_path / "c.cbl").write_text(
+        "      *01  TRAN-RECORD.  (a comment, not a declaration)\n"
+        "           COPY TRANREC.\n"
+    )
     (tmp_path / "d.cbl").write_text("           COPY TRANREC.\n")
+    (tmp_path / "e.cbl").write_text("           COPY OTHERREC.\n")
+    record = "       01  TRAN-RECORD.\n           05 F PIC X.\n"
+    (tmp_path / "TRANREC.cpy").write_text(record)
+    (tmp_path / "OTHERREC.cpy").write_text(record)
 
     def lay(name: str, path: str) -> Layout:
         return Layout(name, "P", path, "F", "TRAN-RECORD", 350, [])
@@ -96,8 +103,14 @@ def test_two_programs_own_records_of_one_name_share_no_links(tmp_path) -> None:
             lay("B", "b.cbl"),
             lay("C", "c.cbl"),
             lay("D", "d.cbl"),
+            lay("E", "e.cbl"),
         ],
         root=tmp_path,
+        copybooks={
+            "c.cbl": ["TRANREC.cpy"],
+            "d.cbl": ["TRANREC.cpy"],
+            "e.cbl": ["OTHERREC.cpy"],
+        },
     )
     plan.layouts.append(Layout("CARDS", "P", "a.cbl", "F", "CARD-RECORD", 150, []))
     for source in ("A", "C"):
@@ -106,3 +119,21 @@ def test_two_programs_own_records_of_one_name_share_no_links(tmp_path) -> None:
     sources = {lk.source.dataset for lk in plan.links}
     assert "B" not in sources  # its own record, not A's
     assert "D" in sources  # the same copybook as C
+    assert "E" not in sources  # another copybook declaring a record so named
+
+
+def test_a_key_part_that_is_an_alternate_key_takes_each_value_once() -> None:
+    # review of PR 138: per other-part bucket the same value went to two
+    # records, which a unique alternate index refuses at staging.
+    table = _table(
+        "F", [1, 1], (0, 2), [["A", "x"], ["B", "x"], ["C", "y"], ["D", "y"]]
+    )
+    pool = ["0", "1", "2"]
+    dropped = build_impl._draw_key_part(table, 1, pool, random.Random(1), once=True)
+    values = [row[1] for row in table.data.rows]
+    assert len(values) == len(set(values)) == 3 and dropped == 1
+    # without an alternate index, a value may repeat across other parts
+    table = _table(
+        "F", [1, 1], (0, 2), [["A", "x"], ["B", "x"], ["C", "y"], ["D", "y"]]
+    )
+    assert build_impl._draw_key_part(table, 1, pool, random.Random(1)) == 0

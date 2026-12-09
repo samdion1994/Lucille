@@ -2110,3 +2110,5 @@ SQLWARN1; an SQLCA has both) to the named outputs, and clears them (MOVE
 SPACE) before a mocked SQL answer, so a real answer's warning does not
 carry over. `splicer/cics_wire` passes NUMREC as
 a numeric option written back by DELETE.
+
+`broker_splice._shapes_text` sends a qualified host variable (`A.V`) under its qualified name when the layout has its shape, else the bare name's.

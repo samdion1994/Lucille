@@ -480,3 +480,5 @@ includes `LUCILLE_COPYBOOK_ORDER` (nearest or configured order):
 a checkout whose copybooks sit in its root (`--copybook-path=.`) no longer
 looks changed after every scan, while a new member there still does. Cached
 results pickled under Python 3.13 (`pathlib._local` paths) load again.
+
+A facts-cache directory stamp leaves out only the files lucille writes (`_GENERATED_ENTRY`: a SQLite database and its `-journal`/`-wal`/`-shm`, the scan's `<db>.<random>.tmp`, the cache's `tmp*.tmp`); any other name, `COPY "R.tmp"` included, can be a member and counts.

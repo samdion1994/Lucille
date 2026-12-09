@@ -49,6 +49,7 @@ from lucille.core.paths import find_executable
 from lucille.core.severity import Severity
 from lucille.core.source_io import read_source
 
+from ...preprocess.path_resolver import may_be_program
 from .._common import (
     _add_compact_arg,
     _add_copybook_args,
@@ -212,18 +213,6 @@ def _posix_rel(path: str, root: str) -> str:
     return os.path.relpath(path, root).replace(os.sep, "/")
 
 
-def _declares_program(path: str) -> bool:
-    """Whether the file at *path* has a PROGRAM-ID: a program kept in (or
-    below) a folder that also holds copybooks is still a program, and only a
-    member with none is a copybook saved under a program suffix."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            head = handle.read(65536)
-    except OSError:
-        return False
-    return _PROGRAM_ID.search(head) is not None
-
-
 def _under(path: str, directories: Iterable[str]) -> bool:
     for directory in directories:
         rel = os.path.relpath(path, directory)
@@ -318,7 +307,7 @@ def discover_layout(
     layout.programs = [
         p
         for p in found_programs
-        if not _under(p, layout.copybook_dirs) or _declares_program(p)
+        if not _under(p, layout.copybook_dirs) or may_be_program(p)
     ]
     for path in layout.programs:
         program_dirs.add(os.path.dirname(path))

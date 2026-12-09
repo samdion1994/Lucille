@@ -90,10 +90,12 @@ def _shapes_text(names: Sequence[str], shapes: dict[str, tuple[Any, ...]]) -> st
     """``NAME:N:3:0,NAME2:X:5`` for the *names* with a known shape."""
     parts: dict[str, str] = {}
     for name in names:
-        last = name.upper().rpartition(".")[2]
-        shape = shapes.get(last)
+        full = name.upper().lstrip(":")
+        # a qualified host variable (REC.V) by its own shape first
+        key = full if "." in full and full in shapes else full.rpartition(".")[2]
+        shape = shapes.get(key)
         if shape is not None:
-            parts.setdefault(last, ":".join([last, *map(str, shape)]))
+            parts.setdefault(key, ":".join([key, *map(str, shape)]))
     return ",".join(parts.values())
 
 

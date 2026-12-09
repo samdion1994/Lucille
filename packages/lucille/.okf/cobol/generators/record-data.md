@@ -1110,3 +1110,5 @@ longer than its field instead of cutting it.
 `set_mask_key(key)` (exported from `lucille.cobol.api`) fixes the masking key
 for the process unless `LUCILLE_MASK_KEY` is set; `lu testdata --mask`
 derives it from `--seed`, so two runs with one seed give the same files.
+
+`editing.float_mantissa_digits(picture, decimal_point_is_comma=...)`: the mantissa width of an external floating-point picture, None for any other.

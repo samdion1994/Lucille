@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import stat
 import tempfile
@@ -71,20 +72,15 @@ def is_database(directory: str | Path) -> bool:
     return path.suffix == ".db" and not path.is_dir()
 
 
-#: Entries of a directory that lucille itself writes there and that are
-#: never a COPY member: the scan database and SQLite's files beside it, the
-#: facts cache's pickles and lock and temporary files. A directory's stamp
-#: leaves them out, so writing the database into the checkout root (where
-#: copybooks may sit) does not make every stored result stale. Other names
-#: count, ``COPY "X.json"`` included.
-_NOT_MEMBER_SUFFIXES = (
-    ".db",
-    ".db-journal",
-    ".db-wal",
-    ".db-shm",
-    ".pickle",
-    ".lock",
-    ".tmp",
+#: Entries of a directory that lucille itself writes there: a SQLite
+#: database (the scan's) and the files SQLite keeps beside it, the scan's
+#: ``<db>.<random>.tmp`` while it writes, and the facts cache's ``tmp*.tmp``.
+#: A directory's stamp leaves them out, so writing the database into the
+#: checkout root (where copybooks may sit) does not make every stored result
+#: stale. Every other name counts, ``COPY "R.tmp"`` or ``COPY "X.json"``
+#: included: the resolver probes an exact file name first.
+_GENERATED_ENTRY = re.compile(
+    r".+\.db(?:-journal|-wal|-shm)?|.+\.db\.[^.]+\.tmp|tmp[^.]*\.tmp", re.IGNORECASE
 )
 
 #: Listing stamps by ``(directory, its mtime_ns)``: the names in a directory
@@ -95,7 +91,7 @@ _LISTINGS: dict[tuple[str, int], Stamp] = {}
 
 def _listing_stamp(path: str, mtime_ns: int | None = None) -> Stamp:
     """A directory's stamp: a digest of the names in it that could be a
-    COPY member (hidden entries and :data:`_NOT_MEMBER_SUFFIXES` left out),
+    COPY member (hidden entries and :data:`_GENERATED_ENTRY` left out),
     and how many there are. A member added, removed or renamed changes it;
     a database written beside the members does not."""
     if mtime_ns is not None and (path, mtime_ns) in _LISTINGS:
@@ -105,7 +101,7 @@ def _listing_stamp(path: str, mtime_ns: int | None = None) -> Stamp:
             entry.name
             for entry in os.scandir(path)
             if not entry.name.startswith(".")
-            and not entry.name.lower().endswith(_NOT_MEMBER_SUFFIXES)
+            and not _GENERATED_ENTRY.fullmatch(entry.name)
         )
     except OSError:
         return None

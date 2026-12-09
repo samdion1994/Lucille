@@ -260,6 +260,13 @@ def parse_shapes(text: str) -> dict[str, Shape]:
     return out
 
 
+def _host_shape(shapes: Mapping[str, Shape], var: str) -> Shape | None:
+    """The room of host variable *var*: a qualified one (``REC.V``) by its
+    own shape, else by its last name."""
+    name = var.upper().lstrip(":")
+    return shapes.get(name) or shapes.get(name.rpartition(".")[2])
+
+
 def _strip_sql_comments(sql_text: str) -> str:
     """Remove SQL comments and collapse whitespace, both outside string
     literals only: `'A  B'` keeps its two spaces."""
@@ -967,7 +974,7 @@ def _unpack_row(
             continue
         if ind is not None:
             indicators[ind] = 0
-        fit = _fit(var, ind, val, shapes.get(var.rpartition(".")[2]), _Sink(indicators))
+        fit = _fit(var, ind, val, _host_shape(shapes, var), _Sink(indicators))
         if fit is not None and fit.sqlcode != SQLCODE_OK:
             return fit
         if fit is not None:
@@ -1022,7 +1029,7 @@ class Db2SqliteEngine:
         (its precision), leading zeros included."""
         text = str(name).upper()
         if text.startswith(":"):  # a host variable: its own picture
-            shape = self._shapes.get(text[1:].rpartition(".")[2])
+            shape = _host_shape(self._shapes, text[1:])
             if shape is not None and shape[0] == "N":
                 return digits(value, shape[1] + shape[2], shape[2])
         else:

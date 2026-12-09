@@ -104,6 +104,27 @@ def test_a_program_whose_header_comes_from_copy_stays_a_program(
     data_only.write_text("       01  REC.\n           05  F PIC X.\n")
     assert may_be_program(str(main))
     assert not may_be_program(str(data_only))
+    # a commented header is no header
+    commented = tmp_path / "CREC.cbl"
+    commented.write_text(
+        "      *DATA DIVISION.\n       01  REC.\n           05  F PIC X.\n"
+    )
+    assert not may_be_program(str(commented))
+    free = tmp_path / "FREC.cbl"
+    free.write_text("*> DATA DIVISION.\n01  REC.\n    05  F PIC X.\n")
+    assert not may_be_program(str(free))
+
+
+def test_check_keeps_a_copy_headed_program_beside_copybooks(tmp_path: Path) -> None:
+    # review of PR 138: check's discovery asked only for a PROGRAM-ID.
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "MAIN.cbl").write_text(HEADERLESS)
+    (tmp_path / "src" / "REC.cbl").write_text(
+        "       01  REC.\n           05  F PIC X.\n"
+    )
+    (tmp_path / "src" / "CPYA.cpy").write_text(CPYA)
+    layout = discover_layout(str(tmp_path))
+    assert [Path(p).name for p in layout.programs] == ["MAIN.cbl"]
 
 
 def test_the_copybook_order_is_part_of_the_facts_cache_key(
@@ -128,3 +149,50 @@ def test_librarian_directives_end_at_a_crlf() -> None:
         ("REC", "++INCLUDE REC"),
         ("R2", "-INC R2"),
     ]
+
+
+def test_nearest_order_also_rules_the_filesystem_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # review of PR 138: the case-variant and COPY ... OF LIB searches took
+    # the configured order, not the nearest folder.
+    from lucille.cobol.preprocess.models import CopybookSearchPath
+    from lucille.cobol.preprocess.path_resolver import PathResolver
+
+    monkeypatch.setenv("LUCILLE_COPYBOOK_ORDER", "nearest")
+    dirs = []
+    for top in ("A", "B"):
+        copy = tmp_path / top / "copy"
+        (copy / "LIB").mkdir(parents=True)
+        (copy / "rec.cpy").write_text(CPYA)
+        (copy / "LIB" / "LREC.cpy").write_text(CPYA)
+        dirs.append(str(copy))
+    program = tmp_path / "B" / "src" / "P.cbl"
+    program.parent.mkdir()
+    program.write_text(T1)
+    resolver = PathResolver(CopybookSearchPath(directories=dirs))
+    near = tmp_path / "B" / "copy"
+    assert Path(resolver.resolve("REC", exclude=[str(program)])).parent == near
+    found = resolver.resolve("LREC", "LIB", exclude=[str(program)])
+    assert Path(found).parent == near / "LIB"
+
+
+def test_a_listing_stamp_counts_any_member_name_but_the_scan_database(
+    tmp_path: Path,
+) -> None:
+    # review of PR 138: COPY "R.tmp" is a valid member, so adding one must
+    # change the folder's stamp; the scan database written there must not.
+    from lucille.cobol._facts_cache import _listing_stamp
+
+    (tmp_path / "A.cpy").write_text(CPYA)
+    before = _listing_stamp(str(tmp_path))
+    for name in (
+        "lucille-connections.db",
+        "lucille-connections.db-journal",
+        "lucille-connections.db.k3j2.tmp",
+        "tmpx1y2.tmp",
+    ):
+        (tmp_path / name).write_text("")
+    assert _listing_stamp(str(tmp_path)) == before
+    (tmp_path / "R.tmp").write_text(CPYA)
+    assert _listing_stamp(str(tmp_path)) != before

@@ -256,7 +256,9 @@ def _share(
             del table.data.rows[len(pool) :]
             values = rng.sample(pool, len(table.data.rows))
         elif not keeps_keys_apart(dataset, table, [index], drawn):
-            dropped = _draw_key_part(table, index, pool, rng)
+            dropped = _draw_key_part(
+                table, index, pool, rng, once=(dataset, index) in alternate
+            )
             name = _field_name(table, index)
             if dropped is None:
                 notes.append(
@@ -288,15 +290,18 @@ def _field_name(table: Table, index: int) -> Any:
 
 
 def _draw_key_part(
-    table: Table, index: int, pool: list[str], rng: random.Random
+    table: Table, index: int, pool: list[str], rng: random.Random, once: bool = False
 ) -> int | None:
     """Give field *index*, a part of *table*'s key, values of *pool* so no
     two records get one key: each record the first value (in random order)
     whose whole key is still free, and a record with none left is dropped.
     The value a link wants then holds in every record (TRANCATG's type is
     a TRANTYPE type), at the cost of records. The number of records left
-    out, or None, changing nothing, when no record would be left."""
-    others = [p for p in sorted(key_parts(table)) if p != index]
+    out, or None, changing nothing, when no record would be left. With
+    *once* (the field is also an alternate index key, where two records of
+    one value answer DUPKEY or are refused) each value goes to one record
+    only, whatever the key's other parts hold."""
+    others = [] if once else [p for p in sorted(key_parts(table)) if p != index]
     distinct = list(dict.fromkeys(pool))
     # per value of the key's other parts, the values of *index* taken so far
     taken: dict[tuple[Any, ...], set[str]] = {}

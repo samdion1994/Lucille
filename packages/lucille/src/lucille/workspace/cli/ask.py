@@ -542,7 +542,9 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
             w.upper() for w in re.findall(r"[A-Z][A-Z0-9_$#@]{2,}", question, re.I)
         }
         tables = {d for d in checkout.dotted if "_" in d or d.count(".") == 1}
-        qualified = {d for d in tables if d.count(".") == 1}  # SCHEMA.TABLE
+        # SCHEMA.TABLE, and LOCATION.SCHEMA.TABLE so that a second table of
+        # the same name makes the short name ambiguous
+        qualified = {d for d in tables if d.count(".") in (1, 2)}
         for word in sorted(words):
             # ORDER_ITEMS against any table name; ORDERS only against a
             # schema-qualified one (an ordinary word ends no such name)

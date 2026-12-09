@@ -111,3 +111,5 @@ SYSUT2 and ADRDSSU OUTDDNAME as writes whatever their DISP (OLD and SHR
 included); comment statements and quoted literals (`HEADER('TO(X)')`) are
 removed before it looks. `program_profiles/idcams.py` keeps each control-card use of a
 dataset apart, and PRINT / VERIFY INFILE/INDATASET are reads.
+
+`utility_outputs` blanks quoted literals and comments in one pass (`_LITERAL_OR_COMMENT`), so `HEADER('/*')` opens no comment and the statements after it still count.

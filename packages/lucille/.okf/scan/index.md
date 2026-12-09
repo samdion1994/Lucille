@@ -747,7 +747,10 @@ what a launcher step runs).
 * XCTL is not a dependency in `lu metrics` blast radius and risk; the call
   tree names XCTL edges.
 * `lu testdata`: a composite key part draws from its target's keys
-  (`build._draw_key_part`, `match.key_parts`, linear in the rows), and
-  datasets with one record inherit each other's links
-  (`plan._same_record_links`) when the record is demonstrably shared: one
-  program writes both, or both programs take the 01 from a COPY.
+  (`build._draw_key_part`, `match.key_parts`, linear in the rows; a part
+  that is also an alternate index key takes each value once), and datasets
+  whose layouts have one record name and length inherit each other's links
+  (`plan._same_record_links`) only when it is one record: both layouts
+  come from the same program (whether it reads or writes them), or neither
+  program declares the 01 itself and both take it from the same copybook
+  file (`plan._record_book`, `Plan.copybooks`; commented lines skipped).

@@ -232,6 +232,17 @@ def is_float_picture(
     return _float_layout(picture) is not None
 
 
+def float_mantissa_digits(
+    picture: str | None, *, decimal_point_is_comma: bool = False
+) -> int | None:
+    """How many digits the mantissa of external floating-point *picture*
+    holds (``-9.9(5)E-99``: 6), or None when it is not one."""
+    if decimal_point_is_comma and picture is not None:
+        picture = picture.translate(_SWAP_DECIMAL)
+    layout = _float_layout(picture)
+    return None if layout is None else layout[1] + layout[2]
+
+
 def deedit_float(
     picture: str | None, text: str, *, decimal_point_is_comma: bool = False
 ) -> Decimal | None:

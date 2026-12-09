@@ -797,3 +797,5 @@ the cloud.
 LENGERR, skip-sequential READNEXT, DELETE GENERIC) fixes without GnuCOBOL,
 and the review's cases (DECIMAL -406, infinity, qualified DIGITS, spaced
 function durations, 88 children, DELETE GENERIC keeping a browse).
+
+`tests/mock/unit/test_bug_hunt_1208.py` also pins qualified VARCHAR rooms (layout, splice and engine) from the third review of PR 138.

@@ -417,3 +417,5 @@ its own message (`decoding._rdw_error`). Masking (`masking.py`) strips
 leading zeros from an all-digit value before hashing, so `0042` and `42`
 mask alike, and `set_mask_key` replaces the key unless `LUCILLE_MASK_KEY`
 is set.
+
+Convert checks an external floating-point field (`editing.float_mantissa_digits`, decimal comma honoured) for more significant digits than its mantissa holds; the encoder checks the exponent.

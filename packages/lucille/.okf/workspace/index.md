@@ -456,7 +456,10 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
   CICS file datasets are marked (`cics_files`); a pre-delete step
   (`DISP=(MOD,DELETE)`) is no writer, unless a utility loads that DD
   (`written_by`, such as a SORTOUT); the MCP `floorplan_map` refuses
-  `facts` from a scan database linked out of the root; boxed `//*` comments lose their closing
+  `facts` from a scan database linked out of the root; a file id (`f:`)
+  takes the member's PROGRAM-ID (`ScanFacts.name_of_path`); `lu ask`
+  counts a three-part table name when it checks a short name for
+  ambiguity; boxed `//*` comments lose their closing
   slashes; the shell has no "coming soon" entry and Screens skip MQ-only
   entries.
 * `lu testdata --mask` derives its mask key from `--seed`, so runs repeat;

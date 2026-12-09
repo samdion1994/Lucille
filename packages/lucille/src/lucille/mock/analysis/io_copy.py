@@ -125,9 +125,12 @@ def data_layout(program: Any) -> DataLayout:
         # a VARCHAR holds as much as its text item
         shape = layout.shapes.get(text)
         if shape is not None and shape[0] == "X":
+            if "." in name:  # REC.V: a qualified host variable finds its own
+                layout.shapes[name] = shape
             bare = name.rpartition(".")[2]
             if layout.shapes.setdefault(bare, shape) != shape:
-                # two VARCHARs of one name with other capacities: neither
+                # two VARCHARs of one name with other capacities: the bare
+                # name is ambiguous (the qualified ones keep theirs)
                 layout.shapes[bare] = _AMBIGUOUS
     for name in [n for n, v in layout.shapes.items() if v == _AMBIGUOUS]:
         del layout.shapes[name]

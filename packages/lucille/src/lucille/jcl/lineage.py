@@ -739,11 +739,25 @@ def _add_generation_delete_edges(
             ref = gdg_reference(name)
             if ref is None or ref.generation[:1] in "+-0":
                 continue  # a relative generation names another one per run
+            if not _last_use_deletes_generation(lineage, use.job, name):
+                continue  # the job makes this generation again after deleting it
             for other in (*lineage.readers, *lineage.writers):
                 if other.job != use.job and other.dataset.strip().upper() == name:
                     labels = edges.setdefault((other.job, use.job), [])
                     if lineage.dataset not in labels:
                         labels.append(lineage.dataset)
+
+
+def _last_use_deletes_generation(lineage: DatasetLineage, job: str, name: str) -> bool:
+    """True when *job*'s last use of the absolute generation *name* deletes
+    it (a later ``NEW,CATLG`` of the same generation makes it again)."""
+    uses = [
+        u
+        for u in (*lineage.readers, *lineage.writers)
+        if u.job == job and u.dataset.strip().upper() == name
+    ]
+    last = max(_use_position(u) for u in uses)
+    return any(u.deletes_generation for u in uses if _use_position(u) == last)
 
 
 def _last_use_deletes(lineage: DatasetLineage, job: str) -> bool:

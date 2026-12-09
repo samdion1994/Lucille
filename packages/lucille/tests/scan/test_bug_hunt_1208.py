@@ -153,6 +153,9 @@ def test_unscanned_macro_member_is_in_the_assembler_context(tmp_path: Path) -> N
     moved = repo.rename(tmp_path / "moved")
     (moved / "maclib" / "MYMAC.txt").write_text("         MACRO\n         MYMAC\n")
     assert context(moved) == added
+    # a file the library never loads (the scan database) is no member
+    (moved / "maclib" / "scan.db").write_bytes(b"x")
+    assert context(moved) == added
 
 
 def test_copybook_saved_as_cbl_is_a_copybook(tmp_path: Path) -> None:

@@ -211,3 +211,34 @@ def test_a_quoted_to_in_icetool_report_text_is_no_output() -> None:
     )
     (step,) = job.steps
     assert set(utility_output_dds(step)) == {"OUT1"}
+
+
+def test_comment_markers_inside_literals_keep_the_statements_between() -> None:
+    # Review: HEADER('/*') ... HEADER('*/') hid the COPY between them.
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    job = parse_jcl(
+        "//T JOB 1\n//S1 EXEC PGM=ICETOOL\n//TOOLMSG DD SYSOUT=*\n"
+        "//IN1 DD DSN=APP.IN,DISP=SHR\n//OUT1 DD DSN=APP.OUT,DISP=SHR\n"
+        "//TOOLIN DD DATA,DLM=@@\n"
+        "  DISPLAY FROM(IN1) LIST(IN1) ON(1,8,CH) HEADER('/*')\n"
+        "  COPY FROM(IN1) TO(OUT1)\n"
+        "  DISPLAY FROM(IN1) LIST(IN1) ON(1,8,CH) HEADER('*/')\n"
+        "* COPY FROM(IN1) TO(IN1) 'QUOTE\n@@\n"
+    )
+    (step,) = job.steps
+    assert set(utility_output_dds(step)) == {"OUT1"}
+
+
+def test_deleting_then_recreating_a_generation_makes_no_cycle() -> None:
+    # Review: D deletes G0001V00 then makes it again; R reads D's new copy.
+    deleter = (
+        "//D JOB 1\n//S1 EXEC PGM=IEFBR14\n"
+        "//DD1 DD DSN=APP.HIST.G0001V00,DISP=(MOD,DELETE,DELETE)\n"
+        "//S2 EXEC PGM=W\n"
+        "//OUT DD DSN=APP.HIST.G0001V00,DISP=(NEW,CATLG,DELETE)\n"
+    )
+    reader = "//R JOB 1\n//S1 EXEC PGM=R\n//IN DD DSN=APP.HIST.G0001V00,DISP=SHR\n"
+    edges = _edges(_lineage(D=deleter, R=reader))
+    assert ("D", "R") in edges
+    assert ("R", "D") not in edges

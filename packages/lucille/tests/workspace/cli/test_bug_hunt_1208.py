@@ -197,6 +197,9 @@ def test_ask_takes_a_bare_table_name_without_an_underscore(shop: Path) -> None:
     ]
     # an ordinary word of the question ends no table's name
     assert agent._dataset_plan("Who reads THE table?", checkout) == []
+    # a three-part name of the same table makes the short name ambiguous
+    checkout.dotted |= {"LOC_DB.APP.ORDERS"}
+    assert agent._dataset_plan("Who reads ORDERS?", checkout) == []
 
 
 def test_a_shown_command_keeps_two_spaces_inside_a_quoted_path() -> None:

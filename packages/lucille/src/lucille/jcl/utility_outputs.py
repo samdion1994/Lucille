@@ -28,6 +28,17 @@ _LITERAL = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"")
 #: A comment statement: ``*`` in column 1 (ICETOOL, IEBCOPY, ADRDSSU) or a
 #: ``/* ... */`` comment (ADRDSSU).
 _COMMENT = re.compile(r"^\*[^\n]*$|/\*.*?\*/", re.M | re.S)
+#: Both, in one pass: whichever starts first wins, so ``'/*'`` in a literal
+#: opens no comment and a quote inside a comment opens no literal.
+_LITERAL_OR_COMMENT = re.compile(
+    f"(?P<literal>{_LITERAL.pattern})|(?:{_COMMENT.pattern})", re.M | re.S
+)
+
+
+def _blank_literals_and_comments(text: str) -> str:
+    return _LITERAL_OR_COMMENT.sub(
+        lambda m: "''" if m.group("literal") is not None else "", text
+    )
 
 
 def _named_dds(step: Any, dd: str, patterns: tuple[re.Pattern[str], ...]) -> set[str]:
@@ -35,7 +46,7 @@ def _named_dds(step: Any, dd: str, patterns: tuple[re.Pattern[str], ...]) -> set
     from .program_profiles.base import _concatenated_inline_data
 
     text = _concatenated_inline_data(step, dd) or ""
-    text = _LITERAL.sub("''", _COMMENT.sub("", text))
+    text = _blank_literals_and_comments(text)
     found: set[str] = set()
     for pattern in patterns:
         for match in pattern.finditer(text):

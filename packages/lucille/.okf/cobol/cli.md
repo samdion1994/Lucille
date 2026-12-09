@@ -1374,3 +1374,5 @@ as one beside copybooks, so a change to it alone is checked and its callers
 found. A member is a copybook only with no division header and no
 PROGRAM-ID (a program whose header comes from a COPY keeps its own
 PROCEDURE DIVISION).
+
+`check`'s discovery keeps a member under a copybook folder when `may_be_program` says it may be one (a division header or PROGRAM-ID, comments excluded), so a program whose IDENTIFICATION DIVISION comes from a COPY stays a program.

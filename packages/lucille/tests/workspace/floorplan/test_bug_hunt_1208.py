@@ -249,3 +249,19 @@ def test_mcp_facts_refuses_a_scan_database_outside_the_root(
     tools = CobolTools(Workspace(shop, ProjectConfig()))
     with pytest.raises(ToolError, match="outside the root"):
         tools.floorplan_map("facts", id="PGMA")
+
+
+def test_a_file_id_takes_the_members_program_id(tmp_path: Path) -> None:
+    # Review: f:cbl/MEMBER.cbl was looked up as MEMBER, not its PROGRAM-ID.
+    from lucille.workspace.floorplan.cli import query_facts
+
+    root = tmp_path / "shop"
+    (root / "cbl").mkdir(parents=True)
+    (root / "cbl" / "MEMBER.cbl").write_text(
+        WRT.replace("PROGRAM-ID. WRT.", "PROGRAM-ID. PGMX.")
+    )
+    assert main(["build", str(root), "--no-progress"]) == 0
+    graph = json.loads((root / "floorplan" / "graph.json").read_text("utf-8"))
+    (facts,) = query_facts(graph, root / "floorplan", None, ["f:cbl/MEMBER.cbl"])
+    assert facts.get("found") is not False
+    assert "PGMX" in json.dumps(facts)

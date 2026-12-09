@@ -155,6 +155,13 @@ class DirectoryMacroLibrary(MacroLibrary):
             index.append(members)
         return index
 
+    def member_files(self) -> list[Path]:
+        """Every file a member name can load from, in directory order: what
+        a change to the library could change (other files never load)."""
+        if self._index is None:
+            self._index = self._build_index()
+        return [path for members in self._index for path in members.values()]
+
     def _rank(self, path: Path) -> int:
         lower = path.name.lower()
         for i, ext in enumerate(self._extensions):

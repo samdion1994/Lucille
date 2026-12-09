@@ -642,3 +642,5 @@ header comes from a COPY, `++INCLUDE` / `-INC` (CRLF too), COPY in an
 inactive `>>IF`, and the copybook order in the facts cache key. `test_exec_cics_sql_gaps.py`
 and `regression/test_sql_name_chars.py` expect the source's space before a
 `:host` variable. The API snapshot lists `set_mask_key`.
+
+The third review round of PR 138 added float-mantissa and decimal-comma convert cases, commented headers, check discovery of a COPY-headed program, nearest-order fallback and listing-stamp cases to these two files.
