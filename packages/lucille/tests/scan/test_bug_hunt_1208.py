@@ -316,3 +316,44 @@ def test_a_copybook_read_alone_keeps_both_branches_copies(tmp_path: Path) -> Non
         " AND source_name = 'C' ORDER BY target_name",
     )
     assert rows == [("A",), ("B",)]
+
+
+PD = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PD.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       >>IF PROD DEFINED
+       COPY PRODREC.
+       >>ELSE
+       COPY TESTREC.
+       >>END-IF
+       PROCEDURE DIVISION.
+           GOBACK.
+"""
+
+
+def test_lucille_toml_define_picks_a_programs_if_branch(tmp_path: Path) -> None:
+    # 2026-12-09 bug hunt: the >>IF evaluation for COPY rows took no symbol
+    # from lucille.toml, so `define = { PROD = "1" }` kept the ELSE COPY.
+    (tmp_path / "src").mkdir()
+    (tmp_path / "cpy").mkdir()
+    (tmp_path / "src" / "PD.cbl").write_text(PD)
+    for name in ("PRODREC", "TESTREC"):
+        (tmp_path / "cpy" / f"{name}.cpy").write_text(
+            f"       01  {name[:4]}-REC PIC X.\n"
+        )
+    (tmp_path / "lucille.toml").write_text(
+        '[cobol.project]\ncopybook_path = ["cpy"]\ndefine = { PROD = "1" }\n'
+    )
+    db = tmp_path / "x.db"
+    runner.scan_repository(tmp_path, db, jobs=1)
+    sql = (
+        "SELECT target_name FROM connections WHERE type = 'includes'"
+        " AND source_name = 'PD' ORDER BY target_name"
+    )
+    assert _rows(db, sql) == [("PRODREC",)]
+    # Without the symbol, the ELSE branch's COPY is the one read.
+    (tmp_path / "lucille.toml").write_text('[cobol.project]\ncopybook_path = ["cpy"]\n')
+    runner.scan_repository(tmp_path, db, jobs=1)
+    assert _rows(db, sql) == [("TESTREC",)]

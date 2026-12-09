@@ -356,18 +356,25 @@ def copy_connections(
     source_for_line: Callable[[int | None], str],
     source_kind: str,
     members: list[str] | None = None,
+    define: Mapping[str, str] | None = None,
 ) -> list[Connection]:
     """``includes`` rows for every COPY and EXEC SQL INCLUDE in *text*.
 
     *source_for_line* maps a line number to the including unit's name. The
     member names, as written, are appended to *members* when given.
+    *define* holds the symbols ``lucille.toml`` defines (``[cobol.project]
+    define``) for a program's ``>>IF`` branches.
     """
     rows = []
-    # A program's own >>IF branches decide its COPYs (no symbol comes from
-    # outside it, as for the parse). A copybook read alone does not know
-    # the symbols its includer defines, so it keeps every branch's COPY.
+    # A program's >>IF branches, with its own and the config's symbols,
+    # decide its COPYs. A copybook read alone does not know the symbols its
+    # includer defines, so it keeps every branch's COPY.
     for stmt in cobol_api.extract_copy_statements(
-        text, rel, sql_include=True, active_only=source_kind == "program"
+        text,
+        rel,
+        sql_include=True,
+        active_only=source_kind == "program",
+        defined_symbols=define,
     ):
         if members is not None and stmt.member_name:
             members.append(stmt.member_name)
@@ -492,6 +499,7 @@ def extract_program(
     copybook_dirs: Sequence[str] = (),
     wrappers: Wrappers | None = None,
     path: str | None = None,
+    define: Mapping[str, str] | None = None,
 ) -> CobolExtract:
     """Parse the program in *text* (file *rel*, member *stem*) and list its
     names and connections. A parse that fails, or raises, still reports its
@@ -499,7 +507,8 @@ def extract_program(
     *wrappers* are the site's wrapper programs (``[wrappers]`` in
     ``lucille.toml``): a CALL to one is read like the interface it wraps.
     *path* is where the file is on disk (default *rel*), for its lint
-    findings (``measures["lint"]``, ``lucille.scan.findings``)."""
+    findings (``measures["lint"]``, ``lucille.scan.findings``). *define*
+    holds the config's conditional-compilation symbols, for its COPY rows."""
     note: str | None = None
     try:
         result, note = _parse(text, rel, copybook_dirs)
@@ -529,7 +538,12 @@ def extract_program(
         names.append(stem)
     out.connections.extend(
         copy_connections(
-            text, rel, lambda line: units.at(line).name, "program", out.copy_members
+            text,
+            rel,
+            lambda line: units.at(line).name,
+            "program",
+            out.copy_members,
+            define,
         )
     )
     if not copybook_dirs:

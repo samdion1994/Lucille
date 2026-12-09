@@ -14,6 +14,7 @@ Properly handles:
 
 import bisect
 import re
+from collections.abc import Mapping
 
 from lucille.core.lines import split_source_lines
 
@@ -1041,6 +1042,7 @@ def extract_copy_statements(
     warnings: list[str] | None = None,
     sql_include: bool = False,
     active_only: bool = False,
+    defined_symbols: Mapping[str, str] | None = None,
 ) -> list[CopyStatement]:
     """
     Extract all COPY statements from COBOL source code using a robust shallow lexer.
@@ -1061,9 +1063,11 @@ def extract_copy_statements(
             a :class:`CopyStatement` with ``sql_include=True`` -- the same
             members the copybook expander inlines. Off by default.
         active_only: Leave out a COPY that an inactive ``>>IF`` /
-            ``>>EVALUATE`` branch guards (no symbol defined outside the
-            source), as the parse does. Off by default: the copybook
-            expander has already applied its own symbols.
+            ``>>EVALUATE`` branch guards, as the parse does. Off by
+            default: the copybook expander has already applied its own
+            symbols.
+        defined_symbols: With *active_only*, the symbols defined outside
+            the source (``define`` in ``lucille.toml``, ``--define``).
 
     Returns:
         List of CopyStatement objects representing each COPY statement found
@@ -1071,7 +1075,10 @@ def extract_copy_statements(
     if active_only and _CONDITIONAL_DIRECTIVE.search(source_code):
         ended = source_code.endswith("\n")
         source_code = preprocess_conditional_compilation(
-            source_code, None, [], keep_source_format_directives=True
+            source_code,
+            dict(defined_symbols or {}) or None,
+            [],
+            keep_source_format_directives=True,
         )
         if ended and not source_code.endswith("\n"):
             source_code += "\n"

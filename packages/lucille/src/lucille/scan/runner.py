@@ -91,6 +91,10 @@ class _Inputs:
     #: then ``$HLASM_MACLIB_PATH``'s: the assembler programs' macro library,
     #: so a library macro call is an ``includes`` row.
     asm_macro_dirs: list[str] = field(default_factory=list)
+    #: The conditional-compilation symbols ``lucille.toml`` defines
+    #: (``[cobol.project] define``): a program's ``>>IF`` branches pick
+    #: its COPY rows with them, as the parse picks its text.
+    cobol_define: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -326,7 +330,13 @@ def _extract_cobol(
         return
     dirs = _copybook_dirs(source, inputs)
     found = cobol.extract_program(
-        text, source.rel, stem, dirs, inputs.wrappers, str(source.path)
+        text,
+        source.rel,
+        stem,
+        dirs,
+        inputs.wrappers,
+        str(source.path),
+        inputs.cobol_define,
     )
     record.name, record.names = found.name, tuple(found.names)
     record.parse_status, record.error = found.status, found.error
@@ -587,12 +597,30 @@ def _load_wrappers(root: Path, ctx: _Context) -> str | None:
         logger.warning("wrappers not read: %s", exc)
         return str(exc)[:1000]
     parts = [repr(w) for _, w in sorted(ctx.inputs.wrappers.items())]
+    ctx.inputs.cobol_define = _cobol_define(root)
     settings = _cobol_settings(root)
     if settings:
         parts.append(settings)
     if parts:
         ctx.wrappers_tag = fingerprint.digest(parts)
     return None
+
+
+def _cobol_define(root: Path) -> dict[str, str]:
+    """The ``define`` symbols of the config at or above *root*, as
+    ``--define`` reads ``SYMBOL=VALUE`` (a bare symbol is ``TRUE``)."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        config = load_project_config(root)
+    except ConfigError:
+        logger.debug("cobol define not read", exc_info=True)
+        return {}
+    symbols: dict[str, str] = {}
+    for item in config.define:
+        key, _, value = item.partition("=")
+        symbols[key.strip()] = value.strip() if _ else "TRUE"
+    return symbols
 
 
 def _cobol_settings(root: Path) -> str:
