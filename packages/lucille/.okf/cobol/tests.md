@@ -648,3 +648,5 @@ The third review round of PR 138 added float-mantissa and decimal-comma convert 
 `tests/cobol/unit/generators/test_bug_hunt_1208.py` pins float mantissa digits past 28; `test_bug_hunt_1208_discovery.py` pins that `COPY "tmp1.tmp"`, `"R.db"` or `"R.db-journal"` in a nearer folder changes the stamps.
 
 `test_bug_hunt_1208_discovery.py` also pins nearest-order COPY edges in the codebase graph.
+
+`test_bug_hunt_1208_discovery.py` also pins two programs sharing an outer copybook whose nested COPY resolves differently under nearest order.

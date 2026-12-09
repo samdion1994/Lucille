@@ -147,3 +147,5 @@ An IDCAMS command use carries its step's branch path (taken from the step's life
 Lineage reads each step's IF/COND branch path from `dataset_lifecycle.step_paths(job)` for its IDCAMS command uses, so a DEFINE in a step with only SYSIN and SYSPRINT keeps its branch.
 
 A generation delete orders after the generation's other readers unless the same job writes that generation again after it on every path that runs the delete (`_recreated_after`); a read in the other branch does not cancel it.
+
+`_covers` counts a generation recreated in both branches of an IF below the delete as recreated on every path; a THEN without ELSE (or a COND step) covers nothing alone.

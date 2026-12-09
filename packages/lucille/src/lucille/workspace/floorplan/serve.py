@@ -617,10 +617,11 @@ class MapServer:
 
     def open_scan(self) -> ScanFacts | None:
         """The scan answers lean on, or None; its names are read once per
-        scan (again only when the database changes). A rebuild that moved
-        the map from its own cache to the checkout's database (or back) is
-        followed: the map's database is looked up again when it is gone."""
-        if not self._db_explicit and not self.db.is_file():
+        scan (again only when the database changes). Without ``--db`` the
+        map's database is looked up each time (``map_scan_db``, as the
+        agents' queries do), so a rebuild that moved it, or a cache that
+        appeared beside the checkout's, is followed."""
+        if not self._db_explicit:
             self.db = map_scan_db(self.out)
         try:
             stamp = self.db.stat().st_mtime_ns

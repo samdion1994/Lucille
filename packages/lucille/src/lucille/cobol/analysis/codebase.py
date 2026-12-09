@@ -343,6 +343,12 @@ class CallEdge:
         )
 
 
+def _nearest_order() -> bool:
+    """Whether ``LUCILLE_COPYBOOK_ORDER=nearest`` ranks namesakes by nearness
+    to the program (the resolver reads the same variable)."""
+    return os.environ.get("LUCILLE_COPYBOOK_ORDER", "") == "nearest"
+
+
 @dataclass(frozen=True)
 class CopyEdge:
     """A ``COPY`` dependency edge.
@@ -355,6 +361,11 @@ class CopyEdge:
     ``parent_path`` (nested edges only) is the file of the outer member. Two
     libraries can each hold a member of one name, so a member name alone does
     not say which file a chain runs through; ``path`` / ``parent_path`` do.
+
+    ``origin`` (nested edges, ``LUCILLE_COPYBOOK_ORDER=nearest`` only) is the
+    program the chain was resolved for: one outer file can lead to a
+    different inner file per program, so a chain only joins edges of its own
+    program (:meth:`_is_parent`).
     """
 
     program: str
@@ -363,6 +374,7 @@ class CopyEdge:
     nested: bool = False
     library: str | None = None
     parent_path: str | None = None
+    origin: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -374,9 +386,10 @@ class CopyEdge:
             "nested": self.nested,
             "library": self.library,
             "parent_path": self.parent_path,
+            **({"origin": self.origin} if self.origin else {}),
         }
 
-    def _sort_key(self) -> tuple[bool, str, str, str, str, str]:
+    def _sort_key(self) -> tuple[bool, str, str, str, str, str, str]:
         return (
             self.nested,
             self.program,
@@ -384,6 +397,7 @@ class CopyEdge:
             self.path or "",
             self.library or "",
             self.parent_path or "",
+            self.origin or "",
         )
 
     def _is_parent(self, parent: CopyEdge) -> bool:
@@ -396,6 +410,11 @@ class CopyEdge:
         """
         if parent.member != self.program:
             return False
+        if self.origin is not None:
+            # resolved for one program: its own chain only
+            theirs = parent.origin if parent.nested else parent.program
+            if theirs is not None and theirs != self.origin:
+                return False
         if self.parent_path is None:
             return True
         return parent.path == self.parent_path
@@ -1766,6 +1785,7 @@ class CodebaseGraphBuilder:
                 copy_edges,
                 unresolved,
                 origin=path,
+                owner=owner,
             )
 
     def _resolve_member(
@@ -1802,8 +1822,7 @@ class CodebaseGraphBuilder:
         if self._resolver is None:
             return None
         target = written.strip() if written and written.strip() else member
-        nearest = os.environ.get("LUCILLE_COPYBOOK_ORDER", "") == "nearest"
-        near = origin if nearest and origin else None
+        near = origin if _nearest_order() and origin else None
         key = (target, library, near)
         if key not in self._member_paths:
             try:
@@ -1883,9 +1902,12 @@ class CodebaseGraphBuilder:
         copy_edges: list[CopyEdge],
         unresolved: list[str],
         origin: str | None = None,
+        owner: str | None = None,
     ) -> None:
         """Emit nested member->member edges below *member*, cycle-safe;
-        *origin*, the program the chain starts at (:meth:`_resolve_member`).
+        *origin*, the program file the chain starts at
+        (:meth:`_resolve_member`), *owner* its id (a nested edge's ``origin``
+        under nearest order).
 
         *stack* holds ``(member, file)`` pairs, so ``LIBA/REC`` copying
         ``LIBB/REC`` is a chain, not a cycle.
@@ -1916,6 +1938,7 @@ class CodebaseGraphBuilder:
                     nested=True,
                     library=library,
                     parent_path=member_path,
+                    origin=owner if _nearest_order() else None,
                 )
             )
             if (nested, nested_path) in stack:
@@ -1931,6 +1954,7 @@ class CodebaseGraphBuilder:
                 copy_edges,
                 unresolved,
                 origin=origin,
+                owner=owner,
             )
 
 

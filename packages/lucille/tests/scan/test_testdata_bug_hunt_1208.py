@@ -162,18 +162,24 @@ def test_a_record_named_on_the_line_after_its_level_is_the_programs_own(
         "000200     TRAN-RECORD.\n000300     05 F PIC X.\n"
     )
 
+    # free format: a line counts whole, past column 72 too
+    (tmp_path / "d.cbl").write_text(
+        "       >>SOURCE FORMAT FREE\n" + "       01".ljust(79) + "TRAN-RECORD.\n"
+    )
+
     def lay(name: str, path: str) -> Layout:
         return Layout(name, "P", path, "F", "TRAN-RECORD", 350, [])
 
+    names = ("a", "b", "c", "d")
     plan = Plan(
-        layouts=[lay("A", "a.cbl"), lay("B", "b.cbl"), lay("C", "c.cbl")],
+        layouts=[lay(n.upper(), f"{n}.cbl") for n in names],
         root=tmp_path,
-        copybooks={"a.cbl": ["S.cpy"], "b.cbl": ["S.cpy"], "c.cbl": ["S.cpy"]},
+        copybooks={f"{n}.cbl": ["S.cpy"] for n in names},
     )
     plan.layouts.append(Layout("CARDS", "P", "a.cbl", "F", "CARD-RECORD", 150, []))
     plan.links.append(Link(Column("A", 262, 16), Column("CARDS", 0, 16), "m"))
     _same_record_links(plan, {(lk.source, lk.target) for lk in plan.links})
-    assert not {"B", "C"} & {lk.source.dataset for lk in plan.links}
+    assert not {"B", "C", "D"} & {lk.source.dataset for lk in plan.links}
 
 
 def test_a_key_part_that_is_an_alternate_key_takes_each_value_once() -> None:

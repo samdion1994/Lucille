@@ -260,6 +260,30 @@ def test_a_read_in_the_other_branch_does_not_cancel_a_generation_delete() -> Non
     assert ("R", "D") in _edges(_lineage(D=deleter, R=reader))
 
 
+def test_recreating_a_generation_in_both_branches_makes_no_cycle() -> None:
+    # review of PR 138: D deletes G0001V00, then makes it again in THEN and
+    # in ELSE; neither branch alone was on every path, so R -> D was added
+    # beside D -> R and both jobs fell into a cycle.
+    deleter = (
+        "//D JOB 1\n//S1 EXEC PGM=IEFBR14\n"
+        "//DD1 DD DSN=APP.HIST.G0001V00,DISP=(OLD,DELETE)\n"
+        "//IF1 IF (S1.RC = 0) THEN\n"
+        "//S2 EXEC PGM=W\n//OUT DD DSN=APP.HIST.G0001V00,DISP=(NEW,CATLG)\n"
+        "//    ELSE\n"
+        "//S3 EXEC PGM=W\n//OUT DD DSN=APP.HIST.G0001V00,DISP=(NEW,CATLG)\n"
+        "//    ENDIF\n"
+    )
+    reader = "//R JOB 1\n//S1 EXEC PGM=R\n//IN DD DSN=APP.HIST.G0001V00,DISP=SHR\n"
+    edges = _edges(_lineage(D=deleter, R=reader))
+    assert ("D", "R") in edges and ("R", "D") not in edges
+    # one branch only: the delete still orders after R
+    one = deleter.replace(
+        "//S3 EXEC PGM=W\n//OUT DD DSN=APP.HIST.G0001V00,DISP=(NEW,CATLG)\n",
+        "//S3 EXEC PGM=X\n",
+    )
+    assert ("R", "D") in _edges(_lineage(D=one, R=reader))
+
+
 def test_an_idcams_write_in_then_does_not_satisfy_a_read_in_else() -> None:
     # review of PR 138: IDCAMS command uses had no branch path, so a REPRO
     # in THEN looked unconditional to a read in ELSE.

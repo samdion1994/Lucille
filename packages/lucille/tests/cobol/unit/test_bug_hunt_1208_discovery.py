@@ -237,3 +237,39 @@ def test_the_graph_resolves_copy_edges_nearest_to_the_program(
     graph = CodebaseGraphBuilder(copybook_paths=dirs).build([str(program)])
     edge = next(e for e in graph.copy_edges if e.member == "CPYA" and not e.nested)
     assert Path(edge.path or "").parent == tmp_path / "B" / "copy"
+
+
+def _copying(program_id: str, member: str) -> str:
+    return T1.replace("PROGRAM-ID. T1.", f"PROGRAM-ID. {program_id}.").replace(
+        "COPY CPYA.", f"COPY {member}."
+    )
+
+
+def test_nested_copy_edges_stay_with_the_program_they_were_resolved_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # review of PR 138: P and Q share OUTER.cpy, whose COPY INNER resolves
+    # to A/copy for P and B/copy for Q; only Q's INNER copies ONLYB, yet P
+    # was joined to Q's chain through the shared outer file.
+    from lucille.cobol.analysis.codebase import CodebaseGraphBuilder
+
+    monkeypatch.setenv("LUCILLE_COPYBOOK_ORDER", "nearest")
+    common = tmp_path / "common"
+    common.mkdir()
+    (common / "OUTER.cpy").write_text("           COPY INNER.\n")
+    (common / "ONLYB.cpy").write_text(CPYA)
+    dirs = [str(common)]
+    for top, inner in (("A", CPYA), ("B", "           COPY ONLYB.\n")):
+        (tmp_path / top / "copy").mkdir(parents=True)
+        (tmp_path / top / "copy" / "INNER.cpy").write_text(inner)
+        (tmp_path / top / "src").mkdir()
+        dirs.append(str(tmp_path / top / "copy"))
+    p = tmp_path / "A" / "src" / "P.cbl"
+    q = tmp_path / "B" / "src" / "Q.cbl"
+    p.write_text(_copying("P", "OUTER"))
+    q.write_text(_copying("Q", "OUTER"))
+    graph = CodebaseGraphBuilder(copybook_paths=dirs).build([str(p), str(q)])
+    assert graph.programs_using("ONLYB") == ["Q"]
+    by_id = {e["program_id"]: e for e in graph.to_dict()["programs"]}
+    assert "ONLYB" not in by_id["P"]["transitive_copies"]
+    assert "ONLYB" in by_id["Q"]["transitive_copies"]

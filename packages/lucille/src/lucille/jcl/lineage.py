@@ -758,17 +758,34 @@ def _add_generation_delete_edges(
 
 def _recreated_after(lineage: DatasetLineage, delete: DatasetUse, name: str) -> bool:
     """True when *delete*'s job writes the absolute generation *name* again
-    after deleting it, on every path that runs the delete (a later
-    ``NEW,CATLG`` in the same branch or outside it). A later use in another
-    branch, or a read, does not make the generation again."""
+    after deleting it, on every path that runs the delete: a later
+    ``NEW,CATLG`` in the same branch or outside it, or one in each branch of
+    an IF below it. A later read, or a write in one branch only, does not
+    make the generation again."""
     after = _use_position(delete)
-    return any(
-        w.job == delete.job
+    paths = [
+        w.path
+        for w in lineage.writers
+        if w.job == delete.job
         and w.dataset.strip().upper() == name
         and not w.deletes_generation
         and _use_position(w) > after
-        and delete.path[: len(w.path)] == w.path
-        for w in lineage.writers
+    ]
+    return _covers(delete.path, paths)
+
+
+def _covers(path: _Path, writes: list[_Path]) -> bool:
+    """Whether every run through *path* passes one of *writes*: one sits on
+    *path* or above it, or below it an IF has both its branches covered (a
+    ``COND`` step, a THEN with no ELSE, covers nothing alone)."""
+    if any(path[: len(w)] == w for w in writes):
+        return True
+    depth = len(path)
+    below = {w[depth][0] for w in writes if len(w) > depth and w[:depth] == path}
+    return any(
+        _covers((*path, (branch, True)), writes)
+        and _covers((*path, (branch, False)), writes)
+        for branch in below
     )
 
 

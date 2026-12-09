@@ -180,3 +180,5 @@ It also pins one-pass literal and comment handling and a delete-then-recreate of
 `tests/jcl/unit/test_bug_hunt_1208.py` also pins an IDCAMS DEFINE in THEN with only SYSIN against a read in ELSE.
 
 `tests/jcl/unit/test_bug_hunt_1208.py` also pins a THEN delete against an ELSE read of one generation.
+
+`tests/jcl/unit/test_bug_hunt_1208.py` also pins recreation in both branches (no cycle) and in one branch only.

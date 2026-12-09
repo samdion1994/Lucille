@@ -298,3 +298,49 @@ def test_agents_follow_the_maps_database_unless_db_names_one(
     assert state._db_given is None
     given = tmp_path / "other.db"
     assert serve.MapServer(shop, out, None, db=given, cache=False)._db_given == given
+
+
+def _last_root(db: Path) -> str:
+    import sqlite3
+
+    con = sqlite3.connect(db)
+    try:
+        row = con.execute("SELECT repo_root FROM scans ORDER BY id DESC").fetchone()
+    finally:
+        con.close()
+    return str(row[0])
+
+
+def test_build_leaves_a_checkout_database_of_another_root_alone(
+    shop: Path, tmp_path: Path
+) -> None:
+    # review of PR 138: an implicit build refreshed lucille-connections.db
+    # from this checkout although another root's scan had written it.
+    other = tmp_path / "other"
+    (other / "cbl").mkdir(parents=True)
+    (other / "cbl" / "PGMA.cbl").write_text(PGMA)
+    db = shop / "lucille-connections.db"
+    scan_repository(other, db)
+    before = _last_root(db)
+    assert main(["build", str(shop), "--no-progress"]) == 0
+    assert _last_root(db) == before
+    assert (shop / "floorplan" / ".cache" / "scan.db").is_file()
+
+
+def test_a_running_server_takes_a_cache_that_appears_beside_the_checkouts(
+    shop: Path, built: dict[str, Any]
+) -> None:
+    # review of PR 138: serve kept its startup database while the agents'
+    # queries followed map_scan_db to a newly restored map-local cache.
+    from lucille.workspace.floorplan import serve
+
+    out = shop / "floorplan"
+    cache = out / ".cache" / "scan.db"
+    cache.rename(shop / "lucille-connections.db")
+    state = serve.MapServer(shop, out, None, cache=False)
+    assert state.db.name == "lucille-connections.db"
+    cache.write_bytes((shop / "lucille-connections.db").read_bytes())
+    scan = state.open_scan()
+    assert scan is not None
+    scan.close()
+    assert state.db == cache

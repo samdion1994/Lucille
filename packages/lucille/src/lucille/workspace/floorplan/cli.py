@@ -309,11 +309,32 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
 
 def _checkout_db(repo: Path) -> Path | None:
     """The checkout's ``lucille-connections.db`` when ``lu scan`` wrote one
-    there (a file in the checkout, not a link out of it)."""
+    there for this checkout (a file in it, not a link out of it, whose last
+    scan was of *repo*: a database another root's scan left here is not
+    refreshed from this one)."""
     db = repo / scan_api.DEFAULT_DB
     if db.is_symlink() or not db.is_file():
         return None
+    root = _scanned_root(db)
+    if root is not None and Path(root).resolve() != repo.resolve():
+        return None
     return db
+
+
+def _scanned_root(db: Path) -> str | None:
+    """The root the last scan stored in *db* read (None: none recorded or
+    unreadable, which the scan then rewrites)."""
+    try:
+        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            row = con.execute(
+                "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return str(row[0]) if row and row[0] else None
 
 
 def _build(args: argparse.Namespace, prog: str) -> str:

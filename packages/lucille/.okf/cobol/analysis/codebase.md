@@ -678,3 +678,5 @@ and is left out of the program list. A file that is neither (garbage, a
 half-written member) still goes to the parse and is reported as an error.
 
 Under `LUCILLE_COPYBOOK_ORDER=nearest` the graph resolves COPY edges per program (`origin`, nested members too) and keys `_member_paths` by it, so it picks the namesake expansion picks.
+
+A nested `CopyEdge` carries `origin` (the program it was resolved for) under nearest order; `_is_parent` joins only edges of one origin, so `programs_using` and `transitive_copies` stay per program. `to_dict` writes `origin` only when set.

@@ -860,19 +860,35 @@ def _text(plan: Plan, path: str, texts: dict[str, str | None]) -> str | None:
 
 #: Columns 1-6 of a fixed-format line: a sequence number or blanks.
 _SEQUENCE_AREA = re.compile(r"[0-9 ]{6}")
+#: ``>>SOURCE [FORMAT] [IS] FREE|FIXED`` and ``$SET SOURCEFORMAT"FREE"``.
+_FORMAT_DIRECTIVE = re.compile(
+    r">>\s*SOURCE\s+(?:FORMAT\s+)?(?:IS\s+)?(FREE|FIXED)\b"
+    r"|\$SET\s+SOURCEFORMAT\s*\(?\s*[\"']?(FREE|FIXED)",
+    re.IGNORECASE,
+)
 
 
 def _declares_record(text: str, record: str) -> bool:
     """Whether active (uncommented) source *text* declares ``01 record``,
     the name on the level's line or a later one: the words of the active
-    lines are read in order, so the check is linear in the text."""
+    lines are read in order, so the check is linear in the text. A
+    fixed-format line counts from column 8 to 72 (no sequence number or
+    tag); after ``>>SOURCE FORMAT FREE`` a line counts whole."""
     wanted = record.upper()
     previous = ""
+    free = False
     for line in text.splitlines():
-        if line[6:7] in ("*", "/") or line.lstrip().startswith("*>"):
-            continue  # a fixed-format or a ``*>`` comment
-        if len(line) > 6 and _SEQUENCE_AREA.fullmatch(line[:6]):
-            line = line[7:72]  # fixed format: past the sequence and indicator
+        directive = _FORMAT_DIRECTIVE.search(line)
+        if directive:
+            free = (directive.group(1) or directive.group(2)).upper() == "FREE"
+            continue
+        if line.lstrip().startswith("*>"):
+            continue  # a ``*>`` comment
+        if not free:
+            if line[6:7] in ("*", "/"):
+                continue  # a fixed-format comment
+            if len(line) > 6 and _SEQUENCE_AREA.fullmatch(line[:6]):
+                line = line[7:72]  # past the sequence and indicator
         for word in line.split("*>", 1)[0].upper().split():
             if previous in ("01", "1") and word.rstrip(".") == wanted:
                 return True
