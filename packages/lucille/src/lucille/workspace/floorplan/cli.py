@@ -302,7 +302,7 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     if not args.db:
         # the checkout's own `lu scan` database, brought up to date, is the
         # one the questions read: one database to keep fresh, not two
-        _scan(repo, db, prog, not args.no_progress, results=db.parent == repo)
+        _scan(repo, db, prog, not args.no_progress, results=db == checkout_db)
         stale = out / CACHE_DB
         if db != stale and stale.is_file():
             stale.unlink()  # a cache of an earlier build: readers take the checkout's
@@ -443,9 +443,12 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
     from lucille.workspace.floorplan import agents, serve
 
     repo = Path(args.repo)
-    out = Path(args.out) if args.out else workdir.floorplan_dir(repo)
     if args.stop:
-        return serve.stop(out)
+        # a server started before the map moved keeps its record where it was
+        return serve.stop(
+            Path(args.out) if args.out else workdir.floorplan_dir(repo, migrate=False)
+        )
+    out = Path(args.out) if args.out else workdir.floorplan_dir(repo)
     if not (out / "graph.json").is_file():
         raise ScanDataError(
             f"no map in {out}: build it first with lu floorplan build {repo}"

@@ -106,7 +106,7 @@ def default_db(root: str | Path, *, migrate: bool = True) -> Path:
     old = legacy_db(root)
     if old.is_symlink() or not old.is_file():
         return new
-    if not migrate:
+    if not migrate or not _safe_target(root):
         return old
     moved: list[tuple[Path, Path]] = []
     try:
@@ -130,6 +130,21 @@ def default_db(root: str | Path, *, migrate: bool = True) -> Path:
     return new
 
 
+def _safe_target(root: str | Path) -> bool:
+    """Whether ``<root>/.lucille`` is a place to move files into: missing, or
+    a real folder in *root* (a link, or one leading out of the checkout, would
+    carry the checkout's files somewhere else)."""
+    folder = path(root)
+    if folder.is_symlink():
+        return False
+    try:
+        return not folder.exists() or (
+            folder.is_dir() and folder.resolve().parent == Path(root).resolve()
+        )
+    except (OSError, RuntimeError):
+        return False
+
+
 def _put_back(moved: list[tuple[Path, Path]]) -> None:
     for source, target in reversed(moved):
         try:
@@ -151,7 +166,7 @@ def floorplan_dir(root: str | Path, *, migrate: bool = True) -> Path:
     old = Path(root, FLOORPLAN)
     if new.exists() or not _is_old_map(old):
         return new
-    if not migrate:
+    if not migrate or not _safe_target(root):
         return old
     try:
         ensure_dir(root)

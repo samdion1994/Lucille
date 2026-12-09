@@ -53,6 +53,20 @@ def test_an_old_database_link_is_not_moved(tmp_path: Path) -> None:
     assert (tmp_path / "lucille-connections.db").is_symlink()
 
 
+def test_nothing_moves_into_a_linked_dot_lucille(tmp_path: Path) -> None:
+    root, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
+    root.mkdir()
+    elsewhere.mkdir()
+    (root / ".lucille").symlink_to(elsewhere, target_is_directory=True)
+    (root / "lucille-connections.db").write_bytes(b"db")
+    old_map = root / "floorplan"
+    old_map.mkdir()
+    (old_map / ".gitignore").write_text(f"{workdir.FLOORPLAN_MARK}\n*\n", "utf-8")
+    assert workdir.default_db(root) == root / "lucille-connections.db"
+    assert workdir.floorplan_dir(root) == old_map
+    assert list(elsewhere.iterdir()) == []
+
+
 def test_a_failed_move_reads_the_old_database(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
