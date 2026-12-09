@@ -759,4 +759,4 @@ what a launcher step runs).
 
 `lu testdata`: `_declares_record` reads active source word by word (a fixed-format line from column 8 to 72, past its sequence number), so `01` with the name on the next line is the program's own record; an alternate-key part (`_draw_key_part(once=True)`) is drawn in one sample without replacement, records past the last value dropped (one `zip`, non-strict).
 
-`_declares_record` honours `>>SOURCE FORMAT FREE|FIXED` and `$SET SOURCEFORMAT`: free-format lines are read whole.
+`_declares_record` honours `>>SOURCE FORMAT FREE|FIXED` and `$SET SOURCEFORMAT`: free-format lines are read whole; a directive inside a comment changes nothing.

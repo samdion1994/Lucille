@@ -164,7 +164,10 @@ def test_a_record_named_on_the_line_after_its_level_is_the_programs_own(
 
     # free format: a line counts whole, past column 72 too
     (tmp_path / "d.cbl").write_text(
-        "       >>SOURCE FORMAT FREE\n" + "       01".ljust(79) + "TRAN-RECORD.\n"
+        "       >>SOURCE FORMAT FREE\n"
+        "*> >>SOURCE FORMAT FIXED (a comment, the format stays free)\n"
+        + "       01".ljust(79)
+        + "TRAN-RECORD.\n"
     )
 
     def lay(name: str, path: str) -> Layout:

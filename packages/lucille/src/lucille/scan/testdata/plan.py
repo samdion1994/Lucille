@@ -878,18 +878,16 @@ def _declares_record(text: str, record: str) -> bool:
     previous = ""
     free = False
     for line in text.splitlines():
-        directive = _FORMAT_DIRECTIVE.search(line)
+        if not free and line[6:7] in ("*", "/"):
+            continue  # a fixed-format comment
+        code = line.split("*>", 1)[0]  # a ``*>`` comment, a directive in it too
+        directive = _FORMAT_DIRECTIVE.search(code)
         if directive:
             free = (directive.group(1) or directive.group(2)).upper() == "FREE"
             continue
-        if line.lstrip().startswith("*>"):
-            continue  # a ``*>`` comment
-        if not free:
-            if line[6:7] in ("*", "/"):
-                continue  # a fixed-format comment
-            if len(line) > 6 and _SEQUENCE_AREA.fullmatch(line[:6]):
-                line = line[7:72]  # past the sequence and indicator
-        for word in line.split("*>", 1)[0].upper().split():
+        if not free and len(code) > 6 and _SEQUENCE_AREA.fullmatch(code[:6]):
+            code = code[7:72]  # past the sequence and indicator
+        for word in code.upper().split():
             if previous in ("01", "1") and word.rstrip(".") == wanted:
                 return True
             previous = word
