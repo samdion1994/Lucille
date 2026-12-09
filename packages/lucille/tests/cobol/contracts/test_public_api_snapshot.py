@@ -139,6 +139,7 @@ API = [
     "expand_copybooks",
     "extract_copy_statements",
     "facts_stamp",
+    "facts_stamp_holds",
     "file_io_facts",
     "filter_by_severity",
     "flag_record_layout",

@@ -28,6 +28,7 @@ OKF_MAP = [
     ),
     ("src/lucille/cobol/_vocabulary.py", [".okf/cobol/lexer.md"]),
     ("src/lucille/cobol/_source_text/", [".okf/cobol/preprocessing.md"]),
+    ("src/lucille/cobol/_sql_comments.py", [".okf/cobol/preprocessing.md"]),
     ("src/lucille/cobol/_source_directive.py", [".okf/cobol/preprocessing.md"]),
     ("src/lucille/cobol/_version.py", [".okf/cobol/index.md"]),
     ("src/lucille/cobol/preprocess/", [".okf/cobol/preprocessing.md"]),

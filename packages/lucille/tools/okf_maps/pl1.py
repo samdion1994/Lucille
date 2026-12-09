@@ -16,6 +16,7 @@ OKF_MAP: list[tuple[str, list[str]]] = [
     ("src/lucille/pl1/batch.py", [".okf/pl1/parser.md"]),
     ("src/lucille/pl1/api.py", [".okf/pl1/parser.md"]),
     ("src/lucille/pl1/_margins.py", [".okf/pl1/parser.md"]),
+    ("src/lucille/pl1/_preprocess.py", [".okf/pl1/parser.md"]),
     ("src/lucille/pl1/_source_manager.py", [".okf/pl1/parser.md"]),
     ("src/lucille/pl1/plugins/", [".okf/pl1/parser.md"]),
     ("src/lucille/pl1/cli/", [".okf/pl1/cli.md"]),

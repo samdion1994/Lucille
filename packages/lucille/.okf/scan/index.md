@@ -788,3 +788,5 @@ Second 2026-12-09 install/CLI bug hunt (tests/scan/test_bug_hunt_1209b_install.p
 - `lu metrics --by complexity|fan-in|dead|lint` prints the key on each row.
 - Stored results hold while a file's content does (content stamps), so a touch costs ~2 s,
   not a re-parse.
+
+Second 2026-12-09 bug hunt follow-up: the overview reads `lint_issues` only when the database has the column (an older one still answers `--by risk`); test_scan_audit_fixes stamps with `facts_stamp`.

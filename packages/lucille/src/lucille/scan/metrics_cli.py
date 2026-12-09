@@ -137,6 +137,12 @@ def stale_files(con: sqlite3.Connection) -> tuple[str, list[dict[str, str]]]:
     return row[1], stale
 
 
+def _lint_column(con: sqlite3.Connection) -> str:
+    """``o.lint_issues``, or NULL on a database from before the column."""
+    have = {row[1] for row in con.execute("PRAGMA table_info(program_overview)")}
+    return "o.lint_issues" if "lint_issues" in have else "NULL"
+
+
 def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
     """The checkout at a glance (module doc)."""
     scanned_at, stale = stale_files(con)
@@ -152,8 +158,8 @@ def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
         con,
         "SELECT o.name, o.path, o.risk, o.risk_level, o.lines, o.tokens,"
         " o.max_complexity, o.fan_in, o.blast_files, o.blast_programs,"
-        " o.blast_jobs, o.blast_entry_points, o.dead_paragraphs, o.lint_issues,"
-        " o.test_result,"
+        " o.blast_jobs, o.blast_entry_points, o.dead_paragraphs,"
+        f" {_lint_column(con)} AS lint_issues, o.test_result,"
         " COALESCE(r.reasons_json, '[]') AS reasons"
         " FROM program_overview o LEFT JOIN risk r ON r.file_id = o.file_id"
         f" ORDER BY COALESCE(o.{RANKS[by]}, -1) DESC, o.name LIMIT ?",

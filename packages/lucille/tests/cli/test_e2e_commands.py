@@ -391,7 +391,8 @@ CASES: dict[str, Case] = {
     "ask": Case(
         ("where", "does", "WS-FEE", "come", "from", "--root", LIN),
         0,
-        "recompile: READER, WRITER",
+        # a where-from question runs where-from (second 2026-12-09 bug hunt)
+        "trail_ends:",
     ),
     "init": Case(("--root", "{ws}", "--dry-run"), 0, "would write AGENTS.md"),
     "defs": Case(("{ws}/defs/BANKCSD.csd",), 0, '"kind": "CSD"'),

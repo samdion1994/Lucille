@@ -663,3 +663,5 @@ CodeRabbit on PR 140, fourth review (2026-12-09): Fourth-review regression tests
 
 Second 2026-12-09 bug hunt: tests/cobol/unit/test_bug_hunt_1209b_conditions.py (88 THRU ranges, moved from the testdata
 tests to keep tests on public imports) and test_bug_hunt_1209b_widening.py.
+
+Second 2026-12-09 bug hunt follow-up: test_facts_cache and the public API snapshot follow content stamps (`facts_stamp_holds`); an mtime-only touch is a hit.
