@@ -469,3 +469,5 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
 `floorplan serve` gives its agents `--db` only when serve itself was given one (`_db_given`), so their facts queries follow `map_scan_db` after a rebuild moves the database.
 
 `floorplan build` uses the checkout's `lucille-connections.db` only when its last scan was of that checkout (`_scanned_root`); serve re-selects `map_scan_db` on every open without `--db`.
+
+The Impact view (`ui/96-crud-impact.js`) walks a job or PROC to the data its programs change and takes a bare transaction id (`routeOption`), as `impact.py` does; `tests/workspace/floorplan/test_bug_hunt_1208.py` runs the page's walk in node against `impact_of`.

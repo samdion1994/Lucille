@@ -34,12 +34,13 @@
     for (const [key, found] of kinds) if (found.size === 1 && found.has('XCTL')) moves.add(key);
   }
   const callers = new Map();
+  const callees = new Map();
   const includers = new Map();
   const push = (m, k, v) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(v); };
   for (const l of G.links || []) {
     if (!l.a.startsWith('f:') || !l.b.startsWith('f:') || l.a === l.b) continue;
     const a = l.a.slice(2), b = l.b.slice(2);
-    if (l.k === 'call' && !moves.has(a + '\u0000' + b)) push(callers, b, a);
+    if (l.k === 'call' && !moves.has(a + '\u0000' + b)) { push(callers, b, a); push(callees, a, b); }
     else if (l.k === 'import') push(includers, b, a);
   }
   const changes = new Map(), writers = new Map(), readers = new Map();
@@ -156,10 +157,13 @@
     groups.jobs = [...runBy(programs, changedMembers)].filter((p) => !changedMembers.has(p)).map((p) => item('f:' + p));
     groups.transactions = (G.routes || []).map((r, i) => (programs.has(r.f) ? item('r:' + i) : null)).filter(Boolean);
     if (path !== null && kindOf(path) !== 'copybook') {
+      // a job or PROC changes what the programs its steps run change
+      const isRunner = ['job', 'proc'].includes(kindOf(path));
+      const runs = new Set(isRunner ? [...closure(new Set([path]), callees)].filter((p) => kindOf(p) === 'program') : []);
       const touched = new Set();
-      for (const p of [...changed, ...changedMembers]) for (const s of changes.get(p) || []) touched.add(s);
+      for (const p of [...changed, ...changedMembers, ...runs]) for (const s of changes.get(p) || []) touched.add(s);
       groups.changes = [...touched].sort((a, b) => a - b).map(storeItem);
-      const moved = new Set([...programs, ...changedMembers]);
+      const moved = new Set([...programs, ...changedMembers, ...runs]);
       const nxt = new Set();
       for (const s of touched) for (const r of readers.get(s) || []) if (!moved.has(r)) nxt.add(r);
       groups.read_next = [...nxt].map((p) => item('f:' + p));
@@ -472,7 +476,18 @@
       return hits.length === 1 ? hits[0] : null;
     };
     return unique((o) => o.label.toUpperCase() === want)
-      || unique((o) => String(o.name).toUpperCase() === want);
+      || unique((o) => String(o.name).toUpperCase() === want)
+      || routeOption(options, want);
+  }
+
+  // a bare transaction id (CAUP, or TRAN CAUP): the program of the one
+  // transaction with that id, as impact.py's route_program
+  function routeOption(options, want) {
+    const id = want.replace(/^TRAN\s+/, '').trim();
+    const found = new Set((G.routes || []).filter((r) => String(r.p || '').toUpperCase() === id && files.has(r.f)).map((r) => r.f));
+    if (found.size !== 1) return null;
+    const target = 'f:' + [...found][0];
+    return options.find((o) => o.target === target) || null;
   }
 
   function renderImpact(main, api) {

@@ -344,3 +344,105 @@ def test_a_running_server_takes_a_cache_that_appears_beside_the_checkouts(
     assert scan is not None
     scan.close()
     assert state.db == cache
+
+
+# -- 2026-12-09 bug hunt: the Impact view's own copy of the walk --------------
+
+
+def _node(script: str) -> Any:
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("no node here")
+    done = subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout)
+
+
+def _impact_js() -> str:
+    return (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text("utf-8")
+
+
+def _runner_graph() -> dict[str, Any]:
+    """JOB runs PROC, which runs P; P writes D, which R reads. The job and
+    the PROC code no DISP on D themselves."""
+
+    def f(path: str, kind: str) -> dict[str, Any]:
+        return {"p": path, "name": Path(path).stem, "kind": kind}
+
+    links = [("j/JOB.jcl", "p/PROC.prc"), ("p/PROC.prc", "c/P.cbl")]
+    return {
+        "files": [
+            f("j/JOB.jcl", "job"),
+            f("p/PROC.prc", "proc"),
+            f("c/P.cbl", "program"),
+            f("c/R.cbl", "program"),
+        ],
+        "links": [{"a": "f:" + a, "b": "f:" + b, "k": "call"} for a, b in links],
+        "routes": [],
+        "crud": {
+            "stores": [{"ref": "n:ext.datasets.D", "name": "D", "kind": "dataset"}],
+            "members": [
+                {"ref": "f:c/P.cbl", "name": "P", "kind": "program"},
+                {"ref": "f:c/R.cbl", "name": "R", "kind": "program"},
+            ],
+            "cells": [[0, 0, "C", [3]], [1, 0, "R", [4]]],
+        },
+    }
+
+
+def test_the_impact_view_walks_a_job_as_impact_py_does() -> None:
+    # The browser said "Nothing on the map depends on" a job that impact.py
+    # (CLI, MCP) gave the data its programs change.
+    graph = _runner_graph()
+    stub = (
+        "globalThis.location = { hash: '' };\n"
+        "globalThis.document = { createElement: () => ({}), head: { appendChild() {} } };\n"
+        "const fp = { graph: "
+        + json.dumps(graph)
+        + ", h: (s) => s, hk: (s) => s, exists: () => true };\n"
+        # the panel and view hooks the page gives are not needed here
+        "globalThis.window = { Floorplan: new Proxy(fp, "
+        "{ get: (t, k) => (k in t ? t[k] : () => {}) }) };\n"
+    )
+    script = (
+        stub
+        + _impact_js()
+        + "\nconst r = ['f:j/JOB.jcl', 'f:p/PROC.prc'].map((t) => window.ZL_IMPACT(t));"
+        + "\nprocess.stdout.write(JSON.stringify(r));"
+    )
+
+    def shape(result: dict[str, Any]) -> dict[str, list[str]]:
+        return {
+            g["key"]: sorted(i["name"] for i in g["items"]) for g in result["groups"]
+        }
+
+    job, proc = _node(script)
+    assert shape(job) == shape(impact_of(graph, "JOB"))
+    assert shape(proc) == shape(impact_of(graph, "PROC"))
+    assert shape(job) == {"changes": ["D"], "read_next": ["R"]}
+
+
+def test_the_impact_view_takes_a_bare_transaction_id(built: dict[str, Any]) -> None:
+    # Typing CAUP said "No single item is named CAUP".
+    source = _impact_js()
+    start = source.index("  function pickOption(options, typed)")
+    end = source.index("\n  }\n", source.index("  function routeOption(")) + 4
+    options = [
+        {"label": "PGMA (program)", "name": "PGMA", "target": "f:cbl/PGMA.cbl"},
+        {"label": "PGMB (program)", "name": "PGMB", "target": "f:cbl/PGMB.cbl"},
+    ]
+    script = (
+        f"const G = {json.dumps(built)};\n"
+        "const files = new Map(G.files.map((f) => [f.p, f]));\n"
+        + source[start:end]
+        + f"\nconst o = {json.dumps(options)};"
+        + "\nprocess.stdout.write(JSON.stringify(["
+        + "'trna', 'TRAN TRNB', 'NOPE'].map((t) => (pickOption(o, t) || {}).target"
+        + " || null)));"
+    )
+    assert _node(script) == ["f:cbl/PGMA.cbl", "f:cbl/PGMB.cbl", None]
