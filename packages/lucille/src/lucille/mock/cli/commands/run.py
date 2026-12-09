@@ -2360,8 +2360,8 @@ def _run_dialect(args: argparse.Namespace) -> Any | None:
 
 
 def _takes(function: Any, name: str) -> bool:
-    """True when *function* has a parameter *name* (the Docker toolchain's
-    compile takes no dialect)."""
+    """True when *function* has a parameter *name* (a stand-in toolchain
+    may take no dialect; both real ones do)."""
     import inspect
 
     try:

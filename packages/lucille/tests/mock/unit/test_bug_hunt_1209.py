@@ -200,8 +200,38 @@ def test_dialect_goes_to_a_compile_that_takes_one() -> None:
     def native(source, coverage=False, dialect=None):  # noqa: ANN001, ANN202
         return None
 
-    def docker(source, coverage=False):  # noqa: ANN001, ANN202
+    def stand_in(source, coverage=False):  # noqa: ANN001, ANN202
         return None
 
     assert _takes(native, "dialect")
-    assert not _takes(docker, "dialect")
+    assert not _takes(stand_in, "dialect")
+
+
+def test_docker_compile_passes_the_mock_dialect(tmp_path, monkeypatch):
+    """Batch #2 under Docker: [mock.dialect] reached only the native cobc,
+    so CI's container compile kept ASCII order (the DL/SQ2 repros failed)."""
+    import subprocess as _subprocess
+
+    from lucille.mock.runtime import docker_toolchain
+    from lucille.mock.runtime.dialect import DialectConfig
+
+    work = tmp_path / "work"
+    work.mkdir()
+    source = work / "DL.cbl"
+    source.write_text("       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DL.\n")
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen.append(list(cmd))
+        return _subprocess.CompletedProcess(cmd, 1, "", "")
+
+    monkeypatch.setattr(docker_toolchain, "WORK_ROOT", work)
+    monkeypatch.setattr(docker_toolchain, "_docker_program", lambda: "docker")
+    monkeypatch.setattr(docker_toolchain.subprocess, "run", fake_run)
+    dialect = DialectConfig.from_mapping({"collating": "EBCDIC", "arith": "COMPAT"})
+    docker_toolchain.compile_source(source, dialect=dialect)
+    (cmd,) = seen
+    assert "-fdefault-colseq=EBCDIC" in cmd
+    assert "-febcdic-table=default" in cmd
+    assert "-farithmetic-osvs" in cmd
+    assert "-fno-arithmetic-osvs" not in cmd

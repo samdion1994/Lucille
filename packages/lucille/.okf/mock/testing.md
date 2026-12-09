@@ -801,3 +801,5 @@ function durations, 88 children, DELETE GENERIC keeping a browse).
 `tests/mock/unit/test_bug_hunt_1208.py` also pins qualified VARCHAR rooms (layout, splice and engine) from the third review of PR 138.
 
 2026-12-09: the bug hunt 1209 repros are in `tests/mock/fixtures/bug_hunt_1209/` (batch findings 01-11 and the screens scenarios); unit tests in `tests/mock/unit/test_bug_hunt_1209.py` and `test_bug_hunt_1209_screens.py`, GnuCOBOL runs in `tests/mock/integration/test_bug_hunt_1209.py`. The dsl parse-error golden grew with the new fixtures.
+
+2026-12-09 (bug hunt 1209): `tests/mock/unit/test_bug_hunt_1209.py::test_docker_compile_passes_the_mock_dialect` checks the container cobc command carries the `[mock.dialect]` flags (the DL/SQ2 integration repros failed in CI's Docker run without them).
