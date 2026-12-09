@@ -582,33 +582,77 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     whole member; the member is known by every job name and its stem."""
     parts = jcl_api.split_deck(text)
     if len(parts) <= 1:
-        return _extract_one_job(text, rel, stem, procs)
+        out = _extract_one_job(text, rel, stem, procs)
+        _add_submitted(out, text, rel, stem, procs)
+        return out
     preamble = _deck_preamble(text)
-    out: JclExtract | None = None
+    found: JclExtract | None = None
     warnings: list[str] = []
     for offset, chunk in parts:
         one = _extract_one_job(chunk, rel, stem, procs, preamble)
-        for conn in one.connections:
-            if conn.line is not None:
-                conn.line += offset
-        for finding in one.lint:  # [code, severity, file, line, ...]
-            if len(finding) > 3 and isinstance(finding[3], int):
-                finding[3] += offset
+        _add_submitted(one, chunk, rel, stem, procs)
         if one.warning:
             warnings.append(one.warning)
-        if out is None:
-            out = one
+        if found is None:
+            _shift(one, offset)
+            found = one
+        else:
+            _merge(found, one, offset)
+    assert found is not None
+    found.warning = "; ".join(warnings) or None
+    return found
+
+
+def _shift(one: JclExtract, offset: int) -> None:
+    for conn in one.connections:
+        if conn.line is not None:
+            conn.line += offset
+    for finding in one.lint:  # [code, severity, file, line, ...]
+        if len(finding) > 3 and isinstance(finding[3], int):
+            finding[3] += offset
+
+
+def _merge(out: JclExtract, one: JclExtract, offset: int) -> None:
+    """Add the job *one* (its lines *offset* into the member) to *out*."""
+    _shift(one, offset)
+    out.names.extend(n for n in one.names if n not in out.names)
+    out.connections.extend(one.connections)
+    out.lint.extend(one.lint)
+    out.reads.extend(r for r in one.reads if r not in out.reads)
+    for kind, names in one.defines.items():
+        known = out.defines.setdefault(kind, [])
+        known.extend(n for n in names if n not in known)
+
+
+def _add_submitted(
+    out: JclExtract, text: str, rel: str, stem: str, procs: Mapping[str, str]
+) -> None:
+    """The jobs the job submits through the internal reader (an in-stream
+    job copied to ``SYSOUT=(A,INTRDR)``): their rows join the member's,
+    each under its own job name, its lint left out (not the member's)."""
+    try:
+        job, _skipped = _parse(text)
+    except (jcl_api.JCLParseError, ValueError):
+        return
+    lines = split_source_lines(text)
+    for data in jcl_api.submitted_job_texts(job):
+        start = next(
+            (
+                i
+                for i, line in enumerate(lines)
+                if data.lstrip().startswith(line.strip()) and line.strip()
+            ),
+            0,
+        )
+        try:
+            child = _extract_one_job(data, rel, stem, procs)
+        except (jcl_api.JCLParseError, ValueError):
+            logger.debug("submitted job not read", exc_info=True)
             continue
-        out.names.extend(n for n in one.names if n not in out.names)
-        out.connections.extend(one.connections)
-        out.lint.extend(one.lint)
-        out.reads.extend(r for r in one.reads if r not in out.reads)
-        for kind, names in one.defines.items():
-            known = out.defines.setdefault(kind, [])
-            known.extend(n for n in names if n not in known)
-    assert out is not None
-    out.warning = "; ".join(warnings) or None
-    return out
+        child.lint = []
+        if stem in child.names and stem not in out.names:
+            child.names.remove(stem)
+        _merge(out, child, start)
 
 
 def _deck_preamble(text: str) -> list[jcl_api.Procedure]:
@@ -658,8 +702,13 @@ def _extract_one_job(
     calls: dict[str, tuple[str, int | None]] = {}
     out.connections.extend(_joblib_rows(job, name))
     earlier: list[Any] = []
+    # a step no return code can run (``COND=(0,LE)``) touches no dataset
+    never = {id(s) for s in jcl_api.always_bypassed_steps(job)}
     for step in jcl_api.iter_execution_steps(job.steps):
         line = step.line_number or None
+        if id(step) in never:
+            earlier.append(step)
+            continue
         if step.procedure:
             out.connections.append(_proc_call(step, name, "job", rel, inline))
             calls[step.name or ""] = (step.procedure.upper(), line)

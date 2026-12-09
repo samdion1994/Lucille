@@ -208,6 +208,15 @@ def _run_group(group: str, rest: list[str]) -> int:
     if group == "cobol":
         return _cobol_main(rest, prog)
     if group == "jcl":
+        if (
+            len(rest) >= 3
+            and rest[0] == "analyze"
+            and rest[2] == "programs"
+            and not rest[1].startswith("-")
+        ):
+            # ``analyze FILE programs``, the word order ``analyze FILE
+            # utilities`` takes too (a lower-case word names no step).
+            rest = ["analyze", "programs", rest[1], *rest[3:]]
         if tuple(rest[: len(JCL_PROGRAMS)]) == JCL_PROGRAMS:
             return _cobol_main(["jcl", *rest], "lu")
         from lucille.jcl import api as jcl_api

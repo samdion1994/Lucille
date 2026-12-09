@@ -123,6 +123,7 @@ from .lineage import (
     dataset_key,
     load_job_stream,
     scratch_dds,
+    submitted_job_texts,
 )
 from .lint import (
     INVALID_JCL_CODE,
@@ -205,6 +206,7 @@ from .program_profiles.iehprogm import (
 from .rc_analysis import (
     DEFAULT_RC_DOMAIN,
     FeasibilityReport,
+    always_bypassed_steps,
     compute_feasible_paths,
 )
 from .serialization import (
@@ -251,6 +253,8 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "parse_jcl_recovering",
     "SkippedStatement",
     "split_deck",
+    "always_bypassed_steps",
+    "submitted_job_texts",
     "DeckJob",
     "DeckError",
     "JOB_CARD",

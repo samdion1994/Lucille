@@ -10,9 +10,10 @@ return one :class:`FileReport` per file; :func:`reports_to_sarif`,
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from lucille.core.cli_flags import (
 )
 from lucille.core.config import ConfigError, legacy_config_hint
 from lucille.core.exit_codes import exit_for
+from lucille.core.lines import split_source_lines
 from lucille.core.output import emit
 
 from .deck import is_multiple_jobs_error
@@ -493,14 +495,84 @@ def validate_paths(
             try:
                 findings = [
                     as_finding(err)
-                    for err in validate_jcl(
-                        file, level="structure", proc_base_path=proc_base_path
-                    )
+                    for err in validate_file(file, proc_base_path=proc_base_path)
                 ]
             except _UNREADABLE as exc:
                 findings = [_parse_failure(exc)]
             reports.append(FileReport(_uri(file), findings))
     return reports
+
+
+def deck_job_texts(path: str | Path) -> list[tuple[int, str, str, int]] | None:
+    """``(offset, name, text, preamble lines)`` of each job of the deck
+    *path*, or None for a file of one job. A job after the first gets the
+    in-stream PROCs coded before the first JOB card prepended (every job of
+    the deck may call them); *offset* then counts from the first of those
+    lines, and *preamble lines* says how many there are."""
+    from .deck import JOB_CARD, deck_parts
+
+    parts = deck_parts(path)
+    if not parts:
+        return None
+    lines = split_source_lines(parts[0][2])
+    first = next((i for i, line in enumerate(lines) if JOB_CARD.match(line)), 0)
+    preamble = "\n".join(lines[:first]) + "\n" if first else ""
+    out = []
+    for offset, name, text in parts:
+        if offset and preamble:
+            out.append((offset - first, name, preamble + text, first))
+        else:
+            out.append((offset, name, text, 0))
+    return out
+
+
+def validate_file(
+    path: str | Path, proc_base_path: ProcBasePath = None
+) -> list[ValidationError]:
+    """:func:`~lucille.jcl.parser.validate_jcl` of one file; a multi-job
+    deck is validated job by job (lines counted in the file; the shared
+    PROCs before the first JOB card are seen by every job and reported
+    once)."""
+    jobs = deck_job_texts(path)
+    shared = _preamble_proc_names(read_source(Path(path)))
+    if jobs is None:
+        errors = validate_jcl(path, level="structure", proc_base_path=proc_base_path)
+        return [e for e in errors if not _names_shared_proc(e, shared)]
+    found: list[ValidationError] = []
+    for offset, _name, text, preamble in jobs:
+        for err in validate_jcl(text, level="structure", proc_base_path=proc_base_path):
+            line = getattr(err, "line_number", None)
+            if (preamble and line and line <= preamble) or _names_shared_proc(
+                err, shared
+            ):
+                continue  # the shared PROC: the first job reports it
+            found.append(replace(err, line_number=line + offset) if line else err)
+    return found
+
+
+_PREAMBLE_PROC = re.compile(r"^//([A-Z@#$][A-Z0-9@#$]{0,7})\s+PROC\b", re.I)
+_PROC_NOT_FOUND = re.compile(r"Procedure '([^']+)' not found")
+
+
+def _preamble_proc_names(text: str) -> set[str]:
+    """The in-stream PROCs coded before the first JOB card."""
+    from .deck import JOB_CARD
+
+    names: set[str] = set()
+    for line in split_source_lines(text):
+        if JOB_CARD.match(line):
+            break
+        match = _PREAMBLE_PROC.match(line)
+        if match:
+            names.add(match.group(1).upper())
+    return names
+
+
+def _names_shared_proc(err: ValidationError, shared: set[str]) -> bool:
+    """True for a "Procedure 'X' not found" about a PROC the file codes
+    before its first JOB card (the parser does not see it from the job)."""
+    match = _PROC_NOT_FOUND.search(getattr(err, "message", "") or "")
+    return bool(match and match.group(1).upper() in shared)
 
 
 # ---------------------------------------------------------------------------

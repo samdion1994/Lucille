@@ -30,6 +30,29 @@ _RE_DSN = re.compile(r"\bDSN\s+SYSTEM\s*\(\s*([A-Z0-9]+)\s*\)", re.IGNORECASE)
 _RE_BIND = re.compile(r"\bBIND\s+(?:PACKAGE|PLAN)\b", re.IGNORECASE)
 
 
+_RE_TSO_DELETE = re.compile(
+    r"^\s*DEL(?:ETE)?\s+(\([^)]*\)|'[^']*'|[A-Z0-9.@#$*%\-]+)", re.IGNORECASE
+)
+
+
+def tso_delete_names(step: Step) -> list[str]:
+    """The datasets a TSO ``DELETE 'X'`` / ``DELETE (A B)`` in the step's
+    SYSTSIN names (quotes taken off; an unquoted name is used as written,
+    without the TSO prefix)."""
+    names: list[str] = []
+    text = _normalize_control_text(collect_control_text(step))
+    for line in text.splitlines():
+        match = _RE_TSO_DELETE.match(line)
+        if match is None:
+            continue
+        operand = match.group(1)
+        parts = (
+            re.split(r"[\s,]+", operand[1:-1]) if operand.startswith("(") else [operand]
+        )
+        names.extend(p.strip("'").upper() for p in parts if p.strip("'"))
+    return names
+
+
 class IKJEFT01Profile(ProgramProfile):
     program_names = TSO_LAUNCHERS
 

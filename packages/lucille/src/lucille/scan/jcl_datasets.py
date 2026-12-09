@@ -178,6 +178,9 @@ def iehprogm_named_rows(
     return rows
 
 
+_SINGLE_AMP_TEMP = re.compile(r"&[A-Z@#$][A-Z0-9@#$]{0,7}")
+
+
 def _names_no_dataset(dd: Any, dsn: str) -> bool:
     return not dsn or dsn == "NULLFILE" or dsn.startswith("*.") or bool(dd.is_dummy)
 
@@ -200,6 +203,10 @@ def dd_labels(step: Any, step_name: str) -> list[tuple[Any, str, str, str]]:
         previous = full_name
         procstep, _, ddname = full_name.rpartition(".")
         dsn = symbol_text((dd.dataset_name or "").strip().upper())
+        if _SINGLE_AMP_TEMP.fullmatch(dsn):
+            # ``DSN=&WORK`` with no symbol of that name: a temporary dataset,
+            # as ``&&WORK`` (z/OS reads it so), never a cataloged name.
+            dsn = "&" + dsn
         if _names_no_dataset(dd, dsn):
             continue
         eff_step = (

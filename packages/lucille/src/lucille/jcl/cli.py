@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import io
 import json
 import logging
@@ -239,6 +240,8 @@ def _run_deck(deck: list[tuple[int, str, str]], args: argparse.Namespace) -> int
     status = OK
     results: list[dict[str, object]] = []
     sarif: dict[str, Any] | None = None
+    if args.validate:
+        return _validate_deck(Path(args.file), args)
     for offset, name, text in deck:
         args.deck = (Path(args.file), offset)
         if not args.out.json and not args.sarif:
@@ -263,6 +266,17 @@ def _run_deck(deck: list[tuple[int, str, str]], args: argparse.Namespace) -> int
     elif args.out.json:
         args.out.emit(results)
     return status
+
+
+def _validate_deck(path: Path, args: argparse.Namespace) -> int:
+    """``--validate`` of a multi-job deck: every job checked, each seeing the
+    PROCs coded before the first JOB card, lines counted in the file."""
+    from .checks import validate_file
+
+    errors = validate_file(path, proc_base_path=args.proc_path)
+    return _report_validation(
+        errors, args.out, args.sarif, _validate_fail_on(args), path
+    )
 
 
 def _merged_sarif(log: dict[str, Any] | None, more: object) -> dict[str, Any] | None:
@@ -749,7 +763,12 @@ def _merged_stream(paths: list[Path], args: argparse.Namespace) -> JobStream:
     stay apart."""
     merged = JobStream(Path("."))
     for folder in paths:
-        stream = load_job_stream(folder, **_discovery(args))
+        # A PROC folder given beside the JCL one (`lineage jcl proc`) serves
+        # every folder's jobs, after --proc-path.
+        discovery = _discovery(args)
+        others = [str(p) for p in paths if p != folder]
+        discovery["proc_base_path"] = [*(args.proc_path or []), *others] or None
+        stream = load_job_stream(folder, **discovery)
         prefix = folder.as_posix().rstrip("/") + "/"
         merged.jobs.update({prefix + k: v for k, v in stream.jobs.items()})
         merged.procedures += [prefix + k for k in stream.procedures]
@@ -866,6 +885,11 @@ def _print_lineage(stream: JobStream, report: LineageReport) -> None:
     print("Run order: " + (" -> ".join(report.run_order) or "(none)"))
     if report.cycles:
         print("Not orderable (dependency cycle): " + ", ".join(report.cycles))
+    if report.blocked:
+        print(
+            "Waiting behind that cycle (ordered as if it ran): "
+            + ", ".join(report.blocked)
+        )
     print()
     print("Dependencies:")
     for dep in report.dependencies:
@@ -915,16 +939,28 @@ def _cmd_validate(
     # --proc-path is the base for external PROCs and INCLUDE members, as for
     # every other command; without it JCL_PROCLIB_PATH still applies (#129).
     errors = validate_jcl(path, level="structure", proc_base_path=proc_path)
-    status = _validate_exit(errors, fail_on)
+    if deck is not None:
+        errors = [
+            dataclasses.replace(err, line_number=err.line_number + deck[1])
+            if getattr(err, "line_number", None)
+            else err
+            for err in errors
+        ]
+        path = deck[0]
+    return _report_validation(errors, out, sarif, fail_on, path)
+
+
+def _report_validation(
+    errors: Sequence[Any],
+    out: _Out,
+    sarif: bool,
+    fail_on: Severity | str,
+    path: Path | str,
+) -> int:
+    status = _validate_exit(list(errors), fail_on)
     if sarif:
         uri = path.as_posix() if isinstance(path, Path) else None
         findings = [as_finding(err) for err in errors]
-        if deck is not None:
-            # one job of a deck: the file's own path, lines counted in it
-            uri = deck[0].as_posix()
-            for finding in findings:
-                if finding.line_number:
-                    finding.line_number += deck[1]
         out.emit(to_sarif(findings, artifact_uri=uri))
         return status
     if out.json:

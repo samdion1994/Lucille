@@ -84,6 +84,20 @@ def _include_names(statement: str) -> list[str] | None:
     return [n for n in re.split(r"[\s,]+", include.group(1)) if n]
 
 
+def dump_delete_names(step: Step) -> list[str]:
+    """The datasets a ``DUMP DATASET(INCLUDE(...)) ... DELETE`` (archive and
+    delete) removes."""
+    names: list[str] = []
+    for statement in _statements(_sysin_text(step) or ""):
+        words = statement.split(None, 1)
+        if not words or words[0].upper() != "DUMP":
+            continue
+        outside = re.sub(r"\([^()]*(?:\([^()]*\)[^()]*)*\)", " ", statement)
+        if re.search(r"\bDELETE\b", outside, re.IGNORECASE):
+            names.extend(n.upper() for n in _include_names(statement) or ())
+    return names
+
+
 class ADRDSSUProfile(ProgramProfile):
     program_names = frozenset({"ADRDSSU"})
 

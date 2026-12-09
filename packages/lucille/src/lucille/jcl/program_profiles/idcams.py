@@ -28,7 +28,8 @@ if TYPE_CHECKING:
     from ..model import Step
 
 # One catalog entry name: a dataset name, optionally quoted or with a member.
-_ENTRY_NAME = r"'[^']*'|[A-Z0-9.@#$&\-]+(?:\([A-Z0-9@#$+\-]+\))?"
+# ``*`` and ``%``: a generic name (``DELETE PROD.WORK.*``), kept whole.
+_ENTRY_NAME = r"'[^']*'|[A-Z0-9.@#$&\-*%]+(?:\([A-Z0-9@#$+\-]+\))?"
 _RE_ENTRY_NAME = re.compile(_ENTRY_NAME, re.IGNORECASE)
 # ``DELETE`` (or its abbreviation ``DEL``) names one entry, or a list of
 # them in parentheses: ``DELETE (A.B C.D) PURGE``.
@@ -171,6 +172,9 @@ def idcams_dataset_uses(step: Step) -> list[tuple[str, str, str]]:
 _RELATION_OPERANDS = {"AIX": "RELATE|REL", "PATH": "PATHENTRY|PENT"}
 
 
+_RE_RELATE = re.compile(rf"\bREL(?:ATE)?\s*\(\s*({_ENTRY_NAME})\s*\)", re.IGNORECASE)
+
+
 def idcams_relations(step: Step) -> list[tuple[str, str, str]]:
     """The alternate indexes and paths an IDCAMS *step* defines, each with
     what it stands over.
@@ -297,9 +301,16 @@ def idcams_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
         define = _RE_DEFINE.match(line)
         delete = _RE_DELETE.match(line)
         kind = _DEFINE_KINDS[define.group(1).upper()] if define else ""
-        if define and kind in _DATASET_DEFINE_KINDS:
-            name = _RE_NAME_PARAM.search(line[define.end() :])
-            if name:
+        if define and kind in _DATASET_DEFINE_KINDS | {"ALIAS"}:
+            rest = line[define.end() :]
+            name = _RE_NAME_PARAM.search(rest)
+            related = _RE_RELATE.search(rest) if kind in ("AIX", "ALIAS") else None
+            if related:
+                # an AIX is built over its base cluster, an alias stands for
+                # its dataset: both need what they relate to to exist first
+                over = _strip_quotes(related.group(1))
+                uses.append(("read", over, "SYSIN", f"DEFINE {kind} RELATE"))
+            if name and (kind != "ALIAS" or related):
                 dsn = _strip_quotes(name.group(1))
                 uses.append(("write", dsn, "SYSIN", f"DEFINE {kind}"))
         elif delete:

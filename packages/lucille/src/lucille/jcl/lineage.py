@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -238,8 +238,9 @@ class LineageReport:
         run_order: The jobs in an order that runs every producer before its
             consumers (ties broken by the input order); jobs in a cycle are
             left out and listed in :attr:`cycles`.
-        cycles: Jobs no order can satisfy: those in a dependency cycle and
-            those that depend, directly or not, on a job in one.
+        cycles: Jobs no order can satisfy: those in a dependency cycle.
+        blocked: Jobs that depend, directly or not, on a job in a cycle:
+            ordered as if the cycle's jobs had run, and listed here.
     """
 
     jobs: list[str]
@@ -247,6 +248,7 @@ class LineageReport:
     dependencies: list[JobDependency]
     run_order: list[str]
     cycles: list[str]
+    blocked: list[str] = field(default_factory=list)
 
     @property
     def external_inputs(self) -> list[str]:
@@ -273,6 +275,7 @@ class LineageReport:
             "jobs": list(self.jobs),
             "run_order": list(self.run_order),
             "cycles": list(self.cycles),
+            "blocked": list(self.blocked),
             "dependencies": [d.to_dict() for d in self.dependencies],
             "external_inputs": self.external_inputs,
             "final_outputs": self.final_outputs,
@@ -387,7 +390,11 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 if evt.step_index >= 0
                 else orders.get(evt.step_name, evt.line_number)
             )
-            clears = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
+            # ``DISP=(OLD,UNCATLG)``: a catalog lookup fails afterwards,
+            # so for every later job the dataset is gone, as if deleted.
+            clears = (
+                evt.disp_normal in ("DELETE", "UNCATLG") and evt.disp_status != "NEW"
+            )
             # deleting one generation (G(-2), G.G0001V00) leaves the GDG
             deletes = clears and not _names_generation(dsn)
             if role == "read" and not clears:
@@ -525,7 +532,14 @@ def _record_path_uses(
                 path=paths.get(index, ()),
                 failure_only=index in failing,
             )
-            if flags & _PATH_WRITE_OPTIONS:
+            pathdisp = dd.parameters.get("PATHDISP")
+            normal = (
+                pathdisp[0] if isinstance(pathdisp, list) and pathdisp else pathdisp
+            )
+            if str(normal or "").strip().upper() == "DELETE":
+                # ``PATHDISP=(DELETE,...)``: the file is gone after the step
+                use = replace(use, deletes=True)
+            if flags & _PATH_WRITE_OPTIONS and not use.deletes:
                 lineage.writers.append(use)
             else:
                 lineage.readers.append(use)
@@ -562,7 +576,6 @@ def _record_idcams_uses(
     ... NAME(X)`` in one step ends with the write (#183).
     """
     from .backward_refs import counted_dataset_name
-    from .program_profiles.idcams import idcams_command_uses
     from .rc_analysis import always_bypassed_steps
 
     seen: dict[str, str] = {}
@@ -577,9 +590,9 @@ def _record_idcams_uses(
                 found = counted_dataset_name(dsn, step_name, seen)
                 if found is not None:
                     seen[f"{step_name}.{dd.name.upper()}"] = found
-        if (step.program or "").upper() != "IDCAMS":
+        uses = _sysin_command_uses(step)
+        if not uses:
             continue
-        uses = idcams_command_uses(step)
         for position, (role, raw, dd_name, command) in enumerate(uses, start=1):
             # a DD coded DSN=*.STEP.DD names the dataset of the DD it points at
             dsn = (
@@ -623,6 +636,25 @@ def _record_idcams_uses(
                 lineage.writers.append(use)
             elif role == "delete" or not same_dd:
                 lineage.readers.append(use)
+
+
+def _sysin_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
+    """``(role, dataset, dd, command)`` of the dataset commands a step's
+    control statements run: IDCAMS, a TSO ``DELETE`` (IKJEFT01) and
+    ADRDSSU ``DUMP ... DELETE`` (each a delete of the datasets it names)."""
+    from .program_profiles._launched import TSO_LAUNCHERS
+    from .program_profiles.adrdssu import dump_delete_names
+    from .program_profiles.idcams import idcams_command_uses
+    from .program_profiles.ikjeft01 import tso_delete_names
+
+    program = (step.program or "").upper()
+    if program == "IDCAMS":
+        return idcams_command_uses(step)
+    if program in TSO_LAUNCHERS:
+        return [("delete", n, "SYSIN", "TSO DELETE") for n in tso_delete_names(step)]
+    if program == "ADRDSSU":
+        return [("delete", n, "SYSIN", "DUMP DELETE") for n in dump_delete_names(step)]
+    return []
 
 
 def _coded_status(dd: DDStatement | None, dd_name: str) -> str:
@@ -1009,15 +1041,132 @@ def _use_position(use: DatasetUse) -> tuple[int, int, int]:
     return (use.step_order, use.command_order, use.line_number)
 
 
+#: The label of a SUBMIT -> CHILD edge (no dataset joins them).
+SUBMITTED = "(submitted through INTRDR)"
+
+
+def _with_submissions(
+    dependencies: list[JobDependency],
+    submitted_by: Mapping[str, str],
+    jobs: Mapping[str, Job],
+) -> list[JobDependency]:
+    """*dependencies* plus a submitting job -> submitted job edge each."""
+    if not submitted_by:
+        return dependencies
+    edges = {(d.producer, d.consumer): d for d in dependencies}
+    for child, parent in submitted_by.items():
+        if child in jobs and parent in jobs:
+            known = edges.get((parent, child))
+            datasets = (*known.datasets, SUBMITTED) if known else (SUBMITTED,)
+            edges[(parent, child)] = JobDependency(parent, child, datasets)
+    return [edges[key] for key in sorted(edges)]
+
+
+_INTRDR = re.compile(r"\bINTRDR\b", re.IGNORECASE)
+_INSTREAM_JOB = re.compile(r"^//[A-Z@#$][A-Z0-9@#$]{0,7}\s+JOB\b", re.I | re.M)
+
+
+def submitted_job_texts(job: Job) -> list[str]:
+    """The in-stream jobs *job* writes to the internal reader: the text of
+    each in-stream DD holding a JOB card in a step with a ``SYSOUT=(c,INTRDR)``
+    DD (IEBGENER's SYSUT1 to SYSUT2, most often)."""
+    texts = []
+    for step in iter_execution_steps(job.steps):
+        if not any(
+            _INTRDR.search(str(dd.parameters.get("SYSOUT") or ""))
+            for dd in step.dd_statements
+        ):
+            continue
+        for dd in step.dd_statements:
+            data = dd.inline_data
+            if data and _INSTREAM_JOB.search(data):
+                texts.append(data)
+    return texts
+
+
+def _add_submitted_jobs(
+    stream: JobStream, parsed: dict[str, Job], proc_base_path: ProcBasePath
+) -> None:
+    """Parse the jobs each job submits through INTRDR into *parsed*, under
+    ``FILE>JOB``, each remembered in :attr:`JobStream.submitted_by`."""
+    for job_id, job in list(parsed.items()):
+        for text in submitted_job_texts(job):
+            try:
+                child = parse_jcl(
+                    text,
+                    proc_base_path=proc_base_path,
+                    enable_external_procs=proc_base_path is not None,
+                )
+            except (JCLParseError, UnicodeError, ValueError) as exc:
+                stream.warnings[job_id] = (
+                    f"submitted job not parsed: {_first_line(str(exc))}"
+                )
+                continue
+            key = f"{job_id}>{(child.name or 'JOB').upper()}"
+            if key not in parsed:
+                parsed[key] = child
+                stream.submitted_by[key] = job_id
+
+
+def _cyclic_jobs(jobs: list[str], producers: dict[str, set[str]]) -> set[str]:
+    """The jobs in a dependency cycle: strongly connected components of two
+    or more jobs, or a job feeding itself (Tarjan's algorithm, iterative)."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    cyclic: set[str] = set()
+    consumers: dict[str, list[str]] = {job: [] for job in jobs}
+    for job, feeding in producers.items():
+        for producer in feeding:
+            consumers[producer].append(job)
+    for root in jobs:
+        if root in index:
+            continue
+        work = [(root, iter(consumers[root]))]
+        index[root] = low[root] = len(index)
+        stack.append(root)
+        on_stack.add(root)
+        while work:
+            job, children = work[-1]
+            child = next(children, None)
+            if child is not None:
+                if child not in index:
+                    index[child] = low[child] = len(index)
+                    stack.append(child)
+                    on_stack.add(child)
+                    work.append((child, iter(consumers[child])))
+                elif child in on_stack:
+                    low[job] = min(low[job], index[child])
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[job])
+            if low[job] == index[job]:
+                component = []
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component.append(member)
+                    if member == job:
+                        break
+                if len(component) > 1 or job in producers[job]:
+                    cyclic.update(component)
+    return cyclic
+
+
 def _run_order(
     jobs: list[str], dependencies: list[JobDependency]
 ) -> tuple[list[str], list[str]]:
-    """Kahn's algorithm, taking ready jobs in input order."""
+    """Kahn's algorithm, taking ready jobs in input order. Only the jobs of a
+    real cycle are left out (and returned second); a job waiting behind one
+    is ordered after the jobs it needs that are not in it."""
     producers: dict[str, set[str]] = {job: set() for job in jobs}
     for dep in dependencies:
         producers[dep.consumer].add(dep.producer)
+    cyclic = _cyclic_jobs(jobs, producers)
     order: list[str] = []
-    done: set[str] = set()
+    done: set[str] = set(cyclic)
     progress = True
     while progress:
         progress = False
@@ -1026,10 +1175,72 @@ def _run_order(
                 order.append(job)
                 done.add(job)
                 progress = True
-    return order, [job for job in jobs if job not in done]
+    return order, [job for job in jobs if job in cyclic]
 
 
-def build_lineage(jobs: Mapping[str, Job]) -> LineageReport:
+def _blocked(
+    jobs: list[str], dependencies: list[JobDependency], cycles: list[str]
+) -> list[str]:
+    """The jobs outside a cycle that depend, directly or not, on one in it."""
+    consumers: dict[str, set[str]] = {job: set() for job in jobs}
+    for dep in dependencies:
+        consumers[dep.producer].add(dep.consumer)
+    found: set[str] = set()
+    frontier = list(cycles)
+    while frontier:
+        job = frontier.pop()
+        for consumer in consumers.get(job, ()):
+            if consumer not in found and consumer not in cycles:
+                found.add(consumer)
+                frontier.append(consumer)
+    return [job for job in jobs if job in found]
+
+
+def generic_name_pattern(name: str) -> re.Pattern[str] | None:
+    """The names an IDCAMS generic name (``PROD.WORK.*``) stands for, or
+    None for a plain name: ``*`` is any one qualifier (or the rest of one),
+    ``**`` any number of qualifiers, ``%`` one character."""
+    if "*" not in name and "%" not in name:
+        return None
+    parts = []
+    for token in re.split(r"(\*\*|\*|%)", name.upper()):
+        if token == "**":
+            parts.append(r".*")
+        elif token == "*":
+            parts.append(r"[^.]*")
+        elif token == "%":
+            parts.append(r"[^.]")
+        else:
+            parts.append(re.escape(token))
+    return re.compile("".join(parts) + r"\Z")
+
+
+def _expand_generic_deletes(datasets: dict[str, DatasetLineage]) -> None:
+    """A generic ``DELETE PROD.WORK.*`` deletes each dataset the other jobs
+    name that matches it: its uses move onto those datasets (the generic
+    name stays only when it matches none)."""
+    for key in [k for k in datasets if generic_name_pattern(k) is not None]:
+        pattern = generic_name_pattern(key)
+        assert pattern is not None
+        generic = datasets[key]
+        matches = [
+            other
+            for other in datasets.values()
+            if other is not generic
+            and generic_name_pattern(other.dataset) is None
+            and pattern.match(other.dataset)
+        ]
+        if not matches:
+            continue
+        for other in matches:
+            other.writers.extend(generic.writers)
+            other.readers.extend(generic.readers)
+        del datasets[key]
+
+
+def build_lineage(
+    jobs: Mapping[str, Job], submitted_by: Mapping[str, str] | None = None
+) -> LineageReport:
     """Cross-job dataset lineage of *jobs*, keyed by a job id of your choice
     (a file name, a job name).
 
@@ -1040,11 +1251,14 @@ def build_lineage(jobs: Mapping[str, Job]) -> LineageReport:
     datasets: dict[str, DatasetLineage] = {}
     for job_id, job in jobs.items():
         _record_uses(job_id, job, datasets)
+    _expand_generic_deletes(datasets)
     datasets = dict(sorted(datasets.items()))
     dependencies = _dependencies(datasets)
+    dependencies = _with_submissions(dependencies, submitted_by or {}, jobs)
     job_ids = list(jobs)
     run_order, cycles = _run_order(job_ids, dependencies)
-    return LineageReport(job_ids, datasets, dependencies, run_order, cycles)
+    blocked = _blocked(job_ids, dependencies, cycles)
+    return LineageReport(job_ids, datasets, dependencies, run_order, cycles, blocked)
 
 
 # ---------------------------------------------------------------------------
@@ -1082,15 +1296,19 @@ class JobStream:
     #: deck's first JOB card that the job was given: their lines are the
     #: deck's, and the first job lints them.
     deck_preambles: dict[str, list[str]] = field(default_factory=dict)
+    #: Submitted job key (``FILE>JOB``) -> the job that submits it through
+    #: the internal reader (an in-stream job copied to ``SYSOUT=(A,INTRDR)``).
+    submitted_by: dict[str, str] = field(default_factory=dict)
 
     def lineage(self) -> LineageReport:
         """:func:`build_lineage` over :attr:`jobs`."""
-        return build_lineage(self.jobs)
+        return build_lineage(self.jobs, self.submitted_by)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "root": str(self.root),
             "job_names": {k: job.name for k, job in self.jobs.items()},
+            "submitted_by": dict(self.submitted_by),
             "procedures": list(self.procedures),
             "includes": list(self.includes),
             "errors": dict(self.errors),
@@ -1385,6 +1603,7 @@ def load_job_stream(
         stream.procedures.remove(job_id)
         stream.includes.append(job_id)
         members.pop(bare_members[job_id], None)
+    _add_submitted_jobs(stream, parsed, proc_base_path)
     member_loader = _MemberLoader({**labels, **members})
     for job_id, job in parsed.items():
         stream.jobs[job_id] = (

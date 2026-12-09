@@ -30,6 +30,8 @@ EXPECTED = {
     "parse_jcl_recovering",
     "SkippedStatement",
     "split_deck",
+    "submitted_job_texts",
+    "always_bypassed_steps",
     "DeckJob",
     "DeckError",
     "JOB_CARD",

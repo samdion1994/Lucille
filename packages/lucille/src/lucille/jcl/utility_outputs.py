@@ -15,6 +15,12 @@ from typing import Any
 SORT_PROGRAMS = frozenset({"SORT", "DFSORT", "ICEMAN", "SORTD", "SYNCSORT"})
 COPY_PROGRAMS = frozenset({"IEBGENER", "ICEGENER", "IEBUPDTE"})
 TOOL_PROGRAMS = frozenset({"ICETOOL", "SYNCTOOL"})
+#: The binder writes its load module to SYSLMOD; a compiler its object deck
+#: to SYSLIN (and SYSPUNCH), whatever their DISP.
+BINDER_PROGRAMS = frozenset({"IEWL", "HEWL", "IEWBLINK", "HEWLH096", "IEWLF440"})
+COMPILER_PROGRAMS = frozenset(
+    {"IGYCRCTL", "IKFCBL00", "IEL1CL", "IBMZPLI", "ASMA90", "IEV90", "CCNDRVR"}
+)
 
 #: IEBCOPY ``COPY OUTDD=dd`` (``O=dd``), ``COPYMOD`` too.
 _IEBCOPY_OUT = re.compile(r"\b(?:OUTDD|O)\s*=\s*\(?\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
@@ -68,7 +74,8 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     by its own rules: a sort's ``SORTOUT``, ``SORTOFnn`` and ``OUTFIL
     FNAMES=`` DDs, IEBGENER's and IEBUPDTE's ``SYSUT2``, IEBCOPY's
     ``OUTDD=``, ICETOOL's and SYNCTOOL's ``TO()``, ADRDSSU's
-    ``OUTDDNAME()``, the DD an IDCAMS ``REPRO OUTFILE(dd)`` names. Empty for a program that is none of these."""
+    ``OUTDDNAME()``, the binder's SYSLMOD, a compiler's SYSLIN / SYSPUNCH,
+    the DD an IDCAMS ``REPRO OUTFILE(dd)`` names. Empty for a program that is none of these."""
     from .program_profiles.idcams import idcams_command_uses
     from .program_profiles.sort import sort_output_ddnames
 
@@ -79,6 +86,10 @@ def utility_output_dds(step: Any) -> dict[str, str]:
         return {n: program for n in names if n and n in outputs}
     if program in COPY_PROGRAMS:
         return {n: program for n in names if n == "SYSUT2"}
+    if program in BINDER_PROGRAMS:
+        return {n: program for n in names if n == "SYSLMOD"}
+    if program in COMPILER_PROGRAMS:
+        return {n: program for n in names if n in ("SYSLIN", "SYSPUNCH")}
     if program == "IEBCOPY":
         outputs = _named_dds(step, "SYSIN", (_IEBCOPY_OUT,))
         return {n: program for n in names if n and n in outputs}
