@@ -1390,3 +1390,5 @@ CodeRabbit on PR 140 (2026-12-09): `lu cobol lint` copybook discovery orders fol
 CodeRabbit on PR 140, second review (2026-12-09): `lu cobol lint` over several files puts each file's own discovered copybook folders first again (`_own_copybook_order`, from `args.copybook_discovered`), so another input never changes a program's copybooks; a given or configured `--copybook-path` keeps its order.
 
 CodeRabbit on PR 140, third review (2026-12-09): Lint marks copybook discovery as automatic (`copybook_discovered`) even when nothing is found up front, so a file a `--glob` selects still finds the cpy folder beside it.
+
+2026-12-09 (bug hunt 1209b): `lu cobol lineage` expands a folder argument with the default suffixes plus `[cobol.project] extensions` (`_cobol_files(paths, extensions)`), the suffixes the scan reads. `program_deps` lists user-defined function calls (FUNCTION-ID, `unit.user_function_calls()`) with the static CALL targets.

@@ -1399,3 +1399,5 @@ a table built once per search path, not by scanning the directories again.
 2026-12-09 (bug hunt 1209): `REPLACE ALSO` stacks on the active REPLACE and `REPLACE LAST OFF.` pops the last one (`_ReplaceScanner._off_statement`, `_read_pair`); neither leaks into the code as operands.
 
 CodeRabbit on PR 140 (2026-12-09): PathResolver: the program-source classifier reads records with `split_source_lines` (a form feed no longer splits a comment record) and ignores `PROGRAM-ID` inside literals; the case-variant fallback searches in library-first order and skips program sources inside its loop instead of stopping at the first one.
+
+2026-12-09 (bug hunt 1209b): `option_card_defines(source)` (in `_source_text/normalize.py`, exported from `preprocess`) returns the symbols a `PROCESS`/`CBL` card's `DEFINE(name[=value])` sets. `lucille.cobol._sql_comments` blanks SQL comments inside EXEC SQL before lexing (see lexer.md). PathResolver files a member with no program header as a copybook when it holds data entries or only paragraphs (a PROCEDURE DIVISION copybook), and reads it whole up to 64 KB, so a 22 KB `.cbl` record layout is not filed as a program.

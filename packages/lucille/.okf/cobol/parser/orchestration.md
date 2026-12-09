@@ -408,3 +408,5 @@ when `__enter__` fails. Tests: `tests/core/test_profiling.py`.
 - [../preprocessing.md](../preprocessing.md) — normalization, format detection, copybooks, the source map
 - [../ast-models.md](../ast-models.md) — what `ParseResult.ast` contains
 - [history](../history/parser.md) — archived dated notes behind these rules
+
+2026-12-09 (bug hunt 1209b): `CobolParser.parse` reads a `PROCESS`/`CBL` card's `DEFINE(...)` option (`preprocess.option_card_defines`) before the card is stripped and passes the symbols to `preprocess_conditional_compilation`, so `>>IF` sees them.

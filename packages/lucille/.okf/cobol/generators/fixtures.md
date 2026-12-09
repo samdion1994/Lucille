@@ -1049,3 +1049,5 @@ conjuncts must hold simultaneously) and lands in `coverage.missed` with
 CodeRabbit on PR 140 (2026-12-09): `generate data` CSV output keeps the default (base) view's columns; the numeric-over-text overlay applies to record images only, so conversion and decoding read back what was generated.
 
 CodeRabbit on PR 140, third review (2026-12-09): `ProgramLayoutIndex.condition_raw_kinds(name)` gives the `value_kinds` beside `condition_raw_values` (same lookup), and condition values are expanded with them.
+
+2026-12-09 (bug hunt 1209b): `ProgramLayoutIndex` expands a level-88 with its owner's decimal places (`scale=spec.decimal_digits`), so `0 THRU 1` on `V999` steps by 0.001.

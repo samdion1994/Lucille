@@ -589,3 +589,5 @@ CodeRabbit on PR 140, second review (2026-12-09): A legacy-verb data name declar
 CodeRabbit on PR 140, third review (2026-12-09): `END PROGRAM` counts only as two IDENTIFIER words (a `DISPLAY 'END' 'PROGRAM'` ends nothing), and a record under an FD/SD coded GLOBAL is global (`_GlobalRecords`, cleared at the next FD/SD or section).
 
 CodeRabbit on PR 140, fourth review (2026-12-09): Legacy-verb retyping splits program units at an IDENTIFICATION DIVISION or at a PROGRAM-ID / FUNCTION-ID with no header before it (`_unit_starts`); a PROGRAM-ID right after its header stays in that unit.
+
+2026-12-09 (bug hunt 1209b): Before tokenising, comments inside EXEC SQL are blanked the precompiler's way (`lucille.cobol._sql_comments.blank_sql_comments`): an apostrophe or `END-EXEC` in a `--` or `/* */` comment is comment text, columns unchanged. An `END-EXEC` in a comment still ends the block when no later one does.

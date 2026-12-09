@@ -1320,3 +1320,5 @@ Every report here has `caveats` (`data-items` adds one per made-up `<STEM>-RECOR
 * [../cli.md](../cli.md) -- `unused-variables`, `xref`, `move-type-check`,
   `linkage-check`, `io-sequence`, `analyze`
 * [history](../history/analysis.md) -- dated fix write-ups behind these rules
+
+2026-12-09 (bug hunt 1209b): `unused-variables` reads `CONTROLS ARE FINAL x` as the report-level break: FINAL is not a data name and is not reported.

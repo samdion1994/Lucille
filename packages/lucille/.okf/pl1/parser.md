@@ -132,3 +132,7 @@ Stray characters at such a place that end their line get one warning per run, `S
 ## AST JSON schema (#63)
 
 `lucille.pl1.api` also exports `AST_SCHEMA_VERSION` and `AST_JSON_SCHEMA` (#63).
+
+## Preprocessor (2026-12-09, bug hunt 1209b)
+
+`lucille.pl1._preprocess.apply_preprocessor` (exported from `lucille.pl1.api`; the parser calls it first) evaluates the simple `%` forms: `%DCL name [CHAR|FIXED];`, `%name = value;`, and `%IF name =|^=|<> value %THEN %DO; ... %END; [%ELSE ...]` or the one-statement form. Statements in a branch not taken are blanked (line numbers kept), assigned names are substituted in the text taken, and a condition it cannot read keeps both branches.
