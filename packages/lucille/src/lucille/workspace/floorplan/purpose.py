@@ -64,11 +64,20 @@ _CODE = re.compile(
     re.IGNORECASE,
 )
 #: A JCL statement commented out (``//*MYLIBS JCLLIB ORDER=...``,
-#: ``//*RESTART=STEP30``, ``//*STEP2 EXEC PGM=X``), not a description.
+#: ``//*RESTART=STEP30``, ``//*STEP2 EXEC PGM=X``), not a description: a
+#: keyword followed by operand
+#: syntax (a token with ``=``, ``(``, ``,``, a quote, ``*`` or ``&``; a bare
+#: program or PROC name alone after EXEC; ``IF ... THEN``; nothing at all),
+#: so ``//*OUTPUT CUSTOMER INVOICES`` stays text.
+_JCL_OPERANDS = r"\S*[=(,'*&]"
 _COMMENTED_JCL = re.compile(
-    r"^(?:[A-Z@#$][A-Z0-9@#$]{0,7}\s+)?(?:JCLLIB|EXEC|DD|JOB|SET|INCLUDE|OUTPUT"
-    r"|PROC|PEND|IF|ENDIF|ELSE|CNTL|ENDCNTL)\b"
-    r"|^\s*[A-Z@#$][A-Z0-9@#$]{0,7}\s+(?:EXEC|DD|JCLLIB|JOB|SET)\s+\S*="
+    r"^\s*(?:[A-Z@#$][A-Z0-9@#$]{0,7}\s+)?(?:"
+    r"(?:JCLLIB|EXEC|DD|JOB|SET|INCLUDE|OUTPUT|PROC|CNTL)\s+"
+    + _JCL_OPERANDS
+    + r"|(?:EXEC|PROC|INCLUDE)\s+[A-Z@#$][A-Z0-9@#$]{0,7}\s*$"
+    r"|IF\b.*\bTHEN\s*$"
+    r"|(?:JOB|EXEC|DD|PROC|PEND|ENDIF|ELSE|CNTL|ENDCNTL|OUTPUT)\s*$"
+    r")"
     r"|^\s*[A-Z][A-Z0-9]{2,8}=\S"
     r"|^\s*//",
 )

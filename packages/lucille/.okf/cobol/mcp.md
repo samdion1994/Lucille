@@ -700,3 +700,5 @@ Second 2026-12-09 bug hunt (tests/mcp/test_bug_hunt_1209b.py, tests/workspace/cl
 Second 2026-12-09 install/CLI bug hunt: `Workspace._stamp` stamps a file by content (`facts_stamp`, the same stamp the COBOL
 facts cache keeps, so parts kept from the workspace stay valid there); a directory by
 `(mtime_ns, size)` as before. An mtime-only change no longer invalidates a parse.
+
+CodeRabbit on PR 142 (2026-12-09): A file listing kept by `_resolved_in` carries the stamps of the members it sniffed for a PROGRAM-ID (an overwritten member is sniffed again); a resolved path outside the guard is skipped before it is opened; a folder below a copybook folder counts as one.

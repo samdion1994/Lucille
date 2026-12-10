@@ -56,6 +56,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -384,15 +385,39 @@ def entry_points_reaching(con: sqlite3.Connection) -> dict[int, set[int]]:
         ).fetchall()
     except sqlite3.Error:  # the flows were not stored (``flows.write_flows``)
         return {}
-    handed: set[int] = set()
-    reaching: dict[int, set[int]] = defaultdict(set)
+    # The stored flow is a tree whose repeats are childless "seen" nodes, so
+    # a subtree first met under an XCTL hides that a LINK reaches it too.
+    # Reachability is read off the file graph instead: every call edge of
+    # the entry point's flow, the XCTL ones left out, walked from its root.
+    files: dict[int, int | None] = {}
+    edges: dict[int, dict[int, set[int]]] = defaultdict(lambda: defaultdict(set))
+    roots: dict[int, set[int]] = defaultdict(set)
     for node_id, entry_id, parent, file_id, detail in rows:
-        if parent in handed or _hands_control(detail or ""):
-            handed.add(node_id)
+        files[node_id] = file_id
+        if file_id is None:
             continue
-        if file_id is not None:
+        if parent is None:
+            roots[entry_id].add(file_id)
+        elif not _hands_control(detail or ""):
+            caller = files.get(parent)
+            if caller is not None:
+                edges[entry_id][caller].add(file_id)
+    reaching: dict[int, set[int]] = defaultdict(set)
+    for entry_id, starts in roots.items():
+        for file_id in _reached(starts, edges[entry_id]):
             reaching[file_id].add(entry_id)
     return dict(reaching)
+
+
+def _reached(starts: set[int], edges: Mapping[int, set[int]]) -> set[int]:
+    seen = set(starts)
+    queue = list(starts)
+    while queue:
+        for callee in edges.get(queue.pop(), ()):
+            if callee not in seen:
+                seen.add(callee)
+                queue.append(callee)
+    return seen
 
 
 def _entry_points_reaching(con: sqlite3.Connection) -> dict[int, int]:

@@ -448,7 +448,7 @@ def plan(
         if Path(p).stem.upper() in words or checkout.rel(p) in question
     ]
     if programs and _OFFSETS.search(question):
-        return _offsets_plan(names, programs, checkout)
+        return _offsets_plan(names, programs, checkout, config)
     if programs and _DEAD.search(question):
         # `analyze dead-code` is retired: `unused FILE --inside` names it
         return [
@@ -463,7 +463,7 @@ def plan(
     if not programs and _OFFSETS.search(question):
         # "the record layout of CVACT01Y": the copybook's items, not the
         # programs copying it
-        layout = _copybook_layout_plan(words, checkout)
+        layout = _copybook_layout_plan(words, checkout, config)
         if layout:
             return layout
     starts = [n for n in names if n in checkout.read_datasets]
@@ -514,7 +514,10 @@ LU = "@lu"
 
 
 def _offsets_plan(
-    names: list[str], programs: list[str], checkout: Checkout
+    names: list[str],
+    programs: list[str],
+    checkout: Checkout,
+    config: ProjectConfig | None = None,
 ) -> list[list[str]]:
     """``data-items FILE`` for each program, with ``--record R`` for a
     record the question names (else every item of the program is printed
@@ -522,14 +525,22 @@ def _offsets_plan(
     stems = {Path(p).stem.upper() for p in programs}
     records = [n for n in names if n in checkout.fields and n not in stems]
     record = ["--record", records[0]] if records else []
+    # the copybook folders found, as every other plan passes them: without
+    # them a checkout with no lucille.toml lays out no COPYed record
+    copy = checkout.copybook_argv(config)
     return [
-        ["data-items", checkout.rel(p), *record, "--format", "text"] for p in programs
+        ["data-items", checkout.rel(p), *record, *copy, "--format", "text"]
+        for p in programs
     ]
 
 
-def _copybook_layout_plan(words: set[str], checkout: Checkout) -> list[list[str]]:
+def _copybook_layout_plan(
+    words: set[str], checkout: Checkout, config: ProjectConfig | None = None
+) -> list[list[str]]:
     """``data-items COPYBOOK`` for each copybook file *words* names: its
-    record layout, not the programs copying it."""
+    record layout, not the programs copying it (nested COPYs found through
+    the copybook folders)."""
+    copy = checkout.copybook_argv(config)
     found = []
     for directory in checkout.layout.copybook_dirs:
         if not os.path.isdir(directory):
@@ -537,7 +548,9 @@ def _copybook_layout_plan(words: set[str], checkout: Checkout) -> list[list[str]
         for name in sorted(os.listdir(directory)):
             path = os.path.join(directory, name)
             if Path(name).stem.upper() in words and os.path.isfile(path):
-                found.append(["data-items", checkout.rel(path), "--format", "text"])
+                found.append(
+                    ["data-items", checkout.rel(path), *copy, "--format", "text"]
+                )
     return found
 
 

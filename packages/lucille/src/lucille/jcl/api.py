@@ -228,6 +228,7 @@ from .sql_detector import (
 from .system_symbols import (
     KeepSymbolProvider,
     SystemSymbolProvider,
+    is_system_symbol_name,
 )
 from .utility_outputs import utility_output_dds
 from .utils import split_source_lines
@@ -325,6 +326,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "detect_sql_in_dd",
     "detect_sql_in_text",
     "is_db2_program",
+    "is_system_symbol_name",
     "DB2_PROGRAMS",
     # ── Tier 2: Source records ───────────────────────────────────────────────
     "split_source_lines",

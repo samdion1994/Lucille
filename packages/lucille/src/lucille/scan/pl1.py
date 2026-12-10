@@ -76,7 +76,8 @@ def _argument_values(call: Any, initial: dict[str, list[str]]) -> list[str | Non
             values.append(str(value or "").strip().strip("'\""))
             continue
         known = initial.get(_upper(value), [])
-        values.append(known[0] if len(set(known)) == 1 else None)
+        one = known[0] if len(set(known)) == 1 else None
+        values.append(None if one == _OVERWRITTEN else one)
     return values
 
 
@@ -97,7 +98,7 @@ def _call_rows(
         return [
             Connection(source, "program", CALLS, target, "program", 0.7, line, detail)
         ]
-    traced = (initial or {}).get(target, [])
+    traced = [v for v in (initial or {}).get(target, []) if v != _OVERWRITTEN]
     if traced and getattr(call, "is_dynamic", False) and not via:
         # ``DCL NEXTP CHAR(8) VALUE('ONLSUB')`` / ``PGM2 = 'ONLSUB2';``
         detail.update(is_dynamic=True, variable_name=target)
@@ -210,6 +211,13 @@ _ITEM_NAME = re.compile(r"^\s*(?:\d+\s+)?([A-Z@#$_][A-Z0-9@#$_]*)\b", re.IGNOREC
 _ITEM_INIT = re.compile(
     r"\b(?:INIT(?:IAL)?|VALUE)\s*\(\s*'([^']*)'\s*\)", re.IGNORECASE
 )
+#: A value no literal gives: a variable assigned it has no one known value.
+_OVERWRITTEN = "\x00"
+_ASSIGN_ANY = re.compile(
+    r"(?:^|;)\s*(?:[A-Z@#$_][A-Z0-9@#$_]*\s*:\s*)*([A-Z@#$_][A-Z0-9@#$_]*)"
+    r"\s*=\s*([^;=][^;]*)(?=;)",
+    re.IGNORECASE,
+)
 #: ``NAME = 'text';``: an assignment of a literal (a CICS PROGRAM name).
 _ASSIGN_LITERAL = re.compile(
     r"(?:^|;)\s*(?:[A-Z@#$_][A-Z0-9@#$_]*\s*:\s*)*([A-Z@#$_][A-Z0-9@#$_]*)"
@@ -257,6 +265,10 @@ def _initial_values(code: str) -> dict[str, list[str]]:
         values = found.setdefault(assign.group(1).upper(), [])
         if value and value not in values:
             values.append(value)
+    for assign in _ASSIGN_ANY.finditer(code):
+        if not assign.group(2).lstrip().startswith("'"):
+            # `FC = NEXTFC;`: the value is no longer known from the source
+            found.setdefault(assign.group(1).upper(), []).append(_OVERWRITTEN)
     return found
 
 
@@ -272,7 +284,7 @@ def _cics_rows(code: str, bare: str, source: str) -> list[Connection]:
                 operands,
                 source,
                 line,
-                lambda name: list(initial.get(name, [])),
+                lambda name: [v for v in initial.get(name, []) if v != _OVERWRITTEN],
             )
         )
     return rows
@@ -499,7 +511,8 @@ def _package_exports(code: str, ast: Any) -> list[str]:
                 for group in _top_level_groups(listed)
                 if group.split("(")[0].split()
             ]
-    body = blanked[match.end() :]
+    # strings blanked too: a quoted 'DO' or 'END' opens and closes nothing
+    body = _blank(code, strings=True)[match.end() :]
     names = _top_level_procedures(body)
     if names:
         return names

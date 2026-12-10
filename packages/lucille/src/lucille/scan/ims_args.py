@@ -34,6 +34,7 @@ _CATEGORIES = {
     "DLET": "delete",
 }
 _SEGMENT = re.compile(r"^([A-Z@#$][A-Z0-9@#$]{0,7})(?=[\s(*]|$)")
+_QUALIFIED = re.compile(r"^[A-Z@#$][A-Z0-9@#$]{0,7}\s*[(*]")
 #: Routines whose first argument is always the parameter count.
 _COUNTED = frozenset({"PLITDLI", "AIBTDLI"})
 
@@ -52,16 +53,22 @@ def read_call(routine: str, values: list[str | None]) -> tuple[str | None, list[
     )
     code = function_code(values[first]) if len(values) > first else None
     segments: list[str] = []
-    # With the function code unknown the argument order is not known either:
-    # every literal after the count that names a segment counts.
-    for value in values[first + 3 :] if code else values[first:]:
-        match = _SEGMENT.match((value or "").strip().upper())
+    # Count, function, PCB and I/O area come before the SSAs. With the
+    # function code unknown that order is not certain, so a literal before
+    # the SSA positions counts only when it is qualified like an SSA
+    # (``SEG (KEY = 1)``, ``SEG *D``): an I/O area's INIT is no SSA.
+    start = first + 3
+    for index, value in enumerate(values[first:], first):
+        text = (value or "").strip().upper()
+        match = _SEGMENT.match(text)
         if (
-            match
-            and match.group(1) not in segments
-            and not function_code(match.group(1))
+            match is None
+            or match.group(1) in segments
+            or function_code(match.group(1))
+            or (index < start and (code or not _QUALIFIED.match(text)))
         ):
-            segments.append(match.group(1))
+            continue
+        segments.append(match.group(1))
     return code, segments
 
 

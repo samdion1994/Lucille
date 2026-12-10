@@ -236,3 +236,12 @@ def test_a_jobs_purpose_skips_commented_out_jcl() -> None:
     assert _comment("//* DD names below are fixed", "jcl") == (
         "DD names below are fixed"
     )
+
+
+def test_the_3270_preview_bounds_a_huge_length_or_occurs() -> None:
+    # CodeRabbit on PR 142: LENGTH=1e9 or OCCURS=1e9 drew pieces forever.
+    huge = _preview_pieces({"l": 10**9, "occ": 10**9}, 1, 1)
+    assert sum(p["n"] for p in huge) <= 24 * 80
+    assert len(huge) <= 24 * 80
+    junk = _preview_pieces({"l": "x", "occ": None}, 1, 1)
+    assert [(p["r"], p["c"], p["n"]) for p in junk] == [(1, 1, 1)]

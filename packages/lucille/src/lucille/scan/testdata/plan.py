@@ -93,6 +93,9 @@ class Layout:
     dirs: list[str]
     #: ``(offset, length)`` of the ``RECORD KEY``, for an indexed file.
     key: tuple[int, int] | None = None
+    #: The key is text or zoned digits (USAGE DISPLAY): a key written into
+    #: the padding past a short INTO record can be its digits.
+    key_text: bool = True
     readers: list[str] = field(default_factory=list)
     writers: list[str] = field(default_factory=list)
     #: The flat dataset a job copies into this one (``REPRO``), and the job.
@@ -140,6 +143,8 @@ class _Item:
     #: An elementary numeric item of USAGE DISPLAY (``PIC 9`` / ``S9``):
     #: its bytes are digits.
     numeric: bool = False
+    #: USAGE DISPLAY (text or zoned digits), not COMP / COMP-3 bytes.
+    display: bool = True
 
 
 @dataclass
@@ -271,11 +276,21 @@ class _Program:
                 common.pop()
             group = ".".join(common)
             item = self.items.get(group)
+            # the fields read INTO must start where the group does: the
+            # record's first byte lands at the INTO target, so an ancestor at
+            # offset 0 over a target at offset 2 would shift every field
+            offsets = [getattr(self.items.get(t), "offset", None) for t in targets]
+            aligned = (
+                item is not None
+                and None not in offsets
+                and min(o for o in offsets if o is not None) == item.offset
+            )
             if (
                 len(common) > 1
                 and item is not None
                 and item.is_group
                 and item.offset == 0
+                and aligned
                 and 0 < item.length <= self.fd_length(fd)
             ):
                 self.into.setdefault(fd, set()).add(group)
@@ -336,6 +351,11 @@ class _Program:
     def key(self, fd: str) -> tuple[int, int] | None:
         """``(offset, length)`` of *fd*'s RECORD KEY in its record, when the
         file is indexed."""
+        item = self.key_item(fd)
+        return (item.offset, item.length) if item is not None else None
+
+    def key_item(self, fd: str) -> _Item | None:
+        """*fd*'s RECORD KEY item, when the file is indexed."""
         spec = self.files.get(fd, {})
         organization = str(spec.get("definition", {}).get("organization") or "")
         name = str(spec.get("keys", {}).get("record_key") or "").upper()
@@ -344,7 +364,7 @@ class _Program:
         records = self.fd_records.get(fd, set())
         for item in self.items.values():
             if item.name == name.split(".")[-1] and item.record in records:
-                return item.offset, item.length
+                return item
         return None
 
     def file_of(self, record: str) -> list[str]:
@@ -551,7 +571,13 @@ def _load_items(con: sqlite3.Connection, program: _Program) -> None:
                 _DIGITS.match(str(picture or "").upper().replace(" ", ""))
             )
             program.items[qualified] = _Item(
-                name, record, offset, length, bool(group), numeric
+                name,
+                record,
+                offset,
+                length,
+                bool(group),
+                numeric,
+                str(usage or "DISPLAY").upper() == "DISPLAY",
             )
 
 
@@ -707,13 +733,23 @@ def _candidates(
                 yield program, fd, record
 
 
-def _key(programs: dict[int, _Program], dataset: str) -> tuple[int, int] | None:
+def _key_item(programs: dict[int, _Program], dataset: str) -> _Item | None:
     for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
         for fd, datasets in sorted(program.datasets.items()):
-            found = program.key(fd) if dataset in datasets else None
+            found = program.key_item(fd) if dataset in datasets else None
             if found is not None:
                 return found
     return None
+
+
+def _key_text(programs: dict[int, _Program], dataset: str) -> bool:
+    item = _key_item(programs, dataset)
+    return item is None or item.display
+
+
+def _key(programs: dict[int, _Program], dataset: str) -> tuple[int, int] | None:
+    item = _key_item(programs, dataset)
+    return (item.offset, item.length) if item is not None else None
 
 
 def _layouts(
@@ -749,6 +785,7 @@ def _layouts(
                 lrecl=program.fd_length(fd),
                 dirs=dirs.get(program.file_id, []),
                 key=_key(programs, dataset),
+                key_text=_key_text(programs, dataset),
                 readers=readers,
                 writers=writers + steps.get(dataset, []),
             )

@@ -233,9 +233,10 @@ def _uses(con: sqlite3.Connection) -> dict[int, _Uses]:
     ):
         uses = found[file_id]
         uses.steps.add(step)
-        if str(dd or "").upper() in LIBRARY_DDS:
-            continue  # a load or system library, not data the job reads
-        if mode in ("read", "update"):
+        # a load or system library is no data the job reads; a link-edit's
+        # SYSLMOD write is still a write
+        library = str(dd or "").upper() in LIBRARY_DDS
+        if mode in ("read", "update") and not library:
             uses.reads.add(dataset)
         if mode in ("write", "update"):
             uses.writes.add(dataset)

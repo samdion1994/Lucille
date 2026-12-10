@@ -597,7 +597,11 @@ class Workspace:
         self.max_file_bytes: int | None = None
         #: Resolved files of a directory with given suffixes, by directory
         #: stamp: a walk resolves only what changed since the last one (#57).
-        self._listing: dict[tuple[str, frozenset[str]], tuple[Stamp, list[Path]]] = {}
+        #: (directory, suffixes) -> (its stamp, the files kept, the stamps of
+        #: the files whose content decided (a PROGRAM-ID sniff))
+        self._listing: dict[
+            tuple[str, frozenset[str]], tuple[Stamp, list[Path], dict[Path, Stamp]]
+        ] = {}
         #: Cached root-relative display paths keyed by path with (lstat, stat) sig.
         self._display_cache: dict[
             str,
@@ -933,12 +937,15 @@ class Workspace:
 
     def _in_copybook_folder(self, directory: str) -> bool:
         """True for a configured copybook folder inside the root (not the
-        root itself)."""
+        root itself), or a folder below one (``copy/LIB``)."""
         try:
             resolved = Path(directory).resolve()
         except (OSError, RuntimeError):
             return False
-        return resolved != self.root and resolved in set(self._copybook_roots())
+        return any(
+            folder != self.root and (resolved == folder or folder in resolved.parents)
+            for folder in self._copybook_roots()
+        )
 
     def program_files(self) -> list[Path]:
         """Every COBOL program under the root, by ``lucille.toml``'s
@@ -987,9 +994,17 @@ class Workspace:
         key = (directory, frozenset(suffixes))
         stamp = _stamp(directory)
         held = self._listing.get(key)
-        if held is not None and stamp is not None and held[0] == stamp:
+        if (
+            held is not None
+            and stamp is not None
+            and held[0] == stamp
+            # an overwritten member keeps the directory's stamp: the files
+            # sniffed for a PROGRAM-ID are checked too
+            and all(_stamp(str(p)) == s for p, s in held[2].items())
+        ):
             return held[1]
         resolved: list[Path] = []
+        sniffed: dict[Path, Stamp] = {}
         sniff = bool(suffixes & self._program_suffixes()) and self._in_copybook_folder(
             directory
         )
@@ -1001,15 +1016,16 @@ class Workspace:
                 path = Path(directory, name).resolve()
             except (OSError, RuntimeError):
                 continue
-            if (
-                sniff
-                and suffix in self._program_suffixes()
-                and not _has_program_id(path)
-            ):
-                continue  # a copybook saved with a program suffix
+            if not self._within(path):
+                # a link out of the guard: never opened (not even sniffed)
+                continue
+            if sniff and suffix in self._program_suffixes():
+                sniffed[path] = _stamp(str(path))
+                if not _has_program_id(path):
+                    continue  # a copybook saved with a program suffix
             resolved.append(path)
         if stamp is not None and time.time_ns() - stamp[0] > _SETTLED_NS:
-            self._listing[key] = (stamp, resolved)
+            self._listing[key] = (stamp, resolved, sniffed)
         else:
             self._listing.pop(key, None)
         return resolved

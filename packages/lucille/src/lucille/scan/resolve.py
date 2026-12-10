@@ -369,6 +369,7 @@ def _resolve_nested_copies(
         for conn in scanned.connections:
             if conn.target_kind == "copybook" and conn.target_path:
                 parents.setdefault(conn.target_path, []).append(scanned.path)
+    pending: dict[str, list[Connection]] = {}
     for scanned in files:
         if scanned.language != "cobol" or scanned.kind != "copybook":
             continue
@@ -377,7 +378,27 @@ def _resolve_nested_copies(
             for c in scanned.connections
             if c.target_kind == "copybook" and len(c.detail.get("candidates", ())) > 1
         ]
-        program = _including_program(scanned.path, parents, kinds) if nested else None
+        if nested:
+            pending[scanned.path] = nested
+    # a changed target is a new parent for its own nested COPYs: repeat
+    # until no target moves (bounded: each round settles one more level)
+    for _round in range(len(pending) + 1):
+        if not _resolve_round(pending, parents, kinds, index, order):
+            break
+
+
+def _resolve_round(
+    pending: dict[str, list[Connection]],
+    parents: dict[str, list[str]],
+    kinds: dict[str, str],
+    index: Index,
+    order: tuple[str, ...],
+) -> bool:
+    """One pass of :func:`_resolve_nested_copies`; True when a target moved
+    (its COPY ancestry is then updated)."""
+    moved = False
+    for path, nested in pending.items():
+        program = _including_program(path, parents, kinds)
         if program is None:
             continue
         for conn in nested:
@@ -385,6 +406,13 @@ def _resolve_nested_copies(
             conn.resolution = None
             conn.detail.pop("candidates", None)
             resolve_connection(conn, index, program, "cobol", order)
-            if conn.target_path != before:
-                conn.detail["candidate_choice"] = INCLUDING_PROGRAM
-                conn.detail["resolved_for"] = program
+            if conn.target_path == before:
+                continue
+            conn.detail["candidate_choice"] = INCLUDING_PROGRAM
+            conn.detail["resolved_for"] = program
+            if before and path in parents.get(before, []):
+                parents[before].remove(path)
+            if conn.target_path:
+                parents.setdefault(conn.target_path, []).append(path)
+            moved = True
+    return moved

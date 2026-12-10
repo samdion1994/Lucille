@@ -195,3 +195,5 @@ Second 2026-12-09 bug hunt: tests/jcl/unit/test_bug_hunt_1209b.py scans through 
 (the public module), not `lucille.scan.runner`.
 
 CodeRabbit on PR 142 (2026-12-09): `tests/jcl/unit/test_bug_hunt_1209b_review.py` covers the JCL review points; the 03 fixture's TSO and DSS deletes now name different datasets, each asserted.
+
+CodeRabbit on PR 142 (2026-12-09): test_public_api pins `is_system_symbol_name`.

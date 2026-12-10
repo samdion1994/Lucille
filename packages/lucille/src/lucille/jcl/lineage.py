@@ -1306,13 +1306,12 @@ def _expand_generic_deletes(datasets: dict[str, DatasetLineage]) -> None:
         if not matches:
             continue
         for other, how in matches:
-            uses = (generic.writers, generic.readers)
+            writers, readers = generic.writers, generic.readers
             if how == "generation":
-                uses = tuple(
-                    [replace(u, deletes=False) for u in group] for group in uses
-                )
-            other.writers.extend(uses[0])
-            other.readers.extend(uses[1])
+                writers = [replace(u, deletes=False) for u in writers]
+                readers = [replace(u, deletes=False) for u in readers]
+            other.writers.extend(writers)
+            other.readers.extend(readers)
         del datasets[key]
 
 

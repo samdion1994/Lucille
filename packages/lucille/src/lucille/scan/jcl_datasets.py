@@ -203,7 +203,10 @@ def dd_labels(step: Any, step_name: str) -> list[tuple[Any, str, str, str]]:
         previous = full_name
         procstep, _, ddname = full_name.rpartition(".")
         dsn = symbol_text((dd.dataset_name or "").strip().upper())
-        if _SINGLE_AMP_TEMP.fullmatch(dsn):
+        if _SINGLE_AMP_TEMP.fullmatch(dsn) and not jcl_api.is_system_symbol_name(
+            dsn[1:]
+        ):
+            # (`&SYSUID` is a system symbol the parser keeps, not a temporary)
             # ``DSN=&WORK`` with no symbol of that name: a temporary dataset,
             # as ``&&WORK`` (z/OS reads it so), never a cataloged name.
             dsn = "&" + dsn

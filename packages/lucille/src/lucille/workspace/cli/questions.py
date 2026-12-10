@@ -17,9 +17,10 @@ next-call hints; the default is a text rendering of the same envelope.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -211,9 +212,25 @@ def _config_for(args: argparse.Namespace, root: Path) -> ProjectConfig:
         if discovered:
             config = replace(config, copybook_path=discovered)
             # Found folders have no order of their own: a COPY takes the
-            # namesake nearest the program, as the scan's rows say.
-            os.environ.setdefault("LUCILLE_COPYBOOK_ORDER", "nearest")
+            # namesake nearest the program, as the scan's rows say. Only for
+            # this command: _copybook_order takes the value away afterwards.
+            if "LUCILLE_COPYBOOK_ORDER" not in os.environ:
+                os.environ["LUCILLE_COPYBOOK_ORDER"] = "nearest"
+                args._copybook_order_set = True
     return config
+
+
+@contextlib.contextmanager
+def _copybook_order(args: argparse.Namespace) -> Iterator[None]:
+    """Run one command, then take away the ``LUCILLE_COPYBOOK_ORDER`` that
+    :func:`_config_for` set for it (a value set before is never touched), so
+    a later in-process command does not inherit the order."""
+    try:
+        yield
+    finally:
+        if getattr(args, "_copybook_order_set", False):
+            os.environ.pop("LUCILLE_COPYBOOK_ORDER", None)
+            args._copybook_order_set = False
 
 
 def _workspace(args: argparse.Namespace) -> Any:
@@ -284,13 +301,14 @@ def _run(
     partly parsed program exits 2, the way every parsing subcommand does."""
     from lucille.workspace.agent import CobolTools, ToolError
 
-    workspace = _workspace(args)
-    tools = CobolTools(workspace)
-    try:
-        with workspace.lock:
-            result = call(tools)
-    except ToolError as exc:
-        _fail(str(exc))
+    with _copybook_order(args):
+        workspace = _workspace(args)
+        tools = CobolTools(workspace)
+        try:
+            with workspace.lock:
+                result = call(tools)
+        except ToolError as exc:
+            _fail(str(exc))
     if getattr(args, "output_format", "text") == "json":
         _json_out(result, args.compact, args.output)
     else:
@@ -793,7 +811,8 @@ def _widen(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="lucille-widen-") as scratch:
         result = Path(scratch, "widen.json")
         try:
-            status = cobol_main(_widen_argv(args, str(result)))
+            with _copybook_order(args):
+                status = cobol_main(_widen_argv(args, str(result)))
         except SystemExit as exc:
             status = exc.code if isinstance(exc.code, int) else 1
         if not result.is_file():

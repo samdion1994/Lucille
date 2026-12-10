@@ -116,6 +116,7 @@ EXPECTED = {
     "detect_sql_in_dd",
     "detect_sql_in_text",
     "is_db2_program",
+    "is_system_symbol_name",
     "DB2_PROGRAMS",
     # JSON export
     "job_to_dict",

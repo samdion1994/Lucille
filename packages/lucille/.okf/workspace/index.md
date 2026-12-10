@@ -526,3 +526,5 @@ Second 2026-12-09 bug hunt, ask and the prompt hook (tests/workspace/cli/test_bu
 Second 2026-12-09 install/CLI bug hunt: `lu docs` lists no dataset spelled with an unresolved PROC symbolic and treats PROCLIB
 and IMS library DDs as libraries; "reached through" uses the XCTL-free entry points. A job's
 purpose skips commented-out JCL statements. The testdata mask tests expect distinct stand-ins.
+
+CodeRabbit on PR 142 (2026-12-09): `LUCILLE_COPYBOOK_ORDER=nearest` (found copybook folders) is set for one command only and taken away after it (`_copybook_order`; a value set before is kept). ask passes the copybook folders to the record-layout and byte-offset plans. A commented-out JCL statement needs operand syntax after its keyword (`//*OUTPUT CUSTOMER INVOICES` stays a purpose). The 3270 preview bounds LENGTH, OCCURS and the pieces drawn by the screen size. `okf_staleness_check --mode=diff REF` fails (exit 2) when git cannot resolve REF.

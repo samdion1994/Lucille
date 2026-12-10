@@ -10,8 +10,12 @@ called TGT. :func:`apply_preprocessor` reads the simple, common forms:
   %END;`` and the one-statement ``%IF ... %THEN stmt;`` / ``%ELSE stmt;``
 
 A statement in a branch not taken is blanked (line numbers do not move);
-a declared and assigned name is replaced by its value in the program text
-taken. A condition it cannot read keeps both branches, as before.
+a declared and assigned name is replaced by the value it holds at that
+statement in the program text taken (string literals, either quote, kept).
+A condition it cannot read keeps both branches, as before; a name assigned
+inside such a branch is unknown from then on. A one-statement ``%THEN``
+or ``%ELSE`` body taken loses its ``%IF ... %THEN`` prefix, so the parser
+reads the statement; a standalone ``%DO; ... %END;`` group nests.
 """
 
 from __future__ import annotations
@@ -61,15 +65,33 @@ def _value(literal: str) -> str:
 
 
 def _clean(statement: str) -> str:
-    """The statement without comments and its ``;``, stripped."""
-    return re.sub(r"/\*.*?\*/", " ", statement, flags=re.DOTALL).strip().rstrip(";")
+    """The statement without comments and its ``;``, stripped. One forward
+    pass: an unclosed ``/*`` runs to the end (no rescan from each opener)."""
+    parts: list[str] = []
+    index = 0
+    while True:
+        opener = statement.find("/*", index)
+        if opener < 0:
+            parts.append(statement[index:])
+            break
+        parts.append(statement[index:opener] + " ")
+        close = statement.find("*/", opener + 2)
+        if close < 0:
+            break
+        index = close + 2
+    return "".join(parts).strip().rstrip(";")
+
+
+_PREFIX = re.compile(r"%\s*(?:THEN|ELSE)\b", re.IGNORECASE)
+_QUOTED = re.compile(r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|/\*.*?\*/)", re.DOTALL)
 
 
 class _Frame:
-    def __init__(self, taken: bool | None, outer: bool) -> None:
+    def __init__(self, taken: bool | None, outer: bool, group: bool = False) -> None:
         self.taken = taken  # None: the condition could not be read
         self.outer = outer
         self.in_else = False
+        self.group = group  # a standalone %DO; group, no %IF of its own
 
     @property
     def active(self) -> bool:
@@ -88,11 +110,21 @@ class _Preprocessor:
         self.values: dict[str, str] = {}
         self.frames: list[_Frame] = []
         self.pending_else: _Frame | None = None
-        self.substitutions: list[tuple[int, int]] = []
+        #: (start, end, the values in force there) of each statement taken
+        self.substitutions: list[tuple[int, int, dict[str, str]]] = []
 
     @property
     def active(self) -> bool:
         return all(frame.active for frame in self.frames)
+
+    @property
+    def certain(self) -> bool:
+        """No open branch rests on a condition that could not be read."""
+        return all(frame.taken is not None for frame in self.frames)
+
+    def substitute(self, start: int, end: int) -> None:
+        if self.values:
+            self.substitutions.append((start, end, dict(self.values)))
 
     def blank(self, start: int, end: int) -> None:
         for index in range(start, end):
@@ -116,8 +148,8 @@ class _Preprocessor:
         if not clean.startswith("%"):
             if not self.active:
                 self.blank(start, end)
-            elif self.values:
-                self.substitutions.append((start, end))
+            else:
+                self.substitute(start, end)
             self.pending_else = None
             return
         self.directive(clean, start, end)
@@ -131,10 +163,13 @@ class _Preprocessor:
             frame = self.pending_else
             frame.in_else = True
             self.branch(frame, else_match.group(1), start, end, reopen=True)
+        elif _DO.match(clean):
+            self.frames.append(_Frame(True, self.active, group=True))
+            self.pending_else = None
         elif _END.match(clean):
             if self.frames:
                 done = self.frames.pop()
-                self.pending_else = done if not done.in_else else None
+                self.pending_else = None if done.in_else or done.group else done
         else:
             self.declaration(clean, start, end)
 
@@ -145,10 +180,32 @@ class _Preprocessor:
             self.frames.append(frame)
             self.pending_else = None
             return
-        # one statement: kept (its %IF/%ELSE prefix left) or blanked
+        # one statement: taken (read as if coded alone) or blanked
+        body = rest.strip()
         if not frame.active:
             self.blank(start, end)
+        elif frame.taken is not None or body.startswith("%"):
+            # a program statement under a condition it could not read keeps
+            # its prefix, so the parser sees both alternatives (a runtime
+            # ELSE in either one still attaches to its IF); an assignment
+            # there makes the name unknown
+            self.frames.append(frame)  # the body runs under this condition
+            self.one_statement(body, start, end)
+            self.frames.pop()
         self.pending_else = None if reopen else frame
+
+    def one_statement(self, body: str, start: int, end: int) -> None:
+        """The body of a one-statement ``%THEN`` / ``%ELSE`` taken: a
+        directive is processed; a program statement keeps its text with the
+        ``%IF ... %THEN`` prefix blanked, its names substituted."""
+        if body.startswith("%"):
+            self.declaration(body, start, end)
+            return
+        prefix = _PREFIX.search(self.text, start, end)
+        if prefix is None:
+            return
+        self.blank(start, prefix.end())
+        self.substitute(prefix.end(), end)
 
     def declaration(self, clean: str, start: int, end: int) -> None:
         if not self.active:
@@ -159,7 +216,12 @@ class _Preprocessor:
             for name in dcl.group(1).split(","):
                 self.declared.add(name.strip().upper())
         elif assign is not None and assign.group(1).upper() in self.declared:
-            self.values[assign.group(1).upper()] = _value(assign.group(2))
+            name = assign.group(1).upper()
+            if self.certain:
+                self.values[name] = _value(assign.group(2))
+            else:
+                # assigned in a branch that may not run: unknown from here
+                self.values.pop(name, None)
         self.pending_else = None
 
     def substituted(self) -> str:
@@ -168,21 +230,23 @@ class _Preprocessor:
             return text
         parts: list[str] = []
         last = 0
-        for start, end in self.substitutions:
+        for start, end, values in self.substitutions:
             parts.append(text[last:start])
-            parts.append(self.replace_words(text[start:end]))
+            parts.append(_replace_words(text[start:end], values))
             last = end
         parts.append(text[last:])
         return "".join(parts)
 
-    def replace_words(self, statement: str) -> str:
-        pieces = re.split(r"('(?:[^']|'')*'|/\*.*?\*/)", statement, flags=re.DOTALL)
-        for index in range(0, len(pieces), 2):
-            pieces[index] = _WORD.sub(
-                lambda m: self.values.get(m.group(0).upper(), m.group(0)),
-                pieces[index],
-            )
-        return "".join(pieces)
+
+def _replace_words(statement: str, values: dict[str, str]) -> str:
+    """*statement* with each name in *values* replaced, outside string
+    literals (either quote) and comments."""
+    pieces = _QUOTED.split(statement)
+    for index in range(0, len(pieces), 2):
+        pieces[index] = _WORD.sub(
+            lambda m: values.get(m.group(0).upper(), m.group(0)), pieces[index]
+        )
+    return "".join(pieces)
 
 
 def apply_preprocessor(text: str) -> str:

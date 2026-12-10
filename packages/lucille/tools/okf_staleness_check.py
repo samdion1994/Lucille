@@ -105,10 +105,19 @@ def missing_updates(rel_path: str, touched: set[str]) -> list[str]:
     return [p for p in pages if p not in touched]
 
 
-def _git(args: list[str], cwd: Path) -> str:
+class GitError(RuntimeError):
+    """git could not answer (an unknown ref, not a repository)."""
+
+
+def _git(args: list[str], cwd: Path, *, strict: bool = False) -> str:
+    """git's output; with *strict*, a failing git raises :class:`GitError`
+    instead of reading as "nothing changed"."""
     r = subprocess.run(
         ["git", *args], cwd=cwd, capture_output=True, text=True, check=False
     )
+    if strict and r.returncode != 0:
+        detail = r.stderr.strip() or f"exit {r.returncode}"
+        raise GitError(f"git {' '.join(args)} failed: {detail}")
     return r.stdout.strip()
 
 
@@ -131,10 +140,16 @@ def _git_mode(git_root: Path, base: str | None = None) -> int:
     commit)."""
     prefix = _package_prefix(git_root)
     command = ["diff", "--name-only", base, "HEAD"] if base else []
-    staged = _to_package_paths(
-        _git(command or ["diff", "--cached", "--name-only"], git_root).splitlines(),
-        prefix,
-    )
+    try:
+        # a REF git cannot resolve (a shallow clone without HEAD^1) must
+        # fail the check, not pass it as "no files changed"
+        listed = _git(
+            command or ["diff", "--cached", "--name-only"], git_root, strict=True
+        )
+    except GitError as exc:
+        print(f"OKF staleness check could not list the changed files: {exc}")
+        return 2
+    staged = _to_package_paths(listed.splitlines(), prefix)
     needs_update: dict[str, set[str]] = {}
     for src in sorted(staged):
         for page in missing_updates(src, staged):

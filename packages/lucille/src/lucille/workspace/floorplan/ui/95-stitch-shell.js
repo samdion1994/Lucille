@@ -3473,15 +3473,21 @@ html.zl-side-collapsed .zl-map-arrow {
 
         // OCCURS=n repeats a field n times, each one attribute byte after the
         // last; a field past the right edge wraps onto the next row, as on a 3270.
+        // A field never covers more than the screen: LENGTH, OCCURS and the
+        // pieces drawn are all bounded by its cells, so a bad map cannot hang
+        // the page.
         function pieces(f, txt, len, r0, c0) {
           const out = [];
-          const occ = Math.max(1, f.occ || 1);
+          const cells = rows * cols;
+          const size = Math.min(Math.max(1, Math.floor(Number(len) || 1)), cells);
+          const occ = Math.min(Math.max(1, Math.floor(Number(f.occ) || 1)), cells);
           let pos = (r0 - 1) * cols + (c0 - 1);
-          for (let o = 0; o < occ; o++) {
-            let left = len;
+          let drawn = 0;
+          for (let o = 0; o < occ && drawn < cells; o++) {
+            let left = size;
             let p = pos;
             let shown = txt;
-            while (left > 0) {
+            while (left > 0 && drawn < cells) {
               const r = Math.floor(p / cols) % rows;
               const c = p % cols;
               const n = Math.min(left, cols - c);
@@ -3489,8 +3495,9 @@ html.zl-side-collapsed .zl-map-arrow {
               shown = shown.slice(n);
               left -= n;
               p += n;
+              drawn += n;
             }
-            pos += len + 1;
+            pos += size + 1;
           }
           return out;
         }

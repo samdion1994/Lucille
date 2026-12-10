@@ -137,10 +137,32 @@ def _on_disk(result: Any, rel: str, abs_path: str) -> dict[int, tuple[str, int]]
     }
 
 
-@functools.lru_cache(maxsize=64)
 def _lint_policy(folder: str) -> Any:
     """The ``[cobol.lint]`` settings of the config at or above *folder*
-    (``None`` when there is none or it cannot be read)."""
+    (``None`` when there is none or it cannot be read); cached until a
+    ``lucille.toml`` at or above it changes (one process may scan again
+    after an edit)."""
+    return _lint_policy_at(folder, _config_stamp(folder))
+
+
+def _config_stamp(folder: str) -> tuple[tuple[str, int, int], ...]:
+    """``(path, mtime_ns, size)`` of each ``lucille.toml`` at or above
+    *folder*: what the cached policy depends on."""
+    found: list[tuple[str, int, int]] = []
+    here = Path(folder).resolve()
+    for place in (here, *here.parents):
+        candidate = place / "lucille.toml"
+        try:
+            info = candidate.stat()
+        except OSError:
+            continue
+        found.append((str(candidate), info.st_mtime_ns, info.st_size))
+    return tuple(found)
+
+
+@functools.lru_cache(maxsize=64)
+def _lint_policy_at(folder: str, stamp: tuple[tuple[str, int, int], ...]) -> Any:
+    del stamp  # part of the cache key only
     try:
         return cobol_api.load_project_config(Path(folder)).lint
     except Exception:  # ConfigError, an unreadable file

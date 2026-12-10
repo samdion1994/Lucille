@@ -402,11 +402,15 @@ def _open_uses(operands: str) -> list[tuple[str, tuple[str, ...]]]:
     parts = re.findall(r"\([^)]*\)|[^,]+|,(?=,)", inner)
     uses: list[tuple[str, tuple[str, ...]]] = []
     for part in parts:
+        word = part.strip()
         if part.startswith("(") and uses:
             option = part.strip("()").split(",")[0].strip()
             uses[-1] = (uses[-1][0], _OPEN_OPTIONS.get(option, ("R",)))
+        elif uses and word.upper() in _OPEN_OPTIONS:
+            # `OPEN (OUTDCB,OUTPUT)`: the option list's parentheses are optional
+            uses[-1] = (uses[-1][0], _OPEN_OPTIONS[word.upper()])
         elif part not in (",", "") and not part.startswith("("):
-            uses.append((part.strip(), ("R",)))
+            uses.append((word, ("R",)))
     return uses
 
 

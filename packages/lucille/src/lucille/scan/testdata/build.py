@@ -198,6 +198,13 @@ def _key_misfit(layout: Layout, table: Table) -> str | None:
     if end <= table.length:
         return None
     if start >= table.length and end <= layout.lrecl:
+        if not layout.key_text:
+            # the padding key is written as digits: COMP / COMP-3 bytes
+            # would be invalid
+            return (
+                f"the key at bytes {start + 1}..{end} lies past {layout.record} "
+                f"and is binary or packed: no key is written there"
+            )
         return None
     if start < table.length:
         return (

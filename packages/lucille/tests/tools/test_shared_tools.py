@@ -131,6 +131,15 @@ class TestMissingUpdates:
 class TestOkfGitMode:
     """The hook runs from the git root, two levels above the package."""
 
+    def test_an_unknown_ref_fails_instead_of_passing(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # CodeRabbit on PR 142: `--mode=diff HEAD^1` in a shallow clone listed
+        # no files and passed.
+        git_root = PACKAGE_ROOT.parents[1]
+        assert okf._git_mode(git_root, "no-such-ref-for-okf-check") == 2
+        assert "could not list the changed files" in capsys.readouterr().out
+
     def test_git_paths_are_translated_to_package_paths(self) -> None:
         assert okf._package_prefix(PACKAGE_ROOT.parents[1]) == "packages/lucille/"
         assert okf._package_prefix(PACKAGE_ROOT) == ""

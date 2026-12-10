@@ -5,6 +5,7 @@ CLI bug hunt: XCTL entry points, library DDs in job summaries, `lu metrics
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -114,7 +115,10 @@ def test_metrics_by_a_key_shows_that_key(
     assert _lu(["scan", "."], monkeypatch, tmp_path) == 0
     capsys.readouterr()
     _lu(["metrics", "--by", "dead"], monkeypatch, tmp_path)
-    assert "dead paragraphs" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    # the ranked row itself, not the `unused:` summary, names the key
+    [row] = [line for line in out.splitlines() if line.lstrip().startswith("RPT ")]
+    assert re.search(r"dead paragraphs\s+\d+", row)
 
 
 def test_a_touched_file_keeps_its_stamp_and_an_edit_changes_it(
