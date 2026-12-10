@@ -555,3 +555,147 @@ def test_testdata_match_rebuild_does_not_wipe_target_on_empty_feed() -> None:
     changed = td_match._rebuild(tables, "TGT", cover, rows=5, rng=random.Random(1))
     assert changed is False
     assert tables["TGT"].data.rows == [["10", "BB"], ["20", "CC"]]
+
+
+# ---------------------------------------------------------------------------
+# PR 144 review follow-ups: asm comment '*', quote-aware INTO / '*>', EXTRACT_VERSION
+# ---------------------------------------------------------------------------
+
+
+def test_asm_ordinary_comment_continued_with_star_stays_comment() -> None:
+    continued_cmt = "* ORDINARY COMMENT CONTINUED ON NEXT CARD".ljust(71) + "*"
+    fake_code = " " * 15 + "EXTRN FAKE"
+    box_banner = "*" + "-" * 70 + "*"
+    heading_banner = "*  SECTION  " + "*" * 60
+    source = "\n".join(
+        [
+            "MYPGM    CSECT",
+            continued_cmt,
+            fake_code,
+            box_banner,
+            " " * 15 + "EXTRN REAL1",
+            heading_banner,
+            " " * 15 + "EXTRN REAL2",
+            "         END",
+        ]
+    )
+    ext = asm.extract_program(source, "MYPGM.asm", "MYPGM")
+    targets = {c.target_name for c in ext.connections if c.type == CALLS}
+    assert "FAKE" not in targets
+    assert {"REAL1", "REAL2"} <= targets
+
+
+def test_rules_string_into_ignores_quoted_into() -> None:
+    assert (
+        rules._literal_message("STRING 'Sign into your account' INTO WS-MSG", {})
+        == "Sign into your account"
+    )
+    assert (
+        rules._literal_message(
+            "STRING 'Can''t log into account' into ws-msg",
+            {},
+        )
+        == "Can't log into account"
+    )
+    assert (
+        rules._literal_message(
+            'STRING "Sign INTO ""your"" account" into ws-msg',
+            {},
+        )
+        == 'Sign INTO "your" account'
+    )
+    report = {
+        "rules": [
+            {
+                "rule_id": "R1",
+                "kind": "validation",
+                "condition": "WS-OK = 'N'",
+                "branches": [
+                    {
+                        "actions": [
+                            {"text": "STRING 'Sign into your account' INTO WS-MSG"}
+                        ]
+                    }
+                ],
+                "location": {"line": 10},
+            }
+        ],
+        "condition_names": [],
+    }
+    plain = rules.plain_rules(report, "PGM.cbl")
+    assert plain["rules"][0][0] == "Sign into your account"
+    assert plain["rules"][0][3] == "message"
+
+
+def test_traits_opening_preserves_quoted_inline_comment_marker() -> None:
+    fixed = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. ENT1.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           DISPLAY '*>'. ENTRY 'ALT1'.\n"
+        "           DISPLAY 'IT''S *> LITERAL'. ENTRY 'ALT2'. *> ENTRY 'NOPE'\n"
+        '           DISPLAY "SAY ""*>"" NOW". ENTRY \'ALT3\'. *> ENTRY \'NOPE2\'\n'
+        "           GOBACK.\n"
+    )
+    found: dict[str, object] = {}
+    traits.opening_traits(fixed, found)
+    assert found["entries"] == ["ALT1", "ALT2", "ALT3"]
+
+    free = (
+        ">>SOURCE FORMAT FREE\n"
+        "IDENTIFICATION DIVISION.\n"
+        "PROGRAM-ID. ENT2.\n"
+        "PROCEDURE DIVISION.\n"
+        "MAIN-PARA.\n"
+        "DISPLAY '*>'. ENTRY 'FREE1'. *> ENTRY 'NOPE'\n"
+        "GOBACK.\n"
+    )
+    found_free: dict[str, object] = {}
+    traits.opening_traits(free, found_free)
+    assert found_free["entries"] == ["FREE1"]
+
+
+def test_extract_version_bumped_invalidates_x21_incremental_cache(
+    tmp_path: Path,
+) -> None:
+    assert runner.EXTRACT_VERSION >= 22
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "MYPKG.pli").write_text(
+        " MYPKG: PACKAGE EXPORTS(*);\n"
+        "   FIRST: PROC;\n"
+        "     EXEC SQL SELECT COL1 INTO :V1 FROM MYTBL;\n"
+        "   END FIRST;\n"
+        "   SECOND: PROC;\n"
+        "     RETURN;\n"
+        "   END SECOND;\n"
+        " END MYPKG;\n"
+    )
+    db = tmp_path / "scan.db"
+    s1 = runner.scan_repository(repo, db, jobs=1)
+    assert "SECOND" in s1.files[0].names
+
+    # Simulate a pre-fix x21 database whose cached PL/I extract omitted SECOND.
+    con = sqlite3.connect(db)
+    try:
+        row = con.execute(
+            "SELECT id, context, extract_json FROM files WHERE path = 'MYPKG.pli'"
+        ).fetchone()
+        assert row is not None
+        file_id, context, extract_json = row
+        assert context.startswith(f"x{runner.EXTRACT_VERSION}:")
+        stale_context = "x21:" + context.split(":", 1)[1]
+        stale_extract = extract_json.replace('"SECOND"', '"STALE"')
+        con.execute(
+            "UPDATE files SET context = ?, extract_json = ? WHERE id = ?",
+            (stale_context, stale_extract, file_id),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+    s2 = runner.scan_repository(repo, db, incremental=True, jobs=1)
+    assert "SECOND" in s2.files[0].names
+    assert "STALE" not in s2.files[0].names

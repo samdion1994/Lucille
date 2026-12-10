@@ -7,6 +7,7 @@ IMS 3270 screen can be drawn from source just like BMS.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,14 +16,19 @@ from ._asm import AsmStatement, OperandValue, as_int, flatten, read_statements
 #: MFS defaults a 3270 Model 2 screen to 24 x 80.
 DEFAULT_SIZE = (24, 80)
 
-_DEV_SIZES: dict[str, tuple[int, int]] = {
-    "3270-A1": (12, 40),
-    "3270-A2": (24, 80),
-    "3270-A3": (32, 80),
-    "3270-A4": (43, 80),
-    "3270-A5": (27, 132),
-    "3270": (24, 80),
+#: IBM's recommended screen sizes for symbolic ``DEV TYPE=3270-An`` names
+#: (installation-defined in DFSUDT0x; explicit ``SIZE=(rows,cols)`` wins).
+_SYMBOLIC_SIZES: dict[int, tuple[int, int]] = {
+    1: (12, 80),
+    2: (24, 80),
+    3: (32, 80),
+    4: (43, 80),
+    5: (12, 40),
+    6: (6, 40),
+    7: (27, 132),
+    8: (62, 160),
 }
+_SYMBOLIC_3270 = re.compile(r"^3270-A(\d+)$")
 
 _COLOR_ALIASES: dict[str, str] = {
     "BLUE": "BLUE",
@@ -169,10 +175,13 @@ def _dev_size(stmt: AsmStatement) -> tuple[int, int]:
     if not tokens:
         return DEFAULT_SIZE
     first = tokens[0]
-    if first in _DEV_SIZES:
+    if first == "3270":
         if len(tokens) > 1 and tokens[1] in _MODEL_SIZES:
             return _MODEL_SIZES[tokens[1]]
-        return _DEV_SIZES[first]
+        return DEFAULT_SIZE
+    match = _SYMBOLIC_3270.match(first)
+    if match is not None:
+        return _SYMBOLIC_SIZES.get(int(match.group(1)), DEFAULT_SIZE)
     return DEFAULT_SIZE
 
 

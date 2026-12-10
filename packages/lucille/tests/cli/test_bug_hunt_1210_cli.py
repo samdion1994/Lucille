@@ -30,6 +30,17 @@ def test_say_retired_respects_file_named_json_and_uppercase_format_json(
         ["jcl", "show", "a.jcl", "--format=JSON"],
         ["jcl", "show", "a.jcl", "--format", "JSON"],
         ["jcl", "show", "a.jcl", "--format", "json"],
+        ["mock", "doctor", "--form", "json"],
+        ["mock", "doctor", "--form=json"],
+        ["mock", "doctor", "--fo", "JSON"],
     ):
         _say_retired(argv)
         assert capsys.readouterr().err == ""
+
+    for argv in (
+        ["jcl", "show", "--format=text", "json"],
+        ["jcl", "show", "--file", "json"],
+        ["jcl", "show", "--", "--format", "json"],
+    ):
+        _say_retired(argv)
+        assert "is now" in capsys.readouterr().err

@@ -77,9 +77,12 @@ def _codes(text: str) -> set[str]:
     return codes
 
 
-def _data_indices(lines: list[str]) -> set[int]:
+def _data_indices(lines: list[str], *, dialect: str = "standard") -> set[int]:
     """0-based indices of the in-stream data records of *lines*."""
-    classifier = _RecordClassifier(normalize_jcl_lines(lines))
+    classifier = _RecordClassifier(
+        normalize_jcl_lines(lines),
+        jes3_datasets=dialect.strip().lower() != "jes2",
+    )
     classifier.run()
     return (
         classifier.inline_data_indices
@@ -88,10 +91,18 @@ def _data_indices(lines: list[str]) -> set[int]:
     )
 
 
-def parse_suppressions(source: str | Iterable[str]) -> Suppressions:
-    """The suppression directives in *source* (JCL text or its lines)."""
+def parse_suppressions(
+    source: str | Iterable[str],
+    *,
+    dialect: str = "standard",
+) -> Suppressions:
+    """The suppression directives in *source* (JCL text or its lines).
+
+    Under ``dialect="jes2"``, ``//*DATASET`` records are ordinary comments
+    rather than JES3 input data blocks.
+    """
     lines = split_source_lines(source) if isinstance(source, str) else list(source)
-    data = _data_indices(lines)
+    data = _data_indices(lines, dialect=dialect)
     result = Suppressions()
     pending: set[str] = set()
     for number, line in enumerate(lines, start=1):

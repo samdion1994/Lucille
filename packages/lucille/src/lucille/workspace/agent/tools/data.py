@@ -90,6 +90,44 @@ def _format_decoded_records(
     return records
 
 
+def _record_decode_window_caveats(
+    response: Response,
+    *,
+    data_file: str,
+    size: int,
+    end_offset: int,
+    stride: int,
+    trailing: int,
+    window_spent: bool,
+    record_exceeds_window: bool,
+) -> None:
+    if trailing:
+        response.caveat(
+            "incomplete-analysis",
+            f"{trailing} trailing byte(s) are not a whole record",
+            "the record length or record format is probably wrong: check "
+            "record_length / record_format before trusting the values",
+        )
+    if window_spent:
+        response.caveat(
+            "incomplete-analysis",
+            f"only {MAX_DECODE_BYTES} bytes of {data_file} ({size} bytes) "
+            "are read per call, and under this record format each read "
+            "starts at the front of the file: records past "
+            f"byte {end_offset} cannot be reached",
+            "decode a smaller extract of the file, or read it as fixed-"
+            "length records with no separator if that is what it holds",
+        )
+    if record_exceeds_window:
+        response.caveat(
+            "incomplete-analysis",
+            f"only {MAX_DECODE_BYTES} bytes of {data_file} ({size} bytes) "
+            f"are read per call, which is smaller than one {stride}-byte "
+            "fixed-length record: no complete record could be decoded",
+            "check record_length, or decode a layout with a smaller record length",
+        )
+
+
 class DataTools(BaseTools):
     """``decode_record`` and ``gen_fixtures``."""
 
@@ -249,28 +287,22 @@ class DataTools(BaseTools):
         except RecordDecodingError as exc:
             raise ToolError(str(exc)) from exc
         window_spent = cut and stride == 0 and len(result.records) < wanted_records
+        record_exceeds_window = cut and stride > 0 and len(result.records) == 0
         for caveat in result.caveats:
             if caveat not in decoder.layout_warnings:
                 response.caveat("incomplete-analysis", caveat)
         trailing = 0 if cut else len(result.trailing)
         more = result.bytes_read + len(result.trailing) < len(data) or cut
-        if trailing:
-            response.caveat(
-                "incomplete-analysis",
-                f"{trailing} trailing byte(s) are not a whole record",
-                "the record length or record format is probably wrong: check "
-                "record_length / record_format before trusting the values",
-            )
-        if window_spent:
-            response.caveat(
-                "incomplete-analysis",
-                f"only {MAX_DECODE_BYTES} bytes of {data_file} ({size} bytes) "
-                "are read per call, and under this record format each read "
-                "starts at the front of the file: records past "
-                f"byte {start + len(data)} cannot be reached",
-                "decode a smaller extract of the file, or read it as fixed-"
-                "length records with no separator if that is what it holds",
-            )
+        _record_decode_window_caveats(
+            response,
+            data_file=data_file,
+            size=size,
+            end_offset=start + len(data),
+            stride=stride,
+            trailing=trailing,
+            window_spent=window_spent,
+            record_exceeds_window=record_exceeds_window,
+        )
         records = _format_decoded_records(result.records, shown_fields, skip, start)
         answer.update(
             {
@@ -283,7 +315,7 @@ class DataTools(BaseTools):
                 "records": records,
             }
         )
-        if more and not window_spent:
+        if more and records and not window_spent and not record_exceeds_window:
             answer["next"] = (
                 f"more records follow: ask again with skip={skip + len(records)}"
             )

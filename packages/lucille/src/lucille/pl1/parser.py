@@ -518,9 +518,27 @@ class PL1Parser:
             return True
         if nxt is not None and self._is_non_call_next(tokens, k, nxt):
             return True
-        if not has_args and _is_entry_var_rhs(tokens, k, entry_decls, chain_, at):
+        if not has_args and self._is_entry_var_rhs(tokens, k, entry_decls, chain_, at):
             return True
         return False
+
+    def _is_entry_var_rhs(
+        self,
+        tokens: list[Token],
+        k: int,
+        entry_decls: dict[str, list["_Decl"]],
+        chain_: tuple[int, ...],
+        at: tuple[int, int],
+    ) -> bool:
+        """True for ``FN = FOO;`` where ``FN`` is a simple, visible entry variable."""
+        if not _is_simple_assignment_rhs(tokens, k) or not self._starts_statement(
+            tokens, k - 2
+        ):
+            return False
+        lhs_decl = _visible_decl(
+            entry_decls.get(tokens[k - 2].value.upper()), chain_, at
+        )
+        return lhs_decl is not None and lhs_decl.entry and lhs_decl.variable
 
     def _is_non_call_next(self, tokens: list[Token], k: int, nxt: Token) -> bool:
         if nxt.type == TokenType.COLON:
@@ -1167,25 +1185,20 @@ def _is_non_call_prev(prev: Token) -> bool:
     )
 
 
-def _is_entry_var_rhs(
-    tokens: list[Token],
-    k: int,
-    entry_decls: dict[str, list["_Decl"]],
-    chain_: tuple[int, ...],
-    at: tuple[int, int],
-) -> bool:
-    """True for ``FN = FOO;`` where ``FN`` is a visible entry variable."""
+def _is_simple_assignment_rhs(tokens: list[Token], k: int) -> bool:
+    """True for ``<ident> = <tokens[k]>;`` with no preceding ``.`` or ``>``."""
     if k < 2 or k + 1 >= len(tokens):
         return False
     if (
-        tokens[k - 1].type != TokenType.UNKNOWN
-        or tokens[k - 1].value != "="
+        (tokens[k - 1].type, tokens[k - 1].value) != (TokenType.UNKNOWN, "=")
         or tokens[k + 1].type != TokenType.SEMICOLON
         or tokens[k - 2].type != TokenType.IDENTIFIER
     ):
         return False
-    lhs_decl = _visible_decl(entry_decls.get(tokens[k - 2].value.upper()), chain_, at)
-    return lhs_decl is not None and bool(lhs_decl.variable or lhs_decl.param)
+    return k < 3 or (tokens[k - 3].type, tokens[k - 3].value) not in (
+        (TokenType.UNKNOWN, "."),
+        (TokenType.UNKNOWN, ">"),
+    )
 
 
 def _fetch_entry_spans(
@@ -1726,7 +1739,9 @@ class _TokenWalk:
                 self._drop_completed_ifs(nxt)
                 self.checkpoint_depth = -1
             return nxt
-        if directive in ("%DO", "%SELECT"):
+        if self.parser._is_preprocessor_do(
+            self.tokens, i
+        ) or self.parser._is_preprocessor_select(self.tokens, i):
             self.pp_stack.append(_PPFrame("DO"))
             return nxt
         if directive == "%END":

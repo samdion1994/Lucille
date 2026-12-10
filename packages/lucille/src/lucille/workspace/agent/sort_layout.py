@@ -315,15 +315,45 @@ def _sum(text: str, pos: int, body: str | None, control: SortControl) -> None:
     control.not_mapped.append(f"SUM FIELDS=({body})")
 
 
+def _operand_end(card: str, start: int) -> int:
+    """Index of the first blank outside single-quoted constants from *start*."""
+    quoted = False
+    for i in range(start, len(card)):
+        char = card[i]
+        if char == "'":
+            quoted = not quoted
+        elif not quoted and char.isspace():
+            return i
+    return len(card)
+
+
+def _strip_remark(card: str, continuation: bool) -> str:
+    """Drop the blank-separated DFSORT remark field of *card*, keeping
+    blanks inside single-quoted character constants."""
+    if continuation:
+        return card[: _operand_end(card, 0)]
+    op_end = _next_blank(card, 0)
+    if op_end >= len(card) or card[:op_end].upper() == "END":
+        return card[:op_end]
+    arg_start = op_end
+    while arg_start < len(card) and card[arg_start].isspace():
+        arg_start += 1
+    return card[: _operand_end(card, arg_start)]
+
+
 def _join(lines: list[str]) -> str:
     """The cards as one text: a statement continues on the next card after
-    a trailing comma; sequence numbers and comments are already gone."""
-    out = []
+    a trailing comma or colon; remarks, sequence numbers and comments are
+    removed before joining."""
+    out: list[str] = []
+    continuation = False
     for line in lines:
         card = line.strip()
-        if card.startswith("*"):
+        if not card or card.startswith("*"):
             continue
-        out.append(card)
+        kept = _strip_remark(card, continuation)
+        out.append(kept)
+        continuation = kept.endswith((",", ":"))
     return _upper_outside_quotes(" ".join(out))
 
 

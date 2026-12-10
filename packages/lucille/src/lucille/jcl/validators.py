@@ -7,6 +7,8 @@ and data integrity checks for parsed JCL structures.
 
 import logging
 import re
+from collections.abc import Iterator, Sequence
+from collections.abc import Set as AbstractSet
 from typing import Any
 
 from ._semantic_checks import (
@@ -15,7 +17,7 @@ from ._semantic_checks import (
     check_step_operands,
     exploded_for_checks,
 )
-from .backward_refs import counted_dataset_name
+from .backward_refs import _step_targets, counted_dataset_name
 from .errors import ErrorType, Severity, ValidationError
 from .model import (
     ConditionalBlock,
@@ -142,7 +144,8 @@ def validate_job_structure(job: Job) -> list[ValidationError]:
 
     # Validate each step
     for step in flat_steps:
-        errors.extend(validate_step_structure(step))
+        inherited = _first_step_inherited_dds(job, step) if step.is_procedure else None
+        errors.extend(validate_step_structure(step, inherited_dds=inherited))
 
     # Validate data dependencies (temp dataset creation/use order), on the
     # exploded job when its PROCs are available (exploded once, for this
@@ -265,9 +268,9 @@ class _BackwardRefChecker:
     """Checks ``*.`` backward references against the DDs coded before them."""
 
     def __init__(self) -> None:
-        #: ``STEP.DD`` (``STEP.PROCSTEP.DD`` for an exploded step) of every
-        #: DD of the steps walked so far.
-        self.known: set[str] = set()
+        #: Upper-cased step name -> upper-cased DD names defined by the most
+        #: recent earlier step with that name (matching ``backward_refs._step_dd``).
+        self.step_dds: dict[str, set[str]] = {}
         #: Job steps that call a PROC the job was not exploded for: the DDs
         #: of their procedure steps are unknown.
         self.proc_calls: set[str] = set()
@@ -282,18 +285,21 @@ class _BackwardRefChecker:
             return segments[0] in own
         if segments[0] in self.proc_calls:
             return True
-        key = ".".join(segments)
-        if key in self.known:
-            return True
+        path = ".".join(segments[:-1])
+        dd_name = segments[-1]
+        name = (step.name or "").upper()
         # A PROC's own *.PROCSTEP.DD references are left as coded in an
         # exploded job, where its steps are named CALLER[.INNER].PROCSTEP.
-        name = (step.name or "").upper()
-        if step.is_exploded and "." in name:
-            scope = name.rsplit(".", 1)[0]
-            while scope:
-                if f"{scope}.{key}" in self.known:
-                    return True
-                scope = scope.rpartition(".")[0]
+        # Walk enclosing scopes innermost-first and stop at the nearest
+        # matching step, even when its requested DD is absent.
+        scope = name.rsplit(".", 1)[0] if step.is_exploded and "." in name else ""
+        for target in _step_targets(path, scope):
+            if target == name and dd_name in own:
+                return True
+            if target in self.proc_calls:
+                return True
+            if target in self.step_dds:
+                return dd_name in self.step_dds[target]
         return False
 
     def check_step(self, step: Step) -> list[ValidationError]:
@@ -312,7 +318,8 @@ class _BackwardRefChecker:
                     errors.append(self._finding(keyword, ref, step, dd))
             if dd.name:
                 own.add(dd.name.upper())
-                self.known.add(f"{name}.{dd.name.upper()}")
+        if name:
+            self.step_dds[name] = own
         return errors
 
     @staticmethod
@@ -439,12 +446,22 @@ def _unknown_override_findings(
     return findings
 
 
-def validate_step_structure(step: Step) -> list[ValidationError]:
+def validate_step_structure(
+    step: Step,
+    *,
+    inherited_dds: AbstractSet[tuple[str, int]] | None = None,
+) -> list[ValidationError]:
     """
     Validate step structure and constraints.
 
     Args:
         step: Step object to validate
+        inherited_dds: Optional set of ``(UPPER_DDNAME, 1-based member)`` slots
+            that *step*'s called PROC supplies on its first step. When ``None``
+            for an ``EXEC procname`` step (unknown/unavailable PROC or
+            standalone call), unqualified DDs are assumed to inherit a source;
+            when provided, only matching slots are exempt from requiring a data
+            source.
 
     Returns:
         List of validation errors
@@ -504,13 +521,17 @@ def validate_step_structure(step: Step) -> list[ValidationError]:
     # Validate each DD statement. Unqualified DDs coded under an ``EXEC
     # procname`` step override the procedure's first step and inherit its data
     # source (e.g. ``//IN DD DISP=OLD`` or ``//STEPLIB DD`` concatenation
-    # placeholder), so they need not repeat DSN/SYSOUT/DUMMY.
-    for dd in step.dd_statements:
+    # placeholder) only when they match an existing sourced slot on that step;
+    # newly added DDs (e.g. ``//NEWDD DD DISP=OLD``) still require a source.
+    for dd, slot in _dd_slots(step.dd_statements):
+        inherits_source = step.is_procedure and (
+            inherited_dds is None or slot in inherited_dds
+        )
         errors.extend(
             validate_dd_statement(
                 dd,
                 label=dd_label(step.dd_statements, dd),
-                require_source=not step.is_procedure,
+                require_source=not inherits_source,
             )
         )
 
@@ -535,6 +556,109 @@ _TEMP_ALLOCATION_KEYS = (
     "REFDD",
     "AVGREC",
 )
+
+
+def _dd_source_counts(dd: DDStatement) -> tuple[int, int]:
+    """Return ``(conflict_count, source_count)`` for *dd*'s data sources.
+
+    DUMMY is stored as the positional operand (``_pos_0``); with DSN= it is
+    legal (the DSN is ignored), so it only counts as a source, never as a
+    conflict. UNIT= / SPACE= (or SMS classes / LIKE= / REFDD= / AVGREC=) with
+    no DSN allocates a system-named temporary dataset.
+    """
+    params = dd.parameters
+    positional = str(params.get("_pos_0", "")).upper()
+    has_dsn = dd.dataset_name is not None
+    has_sysout = "SYSOUT" in params
+    has_dummy = "DUMMY" in params or positional == "DUMMY"
+    has_inline = dd.has_inline_data or positional in ("*", "DATA")
+    has_other_source = (
+        any(key in params for key in _OTHER_DD_SOURCES) or positional == "DYNAM"
+    )
+    allocates_temporary = any(key in params for key in _TEMP_ALLOCATION_KEYS)
+    conflict_count = sum([has_dsn, has_sysout, has_inline])
+    source_count = conflict_count + sum(
+        [has_dummy, has_other_source, allocates_temporary]
+    )
+    return conflict_count, source_count
+
+
+def _dd_slots(
+    dds: Sequence[DDStatement],
+) -> Iterator[tuple[DDStatement, tuple[str, int]]]:
+    """Yield ``(dd, (UPPER_OWNER_NAME, 1-based member))`` for each DD in *dds*."""
+    owner = ""
+    member = 0
+    for dd in dds:
+        if dd.name:
+            owner = dd.name.upper()
+            member = 1
+        elif owner:
+            member += 1
+        else:
+            member = 0
+        yield dd, (owner, member)
+
+
+def _sourced_dd_slots(dds: Sequence[DDStatement]) -> set[tuple[str, int]]:
+    """``(DDNAME, 1-based member)`` slots in *dds* that supply a source or symbol."""
+    return {
+        slot
+        for dd, slot in _dd_slots(dds)
+        if slot[0] and (_dd_source_counts(dd)[1] > 0 or _has_symbol(dd.parameters))
+    }
+
+
+def _first_step_override_slots(job: Job, call: Step) -> set[tuple[str, int]]:
+    """Sourced ``(DDNAME, member)`` slots *call* adds to its PROC's first step
+    via qualified ``PROCSTEP.DD`` overrides."""
+    if not call.dd_overrides or not call.procedure:
+        return set()
+    proc = job.get_procedure(call.procedure)
+    first = next(iter_execution_steps(proc.steps), None) if proc else None
+    if first is None or not first.name:
+        return set()
+    target = first.name.upper()
+    slots: set[tuple[str, int]] = set()
+    for key, dd in call.dd_overrides.items():
+        procstep, _, ddname = key.partition(".")
+        if procstep.upper() != target or not ddname:
+            continue
+        members = (dd, *call.dd_override_concatenations.get(key, ()))
+        for idx, member in enumerate(members, start=1):
+            if _dd_source_counts(member)[1] > 0 or _has_symbol(member.parameters):
+                slots.add((ddname.upper(), idx))
+    return slots
+
+
+def _first_step_inherited_dds(
+    job: Job, step: Step, _seen: frozenset[str] = frozenset()
+) -> set[tuple[str, int]] | None:
+    """``(DDNAME, member)`` slots that *step*'s PROC's first step supplies.
+
+    Returns ``None`` when the called PROC (or a nested first-step PROC) is
+    unavailable or circular, so overrides cannot be distinguished from added
+    DDs.
+    """
+    if not step.procedure:
+        return None
+    proc_name = step.procedure.upper()
+    proc = job.get_procedure(step.procedure)
+    if proc is None or proc_name in _seen:
+        return None
+    first = next(iter_execution_steps(proc.steps), None)
+    if first is None:
+        return set()
+    if first.is_procedure:
+        nested = _first_step_inherited_dds(job, first, _seen | {proc_name})
+        if nested is None:
+            return None
+        return (
+            nested
+            | _sourced_dd_slots(first.dd_statements)
+            | _first_step_override_slots(job, first)
+        )
+    return _sourced_dd_slots(first.dd_statements)
 
 
 def validate_dd_statement(
@@ -604,27 +728,7 @@ def validate_dd_statement(
             )
         )
 
-    # Check for conflicting parameters. DUMMY is stored as the positional
-    # operand (``_pos_0``); with DSN= it is legal (the DSN is ignored), so it
-    # only counts as a source, never as a conflict.
-    params = dd.parameters
-    positional = str(params.get("_pos_0", "")).upper()
-    has_dsn = dd.dataset_name is not None
-    has_sysout = "SYSOUT" in params
-    has_dummy = "DUMMY" in params or positional == "DUMMY"
-    has_inline = dd.has_inline_data or positional in ("*", "DATA")
-    has_other_source = (
-        any(key in params for key in _OTHER_DD_SOURCES) or positional == "DYNAM"
-    )
-    # UNIT= / SPACE= (or SMS classes / LIKE= / REFDD= / AVGREC= supplying the
-    # allocation attributes) with no DSN allocates a system-named temporary
-    # dataset.
-    allocates_temporary = any(key in params for key in _TEMP_ALLOCATION_KEYS)
-
-    conflict_count = sum([has_dsn, has_sysout, has_inline])
-    source_count = conflict_count + sum(
-        [has_dummy, has_other_source, allocates_temporary]
-    )
+    conflict_count, source_count = _dd_source_counts(dd)
     if conflict_count > 1:
         errors.append(
             ValidationError(
@@ -633,7 +737,7 @@ def validate_dd_statement(
                 line_number=dd.line_number,
             )
         )
-    elif require_source and source_count == 0 and not _has_symbol(params):
+    elif require_source and source_count == 0 and not _has_symbol(dd.parameters):
         # A symbol (``//D DD &OPTS`` in a PROC) may supply the source.
         errors.append(
             ValidationError(
@@ -672,7 +776,10 @@ def validate_procedure_bodies(job: Job) -> list[ValidationError]:
         flat_steps = list(iter_execution_steps(body.steps))
         errors.extend(_duplicate_step_names(flat_steps))
         for step in flat_steps:
-            errors.extend(validate_step_structure(step))
+            inherited = (
+                _first_step_inherited_dds(job, step) if step.is_procedure else None
+            )
+            errors.extend(validate_step_structure(step, inherited_dds=inherited))
     return errors
 
 

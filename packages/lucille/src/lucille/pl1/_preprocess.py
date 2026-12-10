@@ -35,7 +35,6 @@ _ASSIGN = re.compile(rf"^%\s*({_NAME})\s*=\s*('(?:[^']|'')*'|[+-]?\d+)\s*$", re.
 _IF_HEAD = re.compile(r"%\s*IF\b", re.IGNORECASE)
 _THEN_KW = re.compile(r"%\s*THEN\b", re.IGNORECASE)
 _ELSE_HEAD = re.compile(r"%\s*ELSE\b", re.IGNORECASE)
-_DO = re.compile(r"^\s*%\s*DO\b(?!\s*=)", re.IGNORECASE)
 _GROUP_OPEN = re.compile(
     rf"^%\s*(?:(?:{_NAME}\s*:\s*)*(?:DO|PROC|PROCEDURE|SELECT)|DO|SELECT)\b(?!\s*=)",
     re.IGNORECASE,
@@ -272,7 +271,7 @@ class _Preprocessor:
         reopen: bool = False,
     ) -> None:
         body_clean = _clean(self.text[body_start:end])
-        if _DO.match(body_clean):
+        if _GROUP_OPEN.match(body_clean):
             self.frames.append(frame)
             if not frame.active:
                 self.blank(start, end)

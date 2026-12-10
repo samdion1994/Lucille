@@ -180,6 +180,58 @@ class TestMacroExpander:
         ]
         assert calls == ["YESPGM", "NOPGM"]
 
+    def test_nested_macro_copy_enforces_generation_budget_with_comments(self) -> None:
+        inner_body = "\n".join("         NOP" for _ in range(100))
+        source = (
+            "         MACRO\n"
+            "         OUTER &CMT\n"
+            "         LCLA  &I\n"
+            "         ACTR  262144\n"
+            ".LOOP    ANOP\n"
+            "         MACRO\n"
+            "         INNER\n"
+            f"{inner_body}\n"
+            "         MEND\n"
+            "&CMT     DC    F'0'\n"
+            "&I       SETA  &I+1\n"
+            "         AIF   (&I LT 5000).LOOP\n"
+            "         MEND\n"
+            "MYPGM    CSECT\n"
+            "         OUTER *\n"
+            "         END\n"
+        )
+        res = parse_hlasm(source)
+        assert res.ast is not None
+        assert any("not expanded" in w and "limit" in w for w in res.warnings)
+        outer_invs = [inv for inv in res.ast.macro_invocations if inv.name == "OUTER"]
+        assert len(outer_invs) == 1
+        assert outer_invs[0].expanded is False
+
+    def test_generated_comments_do_not_consume_budget(self) -> None:
+        source = (
+            "         MACRO\n"
+            "         CMTS &CMT\n"
+            "         LCLA  &I\n"
+            ".LOOP    ANOP\n"
+            "&CMT     CALL  SKIPPED\n"
+            "&I       SETA  &I+1\n"
+            "         AIF   (&I LT 5).LOOP\n"
+            "         CALL  REALPGM\n"
+            "         MEND\n"
+            "MYPGM    CSECT\n"
+            "         CMTS  *\n"
+            "         END\n"
+        )
+        res = parse_hlasm(source)
+        assert res.ast is not None
+        assert res.warnings == []
+        calls = [
+            d.target
+            for d in res.ast.get_dependencies()
+            if d.dep_type == DependencyType.SUBPROGRAM_CALL
+        ]
+        assert calls == ["REALPGM"]
+
 
 class TestDependencyExtractorAndLexer:
     """Bugs in lucille.asm.analysis.dependency_extractor and lexer."""
@@ -205,6 +257,23 @@ class TestDependencyExtractorAndLexer:
             if d.dep_type == DependencyType.SUBPROGRAM_CALL
         ]
         assert calls == ["SUBPGM1", "SUBPGM2"]
+
+    def test_displaced_inline_char_literal_not_reported_as_target(self) -> None:
+        source = (
+            "MYPGM    CSECT\n"
+            "         EXEC  CICS LINK PROGRAM(=CL9'XSUBPGM01'+1)\n"
+            "         EXEC  CICS XCTL PROGRAM(=CL9'YSUBPGM02'-1)\n"
+            "         LINK  EPLOC==CL9'ZSUBPGM03'+1\n"
+            "         END\n"
+        )
+        res = parse_hlasm(source)
+        assert res.ast is not None
+        calls = [
+            d.target
+            for d in res.ast.get_dependencies()
+            if d.dep_type == DependencyType.SUBPROGRAM_CALL
+        ]
+        assert calls == []
 
     def test_blank_line_with_col72_does_not_swallow_next_statement(self) -> None:
         blank_with_col72 = " " * 71 + "X"

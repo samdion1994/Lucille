@@ -145,15 +145,43 @@ _HEADER = re.compile(r"^\s*\[\[?\s*([^\]]*?)\s*\]")
 _BARE_LUCILLE_KEY = re.compile(r"""^\s*["']?lucille["']?\s*[.=]""")
 
 
+#: TOML tokens needed to strip multiline string bodies without letting quotes
+#: inside single-line strings or ``#`` comments open a multiline string.
+_TOML_TOKEN = re.compile(
+    r"""
+      (?P<ml_basic>"{3}(?:\\.?|(?!\"{3})[^\\])*(?:"{3,5}|\Z))
+    | (?P<ml_lit>'{3}(?:(?!'{3}).)*(?:'{3,5}|\Z))
+    | "(?:\\[^\n]?|[^"\\\n])*(?:"|(?=\n|\Z))
+    | '[^'\n]*(?:'|(?=\n|\Z))
+    | \#[^\n]*
+    """,
+    re.S | re.X,
+)
+
+
+def _strip_multiline_strings(text: str) -> str:
+    """Replace TOML multiline string bodies (``\"\"\"...\"\"\"`` and ``'''...'''``)
+    with empty strings so headers or keys quoted inside them are ignored."""
+    return _TOML_TOKEN.sub(
+        lambda m: (
+            '""'
+            if m.group("ml_basic") is not None
+            else ("''" if m.group("ml_lit") is not None else m.group(0))
+        ),
+        text,
+    )
+
+
 def _meant_as_lucille(text: str) -> bool:
     """Whether the (unparseable) pyproject *text* holds a ``[tool.lucille]``
     table in any form TOML allows: a header, a dotted key, an inline table,
     or a ``lucille`` key under ``[tool]``. A comment or a string value naming
     it, or ``[tool.lucille-x]``, does not count."""
-    if _LUCILLE_HEADER.search(text) or _LUCILLE_KEY.search(text):
+    cleaned = _strip_multiline_strings(text)
+    if _LUCILLE_HEADER.search(cleaned) or _LUCILLE_KEY.search(cleaned):
         return True
     table = ""
-    for line in text.split("\n"):
+    for line in cleaned.split("\n"):
         header = _HEADER.match(line)
         if header:
             table = re.sub(r"""[\s"']""", "", header.group(1))

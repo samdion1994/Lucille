@@ -93,7 +93,7 @@ def _code(line: str) -> str | None:
         len(line) > 6
         and line[:6].strip()
         and line[6] in " -Dd"
-        and (line[:6].rstrip().isdigit() or not _FREE_LEAD.match(line))
+        and (line[:6].strip().isdigit() or not _FREE_LEAD.match(line))
     ):
         code = line[7:72]
     else:

@@ -184,21 +184,27 @@ def _qualify_condition_text(text: str, proc_steps: frozenset[str], prefix: str) 
     )
 
 
+def _is_cond_triple(value: list[Any]) -> bool:
+    """True when *value* is a single ``[code, operator, step]`` COND= test."""
+    return (
+        len(value) == 3
+        and all(isinstance(v, str) for v in value)
+        and not any(v.strip().startswith("(") for v in value)
+        and value[0].strip().upper() not in ("EVEN", "ONLY")
+        and value[1].strip().upper() not in ("EVEN", "ONLY")
+    )
+
+
 def _qualify_cond_parameter(value: Any, proc_steps: frozenset[str], prefix: str) -> Any:
     """Qualify the step of each ``(code,operator,stepname)`` test in COND=."""
     if isinstance(value, list):
-        if (
-            len(value) == 3
-            and all(isinstance(v, str) for v in value)
-            and not any(
-                v.startswith("(") or v.upper() in ("EVEN", "ONLY") for v in value
-            )
-        ):
-            # COND=(4,LT,PS1): a single test stored as its three tokens.
+        if _is_cond_triple(value):
+            # COND=(4,LT,PS1): a single test stored as its three tokens, even
+            # when the referenced step itself is named EVEN or ONLY.
             return [
                 value[0],
                 value[1],
-                _qualify_step_ref(value[2], proc_steps, prefix),
+                _qualify_step_ref(value[2], proc_steps, prefix) or value[2],
             ]
         return [_qualify_cond_parameter(v, proc_steps, prefix) for v in value]
     if isinstance(value, str) and value.startswith("(") and value.endswith(")"):
@@ -2627,6 +2633,7 @@ def _exploded_job(job: Job, exploded_steps: list[Step | ConditionalBlock]) -> Jo
         line_number=job.line_number,
         exported_symbols=set(job.exported_symbols),
         is_procedure_member=job.is_procedure_member,
+        dialect=job.dialect,
     )
 
     # Preserve post-parse analysis metadata so consumers of the exploded job

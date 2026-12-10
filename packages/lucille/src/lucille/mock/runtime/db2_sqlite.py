@@ -1595,6 +1595,8 @@ class Db2SqliteEngine:
         try:
             cur = self._conn.execute(declared.sql, params)
             rows = cur.fetchall()
+        except OverflowError as exc:
+            return SqlExecResult(sqlcode=SQLCODE_NUMERIC_RANGE, message=str(exc))
         except sqlite3.Error as exc:
             return SqlExecResult(
                 sqlcode=_map_sqlite_error(exc, "SELECT"), message=str(exc)
@@ -1636,6 +1638,8 @@ class Db2SqliteEngine:
             cur = self._conn.execute(translated.sql, params)
             # Two rows tell "one" from "more than one"; the rest stay unread.
             rows = cur.fetchmany(2)
+        except OverflowError as exc:
+            return SqlExecResult(sqlcode=SQLCODE_NUMERIC_RANGE, message=str(exc))
         except sqlite3.Error as exc:
             return SqlExecResult(
                 sqlcode=_map_sqlite_error(exc, "SELECT"), message=str(exc)
@@ -1656,6 +1660,8 @@ class Db2SqliteEngine:
         params = _bind_params(translated.in_vars, host_vars)
         try:
             cur = self._conn.execute(translated.sql, params)
+        except OverflowError as exc:
+            return SqlExecResult(sqlcode=SQLCODE_NUMERIC_RANGE, message=str(exc))
         except sqlite3.Error as exc:
             return SqlExecResult(
                 sqlcode=_map_sqlite_error(exc, translated.kind), message=str(exc)
@@ -1674,13 +1680,11 @@ SHAPES_FIELD = "__SHAPES"
 _NUMERIC_MARK = "#N"
 
 
-_SQLITE_INT64_MIN = -(2**63)
-_SQLITE_INT64_MAX = 2**63 - 1
-
-
 def _host_value(name: str, value: str) -> tuple[str, Any]:
     """A request field as the engine binds it: one marked numeric becomes a
-    number (a whole one an integer when it fits 64 bits, so 18 digits stay exact)."""
+    number (a whole one an exact integer; anything beyond SQLite's 64-bit
+    range triggers a structured numeric-range error on bind instead of
+    silently rounding to float)."""
     if not name.endswith(_NUMERIC_MARK):
         return name, value
     name = name[: -len(_NUMERIC_MARK)]
@@ -1688,10 +1692,7 @@ def _host_value(name: str, value: str) -> tuple[str, Any]:
     whole, _, fraction = text.partition(".")
     try:
         if not fraction.strip("0"):
-            num = 0 if whole in ("", "+", "-") else int(whole)
-            if _SQLITE_INT64_MIN <= num <= _SQLITE_INT64_MAX:
-                return name, num
-            return name, float(text)
+            return name, 0 if whole in ("", "+", "-") else int(whole)
         return name, float(text)
     except ValueError:
         return name, value

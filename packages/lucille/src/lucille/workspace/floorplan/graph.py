@@ -348,6 +348,7 @@ def unique_id(base: str, taken: set[str]) -> str:
 
 
 def _count_lines(root: Path, path: str) -> int:
+    from lucille.core.lines import split_source_lines
     from lucille.core.source_io import decode_source, detect_encoding, is_ebcdic_codec
 
     try:
@@ -358,7 +359,7 @@ def _count_lines(root: Path, path: str) -> int:
         return 0
     encoding = detect_encoding(data)
     if encoding == "utf-16" or is_ebcdic_codec(encoding):
-        return len(decode_source(data, encoding=encoding).splitlines())
+        return len(split_source_lines(decode_source(data, encoding=encoding)))
     return data.count(b"\n")
 
 

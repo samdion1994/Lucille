@@ -210,7 +210,7 @@ def lint_job(
             seen.add(key)
             findings.append(finding)
     if source is not None:
-        findings = parse_suppressions(source).filter(findings)
+        findings = parse_suppressions(source, dialect=job.dialect).filter(findings)
     return findings
 
 

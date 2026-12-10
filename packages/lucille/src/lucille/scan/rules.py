@@ -59,11 +59,29 @@ def _is_message(text: str) -> bool:
     return len(_WORDS.findall(text)) >= 2
 
 
+_SET_TO_TRUE = re.compile(r"\s+TO\s+TRUE\s*$", re.IGNORECASE)
+_STRING_INTO = re.compile(
+    r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|(?P<into>\s+INTO\s+)",
+    re.IGNORECASE,
+)
+
+
+def _before_into(text: str) -> str:
+    """The part of a STRING action before its ``INTO`` clause (outside quotes)."""
+    for match in _STRING_INTO.finditer(text):
+        if match.group("into") is not None:
+            return text[: match.start()].strip()
+    return text.strip()
+
+
 def _literal_message(action: str, names: dict[str, str]) -> str:
     """The message one action shows, or ""."""
     verb = action.split(" ", 1)[0].upper()
-    if verb == "SET" and action.upper().endswith(" TO TRUE"):
-        head = re.split(r"\s+TO\s+TRUE\s*$", action[4:], maxsplit=1, flags=re.I)[0]
+    if verb == "SET":
+        to_true = _SET_TO_TRUE.search(action[4:])
+        if to_true is None:
+            return ""
+        head = action[4 : 4 + to_true.start()]
         for target in re.split(r"[\s,]+", head.strip()):
             value = names.get(target.upper(), "")
             if _is_message(value):
@@ -74,7 +92,7 @@ def _literal_message(action: str, names: dict[str, str]) -> str:
         if found and _is_message(_unquote(found)):
             return _sentence(_unquote(found))
     if verb == "STRING":
-        body = re.split(r"\s+INTO\s+", action[6:], maxsplit=1, flags=re.I)[0].strip()
+        body = _before_into(action[6:])
         text = "".join(_unquote(m) for m in _QUOTED.finditer(body))
         if not _is_message(text):
             return ""

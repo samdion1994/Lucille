@@ -961,6 +961,7 @@ class CicsSession:
                 and self.pending_transition.kind == "RETURN"
             ):
                 self.pending_transition = None
+        self.last_resp2 = 0
         return RESP_NORMAL, {"PROGRAM": target, "COMMAREA": self.commarea}
 
     def end_browses(self) -> None:
@@ -1437,9 +1438,10 @@ class CicsBrokerHandler:
         cmd = request.fields.get("CMD") or request.key
         params = {k: v for k, v in request.fields.items() if k.upper() != "CMD"}
         resp, out = self.session.execute_command(cmd, params)
+        resp2 = 0 if resp == RESP_NORMAL else self.session.last_resp2
         fields = {
             "EIBRESP": str(resp),
-            "EIBRESP2": str(self.session.last_resp2),
+            "EIBRESP2": str(resp2),
             "EIBAID": self.session.eibaid,
             "EIBCALEN": str(self.session.eibcalen),
             "EIBTRNID": self.session.eibtrnid,

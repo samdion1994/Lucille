@@ -292,7 +292,14 @@ def cond_tests(value: Any) -> tuple[list[list[str]], list[str]]:
     if not isinstance(value, list):
         return [], []
     items = [jcl_value_text(v).strip() for v in value]
-    if not any(i.startswith("(") or i.upper() in _COND_FLAGS for i in items):
+    if not any(i.startswith("(") for i in items) and (
+        (
+            len(items) == 3
+            and items[0].upper() not in _COND_FLAGS
+            and items[1].upper() not in _COND_FLAGS
+        )
+        or not any(i.upper() in _COND_FLAGS for i in items)
+    ):
         return [items], []
     tests: list[list[str]] = []
     flags: list[str] = []

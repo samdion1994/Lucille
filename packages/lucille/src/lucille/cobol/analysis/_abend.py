@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -79,3 +79,19 @@ def abend_call_target(stmt: Any) -> str | None:
         return None
     target = (stmt.called_program or "").strip().strip("'\"").upper()
     return target if is_abend_program(target) else None
+
+
+def abend_call_terminates(stmt: Any, is_terminator: Callable[[Any], bool]) -> bool:
+    """Whether *stmt* is a static abend CALL that never falls through.
+
+    A bare ``CALL 'CEE3ABD'`` ends the run unconditionally. When an
+    ``ON EXCEPTION`` or ``ON OVERFLOW`` recovery handler is present (reachable
+    under ``DYNAM`` if the service cannot be loaded), control can fall through
+    unless every present handler also terminates.
+    """
+    if abend_call_target(stmt) is None:
+        return False
+    for handler in (stmt.on_exception, stmt.on_overflow):
+        if handler is not None and not any(is_terminator(s) for s in handler):
+            return False
+    return True

@@ -212,6 +212,51 @@ class TestPreprocessorCleanAndBranches:
         assert res.ast is not None
         assert res.ast.call_targets == ["AFTER"]
 
+    def test_preprocessor_labelled_group_preserves_owning_if_for_else(self) -> None:
+        source_empty = (
+            "%DCL A CHAR;\n"
+            "%A = '1';\n"
+            "MAIN: PROC;\n"
+            "%IF A='1' %THEN %L: DO; %END; %ELSE CALL BAD;\n"
+            "END MAIN;\n"
+        )
+        res_empty = parse_pl1(source_empty)
+        assert res_empty.ast is not None
+        assert res_empty.ast.call_targets == []
+
+        source_taken = (
+            "%DCL A CHAR;\n"
+            "%A = '1';\n"
+            "MAIN: PROC;\n"
+            "%IF A='1' %THEN %L: DO; CALL GOOD; %END; %ELSE CALL BAD;\n"
+            "END MAIN;\n"
+        )
+        res_taken = parse_pl1(source_taken)
+        assert res_taken.ast is not None
+        assert res_taken.ast.call_targets == ["GOOD"]
+
+        source_else = (
+            "%DCL A CHAR;\n"
+            "%A = '0';\n"
+            "MAIN: PROC;\n"
+            "%IF A='1' %THEN %L: DO; CALL SKIP; %END; %ELSE CALL GOOD;\n"
+            "END MAIN;\n"
+        )
+        res_else = parse_pl1(source_else)
+        assert res_else.ast is not None
+        assert res_else.ast.call_targets == ["GOOD"]
+
+        source_select = (
+            "%DCL A CHAR;\n"
+            "%A = '1';\n"
+            "MAIN: PROC;\n"
+            "%IF A='1' %THEN %SELECT; %END; %ELSE CALL BAD;\n"
+            "END MAIN;\n"
+        )
+        res_select = parse_pl1(source_select)
+        assert res_select.ast is not None
+        assert res_select.ast.call_targets == []
+
 
 class TestFunctionReferenceNestingAndFiltering:
     """Bugs in lucille.pl1.parser: checkpointing and phantom function references."""
@@ -333,6 +378,57 @@ class TestFunctionReferenceNestingAndFiltering:
         assert res.ast is not None
         assert [c for c in res.ast.calls if c.statement_type == "FUNCTION"] == []
         assert res.ast.call_targets == ["FOO"]
+
+    def test_undeclared_param_and_based_data_lhs_keep_function_reference(self) -> None:
+        source_param = (
+            "MAIN: PROC(X);\n  DCL F ENTRY RETURNS(FIXED);\n  X = F;\nEND MAIN;\n"
+        )
+        res_param = parse_pl1(source_param)
+        assert res_param.ast is not None
+        assert [(c.target, c.statement_type) for c in res_param.ast.calls] == [
+            ("F", "FUNCTION")
+        ]
+
+        source_based = (
+            "MAIN: PROC;\n"
+            "  DCL X FIXED BIN(31) BASED(P);\n"
+            "  DCL F ENTRY RETURNS(FIXED);\n"
+            "  X = F;\n"
+            "END MAIN;\n"
+        )
+        res_based = parse_pl1(source_based)
+        assert res_based.ast is not None
+        assert [(c.target, c.statement_type) for c in res_based.ast.calls] == [
+            ("F", "FUNCTION")
+        ]
+
+        source_entry_param = (
+            "MAIN: PROC(FN);\n"
+            "  DCL FN ENTRY;\n"
+            "  DCL F ENTRY RETURNS(FIXED);\n"
+            "  FN = F;\n"
+            "END MAIN;\n"
+        )
+        res_entry = parse_pl1(source_entry_param)
+        assert res_entry.ast is not None
+        assert [c for c in res_entry.ast.calls if c.statement_type == "FUNCTION"] == []
+
+    def test_qualified_destination_lhs_keeps_function_reference(self) -> None:
+        source = (
+            "MAIN: PROC;\n"
+            "  DCL FN ENTRY VARIABLE;\n"
+            "  DCL 1 S, 2 FN FIXED;\n"
+            "  DCL F ENTRY RETURNS(FIXED);\n"
+            "  S.FN = F;\n"
+            "  P->FN = F;\n"
+            "END MAIN;\n"
+        )
+        res = parse_pl1(source)
+        assert res.ast is not None
+        assert [(c.target, c.statement_type) for c in res.ast.calls] == [
+            ("F", "FUNCTION"),
+            ("F", "FUNCTION"),
+        ]
 
     def test_multi_entry_release_not_reported_as_function_call(self) -> None:
         source = (

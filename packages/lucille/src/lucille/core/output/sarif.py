@@ -98,12 +98,16 @@ def _notification_level(level: str) -> str:
     return LEVELS[Severity.parse(level, "SARIF notification level").value]
 
 
-def _artifact(file: str, base: Path) -> dict[str, Any]:
+def _resolve_path(path: Path) -> Path:
     try:
-        absolute = Path(file).resolve()
+        return path.resolve()
     except (OSError, RuntimeError):
         # Python 3.11 / 3.12 raise RuntimeError on a symlink loop.
-        absolute = Path(os.path.abspath(file))
+        return Path(os.path.abspath(path))
+
+
+def _artifact(file: str, base: Path) -> dict[str, Any]:
+    absolute = _resolve_path(Path(file))
     try:
         relative = absolute.relative_to(base)
     except ValueError:
@@ -192,7 +196,7 @@ def sarif_log(
     file. A severity or notification level that is not a known name raises
     ``ValueError``."""
     descriptions = rule_descriptions or {}
-    root = Path(base).resolve() if base else Path.cwd().resolve()
+    root = _resolve_path(Path(base) if base else Path.cwd())
     results = list(results)
     rule_ids = list(dict.fromkeys(result.rule for result in results))
     index = {rule: i for i, rule in enumerate(rule_ids)}

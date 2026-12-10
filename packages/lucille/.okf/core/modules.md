@@ -40,5 +40,5 @@ timestamp: 2026-11-26
 - `lucille.core.source_io.detect_encoding`: `_bom_encoding` handles a 4-byte UTF-16 surrogate pair split across the 64 KiB sample boundary.
 - `lucille.core.hook_budget.budget_seconds`: rejects non-finite values (`inf`, `-inf`, `nan`) by falling back to `default`.
 - `lucille.core.state`: `state_root` resolves `Path.home()` lazily so `XDG_CACHE_HOME` / `LOCALAPPDATA` work when `HOME` is unset; `evict` falls back to `os.path.abspath` on symlink loops; `clear` deduplicates repeated area names.
-- `lucille.core.workdir.floorplan_dir`: leaves a dangling `.lucille/floorplan` symlink untouched (matching `default_db`).
+- `lucille.core.workdir.floorplan_dir`: leaves a dangling `.lucille/floorplan` symlink untouched and falls back to a recognized legacy `<root>/floorplan` directory when one exists.
 - `lucille.core.isolated`: `_worker_main` exits cleanly on `EOFError` / `OSError` when sending a reply, and `_Run.hand_out` re-raises a `ValueError` from pickling a task when the worker pipe is still open.

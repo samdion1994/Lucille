@@ -107,6 +107,45 @@ class TestConfigFixes:
         with pytest.raises(config.ConfigError, match="not valid TOML"):
             config.find_config(tmp_path)
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "description = '''\n[tool.'lucille']\n'''\n[oops\n",
+            'description = """\n[tool.lucille]\n"""\n[oops\n',
+            'description = """\n[tool.lucille]\n\\"""\n[tool.lucille.mock]\n"""\n[oops\n',
+            "[tool]\ndesc = '''\nlucille = 1\n'''\n[oops\n",
+            "description = '''\n[tool.lucille]\n",
+        ],
+        ids=[
+            "ml-literal-header",
+            "ml-basic-header",
+            "ml-basic-escaped-quotes",
+            "ml-literal-under-tool",
+            "ml-unclosed",
+        ],
+    )
+    def test_meant_as_lucille_ignores_headers_inside_multiline_strings(
+        self, tmp_path: Path, text: str
+    ) -> None:
+        (tmp_path / "pyproject.toml").write_text(text, encoding="utf-8")
+        assert config.find_config(tmp_path) is None
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "# comment mentioning '''\n[tool.'lucille']\nx = \n",
+            "note = \"contains '''\"\n[tool.lucille]\nx = \n",
+            'note = \'contains """\'\n[[tool.lucille.wrappers]]\nx = \n',
+        ],
+        ids=["comment-quotes", "dq-string-quotes", "sq-string-quotes"],
+    )
+    def test_meant_as_lucille_ignores_triple_quotes_in_comments_and_single_line_strings(
+        self, tmp_path: Path, text: str
+    ) -> None:
+        (tmp_path / "pyproject.toml").write_text(text, encoding="utf-8")
+        with pytest.raises(config.ConfigError, match="not valid TOML"):
+            config.find_config(tmp_path)
+
 
 class TestLegacyYamlFixes:
     @pytest.mark.parametrize("escape", [r"\uD800", r"\uDFFF", r"\U0000DC00"])
@@ -147,6 +186,21 @@ class TestSarifFixes:
         loc = log["runs"][0]["results"][0]["locations"][0]["physicalLocation"]
         assert loc["artifactLocation"] == {
             "uri": "loop_a",
+            "uriBaseId": "%SRCROOT%",
+        }
+
+    def test_sarif_handles_symlink_loop_base(self, tmp_path: Path) -> None:
+        loop = _make_symlink_loop(tmp_path)
+        log = sarif_log(
+            [SarifResult("r1", "error", "msg", str(loop / "A.cbl"), 1)],
+            tool_name="t",
+            base=loop,
+        )
+        run = log["runs"][0]
+        assert run["originalUriBaseIds"]["%SRCROOT%"]["uri"].endswith("/loop_a/")
+        loc = run["results"][0]["locations"][0]["physicalLocation"]
+        assert loc["artifactLocation"] == {
+            "uri": "A.cbl",
             "uriBaseId": "%SRCROOT%",
         }
 
@@ -221,8 +275,10 @@ class TestWorkdirFixes:
             link.symlink_to(tmp_path / "missing-target")
         except (OSError, NotImplementedError):
             pytest.skip("symlinks not permitted here")
-        assert workdir.floorplan_dir(tmp_path) == link
+        assert workdir.floorplan_dir(tmp_path, migrate=False) == old
+        assert workdir.floorplan_dir(tmp_path) == old
         assert capsys.readouterr().err == ""
+        assert link.is_symlink() and not link.exists()
         assert old.is_dir()
 
 

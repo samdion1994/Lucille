@@ -234,6 +234,19 @@ class DependencyExtractor:
             value = value[: int(length)]
         return value.strip().upper() or None
 
+    def _extract_char_literal(self, operand: str) -> str | None:
+        """Extract an inline character literal operand (the text after ``=``).
+
+        Unlike a ``DC`` statement operand list, a literal operand must match
+        the entire expression: trailing text such as a displacement
+        (``=CL9'XSUBPGM01'+1``) changes the effective address read at runtime,
+        so the undisplaced literal value must not be reported as the target.
+        """
+        stripped = operand.strip()
+        if not _DC_CHAR_CONST_RE.fullmatch(stripped):
+            return None
+        return self._extract_char_constant(stripped)
+
     def _check_node(
         self, node: ASTNode, symbol_table: dict[str, str]
     ) -> DependencyNode | None:
@@ -336,7 +349,7 @@ class DependencyExtractor:
         if len(expr) >= 2 and expr[0] == expr[-1] and expr[0] in "'\"":
             target, resolved_from = expr[1:-1].strip(), None
         elif expr.startswith("="):
-            target = self._extract_char_constant(expr[1:]) or ""
+            target = self._extract_char_literal(expr[1:]) or ""
             resolved_from = None
         else:
             target = symbol_table.get(expr.upper(), "")
@@ -428,7 +441,7 @@ class DependencyExtractor:
         """
         expr = operand.strip()
         if expr.startswith("="):
-            value = self._extract_char_constant(expr[1:])
+            value = self._extract_char_literal(expr[1:])
             return (value, None) if value else None
         value = symbol_table.get(expr.upper())
         return (value, expr.upper()) if value else None

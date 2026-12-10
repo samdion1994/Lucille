@@ -235,3 +235,171 @@ def test_sarif_rule_descriptions_cover_all_lint_rules() -> None:
     """Every lint rule in ALL_RULES must have a SARIF shortDescription."""
     missing = [rule for rule in ALL_RULES if rule not in RULE_DESCRIPTIONS]
     assert missing == []
+
+
+def test_dead_code_preserves_fallthrough_for_abend_call_on_exception() -> None:
+    """CALL 'CEE3ABD' ON EXCEPTION CONTINUE can recover under DYNAM and fall
+    through to the following paragraph, whereas a terminating handler blocks."""
+    source_recovers = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ABENDEX.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           CALL 'CEE3ABD'
+               ON EXCEPTION
+                   CONTINUE
+           END-CALL.
+       AFTER-ABEND.
+           DISPLAY 'RECOVERED'.
+           STOP RUN.
+"""
+    ast = parse_cobol(source_recovers).ast
+    assert ast is not None
+    report = DeadCodeAnalyzer().analyze(ast)
+    assert ("MAIN-PARA", "AFTER-ABEND") in report.fall_through_edges
+    assert [item.name for item in report.dead_items] == []
+
+    source_overflow = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ABENDOVF.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           CALL 'CEE3ABD'
+               ON OVERFLOW
+                   CONTINUE
+           END-CALL.
+       AFTER-ABEND.
+           DISPLAY 'RECOVERED'.
+           STOP RUN.
+"""
+    ast_ovf = parse_cobol(source_overflow).ast
+    assert ast_ovf is not None
+    report_ovf = DeadCodeAnalyzer().analyze(ast_ovf)
+    assert ("MAIN-PARA", "AFTER-ABEND") in report_ovf.fall_through_edges
+    assert [item.name for item in report_ovf.dead_items] == []
+
+    source_terminates = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ABENDEXS.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           CALL 'CEE3ABD'
+               ON EXCEPTION
+                   STOP RUN
+           END-CALL.
+       AFTER-ABEND.
+           DISPLAY 'UNREACHABLE'.
+           STOP RUN.
+"""
+    ast_term = parse_cobol(source_terminates).ast
+    assert ast_term is not None
+    report_term = DeadCodeAnalyzer().analyze(ast_term)
+    assert ("MAIN-PARA", "AFTER-ABEND") not in report_term.fall_through_edges
+    assert [item.name for item in report_term.dead_items] == ["AFTER-ABEND"]
+
+
+def test_falls_into_performed_requires_unconditional_termination_in_target() -> None:
+    """A performed paragraph with only a conditional STOP RUN can return, so
+    MAIN still falls into the following PERFORMed paragraph."""
+    source_cond = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CONDSTOP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-FLAG                 PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM CHECK-PARA
+           PERFORM WORK-PARA
+           DISPLAY 'DONE'.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+       CHECK-PARA.
+           IF WS-FLAG = 1
+               STOP RUN
+           END-IF.
+"""
+    ast = parse_cobol(source_cond).ast
+    assert ast is not None
+    report = BugPatternAnalyzer(["perform-range"]).analyze(ast)
+    assert [f.kind for f in report.findings] == ["FALLS_INTO_PERFORMED"]
+
+    source_early_exit = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. EARLYEX.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-FLAG                 PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM CHECK-PARA
+           PERFORM WORK-PARA
+           DISPLAY 'DONE'.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+       CHECK-PARA.
+           IF WS-FLAG = 1
+               EXIT PARAGRAPH
+           END-IF
+           STOP RUN.
+"""
+    ast_ex = parse_cobol(source_early_exit).ast
+    assert ast_ex is not None
+    report_ex = BugPatternAnalyzer(["perform-range"]).analyze(ast_ex)
+    assert [f.kind for f in report_ex.findings] == ["FALLS_INTO_PERFORMED"]
+
+    source_exhaustive = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. EXHSTOP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-FLAG                 PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM CHECK-PARA
+           PERFORM WORK-PARA
+           DISPLAY 'DONE'.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+       CHECK-PARA.
+           IF WS-FLAG = 1
+               STOP RUN
+           ELSE
+               GOBACK
+           END-IF.
+"""
+    ast_exh = parse_cobol(source_exhaustive).ast
+    assert ast_exh is not None
+    report_exh = BugPatternAnalyzer(["perform-range"]).analyze(ast_exh)
+    assert not any(f.kind == "FALLS_INTO_PERFORMED" for f in report_exh.findings)
+
+
+def test_falls_into_performed_requires_positive_times_count() -> None:
+    """PERFORM ABORT-PARA WS-N TIMES or 0 TIMES may execute zero times and
+    must not suppress FALLS_INTO_PERFORMED; a positive literal count does."""
+    template = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. TIMESAB.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-N                    PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM ABORT-PARA {count} TIMES
+           PERFORM WORK-PARA
+           DISPLAY 'DONE'.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+       ABORT-PARA.
+           STOP RUN.
+"""
+    for count in ("WS-N", "0"):
+        ast = parse_cobol(template.format(count=count)).ast
+        assert ast is not None
+        report = BugPatternAnalyzer(["perform-range"]).analyze(ast)
+        assert [f.kind for f in report.findings] == ["FALLS_INTO_PERFORMED"], count
+
+    ast_pos = parse_cobol(template.format(count="1")).ast
+    assert ast_pos is not None
+    report_pos = BugPatternAnalyzer(["perform-range"]).analyze(ast_pos)
+    assert not any(f.kind == "FALLS_INTO_PERFORMED" for f in report_pos.findings)

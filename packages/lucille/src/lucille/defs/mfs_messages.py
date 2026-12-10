@@ -42,6 +42,18 @@ _MODEL_SIZES = {
     "4": (43, 80),
     "5": (27, 132),
 }
+#: IBM's recommended screen sizes for symbolic ``DEV TYPE=3270-An`` names
+#: (installation-defined in DFSUDT0x; explicit ``SIZE=(rows,cols)`` wins).
+_SYMBOLIC_SIZES = {
+    1: (12, 80),
+    2: (24, 80),
+    3: (32, 80),
+    4: (43, 80),
+    5: (12, 40),
+    6: (6, 40),
+    7: (27, 132),
+    8: (62, 160),
+}
 #: ``MFLD (name,literal)`` system literals: MFS fills them in, not the user.
 SYSTEM_LITERALS = frozenset(
     {
@@ -273,7 +285,7 @@ def _device_size(stmt: AsmStatement) -> tuple[str, tuple[int, int]]:
             size = (rows, cols)
     match = re.match(r"3270-A(\d+)$", items[0]) if items else None
     if size is None and match is not None:
-        size = _MODEL_SIZES.get(match.group(1))
+        size = _SYMBOLIC_SIZES.get(int(match.group(1)))
     return device, size or DEFAULT_MFS_SIZE
 
 

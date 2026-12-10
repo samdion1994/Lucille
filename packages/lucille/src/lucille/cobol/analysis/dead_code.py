@@ -31,7 +31,7 @@ from ..models.statements.misc import (
     XmlJsonStatement,
 )
 from ..models.walk import own_statements
-from ._abend import abend_call_target
+from ._abend import abend_call_terminates
 from ._cics import cics_terminator_kind
 from ._procedures import (
     ProcedureIndex,
@@ -1006,7 +1006,7 @@ class DeadCodeAnalyzer:
             return True
         if cics_terminator_kind(stmt) is not None:
             return True
-        if abend_call_target(stmt) is not None:
+        if abend_call_terminates(stmt, DeadCodeAnalyzer._is_terminator):
             return True
         if isinstance(stmt, GobackStatement):
             return True

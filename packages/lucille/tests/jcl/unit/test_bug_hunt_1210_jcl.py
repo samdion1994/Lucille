@@ -584,3 +584,237 @@ class TestParameterAstValidation:
         errors = dcb.validate()
         assert not any("Invalid DSORG" in e for e in errors)
         assert any("multiple of LRECL" in e for e in errors)
+
+
+class TestPr144ReviewFixes:
+    """Regression tests for PR #144 CodeRabbit review findings in lucille.jcl."""
+
+    def test_incremental_continuation_state_avoids_prefix_rescan(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from lucille.jcl import _source_scanner
+
+        scanned_chars = 0
+        original = _source_scanner._operand_open_state
+
+        def counting(
+            operands: str, depth: int = 0, in_quotes: bool = False
+        ) -> tuple[int, bool]:
+            nonlocal scanned_chars
+            scanned_chars += len(operands)
+            return original(operands, depth, in_quotes)
+
+        monkeypatch.setattr(_source_scanner, "_operand_open_state", counting)
+
+        cont_lines = ["//         A,B,C,D,E,F,G,H,"] * 400
+        jcl = "\n".join(
+            [
+                "//J1 JOB CLASS=A",
+                "//S1 EXEC PGM=IEBGENER",
+                "//SYSUT1 DD DATA,DLM=$$,",
+                *cont_lines,
+                "//         DCB=(LRECL=80,RECFM=FB)",
+                "//DATA PAYLOAD",
+                "$$",
+                "//S2 EXEC PGM=IEFBR14",
+                "",
+            ]
+        )
+        scanned = merge_source_lines(jcl)
+        # Incremental scanning processes each fragment once (O(N)), not O(N^2).
+        assert scanned_chars < len(jcl)
+        # Payload line and delimiter line are marked as in-stream data.
+        payload_idx = 3 + len(cont_lines) + 1
+        assert {payload_idx, payload_idx + 1}.issubset(scanned.inline_data_indices)
+
+    def test_cond_triple_qualifies_steps_named_even_or_only(self) -> None:
+        jcl_even = (
+            "//J1 JOB CLASS=A\n"
+            "//P1 PROC\n"
+            "//EVEN EXEC PGM=A\n"
+            "//PS2 EXEC PGM=B,COND=(0,LE,EVEN)\n"
+            "// PEND\n"
+            "//CALL EXEC P1\n"
+        )
+        exploded_even = explode_job(parse_jcl(jcl_even))
+        assert exploded_even.steps[1].parameters["COND"] == ["0", "LE", "CALL.EVEN"]
+        assert [s.name for s in always_bypassed_steps(exploded_even)] == ["CALL.PS2"]
+
+        jcl_only = (
+            "//J1 JOB CLASS=A\n"
+            "//P1 PROC\n"
+            "//ONLY EXEC PGM=A\n"
+            "//PS2 EXEC PGM=B,COND=(0,LE,ONLY)\n"
+            "// PEND\n"
+            "//CALL EXEC P1\n"
+        )
+        exploded_only = explode_job(parse_jcl(jcl_only))
+        assert exploded_only.steps[1].parameters["COND"] == ["0", "LE", "CALL.ONLY"]
+        assert [s.name for s in always_bypassed_steps(exploded_only)] == ["CALL.PS2"]
+
+        # Job-level step named EVEN also parses as a single test in cond_tests.
+        jcl_plain = (
+            "//J1 JOB CLASS=A\n//EVEN EXEC PGM=A\n//S2 EXEC PGM=B,COND=(0,LE,EVEN)\n"
+        )
+        plain_job = parse_jcl(jcl_plain)
+        assert [s.name for s in always_bypassed_steps(plain_job)] == ["S2"]
+        assert not any("COND" in e.message for e in plain_job.validate())
+
+    def test_proc_call_added_dd_without_source_is_rejected(self) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//P1 PROC\n"
+            "//S1 EXEC PGM=A\n"
+            "//IN DD DSN=PROD.FILE,DISP=SHR\n"
+            "//S2 EXEC PGM=B\n"
+            "//OUT DD DSN=PROD.OUT,DISP=SHR\n"
+            "// PEND\n"
+            "//RUN EXEC P1\n"
+            "//IN DD DISP=OLD\n"
+            "//NEWDD DD DISP=OLD\n"
+            "//OUT DD DISP=OLD\n"
+        )
+        job = parse_jcl(jcl)
+        missing = [
+            e.message
+            for e in job.validate()
+            if "must specify a data source" in e.message
+        ]
+        assert any("DD NEWDD " in m for m in missing)
+        # OUT belongs to S2, not P1's first step S1, so unqualified //OUT adds a DD to S1.
+        assert any("DD OUT " in m for m in missing)
+        assert not any("DD IN " in m for m in missing)
+
+    def test_proc_call_extra_concat_member_without_source_is_rejected(self) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//P1 PROC\n"
+            "//S1 EXEC PGM=A\n"
+            "//STEPLIB DD DSN=LIB.ONE,DISP=SHR\n"
+            "//        DD DSN=LIB.TWO,DISP=SHR\n"
+            "// PEND\n"
+            "//RUN EXEC P1\n"
+            "//STEPLIB DD\n"
+            "//        DD\n"
+            "//        DD DISP=OLD\n"
+        )
+        missing = [
+            e.message
+            for e in validate_jcl(jcl)
+            if "must specify a data source" in e.message
+        ]
+        assert len(missing) == 1
+        assert "STEPLIB, concatenation member 3" in missing[0]
+
+    def test_proc_call_unavailable_proc_exempts_unqualified_dd_override(self) -> None:
+        jcl = "//J1 JOB CLASS=A\n//RUN EXEC EXTPROC\n//IN DD DISP=OLD\n"
+        missing = [
+            e.message
+            for e in validate_jcl(jcl)
+            if "must specify a data source" in e.message
+        ]
+        assert missing == []
+
+    def test_nested_proc_call_inherits_inner_first_step_dds(self) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//INNER PROC\n"
+            "//S1 EXEC PGM=A\n"
+            "//IN DD DSN=PROD.FILE,DISP=SHR\n"
+            "// PEND\n"
+            "//OUTER PROC\n"
+            "//MID EXEC INNER\n"
+            "// PEND\n"
+            "//RUN EXEC OUTER\n"
+            "//IN DD DISP=OLD\n"
+            "//NEWDD DD DISP=OLD\n"
+        )
+        missing = [
+            e.message
+            for e in validate_jcl(jcl)
+            if "must specify a data source" in e.message
+        ]
+        assert any("DD NEWDD " in m for m in missing)
+        assert not any("DD IN " in m for m in missing)
+
+    def test_backward_ref_stops_at_nearest_matching_step(self) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//INPROC PROC\n"
+            "//TARGET EXEC PGM=A\n"
+            "//OTHER DD DSN=MY.OTHER,DISP=SHR\n"
+            "//GO EXEC PGM=*.TARGET.OUT\n"
+            "//IN DD DSN=*.TARGET.OUT,DISP=SHR\n"
+            "// PEND\n"
+            "//OUTPROC PROC\n"
+            "//TARGET EXEC PGM=A\n"
+            "//OUT DD DSN=MY.LOAD(MOD1),DISP=SHR\n"
+            "//INNER EXEC INPROC\n"
+            "// PEND\n"
+            "//CALL EXEC OUTPROC\n"
+        )
+        exploded = explode_job(parse_jcl(jcl))
+        go_step = exploded.get_step("CALL.INNER.GO")
+        assert go_step is not None
+        earlier = [s for s in exploded.steps if s is not go_step]
+        assert (
+            resolve_backward_reference(go_step.program or "", go_step, earlier) is None
+        )
+        warnings = [e.message for e in validate_backward_references(exploded)]
+        assert any("PGM=*.TARGET.OUT" in w for w in warnings)
+        assert any("DSN=*.TARGET.OUT" in w for w in warnings)
+
+    def test_backward_ref_stops_at_later_duplicate_step_without_dd(self) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//TARGET EXEC PGM=A\n"
+            "//OUT DD DSN=MY.OUT,DISP=SHR\n"
+            "//TARGET EXEC PGM=B\n"
+            "//OTHER DD DSN=MY.OTHER,DISP=SHR\n"
+            "//GO EXEC PGM=C\n"
+            "//IN DD DSN=*.TARGET.OUT,DISP=SHR\n"
+        )
+        warnings = [e.message for e in validate_backward_references(parse_jcl(jcl))]
+        assert any("DSN=*.TARGET.OUT" in w for w in warnings)
+
+    def test_lint_suppress_preserves_directives_in_jes2_dialect(self) -> None:
+        from lucille.jcl.plugins import ParserConfig
+
+        src = (
+            "//J1 JOB CLASS=A\n"
+            "//*DATASET DDNAME=IN\n"
+            "//* jcl-lint: disable-file=all\n"
+            "//*ENDDATASET\n"
+            "//S1 EXEC PGM=A\n"
+            "//DD1 DD DSN=PROD.FILE,DISP=SHR\n"
+        )
+        jes2_job = parse_jcl(src, config=ParserConfig(dialect="jes2"))
+        assert not any(
+            f.error_code == "JCL-LINT-001" for f in lint_job(jes2_job, source=src)
+        )
+        assert not any(
+            f.error_code == "JCL-LINT-001"
+            for f in lint_job(jes2_job.explode(), source=src)
+        )
+        # Standard / JES3 still treat //*DATASET as a data block.
+        jes3_job = parse_jcl(src, config=ParserConfig(dialect="jes3"))
+        assert any(
+            f.error_code == "JCL-LINT-001" for f in lint_job(jes3_job, source=src)
+        )
+
+    def test_get_step_and_get_procedure_prefer_exact_case_match(self) -> None:
+        from lucille.jcl.model import Job, Procedure, Step
+
+        s_upper = Step(name="STEP1", program="A")
+        s_lower = Step(name="step1", program="B")
+        p_upper = Procedure(name="MYPROC")
+        p_lower = Procedure(name="myproc")
+        job = Job(name="J1", steps=[s_upper, s_lower], procedures=[p_upper, p_lower])
+
+        assert job.get_step("step1") is s_lower
+        assert job.get_step("STEP1") is s_upper
+        assert job.get_step("Step1") is s_upper
+
+        assert job.get_procedure("myproc") is p_lower
+        assert job.get_procedure("MYPROC") is p_upper
+        assert job.get_procedure("MyProc") is p_upper

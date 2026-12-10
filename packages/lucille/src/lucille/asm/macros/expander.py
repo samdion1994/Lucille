@@ -576,8 +576,7 @@ class _Expansion(Environment):
                 # A macro-defining macro: the inner definition is generated
                 # as written, up to its MEND, and defined when fed back.
                 inner_end = _matching_mend(body, pc)
-                for inner in body[pc : inner_end + 1]:
-                    out.append((inner, inner.line))
+                self._emit_nested_macro(body, pc, inner_end, out)
                 pc = inner_end + 1
                 continue
             elif op == "MNOTE":
@@ -598,6 +597,18 @@ class _Expansion(Environment):
             else:
                 pc += 1
         return out
+
+    def _emit_nested_macro(
+        self,
+        body: list[SourceStatement],
+        start: int,
+        end: int,
+        out: list[tuple[SourceStatement, int]],
+    ) -> None:
+        chunk = body[start : end + 1]
+        if len(out) + len(chunk) > self.expander.budget:
+            raise _ExpansionError(_LIMIT_REASON)
+        out.extend((inner, inner.line) for inner in chunk)
 
     def _emit_model(
         self, stmt: SourceStatement, out: list[tuple[SourceStatement, int]]

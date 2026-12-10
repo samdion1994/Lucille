@@ -387,9 +387,15 @@ def table_fields(program: CobolProgram | None) -> set[str]:
 
 
 def condition_names(program: CobolProgram | None) -> set[str]:
-    """Names (uppercased, unqualified) of every level-88 condition-name in
-    `program`, declared once or under several parents alike (none of them
-    can be DISPLAYed). Best-effort like `field_pictures`."""
+    """Names (uppercased) of every level-88 condition-name in `program`
+    (none of them can be DISPLAYed).
+
+    When every declaration of a name in `program` is level 88, the plain
+    unqualified name is kept; when a non-88 data item shares the same leaf
+    name (e.g. an 88 `FLAG` under `A` and a `PIC X` `FLAG` under `B`), only
+    the level-88 declarations' dotted qualified names (`A.WS-STAT.FLAG`) are
+    returned so `qualified_member` resolves `FLAG OF A` as a condition-name
+    and `FLAG OF B` as a regular field. Best-effort like `field_pictures`."""
     if program is None:
         return set()
     from lucille.cobol.api import compute_program_data_items
@@ -399,11 +405,24 @@ def condition_names(program: CobolProgram | None) -> set[str]:
     except Exception:  # pragma: no cover - never break a run over this
         logger.debug("cannot list the program's data items", exc_info=True)
         return set()
-    return {
-        str(item.get("name") or "").upper()
-        for item in items
-        if item.get("level") == 88 and item.get("name")
-    }
+    non_88: set[str] = set()
+    by_name: dict[str, set[str]] = {}
+    for item in items:
+        name = str(item.get("name") or "").upper()
+        if not name or name == "FILLER":
+            continue
+        if item.get("level") == 88:
+            qualified = str(item.get("qualified_name") or "").upper()
+            by_name.setdefault(name, set()).add(qualified or name)
+        else:
+            non_88.add(name)
+    result: set[str] = set()
+    for name, qualifieds in by_name.items():
+        if name in non_88:
+            result.update(qualifieds)
+        else:
+            result.add(name)
+    return result
 
 
 _REPEAT_RE = re.compile(r"(.)\((\d+)\)")

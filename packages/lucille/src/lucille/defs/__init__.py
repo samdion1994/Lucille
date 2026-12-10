@@ -93,7 +93,7 @@ _BMS = re.compile(r"^(?!\*|\.\*)\S*[ \t]+DFHMSD[ \t]", re.MULTILINE)
 #: Requires an assembler label (so SQL ``-- FMT``, macro comments ``.* FMT``
 #: and COBOL ``01 FMT`` do not match).
 _MFS = re.compile(
-    r"^[A-Za-z@#$][A-Za-z0-9@#$]{0,7}[ \t]+(?:FMT(?:[ \t]|$)|MSG[ \t]+TYPE=)",
+    r"^[A-Za-z@#$][A-Za-z0-9@#$]{0,7}[ \t]+(?:FMT(?:[ \t\r]|$)|MSG[ \t]+TYPE=)",
     re.MULTILINE,
 )
 _PSB = re.compile(r"^(?!\*|\.\*)\S*[ \t]+PSBGEN\b", re.MULTILINE)

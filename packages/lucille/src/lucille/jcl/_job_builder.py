@@ -1346,6 +1346,7 @@ class JobBuilder:
         unclosed_data_warning = self._unclosed_data_warning()
 
         job = self._job_or_procedure_member()
+        job.dialect = self.dialect
 
         if self.pending_warnings:
             job.warnings.extend(self.pending_warnings)

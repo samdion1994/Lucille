@@ -288,7 +288,12 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: and files in PL/I and assembler text; the config's source_format / debug_lines read for COPY rows and the
 #: scan's parse, its copybook folders outside the checkout searched, the
 #: CICS copybooks lucille ships expanded.
-EXTRACT_VERSION = 21
+#: 22: 2026-12-10 bug-hunt extractor fixes: CICS target_kind-aware dedupe and
+#: empty-literal skipping, SQL host-variable CALL / FINAL TABLE UPDATE fixes,
+#: PL/I PACKAGE EXEC depth, HLASM banner comments and continued-statement word
+#: boundaries, REXX ALLOCATE DISP parsing, COBOL rules/traits/copybook measures
+#: fixes, and unnamed DDL view/alias skipping.
+EXTRACT_VERSION = 22
 
 
 def _members_tag() -> str:

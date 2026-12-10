@@ -865,9 +865,7 @@ def _build_testcase_paragraph(
     # splice site), record_names is built here with case_id already known,
     # so this marker carries one and is attributed by id, not position.
     for name in record_names or []:
-        base_words = name.partition("(")[0].split()
-        leaf = base_words[0].upper() if base_words else ""
-        if leaf in condition_names:
+        if qualified_member(name, condition_names):
             # A level-88 condition-name cannot be DISPLAYed ("condition-name
             # not allowed here" failed the whole recording build, issue
             # #237): record its truth value instead.

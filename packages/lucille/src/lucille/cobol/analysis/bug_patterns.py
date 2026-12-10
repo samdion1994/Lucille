@@ -110,7 +110,7 @@ from ..models.statements.misc import (
     SelectStatement,
 )
 from ..models.walk import all_paragraphs
-from ._abend import abend_call_target
+from ._abend import abend_call_terminates
 from ._cics import cics_exit_kind, cics_terminator_kind
 from ._procedures import (
     ProcedureEntry,
@@ -273,7 +273,7 @@ def _is_run_end(stmt: Any) -> bool:
         return True
     if isinstance(stmt, ExitStatement):
         return (stmt.exit_type or "").upper() == "PROGRAM"
-    return bool(cics_exit_kind(stmt) or abend_call_target(stmt))
+    return bool(cics_exit_kind(stmt) or abend_call_terminates(stmt, _is_run_end))
 
 
 def _is_unconditional_transfer(stmt: Any) -> bool:
@@ -286,9 +286,35 @@ def _is_unconditional_transfer(stmt: Any) -> bool:
         return True
     if isinstance(stmt, ExitStatement):
         return (stmt.exit_type or "").upper() == "PROGRAM"
-    if cics_terminator_kind(stmt) or abend_call_target(stmt):
+    if cics_terminator_kind(stmt) or abend_call_terminates(
+        stmt, _is_unconditional_transfer
+    ):
         return True
     return branch_terminates(stmt, _is_unconditional_transfer)
+
+
+def _is_positive_times_count(count: int | str | None) -> bool:
+    """Whether a ``PERFORM ... TIMES`` count is statically proven positive."""
+    if isinstance(count, bool):
+        return False
+    if isinstance(count, int):
+        return count > 0
+    if isinstance(count, str) and _INTEGER_RE.match(count.strip()):
+        return int(count.strip()) > 0
+    return False
+
+
+def _may_jump_out(stmt: Any) -> bool:
+    """Whether *stmt* (or a nested statement) may skip statements after it."""
+    for sub in walk_statements([stmt]):
+        if isinstance(sub, (GoStatement, NextSentenceStatement)):
+            return True
+        if isinstance(sub, ExitStatement) and (sub.exit_type or "").upper() in (
+            "PARAGRAPH",
+            "SECTION",
+        ):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -1171,20 +1197,97 @@ class _Context:
 
         return ends(stmt) or branch_terminates(stmt, ends)
 
-    def _performs_terminating(
-        self, stmt: Any, index: ProcedureIndex, section: str | None
+    def _unconditionally_terminates(
+        self,
+        key: str,
+        index: ProcedureIndex,
+        depth: int = 0,
+        visiting: frozenset[str] = frozenset(),
     ) -> bool:
-        """Whether *stmt* is an out-of-line PERFORM of a procedure that ends
-        the run (see :meth:`_terminates`)."""
+        """Whether every execution path through procedure *key* ends the run."""
+        if key in visiting:
+            return False
+        entry = index.by_key.get(key)
+        if entry is None:
+            return False
+        section = entry.section if entry.procedure_type == "PARAGRAPH" else entry.key
+        return self._statements_end_run(
+            _procedure_statements(entry.node), index, section, depth, visiting | {key}
+        )
+
+    def _statements_end_run(
+        self,
+        statements: list[Any],
+        index: ProcedureIndex,
+        section: str | None,
+        depth: int,
+        visiting: frozenset[str],
+    ) -> bool:
+        """Whether every execution path through *statements* ends the run."""
+        for stmt in statements:
+            if self._stmt_ends_run(stmt, index, section, depth, visiting):
+                return True
+            if _may_jump_out(stmt):
+                return False
+        return False
+
+    def _stmt_ends_run(
+        self,
+        stmt: Any,
+        index: ProcedureIndex,
+        section: str | None,
+        depth: int,
+        visiting: frozenset[str],
+    ) -> bool:
+        """Whether reaching *stmt* unconditionally ends the run."""
+        if _is_run_end(stmt):
+            return True
+        if branch_terminates(
+            stmt,
+            lambda s: self._stmt_ends_run(s, index, section, depth, visiting),
+        ):
+            return True
+        if depth >= 2:
+            return False
+        if (
+            isinstance(stmt, GoStatement)
+            and not getattr(stmt, "depending_on_variable", None)
+            and stmt.target_paragraphs
+        ):
+            targets = index.resolve(stmt.target_paragraphs[0], None, section)
+            return bool(targets) and all(
+                self._unconditionally_terminates(t, index, depth + 1, visiting)
+                for t in targets
+            )
+        return self._performs_terminating(stmt, index, section, depth + 1, visiting)
+
+    def _performs_terminating(
+        self,
+        stmt: Any,
+        index: ProcedureIndex,
+        section: str | None,
+        depth: int = 0,
+        visiting: frozenset[str] = frozenset(),
+    ) -> bool:
+        """Whether *stmt* is an out-of-line PERFORM guaranteed to execute at
+        least once whose target unconditionally ends the run."""
         if not isinstance(stmt, PerformStatement) or not stmt.target_paragraph:
             return False
         if stmt.inline_statements:
             return False
-        if stmt.perform_type not in ("SIMPLE", "TIMES"):
+        if stmt.perform_type == "TIMES":
+            if not _is_positive_times_count(stmt.times_count):
+                return False
+        elif stmt.perform_type != "SIMPLE":
             return False
-        return any(
-            self._terminates(target, index)
-            for target in index.resolve(stmt.target_paragraph, None, section)
+        targets = index.resolve(
+            stmt.target_paragraph,
+            statement_qualifier(stmt, "target_qualifier"),
+            section,
+        )
+        return bool(targets) and all(
+            self._unconditionally_terminates(target, index, depth, visiting)
+            for target in targets
         )
 
     # -- file-status ---------------------------------------------------------

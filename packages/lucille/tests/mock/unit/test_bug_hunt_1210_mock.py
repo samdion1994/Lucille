@@ -20,18 +20,32 @@ from lucille.mock.analysis.mock_contracts import (
 from lucille.mock.analysis.mock_surface import analyze as analyze_mock_surface
 from lucille.mock.dsl.fixture_bundle import MalformedBundleError, load_fixture_bundle
 from lucille.mock.dsl.generator.branch_reach import REACH_CHECK_MARK
+from lucille.mock.dsl.parser import parse_cut
+from lucille.mock.dsl.pictures import condition_names
 from lucille.mock.dsl.screen_script import parse_screens
+from lucille.mock.dsl.stub_expectations import scan_stub_expectations
 from lucille.mock.model import (
     MockCategory,
     MockDirective,
     MockTestCase,
     MockTestSuite,
 )
-from lucille.mock.report.record_rewrite import demote_reach_checks
+from lucille.mock.report.record_rewrite import (
+    build_recording_report,
+    demote_reach_checks,
+    rewrite_cut_text,
+)
+from lucille.mock.report.results import (
+    TestResult as _TestResult,
+)
+from lucille.mock.report.results import (
+    TestSuiteResult as _TestSuiteResult,
+)
 from lucille.mock.runtime.broker import BrokerRequest
 from lucille.mock.runtime.cics_session import (
     RESP_INVREQ,
     RESP_LENGERR,
+    RESP_NORMAL,
     CicsBrokerHandler,
     CicsSession,
 )
@@ -39,6 +53,7 @@ from lucille.mock.runtime.db2_functions import add_duration, decimal, take_range
 from lucille.mock.runtime.db2_sqlite import (
     SQLCODE_NUMERIC_RANGE,
     SQLCODE_OK,
+    Db2SqliteBrokerHandler,
     Db2SqliteEngine,
     _host_value,
     translate_db2_sql,
@@ -109,9 +124,53 @@ def test_db2_values_into_parenthesized_subexpression_preserves_parens() -> None:
 def test_db2_host_value_signed_zero_and_oversized_int() -> None:
     assert _host_value("AMT#N", "-.00") == ("AMT", 0)
     assert _host_value("AMT#N", "+.00") == ("AMT", 0)
-    name, huge = _host_value("BIG#N", "12345678901234567890")
-    assert name == "BIG"
-    assert isinstance(huge, float)
+    assert _host_value("BIG#N", "12345678901234567890") == (
+        "BIG",
+        12345678901234567890,
+    )
+
+    engine = Db2SqliteEngine()
+    try:
+        handler = Db2SqliteBrokerHandler(engine)
+        # In-range 64-bit integer binds exactly without rounding.
+        ok = handler.handle(
+            BrokerRequest(
+                seq=1,
+                category="SQL",
+                key="SELECT :BIG INTO :OUT FROM SYSIBM.SYSDUMMY1",
+                fields={"BIG#N": "9223372036854775807"},
+            )
+        )
+        assert ok.status == str(SQLCODE_OK)
+        assert ok.fields["SQLCODE"] == "0"
+        assert ok.fields["OUT"] == "9223372036854775807"
+
+        # Oversized integer (>64-bit) returns structured numeric-range error (-406),
+        # never silently rounding to an imprecise float.
+        err = handler.handle(
+            BrokerRequest(
+                seq=2,
+                category="SQL",
+                key="SELECT :BIG INTO :OUT FROM SYSIBM.SYSDUMMY1",
+                fields={"BIG#N": "12345678901234567890"},
+            )
+        )
+        assert err.status == str(SQLCODE_NUMERIC_RANGE)
+        assert err.fields["SQLCODE"] == "-406"
+        assert err.fields["SQLSTATE"] == "22003"
+        assert "OUT" not in err.fields
+
+        # DML and cursor OPEN paths also surface structured -406 on oversized ints.
+        engine.load_ddl("CREATE TABLE NUMS (ID BIGINT);")
+        dml_err = engine.execute_sql(
+            "INSERT INTO NUMS (ID) VALUES (:BIG)", {"BIG": 12345678901234567890}
+        )
+        assert dml_err.sqlcode == SQLCODE_NUMERIC_RANGE
+        engine.execute_sql("DECLARE C1 CURSOR FOR SELECT ID FROM NUMS WHERE ID = :BIG")
+        open_err = engine.execute_sql("OPEN C1", {"BIG": 12345678901234567890})
+        assert open_err.sqlcode == SQLCODE_NUMERIC_RANGE
+    finally:
+        engine.close()
 
 
 # ---------------------------------------------------------------------------
@@ -229,6 +288,28 @@ def test_cics_broker_handler_reports_last_resp2() -> None:
     )
     assert resp2.status == str(RESP_LENGERR)
     assert resp2.fields["EIBRESP2"] == "11"
+
+
+def test_cics_broker_handler_clears_resp2_on_normal_link() -> None:
+    session = CicsSession()
+
+    def linked_callee(_prog: str) -> None:
+        # Callee issues a failing GET CONTAINER (sets last_resp2=4) and returns.
+        session.execute_command("GET CONTAINER", {"CONTAINER": "MISSING"})
+
+    session._link_runner = linked_callee
+    handler = CicsBrokerHandler(session)
+    resp = handler.handle(
+        BrokerRequest(
+            seq=1,
+            category="CICS",
+            key="LINK",
+            fields={"PROGRAM": "SUBPGM"},
+        )
+    )
+    assert resp.status == str(RESP_NORMAL)
+    assert resp.fields["EIBRESP"] == "0"
+    assert resp.fields["EIBRESP2"] == "0"
 
 
 # ---------------------------------------------------------------------------
@@ -353,6 +434,64 @@ def test_driver_records_qualified_condition_name_with_if() -> None:
     assert 'DISPLAY "__LUCILLE__ RECORD 001 FLAG-ON OF WS-REC: " FLAG-ON' not in proc
 
 
+def test_driver_and_report_distinguish_qualified_88_from_same_named_field() -> None:
+    source = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. QUAL88B.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01  REC-A.\n"
+        "           05  WS-STAT PIC X VALUE 'N'.\n"
+        "               88  FLAG VALUE 'Y'.\n"
+        "       01  REC-B.\n"
+        "           05  FLAG PIC X(5) VALUE 'TRUE '.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           STOP RUN.\n"
+    )
+    parsed = parse_cobol(source)
+    assert parsed.ast is not None
+    conds = condition_names(parsed.ast)
+    assert conds == {"REC-A.WS-STAT.FLAG"}
+
+    cut = (
+        'TESTSUITE "QUAL88B"\n'
+        'TESTCASE "t1"\n'
+        "    PERFORM MAIN-PARA\n"
+        "    *> STUB EXPECT FLAG OF REC-A\n"
+        "    *> STUB EXPECT FLAG OF REC-B\n"
+    )
+    suite = parse_cut(cut)
+    artifact = build_driver(
+        suite,
+        reset_lines=[],
+        registry=TallyRegistry(suite),
+        record_targets={1: ["FLAG OF REC-A", "FLAG OF REC-B"]},
+        condition_names=conds,
+    )
+    proc = "\n".join(artifact.procedure_lines)
+    assert "IF FLAG OF REC-A" in proc
+    assert "IF FLAG OF REC-B" not in proc
+    assert 'DISPLAY "__LUCILLE__ RECORD 001 FLAG OF REC-B: " FLAG OF REC-B' in proc
+
+    scan = scan_stub_expectations(cut, suite)
+    suite_result = _TestSuiteResult(
+        suite_name="QUAL88B",
+        results=[
+            _TestResult(
+                case_id="001",
+                case_name="t1",
+                recorded=[("FLAG OF REC-A", "TRUE"), ("FLAG OF REC-B", "TRUE ")],
+            )
+        ],
+    )
+    report = build_recording_report(scan, suite_result, condition_names=conds)
+    rewritten = rewrite_cut_text(cut, report, label=False)
+    assert rewritten is not None
+    assert "EXPECT FLAG OF REC-A TO BE TRUE" in rewritten
+    assert 'EXPECT FLAG OF REC-B TO BE "TRUE"' in rewritten
+
+
 # ---------------------------------------------------------------------------
 # 11. splicer/headers.py: terminate_program_id with spaced period & prefix collision
 # ---------------------------------------------------------------------------
@@ -425,6 +564,54 @@ def test_rewrite_assigns_handles_external_dynamic_and_disk_qualifiers() -> None:
     assert out[0] == '       SELECT IN-FILE ASSIGN TO "ut-files/IN-FILE".'
     assert out[1] == '       SELECT DYN-FILE ASSIGN TO "ut-files/DYN-FILE".'
     assert out[2] == '       SELECT DSK-FILE ASSIGN TO "ut-files/DSK-FILE".'
+
+
+def test_rewrite_assigns_preserves_following_select_clause_on_device_only_assign() -> (
+    None
+):
+    lines = [
+        "       SELECT OUTFILE ASSIGN TO PRINTER ORGANIZATION IS LINE SEQUENTIAL.",
+        "       SELECT RPTFILE ASSIGN TO PRINTER FILE STATUS IS WS-FS.",
+        "       SELECT LINFILE ASSIGN TO PRINTER LINE SEQUENTIAL.",
+        '       SELECT DSKFILE ASSIGN TO DISK "data.dat" ORGANIZATION IS SEQUENTIAL.',
+        "       SELECT SPLITF ASSIGN TO",
+        "           PRINTER ORGANIZATION IS LINE SEQUENTIAL.",
+        "       SELECT BADFILE ASSIGN TO ORGANIZATION IS SEQUENTIAL.",
+    ]
+    select_lines = {
+        "OUTFILE": 1,
+        "RPTFILE": 2,
+        "LINFILE": 3,
+        "DSKFILE": 4,
+        "SPLITF": 5,
+        "BADFILE": 7,
+    }
+    out, problems = rewrite_assigns(
+        lines,
+        select_lines,
+        {"OUTFILE", "RPTFILE", "LINFILE", "DSKFILE", "SPLITF"},
+    )
+    assert problems == []
+    assert (
+        out[0]
+        == '       SELECT OUTFILE ASSIGN TO "ut-files/OUTFILE" ORGANIZATION IS LINE SEQUENTIAL.'
+    )
+    assert (
+        out[1]
+        == '       SELECT RPTFILE ASSIGN TO "ut-files/RPTFILE" FILE STATUS IS WS-FS.'
+    )
+    assert (
+        out[2] == '       SELECT LINFILE ASSIGN TO "ut-files/LINFILE" LINE SEQUENTIAL.'
+    )
+    assert (
+        out[3]
+        == '       SELECT DSKFILE ASSIGN TO "ut-files/DSKFILE" ORGANIZATION IS SEQUENTIAL.'
+    )
+    assert out[5] == '           "ut-files/SPLITF" ORGANIZATION IS LINE SEQUENTIAL.'
+
+    _, bad_problems = rewrite_assigns(lines, select_lines, {"BADFILE"})
+    assert len(bad_problems) == 1
+    assert "BADFILE" in bad_problems[0]
 
 
 def test_insert_indexed_declarations_allows_inline_comments_on_headers() -> None:
@@ -564,13 +751,16 @@ def test_fixture_bundle_rejects_bad_coverage_and_v2_nonlist_with_typed_error() -
 def test_screen_script_handles_inline_comments_with_apostrophe_or_adjacent() -> None:
     script = parse_screens(
         'SCREENS "demo"\n'
+        'PROGRAMS O\'Brien "dir/*>kept" *> note\n'
         "START CC00 *>doesn't fail\n"
         'TURN "t1"\n'
         '    TYPE "OK" INTO FLD1*>inline comment\n'
+        '    TYPE "A\'B" INTO FLD2 *> another\n'
         "    EXPECT NO ABEND\n"
     )
+    assert script.programs == ["O'Brien", "dir/*>kept"]
     assert script.transaction == "CC00"
-    assert script.turns[0].inputs == {"FLD1": "OK"}
+    assert script.turns[0].inputs == {"FLD1": "OK", "FLD2": "A'B"}
 
 
 # ---------------------------------------------------------------------------
@@ -588,3 +778,21 @@ def test_demote_reach_checks_handles_mixed_line_endings() -> None:
     rewritten = demote_reach_checks(cut, {4})
     assert rewritten is not None
     assert "NOTE: this case never reached the arm" in rewritten
+    # Line 1 preserves its CRLF while lines 2-4 preserve their LF endings.
+    assert rewritten.startswith('TESTSUITE "T"\r\nTESTCASE "c1"\n    PERFORM P1\n')
+    assert rewritten.endswith(")\n")
+    assert rewritten.count("\r\n") == 1
+
+    # Demoting a CRLF line in a mixed file keeps that line's CRLF and others' LF.
+    cut2 = (
+        'TESTSUITE "T"\n'
+        'TESTCASE "c1"\n'
+        "    PERFORM P1\n"
+        f'    VERIFY BRANCH "P1@10/THEN" WAS TAKEN ONCE {REACH_CHECK_MARK}\r\n'
+        '    VERIFY BRANCH "P1@10/ELSE" WAS TAKEN ONCE\n'
+    )
+    rewritten2 = demote_reach_checks(cut2, {4})
+    assert rewritten2 is not None
+    assert rewritten2.startswith('TESTSUITE "T"\nTESTCASE "c1"\n    PERFORM P1\n')
+    assert rewritten2.count("\r\n") == 1
+    assert rewritten2.endswith('    VERIFY BRANCH "P1@10/ELSE" WAS TAKEN ONCE\n')

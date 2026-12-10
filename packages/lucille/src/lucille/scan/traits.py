@@ -178,19 +178,43 @@ _END_DECLARATIVES = re.compile(r"\bEND\s+DECLARATIVES\s*\.")
 MAX_OPENING = 200
 
 
+def _strip_inline_comment(line: str) -> str:
+    """Return *line* up to the first ``*>`` outside single- or double-quoted
+    COBOL literals (honouring doubled-quote escapes ``''`` / ``""``)."""
+    if "*>" not in line:
+        return line
+    quote = ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == quote:
+                if line[i + 1 : i + 2] == quote:
+                    i += 2
+                    continue
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif line[i : i + 2] == "*>":
+            return line[:i]
+        i += 1
+    return line
+
+
 def _code_lines(text: str) -> tuple[list[str], bool]:
     """The source lines without sequence area and comments, upper case, and
     whether it is free format (no Area A then)."""
     if _FREE.search(text):
         return [
-            ln.split("*>", 1)[0].rstrip().upper() for ln in split_source_lines(text)
+            _strip_inline_comment(ln).rstrip().upper()
+            for ln in split_source_lines(text)
         ], True
     lines = []
     for raw in split_source_lines(text):
         if len(raw) > 6 and raw[6] in "*/":
             continue
         lines.append(
-            raw[7:72].split("*>", 1)[0].rstrip().upper() if len(raw) > 7 else ""
+            _strip_inline_comment(raw[7:72]).rstrip().upper() if len(raw) > 7 else ""
         )
     return lines, False
 

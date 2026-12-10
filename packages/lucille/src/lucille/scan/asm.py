@@ -137,13 +137,26 @@ def _dependency_row(dep: Any, source: str) -> Connection | None:
     return None
 
 
+def _is_banner(raw: str) -> bool:
+    """True when *raw* is a decorative comment banner (``****``, ``*----``,
+    ``*---...---*``, ``* === TITLE ===``) whose column 72 is part of the
+    border, not a continuation mark."""
+    if not raw.startswith(("*", ".*")):
+        return False
+    mark = raw[71]
+    if mark.isalnum():
+        return False
+    body = raw[2:72] if raw.startswith(".*") else raw[1:72]
+    if raw[68:72] == mark * 4:
+        return True
+    stripped = body.replace(" ", "")
+    return len(stripped) >= 4 and all(not ch.isalnum() for ch in stripped)
+
+
 def _comment_continues(raw: str, nxt: str | None) -> bool:
     """True when comment record *raw* genuinely continues onto *nxt* (a
     ``****`` or ``*----`` banner with column 72 filled is not a continuation)."""
-    if len(raw) <= 71 or raw[71] == " ":
-        return False
-    mark = raw[71]
-    if mark == "*" or mark == raw[70]:
+    if len(raw) <= 71 or raw[71] == " " or _is_banner(raw):
         return False
     tail = raw[72:].strip()
     if tail and not tail.isdigit():

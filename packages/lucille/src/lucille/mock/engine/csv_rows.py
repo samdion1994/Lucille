@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lucille.mock._decimal import decimal_point_is_comma, localize_numeric
+from lucille.mock._qualified import qualified_member
 from lucille.mock.dsl.call_arguments import _FIGURATIVES
 from lucille.mock.dsl.pictures import _PICTURE_REPEAT_RE
 
@@ -506,7 +507,7 @@ def _directive_rows(
                                     field_pictures.get(
                                         name, _SPECIAL_PICTURES.get(name)
                                     ),
-                                    name in conditions,
+                                    qualified_member(name, conditions),
                                     field_floats.get(name),
                                     decimal_comma=decimal_comma,
                                 ),

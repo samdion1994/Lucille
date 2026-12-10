@@ -522,3 +522,152 @@ def test_bench_invalidate_copybook_chunks_large_dependent_list(tmp_path: Path) -
     con.close()
     assert copy_sha == "bench-invalidated"
     assert invalidated == 1200
+
+
+def test_sort_layout_strips_blank_separated_remarks_with_apostrophes() -> None:
+    control = parse_sort_control(
+        [
+            " SORT FIELDS=(1,4,CH,A) CUSTOMER'S KEY",
+            " INREC BUILD=(5,4) CUSTOMER'S RECORD",
+            " OUTREC BUILD=(1,4)",
+        ]
+    )
+    assert control.sort_keys == [(1, 4, "CH", "A")]
+    assert control.inrec is not None
+    assert control.outrec is not None
+    rows = read_back(
+        control,
+        [("F-A", 0, 4), ("F-B", 4, 4)],
+        [("OUT-1", 0, 4)],
+    )
+    assert rows == [{"field": "OUT-1", "positions": "1-4", "gets": "F-B"}]
+
+    continued = parse_sort_control(
+        [
+            " SORT FIELDS=(1,4,CH,A,  FIRST KEY'S COMMENT",
+            "              5,4,CH,D)  SECOND KEY'S COMMENT",
+            " INCLUDE COND=(1,5,CH,EQ,C'JOIN ')  DON'T DROP QUOTED SPACE",
+        ]
+    )
+    assert continued.sort_keys == [(1, 4, "CH", "A"), (5, 4, "CH", "D")]
+    assert continued.tests == [("INCLUDE", 1, 5, "EQ", "C'JOIN '")]
+    assert not continued.joined
+
+
+def test_decode_record_oversized_fixed_stride_omits_non_progressing_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cpy = tmp_path / "rec.cpy"
+    cpy.write_text(
+        "       01  REC-A.\n           05 F-ID PIC X(4).\n           05 F-VAL PIC X(6).\n",
+        encoding="utf-8",
+    )
+    dat = tmp_path / "data.bin"
+    dat.write_bytes(b"0001AAAAAA")
+    monkeypatch.setattr(data_tools, "MAX_DECODE_BYTES", 8)
+    tools = data_tools.DataTools(Workspace(tmp_path))
+    result = tools.decode_record("rec.cpy", "data.bin")
+    answer = result["answer"]
+    assert answer["record_count"] == 0
+    assert answer["more_records"] is True
+    assert "next" not in answer
+    assert any("smaller than one 10-byte" in c["detail"] for c in result["caveats"])
+
+
+def test_floorplan_datasets_recognizes_right_aligned_numeric_sequence_fields() -> None:
+    cbl = (
+        "    01  FD F.\n"
+        "  0010      01  R-REC.\n"
+        "  0020          COPY RIGHT-CPY.\n"
+        "  0030  PROCEDURE DIVISION.\n"
+        "  0040      STOP RUN.\n"
+    )
+    line, block = fp_datasets.fd_block(cbl, "F")
+    assert line == 1
+    assert len(block) == 3
+    assert fp_datasets.fd_copies(block) == ["RIGHT-CPY"]
+
+
+def test_floorplan_graph_count_lines_preserves_utf16_form_feeds(tmp_path: Path) -> None:
+    src = "      * Header\ftext\n       PROGRAM-ID. DEMO.\n"
+    (tmp_path / "utf16.cbl").write_bytes(src.encode("utf-16"))
+    assert fp_graph._count_lines(tmp_path, "utf16.cbl") == 2
+
+
+def test_floorplan_purpose_reads_bounded_header_across_encodings(
+    tmp_path: Path,
+) -> None:
+    tail_line = "       01  FILLER PIC X(72).\n"
+    utf8_text = (
+        "      * Function: Process bounded UTF8 header.\n"
+        "       IDENTIFICATION DIVISION.\n" + tail_line * 3000
+    )
+    (tmp_path / "big_utf8.cbl").write_text(utf8_text, encoding="utf-8")
+    assert (
+        fp_purpose.purpose(tmp_path, "big_utf8.cbl", "cobol", "BIG")
+        == "Process bounded UTF8 header"
+    )
+
+    utf16_text = (
+        "      * Function: Process bounded UTF16 header.\n"
+        "       IDENTIFICATION DIVISION.\n" + tail_line * 2000
+    )
+    (tmp_path / "big_utf16.cbl").write_bytes(utf16_text.encode("utf-16"))
+    assert (
+        fp_purpose.purpose(tmp_path, "big_utf16.cbl", "cobol", "BIG")
+        == "Process bounded UTF16 header"
+    )
+
+    ebcdic_cards = [
+        "      * Function: Process bounded EBCDIC header.".ljust(80),
+        "       IDENTIFICATION DIVISION.".ljust(80),
+        *["       01  FILLER PIC X(50).".ljust(80) for _ in range(1200)],
+    ]
+    raw_ebcdic = "".join(ebcdic_cards).encode("cp037")
+    assert len(raw_ebcdic) > fp_purpose._MAX_HEADER_BYTES
+    (tmp_path / "big_ebcdic.cbl").write_bytes(raw_ebcdic)
+    assert (
+        fp_purpose.purpose(tmp_path, "big_ebcdic.cbl", "cobol", "BIG")
+        == "Process bounded EBCDIC header"
+    )
+    assert len(fp_purpose._read_header(tmp_path / "big_ebcdic.cbl").splitlines()) == 820
+
+
+def test_floorplan_cli_default_out_handles_dangling_and_live_symlinks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from lucille.core import workdir
+    from lucille.workspace.floorplan import cli as fp_cli
+
+    # 1. With a valid legacy map and a dangling .lucille/floorplan symlink,
+    #    _default_out falls back to the legacy map and leaves the link untouched.
+    repo1 = tmp_path / "repo_legacy"
+    repo1.mkdir()
+    legacy = repo1 / "floorplan"
+    legacy.mkdir()
+    (legacy / ".gitignore").write_text(f"{workdir.FLOORPLAN_MARK}\n*\n", "utf-8")
+    (repo1 / workdir.DIR).mkdir()
+    dangling1 = repo1 / workdir.DIR / workdir.FLOORPLAN
+    try:
+        dangling1.symlink_to(tmp_path / "missing-target-1")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not permitted here")
+    assert fp_cli._default_out(repo1, "lu floorplan build") == legacy
+    assert dangling1.is_symlink() and not dangling1.exists()
+
+    # 2. Without a legacy map, a dangling (or live) .lucille/floorplan symlink
+    #    is refused cleanly by `lu floorplan build` without writing through it.
+    repo2 = tmp_path / "repo_nolink"
+    repo2.mkdir()
+    (repo2 / workdir.DIR).mkdir()
+    target2 = tmp_path / "outside-target"
+    dangling2 = repo2 / workdir.DIR / workdir.FLOORPLAN
+    dangling2.symlink_to(target2)
+    assert fp_cli.main(["build", str(repo2), "--no-progress"]) == 2
+    assert "symbolic link" in capsys.readouterr().err
+    assert not target2.exists()
+
+    target2.mkdir()
+    assert fp_cli.main(["build", str(repo2), "--no-progress"]) == 2
+    assert "symbolic link" in capsys.readouterr().err
+    assert list(target2.iterdir()) == []

@@ -99,15 +99,26 @@ def _retired(argv: Sequence[str]) -> str | None:
     return None
 
 
+def _is_flag_prefix(flag: str, full: str) -> bool:
+    """Whether *flag* is an argparse-accepted long-option prefix of *full*."""
+    return len(flag) >= 3 and full.startswith(flag)
+
+
 def _wants_json(rest: Sequence[str]) -> bool:
     """Whether *rest* asks for JSON output (``--json``, ``--format json`` or
-    ``--format=json``, in any case), without mistaking a file named ``json``."""
+    ``--format=json``, including argparse-accepted long-option abbreviations),
+    without mistaking a file named ``json``."""
     for i, arg in enumerate(rest):
-        low = arg.lower()
-        if low in ("--json", "--format=json"):
+        if arg == "--":
+            break
+        flag, eq, val = arg.partition("=")
+        low_flag = flag.lower()
+        if not eq and _is_flag_prefix(low_flag, "--json"):
             return True
-        if low == "--format" and i + 1 < len(rest) and rest[i + 1].lower() == "json":
-            return True
+        if _is_flag_prefix(low_flag, "--format"):
+            chosen = val if eq else (rest[i + 1] if i + 1 < len(rest) else "")
+            if chosen.lower() == "json":
+                return True
     return False
 
 

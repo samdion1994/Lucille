@@ -245,7 +245,7 @@ def _scan(
 def _write(out: Path, graph: dict[str, Any]) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
-    if not ignore.exists():
+    if not ignore.exists() and not ignore.is_symlink():
         ignore.write_text(f"{workdir.FLOORPLAN_MARK}\n*\n", "utf-8")
     (out / "graph.json").write_text(
         json.dumps(graph, ensure_ascii=False, separators=(",", ":")), "utf-8"
@@ -331,7 +331,15 @@ def _default_out(repo: Path, prog: str) -> Path:
                 file=sys.stderr,
             )
             return old
-    return workdir.floorplan_dir(repo)
+    out = workdir.floorplan_dir(repo)
+    if out.is_symlink() or (
+        out == workdir.path(repo, workdir.FLOORPLAN) and workdir.path(repo).is_symlink()
+    ):
+        raise ScanDataError(
+            f"refusing to write map through symbolic link {out}; "
+            "remove the link or pass --out"
+        )
+    return out
 
 
 def _checkout_db(repo: Path) -> Path | None:

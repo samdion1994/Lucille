@@ -9,6 +9,7 @@ from lucille.defs import (
     parse_bms,
     parse_csd,
     parse_ddl,
+    parse_definitions,
     parse_mfs,
     parse_mfs_messages,
     parse_psb,
@@ -31,6 +32,17 @@ def test_detect_cobol_and_macro_comments_not_misdetected_as_mfs() -> None:
         == "CSD"
     )
     assert detect_definition_kind("/* FMT block */\nCREATE TABLE T (A INT);\n") == "DDL"
+
+
+def test_detect_mfs_crlf_terminated_fmt_record() -> None:
+    source = "F1       FMT\r\n         DEV   TYPE=(3270,2)\r\n         FMTEND\r\n"
+    assert detect_definition_kind(source) == "MFS"
+    parsed = parse_definitions(source)
+    assert parsed is not None
+    # Label and delimiter restrictions still apply under CRLF.
+    assert detect_definition_kind("-- FMT\r\nCREATE TABLE T (A INT);\r\n") == "DDL"
+    assert detect_definition_kind("01 FMT\r\n") is None
+    assert detect_definition_kind("FOO FMT-BAR\r\n") is None
 
 
 def test_detect_ignores_assembler_comment_lines_for_bms_psb_dbd_csd() -> None:
@@ -137,31 +149,42 @@ def test_ddl_alter_table_add_parenthesized_columns() -> None:
 
 
 # ---------------------------------------------------------------------------
-# D9-D10: IMS MFS device model sizes
+# D9-D10: IMS MFS device model sizes (numeric vs symbolic 3270-An)
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("dev_type", "expected"),
-    [
-        ("3270-A1", (12, 40)),
-        ("3270-A3", (32, 80)),
-        ("3270-A4", (43, 80)),
-        ("3270-A5", (27, 132)),
-    ],
-)
-def test_mfs_messages_3270_model_a_sizes(
-    dev_type: str, expected: tuple[int, int]
-) -> None:
-    src = f"F1       FMT\n         DEV   TYPE={dev_type}\n         FMTEND\n"
-    fmt = parse_mfs_messages(src).format("F1")
-    assert fmt is not None
-    assert (fmt.rows, fmt.columns) == expected
 
 
 @pytest.mark.parametrize(
     ("dev_operand", "expected"),
     [
+        ("TYPE=3270-A1", (12, 80)),
+        ("TYPE=3270-A2", (24, 80)),
+        ("TYPE=3270-A3", (32, 80)),
+        ("TYPE=3270-A4", (43, 80)),
+        ("TYPE=3270-A5", (12, 40)),
+        ("TYPE=3270-A6", (6, 40)),
+        ("TYPE=3270-A7", (27, 132)),
+        ("TYPE=3270-A07", (27, 132)),
+        ("TYPE=3270-A8", (62, 160)),
+        ("TYPE=3270-A9", (24, 80)),
+        ("TYPE=3270-A1,SIZE=(24,80)", (24, 80)),
+    ],
+)
+def test_mfs_3270_symbolic_a_sizes_and_explicit_override(
+    dev_operand: str, expected: tuple[int, int]
+) -> None:
+    src = f"F1       FMT\n         DEV   {dev_operand}\n         FMTEND\n"
+    msg_fmt = parse_mfs_messages(src).format("F1")
+    assert msg_fmt is not None
+    assert (msg_fmt.rows, msg_fmt.columns) == expected
+    mfs_fmt = parse_mfs(src).formats[0]
+    assert (mfs_fmt.rows, mfs_fmt.columns) == expected
+
+
+@pytest.mark.parametrize(
+    ("dev_operand", "expected"),
+    [
+        ("TYPE=(3270,1)", (12, 40)),
+        ("TYPE=(3270,2)", (24, 80)),
         ("TYPE=(3270,3)", (32, 80)),
         ("TYPE=(3270,4)", (43, 80)),
         ("TYPE=(3270,5)", (27, 132)),
@@ -174,6 +197,9 @@ def test_mfs_3270_tuple_models_and_explicit_size(
     src = f"F1       FMT\n         DEV   {dev_operand}\n         FMTEND\n"
     fmt = parse_mfs(src).formats[0]
     assert (fmt.rows, fmt.columns) == expected
+    msg_fmt = parse_mfs_messages(src).format("F1")
+    assert msg_fmt is not None
+    assert (msg_fmt.rows, msg_fmt.columns) == expected
 
 
 # ---------------------------------------------------------------------------
