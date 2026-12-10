@@ -397,6 +397,10 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
             )
             # deleting one generation (G(-2), G.G0001V00) leaves the GDG
             deletes = clears and not _names_generation(dsn)
+            if clears:
+                # `(MOD,UNCATLG)` clears the dataset as DELETE does: a
+                # reader that must run after its writers, never a writer
+                role = "read"
             if role == "read" and not clears:
                 # A sort's SORTOUT, IEBGENER's SYSUT2 coded SHR / OLD load
                 # an existing dataset: a write, whatever DISP says (one it
@@ -1066,13 +1070,19 @@ _INTRDR = re.compile(r"\bINTRDR\b", re.IGNORECASE)
 _INSTREAM_JOB = re.compile(r"^//[A-Z@#$][A-Z0-9@#$]{0,7}\s+JOB\b", re.I | re.M)
 
 
-def submitted_job_texts(job: Job) -> list[str]:
-    """The in-stream jobs *job* writes to the internal reader: the text of
-    each in-stream DD holding a JOB card in a step with a ``SYSOUT=(c,INTRDR)``
-    DD (IEBGENER's SYSUT1 to SYSUT2, most often)."""
-    texts = []
+def submitted_jobs(job: Job) -> list[tuple[int, str]]:
+    """The in-stream jobs *job* writes to the internal reader, as
+    ``(line of the DD statement, text)``: each in-stream DD holding a JOB
+    card in a step with a ``SYSOUT=(c,INTRDR)`` DD (IEBGENER's SYSUT1 to
+    SYSUT2, most often). A step no return code lets run (``COND=(0,LE)``
+    after a step) submits nothing. Pass the exploded job to see a
+    submission made inside a PROC."""
+    from .rc_analysis import always_bypassed_steps
+
+    never = {id(step) for step in always_bypassed_steps(job)}
+    found: list[tuple[int, str]] = []
     for step in iter_execution_steps(job.steps):
-        if not any(
+        if id(step) in never or not any(
             _INTRDR.search(str(dd.parameters.get("SYSOUT") or ""))
             for dd in step.dd_statements
         ):
@@ -1080,32 +1090,54 @@ def submitted_job_texts(job: Job) -> list[str]:
         for dd in step.dd_statements:
             data = dd.inline_data
             if data and _INSTREAM_JOB.search(data):
-                texts.append(data)
-    return texts
+                found.append((dd.line_number, data))
+    return found
 
 
-def _add_submitted_jobs(
-    stream: JobStream, parsed: dict[str, Job], proc_base_path: ProcBasePath
-) -> None:
-    """Parse the jobs each job submits through INTRDR into *parsed*, under
-    ``FILE>JOB``, each remembered in :attr:`JobStream.submitted_by`."""
-    for job_id, job in list(parsed.items()):
-        for text in submitted_job_texts(job):
-            try:
-                child = parse_jcl(
-                    text,
-                    proc_base_path=proc_base_path,
-                    enable_external_procs=proc_base_path is not None,
-                )
-            except (JCLParseError, UnicodeError, ValueError) as exc:
+def submitted_job_texts(job: Job) -> list[str]:
+    """The text of each job :func:`submitted_jobs` finds."""
+    return [text for _line, text in submitted_jobs(job)]
+
+
+def _submitted_children(
+    stream: JobStream,
+    job_id: str,
+    job: Job,
+    proc_base_path: ProcBasePath,
+    includes: JCLLIBMemberLoader,
+) -> list[tuple[str, Job]]:
+    """The jobs *job* submits through INTRDR, keyed ``FILE>JOB`` (a DD
+    holding several jobs is read as a deck), each remembered in
+    :attr:`JobStream.submitted_by`."""
+    from .deck import parse_deck
+
+    children: list[tuple[str, Job]] = []
+    for _line, text in submitted_jobs(job):
+        try:
+            entries = parse_deck(
+                text,
+                proc_base_path=proc_base_path,
+                enable_external_procs=proc_base_path is not None,
+                include_loader=includes,
+            )
+        except (JCLParseError, UnicodeError, ValueError) as exc:
+            stream.warnings[job_id] = (
+                f"submitted job not parsed: {_first_line(str(exc))}"
+            )
+            continue
+        for entry in entries:
+            if entry.job is None:
+                message = entry.errors[0].message if entry.errors else "does not parse"
                 stream.warnings[job_id] = (
-                    f"submitted job not parsed: {_first_line(str(exc))}"
+                    f"submitted job not parsed: {_first_line(message)}"
                 )
                 continue
-            key = f"{job_id}>{(child.name or 'JOB').upper()}"
-            if key not in parsed:
-                parsed[key] = child
-                stream.submitted_by[key] = job_id
+            key = f"{job_id}>{(entry.job.name or 'JOB').upper()}"
+            if key in stream.submitted_by or key in stream.jobs:
+                continue
+            stream.submitted_by[key] = job_id
+            children.append((key, entry.job))
+    return children
 
 
 def _cyclic_jobs(jobs: list[str], producers: dict[str, set[str]]) -> set[str]:
@@ -1222,6 +1254,8 @@ def generic_name_pattern(name: str) -> re.Pattern[str] | None:
     ``**`` any number of qualifiers, ``%`` one character."""
     if "*" not in name and "%" not in name:
         return None
+    if len(name) > _DSN_MAX:
+        return None  # no dataset name is longer: nothing to match, no cost
     parts = []
     for token in re.split(r"(\*\*|\*|%)", name.upper()):
         if token == "**":
@@ -1235,26 +1269,50 @@ def generic_name_pattern(name: str) -> re.Pattern[str] | None:
     return re.compile("".join(parts) + r"\Z")
 
 
+#: The longest dataset name z/OS allows.
+_DSN_MAX = 44
+
+
+def _generic_match(pattern: re.Pattern[str], other: DatasetLineage) -> str | None:
+    """How *pattern* matches *other*: ``"dataset"`` by its lineage name,
+    ``"generation"`` only by a generation's full name a use codes
+    (``G000%V00`` matches ``PROD.HIST.G0001V00``, kept as ``PROD.HIST``),
+    else None."""
+    if len(other.dataset) <= _DSN_MAX and pattern.match(other.dataset):
+        return "dataset"
+    names = {u.dataset.strip().upper() for u in (*other.writers, *other.readers)}
+    if any(len(n) <= _DSN_MAX and pattern.match(n) for n in names):
+        return "generation"
+    return None
+
+
 def _expand_generic_deletes(datasets: dict[str, DatasetLineage]) -> None:
     """A generic ``DELETE PROD.WORK.*`` deletes each dataset the other jobs
     name that matches it: its uses move onto those datasets (the generic
-    name stays only when it matches none)."""
+    name stays only when it matches none). Matched only through one of a
+    GDG's generations, the uses delete that generation, not the GDG, as a
+    named generation's delete does."""
     for key in [k for k in datasets if generic_name_pattern(k) is not None]:
         pattern = generic_name_pattern(key)
         assert pattern is not None
         generic = datasets[key]
         matches = [
-            other
+            (other, how)
             for other in datasets.values()
-            if other is not generic
-            and generic_name_pattern(other.dataset) is None
-            and pattern.match(other.dataset)
+            if other is not generic and generic_name_pattern(other.dataset) is None
+            for how in [_generic_match(pattern, other)]
+            if how is not None
         ]
         if not matches:
             continue
-        for other in matches:
-            other.writers.extend(generic.writers)
-            other.readers.extend(generic.readers)
+        for other, how in matches:
+            uses = (generic.writers, generic.readers)
+            if how == "generation":
+                uses = tuple(
+                    [replace(u, deletes=False) for u in group] for group in uses
+                )
+            other.writers.extend(uses[0])
+            other.readers.extend(uses[1])
         del datasets[key]
 
 
@@ -1623,11 +1681,16 @@ def load_job_stream(
         stream.procedures.remove(job_id)
         stream.includes.append(job_id)
         members.pop(bare_members[job_id], None)
-    _add_submitted_jobs(stream, parsed, proc_base_path)
     member_loader = _MemberLoader({**labels, **members})
-    for job_id, job in parsed.items():
-        stream.jobs[job_id] = (
-            _explode(job, job_id, stream, member_loader) if explode else job
+    pending = list(parsed.items())
+    while pending:
+        job_id, job = pending.pop(0)
+        exploded = _explode(job, job_id, stream, member_loader) if explode else job
+        stream.jobs[job_id] = exploded
+        # submissions are found after explosion: an IEBGENER to INTRDR may
+        # sit in a PROC; a submitted job is exploded (and searched) in turn
+        pending += _submitted_children(
+            stream, job_id, exploded, proc_base_path, includes
         )
     # after explosion: a cataloged PROC's INCLUDE is read only then
     _move_included_members(stream, includes.loaded)

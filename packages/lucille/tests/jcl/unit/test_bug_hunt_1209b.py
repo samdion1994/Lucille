@@ -50,6 +50,12 @@ def test_tso_dss_uncatlg_and_pathdisp_deletes() -> None:
     report = _lineage("03-deletes-outside-dd-idcams")
     edges = _edges(report)
     assert ("B.jcl", "AA_TSO_DUMP.jcl") in edges
+    # each delete on its own dataset: TSO DELETE (S1) and DSS DUMP DELETE (S2)
+    for dataset, step in (("PROD.WORK1", "S1"), ("PROD.WORK2", "S2")):
+        uses = report.datasets[dataset].readers
+        assert any(
+            u.job == "AA_TSO_DUMP.jcl" and u.step == step and u.deletes for u in uses
+        )
     assert ("B.jcl", "AB_UNCAT.jcl") in edges
     assert ("F.jcl", "AB_UNCAT.jcl") in edges
     assert report.run_order.index("B.jcl") < report.run_order.index("E.jcl") or (

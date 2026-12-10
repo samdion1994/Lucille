@@ -124,6 +124,7 @@ from .lineage import (
     load_job_stream,
     scratch_dds,
     submitted_job_texts,
+    submitted_jobs,
 )
 from .lint import (
     INVALID_JCL_CODE,
@@ -255,6 +256,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "split_deck",
     "always_bypassed_steps",
     "submitted_job_texts",
+    "submitted_jobs",
     "DeckJob",
     "DeckError",
     "JOB_CARD",

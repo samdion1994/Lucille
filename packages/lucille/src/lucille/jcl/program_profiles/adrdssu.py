@@ -40,6 +40,7 @@ _COMMANDS = frozenset(
 _RE_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _RE_DATASET = re.compile(r"\b(?:DATASET|DS)\s*\(", re.IGNORECASE)
 _RE_INCLUDE = re.compile(r"\b(?:INCLUDE|INCL)\s*\(([^)]*)\)", re.IGNORECASE)
+_RE_EXCLUDE = re.compile(r"\b(?:EXCLUDE|EXCL)\s*\(([^)]*)\)", re.IGNORECASE)
 
 
 def _blank_comment(match: re.Match[str]) -> str:
@@ -69,8 +70,9 @@ def _statements(text: str) -> list[str]:
     return statements
 
 
-def _include_names(statement: str) -> list[str] | None:
-    """The ``INCLUDE`` names of the statement's ``DATASET(...)`` filter."""
+def _filter_names(statement: str, keyword: re.Pattern[str]) -> list[str] | None:
+    """The names of one keyword (``INCLUDE``, ``EXCLUDE``) of the
+    statement's ``DATASET(...)`` filter."""
     match = _RE_DATASET.search(statement)
     if match is None:
         return None
@@ -78,10 +80,38 @@ def _include_names(statement: str) -> list[str] | None:
     while end < len(statement) and depth:
         depth += {"(": 1, ")": -1}.get(statement[end], 0)
         end += 1
-    include = _RE_INCLUDE.search(statement, match.end(), end)
-    if include is None:
+    found = keyword.search(statement, match.end(), end)
+    if found is None:
         return None
-    return [n for n in re.split(r"[\s,]+", include.group(1)) if n]
+    return [n for n in re.split(r"[\s,]+", found.group(1)) if n]
+
+
+def _include_names(statement: str) -> list[str] | None:
+    """The ``INCLUDE`` names of the statement's ``DATASET(...)`` filter
+    that it really selects: with an ``EXCLUDE``, a generic INCLUDE mask is
+    left out (lineage cannot carry the exclusion, and the whole mask is
+    not deleted) and so is a name an EXCLUDE mask covers."""
+    names = _filter_names(statement, _RE_INCLUDE)
+    excludes = [_mask(n) for n in _filter_names(statement, _RE_EXCLUDE) or ()]
+    if names is None or not excludes:
+        return names
+    return [
+        n
+        for n in names
+        if not _generic(n) and not any(x.fullmatch(n.upper()) for x in excludes)
+    ]
+
+
+def _generic(name: str) -> bool:
+    return "*" in name or "%" in name
+
+
+def _mask(name: str) -> re.Pattern[str]:
+    """A DFSMSdss filter mask as a pattern: ``**`` any qualifiers, ``*``
+    within one, ``%`` one character."""
+    parts = {"**": ".*", "*": "[^.]*", "%": "[^.]"}
+    tokens = re.split(r"(\*\*|\*|%)", name.upper())
+    return re.compile("".join(parts.get(t, re.escape(t)) for t in tokens))
 
 
 def dump_delete_names(step: Step) -> list[str]:

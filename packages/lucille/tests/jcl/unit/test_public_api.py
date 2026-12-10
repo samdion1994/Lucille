@@ -31,6 +31,7 @@ EXPECTED = {
     "SkippedStatement",
     "split_deck",
     "submitted_job_texts",
+    "submitted_jobs",
     "always_bypassed_steps",
     "DeckJob",
     "DeckError",

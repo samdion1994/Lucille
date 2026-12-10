@@ -635,24 +635,31 @@ def _add_submitted(
     except (jcl_api.JCLParseError, ValueError):
         return
     lines = split_source_lines(text)
-    for data in jcl_api.submitted_job_texts(job):
-        start = next(
-            (
-                i
-                for i, line in enumerate(lines)
-                if data.lstrip().startswith(line.strip()) and line.strip()
-            ),
-            0,
-        )
-        try:
-            child = _extract_one_job(data, rel, stem, procs)
-        except (jcl_api.JCLParseError, ValueError):
-            logger.debug("submitted job not read", exc_info=True)
-            continue
-        child.lint = []
-        if stem in child.names and stem not in out.names:
-            child.names.remove(stem)
-        _merge(out, child, start)
+    for dd_line, data in jcl_api.submitted_jobs(job):
+        start = _submitted_start(lines, data, dd_line)
+        # one DD may hold several jobs: each is read on its own
+        for offset, chunk in jcl_api.split_deck(data) or [(0, data)]:
+            try:
+                child = _extract_one_job(chunk, rel, stem, procs)
+            except (jcl_api.JCLParseError, ValueError):
+                logger.debug("submitted job not read", exc_info=True)
+                continue
+            child.lint = []
+            if stem in child.names and stem not in out.names:
+                child.names.remove(stem)
+            _merge(out, child, start + offset)
+
+
+def _submitted_start(lines: list[str], data: str, dd_line: int) -> int:
+    """The 0-based line where the in-stream *data* of the DD statement on
+    line *dd_line* (1-based) starts: the first line from that DD on whose
+    text opens the data, so two DDs submitting the same JOB card each get
+    their own place."""
+    first = next((line.strip() for line in data.splitlines() if line.strip()), "")
+    for index in range(max(dd_line - 1, 0), len(lines)):
+        if first and lines[index].strip() == first:
+            return index
+    return max(dd_line, 0)
 
 
 def _deck_preamble(text: str) -> list[jcl_api.Procedure]:

@@ -790,3 +790,5 @@ Second 2026-12-09 install/CLI bug hunt (tests/scan/test_bug_hunt_1209b_install.p
   not a re-parse.
 
 Second 2026-12-09 bug hunt follow-up: the overview reads `lint_issues` only when the database has the column (an older one still answers `--by risk`); test_scan_audit_fixes stamps with `facts_stamp`.
+
+CodeRabbit on PR 142 (2026-12-09): The scan reads each job of a submitted DD (`split_deck`) and places it at its own DD's lines (`_submitted_start`), so two DDs with the same JOB card keep their own lines.

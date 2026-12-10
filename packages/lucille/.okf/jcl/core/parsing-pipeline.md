@@ -123,3 +123,5 @@ CodeRabbit on PR 140 (2026-12-09): TIME= accepts up to 357912 minutes. Undefined
 CodeRabbit on PR 140, second review (2026-12-09): COND/IF RUN tests accept an exploded `STEP.PROCSTEP.RUN` name (clean when the full name or its first part is clean); OUTFIL operands are read from the raw continued text before literals are blanked (column-72 continuation kept); a kept symbol (`&SYSUID..&MISSING.X`) is replaced before the empty-qualifier check, so it warns instead of erroring.
 
 CodeRabbit on PR 140, third review (2026-12-09): Control statements: a comment card (`*` in column 1) between the cards of a continued statement is skipped without ending the continuation (OUTFIL ... `* remark` ... FNAMES=OUT keeps OUT).
+
+CodeRabbit on PR 142 (2026-12-09): `deck.job_card_lines` gives the JOB card lines outside in-stream data (`split_deck` uses it); `deck_parts_of(text)` splits source already read. ADRDSSU `DUMP ... DELETE` with an EXCLUDE keeps only the exact INCLUDE names no EXCLUDE mask covers. A TSO `DELETE` operand is read quote- and parenthesis-aware, so `('PROD.LIB(M1)' 'PROD.LIB(M2)')` gives both members.

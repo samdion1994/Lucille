@@ -30,9 +30,7 @@ _RE_DSN = re.compile(r"\bDSN\s+SYSTEM\s*\(\s*([A-Z0-9]+)\s*\)", re.IGNORECASE)
 _RE_BIND = re.compile(r"\bBIND\s+(?:PACKAGE|PLAN)\b", re.IGNORECASE)
 
 
-_RE_TSO_DELETE = re.compile(
-    r"^\s*DEL(?:ETE)?\s+(\([^)]*\)|'[^']*'|[A-Z0-9.@#$*%\-]+)", re.IGNORECASE
-)
+_RE_TSO_DELETE = re.compile(r"^\s*DEL(?:ETE)?\s+(?=\S)", re.IGNORECASE)
 
 
 def tso_delete_names(step: Step) -> list[str]:
@@ -45,12 +43,42 @@ def tso_delete_names(step: Step) -> list[str]:
         match = _RE_TSO_DELETE.match(line)
         if match is None:
             continue
-        operand = match.group(1)
-        parts = (
-            re.split(r"[\s,]+", operand[1:-1]) if operand.startswith("(") else [operand]
-        )
-        names.extend(p.strip("'").upper() for p in parts if p.strip("'"))
+        names.extend(_delete_operands(line[match.end() :]))
     return names
+
+
+def _delete_operands(text: str) -> list[str]:
+    """The names of a TSO DELETE operand: one name or a parenthesized list,
+    each quoted or not, a member in parentheses kept whole
+    (``('PROD.LIB(M1)' 'PROD.LIB(M2)')``)."""
+    text = text.strip()
+    listed = text.startswith("(")
+    names: list[str] = []
+    current, depth, quote = "", 0, False
+    for char in text[1:] if listed else text:
+        if quote:
+            quote = char != "'"
+            current += char
+        elif char == "'":
+            quote = True
+            current += char
+        elif char == "(":
+            depth += 1
+            current += char
+        elif char == ")" and depth:
+            depth -= 1
+            current += char
+        elif char == ")" or (char in " ,\t" and not depth):
+            if current:
+                names.append(current)
+                current = ""
+            if char == ")" or not listed:
+                break
+        else:
+            current += char
+    if current and not quote:
+        names.append(current)
+    return [n.strip("'").upper() for n in names if n.strip("'")]
 
 
 class IKJEFT01Profile(ProgramProfile):

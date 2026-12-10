@@ -193,3 +193,5 @@ CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests a
 
 Second 2026-12-09 bug hunt: tests/jcl/unit/test_bug_hunt_1209b.py scans through `lucille.scan.api.scan_repository`
 (the public module), not `lucille.scan.runner`.
+
+CodeRabbit on PR 142 (2026-12-09): `tests/jcl/unit/test_bug_hunt_1209b_review.py` covers the JCL review points; the 03 fixture's TSO and DSS deletes now name different datasets, each asserted.

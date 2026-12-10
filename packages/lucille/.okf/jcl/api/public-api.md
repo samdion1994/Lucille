@@ -162,3 +162,5 @@ CodeRabbit on PR 140, second review (2026-12-09): `JobStream.deck_jobs` maps eac
 CodeRabbit on PR 140, third review (2026-12-09): Lineage keys deck jobs by the upper-case JOB name, as `deck_parts` does (the job keeps its name as coded), and records `JobStream.deck_preambles` (key -> preamble PROC names given to that job).
 
 Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): `_cyclic_jobs` runs Tarjan's walk through the `_Tarjan` helper class.
+
+CodeRabbit on PR 142 (2026-12-09): `submitted_jobs(job)` gives `(DD line, text)` of each INTRDR submission (`submitted_job_texts` its texts); a step that can never run submits nothing. `load_job_stream` finds submissions after explosion (one inside a PROC counts), reads a submitted DD as a deck with the directory's INCLUDE loader, and explodes each child in turn. Generic deletes match a generation's full name too (`G000%V00`), as a generation delete (no GDG delete edges); names over 44 characters are not patterns. `DISP=(MOD,UNCATLG)` is a deleting reader, not a writer.

@@ -110,6 +110,7 @@ from .sql_detector import detect_sql_in_job
 from .utils import (
     glob_pattern_error,
     is_positional_key,
+    proc_base_paths,
     read_source,
     split_source_lines,
 )
@@ -767,7 +768,9 @@ def _merged_stream(paths: list[Path], args: argparse.Namespace) -> JobStream:
         # every folder's jobs, after --proc-path.
         discovery = _discovery(args)
         others = [str(p) for p in paths if p != folder]
-        discovery["proc_base_path"] = [*(args.proc_path or []), *others] or None
+        # --proc-path, else the configured default (JCL_PROCLIB_PATH), first
+        base = [str(p) for p in proc_base_paths(args.proc_path or None)]
+        discovery["proc_base_path"] = [*base, *others] or None
         stream = load_job_stream(folder, **discovery)
         prefix = folder.as_posix().rstrip("/") + "/"
         merged.jobs.update({prefix + k: v for k, v in stream.jobs.items()})
@@ -775,6 +778,13 @@ def _merged_stream(paths: list[Path], args: argparse.Namespace) -> JobStream:
         merged.errors.update({prefix + k: v for k, v in stream.errors.items()})
         merged.warnings.update({prefix + k: v for k, v in stream.warnings.items()})
         merged.includes += [prefix + k for k in stream.includes]
+        # a submitted job's parent, so its edge and run order survive
+        merged.submitted_by.update(
+            {prefix + k: prefix + v for k, v in stream.submitted_by.items()}
+        )
+        merged.deck_jobs.update(
+            {prefix + k: prefix + v for k, v in stream.deck_jobs.items()}
+        )
     return merged
 
 
