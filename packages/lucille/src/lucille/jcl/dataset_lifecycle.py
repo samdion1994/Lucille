@@ -525,7 +525,8 @@ def _library_key(dsn: str) -> str:
     number = int(generation.group("number"))
     if number == 0:
         return f"{base}(0)"
-    return f"{base}({generation.group('sign')}{number})"
+    sign = generation.group("sign") or "+"
+    return f"{base}({sign}{number})"
 
 
 def _group_by_library(nodes: list[_Node], counts: dict[str, int]) -> list[_Node]:

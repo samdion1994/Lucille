@@ -167,8 +167,11 @@ def _insert_recursive_clause(match: re.Match[str]) -> str:
 
 
 def _next_code_line(lines: list[str], start: int) -> tuple[int, str] | None:
-    for after in range(start, min(start + 3, len(lines))):
-        following = lines[after].split("*>", 1)[0]
+    for after in range(start, len(lines)):
+        line = lines[after]
+        if is_fixed_comment_line(line) and not sequence_area(line).strip():
+            continue
+        following = line.split("*>", 1)[0]
         if following.strip():
             return after, following
     return None
@@ -215,6 +218,8 @@ def mark_recursive(lines: list[str]) -> list[str]:
     is left as it is."""
     result = list(lines)
     for index, line in enumerate(lines):
+        if is_fixed_comment_line(line) and not sequence_area(line).strip():
+            continue
         code = line.split("*>", 1)[0]
         if "PROGRAM-ID" not in code.upper():
             continue

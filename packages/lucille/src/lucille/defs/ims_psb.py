@@ -282,7 +282,12 @@ class _PsbBuilder:
     def senfld(self, stmt: AsmStatement) -> None:
         name = first_name(stmt.keyword("NAME"))
         if self.senseg_ is None or not name:
-            self.warn(stmt, f"{stmt.operation} outside a SENSEG")
+            message = (
+                f"{stmt.operation} outside a SENSEG"
+                if self.senseg_ is None
+                else f"{stmt.operation} without NAME="
+            )
+            self.warn(stmt, message)
             return
         repl = stmt.text("REPL") or stmt.text("REPLACE")
         self.senseg_.fields.append(
@@ -298,7 +303,12 @@ class _PsbBuilder:
     def virfld(self, stmt: AsmStatement) -> None:
         name = first_name(stmt.keyword("NAME"))
         if self.senseg_ is None or not name:
-            self.warn(stmt, f"{stmt.operation} outside a SENSEG")
+            message = (
+                f"{stmt.operation} outside a SENSEG"
+                if self.senseg_ is None
+                else f"{stmt.operation} without NAME="
+            )
+            self.warn(stmt, message)
             return
         self.senseg_.virtual_fields.append(
             VirtualField(

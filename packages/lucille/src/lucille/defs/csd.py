@@ -361,6 +361,35 @@ class _Words:
         self.word, self.value = [], None
 
 
+def _scan_record(record: str, line_no: int, words: _Words) -> None:
+    """Scan one DFHCSDUP record into *words*."""
+    position = 0
+    while position < len(record):
+        if words.value is not None:
+            end = words.value.feed(record, position)
+            if end < 0:
+                break
+            words.close_value(words.value)
+            position = end
+            continue
+        char = record[position]
+        position += 1
+        if char == "(" and words.open_value():
+            continue
+        if char.isspace():
+            words.end_word()
+        elif char == ",":
+            words.end_word()
+            words.flush()
+        else:
+            words.add(char, line_no)
+    if words.value is not None:
+        # The value goes on in the next record; _clean_value collapses the gap.
+        words.value.chars.append(" ")
+    else:
+        words.end_word()
+
+
 def _tokens(source: str, warnings: list[dict[str, Any]] | None = None) -> list[_Token]:
     """Words of a DFHCSDUP deck, each with its parenthesised value (if any).
     A value still open at the end of the deck is kept, with a warning in
@@ -372,31 +401,9 @@ def _tokens(source: str, warnings: list[dict[str, Any]] | None = None) -> list[_
         record, _ = strip_sequence_field(raw, deck)
         if words.value is None and record.lstrip().startswith("*"):
             continue
-        position = 0
-        while position < len(record):
-            if words.value is not None:
-                end = words.value.feed(record, position)
-                if end < 0:
-                    break
-                words.close_value(words.value)
-                position = end
-                continue
-            char = record[position]
-            position += 1
-            if char == "(" and words.open_value():
-                continue
-            if char.isspace():
-                words.end_word()
-            elif char == ",":
-                words.end_word()
-                words.flush()
-            else:
-                words.add(char, line_no)
-        if words.value is not None:
-            # The value goes on in the next record; _clean_value collapses the gap.
-            words.value.chars.append(" ")
-        else:
-            words.end_word()
+        if deck and len(record) == 72 and record[71] == "*":
+            record = record[:71]
+        _scan_record(record, line_no, words)
     words.flush()
     if words.value is not None:
         name = "".join(words.word).upper()

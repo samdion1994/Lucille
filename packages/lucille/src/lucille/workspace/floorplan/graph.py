@@ -348,10 +348,18 @@ def unique_id(base: str, taken: set[str]) -> str:
 
 
 def _count_lines(root: Path, path: str) -> int:
+    from lucille.core.source_io import decode_source, detect_encoding, is_ebcdic_codec
+
     try:
-        return (root / path).read_bytes().count(b"\n")
+        data = (root / path).read_bytes()
     except OSError:
         return 0
+    if not data:
+        return 0
+    encoding = detect_encoding(data)
+    if encoding == "utf-16" or is_ebcdic_codec(encoding):
+        return len(decode_source(data, encoding=encoding).splitlines())
+    return data.count(b"\n")
 
 
 def _outside_part(link: ScanLink) -> tuple[str, str] | None:
@@ -1177,13 +1185,15 @@ def _sql_byte_len(data_type: str) -> int:
 
 
 def _read_def_text(root: Path | None, rel: str) -> str:
+    from lucille.core.source_io import read_source
+
     if root is None:
         return ""
     path = root / rel
     if not path.is_file():
         return ""
     try:
-        return path.read_text("utf-8", errors="replace")
+        return read_source(path)
     except OSError:
         return ""
 

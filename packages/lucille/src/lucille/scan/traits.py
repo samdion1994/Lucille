@@ -162,7 +162,10 @@ _STARTUP = (
     ("eibcalen", re.compile(r"\b(?:IF|WHEN|EVALUATE)\b[^\n]*\bEIBCALEN\b")),
     ("commarea", re.compile(r"\b(?:IF|WHEN)\b[^\n]*\bDFHCOMMAREA\b")),
     ("receive", re.compile(r"\bEXEC\s+CICS\s+RECEIVE\b")),
-    ("return_transid", re.compile(r"\bEXEC\s+CICS\s+RETURN\b[^.]*?\bTRANSID\b")),
+    (
+        "return_transid",
+        re.compile(r"\bEXEC\s+CICS\s+RETURN\b(?:(?!\bEND-EXEC\b)[^.])*?\bTRANSID\b"),
+    ),
 )
 _ENTRY = re.compile(r"\bENTRY\s+['\"]([A-Z0-9@#$-]{1,30})['\"]")
 _PROCEDURE = re.compile(r"\bPROCEDURE\s+DIVISION\b[^.]*\.")
@@ -186,7 +189,9 @@ def _code_lines(text: str) -> tuple[list[str], bool]:
     for raw in split_source_lines(text):
         if len(raw) > 6 and raw[6] in "*/":
             continue
-        lines.append(raw[7:72].rstrip().upper() if len(raw) > 7 else "")
+        lines.append(
+            raw[7:72].split("*>", 1)[0].rstrip().upper() if len(raw) > 7 else ""
+        )
     return lines, False
 
 

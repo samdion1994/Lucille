@@ -66,7 +66,7 @@ _EPLOC_KEYWORD = "EPLOC="
 
 #: ``EXEC CICS`` commands whose ``PROGRAM(...)`` names a program that runs.
 _CICS_PROGRAM_VERBS = frozenset({"LINK", "XCTL", "LOAD"})
-_CICS_PROGRAM_RE = re.compile(r"\bPROGRAM\s*\(\s*([^)]*?)\s*\)", re.IGNORECASE)
+_CICS_PROGRAM_HEAD_RE = re.compile(r"\bPROGRAM\s*\(", re.IGNORECASE)
 _COPY_DIRECTIVE = "COPY"
 # EXEC SQL INCLUDE member (optionally quoted): the member is a copybook.
 _SQL_INCLUDE_RE = re.compile(
@@ -330,12 +330,14 @@ class DependencyExtractor:
         verb = words[1].split("(")[0]
         if verb not in _CICS_PROGRAM_VERBS:
             return None
-        match = _CICS_PROGRAM_RE.search(operands)
-        if match is None:
+        expr = _extract_cics_program_arg(operands)
+        if expr is None:
             return None
-        expr = match.group(1).strip()
         if len(expr) >= 2 and expr[0] == expr[-1] and expr[0] in "'\"":
             target, resolved_from = expr[1:-1].strip(), None
+        elif expr.startswith("="):
+            target = self._extract_char_constant(expr[1:]) or ""
+            resolved_from = None
         else:
             target = symbol_table.get(expr.upper(), "")
             resolved_from = expr.upper()
@@ -462,12 +464,43 @@ def _is_list_form(operands: str) -> bool:
     )
 
 
+def _extract_cics_program_arg(operands: str) -> str | None:
+    """Return the trimmed argument inside ``PROGRAM(...)``, handling nested parens."""
+    match = _CICS_PROGRAM_HEAD_RE.search(operands)
+    if match is None:
+        return None
+    start = match.end()
+    depth = 1
+    in_quotes = False
+    i = start
+    while i < len(operands):
+        ch = operands[i]
+        if ch == "'":
+            if in_quotes and i + 1 < len(operands) and operands[i + 1] == "'":
+                i += 2
+                continue
+            in_quotes = not in_quotes
+        elif not in_quotes:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return operands[start:i].strip()
+        i += 1
+    return None
+
+
 def _split_operands(operands: str) -> list[str]:
     """Split an operand list at commas outside parentheses and quotes.
 
     ``SF=(E,LINKLST)`` stays one operand. An apostrophe that is a data
-    attribute reference (``L'X``) opens no literal.
+    attribute reference (``L'X``) opens no literal. Empty positional slots
+    (such as the omitted entry point in ``CALL ,PARM1,MF=(E,LIST)``) are
+    preserved as empty strings so later operands are not misread as position 0.
     """
+    if not operands.strip():
+        return []
     parts: list[str] = []
     depth = 0
     in_quotes = False
@@ -495,7 +528,7 @@ def _split_operands(operands: str) -> list[str]:
         current.append(ch)
         i += 1
     parts.append("".join(current).strip())
-    return [part for part in parts if part]
+    return parts
 
 
 __all__ = ["DependencyExtractor"]

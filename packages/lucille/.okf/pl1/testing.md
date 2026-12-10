@@ -98,3 +98,5 @@ CodeRabbit on PR 140 (2026-12-09): tests/pl1/test_bug_hunt_1209.py normalizes wh
 CodeRabbit on PR 142 (2026-12-09): tests/pl1/test_bug_hunt_1209b_review.py covers the preprocessor review points.
 
 CodeRabbit round 3 on PR 142 (2026-12-10): tests/pl1/test_bug_hunt_1209b_review.py adds the double-quote split and saved-substitution cases.
+
+2026-12-10 (bug hunt): `tests/pl1/test_bug_hunt_1210_pl1.py` (25 tests) covers preprocessor comment-in-string cleaning, `%ELSE %IF` / nested `%IF` chains, `%IF ... %THEN %END`, iterative comment skipping, `%DO`/`%SELECT`/`%PROC` nesting inside untaken `%IF`, factored `%DCL`, function-reference nesting under `ELSE`/`WHEN`/`OTHERWISE`, phantom function-reference filtering (`%INCLUDE`, `FETCH`, `RELEASE`, `END`, `.`/`->`, `PACKAGE EXPORTS`, entry-variable assignment), `%SELECT` in `%PROC`, and `_literal_suffix` adjacency.

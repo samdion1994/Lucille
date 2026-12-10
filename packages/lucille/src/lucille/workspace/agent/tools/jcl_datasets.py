@@ -233,10 +233,10 @@ def _db2_utility_uses(
     program, how = runs
     path, cards = _control_dd(step, "SYSIN", members, jfile)
     statements = _sql_statements(cards)
-    unload_sql = program == "DSNTIAUL" and "SQL" in (
-        " ".join(c for _, c in _control_dd(step, "SYSTSIN", members, jfile)[1])
-        + " "
-        + (step.parm or "").upper()
+    systsin = " ".join(c for _, c in _control_dd(step, "SYSTSIN", members, jfile)[1])
+    unload_sql = program == "DSNTIAUL" and bool(
+        re.search(r"\bPARMS?\s*\([^)]*\bSQL\b", systsin)
+        or re.search(r"\bSQL\b", (step.parm or "").upper())
     )
     sysrec = {
         (dd.name or "").upper(): dd.dataset

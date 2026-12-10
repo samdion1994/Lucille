@@ -264,12 +264,16 @@ def _lanes(
     """Per program path its lane, and per lane the programs that start work."""
     kinds = facts.kinds
     programs = {p for p, k in kinds.items() if k == "program"}
+    callees = facts.callees()
     batch_run = {p for steps in facts.runs.values() for p in steps}
+    batch_closure = set(_closure(sorted(batch_run), callees))
     cics = {r["f"] for r in graph.get("routes", []) if r.get("f") in programs}
     cics |= {
         f["p"]
         for f in graph.get("files", [])
-        if str(f.get("n", "")).startswith("area.") and f["p"] in programs
+        if str(f.get("n", "")).startswith("area.")
+        and f["p"] in programs
+        and f["p"] not in batch_closure
     }
     ev = facts.evidence
     cics |= {p for p in programs if "cics" in ev.get(p, ()) and p not in batch_run}
@@ -280,7 +284,6 @@ def _lanes(
     }
     roots = {"cics": cics, "ims": ims, "batch": batch_run}
     lane_of: dict[str, str] = {}
-    callees = facts.callees()
     for lane in ("cics", "ims", "batch"):
         for p in _closure(sorted(roots[lane]), callees):
             lane_of.setdefault(p, lane)

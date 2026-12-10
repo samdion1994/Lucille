@@ -137,24 +137,44 @@ class SsaError(ValueError):
         self.status = status
 
 
+def _zoned_number(data: bytes) -> Decimal | None:
+    text = data.decode("latin-1").strip()
+    if not text:
+        return None
+    negative = False
+    if text[0] in "+-":
+        negative = text[0] == "-"
+        text = text[1:]
+    elif text[-1] in "+-":
+        negative = text[-1] == "-"
+        text = text[:-1]
+    if not text or (len(text) > 1 and not text[:-1].isdigit()):
+        return None
+    last = text[-1]
+    if last.isdigit():
+        digit = last
+    else:
+        mapped = _overpunch_digit(last)
+        if mapped is None:
+            return None
+        digit = mapped
+        negative = negative or last in "}JKLMNOPQRpqrstuvwxy"
+    value = Decimal(text[:-1] + digit)
+    return -value if negative else value
+
+
 def _number(data: bytes, kind: str) -> Decimal | None:
     """A numeric field's value, None when its bytes are not that type."""
     try:
         if kind == "P":
+            if not data:
+                return None
             digits = data.hex()
             sign = digits[-1].upper()
             value = Decimal(digits[:-1] or "0")
             return -value if sign in ("B", "D") else value
         if kind == "Z":
-            text = data.decode("latin-1")
-            last = text[-1:]
-            negative = last in "}JKLMNOPQR" or last in "pqrstuvwxy" or "-" in text
-            body = text.strip().lstrip("+-")
-            digits = "".join(c if c.isdigit() else "" for c in body[:-1]) + (
-                last if last.isdigit() else _overpunch_digit(last)
-            )
-            value = Decimal(digits or "0")
-            return -value if negative else value
+            return _zoned_number(data)
         if kind in ("F", "H"):
             return Decimal(int.from_bytes(data, "big", signed=True))
     except (InvalidOperation, ValueError):
@@ -162,11 +182,11 @@ def _number(data: bytes, kind: str) -> Decimal | None:
     return None
 
 
-def _overpunch_digit(char: str) -> str:
+def _overpunch_digit(char: str) -> str | None:
     for digits in ("{ABCDEFGHI", "}JKLMNOPQR", "pqrstuvwxy"):
         if char in digits:
             return str(digits.index(char))
-    return "0"
+    return None
 
 
 def _compare(left: bytes, right: bytes, kind: str) -> int:
@@ -542,22 +562,18 @@ class DliPcb:
 
     def _qualifies(self, node: DliSegment, ssa: Ssa) -> bool:
         kind = self.database.types[node.type]
-        result: bool | None = None
-        joiner = ""
+        group_holds = True
         for item in ssa.qualifications:
             offset, length, field_type = kind.fields[item.field]
             order = _compare(
                 bytes(node.data[offset : offset + length]), item.value, field_type
             )
-            holds = _holds(item.operator, order)
-            if result is None:
-                result = holds
-            elif joiner == "AND":
-                result = result and holds
-            else:
-                result = result or holds
-            joiner = item.connector
-        return bool(result)
+            group_holds = group_holds and _holds(item.operator, order)
+            if item.connector == "OR":
+                if group_holds:
+                    return True
+                group_holds = True
+        return bool(ssa.qualifications) and group_holds
 
     def _candidates(self, function: str) -> Iterator[DliSegment] | None:
         """The segments a get call looks through, in order (None: GP)."""

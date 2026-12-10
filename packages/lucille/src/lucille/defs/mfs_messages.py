@@ -272,8 +272,8 @@ def _device_size(stmt: AsmStatement) -> tuple[str, tuple[int, int]]:
         if rows and cols:
             size = (rows, cols)
     match = re.match(r"3270-A(\d+)$", items[0]) if items else None
-    if size is None and match is None:
-        size = DEFAULT_MFS_SIZE
+    if size is None and match is not None:
+        size = _MODEL_SIZES.get(match.group(1))
     return device, size or DEFAULT_MFS_SIZE
 
 

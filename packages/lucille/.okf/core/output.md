@@ -31,14 +31,16 @@ properties)` and `SarifNotification(message, level, file)` records.
   description is a string (the `shortDescription`) or a
   `SarifRule(short_description, name=None, full_description=None)`, which
   adds the rule's `name` and `fullDescription`.
-- A result needs a file and a line for a location. With
+- A result needs a file and a positive line (`> 0`) for a region (and
+  `startColumn` is emitted only when `column > 0`). With
   `file_locations=True` (jcl uses it; cobol does not) a result with a file
-  but no line points at the whole file (`artifactLocation` only, no
+  but no positive line points at the whole file (`artifactLocation` only, no
   `region`). A result with no file never has one.
 - A file under *base* (default: the working directory) gets a relative URI
   against `%SRCROOT%`; a file elsewhere gets a `file:` URI. A relative file
   is taken from the working directory, not from *base*. Both the file and
-  *base* are resolved, so symlinks on either side still match. Both forms
+  *base* are resolved, so symlinks on either side still match (a symlink loop
+  falls back to `os.path.abspath`). Both forms
   are percent-encoded URI references: a relative path is `urllib.parse.quote`d
   (`/` kept), so `#`, `%` and spaces cannot break it (#76).
 - The `%SRCROOT%` URI ends in exactly one `/`, a filesystem root included.

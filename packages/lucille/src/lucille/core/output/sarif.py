@@ -18,6 +18,7 @@ by a :class:`SarifRule`, which can add a ``name`` and a ``fullDescription``.
 
 from __future__ import annotations
 
+import os
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -98,7 +99,11 @@ def _notification_level(level: str) -> str:
 
 
 def _artifact(file: str, base: Path) -> dict[str, Any]:
-    absolute = Path(file).resolve()
+    try:
+        absolute = Path(file).resolve()
+    except (OSError, RuntimeError):
+        # Python 3.11 / 3.12 raise RuntimeError on a symlink loop.
+        absolute = Path(os.path.abspath(file))
     try:
         relative = absolute.relative_to(base)
     except ValueError:
@@ -137,9 +142,9 @@ def _result(
         "level": _level(result.severity),
         "message": {"text": result.message},
     }
-    if result.file and result.line:
+    if result.file and result.line is not None and result.line > 0:
         region: dict[str, Any] = {"startLine": int(result.line)}
-        if result.column:
+        if result.column is not None and result.column > 0:
             region["startColumn"] = int(result.column)
         entry["locations"] = [
             {

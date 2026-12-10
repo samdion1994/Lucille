@@ -841,16 +841,18 @@ class Job:
         self.set_statements[symbol] = value
 
     def get_step(self, name: str) -> Step | None:
-        """Find step by name"""
+        """Find step by name (case-insensitive)."""
+        target = name.upper()
         for step in iter_execution_steps(self.steps):
-            if step.name == name:
+            if step.name and step.name.upper() == target:
                 return step
         return None
 
     def get_procedure(self, name: str) -> Procedure | None:
-        """Find procedure by name"""
+        """Find procedure by name (case-insensitive)."""
+        target = name.upper()
         for proc in self.procedures:
-            if proc.name == name:
+            if proc.name.upper() == target:
                 return proc
         return None
 

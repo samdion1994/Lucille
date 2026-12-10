@@ -323,7 +323,7 @@ def demote_reach_checks(cut_text: str, failed_lines: set[int]) -> str | None:
     A hand-written VERIFY is never touched."""
 
     newline = "\r\n" if "\r\n" in cut_text else "\n"
-    lines = cut_text.split(newline)
+    lines = split_source_lines(cut_text)
     changed = False
     for number in sorted(failed_lines):
         if not (1 <= number <= len(lines)):
@@ -342,7 +342,10 @@ def demote_reach_checks(cut_text: str, failed_lines: set[int]) -> str | None:
             f"--record-expectations demoted the failed check: {check})"
         )
         changed = True
-    return newline.join(lines) if changed else None
+    if not changed:
+        return None
+    result = newline.join(lines)
+    return result + newline if cut_text.endswith(("\n", "\r")) else result
 
 
 def rewrite_cut_text(

@@ -322,9 +322,27 @@ _SET_HOST_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _VALUES_INTO_RE = re.compile(
-    r"^VALUES\s*\(?(?P<expr>.+?)\)?\s+INTO\s*(?P<into>:.+)$",
+    r"^VALUES(?:\s+|\s*(?=\())(?P<expr>.+?)\s+INTO\s*(?P<into>:.+)$",
     re.IGNORECASE | re.DOTALL,
 )
+
+
+def _strip_outer_parens(expr: str) -> str:
+    """Strip one enclosing `(...)` pair when `expr[0]` matches `expr[-1]`."""
+    text = expr.strip()
+    if not (text.startswith("(") and text.endswith(")")):
+        return text
+    depth = 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[1:-1].strip() if idx == len(text) - 1 else text
+    return text
+
+
 _FETCH_FIRST_RE = re.compile(
     r"\bFETCH\s+FIRST\s+(?:(?P<n>\d+)\s+)?ROWS?\s+ONLY\b", re.IGNORECASE
 )
@@ -696,9 +714,8 @@ def translate_db2_sql(
             out_vars=_parse_into_targets(m.group("into")),
         )
     if (m := _VALUES_INTO_RE.match(shape)) is not None:
-        sql, in_vars = _rewrite_db2_idioms(
-            f"SELECT {text(m.group('expr'))}", schema_map
-        )
+        expr = _strip_outer_parens(m.group("expr"))
+        sql, in_vars = _rewrite_db2_idioms(f"SELECT {text(expr)}", schema_map)
         return TranslatedSql(
             kind="SELECT_INTO",
             sql=sql,
@@ -1468,7 +1485,7 @@ class Db2SqliteEngine:
 
     def seed_csv(self, table: str, csv_path: Path) -> int:
         """Seed *table* from a CSV file whose header row names the columns."""
-        with csv_path.open("r", encoding="utf-8", newline="") as handle:
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             rows = [
                 {k: (None if v == "" else v) for k, v in row.items() if k is not None}
@@ -1657,9 +1674,13 @@ SHAPES_FIELD = "__SHAPES"
 _NUMERIC_MARK = "#N"
 
 
+_SQLITE_INT64_MIN = -(2**63)
+_SQLITE_INT64_MAX = 2**63 - 1
+
+
 def _host_value(name: str, value: str) -> tuple[str, Any]:
     """A request field as the engine binds it: one marked numeric becomes a
-    number (a whole one an integer, so 18 digits stay exact)."""
+    number (a whole one an integer when it fits 64 bits, so 18 digits stay exact)."""
     if not name.endswith(_NUMERIC_MARK):
         return name, value
     name = name[: -len(_NUMERIC_MARK)]
@@ -1667,7 +1688,10 @@ def _host_value(name: str, value: str) -> tuple[str, Any]:
     whole, _, fraction = text.partition(".")
     try:
         if not fraction.strip("0"):
-            return name, int(whole or "0")
+            num = 0 if whole in ("", "+", "-") else int(whole)
+            if _SQLITE_INT64_MIN <= num <= _SQLITE_INT64_MAX:
+                return name, num
+            return name, float(text)
         return name, float(text)
     except ValueError:
         return name, value

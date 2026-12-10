@@ -69,11 +69,16 @@ def terminate_program_id(lines: list[str]) -> list[str]:
     word on one line, nothing else after them)."""
     for index, line in enumerate(lines):
         words = _code_words(line)
-        if not words or not words[0].upper().startswith("PROGRAM-ID"):
+        if not words:
+            continue
+        head = words[0].upper()
+        if head != "PROGRAM-ID" and not head.startswith("PROGRAM-ID."):
             continue
         rest = words[0][len("PROGRAM-ID") :].lstrip(".")
         name_index = index
         tail = ([rest] if rest else []) + words[1:]
+        if tail and tail[0] == ".":
+            tail = tail[1:]
         if not tail:
             name_index = next(
                 (i for i in range(index + 1, len(lines)) if _code_words(lines[i])),

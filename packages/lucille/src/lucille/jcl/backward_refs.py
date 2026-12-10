@@ -57,9 +57,15 @@ def _scope_of(step_name: str) -> str:
 
 def _step_targets(path: str, scope: str) -> list[str]:
     """The step names ``*.`` + *path* + ``.DD`` may mean, in the order they are
-    tried: with a *scope* (the reference sits in a step of that PROC call)
-    the step of that call first, then the step named *path* exactly."""
-    return [f"{scope}.{path}", path] if scope else [path]
+    tried: innermost enclosing PROC call scope first, walking outward through
+    ancestor PROC calls, then the step named *path* exactly."""
+    targets: list[str] = []
+    current = scope
+    while current:
+        targets.append(f"{current}.{path}")
+        current = current.rpartition(".")[0]
+    targets.append(path)
+    return targets
 
 
 def _dd_dataset(
@@ -136,7 +142,10 @@ def resolve_backward_reference(
             f"earlier holds step {step.name!r} itself; pass only the steps "
             "that run before it"
         )
-    parts = ref.strip().upper().split(".")[1:]
+    raw_parts = ref.strip().upper().split(".")
+    if raw_parts[0] != "*":
+        return None
+    parts = raw_parts[1:]
     if len(parts) < 2 or not all(parts):
         return None
     link = _step_dd(parts, earlier, _scope(step))

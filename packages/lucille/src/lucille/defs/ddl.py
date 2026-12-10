@@ -753,7 +753,8 @@ class _DdlBuilder:
         name = cursor.qualified_name()
         table_name = cursor.qualified_name() if cursor.accept("ON") else None
         columns = _column_names(cursor.paren_group())
-        clustered = any(t.upper == "CLUSTER" for t in cursor.tokens[cursor.index :])
+        tail = cursor.tokens[cursor.index :]
+        clustered = _is_clustered(tail)
         index = {
             "name": name,
             "table": table_name,
@@ -800,6 +801,22 @@ class _DdlBuilder:
             remainder.append(tok)
         return remainder
 
+    def _apply_alter_add(
+        self, table: DdlTable, remainder: list[_Tok], explicit_column: bool
+    ) -> None:
+        if (
+            not explicit_column
+            and len(remainder) >= 2
+            and remainder[0].text == "("
+            and remainder[-1].text == ")"
+        ):
+            for part in _split_commas(remainder[1:-1]):
+                self.table_element(table, part)
+            return
+        if not explicit_column and _is_non_column_alter_add(remainder):
+            return
+        self.table_element(table, remainder)
+
     def alter_table(self, cursor: _Cursor, line: int) -> None:
         name = cursor.qualified_name()
         table = self.result.table(name) if name else None
@@ -813,15 +830,16 @@ class _DdlBuilder:
             explicit_column = cursor.accept("COLUMN")
             remainder = self._collect_alter_add_clause(cursor)
             if remainder:
-                if not explicit_column and _is_non_column_alter_add(remainder):
-                    continue
-                self.table_element(table, remainder)
+                self._apply_alter_add(table, remainder, explicit_column)
 
     def comment(self, cursor: _Cursor, attr: str) -> None:
         target_kind = cursor.peek_upper()
         if target_kind in ("TABLE", "COLUMN", "ALIAS", "INDEX", "VIEW"):
             cursor.next()
             name = cursor.qualified_name() or ""
+            if target_kind == "TABLE" and cursor.peek_upper() == "(":
+                self._column_comments(name, cursor, attr)
+                return
             text = self.is_text(cursor)
             if target_kind == "COLUMN":
                 table_name, _, column_name = name.rpartition(".")
@@ -833,13 +851,17 @@ class _DdlBuilder:
             return
         # COMMENT ON tbl (col IS 'x', col2 IS 'y')
         name = cursor.qualified_name() or ""
+        self._column_comments(name, cursor, attr)
+
+    def _column_comments(self, table_name: str, cursor: _Cursor, attr: str) -> None:
         for part in _split_commas(cursor.paren_group()):
             sub = _Cursor(part)
             column_name = sub.qualified_name() or ""
-            self.set_column_text(name, column_name, attr, self.is_text(sub))
+            self.set_column_text(table_name, column_name, attr, self.is_text(sub))
 
     @staticmethod
     def is_text(cursor: _Cursor) -> str | None:
+        cursor.accept("TEXT")
         cursor.accept("IS")
         tok = cursor.next()
         return _string_text(tok) if tok and tok.kind == "string" else None
@@ -916,6 +938,14 @@ _FROM_STOP = frozenset(
 _JOIN_WORDS = frozenset({"JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS"})
 
 
+def _is_clustered(tokens: list[_Tok]) -> bool:
+    """True when *tokens* contain ``CLUSTER`` without a preceding ``NOT``."""
+    return any(
+        tok.upper == "CLUSTER" and (i == 0 or tokens[i - 1].upper != "NOT")
+        for i, tok in enumerate(tokens)
+    )
+
+
 def _from_tables(tokens: list[_Tok]) -> list[str]:
     """Tables named after FROM and JOIN in a view's SELECT (nested selects included).
 
@@ -937,7 +967,7 @@ def _from_tables(tokens: list[_Tok]) -> list[str]:
         elif word == "," and expecting is False and _in_from_list(tokens, index):
             expecting = True
         elif expecting and tok.kind in ("word", "quoted") and word not in _JOIN_WORDS:
-            if word == "SELECT":
+            if word in ("SELECT", "VALUES"):
                 expecting = False
             elif word in ("TABLE", "LATERAL") and _next_upper(tokens, index) == "(":
                 expecting = False
@@ -949,7 +979,7 @@ def _from_tables(tokens: list[_Tok]) -> list[str]:
                 index += cursor.index
                 expecting = False
                 continue
-        elif word in _FROM_STOP or word == "(":
+        elif word in _FROM_STOP:
             expecting = False
         index += 1
     common = set(_common_table_names(tokens))
@@ -981,10 +1011,11 @@ def _is_from_clause(tokens: list[_Tok], index: int) -> bool:
 
 
 def _common_table_names(tokens: list[_Tok]) -> list[str]:
-    """The names a ``WITH name [(cols)] AS (...) [, ...]`` prefix defines."""
+    """The names a ``WITH [RECURSIVE] name [(cols)] AS (...) [, ...]`` prefix defines."""
     cursor = _Cursor(tokens)
     if not cursor.accept("WITH"):
         return []
+    cursor.accept("RECURSIVE")
     names: list[str] = []
     while True:
         name = cursor.qualified_name()

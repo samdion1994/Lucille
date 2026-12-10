@@ -176,14 +176,19 @@ def _worker_main(
             reply = ("error", f"{type(exc).__name__}: {exc}")
         try:
             conn.send(reply)
+        except (EOFError, OSError):
+            return
         except Exception as exc:  # noqa: BLE001 -- e.g. a result that won't pickle
             # pickle runs before anything is written, so the pipe is clean.
-            conn.send(
-                (
-                    "error",
-                    f"result could not be sent back: {type(exc).__name__}: {exc}",
+            try:
+                conn.send(
+                    (
+                        "error",
+                        f"result could not be sent back: {type(exc).__name__}: {exc}",
+                    )
                 )
-            )
+            except (EOFError, OSError):
+                return
 
 
 # ---------------------------------------------------------------------------
@@ -294,7 +299,9 @@ class _Run:
             index = self.pending.popleft()
             try:
                 worker.conn.send(self.tasks[index])
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                if isinstance(exc, ValueError) and not worker.conn.closed:
+                    raise
                 # The worker died while idle (killed from outside): the
                 # item never reached it, so it goes back in line.
                 self.pending.appendleft(index)

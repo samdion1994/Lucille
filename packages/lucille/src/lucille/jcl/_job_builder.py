@@ -660,15 +660,28 @@ class JobBuilder:
         # JOBLIB is a special job-level DD: keep it separate so
         # job.joblib can expose it.
         if stmt.name == "JOBLIB" and self.job is not None:
-            self.job.joblib_dds.append(current_dd)
+            self._record_joblib_dd(current_dd)
             self.in_joblib_concat = True
         elif not stmt.name and self.in_joblib_concat and self.job is not None:
             # Empty-name DD concatenating onto the JOBLIB group
-            self.job.joblib_dds.append(current_dd)
+            self._record_joblib_dd(current_dd)
         else:
             self.in_joblib_concat = False
             # Job-level DD: attached to the next job-level step
             self.orphaned_dds.append(current_dd)
+
+    def _record_joblib_dd(self, dd: DDStatement) -> None:
+        """Append *dd* to ``job.joblib_dds`` and snapshot active SET symbols."""
+        assert self.job is not None
+        idx = len(self.job.joblib_dds)
+        self.job.joblib_dds.append(dd)
+        snapshot = {**self.pending_sets, **self.job.set_statements}
+        if snapshot:
+            snapshots: dict[int, dict[str, str]] = getattr(
+                self.job, "_joblib_set_symbols", {}
+            )
+            snapshots[idx] = snapshot
+            setattr(self.job, "_joblib_set_symbols", snapshots)  # noqa: B010
 
     def _on_proc(self, stmt: Statement, line_num: int) -> None:
         # Inline procedure definition - start tracking procedure
@@ -1413,11 +1426,16 @@ class JobBuilder:
             job.set_statements.setdefault(symbol, value)
         # A step's SET snapshot only matters when a later SET redefined a
         # symbol it could see; everywhere else the final table is the same.
+        # When a later SET only *adds* new symbols, keep the active-only map
+        # separately so in-stream ``SYMBOLS=`` substitution never sees symbols
+        # defined after the step (#197).
         for step in self.job_level_steps:
+            snapshot = step.set_symbols or {}
             if not self.set_redefined or all(
-                job.set_statements.get(k) == v
-                for k, v in (step.set_symbols or {}).items()
+                job.set_statements.get(k) == v for k, v in snapshot.items()
             ):
+                if snapshot != job.set_statements:
+                    setattr(step, "_active_set_symbols", dict(snapshot))  # noqa: B010
                 step.set_symbols = None
         for procedure, step in self.procedure_steps:
             if (step.set_symbols or {}) == procedure.set_statements:

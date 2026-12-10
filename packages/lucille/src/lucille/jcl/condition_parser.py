@@ -397,15 +397,15 @@ def _end_of_quoted(text: str, start: int) -> int:
 def _split_step_ref(token: str) -> tuple[str | None, str]:
     """Split ``[STEP.[INNER.]]ATTR`` into ``(step_name, ATTR)`` (uppercased).
 
-    The three-level form ``OUTERST.INNERST.ATTR`` (a step of an exploded
-    PROC) yields the step name ``OUTERST.INNERST``.
+    Multi-level qualified step names (``OUTER.MID.INNER.ATTR`` from nested
+    PROC explosion) keep the full step path before the final ``.``.
     """
     if "." not in token:
         return None, token.upper()
-    parts = token.split(".", 2)  # at most 3 parts
-    if len(parts) == 3:
-        return f"{parts[0]}.{parts[1]}".upper(), parts[2].upper()
-    return parts[0].upper(), parts[1].upper()
+    step_part, attr = token.rsplit(".", 1)
+    if not step_part or "" in step_part.split("."):
+        raise ValueError(f"Invalid step reference in condition: {token!r}")
+    return step_part.upper(), attr.upper()
 
 
 class _Parser:

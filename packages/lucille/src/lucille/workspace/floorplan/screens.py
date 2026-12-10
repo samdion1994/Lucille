@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from lucille.core.source_io import read_source
 from lucille.defs.api import (
     BmsField,
     BmsMap,
@@ -102,7 +103,7 @@ def mapsets(scan: ScanData, root: Path) -> tuple[dict[str, str], dict[str, list[
 
 def _read_mapsets(path: Path, defined: dict[str, str]) -> list[str]:
     try:
-        text = path.read_text("utf-8", errors="replace")
+        text = read_source(path)
     except OSError:
         return []
     return _program_mapsets(text, defined)
@@ -198,7 +199,7 @@ def _bms_map_dict(mapset_name: str, bms_map: BmsMap, rel_path: str) -> dict[str,
 def _parse_bms_file(root: Path, rel_path: str) -> dict[str, list[dict[str, Any]]]:
     """Read and serialize all mapsets from one BMS member."""
     try:
-        source = (root / rel_path).read_text("utf-8", errors="replace")
+        source = read_source(root / rel_path)
     except OSError:
         return {}
     defs = parse_bms(source)
@@ -283,7 +284,7 @@ def _mfs_layouts(
     fmt_files: dict[str, str] = {}
     for rel_path in _mfs_paths(scan, root):
         try:
-            source = (root / rel_path).read_text("utf-8", errors="replace")
+            source = read_source(root / rel_path)
         except OSError:
             continue
         defs = parse_mfs(source)
@@ -308,7 +309,7 @@ def _program_mfs_maps(
     if not fmt_maps:
         return [], []
     try:
-        upper = (root / program).read_text("utf-8", errors="replace").upper()
+        upper = read_source(root / program).upper()
     except OSError:
         return [], []
     matched_fmts: list[str] = []
@@ -432,8 +433,8 @@ def _add_unclaimed_mfs(
             f"IMS MFS format {fmt_name}",
             fw="ims",
             extra_tag="MFS",
+            preset_maps=pages,
         )
-        screens[f"screen:mfs:{fmt_name}"]["bms_maps"] = pages
 
 
 def build_screens(
@@ -479,6 +480,7 @@ def build_screens(
         description: str,
         fw: str = "cics",
         extra_tag: str = "",
+        preset_maps: list[dict[str, Any]] | None = None,
     ) -> None:
         bms = [defined[m] for m in sends.get(program, []) if m in defined]
         found_tags = set(tag_map.get(program, ()))
@@ -502,9 +504,16 @@ def build_screens(
         }
         if program in journeys:
             screen["journey"] = journeys[program]
-        bms_maps = [
-            m for ms_name in sends.get(program, []) for m in layouts.get(ms_name, ())
-        ] or _claim_mfs(root, program, fw, found_tags, mfs_fmts, mfs_msgs, mfs_claimed)
+        if preset_maps is not None:
+            bms_maps = preset_maps
+        else:
+            bms_maps = [
+                m
+                for ms_name in sends.get(program, [])
+                for m in layouts.get(ms_name, ())
+            ] or _claim_mfs(
+                root, program, fw, found_tags, mfs_fmts, mfs_msgs, mfs_claimed
+            )
         screen["tags"] = _ordered_tags(found_tags)
         if bms_maps:
             screen["bms_maps"] = bms_maps

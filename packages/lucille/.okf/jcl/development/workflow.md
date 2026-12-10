@@ -201,3 +201,5 @@ CodeRabbit on PR 142 (2026-12-09): test_public_api pins `is_system_symbol_name`.
 CodeRabbit round 3 on PR 142 (2026-12-10): tests/jcl/unit/test_bug_hunt_1209b_review.py covers the round-3 lineage and ADRDSSU points.
 
 CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the failure-only generation cleanup case.
+
+2026-12-10 (bug hunt 1210): `tests/jcl/unit/test_bug_hunt_1210_jcl.py` covers 21 real bugs fixed across parsing, continuation, INCLUDE/JCLLIB pre-scan, explosion, JOBLIB/in-stream SET scoping, condition parsing, file-type detection, backward references, GDG lifecycle, RC feasibility, SQL detection, lint suppressions, validation, and parameter AST validation.

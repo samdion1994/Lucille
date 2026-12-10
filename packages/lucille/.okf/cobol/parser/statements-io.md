@@ -180,3 +180,5 @@ skips statement separators in its body.
 - [../ast-models.md](../ast-models.md) — the IO statement node classes
 - [orchestration.md](orchestration.md#core-infrastructure) — `IStatementParser` / `ITokenStream` / `ParseContext`, which every parser here implements or takes (`lucille.cobol.frontend.interfaces`)
 - [history](../history/parser.md) — archived dated notes behind these rules
+
+2026-12-10 (bug hunt 1210): `ExecCicsStatementParser.parse` and `ExecImsStatementParser.parse` use `skip_whitespace` before reading the command name so `TokenType.COMMENT` tokens do not become the CICS/IMS command.

@@ -53,10 +53,12 @@ class ScheduledChain:
 def find_schedules(root: Path) -> list[ScheduledChain]:
     """Every CA-7 and Control-M chain of two jobs or more found under
     *root*, in path order; files that are neither are ignored."""
+    from lucille.core.source_io import read_source
+
     out: list[ScheduledChain] = []
     for path in _candidates(root):
         try:
-            text = path.read_text("utf-8", errors="replace")
+            text = read_source(path)
         except OSError:
             continue
         rel = path.relative_to(root).as_posix()

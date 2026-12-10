@@ -501,6 +501,44 @@ class PL1Parser:
                 result.append(twin)
         return result
 
+    def _is_non_call_context(
+        self,
+        tokens: list[Token],
+        k: int,
+        entry_decls: dict[str, list["_Decl"]],
+        chain_: tuple[int, ...],
+        at: tuple[int, int],
+        has_args: bool,
+    ) -> bool:
+        """True when the identifier at *k* sits in a non-invocation position."""
+        length = len(tokens)
+        prev = tokens[k - 1] if k else None
+        nxt = tokens[k + 1] if k + 1 < length else None
+        if prev is not None and _is_non_call_prev(prev):
+            return True
+        if nxt is not None and self._is_non_call_next(tokens, k, nxt):
+            return True
+        if not has_args and _is_entry_var_rhs(tokens, k, entry_decls, chain_, at):
+            return True
+        return False
+
+    def _is_non_call_next(self, tokens: list[Token], k: int, nxt: Token) -> bool:
+        if nxt.type == TokenType.COLON:
+            return True
+        if nxt.type != TokenType.UNKNOWN:
+            return False
+        if nxt.value == ".":
+            return True
+        if (
+            nxt.value == "-"
+            and k + 2 < len(tokens)
+            and tokens[k + 2].type == TokenType.UNKNOWN
+            and tokens[k + 2].value == ">"
+            and tokens[k + 2].offset == nxt.offset + 1
+        ):
+            return True
+        return nxt.value == "=" and self._starts_statement(tokens, k)
+
     def _function_references(
         self,
         tokens: list[Token],
@@ -519,8 +557,9 @@ class PL1Parser:
         as ``NAME(...)`` -- or as ``NAME`` alone when it is declared with
         ``RETURNS`` -- invokes it. Each becomes a CALL-like statement with
         ``statement_type`` ``"FUNCTION"``. DECLARE statements, preprocessor
-        procedure bodies, CALL / FETCH / ATTACH targets, labels and qualified
-        names are not references.
+        procedure bodies, CALL / FETCH / ATTACH / RELEASE / INCLUDE targets,
+        labels, qualified names and entry-variable assignments are not
+        references.
         """
         refs: list[CallStatement] = []
         if not entry_decls:
@@ -539,24 +578,6 @@ class PL1Parser:
             name = tok.value.upper()
             if name not in entry_decls:
                 continue
-            prev = tokens[k - 1] if k else None
-            nxt = tokens[k + 1] if k + 1 < length else None
-            if prev is not None and (
-                prev.type
-                in (TokenType.CALL, TokenType.FETCH, TokenType.ENTRY, TokenType.PERCENT)
-                or (prev.type == TokenType.UNKNOWN and prev.value in (".", ">"))
-                or (
-                    prev.type == TokenType.IDENTIFIER
-                    and prev.value.upper() in ("ATTACH", "RELEASE", "GO", "GOTO")
-                )
-            ):
-                continue
-            if nxt is not None and (
-                nxt.type == TokenType.COLON
-                or (nxt.type == TokenType.UNKNOWN and nxt.value in ("=", "."))
-                and self._starts_statement(tokens, k)
-            ):
-                continue
             cp = (
                 checkpoints[bisect.bisect_right(positions, k) - 1]
                 if positions
@@ -564,10 +585,13 @@ class PL1Parser:
             )
             chain_ = cp[1] if cp else ()
             at = (tok.line, tok.column)
+            nxt = tokens[k + 1] if k + 1 < length else None
+            has_args = nxt is not None and nxt.type == TokenType.LPAREN
+            if self._is_non_call_context(tokens, k, entry_decls, chain_, at, has_args):
+                continue
             decl = _visible_decl(entry_decls.get(name), chain_, at)
             if decl is None or not decl.entry or decl.variable or decl.builtin:
                 continue
-            has_args = nxt is not None and nxt.type == TokenType.LPAREN
             if not (has_args or decl.returns) or is_internal(name, chain_, at):
                 continue
             items, end = parse_paren_items(tokens, k + 1) if has_args else ([], k + 1)
@@ -804,6 +828,18 @@ class PL1Parser:
         )
 
     @staticmethod
+    def _is_preprocessor_select(tokens: list[Token], pos: int) -> bool:
+        """True when *pos* starts ``%SELECT`` or ``%LABEL: SELECT``."""
+        if tokens[pos].value.upper() == "%SELECT":
+            return not _is_assignment_target(tokens, pos)
+        after = PL1Parser._after_pp_labels(tokens, pos)
+        return (
+            after is not None
+            and tokens[after].type == TokenType.SELECT
+            and not _is_assignment_target(tokens, after)
+        )
+
+    @staticmethod
     def _advance_past_semicolon(tokens: list[Token], pos: int) -> int:
         """Return the index right after the next ``;`` (or EOF)."""
         length = len(tokens)
@@ -832,9 +868,11 @@ class PL1Parser:
                     depth -= 1
                     pos = PL1Parser._advance_past_semicolon(tokens, pos + 1)
                     continue
-                if PL1Parser._is_preprocessor_do(
-                    tokens, pos
-                ) or PL1Parser._is_preprocessor_proc(tokens, pos):
+                if (
+                    PL1Parser._is_preprocessor_do(tokens, pos)
+                    or PL1Parser._is_preprocessor_select(tokens, pos)
+                    or PL1Parser._is_preprocessor_proc(tokens, pos)
+                ):
                     depth += 1
                     pos = PL1Parser._advance_past_semicolon(tokens, pos + 1)
                     continue
@@ -1102,6 +1140,73 @@ def _merged_excluded_spans(
         else:
             merged.append((start, end))
     return merged
+
+
+_NON_CALL_PREV_TYPES = frozenset(
+    {
+        TokenType.CALL,
+        TokenType.FETCH,
+        TokenType.ENTRY,
+        TokenType.PERCENT,
+        TokenType.END,
+        TokenType.INCLUDE,
+        TokenType.COPY,
+    }
+)
+_NON_CALL_PREV_WORDS = frozenset({"ATTACH", "RELEASE", "GO", "GOTO"})
+
+
+def _is_non_call_prev(prev: Token) -> bool:
+    """True when *prev* proves the following identifier is not a function call."""
+    if prev.type in _NON_CALL_PREV_TYPES:
+        return True
+    if prev.type == TokenType.UNKNOWN and prev.value in (".", ">"):
+        return True
+    return (
+        prev.type == TokenType.IDENTIFIER and prev.value.upper() in _NON_CALL_PREV_WORDS
+    )
+
+
+def _is_entry_var_rhs(
+    tokens: list[Token],
+    k: int,
+    entry_decls: dict[str, list["_Decl"]],
+    chain_: tuple[int, ...],
+    at: tuple[int, int],
+) -> bool:
+    """True for ``FN = FOO;`` where ``FN`` is a visible entry variable."""
+    if k < 2 or k + 1 >= len(tokens):
+        return False
+    if (
+        tokens[k - 1].type != TokenType.UNKNOWN
+        or tokens[k - 1].value != "="
+        or tokens[k + 1].type != TokenType.SEMICOLON
+        or tokens[k - 2].type != TokenType.IDENTIFIER
+    ):
+        return False
+    lhs_decl = _visible_decl(entry_decls.get(tokens[k - 2].value.upper()), chain_, at)
+    return lhs_decl is not None and bool(lhs_decl.variable or lhs_decl.param)
+
+
+def _fetch_entry_spans(
+    tokens: list[Token], start: int, end: int
+) -> list[tuple[int, int]]:
+    """Return ``(pos, pos)`` spans for each entry target of ``FETCH e1 ..., e2 ...;``."""
+    spans: list[tuple[int, int]] = []
+    depth = 0
+    expect_entry = True
+    for pos in range(start + 1, end):
+        tok = tokens[pos]
+        if tok.type == TokenType.LPAREN:
+            depth += 1
+        elif tok.type == TokenType.RPAREN:
+            depth = max(0, depth - 1)
+        elif depth == 0 and tok.type == TokenType.COMMA:
+            expect_entry = True
+        elif depth == 0 and expect_entry:
+            spans.append((pos, pos))
+            expect_entry = False
+    return spans
 
 
 @dataclass
@@ -1503,6 +1608,7 @@ class _TokenWalk:
                 params=params,
             )
         )
+        self.checkpoint_depth = -1
 
     def _skip_to_semicolon(self, i: int) -> int:
         tokens = self.tokens
@@ -1579,6 +1685,7 @@ class _TokenWalk:
             return self._semicolon(i)
         # -- %INCLUDE / %XINCLUDE / %COPY member | lib(member) --
         if tok.type in (TokenType.INCLUDE, TokenType.COPY):
+            inc_start = i
             incs, i = self.parser._include_parser.parse_all_from_tokens(
                 tokens, i, self.source
             )
@@ -1587,6 +1694,7 @@ class _TokenWalk:
             # enclosing single-statement IF/ELSE.
             if i < self.length and tokens[i].type == TokenType.SEMICOLON:
                 i += 1
+            self.declare_spans.append((inc_start, i - 1))
             self._pop_finished_pp_ifs(i)
             return i
         if starts:
@@ -1618,7 +1726,7 @@ class _TokenWalk:
                 self._drop_completed_ifs(nxt)
                 self.checkpoint_depth = -1
             return nxt
-        if directive == "%DO":
+        if directive in ("%DO", "%SELECT"):
             self.pp_stack.append(_PPFrame("DO"))
             return nxt
         if directive == "%END":
@@ -1827,9 +1935,11 @@ class _TokenWalk:
 
     def _fetch(self, tok: Token, i: int) -> int:
         # -- FETCH entry [, entry]... --
+        fetch_start = i
         fetches, i = self.parser._fetch_parser.parse_all_from_tokens(
             self.tokens, i, self.source, self.nesting()
         )
+        self.declare_spans.extend(_fetch_entry_spans(self.tokens, fetch_start, i))
         for fetch in fetches:
             self.program.fetches.append(fetch)
             self.scopes[id(fetch)] = self.chain()
@@ -1850,6 +1960,25 @@ class _TokenWalk:
                 _Decl(self.owner_chain(), (tok.line, tok.column), True)
             )
         return i
+
+    def _record_entry_assignment(self, tok: Token, word: str, i: int) -> None:
+        """Record ``name = name;`` as a possible entry-variable assignment."""
+        tokens = self.tokens
+        if (
+            i + 3 < self.length
+            and tokens[i + 1].type == TokenType.UNKNOWN
+            and tokens[i + 1].value == "="
+            and tokens[i + 2].type == TokenType.IDENTIFIER
+            and tokens[i + 3].type == TokenType.SEMICOLON
+        ):
+            self.assignments.append(
+                (
+                    word,
+                    tokens[i + 2].value.upper(),
+                    self.chain(),
+                    (tok.line, tok.column),
+                )
+            )
 
     def _identifier(self, tok: Token, i: int) -> int | None:
         """An identifier where a statement may begin; None to go on."""
@@ -1884,22 +2013,12 @@ class _TokenWalk:
                 self.scopes[id(call)] = self.chain()
             return i
 
-        # -- name = name; -- may store an entry in an entry variable
-        if (
-            i + 3 < self.length
-            and tokens[i + 1].type == TokenType.UNKNOWN
-            and tokens[i + 1].value == "="
-            and tokens[i + 2].type == TokenType.IDENTIFIER
-            and tokens[i + 3].type == TokenType.SEMICOLON
-        ):
-            self.assignments.append(
-                (
-                    word,
-                    tokens[i + 2].value.upper(),
-                    self.chain(),
-                    (tok.line, tok.column),
-                )
-            )
+        # -- RELEASE entry [, entry]...; -- unloads fetched entries, not calls
+        if word == "RELEASE" and not _is_assignment_target(tokens, i):
+            self.declare_spans.append((i, _statement_end(tokens, i)))
+            return i + 1
+
+        self._record_entry_assignment(tok, word, i)
 
         # -- ON condition [SNAP] on-unit -- the on-unit is a statement
         if word == "ON":
@@ -2061,7 +2180,9 @@ class _TokenWalk:
             block=True,
             procedure=True,
         )
-        return self._skip_to_semicolon(i)
+        end = self._skip_to_semicolon(i)
+        self.declare_spans.append((i, end))
+        return end
 
 
 # The statement keywords ``_TokenWalk._statement`` dispatches on, where a

@@ -24,8 +24,10 @@ QUOTED_LITERAL_RE = re.compile(
     r"(?:(?<![A-Za-z0-9_-])(?:NX|UX|BX|[XNGZUB]))?(?:'[^']*'|\"[^\"]*\")",
     re.IGNORECASE,
 )
+_PLAIN_LITERAL_RE = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"", re.DOTALL)
 _WHOLE_LITERAL_RE = re.compile(
-    r"\s*(?:NX|UX|BX|[XNGZUB])?(['\"]).*\1\s*", re.IGNORECASE | re.DOTALL
+    r"\s*(?:NX|UX|BX|[XNGZUB])?(?:'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\")\s*",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
@@ -61,7 +63,7 @@ def unquote_literal(text: str) -> str:
     character ``"`` -- back as two.
     """
     stripped = text.strip()
-    if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in "\"'":
+    if _PLAIN_LITERAL_RE.fullmatch(stripped):
         quote = stripped[0]
         return stripped[1:-1].replace(quote * 2, quote)
     return stripped

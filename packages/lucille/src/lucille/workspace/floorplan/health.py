@@ -247,6 +247,8 @@ def cobol_lint(path: str, text: str) -> list[tuple[str, str, str, int | None]]:
 
 
 def _lint_issues(scan: ScanData, root: Path, lint: LintFn) -> list[_Issue]:
+    from lucille.core.source_io import read_source
+
     copies = {link.source_id for link in scan.links if link.type == "includes"}
     by_rule: dict[str, _Issue] = {}
     counts: dict[str, int] = defaultdict(int)
@@ -254,7 +256,7 @@ def _lint_issues(scan: ScanData, root: Path, lint: LintFn) -> list[_Issue]:
         if f.kind != "program" or f.language != "cobol":
             continue
         try:
-            text = (root / f.path).read_text("utf-8", errors="replace")
+            text = read_source(root / f.path)
         except OSError:
             continue
         for rule, severity, message, line in lint(f.path, text):

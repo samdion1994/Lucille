@@ -350,16 +350,10 @@ class _Parser:
         left = self.and_expr()
         while self.at_word("OR", "XOR"):
             op = self.take().value
-            negate = False
-            if self.at_word("NOT"):
-                self.take()
-                negate = True
             if self.arithmetic:
-                left = self._bitwise(op, left, self.and_expr(), negate)
+                left = self._bitwise(op, left, self.and_expr(), False)
                 continue
             right = _truth(self.and_expr())
-            if negate:
-                right = 1 - right
             lb = _truth(left)
             left = (lb | right) if op == "OR" else (lb ^ right)
         return left
@@ -368,16 +362,10 @@ class _Parser:
         left = self.not_expr()
         while self.at_word("AND"):
             self.take()
-            negate = False
-            if self.at_word("NOT"):
-                self.take()
-                negate = True
             if self.arithmetic:
-                left = self._bitwise("AND", left, self.not_expr(), negate)
+                left = self._bitwise("AND", left, self.not_expr(), False)
                 continue
             right = _truth(self.not_expr())
-            if negate:
-                right = 1 - right
             left = _truth(left) & right
         return left
 
@@ -543,6 +531,8 @@ class _Parser:
                 if text and count > MAX_SETC_LENGTH // len(text):
                     raise ExpressionError(_TOO_LONG)
                 return text * count
+            if isinstance(inner, str):
+                return self.substring(inner)
             return inner
         raise ExpressionError(f"unexpected {tok.value!r}")
 

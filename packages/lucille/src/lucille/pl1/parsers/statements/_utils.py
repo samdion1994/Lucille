@@ -283,8 +283,14 @@ def _literal_suffix(tok: Token, tokens: list[Token], pos: int) -> str:
     nxt = tokens[pos]
     if nxt.type != TokenType.IDENTIFIER or nxt.value.upper() not in _LITERAL_SUFFIXES:
         return ""
-    # The literal's coded length: its quotes plus its value, an embedded
-    # quote of either kind doubled (the lexer kept one of the pair).
+    if (
+        tok.location is not None
+        and tok.location.length is not None
+        and tok.location.length > 0
+    ):
+        end = tok.offset + tok.location.length
+        return nxt.value.upper() if nxt.offset == end else ""
+    # Fallback for hand-constructed Tokens without coded source length.
     end = tok.offset + 2 + len(tok.value) + tok.value.count("'") + tok.value.count('"')
     return nxt.value.upper() if nxt.line == tok.line and nxt.offset <= end else ""
 

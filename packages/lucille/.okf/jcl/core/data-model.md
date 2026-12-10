@@ -57,7 +57,7 @@ raised as exceptions or returned by `validate_jcl()`; non-fatal issues land in
 `job.warnings` as strings.
 
 Useful accessors (not fields): `job.validate()`, `job.explode(...)`,
-`job.get_step()`, `job.get_dd_statements()`, `job.joblib` (a step's
+`job.get_step()` and `job.get_procedure()` (both case-insensitive, matching `Step.get_dd()`), `job.get_dd_statements()`, `job.joblib` (a step's
 `steplib` overrides it), plus JOB-card properties (`job_class`,
 `msgclass`, `notify`, `region`, `time`, `cond`, `restart`, `typrun`, …).
 

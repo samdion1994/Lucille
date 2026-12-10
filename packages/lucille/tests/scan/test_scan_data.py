@@ -671,7 +671,7 @@ def test_asm_continuation_and_comments() -> None:
     )
     lines = scan_asm._logical_lines(text)
     assert len(lines) == 1
-    assert scan_asm.sql_statements(lines)[0][0].endswith("AND D = 3AND E = 4")
+    assert scan_asm.sql_statements(lines)[0][0].endswith("AND D = 3 AND E = 4")
     assert scan_asm._external_refs(lines) == []
 
 

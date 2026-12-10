@@ -456,10 +456,17 @@ def _reuse(
 ) -> ScannedFile | None:
     old = previous.get(source.rel)
     sha = ctx.sha.get(source.rel)
-    if old is None or sha is None or old.sha256 != sha:
+    if (
+        old is None
+        or old.language != source.language
+        or sha is None
+        or old.sha256 != sha
+    ):
         return None
     record = store.load_extract(old)
     if record is None or old.context != context_of(source, ctx, record.reads):
+        return None
+    if source.language in ("cobol", "pl1") and record.kind != source.kind:
         return None
     try:
         record.mtime = source.path.stat().st_mtime

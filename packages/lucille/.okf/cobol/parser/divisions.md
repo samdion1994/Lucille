@@ -741,3 +741,5 @@ historical name and signature; new clause logic goes in
 - [history](../history/parser.md) — archived dated notes behind these rules
 
 2026-12-09 (bug hunt 1209): EXECUTE, RECOVER, COMMIT and ROLLBACK declared as data names stay names (the statement registry takes them as verbs only where no such item is declared); the OS/VS `ON n` statement guards its statements.
+
+2026-12-10 (bug hunt 1210): `procedure_boundaries.is_section_marker` requires a valid procedure name followed (past noise) by a non-literal `SECTION` keyword (`is_paragraph_or_section_start` and `is_not_a_header` likewise reject string literals spelled `"SECTION"`), preventing `DISPLAY "SECTION".` / `MOVE "SECTION" TO X.` from opening bogus sections. `DataItemClauseParser._picture_clause` passes non-default `CURRENCY SIGN` definitions on `$` (e.g. `CURRENCY SIGN IS 'USD ' WITH PICTURE SYMBOL '$'`) to `PictureClause` so byte length is widened properly.

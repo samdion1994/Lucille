@@ -513,7 +513,7 @@ class _RecordClassifier:
             and statement_operation(line) not in _STATEMENT_TYPES
         ):
             operation, operands = self.pending
-            operands += split_comment_field(line, operation)[0][2:].strip()
+            operands += _continued_data_operands(line, operation, operands)
         else:
             self.pending = None
             if "DD" not in upper_line and "XMIT" not in upper_line:
@@ -523,11 +523,46 @@ class _RecordClassifier:
                 return None
             operation = field[1]
             operands = split_comment_field(line, operation)[0][field[0] :].strip()
-        if operands.endswith(","):
+        depth, in_quotes = _operand_open_state(operands)
+        if operands.endswith(",") or depth > 0 or in_quotes:
             self.pending = (operation, operands)
             return None
         self.pending = None
         return operation, operands
+
+
+def _continued_data_operands(line: str, operation: str, operands: str) -> str:
+    """Operand text from continuation *line* of a pending DD/XMIT statement."""
+    depth, in_quotes = _operand_open_state(operands)
+    if in_quotes:
+        from .continuation_handler import _split_after_closing_quote
+
+        stmt_part = _split_after_closing_quote(line, operation, depth)[0]
+    else:
+        stmt_part = split_comment_field(line, operation, depth)[0]
+    return stmt_part[2:].strip()
+
+
+def _operand_open_state(operands: str) -> tuple[int, bool]:
+    """Return ``(paren_depth, in_quotes)`` at the end of *operands*."""
+    depth = 0
+    in_quotes = False
+    i = 0
+    n = len(operands)
+    while i < n:
+        ch = operands[i]
+        if ch == "'":
+            if in_quotes and i + 1 < n and operands[i + 1] == "'":
+                i += 2
+                continue
+            in_quotes = not in_quotes
+        elif not in_quotes:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(depth - 1, 0)
+        i += 1
+    return depth, in_quotes
 
 
 #: Marks a ``//*DATASET`` whose data ends at ``//*ENDDATASET``.

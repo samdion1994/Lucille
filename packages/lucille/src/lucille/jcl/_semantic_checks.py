@@ -45,7 +45,7 @@ _RE_SYSOUT_CLASS = re.compile(r"^[A-Z0-9*$]?$", re.IGNORECASE)
 #: ``S1.PS1.ABEND``, ...).
 _RE_CONDITION_STEP_REF = re.compile(
     r"(?<![A-Z0-9@#$.&])([A-Z@#$][A-Z0-9@#$]*)"
-    r"(?=\.(?:[A-Z@#$][A-Z0-9@#$]*\.)?(?:RC|ABENDCC|ABEND|RUN)(?![A-Z0-9@#$.]))",
+    r"(?=\.(?:[A-Z@#$][A-Z0-9@#$]*\.)*(?:RC|ABENDCC|ABEND|RUN)(?![A-Z0-9@#$.]))",
     re.IGNORECASE,
 )
 

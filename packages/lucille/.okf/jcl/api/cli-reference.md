@@ -156,3 +156,5 @@ CodeRabbit on PR 140, third review (2026-12-09): Folder lint of a deck lints the
 Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): `_print_lineage` prints the run order through `_print_run_order`.
 
 CodeRabbit on PR 142 (2026-12-09): `--validate` on a deck checks the bodies of the PROCs coded before the first JOB card once, as a job of their own (`_preamble_errors`), before it drops the jobs' "not found" for them; the source is read once (a piped `/dev/stdin` works), and the preamble ends at the scanner's first JOB card (`//FAKE JOB` in DD DATA is data). Multi-folder lineage keeps `JCL_PROCLIB_PATH` ahead of the other folders when `--proc-path` is absent, and merges each folder's `submitted_by` and `deck_jobs` under the folder prefix.
+
+2026-12-10 (bug hunt 1210): `deps._command_dataset` checks `dd.is_dummy` so `//SYSTSIN DD DUMMY,DSN=...` emits no false unread-commands warning. `cli._is_step_or_dd_name` keeps exact-case step matching independently of case-insensitive `Job.get_step()`.

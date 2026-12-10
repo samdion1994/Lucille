@@ -91,22 +91,16 @@ def _cmd_jcl(args: argparse.Namespace) -> None:
     if args.bindings:
         bindings = resolve_dd_bindings(result)
         if args.program:
-            # Keyed by job as well as step name: in a deck of several jobs,
-            # `S1` of another job runs another program, and its DDs are not
-            # this program's.
+            # Match by the owning step object itself, just like ``--dd-map``
+            # below: job-level DDs (step is None) and other steps sharing a
+            # name (including unnamed steps) must not leak into this program.
             running = {id(s) for s in result.steps_running(args.program)}
-            wanted = {
-                (id(job), step.name)
-                for job in result.jobs
-                for step in job.steps
-                if id(step) in running
-            }
             bindings = [
                 binding
-                for binding, (job, _step, _dd) in zip(
+                for binding, (_job, owner, _dd) in zip(
                     bindings, result.all_dd_statements(), strict=True
                 )
-                if (id(job), binding.step) in wanted
+                if owner is not None and id(owner) in running
             ]
         payload = {"bindings": [b.to_dict() for b in bindings]}
     elif args.dd_map:

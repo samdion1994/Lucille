@@ -214,6 +214,33 @@ def _find_first_statement_type(content: str) -> str | None:
     return None
 
 
+def _match_paren_keyword(token: str, keywords: frozenset[str]) -> str | None:
+    """Return the keyword when *token* starts with ``KEYWORD(``."""
+    for kw in keywords:
+        if token.startswith(kw + "("):
+            return kw
+    return None
+
+
+def _nameless_statement_type(first_token: str) -> str | None:
+    """Return the statement type if *first_token* is a known or paren-prefixed keyword."""
+    if first_token in _KNOWN_TYPES:
+        return first_token
+    return _match_paren_keyword(first_token, _NAMELESS_STATEMENTS)
+
+
+def _named_statement_type(parts: list[str], has_name_field: bool) -> str | None:
+    """Return the statement type from ``parts[1]`` of a named JCL statement."""
+    if len(parts) < 2:
+        return None
+    second_token = parts[1].upper()
+    if second_token in _KNOWN_TYPES:
+        return second_token
+    if has_name_field:
+        return _match_paren_keyword(second_token, _KNOWN_TYPES)
+    return None
+
+
 def _extract_statement_type(line: str) -> str | None:
     """
     Extract the statement type from a JCL line.
@@ -229,51 +256,29 @@ def _extract_statement_type(line: str) -> str | None:
     Returns:
         Statement type (uppercase) or None if cannot be determined
     """
-    # Remove leading/trailing whitespace
     line = line.strip()
-
-    # Must start with //
     if not line.startswith("//"):
         return None
 
-    # Remove the //
-    line = line[2:].lstrip()
-
-    # Empty line after //
+    content = line[2:]
+    has_name_field = bool(content) and not content[0].isspace()
+    line = content.lstrip()
     if not line:
         return None
 
-    # Check for nameless statement types (those that may omit a //NAME label).
-    # The whole first token must be the keyword (``IF(RC=0)`` included): a
-    # label that merely starts with one -- ``//SETUPJ JOB``, ``//IFCHECK JOB``,
-    # ``//PENDJOB JOB`` -- is a name, and reading it as SET/IF/PEND skipped
-    # the JOB card and reported the job as a PROC.
-    first_token = line.split(None, 1)[0].upper()
-    for stmt_type in _NAMELESS_STATEMENTS:
-        if first_token == stmt_type or first_token.startswith(stmt_type + "("):
-            return stmt_type
+    parts = line.split(None, 2)
+    first_token = parts[0].upper()
 
-    # For statements with names: //NAME TYPE PARAMS
-    # Split on whitespace
-    parts = line.split(None, 2)  # Split into max 3 parts
+    # Nameless statement (``// EXEC PGM=...``, ``// SET X=1``, ``// IF(RC=0) THEN``).
+    if not has_name_field:
+        matched = _nameless_statement_type(first_token)
+        if matched is not None:
+            return matched
 
-    if len(parts) < 2:
-        # Only one part - could be just a name (null statement) or invalid
-        # Check if it's a statement type keyword
-        if parts[0].upper() in ["JOB", "EXEC", "DD", "PROC"]:
-            return parts[0].upper()
-        return None
+    # Named statement (``//NAME TYPE ...``, including ``//SET JOB`` or ``//MYJOB JOB(ACCT)``).
+    named = _named_statement_type(parts, has_name_field)
+    if named is not None:
+        return named
 
-    # parts[0] is the name, parts[1] is the type
-    statement_type = parts[1].upper()
-
-    # Validate it's a known statement type
-    if statement_type in _KNOWN_TYPES:
-        return statement_type
-
-    # Check if parts[1] contains a statement type (e.g., "JOB(ACCT)")
-    for known_type in _KNOWN_TYPES:
-        if statement_type.startswith(known_type):
-            return known_type
-
-    return None
+    # Label-less forms coded right after ``//`` (``//PROC``, ``//PEND``, ``//SET X=1``).
+    return _nameless_statement_type(first_token)

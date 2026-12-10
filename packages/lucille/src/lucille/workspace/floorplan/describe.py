@@ -63,9 +63,10 @@ def header_comments(text: str) -> list[str]:
     out = []
     for line in text.splitlines()[:HEAD_LINES]:
         stripped = line.rstrip()
+        seq = stripped[:6].strip()
         if stripped.startswith("//*"):
             body = stripped[3:].rstrip("/")  # a boxed comment ends ``*//``
-        elif len(stripped) > 6 and stripped[6] in "*/" and stripped[:6].strip() == "":
+        elif len(stripped) > 6 and stripped[6] in "*/" and (not seq or seq.isdigit()):
             body = stripped[7:72]
         elif stripped.startswith(("*", "/*")):
             body = stripped.lstrip("/*").rstrip("*/")
@@ -107,9 +108,11 @@ def _digest(
     by_id: dict[int, ScanFile],
     root: Path,
 ) -> list[str]:
+    from lucille.core.source_io import read_source
+
     lines = [f"### {file.path}", "", f"- What: {entry['d']} {entry['loc']} lines."]
     try:
-        text = (root / file.path).read_text("utf-8", errors="replace")
+        text = read_source(root / file.path)
     except OSError:
         text = ""
     comments = header_comments(text)

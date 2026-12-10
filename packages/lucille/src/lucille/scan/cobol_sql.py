@@ -202,11 +202,14 @@ def _named_rows(stmt: _Statement) -> list[Connection]:
     if verb in ("PREPARE", "EXECUTE") and prepared:
         kind = PREPARES_STATEMENT if verb == "PREPARE" else EXECUTES_STATEMENT
         return [stmt.row(kind, prepared, "statement", resolution=INTERNAL)]
-    blanked = _LITERALS.sub("''", re.sub(r":[A-Z0-9-]+", "", stmt.text, flags=re.I))
-    match = _CALL.match(blanked)
-    if match:
-        name = table_name(match.group(1))
-        return [stmt.row(USES_PROCEDURE, name, "procedure", 0.8, procedure_name=name)]
+    blanked = _LITERALS.sub("''", stmt.text)
+    if not re.match(r"^\s*CALL\s+:", blanked, re.IGNORECASE):
+        match = _CALL.match(re.sub(r":[A-Z0-9_-]+", "", blanked, flags=re.I))
+        if match:
+            name = table_name(match.group(1))
+            return [
+                stmt.row(USES_PROCEDURE, name, "procedure", 0.8, procedure_name=name)
+            ]
     match = _CONNECT.match(stmt.text)
     if match:
         target = match.group(1).upper()
@@ -268,7 +271,10 @@ def _database_type(row: Connection) -> str | None:
     if row.type == CREATES_TABLE:
         return CREATES_DATABASE
     if row.type == WRITES_TABLE:
-        verb = str(row.detail.get("statement_type", "")).split("_")[0]
+        verb = str(
+            row.detail.get("write_verb")
+            or str(row.detail.get("statement_type", "")).split("_")[0]
+        )
         return _DATABASE_TYPES.get(verb, WRITES_DATABASE)
     return None
 

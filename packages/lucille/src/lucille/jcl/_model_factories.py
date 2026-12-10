@@ -224,9 +224,13 @@ def _create_step_from_statement(stmt: Statement) -> Step:
     elif f"{POSITIONAL_PARAM_PREFIX}0" in stmt.parameters:
         # Might be a procedure call without keyword
         proc_or_pgm = stmt.parameters.pop(f"{POSITIONAL_PARAM_PREFIX}0")
-        # If it looks like a procedure name (no path separators), treat as procedure
-        if not isinstance(proc_or_pgm, str) or (
-            "." not in proc_or_pgm and "/" not in proc_or_pgm
+        # A symbolic positional operand (``EXEC &P.``, ``EXEC &PFX.PROC``) uses
+        # ``.`` as a symbol delimiter, never a path separator; it always calls a
+        # procedure.
+        if (
+            not isinstance(proc_or_pgm, str)
+            or "&" in proc_or_pgm
+            or ("." not in proc_or_pgm and "/" not in proc_or_pgm)
         ):
             procedure = proc_or_pgm
         else:

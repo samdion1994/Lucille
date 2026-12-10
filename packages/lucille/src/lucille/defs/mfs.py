@@ -150,14 +150,28 @@ class MfsDefinitions:
         }
 
 
+_MODEL_SIZES: dict[str, tuple[int, int]] = {
+    "1": (12, 40),
+    "2": (24, 80),
+    "3": (32, 80),
+    "4": (43, 80),
+    "5": (27, 132),
+}
+
+
 def _dev_size(stmt: AsmStatement) -> tuple[int, int]:
+    explicit = flatten(stmt.keyword("SIZE") or [])
+    if len(explicit) == 2:
+        rows, cols = as_int(explicit[0]), as_int(explicit[1])
+        if rows and cols:
+            return (rows, cols)
     tokens = [t.upper() for t in flatten(stmt.keyword("TYPE") or [])]
     if not tokens:
         return DEFAULT_SIZE
     first = tokens[0]
     if first in _DEV_SIZES:
-        if len(tokens) > 1 and tokens[1] == "1":
-            return (12, 40)
+        if len(tokens) > 1 and tokens[1] in _MODEL_SIZES:
+            return _MODEL_SIZES[tokens[1]]
         return _DEV_SIZES[first]
     return DEFAULT_SIZE
 

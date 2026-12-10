@@ -350,6 +350,8 @@ def _cics_connections(node: Any, units: _Units) -> list[Connection]:
     base = {"cics_command": command, "interface": "CICS"}
     if "PROGRAM" in (getattr(node, "literal_options", None) or ()):
         target = normalize(program)
+        if not target:
+            return []
         return [
             Connection(
                 unit.name,
@@ -363,6 +365,8 @@ def _cics_connections(node: Any, units: _Units) -> list[Connection]:
             )
         ]
     variable = normalize(program)
+    if not variable:
+        return []
     values, incomplete = _resolve_variable(unit, variable)
     calls = _dynamic_call(unit.name, variable, values, incomplete, line)
     for call in calls:
@@ -371,13 +375,15 @@ def _cics_connections(node: Any, units: _Units) -> list[Connection]:
 
 
 def _dedupe_cics(connections: list[Connection]) -> list[Connection]:
-    """One row per program, command and target, as the backend keeps them;
-    the row's ``lines`` detail lists the line of every statement it stands for."""
+    """One row per program, command, target kind and target, as the backend
+    keeps them; the row's ``lines`` detail lists the line of every statement
+    it stands for."""
     return cobol_data.merge_lines(
         connections,
         lambda conn: (
             conn.source_name,
             str(conn.detail.get("cics_command")),
+            conn.target_kind,
             conn.target_name,
         ),
     )

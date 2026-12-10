@@ -43,8 +43,11 @@ wrong shape raises `ConfigError` naming the file.
 - `migrate_command(argv, prog, *, read_yaml=None, read_errors=None)` (the default *read_errors* is the built-in reader's `YamlError` only with the default reader): the
   `lu config migrate [DIRECTORY] [--dry-run]` command line. It returns
   the exit code (0 written or printed; 2 for a usage error, no old file, a
-  bad file or a value `dump_toml` cannot write, i.e. one of `ConfigError` or
-  *read_errors*, or a `lucille.toml` already there) and never raises `SystemExit`.
+  bad file or non-mapping `project`/`mockymock` section, a value `dump_toml`
+  cannot write, an I/O write error, or a `lucille.toml` — including a dangling
+  symlink — already there) and never raises `SystemExit`. `_meant_as_lucille`
+  also recognizes single-quoted TOML keys and `[[tool.lucille...]]` arrays of
+  tables.
 
 `lucille.config` is a shim that re-exports this module (plus the `YamlReader`
 type alias).
@@ -60,7 +63,8 @@ dependencies. It was `lucille.cobol.config._yaml` until 2.0.0, when
 * Supported: nested mappings; block/flow sequences (incl. the indentless form,
   a block sequence at its key's own column); flow mappings; quoted/plain
   scalars (`''` in single quotes; YAML 1.2's full double-quoted escape set,
-  `\xXX`/`\uXXXX`/`\UXXXXXXXX` with exactly that many hex digits, and
+  `\xXX`/`\uXXXX`/`\UXXXXXXXX` with exactly that many hex digits and UTF-16
+  surrogates `0xD800..0xDFFF` rejected, and
   `\e`/`\N`/`\_`/`\L`/`\P`); `#` comments; one optional leading `---`; an
   optional trailing `...` (anything significant after it is a second document,
   rejected); a leading UTF-8 BOM (ignored).

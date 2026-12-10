@@ -116,7 +116,7 @@ MAX_BUFFER_BYTES = 32760
 
 _SUBSCRIPT_RE = re.compile(r"\(([^()]*)\)")
 _QUALIFIER_RE = re.compile(r"\s+(?:OF|IN)\s+", re.IGNORECASE)
-_HEX_LITERAL_RE = re.compile(r"^X(['\"])([0-9A-Fa-f]*)\1$")
+_HEX_LITERAL_RE = re.compile(r"^X(['\"])([0-9A-Fa-f]*)\1$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -387,9 +387,11 @@ def _argument_shape(text: str, index: _DataIndex) -> OperandShape:
             text=stripped, unknown_reason="it is a special register (ADDRESS/LENGTH OF)"
         )
     if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in "'\"":
+        quote = stripped[0]
+        inner = stripped[1:-1].replace(quote * 2, quote)
         return OperandShape(
             text=stripped,
-            byte_length=len(stripped) - 2,
+            byte_length=len(inner),
             storage="DISPLAY",
             category="alphanumeric",
         )

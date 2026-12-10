@@ -63,9 +63,9 @@ def _literal_message(action: str, names: dict[str, str]) -> str:
     """The message one action shows, or ""."""
     verb = action.split(" ", 1)[0].upper()
     if verb == "SET" and action.upper().endswith(" TO TRUE"):
-        targets = action[4:].rsplit(" TO ", 1)[0].split(",")  # SET A, B TO TRUE
-        for target in targets:
-            value = names.get(target.strip().upper(), "")
+        head = re.split(r"\s+TO\s+TRUE\s*$", action[4:], maxsplit=1, flags=re.I)[0]
+        for target in re.split(r"[\s,]+", head.strip()):
+            value = names.get(target.upper(), "")
             if _is_message(value):
                 return _sentence(value)
         return ""
@@ -74,7 +74,7 @@ def _literal_message(action: str, names: dict[str, str]) -> str:
         if found and _is_message(_unquote(found)):
             return _sentence(_unquote(found))
     if verb == "STRING":
-        body = action[6:].split(" INTO ", 1)[0].strip()
+        body = re.split(r"\s+INTO\s+", action[6:], maxsplit=1, flags=re.I)[0].strip()
         text = "".join(_unquote(m) for m in _QUOTED.finditer(body))
         if not _is_message(text):
             return ""

@@ -1110,7 +1110,7 @@ class _Context:
             if not isinstance(entry.node, CobolParagraph):
                 return []
             statements = list(entry.node.statements)
-            if statements and self._ends(statements[-1], index, entry.section):
+            if any(self._ends(s, index, entry.section) for s in statements):
                 return []
             if position + 1 >= len(leaves):
                 return []

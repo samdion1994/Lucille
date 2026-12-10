@@ -165,10 +165,17 @@ rule, and the member file must resolve inside its own library directory (#317).
 
 # JOBLIB
 
-`explode_job` substitutes the job's SET symbols in the dataset names of the
-exploded job's `joblib_dds` (the JOBLIB concatenation is coded before the first
-step and so is in no step). An undefined symbol stays as coded; the parsed job
-is not changed.
+`parse_jcl` (`_post_parse._substitute_joblib_dds`) and `explode_job` substitute
+the active `SET` symbols snapshot at each `JOBLIB` DD (so a later `SET`
+redefinition never rewrites an earlier `JOBLIB`, while `explode_job` also
+resolves system symbols). An undefined symbol stays as coded.
+
+# Bug Hunt Notes (2026-12-10)
+
+- `explode_job` populates `exploded_job.conditionals` recursively from `exploded_steps` rather than reusing stale pre-explosion `job.conditionals`.
+- `_qualify_cond_parameter` qualifies PROC step references in `COND=(EVEN,(4,LT,PS1),(8,EQ,PS1))` / `ONLY` lists, and `_RE_CONDITION_STEP_REF` qualifies arbitrary-depth nested PROC step references (`O1.M1.S1.RC`).
+- `_reparse_dd_symbol_values` refreshes `dd.dataset_name` via `dd_dataset_name(dd.parameters)` even when a symbol expands `DSN=` into a parenthesised list plus another keyword.
+- `resolve_includes` scopes `// SET` statements inside in-stream `PROC ... PEND` blocks locally so they do not leak into subsequent job-level `// INCLUDE MEMBER=&M`, and `_parse_member_operand` strips single quotes around `MEMBER='NAME'`.
 
 # Citations
 

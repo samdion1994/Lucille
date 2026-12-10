@@ -216,15 +216,15 @@ class _ReplacePair:
         # spaces; a period token is joined without a leading space so a
         # sentence terminator stays attached, and so are parentheses on
         # both sides (``WS-B(2)`` stays ``WS-B(2)``).
-        replace_tokens = [w[0] for w in _tokenize_text_words(replace_text)]
+        replace_words = _tokenize_text_words(replace_text)
         parts: list[str] = []
-        attach_next = False
-        for tok in replace_tokens:
-            if parts and (attach_next or tok in (".", "(", ")")):
+        prev_end: int | None = None
+        for tok, start, end in replace_words:
+            if parts and (prev_end == start or tok == "."):
                 parts[-1] = parts[-1] + tok
             else:
                 parts.append(tok)
-            attach_next = tok == "("
+            prev_end = end
         self.replace_text = " ".join(parts)
 
 

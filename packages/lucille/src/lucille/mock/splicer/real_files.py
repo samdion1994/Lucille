@@ -79,8 +79,10 @@ class IndexedFile:
     keys: tuple[IndexedKey, ...] = field(default_factory=tuple)
 
 
+_ASSIGN_QUAL = r"(?:EXTERNAL|DYNAMIC|DISK|PRINTER|KEYBOARD|DISPLAY)"
+_ASSIGN_TARGET = r"""(?:"[^"]*"|'[^']*'|[A-Za-z0-9][A-Za-z0-9-]*)"""
 _ASSIGN_RE = re.compile(
-    r"""\bASSIGN(\s+TO)?\s+("[^"]*"|'[^']*'|[A-Za-z0-9][A-Za-z0-9-]*)""",
+    rf"\bASSIGN(\s+TO)?\s+(?:{_ASSIGN_QUAL}\s+)?{_ASSIGN_TARGET}",
     re.IGNORECASE,
 )
 _SENTENCE_END_RE = re.compile(r"\.\s*$")
@@ -88,7 +90,7 @@ _SENTENCE_END_RE = re.compile(r"\.\s*$")
 _ASSIGN_ALONE_RE = re.compile(r"\bASSIGN(\s+TO)?\s*$", re.IGNORECASE)
 #: The first token of a code line: the ASSIGN name continued from above.
 _ASSIGN_NAME_RE = re.compile(
-    r"""\s*("[^"]*"|'[^']*'|[A-Za-z0-9][A-Za-z0-9-]*)""", re.IGNORECASE
+    rf"\s*((?:{_ASSIGN_QUAL}\s+)?{_ASSIGN_TARGET})", re.IGNORECASE
 )
 
 
@@ -611,7 +613,7 @@ def insert_indexed_declarations(
             (
                 i
                 for i, text in enumerate(out)
-                if _HEADER_RES[kind].match(_code_area(text))
+                if _HEADER_RES[kind].match(_code_area(text).split("*>", 1)[0])
             ),
             None,
         )

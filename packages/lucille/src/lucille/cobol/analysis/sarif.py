@@ -66,6 +66,8 @@ RULE_DESCRIPTIONS: dict[str, str] = {
     "complexity": "Procedure with high cyclomatic complexity",
     "dclgen-check": "SQL host variable that disagrees with its DCLGEN column",
     "sql-cics-check": "SQL or CICS response not checked, or used unsafely",
+    "pii-exposure": "Classified PII field output without masking",
+    "line-length": "Fixed-format source line extending past column 72",
     "call-check/argument-count": "CALL passes a different number of arguments",
     "call-check/passing-mode": "CALL passes BY VALUE where BY REFERENCE is "
     "declared, or the reverse",

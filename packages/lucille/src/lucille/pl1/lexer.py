@@ -322,7 +322,14 @@ class Lexer:
             self._problem(
                 f"Unterminated string literal starting at line {line}", line, col
             )
-        return Token(TokenType.STRING_LITERAL, "".join(value_chars), offset, line, col)
+        return Token(
+            TokenType.STRING_LITERAL,
+            "".join(value_chars),
+            offset,
+            line,
+            col,
+            location=SourceLocation(line=line, column=col, length=self._pos - offset),
+        )
 
     def _scan_number(self) -> Token:
         offset = self._pos

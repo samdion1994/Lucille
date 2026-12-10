@@ -351,7 +351,7 @@ def _layout_notes(item: Any) -> list[str]:
 #: How far past a statement's first line an operand may sit.
 _STATEMENT_SPAN = 200
 
-_LITERAL = re.compile(r"'[^']*'|\"[^\"]*\"")
+_LITERAL_OR_COMMENT = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\*>.*$")
 
 
 def _code_of(line: str) -> str:
@@ -361,8 +361,7 @@ def _code_of(line: str) -> str:
         if is_fixed_comment_line(line):
             return ""
         line = code_area(line)
-    line = line.split("*>", 1)[0]
-    return _LITERAL.sub(" ", line)
+    return _LITERAL_OR_COMMENT.sub(" ", line)
 
 
 def _token_lines(

@@ -396,9 +396,11 @@ class _IncludeExpander:
 
         result: list[_Entry] = []
         index = 0
+        saved_symbols: dict[str, str] | None = None
         while index < len(lines):
             expanded: tuple[list[_Entry], int] | None = None
             if index not in data_indices:
+                saved_symbols = self._track_proc_scope(lines[index], saved_symbols)
                 expanded = self._expand_statement(lines, index, depth, active)
             if expanded is None:
                 result.append((lines[index], LineOrigin(None, index + 1)))
@@ -407,7 +409,24 @@ class _IncludeExpander:
                 entries, next_index = expanded
                 result.extend(entries)
                 index = next_index
+        if saved_symbols is not None:
+            self.symbols = saved_symbols
         return result
+
+    def _track_proc_scope(
+        self, line: str, saved_symbols: dict[str, str] | None
+    ) -> dict[str, str] | None:
+        """Keep SETs coded inside an in-stream PROC...PEND local to that PROC."""
+        from ._statement_parser import statement_operation
+
+        op = statement_operation(line.rstrip("\r\n"))
+        if op == "PROC" and saved_symbols is None:
+            saved_symbols = self.symbols
+            self.symbols = dict(self.symbols)
+        elif op == "PEND" and saved_symbols is not None:
+            self.symbols = saved_symbols
+            saved_symbols = None
+        return saved_symbols
 
     def _expand_statement(
         self, lines: list[str], index: int, depth: int, active: frozenset[str]
@@ -675,7 +694,10 @@ def _parse_member_operand(params_part: str) -> str | None:
         if ch in " \t,)":
             break
         name.append(ch)
-    return "".join(name).upper() if name else None
+    member = "".join(name)
+    if len(member) >= 2 and member[0] == "'" and member[-1] == "'":
+        member = member[1:-1]
+    return member.upper() if member else None
 
 
 def _extract_include_with_span(

@@ -258,6 +258,7 @@ def add_deprecated_alias(
         target=target,
         dest=target.dest,
         nargs=target.nargs,
+        const=target.const,
         choices=target.choices,
         metavar=target.metavar,
         default=argparse.SUPPRESS,

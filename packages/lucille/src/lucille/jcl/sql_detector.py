@@ -384,8 +384,9 @@ def _systsin_commands(step: Step) -> tuple[list[str], bool]:
             target = by_name.get(ref.upper())
             if target is dd:
                 target = None
-        if target is not None and target.inline_data:
-            texts.append(target.inline_data)
+        if target is not None and target.inline_data is not None:
+            if target.inline_data:
+                texts.append(target.inline_data)
         elif target is None or not _is_empty_input(target):
             complete = False
     return texts, complete

@@ -364,7 +364,7 @@ def _is_step_or_dd_name(job: Job, token: str) -> bool:
     JCL names are uppercase, so ``SQL`` can name a step while ``sql`` is
     always the query word; an exact-case name wins over the word (#133).
     """
-    if job.get_step(token) is not None:
+    if any(step.name == token for step in iter_execution_steps(job.steps)):
         return True
     return any(
         dd.name == token

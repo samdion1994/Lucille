@@ -198,9 +198,10 @@ def purpose_of_text(text: str, language: str, name: str = "") -> str:
 
 def purpose(root: Path, path: str, language: str, name: str = "") -> str:
     """:func:`purpose_of_text` of the member at *root*/*path*."""
+    from lucille.core.source_io import read_source
+
     try:
-        with (root / path).open("r", encoding="utf-8", errors="replace") as f:
-            head = [next(f, "") for _ in range(MAX_LINES)]
+        text = read_source(root / path)
     except OSError:
         return ""
-    return purpose_of_text("".join(head), language, name)
+    return purpose_of_text(text, language, name)

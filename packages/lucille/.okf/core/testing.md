@@ -46,7 +46,8 @@ unknown severity or notification level (raises), a filesystem-root base,
 file-level locations only with `file_locations=True`, and `SarifRule`
 descriptions next to plain strings;
 `Severity.parse` on str-valued Enum members; `fail_on="NEVER"`; a file named
-two ways in `iter_sources`; a reused `ProfilerContext`.
+two ways in `iter_sources`; a reused `ProfilerContext`; and the 2026-12-10
+bug-hunt regression suite in `test_bug_hunt_1210_core.py`.
 
 ```bash
 # From packages/lucille. --no-cov: one package alone fails the global floor

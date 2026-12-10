@@ -764,7 +764,7 @@ def _parse_parameters(
                 )
 
             # Handle parameter lists like DSN=(A,B,C)
-            if value.startswith("(") and value.endswith(")"):
+            if _is_enclosing_parens(value):
                 # Parse list value
                 list_content = value[1:-1]
                 list_items = _parse_list_parameter(list_content)
@@ -785,9 +785,36 @@ def _parse_parameters(
     return parameters
 
 
+def _is_enclosing_parens(value: str) -> bool:
+    """Whether *value* is a single ``(...)`` group spanning the whole string."""
+    if len(value) < 2 or value[0] != "(" or value[-1] != ")":
+        return False
+    depth = 0
+    i = 0
+    n = len(value)
+    while i < n:
+        char = value[i]
+        if char == "'":
+            end = _quoted_string_end(value[i:])
+            if end is None:
+                return False
+            i += end
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0 and i != n - 1:
+                return False
+        i += 1
+    return depth == 0
+
+
 def _is_quoted(value: str) -> bool:
     """Whether *value* is one apostrophe-delimited string (``'A,B'``)."""
-    return len(value) >= 2 and value.startswith("'") and value.endswith("'")
+    return (
+        len(value) >= 2 and value[0] == "'" and _quoted_string_end(value) == len(value)
+    )
 
 
 def _parse_list_parameter(list_content: str) -> list[str]:
@@ -817,7 +844,7 @@ def _parse_list_parameter(list_content: str) -> list[str]:
             paren_depth -= 1
         elif char == "," and not in_quotes and paren_depth == 0:
             item = list_content[start:i].strip()
-            if item.startswith("'") and item.endswith("'"):
+            if _is_quoted(item):
                 item = item[1:-1].replace("''", "'")
             items.append(
                 item
@@ -827,7 +854,7 @@ def _parse_list_parameter(list_content: str) -> list[str]:
 
     # Append final element
     item = list_content[start:].strip()
-    if item.startswith("'") and item.endswith("'"):
+    if _is_quoted(item):
         item = item[1:-1].replace("''", "'")
     items.append(item)
 
@@ -872,8 +899,19 @@ def jcllib_order(content: str) -> list[str]:
     # SET values seen so far: a library name may use a symbol SET earlier.
     symbols: dict[str, str] = {}
     lines = split_source_lines(content)
+    in_proc = False
     for index, line in enumerate(lines):
-        _record_set_symbols(line.lstrip(), symbols, lines, index + 1)
+        stripped = line.lstrip()
+        op = statement_operation(stripped)
+        if op == "PROC":
+            in_proc = True
+            continue
+        if op == "PEND":
+            in_proc = False
+            continue
+        if in_proc:
+            continue
+        _record_set_symbols(stripped, symbols, lines, index + 1)
         params_part = _jcllib_operands(line)
         if params_part is None:
             continue

@@ -248,7 +248,7 @@ class DataTools(BaseTools):
                 )
         except RecordDecodingError as exc:
             raise ToolError(str(exc)) from exc
-        window_spent = cut and len(result.records) < wanted_records
+        window_spent = cut and stride == 0 and len(result.records) < wanted_records
         for caveat in result.caveats:
             if caveat not in decoder.layout_warnings:
                 response.caveat("incomplete-analysis", caveat)

@@ -54,7 +54,11 @@ def substitute_instream_symbols(job: Job, at_each_step: bool = False) -> None:
 
     scopes: dict[tuple[tuple[str, str], ...], Any] = {}
     for step in iter_execution_steps(job.steps):
-        snapshot = step.set_symbols if at_each_step else None
+        snapshot = (
+            getattr(step, "_active_set_symbols", step.set_symbols)
+            if at_each_step
+            else None
+        )
         table = _exported_table(job, snapshot)
         if not table:
             continue

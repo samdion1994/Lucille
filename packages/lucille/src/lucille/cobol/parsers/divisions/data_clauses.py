@@ -439,7 +439,10 @@ class DataItemClauseParser:
         # token -- it lexes inside the PICTURE word -- so it is found in the
         # pattern itself (#491).
         symbols = self._picture_currency_symbols | {
-            symbol for symbol in signs if symbol.isalpha() and symbol in pattern
+            symbol
+            for symbol, sign in signs.items()
+            if symbol in pattern
+            and (symbol.isalpha() or (symbol == "$" and sign != "$"))
         }
         return PictureClause(
             pattern,

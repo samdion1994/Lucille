@@ -456,3 +456,5 @@ written, `INTO :WS-A` keeps its space, and `A:B` stays glued.
 2026-12-09 (bug hunt 1209): an `END-EXEC` inside an SQL `--` comment is comment text when a later END-EXEC closes the block (`_skip_sql_line_comment`), so it no longer ends EXEC SQL early and breaks an enclosing IF/ELSE.
 
 CodeRabbit on PR 140 (2026-12-09): `_utils.scope_boundary_words(words)` (a ContextVar context manager) and `is_scope_word` let one construct make a word a statement boundary while it parses (ON ... OTHERWISE).
+
+2026-12-10 (bug hunt 1210): `_conditions._is_literal_leg` accepts `ALL <literal|figurative>` in abbreviated combined relations (`IF A = ALL '*' OR ALL '-'`), `_match_relational_operator` recognizes `<>` under `NOT <>` (`_match_symbol_operator`), and `_utils.collect_exec_sql_text` skips `TokenType.COMMENT` tokens (with `_skip_sql_block_comment` extracted).

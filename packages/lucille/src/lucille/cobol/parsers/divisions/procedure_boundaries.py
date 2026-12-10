@@ -9,9 +9,11 @@ at a new paragraph, a section header, or a statement keyword.
 from lucille.cobol.frontend.interfaces import ITokenStream
 from lucille.cobol.lexer import Token
 from lucille.cobol.parsers.statements._utils import (
+    LITERAL_TOKEN_TYPES,
     NORMALIZED_AREA_B_COLUMN,
     SCOPE_TERMINATORS,
     STATEMENT_KEYWORDS,
+    peek_past_noise,
 )
 
 # Token types that can carry a procedure (paragraph/section) name. COBOL
@@ -99,7 +101,8 @@ def is_paragraph_or_section_start(token_stream: ITokenStream) -> bool:
                         continue
                     # Check for SECTION or period after identifier
                     if next_next_token.value == "." or (
-                        next_next_token.value
+                        next_next_token.type not in LITERAL_TOKEN_TYPES
+                        and next_next_token.value
                         and next_next_token.value.upper() == "SECTION"
                     ):
                         return True
@@ -127,7 +130,11 @@ def is_paragraph_or_section_start(token_stream: ITokenStream) -> bool:
     if next_token.value == ".":
         return True
 
-    if next_token.value and next_token.value.upper() == "SECTION":
+    if (
+        next_token.type not in LITERAL_TOKEN_TYPES
+        and next_token.value
+        and next_token.value.upper() == "SECTION"
+    ):
         return True
 
     return False
@@ -208,7 +215,7 @@ def is_not_a_header(token_stream: ITokenStream) -> bool:
         return False
     if nxt.value == ".":
         return False
-    return (nxt.value or "").upper() != "SECTION"
+    return nxt.type in LITERAL_TOKEN_TYPES or (nxt.value or "").upper() != "SECTION"
 
 
 def is_header_missing_period(
@@ -254,7 +261,10 @@ def is_header_missing_period(
 def is_section_marker(token_stream: ITokenStream) -> bool:
     """Check if current token starts a section definition.
 
-    A section marker is followed by SECTION keyword.
+    A section marker is a valid procedure name followed (past layout tokens)
+    by the non-literal ``SECTION`` keyword. Statement verbs and string literals
+    like ``DISPLAY "SECTION".`` or ``MOVE "SECTION" TO WS-X.`` are never
+    section headers.
 
     Args:
         token_stream: Token stream to check
@@ -266,22 +276,16 @@ def is_section_marker(token_stream: ITokenStream) -> bool:
         return False
 
     token = token_stream.peek(0)
-    if not token:
+    if not _is_procedure_name_token(token):
         return False
 
-    # ``EXIT SECTION.`` is the statement, never a section named EXIT (a
-    # reserved word): written straight after a section header it became an
-    # empty section ``EXIT`` that swallowed the paragraphs after it.
-    if (token.value or "").upper() == "EXIT":
-        return False
-
-    # Look ahead for SECTION keyword
-    for offset in range(1, 3):
-        next_tok = token_stream.peek(offset)
-        if next_tok and next_tok.value.upper() == "SECTION":
-            return True
-
-    return False
+    next_tok, _ = peek_past_noise(token_stream, 1)
+    return bool(
+        next_tok
+        and next_tok.type not in LITERAL_TOKEN_TYPES
+        and next_tok.value
+        and next_tok.value.upper() == "SECTION"
+    )
 
 
 def is_statement_keyword(word: str) -> bool:

@@ -93,14 +93,14 @@ def state_root(
     if env.get(STATE_ENV):
         return Path(env[STATE_ENV])
     platform = sys.platform if platform is None else platform
-    home = Path.home() if home is None else home
     if platform.startswith("win"):
         local = env.get("LOCALAPPDATA")
-        return (Path(local) if local else home / "AppData" / "Local") / "lucille"
+        base = Path(local) if local else (home or Path.home()) / "AppData" / "Local"
+        return base / "lucille"
     if platform == "darwin":
-        return home / "Library" / "Caches" / "lucille"
+        return (home or Path.home()) / "Library" / "Caches" / "lucille"
     xdg = env.get("XDG_CACHE_HOME")
-    return (Path(xdg) if xdg else home / ".cache") / "lucille"
+    return (Path(xdg) if xdg else (home or Path.home()) / ".cache") / "lucille"
 
 
 def area_dir(area: str) -> Path:
@@ -245,12 +245,20 @@ def _remove(entry: Entry) -> bool:
     return whole
 
 
+def _resolve_key(path: Path) -> Path:
+    """Resolved *path*, falling back to its absolute path on symlink loops."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return Path(os.path.abspath(path))
+
+
 def evict(*, max_bytes: int | None = None, protect: Iterable[Path] = ()) -> list[Entry]:
     """Drop the least recently used ``cache/`` entries until those areas fit
     *max_bytes* (default :func:`cache_max_bytes`). An entry holding a path
     in *protect* (the cache in use) is kept. Returns the entries removed."""
     limit = cache_max_bytes() if max_bytes is None else max_bytes
-    kept = {Path(p).resolve() for p in protect}
+    kept = {_resolve_key(Path(p)) for p in protect}
     recent = time.time() - EVICT_GRACE_SECONDS
     found = sorted(
         (e for area in CACHE_AREAS for e in entries(area)),
@@ -261,7 +269,7 @@ def evict(*, max_bytes: int | None = None, protect: Iterable[Path] = ()) -> list
     for entry in found:
         if total <= limit:
             break
-        if any(p.resolve() in kept for p in entry.paths):
+        if any(_resolve_key(p) in kept for p in entry.paths):
             continue
         if entry.mtime > recent or any(p.suffix == ".tmp" for p in entry.paths):
             continue
@@ -274,7 +282,7 @@ def evict(*, max_bytes: int | None = None, protect: Iterable[Path] = ()) -> list
 def clear(areas: Iterable[str] = CACHE_AREAS) -> tuple[int, int]:
     """Remove every entry of *areas*: ``(entries removed, bytes freed)``."""
     count = freed = 0
-    for area in areas:
+    for area in dict.fromkeys(areas):
         for entry in entries(area):
             if _remove(entry):
                 count += 1

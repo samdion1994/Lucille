@@ -207,10 +207,15 @@ def _tests(
     return tests
 
 
-def _outfil(text: str, control: SortControl) -> None:
+def _outfil(text: str, control: SortControl, blanked: str | None = None) -> None:
     """OUTFIL statements: their record selection and reformatting are not
     mapped (each FNAMES= output may have its own); name them."""
-    for found in _OUTFIL.finditer(text):
+    haystack = (
+        blanked
+        if blanked is not None
+        else _QUOTED.sub(lambda m: " " * len(m.group(0)), text)
+    )
+    for found in _OUTFIL.finditer(haystack):
         pos = found.end()
         params: list[tuple[str, str]] = []
         while True:
@@ -464,9 +469,10 @@ def parse_sort_control(lines: list[str]) -> SortControl:
     """The SORT / MERGE keys, INCLUDE / OMIT tests, INREC / OUTREC
     layouts and SUM fields of one SYSIN, and whether it joins two files."""
     text = _join(lines)
+    blanked = _QUOTED.sub(lambda m: " " * len(m.group(0)), text)
     control = SortControl([], None, [], None, None, [])
     _joinkeys(text, control)
-    for found in _STATEMENT.finditer(text):
+    for found in _STATEMENT.finditer(blanked):
         verb, operand = found.group(1), found.group(2)
         body = _balanced(text, found.end())
         if verb == "SUM":
@@ -501,7 +507,7 @@ def parse_sort_control(lines: list[str]) -> SortControl:
         control.not_mapped.append(
             f"SUM with {control.sort_verb}: a copy has no keys to sum by"
         )
-    _outfil(text, control)
+    _outfil(text, control, blanked)
     return control
 
 
@@ -768,7 +774,7 @@ def _not_mapped_because(control: SortControl) -> str | None:
         return "an OUTFIL statement reformats the output"
     if control.outrec_unread:
         return f"{control.outrec_unread} changes the output in a way not read"
-    if control.inrec_unread and control.outrec is None:
+    if control.inrec_unread:
         return f"{control.inrec_unread} changes the record in a way not read"
     return None
 

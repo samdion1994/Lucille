@@ -81,7 +81,11 @@ def _data_indices(lines: list[str]) -> set[int]:
     """0-based indices of the in-stream data records of *lines*."""
     classifier = _RecordClassifier(normalize_jcl_lines(lines))
     classifier.run()
-    return classifier.inline_data_indices | classifier.control_data_indices
+    return (
+        classifier.inline_data_indices
+        | classifier.control_data_indices
+        | classifier.jes3_data_indices
+    )
 
 
 def parse_suppressions(source: str | Iterable[str]) -> Suppressions:

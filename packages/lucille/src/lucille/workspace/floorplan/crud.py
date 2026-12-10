@@ -221,9 +221,11 @@ def _fd_modes(links: list[ScanLink]) -> dict[tuple[int, str], set[str]]:
         elif link.type == "file_io_manifest":
             for fd, letters in _manifest_letters(link.detail).items():
                 verbs[(link.source_id, fd)].update(letters)
+    keys = set(modes) | set(verbs) | set(sorted_)
     return {
-        key: (verbs[key] | sorted_.get(key, set())) if verbs.get(key) else found
-        for key, found in modes.items()
+        key: (verbs[key] if verbs.get(key) else modes.get(key, set()))
+        | sorted_.get(key, set())
+        for key in keys
     }
 
 

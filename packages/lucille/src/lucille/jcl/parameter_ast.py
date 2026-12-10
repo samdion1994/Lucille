@@ -127,7 +127,7 @@ class DCBParameter(NestedParameter):
             if (
                 self.lrecl
                 and self.recfm
-                and self.recfm.startswith("F")
+                and str(self.recfm).upper().startswith("F")
                 and self.blksize % self.lrecl != 0
             ):
                 errors.append(
@@ -136,7 +136,7 @@ class DCBParameter(NestedParameter):
                 )
 
         # Validate DSORG
-        if self.dsorg and self.dsorg not in _VALID_DSORG:
+        if self.dsorg and str(self.dsorg).upper() not in _VALID_DSORG:
             errors.append(f"Invalid DSORG value: {self.dsorg}")
 
         return errors
@@ -210,8 +210,8 @@ class SPACEParameter(NestedParameter):
 
         # Validate unit
         if self.unit:
-            valid_units = ["TRK", "CYL"]
-            if self.unit not in valid_units and not self.unit.isdigit():
+            valid_units = ("TRK", "CYL", "ABSTR")
+            if self.unit.upper() not in valid_units and not self.unit.isdigit():
                 errors.append(f"Invalid SPACE unit: {self.unit}")
 
         # Validate primary >= 0.  SPACE=(TRK,0) is legal: it is the IEFBR14

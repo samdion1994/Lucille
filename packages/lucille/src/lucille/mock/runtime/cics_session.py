@@ -1439,7 +1439,7 @@ class CicsBrokerHandler:
         resp, out = self.session.execute_command(cmd, params)
         fields = {
             "EIBRESP": str(resp),
-            "EIBRESP2": "0",
+            "EIBRESP2": str(self.session.last_resp2),
             "EIBAID": self.session.eibaid,
             "EIBCALEN": str(self.session.eibcalen),
             "EIBTRNID": self.session.eibtrnid,

@@ -205,7 +205,7 @@ def _rebuild(
     sizes = [
         min(limit, len(_tuples(tables[feed.source], feed.columns))) for feed in others
     ]
-    if fixed * math.prod(sizes) > budget:
+    if fixed == 0 or (others and 0 in sizes) or fixed * math.prod(sizes) > budget:
         return False
     for feed in others:
         if len(_tuples(tables[feed.source], feed.columns)) > limit:

@@ -286,10 +286,14 @@ class _BackwardRefChecker:
         if key in self.known:
             return True
         # A PROC's own *.PROCSTEP.DD references are left as coded in an
-        # exploded job, where its steps are named CALLER.PROCSTEP.
+        # exploded job, where its steps are named CALLER[.INNER].PROCSTEP.
         name = (step.name or "").upper()
-        if len(segments) == 2 and step.is_exploded and "." in name:
-            return f"{name.rsplit('.', 1)[0]}.{key}" in self.known
+        if step.is_exploded and "." in name:
+            scope = name.rsplit(".", 1)[0]
+            while scope:
+                if f"{scope}.{key}" in self.known:
+                    return True
+                scope = scope.rpartition(".")[0]
         return False
 
     def check_step(self, step: Step) -> list[ValidationError]:
@@ -497,9 +501,18 @@ def validate_step_structure(step: Step) -> list[ValidationError]:
         elif dd_key:  # Only add non-empty names to the set
             dd_names.add(dd_key)
 
-    # Validate each DD statement
+    # Validate each DD statement. Unqualified DDs coded under an ``EXEC
+    # procname`` step override the procedure's first step and inherit its data
+    # source (e.g. ``//IN DD DISP=OLD`` or ``//STEPLIB DD`` concatenation
+    # placeholder), so they need not repeat DSN/SYSOUT/DUMMY.
     for dd in step.dd_statements:
-        errors.extend(validate_dd_statement(dd, label=dd_label(step.dd_statements, dd)))
+        errors.extend(
+            validate_dd_statement(
+                dd,
+                label=dd_label(step.dd_statements, dd),
+                require_source=not step.is_procedure,
+            )
+        )
 
     # PARM length, PARM with PARMDD, COND= syntax, SYSOUT class, GDG range
     errors.extend(check_step_operands(step))
@@ -525,7 +538,10 @@ _TEMP_ALLOCATION_KEYS = (
 
 
 def validate_dd_statement(
-    dd: DDStatement, label: str | None = None
+    dd: DDStatement,
+    label: str | None = None,
+    *,
+    require_source: bool = True,
 ) -> list[ValidationError]:
     """
     Validate DD statement structure and parameters.
@@ -535,6 +551,8 @@ def validate_dd_statement(
         label: How messages name the DD (default ``dd.name``); the step
             check passes ``model.dd_label`` so an unnamed concatenation
             member reads ``IN, concatenation member 2``.
+        require_source: Whether the DD must specify a data source (False for
+            unqualified DD overrides coded under an ``EXEC procname`` step).
 
     Returns:
         List of validation errors
@@ -615,7 +633,7 @@ def validate_dd_statement(
                 line_number=dd.line_number,
             )
         )
-    elif source_count == 0 and not _has_symbol(params):
+    elif require_source and source_count == 0 and not _has_symbol(params):
         # A symbol (``//D DD &OPTS`` in a PROC) may supply the source.
         errors.append(
             ValidationError(

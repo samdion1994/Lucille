@@ -591,3 +591,5 @@ CodeRabbit on PR 140, third review (2026-12-09): `END PROGRAM` counts only as tw
 CodeRabbit on PR 140, fourth review (2026-12-09): Legacy-verb retyping splits program units at an IDENTIFICATION DIVISION or at a PROGRAM-ID / FUNCTION-ID with no header before it (`_unit_starts`); a PROGRAM-ID right after its header stays in that unit.
 
 2026-12-09 (bug hunt 1209b): Before tokenising, comments inside EXEC SQL are blanked the precompiler's way (`lucille.cobol._sql_comments.blank_sql_comments`): an apostrophe or `END-EXEC` in a `--` or `/* */` comment is comment text, columns unchanged. An `END-EXEC` in a comment still ends the block when no later one does.
+
+2026-12-10 (bug hunt 1210): `_literals.is_quoted_literal` and `unquote_literal` match a single literal (with doubled-quote escapes) rather than spanning across multiple literals, fixing 3-part mixed hex/alphanumeric `&` concatenation (`X"0102" & "AB" & X"0304"` and `"AB" & X"0102" & "CD"`).

@@ -355,7 +355,34 @@ def resolve_set_symbols(job: Job, strict: bool = False) -> None:
                 )
             _substitute_step_parameters(_step, _step_scope, job.warnings)
         _substitute_step_names(_step, _step_scope)
+    _substitute_joblib_dds(job, _set_scope, strict)
     _substitute_job_conditions(job.steps, job, _set_scope, _step_scopes, strict)
+
+
+def _substitute_joblib_dds(
+    job: Job, set_scope: SymbolScope, strict: bool = False
+) -> None:
+    """Substitute active SET symbols into ``job.joblib_dds``."""
+    if not job.joblib_dds:
+        return
+    from .explosion import substitute_dd_statement
+
+    snapshots: dict[int, dict[str, str]] = getattr(job, "_joblib_set_symbols", {})
+    for idx, dd in enumerate(job.joblib_dds):
+        snapshot = snapshots.get(idx)
+        scope = (
+            _scope_for_table({**job.set_statements, **snapshot}, job.warnings, strict)
+            if snapshot is not None
+            else set_scope
+        )
+        substitute_dd_statement(
+            dd,
+            scope,
+            strict=False,
+            allow_undefined=True,
+            warnings=job.warnings,
+            collapse_double_amp=False,
+        )
 
 
 def _substitute_job_conditions(

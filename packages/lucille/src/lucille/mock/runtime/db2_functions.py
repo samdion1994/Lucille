@@ -166,7 +166,7 @@ def _parse(value: Any) -> tuple[str, _dt.datetime] | None:
         year, month, day, hour, minute, second = (int(m[i]) for i in range(1, 7))
         return "timestamp", _dt.datetime(year, month, day, hour, minute, second, micro)
     if m := _TIME_RE.match(text):
-        return "time", _dt.datetime(1, 1, 1, int(m[1]), int(m[2]), int(m[3]))
+        return "time", _dt.datetime(2000, 1, 1, int(m[1]), int(m[2]), int(m[3]))
     return None
 
 
@@ -211,6 +211,8 @@ def add_duration(value: Any, amount: Any, unit: Any) -> str | None:
         moment = _add_months(moment, 12 * count)
     elif name == "MONTH":
         moment = _add_months(moment, count)
+    elif kind == "time":
+        moment += (_STEP[name] * count) % _dt.timedelta(days=1)
     else:
         moment += _STEP[name] * count
     return _render(kind, moment)
@@ -308,12 +310,22 @@ def decimal(value: Any, precision: Any = 15, scale: Any = 0) -> int | float | No
         number = Decimal(str(value).strip())
     except InvalidOperation:
         return None
-    cut = number.quantize(Decimal(1).scaleb(-int(scale)), rounding=ROUND_DOWN)
-    whole = abs(int(cut)) if cut.is_finite() else None
-    if whole is None or len(str(whole)) > int(precision) - int(scale) and whole:
+    scale_i, prec_i = int(scale), int(precision)
+    if not number.is_finite():
         _RANGE_ERROR[0] = True
         raise ValueError(f"DECIMAL: {value} does not fit ({precision},{scale})")
-    return int(cut) if int(scale) == 0 else float(cut)
+    try:
+        cut = number.quantize(Decimal(1).scaleb(-scale_i), rounding=ROUND_DOWN)
+    except InvalidOperation:
+        _RANGE_ERROR[0] = True
+        raise ValueError(
+            f"DECIMAL: {value} does not fit ({precision},{scale})"
+        ) from None
+    whole = abs(int(cut))
+    if whole and len(str(whole)) > prec_i - scale_i:
+        _RANGE_ERROR[0] = True
+        raise ValueError(f"DECIMAL: {value} does not fit ({precision},{scale})")
+    return int(cut) if scale_i == 0 else float(cut)
 
 
 def digits(value: Any, precision: int, scale: int) -> str | None:

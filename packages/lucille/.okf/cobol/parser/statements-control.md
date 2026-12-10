@@ -390,3 +390,5 @@ arm.
 - [history](../history/parser.md) — archived dated notes behind these rules
 
 CodeRabbit on PR 140 (2026-12-09): Legacy `ON` statement: the body skips statement separators (commas, semicolons) before dispatch, and while an ON scope is open `OTHERWISE` ends the THEN branch (`scope_boundary_words`), without reserving OTHERWISE elsewhere.
+
+2026-12-10 (bug hunt 1210): `CallStatementParser` folds `ALL <literal|figurative>` into a single USING argument and accepts keyword-typed intrinsic function names (e.g. `FUNCTION RANDOM(...)`); `SearchStatementParser` guards `WHEN` condition boundaries with `is_parenthesized_name` (keeping `DFHVALUE(DELETE)` inside the condition) and checks `STATEMENT_TOKEN_TYPES`.

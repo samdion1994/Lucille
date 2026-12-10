@@ -150,7 +150,8 @@ def copybook_fields(text: str) -> list[list[Any]]:
         if _is_comment(line, "cobol"):
             continue
         fixed = not free and _fixed_record(line)
-        code = line[6:72] if fixed else line
+        continued = fixed and line[6] == "-"
+        code = line[7:72] if fixed else line
         directive = code.lstrip().upper()
         if _LISTING.match(directive):
             # EJECT, SKIP1, TITLE ...: a listing directive is no entry and
@@ -161,7 +162,7 @@ def copybook_fields(text: str) -> list[list[Any]]:
             if "FORMAT" in directive:
                 free = "FREE" in directive.split("FORMAT", 1)[1]
             continue
-        found = _ENTRY.match(code) if ended else None
+        found = _ENTRY.match(code) if ended and not continued else None
         code_part = _before_inline_comment(code)
         if code_part.strip():
             ended = code_part.rstrip().endswith(".")

@@ -64,6 +64,7 @@ tests/
   test_okf_staleness_map.py    # OKF_MAP guard (see "OKF guards")
   test_okf_claims.py           # OKF content guard: the docs' claims vs the code
   test_readme_examples.py      # every README command / Python API example, run as written (slow)
+  test_bug_hunt_1210_analysis.py  # 2026-12-10 COBOL analysis & generator bug-hunt regression tests
   unit/                        # 304 files: individual components (204 directly in unit/)
     test_parser_fuzz.py              # seeded random procedure divisions: both error-recovery modes return, errors point at a line of the input (or just past its end), a COLLECT_ALL AST serializes to JSON
     test_copybook_data_generator.py  # copybook -> CSV: flattening, categories, value constraints, options, dataset surface, TestFloatValueClauses (#551)

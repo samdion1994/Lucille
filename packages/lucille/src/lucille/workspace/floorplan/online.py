@@ -321,8 +321,10 @@ def _data_name(link: Any, command: str) -> tuple[str, bool] | None:
 def _code(root: Path, path: str) -> str:
     """A COBOL member's code, upper case, without sequence numbers,
     comment lines or what follows column 72."""
+    from lucille.core.source_io import read_source
+
     try:
-        lines = (root / path).read_text("utf-8", errors="replace").splitlines()
+        lines = read_source(root / path).splitlines()
     except OSError:
         return ""
     kept = [ln[7:72] for ln in lines if len(ln) > 7 and ln[6] not in "*/"]
@@ -381,9 +383,11 @@ def _condition(before: str) -> str:
 def _title(root: Path, bms: list[str]) -> str:
     """The first literal on the screen that reads like a heading
     ("Update Account"): letters and spaces only, no field label."""
+    from lucille.core.source_io import read_source
+
     for path in bms:
         try:
-            text = (root / path).read_text("utf-8", errors="replace")
+            text = read_source(root / path)
         except OSError:
             continue
         for literal in _BMS_TEXT.findall(text):

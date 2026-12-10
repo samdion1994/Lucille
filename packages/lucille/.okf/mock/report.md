@@ -806,3 +806,5 @@ data holds control bytes too (X'0C'), and such a stub is final with the
 "bytes that are not text" reason, except HIGH-VALUES alone (U+FFFD and
 spaces) in an `X`/`A` item or a group (`_high_values_in_text`), a field not
 filled yet that a later run may record.
+
+2026-12-10 (bug hunt 1210): `record_rewrite.demote_reach_checks` splits `.cut` lines with `split_source_lines` (matching `rewrite_cut_text`) so mixed CRLF/LF files keep accurate line numbers.

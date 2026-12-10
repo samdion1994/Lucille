@@ -648,23 +648,13 @@ def _edited_misfit(spec: FieldSpec, cell: str) -> str | None:
     text = (cell or "").strip()
     if not text or is_initial_value(cell):
         return None
-    if "_" in text:
-        return "is not a number (it holds an underscore)"
-    if "e" in text.lower():
-        # Decimal reads `4.11111E+15`: a spreadsheet's display of a number
-        # it has already rounded (a card number's last digits are gone).
-        return (
-            "is in scientific notation (a spreadsheet shows a long number so "
-            "once it has rounded it); write the digits out"
-        )
-    try:
-        value = Decimal(text)
-    except (InvalidOperation, ValueError):
-        return "is not a number"
-    if not value.is_finite():
-        return "is not a number"
+    value = _cell_number(text)
+    if isinstance(value, str):
+        return value
     if value < 0 and not spec.is_signed:
         return "is negative and the picture has no sign symbol"
+    if spec.scaling_positions:
+        return _scaled_misfit(spec, value.copy_abs())
     mantissa = float_mantissa_digits(
         spec.picture, decimal_point_is_comma=spec.decimal_point_is_comma
     )

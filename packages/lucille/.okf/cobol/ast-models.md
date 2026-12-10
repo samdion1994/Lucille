@@ -895,3 +895,5 @@ The root `CobolProgram.to_dict()` starts with `schema_version` (`models/schema.p
 Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): `ExecSQLStatement` types statements from `_SQL_PREFIX_TYPES` and takes each type's table patterns from `_TABLE_PATTERNS`.
 
 CodeRabbit on PR 142 (2026-12-09): `CobolProgram.user_function_calls()` reads only this unit's statements (contained and stacked units report their own), only each statement's own expressions (a nested statement reports at its own line, `_own_expression_text`), and never quoted literals (`DISPLAY 'FUNCTION F(A)'` calls nothing).
+
+2026-12-10 (bug hunt 1210): `sql_statements._split_common_table_expressions` skips optional `RECURSIVE` after `WITH` so `WITH RECURSIVE` CTEs classify as their main verb and exclude CTE names from `tables`; `ExecSQLStatement._extract_cursor_info` ignores `IMMEDIATE` in `EXECUTE IMMEDIATE` rather than storing it as `prepared_statement_name`; `TransactionControlStatement.set_sql_text` matches `WORK` on word boundaries over masked SQL so savepoint names containing `WORK` (e.g. `MY_WORK_SP`) do not set `is_work`.

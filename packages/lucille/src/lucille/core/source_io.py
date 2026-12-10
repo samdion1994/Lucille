@@ -165,11 +165,13 @@ def _single_byte_codec(data: bytes) -> str:
     return "cp1252"
 
 
-def _bom_encoding(prefix: bytes) -> str | None:
+def _bom_encoding(prefix: bytes, *, truncated: bool = False) -> str | None:
     """``'utf-8-sig'`` / ``'utf-16'`` for a byte-order mark, else None.
 
     A UTF-16 "BOM" counts only when the text behind it is plausible source
-    text (not binary junk that happens to start with FF FE).
+    text (not binary junk that happens to start with FF FE). When *truncated*
+    is True a 4-byte surrogate pair split across the sample boundary is
+    dropped before scoring, as :func:`_try_strict_utf8` does for UTF-8.
     """
     if prefix.startswith(b"\xef\xbb\xbf"):
         return "utf-8-sig"
@@ -177,8 +179,13 @@ def _bom_encoding(prefix: bytes) -> str | None:
         probe = prefix[: len(prefix) - (len(prefix) % 2)]
         try:
             decoded_utf16 = probe.decode("utf-16")
-        except UnicodeDecodeError:
-            return None
+        except UnicodeDecodeError as exc:
+            if not (truncated and exc.start >= len(probe) - 2):
+                return None
+            try:
+                decoded_utf16 = probe[: exc.start].decode("utf-16")
+            except UnicodeDecodeError:
+                return None
         if decoded_utf16 and (
             _score_plausibility(decoded_utf16, newline_bonus=False) >= 0.6
         ):
@@ -247,7 +254,7 @@ def detect_encoding(data: bytes) -> str:
         return "utf-8"
 
     # --- Decisive check 1: byte-order marks -------------------------------
-    bom = _bom_encoding(prefix)
+    bom = _bom_encoding(prefix, truncated=truncated)
     if bom is not None:
         return bom
 

@@ -51,6 +51,26 @@ def library_dir_within(directory: Path, base: Path) -> bool:
     return ".." not in tail
 
 
+def _resolve_dir(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _is_skipped_location(found: str, cwd: Path | None, skipped: list[Path]) -> bool:
+    """True when *found* (or the target it links to) sits in *cwd* or an
+    excluded folder, or cannot be resolved."""
+    parent = _resolve_dir(Path(found).parent)
+    target = _resolve_dir(Path(found))
+    if parent is None or target is None:
+        return True
+    for where in (parent, target.parent):
+        if where == cwd or any(where.is_relative_to(s) for s in skipped):
+            return True
+    return False
+
+
 def find_executable(
     name: str, path: str | None = None, *, exclude: Iterable[Path] = ()
 ) -> str | None:
@@ -71,9 +91,11 @@ def find_executable(
         return shutil.which(name)
     try:
         cwd: Path | None = Path.cwd().resolve()
-    except OSError:  # the current folder was deleted
+    except (OSError, RuntimeError):  # the current folder was deleted
         cwd = None
-    skipped = [folder.resolve() for folder in exclude]
+    skipped = [
+        resolved for folder in exclude if (resolved := _resolve_dir(folder)) is not None
+    ]
     search = os.environ.get("PATH", os.defpath) if path is None else path
     for entry in search.split(os.pathsep):
         folder = entry.strip().strip('"')
@@ -83,8 +105,7 @@ def find_executable(
         found = shutil.which(os.path.join(folder, name))
         if found is None:
             continue
-        where = Path(found).parent.resolve()
-        if where != cwd and not any(where.is_relative_to(s) for s in skipped):
+        if not _is_skipped_location(found, cwd, skipped):
             return os.path.abspath(found)
     return None
 
