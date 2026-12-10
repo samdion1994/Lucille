@@ -446,13 +446,20 @@ def may_be_program(path: str) -> bool:
         return True
     # no program header: a copybook when it holds data entries (01 X ...)
     # or only paragraphs (a PROCEDURE DIVISION copybook); anything else is
-    # left to the parse, which reports what it is
-    return not (_DATA_ENTRY_RE.search(head) or _PARAGRAPH_RE.search(head))
+    # left to the parse, which reports what it is. Paragraphs after a COPY
+    # may be a program whose division headers that COPY brings in: the
+    # expansion decides.
+    if _DATA_ENTRY_RE.search(head):
+        return False
+    return not _PARAGRAPH_RE.search(head) or _COPY_RE.search(head) is not None
 
 
 #: A member is read whole up to this size: a 22 KB record layout saved as
 #: ``.cbl`` has no PROGRAM-ID past 64 KB either.
 _WHOLE_MEMBER = 4 * 1024 * 1024
+_COPY_RE = re.compile(
+    r"^(?![^\n]{6}[*/])[^*\n]*?(?<![\w-])COPY\s+\S", re.IGNORECASE | re.MULTILINE
+)
 _PARAGRAPH_RE = re.compile(
     r"^(?:[\d ]{6} )?\s{0,3}[A-Z0-9][A-Z0-9-]*\.\s*$", re.IGNORECASE | re.MULTILINE
 )

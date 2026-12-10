@@ -90,6 +90,9 @@ class _Blanker:
             char = text[pos]
             if char in "'\"":
                 pos = self._skip_literal(pos, char)
+            elif text.startswith("*>", pos):
+                # a COBOL floating comment: the lexer skips the rest of the line
+                pos = self._line_end(pos)
             elif text.startswith("--", pos) and not self._after_word(pos):
                 pos = self._comment(pos, text.find("\n", pos), 0)
             elif text.startswith("/*", pos):
@@ -107,10 +110,12 @@ class _Blanker:
     def _after_word(self, pos: int) -> bool:
         return pos > 0 and self.text[pos - 1] in _WORD_CHARS
 
-    def _skip_literal(self, pos: int, quote: str) -> int:
+    def _line_end(self, pos: int) -> int:
         end_of_line = self.text.find("\n", pos)
-        if end_of_line < 0:
-            end_of_line = len(self.text)
+        return len(self.text) if end_of_line < 0 else end_of_line
+
+    def _skip_literal(self, pos: int, quote: str) -> int:
+        end_of_line = self._line_end(pos)
         close = self.text.find(quote, pos + 1, end_of_line)
         return end_of_line if close < 0 else close + 1
 
@@ -127,9 +132,27 @@ class _Blanker:
         return end
 
     def _later_end_exec(self, pos: int) -> bool:
-        """True when an END-EXEC follows *pos* before the next EXEC."""
-        end_exec = _END_EXEC.search(self.text, pos)
-        if end_exec is None:
-            return False
-        nxt = _EXEC_WORD.search(self.text, pos)
-        return nxt is None or nxt.start() > end_exec.start()
+        """True when an END-EXEC follows *pos* before the next EXEC; words in
+        SQL literals and comments do not count."""
+        text = self.text
+        length = len(text)
+        while pos < length:
+            char = text[pos]
+            if char in "'\"":
+                pos = self._skip_literal(pos, char)
+            elif text.startswith("*>", pos) or (
+                text.startswith("--", pos) and not self._after_word(pos)
+            ):
+                pos = self._line_end(pos)
+            elif text.startswith("/*", pos):
+                close = text.find("*/", pos + 2)
+                pos = length if close < 0 else close + 2
+            elif char in "Ee" and not self._after_word(pos):
+                if _END_EXEC.match(text, pos):
+                    return True
+                if _EXEC_WORD.match(text, pos):
+                    return False
+                pos += 1
+            else:
+                pos += 1
+        return False

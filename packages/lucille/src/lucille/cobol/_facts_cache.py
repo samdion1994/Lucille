@@ -33,6 +33,7 @@ to the next, so a question after a scan parses nothing.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -124,6 +125,8 @@ def _listing_stamp(path: str, mtime_ns: int | None = None) -> Stamp:
 #: is read again only when one of them moved.
 _DIGESTS: dict[tuple[str, int, int, int], int] = {}
 _DIGESTS_LOCK = threading.Lock()
+#: A fresh number for each stamp of a path that is no regular file.
+_SPECIAL_STAMPS = itertools.count()
 
 
 def _content_stamp(path: str, info: os.stat_result) -> Stamp:
@@ -157,6 +160,10 @@ def stamp(path: str) -> Stamp:
         return None
     if stat.S_ISDIR(info.st_mode):
         return _listing_stamp(path, info.st_mtime_ns)
+    if not stat.S_ISREG(info.st_mode):
+        # a FIFO or device is never read (opening a FIFO blocks until a
+        # writer comes); its stamp is new each time, so nothing stored holds
+        return (-1, next(_SPECIAL_STAMPS))
     return _content_stamp(path, info)
 
 

@@ -893,3 +893,5 @@ The root `CobolProgram.to_dict()` starts with `schema_version` (`models/schema.p
 2026-12-09 (bug hunt 1209): `StopStatement` keeps a literal operand (`STOP 'RUN'` displays the text and goes on) apart from `STOP RUN`, so the next paragraph is not dead.
 
 Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): `ExecSQLStatement` types statements from `_SQL_PREFIX_TYPES` and takes each type's table patterns from `_TABLE_PATTERNS`.
+
+CodeRabbit on PR 142 (2026-12-09): `CobolProgram.user_function_calls()` reads only this unit's statements (contained and stacked units report their own), only each statement's own expressions (a nested statement reports at its own line, `_own_expression_text`), and never quoted literals (`DISPLAY 'FUNCTION F(A)'` calls nothing).

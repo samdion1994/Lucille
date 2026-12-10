@@ -486,3 +486,5 @@ A facts-cache directory stamp leaves out only the scan's default database (`_GEN
 Second 2026-12-09 install/CLI bug hunt: a file's facts-cache stamp is `(content digest, size)` (blake2b, read once per
 mtime per process), not `(mtime_ns, size)`: a `touch` or `git checkout` keeps every stored
 result. Directories keep their listing stamp. `stamp_holds` compares a stored stamp.
+
+CodeRabbit on PR 142 (2026-12-09): `_facts_cache.stamp` never opens a path that is no regular file or directory (a FIFO would block); such a path gets a fresh stamp each time, so no stored stamp holds.

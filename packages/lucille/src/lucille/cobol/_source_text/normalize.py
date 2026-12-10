@@ -2173,22 +2173,42 @@ def option_card_defines(source: str) -> dict[str, str]:
 
     ``PROCESS DEFINE(DBG=1)`` defines DBG for ``>>IF`` the way ``--define
     DBG=1`` does; ``DEFINE(NAME)`` alone gives B'1' (IBM's default). Symbols
-    the caller passes win over the card's.
+    the caller passes win over the card's. Only the cards before the first
+    program count: a card after ``END PROGRAM`` belongs to the next program
+    of a batch compile, not to the first one. A card continued on the next
+    record (``-`` in column 7) is read whole.
     """
     defined: dict[str, str] = {}
     if "DEF" not in source.upper():
         return defined
-    for line in split_source_lines(source):
-        card = _OPTION_CARD_RE.match(line[:72])
-        if card is None:
-            continue
-        for option in _DEFINE_OPTION_RE.finditer(card.group(1)):
+    for card in _leading_option_cards(source):
+        for option in _DEFINE_OPTION_RE.finditer(card):
             for item in option.group(1).split(","):
                 name, _, value = item.partition("=")
                 name = name.strip().upper()
                 if name:
                     defined[name] = _define_literal_value(value or "B'1'")
     return defined
+
+
+def _leading_option_cards(source: str) -> list[str]:
+    """The option text of each ``PROCESS``/``CBL`` card before the first
+    other code record, continuations joined."""
+    cards: list[str] = []
+    for line in split_source_lines(source):
+        record = line[:72]
+        card = _OPTION_CARD_RE.match(record)
+        if card is not None:
+            cards.append(card.group(1))
+            continue
+        indicator = record[6:7]
+        if cards and indicator == "-":
+            cards[-1] += " " + record[7:].strip()
+            continue
+        if not record.strip() or indicator in ("*", "/"):
+            continue
+        break
+    return cards
 
 
 def preprocess_conditional_compilation(

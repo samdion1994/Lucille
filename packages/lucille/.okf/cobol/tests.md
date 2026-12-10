@@ -665,3 +665,5 @@ Second 2026-12-09 bug hunt: tests/cobol/unit/test_bug_hunt_1209b_conditions.py (
 tests to keep tests on public imports) and test_bug_hunt_1209b_widening.py.
 
 Second 2026-12-09 bug hunt follow-up: test_facts_cache and the public API snapshot follow content stamps (`facts_stamp_holds`); an mtime-only touch is a hit.
+
+CodeRabbit on PR 142 (2026-12-09): `tests/cobol/unit/test_bug_hunt_1209b_review.py` covers the review points on SQL comments, option cards, wide decimal ranges, FIFO stamps, function calls, headerless members, kept bytes, JSON numbers and masking.

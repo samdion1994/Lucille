@@ -24,6 +24,7 @@ from ...layout.fields import (
     FieldCategory,
     FieldSpec,
     VaryingLength,
+    expand_condition_values,
     flatten_record,
     occurs_expansion_caveats,
     pictureless_field_caveats,
@@ -596,7 +597,15 @@ def _conditions(item: CobolDataItem) -> list[tuple[str, str, list[str]]]:
     found: list[tuple[str, str, list[str]]] = []
     for child in item.children:
         if isinstance(child, ConditionNameItem):
-            values = [str(v).strip("'\" ") for v in getattr(child, "values", [])]
+            # THRU ranges expanded the way the field domain is (`1 THRU 3` is
+            # stored as ["1", "THROUGH:3"], no value of its own)
+            picture = item.picture_clause
+            raw = expand_condition_values(
+                [str(v) for v in getattr(child, "values", [])],
+                kinds=getattr(child, "value_kinds", None),
+                scale=(picture.decimal_digits or 0) if picture else 0,
+            )
+            values = [str(v).strip("'\" ") for v in raw]
             found.append((item.name.upper(), child.name.upper(), values))
         elif isinstance(child, CobolDataItem):
             found += _conditions(child)

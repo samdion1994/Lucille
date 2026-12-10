@@ -238,6 +238,29 @@ def _strip_locations(node: Any) -> None:
             _strip_locations(value)
 
 
+_QUOTED_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+
+
+def _own_expression_text(node: Any, *, top: bool = True) -> list[str]:
+    """The strings of one statement's dict, without its nested statements
+    (each reports its own calls at its own line) and with quoted literals
+    blanked (``DISPLAY 'FUNCTION F(A)'`` calls nothing)."""
+    if isinstance(node, dict):
+        if not top and node.get("node_type") == "Statement":
+            return []
+        return [
+            text
+            for key, value in node.items()
+            if key not in ("location", "metadata")
+            for text in _own_expression_text(value, top=False)
+        ]
+    if isinstance(node, list):
+        return [t for item in node for t in _own_expression_text(item, top=False)]
+    if isinstance(node, str):
+        return [_QUOTED_RE.sub(" ", node)]
+    return []
+
+
 def _exec_kind(stmt: Any) -> str | None:
     """``"SQL"`` / ``"CICS"`` / ``"IMS"`` for an EXEC block, else None.
 
@@ -499,8 +522,17 @@ class CobolProgram(ASTNode):
         )
         found: list[tuple[str, int | None]] = []
         seen: set[tuple[str, int | None]] = set()
+        # this unit's statements only: a contained or stacked unit has its
+        # own REPOSITORY, and reports its own calls
+        theirs = {
+            id(statement)
+            for contained in self.contained_programs
+            for statement in contained.get_all_statements()
+        }
         for statement in self.get_all_statements():
-            text = json.dumps(statement.to_dict()).upper()
+            if id(statement) in theirs:
+                continue
+            text = " ".join(_own_expression_text(statement.to_dict())).upper()
             line = statement.location.line if statement.location else None
             for match in pattern.finditer(text):
                 key = (declared[match.group(1) or match.group(2)], line)

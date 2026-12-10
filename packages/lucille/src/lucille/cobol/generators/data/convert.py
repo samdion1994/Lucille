@@ -154,7 +154,7 @@ def _csv_rows(text: str) -> list[dict[str, str]]:
 
 def _read_json_rows(text: str) -> list[dict[str, str]]:
     try:
-        parsed = json.loads(text, parse_float=Decimal)
+        parsed = json.loads(text, parse_float=str)
     except json.JSONDecodeError as exc:
         raise ConversionError(f"Invalid JSON input: {exc}") from exc
     if isinstance(parsed, dict) and isinstance(parsed.get("records"), list):
@@ -174,8 +174,9 @@ def _read_json_rows(text: str) -> list[dict[str, str]]:
 
 
 def _json_row(entry: dict[str, Any], where: str) -> dict[str, str]:
-    """A JSON object's values as cells: a number keeps every digit it was
-    written with (parsed as Decimal, not float); true/false, a list or an
+    """A JSON object's values as cells: a number is its token as written
+    (``parse_float=str``: every digit kept, and an exponent only when the
+    file wrote one, so `0.0000001` is no `1E-7`); true/false, a list or an
     object is no field value and is refused."""
     row: dict[str, str] = {}
     for key, value in entry.items():
@@ -197,7 +198,7 @@ def _read_jsonl_rows(text: str) -> list[dict[str, str]]:
         if not stripped:
             continue
         try:
-            obj = json.loads(stripped, parse_float=Decimal)
+            obj = json.loads(stripped, parse_float=str)
         except json.JSONDecodeError as exc:
             raise ConversionError(f"Invalid JSONL on line {line_no}: {exc}") from exc
         if not isinstance(obj, dict):
@@ -221,9 +222,9 @@ def _read_record_rows(
     caveats.extend(decoded.caveats)
     rows: list[dict[str, str]] = []
     lengths: list[int | None] = []
-    fillers = {
-        pf.spec.column for pf in decoder.resolve_view(view).fields if pf.spec.is_filler
-    }
+    placed = decoder.resolve_view(view).fields
+    fillers = {pf.spec.column for pf in placed if pf.spec.is_filler}
+    static = {pf.spec.column: pf.offset for pf in placed}
     lost: dict[str, int] = {}
     for rec in decoded.records:
         row: dict[str, str] = {}
@@ -233,7 +234,10 @@ def _read_record_rows(
             row[fld.name] = fld.value
             if fld.error and fld.raw and not fld.value:
                 undecoded[fld.name] = _Kept(
-                    fld.offset, bytes(fld.raw), fld.usage == "DISPLAY"
+                    fld.offset,
+                    bytes(fld.raw),
+                    fld.usage == "DISPLAY",
+                    static.get(fld.name),
                 )
             if fld.error:
                 cat = masked_cols.get(fld.name)
@@ -281,6 +285,16 @@ class _Kept:
     offset: int
     raw: bytes
     display: bool
+    # the view's static offset: where a FIXED output record (every ODO
+    # occurrence present) puts the field; ``offset`` is where it was read
+    static_offset: int | None = None
+
+    def output_offset(self, varying: bool) -> int:
+        """Where the field sits in the output record: as read for a
+        VARIABLE record (the same occurrences), the static place for FIXED."""
+        if varying or self.static_offset is None:
+            return self.offset
+        return self.static_offset
 
     def output_bytes(
         self, in_opts: EncodingOptions, out_opts: EncodingOptions
@@ -300,11 +314,11 @@ def _splice_kept(
     out_opts: EncodingOptions,
 ) -> bytes:
     """*chunk* (one encoded record, *prefix* bytes of RDW first) with each
-    undecodable number's own bytes put back."""
+    undecodable number's own bytes put back at the field's output place."""
     out = bytearray(chunk)
     for item in kept.values():
         data = item.output_bytes(in_opts, out_opts)
-        start = prefix + item.offset
+        start = prefix + item.output_offset(varying=prefix > 0)
         if start + len(data) <= len(out):
             out[start : start + len(data)] = data
     return bytes(out)
@@ -680,9 +694,11 @@ def _text_misfit(
         or type(cell) is not str  # a hex literal names bytes, not text
     ):
         return None
-    if to_record and ("\n" in cell or "\r" in cell):
-        # a quoted CSV value may hold one; a line-sequential reader splits
-        # the record there
+    framed_by_lines = bool(opts.record_separator) or opts.charset is not Charset.EBCDIC
+    if to_record and framed_by_lines and ("\n" in cell or "\r" in cell):
+        # a quoted CSV value may hold one; a line-sequential reader (or a
+        # text-mode transfer of an ASCII file) splits the record there. An
+        # EBCDIC record with no separator is moved as binary and keeps it.
         return "holds a line break"
     codec = EBCDIC_CODEC if opts.charset is Charset.EBCDIC else "latin-1"
     # padding is dropped on the side the field pads (JUSTIFIED RIGHT: left)
@@ -996,7 +1012,12 @@ def convert_bytes(
             rows,
             classified=classified,
             digits_only=digits_only_fields(chosen, decoder.views),
-            packed=packed_overlay_fields(chosen, decoder.views),
+            # packed bytes survive only in a record: CSV/JSON keeps text
+            packed=(
+                packed_overlay_fields(chosen, decoder.views)
+                if target_format is ConvertFormat.RECORD
+                else set()
+            ),
         )
 
     if target_format is ConvertFormat.RECORD:

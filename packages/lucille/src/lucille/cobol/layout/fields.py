@@ -650,7 +650,10 @@ def _range_values(
     ):
         # the field's own decimal places set the step
         quantum = Decimal(1).scaleb(-scale)
-        low, high = (Decimal(v).quantize(quantum) for v in (start, end))
+        with localcontext() as ctx:
+            # room for the widest supported field (31 digits) and its scale
+            ctx.prec = max(len(start), len(end)) + scale + 10
+            low, high = (Decimal(v).quantize(quantum) for v in (start, end))
         return [str(high), *_inner_decimals(low, high)]
     if not end:
         return []
