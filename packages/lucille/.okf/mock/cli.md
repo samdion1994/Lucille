@@ -3110,3 +3110,5 @@ Second 2026-12-09 install/CLI bug hunt:
 - `setup --check` shows the toolchain choice as `[ USE]`, not `[  OK]`.
 
 CodeRabbit on PR 142 (2026-12-09): `lu mock app` picks a control member by the folders below the application root only (`_control_like(path, root)`). `app diff` checks that a changed program ran only when every changed file is a program source (`_changed_programs`; a copybook may reach any program). In a job, generation 0 of a GDG kept when (+1) is written keeps its layout (`gdg_previous_layout`), so a utility reading `(0)` gets its records framed; when there was none or it could not be read, a `(0)` read says so (`previous_generation_gap`) instead of reading the new generation.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): `app diff` keeps checking the changed programs when other files change too (only no program at all skips the check). A utility reading the job-start generation uses that generation's saved framing and LRECL (`_layout_of`).

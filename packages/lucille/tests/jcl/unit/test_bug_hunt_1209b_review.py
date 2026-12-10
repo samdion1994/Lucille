@@ -89,6 +89,11 @@ def test_a_generic_delete_matches_a_generation_name(tmp_path: Path) -> None:
     assert "PROD.HIST.G000%V00" not in report.datasets
     uses = report.datasets["PROD.HIST"].readers
     assert any(u.job == "D.jcl" and not u.deletes for u in uses)
+    # round 3: the delete names the generation it matched and deletes it,
+    # so it is ordered after the generation's reader
+    [delete] = [u for u in uses if u.job == "D.jcl"]
+    assert (delete.dataset, delete.deletes_generation) == ("PROD.HIST.G0001V00", True)
+    assert report.run_order.index("R.jcl") < report.run_order.index("D.jcl")
 
 
 def test_mod_uncatlg_is_a_deleting_reader_not_a_writer(tmp_path: Path) -> None:
@@ -188,3 +193,42 @@ def test_a_piped_job_is_read_once(tmp_path: Path) -> None:
     errors = validate_file(pipe)
     writer.join()
     assert errors == []
+
+
+def test_an_exclude_mask_is_matched_without_backtracking() -> None:
+    # CodeRabbit round 3: '**A' * 11 + '**B' took seconds as a regex.
+    import time
+
+    from lucille.jcl.program_profiles.adrdssu import _mask, _matches
+
+    name = "AAAAAAAA.AAAAAAAA.AAAAAAAA.AAAAAAAA.AAAAAAA"
+    began = time.perf_counter()
+    assert not _matches(_mask("**A" * 11 + "**B"), name)
+    assert time.perf_counter() - began < 1
+    assert _matches(_mask("PROD.**"), "PROD.A.B")
+    assert not _matches(_mask("PROD.*"), "PROD.A.B")
+    assert _matches(_mask("PROD.%B"), "PROD.AB")
+    assert not _matches(_mask("PROD.%B"), "PROD..B")
+
+
+def test_two_submitted_jobs_of_one_name_both_stay(tmp_path: Path) -> None:
+    text = _SUBMIT_TWO.replace("//C2 JOB", "//C1 JOB")
+    stream = load_job_stream(_write(tmp_path / "j", {"SUBMIT.jcl": text}))
+    assert {"SUBMIT.jcl>C1", "SUBMIT.jcl>C1#2"} <= set(stream.jobs)
+
+
+def test_a_proc_submitting_itself_again_stops(tmp_path: Path) -> None:
+    root = _write(tmp_path / "j", {"P.jcl": "//P JOB 1\n//S1 EXEC LOOP\n"})
+    _write(
+        root / "proc",
+        {
+            "LOOP.jcl": (
+                "//LOOP PROC\n//G EXEC PGM=IEBGENER\n"
+                "//SYSUT2 DD SYSOUT=(A,INTRDR)\n//SYSUT1 DD DATA,DLM=@@\n"
+                "//CHILD JOB 1\n//S EXEC LOOP\n@@\n//  PEND\n"
+            )
+        },
+    )
+    stream = load_job_stream(root, "*.jcl", proc_base_path=str(root / "proc"))
+    assert max(key.count(">") for key in stream.jobs) <= 16
+    assert any("16 deep" in w for w in stream.warnings.values())

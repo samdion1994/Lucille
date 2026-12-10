@@ -1951,8 +1951,17 @@ def _add_real_sorts(
             for d in case.mocks
             if d.file_key and d.category.value in _SORT_FILE_CATEGORIES
         }
+        # an SD two SORTs share is made real only when every one of them can
+        # be: `expand_real_files` makes each SORT site of that SD real
+        blocked = {
+            sd
+            for sd, files, records in sorts
+            if sd not in real and (files - real or mocked & ({sd} | records))
+        }
         for sd, files, records in sorts:
             missing = sorted(files - real)
+            if sd in blocked:
+                continue
             if sd in real:
                 if missing:
                     problems.append(
@@ -1960,8 +1969,6 @@ def _add_real_sorts(
                         f"{case.name!r}: SORT {sd} is real but its file "
                         f"{missing[0]} is not; make it USE REAL FILE {missing[0]}"
                     )
-                continue
-            if missing or mocked & ({sd} | records):
                 continue
             if not (real or files) and not _sort_sites_reached(units, sd, records):
                 continue

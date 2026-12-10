@@ -3478,7 +3478,9 @@ html.zl-side-collapsed .zl-map-arrow {
         // the page.
         function pieces(f, txt, len, r0, c0) {
           const out = [];
-          const cells = rows * cols;
+          // the screen's cells, and never more than a fixed budget (a map
+          // with SIZE=(1000000,80) is no reason to draw millions of spans)
+          const cells = Math.min(rows * cols, 24 * 80 * 4);
           const size = Math.min(Math.max(1, Math.floor(Number(len) || 1)), cells);
           const occ = Math.min(Math.max(1, Math.floor(Number(f.occ) || 1)), cells);
           let pos = (r0 - 1) * cols + (c0 - 1);

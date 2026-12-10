@@ -57,7 +57,9 @@ def read_call(routine: str, values: list[str | None]) -> tuple[str | None, list[
     # function code unknown that order is not certain, so a literal before
     # the SSA positions counts only when it is qualified like an SSA
     # (``SEG (KEY = 1)``, ``SEG *D``): an I/O area's INIT is no SSA.
-    start = first + 3
+    # a count is certain only for a counted routine; otherwise an unknown
+    # first argument may be the function itself (`CALL ASMTDLI,(FC,...)`)
+    start = first + 3 if code or routine in _COUNTED else 3
     for index, value in enumerate(values[first:], first):
         text = (value or "").strip().upper()
         match = _SEGMENT.match(text)

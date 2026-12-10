@@ -98,7 +98,7 @@ def _include_names(statement: str) -> list[str] | None:
     return [
         n
         for n in names
-        if not _generic(n) and not any(x.fullmatch(n.upper()) for x in excludes)
+        if not _generic(n) and not any(_matches(x, n.upper()) for x in excludes)
     ]
 
 
@@ -106,12 +106,34 @@ def _generic(name: str) -> bool:
     return "*" in name or "%" in name
 
 
-def _mask(name: str) -> re.Pattern[str]:
-    """A DFSMSdss filter mask as a pattern: ``**`` any qualifiers, ``*``
-    within one, ``%`` one character."""
-    parts = {"**": ".*", "*": "[^.]*", "%": "[^.]"}
-    tokens = re.split(r"(\*\*|\*|%)", name.upper())
-    return re.compile("".join(parts.get(t, re.escape(t)) for t in tokens))
+def _mask(name: str) -> list[str]:
+    """A DFSMSdss filter mask as tokens: ``**`` any qualifiers, ``*``
+    within one, ``%`` one character, anything else literal text."""
+    return [t for t in re.split(r"(\*\*|\*|%)", name.upper()) if t]
+
+
+def _matches(mask: list[str], name: str) -> bool:
+    """Whether *mask* (from :func:`_mask`) covers all of *name*: one pass
+    over the tokens keeping the set of positions reached, so a mask written
+    in the JCL costs tokens x characters, never a backtracking search."""
+    reached = {0}
+    for token in mask:
+        after: set[int] = set()
+        for start in sorted(reached):
+            if token == "**":
+                after.update(range(start, len(name) + 1))
+            elif token == "*":
+                end = name.find(".", start)
+                after.update(range(start, (len(name) if end < 0 else end) + 1))
+            elif token == "%":
+                if start < len(name) and name[start] != ".":
+                    after.add(start + 1)
+            elif name.startswith(token, start):
+                after.add(start + len(token))
+        if not after:
+            return False
+        reached = after
+    return len(name) in reached
 
 
 def dump_delete_names(step: Step) -> list[str]:

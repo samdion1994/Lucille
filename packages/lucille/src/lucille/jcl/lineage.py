@@ -1132,12 +1132,34 @@ def _submitted_children(
                     f"submitted job not parsed: {_first_line(message)}"
                 )
                 continue
-            key = f"{job_id}>{(entry.job.name or 'JOB').upper()}"
-            if key in stream.submitted_by or key in stream.jobs:
+            name = (entry.job.name or "JOB").upper()
+            if job_id.count(">") >= _SUBMIT_DEPTH:
+                # a PROC that submits a job calling the same PROC again
+                stream.warnings[job_id] = (
+                    f"submitted job {name} not followed: jobs submit jobs "
+                    f"{_SUBMIT_DEPTH} deep (a job that submits itself again?)"
+                )
                 continue
+            key = _free_key(f"{job_id}>{name}", stream)
             stream.submitted_by[key] = job_id
             children.append((key, entry.job))
     return children
+
+
+#: The deepest chain of jobs submitting jobs that is followed.
+_SUBMIT_DEPTH = 16
+
+
+def _free_key(key: str, stream: JobStream) -> str:
+    """*key*, or ``KEY#2``, ``KEY#3``... for a second job of the same name
+    in one submission (the first keeps the plain key)."""
+    taken = stream.submitted_by.keys() | stream.jobs.keys()
+    if key not in taken:
+        return key
+    count = 2
+    while f"{key}#{count}" in taken:
+        count += 1
+    return f"{key}#{count}"
 
 
 def _cyclic_jobs(jobs: list[str], producers: dict[str, set[str]]) -> set[str]:
@@ -1273,17 +1295,27 @@ def generic_name_pattern(name: str) -> re.Pattern[str] | None:
 _DSN_MAX = 44
 
 
-def _generic_match(pattern: re.Pattern[str], other: DatasetLineage) -> str | None:
-    """How *pattern* matches *other*: ``"dataset"`` by its lineage name,
-    ``"generation"`` only by a generation's full name a use codes
-    (``G000%V00`` matches ``PROD.HIST.G0001V00``, kept as ``PROD.HIST``),
-    else None."""
+def _generic_match(
+    pattern: re.Pattern[str], other: DatasetLineage
+) -> tuple[str, ...] | None:
+    """How *pattern* matches *other*: ``()`` by its lineage name; the
+    generation names a use codes that it matches (``G000%V00`` matches
+    ``PROD.HIST.G0001V00``, kept as ``PROD.HIST``); else None."""
     if len(other.dataset) <= _DSN_MAX and pattern.match(other.dataset):
-        return "dataset"
+        return ()
     names = {u.dataset.strip().upper() for u in (*other.writers, *other.readers)}
-    if any(len(n) <= _DSN_MAX and pattern.match(n) for n in names):
-        return "generation"
-    return None
+    matched = sorted(n for n in names if len(n) <= _DSN_MAX and pattern.match(n))
+    return tuple(matched) if matched else None
+
+
+def _generation_uses(uses: list[DatasetUse], name: str) -> list[DatasetUse]:
+    """*uses* of a generic name, as uses of the one generation *name* it
+    matched: a delete deletes that generation (ordered after its readers),
+    never the whole GDG."""
+    return [
+        replace(u, dataset=name, deletes=False, deletes_generation=u.deletes)
+        for u in uses
+    ]
 
 
 def _expand_generic_deletes(datasets: dict[str, DatasetLineage]) -> None:
@@ -1305,13 +1337,13 @@ def _expand_generic_deletes(datasets: dict[str, DatasetLineage]) -> None:
         ]
         if not matches:
             continue
-        for other, how in matches:
-            writers, readers = generic.writers, generic.readers
-            if how == "generation":
-                writers = [replace(u, deletes=False) for u in writers]
-                readers = [replace(u, deletes=False) for u in readers]
-            other.writers.extend(writers)
-            other.readers.extend(readers)
+        for other, generations in matches:
+            if not generations:
+                other.writers.extend(generic.writers)
+                other.readers.extend(generic.readers)
+            for name in generations:
+                other.writers.extend(_generation_uses(generic.writers, name))
+                other.readers.extend(_generation_uses(generic.readers, name))
         del datasets[key]
 
 

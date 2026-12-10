@@ -223,3 +223,5 @@ to `rebindable_sites`, so a pointer an EXEC CICS `SET(...)` fills can be
 re-addressed through ([analysis](analysis.md)).
 
 CodeRabbit on PR 142 (2026-12-09): A real SORT's SD is blocked only by file-operation mocks of its name (`_SORT_FILE_CATEGORIES`); `MOCK CALL "SORT-FILE"` does not.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): An SD two SORTs share is made real only when every SORT of it can be.

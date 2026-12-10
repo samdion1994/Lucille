@@ -64,6 +64,8 @@ def test_control_folders_count_only_below_the_application(tmp_path: Path) -> Non
 def test_a_changed_copybook_maps_to_no_program() -> None:
     assert _changed_programs(["src/PAY.cbl"]) == {"PAY"}
     assert _changed_programs(["copybooks/PAY.cpy"]) is None
+    # a README changed with PAY: PAY must still have run
+    assert _changed_programs(["src/PAY.cbl", "README.md"]) == {"PAY"}
 
 
 def test_every_arithmetic_receiver_is_recorded() -> None:
@@ -123,3 +125,39 @@ def test_an_unavailable_generation_zero_is_reported() -> None:
     gap = job.previous_generation_gap("G.H(0)", "G.H")
     assert gap is not None and "no generation" in gap
     assert job.previous_generation_gap("G.H(+1)", "G.H") is None
+
+
+def test_a_request_too_long_for_the_buffer_stops_the_run() -> None:
+    # CodeRabbit on PR 142: a 4096-byte request cut short bound the later
+    # inputs as NULL and answered without an error.
+    from lucille.mock.splicer.broker_splice import broker_dispatch_lines
+
+    lines = broker_dispatch_lines(
+        "SQL", "SELECT 1", in_fields=["WS-A", "WS-B"], out_fields=[]
+    )
+    strings = sum(1 for line in lines if line.strip() == "END-STRING")
+    overflows = sum(1 for line in lines if "ON OVERFLOW" in line)
+    assert strings == overflows > 0
+    stop = lines.index("               STOP RUN")
+    display = next(i for i, x in enumerate(lines) if "TRIM(UT-BROKER-REQ" in x)
+    assert stop < display
+
+
+def test_an_old_generation_keeps_its_own_layout_for_a_utility() -> None:
+    # CodeRabbit round 3: copying (0) took the new generation's framing.
+    job = _job()
+    job.layouts, job.lrecls = {"PROD.G": False}, {"PROD.G": 4}
+    job.gdg_previous["PROD.G"] = [b"AA", b"BB"]
+    job.gdg_previous_layout["PROD.G"] = (True, None)
+    assert job._layout_of("PROD.G(0)") == (True, None)
+    assert job._layout_of("PROD.G(+1)") == (False, 4)
+
+
+def test_one_function_ending_two_ways_on_one_pcb_is_not_gated() -> None:
+    # round 3: alternative GN loops (until GB, until GE) on one PCB
+    from lucille.mock.dsl.generator.ims import _overlapping
+
+    replies = {("GB",): ['"GN"'], ("GE",): ['"GN"']}
+    assert _overlapping(replies, {"GN": {"DBPCB"}})
+    assert not _overlapping(replies, {"GN": {"IOPCB", "DBPCB"}})
+    assert not _overlapping({("GB",): ['"GN"'], ("GE",): ['"GNP"']}, {})

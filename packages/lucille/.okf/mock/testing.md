@@ -830,3 +830,5 @@ were left out (not confirmed on real CICS).
 Second 2026-12-09 install/CLI bug hunt: tests/mock/unit/test_bug_hunt_1209b.py also covers app diff and control-member ties.
 
 CodeRabbit on PR 142 (2026-12-09): `tests/mock/unit/test_bug_hunt_1209b_review.py` covers the mock review points; the S4 padded LIKE case now expects 0, as Db2 answers (golden regenerated).
+
+CodeRabbit round 3 on PR 142 (2026-12-10): test_bug_hunt_1207 finds the request DISPLAY by name (the overflow message is a DISPLAY too); test_bug_hunt_1209b_review adds the round-3 cases.

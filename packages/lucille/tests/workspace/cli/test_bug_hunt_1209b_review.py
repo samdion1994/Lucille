@@ -91,3 +91,20 @@ def test_commented_out_jcl_needs_operand_syntax() -> None:
     assert _comment("//*  EXEC MYPROC", "jcl") == ""
     assert _comment("//*SYSIN DD *", "jcl") == ""
     assert _comment("//*  IF (RC = 0) THEN", "jcl") == ""
+
+
+def test_a_sniffed_member_is_stamped_without_reading_it(tmp_path: Path) -> None:
+    # round 3: the sniff stamp hashed the whole file; now (mtime_ns, size)
+    root = tmp_path / "root"
+    (root / "copy").mkdir(parents=True)
+    member = root / "copy" / "PROG.cbl"
+    member.write_text(PROGRAM)
+    for path in (member, root / "copy", root):
+        os.utime(path, (1_000_000_000, 1_000_000_000))  # settled long ago
+    ws = Workspace(root, ProjectConfig(copybook_path=(str(root / "copy"),)))
+    assert ws.program_files() == [member.resolve()]
+    [sniffed] = [held[2] for held in ws._listing.values() if held[2]]
+    info = member.stat()
+    assert sniffed[member.resolve()] == (info.st_mtime_ns, info.st_size)
+    ws._use_config(ProjectConfig())
+    assert not ws._listing

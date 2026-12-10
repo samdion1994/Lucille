@@ -41,8 +41,8 @@ def _statements(text: str) -> list[tuple[int, int]]:
     spans, start, index, length = [], 0, 0, len(text)
     while index < length:
         char = text[index]
-        if char == "'":
-            close = text.find("'", index + 1)
+        if char in "'\"":
+            close = text.find(char, index + 1)
             index = length if close < 0 else close + 1
             continue
         if text.startswith("/*", index):
@@ -226,7 +226,7 @@ class _Preprocessor:
 
     def substituted(self) -> str:
         text = "".join(self.out)
-        if not self.values or not self.substitutions:
+        if not self.substitutions:
             return text
         parts: list[str] = []
         last = 0

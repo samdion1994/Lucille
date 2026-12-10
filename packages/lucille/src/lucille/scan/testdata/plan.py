@@ -354,6 +354,22 @@ class _Program:
         item = self.key_item(fd)
         return (item.offset, item.length) if item is not None else None
 
+    def stored_as_display(self, item: _Item) -> bool:
+        """Whether *item* holds text or zoned digits only: an elementary
+        DISPLAY item, or a group whose elementary items in its bytes all are
+        (a group is DISPLAY by default even over COMP-3 children)."""
+        if not item.is_group:
+            return item.display
+        end = item.offset + item.length
+        inside = [
+            other
+            for other in self.items.values()
+            if other.record == item.record
+            and not other.is_group
+            and item.offset <= other.offset < end
+        ]
+        return bool(inside) and all(other.display for other in inside)
+
     def key_item(self, fd: str) -> _Item | None:
         """*fd*'s RECORD KEY item, when the file is indexed."""
         spec = self.files.get(fd, {})
@@ -743,8 +759,12 @@ def _key_item(programs: dict[int, _Program], dataset: str) -> _Item | None:
 
 
 def _key_text(programs: dict[int, _Program], dataset: str) -> bool:
-    item = _key_item(programs, dataset)
-    return item is None or item.display
+    for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
+        for fd, datasets in sorted(program.datasets.items()):
+            item = program.key_item(fd) if dataset in datasets else None
+            if item is not None:
+                return program.stored_as_display(item)
+    return True
 
 
 def _key(programs: dict[int, _Program], dataset: str) -> tuple[int, int] | None:

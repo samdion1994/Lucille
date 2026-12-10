@@ -54,3 +54,26 @@ def test_a_copybook_statement_has_no_program_line() -> None:
     assert results._origin_line(edge, "cbl/PROG.cbl") is None
     own = {"line": 40, "origin": {"file": "cbl/PROG.cbl", "line": 12}}
     assert results._origin_line(own, "cbl/PROG.cbl") == 12
+
+
+def test_an_uncounted_call_with_an_unknown_function_keeps_its_ssa() -> None:
+    # round 3: CALL ASMTDLI,(FC,PCB,AREA,SSA) with FC unknown
+    assert ims_args.read_call("ASMTDLI", [None, None, None, "CUSTSEG"]) == (
+        None,
+        ["CUSTSEG"],
+    )
+
+
+def test_a_copybook_with_the_programs_file_name_is_another_file() -> None:
+    edge = {"line": 40, "origin": {"file": "copy/COMMON.cbl", "line": 3}}
+    assert results._origin_line(edge, "cbl/COMMON.cbl") is None
+    bare = {"line": 40, "origin": {"file": "COMMON.cbl", "line": 7}}
+    assert results._origin_line(bare, "cbl/COMMON.cbl") == 7
+
+
+def test_the_lint_policy_follows_pyproject(tmp_path: Path) -> None:
+    config = tmp_path / "pyproject.toml"
+    config.write_text("[tool.lucille.cobol.lint]\ndisable = []\n", "utf-8")
+    first = findings._config_stamp(str(tmp_path))
+    config.write_text('[tool.lucille.cobol.lint]\ndisable = ["W001"]\n', "utf-8")
+    assert findings._config_stamp(str(tmp_path)) != first

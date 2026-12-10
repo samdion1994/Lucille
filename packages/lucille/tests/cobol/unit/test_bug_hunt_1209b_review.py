@@ -118,10 +118,13 @@ def test_kept_bytes_go_to_the_fixed_output_offset() -> None:
     """VARIABLE input, FIXED output: an ODO table moves the field."""
     opts = EncodingOptions()
     kept = {"AMT": _Kept(8, b"A1B", True, 10)}
-    fixed = _splice_kept(b"21122  ABC000", kept, 0, opts, opts)
+    fixed = _splice_kept(b"21122  ABC000", kept, 0, opts, opts, varying=False)
     assert fixed[7:10] == b"ABC" and fixed[10:13] == b"A1B"
-    variable = _splice_kept(b"RDW!21122ABC000", kept, 4, opts, opts)
+    variable = _splice_kept(b"RDW!21122ABC000", kept, 4, opts, opts, varying=True)
     assert variable[12:15] == b"A1B"
+    # VARIABLE_BARE: no RDW, but unused occurrences are still dropped
+    bare = _splice_kept(b"21122ABC000", kept, 0, opts, opts, varying=True)
+    assert bare[8:11] == b"A1B"
 
 
 def test_a_json_number_keeps_its_own_spelling(tmp_path: Path) -> None:
@@ -174,3 +177,40 @@ def test_a_selector_condition_range_is_expanded() -> None:
     [(field, name, values)] = _conditions(record)
     assert (field, name) == ("REC-TYPE", "TYPE-AMT")
     assert sorted(values) == ["1", "2", "3"]
+
+
+def test_a_hex_selector_value_keeps_its_bytes() -> None:
+    """CodeRabbit round 3: `88 TYPE-AMT VALUE X'41'` stays a LiteralCell, so
+    EBCDIC output writes X'41', not the character A."""
+    from lucille.cobol.generators.data.copybook import _conditions
+    from lucille.cobol.layout.fields import LiteralCell
+
+    source = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. P.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 REC.
+          05 REC-TYPE PIC X.
+             88 TYPE-AMT VALUE X'41'.
+       PROCEDURE DIVISION.
+           GOBACK.
+"""
+    result = parse_cobol(source, filename="P.cbl")
+    assert result.ast is not None
+    record = next(i for i in result.ast.get_data_items() if i.name == "REC")
+    [(_field, _name, [value])] = _conditions(record)
+    assert isinstance(value, LiteralCell) and value.data == b"\x41"
+
+
+def test_a_range_lists_no_rounded_endpoint() -> None:
+    """`VALUE 0.11 THRU 0.29` on PIC 9V9: 0.3 is outside the condition."""
+    values = expand_condition_values(["0.11", "THROUGH:0.29"], scale=1)
+    assert "0.3" not in values and "0.2" in values
+
+
+def test_a_special_file_stamp_never_holds(tmp_path: Path) -> None:
+    if hasattr(os, "mkfifo"):
+        fifo = tmp_path / "P"
+        os.mkfifo(fifo)
+        assert not stamp_holds(str(fifo), [-1, 0])

@@ -312,13 +312,17 @@ def _splice_kept(
     prefix: int,
     in_opts: EncodingOptions,
     out_opts: EncodingOptions,
+    *,
+    varying: bool,
 ) -> bytes:
     """*chunk* (one encoded record, *prefix* bytes of RDW first) with each
-    undecodable number's own bytes put back at the field's output place."""
+    undecodable number's own bytes put back at the field's output place
+    (*varying*: the output drops unused ODO occurrences, with an RDW or
+    without one)."""
     out = bytearray(chunk)
     for item in kept.values():
         data = item.output_bytes(in_opts, out_opts)
-        start = prefix + item.output_offset(varying=prefix > 0)
+        start = prefix + item.output_offset(varying=varying)
         if start + len(data) <= len(out):
             out[start : start + len(data)] = data
     return bytes(out)
@@ -785,7 +789,12 @@ def _encode_rows(
                 fmt = out_opts.resolved_format(specs, varying=effective_len is not None)
                 prefix = 4 if fmt is RecordFormat.VARIABLE else 0
                 chunk = _splice_kept(
-                    chunk, kept[idx], prefix, in_opts or out_opts, out_opts
+                    chunk,
+                    kept[idx],
+                    prefix,
+                    in_opts or out_opts,
+                    out_opts,
+                    varying=fmt is not RecordFormat.FIXED,
                 )
             chunks.append(chunk)
             written += 1

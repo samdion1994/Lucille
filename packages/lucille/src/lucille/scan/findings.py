@@ -146,17 +146,18 @@ def _lint_policy(folder: str) -> Any:
 
 
 def _config_stamp(folder: str) -> tuple[tuple[str, int, int], ...]:
-    """``(path, mtime_ns, size)`` of each ``lucille.toml`` at or above
-    *folder*: what the cached policy depends on."""
+    """``(path, mtime_ns, size)`` of each ``lucille.toml`` and
+    ``pyproject.toml`` (``[tool.lucille]``) at or above *folder*: what the
+    cached policy depends on."""
     found: list[tuple[str, int, int]] = []
     here = Path(folder).resolve()
     for place in (here, *here.parents):
-        candidate = place / "lucille.toml"
-        try:
-            info = candidate.stat()
-        except OSError:
-            continue
-        found.append((str(candidate), info.st_mtime_ns, info.st_size))
+        for candidate in (place / "lucille.toml", place / "pyproject.toml"):
+            try:
+                info = candidate.stat()
+            except OSError:
+                continue
+            found.append((str(candidate), info.st_mtime_ns, info.st_size))
     return tuple(found)
 
 

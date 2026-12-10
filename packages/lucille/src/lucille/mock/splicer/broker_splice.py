@@ -53,6 +53,7 @@ def broker_working_storage_lines() -> list[str]:
         "       01  UT-BROKER-RSEQ          PIC X(16) VALUE SPACES.",
         "       01  UT-BROKER-STATUS        PIC X(32) VALUE SPACES.",
         "       01  UT-BROKER-PTR           PIC 9(5) VALUE 1.",
+        "       01  UT-BROKER-OVF           PIC X VALUE SPACE.",
         "       01  UT-BROKER-SKIP          PIC X VALUE SPACE.",
         "       01  UT-BROKER-VAL           PIC X(4096) VALUE SPACES.",
         "       01  UT-BROKER-PART          PIC X(4096) VALUE SPACES.",
@@ -253,6 +254,28 @@ def _receive_field_lines(
     ]
 
 
+def _overflow_checked(lines: list[str]) -> list[str]:
+    """*lines* (the request being built) with each STRING into the request
+    noting an overflow, then a stop when one happened: a request cut at
+    4096 bytes would reach the broker without its later inputs, which it
+    would bind as NULL and answer as if nothing were wrong."""
+    out: list[str] = []
+    for line in lines:
+        if line.strip() == "END-STRING":
+            out.append('               ON OVERFLOW MOVE "Y" TO UT-BROKER-OVF')
+        out.append(line)
+    return [
+        *out,
+        '           IF UT-BROKER-OVF = "Y"',
+        '               DISPLAY "lucille mock: the request for this statement"',
+        '                   " is over 4096 bytes; its inputs cannot all be"',
+        '                   " sent" UPON SYSERR',
+        "               MOVE 16 TO RETURN-CODE",
+        "               STOP RUN",
+        "           END-IF",
+    ]
+
+
 def broker_dispatch_lines(
     category: str,
     key: str,
@@ -296,6 +319,7 @@ def broker_dispatch_lines(
         head += f"|{SHAPES_FIELD}={encode_value(sized)}"
     lines = [
         "           ADD 1 TO UT-BROKER-SEQ",
+        "           MOVE SPACE TO UT-BROKER-OVF",
         "           MOVE SPACES TO UT-BROKER-REQ",
         "           MOVE 1 TO UT-BROKER-PTR",
         "           STRING",
@@ -319,6 +343,7 @@ def broker_dispatch_lines(
             "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
             "           END-STRING",
         ]
+    lines = _overflow_checked(lines)
     lines += [
         "           DISPLAY FUNCTION TRIM(UT-BROKER-REQ TRAILING)",
         "           MOVE SPACES TO UT-BROKER-RES",

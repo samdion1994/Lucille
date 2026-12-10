@@ -6,7 +6,13 @@ import re
 import string
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import (
+    ROUND_CEILING,
+    ROUND_FLOOR,
+    Decimal,
+    InvalidOperation,
+    localcontext,
+)
 from enum import StrEnum
 from typing import Any
 
@@ -653,7 +659,11 @@ def _range_values(
         with localcontext() as ctx:
             # room for the widest supported field (31 digits) and its scale
             ctx.prec = max(len(start), len(end)) + scale + 10
-            low, high = (Decimal(v).quantize(quantum) for v in (start, end))
+            # inside the written bounds: the low end rounds up, the high down
+            low = Decimal(start).quantize(quantum, rounding=ROUND_CEILING)
+            high = Decimal(end).quantize(quantum, rounding=ROUND_FLOOR)
+        if high < low:
+            return []
         return [str(high), *_inner_decimals(low, high)]
     if not end:
         return []

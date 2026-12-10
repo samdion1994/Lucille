@@ -702,3 +702,5 @@ facts cache keeps, so parts kept from the workspace stay valid there); a directo
 `(mtime_ns, size)` as before. An mtime-only change no longer invalidates a parse.
 
 CodeRabbit on PR 142 (2026-12-09): A file listing kept by `_resolved_in` carries the stamps of the members it sniffed for a PROGRAM-ID (an overwritten member is sniffed again); a resolved path outside the guard is skipped before it is opened; a folder below a copybook folder counts as one.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): A member sniffed for a PROGRAM-ID is stamped by `(mtime_ns, size)` (`_stat_stamp`), never hashed whole; a config change clears the directory listings.

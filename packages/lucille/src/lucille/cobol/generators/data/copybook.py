@@ -23,6 +23,7 @@ from ...layout.errors import CopybookLayoutError
 from ...layout.fields import (
     FieldCategory,
     FieldSpec,
+    LiteralCell,
     VaryingLength,
     expand_condition_values,
     flatten_record,
@@ -605,7 +606,11 @@ def _conditions(item: CobolDataItem) -> list[tuple[str, str, list[str]]]:
                 kinds=getattr(child, "value_kinds", None),
                 scale=(picture.decimal_digits or 0) if picture else 0,
             )
-            values = [str(v).strip("'\" ") for v in raw]
+            # a hex literal's cell keeps its bytes (X'41' is not the
+            # character A in EBCDIC); expanded values are already unquoted
+            values = [
+                v if isinstance(v, LiteralCell) else str(v).strip("'\" ") for v in raw
+            ]
             found.append((item.name.upper(), child.name.upper(), values))
         elif isinstance(child, CobolDataItem):
             found += _conditions(child)

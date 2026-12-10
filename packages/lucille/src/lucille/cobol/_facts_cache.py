@@ -170,6 +170,8 @@ def stamp(path: str) -> Stamp:
 def stamp_holds(path: str, held: Any) -> bool:
     """Whether the stored stamp *held* of *path* still holds."""
     current = stamp(path)
+    if current is not None and current[0] == -1:
+        return False  # a special file: never the same twice, in any process
     return bool((list(current) if current is not None else None) == held)
 
 

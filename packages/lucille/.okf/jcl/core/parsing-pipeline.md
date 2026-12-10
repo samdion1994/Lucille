@@ -125,3 +125,5 @@ CodeRabbit on PR 140, second review (2026-12-09): COND/IF RUN tests accept an ex
 CodeRabbit on PR 140, third review (2026-12-09): Control statements: a comment card (`*` in column 1) between the cards of a continued statement is skipped without ending the continuation (OUTFIL ... `* remark` ... FNAMES=OUT keeps OUT).
 
 CodeRabbit on PR 142 (2026-12-09): `deck.job_card_lines` gives the JOB card lines outside in-stream data (`split_deck` uses it); `deck_parts_of(text)` splits source already read. ADRDSSU `DUMP ... DELETE` with an EXCLUDE keeps only the exact INCLUDE names no EXCLUDE mask covers. A TSO `DELETE` operand is read quote- and parenthesis-aware, so `('PROD.LIB(M1)' 'PROD.LIB(M2)')` gives both members.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): ADRDSSU EXCLUDE masks are matched by a position-set walk (`_matches`), not a regex: tokens x characters, no backtracking.

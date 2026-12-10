@@ -152,6 +152,17 @@ def _has_program_id(path: Path) -> bool:
         return False
 
 
+def _stat_stamp(path: str) -> Stamp:
+    """``(mtime_ns, size)`` of *path*, None when missing: what a file sniffed
+    for a PROGRAM-ID is checked with (reading no more than the sniff does,
+    however large the file)."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size)
+
+
 def _stamp(path: str) -> Stamp:
     """A file's ``(content digest, size)`` (the stamp the COBOL facts cache
     keeps, so a part kept here is valid there), a directory's ``(mtime_ns,
@@ -689,6 +700,10 @@ class Workspace:
         # Copybook paths, source format and defines all shape a parse.
         self._cache.clear()
         self._indexes.clear()
+        # ... and which folders are copybook folders shapes what a listing
+        # holds (members sniffed for a PROGRAM-ID, links let in)
+        if hasattr(self, "_listing"):
+            self._listing.clear()
 
     @contextlib.contextmanager
     def site_settings(self) -> Iterator[None]:
@@ -1000,7 +1015,7 @@ class Workspace:
             and held[0] == stamp
             # an overwritten member keeps the directory's stamp: the files
             # sniffed for a PROGRAM-ID are checked too
-            and all(_stamp(str(p)) == s for p, s in held[2].items())
+            and all(_stat_stamp(str(p)) == s for p, s in held[2].items())
         ):
             return held[1]
         resolved: list[Path] = []
@@ -1020,7 +1035,7 @@ class Workspace:
                 # a link out of the guard: never opened (not even sniffed)
                 continue
             if sniff and suffix in self._program_suffixes():
-                sniffed[path] = _stamp(str(path))
+                sniffed[path] = _stat_stamp(str(path))
                 if not _has_program_id(path):
                     continue  # a copybook saved with a program suffix
             resolved.append(path)

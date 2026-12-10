@@ -51,3 +51,16 @@ def test_a_standalone_do_group_nests() -> None:
 def test_an_unclosed_comment_runs_to_the_end() -> None:
     text = " %DCL T CHAR; /* " + "/* " * 2000
     assert apply_preprocessor(text).startswith(" %DCL T CHAR;")
+
+
+def test_a_semicolon_in_a_double_quoted_string_splits_nothing() -> None:
+    out = _lines(" %DCL T CHAR;\n %T = 'AAA';\n PUT(\"x;T\", T);\n")
+    assert out[2] == 'PUT("x;T", AAA);'
+
+
+def test_a_value_saved_before_the_name_became_unknown_still_applies() -> None:
+    out = _lines(
+        " %DCL T CHAR;\n %DCL D CHAR;\n %T = 'AAA';\n CALL T;\n"
+        " %IF D = 'Y' %THEN %T = 'BBB';\n"
+    )
+    assert out[3] == "CALL AAA;"

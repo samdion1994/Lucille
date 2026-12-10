@@ -96,3 +96,5 @@ Write a failing test in the appropriate file first, then implement. If a new sta
 CodeRabbit on PR 140 (2026-12-09): tests/pl1/test_bug_hunt_1209.py normalizes whitespace in the help text check.
 
 CodeRabbit on PR 142 (2026-12-09): tests/pl1/test_bug_hunt_1209b_review.py covers the preprocessor review points.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): tests/pl1/test_bug_hunt_1209b_review.py adds the double-quote split and saved-substitution cases.

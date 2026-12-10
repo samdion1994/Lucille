@@ -2143,3 +2143,5 @@ tested against NULL, as the program's own, so `SET ADDRESS OF item TO ptr`
 keeps its meaning. RESP2 comes from the session (`_response_lines`).
 
 CodeRabbit on PR 142 (2026-12-09): `broker_dispatch_lines(untrimmed=...)` sends the named text fields with their trailing blanks (LIKE patterns, from the statement or the cursor's DECLARE: `real_cursor_likes`). `variable_records` splits by line only when every line fits the longest record (a longer line means the LF bytes are data).
+
+CodeRabbit round 3 on PR 142 (2026-12-10): Every STRING building a broker request notes ON OVERFLOW; an overflowing request stops the run (RC 16, message on SYSERR) instead of reaching the broker without its later inputs.

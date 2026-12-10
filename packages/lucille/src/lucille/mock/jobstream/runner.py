@@ -884,10 +884,24 @@ class JobRun:
         newline-framed, False: fixed-length, None: not known). One value
         means the whole input is framed that way."""
         return {
-            self.layouts.get(dataset_key(dd.dataset)) if dd.dataset else False
+            self._layout_of(dd.dataset)[0] if dd.dataset else False
             for dd in cards
             if not dd.is_dummy
         }
+
+    def _layout_of(self, dataset: str) -> tuple[bool | None, int | None]:
+        """``(framing, LRECL)`` of the dataset a DD names: for the job-start
+        generation of a GDG this job wrote anew, the layout that generation
+        was kept with (newline framing when that is unknown, as
+        :meth:`previous_generation` reads it), not the new generation's."""
+        key = dataset_key(dataset)
+        generation = gdg_generation(dataset)
+        if generation is not None and generation <= 0 and key in self.gdg_previous:
+            lines, lrecl = self.gdg_previous_layout.get(key, (None, None))
+            if lines is None and lrecl is None:
+                return True, None
+            return bool(lines), lrecl
+        return self.layouts.get(key), self.lrecls.get(key)
 
     def _write_output(
         self,
@@ -1316,8 +1330,9 @@ class JobRun:
             if dd.record_length:
                 return int(dd.record_length)
         for dd in dds:
-            if dd.dataset and dataset_key(dd.dataset) in self.lrecls:
-                return self.lrecls[dataset_key(dd.dataset)]
+            lrecl = self._layout_of(dd.dataset)[1] if dd.dataset else None
+            if lrecl:
+                return lrecl
         staged = [dd for dd in dds if not dd.is_dummy]
         if staged and all(dd.is_instream for dd in staged):
             # In-stream data is always 80-byte card images.

@@ -642,6 +642,18 @@ def _end_reply_condition(
     return condition
 
 
+def _overlapping(functions: dict[Any, list[str]], pcbs_of: dict[str, set[str]]) -> bool:
+    """Whether a function code called on one PCB only is gated into two
+    different replies (on several PCBs the PCB gate tells them apart)."""
+    seen: set[str] = set()
+    for literals in functions.values():
+        single = {lit for lit in literals if len(pcbs_of.get(lit.strip('"'), ())) <= 1}
+        if seen & single:
+            return True
+        seen |= single
+    return False
+
+
 def _dli_end_lines_by_function(
     site: BoundarySite,
     sites: list[BoundarySite],
@@ -688,6 +700,11 @@ def _dli_end_lines_by_function(
         if len(names) >= 2:
             function = _dli_function(names[0], context).strip().upper()
             pcbs_of.setdefault(function, set()).add(names[1].upper())
+    if _overlapping(functions, pcbs_of):
+        # one function code ending two ways on one PCB (alternative GN
+        # loops, one until GB, one until GE): a gate on the code cannot tell
+        # the call sites apart, and the later reply would overwrite the first
+        return None
     for moves, literals in functions.items():
         condition = _end_reply_condition(
             site, capture, literals, moves, pcbs_of, order, tally, context

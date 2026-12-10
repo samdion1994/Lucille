@@ -386,11 +386,10 @@ def _same_file(origin_file: Any, rel: str) -> bool:
         return True
     path = str(origin_file).replace("\\", "/")
     rel = rel.replace("\\", "/")
-    return (
-        path == rel
-        or path.endswith("/" + rel)
-        or path.rsplit("/", 1)[-1] == (rel.rsplit("/", 1)[-1])
-    )
+    if path == rel or path.endswith("/" + rel):
+        return True
+    # a bare member name (no folder) names the program by its file name
+    return "/" not in path and path == rel.rsplit("/", 1)[-1]
 
 
 def _flow_rows(
