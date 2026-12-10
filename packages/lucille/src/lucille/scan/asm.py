@@ -21,7 +21,7 @@ from typing import Any
 
 from lucille.asm import api as asm_api
 from lucille.core.lines import split_source_lines
-from lucille.scan import cics_text
+from lucille.scan import cics_text, ims_args
 from lucille.scan.cobol_sql import text_sql_connections
 from lucille.scan.model import (
     ACCESSES_DATABASE,
@@ -32,9 +32,11 @@ from lucille.scan.model import (
     INTERNAL,
     PARSED,
     PARTIAL,
+    READS_FILE,
     RESOLVED,
     SUBROUTINE,
     SYSTEM,
+    WRITES_FILE,
     Connection,
 )
 from lucille.scan.systems import STANDARD_ENTRIES
@@ -250,10 +252,8 @@ def _operation(text: str) -> str:
     return words[index].upper() if len(words) > index else ""
 
 
-def cics_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
-    """The file, map and TRANSID rows of the program's EXEC CICS commands
-    (``cics_text``); a variable option is traced to its ``DC C'...'``. The
-    parser already gives LINK / XCTL / LOAD their ``calls`` rows."""
+def _char_constants(lines: list[tuple[str, int]]) -> dict[str, list[str]]:
+    """Label -> the text of each ``label DC C'...'`` (upper case)."""
     constants: dict[str, list[str]] = {}
     for text, _line_no in lines:
         match = _DC_CHAR.match(text)
@@ -261,6 +261,14 @@ def cics_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
             constants.setdefault(match.group(1).upper(), []).append(
                 match.group(2).strip().upper()
             )
+    return constants
+
+
+def cics_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
+    """The file, map and TRANSID rows of the program's EXEC CICS commands
+    (``cics_text``); a variable option is traced to its ``DC C'...'``. The
+    parser already gives LINK / XCTL / LOAD their ``calls`` rows."""
+    constants = _char_constants(lines)
     rows: list[Connection] = []
     for text, line in lines:
         if _operation(text) != "EXEC":
@@ -279,6 +287,29 @@ def cics_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
                 calls=False,
             )
         )
+    return rows
+
+
+_DLI_CALL = re.compile(
+    r"^\S*\s+CALL\s+(ASMTDLI|CBLTDLI|CEETDLI|AIBTDLI|PLITDLI)\s*,\s*\(([^)]*)\)",
+    re.IGNORECASE,
+)
+
+
+def ims_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
+    """``uses_ims_segment`` rows of ``CALL ASMTDLI,(GU,PCB,IO,SSA1)``: each
+    argument traced to its ``DC C'...'``."""
+    constants = _char_constants(lines)
+    rows: list[Connection] = []
+    for text, line in lines:
+        match = _DLI_CALL.match(text)
+        if match is None:
+            continue
+        values: list[str | None] = []
+        for argument in match.group(2).split(","):
+            known = constants.get(argument.strip().upper(), [])
+            values.append(known[0] if len(set(known)) == 1 else None)
+        rows.extend(ims_args.segment_rows(source, match.group(1).upper(), values, line))
     return rows
 
 
@@ -318,6 +349,125 @@ def _local_calls(out: AsmExtract, rel: str) -> None:
             conn.detail["local_csect"] = True
 
 
+_KEYWORD = re.compile(r"\b(DDNAME|MACRF)=(\([^)]*\)|[^,\s]+)", re.IGNORECASE)
+_OPEN_OPTIONS = {
+    "INPUT": ("R",),
+    "RDBACK": ("R",),
+    "OUTPUT": ("W",),
+    "EXTEND": ("W",),
+    "UPDAT": ("R", "W"),
+    "INOUT": ("R", "W"),
+    "OUTIN": ("R", "W"),
+    "OUTINX": ("R", "W"),
+}
+_IO_MACROS = {"GET": "R", "READ": "R", "PUT": "W", "WRITE": "W", "PUTX": "W"}
+
+
+def _statement_parts(text: str) -> tuple[str, str, str]:
+    """``(label, operation, operands)`` of one statement (upper case); the
+    operands end at the first blank outside quotes (the rest is a remark)."""
+    label = "" if text[:1].isspace() else text.split(None, 1)[0].upper()
+    operation = _operation(text)
+    rest = text.split(None, 2 if label else 1)
+    operands = rest[-1] if len(rest) == (3 if label else 2) else ""
+    return label, operation, _QUOTED.sub("''", operands).split(" ", 1)[0].upper()
+
+
+def _control_blocks(lines: list[tuple[str, int]]) -> dict[str, tuple[str, set[str]]]:
+    """DCB / ACB label -> (its DD name, the directions its MACRF allows)."""
+    blocks: dict[str, tuple[str, set[str]]] = {}
+    for text, _line in lines:
+        label, operation, operands = _statement_parts(text)
+        if operation not in ("DCB", "ACB") or not label:
+            continue
+        keys = {k.upper(): v.strip("()") for k, v in _KEYWORD.findall(operands)}
+        ddname = keys.get("DDNAME") or (label if operation == "ACB" else "")
+        macrf = {m.strip() for m in keys.get("MACRF", "").split(",") if m.strip()}
+        directions: set[str] = set()
+        if operation == "ACB":
+            directions = {"R", "W"} if "OUT" in macrf else {"R"}
+        else:
+            if any(m[:1] in "GR" for m in macrf):
+                directions.add("R")
+            if any(m[:1] in "PW" for m in macrf):
+                directions.add("W")
+        if ddname:
+            blocks[label] = (ddname[:8], directions)
+    return blocks
+
+
+def _open_uses(operands: str) -> list[tuple[str, tuple[str, ...]]]:
+    """``OPEN (A,(INPUT),B,(OUTPUT))`` -> [(A, (R,)), (B, (W,))]."""
+    inner = operands[1:-1] if operands.startswith("(") else operands
+    parts = re.findall(r"\([^)]*\)|[^,]+|,(?=,)", inner)
+    uses: list[tuple[str, tuple[str, ...]]] = []
+    for part in parts:
+        word = part.strip()
+        if part.startswith("(") and uses:
+            option = part.strip("()").split(",")[0].strip()
+            uses[-1] = (uses[-1][0], _OPEN_OPTIONS.get(option, ("R",)))
+        elif uses and word.upper() in _OPEN_OPTIONS:
+            # `OPEN (OUTDCB,OUTPUT)`: the option list's parentheses are optional
+            uses[-1] = (uses[-1][0], _OPEN_OPTIONS[word.upper()])
+        elif part not in (",", "") and not part.startswith("("):
+            uses.append((word, ("R",)))
+    return uses
+
+
+def _file_uses(
+    lines: list[tuple[str, int]], blocks: dict[str, tuple[str, set[str]]]
+) -> dict[tuple[str, str], tuple[int, list[str]]]:
+    found: dict[tuple[str, str], tuple[int, list[str]]] = {}
+
+    def add(name: str, direction: str, line: int, verb: str) -> None:
+        verbs = found.setdefault((name, direction), (line, []))[1]
+        if verb not in verbs:
+            verbs.append(verb)
+
+    for text, line in lines:
+        _label, operation, operands = _statement_parts(text)
+        if operation == "OPEN":
+            for name, opened in _open_uses(operands):
+                for direction in opened if name in blocks else ():
+                    add(name, direction, line, "OPEN")
+        elif operation in _IO_MACROS:
+            name = operands.split(",", 1)[0].strip("()")
+            if name in blocks:
+                add(name, _IO_MACROS[operation], line, operation)
+    for name, (_dd, directions) in blocks.items():
+        if not any(key[0] == name for key in found):
+            for direction in sorted(directions):
+                add(name, direction, 0, "MACRF")
+    return found
+
+
+def file_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
+    """One row per DCB / ACB and direction: OPEN INPUT/OUTPUT, GET/PUT,
+    READ/WRITE, else what its MACRF allows. The DD is its DDNAME=, so the
+    scan joins it to the step's DD like a COBOL file."""
+    blocks = _control_blocks(lines)
+    rows = []
+    for (name, direction), (line, verbs) in _file_uses(lines, blocks).items():
+        rows.append(
+            Connection(
+                source,
+                "program",
+                READS_FILE if direction == "R" else WRITES_FILE,
+                name,
+                "file",
+                0.85,
+                line or None,
+                {
+                    "ddname": blocks[name][0],
+                    "asm_control_block": name,
+                    "operations": sorted(verbs),
+                },
+                resolution=INTERNAL,
+            )
+        )
+    return rows
+
+
 def extract_program(
     text: str, rel: str, stem: str, macro_paths: Sequence[str] = ()
 ) -> AsmExtract:
@@ -352,5 +502,7 @@ def extract_program(
     out.connections.extend(refs)
     out.connections.extend(text_sql_connections(sql_statements(lines), out.name))
     out.connections.extend(cics_rows(lines, out.name))
+    out.connections.extend(file_rows(lines, out.name))
+    out.connections.extend(ims_rows(lines, out.name))
     _local_calls(out, rel)
     return out

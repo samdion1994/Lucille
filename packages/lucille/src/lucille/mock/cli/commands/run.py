@@ -987,8 +987,9 @@ class _SuiteRun:
 
             for folder in (FILES_DIR, FIXTURES_DIR, OUT_DIR):
                 (tmp / folder).mkdir(exist_ok=True)
-            for source, sandbox in self.real_fixtures.values():
-                shutil.copyfile(source, tmp / sandbox)
+            layouts = self.checked.real_file_layouts
+            for (_, file), (source, sandbox) in self.real_fixtures.items():
+                _stage_fixture(source, tmp / sandbox, layouts.get(file))
             (tmp / EMPTY_FIXTURE).write_bytes(b"")
         extra_sources = []
         for name, real_lines in self._built().extra_sources:
@@ -1711,6 +1712,19 @@ def _report_checks(
         )
         return False
     return True
+
+
+def _stage_fixture(source: Path, target: Path, layout: Any) -> None:
+    """Copy a FROM file into the sandbox; a variable-length sequential
+    file's records (RDW, lines or fixed) get GnuCOBOL's record headers."""
+    if layout is not None and getattr(layout, "variable", False):
+        from lucille.mock.splicer.real_files import to_gnucobol_variable
+
+        target.write_bytes(
+            to_gnucobol_variable(source.read_bytes(), layout.record_length)
+        )
+        return
+    shutil.copyfile(source, target)
 
 
 def _collect_real_file_fixtures(

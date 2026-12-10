@@ -192,6 +192,11 @@ def _mock_boundary_keys(
     for site in ordered_sites:
         if site.category is None or (site.nested and site.span is None):
             continue
+        if site.category in (MockCategory.RELEASE, MockCategory.RETURN) and any(
+            key.upper() in surface.pure_sort_keys for key in site.keys
+        ):
+            # a pure-procedure SORT runs for real: its records really sort
+            continue
         qualified = read_site_key(site, split)
         if qualified is not None:
             keys.setdefault((MockCategory.READ, qualified), site)

@@ -582,33 +582,84 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     whole member; the member is known by every job name and its stem."""
     parts = jcl_api.split_deck(text)
     if len(parts) <= 1:
-        return _extract_one_job(text, rel, stem, procs)
+        out = _extract_one_job(text, rel, stem, procs)
+        _add_submitted(out, text, rel, stem, procs)
+        return out
     preamble = _deck_preamble(text)
-    out: JclExtract | None = None
+    found: JclExtract | None = None
     warnings: list[str] = []
     for offset, chunk in parts:
         one = _extract_one_job(chunk, rel, stem, procs, preamble)
-        for conn in one.connections:
-            if conn.line is not None:
-                conn.line += offset
-        for finding in one.lint:  # [code, severity, file, line, ...]
-            if len(finding) > 3 and isinstance(finding[3], int):
-                finding[3] += offset
+        _add_submitted(one, chunk, rel, stem, procs)
         if one.warning:
             warnings.append(one.warning)
-        if out is None:
-            out = one
-            continue
-        out.names.extend(n for n in one.names if n not in out.names)
-        out.connections.extend(one.connections)
-        out.lint.extend(one.lint)
-        out.reads.extend(r for r in one.reads if r not in out.reads)
-        for kind, names in one.defines.items():
-            known = out.defines.setdefault(kind, [])
-            known.extend(n for n in names if n not in known)
-    assert out is not None
-    out.warning = "; ".join(warnings) or None
-    return out
+        if found is None:
+            _shift(one, offset)
+            found = one
+        else:
+            _merge(found, one, offset)
+    assert found is not None
+    found.warning = "; ".join(warnings) or None
+    return found
+
+
+def _shift(one: JclExtract, offset: int) -> None:
+    for conn in one.connections:
+        if conn.line is not None:
+            conn.line += offset
+    for finding in one.lint:  # [code, severity, file, line, ...]
+        if len(finding) > 3 and isinstance(finding[3], int):
+            finding[3] += offset
+
+
+def _merge(out: JclExtract, one: JclExtract, offset: int) -> None:
+    """Add the job *one* (its lines *offset* into the member) to *out*."""
+    _shift(one, offset)
+    out.names.extend(n for n in one.names if n not in out.names)
+    out.connections.extend(one.connections)
+    out.lint.extend(one.lint)
+    out.reads.extend(r for r in one.reads if r not in out.reads)
+    for kind, names in one.defines.items():
+        known = out.defines.setdefault(kind, [])
+        known.extend(n for n in names if n not in known)
+
+
+def _add_submitted(
+    out: JclExtract, text: str, rel: str, stem: str, procs: Mapping[str, str]
+) -> None:
+    """The jobs the job submits through the internal reader (an in-stream
+    job copied to ``SYSOUT=(A,INTRDR)``): their rows join the member's,
+    each under its own job name, its lint left out (not the member's)."""
+    try:
+        job, _skipped = _parse(text)
+    except (jcl_api.JCLParseError, ValueError):
+        return
+    lines = split_source_lines(text)
+    for dd_line, data in jcl_api.submitted_jobs(job):
+        start = _submitted_start(lines, data, dd_line)
+        # one DD may hold several jobs: each is read on its own
+        for offset, chunk in jcl_api.split_deck(data) or [(0, data)]:
+            try:
+                child = _extract_one_job(chunk, rel, stem, procs)
+            except (jcl_api.JCLParseError, ValueError):
+                logger.debug("submitted job not read", exc_info=True)
+                continue
+            child.lint = []
+            if stem in child.names and stem not in out.names:
+                child.names.remove(stem)
+            _merge(out, child, start + offset)
+
+
+def _submitted_start(lines: list[str], data: str, dd_line: int) -> int:
+    """The 0-based line where the in-stream *data* of the DD statement on
+    line *dd_line* (1-based) starts: the first line from that DD on whose
+    text opens the data, so two DDs submitting the same JOB card each get
+    their own place."""
+    first = next((line.strip() for line in data.splitlines() if line.strip()), "")
+    for index in range(max(dd_line - 1, 0), len(lines)):
+        if first and lines[index].strip() == first:
+            return index
+    return max(dd_line, 0)
 
 
 def _deck_preamble(text: str) -> list[jcl_api.Procedure]:
@@ -658,8 +709,13 @@ def _extract_one_job(
     calls: dict[str, tuple[str, int | None]] = {}
     out.connections.extend(_joblib_rows(job, name))
     earlier: list[Any] = []
+    # a step no return code can run (``COND=(0,LE)``) touches no dataset
+    never = {id(s) for s in jcl_api.always_bypassed_steps(job)}
     for step in jcl_api.iter_execution_steps(job.steps):
         line = step.line_number or None
+        if id(step) in never:
+            earlier.append(step)
+            continue
         if step.procedure:
             out.connections.append(_proc_call(step, name, "job", rel, inline))
             calls[step.name or ""] = (step.procedure.upper(), line)

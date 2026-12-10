@@ -132,6 +132,8 @@ def sniff(text: str) -> tuple[str, str] | None:
         return "rexx", "exec"
     if _COBOL_HEADER.search(text):
         return "cobol", "program"
+    if _asm_statements(text)[:1] == ["MACRO"]:
+        return "asm", "copybook"
     if _ASM_SECTION.search(text) or len(_ASM_OPS.findall(text)) >= 3:
         return "asm", "program"
     if _PLI_MAIN.search(text):
@@ -177,7 +179,65 @@ def _pl1_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
     return language, kind
 
 
+_ASM_PROGRAM_OPS = re.compile(
+    r"^\S*\s+(?:CSECT|RSECT|START|ENTRY|END)\b", re.IGNORECASE | re.MULTILINE
+)
+_ASM_MEMBER_OPS = frozenset({"DS", "DC", "EQU", "ORG", "DSECT", "SPACE", "EJECT"})
+
+
+def _asm_statements(text: str) -> list[str]:
+    """The operation of each assembler statement read (comments skipped)."""
+    ops = []
+    for line in split_source_lines(text)[:_SNIFF_LINES]:
+        if not line.strip() or line.startswith(("*", ".*")):
+            continue
+        words = line.split()
+        index = 0 if line[:1].isspace() else 1
+        if len(words) > index:
+            ops.append(words[index].upper())
+    return ops
+
+
+def asm_member_kind(text: str) -> str | None:
+    """``"copybook"`` when assembler *text* is a macro definition (its first
+    statement is MACRO) or a COPY member (only storage definitions, no
+    CSECT/START/END), else None. A MACLIB exported with ``.asm`` or no
+    suffix was filed as programs, its macros never expanded."""
+    ops = _asm_statements(text)
+    if not ops:
+        return None
+    if ops[0] == "MACRO":
+        return "copybook"
+    if _ASM_PROGRAM_OPS.search(text):
+        return None
+    return "copybook" if all(op in _ASM_MEMBER_OPS for op in ops) else None
+
+
+def _asm_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
+    """*language* and *kind* of an assembler member, told by its content."""
+    if language != "asm" or kind != "program":
+        return language, kind
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(SNIFF_BYTES)
+    except OSError:
+        return language, kind
+    if asm_member_kind(decode(head)) == "copybook" and (
+        len(head) < SNIFF_BYTES or _asm_statements(decode(head))[:1] == ["MACRO"]
+    ):
+        return "asm", "copybook"
+    return language, kind
+
+
 _PROGRAM_ID = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)
+#: A ``.cbl`` member is read whole (up to 4 MiB) to tell a copybook: a big
+#: DCLGEN or record layout has no PROGRAM-ID past the first 16 KiB either.
+_WHOLE_MEMBER_BYTES = 4 * 1024 * 1024
+#: A paragraph header in area A (``9000-ABEND.``): a PROCEDURE DIVISION
+#: copybook holds only paragraphs.
+_PARAGRAPH = re.compile(
+    r"^(?:[\d ]{6} )?\s{0,3}[A-Z0-9][A-Z0-9-]*\.\s*$", re.IGNORECASE | re.MULTILINE
+)
 
 
 def _cobol_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
@@ -188,32 +248,61 @@ def _cobol_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
         return language, kind
     try:
         with path.open("rb") as handle:
-            head = handle.read(SNIFF_BYTES)
+            head = handle.read(_WHOLE_MEMBER_BYTES)
     except OSError:
         return language, kind
-    if len(head) >= SNIFF_BYTES:
+    if len(head) >= _WHOLE_MEMBER_BYTES:
         return language, kind  # a header past the bytes read is not known missing
     text = decode(head)
     if (
         not text.strip()
         or _PROGRAM_ID.search(text)
         or _ANY_DIVISION.search(text)
-        or not _DATA_ENTRY.search(text)  # no positive copybook evidence
+        # no positive copybook evidence: a record layout or paragraphs
+        or not (_DATA_ENTRY.search(text) or _PARAGRAPH.search(text))
     ):
         return language, kind
     return "cobol", "copybook"
 
 
-def discover(root: Path, *, sniff_extensionless: bool = True) -> list[Source]:
+def _resolved(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _stays_under(path: Path, home: Path) -> bool:
+    found = _resolved(path)
+    return found is not None and found.is_relative_to(home)
+
+
+def discover(
+    root: Path,
+    *,
+    sniff_extensionless: bool = True,
+    program_suffixes: tuple[str, ...] = (),
+) -> list[Source]:
     """Every source file under *root* (hidden directories skipped), sorted by
     path: the files with a known suffix and, with *sniff_extensionless*, the
-    files without one whose content ``sniff`` recognizes."""
+    files without one whose content ``sniff`` recognizes. *program_suffixes*
+    adds COBOL program suffixes (``[cobol.project] extensions``, such as
+    ``.pco`` or ``.sqb``). A file linked from outside *root* is left out."""
     table = _suffix_table()
+    for suffix in program_suffixes:
+        dotted = (suffix if suffix.startswith(".") else f".{suffix}").lower()
+        table[dotted] = ("cobol", "program")
     sources = []
+    home = _resolved(root)
     for path in iter_sources([root], suffixes=None if sniff_extensionless else table):
+        if home is not None and not _stays_under(path, home):
+            # a link to a file outside the checkout: the scan (and the agent
+            # tools reading its database) would store what lies outside
+            continue
         suffix = path.suffix.lower()
         if suffix in table:
             language, kind = _cobol_kind(path, *_pl1_kind(path, *table[suffix]))
+            language, kind = _asm_kind(path, language, kind)
         elif suffix or not (found := _sniff_file(path)):
             continue
         else:

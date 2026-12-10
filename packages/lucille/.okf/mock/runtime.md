@@ -1388,3 +1388,39 @@ Host-variable shapes are looked up qualified first (`db2_sqlite._host_shape`: `A
 CodeRabbit on PR 140 (2026-12-09): `expand_host_structures` writes nested groups out to their elementary items and finds the INTO list with literals masked. A RECEIVE's AIDS list marks a cancelled key `-PF10`: no label and no ANYKEY fallback. HANDLE AID on the wire adds labelled keys and removes bare (cancelled) ones. SEND MAP paints the whole field length (DATAONLY over another map leaves blanks after shorter text).
 
 CodeRabbit on PR 140, second review (2026-12-09): `expand_host_structures` treats a member as VARCHAR when its bare or group-qualified name is a declared VARCHAR (nested groups).
+
+## Db2 text semantics in USE REAL SQL (2026-12-09)
+
+`Db2SqliteEngine` registers `like` (2 and 3 arguments, `_db2_like`): Db2
+matches case as written, SQLite's own LIKE ignores ASCII case. The EBCDIC
+collation (`_ebcdic_collation`) compares blank-padded (trailing blanks
+dropped), as Db2 compares CHAR. `_rewrite_db2_idioms` adds `COLLATE EBCDIC`
+after a literal or host variable compared with anything (`_ebcdic_compares`,
+BETWEEN too; an UPDATE's SET is left alone) and to every ORDER BY term
+(`_ebcdic_order_by`), so an expression (`SUBSTR`, `UPPER`) keeps EBCDIC
+order. `expand_host_structures` also writes out a host structure in an
+INSERT's VALUES list.
+
+## lu mock screens: 3270 and CICS details (2026-12-09)
+
+- Modified tags: `CicsSession._typed_mdt` holds the fields the user typed
+  in; the terminal sends them on every later RECEIVE MAP until a SEND MAP
+  erases or replaces the screen, says FRSET, or sends that field an
+  attribute byte (`_reset_typed_mdt`).
+- A SEND MAP with no ERASE over another map paints the new map over the old
+  screen (`_render_bms_grid(base=..., data_only=False)`).
+- RECEIVE MAP applies `JUSTIFY` (`_justified`) and notes what a terminal
+  could not send in `scenario_warnings` (typing into a protected field,
+  more characters than the field holds), which the wire task reports as
+  problems.
+- Channels live as long as their task: a top-level RETURN keeps only the
+  channel it passes on (`_end_task_channels`). GET / DELETE CONTAINER with
+  no CHANNEL and no current channel is INVREQ RESP2 4 (PUT still uses
+  DFHDEFAULT).
+- `CicsSession.last_resp2` is the command's RESP2 when known (11 LENGERR,
+  33 / 34 a browse out of order, 4 no channel); the wire task returns it
+  as RESP2 and the splice moves it to EIBRESP2 and the RESP2 item.
+- Container, channel and TS queue names are still upper-cased: whether
+  CICS folds case was not confirmed.
+
+CodeRabbit on PR 142 (2026-12-09): USE REAL SQL LIKE is matched by a linear wildcard matcher (`_like_tokens`/`_like_match`), not a regex (exponential on many `%`). A LIKE pattern from a fixed-length host variable keeps its trailing blanks, as in Db2 (`like_pattern_vars`; the splice sends it untrimmed). A CICS task resets RESP2 before each command; SEND MAP FRSET reaches the session; a space attribute byte (DFHBMUNP) unprotects.

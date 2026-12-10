@@ -3090,3 +3090,25 @@ programs have their DL/I CALLs answered by the session.
 CodeRabbit on PR 140 (2026-12-09): `lu mock run`: SELECT OPTIONAL is looked for in the declaring USE REAL CALL program and matched to the whole COBOL name. `lu mock app`: the probes folder beside the inputs is left out of discovery. `app diff`: an unknown --order job is a usage error on the full-map path too; "nothing ran" says when every step was bypassed, names the toolchain only when a step could not run, and lists the gaps. `[wrappers.*]` with the no-SSA layout (1,2,3) is a DL/I wrapper for the mock.
 
 CodeRabbit on PR 140, second review (2026-12-09): `app diff` "nothing ran" names the toolchain reason and still lists the gaps. `apply_real_subset` sizes records by `max(length, lrecl)`, so a short READ INTO record keeps its full LRECL.
+
+## 2026-12-09 second bug hunt
+
+- `lu mock run` stages a VB (RECORD VARYING) FROM file through
+  `_stage_fixture` (GnuCOBOL record headers; [splicer](splicer.md)).
+- `lu mock generate` passes `MockConfig.dli_orders` (DL/I wrappers with their
+  own argument order, `project.config._dli_orders`) to `ProgramContext`.
+- `lu mock job`: a step reading `G.H(0)` / `G.H(-n)` after a step of the
+  same job wrote `G.H(+1)` reads the job-start generation
+  (`JobRun.gdg_previous`, kept by `_keep_previous_generation`, read through
+  `previous_generation`), as z/OS fixes relative numbers at job start.
+
+Second 2026-12-09 install/CLI bug hunt:
+- `app diff` reports a problem when no step running a changed program ran (an IEFBR14 or
+  SORT step that ran no longer makes it "no difference").
+- `app init`: a control member's file skips empty namesakes, prefers a ctl/cntl/parm folder or
+  suffix at a tie, and names a remaining tie in the notes.
+- `setup --check` shows the toolchain choice as `[ USE]`, not `[  OK]`.
+
+CodeRabbit on PR 142 (2026-12-09): `lu mock app` picks a control member by the folders below the application root only (`_control_like(path, root)`). `app diff` checks that a changed program ran only when every changed file is a program source (`_changed_programs`; a copybook may reach any program). In a job, generation 0 of a GDG kept when (+1) is written keeps its layout (`gdg_previous_layout`), so a utility reading `(0)` gets its records framed; when there was none or it could not be read, a `(0)` read says so (`previous_generation_gap`) instead of reading the new generation.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): `app diff` keeps checking the changed programs when other files change too (only no program at all skips the check). A utility reading the job-start generation uses that generation's saved framing and LRECL (`_layout_of`).

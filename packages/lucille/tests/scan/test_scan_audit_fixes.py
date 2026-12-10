@@ -202,12 +202,16 @@ def test_carry_and_write_tables_do_not_repopulate_stale_rows_after_edit(
 
     # Verify the assertion would fail if write_tables() accepted the row:
     # once the stamp matches the file on disk, PROGB's rows are inserted.
-    st = changed.stat()
+    # (a file's stamp is its content digest and size: facts_stamp)
+    from lucille.cobol.api import facts_stamp
+
+    current = facts_stamp(str(changed))
+    assert current is not None
     con = sqlite3.connect(db)
     try:
         con.execute(
             "UPDATE file_results SET stamps = ? WHERE digest = 'stale-digest'",
-            (json.dumps({str(changed): [st.st_mtime_ns, st.st_size]}),),
+            (json.dumps({str(changed): list(current)}),),
         )
         con.commit()
     finally:

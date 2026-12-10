@@ -141,7 +141,9 @@ def _condition_item(
         offset_ambiguous=offset_ambiguous,
         redefines_chain=[],
         occurs=None,
-        condition_values=expand_condition_values(cond.values, kinds=cond.value_kinds),
+        condition_values=expand_condition_values(
+            cond.values, kinds=cond.value_kinds, scale=decimal_digits
+        ),
         parent_qualified_name=parent_qualified_name,
         condition_ranges=ranges,
         # Only a THRU range makes the list partial here: a figurative

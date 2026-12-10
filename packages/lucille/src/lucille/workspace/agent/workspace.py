@@ -38,6 +38,7 @@ import contextlib
 import logging
 import os
 import re
+import stat as stat_module
 import sys
 import threading
 import time
@@ -53,6 +54,7 @@ from lucille.cobol.api import (
     ConfigError,
     ProjectConfig,
     code_area,
+    facts_stamp,
     is_fixed_comment_line,
     load_project_config,
 )
@@ -138,12 +140,40 @@ def stdout_to_stderr() -> Iterator[None]:
 _SETTLED_NS = 3_000_000_000
 
 
-def _stamp(path: str) -> Stamp:
+_PROGRAM_ID = re.compile(rb"\bPROGRAM-ID\b", re.IGNORECASE)
+
+
+def _has_program_id(path: Path) -> bool:
+    """True when the first 64 KiB of *path* name a PROGRAM-ID."""
     try:
-        stat = Path(path).stat()
+        with path.open("rb") as handle:
+            return _PROGRAM_ID.search(handle.read(65536)) is not None
+    except OSError:
+        return False
+
+
+def _stat_stamp(path: str) -> Stamp:
+    """``(mtime_ns, size)`` of *path*, None when missing: what a file sniffed
+    for a PROGRAM-ID is checked with (reading no more than the sniff does,
+    however large the file)."""
+    try:
+        info = os.stat(path)
     except OSError:
         return None
-    return (stat.st_mtime_ns, stat.st_size)
+    return (info.st_mtime_ns, info.st_size)
+
+
+def _stamp(path: str) -> Stamp:
+    """A file's ``(content digest, size)`` (the stamp the COBOL facts cache
+    keeps, so a part kept here is valid there), a directory's ``(mtime_ns,
+    size)``, None for a missing path."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    if not stat_module.S_ISREG(info.st_mode):
+        return (info.st_mtime_ns, info.st_size)
+    return facts_stamp(path)
 
 
 def _under(path: Path, base: Path) -> bool:
@@ -561,6 +591,9 @@ class Workspace:
         #: Set by the server when the request the running call serves is
         #: cancelled (#59); None outside a call. See :meth:`check_cancelled`.
         self.cancel: threading.Event | None = None
+        #: Set by the MCP server while a read-only tool runs: the scan
+        #: database is then read as it is, never brought up to date.
+        self.read_only = False
         #: The cancel flag of a call that runs without :attr:`lock` (a child
         #: process tool), per thread: see :meth:`cancel_scope`.
         self._unlocked_call = threading.local()
@@ -575,7 +608,11 @@ class Workspace:
         self.max_file_bytes: int | None = None
         #: Resolved files of a directory with given suffixes, by directory
         #: stamp: a walk resolves only what changed since the last one (#57).
-        self._listing: dict[tuple[str, frozenset[str]], tuple[Stamp, list[Path]]] = {}
+        #: (directory, suffixes) -> (its stamp, the files kept, the stamps of
+        #: the files whose content decided (a PROGRAM-ID sniff))
+        self._listing: dict[
+            tuple[str, frozenset[str]], tuple[Stamp, list[Path], dict[Path, Stamp]]
+        ] = {}
         #: Cached root-relative display paths keyed by path with (lstat, stat) sig.
         self._display_cache: dict[
             str,
@@ -663,6 +700,10 @@ class Workspace:
         # Copybook paths, source format and defines all shape a parse.
         self._cache.clear()
         self._indexes.clear()
+        # ... and which folders are copybook folders shapes what a listing
+        # holds (members sniffed for a PROGRAM-ID, links let in)
+        if hasattr(self, "_listing"):
+            self._listing.clear()
 
     @contextlib.contextmanager
     def site_settings(self) -> Iterator[None]:
@@ -901,16 +942,25 @@ class Workspace:
 
     def _walk(self) -> Iterator[tuple[str, list[str]]]:
         """``(directory, file names)`` under the root, sorted, skipping hidden
-        directories (``.git``, ``.venv``) and copybook directories inside the
-        root: a member there is not a program, whatever its suffix."""
-        skip = {p for p in self._copybook_roots() if p != self.root}
+        directories (``.git``, ``.venv``). A copybook directory is walked
+        too: a flat export keeps programs beside their copybooks, and
+        :meth:`_resolved_in` keeps only the members there with a PROGRAM-ID
+        as programs (skipping the folder made it hold none)."""
         for directory, dirnames, filenames in os.walk(self.root):
-            dirnames[:] = sorted(
-                d
-                for d in dirnames
-                if not d.startswith(".") and Path(directory, d).resolve() not in skip
-            )
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
             yield directory, sorted(filenames)
+
+    def _in_copybook_folder(self, directory: str) -> bool:
+        """True for a configured copybook folder inside the root (not the
+        root itself), or a folder below one (``copy/LIB``)."""
+        try:
+            resolved = Path(directory).resolve()
+        except (OSError, RuntimeError):
+            return False
+        return any(
+            folder != self.root and (resolved == folder or folder in resolved.parents)
+            for folder in self._copybook_roots()
+        )
 
     def program_files(self) -> list[Path]:
         """Every COBOL program under the root, by ``lucille.toml``'s
@@ -959,18 +1009,38 @@ class Workspace:
         key = (directory, frozenset(suffixes))
         stamp = _stamp(directory)
         held = self._listing.get(key)
-        if held is not None and stamp is not None and held[0] == stamp:
+        if (
+            held is not None
+            and stamp is not None
+            and held[0] == stamp
+            # an overwritten member keeps the directory's stamp: the files
+            # sniffed for a PROGRAM-ID are checked too
+            and all(_stat_stamp(str(p)) == s for p, s in held[2].items())
+        ):
             return held[1]
         resolved: list[Path] = []
+        sniffed: dict[Path, Stamp] = {}
+        sniff = bool(suffixes & self._program_suffixes()) and self._in_copybook_folder(
+            directory
+        )
         for name in names:
-            if Path(name).suffix.lower() not in suffixes:
+            suffix = Path(name).suffix.lower()
+            if suffix not in suffixes:
                 continue
             try:
-                resolved.append(Path(directory, name).resolve())
+                path = Path(directory, name).resolve()
             except (OSError, RuntimeError):
                 continue
+            if not self._within(path):
+                # a link out of the guard: never opened (not even sniffed)
+                continue
+            if sniff and suffix in self._program_suffixes():
+                sniffed[path] = _stat_stamp(str(path))
+                if not _has_program_id(path):
+                    continue  # a copybook saved with a program suffix
+            resolved.append(path)
         if stamp is not None and time.time_ns() - stamp[0] > _SETTLED_NS:
-            self._listing[key] = (stamp, resolved)
+            self._listing[key] = (stamp, resolved, sniffed)
         else:
             self._listing.pop(key, None)
         return resolved

@@ -39,6 +39,10 @@ _SQL_ASSIGNMENT_RE = re.compile(r"\s*(?:SET|VALUES)\b", re.IGNORECASE)
 _SQL_INTO_TABLE_RE = re.compile(r"INTO\s+" + _SQL_TABLE_NAME, re.IGNORECASE)
 _SQL_UPDATE_TABLE_RE = re.compile(r"UPDATE\s+" + _SQL_TABLE_NAME, re.IGNORECASE)
 # ``TRUNCATE [TABLE] name [DROP|REUSE STORAGE] ... [IMMEDIATE]`` (DB2 for z/OS).
+_SQL_LOCK_TABLE_RE = re.compile(r"^LOCK\s+TABLE\s+" + _SQL_TABLE_NAME, re.IGNORECASE)
+# ``SET :hv = ...`` / ``SET (:a, :b) = ...``: not SET CONNECTION, SET
+# CURRENT ... (special registers), which stay UNKNOWN.
+_SQL_SET_HOST_RE = re.compile(r"^SET\s+\(?\s*:", re.IGNORECASE)
 _SQL_TRUNCATE_TABLE_RE = re.compile(
     r"^TRUNCATE\s+(?:TABLE\s+)?" + _SQL_TABLE_NAME, re.IGNORECASE
 )
@@ -837,7 +841,46 @@ class SQLStatementType:
     EXECUTE: ClassVar[str] = "EXECUTE"
     INCLUDE: ClassVar[str] = "INCLUDE"
     WHENEVER: ClassVar[str] = "WHENEVER"
+    #: ``LOCK TABLE t IN SHARE|EXCLUSIVE MODE``: names its one table.
+    LOCK_TABLE: ClassVar[str] = "LOCK TABLE"
+    #: ``SET :hv = expression``: an assignment to host variables.
+    SET: ClassVar[str] = "SET"
     UNKNOWN: ClassVar[str] = "UNKNOWN"
+
+
+#: Statement types told by their first word, in the order they are tried
+#: (TRUNCATE, matched as a whole word, comes after DELETE).
+_SQL_PREFIX_TYPES: tuple[tuple[str, str], ...] = (
+    ("FETCH", SQLStatementType.FETCH),
+    ("OPEN", SQLStatementType.OPEN_CURSOR),
+    ("CLOSE", SQLStatementType.CLOSE_CURSOR),
+    ("SELECT", SQLStatementType.SELECT),
+    ("INSERT", SQLStatementType.INSERT),
+    ("UPDATE", SQLStatementType.UPDATE),
+    ("DELETE", SQLStatementType.DELETE),
+    ("MERGE", SQLStatementType.MERGE),
+    ("COMMIT", SQLStatementType.COMMIT),
+    ("ROLLBACK", SQLStatementType.ROLLBACK),
+    ("PREPARE", SQLStatementType.PREPARE),
+    ("EXECUTE", SQLStatementType.EXECUTE),
+    ("INCLUDE", SQLStatementType.INCLUDE),
+    ("WHENEVER", SQLStatementType.WHENEVER),
+)
+
+_READ_TABLES = (_SQL_FROM_TABLE_RE, _SQL_JOIN_TABLE_RE)
+#: The patterns naming each statement type's tables, the target first.
+_TABLE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    # the target, then what an ``INSERT ... SELECT`` reads
+    SQLStatementType.INSERT: (_SQL_INTO_TABLE_RE, *_READ_TABLES),
+    # the target, then what a ``SET``/``WHERE`` subquery reads
+    SQLStatementType.UPDATE: (_SQL_UPDATE_TABLE_RE, *_READ_TABLES),
+    SQLStatementType.DELETE: (_SQL_FROM_TABLE_RE,),
+    SQLStatementType.TRUNCATE: (_SQL_TRUNCATE_TABLE_RE,),
+    SQLStatementType.LOCK_TABLE: (_SQL_LOCK_TABLE_RE,),
+    # tables read by a ``USING (SELECT ... FROM t)`` source
+    SQLStatementType.MERGE: _READ_TABLES,
+    SQLStatementType.DECLARE_CURSOR: _READ_TABLES,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -1226,45 +1269,15 @@ class ExecSQLStatement(CobolStatement):
                 return SQLStatementType.DECLARE_CURSOR
             if _SQL_DECLARE_TABLE_RE.match(upper_sql):
                 return SQLStatementType.DECLARE_TABLE
-        if upper_sql.startswith("FETCH"):
-            return SQLStatementType.FETCH
-        elif upper_sql.startswith("OPEN"):
-            return SQLStatementType.OPEN_CURSOR
-        elif upper_sql.startswith("CLOSE"):
-            return SQLStatementType.CLOSE_CURSOR
-
-        # DML statements
-        if upper_sql.startswith("SELECT"):
-            return SQLStatementType.SELECT
-        elif upper_sql.startswith("INSERT"):
-            return SQLStatementType.INSERT
-        elif upper_sql.startswith("UPDATE"):
-            return SQLStatementType.UPDATE
-        elif upper_sql.startswith("DELETE"):
-            return SQLStatementType.DELETE
-        elif re.match(r"TRUNCATE\b", upper_sql):
-            return SQLStatementType.TRUNCATE
-        elif upper_sql.startswith("MERGE"):
-            return SQLStatementType.MERGE
-
-        # Transaction control
-        if upper_sql.startswith("COMMIT"):
-            return SQLStatementType.COMMIT
-        elif upper_sql.startswith("ROLLBACK"):
-            return SQLStatementType.ROLLBACK
-
-        # Dynamic SQL
-        if upper_sql.startswith("PREPARE"):
-            return SQLStatementType.PREPARE
-        elif upper_sql.startswith("EXECUTE"):
-            return SQLStatementType.EXECUTE
-
-        # Other
-        if upper_sql.startswith("INCLUDE"):
-            return SQLStatementType.INCLUDE
-        elif upper_sql.startswith("WHENEVER"):
-            return SQLStatementType.WHENEVER
-
+        for prefix, sql_type in _SQL_PREFIX_TYPES:
+            if upper_sql.startswith(prefix):
+                return sql_type
+            if prefix == "DELETE" and re.match(r"TRUNCATE\b", upper_sql):
+                return SQLStatementType.TRUNCATE
+        if _SQL_LOCK_TABLE_RE.match(upper_sql):
+            return SQLStatementType.LOCK_TABLE
+        if _SQL_SET_HOST_RE.match(upper_sql):
+            return SQLStatementType.SET
         return SQLStatementType.UNKNOWN
 
     def _extract_host_variables(self, sql: str) -> None:
@@ -1290,50 +1303,15 @@ class ExecSQLStatement(CobolStatement):
 
     def _extract_tables(self, sql: str) -> None:
         """Extract table names from the SQL statement."""
-        # Use pre-compiled patterns based on SQL type
-        compiled_patterns = []
-
         if self._sql_type == SQLStatementType.SELECT or (
-            self._sql_type == SQLStatementType.UNKNOWN and _SQL_ASSIGNMENT_RE.match(sql)
+            self._sql_type in (SQLStatementType.UNKNOWN, SQLStatementType.SET)
+            and _SQL_ASSIGNMENT_RE.match(sql)
         ):
             # SET / VALUES: only reads, never a write target.
-            compiled_patterns.append(_SQL_FROM_TABLE_RE)
-            compiled_patterns.append(_SQL_JOIN_TABLE_RE)
-
-        elif self._sql_type == SQLStatementType.INSERT:
-            # The target first, then what an ``INSERT ... SELECT`` reads.
-            compiled_patterns.append(_SQL_INTO_TABLE_RE)
-            compiled_patterns.append(_SQL_FROM_TABLE_RE)
-            compiled_patterns.append(_SQL_JOIN_TABLE_RE)
-
-        elif self._sql_type == SQLStatementType.UPDATE:
-            # The target first, then what a ``SET``/``WHERE`` subquery reads.
-            compiled_patterns.append(_SQL_UPDATE_TABLE_RE)
-            compiled_patterns.append(_SQL_FROM_TABLE_RE)
-            compiled_patterns.append(_SQL_JOIN_TABLE_RE)
-
-        elif self._sql_type == SQLStatementType.DELETE:
-            compiled_patterns.append(_SQL_FROM_TABLE_RE)
-
-        elif self._sql_type == SQLStatementType.TRUNCATE:
-            compiled_patterns.append(_SQL_TRUNCATE_TABLE_RE)
-
-        elif self._sql_type == SQLStatementType.MERGE:
-            # Tables read by a ``USING (SELECT ... FROM t)`` source.
-            compiled_patterns.append(_SQL_FROM_TABLE_RE)
-            compiled_patterns.append(_SQL_JOIN_TABLE_RE)
-
-        elif self._sql_type == SQLStatementType.DECLARE_CURSOR:
-            compiled_patterns.append(_SQL_FROM_TABLE_RE)
-            compiled_patterns.append(_SQL_JOIN_TABLE_RE)
-
-        elif self._sql_type == SQLStatementType.DECLARE_TABLE:
-            # Table name is extracted by DeclareTableStatement directly
-            pass
-
-        elif self._sql_type == SQLStatementType.FETCH:
-            pass
-
+            compiled_patterns: tuple[re.Pattern[str], ...] = _READ_TABLES
+        else:
+            # DECLARE TABLE: DeclareTableStatement names it; FETCH: none
+            compiled_patterns = _TABLE_PATTERNS.get(self._sql_type, ())
         for pattern in compiled_patterns:
             matches = pattern.findall(sql)
             for table in matches:

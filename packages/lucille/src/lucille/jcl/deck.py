@@ -86,15 +86,10 @@ class DeckJob:
     preamble: list[Procedure] = field(default_factory=list)
 
 
-def split_deck(text: str) -> list[tuple[int, str]]:
-    """``(line offset, text)`` for each job of the deck *text*.
-
-    The lines before the first JOB card go with the first job (a PROC coded
-    ahead of it is still that job's).  A deck with at most one JOB card comes
-    back whole, as ``[(0, text)]``.  When the source cannot be scanned for
-    in-stream data, every JOB card starts a job (parsing the job reports the
-    scan error).
-    """
+def job_card_lines(text: str) -> list[int]:
+    """The 0-based lines of *text* holding a JOB card, in-stream data left
+    out (``//FAKE JOB`` inside ``DD DATA`` is data); every JOB card when
+    the source cannot be scanned."""
     lines = split_source_lines(text)
     try:
         scanned = merge_source_lines(text)
@@ -106,11 +101,24 @@ def split_deck(text: str) -> list[tuple[int, str]]:
             | scanned.control_data_indices
             | scanned.jes3_data_indices
         )
-    starts = [
+    return [
         index
         for index, line in enumerate(lines)
         if index not in data and JOB_CARD.match(line)
     ]
+
+
+def split_deck(text: str) -> list[tuple[int, str]]:
+    """``(line offset, text)`` for each job of the deck *text*.
+
+    The lines before the first JOB card go with the first job (a PROC coded
+    ahead of it is still that job's).  A deck with at most one JOB card comes
+    back whole, as ``[(0, text)]``.  When the source cannot be scanned for
+    in-stream data, every JOB card starts a job (parsing the job reports the
+    scan error).
+    """
+    lines = split_source_lines(text)
+    starts = job_card_lines(text)
     if len(starts) <= 1:
         return [(0, text)]
     bounds = [0, *starts[1:], len(lines)]
@@ -207,6 +215,11 @@ def deck_parts(path: str | Path) -> list[tuple[int, str, str]] | None:
         text = _read_file_with_fallback(path)
     except (OSError, UnicodeError, ValueError):
         return None
+    return deck_parts_of(text)
+
+
+def deck_parts_of(text: str) -> list[tuple[int, str, str]] | None:
+    """:func:`deck_parts` of source already read."""
     chunks = split_deck(text)
     if len(chunks) <= 1:
         return None

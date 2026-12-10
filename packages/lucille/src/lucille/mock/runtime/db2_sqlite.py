@@ -182,7 +182,8 @@ def expand_host_structures(
     occurs: Mapping[str, int],
     varchars: Mapping[str, Any] = {},  # noqa: B006 - read only
 ) -> str:
-    """*sql* with each host structure of its INTO list written out as its
+    """*sql* with each host structure of its INTO list (and of an INSERT's
+    ``VALUES`` list) written out as its
     elementary items, as Db2 reads it: ``INTO :DCLCUST :IND-ARR`` becomes
     ``INTO :DCLCUST.ID :IND(1), :DCLCUST.NAME :IND(2), ...`` (*groups*:
     group -> its children in order; *occurs*: item -> its OCCURS count; an
@@ -192,12 +193,60 @@ def expand_host_structures(
     nested structure that way), and the INTO list is found with string
     literals masked, so an ``INTO`` inside one is left alone."""
     masked, literals = _mask_string_literals(sql)
-    match = _INTO_LIST_RE.search(masked)
-    if match is None:
-        return sql
+    spans = []
+    if (match := _INTO_LIST_RE.search(masked)) is not None:
+        spans.append((match.start(2), match.end(2)))
+    if (values := _values_list_span(masked)) is not None:
+        spans.append(values)
+    changed = False
+    # from the end, so an earlier span's offsets still hold
+    for start, end in sorted(spans, reverse=True):
+        entries = _expanded_entries(masked[start:end], groups, occurs, varchars)
+        if entries is not None:
+            masked = masked[:start] + ", ".join(entries) + masked[end:]
+            changed = True
+    return _unmask_string_literals(masked, literals) if changed else sql
+
+
+_VALUES_RE = re.compile(r"\bVALUES\s*\(", re.IGNORECASE)
+
+
+def _values_list_span(masked: str) -> tuple[int, int] | None:
+    """Where an INSERT's ``VALUES (...)`` list sits (inside its parentheses),
+    when every entry is a host variable: ``VALUES (:DCLCUST)`` is the
+    structure's items, as Db2 reads it."""
+    m = _VALUES_RE.search(masked)
+    if m is None or not masked.lstrip().upper().startswith("INSERT"):
+        return None
+    depth = 0
+    for index in range(m.end(), len(masked)):
+        char = masked[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                inner = masked[m.end() : index]
+                return (m.end(), index) if inner.strip().startswith(":") else None
+            depth -= 1
+    return None
+
+
+def _expanded_entries(
+    segment: str,
+    groups: Mapping[str, Sequence[str]],
+    occurs: Mapping[str, int],
+    varchars: Mapping[str, Any],
+) -> list[str] | None:
+    """*segment*'s host variables with each structure written out (see
+    :func:`expand_host_structures`); ``None`` when it names none, or holds
+    anything but host variables."""
+    targets = list(_HOST_VAR_RE.finditer(segment))
+    rest = _HOST_VAR_RE.sub("", segment).replace(",", "").strip()
+    if not targets or rest:
+        return None
     entries: list[str] = []
     changed = False
-    for target in _HOST_VAR_RE.finditer(match.group(2)):
+    for target in targets:
         var = target.group("var").upper()
         ind = (target.group("ind") or "").upper()
         bare = var.rpartition(".")[2]
@@ -213,10 +262,7 @@ def expand_host_structures(
             if indicators is not None and pos < len(indicators):
                 entry += f" :{indicators[pos]}"
             entries.append(entry)
-    if not changed:
-        return sql
-    rewritten = masked[: match.start(2)] + ", ".join(entries) + masked[match.end(2) :]
-    return _unmask_string_literals(rewritten, literals)
+    return entries if changed else None
 
 
 def _elementary_items(
@@ -436,6 +482,23 @@ def _normalize_var_name(name: str) -> str:
     return name.strip().lstrip(":").upper()
 
 
+_LIKE_HOST_RE = re.compile(r"\bLIKE\s+(?=:)", re.IGNORECASE)
+
+
+def like_pattern_vars(sql_text: str) -> frozenset[str]:
+    """The host variables *sql_text* uses as a LIKE pattern. Db2 keeps a
+    fixed-length pattern variable's trailing blanks (``LIKE :WS-NAME``
+    with ``PIC X(10)`` holding ``a%`` wants a value ending in eight
+    blanks), so the splice sends these untrimmed."""
+    masked = _STRING_LIT_RE.sub("''", sql_text)
+    names: set[str] = set()
+    for like in _LIKE_HOST_RE.finditer(masked):
+        host = _HOST_VAR_RE.match(masked, like.end())
+        if host is not None:
+            names.add(_normalize_var_name(host.group("var")))
+    return frozenset(names)
+
+
 def _parse_into_targets(into_clause: str) -> tuple[tuple[str, str | None], ...]:
     targets: list[tuple[str, str | None]] = []
     for match in _HOST_VAR_RE.finditer(into_clause):
@@ -480,7 +543,96 @@ def _rewrite_db2_idioms(
 
     masked = _HOST_VAR_RE.sub(_replace_host, masked)
     masked = rewrite_arithmetic(rewrite_durations(masked, literals))
+    masked = _ebcdic_order_by(_ebcdic_compares(masked))
     return _unmask_string_literals(" ".join(masked.split()), literals), tuple(in_vars)
+
+
+#: A comparison whose right operand is a string literal (masked) or a host
+#: variable: ``SUBSTR(ID, 1, 1) > '9'``.
+_COMPARE_OPERAND_RE = re.compile(
+    r"(?P<op><>|!=|<=|>=|=|<|>|\bBETWEEN\b|\bAND\b(?=\s*(?:__LU_STR_\d+__|\?)\s*"
+    r"(?:\)|$|\bAND\b|\bOR\b|\bORDER\b|\bGROUP\b|\bLIMIT\b)))"
+    r"(?P<sp>\s*)(?P<operand>__LU_STR_\d+__|\?)(?!\s*COLLATE\b)",
+    re.IGNORECASE,
+)
+
+
+def _ebcdic_compares(masked: str) -> str:
+    """Compare text in Db2's EBCDIC order wherever a literal or host
+    variable is an operand: a character column carries ``COLLATE EBCDIC``
+    itself, but an expression (``SUBSTR``, ``UPPER``) has none, and SQLite
+    then compares in ASCII. The literal's own ``COLLATE`` decides (a
+    number still compares as a number: a collation orders text only).
+    An UPDATE's SET assignments are no comparisons: only its WHERE is."""
+    if re.match(r"\s*UPDATE\b", masked, re.IGNORECASE):
+        where = re.search(r"\bWHERE\b", masked, re.IGNORECASE)
+        if where is None:
+            return masked
+        head, tail = masked[: where.start()], masked[where.start() :]
+        return head + _ebcdic_compares(tail)
+    return _COMPARE_OPERAND_RE.sub(
+        lambda m: f"{m.group('op')}{m.group('sp')}{m.group('operand')} COLLATE EBCDIC",
+        masked,
+    )
+
+
+_ORDER_BY_RE = re.compile(r"\bORDER\s+BY\b", re.IGNORECASE)
+_ORDER_END_RE = re.compile(
+    r"\b(?:LIMIT|OFFSET|FOR|OPTIMIZE|WITH|UNION|EXCEPT|INTERSECT)\b", re.IGNORECASE
+)
+
+
+def _ebcdic_order_by(masked: str) -> str:
+    """Each top-level ``ORDER BY`` term sorted in EBCDIC order, an
+    expression too (``ORDER BY UPPER(ID)``): a collation orders text only,
+    so a numeric term sorts as before."""
+    out: list[str] = []
+    rest = masked
+    while (m := _ORDER_BY_RE.search(rest)) is not None:
+        out.append(rest[: m.end()])
+        rest = rest[m.end() :]
+        depth, terms, start, end = 0, [], 0, len(rest)
+        for index, char in enumerate(rest):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                if depth == 0:
+                    end = index
+                    break
+                depth -= 1
+            elif char == "," and depth == 0:
+                terms.append(rest[start:index])
+                start = index + 1
+            elif (
+                depth == 0
+                and _ORDER_END_RE.match(rest, index)
+                and (
+                    index == 0
+                    or not (rest[index - 1].isalnum() or rest[index - 1] == "_")
+                )
+            ):
+                end = index
+                break
+        terms.append(rest[start:end])
+        out.append(",".join(_collated_term(t) for t in terms))
+        rest = rest[end:]
+    out.append(rest)
+    return "".join(out)
+
+
+_DIRECTION_RE = re.compile(r"\s+(ASC|DESC)(\s+NULLS\s+(?:FIRST|LAST))?\s*$", re.I)
+
+
+def _collated_term(term: str) -> str:
+    stripped = term.rstrip()
+    if not stripped.strip() or re.search(r"\bCOLLATE\b", stripped, re.I):
+        return term
+    if re.fullmatch(r"\s*\d+\s*(?:ASC|DESC)?\s*", stripped, re.I):
+        return term  # a column position
+    trailing = term[len(stripped) :]
+    m = _DIRECTION_RE.search(stripped)
+    body, direction = (stripped[: m.start()], m.group(0)) if m else (stripped, "")
+    return f"{body} COLLATE EBCDIC{direction}{trailing}"
 
 
 def translate_db2_sql(
@@ -655,10 +807,70 @@ def _is_character(db2_type: str) -> bool:
 def _ebcdic_collation(left: str, right: str) -> int:
     """Db2 for z/OS's order of character data: by EBCDIC (code page 037)
     bytes, so lower case sorts before upper case and letters before
-    digits (``a001 < A001 < 1001``)."""
-    a = left.encode("cp037", errors="replace")
-    b = right.encode("cp037", errors="replace")
+    digits (``a001 < A001 < 1001``). Db2 compares two strings padded with
+    blanks to one length, so trailing blanks never make them differ
+    (``'0001  ' = '0001'``)."""
+    a = left.rstrip(" ").encode("cp037", errors="replace")
+    b = right.rstrip(" ").encode("cp037", errors="replace")
     return (a > b) - (a < b)
+
+
+def _db2_like(pattern: Any, value: Any, escape: Any = None) -> int | None:
+    """``value LIKE pattern [ESCAPE escape]`` as Db2 matches it: ``%`` any
+    run, ``_`` one character, case as written (SQLite's own ``like``
+    ignores ASCII case). Null in, null out."""
+    if pattern is None or value is None:
+        return None
+    esc = str(escape) if escape is not None else None
+    if esc is not None and len(esc) != 1:
+        raise sqlite3.OperationalError("ESCAPE expression must be a single character")
+    return 1 if _like_match(_like_tokens(str(pattern), esc), str(value)) else 0
+
+
+_ANY_ONE = object()
+_ANY_RUN = object()
+
+
+def _like_tokens(pattern: str, esc: str | None) -> list[object]:
+    """*pattern* as tokens: a character to match, ``_ANY_ONE`` or
+    ``_ANY_RUN``; the escape character makes the next one literal."""
+    tokens: list[object] = []
+    chars = iter(pattern)
+    for char in chars:
+        if esc is not None and char == esc:
+            tokens.append(next(chars, ""))
+        elif char == "%":
+            if not tokens or tokens[-1] is not _ANY_RUN:
+                tokens.append(_ANY_RUN)
+        elif char == "_":
+            tokens.append(_ANY_ONE)
+        else:
+            tokens.append(char)
+    return tokens
+
+
+def _like_match(tokens: list[object], value: str) -> bool:
+    """Wildcard match in O(len(tokens) * len(value)) at worst: on a mismatch
+    only the last ``%`` is retried, one character further (no regex
+    backtracking, which is exponential in the number of ``%``)."""
+    t = v = 0
+    star_t = star_v = -1
+    while v < len(value):
+        token = tokens[t] if t < len(tokens) else None
+        if token is _ANY_RUN:
+            star_t, star_v = t, v
+            t += 1
+        elif token is not None and (token is _ANY_ONE or token == value[v]):
+            t += 1
+            v += 1
+        elif star_t >= 0:
+            star_v += 1
+            t, v = star_t + 1, star_v
+        else:
+            return False
+    while t < len(tokens) and tokens[t] is _ANY_RUN:
+        t += 1
+    return t == len(tokens)
 
 
 def _sqlite_default(col: DdlColumn, col_type: str) -> str:
@@ -1117,6 +1329,9 @@ class Db2SqliteEngine:
         self._conn = sqlite3.connect(str(db_path), isolation_level=None)
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.create_collation("EBCDIC", _ebcdic_collation)
+        # Db2's LIKE matches case as written; SQLite's own ignores ASCII case
+        self._conn.create_function("like", 2, _db2_like, deterministic=True)
+        self._conn.create_function("like", 3, _db2_like, deterministic=True)
         _register_db2_functions(self._conn, current_date)
         self._conn.create_function("__LU_DIGITS", 2, self._digits)
         self.schema_map: dict[str, str] = {}

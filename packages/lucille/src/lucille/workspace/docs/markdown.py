@@ -30,7 +30,10 @@ DATA = {
 #: A job step's dataset rows -> how.
 STEP_DATA = {"depends_on_dataset": "reads", "creates_dataset": "writes"}
 #: DD names that name load and source libraries, not the data a step works on.
-LIBRARY_DDS = frozenset({"STEPLIB", "JOBLIB", "SYSLIB", "SYSLMOD"})
+LIBRARY_DDS = frozenset(
+    {"STEPLIB", "JOBLIB", "SYSLIB", "SYSLMOD", "PROCLIB", "DFSRESL", "DFSRESLB",
+     "IMS", "IMSACB"}
+)  # fmt: skip
 
 
 #: A dataset a step's control cards name and no DD does (IDCAMS).

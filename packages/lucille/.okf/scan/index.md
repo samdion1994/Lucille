@@ -777,3 +777,22 @@ CodeRabbit on PR 140, second review (2026-12-09): External copybooks are looked 
 CodeRabbit on PR 140, third review (2026-12-09): External copybook members: `.cpy`, `.copy`, `.dcl` and no extension, chosen in that order when a member has several (`_ExternalMembers._SUFFIXES`, the expander's order). The configured copybook_path order applies to COBOL COPY only; PL/I and assembler includes keep the nearest member.
 
 CodeRabbit on PR 140, fourth review (2026-12-09): External copybook members are looked up for COBOL `includes` rows only: a PL/I `%INCLUDE` stays unresolved rather than taking a member from a `[cobol.project]` folder.
+
+Second 2026-12-09 bug hunt: `discover` leaves out a file whose link leads outside the scanned root, so the database
+(and the agent tools reading it) never stores what lies outside.
+
+Second 2026-12-09 install/CLI bug hunt (tests/scan/test_bug_hunt_1209b_install.py):
+- `blast_entry_points` counts the entry points whose flow reaches a file without an EXEC CICS
+  XCTL on the way (`metrics.entry_points_reaching`, also in `scan.api`; `lu docs` reads it).
+- Job summaries leave library DDs (STEPLIB, JOBLIB, IMS libraries, PROCLIB) out of "Reads".
+- `lu metrics --by complexity|fan-in|dead|lint` prints the key on each row.
+- Stored results hold while a file's content does (content stamps), so a touch costs ~2 s,
+  not a re-parse.
+
+Second 2026-12-09 bug hunt follow-up: the overview reads `lint_issues` only when the database has the column (an older one still answers `--by risk`); test_scan_audit_fixes stamps with `facts_stamp`.
+
+CodeRabbit on PR 142 (2026-12-09): The scan reads each job of a submitted DD (`split_deck`) and places it at its own DD's lines (`_submitted_start`), so two DDs with the same JOB card keep their own lines.
+
+CodeRabbit on PR 142 (2026-12-09): Assembler `OPEN (DCB,OUTPUT)` takes an option without parentheses. A PL/I variable assigned from a non-literal has no one known value (`_OVERWRITTEN`); PACKAGE exports blank strings before counting DO/END. DL/I: before the SSA positions only an SSA-qualified literal (`SEG (..)`, `SEG *..`) counts when the function code is unknown, so an I/O area INIT is no segment. `[cobol.lint]` is cached per stamp of each lucille.toml at or above the folder. Nested copybooks resolve in rounds until nothing moves. A flow statement whose origin is a copybook gets no line (NULL), since the row is stored under the program. A link-edit SYSLMOD write still counts as a write. `entry_points_reaching` walks a file graph without XCTL edges. testdata: a READ INTO group must start where its first field does; a key in the padding past a short INTO record is filled only when the key is DISPLAY.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): DL/I: an uncounted call with an unknown function may have SSAs from index 3. A flow origin matches the program by full path (a bare name only when it has no folder). The `[cobol.lint]` cache stamps pyproject.toml too. testdata: a group key is text only when all its elementary items are DISPLAY.

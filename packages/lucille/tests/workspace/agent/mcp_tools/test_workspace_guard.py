@@ -387,7 +387,10 @@ class TestCache:
         first = ws.program("COPYREPL.cbl")
         book = root / "copybooks" / "DCLCUST.cpy"
         stat = book.stat()
+        # only the mtime moved (git checkout, touch): the content stamp holds
         os.utime(book, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+        assert ws.program("COPYREPL.cbl") is first
+        book.write_text(book.read_text() + "      * edited\n")
         assert ws.program("COPYREPL.cbl") is not first
 
     def test_a_copybook_added_later_is_picked_up(

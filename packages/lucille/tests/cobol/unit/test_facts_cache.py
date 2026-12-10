@@ -78,6 +78,11 @@ class TestFactsCache:
         source.write_text("x")
         cache = FactsCache(tmp_path / "c", "ns", ())
         cache.put(str(source), 1, {str(source): stamp(str(source))})
+        # a file is stamped by its content: an mtime that alone moved
+        # (git checkout, touch) keeps the entry, an edit does not
+        _touch(source)
+        assert cache.get(str(source)) == 1
+        source.write_text("y")
         _touch(source)
         assert cache.get(str(source)) is None
 

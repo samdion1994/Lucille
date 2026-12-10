@@ -158,7 +158,8 @@ def test_a_record_shorter_than_its_recorded_key_is_skipped(tmp_path: Path) -> No
     made = {table.layout.dataset for table in result.tables}
     assert made == {"APP.TRAN"}
     why = dict(plan.skipped)["APP.ACCT"]
-    assert "too short for the key" in why and "scan again" in why
+    # the second 2026-12-09 bug hunt dropped "scan again": a rescan finds the same
+    assert "too short for the key" in why and "scan again" not in why
 
 
 def test_sharing_a_column_keeps_a_composite_key_s_records_apart() -> None:

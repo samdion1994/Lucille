@@ -208,3 +208,20 @@ CodeRabbit on PR 140 (2026-12-09): A BEFORE-EACH/BEFORE-ALL MOCK that a case's U
 CodeRabbit on PR 140, second review (2026-12-09): `_drop_shared_mocks` also drops shared case mocks named by the case's USE REAL FILE (`names`), so every overridden default is recorded.
 
 CodeRabbit on PR 140, third review (2026-12-09): `_drop_shared_mocks` drops extra defaults by name only for file operations (`FILE_OP_CATEGORIES`): a `CALL "IN-FILE"` default stays.
+
+## Real files: SORT work files and VB files (2026-12-09)
+
+`engine.checks.expand_real_files` accepts an SD as a real file (the SORT,
+RELEASE and RETURN run as written; see [analysis](analysis.md)), and marks
+a sequential file declared `RECORD VARYING` / `RECORD CONTAINS m TO n`
+(m below n, not LINE SEQUENTIAL) `FileLayout.variable` (`_is_variable`), so
+its FROM data and snapshots go through GnuCOBOL's record headers
+([splicer](splicer.md)).
+
+`engine.checks` (`_rebind_address_of`) passes `cics_sets=out.uses_cics_session`
+to `rebindable_sites`, so a pointer an EXEC CICS `SET(...)` fills can be
+re-addressed through ([analysis](analysis.md)).
+
+CodeRabbit on PR 142 (2026-12-09): A real SORT's SD is blocked only by file-operation mocks of its name (`_SORT_FILE_CATEGORIES`); `MOCK CALL "SORT-FILE"` does not.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): An SD two SORTs share is made real only when every SORT of it can be.

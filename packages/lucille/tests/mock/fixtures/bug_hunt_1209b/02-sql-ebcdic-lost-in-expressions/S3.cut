@@ -1,0 +1,19 @@
+TESTSUITE "S3"
+BEFORE-EACH
+    USE REAL SQL FROM "schema.sql" SEED "seed2.json"
+END-BEFORE
+TESTCASE "substr compare ebcdic"
+    PERFORM SUBQ
+    EXPECT WS-CNT TO BE 0
+TESTCASE "padded seed value matches"
+    PERFORM PADDED
+    EXPECT WS-CNT TO BE 1
+TESTCASE "fetch into structure"
+    PERFORM FETCHS
+    EXPECT SQLCODE TO BE 0
+    EXPECT CUST-ID TO BE "a001"
+    EXPECT CUST-NAME TO BE "dee"
+    EXPECT CUST-QTY TO BE 2
+TESTCASE "case compare ebcdic"
+    PERFORM CASEQ
+    EXPECT WS-CNT TO BE 2

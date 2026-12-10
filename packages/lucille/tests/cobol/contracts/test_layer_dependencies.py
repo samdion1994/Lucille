@@ -41,6 +41,7 @@ LAYERS: dict[str, int] = {
     "_errors": 0,
     "_lines": 0,
     "_literals": 0,
+    "_sql_comments": 0,
     "_storage": 0,
     "_file_limits": 0,
     # Stamped per-file entries on disk: reads lucille.core only.

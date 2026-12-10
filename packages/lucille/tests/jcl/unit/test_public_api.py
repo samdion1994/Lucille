@@ -30,6 +30,9 @@ EXPECTED = {
     "parse_jcl_recovering",
     "SkippedStatement",
     "split_deck",
+    "submitted_job_texts",
+    "submitted_jobs",
+    "always_bypassed_steps",
     "DeckJob",
     "DeckError",
     "JOB_CARD",
@@ -113,6 +116,7 @@ EXPECTED = {
     "detect_sql_in_dd",
     "detect_sql_in_text",
     "is_db2_program",
+    "is_system_symbol_name",
     "DB2_PROGRAMS",
     # JSON export
     "job_to_dict",

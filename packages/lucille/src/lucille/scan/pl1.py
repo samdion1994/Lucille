@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.pl1 import api as pl1_api
-from lucille.scan import cics_text
+from lucille.scan import cics_text, ims_args
 from lucille.scan.cobol_sql import text_sql_connections
 from lucille.scan.model import (
     CALLS,
@@ -36,7 +36,6 @@ from lucille.scan.model import (
     READS_FILE,
     SUBROUTINE,
     UNRESOLVED,
-    USES_IMS_SEGMENT,
     WRITES_FILE,
     Connection,
 )
@@ -44,7 +43,6 @@ from lucille.scan.systems import PRECOMPILER_COPYBOOKS, STANDARD_ENTRIES, SYSTEM
 
 _EXEC_SQL = re.compile(r"\bEXEC\s+SQL\b", re.IGNORECASE)
 _DLI_ROUTINES = frozenset({"PLITDLI", "CBLTDLI", "AIBTDLI", "CEETDLI"})
-_SEGMENT = re.compile(r"^([A-Z@#$][A-Z0-9@#$]{0,7})(?=[\s(*]|$)")
 
 
 @dataclass
@@ -67,23 +65,48 @@ def _upper(value: object) -> str:
     return str(value or "").strip().strip("'\"").strip().upper()
 
 
-def _segments(call: Any) -> list[str]:
-    out = []
+def _argument_values(call: Any, initial: dict[str, list[str]]) -> list[str | None]:
+    """Each argument's value: a literal's text, the one INIT/VALUE of the
+    variable it names, else None."""
     arguments = list(getattr(call, "arguments", None) or ())
     literal = list(getattr(call, "literal_arguments", None) or ())
-    for value, is_literal in list(zip(arguments, literal, strict=False))[1:]:
-        if not is_literal:
+    values: list[str | None] = []
+    for index, value in enumerate(arguments):
+        if index < len(literal) and literal[index]:
+            values.append(str(value or "").strip().strip("'\""))
             continue
-        match = _SEGMENT.match(_upper(value))
-        if match and match.group(1) not in out:
-            out.append(match.group(1))
-    return out
+        known = initial.get(_upper(value), [])
+        one = known[0] if len(set(known)) == 1 else None
+        values.append(None if one == _OVERWRITTEN else one)
+    return values
 
 
-def _call_rows(call: Any, source: str, call_type: str) -> list[Connection]:
+def _call_rows(
+    call: Any,
+    source: str,
+    call_type: str,
+    initial: dict[str, list[str]] | None = None,
+) -> list[Connection]:
     line = _line(call)
     target = _upper(getattr(call, "external_name", None) or call.target)
     detail: dict[str, Any] = {"call_type": call_type, "dep_type": "program_call"}
+    via = _upper(getattr(call, "entry_variable", None))
+    if via and target != via and not getattr(call, "is_entry_variable", False):
+        # ``EV = SUBA; CALL EV;``: the parser traced the entry variable to
+        # the static entry assigned to it, a program like any CALL's.
+        detail.update(is_dynamic=True, variable_name=via, resolved_from=via)
+        return [
+            Connection(source, "program", CALLS, target, "program", 0.7, line, detail)
+        ]
+    traced = [v for v in (initial or {}).get(target, []) if v != _OVERWRITTEN]
+    if traced and getattr(call, "is_dynamic", False) and not via:
+        # ``DCL NEXTP CHAR(8) VALUE('ONLSUB')`` / ``PGM2 = 'ONLSUB2';``
+        detail.update(is_dynamic=True, variable_name=target)
+        detail["is_multi_target"] = len(traced) > 1
+        return [
+            Connection(source, "program", CALLS, value, "program", 0.7, line, detail)
+            for value in traced
+        ]
     if getattr(call, "is_dynamic", False) or getattr(call, "is_entry_variable", False):
         detail.update(is_dynamic=True, variable_name=target)
         detail["resolution_status"] = "unresolved_dynamic"
@@ -104,19 +127,8 @@ def _call_rows(call: Any, source: str, call_type: str) -> list[Connection]:
         detail.update(is_system_interface=True, system_type=SYSTEM_CALLS[target])
     rows = [Connection(source, "program", CALLS, target, "program", 0.9, line, detail)]
     if target in _DLI_ROUTINES:
-        for segment in _segments(call):
-            rows.append(
-                Connection(
-                    source,
-                    "program",
-                    USES_IMS_SEGMENT,
-                    segment,
-                    "ims_segment",
-                    0.8,
-                    line,
-                    {"via_routine": target},
-                )
-            )
+        values = _argument_values(call, initial or {})
+        rows.extend(ims_args.segment_rows(source, target, values, line))
     return rows
 
 
@@ -196,7 +208,22 @@ _STANDARD_FILES = frozenset({"SYSPRINT", "SYSIN"})
 
 _DECLARE = re.compile(r"\b(?:DCL|DECLARE)\b([^;]*);", re.IGNORECASE)
 _ITEM_NAME = re.compile(r"^\s*(?:\d+\s+)?([A-Z@#$_][A-Z0-9@#$_]*)\b", re.IGNORECASE)
-_ITEM_INIT = re.compile(r"\bINIT(?:IAL)?\s*\(\s*'([^']*)'\s*\)", re.IGNORECASE)
+_ITEM_INIT = re.compile(
+    r"\b(?:INIT(?:IAL)?|VALUE)\s*\(\s*'([^']*)'\s*\)", re.IGNORECASE
+)
+#: A value no literal gives: a variable assigned it has no one known value.
+_OVERWRITTEN = "\x00"
+_ASSIGN_ANY = re.compile(
+    r"(?:^|;)\s*(?:[A-Z@#$_][A-Z0-9@#$_]*\s*:\s*)*([A-Z@#$_][A-Z0-9@#$_]*)"
+    r"\s*=\s*([^;=][^;]*)(?=;)",
+    re.IGNORECASE,
+)
+#: ``NAME = 'text';``: an assignment of a literal (a CICS PROGRAM name).
+_ASSIGN_LITERAL = re.compile(
+    r"(?:^|;)\s*(?:[A-Z@#$_][A-Z0-9@#$_]*\s*:\s*)*([A-Z@#$_][A-Z0-9@#$_]*)"
+    r"\s*=\s*'([^']*)'\s*(?=;)",
+    re.IGNORECASE,
+)
 
 
 def _declaration_items(body: str) -> list[str]:
@@ -233,6 +260,15 @@ def _initial_values(code: str) -> dict[str, list[str]]:
             value = init.group(1).strip().upper()
             if value:
                 found.setdefault(name.group(1).upper(), []).append(value)
+    for assign in _ASSIGN_LITERAL.finditer(code):
+        value = assign.group(2).strip().upper()
+        values = found.setdefault(assign.group(1).upper(), [])
+        if value and value not in values:
+            values.append(value)
+    for assign in _ASSIGN_ANY.finditer(code):
+        if not assign.group(2).lstrip().startswith("'"):
+            # `FC = NEXTFC;`: the value is no longer known from the source
+            found.setdefault(assign.group(1).upper(), []).append(_OVERWRITTEN)
     return found
 
 
@@ -248,26 +284,43 @@ def _cics_rows(code: str, bare: str, source: str) -> list[Connection]:
                 operands,
                 source,
                 line,
-                lambda name: list(initial.get(name, [])),
+                lambda name: [v for v in initial.get(name, []) if v != _OVERWRITTEN],
             )
         )
     return rows
 
 
-_OPEN_TITLE = re.compile(
-    r"\bOPEN\b[^;]*?\bFILE\s*\(\s*([A-Z@#$_][A-Z0-9@#$_]*)\s*\)[^;]*?"
-    r"\bTITLE\s*\(\s*'([^']*)'\s*\)",
-    re.IGNORECASE,
-)
+_OPEN_STATEMENT = re.compile(r"\bOPEN\b([^;]*)", re.IGNORECASE)
+_GROUP_FILE = re.compile(r"\bFILE\s*\(\s*([A-Z@#$_][A-Z0-9@#$_]*)\s*\)", re.I)
+_GROUP_TITLE = re.compile(r"\bTITLE\s*\(\s*'([^']*)'\s*\)", re.IGNORECASE)
+
+
+def _top_level_groups(text: str) -> list[str]:
+    """*text* split at the commas outside parentheses: one OPEN statement's
+    ``FILE(A) INPUT, FILE(B) OUTPUT TITLE('BDD')`` file groups."""
+    groups, depth, start = [], 0, 0
+    for index, char in enumerate(text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        elif char == "," and depth == 0:
+            groups.append(text[start:index])
+            start = index + 1
+    groups.append(text[start:])
+    return groups
 
 
 def _titles(code: str) -> dict[str, str]:
-    """File name -> the DD an ``OPEN FILE(f) TITLE('dd')`` names."""
-    return {
-        m.group(1).upper(): m.group(2).strip().upper()[:8]
-        for m in _OPEN_TITLE.finditer(code)
-        if m.group(2).strip()
-    }
+    """File name -> the DD an ``OPEN FILE(f) TITLE('dd')`` names; each file
+    of a multi-file OPEN keeps its own TITLE."""
+    found: dict[str, str] = {}
+    for statement in _OPEN_STATEMENT.finditer(code):
+        for group in _top_level_groups(statement.group(1)):
+            name, title = _GROUP_FILE.search(group), _GROUP_TITLE.search(group)
+            if name and title and title.group(1).strip():
+                found[name.group(1).upper()] = title.group(1).strip().upper()[:8]
+    return found
 
 
 def _file_rows(bare: str, source: str, code: str | None = None) -> list[Connection]:
@@ -310,12 +363,14 @@ def text_rows(text: str, source: str) -> list[Connection]:
     return [*_cics_rows(code, bare, source), *_file_rows(bare, source, code)]
 
 
-def _ast_rows(ast: Any, name: str, names: list[str]) -> list[Connection]:
+def _ast_rows(
+    ast: Any, name: str, names: list[str], initial: dict[str, list[str]] | None = None
+) -> list[Connection]:
     rows: list[Connection] = []
     seen: set[tuple[str, int | None]] = set()
     for call in getattr(ast, "calls", None) or ():
         if not getattr(call, "is_builtin", False) and call.target:
-            for row in _call_rows(call, name, "CALL"):
+            for row in _call_rows(call, name, "CALL", initial):
                 # ENTRY EXTERNAL('x'): the parser gives the local and the
                 # external name; both map to x, one row is kept.
                 key = (row.type + ":" + row.target_name, row.line)
@@ -325,7 +380,26 @@ def _ast_rows(ast: Any, name: str, names: list[str]) -> list[Connection]:
                 rows.append(row)
     for fetch in getattr(ast, "fetches", None) or ():
         if fetch.target:
-            rows.extend(_call_rows(fetch, name, "FETCH"))
+            for row in _call_rows(fetch, name, "FETCH"):
+                # ``FETCH x TITLE('mod')`` gave the same row twice.
+                key = ("FETCH:" + row.target_name, row.line)
+                if key not in seen:
+                    seen.add(key)
+                    rows.append(row)
+    resolved = {
+        (str(r.detail.get("resolved_from")), r.line)
+        for r in rows
+        if r.detail.get("resolved_from")
+    }
+    # The entry variable traced to its static entry needs no unresolved row.
+    rows = [
+        r
+        for r in rows
+        if not (
+            r.resolution == UNRESOLVED
+            and (str(r.detail.get("variable_name")), r.line) in resolved
+        )
+    ]
     for inc in getattr(ast, "includes", None) or ():
         member = _upper(inc.member_name)
         if member:
@@ -378,22 +452,73 @@ _PACKAGE = re.compile(
     r"^\s*([A-Z@#$_][A-Z0-9@#$_]*)\s*:\s*PACKAGE\b([^;]*);",
     re.IGNORECASE | re.MULTILINE,
 )
-_EXPORTS = re.compile(r"\bEXPORTS\s*\(([^)]*)\)", re.IGNORECASE)
+_EXPORTS = re.compile(r"\bEXPORTS\s*\(", re.IGNORECASE)
+_LABELS = re.compile(r"^\s*(?:[A-Z@#$_][A-Z0-9@#$_]*\s*:\s*)+", re.IGNORECASE)
+_OPENS_GROUP = re.compile(r"\b(?:DO|BEGIN|SELECT)\b", re.IGNORECASE)
+_PROC_STATEMENT = re.compile(r"^\s*PROC(?:EDURE)?\b", re.IGNORECASE)
+
+
+def _balanced(text: str, start: int) -> str:
+    """The text inside the parenthesis opening at *start* - 1."""
+    depth = 1
+    for index in range(start, len(text)):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:index]
+    return text[start:]
+
+
+def _top_level_procedures(code: str) -> list[str]:
+    """The procedures directly inside the PACKAGE (nested ones are internal:
+    the package never exports them)."""
+    names: list[str] = []
+    depth = 0
+    for statement in code.split(";"):
+        labels = _LABELS.match(statement)
+        body = statement[labels.end() :] if labels else statement
+        word = body.split(None, 1)[0].upper() if body.split() else ""
+        if word == "END":
+            depth = max(depth - 1, 0)
+        elif word == "PACKAGE":
+            depth = 0
+        elif _PROC_STATEMENT.match(body):
+            if depth == 0 and labels:
+                names.append(_upper(labels.group(0).split(":")[-2]))
+            depth += 1
+        elif _OPENS_GROUP.search(body) and word not in ("CALL", "DCL", "DECLARE"):
+            depth += 1
+    return [n for n in names if n]
 
 
 def _package_exports(code: str, ast: Any) -> list[str]:
-    """The procedures a ``PACKAGE`` exports: those its EXPORTS lists, or
-    every procedure for ``EXPORTS(*)`` or none (the default exports all)."""
+    """The procedures a ``PACKAGE`` exports: those its EXPORTS lists (each
+    by its own name; ``EXT('x')`` is the external name), or every top-level
+    procedure for ``EXPORTS(*)`` or none (the default exports all)."""
     # a commented-out PACKAGE statement exports nothing
-    match = _PACKAGE.search(_blank(code, strings=False))
+    blanked = _blank(code, strings=False)
+    match = _PACKAGE.search(blanked)
     if match is None:
         return []
+    exports = _EXPORTS.search(match.group(2))
+    if exports is not None:
+        listed = _balanced(match.group(2), exports.end())
+        if listed.strip() != "*":
+            return [
+                _upper(group.split("(")[0].split()[0])
+                for group in _top_level_groups(listed)
+                if group.split("(")[0].split()
+            ]
+    # strings blanked too: a quoted 'DO' or 'END' opens and closes nothing
+    body = _blank(code, strings=True)[match.end() :]
+    names = _top_level_procedures(body)
+    if names:
+        return names
     procedures = [
         _upper(getattr(p, "name", "")) for p in getattr(ast, "procedures", None) or ()
     ]
-    exports = _EXPORTS.search(match.group(2))
-    if exports is not None and exports.group(1).strip() != "*":
-        return [_upper(n) for n in exports.group(1).split(",") if _upper(n)]
     return [p for p in procedures if p]
 
 
@@ -413,8 +538,10 @@ def extract_program(text: str, rel: str, stem: str) -> Pl1Extract:
     else:
         if errors:
             out.status, out.error = PARTIAL, str(errors[0])[:1000]
-        out.connections.extend(_ast_rows(ast, name, out.names))
-    code = pl1_api.apply_margins(text, "auto")
+        code = pl1_api.apply_preprocessor(pl1_api.apply_margins(text, "auto"))
+        initial = _initial_values(_blank(code, strings=False))
+        out.connections.extend(_ast_rows(ast, name, out.names, initial))
+    code = pl1_api.apply_preprocessor(pl1_api.apply_margins(text, "auto"))
     for exported in _package_exports(code, ast):
         if exported not in out.names:
             out.names.append(exported)

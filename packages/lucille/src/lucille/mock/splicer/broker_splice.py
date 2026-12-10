@@ -53,6 +53,7 @@ def broker_working_storage_lines() -> list[str]:
         "       01  UT-BROKER-RSEQ          PIC X(16) VALUE SPACES.",
         "       01  UT-BROKER-STATUS        PIC X(32) VALUE SPACES.",
         "       01  UT-BROKER-PTR           PIC 9(5) VALUE 1.",
+        "       01  UT-BROKER-OVF           PIC X VALUE SPACE.",
         "       01  UT-BROKER-SKIP          PIC X VALUE SPACE.",
         "       01  UT-BROKER-VAL           PIC X(4096) VALUE SPACES.",
         "       01  UT-BROKER-PART          PIC X(4096) VALUE SPACES.",
@@ -112,6 +113,38 @@ def _literal_lines(text: str) -> list[str]:
     return [
         f'               "{_escape_cobol_lit(piece)}" DELIMITED BY SIZE'
         for piece in pieces
+    ]
+
+
+def _send_lines(
+    field_name: str,
+    varchars: dict[str, tuple[str, str]],
+    numeric: Collection[str],
+    untrimmed: Collection[str],
+) -> tuple[list[str], bool]:
+    """The lines sending one input field, and whether they keep trailing
+    blanks (a VARCHAR's text, an untrimmed LIKE pattern)."""
+    parts = _varchar(field_name, varchars)
+    if parts is not None:
+        return _send_varchar_lines(field_name, parts), True
+    numeric_field = _is_numeric(field_name, numeric)
+    if not numeric_field and field_name.upper().lstrip(":") in untrimmed:
+        return _send_untrimmed_lines(field_name), True
+    return _send_field_lines(field_name, numeric_field), False
+
+
+def _send_untrimmed_lines(field_name: str) -> list[str]:
+    """Add one `|NAME=text` with the field's trailing blanks: a LIKE
+    pattern in a fixed-length variable keeps them in Db2 (the request's
+    closing "|" stops the final TRIM TRAILING)."""
+    return [
+        "           STRING",
+        f'               "|{field_name.upper()}=" DELIMITED BY SIZE',
+        f"               FUNCTION SUBSTITUTE({_cobol_ref(field_name)}",
+        f"                   {_ENCODE_OPERANDS})",
+        "                   DELIMITED BY SIZE",
+        "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+        "           END-STRING",
     ]
 
 
@@ -221,6 +254,28 @@ def _receive_field_lines(
     ]
 
 
+def _overflow_checked(lines: list[str]) -> list[str]:
+    """*lines* (the request being built) with each STRING into the request
+    noting an overflow, then a stop when one happened: a request cut at
+    4096 bytes would reach the broker without its later inputs, which it
+    would bind as NULL and answer as if nothing were wrong."""
+    out: list[str] = []
+    for line in lines:
+        if line.strip() == "END-STRING":
+            out.append('               ON OVERFLOW MOVE "Y" TO UT-BROKER-OVF')
+        out.append(line)
+    return [
+        *out,
+        '           IF UT-BROKER-OVF = "Y"',
+        '               DISPLAY "lucille mock: the request for this statement"',
+        '                   " is over 4096 bytes; its inputs cannot all be"',
+        '                   " sent" UPON SYSERR',
+        "               MOVE 16 TO RETURN-CODE",
+        "               STOP RUN",
+        "           END-IF",
+    ]
+
+
 def broker_dispatch_lines(
     category: str,
     key: str,
@@ -234,6 +289,7 @@ def broker_dispatch_lines(
     no_answer_status: str | None = None,
     varchars: dict[str, tuple[str, str]] | None = None,
     shapes: dict[str, tuple[Any, ...]] | None = None,
+    untrimmed: Collection[str] = (),
 ) -> list[str]:
     """Emit COBOL lines that send one broker request and unpack the response.
 
@@ -248,7 +304,8 @@ def broker_dispatch_lines(
     when no broker answered. *varchars* maps a VARCHAR host variable's
     name (upper case) to its (length, text) items: its text travels, not
     its bytes. *shapes* gives each host variable's room (`io_copy.item_shape`),
-    sent so the handler can check what fits.
+    sent so the handler can check what fits. *untrimmed* names the text
+    fields (upper case) sent with their trailing blanks (LIKE patterns).
     """
     varchars = varchars or {}
     head = f"|{encode_value(category.upper())}|{encode_value(key)}"
@@ -262,6 +319,7 @@ def broker_dispatch_lines(
         head += f"|{SHAPES_FIELD}={encode_value(sized)}"
     lines = [
         "           ADD 1 TO UT-BROKER-SEQ",
+        "           MOVE SPACE TO UT-BROKER-OVF",
         "           MOVE SPACES TO UT-BROKER-REQ",
         "           MOVE 1 TO UT-BROKER-PTR",
         "           STRING",
@@ -273,12 +331,9 @@ def broker_dispatch_lines(
     ]
     sent_varchar = False
     for field_name in in_fields:
-        parts = _varchar(field_name, varchars)
-        if parts is not None:
-            lines.extend(_send_varchar_lines(field_name, parts))
-            sent_varchar = True
-            continue
-        lines.extend(_send_field_lines(field_name, _is_numeric(field_name, numeric)))
+        sent, keeps_blanks = _send_lines(field_name, varchars, numeric, untrimmed)
+        lines.extend(sent)
+        sent_varchar = sent_varchar or keeps_blanks
     if sent_varchar:
         # A closing "|" (an empty segment, which the handler skips) keeps a
         # VARCHAR's trailing blanks from the request's TRIM TRAILING.
@@ -288,6 +343,7 @@ def broker_dispatch_lines(
             "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
             "           END-STRING",
         ]
+    lines = _overflow_checked(lines)
     lines += [
         "           DISPLAY FUNCTION TRIM(UT-BROKER-REQ TRAILING)",
         "           MOVE SPACES TO UT-BROKER-RES",

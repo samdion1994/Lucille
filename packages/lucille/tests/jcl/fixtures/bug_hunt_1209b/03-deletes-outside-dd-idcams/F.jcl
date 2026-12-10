@@ -1,0 +1,3 @@
+//F JOB 1
+//S1 EXEC PGM=RD
+//IN DD PATH='/u/prod/feed.txt',PATHOPTS=ORDONLY

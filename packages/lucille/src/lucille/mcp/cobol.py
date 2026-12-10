@@ -1063,6 +1063,12 @@ TOOLS: tuple[ToolSpec, ...] = (
 #: The tools whose calls do not take the workspace lock (ToolSpec.locked).
 _UNLOCKED = frozenset(spec.name for spec in TOOLS if not spec.locked)
 
+#: The tools that promise to write nothing (readOnlyHint): while one runs,
+#: the scan database is read as it is (``scope_store.read_only``).
+_READ_ONLY_TOOLS = frozenset(
+    spec.name for spec in TOOLS if (spec.annotations or _READ_ONLY).readOnlyHint
+)
+
 #: The argument FastMCP injects the request context into, last.
 _CONTEXT = _arg("ctx", MCPContext | None, default=None)
 
@@ -1174,11 +1180,13 @@ def build_server(
                     raise Cancelled("the request was cancelled")
                 workspace.progress = reporter
                 workspace.cancel = cancel
+                workspace.read_only = name in _READ_ONLY_TOOLS
                 try:
                     result = call()
                 finally:
                     workspace.progress = None
                     workspace.cancel = None
+                    workspace.read_only = False
             # Hints first: they are a few dozen bytes the budget leaves be.
             add_hints(name, result, enabled)
             return fit_budget(result, max_answer_bytes)

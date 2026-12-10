@@ -687,3 +687,20 @@ CodeRabbit on PR 140, tenth reply (2026-12-09): the check no longer runs glob; i
 CodeRabbit on PR 140, eleventh reply (2026-12-09): `_glob_match` matches as glob does (fnmatch) or with letter case ignored, so never fewer names than glob (lowercasing alone missed `İ.cbl` for `?.cbl`); folder wildcard listings check the deadline at every entry too.
 
 CodeRabbit on PR 140, twelfth reply (2026-12-09): the `**` walk (`_walk_tree`) reads folders with its own scandir stack, the deadline checked at each entry, instead of os.walk (which reads a whole folder before yielding it).
+
+Second 2026-12-09 bug hunt (tests/mcp/test_bug_hunt_1209b.py, tests/workspace/cli/test_bug_hunt_1209b.py):
+- `run_command` lists every folder argument (links to folders inside the root followed, hidden
+  entries skipped, under the glob budget) and refuses one holding a link out of the root.
+- A read-only tool leaves the scan database as it is: the server sets `Workspace.read_only`
+  while a readOnlyHint tool runs (`_READ_ONLY_TOOLS`), `run_command`'s child has
+  `LUCILLE_READ_ONLY=1`, and `scope_store.synced` then returns None (the facts store answers)
+  instead of writing missing rows.
+- `lu mcp` refuses a root that is the disk root or the home folder.
+
+Second 2026-12-09 install/CLI bug hunt: `Workspace._stamp` stamps a file by content (`facts_stamp`, the same stamp the COBOL
+facts cache keeps, so parts kept from the workspace stay valid there); a directory by
+`(mtime_ns, size)` as before. An mtime-only change no longer invalidates a parse.
+
+CodeRabbit on PR 142 (2026-12-09): A file listing kept by `_resolved_in` carries the stamps of the members it sniffed for a PROGRAM-ID (an overwritten member is sniffed again); a resolved path outside the guard is skipped before it is opened; a folder below a copybook folder counts as one.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): A member sniffed for a PROGRAM-ID is stamped by `(mtime_ns, size)` (`_stat_stamp`), never hashed whole; a config change clears the directory listings.

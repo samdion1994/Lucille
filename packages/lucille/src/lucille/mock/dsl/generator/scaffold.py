@@ -65,6 +65,8 @@ from lucille.mock.dsl.generator.normalize import (
     _with_site_lines,
 )
 from lucille.mock.dsl.generator.rows import _row_move_lines
+from lucille.mock.dsl.generator.state import state_stub_lines
+from lucille.mock.dsl.stub_expectations import COUNT_NOT_EXACT
 from lucille.mock.model import (
     MockCategory,
     MockDirective,
@@ -72,6 +74,32 @@ from lucille.mock.model import (
     MockTestSuite,
 )
 from lucille.mock.splicer.naming import TallyRegistry
+
+#: The record outputs whose count a case should check.
+_COUNTED_OUTPUTS = frozenset(
+    {MockCategory.WRITE, MockCategory.REWRITE, MockCategory.DELETE}
+)
+
+
+def _uncounted_output_lines(
+    declared_keys: set[tuple[MockCategory, str]], rendered: set[str]
+) -> list[str]:
+    """`*> VERIFY <mock> WAS CALLED <count not exact ...>` for each record
+    output mock of the case that no VERIFY line (live or commented) counts:
+    `run --record-expectations` writes the count the case made."""
+    lines = []
+    for category, key in sorted(declared_keys, key=lambda p: (p[0].value, p[1])):
+        if category not in _COUNTED_OUTPUTS:
+            continue
+        directive = MockDirective(category, key).describe()
+        if any(f"VERIFY {directive} WAS CALLED" in line for line in rendered):
+            continue
+        lines.append(
+            f"*> VERIFY {directive} WAS CALLED {COUNT_NOT_EXACT} -- how many "
+            "records this case writes depends on its data; "
+            "`lu mock run --record-expectations` records it>"
+        )
+    return lines
 
 
 def _capture_stub_lines(targets: list[str]) -> list[str]:
@@ -780,14 +808,22 @@ def _scaffold_with_bundle(
         # What the case's CICS commands send (map fields, message text,
         # COMMAREA, next transaction): the checks an online program's case
         # otherwise lacks.
-        lines.extend(
-            f"    {line}"
-            for line in cics_sent_stub_lines(
-                sorted(declared_keys, key=lambda pair: (pair[0].value, pair[1])),
-                source,
-                rendered,
-            )
+        sent = cics_sent_stub_lines(
+            sorted(declared_keys, key=lambda pair: (pair[0].value, pair[1])),
+            source,
+            rendered,
         )
+        rendered.update(sent)
+        lines.extend(f"    {line}" for line in sent)
+        # A record output no count covers (a WRITE in a read loop): a
+        # placeholder `run --record-expectations` fills, so a program that
+        # writes every second record no longer passes.
+        lines.extend(
+            f"    {line}" for line in _uncounted_output_lines(declared_keys, rendered)
+        )
+        # What the program computes itself (counts, totals, flags,
+        # RETURN-CODE): recorded by `run --record-expectations`.
+        lines.extend(f"    {line}" for line in state_stub_lines(source, rendered))
         body = _case_identity(lines[case_start + 1 :])
         if body in emitted_bodies:
             del lines[case_start:]

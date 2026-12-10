@@ -108,6 +108,14 @@ _OFFSETS = re.compile(
     r"\boffsets?\b|\bbytes?\b|\blength of\b|record length|\blayout\b", re.I
 )
 _DEAD = re.compile(r"never run|\bdead\b|unreachable|can never", re.I)
+#: A question about where a field's value comes from (``where-from``).
+_WHERE_FROM = re.compile(
+    r"\bcomes?\s+from\b|\bsources?\s+of\b|\bwhat\s+feeds\b|\bfed\s+(?:by|from)\b"
+    r"|\bwhere\b.{0,60}\b(?:set|filled|populated|gets?\s+its\s+value)\b",
+    re.I,
+)
+#: A question about the steps of a job (``lu jcl analyze JOB --explode``).
+_STEPS = re.compile(r"\bsteps?\b", re.I)
 #: A question about who calls a program, and one about the jobs that run it.
 _CALL = re.compile(r"\b(?:call(?:s|ed|ing|ers?)?|xctls?|links?|invok\w+)\b", re.I)
 _CALLED = re.compile(r"\bcallers?\b|\bcalled\b(?!\s+by\b)", re.I)
@@ -440,7 +448,7 @@ def plan(
         if Path(p).stem.upper() in words or checkout.rel(p) in question
     ]
     if programs and _OFFSETS.search(question):
-        return [["data-items", checkout.rel(p), "--format", "text"] for p in programs]
+        return _offsets_plan(names, programs, checkout, config)
     if programs and _DEAD.search(question):
         # `analyze dead-code` is retired: `unused FILE --inside` names it
         return [
@@ -448,6 +456,16 @@ def plan(
             for p in programs
         ]
     fields = [n for n in names if n in checkout.fields]
+    if not fields and _STEPS.search(question):
+        steps = _job_steps_plan(question, checkout)
+        if steps:
+            return steps
+    if not programs and _OFFSETS.search(question):
+        # "the record layout of CVACT01Y": the copybook's items, not the
+        # programs copying it
+        layout = _copybook_layout_plan(words, checkout, config)
+        if layout:
+            return layout
     starts = [n for n in names if n in checkout.read_datasets]
     matches = {
         os.path.join(d, n)
@@ -478,6 +496,8 @@ def plan(
                     + ["--dataset", dsn]
                     + [*copy, "--format", "text"]
                 )
+        elif _WHERE_FROM.search(question):
+            cmds.append(["where-from", name, "--root", ".", *copy, "--format", "text"])
         else:
             cmds.append(_change_scope(name, question, checkout, copy, copybook_flag))
     if cmds:
@@ -491,6 +511,58 @@ def plan(
 
 #: Marks a planned command `lucille` runs itself, not `lucille.cobol`.
 LU = "@lu"
+
+
+def _offsets_plan(
+    names: list[str],
+    programs: list[str],
+    checkout: Checkout,
+    config: ProjectConfig | None = None,
+) -> list[list[str]]:
+    """``data-items FILE`` for each program, with ``--record R`` for a
+    record the question names (else every item of the program is printed
+    and clipped)."""
+    stems = {Path(p).stem.upper() for p in programs}
+    records = [n for n in names if n in checkout.fields and n not in stems]
+    record = ["--record", records[0]] if records else []
+    # the copybook folders found, as every other plan passes them: without
+    # them a checkout with no lucille.toml lays out no COPYed record
+    copy = checkout.copybook_argv(config)
+    return [
+        ["data-items", checkout.rel(p), *record, *copy, "--format", "text"]
+        for p in programs
+    ]
+
+
+def _copybook_layout_plan(
+    words: set[str], checkout: Checkout, config: ProjectConfig | None = None
+) -> list[list[str]]:
+    """``data-items COPYBOOK`` for each copybook file *words* names: its
+    record layout, not the programs copying it (nested COPYs found through
+    the copybook folders)."""
+    copy = checkout.copybook_argv(config)
+    found = []
+    for directory in checkout.layout.copybook_dirs:
+        if not os.path.isdir(directory):
+            continue
+        for name in sorted(os.listdir(directory)):
+            path = os.path.join(directory, name)
+            if Path(name).stem.upper() in words and os.path.isfile(path):
+                found.append(
+                    ["data-items", checkout.rel(path), *copy, "--format", "text"]
+                )
+    return found
+
+
+def _job_steps_plan(question: str, checkout: Checkout) -> list[list[str]]:
+    """``lu jcl analyze JOB --explode`` for each job *question* names: its
+    steps, with the PROCs it runs expanded."""
+    jobs = _named_jobs(question, checkout)
+    return [
+        [LU, "jcl", "analyze", checkout.rel(p), "--explode", *checkout.proc_argv()]
+        for p in checkout.layout.jcl
+        if Path(p).stem in jobs
+    ]
 
 
 def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
@@ -690,6 +762,7 @@ _SHOWN = {
     "jobs-running": "analyze jobs-running",
     "brief": "analyze brief",
     "copybook-impact": "analyze copybook-impact",
+    "where-from": "analyze where-from",
 }
 
 
@@ -787,22 +860,39 @@ def lineage_argv(checkout: Checkout) -> list[list[str]]:
 
 
 def _related_dependencies(
-    deps: list[dict[str, object]], jobs: set[str]
+    deps: list[dict[str, object]],
+    jobs: set[str],
+    users: frozenset[str] | set[str] = frozenset(),
 ) -> list[dict[str, object]]:
-    """The dependencies that lead to or from *jobs* (job stems), through
-    any number of jobs: the others are between jobs the question's
-    datasets never pass."""
+    """The dependencies that lead to *jobs* (the job stems a question names)
+    through any number of producers (what must run before them), and the
+    ones leaving them directly; for *users* (the jobs writing or reading a
+    dataset the question names) the dependencies leading to or from them
+    through any number of jobs, followed in their own direction. Followed
+    both ways at once, nearly the whole job stream is reached and answers no
+    question about either."""
 
-    def ends(dep: dict[str, object]) -> set[str]:
-        return {Path(str(dep.get(k))).stem for k in ("producer", "consumer")}
+    def end(dep: dict[str, object], key: str) -> str:
+        return Path(str(dep.get(key))).stem
 
-    linked = set(jobs)
-    grew = True
-    while grew:
-        more = {j for dep in deps if ends(dep) & linked for j in ends(dep)} - linked
-        linked |= more
-        grew = bool(more)
-    return [dep for dep in deps if ends(dep) & linked]
+    def follow(start: set[str], frm: str, to: str) -> set[str]:
+        reached = set(start)
+        grew = True
+        while grew:
+            more = {end(d, frm) for d in deps if end(d, to) in reached} - reached
+            reached |= more
+            grew = bool(more)
+        return reached
+
+    before = follow(jobs | users, "producer", "consumer")
+    after = follow(set(users), "consumer", "producer")
+    return [
+        dep
+        for dep in deps
+        if end(dep, "consumer") in before
+        or end(dep, "producer") in after
+        or end(dep, "producer") in jobs
+    ]
 
 
 def _use_line(role: str, use: Mapping[str, object]) -> str:
@@ -835,6 +925,7 @@ def _lineage_text(
     }
     found = [by_name[n] for n in datasets if n in by_name]
     jobs: set[str] = set(named_jobs)
+    users: set[str] = set()
     if not found and not jobs:
         return ""
     lines = []
@@ -842,10 +933,10 @@ def _lineage_text(
         lines.append(f"Dataset {d['dataset']}:")
         for role in ("writers", "readers"):
             for use in d.get(role, []) or []:
-                jobs.add(Path(str(use.get("job"))).stem)
+                users.add(Path(str(use.get("job"))).stem)
                 lines.append(_use_line(role[:-1], use))
     every = [d for d in data.get("dependencies", []) or [] if isinstance(d, dict)]  # type: ignore[attr-defined]
-    related = _related_dependencies(every, jobs)
+    related = _related_dependencies(every, jobs, users)
     lines.append("Job dependencies (producer -> consumer: datasets):")
     if not related:
         lines.append("  (none: no other job here writes what these jobs read)")
@@ -857,8 +948,8 @@ def _lineage_text(
         )
     if len(every) > len(related):
         lines.append(
-            f"  ({len(every) - len(related)} more between jobs these datasets "
-            "never pass; --json lists them)"
+            f"  ({len(every) - len(related)} more, further downstream or between "
+            "other jobs; --json lists them)"
         )
     if found:
         lines.append(_LINEAGE_NOTE)
@@ -1020,24 +1111,43 @@ def answer(
 #: The most characters the prompt hook puts into the agent's context.
 HOOK_MAX_CHARS = 12_000
 
-_NAME_TOKEN = re.compile(r"[A-Z0-9$#@][A-Z0-9$#@-]*")
+_NAME_TOKEN = re.compile(r"[A-Z0-9$#@][A-Z0-9$#@_.-]*")
 
 
 def _spelled_as_source(argv: Sequence[str], question: str) -> bool:
-    """Whether a name *argv* runs for is in *question* as the source spells
-    it (upper case), or as a file (``test.cbl``, ``cbl/TEST``); a planned
-    command that names nothing keeps its place."""
+    """Whether a name *argv* runs for is in *question* as the hook can trust
+    it: a plain word (letters only: TEST, DATE) or a dotted name only as
+    the source spells it (upper case; a dotted name by two or more of its
+    last qualifiers, as the floorplan shows it), any other name (ACCT-CURR-BAL,
+    CBACT01C) in any case, or any of them as a file (``test.cbl``,
+    ``cbl/TEST``); a planned command that names nothing keeps its place."""
+    # a dataset or table is a name, not a file: AMAZON.COM is no member COM
+    named = argv[1:2] if argv[:1] == ["dataset-users"] else map(_member_name, argv[1:])
     names = [
-        n
-        for n in (_member_name(a) for a in argv[1:])
-        if _NAME_TOKEN.fullmatch(n) and any(c.isalpha() for c in n)
+        n for n in named if _NAME_TOKEN.fullmatch(n) and any(c.isalpha() for c in n)
     ]
     if not names:
         return True
-    return any(
-        re.search(rf"(?<![\w$#@-]){re.escape(n)}(?![\w$#@-])", question)
-        or re.search(rf"(?:/{re.escape(n)}\b|\b{re.escape(n)}\.\w)", question, re.I)
-        for n in names
+    return any(_spelled(n, question) for n in names)
+
+
+def _spelled(name: str, question: str) -> bool:
+    if "." not in name and re.search(
+        rf"(?:/{re.escape(name)}\b|\b{re.escape(name)}\.\w)", question, re.I
+    ):
+        return True
+    if "." in name:
+        parts = name.split(".")
+        tails = [".".join(parts[i:]) for i in range(len(parts) - 1)]
+        # bob@example.org must not stand for WWW.APACHE.ORG: whole qualifiers
+        return any(_word_in(t, question, 0) for t in tails)
+    plain = name.isalpha()
+    return _word_in(name, question, 0 if plain else re.I)
+
+
+def _word_in(name: str, question: str, flags: int | re.RegexFlag) -> bool:
+    return bool(
+        re.search(rf"(?<![\w$#@.-]){re.escape(name)}(?![\w$#@-]|\.\w)", question, flags)
     )
 
 

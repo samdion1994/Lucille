@@ -42,6 +42,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import os
 import sqlite3
 import zlib
 from collections.abc import Iterable
@@ -579,6 +580,10 @@ def synced(
         return None
     paths = [str(p) for p in workspace.program_files()]
     held, missing = database.files(paths)
+    if missing and read_only(workspace):
+        # a read-only tool (MCP readOnlyHint, or run_command's child) leaves
+        # the checkout's database as it is: the facts store answers instead
+        return None
     if missing:
         entries = []
         for facts in store.facts([Path(p) for p in paths if p in missing], heavy=True):
@@ -592,6 +597,15 @@ def synced(
         _keep_graph_parts(workspace, database, [facts for facts, _, _ in entries])
         held, _ = database.files(paths)
     return database, held, paths
+
+
+def read_only(workspace: Any) -> bool:
+    """Whether the tool now running promised to write nothing: the MCP
+    server marks *workspace* so for a read-only tool, and ``run_command``
+    starts its child with ``LUCILLE_READ_ONLY=1``."""
+    return bool(getattr(workspace, "read_only", False)) or (
+        os.environ.get("LUCILLE_READ_ONLY") == "1"
+    )
 
 
 def _parses_as_graph_command(config: Any) -> bool:

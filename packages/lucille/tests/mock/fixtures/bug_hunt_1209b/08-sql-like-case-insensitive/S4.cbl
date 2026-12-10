@@ -1,0 +1,63 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. S4.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+           EXEC SQL INCLUDE SQLCA END-EXEC.
+       01  WS-CNT             PIC S9(9) COMP.
+       01  WS-ID              PIC X(4).
+       01  WS-NAME            PIC X(10).
+       01  WS-BAL             PIC S9(7)V99 COMP-3.
+       01  WS-AMT             PIC S9(7)V99 COMP-3.
+       01  WS-CODE            PIC S9(9) COMP.
+       01  WS-ERRD3           PIC S9(9) COMP.
+       01  WS-MINQ            PIC S9(9) COMP.
+       01  WS-DT              PIC X(10).
+           EXEC SQL DECLARE C4 CURSOR FOR
+               SELECT ID FROM CUST WHERE QTY > :WS-MINQ ORDER BY ID
+           END-EXEC.
+       PROCEDURE DIVISION.
+       DUP.
+           MOVE '0001' TO WS-ID
+           EXEC SQL INSERT INTO CUST (ID) VALUES (:WS-ID) END-EXEC
+           MOVE SQLCODE TO WS-CODE.
+       UPDADD.
+           MOVE 0.10 TO WS-AMT
+           EXEC SQL UPDATE CUST SET BAL = BAL + :WS-AMT
+               WHERE ID = '0001' END-EXEC
+           MOVE SQLERRD(3) TO WS-ERRD3
+           EXEC SQL SELECT BAL INTO :WS-BAL FROM CUST
+               WHERE ID = '0001' END-EXEC.
+       LIKEQ.
+           EXEC SQL SELECT COUNT(*) INTO :WS-CNT FROM CUST
+               WHERE ID LIKE 'A%' END-EXEC.
+       LIKEHV.
+           MOVE 'a%' TO WS-NAME
+           EXEC SQL SELECT COUNT(*) INTO :WS-CNT FROM CUST
+               WHERE NAME LIKE :WS-NAME END-EXEC.
+       REOPEN.
+           MOVE 6 TO WS-MINQ
+           EXEC SQL OPEN C4 END-EXEC
+           EXEC SQL FETCH C4 INTO :WS-ID END-EXEC
+           EXEC SQL CLOSE C4 END-EXEC
+           MOVE 8 TO WS-MINQ
+           EXEC SQL OPEN C4 END-EXEC
+           EXEC SQL FETCH C4 INTO :WS-ID END-EXEC
+           EXEC SQL CLOSE C4 END-EXEC.
+       GRP.
+           EXEC SQL SELECT COUNT(*) INTO :WS-CNT FROM
+               (SELECT SUBSTR(ID,1,1) AS K FROM CUST GROUP BY
+                SUBSTR(ID,1,1) HAVING COUNT(*) > 1) AS T END-EXEC.
+       NOTOPEN.
+           EXEC SQL FETCH C4 INTO :WS-ID END-EXEC
+           MOVE SQLCODE TO WS-CODE.
+       DBLOPEN.
+           EXEC SQL OPEN C4 END-EXEC
+           EXEC SQL OPEN C4 END-EXEC
+           MOVE SQLCODE TO WS-CODE.
+       DATEQ.
+           EXEC SQL SELECT CHAR(DATE('2024-02-28') + 1 DAY, ISO)
+               INTO :WS-DT FROM SYSIBM.SYSDUMMY1 END-EXEC.
+       INLIST.
+           MOVE '0002' TO WS-ID
+           EXEC SQL SELECT COUNT(*) INTO :WS-CNT FROM CUST
+               WHERE ID IN ('0001', :WS-ID) END-EXEC.

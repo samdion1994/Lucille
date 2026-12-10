@@ -1,0 +1,6 @@
+[cobol.project]
+copybook_path = ["cpy"]
+
+[cobol.lint]
+disable = ["unused-variables"]
+severity = { uninitialized = "error" }

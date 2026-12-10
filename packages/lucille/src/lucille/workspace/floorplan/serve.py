@@ -472,6 +472,11 @@ class MapServer:
             g.pop("recent", None)
         if "health" not in on:
             g.pop("health", None)
+        elif isinstance(g.get("health"), dict) and "issues" in g["health"]:
+            # the dismissals saved since the last build, as the page shows
+            g["health"].pop("dismissed", None)
+            with self.lock:
+                saved.add_dismissed(self.out, g["health"], [])
         if "datasets" not in on:
             _drop_source_text(g)
         name = re.sub(r"[^a-z0-9]+", "-", str(g["project"]["name"]).lower()).strip("-")

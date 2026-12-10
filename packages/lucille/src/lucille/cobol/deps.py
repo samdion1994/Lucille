@@ -15,7 +15,8 @@ from .preprocess.copy_statement_parser import extract_copy_statements
 
 
 def program_deps(source: str, filename: str) -> dict[str, Any]:
-    """Static CALL targets, dynamic CALLs and COPY members of one program."""
+    """Static CALL targets (user-defined functions included), dynamic CALLs
+    and COPY members of one program."""
 
     copies = sorted(
         {
@@ -38,6 +39,9 @@ def program_deps(source: str, filename: str) -> dict[str, Any]:
             if not getattr(node, "is_dynamic", False):
                 target = str(target).upper()
             (dynamic if getattr(node, "is_dynamic", False) else calls).add(target)
+        for unit in result.ast.program_units():
+            # A user-defined function (FUNCTION-ID) is called like a program.
+            calls.update(name for name, _line in unit.user_function_calls())
     return {
         "file": filename,
         "calls": sorted(calls),

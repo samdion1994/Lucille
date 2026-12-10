@@ -304,9 +304,12 @@ def test_a_varchar_sent_last_keeps_its_trailing_blanks():
         numeric=layout.numeric,
         varchars=layout.varchars,
     )
-    display = next(i for i, line in enumerate(lines) if "DISPLAY" in line)
+    display = next(
+        i for i, line in enumerate(lines) if "DISPLAY FUNCTION TRIM(UT-BROKER" in line
+    )
     # a closing "|" after the text, before the request is trimmed
-    assert lines[display - 3] == '               "|" DELIMITED BY SIZE'
+    closing = [line for line in lines[:display] if "DELIMITED BY SIZE" in line][-1]
+    assert closing == '               "|" DELIMITED BY SIZE'
     from lucille.mock.runtime.broker import parse_request
 
     request = parse_request("__LUCILLE_REQ__|1|SQL|K|WS-VNAME=BOB |")

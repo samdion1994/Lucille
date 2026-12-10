@@ -45,8 +45,18 @@ class TestExpandConditionValues:
         assert expand_condition_values(['"Y"', '"Y"', '"N"']) == ["Y", "N"]
 
     def test_range_expansion_capped_at_64(self):
+        # evenly spaced, the upper end point kept (bug hunt 2026-12-09b)
         values = expand_condition_values(["1", "THROUGH:999999"])
-        assert values == [str(n) for n in range(1, 1 + 64 + 1)]
+        assert len(values) == 65 and values[0] == "1" and values[-1] == "999999"
+        assert values == sorted(values, key=int)
+
+    def test_decimal_field_integer_range_steps_by_its_scale(self):
+        values = expand_condition_values(["0", "THROUGH:1"], scale=3)
+        assert "1.000" in values and len(values) > 10
+
+    def test_wide_decimal_range_keeps_zero(self):
+        values = expand_condition_values(["-5.5", "THROUGH:5.5"])
+        assert "0.0" in values and "0.2" in values
 
 
 class TestFieldSpecScalingPositions:

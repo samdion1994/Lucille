@@ -751,7 +751,10 @@ class ProgramLayoutIndex:
                     self._condition_index.setdefault(key, []).append(owners[0])
                     self._condition_values.setdefault(key, []).append(
                         expand_condition_values(
-                            child.values, owners[0].spec.size, child.value_kinds
+                            child.values,
+                            owners[0].spec.size,
+                            child.value_kinds,
+                            scale=owners[0].spec.decimal_digits,
                         )
                     )
                     self._condition_raw_kinds.setdefault(key, []).append(

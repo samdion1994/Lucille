@@ -37,6 +37,7 @@ from lucille.mock.dsl.generator.ims import (
     _row_already_ends,
     _without_loop_control,
     call_reply_count_known,
+    dli_arg_position,
     dli_interfaces,
 )
 from lucille.mock.dsl.generator.keys import _directive_header, file_op_key
@@ -315,11 +316,13 @@ def _dli_rows_directive(
     site = mock_keys.get((MockCategory.CALL, first.key))
     if site is None:
         return None
+    function_arg = dli_arg_position(first.key, 1, source)
+    pcb_arg = dli_arg_position(first.key, 2, source)
     capture = next(
         (
             line.split(" INTO ", 1)[1].strip()
             for line in source.captures_for(MockCategory.CALL, first.key)
-            if line.upper().startswith("CAPTURE ARG 1 INTO ")
+            if line.upper().startswith(f"CAPTURE ARG {function_arg} INTO ")
         ),
         None,
     )
@@ -388,7 +391,7 @@ def _dli_rows_directive(
             row = _dli_success_reply(row, other, source)
         condition = f'{capture} = "{function}"'
         if len(pcbs_of.get(function, ())) > 1:
-            condition += f' AND UT-PASSED-ARG-2 = "{pcb}"'
+            condition += f' AND UT-PASSED-ARG-{pcb_arg} = "{pcb}"'
         if paragraph:
             condition += f' AND UT-CALLING-PARAGRAPH = "{paragraph}"'
         body.append(f"    WHEN {condition}")

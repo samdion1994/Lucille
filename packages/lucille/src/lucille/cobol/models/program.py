@@ -7,6 +7,7 @@ JSON serialization support.
 """
 
 import json
+import re
 from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 from .._version import __version__
@@ -235,6 +236,29 @@ def _strip_locations(node: Any) -> None:
     elif isinstance(node, list):
         for value in node:
             _strip_locations(value)
+
+
+_QUOTED_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+
+
+def _own_expression_text(node: Any, *, top: bool = True) -> list[str]:
+    """The strings of one statement's dict, without its nested statements
+    (each reports its own calls at its own line) and with quoted literals
+    blanked (``DISPLAY 'FUNCTION F(A)'`` calls nothing)."""
+    if isinstance(node, dict):
+        if not top and node.get("node_type") == "Statement":
+            return []
+        return [
+            text
+            for key, value in node.items()
+            if key not in ("location", "metadata")
+            for text in _own_expression_text(value, top=False)
+        ]
+    if isinstance(node, list):
+        return [t for item in node for t in _own_expression_text(item, top=False)]
+    if isinstance(node, str):
+        return [_QUOTED_RE.sub(" ", node)]
+    return []
 
 
 def _exec_kind(stmt: Any) -> str | None:
@@ -474,6 +498,48 @@ class CobolProgram(ASTNode):
             for entry in repository.get("functions") or []
             if isinstance(entry, dict) and entry.get("name")
         ]
+
+    def user_function_calls(self) -> list[tuple[str, int | None]]:
+        """``(called name, line)`` for each statement of this unit that
+        invokes a user-defined function its REPOSITORY declares.
+
+        A separately compiled function (``FUNCTION-ID``) is a dependency the
+        same as a CALL; the called name is the declaration's ``AS`` literal
+        when it has one. ``FUNCTION NAME(...)`` and the bare ``NAME(...)``
+        the REPOSITORY allows are both found.
+        """
+        repository = self.repository() or {}
+        declared: dict[str, str] = {}
+        for entry in repository.get("functions") or []:
+            if isinstance(entry, dict) and entry.get("name"):
+                name = str(entry["name"]).upper()
+                declared[name] = str(entry.get("external_name") or name).upper()
+        if not declared:
+            return []
+        names = "|".join(re.escape(name) for name in sorted(declared, key=len)[::-1])
+        pattern = re.compile(
+            rf"(?<![A-Z0-9-])(?:FUNCTION\s+({names})(?![A-Z0-9-])|({names})\s*\()"
+        )
+        found: list[tuple[str, int | None]] = []
+        seen: set[tuple[str, int | None]] = set()
+        # this unit's statements only: a contained or stacked unit has its
+        # own REPOSITORY, and reports its own calls
+        theirs = {
+            id(statement)
+            for contained in self.contained_programs
+            for statement in contained.get_all_statements()
+        }
+        for statement in self.get_all_statements():
+            if id(statement) in theirs:
+                continue
+            text = " ".join(_own_expression_text(statement.to_dict())).upper()
+            line = statement.location.line if statement.location else None
+            for match in pattern.finditer(text):
+                key = (declared[match.group(1) or match.group(2)], line)
+                if key not in seen:
+                    seen.add(key)
+                    found.append(key)
+        return found
 
     def get_data_items(self) -> list["CobolDataItem"]:
         """Get all data items defined in the program."""

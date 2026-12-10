@@ -56,6 +56,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -370,21 +371,66 @@ def _job_writes(touches: list[tuple[Any, ...]]) -> dict[int, set[str]]:
     return out
 
 
+def entry_points_reaching(con: sqlite3.Connection) -> dict[int, set[int]]:
+    """Per file id, the ids of the entry points whose flow reaches it
+    without an ``EXEC CICS XCTL`` on the way: control passes there and never
+    comes back, so the entry point does not run the file (as
+    ``_hands_control`` keeps an XCTL out of the blast radius). A menu
+    XCTLing to every screen would otherwise give every screen every
+    transaction. The root of a flow counts; ``{}`` without stored flows."""
+    try:
+        rows = con.execute(
+            "SELECT id, entry_point_id, parent_id, file_id, detail_json"
+            " FROM flow_nodes ORDER BY id"
+        ).fetchall()
+    except sqlite3.Error:  # the flows were not stored (``flows.write_flows``)
+        return {}
+    # The stored flow is a tree whose repeats are childless "seen" nodes, so
+    # a subtree first met under an XCTL hides that a LINK reaches it too.
+    # Reachability is read off the file graph instead: every call edge of
+    # the entry point's flow, the XCTL ones left out, walked from its root.
+    files: dict[int, int | None] = {}
+    edges: dict[int, dict[int, set[int]]] = defaultdict(lambda: defaultdict(set))
+    roots: dict[int, set[int]] = defaultdict(set)
+    for node_id, entry_id, parent, file_id, detail in rows:
+        files[node_id] = file_id
+        if file_id is None:
+            continue
+        if parent is None:
+            roots[entry_id].add(file_id)
+        elif not _hands_control(detail or ""):
+            caller = files.get(parent)
+            if caller is not None:
+                edges[entry_id][caller].add(file_id)
+    reaching: dict[int, set[int]] = defaultdict(set)
+    for entry_id, starts in roots.items():
+        for file_id in _reached(starts, edges[entry_id]):
+            reaching[file_id].add(entry_id)
+    return dict(reaching)
+
+
+def _reached(starts: set[int], edges: Mapping[int, set[int]]) -> set[int]:
+    seen = set(starts)
+    queue = list(starts)
+    while queue:
+        for callee in edges.get(queue.pop(), ()):
+            if callee not in seen:
+                seen.add(callee)
+                queue.append(callee)
+    return seen
+
+
+def _entry_points_reaching(con: sqlite3.Connection) -> dict[int, int]:
+    return {f: len(found) for f, found in entry_points_reaching(con).items()}
+
+
 def _file_rows(
     con: sqlite3.Connection,
     graph: Graph,
     measures: dict[int, dict[str, Any]],
     touches: list[tuple[Any, ...]] | None = None,
 ) -> list[tuple[Any, ...]]:
-    try:
-        entry_points = dict(
-            con.execute(
-                "SELECT file_id, COUNT(DISTINCT entry_point_id) FROM flow_nodes"
-                " WHERE file_id IS NOT NULL GROUP BY file_id"
-            )
-        )
-    except sqlite3.Error:  # the flows were not stored (``flows.write_flows``)
-        entry_points = {}
+    entry_points = _entry_points_reaching(con)
     datasets = _blast_datasets(graph, _job_writes(touches or []))
     rows = []
     for file_id in sorted(graph.files):

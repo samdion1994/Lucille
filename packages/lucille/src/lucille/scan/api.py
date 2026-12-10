@@ -16,6 +16,7 @@ from lucille.scan.entry_points import (
     load_graph,
 )
 from lucille.scan.map_cli import call_tree_main, entry_points_main
+from lucille.scan.metrics import entry_points_reaching
 from lucille.scan.metrics_cli import main as metrics_main
 from lucille.scan.metrics_cli import open_database as open_metrics_database
 from lucille.scan.metrics_cli import stale_files
@@ -81,6 +82,7 @@ __all__ = [
     "call_tree_main",
     "discover",
     "entry_points_main",
+    "entry_points_reaching",
     "find_entry_points",
     "find_suites",
     "finish_testdata",

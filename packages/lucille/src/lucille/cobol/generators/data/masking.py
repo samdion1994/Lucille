@@ -15,8 +15,9 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
+from ..._storage import PACKED_USAGES
 from ...analysis.pii import PiiCategory, classify_field
-from ...layout.fields import FieldCategory, FieldSpec
+from ...layout.fields import FieldCategory, FieldSpec, LiteralCell
 
 
 def classify_fields(fields: Sequence[FieldSpec]) -> dict[int, PiiCategory]:
@@ -34,7 +35,9 @@ def classify_fields(fields: Sequence[FieldSpec]) -> dict[int, PiiCategory]:
 #: Card numbers often key a file or join two: each one gets a stand-in of
 #: its own (the same number, the same stand-in), so masked keys stay unique
 #: and joins between masked files still hold.
-_PSEUDONYMIZED = frozenset({PiiCategory.PAYMENT_CARD})
+_PSEUDONYMIZED = frozenset(
+    {PiiCategory.PAYMENT_CARD, PiiCategory.SSN, PiiCategory.PHONE, PiiCategory.EMAIL}
+)
 
 #: The key of the stand-ins: random per run, so a stand-in cannot be
 #: traced back by hashing guesses; set LUCILLE_MASK_KEY to keep the same
@@ -105,7 +108,11 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
     if not value and spec.category not in (FieldCategory.NUMERIC, FieldCategory.FLOAT):
         return ""
     if category in _PSEUDONYMIZED and value.strip():
-        stand_in = _pseudonym_for(spec, value)
+        stand_in = (
+            _pseudonym_for(spec, value)
+            if category is PiiCategory.PAYMENT_CARD
+            else _keyed_stand_in(spec, value, category)
+        )
         if stand_in is not None:
             return stand_in
     if spec.category is FieldCategory.NUMERIC:
@@ -117,6 +124,38 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
     if spec.category is FieldCategory.ALPHABETIC:
         return "REDACTED"[: spec.size] if spec.size >= 4 else "X" * spec.size
     return _mask_text(spec.size, category)
+
+
+#: Digits a whole-number SSN or phone field needs for a stand-in of its own.
+_MIN_KEY_DIGITS = {PiiCategory.SSN: 9, PiiCategory.PHONE: 7}
+
+
+def _keyed_stand_in(spec: FieldSpec, value: str, category: PiiCategory) -> str | None:
+    """A stand-in for an SSN, phone number or email address that keeps
+    distinct values distinct (one is often a key: an AIX, a join), in the
+    value's shape; ``None`` when the field is too small for one."""
+    if spec.category is FieldCategory.NUMERIC:
+        needed = _MIN_KEY_DIGITS.get(category)
+        if needed is None or spec.decimal_digits or spec.integer_digits < needed:
+            return None
+        return _pseudonym(value, spec.integer_digits)
+    if spec.category is not FieldCategory.ALPHANUMERIC:
+        return None
+    size = spec.size
+    if category is PiiCategory.SSN:
+        if size >= 11 and "-" in value:
+            d = _pseudonym(value, 9)
+            return f"{d[:3]}-{d[3:5]}-{d[5:]}"
+        return _pseudonym(value, 9) if size >= 9 else None
+    if category is PiiCategory.PHONE:
+        if size >= 12:
+            d = _pseudonym(value, 7)
+            return f"555-{d[:3]}-{d[3:]}"
+        return "555" + _pseudonym(value, 7) if size >= 10 else None
+    # email: a reserved domain, the local part standing for the address
+    domain = "@ex.invalid"
+    room = min(size - len(domain), 12)
+    return f"u{_pseudonym(value.lower(), room - 1)}{domain}" if room >= 7 else None
 
 
 def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
@@ -244,6 +283,46 @@ def digits_only_fields(view: Any, all_views: Any | None) -> set[int]:
     return found
 
 
+def packed_overlay_fields(view: Any, all_views: Any | None) -> set[int]:
+    """The :func:`digits_only_fields` whose bytes another view reads as a
+    *packed* number (``COMP-3``): digits as characters are no packed data
+    there, so their mask is packed bytes."""
+    if all_views is None:
+        return set()
+    spans = [
+        (pf.offset, pf.offset + pf.length)
+        for other in (all_views.base, *getattr(all_views, "overlays", ()))
+        if other is not view
+        for pf in other.fields
+        if pf.spec.category is FieldCategory.NUMERIC
+        and pf.length > 0
+        and (pf.spec.usage or "").upper().replace("USAGE ", "") in PACKED_USAGES
+    ]
+    return {
+        idx
+        for idx in digits_only_fields(view, all_views)
+        if any(
+            view.fields[idx].offset < end
+            and start < view.fields[idx].offset + view.fields[idx].length
+            for start, end in spans
+        )
+    }
+
+
+def _packed_mask(spec: FieldSpec, value: str) -> str:
+    """Packed-decimal bytes as wide as text field *spec*, standing for
+    *value* (the same for the same value), positive sign: what a view
+    reading the bytes as ``COMP-3`` decodes as a number."""
+    width = spec.size
+    if width <= 0:
+        return ""
+    digits = (
+        _pseudonym(value, width * 2 - 1) if value.strip() else "0" * (width * 2 - 1)
+    )
+    nibbles = digits + "C"
+    return LiteralCell(bytes.fromhex(nibbles))
+
+
 def _digit_mask(spec: FieldSpec, value: str) -> str:
     """A text field another view reads as a number: digits standing for
     *value* (the same for the same value), as wide as the field."""
@@ -257,30 +336,36 @@ def mask_record_dicts(
     skip_columns: Collection[str] = (),
     classified: dict[int, PiiCategory] | None = None,
     digits_only: Collection[int] = (),
+    packed: Collection[int] = (),
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
     """Mask PII keys in dict-shaped *records*, returning ``(records, masked_map)``.
-    A field in *digits_only* (``digits_only_fields``) is masked with digits."""
+    A field in *digits_only* (``digits_only_fields``) is masked with digits,
+    one in *packed* (``packed_overlay_fields``) with packed-decimal bytes."""
     skip = {c.upper() for c in skip_columns}
     effective = classify_fields(fields) if classified is None else classified
-    by_col: dict[str, tuple[FieldSpec, PiiCategory, bool]] = {}
+    by_col: dict[str, tuple[FieldSpec, PiiCategory, str]] = {}
     for idx, cat in effective.items():
         spec = fields[idx]
         if spec.column.upper() in skip or spec.name.upper() in skip:
             continue
-        by_col[spec.column] = (spec, cat, idx in digits_only)
+        how = "packed" if idx in packed else "digits" if idx in digits_only else ""
+        by_col[spec.column] = (spec, cat, how)
     if not by_col:
         return [dict(rec) for rec in records], {}
     actually_masked: dict[str, str] = {}
     out: list[dict[str, str]] = []
     for rec in records:
         copied = dict(rec)
-        for col, (spec, cat, digits) in by_col.items():
+        for col, (spec, cat, how) in by_col.items():
             matched_keys = _matching_record_keys(copied, spec)
             for key in matched_keys:
                 value = str(copied[key])
-                copied[key] = (
-                    _digit_mask(spec, value) if digits else mask_value(spec, value, cat)
-                )
+                if how == "packed":
+                    copied[key] = _packed_mask(spec, value)
+                elif how == "digits":
+                    copied[key] = _digit_mask(spec, value)
+                else:
+                    copied[key] = mask_value(spec, value, cat)
                 actually_masked[col] = cat.value
         out.append(copied)
     return out, actually_masked

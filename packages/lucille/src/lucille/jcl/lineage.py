@@ -42,8 +42,8 @@ datasets it names, as a ``DISP=(...,DELETE)`` DD does.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -238,8 +238,9 @@ class LineageReport:
         run_order: The jobs in an order that runs every producer before its
             consumers (ties broken by the input order); jobs in a cycle are
             left out and listed in :attr:`cycles`.
-        cycles: Jobs no order can satisfy: those in a dependency cycle and
-            those that depend, directly or not, on a job in one.
+        cycles: Jobs no order can satisfy: those in a dependency cycle.
+        blocked: Jobs that depend, directly or not, on a job in a cycle:
+            ordered as if the cycle's jobs had run, and listed here.
     """
 
     jobs: list[str]
@@ -247,6 +248,7 @@ class LineageReport:
     dependencies: list[JobDependency]
     run_order: list[str]
     cycles: list[str]
+    blocked: list[str] = field(default_factory=list)
 
     @property
     def external_inputs(self) -> list[str]:
@@ -273,6 +275,7 @@ class LineageReport:
             "jobs": list(self.jobs),
             "run_order": list(self.run_order),
             "cycles": list(self.cycles),
+            "blocked": list(self.blocked),
             "dependencies": [d.to_dict() for d in self.dependencies],
             "external_inputs": self.external_inputs,
             "final_outputs": self.final_outputs,
@@ -387,9 +390,17 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 if evt.step_index >= 0
                 else orders.get(evt.step_name, evt.line_number)
             )
-            clears = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
+            # ``DISP=(OLD,UNCATLG)``: a catalog lookup fails afterwards,
+            # so for every later job the dataset is gone, as if deleted.
+            clears = (
+                evt.disp_normal in ("DELETE", "UNCATLG") and evt.disp_status != "NEW"
+            )
             # deleting one generation (G(-2), G.G0001V00) leaves the GDG
             deletes = clears and not _names_generation(dsn)
+            if clears:
+                # `(MOD,UNCATLG)` clears the dataset as DELETE does: a
+                # reader that must run after its writers, never a writer
+                role = "read"
             if role == "read" and not clears:
                 # A sort's SORTOUT, IEBGENER's SYSUT2 coded SHR / OLD load
                 # an existing dataset: a write, whatever DISP says (one it
@@ -525,7 +536,14 @@ def _record_path_uses(
                 path=paths.get(index, ()),
                 failure_only=index in failing,
             )
-            if flags & _PATH_WRITE_OPTIONS:
+            pathdisp = dd.parameters.get("PATHDISP")
+            normal = (
+                pathdisp[0] if isinstance(pathdisp, list) and pathdisp else pathdisp
+            )
+            if str(normal or "").strip().upper() == "DELETE":
+                # ``PATHDISP=(DELETE,...)``: the file is gone after the step
+                use = replace(use, deletes=True)
+            if flags & _PATH_WRITE_OPTIONS and not use.deletes:
                 lineage.writers.append(use)
             else:
                 lineage.readers.append(use)
@@ -562,7 +580,6 @@ def _record_idcams_uses(
     ... NAME(X)`` in one step ends with the write (#183).
     """
     from .backward_refs import counted_dataset_name
-    from .program_profiles.idcams import idcams_command_uses
     from .rc_analysis import always_bypassed_steps
 
     seen: dict[str, str] = {}
@@ -577,9 +594,9 @@ def _record_idcams_uses(
                 found = counted_dataset_name(dsn, step_name, seen)
                 if found is not None:
                     seen[f"{step_name}.{dd.name.upper()}"] = found
-        if (step.program or "").upper() != "IDCAMS":
+        uses = _sysin_command_uses(step)
+        if not uses:
             continue
-        uses = idcams_command_uses(step)
         for position, (role, raw, dd_name, command) in enumerate(uses, start=1):
             # a DD coded DSN=*.STEP.DD names the dataset of the DD it points at
             dsn = (
@@ -623,6 +640,25 @@ def _record_idcams_uses(
                 lineage.writers.append(use)
             elif role == "delete" or not same_dd:
                 lineage.readers.append(use)
+
+
+def _sysin_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
+    """``(role, dataset, dd, command)`` of the dataset commands a step's
+    control statements run: IDCAMS, a TSO ``DELETE`` (IKJEFT01) and
+    ADRDSSU ``DUMP ... DELETE`` (each a delete of the datasets it names)."""
+    from .program_profiles._launched import TSO_LAUNCHERS
+    from .program_profiles.adrdssu import dump_delete_names
+    from .program_profiles.idcams import idcams_command_uses
+    from .program_profiles.ikjeft01 import tso_delete_names
+
+    program = (step.program or "").upper()
+    if program == "IDCAMS":
+        return idcams_command_uses(step)
+    if program in TSO_LAUNCHERS:
+        return [("delete", n, "SYSIN", "TSO DELETE") for n in tso_delete_names(step)]
+    if program == "ADRDSSU":
+        return [("delete", n, "SYSIN", "DUMP DELETE") for n in dump_delete_names(step)]
+    return []
 
 
 def _coded_status(dd: DDStatement | None, dd_name: str) -> str:
@@ -931,8 +967,8 @@ def _add_generation_delete_edges(
     other generations are not ordered against it."""
     for lineage in datasets.values():
         for use in lineage.readers:
-            if not use.deletes_generation:
-                continue
+            if not use.deletes_generation or use.failure_only:
+                continue  # failure cleanup: not part of the normal run
             name = use.dataset.strip().upper()
             ref = gdg_reference(name)
             if ref is None or ref.generation[:1] in "+-0":
@@ -1009,15 +1045,205 @@ def _use_position(use: DatasetUse) -> tuple[int, int, int]:
     return (use.step_order, use.command_order, use.line_number)
 
 
+#: The label of a SUBMIT -> CHILD edge (no dataset joins them).
+SUBMITTED = "(submitted through INTRDR)"
+
+
+def _with_submissions(
+    dependencies: list[JobDependency],
+    submitted_by: Mapping[str, str],
+    jobs: Mapping[str, Job],
+) -> list[JobDependency]:
+    """*dependencies* plus a submitting job -> submitted job edge each."""
+    if not submitted_by:
+        return dependencies
+    edges = {(d.producer, d.consumer): d for d in dependencies}
+    for child, parent in submitted_by.items():
+        if child in jobs and parent in jobs:
+            known = edges.get((parent, child))
+            datasets = (*known.datasets, SUBMITTED) if known else (SUBMITTED,)
+            edges[(parent, child)] = JobDependency(parent, child, datasets)
+    return [edges[key] for key in sorted(edges)]
+
+
+_INTRDR = re.compile(r"\bINTRDR\b", re.IGNORECASE)
+_INSTREAM_JOB = re.compile(r"^//[A-Z@#$][A-Z0-9@#$]{0,7}\s+JOB\b", re.I | re.M)
+
+
+def submitted_jobs(job: Job) -> list[tuple[int, str]]:
+    """The in-stream jobs *job* writes to the internal reader, as
+    ``(line of the DD statement, text)``: each in-stream DD holding a JOB
+    card in a step with a ``SYSOUT=(c,INTRDR)`` DD (IEBGENER's SYSUT1 to
+    SYSUT2, most often). A step no return code lets run (``COND=(0,LE)``
+    after a step) submits nothing. Pass the exploded job to see a
+    submission made inside a PROC."""
+    from .rc_analysis import always_bypassed_steps
+
+    never = {id(step) for step in always_bypassed_steps(job)}
+    found: list[tuple[int, str]] = []
+    for step in iter_execution_steps(job.steps):
+        if id(step) in never or not any(
+            _INTRDR.search(str(dd.parameters.get("SYSOUT") or ""))
+            for dd in step.dd_statements
+        ):
+            continue
+        for dd in step.dd_statements:
+            data = dd.inline_data
+            if data and _INSTREAM_JOB.search(data):
+                found.append((dd.line_number, data))
+    return found
+
+
+def submitted_job_texts(job: Job) -> list[str]:
+    """The text of each job :func:`submitted_jobs` finds."""
+    return [text for _line, text in submitted_jobs(job)]
+
+
+def _submitted_children(
+    stream: JobStream,
+    job_id: str,
+    job: Job,
+    proc_base_path: ProcBasePath,
+    includes: JCLLIBMemberLoader,
+) -> list[tuple[str, Job]]:
+    """The jobs *job* submits through INTRDR, keyed ``FILE>JOB`` (a DD
+    holding several jobs is read as a deck), each remembered in
+    :attr:`JobStream.submitted_by`."""
+    from .deck import parse_deck
+
+    children: list[tuple[str, Job]] = []
+    for _line, text in submitted_jobs(job):
+        try:
+            entries = parse_deck(
+                text,
+                proc_base_path=proc_base_path,
+                enable_external_procs=proc_base_path is not None,
+                include_loader=includes,
+            )
+        except (JCLParseError, UnicodeError, ValueError) as exc:
+            stream.warnings[job_id] = (
+                f"submitted job not parsed: {_first_line(str(exc))}"
+            )
+            continue
+        for entry in entries:
+            if entry.job is None:
+                message = entry.errors[0].message if entry.errors else "does not parse"
+                stream.warnings[job_id] = (
+                    f"submitted job not parsed: {_first_line(message)}"
+                )
+                continue
+            name = (entry.job.name or "JOB").upper()
+            if job_id.count(">") >= _SUBMIT_DEPTH:
+                # a PROC that submits a job calling the same PROC again
+                stream.warnings[job_id] = (
+                    f"submitted job {name} not followed: jobs submit jobs "
+                    f"{_SUBMIT_DEPTH} deep (a job that submits itself again?)"
+                )
+                continue
+            key = _free_key(f"{job_id}>{name}", stream)
+            stream.submitted_by[key] = job_id
+            children.append((key, entry.job))
+    return children
+
+
+#: The deepest chain of jobs submitting jobs that is followed.
+_SUBMIT_DEPTH = 16
+
+
+def _free_key(key: str, stream: JobStream) -> str:
+    """*key*, or ``KEY#2``, ``KEY#3``... for a second job of the same name
+    in one submission (the first keeps the plain key)."""
+
+    def taken(name: str) -> bool:
+        return name in stream.submitted_by or name in stream.jobs
+
+    if not taken(key):
+        return key
+    count = 2
+    while taken(f"{key}#{count}"):
+        count += 1
+    return f"{key}#{count}"
+
+
+def _cyclic_jobs(jobs: list[str], producers: dict[str, set[str]]) -> set[str]:
+    """The jobs in a dependency cycle: strongly connected components of two
+    or more jobs, or a job feeding itself (Tarjan's algorithm, iterative)."""
+    consumers: dict[str, list[str]] = {job: [] for job in jobs}
+    for job, feeding in producers.items():
+        for producer in feeding:
+            consumers[producer].append(job)
+    walk = _Tarjan(consumers)
+    for root in jobs:
+        if root not in walk.index:
+            walk.run(root)
+    return {
+        job
+        for component in walk.components
+        for job in component
+        if len(component) > 1 or component[0] in producers[component[0]]
+    }
+
+
+class _Tarjan:
+    """Tarjan's strongly connected components over *consumers*, iterative."""
+
+    def __init__(self, consumers: dict[str, list[str]]) -> None:
+        self.consumers = consumers
+        self.index: dict[str, int] = {}
+        self.low: dict[str, int] = {}
+        self.stack: list[str] = []
+        self.on_stack: set[str] = set()
+        self.components: list[list[str]] = []
+
+    def _enter(self, job: str) -> tuple[str, Iterator[str]]:
+        self.index[job] = self.low[job] = len(self.index)
+        self.stack.append(job)
+        self.on_stack.add(job)
+        return job, iter(self.consumers[job])
+
+    def run(self, root: str) -> None:
+        work = [self._enter(root)]
+        while work:
+            job, children = work[-1]
+            child = next(children, None)
+            if child is not None:
+                if child not in self.index:
+                    work.append(self._enter(child))
+                elif child in self.on_stack:
+                    self.low[job] = min(self.low[job], self.index[child])
+                continue
+            work.pop()
+            if work:
+                parent = work[-1][0]
+                self.low[parent] = min(self.low[parent], self.low[job])
+            if self.low[job] == self.index[job]:
+                self._pop(job)
+
+    def _pop(self, job: str) -> None:
+        component = []
+        while True:
+            member = self.stack.pop()
+            self.on_stack.discard(member)
+            component.append(member)
+            if member == job:
+                break
+        # the job that closed the component first: a single job's own loop
+        component.reverse()
+        self.components.append(component)
+
+
 def _run_order(
     jobs: list[str], dependencies: list[JobDependency]
 ) -> tuple[list[str], list[str]]:
-    """Kahn's algorithm, taking ready jobs in input order."""
+    """Kahn's algorithm, taking ready jobs in input order. Only the jobs of a
+    real cycle are left out (and returned second); a job waiting behind one
+    is ordered after the jobs it needs that are not in it."""
     producers: dict[str, set[str]] = {job: set() for job in jobs}
     for dep in dependencies:
         producers[dep.consumer].add(dep.producer)
+    cyclic = _cyclic_jobs(jobs, producers)
     order: list[str] = []
-    done: set[str] = set()
+    done: set[str] = set(cyclic)
     progress = True
     while progress:
         progress = False
@@ -1026,10 +1252,107 @@ def _run_order(
                 order.append(job)
                 done.add(job)
                 progress = True
-    return order, [job for job in jobs if job not in done]
+    return order, [job for job in jobs if job in cyclic]
 
 
-def build_lineage(jobs: Mapping[str, Job]) -> LineageReport:
+def _blocked(
+    jobs: list[str], dependencies: list[JobDependency], cycles: list[str]
+) -> list[str]:
+    """The jobs outside a cycle that depend, directly or not, on one in it."""
+    consumers: dict[str, set[str]] = {job: set() for job in jobs}
+    for dep in dependencies:
+        consumers[dep.producer].add(dep.consumer)
+    found: set[str] = set()
+    frontier = list(cycles)
+    while frontier:
+        job = frontier.pop()
+        for consumer in consumers.get(job, ()):
+            if consumer not in found and consumer not in cycles:
+                found.add(consumer)
+                frontier.append(consumer)
+    return [job for job in jobs if job in found]
+
+
+def generic_name_pattern(name: str) -> re.Pattern[str] | None:
+    """The names an IDCAMS generic name (``PROD.WORK.*``) stands for, or
+    None for a plain name: ``*`` is any one qualifier (or the rest of one),
+    ``**`` any number of qualifiers, ``%`` one character."""
+    if "*" not in name and "%" not in name:
+        return None
+    if len(name) > _DSN_MAX:
+        return None  # no dataset name is longer: nothing to match, no cost
+    parts = []
+    for token in re.split(r"(\*\*|\*|%)", name.upper()):
+        if token == "**":
+            parts.append(r".*")
+        elif token == "*":
+            parts.append(r"[^.]*")
+        elif token == "%":
+            parts.append(r"[^.]")
+        else:
+            parts.append(re.escape(token))
+    return re.compile("".join(parts) + r"\Z")
+
+
+#: The longest dataset name z/OS allows.
+_DSN_MAX = 44
+
+
+def _generic_match(
+    pattern: re.Pattern[str], other: DatasetLineage
+) -> tuple[str, ...] | None:
+    """How *pattern* matches *other*: ``()`` by its lineage name; the
+    generation names a use codes that it matches (``G000%V00`` matches
+    ``PROD.HIST.G0001V00``, kept as ``PROD.HIST``); else None."""
+    if len(other.dataset) <= _DSN_MAX and pattern.match(other.dataset):
+        return ()
+    names = {u.dataset.strip().upper() for u in (*other.writers, *other.readers)}
+    matched = sorted(n for n in names if len(n) <= _DSN_MAX and pattern.match(n))
+    return tuple(matched) if matched else None
+
+
+def _generation_uses(uses: list[DatasetUse], name: str) -> list[DatasetUse]:
+    """*uses* of a generic name, as uses of the one generation *name* it
+    matched: a delete deletes that generation (ordered after its readers),
+    never the whole GDG."""
+    return [
+        replace(u, dataset=name, deletes=False, deletes_generation=u.deletes)
+        for u in uses
+    ]
+
+
+def _expand_generic_deletes(datasets: dict[str, DatasetLineage]) -> None:
+    """A generic ``DELETE PROD.WORK.*`` deletes each dataset the other jobs
+    name that matches it: its uses move onto those datasets (the generic
+    name stays only when it matches none). Matched only through one of a
+    GDG's generations, the uses delete that generation, not the GDG, as a
+    named generation's delete does."""
+    for key in [k for k in datasets if generic_name_pattern(k) is not None]:
+        pattern = generic_name_pattern(key)
+        assert pattern is not None
+        generic = datasets[key]
+        matches = [
+            (other, how)
+            for other in datasets.values()
+            if other is not generic and generic_name_pattern(other.dataset) is None
+            for how in [_generic_match(pattern, other)]
+            if how is not None
+        ]
+        if not matches:
+            continue
+        for other, generations in matches:
+            if not generations:
+                other.writers.extend(generic.writers)
+                other.readers.extend(generic.readers)
+            for name in generations:
+                other.writers.extend(_generation_uses(generic.writers, name))
+                other.readers.extend(_generation_uses(generic.readers, name))
+        del datasets[key]
+
+
+def build_lineage(
+    jobs: Mapping[str, Job], submitted_by: Mapping[str, str] | None = None
+) -> LineageReport:
     """Cross-job dataset lineage of *jobs*, keyed by a job id of your choice
     (a file name, a job name).
 
@@ -1040,11 +1363,14 @@ def build_lineage(jobs: Mapping[str, Job]) -> LineageReport:
     datasets: dict[str, DatasetLineage] = {}
     for job_id, job in jobs.items():
         _record_uses(job_id, job, datasets)
+    _expand_generic_deletes(datasets)
     datasets = dict(sorted(datasets.items()))
     dependencies = _dependencies(datasets)
+    dependencies = _with_submissions(dependencies, submitted_by or {}, jobs)
     job_ids = list(jobs)
     run_order, cycles = _run_order(job_ids, dependencies)
-    return LineageReport(job_ids, datasets, dependencies, run_order, cycles)
+    blocked = _blocked(job_ids, dependencies, cycles)
+    return LineageReport(job_ids, datasets, dependencies, run_order, cycles, blocked)
 
 
 # ---------------------------------------------------------------------------
@@ -1082,15 +1408,19 @@ class JobStream:
     #: deck's first JOB card that the job was given: their lines are the
     #: deck's, and the first job lints them.
     deck_preambles: dict[str, list[str]] = field(default_factory=dict)
+    #: Submitted job key (``FILE>JOB``) -> the job that submits it through
+    #: the internal reader (an in-stream job copied to ``SYSOUT=(A,INTRDR)``).
+    submitted_by: dict[str, str] = field(default_factory=dict)
 
     def lineage(self) -> LineageReport:
         """:func:`build_lineage` over :attr:`jobs`."""
-        return build_lineage(self.jobs)
+        return build_lineage(self.jobs, self.submitted_by)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "root": str(self.root),
             "job_names": {k: job.name for k, job in self.jobs.items()},
+            "submitted_by": dict(self.submitted_by),
             "procedures": list(self.procedures),
             "includes": list(self.includes),
             "errors": dict(self.errors),
@@ -1386,9 +1716,15 @@ def load_job_stream(
         stream.includes.append(job_id)
         members.pop(bare_members[job_id], None)
     member_loader = _MemberLoader({**labels, **members})
-    for job_id, job in parsed.items():
-        stream.jobs[job_id] = (
-            _explode(job, job_id, stream, member_loader) if explode else job
+    pending = list(parsed.items())
+    while pending:
+        job_id, job = pending.pop(0)
+        exploded = _explode(job, job_id, stream, member_loader) if explode else job
+        stream.jobs[job_id] = exploded
+        # submissions are found after explosion: an IEBGENER to INTRDR may
+        # sit in a PROC; a submitted job is exploded (and searched) in turn
+        pending += _submitted_children(
+            stream, job_id, exploded, proc_base_path, includes
         )
     # after explosion: a cataloged PROC's INCLUDE is read only then
     _move_included_members(stream, includes.loaded)

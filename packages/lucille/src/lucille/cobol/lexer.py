@@ -21,6 +21,7 @@ from lucille.core.lines import split_source_lines
 from ._literals import is_quoted_literal
 from ._source_directive import free_format_flags
 from ._source_text.normalize import ALL_COMMENT_INDICATORS, DEBUG_INDICATORS
+from ._sql_comments import blank_sql_comments
 from ._vocabulary import FIGURATIVE_CONSTANTS_WITH_ALL
 from .models.ast_base import SourceLocation
 from .plugins.errors import ParseError
@@ -1977,6 +1978,11 @@ class CobolLexer:
         self.tokens = []
         self.errors = []
         self.warnings = []
+
+        if self.free_form:
+            # Comments inside EXEC SQL are read the precompiler's way first
+            # (an apostrophe or END-EXEC in one is comment text).
+            self.lines = blank_sql_comments(self.lines)
 
         # Comment-entry lines (free-form only: the parser always lexes the
         # normalized free-form text).

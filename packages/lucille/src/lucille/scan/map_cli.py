@@ -180,6 +180,7 @@ def _up_to_date(path: Path, root: Path) -> bool:
     from lucille import __version__
     from lucille.scan import store
     from lucille.scan.discover import discover
+    from lucille.scan.runner import configured_extensions
 
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
@@ -198,7 +199,10 @@ def _up_to_date(path: Path, root: Path) -> bool:
         recorded_aux = _stored_auxiliary(last[1])
         if recorded_aux is None:
             return False
-        found = {source.rel: source.path.stat().st_mtime for source in discover(root)}
+        found = {
+            source.rel: source.path.stat().st_mtime
+            for source in discover(root, program_suffixes=configured_extensions(root))
+        }
         if found != stored:
             return False
         return _auxiliary_up_to_date(root, recorded_aux, stored_suites)

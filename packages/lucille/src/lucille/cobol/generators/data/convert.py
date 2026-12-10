@@ -28,11 +28,17 @@ from .encoding import (
     Charset,
     EncodingOptions,
     RecordEncodingError,
+    RecordFormat,
     _normalized_usage,
     encode_record,
     record_length,
 )
-from .masking import classify_view_fields, digits_only_fields, mask_record_dicts
+from .masking import (
+    classify_view_fields,
+    digits_only_fields,
+    mask_record_dicts,
+    packed_overlay_fields,
+)
 
 
 class ConvertFormat(StrEnum):
@@ -120,7 +126,15 @@ class ConversionReport:
 
 
 def _read_csv_rows(text: str) -> list[dict[str, str]]:
-    reader = csv.DictReader(io.StringIO(text))
+    try:
+        return _csv_rows(text)
+    except csv.Error as exc:
+        raise ConversionError(f"the CSV cannot be read: {exc}") from exc
+
+
+def _csv_rows(text: str) -> list[dict[str, str]]:
+    # newline="": the csv module reads CR-only, LF and CRLF line ends itself
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     if reader.fieldnames is None:
         return []
     seen: set[str] = set()
@@ -140,7 +154,7 @@ def _read_csv_rows(text: str) -> list[dict[str, str]]:
 
 def _read_json_rows(text: str) -> list[dict[str, str]]:
     try:
-        parsed = json.loads(text, parse_float=Decimal)
+        parsed = json.loads(text, parse_float=str)
     except json.JSONDecodeError as exc:
         raise ConversionError(f"Invalid JSON input: {exc}") from exc
     if isinstance(parsed, dict) and isinstance(parsed.get("records"), list):
@@ -160,8 +174,9 @@ def _read_json_rows(text: str) -> list[dict[str, str]]:
 
 
 def _json_row(entry: dict[str, Any], where: str) -> dict[str, str]:
-    """A JSON object's values as cells: a number keeps every digit it was
-    written with (parsed as Decimal, not float); true/false, a list or an
+    """A JSON object's values as cells: a number is its token as written
+    (``parse_float=str``: every digit kept, and an exponent only when the
+    file wrote one, so `0.0000001` is no `1E-7`); true/false, a list or an
     object is no field value and is refused."""
     row: dict[str, str] = {}
     for key, value in entry.items():
@@ -183,7 +198,7 @@ def _read_jsonl_rows(text: str) -> list[dict[str, str]]:
         if not stripped:
             continue
         try:
-            obj = json.loads(stripped, parse_float=Decimal)
+            obj = json.loads(stripped, parse_float=str)
         except json.JSONDecodeError as exc:
             raise ConversionError(f"Invalid JSONL on line {line_no}: {exc}") from exc
         if not isinstance(obj, dict):
@@ -201,20 +216,29 @@ def _read_record_rows(
     errors: list[FieldConversionError],
     caveats: list[str],
     masked_cols: dict[str, str],
+    kept: list[dict[str, _Kept]] | None = None,
 ) -> tuple[list[dict[str, str]], list[int | None], int]:
     decoded = decoder.decode_bytes(raw, view=view, opts=in_opts)
     caveats.extend(decoded.caveats)
     rows: list[dict[str, str]] = []
     lengths: list[int | None] = []
-    fillers = {
-        pf.spec.column for pf in decoder.resolve_view(view).fields if pf.spec.is_filler
-    }
+    placed = decoder.resolve_view(view).fields
+    fillers = {pf.spec.column for pf in placed if pf.spec.is_filler}
+    static = {pf.spec.column: pf.offset for pf in placed}
     lost: dict[str, int] = {}
     for rec in decoded.records:
         row: dict[str, str] = {}
+        undecoded: dict[str, _Kept] = {}
         for fld in rec.fields:
             _count_lost_bytes(fld, fld.name in fillers, in_opts, lost)
             row[fld.name] = fld.value
+            if fld.error and fld.raw and not fld.value:
+                undecoded[fld.name] = _Kept(
+                    fld.offset,
+                    bytes(fld.raw),
+                    fld.usage == "DISPLAY",
+                    static.get(fld.name),
+                )
             if fld.error:
                 cat = masked_cols.get(fld.name)
                 msg = f"redacted decode error ({cat})" if cat else fld.error
@@ -234,6 +258,8 @@ def _read_record_rows(
                 )
             )
         rows.append(row)
+        if kept is not None:
+            kept.append(undecoded)
         if rec.rdw is not None or decoder.varying is not None:
             lengths.append(len(rec.raw))
         else:
@@ -248,6 +274,58 @@ def _read_record_rows(
             + ": is the copybook or the record length (LRECL) right?"
         )
     return rows, lengths, len(decoded.trailing)
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """A number a record-to-record conversion could not decode: its bytes,
+    copied into the output record as they are (DISPLAY ones in the output
+    code page), not the zero an empty cell would write."""
+
+    offset: int
+    raw: bytes
+    display: bool
+    # the view's static offset: where a FIXED output record (every ODO
+    # occurrence present) puts the field; ``offset`` is where it was read
+    static_offset: int | None = None
+
+    def output_offset(self, varying: bool) -> int:
+        """Where the field sits in the output record: as read for a
+        VARIABLE record (the same occurrences), the static place for FIXED."""
+        if varying or self.static_offset is None:
+            return self.offset
+        return self.static_offset
+
+    def output_bytes(
+        self, in_opts: EncodingOptions, out_opts: EncodingOptions
+    ) -> bytes:
+        if not self.display or in_opts.charset is out_opts.charset:
+            return self.raw
+        codecs = {Charset.EBCDIC: EBCDIC_CODEC}
+        text = self.raw.decode(codecs.get(in_opts.charset, "latin-1"))
+        return text.encode(codecs.get(out_opts.charset, "latin-1"), errors="replace")
+
+
+def _splice_kept(
+    chunk: bytes,
+    kept: dict[str, _Kept],
+    prefix: int,
+    in_opts: EncodingOptions,
+    out_opts: EncodingOptions,
+    *,
+    varying: bool,
+) -> bytes:
+    """*chunk* (one encoded record, *prefix* bytes of RDW first) with each
+    undecodable number's own bytes put back at the field's output place
+    (*varying*: the output drops unused ODO occurrences, with an RDW or
+    without one)."""
+    out = bytearray(chunk)
+    for item in kept.values():
+        data = item.output_bytes(in_opts, out_opts)
+        start = prefix + item.output_offset(varying=varying)
+        if start + len(data) <= len(out):
+            out[start : start + len(data)] = data
+    return bytes(out)
 
 
 def _count_lost_bytes(
@@ -449,6 +527,13 @@ def _cell_number(text: str) -> Decimal | str:
     if "_" in text:
         # Python's Decimal reads `1_0` as 10; no COBOL number has one.
         return "is not a number (it holds an underscore)"
+    if "e" in text.lower():
+        # Decimal reads `4.11111E+15`: a spreadsheet's display of a number
+        # it has already rounded (a card number's last digits are gone).
+        return (
+            "is in scientific notation (a spreadsheet shows a long number so "
+            "once it has rounded it); write the digits out"
+        )
     try:
         value = Decimal(text)
     except (InvalidOperation, ValueError):
@@ -565,6 +650,13 @@ def _edited_misfit(spec: FieldSpec, cell: str) -> str | None:
         return None
     if "_" in text:
         return "is not a number (it holds an underscore)"
+    if "e" in text.lower():
+        # Decimal reads `4.11111E+15`: a spreadsheet's display of a number
+        # it has already rounded (a card number's last digits are gone).
+        return (
+            "is in scientific notation (a spreadsheet shows a long number so "
+            "once it has rounded it); write the digits out"
+        )
     try:
         value = Decimal(text)
     except (InvalidOperation, ValueError):
@@ -591,7 +683,9 @@ def _edited_misfit(spec: FieldSpec, cell: str) -> str | None:
 _TEXT_CATEGORIES = (FieldCategory.ALPHANUMERIC, FieldCategory.ALPHABETIC)
 
 
-def _text_misfit(spec: FieldSpec, cell: str, opts: EncodingOptions) -> str | None:
+def _text_misfit(
+    spec: FieldSpec, cell: str, opts: EncodingOptions, *, to_record: bool = True
+) -> str | None:
     """Why *cell* cannot be stored in text field *spec* as it is, or None:
     a character the code page has no byte for, or more bytes than the
     field holds (a COBOL MOVE truncates; a converted file must not)."""
@@ -604,9 +698,21 @@ def _text_misfit(spec: FieldSpec, cell: str, opts: EncodingOptions) -> str | Non
         or type(cell) is not str  # a hex literal names bytes, not text
     ):
         return None
+    framed_by_lines = bool(opts.record_separator) or opts.charset is not Charset.EBCDIC
+    if to_record and framed_by_lines and ("\n" in cell or "\r" in cell):
+        # a quoted CSV value may hold one; a line-sequential reader (or a
+        # text-mode transfer of an ASCII file) splits the record there. An
+        # EBCDIC record with no separator is moved as binary and keeps it.
+        return "holds a line break"
     codec = EBCDIC_CODEC if opts.charset is Charset.EBCDIC else "latin-1"
     # padding is dropped on the side the field pads (JUSTIFIED RIGHT: left)
     text = cell.lstrip(" ") if spec.justified else cell.rstrip(" ")
+    if not to_record:
+        # CSV / JSON output is UTF-8: only the length is the layout's
+        room = spec.character_positions if national else spec.storage_size
+        if len(text) > room:
+            return f"is {len(text)} characters long and the field holds {room}"
+        return None
     try:
         data = text.encode(codec)
     except UnicodeEncodeError as exc:
@@ -624,6 +730,7 @@ def _row_misfits(
     *,
     show_values: bool,
     opts: EncodingOptions,
+    to_record: bool = True,
 ) -> list[tuple[str, str]]:
     """(field, message) for every cell of a row that does not fit."""
     out: list[tuple[str, str]] = []
@@ -631,7 +738,7 @@ def _row_misfits(
         reason = (
             _numeric_misfit(spec, cell)
             or _edited_misfit(spec, cell)
-            or _text_misfit(spec, cell, opts)
+            or _text_misfit(spec, cell, opts, to_record=to_record)
         )
         if reason is None:
             continue
@@ -654,6 +761,8 @@ def _encode_rows(
     varying: Any | None,
     sanitize_errors: bool,
     errors: list[FieldConversionError],
+    kept: list[dict[str, _Kept]] | None = None,
+    in_opts: EncodingOptions | None = None,
 ) -> tuple[bytes, int]:
     chunks: list[bytes] = []
     written = 0
@@ -673,15 +782,21 @@ def _encode_rows(
             )
             continue
         try:
-            chunks.append(
-                encode_record(
-                    specs,
-                    cells,
-                    out_opts,
-                    data_length=effective_len,
-                    pad_to=pad_to,
-                )
+            chunk = encode_record(
+                specs, cells, out_opts, data_length=effective_len, pad_to=pad_to
             )
+            if kept and idx < len(kept) and kept[idx]:
+                fmt = out_opts.resolved_format(specs, varying=effective_len is not None)
+                prefix = 4 if fmt is RecordFormat.VARIABLE else 0
+                chunk = _splice_kept(
+                    chunk,
+                    kept[idx],
+                    prefix,
+                    in_opts or out_opts,
+                    out_opts,
+                    varying=fmt is not RecordFormat.FIXED,
+                )
+            chunks.append(chunk)
             written += 1
         except RecordEncodingError as exc:
             msg = "redacted record encoding error" if sanitize_errors else str(exc)
@@ -696,6 +811,42 @@ def _encode_rows(
     if sep and chunks:
         return sep.join(chunks) + sep, written
     return b"".join(chunks), written
+
+
+def _checked_rows(
+    specs: list[FieldSpec],
+    rows: list[dict[str, str]],
+    opts: EncodingOptions,
+    *,
+    sanitize_errors: bool,
+    errors: list[FieldConversionError],
+) -> list[dict[str, str]]:
+    """The *rows* of a CSV/JSON to CSV/JSON conversion whose cells fit the
+    layout, as ``--to record`` checks them; each misfit is an error and its
+    row is left out, so ``--strict`` checks a hand-made file before upload."""
+    kept: list[dict[str, str]] = []
+    known = {(e.record_index, e.field) for e in errors}
+    for idx, row in enumerate(rows):
+        upper_map = {k.upper(): v for k, v in row.items()}
+        cells = [_lookup_cell(row, upper_map, spec) for spec in specs]
+        misfits = [
+            (name, msg)
+            for name, msg in _row_misfits(
+                specs,
+                cells,
+                show_values=not sanitize_errors,
+                opts=opts,
+                to_record=False,
+            )
+            if (idx, name) not in known  # already reported (an ODO counter)
+        ]
+        errors.extend(
+            FieldConversionError(record_index=idx, field=name, message=msg)
+            for name, msg in misfits
+        )
+        if not misfits:
+            kept.append(row)
+    return kept
 
 
 def _serialize_csv(columns: list[str], rows: list[dict[str, str]]) -> bytes:
@@ -733,6 +884,7 @@ def _read_input_rows(
     errors: list[FieldConversionError],
     caveats: list[str],
     masked_cols: dict[str, str],
+    kept: list[dict[str, _Kept]] | None = None,
 ) -> tuple[list[dict[str, str]], list[int | None], int]:
     if source_format is ConvertFormat.RECORD:
         return _read_record_rows(
@@ -743,6 +895,7 @@ def _read_input_rows(
             errors=errors,
             caveats=caveats,
             masked_cols=masked_cols,
+            kept=kept,
         )
     text = _input_text(raw, caveats)
     if source_format is ConvertFormat.CSV:
@@ -755,7 +908,14 @@ def _read_input_rows(
 def _input_text(raw: bytes, caveats: list[str]) -> str:
     """A CSV or JSON file's text: UTF-8 (a BOM allowed), else Windows-1252,
     what Excel on Windows saves (`café` as one byte E9), with a caveat
-    saying so. Neither reads it: a clean error, not a traceback."""
+    saying so. Neither reads it: a clean error, not a traceback. A UTF-16
+    file with its byte order mark (Excel's "Unicode Text", PowerShell 5's
+    ``>``) is read as UTF-16."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return raw.decode("utf-16")
+        except UnicodeDecodeError as exc:
+            raise ConversionError(f"the input is not valid UTF-16: {exc}") from exc
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -797,6 +957,11 @@ def convert_bytes(
     caveats: list[str] = []
     classified = classify_view_fields(chosen, decoder.views) if mask_pii else {}
     masked_cols = {specs[idx].column: cat.value for idx, cat in classified.items()}
+    record_to_record = source_format is target_format is ConvertFormat.RECORD
+    # an undecodable number keeps its bytes when no masking changes the record
+    kept: list[dict[str, _Kept]] | None = (
+        [] if record_to_record and not mask_pii else None
+    )
 
     try:
         rows, data_lengths, trailing = _read_input_rows(
@@ -808,6 +973,7 @@ def convert_bytes(
             errors=errors,
             caveats=caveats,
             masked_cols=masked_cols,
+            kept=kept,
         )
     except RecordDecodingError as exc:
         raise ConversionError(str(exc)) from exc
@@ -837,9 +1003,17 @@ def convert_bytes(
             for idx, key, named in _ambiguous_columns(specs, rows)
         )
     rows = _canonicalize_rows(specs, rows)
+    records_read = len(rows)
 
     if ConvertFormat.RECORD not in (source_format, target_format):
         errors.extend(_odo_errors(specs, rows))  # --to record checks its own
+        rows = _checked_rows(
+            specs,
+            rows,
+            effective_out,
+            sanitize_errors=bool(masked_cols),
+            errors=errors,
+        )
     masked_map: dict[str, str] = {}
     if mask_pii:
         rows, masked_map = mask_record_dicts(
@@ -847,6 +1021,12 @@ def convert_bytes(
             rows,
             classified=classified,
             digits_only=digits_only_fields(chosen, decoder.views),
+            # packed bytes survive only in a record: CSV/JSON keeps text
+            packed=(
+                packed_overlay_fields(chosen, decoder.views)
+                if target_format is ConvertFormat.RECORD
+                else set()
+            ),
         )
 
     if target_format is ConvertFormat.RECORD:
@@ -859,7 +1039,14 @@ def convert_bytes(
             varying=decoder.varying,
             sanitize_errors=bool(masked_cols),
             errors=errors,
+            kept=kept,
+            in_opts=effective_in,
         )
+        if kept and any(kept):
+            caveats.append(
+                f"{sum(len(k) for k in kept)} number(s) could not be decoded: "
+                "their bytes were copied into the output record as they were"
+            )
     elif target_format is ConvertFormat.CSV:
         out_bytes, written = _serialize_csv(columns, rows), len(rows)
     elif target_format is ConvertFormat.JSON:
@@ -875,7 +1062,7 @@ def convert_bytes(
         target_format=target_format.value,
         record_name=decoder.views.record_name,
         view=chosen.name,
-        records_read=len(rows),
+        records_read=records_read,
         records_written=written,
         trailing_bytes=trailing,
         masked_fields=masked_map,

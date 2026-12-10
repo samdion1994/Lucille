@@ -10,9 +10,10 @@ return one :class:`FileReport` per file; :func:`reports_to_sarif`,
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from lucille.core.cli_flags import (
 )
 from lucille.core.config import ConfigError, legacy_config_hint
 from lucille.core.exit_codes import exit_for
+from lucille.core.lines import split_source_lines
 from lucille.core.output import emit
 
 from .deck import is_multiple_jobs_error
@@ -493,14 +495,131 @@ def validate_paths(
             try:
                 findings = [
                     as_finding(err)
-                    for err in validate_jcl(
-                        file, level="structure", proc_base_path=proc_base_path
-                    )
+                    for err in validate_file(file, proc_base_path=proc_base_path)
                 ]
             except _UNREADABLE as exc:
                 findings = [_parse_failure(exc)]
             reports.append(FileReport(_uri(file), findings))
     return reports
+
+
+def deck_job_texts(
+    path: str | Path, text: str | None = None
+) -> list[tuple[int, str, str, int]] | None:
+    """``(offset, name, text, preamble lines)`` of each job of the deck
+    *path* (its source *text* when already read), or None for a file of one
+    job. A job after the first gets the in-stream PROCs coded before the
+    first JOB card prepended (every job of the deck may call them); *offset*
+    then counts from the first of those lines, and *preamble lines* says how
+    many there are."""
+    from .deck import deck_parts, deck_parts_of, job_card_lines
+
+    parts = deck_parts(path) if text is None else deck_parts_of(text)
+    if not parts:
+        return None
+    lines = split_source_lines(parts[0][2])
+    # the scanner's first JOB card: a `//FAKE JOB` record in a preamble
+    # PROC's DD DATA is data, not the end of the preamble
+    first = next(iter(job_card_lines(parts[0][2])), 0)
+    preamble = "\n".join(lines[:first]) + "\n" if first else ""
+    out = []
+    for offset, name, text in parts:
+        if offset and preamble:
+            out.append((offset - first, name, preamble + text, first))
+        else:
+            out.append((offset, name, text, 0))
+    return out
+
+
+def validate_file(
+    path: str | Path, proc_base_path: ProcBasePath = None
+) -> list[ParseError]:
+    """:func:`~lucille.jcl.parser.validate_jcl` of one file; a multi-job
+    deck is validated job by job (lines counted in the file; the shared
+    PROCs before the first JOB card are seen by every job and reported
+    once)."""
+    # read once: the path may be a pipe (/dev/stdin)
+    source = read_source(Path(path))
+    jobs = deck_job_texts(path, source)
+    shared = _preamble_proc_names(source)
+    found = _preamble_errors(source, shared, proc_base_path)
+    if jobs is None:
+        errors = validate_jcl(source, level="structure", proc_base_path=proc_base_path)
+        found += [e for e in errors if not _names_shared_proc(e, shared)]
+        return _unique(found)
+    for offset, _name, text, preamble in jobs:
+        for err in validate_jcl(text, level="structure", proc_base_path=proc_base_path):
+            line = getattr(err, "line_number", None)
+            if (preamble and line and line <= preamble) or _names_shared_proc(
+                err, shared
+            ):
+                continue  # the shared PROC: checked once, on its own
+            found.append(replace(err, line_number=line + offset) if line else err)
+    return _unique(found)
+
+
+def _unique(errors: list[ParseError]) -> list[ParseError]:
+    seen: set[tuple[object, str]] = set()
+    out: list[ParseError] = []
+    for err in errors:
+        key = (getattr(err, "line_number", None), getattr(err, "message", ""))
+        if key not in seen:
+            seen.add(key)
+            out.append(err)
+    return out
+
+
+#: Lines a preamble is wrapped in to be checked as a job of its own.
+_PREAMBLE_JOB = "//LUPREAMB JOB"
+_PREAMBLE_STEP = "//LUSTEP  EXEC PGM=IEFBR14"
+
+
+def _preamble_errors(
+    source: str, shared: set[str], proc_base_path: ProcBasePath
+) -> list[ParseError]:
+    """The errors in the bodies of the PROCs coded before the first JOB
+    card (lines counted in the file): the jobs see those PROCs only as
+    names, so their bodies are checked once here, as a job of their own."""
+    from .deck import job_card_lines
+
+    if not shared:
+        return []
+    lines = split_source_lines(source)
+    first = next(iter(job_card_lines(source)), 0)
+    if not first:
+        return []
+    text = "\n".join([_PREAMBLE_JOB, *lines[:first], _PREAMBLE_STEP]) + "\n"
+    out: list[ParseError] = []
+    for err in validate_jcl(text, level="structure", proc_base_path=proc_base_path):
+        line = getattr(err, "line_number", None)
+        if line and 2 <= line <= first + 1:
+            out.append(replace(err, line_number=line - 1))
+    return out
+
+
+_PREAMBLE_PROC = re.compile(r"^//([A-Z@#$][A-Z0-9@#$]{0,7})\s+PROC\b", re.I)
+_PROC_NOT_FOUND = re.compile(r"Procedure '([^']+)' not found")
+
+
+def _preamble_proc_names(text: str) -> set[str]:
+    """The in-stream PROCs coded before the first JOB card."""
+    from .deck import JOB_CARD
+
+    names: set[str] = set()
+    for line in split_source_lines(text):
+        if JOB_CARD.match(line):
+            break
+        match = _PREAMBLE_PROC.match(line)
+        if match:
+            names.add(match.group(1).upper())
+    return names
+
+
+def _names_shared_proc(err: ParseError, shared: set[str]) -> bool:
+    """True for a "Procedure 'X' not found" about a PROC the file codes
+    before its first JOB card (the parser does not see it from the job)."""
+    match = _PROC_NOT_FOUND.search(getattr(err, "message", "") or "")
+    return bool(match and match.group(1).upper() in shared)
 
 
 # ---------------------------------------------------------------------------

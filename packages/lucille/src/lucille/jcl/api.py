@@ -123,6 +123,8 @@ from .lineage import (
     dataset_key,
     load_job_stream,
     scratch_dds,
+    submitted_job_texts,
+    submitted_jobs,
 )
 from .lint import (
     INVALID_JCL_CODE,
@@ -205,6 +207,7 @@ from .program_profiles.iehprogm import (
 from .rc_analysis import (
     DEFAULT_RC_DOMAIN,
     FeasibilityReport,
+    always_bypassed_steps,
     compute_feasible_paths,
 )
 from .serialization import (
@@ -225,6 +228,7 @@ from .sql_detector import (
 from .system_symbols import (
     KeepSymbolProvider,
     SystemSymbolProvider,
+    is_system_symbol_name,
 )
 from .utility_outputs import utility_output_dds
 from .utils import split_source_lines
@@ -251,6 +255,9 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "parse_jcl_recovering",
     "SkippedStatement",
     "split_deck",
+    "always_bypassed_steps",
+    "submitted_job_texts",
+    "submitted_jobs",
     "DeckJob",
     "DeckError",
     "JOB_CARD",
@@ -319,6 +326,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "detect_sql_in_dd",
     "detect_sql_in_text",
     "is_db2_program",
+    "is_system_symbol_name",
     "DB2_PROGRAMS",
     # ── Tier 2: Source records ───────────────────────────────────────────────
     "split_source_lines",

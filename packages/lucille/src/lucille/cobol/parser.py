@@ -46,6 +46,7 @@ from .plugins.options import (
 )
 from .preprocess import (
     copybook_expander,
+    option_card_defines,
     preprocess_conditional_compilation,
     strip_compiler_directives,
 )
@@ -560,6 +561,7 @@ class CobolParser:
         already) means parsing stops here. Every pass preserves the line
         count, so locations still point into *source*.
         """
+        card_defines = option_card_defines(source)
         cleaned_source = self._skip_to_identification_division(source)
 
         # Strip CBL/PROCESS compiler directives before fixed-format detection
@@ -633,6 +635,7 @@ class CobolParser:
             # fixed-format columns itself.
             cleaned_source = preprocess_conditional_compilation(
                 cleaned_source,
+                card_defines,
                 warnings=preprocess_warnings,
                 fixed_format=not actual_free_form,
             )

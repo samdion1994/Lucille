@@ -1,0 +1,8 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. P2.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       COPY R2.
+       PROCEDURE DIVISION.
+           CALL 'SUBY'
+           GOBACK.

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     # name and the analyzers, generators and JCL parser cost ~0.1 s more.
     from ._facts_cache import RESULTS_TABLE
     from ._facts_cache import stamp as facts_stamp
+    from ._facts_cache import stamp_holds as facts_stamp_holds
     from ._source_text.columns import (
         code_area,
         has_plain_sequence_area,
@@ -97,11 +98,13 @@ if TYPE_CHECKING:
     from .analysis.lineage_jcl import _REPRO_OUT_RE as REPRO_OUT_RE
     from .analysis.lineage_jcl import _repro_commands as repro_commands
     from .analysis.lineage_jcl import bindings_from_jobs, load_jobs
+    from .analysis.lint import ALL_RULES as LINT_RULES
     from .analysis.lint import SEVERITIES as LINT_SEVERITIES
     from .analysis.lint import (
         LintAnalyzer,
         add_line_length_findings,
         add_parse_errors,
+        apply_severity_overrides,
         apply_suppressions,
         filter_by_severity,
         source_column_offsets,
@@ -356,6 +359,8 @@ _LAZY: dict[str, str] = {
     "add_parse_errors": ".analysis.lint",
     "add_line_length_findings": ".analysis.lint",
     "apply_suppressions": ".analysis.lint",
+    "apply_severity_overrides": ".analysis.lint",
+    "LINT_RULES": ".analysis.lint:ALL_RULES",
     "apply_lint_source_map": ".analysis.lint:apply_source_map",
     "copybook_item_names": ".analysis.unused_variables",
     "add_written_names": ".analysis.lineage_graph",
@@ -385,6 +390,7 @@ _LAZY: dict[str, str] = {
     "source_column_offsets": ".analysis.lint",
     "RESULTS_TABLE": "._facts_cache",
     "facts_stamp": "._facts_cache:stamp",
+    "facts_stamp_holds": "._facts_cache:stamp_holds",
     "stamp_body_origins": ".portfolio:_stamp_body_origins",
     "stamp_report_origins": ".analysis.lint",
     "using_site_abend_programs": ".analysis._abend",
@@ -452,6 +458,7 @@ __all__ = [
     "CopybookNotFoundError",
     "extract_copy_statements",
     "facts_stamp",
+    "facts_stamp_holds",
     "copy_member_key",
     "CopyStatementLexer",
     "SYSTEM_COPYBOOK_DIR",
@@ -563,6 +570,8 @@ __all__ = [
     "add_parse_errors",
     "add_line_length_findings",
     "apply_suppressions",
+    "apply_severity_overrides",
+    "LINT_RULES",
     "apply_lint_source_map",
     "copybook_item_names",
     "add_written_names",

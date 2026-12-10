@@ -160,3 +160,15 @@ CodeRabbit on PR 140 (2026-12-09): Lineage: steps that can never run (`always_by
 CodeRabbit on PR 140, second review (2026-12-09): `JobStream.deck_jobs` maps each stream key of a multi-job deck to its job id; lineage parses decks with `parse_deck` (PROC options and include loader passed) and turns a job's entry error into `stream.errors`.
 
 CodeRabbit on PR 140, third review (2026-12-09): Lineage keys deck jobs by the upper-case JOB name, as `deck_parts` does (the job keeps its name as coded), and records `JobStream.deck_preambles` (key -> preamble PROC names given to that job).
+
+Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): `_cyclic_jobs` runs Tarjan's walk through the `_Tarjan` helper class.
+
+CodeRabbit on PR 142 (2026-12-09): `submitted_jobs(job)` gives `(DD line, text)` of each INTRDR submission (`submitted_job_texts` its texts); a step that can never run submits nothing. `load_job_stream` finds submissions after explosion (one inside a PROC counts), reads a submitted DD as a deck with the directory's INCLUDE loader, and explodes each child in turn. Generic deletes match a generation's full name too (`G000%V00`), as a generation delete (no GDG delete edges); names over 44 characters are not patterns. `DISP=(MOD,UNCATLG)` is a deleting reader, not a writer.
+
+CodeRabbit on PR 142 (2026-12-09): `is_system_symbol_name` is exported, so the scan keeps `DSN=&SYSUID...` as a system symbol, not a temporary.
+
+CodeRabbit on PR 142 (2026-12-09): the generation-match copy of a generic delete's uses is typed per list (writers, readers), no behaviour change.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): A generic delete matched through a generation name becomes a delete of that generation (`deletes_generation`, concrete name), ordered after its readers. Two submitted jobs of one name get `KEY`, `KEY#2`; jobs submitting jobs are followed 16 deep, then a warning.
+
+CodeRabbit round 4 on PR 142 (2026-12-10): A failure-only generation delete adds no ordering edge (no false cycle); duplicate submitted keys are checked by direct dictionary membership.

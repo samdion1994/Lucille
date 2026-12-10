@@ -952,7 +952,9 @@ class _StaticChecks:
         # meaning: the item is made BASED over its own backing storage
         # instead (issue #226). Every other site -- above all a pointer a
         # mocked CALL fills in, NULL in a test run -- is still redirected.
-        rebindable = rebindable_sites(self.lines, address_of)
+        rebindable = rebindable_sites(
+            self.lines, address_of, cics_sets=out.uses_cics_session
+        )
         if not self.model_rebinds:
             # `export` (issue #321): BASED and SET ADDRESS OF a
             # WORKING-STORAGE item are GnuCOBOL / Micro Focus only, so the
@@ -1568,13 +1570,31 @@ def _check_real_programs(
     return entry_program_view(suite, elsewhere - here)
 
 
-def _file_layout(index: Any, file: str, organization: str, length: int | None) -> Any:
+def _file_layout(
+    index: Any,
+    file: str,
+    organization: str,
+    length: int | None,
+    *,
+    variable: bool = False,
+) -> Any:
     """Build a :class:`FileLayout` carrying field specs when the FD has one
     unambiguous fixed-layout record (so ``compare_file`` can emit field-level
     semantic diffs without guessing across ``REDEFINES`` overlays)."""
     from lucille.mock.splicer.real_files import FileLayout, diff_specs
 
-    return FileLayout(organization, length, specs=diff_specs(index, file, length))
+    specs = () if variable else diff_specs(index, file, length)
+    return FileLayout(organization, length, specs=specs, variable=variable)
+
+
+def _is_variable(organization: str, facts: Any) -> bool:
+    """A sequential (not LINE SEQUENTIAL) file declared `RECORD VARYING` or
+    `RECORD CONTAINS m TO n` with m below n: GnuCOBOL writes it with a
+    record header (a VB dataset on z/OS)."""
+    if "LINE" in organization or facts.record_contains_max is None:
+        return False
+    low = facts.record_contains_min or 0
+    return bool(low < facts.record_contains_max)
 
 
 def _drop_shared_mocks(
@@ -1632,19 +1652,14 @@ def expand_real_files(
     from lucille.mock.analysis.refusal._gates import matching_directives
     from lucille.mock.model import (
         FILE_OP_CATEGORIES,
-        REAL_ORGANIZATIONS,
         MockDirective,
     )
-    from lucille.mock.splicer.real_files import (
-        KEYED_ORGANIZATIONS,
-        SELF_BUILT_ORGANIZATIONS,
-        IndexedFile,
-        indexed_layout,
-    )
 
+    problems: list[str] = []
+    if only is None:
+        problems += _add_real_sorts(suite, units)
     wanted = {real.file for case in suite.test_cases for real in case.real_files}
     checked = {check.file for case in suite.test_cases for check in case.file_checks}
-    problems: list[str] = []
     if only is not None:
         wanted &= only
         checked &= only
@@ -1691,60 +1706,25 @@ def expand_real_files(
             )
             continue
         organization = (facts.organization or "SEQUENTIAL").upper()
-        if facts.record_type != "SD" and organization in KEYED_ORGANIZATIONS:
-            # Loaded and unloaded record by record through the program's
-            # own keys (splicer.real_files), so FROM records and EXPECT /
-            # SAVE FILE work as for a sequential file.
-            length = file_record_length(index, file, facts.record_contains)
-            keyed = indexed_layout(index, file, facts, length)
-            if not isinstance(keyed, IndexedFile):
-                problems.append(
-                    f"refused (REAL_FILE_ORGANIZATION): USE REAL FILE {file}: "
-                    f"{keyed}; mock it instead"
-                )
-                continue
-            out.real_file_indexed[file] = keyed
-            record_names[file] = {name.upper() for name in facts.record_names}
-            out.real_file_layouts[file] = _file_layout(
-                index, file, organization, length
-            )
-            continue
-        if facts.record_type != "SD" and organization in SELF_BUILT_ORGANIZATIONS:
-            staged = sorted(
-                {
-                    case.name
-                    for case in suite.test_cases
-                    for real in case.real_files
-                    if real.file == file and real.source is not None
-                }
-            )
-            if staged or file in checked:
-                what = (
-                    f"FROM data (TESTCASE {staged[0]!r})"
-                    if staged
-                    else "an EXPECT / SAVE FILE"
-                )
-                problems.append(
-                    f"refused (REAL_FILE_ORGANIZATION): USE REAL FILE {file}: "
-                    f"an {organization} file can be real only when the program "
-                    f"builds it (GnuCOBOL's {organization.lower()} files are "
-                    f"not VSAM images), so it takes no {what}; mock it instead"
-                )
-                continue
-        elif facts.record_type == "SD" or organization not in REAL_ORGANIZATIONS:
-            problems.append(
-                f"refused (REAL_FILE_ORGANIZATION): USE REAL FILE {file}: "
-                f"{organization if facts.record_type != 'SD' else 'a SORT work file'}"
-                " cannot be real (GnuCOBOL's indexed and relative files are not "
-                "VSAM images); mock it instead"
-            )
+        handled, problem = _keyed_or_sort_file(
+            file, facts, index, suite, checked, out, record_names
+        )
+        problem = problem or (
+            None if handled else _refused_organization(file, facts, suite, checked)
+        )
+        if problem is not None:
+            problems.append(problem)
+        if handled or problem is not None:
             continue
         record_names[file] = {name.upper() for name in facts.record_names}
         out.real_file_layouts[file] = _file_layout(
             index,
             file,
             organization,
-            file_record_length(index, file, facts.record_contains),
+            file_record_length(
+                index, file, facts.record_contains or facts.record_contains_max
+            ),
+            variable=_is_variable(organization, facts),
         )
     if problems:
         return problems
@@ -1803,6 +1783,197 @@ def expand_real_files(
                     "mocked one; a statement runs once, so make every file it "
                     "names real, or none"
                 )
+    return problems
+
+
+def _keyed_or_sort_file(
+    file: str,
+    facts: Any,
+    index: Any,
+    suite: MockTestSuite,
+    checked: set[str],
+    out: StaticCheckResult,
+    record_names: dict[str, set[str]],
+) -> tuple[bool, str | None]:
+    """(handled, refusal) for a real INDEXED file or SORT work file."""
+    from lucille.mock.splicer.real_files import (
+        KEYED_ORGANIZATIONS,
+        IndexedFile,
+        indexed_layout,
+    )
+
+    organization = (facts.organization or "SEQUENTIAL").upper()
+    if facts.record_type == "SD":
+        # A real SORT/MERGE work file (`_add_real_sorts`): the SORT,
+        # RELEASE and RETURN run as written; it holds nothing to stage.
+        if _sort_file_staged(suite, file) or file in checked:
+            return True, (
+                f"refused (REAL_FILE_ORGANIZATION): USE REAL FILE {file}: "
+                "a SORT work file takes no FROM data and no EXPECT / SAVE "
+                "FILE; stage and check its USING / GIVING files instead"
+            )
+        record_names[file] = {name.upper() for name in facts.record_names}
+        return True, None
+    if organization not in KEYED_ORGANIZATIONS:
+        return False, None
+    # Loaded and unloaded record by record through the program's own keys
+    # (splicer.real_files), so FROM records and EXPECT / SAVE FILE work as
+    # for a sequential file.
+    length = file_record_length(index, file, facts.record_contains)
+    keyed = indexed_layout(index, file, facts, length)
+    if not isinstance(keyed, IndexedFile):
+        return True, (
+            f"refused (REAL_FILE_ORGANIZATION): USE REAL FILE {file}: "
+            f"{keyed}; mock it instead"
+        )
+    out.real_file_indexed[file] = keyed
+    record_names[file] = {name.upper() for name in facts.record_names}
+    out.real_file_layouts[file] = _file_layout(index, file, organization, length)
+    return True, None
+
+
+def _refused_organization(
+    file: str, facts: Any, suite: MockTestSuite, checked: set[str]
+) -> str | None:
+    """Why a real file of a self-built or unsupported organization is
+    refused, or None."""
+    from lucille.mock.model import REAL_ORGANIZATIONS
+    from lucille.mock.splicer.real_files import SELF_BUILT_ORGANIZATIONS
+
+    organization = (facts.organization or "SEQUENTIAL").upper()
+    if organization in SELF_BUILT_ORGANIZATIONS:
+        staged = sorted(
+            {
+                case.name
+                for case in suite.test_cases
+                for real in case.real_files
+                if real.file == file and real.source is not None
+            }
+        )
+        if not (staged or file in checked):
+            return None
+        what = (
+            f"FROM data (TESTCASE {staged[0]!r})" if staged else "an EXPECT / SAVE FILE"
+        )
+        return (
+            f"refused (REAL_FILE_ORGANIZATION): USE REAL FILE {file}: "
+            f"an {organization} file can be real only when the program "
+            f"builds it (GnuCOBOL's {organization.lower()} files are "
+            f"not VSAM images), so it takes no {what}; mock it instead"
+        )
+    if organization not in REAL_ORGANIZATIONS:
+        return (
+            f"refused (REAL_FILE_ORGANIZATION): USE REAL FILE {file}: "
+            f"{organization} cannot be real (GnuCOBOL's indexed and relative "
+            "files are not VSAM images); mock it instead"
+        )
+    return None
+
+
+def _sort_file_staged(suite: MockTestSuite, file: str) -> bool:
+    return any(
+        real.file == file and real.source is not None
+        for case in suite.test_cases
+        for real in case.real_files
+    )
+
+
+#: The mocks (category values) that keep a SORT's SD from running for real.
+_SORT_FILE_CATEGORIES = frozenset(
+    {"SORT", "MERGE", "RELEASE", "RETURN", "OPEN", "CLOSE", "READ", "WRITE"}
+)
+
+
+def _sort_statements(
+    units: list[tuple[str | None, Any, MockSurface]],
+) -> list[tuple[str, set[str], set[str]]]:
+    """(SD, every USING / GIVING file, the SD's record names) of each
+    SORT / MERGE in *units*."""
+    from lucille.cobol.api import ProgramLayoutIndex
+
+    found: list[tuple[str, set[str], set[str]]] = []
+    for _, ast, _ in units:
+        procedure = getattr(ast, "procedure_division", None)
+        if procedure is None:
+            continue
+        index = None
+        for kind in ("SortStatement", "MergeStatement"):
+            for statement in procedure.find_all_by_type(kind):
+                sd = str(getattr(statement, "file_name", "") or "").upper()
+                if not sd:
+                    continue
+                index = index or ProgramLayoutIndex.build(ast)
+                facts = index.file_facts(sd)
+                files = {
+                    str(name).upper()
+                    for name in [
+                        *(getattr(statement, "using_files", None) or ()),
+                        *(getattr(statement, "giving_files", None) or ()),
+                    ]
+                }
+                records = {n.upper() for n in facts.record_names} if facts else set()
+                found.append((sd, files, records))
+    return found
+
+
+def _sort_sites_reached(
+    units: list[tuple[str | None, Any, MockSurface]], sd: str, records: set[str]
+) -> bool:
+    """True when some RELEASE / RETURN site names *sd* or its records."""
+    from lucille.mock.model import MockCategory
+
+    names = {sd} | records
+    return any(
+        site.category in (MockCategory.RELEASE, MockCategory.RETURN)
+        and names & {key.upper() for key in site.keys}
+        for _, _, surface in units
+        for site in surface.boundary_sites
+    )
+
+
+def _add_real_sorts(
+    suite: MockTestSuite, units: list[tuple[str | None, Any, MockSurface]]
+) -> list[str]:
+    """Make a SORT / MERGE real in a case that uses real files: its SD gets
+    an implied `USE REAL FILE` when the case mocks neither the SD nor its
+    records and every USING / GIVING file is real, so GnuCOBOL sorts the
+    records itself (RELEASE / RETURN included). A case naming the SD real
+    with a USING / GIVING file that is not is refused: the SORT runs once."""
+    from lucille.mock.model import RealFile
+
+    problems: list[str] = []
+    sorts = _sort_statements(units)
+    for case in suite.test_cases if sorts else ():
+        real = {r.file for r in case.real_files}
+        # file-operation mocks only: `CALL "SORT-FILE"` names no SD
+        mocked = {
+            str(d.file_key).upper()
+            for d in case.mocks
+            if d.file_key and d.category.value in _SORT_FILE_CATEGORIES
+        }
+        # an SD two SORTs share is made real only when every one of them can
+        # be: `expand_real_files` makes each SORT site of that SD real
+        blocked = {
+            sd
+            for sd, files, records in sorts
+            if sd not in real and (files - real or mocked & ({sd} | records))
+        }
+        for sd, files, records in sorts:
+            missing = sorted(files - real)
+            if sd in blocked:
+                continue
+            if sd in real:
+                if missing:
+                    problems.append(
+                        f"refused (REAL_FILE_MIXED_STATEMENT): TESTCASE "
+                        f"{case.name!r}: SORT {sd} is real but its file "
+                        f"{missing[0]} is not; make it USE REAL FILE {missing[0]}"
+                    )
+                continue
+            if not (real or files) and not _sort_sites_reached(units, sd, records):
+                continue
+            case.real_files = [*case.real_files, RealFile(file=sd)]
+            real.add(sd)
     return problems
 
 

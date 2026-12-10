@@ -41,6 +41,8 @@
     if (!l.a.startsWith('f:') || !l.b.startsWith('f:') || l.a === l.b) continue;
     const a = l.a.slice(2), b = l.b.slice(2);
     if (l.k === 'call' && !moves.has(a + '\u0000' + b)) { push(callers, b, a); push(callees, a, b); }
+    // `EXEC PROC=P` is an import link: the job runs the PROC
+    else if (l.k === 'import' && kindOf(b) === 'proc') { push(callers, b, a); push(callees, a, b); }
     else if (l.k === 'import') push(includers, b, a);
   }
   const changes = new Map(), writers = new Map(), readers = new Map();
@@ -67,7 +69,8 @@
     else storeIndex.set(s.ref, i);
   });
   for (const ref of shared) storeIndex.delete(ref);
-  const MEMBER_KINDS = ['program', 'copybook', 'job', 'proc'];
+  const MEMBER_KINDS = ['program', 'copybook', 'bms', 'job', 'proc'];
+  const COPIED_KINDS = ['copybook', 'bms'];
   // what a map id or picker target stands for: an f: member id, or a store's index
   function canon(target) {
     if (typeof target === 'number') return crud.stores[target] ? target : null;
@@ -135,7 +138,7 @@
     let changed, changedMembers;
     if (path !== null) {
       const k = kindOf(path);
-      if (k === 'copybook') {
+      if (COPIED_KINDS.includes(k)) {
         const copied = closure(new Set([path]), includers);
         groups.copied_by = [...copied].map((p) => item('f:' + p));
         changed = new Set([...copied].filter((p) => kindOf(p) === 'program'));
@@ -156,14 +159,14 @@
     groups.callers = [...up].map((p) => item('f:' + p));
     groups.jobs = [...runBy(programs, changedMembers)].filter((p) => !changedMembers.has(p)).map((p) => item('f:' + p));
     groups.transactions = (G.routes || []).map((r, i) => (programs.has(r.f) ? item('r:' + i) : null)).filter(Boolean);
-    if (path !== null && kindOf(path) !== 'copybook') {
+    if (path !== null && !COPIED_KINDS.includes(kindOf(path))) {
       // a job or PROC changes what the programs its steps run change
       const isRunner = ['job', 'proc'].includes(kindOf(path));
       const runs = new Set(isRunner ? [...closure(new Set([path]), callees)].filter((p) => kindOf(p) === 'program') : []);
       const touched = new Set();
       for (const p of [...changed, ...changedMembers, ...runs]) for (const s of changes.get(p) || []) touched.add(s);
       groups.changes = [...touched].sort((a, b) => a - b).map(storeItem);
-      const moved = new Set([...programs, ...changedMembers, ...runs]);
+      const moved = new Set([...programs, ...changedMembers, ...runs, ...closure(new Set([path]), callees)]);
       const nxt = new Set();
       for (const s of touched) for (const r of readers.get(s) || []) if (!moved.has(r)) nxt.add(r);
       groups.read_next = [...nxt].map((p) => item('f:' + p));
@@ -249,7 +252,7 @@
     return shown.join('');
   }
   function chipsFor(m, s, letters, max = Infinity) {
-    if (crud.members[m]?.kind === 'job') {
+    if (['job', 'proc'].includes(crud.members[m]?.kind)) {
       const uses = dispAt.get(m + ',' + s) || [];
       if (uses.length) return dispChips(uses, max);
     }
@@ -353,7 +356,9 @@
   function filtered() {
     const q = crudState.query.trim().toUpperCase();
     const storeOk = (s) => crudState.kind === 'all' || crud.stores[s].kind === crudState.kind;
-    const memberOk = (m) => crudState.rows === 'all' || crud.members[m].kind === crudState.rows;
+    // the Jobs filter keeps PROCs too: both are JCL that runs the programs
+    const memberOk = (m) => crudState.rows === 'all' || crud.members[m].kind === crudState.rows
+      || (crudState.rows === 'job' && crud.members[m].kind === 'proc');
     const cells = crud.cells.filter(([m, s]) => storeOk(s) && memberOk(m)
       && (!q || crud.members[m].name.toUpperCase().includes(q) || crud.stores[s].name.toUpperCase().includes(q)));
     const members = [...new Set(cells.map((c) => c[0]))].sort((a, b) => a - b);
@@ -364,7 +369,7 @@
   }
 
   function csvCell(m, s, letters) {
-    if (crud.members[m]?.kind === 'job') {
+    if (['job', 'proc'].includes(crud.members[m]?.kind)) {
       const uses = dispAt.get(m + ',' + s) || [];
       if (uses.length) {
         const seen = [];
@@ -410,7 +415,7 @@
         <div class="zl-filter-bar">
           ${pill('kind', 'all', `All stores (${kinds.all})`)}${pill('kind', 'dataset', `Datasets (${kinds.dataset})`)}${pill('kind', 'table', `DB2 tables (${kinds.table})`)}${pill('kind', 'ims_segment', `IMS segments (${kinds.ims_segment})`)}
           <span style="width:16px"></span>
-          ${pill('rows', 'all', 'Programs and jobs')}${pill('rows', 'program', 'Programs')}${pill('rows', 'job', 'Jobs')}
+          ${pill('rows', 'all', 'Programs and jobs')}${pill('rows', 'program', 'Programs')}${pill('rows', 'job', 'Jobs and PROCs')}
           <button type="button" class="zl-action-btn" id="zl-crud-csv" style="margin-left:auto">Download CSV</button>
         </div>
         <div class="zl-crud-legend">${Object.entries(LETTERS).map(([k, v]) => `<span>${letterChips(k)} ${v}</span>`).join('')}<span><span class="zl-disp">DISP</span> Jobs: the DISP their DDs code (hover for the steps)</span><span id="zl-crud-count"></span></div>
@@ -430,7 +435,7 @@
       wrap.hidden = !members.length;
       main.querySelector('#zl-crud-count').textContent = `${members.length} ${members.length === 1 ? 'member' : 'members'} · ${stores.length} stores${stores.length > MAX_COLS ? ` (the ${MAX_COLS} most used shown; filter to see the rest)` : ''}`;
       wrap.innerHTML = `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner">Member</th>${shown.map((s) => `<th class="zl-crud-col" scope="col"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(crud.stores[s].name)} (${SC.hk(crud.stores[s].kind)}): click for the impact of a change">${h(heads.get(s))}</button></th>`).join('')}</tr></thead>
-        <tbody>${members.map((m) => `<tr><th scope="row"><button type="button" class="zl-crud-btn" data-member="${m}" title="${SC.hk(crud.members[m].ref.slice(2))}: click for the impact of a change">${h(crud.members[m].name)}${crud.members[m].kind === 'job' ? ' <span class="zl-cell-muted" style="font-size:10px">job</span>' : ''}</button></th>${shown.map((s) => {
+        <tbody>${members.map((m) => `<tr><th scope="row"><button type="button" class="zl-crud-btn" data-member="${m}" title="${SC.hk(crud.members[m].ref.slice(2))}: click for the impact of a change">${h(crud.members[m].name)}${['job', 'proc'].includes(crud.members[m].kind) ? ` <span class="zl-cell-muted" style="font-size:10px">${crud.members[m].kind === 'proc' ? 'PROC' : 'job'}</span>` : ''}</button></th>${shown.map((s) => {
           const c = at.get(m + ',' + s);
           if (!c) return '<td></td>';
           const uses = crud.members[m].kind === 'job' ? (dispAt.get(m + ',' + s) || []) : [];

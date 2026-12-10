@@ -17,16 +17,20 @@
   for (const l of G.links || []) if (l.k === 'data' && l.b.startsWith('n:ext.datasets.')) users.set(l.b, (users.get(l.b) || 0) + l.w);
   const busiest = [...users].sort((a, b) => b[1] - a[1])[0];
   const area = (G.nodes || []).find((n) => n.id.startsWith('area.'));
-  const most = (kind) => { // the member the most links of a kind point at
+  const most = (kind, target) => { // the member the most links of a kind point at
     const n = new Map();
-    for (const l of G.links || []) if (l.k === kind && l.b.startsWith('f:')) n.set(l.b, (n.get(l.b) || 0) + 1);
+    for (const l of G.links || []) {
+      if (l.k !== kind || !l.b.startsWith('f:')) continue;
+      if (target && (SC.info(l.b).f || {}).kind !== target) continue; // copybooks, not maps or PROCs
+      n.set(l.b, (n.get(l.b) || 0) + 1);
+    }
     const top = [...n].sort((a, b) => b[1] - a[1])[0];
     return top ? SC.info(top[0]).name : '';
   };
   function startersFor(mode) {
     const out = [];
     if (mode === 'developer') {
-      const book = most('import');
+      const book = most('import', 'copybook');
       if (book) out.push(`What breaks if I change the copybook ${book}?`);
       if (busiest) out.push(`Which programs update ${SC.info(busiest[0]).name}, and on which lines?`);
       const called = most('call');

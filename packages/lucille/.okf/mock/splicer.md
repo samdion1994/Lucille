@@ -2116,3 +2116,32 @@ a numeric option written back by DELETE.
 2026-12-09 (bug hunt 1209): a CICS site carries its ignored codes and HANDLE AID labels to the wire (`cics_wire._command_text`, `_aid_go_lines`, `INTOLEN` for GET CONTAINER); a non-OPTIONAL real file with no FROM starts as an empty file (`real_files.EMPTY_FIXTURE`), so OPEN EXTEND works.
 
 CodeRabbit on PR 140 (2026-12-09): `real_cics_site_lines` sends a key cancelled under ANYKEY as `-KEY` in AIDS and writes no WHEN for it.
+
+## Variable-length (VB) real files (2026-12-09)
+
+GnuCOBOL keeps a `RECORD VARYING` sequential file with a 4-byte header per
+record (COB_VARSEQ_FORMAT 0: 2-byte big-endian data length, two NULs).
+`real_files.to_gnucobol_variable` writes a FROM file in that form (the run
+command's `_stage_fixture`); the input may be RDW records (each length
+counting its 4-byte RDW, as a VB dataset is transferred), one record per
+line, or fixed records of the longest length (`variable_records`). A
+snapshot is turned into RDW records (`from_gnucobol_variable`) before SAVE
+FILE writes it or EXPECT FILE compares it record by record, the golden file
+read the same three ways.
+
+## EXEC CICS SET (2026-12-09)
+
+`cics_wire._set_lines`: `SET(ptr)` on READ / READNEXT / READPREV / READQ /
+RECEIVE / GET gets the data the session returns (as INTO) in storage
+`ALLOCATE`d for it, through the BASED `UT-CICS-SETAREA`, and the pointer
+set to it; with SET the LENGTH / FLENGTH is an output only. `SET(ADDRESS OF
+item)` of a LINKAGE item the test folds into WORKING-STORAGE (it has
+storage and cannot be re-addressed) gets the data moved into the item.
+`analysis.linkage.rebindable_sites(cics_sets=True)` (when EXEC CICS runs
+against the session) counts a pointer an EXEC CICS `SET(...)` fills, and
+tested against NULL, as the program's own, so `SET ADDRESS OF item TO ptr`
+keeps its meaning. RESP2 comes from the session (`_response_lines`).
+
+CodeRabbit on PR 142 (2026-12-09): `broker_dispatch_lines(untrimmed=...)` sends the named text fields with their trailing blanks (LIKE patterns, from the statement or the cursor's DECLARE: `real_cursor_likes`). `variable_records` splits by line only when every line fits the longest record (a longer line means the LF bytes are data).
+
+CodeRabbit round 3 on PR 142 (2026-12-10): Every STRING building a broker request notes ON OVERFLOW; an overflowing request stops the run (RC 16, message on SYSERR) instead of reaching the broker without its later inputs.

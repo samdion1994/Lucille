@@ -996,11 +996,15 @@ def _words_of(values: list[Any]) -> list[str]:
 _MEMBER_RE = re.compile(r"\(([A-Z0-9#@$]{1,8})\)$")
 
 
-def _member_file(root: Path, dataset: str) -> Path | None:
+def _member_file(
+    root: Path, dataset: str, notes: list[str] | None = None
+) -> Path | None:
     """The file under *root* holding PDS member ``X(MEMBER)``: one named
-    MEMBER with a suffix that is not a program's, a copybook's or JCL's
-    (``ctl/REPROCT.ctl``). Of several, the one nearest the root when it is
-    alone at that depth (a sub-application's copy sits deeper)."""
+    MEMBER, not empty, with a suffix that is not a program's, a copybook's
+    or JCL's (``ctl/REPROCT.ctl``). Of several, the one nearest the root
+    when it is alone at that depth (a sub-application's copy sits deeper);
+    at a tie, the one whose folder or suffix names a control library
+    (``ctl``, ``cntl``, ``parm``...). A tie still left is named in *notes*."""
     match = _MEMBER_RE.search(dataset.upper())
     if match is None:
         return None
@@ -1013,12 +1017,50 @@ def _member_file(root: Path, dataset: str) -> Path | None:
         and path.suffix.lower()
         not in _COBOL_SUFFIXES | _COPYBOOK_SUFFIXES | _JCL_SUFFIXES
         and not set(path.relative_to(root).parts) & _SKIP_DIRS
+        and _not_empty(path)
     ]
     if not found:
         return None
     depth = min(len(path.relative_to(root).parts) for path in found)
     nearest = [path for path in found if len(path.relative_to(root).parts) == depth]
-    return nearest[0] if len(nearest) == 1 else None
+    if len(nearest) > 1:
+        nearest = [p for p in nearest if _control_like(p, root)] or nearest
+    if len(nearest) == 1:
+        return nearest[0]
+    if notes is not None:
+        names = ", ".join(sorted(p.relative_to(root).as_posix() for p in nearest))
+        notes.append(
+            f"{dataset}: several files could hold the member ({names}); none "
+            "copied, so the step reads placeholder lines"
+        )
+    return None
+
+
+#: Folder names and suffixes that say a file holds control statements.
+_CONTROL_WORDS = frozenset(
+    {"ctl", "cntl", "ctlcard", "ctlcards", "control", "parm", "parms", "parmlib",
+     "sysin", "cards", "card"}
+)  # fmt: skip
+
+
+def _control_like(path: Path, root: Path) -> bool:
+    """Whether *path* sits in a control-statement folder below *root* (the
+    folders above the application do not count) or has such a suffix."""
+    try:
+        folders = path.parent.relative_to(root).parts
+    except ValueError:
+        folders = ()
+    words = {part.lower() for part in folders}
+    return bool(words & _CONTROL_WORDS) or path.suffix.lower().lstrip(".") in (
+        _CONTROL_WORDS
+    )
+
+
+def _not_empty(path: Path) -> bool:
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return False
 
 
 def _member_inputs(app: AppMap, inputs: Path) -> None:
@@ -1029,7 +1071,7 @@ def _member_inputs(app: AppMap, inputs: Path) -> None:
     for entry in app.inputs:
         if (inputs / entry.dataset).exists():
             continue
-        member = _member_file(app.root, entry.dataset)
+        member = _member_file(app.root, entry.dataset, app.notes)
         if member is None:
             continue
         inputs.mkdir(parents=True, exist_ok=True)

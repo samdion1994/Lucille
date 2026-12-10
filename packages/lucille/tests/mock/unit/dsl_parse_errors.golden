@@ -5387,6 +5387,590 @@ bug_hunt_1209/11-provider-count/PV.cut	11:period	error line 11: EXPECT value '{T
 bug_hunt_1209/11-provider-count/PV.cut	12:delete	ok
 bug_hunt_1209/11-provider-count/PV.cut	12:duplicate	ok
 bug_hunt_1209/11-provider-count/PV.cut	12:period	error line 12: EXPECT value '{DOUBLE}.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	original	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	1:delete	error line 1: BEFORE-EACH before TESTSUITE
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'S2' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	1:swap	error line 1: BEFORE-EACH before TESTSUITE
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "S2".'
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	2:delete	error line 2: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	2:duplicate	error line 3: BEFORE-EACH inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	2:swap	error line 2: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	2:period	error line 2: unrecognized statement: 'BEFORE-EACH.'
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	3:delete	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	3:duplicate	error line 4: duplicate USE REAL SQL
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	3:swap	error line 4: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	3:period	error line 3: malformed USE REAL directive: 'USE REAL SQL FROM "schema.sql" SEED "seed.json".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	4:delete	error line 4: TESTCASE inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	4:duplicate	error line 5: END-BEFORE without an open BEFORE-EACH/BEFORE-ALL
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	4:swap	error line 4: TESTCASE inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	4:period	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	5:delete	error line 5: PERFORM outside TESTCASE
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	5:duplicate	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	5:swap	error line 5: PERFORM outside TESTCASE
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "insert host structure".'
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	6:delete	error line 6: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	6:duplicate	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	6:swap	error line 6: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	6:period	error line 6: PERFORM 'INS-STRUCT.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	7:delete	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	7:duplicate	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	7:swap	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	7:period	error line 7: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	8:delete	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	8:duplicate	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	8:swap	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	8:period	error line 8: EXPECT value '5.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	9:delete	error line 9: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	9:duplicate	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	9:swap	error line 9: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	9:period	error line 9: unrecognized statement: 'TESTCASE "insert host structure with columns".'
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	10:delete	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	10:duplicate	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	10:swap	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	10:period	error line 10: PERFORM 'INS-STRUCT2.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	11:delete	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	11:duplicate	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	11:swap	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	11:period	error line 11: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	12:delete	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	12:duplicate	ok
+bug_hunt_1209b/01-sql-insert-host-structure/S2.cut	12:period	error line 12: EXPECT value '"ZED".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	original	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	1:delete	error line 1: BEFORE-EACH before TESTSUITE
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'S3' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	1:swap	error line 1: BEFORE-EACH before TESTSUITE
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "S3".'
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	2:delete	error line 2: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	2:duplicate	error line 3: BEFORE-EACH inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	2:swap	error line 2: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	2:period	error line 2: unrecognized statement: 'BEFORE-EACH.'
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	3:delete	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	3:duplicate	error line 4: duplicate USE REAL SQL
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	3:swap	error line 4: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	3:period	error line 3: malformed USE REAL directive: 'USE REAL SQL FROM "schema.sql" SEED "seed2.json".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	4:delete	error line 4: TESTCASE inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	4:duplicate	error line 5: END-BEFORE without an open BEFORE-EACH/BEFORE-ALL
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	4:swap	error line 4: TESTCASE inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	4:period	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	5:delete	error line 5: PERFORM outside TESTCASE
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	5:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	5:swap	error line 5: PERFORM outside TESTCASE
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "substr compare ebcdic".'
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	6:delete	error line 6: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	6:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	6:swap	error line 6: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	6:period	error line 6: PERFORM 'SUBQ.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	7:delete	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	7:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	7:swap	error line 8: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	7:period	error line 7: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	8:delete	error line 8: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	8:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	8:swap	error line 8: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	8:period	error line 8: unrecognized statement: 'TESTCASE "padded seed value matches".'
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	9:delete	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	9:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	9:swap	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	9:period	error line 9: PERFORM 'PADDED.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	10:delete	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	10:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	10:swap	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	10:period	error line 10: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	11:delete	error line 11: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	11:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	11:swap	error line 11: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	11:period	error line 11: unrecognized statement: 'TESTCASE "fetch into structure".'
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	12:delete	error line 12: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	12:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	12:swap	error line 12: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	12:period	error line 12: PERFORM 'FETCHS.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	13:delete	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	13:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	13:swap	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	13:period	error line 13: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	14:delete	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	14:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	14:swap	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	14:period	error line 14: EXPECT value '"a001".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	15:delete	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	15:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	15:swap	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	15:period	error line 15: EXPECT value '"dee".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	16:delete	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	16:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	16:swap	error line 17: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	16:period	error line 16: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	17:delete	error line 17: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	17:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	17:swap	error line 17: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	17:period	error line 17: unrecognized statement: 'TESTCASE "case compare ebcdic".'
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	18:delete	error line 18: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	18:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	18:swap	error line 18: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	18:period	error line 18: PERFORM 'CASEQ.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	19:delete	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	19:duplicate	ok
+bug_hunt_1209b/02-sql-ebcdic-lost-in-expressions/S3.cut	19:period	error line 19: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	original	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	1:delete	error line 1: BEFORE-EACH before TESTSUITE
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'S1' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	1:swap	error line 1: BEFORE-EACH before TESTSUITE
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "S1".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	2:delete	error line 2: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	2:duplicate	error line 3: BEFORE-EACH inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	2:swap	error line 2: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	2:period	error line 2: unrecognized statement: 'BEFORE-EACH.'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	3:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	3:duplicate	error line 4: duplicate USE REAL SQL
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	3:swap	error line 4: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	3:period	error line 3: malformed USE REAL directive: 'USE REAL SQL FROM "schema.sql" SEED "seed.json".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	4:delete	error line 4: TESTCASE inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	4:duplicate	error line 5: END-BEFORE without an open BEFORE-EACH/BEFORE-ALL
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	4:swap	error line 4: TESTCASE inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	4:period	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	5:delete	error line 5: PERFORM outside TESTCASE
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	5:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	5:swap	error line 5: PERFORM outside TESTCASE
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "numeric compare stays numeric".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	6:delete	error line 6: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	6:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	6:swap	error line 6: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	6:period	error line 6: PERFORM 'NUM-CMP.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	7:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	7:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	7:swap	error line 8: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	7:period	error line 7: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	8:delete	error line 8: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	8:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	8:swap	error line 8: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	8:period	error line 8: unrecognized statement: 'TESTCASE "max min integer".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	9:delete	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	9:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	9:swap	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	9:period	error line 9: PERFORM 'MAXQ.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	10:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	10:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	10:swap	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	10:period	error line 10: EXPECT value '10.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	11:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	11:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	11:swap	error line 12: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	11:period	error line 11: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	12:delete	error line 12: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	12:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	12:swap	error line 12: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	12:period	error line 12: unrecognized statement: 'TESTCASE "avg integer truncates".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	13:delete	error line 13: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	13:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	13:swap	error line 13: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	13:period	error line 13: PERFORM 'AVGQ.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	14:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	14:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	14:swap	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	14:period	error line 14: EXPECT value '6.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	15:delete	error line 15: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	15:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	15:swap	error line 15: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	15:period	error line 15: unrecognized statement: 'TESTCASE "max char in ebcdic".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	16:delete	error line 16: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	16:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	16:swap	error line 16: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	16:period	error line 16: PERFORM 'MAXID.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	17:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	17:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	17:swap	error line 18: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	17:period	error line 17: EXPECT value '"0002".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	18:delete	error line 18: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	18:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	18:swap	error line 18: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	18:period	error line 18: unrecognized statement: 'TESTCASE "insert host structure".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	19:delete	error line 19: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	19:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	19:swap	error line 19: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	19:period	error line 19: PERFORM 'INS-STRUCT.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	20:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	20:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	20:swap	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	20:period	error line 20: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	21:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	21:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	21:swap	error line 22: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	21:period	error line 21: EXPECT value '5.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	22:delete	error line 22: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	22:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	22:swap	error line 22: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	22:period	error line 22: unrecognized statement: 'TESTCASE "insert null via indicator".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	23:delete	error line 23: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	23:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	23:swap	error line 23: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	23:period	error line 23: PERFORM 'INS-NULL.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	24:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	24:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	24:swap	error line 25: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	24:period	error line 24: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	25:delete	error line 25: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	25:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	25:swap	error line 25: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	25:period	error line 25: unrecognized statement: 'TESTCASE "char compare pads blanks".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	26:delete	error line 26: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	26:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	26:swap	error line 26: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	26:period	error line 26: PERFORM 'TRAIL.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	27:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	27:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	27:swap	error line 28: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	27:period	error line 27: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	28:delete	error line 28: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	28:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	28:swap	error line 28: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	28:period	error line 28: unrecognized statement: 'TESTCASE "varchar host var with trailing blanks".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	29:delete	error line 29: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	29:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	29:swap	error line 29: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	29:period	error line 29: PERFORM 'VTRAIL.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	30:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	30:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	30:swap	error line 31: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	30:period	error line 30: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	31:delete	error line 31: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	31:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	31:swap	error line 31: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	31:period	error line 31: unrecognized statement: 'TESTCASE "sum of no rows no indicator is -305".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	32:delete	error line 32: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	32:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	32:swap	error line 32: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	32:period	error line 32: PERFORM 'SUMB.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	33:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	33:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	33:swap	error line 34: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	33:period	error line 33: EXPECT value '-305.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	34:delete	error line 34: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	34:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	34:swap	error line 34: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	34:period	error line 34: unrecognized statement: 'TESTCASE "sum of no rows is null".'
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	35:delete	error line 35: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	35:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	35:swap	error line 35: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	35:period	error line 35: PERFORM 'SUMBI.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	36:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	36:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	36:swap	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	36:period	error line 36: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	37:delete	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	37:duplicate	ok
+bug_hunt_1209b/03-sql-char-blank-padding/S1.cut	37:period	error line 37: EXPECT value '-1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/04-sort-never-real/R.cut	original	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	1:delete	error line 1: TESTCASE before TESTSUITE
+bug_hunt_1209b/04-sort-never-real/R.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'SRT' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+bug_hunt_1209b/04-sort-never-real/R.cut	1:swap	error line 1: TESTCASE before TESTSUITE
+bug_hunt_1209b/04-sort-never-real/R.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "SRT".'
+bug_hunt_1209b/04-sort-never-real/R.cut	2:delete	error line 2: USE REAL FILE outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/04-sort-never-real/R.cut	2:duplicate	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	2:swap	error line 2: USE REAL FILE outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/04-sort-never-real/R.cut	2:period	error line 2: unrecognized statement: 'TESTCASE "real sort with real files".'
+bug_hunt_1209b/04-sort-never-real/R.cut	3:delete	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	3:duplicate	error line 4: duplicate USE REAL FILE IN-FILE
+bug_hunt_1209b/04-sort-never-real/R.cut	3:swap	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	3:period	error line 3: malformed USE REAL directive: 'USE REAL FILE IN-FILE FROM "in.dat".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/04-sort-never-real/R.cut	4:delete	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	4:duplicate	error line 5: duplicate USE REAL FILE OUT-FILE
+bug_hunt_1209b/04-sort-never-real/R.cut	4:swap	error line 5: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/04-sort-never-real/R.cut	4:period	error line 4: malformed USE REAL directive: 'USE REAL FILE OUT-FILE.' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/04-sort-never-real/R.cut	5:delete	error line 5: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/04-sort-never-real/R.cut	5:duplicate	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	5:swap	error line 5: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/04-sort-never-real/R.cut	5:period	error line 5: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/04-sort-never-real/R.cut	6:delete	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	6:duplicate	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	6:swap	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	6:period	error line 6: EXPECT value '3.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/04-sort-never-real/R.cut	7:delete	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	7:duplicate	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	7:swap	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	7:period	error line 7: EXPECT value '35.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/04-sort-never-real/R.cut	8:delete	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	8:duplicate	ok
+bug_hunt_1209b/04-sort-never-real/R.cut	8:period	error line 8: EXPECT value '"AAAA".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/04-sort-never-real/R2.cut	original	ok
+bug_hunt_1209b/04-sort-never-real/R2.cut	1:delete	error line 1: TESTCASE before TESTSUITE
+bug_hunt_1209b/04-sort-never-real/R2.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'SRT2' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+bug_hunt_1209b/04-sort-never-real/R2.cut	1:swap	error line 1: TESTCASE before TESTSUITE
+bug_hunt_1209b/04-sort-never-real/R2.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "SRT2".'
+bug_hunt_1209b/04-sort-never-real/R2.cut	2:delete	error line 2: USE REAL FILE outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/04-sort-never-real/R2.cut	2:duplicate	ok
+bug_hunt_1209b/04-sort-never-real/R2.cut	2:swap	error line 2: USE REAL FILE outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/04-sort-never-real/R2.cut	2:period	error line 2: unrecognized statement: 'TESTCASE "sort using giving with real files".'
+bug_hunt_1209b/04-sort-never-real/R2.cut	3:delete	ok
+bug_hunt_1209b/04-sort-never-real/R2.cut	3:duplicate	error line 4: duplicate USE REAL FILE IN-FILE
+bug_hunt_1209b/04-sort-never-real/R2.cut	3:swap	ok
+bug_hunt_1209b/04-sort-never-real/R2.cut	3:period	error line 3: malformed USE REAL directive: 'USE REAL FILE IN-FILE FROM "in.dat".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/04-sort-never-real/R2.cut	4:delete	ok
+bug_hunt_1209b/04-sort-never-real/R2.cut	4:duplicate	error line 5: duplicate USE REAL FILE OUT-FILE
+bug_hunt_1209b/04-sort-never-real/R2.cut	4:swap	error line 5: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/04-sort-never-real/R2.cut	4:period	error line 4: malformed USE REAL directive: 'USE REAL FILE OUT-FILE.' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/04-sort-never-real/R2.cut	5:delete	error line 5: EXPECT FILE before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/04-sort-never-real/R2.cut	5:duplicate	ok
+bug_hunt_1209b/04-sort-never-real/R2.cut	5:swap	error line 5: EXPECT FILE before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/04-sort-never-real/R2.cut	5:period	error line 5: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/04-sort-never-real/R2.cut	6:delete	ok
+bug_hunt_1209b/04-sort-never-real/R2.cut	6:duplicate	ok
+bug_hunt_1209b/04-sort-never-real/R2.cut	6:period	error line 6: unrecognized statement: 'EXPECT FILE OUT-FILE MATCHES "exp.dat".'
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	original	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	1:delete	error line 1: TESTCASE before TESTSUITE
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'WF2' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	1:swap	error line 1: TESTCASE before TESTSUITE
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "WF2".'
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	2:delete	error line 2: USE REAL FILE outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	2:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	2:swap	error line 2: USE REAL FILE outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	2:period	error line 2: unrecognized statement: 'TESTCASE "variable real file, fixed-length FROM records".'
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	3:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	3:duplicate	error line 4: duplicate USE REAL FILE IN-FILE
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	3:swap	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	3:period	error line 3: malformed USE REAL directive: 'USE REAL FILE IN-FILE FROM "v20.dat".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	4:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	4:duplicate	error line 5: duplicate USE REAL FILE OUT-FILE
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	4:swap	error line 5: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	4:period	error line 4: malformed USE REAL directive: 'USE REAL FILE OUT-FILE.' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	5:delete	error line 5: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	5:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	5:swap	error line 5: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	5:period	error line 5: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	6:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	6:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	6:swap	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	6:period	error line 6: EXPECT value '"00".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	7:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	7:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	7:swap	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	7:period	error line 7: EXPECT value '"00".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	8:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	8:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	8:swap	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	8:period	error line 8: EXPECT value '"HELLO".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	9:delete	error line 9: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	9:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	9:swap	error line 9: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	9:period	error line 9: unrecognized statement: 'TESTCASE "variable real file, no FROM, OPTIONAL not set".'
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	10:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	10:duplicate	error line 11: duplicate USE REAL FILE IN-FILE
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	10:swap	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	10:period	error line 10: malformed USE REAL directive: 'USE REAL FILE IN-FILE FROM "v.dat".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	11:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	11:duplicate	error line 12: duplicate USE REAL FILE OUT-FILE
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	11:swap	error line 12: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	11:period	error line 11: malformed USE REAL directive: 'USE REAL FILE OUT-FILE.' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	12:delete	error line 12: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	12:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	12:swap	error line 12: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	12:period	error line 12: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	13:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	13:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	13:swap	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	13:period	error line 13: EXPECT value '"00".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	14:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	14:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/T3.cut	14:period	error line 14: EXPECT value '"00".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	original	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	1:delete	error line 1: TESTCASE before TESTSUITE
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'VR' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	1:swap	error line 1: TESTCASE before TESTSUITE
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "VR".'
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	2:delete	error line 2: USE REAL FILE outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	2:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	2:swap	error line 2: USE REAL FILE outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	2:period	error line 2: unrecognized statement: 'TESTCASE "round trip varying".'
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	3:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	3:duplicate	error line 4: duplicate USE REAL FILE V-FILE
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	3:swap	error line 4: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	3:period	error line 3: malformed USE REAL directive: 'USE REAL FILE V-FILE.' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	4:delete	error line 4: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	4:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	4:swap	error line 4: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	4:period	error line 4: PERFORM 'BOTH-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	5:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	5:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	5:swap	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	5:period	error line 5: EXPECT value '"00".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	6:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	6:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	6:swap	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	6:period	error line 6: EXPECT value '5.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	7:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	7:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	7:swap	error line 8: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	7:period	error line 7: EXPECT value '"HELLO".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	8:delete	error line 8: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	8:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	8:swap	error line 8: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	8:period	error line 8: unrecognized statement: 'TESTCASE "save varying".'
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	9:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	9:duplicate	error line 10: duplicate USE REAL FILE V-FILE
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	9:swap	error line 10: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	9:period	error line 9: malformed USE REAL directive: 'USE REAL FILE V-FILE.' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	10:delete	error line 10: SAVE FILE before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	10:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	10:swap	error line 10: SAVE FILE before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	10:period	error line 10: PERFORM 'WRITE-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	11:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	11:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	11:swap	error line 12: SAVE FILE before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	11:period	error line 11: unrecognized statement: 'SAVE FILE V-FILE TO "saved.dat".'
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	12:delete	error line 12: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	12:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	12:swap	error line 12: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	12:period	error line 12: unrecognized statement: 'TESTCASE "from varying".'
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	13:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	13:duplicate	error line 14: duplicate USE REAL FILE V-FILE
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	13:swap	error line 14: USE REAL FILE after a PERFORM -- declare it with the case's mocks, before the first PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	13:period	error line 13: malformed USE REAL directive: 'USE REAL FILE V-FILE FROM "v20.dat".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	14:delete	error line 14: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	14:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	14:swap	error line 14: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	14:period	error line 14: PERFORM 'READ-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	15:delete	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	15:duplicate	ok
+bug_hunt_1209b/06-real-file-record-varying/VR.cut	15:period	error line 15: EXPECT value '"00".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	original	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	1:delete	error line 1: BEFORE-EACH before TESTSUITE
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'S4' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	1:swap	error line 1: BEFORE-EACH before TESTSUITE
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "S4".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	2:delete	error line 2: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	2:duplicate	error line 3: BEFORE-EACH inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	2:swap	error line 2: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	2:period	error line 2: unrecognized statement: 'BEFORE-EACH.'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	3:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	3:duplicate	error line 4: duplicate USE REAL SQL
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	3:swap	error line 4: USE REAL SQL outside TESTCASE/BEFORE-EACH
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	3:period	error line 3: malformed USE REAL directive: 'USE REAL SQL FROM "schema.sql" SEED "seed.json".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	4:delete	error line 4: TESTCASE inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	4:duplicate	error line 5: END-BEFORE without an open BEFORE-EACH/BEFORE-ALL
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	4:swap	error line 4: TESTCASE inside BEFORE-EACH -- missing END-BEFORE
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	4:period	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	5:delete	error line 5: PERFORM outside TESTCASE
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	5:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	5:swap	error line 5: PERFORM outside TESTCASE
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "duplicate key -803".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	6:delete	error line 6: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	6:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	6:swap	error line 6: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	6:period	error line 6: PERFORM 'DUP.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	7:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	7:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	7:swap	error line 8: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	7:period	error line 7: EXPECT value '-803.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	8:delete	error line 8: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	8:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	8:swap	error line 8: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	8:period	error line 8: unrecognized statement: 'TESTCASE "update add exact".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	9:delete	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	9:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	9:swap	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	9:period	error line 9: PERFORM 'UPDADD.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	10:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	10:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	10:swap	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	10:period	error line 10: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	11:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	11:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	11:swap	error line 12: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	11:period	error line 11: EXPECT value '1.60.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	12:delete	error line 12: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	12:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	12:swap	error line 12: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	12:period	error line 12: unrecognized statement: 'TESTCASE "like literal".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	13:delete	error line 13: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	13:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	13:swap	error line 13: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	13:period	error line 13: PERFORM 'LIKEQ.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	14:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	14:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	14:swap	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	14:period	error line 14: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	15:delete	error line 15: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	15:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	15:swap	error line 15: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	15:period	error line 15: unrecognized statement: 'TESTCASE "like host var padded".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	16:delete	error line 16: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	16:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	16:swap	error line 16: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	16:period	error line 16: PERFORM 'LIKEHV.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	17:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	17:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	17:swap	error line 18: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	17:period	error line 17: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	18:delete	error line 18: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	18:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	18:swap	error line 18: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	18:period	error line 18: unrecognized statement: 'TESTCASE "reopen with new host value".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	19:delete	error line 19: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	19:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	19:swap	error line 19: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	19:period	error line 19: PERFORM 'REOPEN.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	20:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	20:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	20:swap	error line 21: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	20:period	error line 20: EXPECT value '"0002".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	21:delete	error line 21: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	21:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	21:swap	error line 21: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	21:period	error line 21: unrecognized statement: 'TESTCASE "group having".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	22:delete	error line 22: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	22:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	22:swap	error line 22: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	22:period	error line 22: PERFORM 'GRP.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	23:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	23:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	23:swap	error line 24: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	23:period	error line 23: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	24:delete	error line 24: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	24:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	24:swap	error line 24: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	24:period	error line 24: unrecognized statement: 'TESTCASE "fetch not open -501".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	25:delete	error line 25: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	25:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	25:swap	error line 25: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	25:period	error line 25: PERFORM 'NOTOPEN.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	26:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	26:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	26:swap	error line 27: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	26:period	error line 26: EXPECT value '-501.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	27:delete	error line 27: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	27:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	27:swap	error line 27: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	27:period	error line 27: unrecognized statement: 'TESTCASE "open twice -502".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	28:delete	error line 28: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	28:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	28:swap	error line 28: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	28:period	error line 28: PERFORM 'DBLOPEN.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	29:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	29:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	29:swap	error line 30: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	29:period	error line 29: EXPECT value '-502.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	30:delete	error line 30: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	30:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	30:swap	error line 30: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	30:period	error line 30: unrecognized statement: 'TESTCASE "date arithmetic".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	31:delete	error line 31: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	31:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	31:swap	error line 31: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	31:period	error line 31: PERFORM 'DATEQ.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	32:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	32:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	32:swap	error line 33: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	32:period	error line 32: EXPECT value '"2024-02-29".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	33:delete	error line 33: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	33:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	33:swap	error line 33: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	33:period	error line 33: unrecognized statement: 'TESTCASE "in list".'
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	34:delete	error line 34: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	34:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	34:swap	error line 34: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	34:period	error line 34: PERFORM 'INLIST.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	35:delete	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	35:duplicate	ok
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	35:period	error line 35: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
 cics_file_mocks/HANDRET.cut	original	ok
 cics_file_mocks/HANDRET.cut	1:delete	error line 6: TESTCASE before TESTSUITE
 cics_file_mocks/HANDRET.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'HANDRET' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite

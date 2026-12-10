@@ -74,19 +74,22 @@ _LABEL_COMMANDS = frozenset({"HANDLE", "IGNORE", "PUSH", "POP"})
 #: command verb -> the options the command may write (its other options
 #: are only read).
 _WRITTEN: dict[str, frozenset[str]] = {
-    "READ": frozenset({"INTO", "LENGTH", "RIDFLD"}),
-    "READNEXT": frozenset({"INTO", "LENGTH", "RIDFLD"}),
-    "READPREV": frozenset({"INTO", "LENGTH", "RIDFLD"}),
-    "READQ": frozenset({"INTO", "LENGTH", "NUMITEMS"}),
+    "READ": frozenset({"INTO", "SET", "LENGTH", "RIDFLD"}),
+    "READNEXT": frozenset({"INTO", "SET", "LENGTH", "RIDFLD"}),
+    "READPREV": frozenset({"INTO", "SET", "LENGTH", "RIDFLD"}),
+    "READQ": frozenset({"INTO", "SET", "LENGTH", "NUMITEMS"}),
     "DELETE": frozenset({"NUMREC"}),
     "WRITEQ": frozenset({"ITEM", "NUMITEMS"}),
-    "RECEIVE": frozenset({"INTO", "LENGTH"}),
+    "RECEIVE": frozenset({"INTO", "SET", "LENGTH"}),
     "LINK": frozenset({"COMMAREA"}),
-    "GET": frozenset({"INTO", "FLENGTH"}),
+    "GET": frozenset({"INTO", "SET", "FLENGTH"}),
     "ASKTIME": frozenset({"ABSTIME"}),
 }
 #: Options a command that writes them never reads.
-_WRITE_ONLY = frozenset({"INTO", "NUMITEMS", "NUMREC"})
+_WRITE_ONLY = frozenset({"INTO", "SET", "NUMITEMS", "NUMREC"})
+#: With SET (CICS hands back the address of its own copy), the length is
+#: an output only: there is no area of the program's to say the size of.
+_SET_LENGTHS = frozenset({"LENGTH", "FLENGTH"})
 #: FORMATTIME reads these and writes every other operand.
 _FORMATTIME_READ = frozenset({"ABSTIME", "DATESEP", "TIMESEP"})
 
@@ -346,6 +349,71 @@ def _get_lines(option: str, target: str, number: bool) -> list[str]:
     ]
 
 
+_ADDRESS_OF_RE = re.compile(r"^ADDRESS\s+OF\s+(\S+)$", re.I)
+
+
+def _response_lines(
+    eib_names: Sequence[str], responses: Mapping[str, str | None]
+) -> list[str]:
+    """EIBRESP / EIBRESP2 and the command's RESP / RESP2 items: the
+    response code, and the RESP2 the session gives (0 when it knows none)."""
+    resp2 = [
+        target
+        for target in (
+            "EIBRESP2" if "EIBRESP2" in eib_names else "",
+            responses.get("RESP2") or "",
+        )
+        if target
+    ]
+    lines: list[str] = []
+    if resp2:
+        lines += [
+            "MOVE 0 TO UT-CICS-RESP2",
+            *_get_lines("RESP2", "UT-CICS-RESP2", True),
+        ]
+    if "EIBRESP" in eib_names:
+        lines.append("MOVE UT-CICS-RESP TO EIBRESP")
+    if responses.get("RESP"):
+        lines.append(f"MOVE UT-CICS-RESP TO {responses['RESP']}")
+    return lines + [f"MOVE UT-CICS-RESP2 TO {target}" for target in resp2]
+
+
+def _set_lines(target: str) -> list[str]:
+    """SET(ptr) / SET(ADDRESS OF item): the data the command returns (sent
+    as INTO) in storage of its own, whose address goes to *target*, as CICS
+    hands back the address of its copy of the record. A LINKAGE item the
+    test folds into WORKING-STORAGE (`splicer.linkage`) has storage of its
+    own and cannot be re-addressed, so `ADDRESS OF item` gets the data
+    moved into the item instead."""
+    item = _ADDRESS_OF_RE.match(" ".join(target.split()))
+    if item is not None:
+        return [
+            'MOVE "INTO" TO UT-CICS-NAME',
+            f"MOVE LENGTH OF {item.group(1)} TO UT-CICS-MAX",
+            "PERFORM UT-CICS-GET",
+            'IF UT-CICS-FOUND = "Y"',
+            f"    MOVE LOW-VALUES TO {item.group(1)}",
+            "    IF UT-CICS-LEN > 0",
+            f"        MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {item.group(1)}",
+            "    END-IF",
+            "END-IF",
+        ]
+    return [
+        'MOVE "INTO" TO UT-CICS-NAME',
+        f"MOVE {MAX_OPERAND} TO UT-CICS-MAX",
+        "PERFORM UT-CICS-GET",
+        'IF UT-CICS-FOUND = "Y"',
+        "    ALLOCATE UT-CICS-MAX CHARACTERS RETURNING UT-CICS-PTR",
+        "    SET ADDRESS OF UT-CICS-SETAREA TO UT-CICS-PTR",
+        "    MOVE LOW-VALUES TO UT-CICS-SETAREA(1:UT-CICS-MAX)",
+        "    IF UT-CICS-LEN > 0",
+        "        MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO UT-CICS-SETAREA(1:UT-CICS-LEN)",
+        "    END-IF",
+        f"    SET {target} TO UT-CICS-PTR",
+        "END-IF",
+    ]
+
+
 def ignored_codes(state: Mapping[str, str | None]) -> list[int]:
     """The EIBRESP numbers an IGNORE CONDITION in force covers, under one
     condition map (`analysis.cics_handle.handle_states`): a condition's
@@ -394,8 +462,11 @@ def real_cics_site_lines(
     aid_labels = dict(aid_state or {}) if verb == "RECEIVE" and not handled else {}
     data_operands = [] if verb in _LABEL_COMMANDS else operands
     lines: list[str] = []
+    sets = any(op.option == "SET" for op in data_operands)
     for operand in data_operands:
         if operand.kind in ("flag", "text") or not _is_read(verb, operand.option):
+            continue
+        if sets and operand.option in _SET_LENGTHS:
             continue
         is_length_of = bool(_LENGTH_OF_RE.match(operand.text or ""))
         if operand.kind == "number" and not is_length_of:
@@ -423,14 +494,12 @@ def real_cics_site_lines(
         )
     )
     lines.append("PERFORM UT-CICS-EXEC")
-    for eib, value in (("EIBRESP", "UT-CICS-RESP"), ("EIBRESP2", "0")):
-        if eib in eib_names:
-            lines.append(f"MOVE {value} TO {eib}")
-    for option, value in (("RESP", "UT-CICS-RESP"), ("RESP2", "0")):
-        if option in responses:
-            lines.append(f"MOVE {value} TO {responses[option]}")
+    lines += _response_lines(eib_names, responses)
     for operand in data_operands:
         if operand.kind != "data" or not _is_written(verb, operand.option):
+            continue
+        if operand.option == "SET":
+            lines.extend(_set_lines(operand.text or ""))
             continue
         lines.extend(
             _get_lines(operand.option, operand.text or "", _is_number(operand, numeric))
@@ -470,6 +539,7 @@ def working_storage_lines() -> list[str]:
         "01  UT-CICS-EDIT           PIC Z(8)9.",
         "01  UT-CICS-EDIT2          PIC Z(8)9.",
         "01  UT-CICS-RESP           PIC S9(9) VALUE 0.",
+        "01  UT-CICS-RESP2          PIC S9(9) VALUE 0.",
         "01  UT-CICS-LINKED         PIC 9 VALUE 0.",
         "01  UT-CICS-CALEN          PIC 9(9) VALUE 0.",
         '01  UT-CICS-FOUND          PIC X VALUE "N".',
@@ -479,6 +549,8 @@ def working_storage_lines() -> list[str]:
         f"01  UT-CICS-CHUNK          PIC X({GET_CHUNK}) VALUE SPACES.",
         f"01  UT-CICS-HEX            PIC X({MAX_OPERAND * 2}) VALUE SPACES.",
         f"01  UT-CICS-BUF            PIC X({MAX_OPERAND}) VALUE SPACES.",
+        "01  UT-CICS-PTR            USAGE POINTER.",
+        f"01  UT-CICS-SETAREA        PIC X({MAX_OPERAND}) BASED.",
     ]
 
 

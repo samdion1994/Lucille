@@ -366,7 +366,35 @@ def _item_rows(file_id: int, report: dict[str, Any]) -> list[tuple[Any, ...]]:
     ]
 
 
-def _flow_rows(file_id: int, report: dict[str, Any]) -> list[tuple[Any, ...]]:
+def _origin_line(edge: dict[str, Any], rel: str | None = None) -> Any:
+    """The line of *edge*'s statement in the program file *rel* (its
+    ``origin``), not in the source with the copybooks expanded; that one
+    without an origin. A statement a copybook holds has no line in the
+    program file (its origin line counts in the copybook): None, since the
+    row is stored under the program."""
+    origin = edge.get("origin")
+    if isinstance(origin, dict) and isinstance(origin.get("line"), int):
+        if rel and not _same_file(origin.get("file"), rel):
+            return None
+        return origin["line"]
+    return edge.get("line")
+
+
+def _same_file(origin_file: Any, rel: str) -> bool:
+    """Whether the origin file names the program file *rel* (absent: yes)."""
+    if not origin_file:
+        return True
+    path = str(origin_file).replace("\\", "/")
+    rel = rel.replace("\\", "/")
+    if path == rel or path.endswith("/" + rel):
+        return True
+    # a bare member name (no folder) names the program by its file name
+    return "/" not in path and path == rel.rsplit("/", 1)[-1]
+
+
+def _flow_rows(
+    file_id: int, report: dict[str, Any], rel: str | None = None
+) -> list[tuple[Any, ...]]:
     program = str(report.get("program_id") or "")
     rows = []
     for edge in [*(report.get("edges") or []), *(report.get("in_place") or [])]:
@@ -385,7 +413,7 @@ def _flow_rows(file_id: int, report: dict[str, Any]) -> list[tuple[Any, ...]]:
                 _field(target.get("name")),
                 str(edge.get("kind") or ""),
                 str(edge.get("statement") or ""),
-                edge.get("line"),
+                _origin_line(edge, rel),
                 str(edge.get("paragraph") or ""),
                 1 if edge.get("guarded") else 0,
                 1 if edge.get("exact") else 0,
@@ -415,22 +443,21 @@ def _stored(facts: bytes) -> Any:
 
 
 def _stamps_current(raw: str, root: Path) -> bool:
-    """Whether every ``(mtime_ns, size)`` stamp in *raw* still holds on disk."""
+    """Whether every ``(mtime_ns, size)`` stamp in *raw* still holds on disk
+    (or the file's content does, when only its mtime moved)."""
     try:
         stamps = json.loads(raw)
     except ValueError:
         return False
     if not isinstance(stamps, dict):
         return False
-    from lucille.cobol.api import facts_stamp
+    from lucille.cobol.api import facts_stamp_holds
 
     for name, held in stamps.items():
         target = Path(name)
         if not target.is_absolute():
             target = root / target
-        found = facts_stamp(str(target))
-        current = list(found) if found is not None else None
-        if current != held:
+        if not facts_stamp_holds(str(target), held):
             return False
     return True
 
@@ -461,7 +488,7 @@ def write_tables(db: Path, root: Path) -> dict[str, int]:
                 continue
             for report in _lineage_reports(_stored(row[1])):
                 items = _item_rows(file_id, report)
-                flows = _flow_rows(file_id, report)
+                flows = _flow_rows(file_id, report, rel)
                 con.executemany(
                     f"INSERT INTO data_items (file_id, {_ITEM_COLUMNS})"  # noqa: S608
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

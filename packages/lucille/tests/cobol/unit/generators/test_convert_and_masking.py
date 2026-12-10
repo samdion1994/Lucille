@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from lucille.cli import main as lu_main
@@ -89,7 +90,8 @@ def test_bidirectional_convert_csv_to_ebcdic_to_jsonl_with_mask(tmp_path: Path) 
     assert len(rows) == 2
     assert rows[0]["CUST-ID"] == "42"
     assert rows[0]["CUST-BALANCE"] == "1250.75"
-    assert rows[0]["CUST-SSN"] == "XXX-XX-XXXX"
+    # an SSN keeps its shape and a stand-in of its own (bug hunt 2026-12-09)
+    assert re.fullmatch(r"\d{3}-\d{2}-\d{4}", rows[0]["CUST-SSN"])
     assert rows[0]["CUST-NAME"] == "REDACTED"
     assert rows[0]["CUST-DOB"] == "19000101"
     assert "alice@" not in rows[0]["CUST-EMAIL"]
@@ -130,7 +132,7 @@ def test_convert_record_to_json_and_back() -> None:
     )
     assert rep2.ok
     parsed = json.loads(json_bytes.decode("utf-8"))
-    assert parsed[0]["CUST-SSN"] == "XXX-XX-XXXX"
+    assert re.fullmatch(r"\d{3}-\d{2}-\d{4}", parsed[0]["CUST-SSN"])
     assert parsed[0]["CUST-BALANCE"] == "99.95"
 
 
@@ -155,7 +157,7 @@ def test_gen_data_mask_and_decode_redact_cli(tmp_path: Path) -> None:
     )
     assert rc == 0
     text = masked_csv.read_text(encoding="utf-8")
-    assert "XXX-XX-XXXX" in text
+    assert re.search(r"\b(\d{3}-\d{2}-\d{4}|\d{9})\b", text)
     assert "REDACTED" in text
 
     rec_bin = tmp_path / "raw.bin"
@@ -195,7 +197,7 @@ def test_gen_data_mask_and_decode_redact_cli(tmp_path: Path) -> None:
     assert rc3 == 0
     decoded = json.loads(redacted_json.read_text(encoding="utf-8"))
     by_field = {f["name"]: f for f in decoded["records"][0]["fields"]}
-    assert by_field["CUST-SSN"]["value"] == "XXX-XX-XXXX"
+    assert re.fullmatch(r"\d{3}-\d{2}-\d{4}|\d{9}", by_field["CUST-SSN"]["value"])
     assert by_field["CUST-SSN"]["hex"] == " ".join(["00"] * 11)
 
 
@@ -411,13 +413,14 @@ def test_masking_all_categories_and_storage_shapes() -> None:
     assert len(masked) == 16 and masked.isdigit()
     assert masked == mask_value(card, "4111111111111234", PiiCategory.PAYMENT_CARD)
     assert masked != mask_value(card, "4111111111115678", PiiCategory.PAYMENT_CARD)
-    assert (
-        mask_value(
-            _spec("WS-PHONE", FieldCategory.ALPHANUMERIC, 12),
-            "555-123-4567",
-            PiiCategory.PHONE,
-        )
-        == "555-000-0000"
+    assert mask_value(
+        _spec("WS-PHONE", FieldCategory.ALPHANUMERIC, 12),
+        "555-123-4567",
+        PiiCategory.PHONE,
+    ) != mask_value(
+        _spec("WS-PHONE", FieldCategory.ALPHANUMERIC, 12),
+        "555-123-9999",
+        PiiCategory.PHONE,
     )
     assert (
         mask_value(
@@ -552,7 +555,7 @@ def test_convert_alias_masking_jsonl_u2028_redacted_errors_and_rdw() -> None:
     )
     assert rep.ok
     assert "CUST-SSN" in rep.masked_fields
-    assert b"XXX-XX-XXXX" in csv_out
+    assert re.search(rb"\d{3}-\d{2}-\d{4}", csv_out)
     assert b"123-45-6789" not in csv_out
     assert b"\n7," in csv_out
 
@@ -812,9 +815,9 @@ def test_convert_refuses_a_huge_exponent_and_hidden_decimals() -> None:
     """`1E101` does not fit PIC 9(5), and a 30-digit fraction is not `1.00`."""
     _, report = _to_record(b"1E101,a,0,0,0\n2,b,1.00000000000000000000000000001,0,0\n")
     found = {(e.record_index, e.field): e.message for e in report.errors}
-    assert "more than 5 digit(s)" in found[(0, "CUST-ID")]
+    assert "scientific notation" in found[(0, "CUST-ID")]
     assert "more than 2 decimal place(s)" in found[(1, "CUST-BAL")]
     assert report.records_written == 0
 
-    _, fine = _to_record(b"1E2,a,1.000000000000000000000000000000,1.50,0\n")
+    _, fine = _to_record(b"100,a,1.000000000000000000000000000000,1.50,0\n")
     assert fine.ok, fine.errors

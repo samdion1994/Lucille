@@ -445,8 +445,10 @@ class TestBuildLineage:
         )
         c = parse_jcl("//C JOB\n//S EXEC PGM=X\n//I DD DSN=D.TWO,DISP=OLD\n")
         report = build_lineage({"A": a, "B": b, "C": c})
-        assert report.run_order == []
-        assert report.cycles == ["A", "B", "C"]
+        # C only waits behind the A/B cycle: ordered, and listed as blocked
+        assert report.run_order == ["C"]
+        assert report.cycles == ["A", "B"]
+        assert report.blocked == ["C"]
 
     def test_to_dict_is_json(self, report):
         doc = report.to_dict()

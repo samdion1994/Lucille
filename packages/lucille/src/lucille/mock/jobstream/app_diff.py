@@ -621,15 +621,58 @@ def _run_both(run: _Run) -> None:
     steps = _step_statuses(recorded) + _step_statuses(compared)
     if steps and "ran" not in steps:
         result.problem = _nothing_ran(steps, result.gaps)
+        return
+    programs = _changed_programs(result.changed_files)
+    if programs is None:
+        return  # only a copybook or other member changed: any program may use it
+    changed = _step_statuses(recorded, programs) + _step_statuses(compared, programs)
+    if changed and "ran" not in changed:
+        # an IEFBR14 or SORT step ran, but none running the change did
+        result.problem = _changed_never_ran(sorted(programs), changed, result.gaps)
 
 
-def _step_statuses(report: dict[str, Any]) -> list[str]:
-    """The status of every step a run report holds."""
+#: Suffixes of a program's own source: its stem is the program a step runs.
+_PROGRAM_SUFFIXES = frozenset({".cbl", ".cob", ".cobol", ".pli", ".pl1", ".asm"})
+
+
+def _changed_programs(changed_files: list[str]) -> set[str] | None:
+    """The programs the change edits, by source file stem; None when it
+    edits no program source (only a copybook, which reaches programs of
+    other names this cannot tell, or other files). A changed program that
+    no step ran is reported even when other files changed with it."""
+    programs = {
+        Path(name).stem.upper()
+        for name in changed_files
+        if Path(name).suffix.lower() in _PROGRAM_SUFFIXES
+    }
+    return programs or None
+
+
+def _step_statuses(
+    report: dict[str, Any], programs: set[str] | None = None
+) -> list[str]:
+    """The status of every step a run report holds (only the steps running
+    one of *programs*, when given)."""
     return [
         str(step.get("status"))
         for job in report.get("jobs", [])
         for step in job.get("steps", [])
+        if programs is None or str(step.get("program") or "").upper() in programs
     ]
+
+
+def _changed_never_ran(programs: list[str], steps: list[str], gaps: list[str]) -> str:
+    """The problem when no step running a changed program ran: the other
+    steps' datasets match, but the change itself was never compared."""
+    problem = _nothing_ran(steps, gaps)
+    lead = "no step ran, with or without the change, so nothing was compared"
+    named = ", ".join(programs[:5]) + (", ..." if len(programs) > 5 else "")
+    return problem.replace(
+        lead,
+        f"no step running the changed program ({named}) ran, with or without "
+        "the change, so the change was not compared",
+        1,
+    )
 
 
 def _nothing_ran(steps: list[str] | None = None, gaps: list[str] | None = None) -> str:

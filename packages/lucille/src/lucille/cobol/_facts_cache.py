@@ -7,8 +7,10 @@ produced (a JSON-serializable value: a scan's per-file report, an index's
 per-file facts) next to the stamp of every file and directory that went into
 it, and hands it back only while all of those stamps still match.
 
-A stamp is ``(mtime_ns, size)``, or None for a path that did not exist --
-the same stamp the MCP server's in-memory caches already invalidate on. The
+A file's stamp is ``(content digest, size)``, or None for a path that did not
+exist -- the same stamp the MCP server's in-memory caches invalidate on (so an
+entry whose file only had its mtime moved, by ``git checkout`` or ``touch``,
+still holds; the digest is read once per mtime). The
 directories are stamped too: a COPY member that was missing, or one added
 earlier on the search path that would now shadow the member used, is a new
 directory entry, which changes its directory's mtime even though no file the
@@ -31,12 +33,14 @@ to the next, so a question after a scan parses nothing.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
 import sqlite3
 import stat
 import tempfile
+import threading
 import zlib
 from collections.abc import Iterable
 from pathlib import Path
@@ -117,16 +121,62 @@ def _listing_stamp(path: str, mtime_ns: int | None = None) -> Stamp:
     return result
 
 
+#: Each file's content digest by ``(path, mtime_ns, size, inode)``: a file
+#: is read again only when one of them moved.
+_DIGESTS: dict[tuple[str, int, int, int], int] = {}
+_DIGESTS_LOCK = threading.Lock()
+#: A fresh number for each stamp of a path that is no regular file.
+_SPECIAL_STAMPS = itertools.count()
+
+
+def _content_stamp(path: str, info: os.stat_result) -> Stamp:
+    """``(content digest, size)`` of the file *path* (*info* its stat)."""
+    key = (path, info.st_mtime_ns, info.st_size, info.st_ino)
+    with _DIGESTS_LOCK:
+        found = _DIGESTS.get(key)
+    if found is None:
+        try:
+            hasher = hashlib.blake2b(digest_size=7)
+            with open(path, "rb") as handle:
+                # in chunks: a huge file costs time, never its size in memory
+                while chunk := handle.read(1 << 20):
+                    hasher.update(chunk)
+            digest = hasher.digest()
+        except OSError:
+            return None
+        found = int.from_bytes(digest, "big")
+        with _DIGESTS_LOCK:
+            if len(_DIGESTS) > 200_000:
+                _DIGESTS.clear()
+            _DIGESTS[key] = found
+    return (found, info.st_size)
+
+
 def stamp(path: str) -> Stamp:
-    """``(mtime_ns, size)`` of *path*, or None when it does not exist; for
-    a directory, :func:`_listing_stamp`."""
+    """``(content digest, size)`` of the file *path*, or None when it does
+    not exist; for a directory, :func:`_listing_stamp`. A file is stamped by
+    its content, so one whose mtime alone moved (``git checkout``,
+    ``stash``, ``touch``) keeps what was stored for it; its digest is read
+    once per mtime."""
     try:
         info = os.stat(path)
     except OSError:
         return None
     if stat.S_ISDIR(info.st_mode):
         return _listing_stamp(path, info.st_mtime_ns)
-    return (info.st_mtime_ns, info.st_size)
+    if not stat.S_ISREG(info.st_mode):
+        # a FIFO or device is never read (opening a FIFO blocks until a
+        # writer comes); its stamp is new each time, so nothing stored holds
+        return (-1, next(_SPECIAL_STAMPS))
+    return _content_stamp(path, info)
+
+
+def stamp_holds(path: str, held: Any) -> bool:
+    """Whether the stored stamp *held* of *path* still holds."""
+    current = stamp(path)
+    if current is not None and current[0] == -1:
+        return False  # a special file: never the same twice, in any process
+    return bool((list(current) if current is not None else None) == held)
 
 
 def directory_stamps(directories: Iterable[str]) -> dict[str, Stamp]:
@@ -230,8 +280,7 @@ class FactsCache:
             self.misses += 1
             return None
         for name, held in stamps.items():
-            current = stamp(name)
-            if (list(current) if current is not None else None) != held:
+            if not stamp_holds(name, held):
                 self.misses += 1
                 return None
         self.hits += 1

@@ -482,3 +482,13 @@ looks changed after every scan, while a new member there still does. Cached
 results pickled under Python 3.13 (`pathlib._local` paths) load again.
 
 A facts-cache directory stamp leaves out only the scan's default database (`_GENERATED_ENTRY`: `lucille-connections.db`, its `-journal`/`-wal`/`-shm` and its `<db>.<random>.tmp`; the cache's own temporaries are hidden `.lucille-*.tmp`); any other name, `COPY "R.db"`, `COPY "R.tmp"` or `COPY "tmp1.tmp"` included, can be a member and counts. A database named otherwise with `--db` costs cache hits, never a stale result. The default database now sits in the checkout's hidden `.lucille/` (`lucille.core.workdir`), which a stamp skips like every hidden entry; the name is still left out for a database an older version or `--db` put in a copybook folder.
+
+Second 2026-12-09 install/CLI bug hunt: a file's facts-cache stamp is `(content digest, size)` (blake2b, read once per
+mtime per process), not `(mtime_ns, size)`: a `touch` or `git checkout` keeps every stored
+result. Directories keep their listing stamp. `stamp_holds` compares a stored stamp.
+
+CodeRabbit on PR 142 (2026-12-09): `_facts_cache.stamp` never opens a path that is no regular file or directory (a FIFO would block); such a path gets a fresh stamp each time, so no stored stamp holds.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): A special-file stamp (`-1, n`) never holds, in any process.
+
+CodeRabbit round 4 on PR 142 (2026-12-10): The content digest is read in 1 MiB chunks: a huge file never costs its size in memory.

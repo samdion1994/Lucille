@@ -179,6 +179,10 @@ def format_doctor_text(report: DoctorReport) -> str:
     lines = []
     for check in report.all_checks():
         label = _STATE_LABEL.get(check.state, check.state.upper())
+        if check.id == "selection":
+            # which toolchain was chosen, not whether it works: an [OK]
+            # under a [FAIL] daemon reads as if it did
+            label = "USE"
         lines.append(f"[{label:>4}] {check.label:<20} {check.detail}")
         if check.state != OK:
             fix = _fix_for(check)

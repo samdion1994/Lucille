@@ -438,6 +438,9 @@ def _check_indirect_paths(args: list[str], root: Path) -> None:
             if value and value != "-" and (root / value).is_file():
                 _check_list_file(value, root)
         pattern = inline if arg.startswith("-") else arg
+        if pattern and _is_folder(pattern, root):
+            # the command lists the folder itself: a file link in it is read
+            _check_folder(pattern, root, _Budget(pattern, deadline))
         if any(ch in pattern for ch in "*?["):
             # an absolute pattern too: one inside the root can still lead
             # out through a link
@@ -655,6 +658,59 @@ def _walk_tree(base: Path, budget: _Budget) -> list[Path]:
         except OSError:
             logger.debug("cannot list %s", folder, exc_info=True)
     return found
+
+
+def _is_folder(value: str, root: Path) -> bool:
+    if "\n" in value or any(ch in value for ch in "*?["):
+        return False
+    try:
+        return (root / value).is_dir()
+    except (OSError, ValueError):
+        return False
+
+
+def _check_folder(value: str, root: Path, budget: _Budget) -> None:
+    """Refuse the folder *value* when a link under it leads outside *root*
+    (hidden entries are left out, as the commands' own walk leaves them).
+    Links to folders inside the root are followed, each folder listed once,
+    against *budget*."""
+    home = root.resolve()
+    stack = [(root / value).resolve()]
+    seen: set[Path] = set()
+    while stack:
+        folder = stack.pop()
+        if folder in seen:
+            continue
+        seen.add(folder)
+        budget.count()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    _check_deadline(budget.pattern, budget.deadline)
+                    if _visible(entry):
+                        _check_entry(entry, value, home, stack)
+        except OSError:
+            logger.debug("cannot list %s", folder, exc_info=True)
+
+
+def _check_entry(
+    entry: os.DirEntry[str], value: str, home: Path, stack: list[Path]
+) -> None:
+    if entry.is_symlink():
+        target = Path(entry.path)
+        if not _resolves_under(target, home):
+            raise ToolError(
+                f"{value!r} holds {entry.name!r}, a link outside the workspace "
+                "root; remove the link or name the files"
+            )
+        if target.is_dir():
+            stack.append(target.resolve())
+    elif entry.is_dir(follow_symlinks=False):
+        stack.append(Path(entry.path))
+
+
+def _visible(entry: os.DirEntry[str]) -> bool:
+    return not entry.name.startswith(".")
 
 
 class CommandTools(MaintenanceTools):

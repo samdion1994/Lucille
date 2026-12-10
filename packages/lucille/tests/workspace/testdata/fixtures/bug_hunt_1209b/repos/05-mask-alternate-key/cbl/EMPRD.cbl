@@ -1,0 +1,26 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. EMPRD.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT EMPF ASSIGN TO EMPDD
+              ORGANIZATION IS INDEXED ACCESS IS DYNAMIC
+              RECORD KEY IS EMP-ID
+              ALTERNATE RECORD KEY IS EMP-SSN
+              FILE STATUS IS WS-FS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD EMPF.
+       01 EMP-REC.
+          05 EMP-ID     PIC 9(6).
+          05 EMP-SSN    PIC X(9).
+          05 EMP-NAME   PIC X(20).
+          05 EMP-DEPT   PIC X(4).
+       WORKING-STORAGE SECTION.
+       01 WS-FS PIC XX.
+       PROCEDURE DIVISION.
+           OPEN INPUT EMPF
+           MOVE '123456789' TO EMP-SSN
+           READ EMPF KEY IS EMP-SSN
+           CLOSE EMPF
+           GOBACK.

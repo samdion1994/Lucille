@@ -200,6 +200,12 @@ class JobOptions:
 _GDG_RE = re.compile(r"^(?P<base>[^(]+)\((?P<generation>[+-]?\d+)\)$")
 
 
+def gdg_generation(dsn: str) -> int | None:
+    """The relative generation *dsn* names (`G.H(+1)` is 1), or None."""
+    match = _GDG_RE.match(dsn.strip().upper())
+    return int(match.group("generation")) if match else None
+
+
 def dataset_key(dsn: str) -> str:
     """The name a dataset is kept under: upper case, a relative GDG
     generation dropped (`G.H(+1)` and `G.H(0)` are both `G.H`, as
@@ -256,6 +262,17 @@ class JobRun:
         #: Datasets a step wrote (compared at the end), in first-write order.
         self.written: dict[str, None] = {}
         self.deleted: set[str] = set()
+        #: GDG base -> the generation that was (0) when the job started,
+        #: kept once a step writes a new one: z/OS fixes relative numbers
+        #: at job start, so a later `(0)` still reads it (the new one is
+        #: `(+1)` until the job ends).
+        self.gdg_previous: dict[str, list[bytes]] = {}
+        #: The layout (line sequential, LRECL) that generation had then.
+        self.gdg_previous_layout: dict[str, tuple[bool | None, int | None]] = {}
+        #: GDG base -> why its job-start generation is not available (there
+        #: was none, or its records could not be read) once a step wrote
+        #: (+1): a later `(0)` read says so instead of reading the new one.
+        self.gdg_unavailable: dict[str, str] = {}
         self.rcs: dict[str, int | None] = {}
         #: Steps a condition bypassed: a COND test naming one is ignored.
         self.bypassed: set[str] = set()
@@ -564,6 +581,16 @@ class JobRun:
             if not dd.dataset:
                 return None, f"DD {ddname} names no dataset"
             key = self.base_of(dataset_key(dd.dataset))
+            gap = self.previous_generation_gap(dd.dataset, key)
+            if gap is not None:
+                return None, gap
+            kept = self.previous_generation(
+                dd.dataset, key, record_length, bool(line_sequential)
+            )
+            if kept is not None:
+                parts.append(kept)
+                names.append(dd.dataset)
+                continue
             path = self.datasets.get(key)
             if path is None or not path.exists() or key in self.deleted:
                 return None, f"input dataset {dd.dataset} (DD {ddname}) does not exist"
@@ -857,10 +884,24 @@ class JobRun:
         newline-framed, False: fixed-length, None: not known). One value
         means the whole input is framed that way."""
         return {
-            self.layouts.get(dataset_key(dd.dataset)) if dd.dataset else False
+            self._layout_of(dd.dataset)[0] if dd.dataset else False
             for dd in cards
             if not dd.is_dummy
         }
+
+    def _layout_of(self, dataset: str) -> tuple[bool | None, int | None]:
+        """``(framing, LRECL)`` of the dataset a DD names: for the job-start
+        generation of a GDG this job wrote anew, the layout that generation
+        was kept with (newline framing when that is unknown, as
+        :meth:`previous_generation` reads it), not the new generation's."""
+        key = dataset_key(dataset)
+        generation = gdg_generation(dataset)
+        if generation is not None and generation <= 0 and key in self.gdg_previous:
+            lines, lrecl = self.gdg_previous_layout.get(key, (None, None))
+            if lines is None and lrecl is None:
+                return True, None
+            return bool(lines), lrecl
+        return self.layouts.get(key), self.lrecls.get(key)
 
     def _write_output(
         self,
@@ -898,6 +939,7 @@ class JobRun:
             and key not in self.deleted
         ):
             data = path.read_bytes() + data
+        self._keep_previous_generation(dd.dataset, key, path)
         path.write_bytes(data)
         self.deleted.discard(key)
         self.written[key] = None
@@ -908,6 +950,61 @@ class JobRun:
             key, status, dd.record_length, lrecl, line_sequential
         )
         return key
+
+    def _keep_previous_generation(
+        self, dataset: str | None, key: str, path: Path
+    ) -> None:
+        """Before a step writes a new generation (`G.H(+1)`) of a GDG that
+        has one, keep the old one for the rest of the job (`gdg_previous`)."""
+        generation = gdg_generation(dataset or "")
+        if (
+            generation is None
+            or generation <= 0
+            or key in self.gdg_previous
+            or key in self.gdg_unavailable
+        ):
+            return
+        if key in self.deleted or not path.exists():
+            self.gdg_unavailable[key] = "the GDG had no generation when the job started"
+            return
+        try:
+            self.gdg_previous[key] = self.records_of(key)
+        except UtilityGap as gap:
+            logger.debug("generation 0 of %s not kept", key, exc_info=True)
+            self.gdg_unavailable[key] = f"its records could not be kept ({gap})"
+            return
+        self.gdg_previous_layout[key] = (self.layouts.get(key), self.lrecls.get(key))
+
+    def previous_generation(
+        self, dataset: str, key: str, record_length: int | None, line_sequential: bool
+    ) -> bytes | None:
+        """What a step reading *dataset* (as coded) reads when it names the
+        job-start generation (`(0)`, `(-n)`) of a GDG a step of this job
+        wrote a new generation of; None otherwise."""
+        generation = gdg_generation(dataset)
+        records = self.gdg_previous.get(key)
+        if generation is None or generation > 0 or records is None:
+            return None
+        if not line_sequential and not record_length:
+            # the reader says nothing (a utility): the generation's own layout
+            kept_lines, kept_lrecl = self.gdg_previous_layout.get(key, (None, None))
+            line_sequential, record_length = bool(kept_lines), kept_lrecl
+            if kept_lines is None and kept_lrecl is None:
+                line_sequential = True  # framing unknown: keep record ends
+        if line_sequential:
+            return b"".join(r + b"\n" for r in records)
+        if record_length:
+            return b"".join(r[:record_length].ljust(record_length) for r in records)
+        return b"".join(records)
+
+    def previous_generation_gap(self, dataset: str, key: str) -> str | None:
+        """Why the job-start generation *dataset* names cannot be read, or
+        None: a step wrote (+1) and generation 0 was absent or unreadable."""
+        generation = gdg_generation(dataset)
+        if generation is None or generation > 0 or key in self.gdg_previous:
+            return None
+        why = self.gdg_unavailable.get(key)
+        return f"{dataset}: {why}" if why else None
 
     def _record_output_metadata(
         self,
@@ -1233,8 +1330,9 @@ class JobRun:
             if dd.record_length:
                 return int(dd.record_length)
         for dd in dds:
-            if dd.dataset and dataset_key(dd.dataset) in self.lrecls:
-                return self.lrecls[dataset_key(dd.dataset)]
+            lrecl = self._layout_of(dd.dataset)[1] if dd.dataset else None
+            if lrecl:
+                return lrecl
         staged = [dd for dd in dds if not dd.is_dummy]
         if staged and all(dd.is_instream for dd in staged):
             # In-stream data is always 80-byte card images.

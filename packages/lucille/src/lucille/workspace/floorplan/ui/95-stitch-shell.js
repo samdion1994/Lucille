@@ -3464,12 +3464,47 @@ html.zl-side-collapsed .zl-map-arrow {
 
       function paint() {
         const m = maps[mapIdx] || maps[0];
-        const rows = m ? (m.rows || 24) : 24;
-        const cols = m ? (m.cols || 80) : 80;
         const ol = (m && m.ol) || 1;
         const oc = (m && m.oc) || 1;
+        // The terminal, not the map: a map placed with LINE=/COLUMN= draws its
+        // fields at row + LINE - 1, so the grid must reach them (24x80 at least).
+        const rows = Math.max(24, ol - 1 + (m ? (m.rows || 24) : 24));
+        const cols = Math.max(80, oc - 1 + (m ? (m.cols || 80) : 80));
 
-        const cellsHtml = m ? (m.fields || []).map((f, idx) => {
+        // OCCURS=n repeats a field n times, each one attribute byte after the
+        // last; a field past the right edge wraps onto the next row, as on a 3270.
+        // A field never covers more than the screen: LENGTH, OCCURS and the
+        // pieces drawn are all bounded by its cells, so a bad map cannot hang
+        // the page.
+        function pieces(f, txt, len, r0, c0) {
+          const out = [];
+          // the screen's cells, and never more than a fixed budget (a map
+          // with SIZE=(1000000,80) is no reason to draw millions of spans)
+          const cells = Math.min(rows * cols, 24 * 80 * 4);
+          const size = Math.min(Math.max(1, Math.floor(Number(len) || 1)), cells);
+          const occ = Math.min(Math.max(1, Math.floor(Number(f.occ) || 1)), cells);
+          let pos = (r0 - 1) * cols + (c0 - 1);
+          let drawn = 0;
+          for (let o = 0; o < occ && drawn < cells; o++) {
+            let left = size;
+            let p = pos;
+            let shown = txt;
+            while (left > 0 && drawn < cells) {
+              const r = Math.floor(p / cols) % rows;
+              const c = p % cols;
+              const n = Math.min(left, cols - c);
+              out.push({ r: r + 1, c: c + 1, n, txt: shown.slice(0, n) });
+              shown = shown.slice(n);
+              left -= n;
+              p += n;
+              drawn += n;
+            }
+            pos += size + 1;
+          }
+          return out;
+        }
+
+        const cellsHtml = m ? (m.fields || []).flatMap((f, idx) => {
           const attrs = f.a || [];
           const isBrt = attrs.includes('BRT');
           const isDrk = attrs.includes('DRK');
@@ -3487,14 +3522,16 @@ html.zl-side-collapsed .zl-map-arrow {
             isDrk ? 'is-drk' : '',
             isIc ? 'has-ic' : '',
           ].filter(Boolean).join(' ');
-          const style = [
-            `left:${c - 1}ch`,
-            `top:${((r - 1) * 1.38).toFixed(2)}em`,
-            `width:${len}ch`,
-            clr && f.k !== 'input' ? `color:${clr}` : '',
-          ].filter(Boolean).join(';');
-          const tip = `${f.n ? f.n + ' · ' : ''}${f.k} · (${r},${c}) len=${len}${attrs.length ? ' · ' + attrs.join(',') : ''}${f.clr ? ' · ' + f.clr : ''}`;
-          return `<span class="${cls}" data-fidx="${idx}" style="${style}" title="${hk(tip)}">${h(txt)}</span>`;
+          const tip = `${f.n ? f.n + ' · ' : ''}${f.k} · (${r},${c}) len=${len}${f.occ > 1 ? ' · OCCURS=' + f.occ : ''}${attrs.length ? ' · ' + attrs.join(',') : ''}${f.clr ? ' · ' + f.clr : ''}`;
+          return pieces(f, txt, len, r, c).map((pc) => {
+            const style = [
+              `left:${pc.c - 1}ch`,
+              `top:${((pc.r - 1) * 1.38).toFixed(2)}em`,
+              `width:${pc.n}ch`,
+              clr && f.k !== 'input' ? `color:${clr}` : '',
+            ].filter(Boolean).join(';');
+            return `<span class="${cls}" data-fidx="${idx}" style="${style}" title="${hk(tip)}">${h(pc.txt)}</span>`;
+          });
         }).join('') : '';
 
         const behind = (s.behind || []).filter((b) => b.kind !== 'screen');

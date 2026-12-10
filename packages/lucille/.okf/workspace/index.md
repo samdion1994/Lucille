@@ -501,3 +501,32 @@ CodeRabbit on PR 140, tenth reply (2026-12-09): regression test for a slow no-ma
 CodeRabbit on PR 140, eleventh reply (2026-12-09): regression tests for folder-wildcard deadlines and glob-rule matching are in tests/workspace/cli/test_bug_hunt_1209.py.
 
 CodeRabbit on PR 140, twelfth reply (2026-12-09): regression test for the recursive walk deadline is in tests/workspace/cli/test_bug_hunt_1209.py.
+
+Second 2026-12-09 floorplan bug hunt (tests/workspace/floorplan/test_bug_hunt_1209b.py):
+- Impact (impact.py and the browser copy in ui/96-crud-impact.js) treats a BMS map like a
+  copybook: the programs importing it are reached. An import link to a PROC (EXEC PROC=)
+  counts as a run, so a PROC's impact names its jobs and a job's covers what its PROCs write.
+- The viewer shows the program -> BMS import link by default; `copybook_dirs` passes only
+  copybook folders to `lu mock` (not the BMS or PROC folder); crud names a PROC member "proc".
+- An export with Health folds in `health-dismissed.json` as the page does (dismissals saved
+  since the last build are kept, summary recounted).
+- The 3270 preview draws on the terminal (24x80 at least, LINE=/COLUMN= offsets inside it),
+  repeats OCCURS fields one attribute byte apart and wraps a field past column 80.
+
+Second 2026-12-09 bug hunt, ask and the prompt hook (tests/workspace/cli/test_bug_hunt_1209b.py):
+- The hook trusts a name by its shape: a plain word (letters only) only in upper case, a dotted
+  name only in upper case by two or more of its last qualifiers (bob@example.org no longer
+  stands for WWW.APACHE.ORG), any other name (ACCT-CURR-BAL, CBACT01C) in any case.
+- Job lineage keeps the producers of a named job (any depth) and its direct consumers; a
+  dataset's jobs are followed both ways, each in its own direction (no siblings).
+- Routes: "steps of job X" runs `lu jcl analyze X --explode`; "where does F come from" runs
+  `where-from`; "record layout of COPYBOOK" runs data-items on the copybook; offsets of a
+  named record add `--record`.
+
+Second 2026-12-09 install/CLI bug hunt: `lu docs` lists no dataset spelled with an unresolved PROC symbolic and treats PROCLIB
+and IMS library DDs as libraries; "reached through" uses the XCTL-free entry points. A job's
+purpose skips commented-out JCL statements. The testdata mask tests expect distinct stand-ins.
+
+CodeRabbit on PR 142 (2026-12-09): `LUCILLE_COPYBOOK_ORDER=nearest` (found copybook folders) is set for one command only and taken away after it (`_copybook_order`; a value set before is kept). ask passes the copybook folders to the record-layout and byte-offset plans. A commented-out JCL statement needs operand syntax after its keyword (`//*OUTPUT CUSTOMER INVOICES` stays a purpose). The 3270 preview bounds LENGTH, OCCURS and the pieces drawn by the screen size. `okf_staleness_check --mode=diff REF` fails (exit 2) when git cannot resolve REF.
+
+CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x4 cells per field, whatever the map size says.

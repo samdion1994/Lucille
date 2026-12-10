@@ -507,7 +507,9 @@ def _shape(
             {
                 "ref": "f:" + p,
                 "name": _member_name(files[p]),
-                "kind": "program" if files[p].kind == "program" else "job",
+                "kind": files[p].kind
+                if files[p].kind in ("program", "proc")
+                else "job",
             }
             for p in members
         ],

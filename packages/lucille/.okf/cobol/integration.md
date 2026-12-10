@@ -339,3 +339,6 @@ bumps; the contract records two such cases and why:
 
 `lucille.cobol.api.set_mask_key` sets the key masked values are hashed with;
 the environment's `LUCILLE_MASK_KEY` wins over it.
+
+Second 2026-12-09 install/CLI bug hunt: `lucille.cobol.api.facts_stamp_holds` (whether a stored facts-cache stamp still holds),
+read by `lucille.scan.results`.

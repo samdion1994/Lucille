@@ -1,0 +1,6 @@
+[wrappers.DBIO]
+wraps = "dli"
+function_arg = 2
+pcb_arg = 1
+io_area_arg = 3
+ssa_arg = 4

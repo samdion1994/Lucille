@@ -810,3 +810,25 @@ CodeRabbit on PR 140 (2026-12-09): Regression tests for the CodeRabbit review of
 CodeRabbit on PR 140, second review (2026-12-09): Second-review regression tests are in tests/mock/unit/test_bug_hunt_1209{,_app_diff,_screens}.py.
 
 CodeRabbit on PR 140, third review (2026-12-09): Third-review regression tests are in tests/mock/unit/test_bug_hunt_1209.py.
+
+## Second 2026-12-09 bug hunt regressions
+
+`tests/mock/unit/test_bug_hunt_1209b.py` (no compiler: LIKE, blank padding,
+EBCDIC expressions, INSERT host structures, VB record helpers, state stubs,
+GNP end reply, wrapper argument order) and
+`tests/mock/integration/test_bug_hunt_1209b.py` (the hunt's repros from
+`tests/mock/fixtures/bug_hunt_1209b/`, compiled: real SQL, real SORT, VB
+files, generated DL/I and wrapper suites, GDG `(0)` after `(+1)`). Cases
+whose expectation was itself wrong (an UPPER tie in ORDER BY, two EBCDIC
+counts) were left out of the fixtures.
+
+`tests/mock/fixtures/bug_hunt_1209b/screens/` holds the hunt's CICS
+scenarios (MDT after DATAONLY, channels, RESP2, no-ERASE, READ SET,
+JUSTIFY), run by `test_screens_repro_passes`; the turns about name case
+were left out (not confirmed on real CICS).
+
+Second 2026-12-09 install/CLI bug hunt: tests/mock/unit/test_bug_hunt_1209b.py also covers app diff and control-member ties.
+
+CodeRabbit on PR 142 (2026-12-09): `tests/mock/unit/test_bug_hunt_1209b_review.py` covers the mock review points; the S4 padded LIKE case now expects 0, as Db2 answers (golden regenerated).
+
+CodeRabbit round 3 on PR 142 (2026-12-10): test_bug_hunt_1207 finds the request DISPLAY by name (the overflow message is a DISPLAY too); test_bug_hunt_1209b_review adds the round-3 cases.

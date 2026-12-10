@@ -594,3 +594,10 @@ fixtures in `tests/cobol/samples/lineage/`.
 2026-12-09 (bug hunt 1209): `field_widening.picture_problem` refuses a `--to` that is no PICTURE character-string (`GARBAGE`, `9()`, one with no A/X/N/9/Z/* position); `check widen` exits 2 on it. `impact_summary` leaves out of `recompile` a start whose PICTURE and USAGE stay as they are (`_changes`), so `--to` a field's own PICTURE recompiles nothing. A layout finding names the copy as the code spells it (`_overlay_words`: `READ ... INTO ACCOUNT-RECORD (from the record FD-ACCTFILE-REC)`, `WRITE FD-REC FROM WS-REC`). `change-scope --to` passes `--fail-on warning` to `check widen`, so it exits 1 on a warning or error finding, as its help says.
 
 CodeRabbit on PR 140 (2026-12-09): `field_widening` takes the UTF-8 (`U`) and DBCS (`G`) PICTURE symbols in its validation and position checks; `GARBAGE` and `9()` are still refused.
+
+Second 2026-12-09 bug hunt (tests/cobol/unit/test_bug_hunt_1209b_widening.py): a widening's pre-existing truncation
+reached through an `overlap` hop (bytes a group MOVE / READ INTO / WRITE FROM lays over other
+fields) is left out; the `layout` finding already says the record moves. CardDemo
+`ACCT-CURR-BAL --to 9(11)V99` went from 328 to 124 lines.
+
+Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): the pre-existing-truncation skips moved into `_not_the_changes`.

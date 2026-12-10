@@ -1,0 +1,6 @@
+TESTSUITE "SRT2"
+TESTCASE "sort using giving with real files"
+    USE REAL FILE IN-FILE FROM "in.dat"
+    USE REAL FILE OUT-FILE
+    PERFORM MAIN-PARA
+    EXPECT FILE OUT-FILE MATCHES "exp.dat"

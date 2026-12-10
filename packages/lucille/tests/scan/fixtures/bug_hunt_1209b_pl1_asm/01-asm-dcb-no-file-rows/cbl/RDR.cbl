@@ -1,0 +1,15 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RDR.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IN-F ASSIGN TO IN.
+       DATA DIVISION.
+       FILE SECTION.
+       FD IN-F.
+       01 IN-R PIC X(80).
+       PROCEDURE DIVISION.
+           OPEN INPUT IN-F.
+           READ IN-F.
+           CLOSE IN-F.
+           GOBACK.

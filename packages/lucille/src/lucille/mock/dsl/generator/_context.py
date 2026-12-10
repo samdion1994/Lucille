@@ -277,6 +277,12 @@ class ProgramContext:
     #: PCB, ...): CBLTDLI and CEETDLI plus the config's `ims_call_names`,
     #: a site's own wrappers around them (CBLTWRAP1, CBLTWRAP2).
     dli_interfaces: frozenset[str] = DEFAULT_DLI_CALL_INTERFACES
+    #: A `[wrappers.NAME]` with its own argument order: NAME -> (function,
+    #: PCB, I/O area, first SSA) argument positions (1-based) and its
+    #: fixed function code (`ims.dli_call_names`).
+    dli_orders: dict[
+        str, tuple[int | None, int | None, int | None, int | None, str | None]
+    ] = field(default_factory=dict)
 
     @classmethod
     def build(
@@ -285,6 +291,10 @@ class ProgramContext:
         lines: list[str],
         surface: MockSurface,
         ims_call_names: tuple[str, ...] = (),
+        dli_orders: dict[
+            str, tuple[int | None, int | None, int | None, int | None, str | None]
+        ]
+        | None = None,
     ) -> ProgramContext:
 
         return cls(
@@ -308,7 +318,8 @@ class ProgramContext:
             decimal_comma=decimal_point_is_comma(program),
             setup_lines=_commarea_setup_lines(program, lines),
             dynamic_targets=_dynamic_call_targets(program, surface),
-            dli_interfaces=dli_interfaces(ims_call_names),
+            dli_interfaces=dli_interfaces([*ims_call_names, *(dli_orders or {})]),
+            dli_orders=dict(dli_orders or {}),
         )
 
     def names_under(self, name: str) -> set[str]:

@@ -63,6 +63,24 @@ _CODE = re.compile(
     r"|^//[A-Z@#$][A-Z0-9@#$]*\s+(?:EXEC|DD)\b",
     re.IGNORECASE,
 )
+#: A JCL statement commented out (``//*MYLIBS JCLLIB ORDER=...``,
+#: ``//*RESTART=STEP30``, ``//*STEP2 EXEC PGM=X``), not a description: a
+#: keyword followed by operand
+#: syntax (a token with ``=``, ``(``, ``,``, a quote, ``*`` or ``&``; a bare
+#: program or PROC name alone after EXEC; ``IF ... THEN``; nothing at all),
+#: so ``//*OUTPUT CUSTOMER INVOICES`` stays text.
+_JCL_OPERANDS = r"\S*[=(,'*&]"
+_COMMENTED_JCL = re.compile(
+    r"^\s*(?:[A-Z@#$][A-Z0-9@#$]{0,7}\s+)?(?:"
+    r"(?:JCLLIB|EXEC|DD|JOB|SET|INCLUDE|OUTPUT|PROC|CNTL)\s+"
+    + _JCL_OPERANDS
+    + r"|(?:EXEC|PROC|INCLUDE)\s+[A-Z@#$][A-Z0-9@#$]{0,7}\s*$"
+    r"|IF\b.*\bTHEN\s*$"
+    r"|(?:JOB|EXEC|DD|PROC|PEND|ENDIF|ELSE|CNTL|ENDCNTL|OUTPUT)\s*$"
+    r")"
+    r"|^\s*[A-Z][A-Z0-9]{2,8}=\S"
+    r"|^\s*//",
+)
 _BANNER = re.compile(r"^[\s*=\-#+/_.]*$")
 _JCL_BOX_END = re.compile(r"\s*\*+/*\s*$")
 
@@ -71,6 +89,8 @@ def _comment(line: str, language: str) -> str | None:
     """The text of a comment line, '' for a blank comment, None for code."""
     if language == "jcl":
         if line.startswith("//*"):
+            if _COMMENTED_JCL.match(line[3:72]):
+                return ""  # a statement commented out, not prose
             # a boxed comment closes each line with ``*//``: not text
             return _JCL_BOX_END.sub("", line[3:72]).strip()
         return None
