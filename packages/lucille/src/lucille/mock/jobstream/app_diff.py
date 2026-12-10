@@ -622,11 +622,30 @@ def _run_both(run: _Run) -> None:
     if steps and "ran" not in steps:
         result.problem = _nothing_ran(steps, result.gaps)
         return
-    programs = {Path(name).stem.upper() for name in result.changed_files}
+    programs = _changed_programs(result.changed_files)
+    if programs is None:
+        return  # a copybook or other member changed: any program may use it
     changed = _step_statuses(recorded, programs) + _step_statuses(compared, programs)
     if changed and "ran" not in changed:
         # an IEFBR14 or SORT step ran, but none running the change did
         result.problem = _changed_never_ran(sorted(programs), changed, result.gaps)
+
+
+#: Suffixes of a program's own source: its stem is the program a step runs.
+_PROGRAM_SUFFIXES = frozenset({".cbl", ".cob", ".cobol", ".pli", ".pl1", ".asm"})
+
+
+def _changed_programs(changed_files: list[str]) -> set[str] | None:
+    """The programs the change edits, by source file stem; None when a
+    changed file is no program source (a copybook reaches programs of
+    other names, which this cannot tell)."""
+    programs: set[str] = set()
+    for name in changed_files:
+        path = Path(name)
+        if path.suffix.lower() not in _PROGRAM_SUFFIXES:
+            return None
+        programs.add(path.stem.upper())
+    return programs
 
 
 def _step_statuses(

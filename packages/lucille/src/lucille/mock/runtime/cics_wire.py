@@ -244,6 +244,9 @@ class CicsTask(WireTask):
     # -- commands ------------------------------------------------------------
 
     def _execute(self, command: _Command) -> int:
+        # RESP2 is each command's own: one answered here without the session
+        # (INQUIRE PROGRAM, an unknown one) must not report the last one's
+        self.session.last_resp2 = 0
         verb = command.verb
         if self._ended_by is not None or verb in _ENDING:
             return self._end(command)
@@ -302,7 +305,7 @@ class CicsTask(WireTask):
             "MAP": command.name("MAP"),
             "MAPSET": command.name("MAPSET") or command.name("MAP"),
         }
-        for flag in ("ERASE", "DATAONLY", "MAPONLY"):
+        for flag in ("ERASE", "DATAONLY", "MAPONLY", "FRSET"):
             if command.has(flag):
                 args[flag] = "1"
         if "FROM" in command.data:

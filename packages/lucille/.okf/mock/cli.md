@@ -3108,3 +3108,5 @@ Second 2026-12-09 install/CLI bug hunt:
 - `app init`: a control member's file skips empty namesakes, prefers a ctl/cntl/parm folder or
   suffix at a tie, and names a remaining tie in the notes.
 - `setup --check` shows the toolchain choice as `[ USE]`, not `[  OK]`.
+
+CodeRabbit on PR 142 (2026-12-09): `lu mock app` picks a control member by the folders below the application root only (`_control_like(path, root)`). `app diff` checks that a changed program ran only when every changed file is a program source (`_changed_programs`; a copybook may reach any program). In a job, generation 0 of a GDG kept when (+1) is written keeps its layout (`gdg_previous_layout`), so a utility reading `(0)` gets its records framed; when there was none or it could not be read, a `(0)` read says so (`previous_generation_gap`) instead of reading the new generation.

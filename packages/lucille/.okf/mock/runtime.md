@@ -1422,3 +1422,5 @@ INSERT's VALUES list.
   as RESP2 and the splice moves it to EIBRESP2 and the RESP2 item.
 - Container, channel and TS queue names are still upper-cased: whether
   CICS folds case was not confirmed.
+
+CodeRabbit on PR 142 (2026-12-09): USE REAL SQL LIKE is matched by a linear wildcard matcher (`_like_tokens`/`_like_match`), not a regex (exponential on many `%`). A LIKE pattern from a fixed-length host variable keeps its trailing blanks, as in Db2 (`like_pattern_vars`; the splice sends it untrimmed). A CICS task resets RESP2 before each command; SEND MAP FRSET reaches the session; a space attribute byte (DFHBMUNP) unprotects.

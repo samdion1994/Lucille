@@ -133,8 +133,10 @@ def _rdw_records(data: bytes) -> list[bytes] | None:
 def variable_records(data: bytes, max_length: int | None) -> list[bytes]:
     """The records of a variable-length (VB) file a user supplied: RDW
     records (a VB dataset downloaded with its RDWs, what SAVE FILE writes),
-    else one record per line when the data has line ends, else fixed
-    records of the longest record length."""
+    else one record per line when the data has line ends and every line
+    fits the longest record, else fixed records of the longest record
+    length: a line longer than any record says the LF bytes are data (a
+    binary field), not record ends."""
     if not data:
         return []
     rdw = _rdw_records(data)
@@ -144,7 +146,8 @@ def variable_records(data: bytes, max_length: int | None) -> list[bytes]:
         lines = data.replace(b"\r\n", b"\n").split(b"\n")
         if lines and lines[-1] == b"":
             lines.pop()
-        return lines
+        if not max_length or all(len(line) <= max_length for line in lines):
+            return lines
     size = max_length or len(data)
     return [data[i : i + size] for i in range(0, len(data), size)]
 

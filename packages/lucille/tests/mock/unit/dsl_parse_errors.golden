@@ -5899,7 +5899,7 @@ bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	16:period	error line 16: PERF
 bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	17:delete	ok
 bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	17:duplicate	ok
 bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	17:swap	error line 18: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
-bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	17:period	error line 17: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	17:period	error line 17: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
 bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	18:delete	error line 18: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
 bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	18:duplicate	ok
 bug_hunt_1209b/08-sql-like-case-insensitive/S4.cut	18:swap	error line 18: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them

@@ -241,6 +241,7 @@ class _Splice:
     sqlerrd: bool = False
     sqlwarn: tuple[str, ...] = ()
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
+    real_cursor_likes: dict[str, frozenset[str]] | None = None
     open_rewinds: dict[int, list[str]] = dataclasses.field(default_factory=dict)
     # Pass 1: which sites get a splice, and how ("mock", "exec", "trap").
     kinds: dict[int, tuple[BoundarySite, str]] = dataclasses.field(default_factory=dict)
@@ -278,12 +279,16 @@ class _Splice:
         if any(d.real_sql for case in self.suite.test_cases for d in case.mocks):
             from lucille.mock.runtime.db2_sqlite import (
                 declared_cursors,
+                like_pattern_vars,
                 translate_db2_sql,
             )
 
+            declared = declared_cursors(lines)
             self.real_cursors = {
-                name: translate_db2_sql(text).in_vars
-                for name, text in declared_cursors(lines).items()
+                name: translate_db2_sql(text).in_vars for name, text in declared.items()
+            }
+            self.real_cursor_likes = {
+                name: like_pattern_vars(text) for name, text in declared.items()
             }
         # Baselines: a mocked `OPEN cursor` also records the cursor's
         # DECLARE host variables (splicer.behaviour).
@@ -462,6 +467,7 @@ class _Splice:
             sqlerrd=self.sqlerrd,
             real_cursors=self.real_cursors,
             sqlwarn=self.sqlwarn,
+            real_cursor_likes=self.real_cursor_likes,
         )
 
     def splice_sites(self, cics_terminators: dict[int, TerminatorPlan]) -> None:

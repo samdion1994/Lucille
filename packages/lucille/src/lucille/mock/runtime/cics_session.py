@@ -231,9 +231,9 @@ def _modified_tag(attributes: Sequence[str], attribute_byte: str | None) -> bool
 
 def _protected(attributes: Sequence[str], attribute_byte: str | None) -> bool:
     """Whether a field is protected: the attribute byte the program set
-    (bit X'20'; LOW-VALUES keeps the map's), else PROT / ASKIP or no
-    ATTRB in the map."""
-    if attribute_byte and attribute_byte.strip("\x00 "):
+    (bit X'20'; LOW-VALUES keeps the map's, a space is DFHBMUNP, the
+    unprotect value), else PROT / ASKIP or no ATTRB in the map."""
+    if attribute_byte and attribute_byte.strip("\x00"):
         try:
             return bool(attribute_byte.encode("cp037")[0] & 0x20)
         except UnicodeEncodeError:

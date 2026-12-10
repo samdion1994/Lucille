@@ -631,7 +631,13 @@ def _end_reply_condition(
         # each function returns one row first: a GN loop over roots with a
         # GNP loop over children runs GN, GNP (rows), then GNP's GE and GN's
         # GB; the n-th function first called ends after call n
-        first = min(order.index(lit.strip('"')) + 1 for lit in literals)
+        # A site-local tally (`UT-SITE-TALLY`) counts only this site's own
+        # calls: its first call returns the row, the next one ends.
+        first = (
+            1
+            if tally.upper() == "UT-SITE-TALLY"
+            else min(order.index(lit.strip('"')) + 1 for lit in literals)
+        )
         condition = f"{tally} > {first} AND {condition}"
     return condition
 

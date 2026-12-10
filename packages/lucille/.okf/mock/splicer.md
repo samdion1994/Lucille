@@ -2141,3 +2141,5 @@ storage and cannot be re-addressed) gets the data moved into the item.
 against the session) counts a pointer an EXEC CICS `SET(...)` fills, and
 tested against NULL, as the program's own, so `SET ADDRESS OF item TO ptr`
 keeps its meaning. RESP2 comes from the session (`_response_lines`).
+
+CodeRabbit on PR 142 (2026-12-09): `broker_dispatch_lines(untrimmed=...)` sends the named text fields with their trailing blanks (LIKE patterns, from the statement or the cursor's DECLARE: `real_cursor_likes`). `variable_records` splits by line only when every line fits the longest record (a longer line means the LF bytes are data).

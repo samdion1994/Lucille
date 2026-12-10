@@ -482,6 +482,23 @@ def _normalize_var_name(name: str) -> str:
     return name.strip().lstrip(":").upper()
 
 
+_LIKE_HOST_RE = re.compile(r"\bLIKE\s+(?=:)", re.IGNORECASE)
+
+
+def like_pattern_vars(sql_text: str) -> frozenset[str]:
+    """The host variables *sql_text* uses as a LIKE pattern. Db2 keeps a
+    fixed-length pattern variable's trailing blanks (``LIKE :WS-NAME``
+    with ``PIC X(10)`` holding ``a%`` wants a value ending in eight
+    blanks), so the splice sends these untrimmed."""
+    masked = _STRING_LIT_RE.sub("''", sql_text)
+    names: set[str] = set()
+    for like in _LIKE_HOST_RE.finditer(masked):
+        host = _HOST_VAR_RE.match(masked, like.end())
+        if host is not None:
+            names.add(_normalize_var_name(host.group("var")))
+    return frozenset(names)
+
+
 def _parse_into_targets(into_clause: str) -> tuple[tuple[str, str | None], ...]:
     targets: list[tuple[str, str | None]] = []
     for match in _HOST_VAR_RE.finditer(into_clause):
@@ -807,18 +824,53 @@ def _db2_like(pattern: Any, value: Any, escape: Any = None) -> int | None:
     esc = str(escape) if escape is not None else None
     if esc is not None and len(esc) != 1:
         raise sqlite3.OperationalError("ESCAPE expression must be a single character")
-    parts: list[str] = []
-    chars = iter(str(pattern))
+    return 1 if _like_match(_like_tokens(str(pattern), esc), str(value)) else 0
+
+
+_ANY_ONE = object()
+_ANY_RUN = object()
+
+
+def _like_tokens(pattern: str, esc: str | None) -> list[object]:
+    """*pattern* as tokens: a character to match, ``_ANY_ONE`` or
+    ``_ANY_RUN``; the escape character makes the next one literal."""
+    tokens: list[object] = []
+    chars = iter(pattern)
     for char in chars:
         if esc is not None and char == esc:
-            parts.append(re.escape(next(chars, "")))
+            tokens.append(next(chars, ""))
         elif char == "%":
-            parts.append(".*")
+            if not tokens or tokens[-1] is not _ANY_RUN:
+                tokens.append(_ANY_RUN)
         elif char == "_":
-            parts.append(".")
+            tokens.append(_ANY_ONE)
         else:
-            parts.append(re.escape(char))
-    return 1 if re.fullmatch("".join(parts), str(value), re.DOTALL) else 0
+            tokens.append(char)
+    return tokens
+
+
+def _like_match(tokens: list[object], value: str) -> bool:
+    """Wildcard match in O(len(tokens) * len(value)) at worst: on a mismatch
+    only the last ``%`` is retried, one character further (no regex
+    backtracking, which is exponential in the number of ``%``)."""
+    t = v = 0
+    star_t = star_v = -1
+    while v < len(value):
+        token = tokens[t] if t < len(tokens) else None
+        if token is _ANY_RUN:
+            star_t, star_v = t, v
+            t += 1
+        elif token is not None and (token is _ANY_ONE or token == value[v]):
+            t += 1
+            v += 1
+        elif star_t >= 0:
+            star_v += 1
+            t, v = star_t + 1, star_v
+        else:
+            return False
+    while t < len(tokens) and tokens[t] is _ANY_RUN:
+        t += 1
+    return t == len(tokens)
 
 
 def _sqlite_default(col: DdlColumn, col_type: str) -> str:

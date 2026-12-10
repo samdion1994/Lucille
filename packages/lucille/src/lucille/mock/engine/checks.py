@@ -1878,6 +1878,12 @@ def _sort_file_staged(suite: MockTestSuite, file: str) -> bool:
     )
 
 
+#: The mocks (category values) that keep a SORT's SD from running for real.
+_SORT_FILE_CATEGORIES = frozenset(
+    {"SORT", "MERGE", "RELEASE", "RETURN", "OPEN", "CLOSE", "READ", "WRITE"}
+)
+
+
 def _sort_statements(
     units: list[tuple[str | None, Any, MockSurface]],
 ) -> list[tuple[str, set[str], set[str]]]:
@@ -1939,7 +1945,12 @@ def _add_real_sorts(
     sorts = _sort_statements(units)
     for case in suite.test_cases if sorts else ():
         real = {r.file for r in case.real_files}
-        mocked = {str(d.file_key).upper() for d in case.mocks if d.file_key}
+        # file-operation mocks only: `CALL "SORT-FILE"` names no SD
+        mocked = {
+            str(d.file_key).upper()
+            for d in case.mocks
+            if d.file_key and d.category.value in _SORT_FILE_CATEGORIES
+        }
         for sd, files, records in sorts:
             missing = sorted(files - real)
             if sd in real:

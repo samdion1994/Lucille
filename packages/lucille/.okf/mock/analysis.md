@@ -713,3 +713,5 @@ an SD takes no FROM data and no EXPECT / SAVE FILE.
 by the screens session, a pointer that an EXEC CICS `SET(ptr)` fills (and
 the program otherwise only tests, `IF ptr = NULL`) is the program's own,
 so a `SET ADDRESS OF <item> TO ptr` rebinds instead of being redirected.
+
+CodeRabbit on PR 142 (2026-12-09): `pure_sort_keys` holds an SD only when every SORT on it is pure-procedure; one with USING / GIVING keeps its RELEASE / RETURN mocks.

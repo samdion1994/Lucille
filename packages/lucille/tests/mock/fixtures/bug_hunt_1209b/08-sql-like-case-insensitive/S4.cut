@@ -14,7 +14,7 @@ TESTCASE "like literal"
     EXPECT WS-CNT TO BE 1
 TESTCASE "like host var padded"
     PERFORM LIKEHV
-    EXPECT WS-CNT TO BE 1
+    EXPECT WS-CNT TO BE 0
 TESTCASE "reopen with new host value"
     PERFORM REOPEN
     EXPECT WS-ID TO BE "0002"

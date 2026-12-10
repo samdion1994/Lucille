@@ -2202,3 +2202,5 @@ CodeRabbit on PR 140 (2026-12-09): Generated INVALID KEY routes skip a READ whos
   `function`: `config._dli_orders` -> `ProgramContext.dli_orders`;
   `ims.dli_call_names` reads a call in CBLTDLI's order through them and
   `dli_arg_position` names the CAPTURE / `UT-PASSED-ARG-n` positions.
+
+CodeRabbit on PR 142 (2026-12-09): A DL/I end reply on a site-local tally (`UT-SITE-TALLY`) ends after the site's own first call (`> 1`). Recordable result stubs list every arithmetic receiver (all GIVING or all targets) and skip a qualified receiver (`CNT OF A`), whose unqualified EXPECT would name no one item.

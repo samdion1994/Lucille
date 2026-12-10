@@ -345,6 +345,8 @@ class _SiteDispatch:
     #: Cursor name -> the (host variable, indicator) pairs of its DECLARE,
     #: for the cursors a `USE REAL SQL` case opens.
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
+    #: Cursor name -> the host variables its DECLARE uses as LIKE patterns.
+    real_cursor_likes: dict[str, frozenset[str]] | None = None
 
     def _matches(self, case_id: str, mocks: Any) -> list[MockDirective]:
         site = self.site
@@ -407,6 +409,7 @@ class _SiteDispatch:
         and SQLERRD(3) go to the SQLCA fields the program has."""
         from lucille.mock.runtime.db2_sqlite import (
             expand_host_structures,
+            like_pattern_vars,
             real_sql_text,
             translate_db2_sql,
         )
@@ -420,8 +423,12 @@ class _SiteDispatch:
             )
         translated = translate_db2_sql(raw_sql)
         in_vars = translated.in_vars
+        likes = like_pattern_vars(raw_sql)
         if translated.kind == "OPEN":
             in_vars = (self.real_cursors or {}).get(translated.cursor_name or "", ())
+            likes = (self.real_cursor_likes or {}).get(
+                translated.cursor_name or "", frozenset()
+            )
         if translated.kind == "DECLARE":
             in_vars = ()  # read at the OPEN, not here
         in_fields = [name for pair in in_vars for name in pair if name]
@@ -446,6 +453,7 @@ class _SiteDispatch:
             no_answer_status="-901",
             varchars=self.layout.varchars if self.layout else None,
             shapes=self.layout.shapes if self.layout else None,
+            untrimmed=likes,
         )
         return _in_branch([line.lstrip() for line in dispatched])
 
@@ -837,6 +845,7 @@ def build_site_dispatch(
     sqlerrd: bool = False,
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None,
     sqlwarn: tuple[str, ...] = (),
+    real_cursor_likes: dict[str, frozenset[str]] | None = None,
 ) -> list[str]:
     """EVALUATE block replacing one mocked boundary statement.
 
@@ -972,6 +981,7 @@ def build_site_dispatch(
         sqlerrd=sqlerrd,
         real_cursors=real_cursors,
         sqlwarn=sqlwarn,
+        real_cursor_likes=real_cursor_likes,
     )
     lines = []
     if lifted_clauses:

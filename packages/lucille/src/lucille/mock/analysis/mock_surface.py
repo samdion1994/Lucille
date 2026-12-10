@@ -1142,10 +1142,14 @@ def analyze(program: CobolProgram) -> MockSurface:
 
 def _pure_sort_keys(program: CobolProgram, procedure: Any) -> frozenset[str]:
     """`MockSurface.pure_sort_keys`."""
+    every = [s for s in procedure.find_all_by_type("SortStatement") if s.file_name]
+    # an SD counts only when every SORT on it is pure-procedure: one with
+    # USING / GIVING still needs its RELEASE / RETURN mocks
+    mixed = {str(s.file_name).upper() for s in every if not _is_pure_procedure_sort(s)}
     sorts = [
         s
-        for s in procedure.find_all_by_type("SortStatement")
-        if _is_pure_procedure_sort(s) and s.file_name
+        for s in every
+        if _is_pure_procedure_sort(s) and str(s.file_name).upper() not in mixed
     ]
     if not sorts:
         return frozenset()

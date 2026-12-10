@@ -1024,7 +1024,7 @@ def _member_file(
     depth = min(len(path.relative_to(root).parts) for path in found)
     nearest = [path for path in found if len(path.relative_to(root).parts) == depth]
     if len(nearest) > 1:
-        nearest = [p for p in nearest if _control_like(p)] or nearest
+        nearest = [p for p in nearest if _control_like(p, root)] or nearest
     if len(nearest) == 1:
         return nearest[0]
     if notes is not None:
@@ -1043,8 +1043,14 @@ _CONTROL_WORDS = frozenset(
 )  # fmt: skip
 
 
-def _control_like(path: Path) -> bool:
-    words = {part.lower() for part in path.parent.parts}
+def _control_like(path: Path, root: Path) -> bool:
+    """Whether *path* sits in a control-statement folder below *root* (the
+    folders above the application do not count) or has such a suffix."""
+    try:
+        folders = path.parent.relative_to(root).parts
+    except ValueError:
+        folders = ()
+    words = {part.lower() for part in folders}
     return bool(words & _CONTROL_WORDS) or path.suffix.lower().lstrip(".") in (
         _CONTROL_WORDS
     )

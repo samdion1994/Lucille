@@ -45,14 +45,24 @@ def _working_storage(program: Any) -> set[str]:
     return names
 
 
+_QUALIFIED = re.compile(r"\s(?:OF|IN)\s", re.IGNORECASE)
+
+
 def _written(statement: Any) -> list[str]:
     """The items *statement* stores a result in: an arithmetic target or
     GIVING, a COMPUTE target, a MOVE of a literal (a flag, a code)."""
     kind = type(statement).__name__
     if kind in ("AddStatement", "SubtractStatement", "MultiplyStatement",
                 "DivideStatement"):  # fmt: skip
-        out = [getattr(statement, "giving", None) or getattr(statement, "target", None)]
-        return [str(n) for n in out if n]
+        # every receiver: the GIVING ones when there are any, else each
+        # TO/FROM/BY/INTO target (`ADD 1 TO WS-A WS-B` stores in both)
+        givings = list(getattr(statement, "givings", None) or [])
+        if not givings and getattr(statement, "giving", None):
+            givings = [statement.giving]
+        targets = list(getattr(statement, "targets", None) or [])
+        if not targets and getattr(statement, "target", None):
+            targets = [statement.target]
+        return [str(n) for n in (givings or targets) if n]
     if kind == "ComputeStatement":
         return [str(t) for t in getattr(statement, "targets", []) or []]
     if kind == "MoveStatement":
@@ -79,6 +89,10 @@ def state_stub_lines(context: ProgramContext | None, rendered: set[str]) -> list
                 name = raw.split()[0].upper()
                 if "(" in raw:
                     continue  # subscripted or reference-modified
+                if _QUALIFIED.search(raw):
+                    # `CNT OF A`: an unqualified EXPECT would name no one
+                    # declaration (the recorded DISPLAY would not compile)
+                    continue
                 if _NAME.match(name) and name in storage and name not in seen:
                     seen.append(name)
     lines: list[str] = []

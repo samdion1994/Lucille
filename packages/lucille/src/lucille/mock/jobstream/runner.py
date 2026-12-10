@@ -267,6 +267,12 @@ class JobRun:
         #: at job start, so a later `(0)` still reads it (the new one is
         #: `(+1)` until the job ends).
         self.gdg_previous: dict[str, list[bytes]] = {}
+        #: The layout (line sequential, LRECL) that generation had then.
+        self.gdg_previous_layout: dict[str, tuple[bool | None, int | None]] = {}
+        #: GDG base -> why its job-start generation is not available (there
+        #: was none, or its records could not be read) once a step wrote
+        #: (+1): a later `(0)` read says so instead of reading the new one.
+        self.gdg_unavailable: dict[str, str] = {}
         self.rcs: dict[str, int | None] = {}
         #: Steps a condition bypassed: a COND test naming one is ignored.
         self.bypassed: set[str] = set()
@@ -575,6 +581,9 @@ class JobRun:
             if not dd.dataset:
                 return None, f"DD {ddname} names no dataset"
             key = self.base_of(dataset_key(dd.dataset))
+            gap = self.previous_generation_gap(dd.dataset, key)
+            if gap is not None:
+                return None, gap
             kept = self.previous_generation(
                 dd.dataset, key, record_length, bool(line_sequential)
             )
@@ -938,14 +947,19 @@ class JobRun:
             generation is None
             or generation <= 0
             or key in self.gdg_previous
-            or key in self.deleted
-            or not path.exists()
+            or key in self.gdg_unavailable
         ):
+            return
+        if key in self.deleted or not path.exists():
+            self.gdg_unavailable[key] = "the GDG had no generation when the job started"
             return
         try:
             self.gdg_previous[key] = self.records_of(key)
-        except UtilityGap:
+        except UtilityGap as gap:
             logger.debug("generation 0 of %s not kept", key, exc_info=True)
+            self.gdg_unavailable[key] = f"its records could not be kept ({gap})"
+            return
+        self.gdg_previous_layout[key] = (self.layouts.get(key), self.lrecls.get(key))
 
     def previous_generation(
         self, dataset: str, key: str, record_length: int | None, line_sequential: bool
@@ -957,11 +971,26 @@ class JobRun:
         records = self.gdg_previous.get(key)
         if generation is None or generation > 0 or records is None:
             return None
+        if not line_sequential and not record_length:
+            # the reader says nothing (a utility): the generation's own layout
+            kept_lines, kept_lrecl = self.gdg_previous_layout.get(key, (None, None))
+            line_sequential, record_length = bool(kept_lines), kept_lrecl
+            if kept_lines is None and kept_lrecl is None:
+                line_sequential = True  # framing unknown: keep record ends
         if line_sequential:
             return b"".join(r + b"\n" for r in records)
         if record_length:
             return b"".join(r[:record_length].ljust(record_length) for r in records)
         return b"".join(records)
+
+    def previous_generation_gap(self, dataset: str, key: str) -> str | None:
+        """Why the job-start generation *dataset* names cannot be read, or
+        None: a step wrote (+1) and generation 0 was absent or unreadable."""
+        generation = gdg_generation(dataset)
+        if generation is None or generation > 0 or key in self.gdg_previous:
+            return None
+        why = self.gdg_unavailable.get(key)
+        return f"{dataset}: {why}" if why else None
 
     def _record_output_metadata(
         self,
