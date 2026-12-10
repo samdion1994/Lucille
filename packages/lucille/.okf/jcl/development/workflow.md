@@ -199,3 +199,5 @@ CodeRabbit on PR 142 (2026-12-09): `tests/jcl/unit/test_bug_hunt_1209b_review.py
 CodeRabbit on PR 142 (2026-12-09): test_public_api pins `is_system_symbol_name`.
 
 CodeRabbit round 3 on PR 142 (2026-12-10): tests/jcl/unit/test_bug_hunt_1209b_review.py covers the round-3 lineage and ADRDSSU points.
+
+CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the failure-only generation cleanup case.

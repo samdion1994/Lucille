@@ -490,3 +490,5 @@ result. Directories keep their listing stamp. `stamp_holds` compares a stored st
 CodeRabbit on PR 142 (2026-12-09): `_facts_cache.stamp` never opens a path that is no regular file or directory (a FIFO would block); such a path gets a fresh stamp each time, so no stored stamp holds.
 
 CodeRabbit round 3 on PR 142 (2026-12-10): A special-file stamp (`-1, n`) never holds, in any process.
+
+CodeRabbit round 4 on PR 142 (2026-12-10): The content digest is read in 1 MiB chunks: a huge file never costs its size in memory.

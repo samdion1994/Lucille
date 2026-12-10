@@ -214,3 +214,9 @@ def test_a_special_file_stamp_never_holds(tmp_path: Path) -> None:
         fifo = tmp_path / "P"
         os.mkfifo(fifo)
         assert not stamp_holds(str(fifo), [-1, 0])
+
+
+def test_a_range_lists_its_rounded_low_end() -> None:
+    """`VALUE 0.001 THRU 0.029` on PIC V99 holds 0.01 and 0.02."""
+    values = expand_condition_values(["0.001", "THROUGH:0.029"], scale=2)
+    assert {"0.01", "0.02"} <= set(values)

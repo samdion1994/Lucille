@@ -967,8 +967,8 @@ def _add_generation_delete_edges(
     other generations are not ordered against it."""
     for lineage in datasets.values():
         for use in lineage.readers:
-            if not use.deletes_generation:
-                continue
+            if not use.deletes_generation or use.failure_only:
+                continue  # failure cleanup: not part of the normal run
             name = use.dataset.strip().upper()
             ref = gdg_reference(name)
             if ref is None or ref.generation[:1] in "+-0":
@@ -1153,11 +1153,14 @@ _SUBMIT_DEPTH = 16
 def _free_key(key: str, stream: JobStream) -> str:
     """*key*, or ``KEY#2``, ``KEY#3``... for a second job of the same name
     in one submission (the first keeps the plain key)."""
-    taken = stream.submitted_by.keys() | stream.jobs.keys()
-    if key not in taken:
+
+    def taken(name: str) -> bool:
+        return name in stream.submitted_by or name in stream.jobs
+
+    if not taken(key):
         return key
     count = 2
-    while f"{key}#{count}" in taken:
+    while taken(f"{key}#{count}"):
         count += 1
     return f"{key}#{count}"
 

@@ -669,3 +669,5 @@ Second 2026-12-09 bug hunt follow-up: test_facts_cache and the public API snapsh
 CodeRabbit on PR 142 (2026-12-09): `tests/cobol/unit/test_bug_hunt_1209b_review.py` covers the review points on SQL comments, option cards, wide decimal ranges, FIFO stamps, function calls, headerless members, kept bytes, JSON numbers and masking.
 
 CodeRabbit round 3 on PR 142 (2026-12-10): tests/cobol/unit/test_bug_hunt_1209b_review.py adds the round-3 cases (hex selector, range bounds, special stamps, VARIABLE_BARE splice).
+
+CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the rounded-low-end case.

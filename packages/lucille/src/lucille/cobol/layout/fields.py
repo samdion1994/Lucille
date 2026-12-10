@@ -664,7 +664,9 @@ def _range_values(
             high = Decimal(end).quantize(quantum, rounding=ROUND_FLOOR)
         if high < low:
             return []
-        return [str(high), *_inner_decimals(low, high)]
+        # both rounded ends: the low one may differ from the written start
+        ends = [str(high)] if low == high else [str(high), str(low)]
+        return [*ends, *_inner_decimals(low, high)]
     if not end:
         return []
     # endpoints first: the ones a boundary test wants

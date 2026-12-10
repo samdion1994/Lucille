@@ -170,3 +170,5 @@ CodeRabbit on PR 142 (2026-12-09): `is_system_symbol_name` is exported, so the s
 CodeRabbit on PR 142 (2026-12-09): the generation-match copy of a generic delete's uses is typed per list (writers, readers), no behaviour change.
 
 CodeRabbit round 3 on PR 142 (2026-12-10): A generic delete matched through a generation name becomes a delete of that generation (`deletes_generation`, concrete name), ordered after its readers. Two submitted jobs of one name get `KEY`, `KEY#2`; jobs submitting jobs are followed 16 deep, then a warning.
+
+CodeRabbit round 4 on PR 142 (2026-12-10): A failure-only generation delete adds no ordering edge (no false cycle); duplicate submitted keys are checked by direct dictionary membership.

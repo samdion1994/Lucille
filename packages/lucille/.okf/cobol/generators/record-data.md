@@ -1128,3 +1128,5 @@ CodeRabbit on PR 140, fourth review (2026-12-09): A hex THRU range (`X'4141' THR
 CodeRabbit on PR 142 (2026-12-09): a decimal THRU range is quantized in a context wide enough for 31-digit fields. The record-type selector expands its level-88 values (`copybook._conditions` via `expand_condition_values`), so `1 THRU 3` gives 1, 2, 3.
 
 CodeRabbit round 3 on PR 142 (2026-12-10): A decimal THRU range rounds its low end up and its high end down to the field scale (no listed value outside the written bounds); a hex selector value keeps its bytes.
+
+CodeRabbit round 4 on PR 142 (2026-12-10): A decimal THRU range lists both rounded ends (the low one may differ from the written start).

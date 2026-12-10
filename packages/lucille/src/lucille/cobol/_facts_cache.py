@@ -136,8 +136,12 @@ def _content_stamp(path: str, info: os.stat_result) -> Stamp:
         found = _DIGESTS.get(key)
     if found is None:
         try:
+            hasher = hashlib.blake2b(digest_size=7)
             with open(path, "rb") as handle:
-                digest = hashlib.blake2b(handle.read(), digest_size=7).digest()
+                # in chunks: a huge file costs time, never its size in memory
+                while chunk := handle.read(1 << 20):
+                    hasher.update(chunk)
+            digest = hasher.digest()
         except OSError:
             return None
         found = int.from_bytes(digest, "big")

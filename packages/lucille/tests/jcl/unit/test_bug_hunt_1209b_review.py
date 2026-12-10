@@ -232,3 +232,24 @@ def test_a_proc_submitting_itself_again_stops(tmp_path: Path) -> None:
     stream = load_job_stream(root, "*.jcl", proc_base_path=str(root / "proc"))
     assert max(key.count(">") for key in stream.jobs) <= 16
     assert any("16 deep" in w for w in stream.warnings.values())
+
+
+def test_failure_only_generation_cleanup_makes_no_cycle(tmp_path: Path) -> None:
+    root = _write(
+        tmp_path / "j",
+        {
+            "D.jcl": (
+                "//D JOB 1\n//S1 EXEC PGM=W\n"
+                "//OUT DD DSN=PROD.HIST.G0001V00,DISP=(NEW,CATLG)\n"
+                "// IF (S1.RC > 4) THEN\n//S2 EXEC PGM=IDCAMS\n"
+                "//SYSPRINT DD SYSOUT=*\n//SYSIN DD *\n  DELETE PROD.HIST.G000%V00\n"
+                "/*\n// ENDIF\n"
+            ),
+            "R.jcl": (
+                "//R JOB 1\n//S EXEC PGM=R\n//IN DD DSN=PROD.HIST.G0001V00,DISP=SHR\n"
+            ),
+        },
+    )
+    report = load_job_stream(root).lineage()
+    assert not report.cycles
+    assert report.run_order.index("D.jcl") < report.run_order.index("R.jcl")
