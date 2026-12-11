@@ -17,6 +17,7 @@ import os
 import re
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Any
 
 from lucille.core import source_io as _source_io
@@ -1251,6 +1252,37 @@ def _accepts_exclude(resolve: Any) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _ExpandOptions:
+    """The settings one expansion hands, unchanged, to every nested member."""
+
+    path_resolver: PathResolver
+    context: ExpansionContext
+    preserve_locations: bool
+    included_copybooks: list[str]
+    validate_content: bool
+    validate_levels: bool
+    process_conditionals: bool
+    stats: ExpansionStatistics | None
+
+    def recurse(
+        self, source_code: str, source_file: str, **kwargs: Any
+    ) -> tuple[str, int, bool, list[LineOrigin]]:
+        return _expand_source_recursive(
+            source_code,
+            source_file,
+            self.path_resolver,
+            self.context,
+            self.preserve_locations,
+            self.included_copybooks,
+            self.validate_content,
+            self.validate_levels,
+            self.process_conditionals,
+            self.stats,
+            **kwargs,
+        )
+
+
 def _expand_source_recursive(
     source_code: str,
     source_file: str,
@@ -1328,68 +1360,14 @@ def _expand_source_recursive(
         source_code.count("\n") + 1,
         (source_file, 1),
     )
+    _check_can_enter(source_file, path_resolver, context)
 
-    # Check nesting depth
-    if context.current_depth > path_resolver.search_config.max_nesting_depth:
-        raise NestingDepthError(
-            context.current_depth, path_resolver.search_config.max_nesting_depth
-        )
-
-    # Check for circular reference
-    if context.stack_contains(source_file):
-        # Build dependency chain for error message
-        chain = context.expansion_stack + [source_file]
-        raise CircularReferenceError(chain)
-
-    # Normalize source for robust matching and expansion. We strip sequence
-    # areas and comments to ensure the lexer works consistently. Skipped when
-    # the caller (the copybook-content branch below) already did this, since
-    # re-running strip_sequence_area on already-stripped text would eat 6
-    # more real characters off the front of every line.
-    #
-    # `merged_from` collects, per normalized line, the physical line of
-    # *source_code* it started on -- the one step here that changes the line
-    # count, and so the one the source map cannot infer afterwards. The
-    # comment-blanking and sequence-area strips above it are line-preserving
-    # by construction (both blank in place), so nothing else has to be tracked.
-    merged_from: list[int] = []
-    if free_form is None:
-        free_form = context.source_format != "fixed" and not _looks_program_fixed(
-            source_code
-        )
-    if free_form:
-        # Free-form source has no sequence/indicator/identification columns
-        # to strip and no column-7 continuation records to merge; slicing
-        # it at column 7 (the previous unconditional path) cut the first
-        # six characters off every line. Its `*>` comments are skipped by
-        # the COPY scanner itself.
-        normalized_source = source_code
-        merged_from = list(range(1, source_code.count("\n") + 2))
-    elif already_stripped:
-        normalized_source = normalize_continuation_lines(
-            source_code, indicator_position=0, line_origins=merged_from
-        )
-    else:
-        source_no_comments = remove_comment_lines(
-            source_code, keep_debug_lines=context.debug_lines
-        )
-        source_stripped = strip_sequence_area(source_no_comments)
-        # We must merge continuation lines to find statements split across lines
-        normalized_source = normalize_continuation_lines(
-            source_stripped, indicator_position=0, line_origins=merged_from
-        )
-
-    # Extract COPY statements using the robust lexer on normalized source
-    lexer = CopyStatementLexer(
-        normalized_source, source_file, sql_include=True, line_origins=merged_from
+    normalized_source, merged_from, free_form = _normalize_for_copy_scan(
+        source_code, context, free_form, already_stripped
     )
-    copy_statements = lexer.tokenize_copy_statements()
-    # Surface COPY statements the lexer recognized but had to drop (missing
-    # terminating period, unterminated pseudo-text) — they are never expanded
-    # and used to vanish silently (audit 2026-07-07 H6a/H6c).
-    if stats is not None and lexer.warnings:
-        stats.warnings.extend(lexer.warnings)
-
+    copy_statements = _scan_copy_statements(
+        normalized_source, source_file, merged_from, stats
+    )
     # If no COPY statements, return source unchanged to preserve full fidelity.
     # is_normalized mirrors already_stripped here: if the caller already
     # stripped this content, it stays normalized even on this passthrough.
@@ -1401,8 +1379,16 @@ def _expand_source_recursive(
             source_origins,
         )
 
-    # Push current file onto stack
-
+    opts = _ExpandOptions(
+        path_resolver,
+        context,
+        preserve_locations,
+        included_copybooks,
+        validate_content,
+        validate_levels,
+        process_conditionals,
+        stats,
+    )
     context.stack_push(source_file)
     max_depth = context.current_depth
 
@@ -1418,374 +1404,41 @@ def _expand_source_recursive(
         (source_file, 1),
     )
     for statement in reversed(copy_statements):
-        # Find copybook file
-        try:
-            copybook_path = _resolve_member(
-                path_resolver, statement, context.expansion_stack
-            )
-        except CopybookNotFoundError as exc:
-            if statement.sql_include:
-                # EXEC SQL INCLUDE of a member the precompiler supplies
-                # (SQLCA, SQLDA) or one the shop keeps elsewhere: leave the
-                # statement as written -- the parser handles it as the EXEC
-                # SQL statement it is -- rather than failing the expansion.
-                # Only the precompiler's own members are expected to be
-                # missing; any other name (a DCLGEN, a shared COMMAREA) was
-                # left out silently before, and every analyzer then read a
-                # program without its declarations with nothing to say so.
-                if (
-                    stats is not None
-                    and statement.member_name.upper() not in PRECOMPILER_MEMBERS
-                ):
-                    stats.warnings.append(
-                        f"EXEC SQL INCLUDE {statement.member_name} was not "
-                        f"expanded: {exc}; the statement was left as written"
-                    )
-                continue
-            if context.skip_missing:
-                # One missing member must not cost every other one its
-                # expansion. The COPY stays as written; the parser then
-                # reports it as not expanded, like any unexpanded COPY.
-                if stats is not None:
-                    stats.warnings.append(f"{exc}; the COPY was left as written")
-                continue
-            raise
-
-        # A >>DEFINE above this COPY is in effect inside the member (IBM
-        # processes compiler directives and COPY in one sequential pass).
-        # The member's conditional compilation therefore depends on where
-        # the COPY sits, so those symbols are part of the cache key.
-        member_symbols: dict[str, str] | None = None
-        if process_conditionals:
-            member_symbols = context.defined_symbols
-            if define_log:
-                copy_line = expanded_source.count("\n", 0, statement.start_index)
-                if copy_line < len(origins):
-                    member_symbols = _symbols_at_line(define_log, origins[copy_line][1])
-
-        # Check if we have a cached expansion (without nested COPY processing)
-        # Note: We can only use cache for the same file + same replacements
-        # (and, under conditional compilation, the same symbols).
-        full_cache_key = context.get_cache_key(
-            copybook_path, statement.replacing_clauses
+        copybook_path = _resolve_or_skip(path_resolver, statement, context, stats)
+        if copybook_path is None:
+            continue
+        member_symbols = _member_symbols(
+            opts, define_log, expanded_source, origins, statement
         )
-        if inherited_replacing:
-            # The member's text depends on the REPLACING it is nested under.
-            full_cache_key += "::under=" + "|".join(
-                context.get_cache_key("", clauses) for clauses in inherited_replacing
-            )
-        if statement.replacing_clauses and inherited_replacing and stats:
-            stats.warnings.append(
-                f"{source_file}: COPY {statement.member_name} REPLACING is "
-                "nested under another COPY ... REPLACING; IBM allows only one "
-                "REPLACING in a chain of nested COPY statements (both were "
-                "applied, the inner one first)"
-            )
-        if member_symbols is not None:
-            full_cache_key += "::" + repr(sorted(member_symbols.items()))
-
-        expanded_copybook = context.cache_get(full_cache_key)
-        if expanded_copybook is not None:
-            nested_depth = context.current_depth + 1
-            copybook_origins = context.cache_get_origins(
-                full_cache_key
-            ) or _identity_origins(copybook_path, expanded_copybook)
-            # A cache hit still inserts real content into the expansion
-            # (diamond dependency: same member COPYd multiple times) -- it
-            # must count toward total_bytes the same as a miss does, or
-            # max_total_size silently under-enforces (M14).
-            content_size = len(expanded_copybook.encode("utf-8"))
-            context.total_bytes += content_size
-            if stats:
-                stats.total_bytes_processed = context.total_bytes
-            if context.total_bytes > path_resolver.search_config.max_total_size:
-                raise TotalExpansionSizeExceededError(
-                    context.total_bytes, path_resolver.search_config.max_total_size
-                )
-        else:
-            # Read copybook content with encoding detection (or forced override).
-            # Lossy decodes are recorded in ExpansionStatistics.warnings so
-            # callers see when bytes were silently replaced with U+FFFD.
-            encoding_warnings: list[str] = stats.warnings if stats else []
-            copybook_content = _cached_read_file(
+        cache_key = _member_cache_key(
+            opts, copybook_path, statement, inherited_replacing, member_symbols
+        )
+        _warn_nested_replacing(opts, statement, inherited_replacing, source_file)
+        member = _cached_member(opts, cache_key, copybook_path)
+        if member is None:
+            member = _expand_member(
+                opts,
+                statement,
                 copybook_path,
-                encoding_override=path_resolver.search_config.encoding,
-                warnings=encoding_warnings,
-                encoding_errors=path_resolver.search_config.encoding_errors,
+                expanded_source,
+                member_symbols,
+                free_form,
+                inherited_replacing,
+                source_file,
             )
-
-            # Update total bytes and check limit. Measured on the raw file
-            # content (matching the on-disk size) before the strip below.
-            content_size = len(copybook_content.encode("utf-8"))
-            context.total_bytes += content_size
-            if stats:
-                stats.total_bytes_processed = context.total_bytes
-
-            if context.total_bytes > path_resolver.search_config.max_total_size:
-                raise TotalExpansionSizeExceededError(
-                    context.total_bytes, path_resolver.search_config.max_total_size
-                )
-
-            # Strip the sequence-number (columns 1-6) and identification
-            # (columns 73-80) areas, and blank comment lines, before anything
-            # below inspects or rewrites this content. REPLACING/>>IF/
-            # validation all operate on the program-text stream, which by
-            # definition excludes those administrative columns. Doing this
-            # *after* REPLACING (the previous order) let a length-changing
-            # REPLACING move the column-72 boundary relative to the
-            # original line: a shrinking replacement pulled identification
-            # text into the kept window, and a growing one silently
-            # truncated real code (including its terminating period).
-            raw_copybook_content = copybook_content
-            member_free_form = context.source_format != "fixed" and not (
-                _looks_fixed_format(copybook_content, default=not free_form)
-            )
-            if member_free_form and not free_form and stats is not None:
-                stats.warnings.append(
-                    f"Copybook {statement.member_name} was read as free-form although "
-                    f"the program that copies it is fixed-format: most of its "
-                    f"lines have no valid column-7 indicator. If it is fixed "
-                    f"format, pass --source-format fixed (lucille.toml: "
-                    f"source_format: fixed)"
-                )
-            if not member_free_form:
-                copybook_content = strip_sequence_area(
-                    remove_comment_lines(
-                        copybook_content, keep_debug_lines=context.debug_lines
-                    )
-                )
-            elif not free_form:
-                # A free-form member spliced into a fixed-format parent: the
-                # stripped shape (and the final 6-column re-pad) expect each
-                # line to begin with its indicator column, so give the
-                # member one -- otherwise its first character would land in
-                # column 7 and be read as the indicator.
-                copybook_content = "\n".join(
-                    (" " + line) if line.strip() else line
-                    for line in copybook_content.split("\n")
-                )
-
-            # Validate copybook content if requested
-            if validate_content:
-                warnings = validate_copybook_content(
-                    copybook_content,
-                    copybook_path,
-                    raw_content=raw_copybook_content,
-                    # The content validated here is the STRIPPED one: its
-                    # indicator sits at index 0, not 6. Validating with the
-                    # raw-source default made the continued-literal quote
-                    # discount never fire, so every copybook with a
-                    # continued literal drew a false "unbalanced quotes".
-                    indicator_position=None if member_free_form else 0,
-                )
-                if stats and warnings:
-                    stats.warnings.extend(warnings)
-
-            # Validate level number alignment if requested
-            if validate_levels:
-                # Get context before the COPY statement
-                statement_start = expanded_source.find(statement.original_text)
-                if statement_start != -1:
-                    pre_context = expanded_source[:statement_start]
-                    level_warnings = validate_level_numbers(
-                        pre_context, copybook_content, copybook_path
-                    )
-                    if stats and level_warnings:
-                        stats.warnings.extend(level_warnings)
-
-            # Process conditional compilation directives if requested
-            member_define_log: list[tuple[int, dict[str, str]]] | None = None
-            if process_conditionals:
-                member_define_log = []
-                copybook_content = _member_conditionals(
-                    copybook_content,
-                    (
-                        member_symbols
-                        if member_symbols is not None
-                        else context.defined_symbols
-                    ),
-                    copybook_path,
-                    context,
-                    stats,
-                    member_define_log,
-                )
-
-            # Track this copybook
-            if copybook_path not in included_copybooks:
-                included_copybooks.append(copybook_path)
-
-            # Apply the COPY's REPLACING, then the ones it is nested under
-            # (#116). copybook_content is already stripped (indicator at 0).
-            # An EXEC SQL INCLUDE is the precompiler's, not COPY's: no
-            # REPLACING reaches it (a DCLGEN's host variables must keep the
-            # names of their DB2 columns).
-            replacing_chain: list[list[ReplacingClause]] = (
-                []
-                if statement.sql_include
-                else [
-                    *(
-                        [statement.replacing_clauses]
-                        if statement.replacing_clauses
-                        else []
-                    ),
-                    *inherited_replacing,
-                ]
-            )
-            replaced_origins: list[LineOrigin] | None = None
-            if replacing_chain:
-                copybook_content, replaced_origins = _replace_member_text(
-                    copybook_content,
-                    replacing_chain,
-                    copybook_path,
-                    context,
-                    path_resolver,
-                    stats,
-                )
-
-            # Handle SUPPRESS clause (for listing control - we still include the content)
-            # SUPPRESS is mainly for compiler listing output, not actual code inclusion
-            # We note it in metadata but don't change the expansion behavior
-
-            # Recursively expand nested COPY statements
-            context.current_depth += 1
-            context.current_file = copybook_path
-
-            expanded_copybook, nested_depth, nested_normalized, copybook_origins = (
-                _expand_source_recursive(
-                    copybook_content,
-                    copybook_path,
-                    path_resolver,
-                    context,
-                    preserve_locations,
-                    included_copybooks,
-                    validate_content,
-                    validate_levels,
-                    process_conditionals,
-                    stats,
-                    already_stripped=True,
-                    # A free-form member under a fixed-format parent was
-                    # just given the stripped fixed shape above.
-                    free_form=member_free_form and free_form,
-                    define_log=member_define_log,
-                    initial_origins=replaced_origins,
-                    inherited_replacing=tuple(replacing_chain),
-                )
-            )
-
-            # copybook_content was already stripped above, so nested_normalized
-            # is always True here; this fixup is kept as a defensive no-op in
-            # case that invariant ever changes.
-            if not nested_normalized and not (member_free_form and free_form):
-                nested_no_comments = remove_comment_lines(
-                    expanded_copybook, keep_debug_lines=context.debug_lines
-                )
-                nested_stripped = strip_sequence_area(nested_no_comments)
-                nested_merged_from: list[int] = []
-                expanded_copybook = normalize_continuation_lines(
-                    nested_stripped,
-                    indicator_position=0,
-                    line_origins=nested_merged_from,
-                )
-                # This branch merges lines, so the origins from the recursion
-                # no longer line up one-to-one; re-index them through the merge.
-                copybook_origins = [
-                    (
-                        copybook_origins[n - 1]
-                        if 0 < n <= len(copybook_origins)
-                        else (copybook_path, n)
-                    )
-                    for n in nested_merged_from
-                ]
-
-            context.current_depth -= 1
-            context.current_file = source_file
-
             # Cache the fully expanded result using LRU-aware method
-            context.cache_put(full_cache_key, expanded_copybook, copybook_origins)
-
+            context.cache_put(cache_key, member[0], member[2])
+        expanded_copybook, nested_depth, copybook_origins = member
         max_depth = max(max_depth, nested_depth)
-
-        # `expanded_copybook` (fresh or cached) still carries the copybook's
-        # own trailing "\n" -- the terminator of its last real line, not a
-        # blank line of content. The splice below inserts it into a span
-        # that already ends in the COPY statement's own line terminator
-        # (`expanded_source[statement_end:]` starts right after the
-        # statement, keeping the newline that closed its line), so leaving
-        # both in doubles that boundary: one phantom blank physical line per
-        # COPY statement, compounding with nesting. It also over-counts
-        # `copybook_line_count` below by one, which pads the spliced-in
-        # origins to match -- so the fix has to happen before that count is
-        # taken, not just in the text splice. Stripping exactly one trailing
-        # newline here (never more, so a copybook with a genuine blank final
-        # line keeps it) lets `expanded_source[statement_end:]` supply the
-        # single boundary the un-expanded source already had.
-        if expanded_copybook.endswith("\n"):
-            expanded_copybook = expanded_copybook[:-1]
-
-        # Replace COPY statement with expanded content
-        # Find statement in source
-        # Replace COPY statement with expanded content
-        # We use strict index-based replacement from the lexer tokens
-        # Since we iterate in reverse, indices remain valid
-        statement_start = statement.start_index
-        statement_end = statement.end_index
-
-        # Splice the source map exactly as the text is spliced. The COPY
-        # statement occupies the lines [start_line, end_line] of the text as it
-        # stands now (a COPY with a REPLACING clause legally spans several);
-        # the copybook's own lines replace them. The first spliced line is
-        # credited to the *parent* only when the parent had real text before
-        # the COPY on that line (`COPY X.` on a line of its own, the normal
-        # case, credits it to the copybook). Text AFTER the COPY's period on
-        # its last line is moved onto a physical line of its own, in its own
-        # columns, credited to that parent line: appended to the copybook's
-        # last line it inherited the copybook's origin, so lint blamed the
-        # member for a parent item (#355, option (b)).
-        start_line = expanded_source.count("\n", 0, statement_start)
-        end_line = expanded_source.count("\n", 0, statement_end)
-        head_start = expanded_source.rfind("\n", 0, statement_start) + 1
-        head_has_text = bool(expanded_source[head_start:statement_start].strip())
-        tail_end = expanded_source.find("\n", statement_end)
-        if tail_end == -1:
-            tail_end = len(expanded_source)
-        tail_has_text = bool(expanded_source[statement_end:tail_end].strip())
-
-        copybook_line_count = expanded_copybook.count("\n") + 1
-        spliced = _fit_origins(
-            list(copybook_origins), copybook_line_count, (copybook_path, 1)
-        )
-        if head_has_text and start_line < len(origins):
-            spliced[0] = origins[start_line]
-        if tail_has_text and end_line < len(origins):
-            spliced.append(origins[end_line])
-            tail_column = statement_end - (
-                expanded_source.rfind("\n", 0, statement_end) + 1
-            )
-            expanded_copybook += "\n" + " " * tail_column
-        origins = origins[:start_line] + spliced + origins[end_line + 1 :]
-
-        # `COPY X.` on a line of its own: the blanks before it are the COPY
-        # statement's OWN indentation, not the copied text's. Splicing at
-        # `statement_start` would prepend them to the member's first line,
-        # which is that line's columns as its author wrote them -- so a `01`
-        # copied from a member that puts it in Area A lands in Area B, and a
-        # far-right `COPY` pushes the line past column 72, where
-        # `_fit_fixed_format_width` then squeezes its blanks out or wraps it
-        # onto an extra physical line (shifting every following line number).
-        # A member's lines are inserted as whole source records, in their own
-        # columns, so the splice starts at the beginning of the record. When
-        # the parent DOES have text before the COPY on that line, those
-        # characters are program text and must survive -- hence the guard.
-        text_start = statement_start if head_has_text else head_start
-
-        expanded_source = (
-            expanded_source[:text_start]
-            + expanded_copybook
-            + expanded_source[statement_end:]
+        expanded_source, origins = _splice_member(
+            expanded_source,
+            origins,
+            statement,
+            expanded_copybook,
+            copybook_origins,
+            copybook_path,
         )
 
-    # Pop current file from stack
-    # Pop current file from stack
     context.stack_pop()
 
     # Return normalized source (we don't pad here to avoid double-padding
@@ -1797,6 +1450,522 @@ def _expand_source_recursive(
         not free_form,
         _fit_origins(origins, expanded_source.count("\n") + 1, (source_file, 1)),
     )
+
+
+#: One expanded member: its text, the nesting depth reached, its line origins.
+_ExpandedMember = tuple[str, int, list[LineOrigin]]
+
+
+def _check_can_enter(
+    source_file: str, path_resolver: PathResolver, context: ExpansionContext
+) -> None:
+    """Refuse to expand *source_file* too deep, or inside its own expansion."""
+    max_nesting = path_resolver.search_config.max_nesting_depth
+    if context.current_depth > max_nesting:
+        raise NestingDepthError(context.current_depth, max_nesting)
+    if context.stack_contains(source_file):
+        raise CircularReferenceError(context.expansion_stack + [source_file])
+
+
+def _normalize_for_copy_scan(
+    source_code: str,
+    context: ExpansionContext,
+    free_form: bool | None,
+    already_stripped: bool,
+) -> tuple[str, list[int], bool]:
+    """Return the text the COPY scanner reads, its line origins, and the format.
+
+    Normalize source for robust matching and expansion. We strip sequence
+    areas and comments to ensure the lexer works consistently. Skipped when
+    the caller (the copybook-content branch) already did this, since
+    re-running strip_sequence_area on already-stripped text would eat 6
+    more real characters off the front of every line.
+
+    The returned ``merged_from`` holds, per normalized line, the physical
+    line of *source_code* it started on -- the one step here that changes
+    the line count, and so the one the source map cannot infer afterwards.
+    The comment-blanking and sequence-area strips are line-preserving by
+    construction (both blank in place), so nothing else has to be tracked.
+    """
+    merged_from: list[int] = []
+    if free_form is None:
+        free_form = context.source_format != "fixed" and not _looks_program_fixed(
+            source_code
+        )
+    if free_form:
+        # Free-form source has no sequence/indicator/identification columns
+        # to strip and no column-7 continuation records to merge; slicing
+        # it at column 7 (the previous unconditional path) cut the first
+        # six characters off every line. Its `*>` comments are skipped by
+        # the COPY scanner itself.
+        return source_code, list(range(1, source_code.count("\n") + 2)), True
+    if not already_stripped:
+        source_code = strip_sequence_area(
+            remove_comment_lines(source_code, keep_debug_lines=context.debug_lines)
+        )
+    # We must merge continuation lines to find statements split across lines
+    normalized_source = normalize_continuation_lines(
+        source_code, indicator_position=0, line_origins=merged_from
+    )
+    return normalized_source, merged_from, False
+
+
+def _scan_copy_statements(
+    normalized_source: str,
+    source_file: str,
+    merged_from: list[int],
+    stats: ExpansionStatistics | None,
+) -> list[Any]:
+    """The COPY statements of *normalized_source*, found by the COPY lexer."""
+    lexer = CopyStatementLexer(
+        normalized_source, source_file, sql_include=True, line_origins=merged_from
+    )
+    copy_statements = lexer.tokenize_copy_statements()
+    # Surface COPY statements the lexer recognized but had to drop (missing
+    # terminating period, unterminated pseudo-text) — they are never expanded
+    # and used to vanish silently (audit 2026-07-07 H6a/H6c).
+    if stats is not None and lexer.warnings:
+        stats.warnings.extend(lexer.warnings)
+    return copy_statements
+
+
+def _resolve_or_skip(
+    path_resolver: PathResolver,
+    statement: Any,
+    context: ExpansionContext,
+    stats: ExpansionStatistics | None,
+) -> str | None:
+    """The member's path, or None when a missing member is left as written."""
+    try:
+        return _resolve_member(path_resolver, statement, context.expansion_stack)
+    except CopybookNotFoundError as exc:
+        if statement.sql_include:
+            # EXEC SQL INCLUDE of a member the precompiler supplies
+            # (SQLCA, SQLDA) or one the shop keeps elsewhere: leave the
+            # statement as written -- the parser handles it as the EXEC
+            # SQL statement it is -- rather than failing the expansion.
+            # Only the precompiler's own members are expected to be
+            # missing; any other name (a DCLGEN, a shared COMMAREA) was
+            # left out silently before, and every analyzer then read a
+            # program without its declarations with nothing to say so.
+            if (
+                stats is not None
+                and statement.member_name.upper() not in PRECOMPILER_MEMBERS
+            ):
+                stats.warnings.append(
+                    f"EXEC SQL INCLUDE {statement.member_name} was not "
+                    f"expanded: {exc}; the statement was left as written"
+                )
+            return None
+        if context.skip_missing:
+            # One missing member must not cost every other one its
+            # expansion. The COPY stays as written; the parser then
+            # reports it as not expanded, like any unexpanded COPY.
+            if stats is not None:
+                stats.warnings.append(f"{exc}; the COPY was left as written")
+            return None
+        raise
+
+
+def _member_symbols(
+    opts: _ExpandOptions,
+    define_log: list[tuple[int, dict[str, str]]] | None,
+    expanded_source: str,
+    origins: list[LineOrigin],
+    statement: Any,
+) -> dict[str, str] | None:
+    """The conditional-compilation symbols in effect on the COPY's line.
+
+    A >>DEFINE above this COPY is in effect inside the member (IBM
+    processes compiler directives and COPY in one sequential pass).
+    The member's conditional compilation therefore depends on where
+    the COPY sits, so those symbols are part of the cache key.
+    """
+    if not opts.process_conditionals:
+        return None
+    member_symbols = opts.context.defined_symbols
+    if define_log:
+        copy_line = expanded_source.count("\n", 0, statement.start_index)
+        if copy_line < len(origins):
+            member_symbols = _symbols_at_line(define_log, origins[copy_line][1])
+    return member_symbols
+
+
+def _member_cache_key(
+    opts: _ExpandOptions,
+    copybook_path: str,
+    statement: Any,
+    inherited_replacing: tuple[list[ReplacingClause], ...],
+    member_symbols: dict[str, str] | None,
+) -> str:
+    """The cache key of one member's expansion.
+
+    We can only reuse an expansion for the same file + same replacements
+    (and, under conditional compilation, the same symbols).
+    """
+    context = opts.context
+    key = context.get_cache_key(copybook_path, statement.replacing_clauses)
+    if inherited_replacing:
+        # The member's text depends on the REPLACING it is nested under.
+        key += "::under=" + "|".join(
+            context.get_cache_key("", clauses) for clauses in inherited_replacing
+        )
+    if member_symbols is not None:
+        key += "::" + repr(sorted(member_symbols.items()))
+    return key
+
+
+def _warn_nested_replacing(
+    opts: _ExpandOptions,
+    statement: Any,
+    inherited_replacing: tuple[list[ReplacingClause], ...],
+    source_file: str,
+) -> None:
+    if statement.replacing_clauses and inherited_replacing and opts.stats:
+        opts.stats.warnings.append(
+            f"{source_file}: COPY {statement.member_name} REPLACING is "
+            "nested under another COPY ... REPLACING; IBM allows only one "
+            "REPLACING in a chain of nested COPY statements (both were "
+            "applied, the inner one first)"
+        )
+
+
+def _charge_bytes(opts: _ExpandOptions, content: str) -> None:
+    """Count *content* toward the expansion's total size, and enforce the limit."""
+    context = opts.context
+    context.total_bytes += len(content.encode("utf-8"))
+    if opts.stats:
+        opts.stats.total_bytes_processed = context.total_bytes
+    limit = opts.path_resolver.search_config.max_total_size
+    if context.total_bytes > limit:
+        raise TotalExpansionSizeExceededError(context.total_bytes, limit)
+
+
+def _cached_member(
+    opts: _ExpandOptions, cache_key: str, copybook_path: str
+) -> _ExpandedMember | None:
+    """The member's expansion from the cache, or None on a miss."""
+    expanded_copybook = opts.context.cache_get(cache_key)
+    if expanded_copybook is None:
+        return None
+    copybook_origins = opts.context.cache_get_origins(cache_key) or _identity_origins(
+        copybook_path, expanded_copybook
+    )
+    # A cache hit still inserts real content into the expansion
+    # (diamond dependency: same member COPYd multiple times) -- it
+    # must count toward total_bytes the same as a miss does, or
+    # max_total_size silently under-enforces (M14).
+    _charge_bytes(opts, expanded_copybook)
+    return expanded_copybook, opts.context.current_depth + 1, copybook_origins
+
+
+def _read_member(
+    opts: _ExpandOptions, statement: Any, copybook_path: str, free_form: bool
+) -> tuple[str, str, bool]:
+    """Read a member and give it the parent's stripped shape.
+
+    Returns (stripped content, raw content, whether the member is free-form).
+    """
+    context = opts.context
+    stats = opts.stats
+    config = opts.path_resolver.search_config
+    # Read copybook content with encoding detection (or forced override).
+    # Lossy decodes are recorded in ExpansionStatistics.warnings so
+    # callers see when bytes were silently replaced with U+FFFD.
+    raw_content = _cached_read_file(
+        copybook_path,
+        encoding_override=config.encoding,
+        warnings=stats.warnings if stats else [],
+        encoding_errors=config.encoding_errors,
+    )
+    # Measured on the raw file content (matching the on-disk size) before
+    # the strip below.
+    _charge_bytes(opts, raw_content)
+
+    # Strip the sequence-number (columns 1-6) and identification
+    # (columns 73-80) areas, and blank comment lines, before anything
+    # below inspects or rewrites this content. REPLACING/>>IF/
+    # validation all operate on the program-text stream, which by
+    # definition excludes those administrative columns. Doing this
+    # *after* REPLACING (the previous order) let a length-changing
+    # REPLACING move the column-72 boundary relative to the
+    # original line: a shrinking replacement pulled identification
+    # text into the kept window, and a growing one silently
+    # truncated real code (including its terminating period).
+    member_free_form = context.source_format != "fixed" and not (
+        _looks_fixed_format(raw_content, default=not free_form)
+    )
+    if member_free_form and not free_form and stats is not None:
+        stats.warnings.append(
+            f"Copybook {statement.member_name} was read as free-form although "
+            f"the program that copies it is fixed-format: most of its "
+            f"lines have no valid column-7 indicator. If it is fixed "
+            f"format, pass --source-format fixed (lucille.toml: "
+            f"source_format: fixed)"
+        )
+    content = raw_content
+    if not member_free_form:
+        content = strip_sequence_area(
+            remove_comment_lines(content, keep_debug_lines=context.debug_lines)
+        )
+    elif not free_form:
+        # A free-form member spliced into a fixed-format parent: the
+        # stripped shape (and the final 6-column re-pad) expect each
+        # line to begin with its indicator column, so give the
+        # member one -- otherwise its first character would land in
+        # column 7 and be read as the indicator.
+        content = "\n".join(
+            (" " + line) if line.strip() else line for line in content.split("\n")
+        )
+    return content, raw_content, member_free_form
+
+
+def _validate_member(
+    opts: _ExpandOptions,
+    copybook_path: str,
+    content: str,
+    raw_content: str,
+    member_free_form: bool,
+    statement: Any,
+    expanded_source: str,
+) -> None:
+    """Run the content and level-number checks the caller asked for."""
+    stats = opts.stats
+    if opts.validate_content:
+        warnings = validate_copybook_content(
+            content,
+            copybook_path,
+            raw_content=raw_content,
+            # The content validated here is the STRIPPED one: its
+            # indicator sits at index 0, not 6. Validating with the
+            # raw-source default made the continued-literal quote
+            # discount never fire, so every copybook with a
+            # continued literal drew a false "unbalanced quotes".
+            indicator_position=None if member_free_form else 0,
+        )
+        if stats and warnings:
+            stats.warnings.extend(warnings)
+    if opts.validate_levels:
+        # Get context before the COPY statement
+        statement_start = expanded_source.find(statement.original_text)
+        if statement_start != -1:
+            level_warnings = validate_level_numbers(
+                expanded_source[:statement_start], content, copybook_path
+            )
+            if stats and level_warnings:
+                stats.warnings.extend(level_warnings)
+
+
+def _replacing_chain(
+    statement: Any, inherited_replacing: tuple[list[ReplacingClause], ...]
+) -> list[list[ReplacingClause]]:
+    """The COPY's REPLACING, then the ones it is nested under (#116).
+
+    An EXEC SQL INCLUDE is the precompiler's, not COPY's: no REPLACING
+    reaches it (a DCLGEN's host variables must keep the names of their
+    DB2 columns).
+    """
+    if statement.sql_include:
+        return []
+    own = [statement.replacing_clauses] if statement.replacing_clauses else []
+    return [*own, *inherited_replacing]
+
+
+def _expand_member(
+    opts: _ExpandOptions,
+    statement: Any,
+    copybook_path: str,
+    expanded_source: str,
+    member_symbols: dict[str, str] | None,
+    free_form: bool,
+    inherited_replacing: tuple[list[ReplacingClause], ...],
+    source_file: str,
+) -> _ExpandedMember:
+    """Read, check, rewrite and recursively expand one member (a cache miss)."""
+    context = opts.context
+    content, raw_content, member_free_form = _read_member(
+        opts, statement, copybook_path, free_form
+    )
+    _validate_member(
+        opts,
+        copybook_path,
+        content,
+        raw_content,
+        member_free_form,
+        statement,
+        expanded_source,
+    )
+
+    # Process conditional compilation directives if requested
+    member_define_log: list[tuple[int, dict[str, str]]] | None = None
+    if opts.process_conditionals:
+        member_define_log = []
+        content = _member_conditionals(
+            content,
+            member_symbols if member_symbols is not None else context.defined_symbols,
+            copybook_path,
+            context,
+            opts.stats,
+            member_define_log,
+        )
+
+    if copybook_path not in opts.included_copybooks:
+        opts.included_copybooks.append(copybook_path)
+
+    # content is already stripped (indicator at 0).
+    replacing_chain = _replacing_chain(statement, inherited_replacing)
+    replaced_origins: list[LineOrigin] | None = None
+    if replacing_chain:
+        content, replaced_origins = _replace_member_text(
+            content,
+            replacing_chain,
+            copybook_path,
+            context,
+            opts.path_resolver,
+            opts.stats,
+        )
+
+    # A SUPPRESS clause only controls the compiler listing: the content is
+    # included all the same.
+    context.current_depth += 1
+    context.current_file = copybook_path
+    nested_free_form = member_free_form and free_form
+    expanded, nested_depth, nested_normalized, copybook_origins = opts.recurse(
+        content,
+        copybook_path,
+        already_stripped=True,
+        # A free-form member under a fixed-format parent was just given
+        # the stripped fixed shape above.
+        free_form=nested_free_form,
+        define_log=member_define_log,
+        initial_origins=replaced_origins,
+        inherited_replacing=tuple(replacing_chain),
+    )
+    # content was already stripped above, so nested_normalized is always
+    # True here; this fixup is kept as a defensive no-op in case that
+    # invariant ever changes.
+    if not nested_normalized and not nested_free_form:
+        expanded, copybook_origins = _renormalize_nested(
+            expanded, copybook_origins, copybook_path, context
+        )
+    context.current_depth -= 1
+    context.current_file = source_file
+    return expanded, nested_depth, copybook_origins
+
+
+def _renormalize_nested(
+    expanded: str,
+    copybook_origins: list[LineOrigin],
+    copybook_path: str,
+    context: ExpansionContext,
+) -> tuple[str, list[LineOrigin]]:
+    """Strip and merge a nested expansion that came back un-normalized."""
+    nested_merged_from: list[int] = []
+    expanded = normalize_continuation_lines(
+        strip_sequence_area(
+            remove_comment_lines(expanded, keep_debug_lines=context.debug_lines)
+        ),
+        indicator_position=0,
+        line_origins=nested_merged_from,
+    )
+    # This merges lines, so the origins from the recursion no longer line up
+    # one-to-one; re-index them through the merge.
+    return expanded, [
+        (
+            copybook_origins[n - 1]
+            if 0 < n <= len(copybook_origins)
+            else (copybook_path, n)
+        )
+        for n in nested_merged_from
+    ]
+
+
+def _splice_member(
+    expanded_source: str,
+    origins: list[LineOrigin],
+    statement: Any,
+    expanded_copybook: str,
+    copybook_origins: list[LineOrigin],
+    copybook_path: str,
+) -> tuple[str, list[LineOrigin]]:
+    """Put a member's expansion where its COPY statement stood, text and origins.
+
+    The caller goes through the COPY statements in reverse, so the lexer's
+    indices of the ones still to come stay valid.
+    """
+    # `expanded_copybook` (fresh or cached) still carries the copybook's
+    # own trailing "\n" -- the terminator of its last real line, not a
+    # blank line of content. The splice below inserts it into a span
+    # that already ends in the COPY statement's own line terminator
+    # (`expanded_source[statement_end:]` starts right after the
+    # statement, keeping the newline that closed its line), so leaving
+    # both in doubles that boundary: one phantom blank physical line per
+    # COPY statement, compounding with nesting. It also over-counts
+    # `copybook_line_count` below by one, which pads the spliced-in
+    # origins to match -- so the fix has to happen before that count is
+    # taken, not just in the text splice. Stripping exactly one trailing
+    # newline here (never more, so a copybook with a genuine blank final
+    # line keeps it) lets `expanded_source[statement_end:]` supply the
+    # single boundary the un-expanded source already had.
+    if expanded_copybook.endswith("\n"):
+        expanded_copybook = expanded_copybook[:-1]
+
+    statement_start = statement.start_index
+    statement_end = statement.end_index
+
+    # Splice the source map exactly as the text is spliced. The COPY
+    # statement occupies the lines [start_line, end_line] of the text as it
+    # stands now (a COPY with a REPLACING clause legally spans several);
+    # the copybook's own lines replace them. The first spliced line is
+    # credited to the *parent* only when the parent had real text before
+    # the COPY on that line (`COPY X.` on a line of its own, the normal
+    # case, credits it to the copybook). Text AFTER the COPY's period on
+    # its last line is moved onto a physical line of its own, in its own
+    # columns, credited to that parent line: appended to the copybook's
+    # last line it inherited the copybook's origin, so lint blamed the
+    # member for a parent item (#355, option (b)).
+    start_line = expanded_source.count("\n", 0, statement_start)
+    end_line = expanded_source.count("\n", 0, statement_end)
+    head_start = expanded_source.rfind("\n", 0, statement_start) + 1
+    head_has_text = bool(expanded_source[head_start:statement_start].strip())
+    tail_end = expanded_source.find("\n", statement_end)
+    if tail_end == -1:
+        tail_end = len(expanded_source)
+    tail_has_text = bool(expanded_source[statement_end:tail_end].strip())
+
+    copybook_line_count = expanded_copybook.count("\n") + 1
+    spliced = _fit_origins(
+        list(copybook_origins), copybook_line_count, (copybook_path, 1)
+    )
+    if head_has_text and start_line < len(origins):
+        spliced[0] = origins[start_line]
+    if tail_has_text and end_line < len(origins):
+        spliced.append(origins[end_line])
+        tail_column = statement_end - (
+            expanded_source.rfind("\n", 0, statement_end) + 1
+        )
+        expanded_copybook += "\n" + " " * tail_column
+    origins = origins[:start_line] + spliced + origins[end_line + 1 :]
+
+    # `COPY X.` on a line of its own: the blanks before it are the COPY
+    # statement's OWN indentation, not the copied text's. Splicing at
+    # `statement_start` would prepend them to the member's first line,
+    # which is that line's columns as its author wrote them -- so a `01`
+    # copied from a member that puts it in Area A lands in Area B, and a
+    # far-right `COPY` pushes the line past column 72, where
+    # `_fit_fixed_format_width` then squeezes its blanks out or wraps it
+    # onto an extra physical line (shifting every following line number).
+    # A member's lines are inserted as whole source records, in their own
+    # columns, so the splice starts at the beginning of the record. When
+    # the parent DOES have text before the COPY on that line, those
+    # characters are program text and must survive -- hence the guard.
+    text_start = statement_start if head_has_text else head_start
+
+    return (
+        expanded_source[:text_start]
+        + expanded_copybook
+        + expanded_source[statement_end:]
+    ), origins
 
 
 __all__ = [

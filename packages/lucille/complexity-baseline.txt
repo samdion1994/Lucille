@@ -159,7 +159,6 @@ src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._parse_sql_statemen
 src/lucille/cobol/models/sql_statements.py::_extract_tables_tokenized 19
 src/lucille/cobol/parser.py::CobolParser.parse_program 20
 src/lucille/cobol/parsers/divisions/base.py::BaseDivisionParser.parse 18
-src/lucille/cobol/parsers/divisions/data.py::DataDivisionParser._parse_section 38
 src/lucille/cobol/parsers/divisions/data.py::DataDivisionParser._skip_section 30
 src/lucille/cobol/parsers/divisions/data.py::DataDivisionParser.parse_division 13
 src/lucille/cobol/parsers/divisions/data_clauses.py::DataItemClauseParser._parse_report_clause 13
@@ -173,7 +172,6 @@ src/lucille/cobol/parsers/divisions/environment_select.py::SelectClauseParser.cr
 src/lucille/cobol/parsers/divisions/environment_select.py::SelectClauseParser.parse_select_statement 28
 src/lucille/cobol/parsers/divisions/identification.py::IdentificationDivisionParser._parse_clause_value 13
 src/lucille/cobol/parsers/divisions/procedure.py::ProcedureDivisionParser._parse_paragraph_statements 13
-src/lucille/cobol/parsers/divisions/procedure.py::ProcedureDivisionParser.parse_division 37
 src/lucille/cobol/parsers/divisions/procedure_boundaries.py::is_paragraph_or_section_start 17
 src/lucille/cobol/parsers/statements/_conditions.py::build_condition_expression 24
 src/lucille/cobol/parsers/statements/_utils.py::collect_exec_sql_text 13
@@ -218,7 +216,6 @@ src/lucille/cobol/parsers/statements/xml_json_parser.py::XmlJsonStatementParser.
 src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer._read_operand 19
 src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer.tokenize_copy_statements 23
 src/lucille/cobol/preprocess/copy_statement_parser.py::apply_replacing_clauses 21
-src/lucille/cobol/preprocess/copybook_expander.py::_expand_source_recursive 41
 src/lucille/cobol/preprocess/path_resolver.py::find_copybook_file 14
 src/lucille/defs/ddl.py::_lex 19
 src/lucille/mock/analysis/assertion_labels.py::scan_label_placement 20
