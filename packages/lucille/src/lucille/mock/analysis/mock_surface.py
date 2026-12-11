@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -675,17 +676,19 @@ def _file_op_keys(statement: Any, category: MockCategory) -> tuple[str, ...]:
     return (name.upper(),) if name else ()
 
 
-def _classify_statement(
-    statement: Any,
-    paragraph_name: str,
-    surface: MockSurface,
-    nested: bool,
-    in_boundary: bool = False,
-) -> None:
-    """Classify a single statement (top-level or nested) into `surface`."""
-    line = statement.location.line
+@dataclass
+class _Classifying:
+    """One statement being classified, and where its sites go."""
+
+    statement: Any
+    paragraph_name: str
+    surface: MockSurface
+    nested: bool
+    in_boundary: bool
+    line: int
 
     def add_site(
+        self,
         category: MockCategory | None,
         label: str,
         keys: tuple[str, ...] = (),
@@ -698,327 +701,390 @@ def _classify_statement(
             label=label,
             keys=keys,
             match_text=match_text,
-            paragraph_name=paragraph_name,
-            line=line,
-            nested=nested,
-            statement=statement,
+            paragraph_name=self.paragraph_name,
+            line=self.line,
+            nested=self.nested,
+            statement=self.statement,
             is_mq=is_mq,
-            nested_in_boundary=in_boundary,
+            nested_in_boundary=self.in_boundary,
         )
-        (surface.boundary_sites if into is None else into).append(site)
+        (self.surface.boundary_sites if into is None else into).append(site)
         return site
 
-    if isinstance(statement, CallStatement):
-        kind = CallKind.DYNAMIC if statement.is_dynamic else CallKind.STATIC
-        surface.call_sites.append(
-            CallSite(
-                program_name=None if statement.is_dynamic else statement.called_program,
-                kind=kind,
-                paragraph_name=paragraph_name,
-                line=line,
-                nested=nested,
-            )
-        )
-        if statement.is_dynamic:
-            # called_program holds the identifier NAME for a dynamic call
-            # (verified empirically; see interface-contract.md). No name
-            # captured -> keep the site unmockable, fail closed.
-            identifier = (statement.called_program or "").upper()
-            if identifier:
-                add_site(MockCategory.DYNCALL, "dynamic CALL", keys=(identifier,))
-            else:
-                add_site(None, "dynamic CALL")
-        else:
-            name = statement.called_program or ""
-            add_site(
-                MockCategory.CALL,
-                "CALL",
-                keys=(name,),
-                is_mq=name.upper() in MQ_API_NAMES,
-            )
-        return
+    def file_io(self) -> None:
+        self.surface.file_io_paragraphs.add(self.paragraph_name)
 
-    for statement_type, category in _FILE_OP_SPECS:
-        if isinstance(statement, statement_type):
-            surface.file_io_paragraphs.add(paragraph_name)
-            add_site(category, category.value, keys=_file_op_keys(statement, category))
+    def exec_io(self) -> None:
+        self.surface.exec_paragraphs.add(self.paragraph_name)
+
+
+def _classify_statement(
+    statement: Any,
+    paragraph_name: str,
+    surface: MockSurface,
+    nested: bool,
+    in_boundary: bool = False,
+) -> None:
+    """Classify a single statement (top-level or nested) into `surface`."""
+    ctx = _Classifying(
+        statement, paragraph_name, surface, nested, in_boundary, statement.location.line
+    )
+    for matches, classify in _CLASSIFIERS:
+        if matches(statement):
+            classify(ctx, statement)
             return
-
-    if isinstance(statement, (SortStatement, MergeStatement)):
-        surface.file_io_paragraphs.add(paragraph_name)
-        if _is_plain_sort_merge(statement):
-            category = _SORT_MERGE_MOCKABLE_CATEGORY[type(statement)]
-            name = statement.file_name or ""
-            add_site(category, category.value, keys=(name.upper(),) if name else ())
-        elif _is_pure_procedure_sort(statement):
-            # Touches no physical file at all -- left real and unspliced,
-            # not recorded as a boundary site (like DISPLAY). Its
-            # INPUT/OUTPUT PROCEDURE paragraphs are reached via the
-            # implicit-PERFORM edge refusal.py's `_reachable_paragraphs`
-            # models for a SORT/MERGE statement, and the RELEASE/RETURN
-            # statements inside them are classified as their own,
-            # independently mockable, boundary sites below.
-            pass
-        elif (procedure := mixed_sort_procedure(statement)) is not None:
-            # A USING/GIVING file paired with a procedure clause on the
-            # other side (2026-11-03): mocked like the plain form, and the
-            # splice PERFORMs the procedure on its side of the mock, so its
-            # own logic still runs (RELEASE/RETURN inside it are their own
-            # sites).
-            category = _SORT_MERGE_MOCKABLE_CATEGORY[type(statement)]
-            name = statement.file_name or ""
-            site = add_site(
-                category, category.value, keys=(name.upper(),) if name else ()
-            )
-            site.sort_procedure = procedure
-        else:
-            # Both procedure clauses AND a file, or neither side readable:
-            # a shape the grammar does not allow, left refused.
-            add_site(None, "SORT/MERGE")
-        return
-
-    if isinstance(statement, ReleaseStatement):
-        # RELEASE only ever appears inside a SORT/MERGE's INPUT
-        # PROCEDURE, but that no longer determines mockability on its
-        # own: it is an ordinary, independently mockable boundary
-        # statement (WRITE-shaped -- keyed by record name) regardless of
-        # whether the enclosing SORT turned out to be pure-procedure
-        # (left real) or mixed-form (still unmockable,
-        # UNSUPPORTED_SORT_MERGE) -- a mixed-form SORT/MERGE already
-        # refuses the whole test case on its own account, so a RELEASE
-        # inside one being "mockable in principle" is moot in practice
-        # but not unsound.
-        surface.file_io_paragraphs.add(paragraph_name)
-        name = statement.record_name or ""
-        add_site(MockCategory.RELEASE, "RELEASE", keys=(name.upper(),) if name else ())
-        return
-
-    if isinstance(statement, ReturnStatement):
-        # RETURN only ever appears inside a SORT/MERGE's OUTPUT
-        # PROCEDURE. READ-shaped -- keyed by the SD file name, its own
-        # AT END/NOT AT END clause already walked (iter_clause_bodies).
-        # See RELEASE's comment above for why
-        # mockability no longer tracks the enclosing SORT/MERGE's shape.
-        surface.file_io_paragraphs.add(paragraph_name)
-        name = statement.file_name or ""
-        add_site(MockCategory.RETURN, "RETURN", keys=(name.upper(),) if name else ())
-        return
-
-    if isinstance(statement, CancelStatement):
-        # CANCEL is never spliced (category None keeps it out of the
-        # splicer and out of directive matching), but it is not unmockable
-        # like SORT/MERGE either: under the refusal gate no mocked CALL
-        # ever loads a real module, so CANCEL of a program whose CALLs the
-        # test case mocks is a guaranteed GnuCOBOL no-op and counts as
-        # covered. The gate checks `keys` against the case's CALL/DYNCALL
-        # directives; a CANCEL naming anything else refuses (UNMOCKED_CANCEL).
-        add_site(None, "CANCEL", keys=tuple(statement.program_names))
-        return
-
-    if getattr(statement, "is_screen_display", False):
-        # DISPLAY ... AT / LINE / COL / HIGHLIGHT / UPON CRT writes to the
-        # screen: GnuCOBOL switches the terminal to screen mode, and every
-        # later DISPLAY of the test driver lands on that screen, out of the
-        # run's output (the case then looks like it never finished). Never
-        # a pass-through: spliced to CONTINUE, as STOP literal is.
-        add_site(None, "screen DISPLAY")
-        return
-
-    if isinstance(statement, StopStatement):
-        # Only STOP RUN terminates the run unit. Every other form (`STOP
-        # "literal"`, `STOP ZERO`, `STOP 123` -- `stop_type` holds the
-        # operand text) displays the operand and then waits for the
-        # operator on the console before continuing: a console read, so
-        # it fails closed exactly like an unmocked ACCEPT would.
-        if statement.stop_type == "RUN":
-            add_site(None, "STOP RUN")
-        else:
-            operand = str(statement.stop_type or "").strip()
-            add_site(None, "STOP literal", keys=(operand,) if operand else ())
-        return
-
-    if isinstance(statement, InvokeStatement):
-        # INVOKE object-ref "method": an external (object-oriented) call
-        # lu mock has no mock category for. Detected, never spliced.
-        keys = tuple(
-            k
-            for k in (
-                getattr(statement, "object_name", None),
-                getattr(statement, "method_name", None),
-            )
-            if k
-        )
-        add_site(None, "INVOKE", keys=keys)
-        return
-
-    if isinstance(statement, ChainStatement):
-        # CHAIN "PROG" USING ...: a CALL that never returns (Micro Focus).
-        name = getattr(statement, "program", None) or ""
-        add_site(None, "CHAIN", keys=(name,) if name else ())
-        return
-
-    if isinstance(statement, _COMMUNICATION_TYPES):
-        # SEND/RECEIVE/ENABLE/DISABLE/PURGE: the COBOL-85 Communication
-        # Module's message queues, keyed by the CD name for the message.
-        cd_name = (getattr(statement, "cd_name", None) or "").upper()
-        add_site(None, "communication", keys=(cd_name,) if cd_name else ())
-        return
-
-    if isinstance(statement, (InitiateStatement, TerminateStatement)):
-        # INITIATE/TERMINATE report-name ...: one site, one key per report
-        # (like a multi-file OPEN/CLOSE).
-        category = (
-            MockCategory.INITIATE
-            if isinstance(statement, InitiateStatement)
-            else MockCategory.TERMINATE
-        )
-        surface.file_io_paragraphs.add(paragraph_name)
-        report_names = getattr(statement, "report_names", None) or []
-        keys = tuple(name.upper() for name in report_names if name)
-        add_site(category, category.value, keys=keys)
-        return
-
-    if isinstance(statement, GenerateStatement):
-        # GENERATE report-or-group-name: writes the detail group (or the
-        # whole report's summary) through the report file.
-        surface.file_io_paragraphs.add(paragraph_name)
-        name = (getattr(statement, "report_name", None) or "").upper()
-        add_site(MockCategory.GENERATE, "GENERATE", keys=(name,) if name else ())
-        return
-
-    if isinstance(statement, XmlJsonStatement):
-        # XML/JSON GENERATE/PARSE act on WORKING-STORAGE only -- not a
-        # boundary. Two fail-closed guards for older lu cobol releases
-        # that kept the whole clause region as text: an exception-handler
-        # body hidden in `clause_text` could contain a CALL/file-op this
-        # walk would never see, and a PROCESSING PROCEDURE not exposed as
-        # `processing_procedure` is a flow edge refusal.py could not
-        # follow. Either makes the statement unmodelable here.
-        clause_text = getattr(statement, "clause_text", None) or ""
-        handlers_modeled = hasattr(statement, ClauseAttr.ON_EXCEPTION)
-        procedure_modeled = hasattr(statement, "processing_procedure")
-        if (_XML_EXCEPTION_RE.search(clause_text) and not handlers_modeled) or (
-            XML_PROCESSING_PROCEDURE_RE.search(clause_text) and not procedure_modeled
-        ):
-            add_site(
-                None,
-                UNSUPPORTED_STATEMENT_LABEL,
-                keys=(
-                    f"{getattr(statement, 'statement_type', 'XML/JSON')} (this lu cobol keeps its "
-                    f"handler/PROCESSING PROCEDURE clause as text only)",
-                ),
-            )
-        return
-
-    if isinstance(statement, GobackStatement):
-        add_site(None, "GOBACK")
-        return
-
-    if isinstance(statement, ExitStatement) and statement.exit_type == "PROGRAM":
-        # Returns to the caller in a called subprogram (the only place it
-        # is ever written), so it ends the run under test exactly like
-        # GOBACK -- see _TERMINATOR_LABELS. Every other EXIT form
-        # (PARAGRAPH/SECTION/PERFORM, bare EXIT) stays a passthrough.
-        add_site(None, "EXIT PROGRAM")
-        return
-
-    if isinstance(statement, ExecSQLStatement):
-        sql_text = getattr(statement, "sql_text", "") or ""
-        if is_whenever(sql_text):
-            # A precompiler declaration, not a boundary: never mocked, its
-            # checks are emulated after every later SQL site (issue #195).
-            site = add_site(
-                MockCategory.SQL, "SQL WHENEVER", into=surface.whenever_sites
-            )
-            site.whenever = parse_whenever(sql_text)
-            return
-        if is_sql_declaration(sql_text):
-            # DECLARE CURSOR/TABLE, INCLUDE, BEGIN/END DECLARE SECTION: no
-            # runtime behavior and no SQLCA update, so not a boundary --
-            # spliced to CONTINUE alongside WHENEVER (issue #267).
-            add_site(MockCategory.SQL, "SQL DECLARATION", into=surface.whenever_sites)
-            return
-        surface.exec_paragraphs.add(paragraph_name)
-        add_site(
-            MockCategory.SQL,
-            "SQL",
-            match_text=normalize_exec_text(sql_text),
-        )
-        return
-
-    if isinstance(statement, ExecCicsStatement):
-        if is_handle_declaration(statement):
-            # HANDLE/IGNORE CONDITION registers a label, it is not a
-            # boundary: spliced to CONTINUE, its jumps emulated after the
-            # mocked commands that raise a condition (issue #268).
-            add_site(MockCategory.CICS, "CICS HANDLE", into=surface.whenever_sites)
-            return
-        surface.exec_paragraphs.add(paragraph_name)
-        add_site(
-            MockCategory.CICS,
-            "CICS",
-            match_text=normalize_exec_text(
-                f"{statement.cics_command} {statement.cics_text}"
-            ),
-        )
-        return
-
-    if isinstance(statement, ExecImsStatement):
-        surface.exec_paragraphs.add(paragraph_name)
-        add_site(
-            MockCategory.DLI,
-            "DLI",
-            match_text=normalize_exec_text(
-                f"{statement.ims_command} {statement.ims_text}"
-            ),
-        )
-        return
-
-    if isinstance(statement, IOAcceptStatement):
-        full_target = " ".join((statement.target or "").upper().split())
-        # Keyed on the data-name alone, like a dynamic CALL's identifier:
-        # `ACCEPT WS-ENT(WS-I)` / `ACCEPT FLD OF REC-B` kept the subscript or
-        # qualifier in the key, which `MOCK ACCEPT <name>` cannot express
-        # (issue #311). The full text stays on the site for the scaffold's
-        # `MOVE SPACES TO <target>` body.
-        target = accept_key(full_target)
-        # lucille.cobol keeps a date-format qualifier in `from_source`
-        # (`ACCEPT X FROM DATE YYYYMMDD` -> "DATE YYYYMMDD", `FROM DAY
-        # YYYYDDD` -> "DAY YYYYDDD"), so the source is its first word --
-        # compared whole, that very common idiom read as console input and
-        # refused UNMOCKED_CONSOLE_ACCEPT.
-        source_words = str(statement.from_source or "").upper().split()
-        source = source_words[0] if source_words else None
-        if source not in _NON_INTERACTIVE_ACCEPT_SOURCES:
-            surface.console_accept_paragraphs.add(paragraph_name)
-            site = add_site(
-                MockCategory.ACCEPT, "ACCEPT", keys=(target,) if target else ()
-            )
-            site.accept_target = full_target or None
-        elif target:
-            # Not a boundary site (nothing to mock), but recorded so a
-            # MOCK ACCEPT aimed at it can be refused with the real reason
-            # instead of a generic "not reachable" -- see
-            # NonInteractiveAccept.
-            surface.non_interactive_accepts.append(
-                NonInteractiveAccept(
-                    target=target,
-                    from_source=str(statement.from_source),
-                    paragraph_name=paragraph_name,
-                    line=line,
-                    statement=statement,
-                    nested=nested,
-                    nested_in_boundary=in_boundary,
-                )
-            )
-        return
-
     if type(statement).__name__ not in _PASSTHROUGH_STATEMENT_NAMES:
-        # Fail closed: a statement class no branch above claimed and this
+        # Fail closed: a statement class no classifier claimed and this
         # module has not verified as side-effect free. Never silently
         # passed through -- see _PASSTHROUGH_STATEMENT_NAMES.
         verb = getattr(statement, "statement_type", None) or type(statement).__name__
-        add_site(None, UNSUPPORTED_STATEMENT_LABEL, keys=(str(verb),))
+        ctx.add_site(None, UNSUPPORTED_STATEMENT_LABEL, keys=(str(verb),))
+
+
+def _upper_key(name: str | None) -> tuple[str, ...]:
+    """A one-key tuple of the upper-cased *name*, or no key when it is empty."""
+    return (name.upper(),) if name else ()
+
+
+def _classify_call(ctx: _Classifying, statement: Any) -> None:
+    kind = CallKind.DYNAMIC if statement.is_dynamic else CallKind.STATIC
+    ctx.surface.call_sites.append(
+        CallSite(
+            program_name=None if statement.is_dynamic else statement.called_program,
+            kind=kind,
+            paragraph_name=ctx.paragraph_name,
+            line=ctx.line,
+            nested=ctx.nested,
+        )
+    )
+    if statement.is_dynamic:
+        # called_program holds the identifier NAME for a dynamic call
+        # (verified empirically; see interface-contract.md). No name
+        # captured -> keep the site unmockable, fail closed.
+        identifier = (statement.called_program or "").upper()
+        if identifier:
+            ctx.add_site(MockCategory.DYNCALL, "dynamic CALL", keys=(identifier,))
+        else:
+            ctx.add_site(None, "dynamic CALL")
+        return
+    name = statement.called_program or ""
+    ctx.add_site(
+        MockCategory.CALL, "CALL", keys=(name,), is_mq=name.upper() in MQ_API_NAMES
+    )
+
+
+def _is_file_op(statement: Any) -> bool:
+    return any(isinstance(statement, kind) for kind, _ in _FILE_OP_SPECS)
+
+
+def _classify_file_op(ctx: _Classifying, statement: Any) -> None:
+    category = next(c for kind, c in _FILE_OP_SPECS if isinstance(statement, kind))
+    ctx.file_io()
+    ctx.add_site(category, category.value, keys=_file_op_keys(statement, category))
+
+
+def _classify_sort_merge(ctx: _Classifying, statement: Any) -> None:
+    ctx.file_io()
+    if _is_plain_sort_merge(statement):
+        category = _SORT_MERGE_MOCKABLE_CATEGORY[type(statement)]
+        ctx.add_site(category, category.value, keys=_upper_key(statement.file_name))
+    elif _is_pure_procedure_sort(statement):
+        # Touches no physical file at all -- left real and unspliced,
+        # not recorded as a boundary site (like DISPLAY). Its
+        # INPUT/OUTPUT PROCEDURE paragraphs are reached via the
+        # implicit-PERFORM edge refusal.py's `_reachable_paragraphs`
+        # models for a SORT/MERGE statement, and the RELEASE/RETURN
+        # statements inside them are classified as their own,
+        # independently mockable, boundary sites.
+        pass
+    elif (procedure := mixed_sort_procedure(statement)) is not None:
+        # A USING/GIVING file paired with a procedure clause on the
+        # other side (2026-11-03): mocked like the plain form, and the
+        # splice PERFORMs the procedure on its side of the mock, so its
+        # own logic still runs (RELEASE/RETURN inside it are their own
+        # sites).
+        category = _SORT_MERGE_MOCKABLE_CATEGORY[type(statement)]
+        site = ctx.add_site(
+            category, category.value, keys=_upper_key(statement.file_name)
+        )
+        site.sort_procedure = procedure
+    else:
+        # Both procedure clauses AND a file, or neither side readable:
+        # a shape the grammar does not allow, left refused.
+        ctx.add_site(None, "SORT/MERGE")
+
+
+def _classify_release(ctx: _Classifying, statement: Any) -> None:
+    # RELEASE only ever appears inside a SORT/MERGE's INPUT
+    # PROCEDURE, but that no longer determines mockability on its
+    # own: it is an ordinary, independently mockable boundary
+    # statement (WRITE-shaped -- keyed by record name) regardless of
+    # whether the enclosing SORT turned out to be pure-procedure
+    # (left real) or mixed-form (still unmockable,
+    # UNSUPPORTED_SORT_MERGE) -- a mixed-form SORT/MERGE already
+    # refuses the whole test case on its own account, so a RELEASE
+    # inside one being "mockable in principle" is moot in practice
+    # but not unsound.
+    ctx.file_io()
+    ctx.add_site(
+        MockCategory.RELEASE, "RELEASE", keys=_upper_key(statement.record_name)
+    )
+
+
+def _classify_return(ctx: _Classifying, statement: Any) -> None:
+    # RETURN only ever appears inside a SORT/MERGE's OUTPUT
+    # PROCEDURE. READ-shaped -- keyed by the SD file name, its own
+    # AT END/NOT AT END clause already walked (iter_clause_bodies).
+    # See RELEASE's comment above for why
+    # mockability no longer tracks the enclosing SORT/MERGE's shape.
+    ctx.file_io()
+    ctx.add_site(MockCategory.RETURN, "RETURN", keys=_upper_key(statement.file_name))
+
+
+def _classify_cancel(ctx: _Classifying, statement: Any) -> None:
+    # CANCEL is never spliced (category None keeps it out of the
+    # splicer and out of directive matching), but it is not unmockable
+    # like SORT/MERGE either: under the refusal gate no mocked CALL
+    # ever loads a real module, so CANCEL of a program whose CALLs the
+    # test case mocks is a guaranteed GnuCOBOL no-op and counts as
+    # covered. The gate checks `keys` against the case's CALL/DYNCALL
+    # directives; a CANCEL naming anything else refuses (UNMOCKED_CANCEL).
+    ctx.add_site(None, "CANCEL", keys=tuple(statement.program_names))
+
+
+def _is_screen_display(statement: Any) -> bool:
+    return bool(getattr(statement, "is_screen_display", False))
+
+
+def _classify_screen_display(ctx: _Classifying, statement: Any) -> None:
+    # DISPLAY ... AT / LINE / COL / HIGHLIGHT / UPON CRT writes to the
+    # screen: GnuCOBOL switches the terminal to screen mode, and every
+    # later DISPLAY of the test driver lands on that screen, out of the
+    # run's output (the case then looks like it never finished). Never
+    # a pass-through: spliced to CONTINUE, as STOP literal is.
+    ctx.add_site(None, "screen DISPLAY")
+
+
+def _classify_stop(ctx: _Classifying, statement: Any) -> None:
+    # Only STOP RUN terminates the run unit. Every other form (`STOP
+    # "literal"`, `STOP ZERO`, `STOP 123` -- `stop_type` holds the
+    # operand text) displays the operand and then waits for the
+    # operator on the console before continuing: a console read, so
+    # it fails closed exactly like an unmocked ACCEPT would.
+    if statement.stop_type == "RUN":
+        ctx.add_site(None, "STOP RUN")
+        return
+    operand = str(statement.stop_type or "").strip()
+    ctx.add_site(None, "STOP literal", keys=(operand,) if operand else ())
+
+
+def _classify_invoke(ctx: _Classifying, statement: Any) -> None:
+    # INVOKE object-ref "method": an external (object-oriented) call
+    # lu mock has no mock category for. Detected, never spliced.
+    keys = tuple(
+        k
+        for k in (
+            getattr(statement, "object_name", None),
+            getattr(statement, "method_name", None),
+        )
+        if k
+    )
+    ctx.add_site(None, "INVOKE", keys=keys)
+
+
+def _classify_chain(ctx: _Classifying, statement: Any) -> None:
+    # CHAIN "PROG" USING ...: a CALL that never returns (Micro Focus).
+    name = getattr(statement, "program", None) or ""
+    ctx.add_site(None, "CHAIN", keys=(name,) if name else ())
+
+
+def _classify_communication(ctx: _Classifying, statement: Any) -> None:
+    # SEND/RECEIVE/ENABLE/DISABLE/PURGE: the COBOL-85 Communication
+    # Module's message queues, keyed by the CD name for the message.
+    cd_name = (getattr(statement, "cd_name", None) or "").upper()
+    ctx.add_site(None, "communication", keys=(cd_name,) if cd_name else ())
+
+
+def _classify_report_bracket(ctx: _Classifying, statement: Any) -> None:
+    # INITIATE/TERMINATE report-name ...: one site, one key per report
+    # (like a multi-file OPEN/CLOSE).
+    category = (
+        MockCategory.INITIATE
+        if isinstance(statement, InitiateStatement)
+        else MockCategory.TERMINATE
+    )
+    ctx.file_io()
+    report_names = getattr(statement, "report_names", None) or []
+    keys = tuple(name.upper() for name in report_names if name)
+    ctx.add_site(category, category.value, keys=keys)
+
+
+def _classify_generate(ctx: _Classifying, statement: Any) -> None:
+    # GENERATE report-or-group-name: writes the detail group (or the
+    # whole report's summary) through the report file.
+    ctx.file_io()
+    name = (getattr(statement, "report_name", None) or "").upper()
+    ctx.add_site(MockCategory.GENERATE, "GENERATE", keys=(name,) if name else ())
+
+
+def _classify_xml_json(ctx: _Classifying, statement: Any) -> None:
+    # XML/JSON GENERATE/PARSE act on WORKING-STORAGE only -- not a
+    # boundary. Two fail-closed guards for older lu cobol releases
+    # that kept the whole clause region as text: an exception-handler
+    # body hidden in `clause_text` could contain a CALL/file-op this
+    # walk would never see, and a PROCESSING PROCEDURE not exposed as
+    # `processing_procedure` is a flow edge refusal.py could not
+    # follow. Either makes the statement unmodelable here.
+    clause_text = getattr(statement, "clause_text", None) or ""
+    handlers_modeled = hasattr(statement, ClauseAttr.ON_EXCEPTION)
+    procedure_modeled = hasattr(statement, "processing_procedure")
+    if (_XML_EXCEPTION_RE.search(clause_text) and not handlers_modeled) or (
+        XML_PROCESSING_PROCEDURE_RE.search(clause_text) and not procedure_modeled
+    ):
+        ctx.add_site(
+            None,
+            UNSUPPORTED_STATEMENT_LABEL,
+            keys=(
+                f"{getattr(statement, 'statement_type', 'XML/JSON')} (this lu cobol keeps its "
+                f"handler/PROCESSING PROCEDURE clause as text only)",
+            ),
+        )
+
+
+def _is_exit_program(statement: Any) -> bool:
+    return isinstance(statement, ExitStatement) and statement.exit_type == "PROGRAM"
+
+
+def _classify_goback(ctx: _Classifying, statement: Any) -> None:
+    ctx.add_site(None, "GOBACK")
+
+
+def _classify_exit_program(ctx: _Classifying, statement: Any) -> None:
+    # Returns to the caller in a called subprogram (the only place it
+    # is ever written), so it ends the run under test exactly like
+    # GOBACK -- see _TERMINATOR_LABELS. Every other EXIT form
+    # (PARAGRAPH/SECTION/PERFORM, bare EXIT) stays a passthrough.
+    ctx.add_site(None, "EXIT PROGRAM")
+
+
+def _classify_sql(ctx: _Classifying, statement: Any) -> None:
+    sql_text = getattr(statement, "sql_text", "") or ""
+    if is_whenever(sql_text):
+        # A precompiler declaration, not a boundary: never mocked, its
+        # checks are emulated after every later SQL site (issue #195).
+        site = ctx.add_site(
+            MockCategory.SQL, "SQL WHENEVER", into=ctx.surface.whenever_sites
+        )
+        site.whenever = parse_whenever(sql_text)
+        return
+    if is_sql_declaration(sql_text):
+        # DECLARE CURSOR/TABLE, INCLUDE, BEGIN/END DECLARE SECTION: no
+        # runtime behavior and no SQLCA update, so not a boundary --
+        # spliced to CONTINUE alongside WHENEVER (issue #267).
+        ctx.add_site(
+            MockCategory.SQL, "SQL DECLARATION", into=ctx.surface.whenever_sites
+        )
+        return
+    ctx.exec_io()
+    ctx.add_site(MockCategory.SQL, "SQL", match_text=normalize_exec_text(sql_text))
+
+
+def _classify_cics(ctx: _Classifying, statement: Any) -> None:
+    if is_handle_declaration(statement):
+        # HANDLE/IGNORE CONDITION registers a label, it is not a
+        # boundary: spliced to CONTINUE, its jumps emulated after the
+        # mocked commands that raise a condition (issue #268).
+        ctx.add_site(MockCategory.CICS, "CICS HANDLE", into=ctx.surface.whenever_sites)
+        return
+    ctx.exec_io()
+    ctx.add_site(
+        MockCategory.CICS,
+        "CICS",
+        match_text=normalize_exec_text(
+            f"{statement.cics_command} {statement.cics_text}"
+        ),
+    )
+
+
+def _classify_ims(ctx: _Classifying, statement: Any) -> None:
+    ctx.exec_io()
+    ctx.add_site(
+        MockCategory.DLI,
+        "DLI",
+        match_text=normalize_exec_text(f"{statement.ims_command} {statement.ims_text}"),
+    )
+
+
+def _classify_accept(ctx: _Classifying, statement: Any) -> None:
+    full_target = " ".join((statement.target or "").upper().split())
+    # Keyed on the data-name alone, like a dynamic CALL's identifier:
+    # `ACCEPT WS-ENT(WS-I)` / `ACCEPT FLD OF REC-B` kept the subscript or
+    # qualifier in the key, which `MOCK ACCEPT <name>` cannot express
+    # (issue #311). The full text stays on the site for the scaffold's
+    # `MOVE SPACES TO <target>` body.
+    target = accept_key(full_target)
+    # lucille.cobol keeps a date-format qualifier in `from_source`
+    # (`ACCEPT X FROM DATE YYYYMMDD` -> "DATE YYYYMMDD", `FROM DAY
+    # YYYYDDD` -> "DAY YYYYDDD"), so the source is its first word --
+    # compared whole, that very common idiom read as console input and
+    # refused UNMOCKED_CONSOLE_ACCEPT.
+    source_words = str(statement.from_source or "").upper().split()
+    source = source_words[0] if source_words else None
+    if source not in _NON_INTERACTIVE_ACCEPT_SOURCES:
+        ctx.surface.console_accept_paragraphs.add(ctx.paragraph_name)
+        site = ctx.add_site(
+            MockCategory.ACCEPT, "ACCEPT", keys=(target,) if target else ()
+        )
+        site.accept_target = full_target or None
+    elif target:
+        # Not a boundary site (nothing to mock), but recorded so a
+        # MOCK ACCEPT aimed at it can be refused with the real reason
+        # instead of a generic "not reachable" -- see
+        # NonInteractiveAccept.
+        ctx.surface.non_interactive_accepts.append(
+            NonInteractiveAccept(
+                target=target,
+                from_source=str(statement.from_source),
+                paragraph_name=ctx.paragraph_name,
+                line=ctx.line,
+                statement=statement,
+                nested=ctx.nested,
+                nested_in_boundary=ctx.in_boundary,
+            )
+        )
+
+
+def _is(*kinds: type) -> Callable[[Any], bool]:
+    return lambda statement: isinstance(statement, kinds)
+
+
+#: (matches, classify) in the order they are tried: the first match
+#: classifies the statement. A statement none matches is a passthrough or,
+#: if not known to be side-effect free, unsupported.
+_CLASSIFIERS: tuple[
+    tuple[Callable[[Any], bool], Callable[[_Classifying, Any], None]], ...
+] = (
+    (_is(CallStatement), _classify_call),
+    (_is_file_op, _classify_file_op),
+    (_is(SortStatement, MergeStatement), _classify_sort_merge),
+    (_is(ReleaseStatement), _classify_release),
+    (_is(ReturnStatement), _classify_return),
+    (_is(CancelStatement), _classify_cancel),
+    (_is_screen_display, _classify_screen_display),
+    (_is(StopStatement), _classify_stop),
+    (_is(InvokeStatement), _classify_invoke),
+    (_is(ChainStatement), _classify_chain),
+    (_is(*_COMMUNICATION_TYPES), _classify_communication),
+    (_is(InitiateStatement, TerminateStatement), _classify_report_bracket),
+    (_is(GenerateStatement), _classify_generate),
+    (_is(XmlJsonStatement), _classify_xml_json),
+    (_is(GobackStatement), _classify_goback),
+    (_is_exit_program, _classify_exit_program),
+    (_is(ExecSQLStatement), _classify_sql),
+    (_is(ExecCicsStatement), _classify_cics),
+    (_is(ExecImsStatement), _classify_ims),
+    (_is(IOAcceptStatement), _classify_accept),
+)
 
 
 def _walk_statements(

@@ -103,7 +103,6 @@ src/lucille/cobol/analysis/recursion_risk.py::_components 15
 src/lucille/cobol/analysis/sql_cics_lint.py::_apply_cics_handler 14
 src/lucille/cobol/analysis/unused_code.py::UnusedCodeAnalyzer.analyze 13
 src/lucille/cobol/analysis/unused_variables.py::UnusedVariableAnalyzer._analyze 31
-src/lucille/cobol/analysis/unused_variables.py::UnusedVariableAnalyzer._collect_referenced_names 39
 src/lucille/cobol/analysis/unused_variables.py::_walk_expression_operands 13
 src/lucille/cobol/analysis/value_reach.py::_Pass._hop 13
 src/lucille/cobol/analysis/value_reach.py::_Pass._report 20
@@ -222,10 +221,8 @@ src/lucille/mock/analysis/assertion_labels.py::scan_label_placement 20
 src/lucille/mock/analysis/clause_bodies.py::_lift 27
 src/lucille/mock/analysis/dialect_risk.py::find_dialect_risks 32
 src/lucille/mock/analysis/exact_counts.py::_before_first_conditional_stop 24
-src/lucille/mock/analysis/exact_counts.py::exact_count_scope 37
 src/lucille/mock/analysis/flow_probes.py::find_flow_probe_plans 15
 src/lucille/mock/analysis/linkage.py::omitted_argument_warnings 16
-src/lucille/mock/analysis/mock_surface.py::_classify_statement 36
 src/lucille/mock/analysis/real_programs.py::check_real_program 13
 src/lucille/mock/analysis/refusal/_gates.py::_check_unsupported_control_flow 16
 src/lucille/mock/analysis/refusal/_gates.py::union_executed_paragraphs 16

@@ -1148,135 +1148,56 @@ class UnusedVariableAnalyzer:
         condition/expression-tree handling below).
         """
         names: set[str] = set()
-
         for stmt in own_statements(ast):
-            procedures = _procedure_operands(stmt)
-            for operand in stmt.operands:
-                if isinstance(operand, str) and operand.strip().upper() in procedures:
-                    # ``PERFORM INIT`` names paragraph INIT, never a data
-                    # item of that name (#487).
-                    continue
-                names |= _extract_identifiers(operand)
+            names |= _operand_names(stmt)
+            names |= _extra_attribute_names(stmt)
+            names |= _advancing_names(stmt)
+            names |= self._statement_type_names(stmt)
+            names |= _expression_and_host_names(stmt)
+        names |= _exec_cics_ims_names(ast)
+        return names
 
-            # Walked by MRO, not exact type, so a (currently hypothetical)
-            # subclass of a keyed statement type still gets its extras
-            # collected instead of silently losing coverage.
-            for klass in type(stmt).__mro__:
-                for attr in _STR_ATTR_EXTRAS.get(klass, ()):
-                    names |= _extract_identifiers(getattr(stmt, attr, None))
+    def _statement_type_names(self, stmt: Any) -> set[str]:
+        """Names held in the fields only one statement type has."""
+        if isinstance(stmt, IfStatement):
+            return _walk_expression_operands(stmt.condition)
+        if isinstance(stmt, PerformStatement):
+            return _perform_names(stmt)
+        if isinstance(stmt, EvaluateStatement):
+            return self._evaluate_names(stmt)
+        if isinstance(stmt, SearchStatement):
+            # TODO(known limitation): SEARCH WHEN condition text is raw
+            # joined text, not a structural tree -- best-effort regex
+            # extraction only, not exact (same gap as EVALUATE TRUE
+            # Condition-type selectors in `_selector_identifiers` below).
+            names: set[str] = set()
+            for search_clause in stmt.when_clauses:
+                condition_text = search_clause.get("condition")
+                if condition_text:
+                    names |= _extract_identifiers(str(condition_text))
+            return names
+        return set()
 
-                for attr in _STR_LIST_EXTRAS.get(klass, ()):
-                    for value in getattr(stmt, attr, None) or []:
-                        names |= _extract_identifiers(value)
+    def _evaluate_names(self, stmt: EvaluateStatement) -> set[str]:
+        """EVALUATE subjects and WHEN selectors.
 
-                for attr, keys in _DICT_LIST_EXTRAS.get(klass, ()):
-                    for entry in getattr(stmt, attr, None) or []:
-                        for key in keys:
-                            names |= _extract_identifiers(entry.get(key))
-
-            # ``WRITE REC AFTER ADVANCING WS-N LINES``: the line count is
-            # read on every WRITE and lives in ``advancing_clause`` only
-            # (a str for an identifier, an int for a literal count).
-            advancing = getattr(stmt, "advancing_clause", None)
-            if isinstance(advancing, dict):
-                value = advancing.get("value")
-                if isinstance(value, str):
-                    names |= _extract_identifiers(value)
-
-            if isinstance(stmt, IfStatement):
-                names |= _walk_expression_operands(stmt.condition)
-            elif isinstance(stmt, PerformStatement):
-                names |= _walk_expression_operands(stmt.until_condition)
-                # ``PERFORM P WS-N TIMES``: the count is an identifier held
-                # in ``times_count`` only (an int for a literal count).
-                if isinstance(stmt.times_count, str):
-                    names |= _extract_identifiers(stmt.times_count)
-                if stmt.varying_clause:
-                    for key in ("variable", "from_value", "by_value"):
-                        names |= _extract_identifiers(stmt.varying_clause.get(key))
-                for after in stmt.after_clauses:
-                    names |= _walk_expression_operands(after.get("until_condition"))
-                    for key in ("variable", "from_value", "by_value"):
-                        names |= _extract_identifiers(after.get(key))
-            elif isinstance(stmt, EvaluateStatement):
-                # EVALUATE subject-1 [ALSO subject-2]...: string subjects
-                # now reach `.operands` too (evaluate_parser routes them
-                # through `add_subject()`), so the base-case operand scan
-                # already covers them -- the double-count here is a
-                # harmless set union. This walk must stay regardless: a
-                # `CobolExpression` subject goes to `add_child()`, never
-                # `add_operand()` (see EvaluateStatement.add_subject), so
-                # this is the ONLY coverage for expression-shaped subjects.
-                for subject in stmt.subjects:
-                    names |= _names_from_value(subject)
-                clauses = list(stmt.when_clauses)
-                if stmt.default_when is not None:
-                    clauses.append(stmt.default_when)
-                for clause in clauses:
-                    for selector in clause.selectors:
-                        names |= self._selector_identifiers(selector)
-            elif isinstance(stmt, SearchStatement):
-                # TODO(known limitation): SEARCH WHEN condition text is raw
-                # joined text, not a structural tree -- best-effort regex
-                # extraction only, not exact (same gap as EVALUATE TRUE
-                # Condition-type selectors in `_selector_identifiers` below).
-                for search_clause in stmt.when_clauses:
-                    condition_text = search_clause.get("condition")
-                    if condition_text:
-                        names |= _extract_identifiers(str(condition_text))
-
-            expression_tree = getattr(stmt, "expression_tree", None)
-            if expression_tree is not None:
-                names |= _walk_expression_operands(expression_tree)
-
-            host_variables = getattr(stmt, "host_variables", None)
-            if host_variables:
-                for v in host_variables:
-                    names |= _extract_identifiers(v)
-            null_indicators = getattr(stmt, "null_indicators", None)
-            if null_indicators:
-                for v in null_indicators:
-                    names |= _extract_identifiers(v)
-
-        # EXEC CICS (`ExecCicsStatement.options`: option keyword ->
-        # parenthesized argument text, e.g. INTO(WS-BUFFER)) and EXEC
-        # IMS/DLI (`ExecImsStatement.arguments`: a positional list, e.g.
-        # ["PCB(1)", "SEGMENT(EMPLOYEE)"]) carry their operands as raw
-        # joined text rather than a structural tree, the same shape as EXEC
-        # SQL's host_variables above, so the operand loop cannot decompose
-        # them and they are swept here by duck typing (importing the classes
-        # would add an analysis -> parsers layering dependency for no real
-        # type-safety benefit, since these fields are untyped raw text
-        # either way). Previously a field referenced only inside one of
-        # these was falsely reported unused.
-        #
-        # This sweep once existed because neither class extended
-        # CobolStatement, so neither reached ``get_all_statements()`` at all.
-        # Both do now (see ibm_exec_statements.py, whose docstring records
-        # why that changed), so the loop above already visits them and this
-        # pass is a harmless set union rather than the only coverage. Do not
-        # read it as evidence that these nodes are still invisible to
-        # ``get_all_statements()`` -- a new analyzer does not need to
-        # reproduce this workaround.
-        # One shared traversal for both node types (find_all_by_type would
-        # walk the whole AST once per type -- two extra full walks on every
-        # analysis run, for nodes most programs don't contain at all).
-        inner = {
-            id(node)
-            for contained in ast.contained_programs
-            for node in contained.traverse_depth_first()
-        }
-        for node in ast.traverse_depth_first():
-            if id(node) in inner:
-                continue
-            type_name = type(node).__name__
-            if type_name == "ExecCicsStatement":
-                for v in cics_identifier_options(node).values():
-                    names |= _extract_identifiers(v)
-            elif type_name == "ExecImsStatement":
-                for v in getattr(node, "arguments", None) or []:
-                    names |= _extract_identifiers(v)
-
+        EVALUATE subject-1 [ALSO subject-2]...: string subjects now reach
+        `.operands` too (evaluate_parser routes them through
+        `add_subject()`), so the base-case operand scan already covers them
+        -- the double-count here is a harmless set union. This walk must
+        stay regardless: a `CobolExpression` subject goes to `add_child()`,
+        never `add_operand()` (see EvaluateStatement.add_subject), so this
+        is the ONLY coverage for expression-shaped subjects.
+        """
+        names: set[str] = set()
+        for subject in stmt.subjects:
+            names |= _names_from_value(subject)
+        clauses = list(stmt.when_clauses)
+        if stmt.default_when is not None:
+            clauses.append(stmt.default_when)
+        for clause in clauses:
+            for selector in clause.selectors:
+                names |= self._selector_identifiers(selector)
         return names
 
     @staticmethod
@@ -1507,3 +1428,125 @@ class UnusedVariableAnalyzer:
                 return node.section_name or "UNKNOWN"
             node = node.parent
         return "UNKNOWN"
+
+
+def _operand_names(stmt: Any) -> set[str]:
+    """Names in a statement's ``.operands`` bag, minus the procedures it names."""
+    names: set[str] = set()
+    procedures = _procedure_operands(stmt)
+    for operand in stmt.operands:
+        if isinstance(operand, str) and operand.strip().upper() in procedures:
+            # ``PERFORM INIT`` names paragraph INIT, never a data
+            # item of that name (#487).
+            continue
+        names |= _extract_identifiers(operand)
+    return names
+
+
+def _extra_attribute_names(stmt: Any) -> set[str]:
+    """Names in the per-type fields listed in the ``_*_EXTRAS`` tables.
+
+    Walked by MRO, not exact type, so a (currently hypothetical)
+    subclass of a keyed statement type still gets its extras
+    collected instead of silently losing coverage.
+    """
+    names: set[str] = set()
+    for klass in type(stmt).__mro__:
+        for attr in _STR_ATTR_EXTRAS.get(klass, ()):
+            names |= _extract_identifiers(getattr(stmt, attr, None))
+        for attr in _STR_LIST_EXTRAS.get(klass, ()):
+            for value in getattr(stmt, attr, None) or []:
+                names |= _extract_identifiers(value)
+        for attr, keys in _DICT_LIST_EXTRAS.get(klass, ()):
+            for entry in getattr(stmt, attr, None) or []:
+                for key in keys:
+                    names |= _extract_identifiers(entry.get(key))
+    return names
+
+
+def _advancing_names(stmt: Any) -> set[str]:
+    """``WRITE REC AFTER ADVANCING WS-N LINES``: the line count is
+    read on every WRITE and lives in ``advancing_clause`` only
+    (a str for an identifier, an int for a literal count).
+    """
+    advancing = getattr(stmt, "advancing_clause", None)
+    if isinstance(advancing, dict):
+        value = advancing.get("value")
+        if isinstance(value, str):
+            return _extract_identifiers(value)
+    return set()
+
+
+def _perform_names(stmt: PerformStatement) -> set[str]:
+    """PERFORM's UNTIL conditions, TIMES count and VARYING/AFTER fields."""
+    names = _walk_expression_operands(stmt.until_condition)
+    # ``PERFORM P WS-N TIMES``: the count is an identifier held
+    # in ``times_count`` only (an int for a literal count).
+    if isinstance(stmt.times_count, str):
+        names |= _extract_identifiers(stmt.times_count)
+    if stmt.varying_clause:
+        for key in ("variable", "from_value", "by_value"):
+            names |= _extract_identifiers(stmt.varying_clause.get(key))
+    for after in stmt.after_clauses:
+        names |= _walk_expression_operands(after.get("until_condition"))
+        for key in ("variable", "from_value", "by_value"):
+            names |= _extract_identifiers(after.get(key))
+    return names
+
+
+def _expression_and_host_names(stmt: Any) -> set[str]:
+    """Names in an expression tree, and EXEC SQL host variables/indicators."""
+    names: set[str] = set()
+    expression_tree = getattr(stmt, "expression_tree", None)
+    if expression_tree is not None:
+        names |= _walk_expression_operands(expression_tree)
+    for attr in ("host_variables", "null_indicators"):
+        for v in getattr(stmt, attr, None) or []:
+            names |= _extract_identifiers(v)
+    return names
+
+
+def _exec_cics_ims_names(ast: CobolProgram) -> set[str]:
+    """Names in EXEC CICS options and EXEC IMS/DLI arguments.
+
+    EXEC CICS (`ExecCicsStatement.options`: option keyword ->
+    parenthesized argument text, e.g. INTO(WS-BUFFER)) and EXEC
+    IMS/DLI (`ExecImsStatement.arguments`: a positional list, e.g.
+    ["PCB(1)", "SEGMENT(EMPLOYEE)"]) carry their operands as raw
+    joined text rather than a structural tree, the same shape as EXEC
+    SQL's host_variables, so the operand loop cannot decompose
+    them and they are swept here by duck typing (importing the classes
+    would add an analysis -> parsers layering dependency for no real
+    type-safety benefit, since these fields are untyped raw text
+    either way). Previously a field referenced only inside one of
+    these was falsely reported unused.
+
+    This sweep once existed because neither class extended
+    CobolStatement, so neither reached ``get_all_statements()`` at all.
+    Both do now (see ibm_exec_statements.py, whose docstring records
+    why that changed), so the statement loop already visits them and this
+    pass is a harmless set union rather than the only coverage. Do not
+    read it as evidence that these nodes are still invisible to
+    ``get_all_statements()`` -- a new analyzer does not need to
+    reproduce this workaround.
+    One shared traversal for both node types (find_all_by_type would
+    walk the whole AST once per type -- two extra full walks on every
+    analysis run, for nodes most programs don't contain at all).
+    """
+    names: set[str] = set()
+    inner = {
+        id(node)
+        for contained in ast.contained_programs
+        for node in contained.traverse_depth_first()
+    }
+    for node in ast.traverse_depth_first():
+        if id(node) in inner:
+            continue
+        type_name = type(node).__name__
+        if type_name == "ExecCicsStatement":
+            for v in cics_identifier_options(node).values():
+                names |= _extract_identifiers(v)
+        elif type_name == "ExecImsStatement":
+            for v in getattr(node, "arguments", None) or []:
+                names |= _extract_identifiers(v)
+    return names

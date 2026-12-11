@@ -134,6 +134,8 @@ Both modules depend only on the small set of lucille.cobol attributes pinned in 
 
 ## Categories classified (`_classify_statement`)
 
+`_classify_statement` tries the `(matches, classify)` pairs in `_CLASSIFIERS` in order; the first match's `_classify_*` function records the sites through a `_Classifying` context. A statement no pair claims is a passthrough if its class is in `_PASSTHROUGH_STATEMENT_NAMES`, otherwise an unsupported site.
+
 | Statement type | `MockCategory` | Keys captured | Notes |
 |---|---|---|---|
 | `CallStatement`, static | `CALL` | called program literal | `is_mq` flag set if name in `MQ_API_NAMES` (MQCONN, MQGET, MQPUT, …) |
@@ -597,7 +599,7 @@ declarative paragraph names. `MockSurface.use_procedures` carries it.
   for every file statement of a reached paragraph.
 - USE FOR DEBUGGING: never runs; test binaries get `COB_SET_DEBUG=N`.
 - Exact counts: none in a program with USE procedures
-  (`exact_counts.exact_count_scope` returns an empty scope; generate
+  (`exact_counts.exact_count_scope`, whose steps are `_layout`, `_collect_edges`, `_tainted_paragraphs` and `_exact_paragraphs`, returns an empty scope; generate
   demotes every VERIFY count with `_USE_PROCEDURE_REASON`).
 - A terminator inside DECLARATIVES never ends a main-line case with `GO TO
   UT-PROGRAM-END` (`_plans._main_line_end_problem`): the USE section runs
