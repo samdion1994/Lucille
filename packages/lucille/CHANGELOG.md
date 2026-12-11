@@ -4,6 +4,18 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.4.0](https://github.com/samdion1994/Lucille/compare/v2.3.1...v2.4.0) (2026-12-11)
+
+
+### Features
+
+* **scan:** lu metrics lists the programs no entry point reaches ([#148](https://github.com/samdion1994/Lucille/issues/148)) ([11575fa](https://github.com/samdion1994/Lucille/commit/11575fa6a174d3f8e1ef95388ac0ff246415aa18))
+
+
+### Bug Fixes
+
+* **floorplan:** a PROC a job runs is not a dataset writer or reader on its own ([#147](https://github.com/samdion1994/Lucille/issues/147)) ([47ab347](https://github.com/samdion1994/Lucille/commit/47ab347ab63896bca526336d5e2a81d5d13ff3b3))
+
 ## [2.3.1](https://github.com/samdion1994/Lucille/compare/v2.3.0...v2.3.1) (2026-12-11)
 
 
