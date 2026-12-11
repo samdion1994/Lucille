@@ -664,10 +664,77 @@ def test_floorplan_cli_default_out_handles_dangling_and_live_symlinks(
     dangling2 = repo2 / workdir.DIR / workdir.FLOORPLAN
     dangling2.symlink_to(target2)
     assert fp_cli.main(["build", str(repo2), "--no-progress"]) == 2
-    assert "symbolic link" in capsys.readouterr().err
+    err1 = capsys.readouterr().err
+    assert "symbolic link" in err1
+    assert f"lu floorplan serve {repo2} --stop" in err1
+    assert "--out" in err1
     assert not target2.exists()
 
     target2.mkdir()
     assert fp_cli.main(["build", str(repo2), "--no-progress"]) == 2
-    assert "symbolic link" in capsys.readouterr().err
+    err2 = capsys.readouterr().err
+    assert "symbolic link" in err2
+    assert f"lu floorplan serve {repo2} --stop" in err2
     assert list(target2.iterdir()) == []
+
+    # 3. A symlinked .lucille directory is also refused with the link path and stop advice.
+    repo3 = tmp_path / "repo_dotlink"
+    repo3.mkdir()
+    target3 = tmp_path / "outside-dot-lucille"
+    target3.mkdir()
+    dotlink = repo3 / workdir.DIR
+    dotlink.symlink_to(target3)
+    assert fp_cli.main(["build", str(repo3), "--no-progress"]) == 2
+    err3 = capsys.readouterr().err
+    assert str(dotlink) in err3
+    assert f"lu floorplan serve {repo3} --stop" in err3
+    assert list(target3.iterdir()) == []
+
+
+def test_sort_layout_keeps_labeled_dfsort_operands_when_stripping_remarks() -> None:
+    control = parse_sort_control(
+        [
+            "S1 SORT FIELDS=(1,4,CH,A) CUSTOMER'S KEY",
+            "I1 INREC BUILD=(5,4) CUSTOMER'S RECORD",
+            "O1 OUTREC BUILD=(1,4)",
+        ]
+    )
+    assert control.sort_keys == [(1, 4, "CH", "A")]
+    assert control.inrec is not None
+    assert control.outrec is not None
+    rows = read_back(
+        control,
+        [("F-A", 0, 4), ("F-B", 4, 4)],
+        [("OUT-1", 0, 4)],
+    )
+    assert rows == [{"field": "OUT-1", "positions": "1-4", "gets": "F-B"}]
+
+    continued = parse_sort_control(
+        [
+            "S1   SORT FIELDS=(1,4,CH,A,  FIRST KEY'S COMMENT",
+            "                  5,4,CH,D)  SECOND KEY'S COMMENT",
+            "C1   INCLUDE COND=(1,5,CH,EQ,C'JOIN ')  DON'T DROP QUOTED SPACE",
+            "L1   END SORT CARDS",
+        ]
+    )
+    assert continued.sort_keys == [(1, 4, "CH", "A"), (5, 4, "CH", "D")]
+    assert continued.tests == [("INCLUDE", 1, 5, "EQ", "C'JOIN '")]
+    assert not continued.joined
+
+    verb_labeled = parse_sort_control(
+        [
+            "SORT SORT FIELDS=(1,4,CH,A) VERB LABEL",
+            "END SORT FIELDS=(9,4,CH,D)",
+        ]
+    )
+    assert verb_labeled.sort_keys == [(1, 4, "CH", "A")]
+
+    joined = parse_sort_control(
+        [
+            "J1    JOINKEYS FILE=F1,FIELDS=(1,4,A) FIRST'S KEY",
+            "J2    JOINKEYS FILE=F2,FIELDS=(1,4,A) SECOND'S KEY",
+            "R1    REFORMAT FIELDS=(F1:1,4,F2:5,4)",
+        ]
+    )
+    assert joined.joined is True
+    assert len(joined.not_mapped) == 3

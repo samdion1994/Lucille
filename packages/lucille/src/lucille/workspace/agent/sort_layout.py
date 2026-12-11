@@ -327,18 +327,56 @@ def _operand_end(card: str, start: int) -> int:
     return len(card)
 
 
+_DFSORT_VERBS = frozenset(
+    {
+        "ALTSEQ",
+        "DEBUG",
+        "END",
+        "INCLUDE",
+        "INREC",
+        "JOIN",
+        "JOINKEYS",
+        "MERGE",
+        "MODS",
+        "OMIT",
+        "OPTION",
+        "OUTFIL",
+        "OUTREC",
+        "RECORD",
+        "REFORMAT",
+        "SORT",
+        "SUM",
+    }
+)
+
+
+def _skip_spaces(card: str, pos: int) -> int:
+    while pos < len(card) and card[pos].isspace():
+        pos += 1
+    return pos
+
+
 def _strip_remark(card: str, continuation: bool) -> str:
-    """Drop the blank-separated DFSORT remark field of *card*, keeping
-    blanks inside single-quoted character constants."""
+    """Drop an optional DFSORT label and the blank-separated remark field of
+    *card*, keeping blanks inside single-quoted character constants."""
     if continuation:
         return card[: _operand_end(card, 0)]
+    op_start = 0
     op_end = _next_blank(card, 0)
-    if op_end >= len(card) or card[:op_end].upper() == "END":
+    verb = card[:op_end].upper()
+    if op_end >= len(card) or verb == "END":
         return card[:op_end]
-    arg_start = op_end
-    while arg_start < len(card) and card[arg_start].isspace():
-        arg_start += 1
-    return card[: _operand_end(card, arg_start)]
+    arg_start = _skip_spaces(card, op_end)
+    next_end = _next_blank(card, arg_start)
+    next_word = card[arg_start:next_end].upper()
+    if next_word in _DFSORT_VERBS and (
+        verb not in _DFSORT_VERBS or next_end < len(card)
+    ):
+        op_start, op_end, verb = arg_start, next_end, next_word
+        if op_end >= len(card) or verb == "END":
+            return card[op_start:op_end]
+        arg_start = _skip_spaces(card, op_end)
+    return card[op_start : _operand_end(card, arg_start)]
 
 
 def _join(lines: list[str]) -> str:

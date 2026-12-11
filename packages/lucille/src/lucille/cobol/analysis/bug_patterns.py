@@ -96,6 +96,7 @@ from ..models.statements.base import (
     walk_statements,
 )
 from ..models.statements.control import (
+    EvaluateStatement,
     GoStatement,
     IfStatement,
     PerformStatement,
@@ -110,12 +111,15 @@ from ..models.statements.misc import (
     SelectStatement,
 )
 from ..models.walk import all_paragraphs
-from ._abend import abend_call_terminates
+from ._abend import (
+    abend_call_terminates,
+    branch_terminates_in_order,
+    sequence_terminates,
+)
 from ._cics import cics_exit_kind, cics_terminator_kind
 from ._procedures import (
     ProcedureEntry,
     ProcedureIndex,
-    branch_terminates,
     enclosing_section,
     statement_qualifier,
 )
@@ -276,6 +280,22 @@ def _is_run_end(stmt: Any) -> bool:
     return bool(cics_exit_kind(stmt) or abend_call_terminates(stmt, _is_run_end))
 
 
+def _is_unconditional_run_end(stmt: Any) -> bool:
+    """A statement that unconditionally ends the run unit (or this program),
+    with no error-recovery fall-through path (unlike ``_is_run_end``, a CICS
+    RETURN / XCTL carrying RESP, RESP2 or NOHANDLE does not count)."""
+    if isinstance(stmt, StopStatement):
+        return (stmt.stop_type or "RUN").upper() == "RUN"
+    if isinstance(stmt, GobackStatement):
+        return True
+    if isinstance(stmt, ExitStatement):
+        return (stmt.exit_type or "").upper() == "PROGRAM"
+    return bool(
+        cics_terminator_kind(stmt)
+        or abend_call_terminates(stmt, _is_unconditional_run_end)
+    )
+
+
 def _is_unconditional_transfer(stmt: Any) -> bool:
     """A statement control never passes to the next statement after."""
     if isinstance(stmt, GoStatement):
@@ -290,7 +310,7 @@ def _is_unconditional_transfer(stmt: Any) -> bool:
         stmt, _is_unconditional_transfer
     ):
         return True
-    return branch_terminates(stmt, _is_unconditional_transfer)
+    return branch_terminates_in_order(stmt, _is_unconditional_transfer)
 
 
 def _is_positive_times_count(count: int | str | None) -> bool:
@@ -301,19 +321,6 @@ def _is_positive_times_count(count: int | str | None) -> bool:
         return count > 0
     if isinstance(count, str) and _INTEGER_RE.match(count.strip()):
         return int(count.strip()) > 0
-    return False
-
-
-def _may_jump_out(stmt: Any) -> bool:
-    """Whether *stmt* (or a nested statement) may skip statements after it."""
-    for sub in walk_statements([stmt]):
-        if isinstance(sub, (GoStatement, NextSentenceStatement)):
-            return True
-        if isinstance(sub, ExitStatement) and (sub.exit_type or "").upper() in (
-            "PARAGRAPH",
-            "SECTION",
-        ):
-            return True
     return False
 
 
@@ -1195,7 +1202,7 @@ class _Context:
                 s, index, section
             )
 
-        return ends(stmt) or branch_terminates(stmt, ends)
+        return ends(stmt) or branch_terminates_in_order(stmt, ends)
 
     def _unconditionally_terminates(
         self,
@@ -1224,12 +1231,10 @@ class _Context:
         visiting: frozenset[str],
     ) -> bool:
         """Whether every execution path through *statements* ends the run."""
-        for stmt in statements:
-            if self._stmt_ends_run(stmt, index, section, depth, visiting):
-                return True
-            if _may_jump_out(stmt):
-                return False
-        return False
+        return sequence_terminates(
+            statements,
+            lambda s: self._stmt_ends_run(s, index, section, depth, visiting),
+        )
 
     def _stmt_ends_run(
         self,
@@ -1240,9 +1245,14 @@ class _Context:
         visiting: frozenset[str],
     ) -> bool:
         """Whether reaching *stmt* unconditionally ends the run."""
-        if _is_run_end(stmt):
+        if _is_unconditional_run_end(stmt):
             return True
-        if branch_terminates(
+        if isinstance(stmt, (IfStatement, EvaluateStatement)):
+            return branch_terminates_in_order(
+                stmt,
+                lambda s: self._stmt_ends_run(s, index, section, depth, visiting),
+            )
+        if abend_call_terminates(
             stmt,
             lambda s: self._stmt_ends_run(s, index, section, depth, visiting),
         ):

@@ -74,6 +74,26 @@ def _before_into(text: str) -> str:
     return text.strip()
 
 
+def _set_targets(head: str) -> list[str]:
+    """Condition names in a ``SET ... TO TRUE`` target list, skipping
+    ``OF`` / ``IN`` qualifier chains and subscripts."""
+    cleaned = re.sub(r"\([^()]*\)", " ", head)
+    targets: list[str] = []
+    skip_qualifier = False
+    for token in re.split(r"[\s,]+", cleaned.strip()):
+        upper = token.upper()
+        if not upper:
+            continue
+        if upper in ("OF", "IN"):
+            skip_qualifier = True
+            continue
+        if skip_qualifier:
+            skip_qualifier = False
+            continue
+        targets.append(upper)
+    return targets
+
+
 def _literal_message(action: str, names: dict[str, str]) -> str:
     """The message one action shows, or ""."""
     verb = action.split(" ", 1)[0].upper()
@@ -82,8 +102,8 @@ def _literal_message(action: str, names: dict[str, str]) -> str:
         if to_true is None:
             return ""
         head = action[4 : 4 + to_true.start()]
-        for target in re.split(r"[\s,]+", head.strip()):
-            value = names.get(target.upper(), "")
+        for target in _set_targets(head):
+            value = names.get(target, "")
             if _is_message(value):
                 return _sentence(value)
         return ""

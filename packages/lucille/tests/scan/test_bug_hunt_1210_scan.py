@@ -699,3 +699,133 @@ def test_extract_version_bumped_invalidates_x21_incremental_cache(
     s2 = runner.scan_repository(repo, db, incremental=True, jobs=1)
     assert "SECOND" in s2.files[0].names
     assert "STALE" not in s2.files[0].names
+
+
+# ---------------------------------------------------------------------------
+# PR 144 round 2 review follow-ups: SET qualifiers, RETURN literal END-EXEC,
+# ENTRY inside literals
+# ---------------------------------------------------------------------------
+
+
+def test_rules_set_skips_of_and_in_qualifier_chains() -> None:
+    names = {
+        "GROUP-A": "Wrong group level message",
+        "TOP-REC": "Wrong top record message",
+        "ERR-FLAG": "Account number is invalid",
+        "END-OF-FILE": "Reached end of input",
+    }
+    # Qualifier matches an unrelated condition name; target ACTIVE has no message.
+    assert rules._literal_message("SET ACTIVE OF GROUP-A TO TRUE", names) == ""
+    assert (
+        rules._literal_message("set active in group-a of top-rec to true", names) == ""
+    )
+    # Target itself still resolves, and later targets after a qualifier chain do too.
+    assert (
+        rules._literal_message(
+            "SET ACTIVE OF GROUP-A, ERR-FLAG IN TOP-REC TO TRUE", names
+        )
+        == "Account number is invalid"
+    )
+    assert (
+        rules._literal_message(
+            "SET ACTIVE OF GROUP-A ERR-FLAG OF TOP-REC TO TRUE", names
+        )
+        == "Account number is invalid"
+    )
+    # Hyphenated names containing OF/IN and subscripted targets still resolve.
+    assert (
+        rules._literal_message("SET END-OF-FILE(1) OF GROUP-A(IDX) TO TRUE", names)
+        == "Reached end of input"
+    )
+
+
+def test_traits_return_transid_ignores_end_exec_inside_quoted_literals() -> None:
+    src = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. RET1.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           EXEC CICS RETURN CHANNEL('END-EXEC') TRANSID('ABCD') END-EXEC.\n"
+    )
+    found: dict[str, object] = {"cics": {"commands": ["RETURN"]}}
+    traits.opening_traits(src, found)
+    assert found["cics"]["startup"] == ["return_transid"]  # type: ignore[index]
+
+    src_double_quote = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. RET2.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        '           EXEC CICS RETURN CHANNEL("A.END-EXEC") TRANSID("ABCD") END-EXEC.\n'
+    )
+    found_dq: dict[str, object] = {"cics": {"commands": ["RETURN"]}}
+    traits.opening_traits(src_double_quote, found_dq)
+    assert found_dq["cics"]["startup"] == ["return_transid"]  # type: ignore[index]
+
+    # Real END-EXEC still stops RETURN from matching a later command's TRANSID,
+    # and TRANSID inside a literal does not falsely trigger return_transid.
+    src_no_transid = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. RET3.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           EXEC CICS RETURN CHANNEL('END-EXEC') END-EXEC\n"
+        "           EXEC CICS START TRANSID('TRN2') END-EXEC.\n"
+    )
+    found_none: dict[str, object] = {"cics": {"commands": ["RETURN", "START"]}}
+    traits.opening_traits(src_no_transid, found_none)
+    assert "startup" not in found_none["cics"]  # type: ignore[operator]
+
+    src_lit_transid = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. RET4.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           EXEC CICS RETURN CHANNEL('TRANSID') END-EXEC.\n"
+    )
+    found_lit: dict[str, object] = {"cics": {"commands": ["RETURN"]}}
+    traits.opening_traits(src_lit_transid, found_lit)
+    assert "startup" not in found_lit["cics"]  # type: ignore[operator]
+
+
+def test_traits_opening_ignores_entry_inside_quoted_literals() -> None:
+    free_fake = (
+        ">>SOURCE FORMAT FREE\n"
+        "IDENTIFICATION DIVISION.\n"
+        "PROGRAM-ID. NOENT.\n"
+        "PROCEDURE DIVISION.\n"
+        "MAIN-PARA.\n"
+        "DISPLAY \"*> ENTRY 'FAKE'\".\n"
+        "DISPLAY 'ENTRY ''FAKE2'''.\n"
+        "GOBACK.\n"
+    )
+    found_fake: dict[str, object] = {}
+    traits.opening_traits(free_fake, found_fake)
+    assert "entries" not in found_fake
+
+    free_mixed = (
+        ">>SOURCE FORMAT FREE\n"
+        "IDENTIFICATION DIVISION.\n"
+        "PROGRAM-ID. MIXENT.\n"
+        "PROCEDURE DIVISION.\n"
+        "MAIN-PARA.\n"
+        "DISPLAY \"*> ENTRY 'FAKE'\". ENTRY 'ALT'.\n"
+        'DISPLAY "SAY ""ENTRY \'NOPE\'""". ENTRY "ALT2".\n'
+        "GOBACK.\n"
+    )
+    found_mixed: dict[str, object] = {}
+    traits.opening_traits(free_mixed, found_mixed)
+    assert found_mixed["entries"] == ["ALT", "ALT2"]
+
+    fixed_fake = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. FIXENT.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           DISPLAY \"*> ENTRY 'FAKE'\".\n"
+        "           ENTRY 'REAL1'.\n"
+        "           GOBACK.\n"
+    )
+    found_fixed: dict[str, object] = {}
+    traits.opening_traits(fixed_fake, found_fixed)
+    assert found_fixed["entries"] == ["REAL1"]

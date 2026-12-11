@@ -275,6 +275,30 @@ class TestDependencyExtractorAndLexer:
         ]
         assert calls == []
 
+    def test_non_ebcdic_inline_char_literals_rejected_and_ebcdic_kept(self) -> None:
+        source = (
+            "MYPGM    CSECT\n"
+            "         EXEC  CICS LINK PROGRAM(=CA'PAYROLL1')\n"
+            "         EXEC  CICS XCTL PROGRAM(=CAL8'PAYROLL2')\n"
+            "         EXEC  CICS LOAD PROGRAM(=CU'PAYROLL3')\n"
+            "         EXEC  CICS LINK PROGRAM(=CUL16'PAYROLL4')\n"
+            "         LINK  EPLOC==CA'PAYROLL5'\n"
+            "         LINK  EPLOC==CU'PAYROLL6'\n"
+            "         EXEC  CICS LINK PROGRAM(=C'EBCPGM1')\n"
+            "         EXEC  CICS XCTL PROGRAM(=CE'EBCPGM2')\n"
+            "         EXEC  CICS LOAD PROGRAM(=CEL8'EBCPGM3')\n"
+            "         LINK  EPLOC==CE'EBCPGM4'\n"
+            "         END\n"
+        )
+        res = parse_hlasm(source)
+        assert res.ast is not None
+        calls = [
+            d.target
+            for d in res.ast.get_dependencies()
+            if d.dep_type == DependencyType.SUBPROGRAM_CALL
+        ]
+        assert calls == ["EBCPGM1", "EBCPGM2", "EBCPGM3", "EBCPGM4"]
+
     def test_blank_line_with_col72_does_not_swallow_next_statement(self) -> None:
         blank_with_col72 = " " * 71 + "X"
         source = (

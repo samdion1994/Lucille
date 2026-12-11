@@ -332,12 +332,13 @@ def _default_out(repo: Path, prog: str) -> Path:
             )
             return old
     out = workdir.floorplan_dir(repo)
-    if out.is_symlink() or (
-        out == workdir.path(repo, workdir.FLOORPLAN) and workdir.path(repo).is_symlink()
-    ):
+    dot = workdir.path(repo)
+    if out.is_symlink() or (out == dot / workdir.FLOORPLAN and dot.is_symlink()):
+        link = out if out.is_symlink() else dot
         raise ScanDataError(
-            f"refusing to write map through symbolic link {out}; "
-            "remove the link or pass --out"
+            f"refusing to write map through symbolic link {link}; "
+            f"pass --out to write elsewhere, or stop any running server first "
+            f"(lu floorplan serve {repo} --stop) before removing the link"
         )
     return out
 

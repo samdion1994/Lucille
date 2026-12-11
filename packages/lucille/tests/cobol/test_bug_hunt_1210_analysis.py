@@ -403,3 +403,159 @@ def test_falls_into_performed_requires_positive_times_count() -> None:
     assert ast_pos is not None
     report_pos = BugPatternAnalyzer(["perform-range"]).analyze(ast_pos)
     assert not any(f.kind == "FALLS_INTO_PERFORMED" for f in report_pos.findings)
+
+
+def test_dead_code_abend_handler_respects_earlier_skip_before_terminator() -> None:
+    """An earlier NEXT SENTENCE / EXIT PARAGRAPH in an abend CALL handler can
+    skip a later STOP RUN, so DeadCodeAnalyzer must keep the fall-through edge."""
+    template = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ABENDSKP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-FLAG                 PIC 9 VALUE 0.
+       01  WS-OTHER                PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           CALL 'CEE3ABD'
+               ON EXCEPTION
+                   {handler}
+           END-CALL.
+       AFTER-ABEND.
+           DISPLAY 'REACHABLE'.
+           STOP RUN.
+"""
+    escaping_handlers = (
+        "IF WS-FLAG = 1 NEXT SENTENCE END-IF\n                   STOP RUN",
+        "IF WS-FLAG = 1 EXIT PARAGRAPH END-IF\n                   STOP RUN",
+        (
+            "IF WS-FLAG = 1\n"
+            "                       IF WS-OTHER = 1 NEXT SENTENCE END-IF\n"
+            "                       STOP RUN\n"
+            "                   ELSE\n"
+            "                       GOBACK\n"
+            "                   END-IF"
+        ),
+    )
+    for handler in escaping_handlers:
+        ast = parse_cobol(template.format(handler=handler)).ast
+        assert ast is not None
+        report = DeadCodeAnalyzer().analyze(ast)
+        assert ("MAIN-PARA", "AFTER-ABEND") in report.fall_through_edges, handler
+        assert [item.name for item in report.dead_items] == [], handler
+
+    # Non-escaping earlier statement followed by STOP RUN still terminates.
+    ast_term = parse_cobol(
+        template.format(
+            handler="IF WS-FLAG = 1 DISPLAY 'ERR' END-IF\n                   STOP RUN"
+        )
+    ).ast
+    assert ast_term is not None
+    report_term = DeadCodeAnalyzer().analyze(ast_term)
+    assert ("MAIN-PARA", "AFTER-ABEND") not in report_term.fall_through_edges
+    assert [item.name for item in report_term.dead_items] == ["AFTER-ABEND"]
+
+
+def test_falls_into_performed_requires_unconditional_cics_termination() -> None:
+    """EXEC CICS XCTL/RETURN with RESP or NOHANDLE can fail and return control,
+    so it must not suppress FALLS_INTO_PERFORMED; unhandled XCTL/ABEND do."""
+    template = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CICSFALL.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-RESP                 PIC S9(8) COMP VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM CHECK-PARA
+           PERFORM WORK-PARA
+           DISPLAY 'DONE'.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+       CHECK-PARA.
+           {cics_stmt}.
+"""
+    for recoverable in (
+        "EXEC CICS XCTL PROGRAM('OTHER') RESP(WS-RESP) END-EXEC",
+        "EXEC CICS RETURN NOHANDLE END-EXEC",
+    ):
+        ast = parse_cobol(template.format(cics_stmt=recoverable)).ast
+        assert ast is not None
+        report = BugPatternAnalyzer(["perform-range"]).analyze(ast)
+        assert [f.kind for f in report.findings] == ["FALLS_INTO_PERFORMED"], (
+            recoverable
+        )
+
+    for unconditional in (
+        "EXEC CICS XCTL PROGRAM('OTHER') END-EXEC",
+        "EXEC CICS ABEND ABCODE('9999') END-EXEC",
+    ):
+        ast = parse_cobol(template.format(cics_stmt=unconditional)).ast
+        assert ast is not None
+        report = BugPatternAnalyzer(["perform-range"]).analyze(ast)
+        assert not any(f.kind == "FALLS_INTO_PERFORMED" for f in report.findings), (
+            unconditional
+        )
+
+
+def test_falls_into_performed_evaluates_branch_arms_in_execution_order() -> None:
+    """An exhaustive IF/EVALUATE whose arm can exit early before STOP RUN must
+    not suppress FALLS_INTO_PERFORMED; a genuinely exhaustive branch still does."""
+    template = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ARMORD.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-A                    PIC 9 VALUE 0.
+       01  WS-B                    PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM CHECK-PARA
+           PERFORM WORK-PARA
+           DISPLAY 'DONE'.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+       CHECK-PARA.
+           {body}.
+"""
+    non_terminating_bodies = (
+        (
+            "IF WS-A = 1\n"
+            "               IF WS-B = 1\n"
+            "                   EXIT PARAGRAPH\n"
+            "               END-IF\n"
+            "               STOP RUN\n"
+            "           ELSE\n"
+            "               GOBACK\n"
+            "           END-IF"
+        ),
+        (
+            "EVALUATE WS-A\n"
+            "               WHEN 1\n"
+            "                   IF WS-B = 1\n"
+            "                       NEXT SENTENCE\n"
+            "                   END-IF\n"
+            "                   STOP RUN\n"
+            "               WHEN OTHER\n"
+            "                   GOBACK\n"
+            "           END-EVALUATE"
+        ),
+    )
+    for body in non_terminating_bodies:
+        ast = parse_cobol(template.format(body=body)).ast
+        assert ast is not None
+        report = BugPatternAnalyzer(["perform-range"]).analyze(ast)
+        assert [f.kind for f in report.findings] == ["FALLS_INTO_PERFORMED"], body
+
+    terminating_body = (
+        "IF WS-A = 1\n"
+        "               DISPLAY 'A'\n"
+        "               STOP RUN\n"
+        "           ELSE\n"
+        "               GOBACK\n"
+        "           END-IF"
+    )
+    ast_term = parse_cobol(template.format(body=terminating_body)).ast
+    assert ast_term is not None
+    report_term = BugPatternAnalyzer(["perform-range"]).analyze(ast_term)
+    assert not any(f.kind == "FALLS_INTO_PERFORMED" for f in report_term.findings)

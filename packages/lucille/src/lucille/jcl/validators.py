@@ -142,9 +142,15 @@ def validate_job_structure(job: Job) -> list[ValidationError]:
     # Validate step name uniqueness
     errors.extend(_duplicate_step_names(flat_steps))
 
+    proc_index = _procedure_index(job)
+
     # Validate each step
     for step in flat_steps:
-        inherited = _first_step_inherited_dds(job, step) if step.is_procedure else None
+        inherited = (
+            _first_step_inherited_dds(job, step, proc_index)
+            if step.is_procedure
+            else None
+        )
         errors.extend(validate_step_structure(step, inherited_dds=inherited))
 
     # Validate data dependencies (temp dataset creation/use order), on the
@@ -609,56 +615,129 @@ def _sourced_dd_slots(dds: Sequence[DDStatement]) -> set[tuple[str, int]]:
     }
 
 
-def _first_step_override_slots(job: Job, call: Step) -> set[tuple[str, int]]:
-    """Sourced ``(DDNAME, member)`` slots *call* adds to its PROC's first step
-    via qualified ``PROCSTEP.DD`` overrides."""
-    if not call.dd_overrides or not call.procedure:
+# z/OS and explode_job() bound procedure nesting to 15 levels (depth 0..15).
+_MAX_PROC_INHERITANCE_DEPTH = 15
+
+_ProcIndex = tuple[dict[str, Procedure], dict[str, Procedure]]
+
+
+def _procedure_index(job: Job) -> _ProcIndex:
+    """Build ``(exact_name, upper_name)`` lookup maps matching ``Job.get_procedure``."""
+    exact: dict[str, Procedure] = {}
+    by_upper: dict[str, Procedure] = {}
+    for proc in job.procedures:
+        exact.setdefault(proc.name, proc)
+        by_upper.setdefault(proc.name.upper(), proc)
+    return exact, by_upper
+
+
+def _lookup_procedure(
+    job: Job,
+    name: str,
+    proc_index: _ProcIndex | None = None,
+) -> Procedure | None:
+    if proc_index is None:
+        return job.get_procedure(name)
+    exact, by_upper = proc_index
+    return exact.get(name) or by_upper.get(name.upper())
+
+
+def _first_step_chain(
+    job: Job,
+    step: Step,
+    proc_index: _ProcIndex | None = None,
+) -> list[Step] | None:
+    """Return ``[step, first_1, ...]`` along nested first-step PROC calls.
+
+    Returns ``None`` when any called PROC along the chain is unavailable,
+    circular, or exceeds ``_MAX_PROC_INHERITANCE_DEPTH``.
+    """
+    chain: list[Step] = [step]
+    seen: set[str] = set()
+    current = step
+    for _ in range(_MAX_PROC_INHERITANCE_DEPTH + 1):
+        if not current.procedure:
+            return None
+        proc_name = current.procedure.upper()
+        proc = _lookup_procedure(job, current.procedure, proc_index)
+        if proc is None or proc_name in seen:
+            return None
+        seen.add(proc_name)
+        first = next(iter_execution_steps(proc.steps), None)
+        if first is None:
+            return chain
+        chain.append(first)
+        if not first.is_procedure:
+            return chain
+        current = first
+    return None
+
+
+def _override_target_dd(key: str, following: Sequence[Step]) -> str | None:
+    """Return the upper-cased DD name when *key* targets *following*'s first-step chain.
+
+    Matches two-part ``PROCSTEP.DD`` and three-part ``OUTER.INNER.DD`` overrides
+    (the forms :func:`explosion.apply_dd_overrides` resolves), rejecting keys
+    that target any other step or deeper nesting.
+    """
+    parts = key.split(".")
+    if len(parts) not in (2, 3) or not all(parts):
+        return None
+    qualifiers = parts[:-1]
+    if len(following) < len(qualifiers):
+        return None
+    if not all(
+        target.name and q.upper() == target.name.upper()
+        for q, target in zip(qualifiers, following[: len(qualifiers)], strict=True)
+    ):
+        return None
+    return parts[-1].upper()
+
+
+def _first_step_override_slots(
+    call: Step,
+    following: Sequence[Step],
+) -> set[tuple[str, int]]:
+    """Sourced ``(DDNAME, member)`` slots *call* supplies to its first-step chain
+    via qualified ``PROCSTEP.DD`` or ``OUTER.INNER.DD`` overrides."""
+    if not call.dd_overrides or not following:
         return set()
-    proc = job.get_procedure(call.procedure)
-    first = next(iter_execution_steps(proc.steps), None) if proc else None
-    if first is None or not first.name:
-        return set()
-    target = first.name.upper()
     slots: set[tuple[str, int]] = set()
     for key, dd in call.dd_overrides.items():
-        procstep, _, ddname = key.partition(".")
-        if procstep.upper() != target or not ddname:
+        ddname = _override_target_dd(key, following)
+        if ddname is None:
             continue
         members = (dd, *call.dd_override_concatenations.get(key, ()))
         for idx, member in enumerate(members, start=1):
             if _dd_source_counts(member)[1] > 0 or _has_symbol(member.parameters):
-                slots.add((ddname.upper(), idx))
+                slots.add((ddname, idx))
     return slots
 
 
 def _first_step_inherited_dds(
-    job: Job, step: Step, _seen: frozenset[str] = frozenset()
+    job: Job,
+    step: Step,
+    proc_index: _ProcIndex | None = None,
 ) -> set[tuple[str, int]] | None:
     """``(DDNAME, member)`` slots that *step*'s PROC's first step supplies.
 
+    Includes sourced DDs on every nested first step as well as qualified
+    overrides coded on *step* and intermediate PROC calls along the first-step
+    chain (applied before unqualified overrides during explosion).
+
     Returns ``None`` when the called PROC (or a nested first-step PROC) is
-    unavailable or circular, so overrides cannot be distinguished from added
-    DDs.
+    unavailable, circular, or exceeds the nesting depth limit, so overrides
+    cannot be distinguished from added DDs.
     """
-    if not step.procedure:
+    chain = _first_step_chain(job, step, proc_index)
+    if chain is None:
         return None
-    proc_name = step.procedure.upper()
-    proc = job.get_procedure(step.procedure)
-    if proc is None or proc_name in _seen:
-        return None
-    first = next(iter_execution_steps(proc.steps), None)
-    if first is None:
-        return set()
-    if first.is_procedure:
-        nested = _first_step_inherited_dds(job, first, _seen | {proc_name})
-        if nested is None:
-            return None
-        return (
-            nested
-            | _sourced_dd_slots(first.dd_statements)
-            | _first_step_override_slots(job, first)
-        )
-    return _sourced_dd_slots(first.dd_statements)
+    slots = _first_step_override_slots(chain[0], chain[1:])
+    for idx in range(1, len(chain)):
+        target = chain[idx]
+        slots.update(_sourced_dd_slots(target.dd_statements))
+        slots.update(_first_step_override_slots(target, chain[idx + 1 :]))
+    return slots
 
 
 def validate_dd_statement(
@@ -769,6 +848,7 @@ def validate_procedure_bodies(job: Job) -> list[ValidationError]:
     from .lint.runner import procedure_body_job
 
     errors: list[ValidationError] = []
+    proc_index = _procedure_index(job)
     for proc in job.procedures:
         if proc.is_external:
             continue  # its lines are another file's
@@ -777,7 +857,9 @@ def validate_procedure_bodies(job: Job) -> list[ValidationError]:
         errors.extend(_duplicate_step_names(flat_steps))
         for step in flat_steps:
             inherited = (
-                _first_step_inherited_dds(job, step) if step.is_procedure else None
+                _first_step_inherited_dds(job, step, proc_index)
+                if step.is_procedure
+                else None
             )
             errors.extend(validate_step_structure(step, inherited_dds=inherited))
     return errors

@@ -54,7 +54,7 @@ from lucille.asm.models.dependencies import DependencyNode, DependencyType
 # quoted value (a doubled apostrophe is one apostrophe), e.g. CL8'TARGETPG',
 # C'TARGETPG', CE'TARGETPG', CAL8'X', CL(8)'X'.
 _DC_CHAR_CONST_RE = re.compile(
-    r"^(?P<dup>\d*)C[AEU]?(?:L(?:(?P<len>\d+)|\((?P<plen>\d+)\)))?"
+    r"^(?P<dup>\d*)C(?P<ext>[AEU])?(?:L(?:(?P<len>\d+)|\((?P<plen>\d+)\)))?"
     r"'(?P<value>(?:[^']|'')*)'",
     re.IGNORECASE,
 )
@@ -216,15 +216,22 @@ class DependencyExtractor:
         return label.upper(), value
 
     @staticmethod
-    def _extract_char_constant(operands: str) -> str | None:
+    def _extract_char_constant(
+        operands: str, *, ebcdic_only: bool = False
+    ) -> str | None:
         """Return the value a DC character constant stores, or None if not one.
 
         An explicit length shorter than the value truncates it, as the
         assembler does (``CL4'PAYROLL1'`` holds ``PAYR``). A zero duplication
-        factor (``0CL8'X'``) reserves no storage and so holds no name.
+        factor (``0CL8'X'``) reserves no storage and so holds no name. When
+        *ebcdic_only* is true, non-EBCDIC type extensions (``CA`` ASCII and
+        ``CU`` Unicode) are rejected because their stored bytes do not
+        represent an EBCDIC program name.
         """
         match = _DC_CHAR_CONST_RE.match(operands.strip())
         if not match:
+            return None
+        if ebcdic_only and (match.group("ext") or "").upper() in ("A", "U"):
             return None
         if match.group("dup") and int(match.group("dup")) == 0:
             return None
@@ -235,17 +242,19 @@ class DependencyExtractor:
         return value.strip().upper() or None
 
     def _extract_char_literal(self, operand: str) -> str | None:
-        """Extract an inline character literal operand (the text after ``=``).
+        """Extract an inline EBCDIC character literal operand (the text after ``=``).
 
         Unlike a ``DC`` statement operand list, a literal operand must match
         the entire expression: trailing text such as a displacement
         (``=CL9'XSUBPGM01'+1``) changes the effective address read at runtime,
         so the undisplaced literal value must not be reported as the target.
+        Non-EBCDIC encodings (``=CA'...'``, ``=CU'...'``) are rejected because
+        z/OS and CICS program-name arguments expect EBCDIC bytes.
         """
         stripped = operand.strip()
         if not _DC_CHAR_CONST_RE.fullmatch(stripped):
             return None
-        return self._extract_char_constant(stripped)
+        return self._extract_char_constant(stripped, ebcdic_only=True)
 
     def _check_node(
         self, node: ASTNode, symbol_table: dict[str, str]

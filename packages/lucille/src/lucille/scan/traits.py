@@ -156,6 +156,9 @@ def cobol_traits(
     return traits
 
 
+#: A single- or double-quoted COBOL literal on one line (honouring doubled
+#: quote escapes ``''`` / ``""``, and stopping at newline if unclosed).
+_LITERAL = re.compile(r"'(?:[^'\n]|'')*'?|\"(?:[^\"\n]|\"\")*\"?")
 #: The CICS start-up code that marks a transaction program in its opening
 #: paragraph: what each pattern found is called in ``cics.startup``.
 _STARTUP = (
@@ -164,10 +167,17 @@ _STARTUP = (
     ("receive", re.compile(r"\bEXEC\s+CICS\s+RECEIVE\b")),
     (
         "return_transid",
-        re.compile(r"\bEXEC\s+CICS\s+RETURN\b(?:(?!\bEND-EXEC\b)[^.])*?\bTRANSID\b"),
+        re.compile(
+            r"\bEXEC\s+CICS\s+RETURN\b"
+            r"(?:(?!(?<![A-Z0-9-])END-EXEC(?![A-Z0-9-]))[^.])*?"
+            r"(?<![A-Z0-9-])TRANSID(?![A-Z0-9-])"
+        ),
     ),
 )
-_ENTRY = re.compile(r"\bENTRY\s+['\"]([A-Z0-9@#$-]{1,30})['\"]")
+_ENTRY = re.compile(
+    r"'(?:[^'\n]|'')*'?|\"(?:[^\"\n]|\"\")*\"?"
+    r"|(?<![A-Z0-9-])ENTRY\s+(?:'([A-Z0-9@#$-]{1,30})'|\"([A-Z0-9@#$-]{1,30})\")"
+)
 _PROCEDURE = re.compile(r"\bPROCEDURE\s+DIVISION\b[^.]*\.")
 _LABEL = re.compile(r"^([A-Z0-9][A-Z0-9-]*)(?:\s+SECTION(?:\s+\d+)?)?\s*\.$")
 #: One-word statements that look like a paragraph label in Area A.
@@ -250,6 +260,16 @@ def opening(text: str) -> str:
     return "\n".join(out)
 
 
+def _opening_entries(code: str) -> list[str]:
+    """``ENTRY 'name'`` targets in *code*, ignoring anything inside literals."""
+    entries: list[str] = []
+    for match in _ENTRY.finditer(code):
+        name = match.group(1) or match.group(2)
+        if name and name not in entries:
+            entries.append(name)
+    return entries
+
+
 def opening_traits(text: str, found: dict[str, Any]) -> None:
     """Add to *found* what the opening code says: the CICS start-up code
     (``cics.startup``) and the ``ENTRY 'name'`` statements there
@@ -257,9 +277,10 @@ def opening_traits(text: str, found: dict[str, Any]) -> None:
     code = opening(text)
     if not code:
         return
-    startup = [name for name, pattern in _STARTUP if pattern.search(code)]
+    masked = _LITERAL.sub("''", code)
+    startup = [name for name, pattern in _STARTUP if pattern.search(masked)]
     if startup and "cics" in found:
         found["cics"]["startup"] = startup
-    entries = list(dict.fromkeys(_ENTRY.findall(code)))
+    entries = _opening_entries(code)
     if entries:
         found["entries"] = entries

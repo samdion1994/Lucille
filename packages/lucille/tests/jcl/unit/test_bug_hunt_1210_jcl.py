@@ -818,3 +818,152 @@ class TestPr144ReviewFixes:
         assert job.get_procedure("myproc") is p_lower
         assert job.get_procedure("MYPROC") is p_upper
         assert job.get_procedure("MyProc") is p_upper
+
+    def test_proc_call_inherits_source_from_own_qualified_override(self) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//P PROC\n"
+            "//S EXEC PGM=A\n"
+            "//S2 EXEC PGM=B\n"
+            "// PEND\n"
+            "//RUN EXEC P\n"
+            "//S.IN DD DSN=PROD.FILE,DISP=SHR\n"
+            "//S2.OUT DD DSN=PROD.OUT,DISP=SHR\n"
+            "//S.NOSRC DD DISP=OLD\n"
+            "//IN DD DISP=OLD\n"
+            "//OUT DD DISP=OLD\n"
+            "//NOSRC DD DISP=OLD\n"
+            "//NEWDD DD DISP=OLD\n"
+        )
+        missing = [
+            e.message
+            for e in validate_jcl(jcl)
+            if "must specify a data source" in e.message
+        ]
+        assert not any("DD IN " in m for m in missing)
+        assert any("DD OUT " in m for m in missing)
+        assert any("DD NOSRC " in m for m in missing)
+        assert any("DD NEWDD " in m for m in missing)
+
+        # Strict parse succeeds when only sourced qualified override + unqualified override are coded.
+        valid_jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//P PROC\n"
+            "//S EXEC PGM=A\n"
+            "// PEND\n"
+            "//RUN EXEC P\n"
+            "//S.IN DD DSN=PROD.FILE,DISP=SHR\n"
+            "//IN DD DISP=OLD\n"
+        )
+        job = parse_jcl(valid_jcl, strict_mode=True)
+        exploded = explode_job(job)
+        in_dd = exploded.steps[0].get_dd("IN")
+        assert in_dd is not None
+        assert in_dd.dataset_name == "PROD.FILE"
+        assert in_dd.disposition == "OLD"
+
+    def test_proc_call_qualified_concat_override_bounds_unqualified_members(
+        self,
+    ) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//P PROC\n"
+            "//S EXEC PGM=A\n"
+            "// PEND\n"
+            "//RUN EXEC P\n"
+            "//S.STEPLIB DD DSN=LIB.ONE,DISP=SHR\n"
+            "//          DD DSN=LIB.TWO,DISP=SHR\n"
+            "//STEPLIB DD\n"
+            "//        DD\n"
+            "//        DD DISP=OLD\n"
+        )
+        missing = [
+            e.message
+            for e in validate_jcl(jcl)
+            if "must specify a data source" in e.message
+        ]
+        assert len(missing) == 1
+        assert "STEPLIB, concatenation member 3" in missing[0]
+
+    def test_three_part_nested_override_supplies_first_step_slot(self) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//INNER PROC\n"
+            "//S EXEC PGM=A\n"
+            "// PEND\n"
+            "//MIDDLE PROC\n"
+            "//LEAF EXEC INNER\n"
+            "// PEND\n"
+            "//OUTER PROC\n"
+            "//MID EXEC MIDDLE\n"
+            "//LEAF.S.IN DD DSN=PROD.FILE,DISP=SHR\n"
+            "// PEND\n"
+            "//RUN EXEC OUTER\n"
+            "//IN DD DISP=OLD\n"
+        )
+        job = parse_jcl(jcl, strict_mode=True)
+        assert not any(
+            "must specify a data source" in e.message for e in job.validate()
+        )
+        exploded = explode_job(job)
+        in_dd = exploded.steps[0].get_dd("IN")
+        assert in_dd is not None
+        assert in_dd.dataset_name == "PROD.FILE"
+        assert in_dd.disposition == "OLD"
+
+    def test_three_part_override_targeting_non_first_inner_step_not_inherited(
+        self,
+    ) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//INNER PROC\n"
+            "//S1 EXEC PGM=A\n"
+            "//S2 EXEC PGM=B\n"
+            "// PEND\n"
+            "//MIDDLE PROC\n"
+            "//LEAF EXEC INNER\n"
+            "// PEND\n"
+            "//OUTER PROC\n"
+            "//MID EXEC MIDDLE\n"
+            "//LEAF.S2.IN DD DSN=PROD.FILE,DISP=SHR\n"
+            "// PEND\n"
+            "//RUN EXEC OUTER\n"
+            "//IN DD DISP=OLD\n"
+        )
+        missing = [
+            e.message
+            for e in validate_jcl(jcl)
+            if "must specify a data source" in e.message
+        ]
+        assert any("DD IN " in m for m in missing)
+
+    def test_unused_deep_acyclic_proc_chain_does_not_hit_recursion_error(self) -> None:
+        chain_len = 1150
+        lines = ["//J1 JOB CLASS=A"]
+        for i in range(chain_len):
+            lines.append(f"//P{i:04d} PROC")
+            if i + 1 < chain_len:
+                lines.append(f"//S1 EXEC P{i + 1:04d}")
+            else:
+                lines.append("//S1 EXEC PGM=IEFBR14")
+            lines.append("// PEND")
+        lines.append("//RUN EXEC PGM=IEFBR14")
+        jcl = "\n".join(lines) + "\n"
+
+        errors = validate_jcl(jcl)
+        assert not any("must specify a data source" in e.message for e in errors)
+
+    def test_circular_unused_procs_preserve_override_exemption(self) -> None:
+        jcl = (
+            "//J1 JOB CLASS=A\n"
+            "//PA PROC\n"
+            "//S1 EXEC PB\n"
+            "//IN DD DISP=OLD\n"
+            "// PEND\n"
+            "//PB PROC\n"
+            "//S2 EXEC PA\n"
+            "// PEND\n"
+            "//RUN EXEC PGM=IEFBR14\n"
+        )
+        errors = validate_jcl(jcl)
+        assert not any("must specify a data source" in e.message for e in errors)
