@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lucille"
-version = "2.3.0"
+version = "2.3.1"
 description = "Parsers, analyzers and a COBOL unit-test runner for IBM mainframe code: COBOL, JCL, PL/I and HLASM"
 readme = "README.md"
 requires-python = ">=3.11"
