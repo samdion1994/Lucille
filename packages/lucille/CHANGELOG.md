@@ -4,6 +4,14 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.3.1](https://github.com/samdion1994/Lucille/compare/v2.3.0...v2.3.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* resolve 137 bugs from 2026-12-10 full-repo bug hunt ([#144](https://github.com/samdion1994/Lucille/issues/144)) ([02f124d](https://github.com/samdion1994/Lucille/commit/02f124d252861496296d7f7ee0e3731898cb8da2))
+* the findings of the second batch of 2026-12-09 bug hunts ([#142](https://github.com/samdion1994/Lucille/issues/142)) ([f84e083](https://github.com/samdion1994/Lucille/commit/f84e0839aa4963583597814de18ab5c9cd4ec022))
+
 ## [2.3.0](https://github.com/samdion1994/Lucille/compare/v2.2.0...v2.3.0) (2026-12-09)
 
 
