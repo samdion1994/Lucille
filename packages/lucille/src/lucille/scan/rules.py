@@ -74,10 +74,36 @@ def _before_into(text: str) -> str:
     return text.strip()
 
 
+def _strip_parens(text: str) -> str:
+    """Replace ``(...)`` subscript groups, including nested parentheses, with spaces."""
+    out: list[str] = []
+    depth = 0
+    quote = ""
+    for ch in text:
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif depth:
+            if ch in ("'", '"'):
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+        elif ch == "(":
+            out.append(" ")
+            depth = 1
+        elif ch == ")":
+            out.append(" ")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def _set_targets(head: str) -> list[str]:
     """Condition names in a ``SET ... TO TRUE`` target list, skipping
     ``OF`` / ``IN`` qualifier chains and subscripts."""
-    cleaned = re.sub(r"\([^()]*\)", " ", head)
+    cleaned = _strip_parens(head)
     targets: list[str] = []
     skip_qualifier = False
     for token in re.split(r"[\s,]+", cleaned.strip()):

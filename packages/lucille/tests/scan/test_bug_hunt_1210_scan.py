@@ -829,3 +829,49 @@ def test_traits_opening_ignores_entry_inside_quoted_literals() -> None:
     found_fixed: dict[str, object] = {}
     traits.opening_traits(fixed_fake, found_fixed)
     assert found_fixed["entries"] == ["REAL1"]
+
+
+# ---------------------------------------------------------------------------
+# PR 144 round 3 review follow-ups: nested subscripts in SET targets
+# ---------------------------------------------------------------------------
+
+
+def test_rules_set_skips_nested_parenthesized_subscripts() -> None:
+    only_mod = {
+        "MOD": "Wrong modulus condition message",
+        "FUNCTION": "Wrong function condition message",
+        "ORD": "Wrong ord condition message",
+        "GROUP-A": "Wrong group message",
+    }
+    assert (
+        rules._literal_message(
+            "SET ERR-FLAG(FUNCTION MOD(3 2)) OF GROUP-A TO TRUE", only_mod
+        )
+        == ""
+    )
+    assert (
+        rules._literal_message(
+            "SET ERR-FLAG(FUNCTION ORD(')')) OF GROUP-A TO TRUE", only_mod
+        )
+        == ""
+    )
+
+    with_targets = {
+        **only_mod,
+        "ERR-FLAG": "Account number is invalid",
+        "NEXT-FLAG": "Balance cannot be negative",
+    }
+    assert (
+        rules._literal_message(
+            "SET ERR-FLAG(FUNCTION MOD(3 2)) OF GROUP-A TO TRUE", with_targets
+        )
+        == "Account number is invalid"
+    )
+    assert (
+        rules._literal_message(
+            "SET ACTIVE(FUNCTION MOD(3 2)) OF GROUP-A(FUNCTION LENGTH(X)), "
+            "NEXT-FLAG(1) TO TRUE",
+            with_targets,
+        )
+        == "Balance cannot be negative"
+    )

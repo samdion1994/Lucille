@@ -77,6 +77,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 
 from .._literals import QUOTED_LITERAL_RE
@@ -1143,7 +1144,9 @@ class _Context:
             if not isinstance(entry.node, CobolParagraph):
                 return []
             statements = list(entry.node.statements)
-            if any(self._ends(s, index, entry.section) for s in statements):
+            if sequence_terminates(
+                statements, partial(self._ends, index=index, section=entry.section)
+            ):
                 return []
             if position + 1 >= len(leaves):
                 return []

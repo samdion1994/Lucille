@@ -559,3 +559,96 @@ def test_falls_into_performed_evaluates_branch_arms_in_execution_order() -> None
     assert ast_term is not None
     report_term = BugPatternAnalyzer(["perform-range"]).analyze(ast_term)
     assert not any(f.kind == "FALLS_INTO_PERFORMED" for f in report_term.findings)
+
+
+def test_falls_into_performed_checks_paragraph_statements_in_order() -> None:
+    """An earlier NEXT SENTENCE or EXIT PARAGRAPH in the main paragraph can
+    skip a later STOP RUN and fall into the following PERFORMed paragraph."""
+    source_next_sentence = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FALLNXT.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-A                    PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM WORK-PARA
+           IF WS-A = 1
+               NEXT SENTENCE
+           END-IF
+           STOP RUN.
+           DISPLAY 'AFTER'.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+"""
+    ast_nxt = parse_cobol(source_next_sentence).ast
+    assert ast_nxt is not None
+    report_nxt = BugPatternAnalyzer(["perform-range"]).analyze(ast_nxt)
+    assert [f.kind for f in report_nxt.findings] == ["FALLS_INTO_PERFORMED"]
+
+    source_exit_para = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FALLEXP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-A                    PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM WORK-PARA
+           IF WS-A = 1
+               EXIT PARAGRAPH
+           END-IF
+           STOP RUN.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+"""
+    ast_exp = parse_cobol(source_exit_para).ast
+    assert ast_exp is not None
+    report_exp = BugPatternAnalyzer(["perform-range"]).analyze(ast_exp)
+    assert [f.kind for f in report_exp.findings] == ["FALLS_INTO_PERFORMED"]
+
+    # Non-escaping earlier IF or unconditional GO TO before STOP RUN + dead code still suppresses.
+    source_non_escaping = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FALLOK.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-A                    PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM WORK-PARA
+           IF WS-A = 1
+               DISPLAY 'A'
+           END-IF
+           STOP RUN.
+           DISPLAY 'DEAD'.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+"""
+    ast_ok = parse_cobol(source_non_escaping).ast
+    assert ast_ok is not None
+    report_ok = BugPatternAnalyzer(["perform-range"]).analyze(ast_ok)
+    assert not any(f.kind == "FALLS_INTO_PERFORMED" for f in report_ok.findings)
+
+    source_goto_before_stop = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FALLGO.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-A                    PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM WORK-PARA
+           IF WS-A = 1
+               GO TO EXIT-PARA
+           END-IF
+           STOP RUN.
+       WORK-PARA.
+           DISPLAY 'WORK'.
+       EXIT-PARA.
+           GOBACK.
+"""
+    ast_go = parse_cobol(source_goto_before_stop).ast
+    assert ast_go is not None
+    report_go = BugPatternAnalyzer(["perform-range"]).analyze(ast_go)
+    assert not any(f.kind == "FALLS_INTO_PERFORMED" for f in report_go.findings)

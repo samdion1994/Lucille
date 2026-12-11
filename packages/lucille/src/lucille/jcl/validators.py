@@ -564,24 +564,34 @@ _TEMP_ALLOCATION_KEYS = (
 )
 
 
+def _has_nonempty_param(params: dict[str, Any], key: str) -> bool:
+    """Whether *key* is present in *params* with a non-nullified value."""
+    return params.get(key) not in (None, "")
+
+
 def _dd_source_counts(dd: DDStatement) -> tuple[int, int]:
     """Return ``(conflict_count, source_count)`` for *dd*'s data sources.
 
     DUMMY is stored as the positional operand (``_pos_0``); with DSN= it is
     legal (the DSN is ignored), so it only counts as a source, never as a
     conflict. UNIT= / SPACE= (or SMS classes / LIKE= / REFDD= / AVGREC=) with
-    no DSN allocates a system-named temporary dataset.
+    no DSN allocates a system-named temporary dataset. Empty-string values
+    (e.g. ``DSN=``, ``SYSOUT=``, ``UNIT=``) are override nullifications and do
+    not supply a data source.
     """
     params = dd.parameters
     positional = str(params.get("_pos_0", "")).upper()
-    has_dsn = dd.dataset_name is not None
-    has_sysout = "SYSOUT" in params
-    has_dummy = "DUMMY" in params or positional == "DUMMY"
+    has_dsn = bool(dd.dataset_name)
+    has_sysout = _has_nonempty_param(params, "SYSOUT")
+    has_dummy = _has_nonempty_param(params, "DUMMY") or positional == "DUMMY"
     has_inline = dd.has_inline_data or positional in ("*", "DATA")
     has_other_source = (
-        any(key in params for key in _OTHER_DD_SOURCES) or positional == "DYNAM"
+        any(_has_nonempty_param(params, key) for key in _OTHER_DD_SOURCES)
+        or positional == "DYNAM"
     )
-    allocates_temporary = any(key in params for key in _TEMP_ALLOCATION_KEYS)
+    allocates_temporary = any(
+        _has_nonempty_param(params, key) for key in _TEMP_ALLOCATION_KEYS
+    )
     conflict_count = sum([has_dsn, has_sysout, has_inline])
     source_count = conflict_count + sum(
         [has_dummy, has_other_source, allocates_temporary]

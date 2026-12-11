@@ -738,3 +738,206 @@ def test_sort_layout_keeps_labeled_dfsort_operands_when_stripping_remarks() -> N
     )
     assert joined.joined is True
     assert len(joined.not_mapped) == 3
+
+
+def _make_live_floorplan_server(
+    repo: Path,
+) -> tuple[Path, Any, Any, Any]:
+    """Build a minimal map for *repo* and start a real HTTP server thread."""
+    import threading
+
+    from lucille.core import workdir
+    from lucille.workspace.floorplan import cli as fp_cli
+    from lucille.workspace.floorplan import serve as fp_serve
+
+    (repo / "cbl").mkdir(parents=True, exist_ok=True)
+    (repo / "cbl" / "DEMO.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. DEMO.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           STOP RUN.\n",
+        encoding="utf-8",
+    )
+    assert fp_cli.main(["build", str(repo), "--no-progress"]) == 0
+    out = workdir.path(repo, workdir.FLOORPLAN)
+    state = fp_serve.MapServer(repo, out, None, cache=False)
+    httpd = fp_serve._Server(0, state)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    return out, state, httpd, thread
+
+
+def test_floorplan_serve_stop_refuses_other_checkout_through_symlink(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import os
+    import signal
+
+    from lucille.core import workdir
+    from lucille.workspace.floorplan import cli as fp_cli
+    from lucille.workspace.floorplan import saved as fp_saved
+    from lucille.workspace.floorplan import serve as fp_serve
+
+    repo_a = tmp_path / "repo_a"
+    repo_b = tmp_path / "repo_b"
+    repo_a.mkdir()
+    repo_b.mkdir()
+    out_b, state_b, httpd_b, thread_b = _make_live_floorplan_server(repo_b)
+    record_path = out_b / fp_serve.STATE
+    record = {
+        "pid": os.getpid(),
+        "port": state_b.port,
+        "url": f"http://127.0.0.1:{state_b.port}",
+        "token": state_b.token,
+    }
+    try:
+        # Simulate an existing record without "root": /api/status still
+        # reports repo_b's checkout root and must protect it from repo_a.
+        fp_saved.write_json(record_path, record)
+        (repo_a / workdir.DIR).mkdir()
+        link = repo_a / workdir.DIR / workdir.FLOORPLAN
+        try:
+            link.symlink_to(out_b)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks not permitted here")
+
+        killed: list[tuple[int, int]] = []
+
+        def fake_kill(pid: int, sig: int) -> None:
+            killed.append((pid, sig))
+            httpd_b.shutdown()
+            httpd_b.server_close()
+
+        monkeypatch.setattr(os, "kill", fake_kill)
+        capsys.readouterr()
+
+        assert fp_cli.main(["serve", str(repo_a), "--stop"]) == 2
+        err = capsys.readouterr().err
+        assert "refusing to stop" in err
+        assert str(repo_b.resolve()) in err
+        assert killed == []
+        assert record_path.is_file()
+        assert fp_serve._serving(record)
+
+        # Stopping the owning checkout succeeds, stops the server, and removes
+        # the record.
+        assert fp_cli.main(["serve", str(repo_b), "--stop"]) == 0
+        out_text = capsys.readouterr().out
+        assert "stopped the map server" in out_text
+        assert killed == [(os.getpid(), signal.SIGTERM)]
+        assert not record_path.exists()
+
+        # A stale record that carries repo_b's root is also protected from repo_a.
+        fp_saved.write_json(record_path, {**record, "root": str(repo_b.resolve())})
+        assert fp_cli.main(["serve", str(repo_a), "--stop"]) == 2
+        assert "refusing to stop" in capsys.readouterr().err
+        assert record_path.is_file()
+    finally:
+        httpd_b.shutdown()
+        httpd_b.server_close()
+        thread_b.join(timeout=5)
+
+
+def test_floorplan_serve_stop_keeps_record_on_timeout_signal_failure_or_live_server(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import os
+    import signal
+    import urllib.error
+    import urllib.request
+
+    from lucille.workspace.floorplan import cli as fp_cli
+    from lucille.workspace.floorplan import saved as fp_saved
+    from lucille.workspace.floorplan import serve as fp_serve
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    out, state, httpd, thread = _make_live_floorplan_server(repo)
+    record_path = out / fp_serve.STATE
+    record = {
+        "pid": os.getpid(),
+        "port": state.port,
+        "url": f"http://127.0.0.1:{state.port}",
+        "token": state.token,
+        "root": str(repo.resolve()),
+    }
+    try:
+        fp_saved.write_json(record_path, record)
+        capsys.readouterr()
+
+        # 1. Status timeout (direct TimeoutError and URLError(TimeoutError))
+        #    must keep server.json and exit non-zero so the operator can retry.
+        def raise_timeout(*_args: Any, **_kwargs: Any) -> Any:
+            raise TimeoutError("timed out")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(urllib.request, "urlopen", raise_timeout)
+            assert fp_cli.main(["serve", str(repo), "--stop"]) == 2
+        err_timeout = capsys.readouterr().err
+        assert "could not reach" in err_timeout
+        assert record_path.is_file()
+
+        def raise_url_timeout(*_args: Any, **_kwargs: Any) -> Any:
+            raise urllib.error.URLError(TimeoutError("timed out"))
+
+        with monkeypatch.context() as mp:
+            mp.setattr(urllib.request, "urlopen", raise_url_timeout)
+            assert fp_cli.main(["serve", str(repo), "--stop"]) == 2
+        assert "could not reach" in capsys.readouterr().err
+        assert record_path.is_file()
+
+        # 2. Signal failure (OSError other than ProcessLookupError) must keep
+        #    server.json and exit non-zero.
+        def raise_perm(_pid: int, _sig: int) -> None:
+            raise PermissionError(1, "Operation not permitted")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "kill", raise_perm)
+            assert fp_cli.main(["serve", str(repo), "--stop"]) == 2
+        err_perm = capsys.readouterr().err
+        assert "could not stop" in err_perm
+        assert record_path.is_file()
+
+        # 3. Server remaining alive after SIGTERM must keep server.json and
+        #    exit non-zero.
+        signalled: list[tuple[int, int]] = []
+        with monkeypatch.context() as mp:
+            mp.setattr(fp_serve, "_STOP_TIMEOUT", 0.05)
+            mp.setattr(fp_serve, "_STOP_POLL", 0.01)
+            mp.setattr(os, "kill", lambda pid, sig: signalled.append((pid, sig)))
+            assert fp_cli.main(["serve", str(repo), "--stop"]) == 2
+        err_alive = capsys.readouterr().err
+        assert "did not stop" in err_alive
+        assert signalled == [(os.getpid(), signal.SIGTERM)]
+        assert record_path.is_file()
+
+        # 4. ProcessLookupError confirms the PID is gone and cleans up the record.
+        def raise_missing(_pid: int, _sig: int) -> None:
+            raise ProcessLookupError
+
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "kill", raise_missing)
+            assert fp_cli.main(["serve", str(repo), "--stop"]) == 0
+        assert "not running" in capsys.readouterr().out
+        assert not record_path.exists()
+
+        # 5. Confirmed clean shutdown after retry removes the record cleanly.
+        fp_saved.write_json(record_path, record)
+
+        def stop_server(_pid: int, _sig: int) -> None:
+            httpd.shutdown()
+            httpd.server_close()
+
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "kill", stop_server)
+            assert fp_cli.main(["serve", str(repo), "--stop"]) == 0
+        assert "stopped the map server" in capsys.readouterr().out
+        assert not record_path.exists()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)

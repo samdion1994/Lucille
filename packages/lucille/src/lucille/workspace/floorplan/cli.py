@@ -482,7 +482,7 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
     # build moves the map)
     out = Path(args.out) if args.out else workdir.floorplan_dir(repo, migrate=False)
     if args.stop:
-        return serve.stop(out)
+        return serve.stop(out, repo=repo)
     if not (out / "graph.json").is_file():
         raise ScanDataError(
             f"no map in {out}: build it first with lu floorplan build {repo}"

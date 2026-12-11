@@ -967,3 +967,51 @@ class TestPr144ReviewFixes:
         )
         errors = validate_jcl(jcl)
         assert not any("must specify a data source" in e.message for e in errors)
+
+    def test_nullification_only_override_does_not_supply_inherited_source(
+        self,
+    ) -> None:
+        from lucille.jcl import JCLValidationError
+
+        jcl_dsn_null = (
+            "//J1 JOB CLASS=A\n"
+            "//P PROC\n"
+            "//S EXEC PGM=A\n"
+            "// PEND\n"
+            "//RUN EXEC P\n"
+            "//S.IN DD DSN=\n"
+            "//IN DD DISP=OLD\n"
+        )
+        missing = [
+            e.message
+            for e in validate_jcl(jcl_dsn_null)
+            if "must specify a data source" in e.message
+        ]
+        assert any("DD IN " in m for m in missing)
+        with pytest.raises(JCLValidationError):
+            parse_jcl(jcl_dsn_null, strict_mode=True)
+
+        jcl_other_nulls = (
+            "//J1 JOB CLASS=A\n"
+            "//P PROC\n"
+            "//S EXEC PGM=A\n"
+            "// PEND\n"
+            "//RUN EXEC P\n"
+            "//S.OUT DD SYSOUT=\n"
+            "//S.TMP DD UNIT=\n"
+            "//S.VALID DD DSN=,UNIT=SYSDA\n"
+            "//S.REAL DD DSN=PROD.FILE\n"
+            "//OUT DD DISP=OLD\n"
+            "//TMP DD DISP=OLD\n"
+            "//VALID DD DISP=OLD\n"
+            "//REAL DD DISP=OLD\n"
+        )
+        missing_other = [
+            e.message
+            for e in validate_jcl(jcl_other_nulls)
+            if "must specify a data source" in e.message
+        ]
+        assert any("DD OUT " in m for m in missing_other)
+        assert any("DD TMP " in m for m in missing_other)
+        assert not any("DD VALID " in m for m in missing_other)
+        assert not any("DD REAL " in m for m in missing_other)
