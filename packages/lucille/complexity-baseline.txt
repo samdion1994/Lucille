@@ -218,7 +218,6 @@ src/lucille/cobol/parsers/statements/xml_json_parser.py::XmlJsonStatementParser.
 src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer._read_operand 19
 src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer.tokenize_copy_statements 23
 src/lucille/cobol/preprocess/copy_statement_parser.py::apply_replacing_clauses 21
-src/lucille/cobol/preprocess/copybook_expander.py::_expand_source_recursive 41
 src/lucille/cobol/preprocess/path_resolver.py::find_copybook_file 14
 src/lucille/defs/ddl.py::_lex 19
 src/lucille/mock/analysis/assertion_labels.py::scan_label_placement 20
