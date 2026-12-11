@@ -203,3 +203,58 @@ def test_proc_writer_and_reader_make_no_handoff_and_orphan_stays_template(
     # D3: CRUD matrix still keeps PROC rows unchanged
     crud_members = {m["name"] for m in graph["crud"]["members"]}
     assert {"SORTPRC", "ORPHPRC"} <= crud_members
+
+
+def test_run_procs_ignores_include_member_and_failed_expansion() -> None:
+    files = [
+        _file(1, "jcl/OKJOB.jcl", "job"),
+        _file(2, "proc/RAN.prc", "proc"),
+        _file(3, "proc/COPIED.prc", "proc"),
+        ScanFile(4, "jcl/BADJOB.jcl", "jcl", "job", "BADJOB", "partial",
+                 "PROC expansion failed: RecursionError: loop"),
+        _file(5, "proc/LOST.prc", "proc"),
+        _file(6, "proc/SHARED.prc", "proc"),
+    ]  # fmt: skip
+    include_member = ScanLink(
+        1, "", "includes", "COPIED", "proc", 3, "resolved", None,
+        {"include_member": True},
+    )  # fmt: skip
+    links = [
+        _inc(1, 2, "RAN"),
+        include_member,  # INCLUDE MEMBER=COPIED: copies cards, runs nothing
+        _inc(4, 5, "LOST"),  # a job whose PROC expansion failed
+        _inc(4, 6, "SHARED"),
+        _inc(1, 6, "SHARED"),  # but another job's expansion did run SHARED
+    ]
+    assert run_procs(ScanData("/r", "t", files, links)) == {2, 6}
+
+
+def test_a_proc_of_a_job_whose_expansion_failed_keeps_its_uses(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "proc").mkdir()
+    (tmp_path / "proc" / "GOODPRC.prc").write_text(
+        "//GOODPRC  PROC\n"
+        "//GS       EXEC PGM=SORT\n"
+        "//SORTIN   DD DSN=PROD.T9.ONLYGOOD,DISP=SHR\n"
+        "//SORTOUT  DD DSN=PROD.T9.GOODOUT,DISP=OLD\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "proc" / "BADPRC.prc").write_text(
+        "//BADPRC   PROC\n//B1       EXEC BADPRC\n", encoding="utf-8"
+    )
+    (tmp_path / "jcl" / "FAILJOB.jcl").write_text(
+        "//FAILJOB  JOB 1\n//S1       EXEC GOODPRC\n//S2       EXEC BADPRC\n",
+        encoding="utf-8",
+    )
+    db = tmp_path / "scan.db"
+    scan_repository(tmp_path, db)
+    scan = load_scan(db)
+    job = next(f for f in scan.files if f.path == "jcl/FAILJOB.jcl")
+    assert job.error.startswith("PROC expansion failed")  # the scan's own text
+    assert run_procs(scan) == set()
+    by_name = {d["name"]: d for d in build_graph(scan, tmp_path)["datasets"]}
+    # no job row replaces GOODPRC's, so its own stay listed
+    assert "proc/GOODPRC.prc" in by_name["PROD.T9.ONLYGOOD"]["readers"]
+    assert "proc/GOODPRC.prc" in by_name["PROD.T9.GOODOUT"]["writers"]

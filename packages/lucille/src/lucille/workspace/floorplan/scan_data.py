@@ -101,21 +101,36 @@ def is_scratch(link: ScanLink) -> bool:
     return eff.status == "NEW" and eff.normal == "DELETE"
 
 
+#: How ``lucille.scan.jcl`` starts the warning of a job whose PROC expansion
+#: raised (stored as the file's ``error``): such a job's rows were dropped.
+_EXPANSION_FAILED = "PROC expansion failed"
+
+
 def run_procs(scan: ScanData) -> set[int]:
     """File ids of PROC members a job runs, directly or through other PROCs
-    (closure over ``includes`` links to ``proc`` files starting from ``job``
-    files)."""
+    (closure over the ``includes`` links to ``proc`` files, starting from the
+    ``job`` files whose PROCs the scan expanded).
+
+    Two kinds of link do not count: an ``INCLUDE MEMBER`` (``include_member``:
+    it copies cards, nothing runs), and any link of a job whose expansion
+    failed (``PROC expansion failed``): no expanded rows replace that PROC's
+    own, so it stays listed with its own uses."""
     kinds = {f.id: f.kind for f in scan.files}
     calls: dict[int, set[int]] = {}
     for link in scan.links:
         if (
             link.type == "includes"
+            and not link.detail.get("include_member")
             and link.target_id is not None
             and kinds.get(link.target_id) == "proc"
         ):
             calls.setdefault(link.source_id, set()).add(link.target_id)
     seen: set[int] = set()
-    todo = [f.id for f in scan.files if f.kind == "job"]
+    todo = [
+        f.id
+        for f in scan.files
+        if f.kind == "job" and not f.error.startswith(_EXPANSION_FAILED)
+    ]
     while todo:
         cur = todo.pop()
         for nxt in calls.get(cur, ()):
