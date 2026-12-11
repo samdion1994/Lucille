@@ -407,7 +407,7 @@ def cics_file_connections(
     ]
     return merge_lines(
         rows,
-        lambda row: (row.source_name, row.type, row.target_name),
+        lambda row: (row.source_name, row.type, row.target_kind, row.target_name),
         lists=("records", "keys"),
     )
 

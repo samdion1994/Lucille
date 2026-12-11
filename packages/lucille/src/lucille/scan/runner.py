@@ -288,7 +288,12 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: and files in PL/I and assembler text; the config's source_format / debug_lines read for COPY rows and the
 #: scan's parse, its copybook folders outside the checkout searched, the
 #: CICS copybooks lucille ships expanded.
-EXTRACT_VERSION = 21
+#: 22: 2026-12-10 bug-hunt extractor fixes: CICS target_kind-aware dedupe and
+#: empty-literal skipping, SQL host-variable CALL / FINAL TABLE UPDATE fixes,
+#: PL/I PACKAGE EXEC depth, HLASM banner comments and continued-statement word
+#: boundaries, REXX ALLOCATE DISP parsing, COBOL rules/traits/copybook measures
+#: fixes, and unnamed DDL view/alias skipping.
+EXTRACT_VERSION = 22
 
 
 def _members_tag() -> str:
@@ -456,10 +461,17 @@ def _reuse(
 ) -> ScannedFile | None:
     old = previous.get(source.rel)
     sha = ctx.sha.get(source.rel)
-    if old is None or sha is None or old.sha256 != sha:
+    if (
+        old is None
+        or old.language != source.language
+        or sha is None
+        or old.sha256 != sha
+    ):
         return None
     record = store.load_extract(old)
     if record is None or old.context != context_of(source, ctx, record.reads):
+        return None
+    if source.language in ("cobol", "pl1") and record.kind != source.kind:
         return None
     try:
         record.mtime = source.path.stat().st_mtime

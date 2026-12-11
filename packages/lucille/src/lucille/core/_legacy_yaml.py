@@ -520,7 +520,7 @@ class _Parser:
                         if _HEX_DIGITS_RE.fullmatch(hex_digits)
                         else None
                     )
-                    if code is None or code > 0x10FFFF:
+                    if code is None or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
                         raise self._error(
                             f"invalid \\{esc} escape: \\{esc}{hex_digits}", line
                         )

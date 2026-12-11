@@ -88,31 +88,40 @@ DEFINITION_KINDS: tuple[DefinitionKind, ...] = (
     "DDL",
 )
 
-_BMS = re.compile(r"^\S*[ \t]+DFHMSD[ \t]", re.MULTILINE)
+_BMS = re.compile(r"^(?!\*|\.\*)\S*[ \t]+DFHMSD[ \t]", re.MULTILINE)
 #: An MFS format or message: ``name FMT`` or ``name MSG TYPE=``.
-#: Not on a comment record (``*`` in column 1).
-_MFS = re.compile(r"^(?!\*)\S+[ \t]+(?:FMT\b|MSG[ \t]+TYPE=)", re.MULTILINE)
-_PSB = re.compile(r"^\S*[ \t]+PSBGEN\b", re.MULTILINE)
+#: Requires an assembler label (so SQL ``-- FMT``, macro comments ``.* FMT``
+#: and COBOL ``01 FMT`` do not match).
+_MFS = re.compile(
+    r"^[A-Za-z@#$][A-Za-z0-9@#$]{0,7}[ \t]+(?:FMT(?:[ \t\r]|$)|MSG[ \t]+TYPE=)",
+    re.MULTILINE,
+)
+_PSB = re.compile(r"^(?!\*|\.\*)\S*[ \t]+PSBGEN\b", re.MULTILINE)
 #: A DBD statement (its NAME= may be on a continuation record).
-_DBD = re.compile(r"^\S*[ \t]+DBD[ \t]+[A-Z]+=", re.MULTILINE)
+_DBD = re.compile(r"^(?!\*|\.\*)\S*[ \t]+DBD[ \t]+[A-Z]+=", re.MULTILINE)
 #: A GSAM DBD, which has no SEGM statement.
-_GSAM_DBD = re.compile(r"^\S*[ \t]+DBD[ \t]+\S*ACCESS=\(?GSAM\b", re.MULTILINE)
+_GSAM_DBD = re.compile(
+    r"^(?!\*|\.\*)\S*[ \t]+DBD[ \t]+\S*ACCESS=\(?GSAM\b", re.MULTILINE
+)
 #: An ACBGEN control statement (column 1 or later): BUILD / DELETE PSB= or DBD=.
 _ACB = re.compile(r"^[ \t]*(?:BUILD|DELETE)[ \t]+(?:PSB|DBD)=", re.MULTILINE)
-_SEGM = re.compile(r"^\S*[ \t]+SEGM[ \t]", re.MULTILINE)
+_SEGM = re.compile(r"^(?!\*|\.\*)\S*[ \t]+SEGM[ \t]", re.MULTILINE)
 #: DFHCSDUP ``DEFINE type(`` or ``USERDEFINE type(``: the full word in any case
 #: (``Define Transaction(``, as CICS GenApp writes it), the ``DEF`` abbreviation
 #: in upper case only. The type must be a CSD resource type, so IDCAMS
 #: ``DEFINE GDG(`` and Python ``def program(`` are not CSD.
 _CSD_DEFINE = re.compile(
-    r"^[ \t]*(?:DEF|(?i:(?:user)?define))[ \t]+([A-Za-z0-9]+)\(", re.MULTILINE
+    r"^[ \t]*(?:DEF|(?i:(?:user)?define))[ \t]+([A-Za-z0-9]+)[ \t]*\(", re.MULTILINE
 )
-_CSD_MACRO = re.compile(r"^\S*[ \t]+DFH(?:PCT|PPT|FCT)[ \t]+TYPE=", re.MULTILINE)
+_CSD_MACRO = re.compile(
+    r"^(?!\*|\.\*)\S*[ \t]+DFH(?:PCT|PPT|FCT)[ \t]+TYPE=", re.MULTILINE
+)
 #: A JCL statement (``//name JOB|EXEC|DD|PROC``): a job, even one whose in-stream
 #: data holds DEFINE or CREATE statements, is not a definition member.
 _JCL = re.compile(r"^//\S*[ \t]+(?:JOB|EXEC|DD|PROC)\b", re.MULTILINE)
 _DDL = re.compile(
-    r"^[ \t]*CREATE[ \t]+(?:UNIQUE[ \t]+|GLOBAL[ \t]+TEMPORARY[ \t]+|AUXILIARY[ \t]+)?"
+    r"^[ \t]*CREATE[ \t]+(?:OR[ \t]+REPLACE[ \t]+)?"
+    r"(?:UNIQUE[ \t]+|GLOBAL[ \t]+TEMPORARY[ \t]+|AUXILIARY[ \t]+)?"
     r"(?:TABLE|INDEX|VIEW|ALIAS|SYNONYM|TABLESPACE)\b",
     re.MULTILINE | re.IGNORECASE,
 )

@@ -33,3 +33,12 @@ timestamp: 2026-11-26
 ## AST JSON schema (#63)
 
 `lucille.core.location.LOCATION_JSON_SCHEMA` is the JSON Schema of `SourceLocation.to_dict()` (`line`, `column`, optional `length`), shared by the cobol, pl1 and asm AST schemas (#63).
+
+## 2026-12-10 hardening notes
+
+- `lucille.core.paths.find_executable`: ignores unresolvable symlink-loop entries in `exclude` and rejects executables whose symlink target resolves into the current folder or an `exclude` folder.
+- `lucille.core.source_io.detect_encoding`: `_bom_encoding` handles a 4-byte UTF-16 surrogate pair split across the 64 KiB sample boundary.
+- `lucille.core.hook_budget.budget_seconds`: rejects non-finite values (`inf`, `-inf`, `nan`) by falling back to `default`.
+- `lucille.core.state`: `state_root` resolves `Path.home()` lazily so `XDG_CACHE_HOME` / `LOCALAPPDATA` work when `HOME` is unset; `evict` falls back to `os.path.abspath` on symlink loops; `clear` deduplicates repeated area names.
+- `lucille.core.workdir.floorplan_dir`: leaves a dangling `.lucille/floorplan` symlink untouched and falls back to a recognized legacy `<root>/floorplan` directory when one exists.
+- `lucille.core.isolated`: `_worker_main` exits cleanly on `EOFError` / `OSError` when sending a reply, and `_Run.hand_out` re-raises a `ValueError` from pickling a task when the worker pipe is still open.

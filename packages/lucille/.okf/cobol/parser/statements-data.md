@@ -366,3 +366,5 @@ WS-PTR.` does not).
 - [history](../history/parser.md) — archived dated notes behind these rules
 
 CodeRabbit on PR 140 (2026-12-09): MOVE operand collection stops at a scope word that a surrounding legacy `ON` made a boundary (`is_scope_word`).
+
+2026-12-10 (bug hunt 1210): `SetStatementParser._starts_another_group` looks past separator commas/semicolons and balanced parenthesized subscript expressions (`_peek_past_group_separators`, `_skip_paren_group`), so `SET A TO 1, B TO 2` and `SET A TO 1 TBL(I + 1) TO 2` keep every group; `_ExpressionTreeParser._parse_primary` loops over interleaved `OF`/`IN` qualifiers and multiple `(...)` groups so `COMPUTE` builds trees for `TBL(1)(2:3)` and `TBL(1) OF GRP`.

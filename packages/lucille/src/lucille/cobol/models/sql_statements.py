@@ -689,6 +689,8 @@ def _split_common_table_expressions(
     names: list[str] = []
     n = len(tokens)
     i = 1
+    if i < n and tokens[i][1] == 0 and tokens[i][0].upper() == "RECURSIVE":
+        i += 1
     while i < n:
         token, depth = tokens[i]
         if depth != 0 or not _is_sql_word(token):
@@ -1354,7 +1356,7 @@ class ExecSQLStatement(CobolStatement):
 
         elif self._sql_type == SQLStatementType.EXECUTE:
             match = _SQL_EXECUTE_RE.search(sql)
-            if match:
+            if match and match.group(1).upper() != "IMMEDIATE":
                 self.prepared_statement_name = match.group(1)
 
     def get_structured_output(self) -> SQLStatementInfo:
@@ -1736,11 +1738,11 @@ class TransactionControlStatement(ExecSQLStatement):
     def set_sql_text(self, sql: str) -> None:
         """Set the SQL text and detect WORK keyword."""
         super().set_sql_text(sql)
-        upper_sql = sql.upper()
-        if "WORK" in upper_sql:
+        masked = _mask_sql_quotes_and_comments(sql)
+        if re.search(r"\bWORK\b", masked, re.IGNORECASE):
             self.is_work = True
         # Auto-detect savepoint
-        match = _SQL_SAVEPOINT_RE.search(sql)
+        match = _SQL_SAVEPOINT_RE.search(masked)
         if match:
             self.savepoint_name = match.group(1)
 
@@ -1838,12 +1840,6 @@ def parse_exec_sql(sql_text: str, location: SourceLocation) -> ExecSQLStatement:
     elif upper_sql.startswith("COMMIT") or upper_sql.startswith("ROLLBACK"):
         txn_stmt = TransactionControlStatement(location)
         txn_stmt.set_sql_text(sql_text)
-        if "WORK" in upper_sql:
-            txn_stmt.is_work = True
-        # Check for savepoint
-        match = _SQL_SAVEPOINT_RE.search(sql_text)
-        if match:
-            txn_stmt.set_savepoint(match.group(1))
         return txn_stmt
 
     else:

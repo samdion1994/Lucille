@@ -325,9 +325,9 @@ class _RecordClassifier:
         # starts in-stream data with no DD statement, which JES reads as an
         # implicit ``//SYSIN DD *`` (see JobBuilder.start_implicit_sysin).
         self.seen_exec = False
-        # ``(operation, operands)`` of a DD / XMIT statement whose
-        # continuation records are still coming.
-        self.pending: tuple[str, str] | None = None
+        # ``(operation, fragments, depth, in_quotes, ends_with_comma)`` of a
+        # DD / XMIT statement whose continuation records are still coming.
+        self.pending: tuple[str, list[str], int, bool, bool] | None = None
 
     def run(self) -> list[int]:
         jcl = [i for i, line in enumerate(self.lines) if self._is_jcl(i, line)]
@@ -512,8 +512,12 @@ class _RecordClassifier:
             self.pending is not None
             and statement_operation(line) not in _STATEMENT_TYPES
         ):
-            operation, operands = self.pending
-            operands += split_comment_field(line, operation)[0][2:].strip()
+            operation, fragments, depth, in_quotes, ends_with_comma = self.pending
+            fragment = _continued_data_operands(line, operation, depth, in_quotes)
+            if fragment:
+                fragments.append(fragment)
+                depth, in_quotes = _operand_open_state(fragment, depth, in_quotes)
+                ends_with_comma = fragment.endswith(",")
         else:
             self.pending = None
             if "DD" not in upper_line and "XMIT" not in upper_line:
@@ -522,12 +526,50 @@ class _RecordClassifier:
             if field is None or field[1] not in _DATA_OPENING_OPERATIONS:
                 return None
             operation = field[1]
-            operands = split_comment_field(line, operation)[0][field[0] :].strip()
-        if operands.endswith(","):
-            self.pending = (operation, operands)
+            fragment = split_comment_field(line, operation)[0][field[0] :].strip()
+            fragments = [fragment]
+            depth, in_quotes = _operand_open_state(fragment)
+            ends_with_comma = fragment.endswith(",")
+        if ends_with_comma or depth > 0 or in_quotes:
+            self.pending = (operation, fragments, depth, in_quotes, ends_with_comma)
             return None
         self.pending = None
-        return operation, operands
+        return operation, "".join(fragments)
+
+
+def _continued_data_operands(
+    line: str, operation: str, depth: int, in_quotes: bool
+) -> str:
+    """Operand text from continuation *line* of a pending DD/XMIT statement."""
+    if in_quotes:
+        from .continuation_handler import _split_after_closing_quote
+
+        stmt_part = _split_after_closing_quote(line, operation, depth)[0]
+    else:
+        stmt_part = split_comment_field(line, operation, depth)[0]
+    return stmt_part[2:].strip()
+
+
+def _operand_open_state(
+    operands: str, depth: int = 0, in_quotes: bool = False
+) -> tuple[int, bool]:
+    """Return ``(paren_depth, in_quotes)`` after scanning *operands*."""
+    i = 0
+    n = len(operands)
+    while i < n:
+        ch = operands[i]
+        if ch == "'":
+            if in_quotes and i + 1 < n and operands[i + 1] == "'":
+                i += 2
+                continue
+            in_quotes = not in_quotes
+        elif not in_quotes:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(depth - 1, 0)
+        i += 1
+    return depth, in_quotes
 
 
 #: Marks a ``//*DATASET`` whose data ends at ``//*ENDDATASET``.

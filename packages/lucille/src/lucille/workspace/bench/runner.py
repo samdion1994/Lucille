@@ -215,12 +215,13 @@ def _invalidate_copybook(
             "UPDATE files SET sha256 = 'bench-invalidated' WHERE id = ?",
             (copy_id,),
         )
-        if dependents:
-            placeholders = ", ".join("?" for _ in dependents)
+        for i in range(0, len(dependents), 500):
+            chunk = dependents[i : i + 500]
+            placeholders = ", ".join("?" for _ in chunk)
             con.execute(
                 f"UPDATE files SET context = 'bench-invalidated' "
                 f"WHERE id IN ({placeholders})",
-                tuple(dependents),
+                tuple(chunk),
             )
         con.commit()
 

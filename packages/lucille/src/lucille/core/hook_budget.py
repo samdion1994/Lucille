@@ -20,6 +20,7 @@ Two ways to keep the budget:
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
@@ -33,14 +34,16 @@ BUDGET_ENV = "LUCILLE_HOOK_BUDGET"
 
 
 def budget_seconds(default: float) -> float | None:
-    """The budget in seconds: ``$LUCILLE_HOOK_BUDGET`` when it is a number
-    (None for ``0`` or ``off``: no budget), else *default*."""
+    """The budget in seconds: ``$LUCILLE_HOOK_BUDGET`` when it is a finite
+    number (None for ``0`` or ``off``: no budget), else *default*."""
     raw = os.environ.get(BUDGET_ENV, "").strip().lower()
     if raw in ("off", "none", "no"):
         return None
     try:
         value = float(raw) if raw else default
     except ValueError:
+        value = default
+    if not math.isfinite(value):
         value = default
     return value if value > 0 else None
 

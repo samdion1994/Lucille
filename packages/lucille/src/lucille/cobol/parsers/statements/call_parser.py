@@ -585,12 +585,27 @@ class CallStatementParser(IStatementParser):
         argument is there, which ends the USING list."""
         if not token:
             return False
-        # ``BY CONTENT ZERO`` / ``BY VALUE -7`` -- a figurative constant
-        # or a signed numeric literal is one argument; stopping here
-        # dropped it and every argument after it.
+        # ``BY CONTENT ZERO`` / ``BY CONTENT ALL '*'`` / ``BY VALUE -7`` -- a
+        # figurative constant or a signed numeric literal is one argument;
+        # stopping here dropped it and every argument after it.
         if token.type == TokenType.FIGURATIVE_CONSTANT:
             token_stream.consume()
-            stmt.add_using_parameter(token.value.upper(), passing_mode)
+            value = token.value.upper()
+            if value == "ALL":
+                nxt, _ = peek_past_noise(token_stream, 0)
+                if nxt is not None and nxt.type in (
+                    TokenType.STRING_LITERAL,
+                    TokenType.FIGURATIVE_CONSTANT,
+                ):
+                    skip_whitespace(token_stream)
+                    token_stream.consume()
+                    operand = (
+                        literal_operand_text(nxt)
+                        if nxt.type == TokenType.STRING_LITERAL
+                        else nxt.value.upper()
+                    )
+                    value = f"ALL {operand}"
+            stmt.add_using_parameter(value, passing_mode)
             return True
         if token.type in (TokenType.MINUS, TokenType.PLUS):
             number = token_stream.peek(1)
@@ -643,7 +658,18 @@ def _consume_function_argument(token_stream: ITokenStream) -> str | None:
     if token is None or token_value_upper(token) != "FUNCTION":
         return None
     name_tok, name_idx = peek_past_noise(token_stream, 1)
-    if name_tok is None or name_tok.type != TokenType.IDENTIFIER:
+    if (
+        name_tok is None
+        or name_tok.type
+        in (
+            TokenType.STRING_LITERAL,
+            TokenType.NUMERIC_LITERAL,
+            TokenType.LEVEL_NUMBER,
+            TokenType.FIGURATIVE_CONSTANT,
+        )
+        or not name_tok.value
+        or not name_tok.value[0].isalpha()
+    ):
         return None
     token_stream.consume()  # FUNCTION
     skip_whitespace(token_stream)

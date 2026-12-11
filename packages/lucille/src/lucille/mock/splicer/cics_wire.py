@@ -123,9 +123,11 @@ class CicsOperand:
 
     @property
     def literal(self) -> str:
-        """A quoted literal's own text."""
+        """A quoted literal's own text, with doubled COBOL quotes unescaped."""
         text = self.text or ""
-        return text[1:-1] if len(text) >= 2 and text[0] == text[-1] else text
+        if len(text) >= 2 and text[0] in "\"'" and text[0] == text[-1]:
+            return text[1:-1].replace(text[0] * 2, text[0])
+        return text
 
     @property
     def data_name(self) -> str:
@@ -169,6 +171,14 @@ def _balanced(text: str, start: int) -> int:
     return len(text)
 
 
+def _normalize_operand(raw: str) -> str:
+    """Collapse whitespace outside quoted literals while preserving literal spaces."""
+    stripped = raw.strip()
+    if stripped[:1] in "\"'" and len(stripped) >= 2 and stripped[-1] == stripped[0]:
+        return stripped
+    return " ".join(stripped.split())
+
+
 def parse_cics_command(statement_text: str) -> tuple[str, list[CicsOperand]]:
     """(verb, options) of the EXEC CICS command in `statement_text`, the
     statement's own source lines. Read from the source and not from the
@@ -189,7 +199,7 @@ def parse_cics_command(statement_text: str) -> tuple[str, list[CicsOperand]]:
         operand: str | None = None
         if rest < len(body) and body[rest] == "(":
             index = _balanced(body, rest)
-            operand = " ".join(body[rest + 1 : index - 1].split())
+            operand = _normalize_operand(body[rest + 1 : index - 1])
         operands.append(CicsOperand(word.group(0).upper(), operand))
     if not operands:
         return "", []
@@ -349,7 +359,7 @@ def _get_lines(option: str, target: str, number: bool) -> list[str]:
     ]
 
 
-_ADDRESS_OF_RE = re.compile(r"^ADDRESS\s+OF\s+(\S+)$", re.I)
+_ADDRESS_OF_RE = re.compile(r"^ADDRESS\s+OF\s+(.+)$", re.I)
 
 
 def _response_lines(

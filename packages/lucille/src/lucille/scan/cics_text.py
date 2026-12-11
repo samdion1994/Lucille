@@ -52,7 +52,8 @@ def option(operands: str, name: str) -> tuple[str, bool] | None:
         return None
     raw = found.group(1)
     literal = raw[:1] in ("'", '"')
-    return raw.strip().strip("'\"").strip().upper(), literal
+    clean = raw.strip().strip("'\"").strip().upper()
+    return (clean, literal) if clean else None
 
 
 def _targets(

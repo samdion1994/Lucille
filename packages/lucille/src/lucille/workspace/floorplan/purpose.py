@@ -189,18 +189,52 @@ def _tidy(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
+#: Bounded header read for :func:`purpose`: multiple of 80 (for unseparated
+#: EBCDIC RECFM=FB LRECL=80 framing), even (for UTF-16 code units), and above
+#: ``DETECT_PREFIX_BYTES`` so truncation-aware encoding detection triggers on
+#: larger members.
+_MAX_HEADER_BYTES = 820 * 80
+
+
+def _head_lines(text: str, limit: int = MAX_LINES) -> list[str]:
+    """Up to *limit* physical lines of *text* without splitting the rest."""
+    lines: list[str] = []
+    start = 0
+    for match in _LINE_BREAK.finditer(text):
+        lines.append(text[start : match.start()])
+        start = match.end()
+        if len(lines) >= limit:
+            return lines
+    if start < len(text):
+        lines.append(text[start:])
+    return lines
+
+
+def _read_header(path: Path) -> str:
+    """Decode only the bounded header prefix needed by :func:`purpose_of_text`."""
+    from lucille.core.source_io import decode_source, detect_encoding
+
+    with path.open("rb") as fh:
+        raw = fh.read(_MAX_HEADER_BYTES)
+    if not raw:
+        return ""
+    encoding = detect_encoding(raw)
+    return decode_source(raw, encoding=encoding)
+
+
 def purpose_of_text(text: str, language: str, name: str = "") -> str:
     """What the header comment of *text* says the member does; '' when it
     says nothing (only a notice, a name or a date)."""
-    paragraphs = _paragraphs(text.splitlines(), language)
+    paragraphs = _paragraphs(_head_lines(text), language)
     return _tidy(_keyed(paragraphs) or _sentence(paragraphs, name.upper()))
 
 
 def purpose(root: Path, path: str, language: str, name: str = "") -> str:
     """:func:`purpose_of_text` of the member at *root*/*path*."""
     try:
-        with (root / path).open("r", encoding="utf-8", errors="replace") as f:
-            head = [next(f, "") for _ in range(MAX_LINES)]
+        text = _read_header(root / path)
     except OSError:
         return ""
-    return purpose_of_text("".join(head), language, name)
+    return purpose_of_text(text, language, name)

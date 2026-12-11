@@ -497,7 +497,11 @@ def _item_picture(item: CobolDataItem) -> str | None:
     pic = getattr(item, "picture_clause", None)
     if pic is None:
         return None
-    raw = getattr(pic, "raw_picture", None) or getattr(pic, "picture_string", None)
+    raw = (
+        getattr(pic, "pattern", None)
+        or getattr(pic, "raw_picture", None)
+        or getattr(pic, "picture_string", None)
+    )
     return str(raw) if raw else None
 
 

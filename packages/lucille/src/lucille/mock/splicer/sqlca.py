@@ -285,7 +285,8 @@ def transform_data_division_exec(
                 index = end + 1
                 continue
             block = " ".join(
-                " ".join(result[i].upper().split()) for i in range(index, end + 1)
+                " ".join(_strip_inline_comment(result[i]).upper().split())
+                for i in range(index, end + 1)
             )
             nested_include = include_splice_end is not None
             prev_len = len(result)
@@ -299,6 +300,12 @@ def transform_data_division_exec(
         index += 1
 
     return result, reasons
+
+
+def _strip_inline_comment(line: str) -> str:
+    """`line` up to any inline `*>` comment outside string literals."""
+    comment_at = _comment_start(line)
+    return line if comment_at is None else line[:comment_at]
 
 
 def _next_splice_end(
@@ -336,7 +343,8 @@ def _shared_line_problem(
                 f"SQL block on its own line(s)"
             ),
         )
-    trailing = result[end][end_match.end() :].lstrip()
+    end_code = _strip_inline_comment(result[end])
+    trailing = end_code[end_match.end() :].lstrip()
     trailing = trailing.removeprefix(".").strip()
     if trailing:
         return RefusalReason(

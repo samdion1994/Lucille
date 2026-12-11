@@ -84,12 +84,16 @@ class _Layout:
         self.scaling = scaling
         self.scaling_leading = scaling_leading
         self.floating = floating
-        first = last = -1
+        first = last = end = -1
         if floating is not None:
             positions = [i for i, s in enumerate(symbols) if s == floating]
             first, last = positions[0], positions[-1]
+            end = last
+            while end + 1 < len(symbols) and symbols[end + 1] in _SIMPLE_INSERTION:
+                end += 1
         self.float_first = first
         self.float_last = last
+        self.float_end = end
         # Which symbols stand for a digit.
         self.is_digit = [
             s in ("9", "Z", "*") or (s == floating and first < i <= last)
@@ -608,13 +612,13 @@ def deedit_numeric(
             negative = negative or chunk.upper() == sym
         elif (
             sym in _SIMPLE_INSERTION
-            and layout.float_first < i < layout.float_last
+            and layout.float_first < i <= layout.float_end
             and layout.floating in ("+", "-")
         ):
             # A floating sign lands immediately left of the first digit
-            # kept, which may be an insertion position inside the floating
-            # string: ``PIC +++,+++`` edits -514 as ``   -514``, the ``-``
-            # sitting where the comma would be.
+            # kept, which may be an insertion position inside or immediately
+            # after the floating string: ``PIC +++,+++`` edits -514 as
+            # ``   -514``, and ``PIC +++,999`` edits -5 as ``   -005``.
             negative = negative or chunk == "-"
     magnitude = int("".join(digits)) if digits else 0
     negative = negative and magnitude != 0

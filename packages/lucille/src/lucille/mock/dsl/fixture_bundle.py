@@ -239,11 +239,22 @@ def inline_fixtures(data: dict[str, Any]) -> dict[str, Any]:
             "fixture bundle version 2 has no `fixtures` table (an object)"
         )
     out = {key: value for key, value in data.items() if key != "fixtures"}
+    raw_scenarios = data.get("scenarios")
+    if raw_scenarios is not None and not isinstance(raw_scenarios, list):
+        raise MalformedBundleError(
+            f"fixture bundle scenarios must be a JSON list, got {type(raw_scenarios).__name__}"
+        )
     scenarios = []
-    for scenario in data.get("scenarios") or []:
+    for scenario in raw_scenarios or []:
         scenario = dict(_object(scenario, "scenario"))
+        raw_fixtures = scenario.get("fixtures")
+        if raw_fixtures is not None and not isinstance(raw_fixtures, list):
+            raise MalformedBundleError(
+                f"scenario {scenario.get('name')!r} fixtures must be a JSON list, "
+                f"got {type(raw_fixtures).__name__}"
+            )
         fixtures = []
-        for fixture_id in scenario.get("fixtures") or []:
+        for fixture_id in raw_fixtures or []:
             if not isinstance(fixture_id, str) or fixture_id not in table:
                 raise MalformedBundleError(
                     f"scenario {scenario.get('name')!r} names fixture "
@@ -294,7 +305,7 @@ def load_fixture_bundle(data: dict[str, Any]) -> FixtureBundle:
                 name: [_load_field_spec(f) for f in fields]
                 for name, fields in (data.get("layouts") or {}).items()
             },
-            coverage=dict(data.get("coverage") or {}),
+            coverage=_object(data.get("coverage") or {}, "coverage"),
             unresolved=list(data.get("unresolved") or []),
             scenario_coverage=data.get("scenario_coverage"),
         )

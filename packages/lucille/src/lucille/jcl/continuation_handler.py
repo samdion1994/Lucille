@@ -502,11 +502,8 @@ class ContinuationLineHandler:
             # blanks through column 71 (see _join_continuation), whether or
             # not column 72 holds a character: the reference needs column 72
             # only to continue a comment (MUT-J1).
-            card_image_pad = (
-                71 - len(lines[last_record].rstrip())
-                if cached_ctx.in_quotes
-                and (last_record in card_images or last_record in fixed_records)
-                else None
+            card_image_pad = self._card_image_pad(
+                lines, i, last_record, card_images, fixed_records, cached_ctx.in_quotes
             )
             merged_line, cont_content = self._join_continuation(
                 merged_line, next_line, continues_if, card_image_pad
@@ -533,6 +530,28 @@ class ContinuationLineHandler:
         merged.append((merged_line, original_line_num))
         merged.extend(interspersed_comments)
         return j
+
+    @staticmethod
+    def _card_image_pad(
+        lines: list[str],
+        start_index: int,
+        last_record: int,
+        card_images: Collection[int],
+        fixed_records: Collection[int],
+        in_quotes: bool,
+    ) -> int | None:
+        """Trailing blanks through column 71 to preserve on a fixed-format card."""
+        if not in_quotes or (
+            last_record not in card_images and last_record not in fixed_records
+        ):
+            return None
+        prev_line = lines[last_record]
+        prev_len = len(prev_line.rstrip())
+        if last_record > start_index and not prev_line[2:15].strip():
+            # Continuation cards resume a quoted string in column 16, so an
+            # all-blank card contributes cols 16-71 (56 blanks), not cols 3-15.
+            prev_len = max(prev_len, 15)
+        return 71 - prev_len
 
     def _check_continuation_column(self, line: str, line_num: int) -> None:
         """Record continuation *line* if its text starts after column 16."""

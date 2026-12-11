@@ -136,7 +136,7 @@ def _command_dataset(dd: DDStatement) -> str | None:
     dsn = (dd.dataset_name or "").strip().upper()
     if not dsn or dsn == "NULLFILE" or dsn.startswith(("*.", "&&")):
         return None
-    return None if "DUMMY" in dd.parameters else dsn
+    return None if dd.is_dummy or "DUMMY" in dd.parameters else dsn
 
 
 def _programs_run(

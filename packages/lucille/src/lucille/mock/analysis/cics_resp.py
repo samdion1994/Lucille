@@ -56,13 +56,24 @@ def _expand_macro_lines(
     table: dict[str, int],
 ) -> tuple[list[str], list[tuple[int, str, int]]]:
     """Rewrite every single-line macro call matched by *pattern* outside
-    string literals whose argument is in *table*, width-preserving."""
+    string literals and inline `*>` comments whose argument is in *table*,
+    width-preserving."""
     expanded: list[tuple[int, str, int]] = []
     for index, text in enumerate(lines, start=1):
         strings = [(m.start(), m.end()) for m in _STRING_RE.finditer(text)]
+        comment = next(
+            (
+                m.start()
+                for m in re.finditer(r"\*>", text)
+                if not any(s <= m.start() < e for s, e in strings)
+            ),
+            len(text),
+        )
         hits: list[tuple[int, int, str, int]] = []
         for call in pattern.finditer(text):
-            if any(start <= call.start() < end for start, end in strings):
+            if call.start() >= comment or any(
+                start <= call.start() < end for start, end in strings
+            ):
                 continue
             key = call.group(1).upper()
             value = table.get(key)

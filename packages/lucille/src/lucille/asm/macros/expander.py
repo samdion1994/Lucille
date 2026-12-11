@@ -37,7 +37,7 @@ from ..dialects.ibm_hlasm import (
     IBM_SQL_PRECOMPILER_INCLUDES,
     IBM_SYSTEM_MACROS,
 )
-from ..lexer import is_symbol_start
+from ..lexer import is_attribute_reference, is_symbol_start
 from .expressions import (
     Environment,
     ExpressionError,
@@ -253,16 +253,7 @@ def split_operands(text: str) -> list[str]:
             i += 1
             continue
         if c == "'":
-            prev = text[i - 1] if i else ""
-            prev2 = text[i - 2] if i > 1 else ""
-            is_attr = (
-                prev.upper() in "KNTLDISO"
-                and prev != ""
-                and not (prev2.isalnum() or prev2 in "@#$_&")
-                and i + 1 < n
-                and (text[i + 1] == "&" or text[i + 1].isalpha())
-            )
-            if not is_attr:
+            if not is_attribute_reference(text, i):
                 in_quote = True
             buf.append(c)
         elif c == "(":
@@ -284,16 +275,8 @@ def split_operands(text: str) -> list[str]:
 def split_sublist(value: str) -> list[str]:
     """Elements of an operand sublist ``(A,B,C)``; a plain value is one element."""
     v = value.strip()
-    if len(v) >= 2 and v[0] == "(" and v[-1] == ")":
-        inner = v[1:-1]
-        # (A,B)(C) is not one sublist
-        depth = 0
-        for ch in inner:
-            depth += ch == "("
-            depth -= ch == ")"
-            if depth < 0:
-                return [value]
-        return split_operands(inner)
+    if len(v) >= 2 and v[0] == "(" and _closing_paren(v, 0) == len(v) - 1:
+        return split_operands(v[1:-1])
     return [value]
 
 
@@ -574,9 +557,9 @@ class _Expansion(Environment):
                 self.declare(op, stmt.operands)
             elif op in ("SETA", "SETB", "SETC"):
                 self.set_value(op, stmt.label or "", stmt.operands)
-            elif op == "AIF":
+            elif op in ("AIF", "AIFB"):
                 target = self._aif(stmt.operands)
-            elif op == "AGO":
+            elif op in ("AGO", "AGOB"):
                 target = self._ago(stmt.operands)
             elif op == "ACTR":
                 try:
@@ -593,8 +576,7 @@ class _Expansion(Environment):
                 # A macro-defining macro: the inner definition is generated
                 # as written, up to its MEND, and defined when fed back.
                 inner_end = _matching_mend(body, pc)
-                for inner in body[pc : inner_end + 1]:
-                    out.append((inner, inner.line))
+                self._emit_nested_macro(body, pc, inner_end, out)
                 pc = inner_end + 1
                 continue
             elif op == "MNOTE":
@@ -602,9 +584,7 @@ class _Expansion(Environment):
             elif op in HLASM_CONDITIONAL_ASSEMBLY_OPS:
                 raise _ExpansionError(f"{op} is not supported")
             else:
-                out.append((self._model(stmt), stmt.line))
-                if len(out) > self.expander.budget:
-                    raise _ExpansionError(_LIMIT_REASON)
+                self._emit_model(stmt, out)
             if target is not None:
                 actr -= 1
                 if actr < 0:
@@ -617,6 +597,28 @@ class _Expansion(Environment):
             else:
                 pc += 1
         return out
+
+    def _emit_nested_macro(
+        self,
+        body: list[SourceStatement],
+        start: int,
+        end: int,
+        out: list[tuple[SourceStatement, int]],
+    ) -> None:
+        chunk = body[start : end + 1]
+        if len(out) + len(chunk) > self.expander.budget:
+            raise _ExpansionError(_LIMIT_REASON)
+        out.extend((inner, inner.line) for inner in chunk)
+
+    def _emit_model(
+        self, stmt: SourceStatement, out: list[tuple[SourceStatement, int]]
+    ) -> None:
+        generated = self._model(stmt)
+        if generated is None:
+            return
+        out.append((generated, stmt.line))
+        if len(out) > self.expander.budget:
+            raise _ExpansionError(_LIMIT_REASON)
 
     def _aif(self, operands: str) -> str | None:
         for raw in split_operands(operands):
@@ -637,22 +639,25 @@ class _Expansion(Environment):
         if _SEQ_SYMBOL_RE.match(text):
             return text.upper()
         # Computed AGO: (expr).S1,.S2,...
-        m = re.match(r"^\((.*?)\)\s*(\..*)$", text, re.S)
-        if not m:
+        close = _closing_paren(text, 0) if text.startswith("(") else None
+        tail = text[close + 1 :].strip() if close is not None else ""
+        if close is None or not tail.startswith("."):
             raise _ExpansionError(f"bad AGO operand {text!r}")
         try:
-            idx = evaluate_arithmetic(m.group(1), self)
+            idx = evaluate_arithmetic(text[1:close], self)
         except ExpressionError as exc:
             raise _ExpansionError(f"AGO index: {exc}") from exc
-        targets = [t.strip().upper() for t in m.group(2).split(",")]
+        targets = [t.strip().upper() for t in tail.split(",")]
         return targets[idx - 1] if 1 <= idx <= len(targets) else None
 
-    def _model(self, stmt: SourceStatement) -> SourceStatement:
+    def _model(self, stmt: SourceStatement) -> SourceStatement | None:
         label = stmt.label
         if label and label.startswith("."):
             label = None  # a sequence symbol is not generated
         elif label:
             label = self.substitute(label).strip() or None
+            if label and label.startswith(("*", ".*")):
+                return None  # generated comment line
         opcode = self.substitute(stmt.opcode).strip()
         operands = self.substitute(stmt.operands)
         return SourceStatement(
@@ -1107,13 +1112,29 @@ class MacroExpander:
 
 def _closing_paren(text: str, start: int) -> int | None:
     depth = 0
-    for idx in range(start, len(text)):
-        if text[idx] == "(":
+    in_quote = False
+    idx = start
+    n = len(text)
+    while idx < n:
+        ch = text[idx]
+        if in_quote:
+            if ch == "'":
+                if idx + 1 < n and text[idx + 1] == "'":
+                    idx += 2
+                    continue
+                in_quote = False
+            idx += 1
+            continue
+        if ch == "'":
+            if not is_attribute_reference(text, idx):
+                in_quote = True
+        elif ch == "(":
             depth += 1
-        elif text[idx] == ")":
+        elif ch == ")":
             depth -= 1
             if depth == 0:
                 return idx
+        idx += 1
     return None
 
 

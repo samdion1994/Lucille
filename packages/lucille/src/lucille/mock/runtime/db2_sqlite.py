@@ -322,9 +322,27 @@ _SET_HOST_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _VALUES_INTO_RE = re.compile(
-    r"^VALUES\s*\(?(?P<expr>.+?)\)?\s+INTO\s*(?P<into>:.+)$",
+    r"^VALUES(?:\s+|\s*(?=\())(?P<expr>.+?)\s+INTO\s*(?P<into>:.+)$",
     re.IGNORECASE | re.DOTALL,
 )
+
+
+def _strip_outer_parens(expr: str) -> str:
+    """Strip one enclosing `(...)` pair when `expr[0]` matches `expr[-1]`."""
+    text = expr.strip()
+    if not (text.startswith("(") and text.endswith(")")):
+        return text
+    depth = 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[1:-1].strip() if idx == len(text) - 1 else text
+    return text
+
+
 _FETCH_FIRST_RE = re.compile(
     r"\bFETCH\s+FIRST\s+(?:(?P<n>\d+)\s+)?ROWS?\s+ONLY\b", re.IGNORECASE
 )
@@ -696,9 +714,8 @@ def translate_db2_sql(
             out_vars=_parse_into_targets(m.group("into")),
         )
     if (m := _VALUES_INTO_RE.match(shape)) is not None:
-        sql, in_vars = _rewrite_db2_idioms(
-            f"SELECT {text(m.group('expr'))}", schema_map
-        )
+        expr = _strip_outer_parens(m.group("expr"))
+        sql, in_vars = _rewrite_db2_idioms(f"SELECT {text(expr)}", schema_map)
         return TranslatedSql(
             kind="SELECT_INTO",
             sql=sql,
@@ -1468,7 +1485,7 @@ class Db2SqliteEngine:
 
     def seed_csv(self, table: str, csv_path: Path) -> int:
         """Seed *table* from a CSV file whose header row names the columns."""
-        with csv_path.open("r", encoding="utf-8", newline="") as handle:
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             rows = [
                 {k: (None if v == "" else v) for k, v in row.items() if k is not None}
@@ -1578,6 +1595,8 @@ class Db2SqliteEngine:
         try:
             cur = self._conn.execute(declared.sql, params)
             rows = cur.fetchall()
+        except OverflowError as exc:
+            return SqlExecResult(sqlcode=SQLCODE_NUMERIC_RANGE, message=str(exc))
         except sqlite3.Error as exc:
             return SqlExecResult(
                 sqlcode=_map_sqlite_error(exc, "SELECT"), message=str(exc)
@@ -1619,6 +1638,8 @@ class Db2SqliteEngine:
             cur = self._conn.execute(translated.sql, params)
             # Two rows tell "one" from "more than one"; the rest stay unread.
             rows = cur.fetchmany(2)
+        except OverflowError as exc:
+            return SqlExecResult(sqlcode=SQLCODE_NUMERIC_RANGE, message=str(exc))
         except sqlite3.Error as exc:
             return SqlExecResult(
                 sqlcode=_map_sqlite_error(exc, "SELECT"), message=str(exc)
@@ -1639,6 +1660,8 @@ class Db2SqliteEngine:
         params = _bind_params(translated.in_vars, host_vars)
         try:
             cur = self._conn.execute(translated.sql, params)
+        except OverflowError as exc:
+            return SqlExecResult(sqlcode=SQLCODE_NUMERIC_RANGE, message=str(exc))
         except sqlite3.Error as exc:
             return SqlExecResult(
                 sqlcode=_map_sqlite_error(exc, translated.kind), message=str(exc)
@@ -1659,7 +1682,9 @@ _NUMERIC_MARK = "#N"
 
 def _host_value(name: str, value: str) -> tuple[str, Any]:
     """A request field as the engine binds it: one marked numeric becomes a
-    number (a whole one an integer, so 18 digits stay exact)."""
+    number (a whole one an exact integer; anything beyond SQLite's 64-bit
+    range triggers a structured numeric-range error on bind instead of
+    silently rounding to float)."""
     if not name.endswith(_NUMERIC_MARK):
         return name, value
     name = name[: -len(_NUMERIC_MARK)]
@@ -1667,7 +1692,7 @@ def _host_value(name: str, value: str) -> tuple[str, Any]:
     whole, _, fraction = text.partition(".")
     try:
         if not fraction.strip("0"):
-            return name, int(whole or "0")
+            return name, 0 if whole in ("", "+", "-") else int(whole)
         return name, float(text)
     except ValueError:
         return name, value

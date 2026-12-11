@@ -600,11 +600,13 @@ class _FeasibilityWalker:
                 (block.condition, "never true over RC domain")
             )
         if not ever_false:
-            self.report.always_skipped.extend(
+            skipped = [
                 step.name
                 for step in iter_execution_steps(block.else_steps)
                 if step.name
-            )
+            ]
+            self.report.always_skipped.extend(skipped)
+            self.never_run.update(name.upper() for name in skipped)
 
     def _nested_outcome(
         self,
@@ -720,6 +722,24 @@ def _cond_always_bypassed(job: Job) -> list[str]:
     return [step.name or "" for step in always_bypassed_steps(job)]
 
 
+def _cond_bypasses_for_preds(
+    tests: list[tuple[int, str, str | None]],
+    job_tests: list[tuple[int, str, str | None]],
+    certain: list[str | None],
+) -> bool:
+    """True when *tests* + *job_tests* cover every RC of at least one *certain* pred."""
+    for pred in certain:
+        applies = [
+            (c, op)
+            for c, op, s in tests
+            if s is None or (pred is not None and s == pred)
+        ]
+        applies += [(c, op) for c, op, _ in job_tests]
+        if _covers_every_rc(applies):
+            return True
+    return False
+
+
 def always_bypassed_steps(job: Job) -> list[Step]:
     """Steps whose ``COND=`` (with the JOB statement's) bypasses them every time.
 
@@ -734,30 +754,27 @@ def always_bypassed_steps(job: Job) -> list[Step]:
     ``COND=EVEN`` / ``ONLY`` (which run after an abend, when a predecessor
     has no return code to test) or an unreadable test are not judged.
     """
-    optional = _collect_optional_steps(job)
+    top_level_ids = {id(item) for item in job.steps if isinstance(item, Step)}
     job_tests, job_judged = _cond_rc_tests(job.parameters.get("COND"))
     if job.parameters.get("COND") is None or not job_judged:
         job_tests = []
-    certain: list[str] = []
+    # ``None`` stands for an unnamed certain predecessor (matched only by
+    # unqualified COND tests).
+    certain: list[str | None] = []
     bypassed: list[Step] = []
     for step in iter_execution_steps(job.steps):
         name = (step.name or "").upper()
         cond = step.parameters.get("COND")
         tests, judged = _cond_rc_tests(cond) if cond is not None else ([], True)
-        if certain and judged:
-            for pred in certain:
-                applies = [(c, op) for c, op, s in tests if s in (None, pred)]
-                applies += [(c, op) for c, op, _ in job_tests]
-                if _covers_every_rc(applies):
-                    bypassed.append(step)
-                    break
-        if (
-            name
-            and name not in optional
-            and not _may_not_run(name, optional)
-            and not step.is_procedure
-        ):
-            certain.append(name)
+        was_bypassed = (
+            bool(certain)
+            and judged
+            and _cond_bypasses_for_preds(tests, job_tests, certain)
+        )
+        if was_bypassed:
+            bypassed.append(step)
+        elif id(step) in top_level_ids and cond is None and not step.is_procedure:
+            certain.append(name or None)
     return bypassed
 
 

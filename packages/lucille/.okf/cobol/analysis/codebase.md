@@ -421,7 +421,8 @@ N)` and severity capped at warning), and a nested program by
 COBOL scope (`nested_program_called`, graph id `OUTER/INNER`). A target
 declared in two files is not checked (noted).
 
-Argument shapes (`_argument_shape`): a quoted literal is its length, `X'..'`
+Argument shapes (`_argument_shape`): a quoted literal is its unescaped length
+(COBOL doubled quotes count as one byte), `X'..'` / `x'..'`
 half its digits; numeric literals, figurative constants, `ADDRESS OF` /
 `LENGTH OF`, `OMITTED`, a name declared twice, an OCCURS item without a
 subscript and a reference modification without a literal length are compared

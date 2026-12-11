@@ -14,6 +14,7 @@ from ._utils import (
     looks_dedented_relative_to,
     looks_like_paragraph_boundary,
     matches_keyword,
+    skip_statement_separators,
     skip_whitespace,
     token_column,
     token_location,
@@ -104,6 +105,7 @@ class SetStatementParser(IStatementParser):
         # Previously only the first group was parsed and the rest was
         # reported as dropped "unparsed tokens".
         while self._starts_another_group(token_stream):
+            skip_statement_separators(token_stream)
             group_targets, ended, _ = self._collect_targets(token_stream, start_column)
             if ended:
                 stmt.add_group(group_targets, None, None, False)
@@ -295,49 +297,87 @@ class SetStatementParser(IStatementParser):
         return None
 
     @staticmethod
-    def _starts_another_group(token_stream: ITokenStream) -> bool:
+    def _peek_past_group_separators(token_stream: ITokenStream) -> tuple[Any, int]:
+        """Return ``(token, offset)`` for the first non-layout, non-separator
+        token ahead of the current stream position."""
+        skip_types = SEPARATOR_TOKEN_TYPES | {
+            TokenType.WHITESPACE,
+            TokenType.NEWLINE,
+            TokenType.COMMENT,
+            TokenType.CONTINUATION,
+        }
+        idx = 0
+        tok = token_stream.peek(idx)
+        while tok is not None and tok.type in skip_types:
+            idx += 1
+            tok = token_stream.peek(idx)
+        return tok, idx
+
+    @staticmethod
+    def _skip_paren_group(token_stream: ITokenStream, idx: int) -> int | None:
+        """Advance *idx* past a balanced ``(...)`` group starting at *idx*,
+        or return ``None`` on EOF or a sentence period inside the group."""
+        depth = 0
+        while True:
+            tok = token_stream.peek(idx)
+            if tok is None or tok.type == TokenType.PERIOD:
+                return None
+            if tok.type == TokenType.LEFT_PAREN:
+                depth += 1
+            elif tok.type == TokenType.RIGHT_PAREN:
+                depth -= 1
+                if depth == 0:
+                    return idx + 1
+            idx += 1
+
+    _GROUP_SKIP_TYPES = frozenset(
+        {
+            TokenType.WHITESPACE,
+            TokenType.NEWLINE,
+            TokenType.COMMENT,
+            TokenType.CONTINUATION,
+            TokenType.COMMA,
+            TokenType.SEMICOLON,
+            TokenType.OF,
+            TokenType.IN,
+            TokenType.RIGHT_PAREN,
+            TokenType.NUMERIC_LITERAL,
+            TokenType.LEVEL_NUMBER,
+        }
+    )
+
+    @classmethod
+    def _starts_another_group(cls, token_stream: ITokenStream) -> bool:
         """True if the tokens ahead form another ``targets TO/UP/DOWN ...``
-        group: an identifier now, and TO/UP/DOWN before the next period or
-        statement boundary. The scan has no length cap (a fixed 24-token
-        lookahead dropped a later group with more targets, #35); it ends at
-        the first token that cannot be part of a target list."""
+        group: an identifier now (optionally after separator commas/semicolons),
+        and TO/UP/DOWN before the next period or statement boundary. The scan
+        has no length cap (a fixed 24-token lookahead dropped a later group
+        with more targets, #35); it ends at the first token that cannot be part
+        of a target list."""
         skip_whitespace(token_stream)
-        first = token_stream.peek()
+        first, idx = cls._peek_past_group_separators(token_stream)
         if (
             not first
             or first.type != TokenType.IDENTIFIER
             or _is_verb_here(token_stream, first)
-            or looks_like_paragraph_boundary(token_stream)
+            or (idx == 0 and looks_like_paragraph_boundary(token_stream))
         ):
             return False
-        idx = 0
         while True:
             look = token_stream.peek(idx)
             if look is None:
                 return False
-            if look.type in (
-                TokenType.WHITESPACE,
-                TokenType.NEWLINE,
-                TokenType.COMMENT,
-                TokenType.CONTINUATION,
-                TokenType.COMMA,
-                TokenType.SEMICOLON,
-                TokenType.OF,
-                TokenType.IN,
-                TokenType.LEFT_PAREN,
-                TokenType.RIGHT_PAREN,
-                TokenType.NUMERIC_LITERAL,
-                TokenType.LEVEL_NUMBER,
-            ):
+            if look.type == TokenType.LEFT_PAREN:
+                next_idx = cls._skip_paren_group(token_stream, idx)
+                if next_idx is None:
+                    return False
+                idx = next_idx
+                continue
+            if look.type in cls._GROUP_SKIP_TYPES:
                 idx += 1
                 continue
-            word = _val(look)
-            if word in ("TO", "UP", "DOWN"):
+            if _val(look) in ("TO", "UP", "DOWN"):
                 return True
-            if look.type == TokenType.PERIOD or (
-                look.type == TokenType.IDENTIFIER and is_statement_boundary(look)
-            ):
-                return False
-            if look.type != TokenType.IDENTIFIER:
+            if look.type != TokenType.IDENTIFIER or is_statement_boundary(look):
                 return False
             idx += 1

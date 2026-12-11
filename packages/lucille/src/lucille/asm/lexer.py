@@ -482,7 +482,11 @@ class HlasmLexer:
             line_text = lines[i]
             line_num = i + 1
             continuations: list[tuple[str, int]] = []
-            if _is_comment_record(_statement_area(line_text)):
+            stmt_area = _statement_area(line_text)
+            if not stmt_area.strip():
+                i += 1
+                continue
+            if _is_comment_record(stmt_area):
                 # A comment that reaches column 72 continues the comment on
                 # the next record (HLASM Language Reference, "Comment
                 # statements"): that record is comment text, never code.

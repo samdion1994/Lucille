@@ -451,7 +451,9 @@ class _Reader:
         dataset = _ALLOC_DATASET.search(text)
         if not dataset:
             return
-        words = {w.upper() for w in re.split(r"[\s()]+", text)}
+        no_quotes = re.sub(r"'[^']*'", " ", text)
+        no_parens = re.sub(r"\([^)]*\)", " ", no_quotes)
+        words = {w.upper() for w in no_parens.split()}
         disp = next((d for d in ("NEW", "MOD", "OLD", "SHR") if d in words), None)
         kind = CREATES_DATASET if disp in ("NEW", "MOD") else DEPENDS_ON_DATASET
         detail: dict[str, Any] = {"via": "TSO ALLOCATE", "disp": disp}

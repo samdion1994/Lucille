@@ -17,10 +17,12 @@ from ._utils import (
     LITERAL_TOKEN_TYPES,
     SEPARATOR_TOKEN_TYPES,
     STATEMENT_KEYWORDS,
+    STATEMENT_TOKEN_TYPES,
     bare_end_starts_at_end_clause,
     consume_optional_qualifiers,
     get_parse_context,
     is_bare_separator,
+    is_parenthesized_name,
     keyword_upper,
     matches_keyword,
     paren_depth_after,
@@ -156,13 +158,18 @@ class SearchStatementParser(IStatementParser):
                     # Clause words only as words: WHEN K = "WHEN" compares
                     # against a literal (the lexer strips its quotes).
                     tv = keyword_upper(t)
-                    if t.type == TokenType.PERIOD or tv in (
-                        "WHEN",
-                        "END-SEARCH",
-                        "AT",
+                    if t.type == TokenType.PERIOD or (
+                        not is_parenthesized_name(t, paren_depth)
+                        and tv in ("WHEN", "END-SEARCH", "AT")
                     ):
                         break
-                    if t.type not in LITERAL_TOKEN_TYPES and tv in STATEMENT_KEYWORDS:
+                    if (
+                        t.type not in LITERAL_TOKEN_TYPES
+                        and not is_parenthesized_name(t, paren_depth)
+                        and (
+                            tv in STATEMENT_KEYWORDS or t.type in STATEMENT_TOKEN_TYPES
+                        )
+                    ):
                         break
                     token_stream.consume()
                     paren_depth = paren_depth_after(t, paren_depth)

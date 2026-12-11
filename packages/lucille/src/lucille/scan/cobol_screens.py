@@ -48,6 +48,8 @@ def _values(
     """The names *option* can hold: ``(names, dynamic, incomplete)``. A
     literal is one name; a data name its traced values."""
     written = _clean(node.options.get(option))
+    if not written:
+        return [], False, False
     if option in (getattr(node, "literal_options", None) or ()):
         return [written], False, False
     values, incomplete = resolve(unit, written)
@@ -68,11 +70,15 @@ def _rows(
     base = {"cics_command": command, "interface": "CICS", **extra}
     names, dynamic, incomplete = _values(node, option, unit, resolve)
     if not dynamic:
+        if not names:
+            return []
         detail = {**base, "is_dynamic": False}
         return [
             Connection(unit, "program", conn_type, names[0], kind, 0.85, line, detail)
         ]
     variable = _clean(node.options.get(option))
+    if not variable:
+        return []
     if not names:
         detail = {**base, "is_dynamic": True, "variable_name": variable}
         return [

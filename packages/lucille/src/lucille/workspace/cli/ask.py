@@ -557,11 +557,11 @@ def _copybook_layout_plan(
 def _job_steps_plan(question: str, checkout: Checkout) -> list[list[str]]:
     """``lu jcl analyze JOB --explode`` for each job *question* names: its
     steps, with the PROCs it runs expanded."""
-    jobs = _named_jobs(question, checkout)
+    jobs = {j.upper() for j in _named_jobs(question, checkout)}
     return [
         [LU, "jcl", "analyze", checkout.rel(p), "--explode", *checkout.proc_argv()]
         for p in checkout.layout.jcl
-        if Path(p).stem in jobs
+        if Path(p).stem.upper() in jobs and has_job_card(_read(p))
     ]
 
 
@@ -710,7 +710,12 @@ def _program_plan(
     cmds = []
     for path in programs:
         name = Path(path).stem.upper()
-        at = question.upper().find(name)
+        found_name = re.search(
+            rf"(?<![A-Z0-9$#@-]){re.escape(name)}(?![A-Z0-9$#@-])",
+            question,
+            re.IGNORECASE,
+        )
+        at = found_name.start() if found_name is not None else -1
         call = _CALL.search(question)
         asks_callers = (
             _CALLED.search(question)

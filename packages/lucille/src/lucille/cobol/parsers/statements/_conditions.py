@@ -403,14 +403,40 @@ def build_condition_expression(
     return None
 
 
+_SYMBOL_OPERATORS: dict[str, str] = {
+    ">=": "GREATER_OR_EQUAL",
+    "<=": "LESS_OR_EQUAL",
+    "<>": "NOT_EQUAL",
+    "=": "EQUAL",
+}
+
+
+def _match_symbol_operator(
+    tok: str, tokens: list[str], next_index: int
+) -> tuple[str, int] | None:
+    """Match a symbolic relational operator (``>``, ``<``, ``=``, ``>=``,
+    ``<=``, ``<>``), including two-token lexer splits."""
+    if tok in _SYMBOL_OPERATORS:
+        return _SYMBOL_OPERATORS[tok], next_index
+    if tok not in (">", "<"):
+        return None
+    nxt = tokens[next_index] if next_index < len(tokens) else ""
+    if nxt == "=":
+        return ("GREATER_OR_EQUAL" if tok == ">" else "LESS_OR_EQUAL"), next_index + 1
+    if tok == "<" and nxt == ">":
+        return "NOT_EQUAL", next_index + 1
+    return ("GREATER" if tok == ">" else "LESS"), next_index
+
+
 def _match_relational_operator(tokens: list[str], start: int) -> tuple[str, int] | None:
     """Match one relational operator at ``tokens[start]``.
 
     Returns ``(resolved_operator, index_after_operator)`` or ``None``.
     Recognises ``GREATER|LESS [THAN] [OR EQUAL [TO]]``, ``EQUAL[S] [TO]``,
-    and the symbols ``>``, ``<``, ``=``, ``>=``, ``<=`` -- the two-character
-    ones also when the lexer split them (or the source spaced them) into
-    two tokens (``> =``). Trailing ``THAN``/``TO`` noise words are consumed.
+    and the symbols ``>``, ``<``, ``=``, ``>=``, ``<=``, ``<>`` -- the
+    two-character ones also when the lexer split them (or the source spaced
+    them) into two tokens (``> =``). Trailing ``THAN``/``TO`` noise words
+    are consumed.
     """
     n = len(tokens)
     if start >= n:
@@ -434,15 +460,7 @@ def _match_relational_operator(tokens: list[str], start: int) -> tuple[str, int]
         if j < n and tokens[j].upper() == "TO":
             j += 1
         return "EQUAL", j
-    if tok in (">", "<"):
-        if j < n and tokens[j] == "=":
-            return ("GREATER_OR_EQUAL" if tok == ">" else "LESS_OR_EQUAL"), j + 1
-        return ("GREATER" if tok == ">" else "LESS"), j
-    if tok in (">=", "<="):
-        return ("GREATER_OR_EQUAL" if tok == ">=" else "LESS_OR_EQUAL"), j
-    if tok == "=":
-        return "EQUAL", j
-    return None
+    return _match_symbol_operator(tok, tokens, j)
 
 
 def _is_raw_fallback(expr: CobolExpression) -> bool:
@@ -528,9 +546,16 @@ def _rightmost_relation(expr: CobolExpression | None) -> ConditionalExpression |
 
 def _is_literal_leg(tokens: list[str]) -> bool:
     """True when *tokens* is exactly one literal: a re-quoted string, a
-    (possibly sign-split) number, or a figurative constant."""
+    (possibly sign-split) number, a figurative constant, or ``ALL <literal>``."""
     if len(tokens) == 2 and tokens[0] in ("+", "-"):
         return bool(_NUMERIC_LITERAL_RE.match(tokens[1]))
+    if len(tokens) == 2 and tokens[0].upper() == "ALL":
+        tok = tokens[1]
+        return (
+            tok.startswith(("'", '"'))
+            or is_quoted_literal(tok)
+            or (tok.upper() in _FIGURATIVE_WORDS and tok.upper() != "ALL")
+        )
     if len(tokens) != 1:
         return False
     tok = tokens[0]

@@ -152,16 +152,41 @@ class ScreenScript:
         )
 
 
+def _strip_comment(line: str) -> str:
+    """`line` up to any `*>` comment outside a quoted token.
+
+    Follows `shlex(posix=False, whitespace_split=True)` token boundaries so
+    an apostrophe or quote inside an unquoted word (e.g. `O'Brien`) stays
+    literal instead of swallowing a trailing `*>` comment.
+    """
+    quote = ""
+    at_token_start = True
+    for index, char in enumerate(line):
+        if quote:
+            if char == quote:
+                quote = ""
+                at_token_start = True
+            continue
+        if line.startswith("*>", index):
+            return line[:index]
+        if char in " \t\r\n":
+            at_token_start = True
+        elif at_token_start and char in "\"'":
+            quote = char
+            at_token_start = False
+        else:
+            at_token_start = False
+    return line
+
+
 def _words(line: str, line_no: int) -> list[tuple[str, bool]]:
     """(word, was quoted) for each word of `line`, comment dropped."""
-    lexer = shlex.shlex(line, posix=False)
+    lexer = shlex.shlex(_strip_comment(line), posix=False)
     lexer.whitespace_split = True
     lexer.commenters = ""
     words: list[tuple[str, bool]] = []
     try:
         for token in lexer:
-            if token.startswith("*>"):
-                break
             quoted = len(token) >= 2 and token[0] in "\"'" and token[-1] == token[0]
             words.append((token[1:-1] if quoted else token, quoted))
     except ValueError as exc:

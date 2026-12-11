@@ -537,18 +537,18 @@ def _bits(value: int, graph: Graph) -> list[tuple[int, int]]:
 
 def _step_programs(
     con: sqlite3.Connection,
-) -> tuple[dict[tuple[int, str], str], dict[int, dict[str, int]]]:
-    """(job file, step) -> the program that step runs, and each job's steps
+) -> tuple[dict[tuple[int, str, str], str], dict[tuple[int, str], dict[str, int]]]:
+    """(job file, job, step) -> the program that step runs, and each job's steps
     numbered from 1 in the order the job runs them (steps naming no dataset
     count too, and unexpanded PROC steps with dataset overrides keep their
     source-line order ahead of later steps). Prefers a launched application
     program over its launcher utility (such as ``IKJEFT01``, ``DFSRRC00``, or
     ``BPXBATCH``)."""
-    found: dict[tuple[int, str], str] = {}
-    ranks: dict[tuple[int, str], int] = {}
-    order: dict[int, dict[str, int]] = defaultdict(dict)
-    for file_id, kind, target, resolution, detail in con.execute(
-        "SELECT source_file_id, type, target_name, resolution, detail_json"
+    found: dict[tuple[int, str, str], str] = {}
+    ranks: dict[tuple[int, str, str], int] = {}
+    order: dict[tuple[int, str], dict[str, int]] = defaultdict(dict)
+    for file_id, job, kind, target, resolution, detail in con.execute(
+        "SELECT source_file_id, source_name, type, target_name, resolution, detail_json"
         " FROM connections"
         " WHERE source_kind = 'job' AND ("
         "   type = ?"
@@ -559,15 +559,16 @@ def _step_programs(
     ):
         facts = json.loads(detail)
         step = str(facts.get("step", ""))
+        job_key = (file_id, str(job))
         if kind == EXECUTES:
-            key = (file_id, step)
+            key = (file_id, str(job), step)
             rank = 0 if resolution != SYSTEM else (1 if "via" in facts else 2)
             if key not in ranks or rank < ranks[key]:
                 found[key] = target
                 ranks[key] = rank
-            order[file_id].setdefault(step, len(order[file_id]) + 1)
+            order[job_key].setdefault(step, len(order[job_key]) + 1)
         elif step and _is_dataset(target):
-            order[file_id].setdefault(step, len(order[file_id]) + 1)
+            order[job_key].setdefault(step, len(order[job_key]) + 1)
     return found, order
 
 
@@ -620,10 +621,12 @@ def _defines_gdg(command: str) -> bool:
     return any(word in ("GDG", "GENERATIONDATAGROUP") for word in words)
 
 
-def _program_opens(con: sqlite3.Connection) -> dict[tuple[str, str, str], set[str]]:
-    """``(job path, step, DD)`` -> how the COBOL program the step runs
+def _program_opens(
+    con: sqlite3.Connection,
+) -> dict[tuple[str, str, str, str], set[str]]:
+    """``(job path, job, step, DD)`` -> how the COBOL program the step runs
     opens the file behind the DD (``read``, ``write``)."""
-    found: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    found: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     for kind, detail in con.execute(
         "SELECT type, detail_json FROM connections WHERE type IN (?, ?)"
         " AND derived = 1",
@@ -632,6 +635,7 @@ def _program_opens(con: sqlite3.Connection) -> dict[tuple[str, str, str], set[st
         facts = json.loads(detail)
         key = (
             str(facts.get("jcl_file", "")),
+            str(facts.get("job", "")),
             str(facts.get("step", "")),
             str(facts.get("dd_name", "")).upper(),
         )
@@ -667,12 +671,17 @@ def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
                 generation = ref.generation
         dataset = jcl_api.dataset_key(dataset)
         step = str(facts.get("step", ""))
-        seq = order[file_id].setdefault(step, len(order[file_id]) + 1)
-        ddname = str(facts.get("ddname", ""))
-        program = programs.get((file_id, step), "")
-        mode = _touch_mode(
-            kind, facts, opens.get((path, step, ddname.upper()), set()), program
+        job_name = str(job)
+        seq = order[(file_id, job_name)].setdefault(
+            step, len(order[(file_id, job_name)]) + 1
         )
+        ddname = str(facts.get("ddname", ""))
+        program = programs.get((file_id, job_name, step), "")
+        dd_key = ddname.upper()
+        step_opens = opens.get((path, job_name, step, dd_key)) or opens.get(
+            (path, "", step, dd_key), set()
+        )
+        mode = _touch_mode(kind, facts, step_opens, program)
         if mode == "scratch":
             continue
         rows.append(
@@ -727,11 +736,11 @@ def _dataset_rows(
         name = jcl_api.dataset_key(dataset)
         (readers if kind == COBOL_DATASET_READS else writers)[name].add(file_id)
     jobs: dict[str, set[int]] = defaultdict(set)
-    steps: dict[tuple[str, str], set[tuple[int, str]]] = defaultdict(set)
-    for dataset, file_id, _, step, _, _, mode, _, _, _ in touches:
+    steps: dict[tuple[str, str], set[tuple[int, str, str]]] = defaultdict(set)
+    for dataset, file_id, job, step, _, _, mode, _, _, _ in touches:
         jobs[dataset].add(file_id)
         for how in ("read", "write") if mode == "update" else (mode,):
-            steps[(dataset, how)].add((file_id, step))
+            steps[(dataset, how)].add((file_id, str(job), step))
     gdg_names, gdg_limits = _gdg_datasets(con)
     names = sorted({*readers, *writers, *jobs})
     return [

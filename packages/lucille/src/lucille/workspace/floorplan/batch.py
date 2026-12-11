@@ -388,16 +388,18 @@ def _add_use(steps: dict[tuple[str, str], Step], row: ScanLink) -> None:
 def _instream(job: Job, root: Path) -> None:
     """What each step's in-stream input does: IDCAMS DELETE, DEFINE and
     REPRO (the DD it loads becomes written), CEMT SET FILE commands."""
+    from lucille.core.source_io import read_source
+
     inline = [s for s in job.steps if "." not in s.name]
     if not inline:
         return
     try:
-        lines = (root / job.file.path).read_text("utf-8", errors="replace").splitlines()
+        lines = read_source(root / job.file.path).splitlines()
     except OSError:
         return
     starts = [s.order for s in job.steps] + [len(lines) + 1]
     for step in inline:
-        end = min(o for o in starts if o > step.order)
+        end = min((o for o in starts if o > step.order), default=len(lines) + 1)
         text = "\n".join(
             ln[:72] for ln in lines[step.order : end - 1] if not ln.startswith("//")
         )

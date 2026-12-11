@@ -361,9 +361,19 @@ def _is_step(stmt: Any, name: str) -> bool:
     """Whether a store into *name* by *stmt* steps it rather than assigns
     it a fresh value."""
     if isinstance(stmt, ArithmeticStatement):
-        return not getattr(stmt, "givings", None) or any(
-            _norm(o) == name for o in (stmt.operands or [])[:-1]
-        )
+        givings = getattr(stmt, "givings", None) or []
+        if not givings:
+            return True
+        raw_sources = getattr(stmt, "source_operands", None)
+        if raw_sources is not None:
+            sending = [*raw_sources, *(getattr(stmt, "targets", None) or ())]
+        else:
+            receivers = {_norm(g) for g in givings}
+            remainder = getattr(stmt, "remainder", None)
+            if remainder:
+                receivers.add(_norm(remainder))
+            sending = [o for o in (stmt.operands or []) if _norm(o) not in receivers]
+        return any(_norm(o) == name for o in sending)
     if isinstance(stmt, SetStatement):
         return (stmt.set_type or "").upper() in ("UP_BY", "DOWN_BY")
     if isinstance(stmt, ComputeStatement):

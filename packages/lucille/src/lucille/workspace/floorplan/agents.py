@@ -250,7 +250,8 @@ def query_command(repo: Path, out: Path, db: Path | None = None) -> str:
 
 _QUERY_WORDS = (
     re.compile(
-        r"floorplan query (?:--db (?:'[^']*'|\"[^\"]*\"|\S+) )?\S+ (\w+)\s*(.*)$"
+        r"floorplan query (?:--db (?:'[^']*'|\"[^\"]*\"|\S+) )?"
+        r"(?:'[^']*'|\"[^\"]*\"|\S+) (\w+)\s*(.*)$"
     ),
     re.compile(rf"{WRAPPER}(?:-[0-9a-f]{{16}})?(?:\.cmd)?['\"]? (\w+)\s*(.*)$"),
 )

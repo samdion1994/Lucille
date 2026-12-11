@@ -245,7 +245,7 @@ def _scan(
 def _write(out: Path, graph: dict[str, Any]) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
-    if not ignore.exists():
+    if not ignore.exists() and not ignore.is_symlink():
         ignore.write_text(f"{workdir.FLOORPLAN_MARK}\n*\n", "utf-8")
     (out / "graph.json").write_text(
         json.dumps(graph, ensure_ascii=False, separators=(",", ":")), "utf-8"
@@ -331,7 +331,16 @@ def _default_out(repo: Path, prog: str) -> Path:
                 file=sys.stderr,
             )
             return old
-    return workdir.floorplan_dir(repo)
+    out = workdir.floorplan_dir(repo)
+    dot = workdir.path(repo)
+    if out.is_symlink() or (out == dot / workdir.FLOORPLAN and dot.is_symlink()):
+        link = out if out.is_symlink() else dot
+        raise ScanDataError(
+            f"refusing to write map through symbolic link {link}; "
+            f"pass --out to write elsewhere, or stop any running server first "
+            f"(lu floorplan serve {repo} --stop) before removing the link"
+        )
+    return out
 
 
 def _checkout_db(repo: Path) -> Path | None:
@@ -473,7 +482,7 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
     # build moves the map)
     out = Path(args.out) if args.out else workdir.floorplan_dir(repo, migrate=False)
     if args.stop:
-        return serve.stop(out)
+        return serve.stop(out, repo=repo)
     if not (out / "graph.json").is_file():
         raise ScanDataError(
             f"no map in {out}: build it first with lu floorplan build {repo}"

@@ -114,7 +114,10 @@ def _ddl(report: Any, out: DefsExtract) -> None:
     for table in report.tables:
         out.define("table", table_name(table.name))
     for view in report.views:
-        name = table_name(view["name"])
+        raw_name = view.get("name")
+        if not raw_name:
+            continue
+        name = table_name(raw_name)
         out.define("view", name)
         for base in view.get("base_tables") or ():
             out.connections.append(
@@ -130,7 +133,10 @@ def _ddl(report: Any, out: DefsExtract) -> None:
                 )
             )
     for alias in report.aliases:
-        name = table_name(alias["name"])
+        raw_name = alias.get("name")
+        if not raw_name:
+            continue
+        name = table_name(raw_name)
         out.define("table", name)
         target = table_name(alias.get("target") or "")
         if target:

@@ -1,6 +1,6 @@
 src/lucille/asm/lexer.py::_parse_line 20
 src/lucille/asm/macros/expander.py::MacroExpander._feed 17
-src/lucille/asm/macros/expander.py::_Expansion.run 19
+src/lucille/asm/macros/expander.py::_Expansion.run 17
 src/lucille/asm/macros/expander.py::_Expansion.set_value 13
 src/lucille/asm/macros/expressions.py::_tokenize 28
 src/lucille/cobol/_source_text/normalize.py::_ConditionParser._parse_primary 16
@@ -174,7 +174,7 @@ src/lucille/cobol/parsers/divisions/identification.py::IdentificationDivisionPar
 src/lucille/cobol/parsers/divisions/procedure.py::ProcedureDivisionParser._parse_paragraph_statements 13
 src/lucille/cobol/parsers/divisions/procedure_boundaries.py::is_paragraph_or_section_start 17
 src/lucille/cobol/parsers/statements/_conditions.py::build_condition_expression 24
-src/lucille/cobol/parsers/statements/_utils.py::collect_exec_sql_text 15
+src/lucille/cobol/parsers/statements/_utils.py::collect_exec_sql_text 13
 src/lucille/cobol/parsers/statements/_utils.py::collect_operands 13
 src/lucille/cobol/parsers/statements/_utils.py::parse_size_error_clauses 17
 src/lucille/cobol/parsers/statements/accept_parser.py::AcceptStatementParser.parse 24

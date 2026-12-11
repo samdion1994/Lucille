@@ -27,7 +27,9 @@ supported; floorplan's product waitlist is not served.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -41,13 +43,15 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import Any, Literal, TypeGuard
 from urllib.parse import parse_qs, urlsplit
 
 from lucille.workspace.floorplan import datasets, mocks, saved
@@ -1164,40 +1168,186 @@ def _watch(server: _Server) -> None:
         server.map.reload_if_changed()
 
 
-def _serving(state: dict[str, Any]) -> bool:
-    """Whether the server *state* records still answers, as itself."""
-    if not isinstance(state.get("port"), int):
-        return False
+#: Seconds to wait for the server to stop after sending SIGTERM.
+_STOP_TIMEOUT = 5.0
+#: Poll interval while waiting for a signalled server to exit.
+_STOP_POLL = 0.05
+
+
+class ServeError(OSError):
+    """Raised when a floorplan server cannot be started or stopped safely."""
+
+
+@dataclass(frozen=True)
+class _StatusProbe:
+    """Result of querying a recorded server's ``/api/status`` endpoint."""
+
+    outcome: Literal["running", "not_running", "error"]
+    info: dict[str, Any] | None = None
+    error: str = ""
+
+
+def _valid_port(value: object) -> TypeGuard[int]:
+    return _whole(value) and 0 < value <= 65535
+
+
+def _is_connection_refused(exc: BaseException) -> bool:
+    if isinstance(exc, ConnectionRefusedError):
+        return True
+    if isinstance(exc, OSError) and exc.errno == errno.ECONNREFUSED:
+        return True
+    if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, BaseException):
+        return _is_connection_refused(exc.reason)
+    return False
+
+
+def _probe_status(state: dict[str, Any], timeout: float = 3.0) -> _StatusProbe:
+    """Query ``/api/status`` for *state*, distinguishing a live match, a
+    definitely-gone/unrelated server, and an ambiguous failure (e.g. timeout)."""
+    port = state.get("port")
+    if not _valid_port(port):
+        return _StatusProbe("not_running")
     req = urllib.request.Request(
-        f"http://127.0.0.1:{state.get('port')}/api/status",
+        f"http://127.0.0.1:{port}/api/status",
         headers={"X-Floorplan-Token": str(state.get("token"))},
     )
     try:
-        with urllib.request.urlopen(req, timeout=3) as res:
-            return bool(json.loads(res.read()).get("pid") == state.get("pid"))
-    except (OSError, ValueError):
-        return False
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            info = json.loads(res.read())
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        if exc.code in (400, 401, 403, 404, 405):
+            return _StatusProbe("not_running")
+        return _StatusProbe("error", error=f"status returned HTTP {exc.code}")
+    except (OSError, http.client.HTTPException) as exc:
+        if _is_connection_refused(exc):
+            return _StatusProbe("not_running")
+        return _StatusProbe("error", error=str(exc))
+    except ValueError:
+        return _StatusProbe("not_running")
+    if isinstance(info, dict) and info.get("pid") == state.get("pid"):
+        return _StatusProbe("running", info=info)
+    return _StatusProbe("not_running")
 
 
-def stop(out: Path) -> str:
-    """Stop the server recorded in ``<out>/.cache/server.json``, once it
-    answers as that server (a stale record's pid may be another process)."""
-    state = saved.read_json(out / STATE)
-    stopped = False
-    if (
-        isinstance(state, dict)
-        and isinstance(state.get("pid"), int)
-        and _serving(state)
+def _serving(state: dict[str, Any]) -> bool:
+    """Whether the server *state* records still answers, as itself."""
+    return _probe_status(state).outcome == "running"
+
+
+def _load_record(record_path: Path) -> tuple[bool, dict[str, Any] | None]:
+    """Read *record_path*: ``(False, None)`` if absent, ``(True, None)`` if
+    corrupt/non-object JSON, or ``(True, dict)`` when valid. Read errors other
+    than ``FileNotFoundError`` propagate so the record is never dropped."""
+    try:
+        raw = record_path.read_text("utf-8-sig")
+    except FileNotFoundError:
+        return False, None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return True, None
+    return True, parsed if isinstance(parsed, dict) else None
+
+
+def _check_root(expected: Path, actual: object, label: str) -> None:
+    """Refuse to act on a server belonging to a different checkout."""
+    expected_root = expected.resolve()
+    if not isinstance(actual, str) or not actual:
+        raise ServeError(
+            f"refusing to stop server at {label}: "
+            f"status did not report its checkout root (expected {expected_root})"
+        )
+    actual_root = Path(actual).resolve()
+    if actual_root != expected_root:
+        raise ServeError(
+            f"refusing to stop server at {label}: "
+            f"it serves {actual_root}, not {expected_root}"
+        )
+
+
+def _unlink_record(path: Path, state: dict[str, Any]) -> None:
+    """Remove *path* only if it still holds the same server record."""
+    exists, current = _load_record(path)
+    if not exists:
+        return
+    if current is None or (
+        current.get("pid") == state.get("pid")
+        and current.get("token") == state.get("token")
     ):
-        try:
-            os.kill(state["pid"], signal.SIGTERM)
-            stopped = True
-        except OSError:
-            pass
-    (out / STATE).unlink(missing_ok=True)
-    if stopped and isinstance(state, dict):
-        return f"stopped the map server ({state.get('url')})"
-    return "the map server was not running"
+        path.unlink(missing_ok=True)
+
+
+def _wait_stopped(state: dict[str, Any], timeout: float | None = None) -> bool:
+    """Wait up to *timeout* seconds for *state*'s server to stop answering."""
+    limit = _STOP_TIMEOUT if timeout is None else timeout
+    deadline = time.monotonic() + limit
+    while True:
+        remaining = deadline - time.monotonic()
+        probe = _probe_status(state, timeout=max(0.1, min(0.5, remaining)))
+        if probe.outcome == "not_running":
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(min(_STOP_POLL, max(0.0, deadline - time.monotonic())))
+
+
+def _signal_stop(pid: int, state: dict[str, Any], label: str, record_path: Path) -> str:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        _unlink_record(record_path, state)
+        return "the map server was not running"
+    except OSError as exc:
+        raise ServeError(
+            f"could not stop map server (pid {pid}) at {label}: {exc}; "
+            f"keeping {record_path} so you can retry"
+        ) from exc
+    if not _wait_stopped(state):
+        raise ServeError(
+            f"map server (pid {pid}) at {label} did not stop; "
+            f"keeping {record_path} so you can retry"
+        )
+    _unlink_record(record_path, state)
+    return f"stopped the map server ({state.get('url')})"
+
+
+def stop(out: Path, repo: Path | None = None) -> str:
+    """Stop the server recorded in ``<out>/.cache/server.json``, once it
+    answers as that server (a stale record's pid may be another process).
+
+    When *repo* is given, refuses to signal or remove a server record belonging
+    to a different checkout. Keeps the record intact and raises
+    :class:`ServeError` if status cannot be verified (e.g. timeout), signaling
+    fails, or the server does not stop so the operator can retry.
+    """
+    record_path = out / STATE
+    exists, state = _load_record(record_path)
+    if not exists:
+        return "the map server was not running"
+    if state is None:
+        record_path.unlink(missing_ok=True)
+        return "the map server was not running"
+    label = str(state.get("url") or out)
+    recorded_root = state.get("root")
+    if repo is not None and isinstance(recorded_root, str) and recorded_root:
+        _check_root(repo, recorded_root, label)
+    pid, port = state.get("pid"), state.get("port")
+    if not _whole(pid) or pid <= 0 or not _valid_port(port):
+        _unlink_record(record_path, state)
+        return "the map server was not running"
+    probe = _probe_status(state)
+    if probe.outcome == "not_running":
+        _unlink_record(record_path, state)
+        return "the map server was not running"
+    if probe.outcome == "error":
+        raise ServeError(
+            f"could not reach map server at {label}: {probe.error}; "
+            f"keeping {record_path} so you can retry"
+        )
+    if repo is not None:
+        _check_root(repo, (probe.info or {}).get("root"), label)
+    return _signal_stop(pid, state, label, record_path)
 
 
 def _interrupt(signum: int, frame: Any) -> None:
@@ -1217,6 +1367,7 @@ def serve(
             "port": state.port,
             "url": url,
             "token": state.token,
+            "root": str(state.repo.resolve()),
             "startedAt": _now(),
         },
     )

@@ -488,7 +488,12 @@ def _top_level_procedures(code: str) -> list[str]:
             if depth == 0 and labels:
                 names.append(_upper(labels.group(0).split(":")[-2]))
             depth += 1
-        elif _OPENS_GROUP.search(body) and word not in ("CALL", "DCL", "DECLARE"):
+        elif _OPENS_GROUP.search(body) and word not in (
+            "CALL",
+            "DCL",
+            "DECLARE",
+            "EXEC",
+        ):
             depth += 1
     return [n for n in names if n]
 

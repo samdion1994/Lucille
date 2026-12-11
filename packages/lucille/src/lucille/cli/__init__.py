@@ -99,6 +99,29 @@ def _retired(argv: Sequence[str]) -> str | None:
     return None
 
 
+def _is_flag_prefix(flag: str, full: str) -> bool:
+    """Whether *flag* is an argparse-accepted long-option prefix of *full*."""
+    return len(flag) >= 3 and full.startswith(flag)
+
+
+def _wants_json(rest: Sequence[str]) -> bool:
+    """Whether *rest* asks for JSON output (``--json``, ``--format json`` or
+    ``--format=json``, including argparse-accepted long-option abbreviations),
+    without mistaking a file named ``json``."""
+    for i, arg in enumerate(rest):
+        if arg == "--":
+            break
+        flag, eq, val = arg.partition("=")
+        low_flag = flag.lower()
+        if not eq and _is_flag_prefix(low_flag, "--json"):
+            return True
+        if _is_flag_prefix(low_flag, "--format"):
+            chosen = val if eq else (rest[i + 1] if i + 1 < len(rest) else "")
+            if chosen.lower() == "json":
+                return True
+    return False
+
+
 def _say_retired(argv: Sequence[str]) -> None:
     """One stderr line naming the spelling that replaced a retired command.
 
@@ -108,8 +131,8 @@ def _say_retired(argv: Sequence[str]) -> None:
     if path is None or not RETIRED[path]:
         return
     rest = list(argv[len(path.split()) :])
-    quiet = {"-h", "--help", "--hook", "--json", "--boundaries"}
-    if quiet & set(rest) or "json" in rest or "--format=json" in rest:
+    quiet = {"-h", "--help", "--hook", "--boundaries"}
+    if quiet & set(rest) or _wants_json(rest):
         return
     print(
         f"lu: `lu {path}` is now `{RETIRED[path]}`; the old name still works.",
@@ -300,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if rest else 2
         _say_retired(argv)
         return _run_group(head, rest)
-    if head in TOP:
+    if " " not in head and head in TOP:
         return _run_top(head, rest)
     print(f"lu: unknown command {head!r} (run `lu --help`)", file=sys.stderr)
     return 2

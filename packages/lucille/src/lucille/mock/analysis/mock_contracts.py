@@ -52,6 +52,11 @@ _SIMPLE_COL_RE = re.compile(
 _SQL_KEYWORDS = frozenset(
     {
         "CURRENT",
+        "CURRENT_DATE",
+        "CURRENT_TIME",
+        "CURRENT_TIMESTAMP",
+        "CURRENT_USER",
+        "SESSION_USER",
         "DATE",
         "TIME",
         "TIMESTAMP",
@@ -108,7 +113,7 @@ def _item_info(ast: Any, item_name: str) -> _ParamInfo:
         pattern = str(getattr(pc, "pattern", "") or "").upper() if pc else ""
         if not pattern:
             return _ParamInfo(wanted, "unknown", length)
-        cat = "alphanumeric" if re.search(r"[XA]", pattern) else "numeric"
+        cat = "alphanumeric" if re.search(r"[XANG]", pattern) else "numeric"
         return _ParamInfo(wanted, cat, length)
     return _ParamInfo(wanted, "unknown", None)
 
@@ -153,7 +158,7 @@ def _callee_modified_names(callee_ast: Any) -> set[str]:
 
 def _directive_writes_field(directive: MockDirective, field_name: str) -> bool:
     upper = field_name.upper()
-    pat = re.compile(rf"\b{re.escape(upper)}\b", re.IGNORECASE)
+    pat = re.compile(rf"(?<![A-Z0-9-]){re.escape(upper)}(?![A-Z0-9-])", re.IGNORECASE)
     if any(pat.search(line) for line in directive.body_lines):
         return True
     for row in directive.rows or ():

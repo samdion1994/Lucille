@@ -130,16 +130,46 @@ def read_config(path: Path) -> ProjectFile:
     return ProjectFile(path, dict(lucille))
 
 
-#: A line that opens the ``[tool.lucille]`` table, or a ``[tool.lucille.x]`` one,
-#: spaces and quotes allowed: ``[ tool . "lucille" ]``.
-_LUCILLE_HEADER = re.compile(r'^\s*\[\s*"?tool"?\s*\.\s*"?lucille"?\s*[\].]', re.M)
+#: A line that opens the ``[tool.lucille]`` table, or a ``[tool.lucille.x]`` /
+#: ``[[tool.lucille.x]]`` one, spaces and quotes allowed: ``[ tool . "lucille" ]``.
+_LUCILLE_HEADER = re.compile(
+    r"""^\s*\[\[?\s*["']?tool["']?\s*\.\s*["']?lucille["']?\s*[\].]""", re.M
+)
 #: A ``tool.lucille...`` dotted key, or an inline ``tool = { lucille = ... }``.
 _LUCILLE_KEY = re.compile(
-    r'^\s*"?tool"?\s*(\.\s*"?lucille"?\s*[.=]|=\s*\{.*\blucille\b)', re.M
+    r"""^\s*["']?tool["']?\s*(\.\s*["']?lucille["']?\s*[.=]|=\s*\{.*\blucille\b)""",
+    re.M,
 )
 #: A table header, and a ``lucille`` key (under ``[tool]``, see below).
-_HEADER = re.compile(r"^\s*\[\s*([^\]]*?)\s*\]")
-_BARE_LUCILLE_KEY = re.compile(r'^\s*"?lucille"?\s*[.=]')
+_HEADER = re.compile(r"^\s*\[\[?\s*([^\]]*?)\s*\]")
+_BARE_LUCILLE_KEY = re.compile(r"""^\s*["']?lucille["']?\s*[.=]""")
+
+
+#: TOML tokens needed to strip multiline string bodies without letting quotes
+#: inside single-line strings or ``#`` comments open a multiline string.
+_TOML_TOKEN = re.compile(
+    r"""
+      (?P<ml_basic>"{3}(?:\\.?|(?!\"{3})[^\\])*(?:"{3,5}|\Z))
+    | (?P<ml_lit>'{3}(?:(?!'{3}).)*(?:'{3,5}|\Z))
+    | "(?:\\[^\n]?|[^"\\\n])*(?:"|(?=\n|\Z))
+    | '[^'\n]*(?:'|(?=\n|\Z))
+    | \#[^\n]*
+    """,
+    re.S | re.X,
+)
+
+
+def _strip_multiline_strings(text: str) -> str:
+    """Replace TOML multiline string bodies (``\"\"\"...\"\"\"`` and ``'''...'''``)
+    with empty strings so headers or keys quoted inside them are ignored."""
+    return _TOML_TOKEN.sub(
+        lambda m: (
+            '""'
+            if m.group("ml_basic") is not None
+            else ("''" if m.group("ml_lit") is not None else m.group(0))
+        ),
+        text,
+    )
 
 
 def _meant_as_lucille(text: str) -> bool:
@@ -147,13 +177,14 @@ def _meant_as_lucille(text: str) -> bool:
     table in any form TOML allows: a header, a dotted key, an inline table,
     or a ``lucille`` key under ``[tool]``. A comment or a string value naming
     it, or ``[tool.lucille-x]``, does not count."""
-    if _LUCILLE_HEADER.search(text) or _LUCILLE_KEY.search(text):
+    cleaned = _strip_multiline_strings(text)
+    if _LUCILLE_HEADER.search(cleaned) or _LUCILLE_KEY.search(cleaned):
         return True
     table = ""
-    for line in text.split("\n"):
+    for line in cleaned.split("\n"):
         header = _HEADER.match(line)
         if header:
-            table = re.sub(r'[\s"]', "", header.group(1))
+            table = re.sub(r"""[\s"']""", "", header.group(1))
         elif table == "tool" and _BARE_LUCILLE_KEY.match(line):
             return True
     return False
@@ -389,11 +420,13 @@ def _migrate_cobol_yml(
     document = read_yaml(text, str(path)) or {}
     if not isinstance(document, Mapping):
         raise ConfigError(f"{path}: the top level must be a mapping")
-    cobol = _cobol_tables(dict(document))
+    cobol = _cobol_tables(dict(document), path)
     mock = cobol.pop("mockymock", None)
+    if mock is not None and not isinstance(mock, Mapping):
+        raise ConfigError(f"{path}: 'mockymock' must be a mapping")
     if cobol:
         _merge(out, "cobol", cobol)
-    if isinstance(mock, Mapping) and mock:
+    if mock:
         _merge(out, "mock", mock)
     return path
 
@@ -419,10 +452,13 @@ _COBOL_PROJECT_KEYS = {
 }
 
 
-def _cobol_tables(document: dict[str, Any]) -> dict[str, Any]:
+def _cobol_tables(document: dict[str, Any], path: Path) -> dict[str, Any]:
     """*document* (a ``cobol.yml``) with its flat project keys moved under
     ``project``, in ``lucille.toml``'s spelling."""
-    project = dict(document.get("project") or {})
+    raw_project = document.get("project")
+    if raw_project is not None and not isinstance(raw_project, Mapping):
+        raise ConfigError(f"{path}: 'project' must be a mapping")
+    project = dict(raw_project or {})
     out: dict[str, Any] = {}
     for key, value in document.items():
         new = _COBOL_PROJECT_KEYS.get(key)
@@ -447,6 +483,27 @@ def _migrate_pyproject(pyproject: Path, out: dict[str, Any]) -> bool:
             _merge(out, new, tool[old])
             found = True
     return found
+
+
+def _write_migrated(target: Path, text: str, sources: list[Path]) -> int:
+    """Write *text* to *target* unless it (or a symlink) already exists."""
+    import sys
+
+    if target.exists() or target.is_symlink():
+        print(
+            f"error: {target} already exists; merge by hand (--dry-run prints "
+            f"what the old files amount to)",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        target.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        print(f"error: {target}: {exc.strerror or exc}", file=sys.stderr)
+        return 2
+    print(f"wrote {target} from {', '.join(str(s) for s in sources)}")
+    print("The old files are no longer read; delete them when you are done.")
+    return 0
 
 
 def migrate_command(
@@ -511,14 +568,4 @@ def migrate_command(
     if args.dry_run:
         print(text, end="")
         return 0
-    if target.exists():
-        print(
-            f"error: {target} already exists; merge by hand (--dry-run prints "
-            f"what the old files amount to)",
-            file=sys.stderr,
-        )
-        return 2
-    target.write_text(text, encoding="utf-8")
-    print(f"wrote {target} from {', '.join(str(s) for s in sources)}")
-    print("The old files are no longer read; delete them when you are done.")
-    return 0
+    return _write_migrated(target, text, sources)

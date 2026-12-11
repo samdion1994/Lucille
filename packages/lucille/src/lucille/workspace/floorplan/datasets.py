@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.core.source_io import read_source
 from lucille.jcl.api import gdg_reference
 from lucille.scan.api import MockDataError as MockDataError
 from lucille.workspace.floorplan.scan_data import (
@@ -72,17 +73,32 @@ _END = re.compile(
     r"^\s*(?:FD|SD)\s|\bSECTION\s*\.|^\s*PROCEDURE\s+DIVISION", re.IGNORECASE
 )
 _COPY = re.compile(r"\bCOPY\s+['\"]?([A-Z0-9@#$][A-Z0-9@#$-]*)", re.IGNORECASE)
+_FREE_LEAD = re.compile(
+    r"^\s*(?:FD|SD|COPY|\d{2}|WORKING-STORAGE|LOCAL-STORAGE|LINKAGE|FILE|"
+    r"PROCEDURE|IDENTIFICATION|ID|DATA|ENVIRONMENT)\b",
+    re.IGNORECASE,
+)
 
 
 def _code(line: str) -> str | None:
     """The code area of a fixed-format line (columns 8-72, whatever columns
     1-6 hold: sequence numbers or change tags), None for a comment line. A
-    line with a blank sequence area is read whole, so free format works."""
-    if len(line) > 6 and line[6] in "*/":
+    line with a blank sequence area or free-format COBOL lead is read whole,
+    with inline ``*>`` comments stripped."""
+    if line.lstrip().startswith("*>"):
         return None
-    if len(line) > 6 and line[:6].strip() and line[6] in " -Dd":
-        return line[7:72]
-    return line
+    if len(line) > 6 and line[6] in "*/" and line[6:8] != "*>":
+        return None
+    if (
+        len(line) > 6
+        and line[:6].strip()
+        and line[6] in " -Dd"
+        and (line[:6].strip().isdigit() or not _FREE_LEAD.match(line))
+    ):
+        code = line[7:72]
+    else:
+        code = line
+    return code.split("*>", 1)[0]
 
 
 def fd_block(text: str, fd: str) -> tuple[int, list[str]]:
@@ -119,7 +135,7 @@ def program_records(
     """The record roots of the program at *path*, ``COPY`` expanded from
     *dirs*; each FILE SECTION record carries its FD as ``fd_file_name``."""
     try:
-        text = path.read_text("utf-8", errors="replace")
+        text = read_source(path)
         return list(
             cobol_api.parse_copybook_records(
                 text, filename=path.name, copybook_paths=dirs, warnings=warnings
@@ -384,12 +400,12 @@ class _Layouts:
         return [str(self.root / d) for d in rel]
 
     def _source(self, program: str, fd: str) -> dict[str, Any]:
-        text = (self.root / program).read_text("utf-8", errors="replace")
+        text = read_source(self.root / program)
         line, block = fd_block(text, fd)
         member = next((m for m in fd_copies(block) if m in self.copybooks), None)
         if member is not None:
             book = self.copybooks[member]
-            lines = (self.root / book).read_text("utf-8", errors="replace").splitlines()
+            lines = read_source(self.root / book).splitlines()
             line, block = 1, lines
         source: dict[str, Any] = {"path": book if member else program, "line": line}
         if member:

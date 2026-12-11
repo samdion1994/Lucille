@@ -81,3 +81,5 @@ tokens = HlasmLexer().tokenize(source_code)  # equivalent — constructor takes 
 Source of truth: `src/lucille/asm/lexer.py`. Originally distilled from the pre-merge docs/okf/lexer.md (since superseded by this file).
 
 2026-12-09 (bug hunt 1209): a comment record whose column 72 is not blank continues; one whose text only reaches column 71 does not, and an operand filling column 71 still continues as before. Tests: `tests/asm/unit/test_lexer.py`.
+
+2026-12-10 (bug hunt): blank records (blank columns 1–71) are skipped before checking column 72 continuation, so a stray character in column 72 on a blank line cannot swallow the next statement.

@@ -54,7 +54,7 @@ from lucille.asm.models.dependencies import DependencyNode, DependencyType
 # quoted value (a doubled apostrophe is one apostrophe), e.g. CL8'TARGETPG',
 # C'TARGETPG', CE'TARGETPG', CAL8'X', CL(8)'X'.
 _DC_CHAR_CONST_RE = re.compile(
-    r"^(?P<dup>\d*)C[AEU]?(?:L(?:(?P<len>\d+)|\((?P<plen>\d+)\)))?"
+    r"^(?P<dup>\d*)C(?P<ext>[AEU])?(?:L(?:(?P<len>\d+)|\((?P<plen>\d+)\)))?"
     r"'(?P<value>(?:[^']|'')*)'",
     re.IGNORECASE,
 )
@@ -66,7 +66,7 @@ _EPLOC_KEYWORD = "EPLOC="
 
 #: ``EXEC CICS`` commands whose ``PROGRAM(...)`` names a program that runs.
 _CICS_PROGRAM_VERBS = frozenset({"LINK", "XCTL", "LOAD"})
-_CICS_PROGRAM_RE = re.compile(r"\bPROGRAM\s*\(\s*([^)]*?)\s*\)", re.IGNORECASE)
+_CICS_PROGRAM_HEAD_RE = re.compile(r"\bPROGRAM\s*\(", re.IGNORECASE)
 _COPY_DIRECTIVE = "COPY"
 # EXEC SQL INCLUDE member (optionally quoted): the member is a copybook.
 _SQL_INCLUDE_RE = re.compile(
@@ -216,15 +216,22 @@ class DependencyExtractor:
         return label.upper(), value
 
     @staticmethod
-    def _extract_char_constant(operands: str) -> str | None:
+    def _extract_char_constant(
+        operands: str, *, ebcdic_only: bool = False
+    ) -> str | None:
         """Return the value a DC character constant stores, or None if not one.
 
         An explicit length shorter than the value truncates it, as the
         assembler does (``CL4'PAYROLL1'`` holds ``PAYR``). A zero duplication
-        factor (``0CL8'X'``) reserves no storage and so holds no name.
+        factor (``0CL8'X'``) reserves no storage and so holds no name. When
+        *ebcdic_only* is true, non-EBCDIC type extensions (``CA`` ASCII and
+        ``CU`` Unicode) are rejected because their stored bytes do not
+        represent an EBCDIC program name.
         """
         match = _DC_CHAR_CONST_RE.match(operands.strip())
         if not match:
+            return None
+        if ebcdic_only and (match.group("ext") or "").upper() in ("A", "U"):
             return None
         if match.group("dup") and int(match.group("dup")) == 0:
             return None
@@ -233,6 +240,21 @@ class DependencyExtractor:
         if length is not None:
             value = value[: int(length)]
         return value.strip().upper() or None
+
+    def _extract_char_literal(self, operand: str) -> str | None:
+        """Extract an inline EBCDIC character literal operand (the text after ``=``).
+
+        Unlike a ``DC`` statement operand list, a literal operand must match
+        the entire expression: trailing text such as a displacement
+        (``=CL9'XSUBPGM01'+1``) changes the effective address read at runtime,
+        so the undisplaced literal value must not be reported as the target.
+        Non-EBCDIC encodings (``=CA'...'``, ``=CU'...'``) are rejected because
+        z/OS and CICS program-name arguments expect EBCDIC bytes.
+        """
+        stripped = operand.strip()
+        if not _DC_CHAR_CONST_RE.fullmatch(stripped):
+            return None
+        return self._extract_char_constant(stripped, ebcdic_only=True)
 
     def _check_node(
         self, node: ASTNode, symbol_table: dict[str, str]
@@ -330,12 +352,14 @@ class DependencyExtractor:
         verb = words[1].split("(")[0]
         if verb not in _CICS_PROGRAM_VERBS:
             return None
-        match = _CICS_PROGRAM_RE.search(operands)
-        if match is None:
+        expr = _extract_cics_program_arg(operands)
+        if expr is None:
             return None
-        expr = match.group(1).strip()
         if len(expr) >= 2 and expr[0] == expr[-1] and expr[0] in "'\"":
             target, resolved_from = expr[1:-1].strip(), None
+        elif expr.startswith("="):
+            target = self._extract_char_literal(expr[1:]) or ""
+            resolved_from = None
         else:
             target = symbol_table.get(expr.upper(), "")
             resolved_from = expr.upper()
@@ -426,7 +450,7 @@ class DependencyExtractor:
         """
         expr = operand.strip()
         if expr.startswith("="):
-            value = self._extract_char_constant(expr[1:])
+            value = self._extract_char_literal(expr[1:])
             return (value, None) if value else None
         value = symbol_table.get(expr.upper())
         return (value, expr.upper()) if value else None
@@ -462,12 +486,43 @@ def _is_list_form(operands: str) -> bool:
     )
 
 
+def _extract_cics_program_arg(operands: str) -> str | None:
+    """Return the trimmed argument inside ``PROGRAM(...)``, handling nested parens."""
+    match = _CICS_PROGRAM_HEAD_RE.search(operands)
+    if match is None:
+        return None
+    start = match.end()
+    depth = 1
+    in_quotes = False
+    i = start
+    while i < len(operands):
+        ch = operands[i]
+        if ch == "'":
+            if in_quotes and i + 1 < len(operands) and operands[i + 1] == "'":
+                i += 2
+                continue
+            in_quotes = not in_quotes
+        elif not in_quotes:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return operands[start:i].strip()
+        i += 1
+    return None
+
+
 def _split_operands(operands: str) -> list[str]:
     """Split an operand list at commas outside parentheses and quotes.
 
     ``SF=(E,LINKLST)`` stays one operand. An apostrophe that is a data
-    attribute reference (``L'X``) opens no literal.
+    attribute reference (``L'X``) opens no literal. Empty positional slots
+    (such as the omitted entry point in ``CALL ,PARM1,MF=(E,LIST)``) are
+    preserved as empty strings so later operands are not misread as position 0.
     """
+    if not operands.strip():
+        return []
     parts: list[str] = []
     depth = 0
     in_quotes = False
@@ -495,7 +550,7 @@ def _split_operands(operands: str) -> list[str]:
         current.append(ch)
         i += 1
     parts.append("".join(current).strip())
-    return [part for part in parts if part]
+    return parts
 
 
 __all__ = ["DependencyExtractor"]

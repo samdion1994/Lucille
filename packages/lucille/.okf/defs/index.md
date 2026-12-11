@@ -454,3 +454,12 @@ the PSBs a `BUILD DBD=` rebuilds unless `BLDPSB=NO`, and `needs_dbds`),
 `BmsField.justify` holds a DFHMDF's `JUSTIFY=(RIGHT|LEFT, BLANK|ZERO)`
 (empty: BMS's default); `to_dict` names it only when set. `lu mock screens`
 aligns and pads what RECEIVE MAP returns with it.
+
+## 2026-12-10 bug hunt (`tests/defs/test_bug_hunt_1210_defs.py`)
+
+- `detect_definition_kind`: excludes `*` / `.*` assembler comment lines on BMS/PSB/DBD/CSD-macro probes, requires an assembler label on MFS `FMT` / `MSG TYPE=` (accepting CRLF record endings while preventing `-- FMT`, `/* FMT`, `.* FMT`, `01 FMT` false positives), allows blanks before `(` in CSD `DEFINE`, and allows `CREATE OR REPLACE` for DDL.
+- `ddl.py`: `CREATE INDEX ... NOT CLUSTER` sets `cluster=False` (`_is_clustered`), `WITH RECURSIVE` CTEs are excluded from view `base_tables`, parenthesised joins (`FROM (A JOIN B ON ...)`) keep their leading table, `COMMENT ON TABLE t (...)` / `LABEL ON TABLE t (...)` and `TEXT IS` populate column text without clearing the table's own, and `ALTER TABLE ... ADD (col1, col2)` expands each column.
+- `csd.py`: card-deck records drop a column-72 `*` continuation indicator before scanning (`_scan_record`).
+- `bms.py`: an unnamed `DFHMSD` or `DFHMDI` clears current mapset/map state so following statements are warned out of place rather than adopted by the previous block.
+- `ims_psb.py`: `SENFLD` / `VIRFLD` inside a `SENSEG` without `NAME=` warns `without NAME=`.
+- `mfs.py` and `mfs_messages.py`: both resolve explicit `DEV SIZE=(rows,cols)` first, numeric 3270 models 1–5 (`TYPE=(3270,n)`), and IBM's recommended symbolic `3270-An` mapping (`A1=12×80`, `A2=24×80`, `A3=32×80`, `A4=43×80`, `A5=12×40`, `A6=6×40`, `A7=27×132`, `A8=62×160`; unknown symbolic suffixes fall back to `24×80`).

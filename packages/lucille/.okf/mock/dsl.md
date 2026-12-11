@@ -2206,3 +2206,5 @@ CodeRabbit on PR 140 (2026-12-09): Generated INVALID KEY routes skip a READ whos
 CodeRabbit on PR 142 (2026-12-09): A DL/I end reply on a site-local tally (`UT-SITE-TALLY`) ends after the site's own first call (`> 1`). Recordable result stubs list every arithmetic receiver (all GIVING or all targets) and skip a qualified receiver (`CNT OF A`), whose unqualified EXPECT would name no one item.
 
 CodeRabbit round 3 on PR 142 (2026-12-10): A DL/I end reply gated by function code falls back to the TODO when one function on one PCB needs two end replies (`_overlapping`).
+
+2026-12-10 (bug hunt 1210): `dsl/fixture_bundle.py` validates `coverage` as a JSON object via `_object` and validates v2 `scenarios`/`fixtures` lists inside `inline_fixtures` so malformed inputs always raise `MalformedBundleError`; `dsl/screen_script.py` strips inline `*>` comments outside `shlex(posix=False)`-bounded quoted tokens before tokenization so embedded apostrophes in words (e.g. `O'Brien`) or adjacent comments never break parsing.

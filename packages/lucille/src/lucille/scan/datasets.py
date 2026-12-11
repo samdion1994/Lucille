@@ -135,7 +135,7 @@ def _lookup(
     dds: _StepDds,
     extra: dict[str, Any],
 ) -> list[Connection]:
-    ddname = str(row.detail.get("ddname") or "")
+    ddname = str(row.detail.get("ddname") or "").upper()
     out = []
     for jcl_path, step, job in runs:
         for ds in dds.get((jcl_path, job, step), {}).get(ddname, ()):

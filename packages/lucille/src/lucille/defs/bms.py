@@ -189,6 +189,8 @@ class _BmsBuilder:
             self.current = None
             return
         if not stmt.name:
+            self.mapset = None
+            self.current = None
             self.warn(stmt, "DFHMSD without a mapset name")
             return
         attributes = {
@@ -211,6 +213,7 @@ class _BmsBuilder:
             self.warn(stmt, "DFHMDI outside a DFHMSD")
             return
         if not stmt.name:
+            self.current = None
             self.warn(stmt, "DFHMDI without a map name")
             return
         size = (

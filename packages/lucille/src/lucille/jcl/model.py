@@ -809,6 +809,10 @@ class Job:
     #: job-level checks (job name, "at least one step", JOB-card lint rules)
     #: do not apply to it.
     is_procedure_member: bool = False
+    #: ``ParserConfig.dialect`` the job was parsed with (e.g. ``"standard"``,
+    #: ``"jes2"``, ``"jes3"``). Preserved so downstream source-level passes
+    #: such as lint suppression scanning apply the same dialect rules.
+    dialect: str = field(default="standard", repr=False, compare=False)
 
     def add_step(self, step: Step | ConditionalBlock) -> None:
         """Add an execution step to this job"""
@@ -841,18 +845,28 @@ class Job:
         self.set_statements[symbol] = value
 
     def get_step(self, name: str) -> Step | None:
-        """Find step by name"""
+        """Find step by name (exact match first, then case-insensitive)."""
+        target = name.upper()
+        fallback: Step | None = None
         for step in iter_execution_steps(self.steps):
+            if not step.name:
+                continue
             if step.name == name:
                 return step
-        return None
+            if fallback is None and step.name.upper() == target:
+                fallback = step
+        return fallback
 
     def get_procedure(self, name: str) -> Procedure | None:
-        """Find procedure by name"""
+        """Find procedure by name (exact match first, then case-insensitive)."""
+        target = name.upper()
+        fallback: Procedure | None = None
         for proc in self.procedures:
             if proc.name == name:
                 return proc
-        return None
+            if fallback is None and proc.name.upper() == target:
+                fallback = proc
+        return fallback
 
     def get_dd_statements(self) -> list[DDStatement]:
         """Get all DD statements from all steps"""

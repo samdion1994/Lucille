@@ -137,6 +137,42 @@ def _dependency_row(dep: Any, source: str) -> Connection | None:
     return None
 
 
+def _is_banner(raw: str) -> bool:
+    """True when *raw* is a decorative comment banner (``****``, ``*----``,
+    ``*---...---*``, ``* === TITLE ===``) whose column 72 is part of the
+    border, not a continuation mark."""
+    if not raw.startswith(("*", ".*")):
+        return False
+    mark = raw[71]
+    if mark.isalnum():
+        return False
+    body = raw[2:72] if raw.startswith(".*") else raw[1:72]
+    if raw[68:72] == mark * 4:
+        return True
+    stripped = body.replace(" ", "")
+    return len(stripped) >= 4 and all(not ch.isalnum() for ch in stripped)
+
+
+def _comment_continues(raw: str, nxt: str | None) -> bool:
+    """True when comment record *raw* genuinely continues onto *nxt* (a
+    ``****`` or ``*----`` banner with column 72 filled is not a continuation)."""
+    if len(raw) <= 71 or raw[71] == " " or _is_banner(raw):
+        return False
+    tail = raw[72:].strip()
+    if tail and not tail.isdigit():
+        return False
+    return nxt is not None and bool(nxt.strip()) and not nxt[:15].strip()
+
+
+def _join_piece(body: str, raw: str, continued: bool) -> str:
+    if not continued:
+        return body
+    if len(raw) > 70 and raw[70] != " ":
+        return body
+    stripped = body.rstrip()
+    return stripped if stripped.endswith(",") else stripped + " "
+
+
 def _logical_lines(text: str) -> list[tuple[str, int]]:
     """Statements with continuations joined (a non-blank column 72 continues
     onto column 16 of the next record); comment records dropped."""
@@ -144,19 +180,20 @@ def _logical_lines(text: str) -> list[tuple[str, int]]:
     pending: list[str] = []
     start = 0
     # physical records: str.splitlines also breaks at a form feed
+    records = split_source_lines(text)
     comment = False
-    for number, raw in enumerate(split_source_lines(text), 1):
-        continued = len(raw) > 71 and raw[71] != " "
+    for index, raw in enumerate(records):
+        number = index + 1
+        nxt = records[index + 1] if index + 1 < len(records) else None
         if comment or (not pending and (raw.startswith("*") or raw.startswith(".*"))):
-            # A comment record continued in column 72 makes the next record
-            # part of the comment too.
-            comment = continued
+            comment = _comment_continues(raw, nxt)
             continue
+        continued = len(raw) > 71 and raw[71] != " "
         body = raw[:71] if not pending else raw[15:71]
         if not pending:
             start = number
-        pending.append(body.rstrip() if len(raw) > 71 and raw[71] != " " else body)
-        if len(raw) > 71 and raw[71] != " ":
+        pending.append(_join_piece(body, raw, continued))
+        if continued:
             continue
         out.append(("".join(pending).rstrip(), start))
         pending = []

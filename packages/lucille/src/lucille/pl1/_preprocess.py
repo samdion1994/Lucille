@@ -5,9 +5,11 @@ The parser skips ``%`` statements without evaluating them, so a CALL or
 with ``%DEBUG = 'NO'``, and ``%DCL TGT CHAR; %TGT = 'REALTGT'; CALL TGT;``
 called TGT. :func:`apply_preprocessor` reads the simple, common forms:
 
-- ``%DCL name [CHAR|CHARACTER|FIXED];`` and ``%name = 'text' | number;``
+- ``%DCL name [CHAR|CHARACTER|FIXED];`` (including factored ``%DCL (A, B) ...;``)
+  and ``%name = 'text' | number;``
 - ``%IF name = | ^= | ¬= | <> value %THEN %DO; ... [%END; %ELSE %DO; ... ]
   %END;`` and the one-statement ``%IF ... %THEN stmt;`` / ``%ELSE stmt;``
+  (including chained ``%ELSE %IF ...`` and nested ``%IF ... %THEN %IF ...``)
 
 A statement in a branch not taken is blanked (line numbers do not move);
 a declared and assigned name is replaced by the value it holds at that
@@ -15,7 +17,8 @@ statement in the program text taken (string literals, either quote, kept).
 A condition it cannot read keeps both branches, as before; a name assigned
 inside such a branch is unknown from then on. A one-statement ``%THEN``
 or ``%ELSE`` body taken loses its ``%IF ... %THEN`` prefix, so the parser
-reads the statement; a standalone ``%DO; ... %END;`` group nests.
+reads the statement; standalone ``%DO``, ``%SELECT`` and ``%NAME: PROC``
+groups nest cleanly with ``%END``.
 """
 
 from __future__ import annotations
@@ -23,16 +26,39 @@ from __future__ import annotations
 import re
 
 _NAME = r"[A-Z@#$_][A-Z0-9@#$_]*"
-_DCL = re.compile(rf"^%\s*(?:DCL|DECLARE)\s+({_NAME}(?:\s*,\s*{_NAME})*)\b", re.I)
+_NAME_LIST = rf"{_NAME}(?:\s*,\s*{_NAME})*"
+_DCL = re.compile(
+    rf"^%\s*(?:DCL|DECLARE)\s+(?:\(\s*({_NAME_LIST})\s*\)|({_NAME_LIST})\b)",
+    re.IGNORECASE,
+)
 _ASSIGN = re.compile(rf"^%\s*({_NAME})\s*=\s*('(?:[^']|'')*'|[+-]?\d+)\s*$", re.I)
-_IF = re.compile(r"^%\s*IF\b(.*?)%\s*THEN\b(.*)$", re.IGNORECASE | re.DOTALL)
-_ELSE = re.compile(r"^%\s*ELSE\b(.*)$", re.IGNORECASE | re.DOTALL)
-_DO = re.compile(r"^\s*%\s*DO\s*$", re.IGNORECASE)
-_END = re.compile(r"^%\s*END\b", re.IGNORECASE)
+_IF_HEAD = re.compile(r"%\s*IF\b", re.IGNORECASE)
+_THEN_KW = re.compile(r"%\s*THEN\b", re.IGNORECASE)
+_ELSE_HEAD = re.compile(r"%\s*ELSE\b", re.IGNORECASE)
+_GROUP_OPEN = re.compile(
+    rf"^%\s*(?:(?:{_NAME}\s*:\s*)*(?:DO|PROC|PROCEDURE|SELECT)|DO|SELECT)\b(?!\s*=)",
+    re.IGNORECASE,
+)
+_END = re.compile(r"^%\s*END\b(?!\s*=)", re.IGNORECASE)
 _CONDITION = re.compile(
     rf"^\s*({_NAME})\s*(=|\^=|¬=|<>)\s*('(?:[^']|'')*'|[+-]?\d+)\s*$", re.I
 )
 _WORD = re.compile(_NAME, re.IGNORECASE)
+_QUOTED = re.compile(r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|/\*.*?\*/)", re.DOTALL)
+
+
+def _scan_string(text: str, start: int) -> int:
+    """Return index right after the quoted string starting at *start*."""
+    quote = text[start]
+    index, length = start + 1, len(text)
+    while index < length:
+        if text[index] == quote:
+            if index + 1 < length and text[index + 1] == quote:
+                index += 2
+                continue
+            return index + 1
+        index += 1
+    return length
 
 
 def _statements(text: str) -> list[tuple[int, int]]:
@@ -42,8 +68,7 @@ def _statements(text: str) -> list[tuple[int, int]]:
     while index < length:
         char = text[index]
         if char in "'\"":
-            close = text.find(char, index + 1)
-            index = length if close < 0 else close + 1
+            index = _scan_string(text, index)
             continue
         if text.startswith("/*", index):
             close = text.find("*/", index + 2)
@@ -66,24 +91,79 @@ def _value(literal: str) -> str:
 
 def _clean(statement: str) -> str:
     """The statement without comments and its ``;``, stripped. One forward
-    pass: an unclosed ``/*`` runs to the end (no rescan from each opener)."""
+    pass: string literals are preserved verbatim; an unclosed ``/*`` runs
+    to the end."""
     parts: list[str] = []
-    index = 0
-    while True:
-        opener = statement.find("/*", index)
-        if opener < 0:
-            parts.append(statement[index:])
-            break
-        parts.append(statement[index:opener] + " ")
-        close = statement.find("*/", opener + 2)
-        if close < 0:
-            break
-        index = close + 2
+    index, length = 0, len(statement)
+    while index < length:
+        char = statement[index]
+        if char in "'\"":
+            end = _scan_string(statement, index)
+            parts.append(statement[index:end])
+            index = end
+            continue
+        if statement.startswith("/*", index):
+            parts.append(" ")
+            close = statement.find("*/", index + 2)
+            if close < 0:
+                break
+            index = close + 2
+            continue
+        parts.append(char)
+        index += 1
     return "".join(parts).strip().rstrip(";")
 
 
-_PREFIX = re.compile(r"%\s*(?:THEN|ELSE)\b", re.IGNORECASE)
-_QUOTED = re.compile(r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|/\*.*?\*/)", re.DOTALL)
+def _skip_trivia(text: str, index: int, end: int) -> int:
+    """Advance past whitespace and ``/* ... */`` comments within ``text[index:end]``."""
+    while index < end:
+        if text[index].isspace():
+            index += 1
+            continue
+        if text.startswith("/*", index):
+            close = text.find("*/", index + 2, end)
+            if close < 0:
+                return end
+            index = close + 2
+            continue
+        break
+    return index
+
+
+def _split_if_then(text: str, start: int, end: int) -> tuple[str, int] | None:
+    """If ``text[start:end]`` is ``%IF cond %THEN body``, return ``(clean_cond, body_start)``.
+
+    Scans outside string literals and comments so ``%THEN`` inside a comment or
+    string literal never terminates the condition prematurely.
+    """
+    pos = _skip_trivia(text, start, end)
+    head = _IF_HEAD.match(text, pos, end)
+    if head is None:
+        return None
+    cond_start = head.end()
+    index = cond_start
+    while index < end:
+        char = text[index]
+        if char in "'\"":
+            index = min(_scan_string(text, index), end)
+            continue
+        if text.startswith("/*", index):
+            close = text.find("*/", index + 2, end)
+            index = end if close < 0 else close + 2
+            continue
+        if char == "%":
+            then_match = _THEN_KW.match(text, index, end)
+            if then_match is not None:
+                return _clean(text[cond_start:index]), then_match.end()
+        index += 1
+    return None
+
+
+def _split_else(text: str, start: int, end: int) -> int | None:
+    """If ``text[start:end]`` starts with ``%ELSE``, return offset right after ``%ELSE``."""
+    pos = _skip_trivia(text, start, end)
+    match = _ELSE_HEAD.match(text, pos, end)
+    return match.end() if match is not None else None
 
 
 class _Frame:
@@ -91,7 +171,7 @@ class _Frame:
         self.taken = taken  # None: the condition could not be read
         self.outer = outer
         self.in_else = False
-        self.group = group  # a standalone %DO; group, no %IF of its own
+        self.group = group  # a standalone %DO/%SELECT/%PROC group, no %IF of its own
 
     @property
     def active(self) -> bool:
@@ -155,57 +235,90 @@ class _Preprocessor:
         self.directive(clean, start, end)
 
     def directive(self, clean: str, start: int, end: int) -> None:
-        if_match, else_match = _IF.match(clean), _ELSE.match(clean)
-        if if_match is not None:
-            frame = _Frame(self.condition(if_match.group(1)), self.active)
-            self.branch(frame, if_match.group(2), start, end)
-        elif else_match is not None and self.pending_else is not None:
+        if_parts = _split_if_then(self.text, start, end)
+        if if_parts is not None:
+            cond_text, body_start = if_parts
+            frame = _Frame(self.condition(cond_text), self.active)
+            self.branch(frame, start, body_start, end)
+            return
+        else_body = _split_else(self.text, start, end)
+        if else_body is not None and self.pending_else is not None:
             frame = self.pending_else
             frame.in_else = True
-            self.branch(frame, else_match.group(1), start, end, reopen=True)
-        elif _DO.match(clean):
+            self.branch(frame, start, else_body, end, reopen=True)
+            return
+        if _GROUP_OPEN.match(clean):
             self.frames.append(_Frame(True, self.active, group=True))
+            if not self.active:
+                self.blank(start, end)
             self.pending_else = None
-        elif _END.match(clean):
+            return
+        if _END.match(clean):
+            if not self.active:
+                self.blank(start, end)
             if self.frames:
                 done = self.frames.pop()
                 self.pending_else = None if done.in_else or done.group else done
-        else:
-            self.declaration(clean, start, end)
+            return
+        self.declaration(clean, start, end)
 
     def branch(
-        self, frame: _Frame, rest: str, start: int, end: int, reopen: bool = False
+        self,
+        frame: _Frame,
+        start: int,
+        body_start: int,
+        end: int,
+        reopen: bool = False,
     ) -> None:
-        if _DO.match(rest):
+        body_clean = _clean(self.text[body_start:end])
+        if _GROUP_OPEN.match(body_clean):
             self.frames.append(frame)
+            if not frame.active:
+                self.blank(start, end)
             self.pending_else = None
             return
-        # one statement: taken (read as if coded alone) or blanked
-        body = rest.strip()
+        if body_clean.startswith("%"):
+            # Nested/chained directive (e.g. ``%ELSE %IF ...``, ``%IF ... %THEN %IF``
+            # or ``%IF ... %THEN %DCL ...``): evaluate under *frame* so both taken
+            # branches and untaken ``%DO`` groups keep nesting balanced.
+            self._nested_directive(frame, body_clean, start, body_start, end, reopen)
+            return
         if not frame.active:
             self.blank(start, end)
-        elif frame.taken is not None or body.startswith("%"):
-            # a program statement under a condition it could not read keeps
-            # its prefix, so the parser sees both alternatives (a runtime
-            # ELSE in either one still attaches to its IF); an assignment
-            # there makes the name unknown
-            self.frames.append(frame)  # the body runs under this condition
-            self.one_statement(body, start, end)
-            self.frames.pop()
+        elif frame.taken is not None:
+            self.blank(start, body_start)
+            self.substitute(body_start, end)
         self.pending_else = None if reopen else frame
 
-    def one_statement(self, body: str, start: int, end: int) -> None:
-        """The body of a one-statement ``%THEN`` / ``%ELSE`` taken: a
-        directive is processed; a program statement keeps its text with the
-        ``%IF ... %THEN`` prefix blanked, its names substituted."""
-        if body.startswith("%"):
-            self.declaration(body, start, end)
+    def _nested_directive(
+        self,
+        frame: _Frame,
+        body_clean: str,
+        start: int,
+        body_start: int,
+        end: int,
+        reopen: bool,
+    ) -> None:
+        if _END.match(body_clean):
+            if not frame.active:
+                self.blank(start, end)
+            elif frame.taken is not None:
+                self.blank(start, body_start)
+                if self.frames:
+                    self.frames.pop()
+            self.pending_else = None if reopen else frame
             return
-        prefix = _PREFIX.search(self.text, start, end)
-        if prefix is None:
-            return
-        self.blank(start, prefix.end())
-        self.substitute(prefix.end(), end)
+        if not frame.active or frame.taken is not None:
+            self.blank(start, body_start)
+        self.frames.append(frame)
+        self.pending_else = None
+        self.directive(body_clean, body_start, end)
+        if frame in self.frames:
+            self.frames.remove(frame)
+        # Preserve an inner %IF's pending_else (e.g. %ELSE %IF ... %ELSE ...);
+        # otherwise record *frame* for a following %ELSE unless already in %ELSE.
+        if self.pending_else is None and not reopen:
+            self.pending_else = frame
 
     def declaration(self, clean: str, start: int, end: int) -> None:
         if not self.active:
@@ -213,7 +326,8 @@ class _Preprocessor:
             return
         dcl, assign = _DCL.match(clean), _ASSIGN.match(clean)
         if dcl is not None:
-            for name in dcl.group(1).split(","):
+            names = dcl.group(1) or dcl.group(2)
+            for name in names.split(","):
                 self.declared.add(name.strip().upper())
         elif assign is not None and assign.group(1).upper() in self.declared:
             name = assign.group(1).upper()

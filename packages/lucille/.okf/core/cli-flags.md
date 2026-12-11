@@ -71,8 +71,8 @@ which takes no `type` argument.
 ## Deprecated spellings
 
 `add_deprecated_alias(parser, old, target)` makes `old` a hidden spelling of
-the `target` action for one release. It takes the same type, choices and
-number of values and stores into the same dest. When it is used,
+the `target` action for one release. It takes the same type, choices, `const`,
+and number of values and stores into the same dest. When it is used,
 `warn_deprecated` prints `<prog>: warning: <old> is deprecated and will be
 removed in the next release; use <new>` to stderr and raises a
 `DeprecationWarning` (`-W error` turns it into an error). A value the type

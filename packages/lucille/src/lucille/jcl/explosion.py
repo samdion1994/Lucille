@@ -171,7 +171,7 @@ def _qualify_condition_ast(node: Any, proc_steps: frozenset[str], prefix: str) -
 #: ``NAME.PROCSTEP.ABEND``, ... (not a later segment of a qualified name).
 _RE_CONDITION_STEP_REF = re.compile(
     r"(?<![A-Z0-9@#$.&])([A-Z@#$][A-Z0-9@#$]*)"
-    r"(?=\.(?:[A-Z@#$][A-Z0-9@#$]*\.)?(?:RC|ABENDCC|ABEND|RUN)(?![A-Z0-9@#$.]))",
+    r"(?=\.(?:[A-Z@#$][A-Z0-9@#$]*\.)*(?:RC|ABENDCC|ABEND|RUN)(?![A-Z0-9@#$.]))",
     re.IGNORECASE,
 )
 
@@ -184,19 +184,27 @@ def _qualify_condition_text(text: str, proc_steps: frozenset[str], prefix: str) 
     )
 
 
+def _is_cond_triple(value: list[Any]) -> bool:
+    """True when *value* is a single ``[code, operator, step]`` COND= test."""
+    return (
+        len(value) == 3
+        and all(isinstance(v, str) for v in value)
+        and not any(v.strip().startswith("(") for v in value)
+        and value[0].strip().upper() not in ("EVEN", "ONLY")
+        and value[1].strip().upper() not in ("EVEN", "ONLY")
+    )
+
+
 def _qualify_cond_parameter(value: Any, proc_steps: frozenset[str], prefix: str) -> Any:
     """Qualify the step of each ``(code,operator,stepname)`` test in COND=."""
     if isinstance(value, list):
-        if (
-            len(value) == 3
-            and all(isinstance(v, str) for v in value)
-            and not value[0].startswith("(")
-        ):
-            # COND=(4,LT,PS1): a single test stored as its three tokens.
+        if _is_cond_triple(value):
+            # COND=(4,LT,PS1): a single test stored as its three tokens, even
+            # when the referenced step itself is named EVEN or ONLY.
             return [
                 value[0],
                 value[1],
-                _qualify_step_ref(value[2], proc_steps, prefix),
+                _qualify_step_ref(value[2], proc_steps, prefix) or value[2],
             ]
         return [_qualify_cond_parameter(v, proc_steps, prefix) for v in value]
     if isinstance(value, str) and value.startswith("(") and value.endswith(")"):
@@ -245,7 +253,7 @@ def _clone_step_for_explosion(step: Step) -> Step:
     # dd_statements (in-place mutation by substitute_dd_statement) and the
     # outer parameters / dd_overrides / comments containers. Strings and
     # scalars are shared safely.
-    return Step(
+    cloned = Step(
         name=step.name,
         program=step.program,
         procedure=step.procedure,
@@ -262,6 +270,10 @@ def _clone_step_for_explosion(step: Step) -> Step:
         },
         set_symbols=dict(step.set_symbols) if step.set_symbols is not None else None,
     )
+    active_sets = getattr(step, "_active_set_symbols", None)
+    if active_sets is not None:
+        setattr(cloned, "_active_set_symbols", dict(active_sets))  # noqa: B010
+    return cloned
 
 
 @dataclass
@@ -1407,9 +1419,8 @@ def _reparse_dd_symbol_values(dd: DDStatement, coded: dict[str, Any]) -> None:
     dd.parameters, reparsed = reparse_symbol_values(coded, dd.parameters)
     if not reparsed:
         return
-    for key in _DSN_KEYS:
-        if key in reparsed and isinstance(dd.parameters[key], str):
-            dd.dataset_name = dd.parameters[key]
+    if any(key in reparsed for key in _DSN_KEYS):
+        dd.dataset_name = dd_dataset_name(dd.parameters)
     if "DISP" in reparsed:
         dd.disposition = dd.parameters["DISP"]
 
@@ -2274,7 +2285,9 @@ def explode_job(
                     warnings=explosion_warnings,
                     on_step=_count_one_step,
                     call_scope=step_scope,
-                    active_set_symbols=step.set_symbols,
+                    active_set_symbols=getattr(
+                        step, "_active_set_symbols", step.set_symbols
+                    ),
                 )
                 result.extend(expanded)
             else:
@@ -2291,9 +2304,20 @@ def explode_job(
 
     exploded_job = _exploded_job(job, exploded_steps)
     # JOBLIB is coded before the first step and so is in none: its dataset
-    # names take the job's SET symbols here (an undefined one stays as coded).
-    for dd in exploded_job.joblib_dds:
-        substitute_dd_statement(dd, base_scope, allow_undefined=True)
+    # names take the job's active SET symbols at JOBLIB (plus system symbols;
+    # an undefined one stays as coded).
+    joblib_sets: dict[int, dict[str, str]] = getattr(job, "_joblib_set_symbols", {})
+    for idx, dd in enumerate(exploded_job.joblib_dds):
+        snapshot = joblib_sets.get(idx)
+        joblib_scope = (
+            SymbolScope(
+                set_symbols={**job.set_statements, **snapshot},
+                system_provider=base_scope.system_provider,
+            )
+            if snapshot is not None
+            else base_scope
+        )
+        substitute_dd_statement(dd, joblib_scope, allow_undefined=True)
     from ._instream_symbols import substitute_instream_symbols
 
     substitute_instream_symbols(exploded_job, at_each_step=True)
@@ -2580,6 +2604,19 @@ def _substituted_plain_step(
     return substituted_step
 
 
+def _collect_conditionals(
+    items: Sequence[Step | ConditionalBlock],
+) -> list[ConditionalBlock]:
+    """Every ConditionalBlock reachable in *items*, in pre-order."""
+    found: list[ConditionalBlock] = []
+    for item in items:
+        if isinstance(item, ConditionalBlock):
+            found.append(item)
+            found.extend(_collect_conditionals(item.then_steps))
+            found.extend(_collect_conditionals(item.else_steps))
+    return found
+
+
 def _exploded_job(job: Job, exploded_steps: list[Step | ConditionalBlock]) -> Job:
     """A copy of *job* with *exploded_steps*, keeping its post-parse metadata."""
     exploded_job = Job(
@@ -2588,7 +2625,7 @@ def _exploded_job(job: Job, exploded_steps: list[Step | ConditionalBlock]) -> Jo
         accounting_info=job.accounting_info,
         steps=exploded_steps,
         procedures=job.procedures,  # Keep original procedures
-        conditionals=job.conditionals,
+        conditionals=_collect_conditionals(exploded_steps),
         set_statements=job.set_statements,
         jcllib_order=job.jcllib_order,
         includes=job.includes,
@@ -2596,6 +2633,7 @@ def _exploded_job(job: Job, exploded_steps: list[Step | ConditionalBlock]) -> Jo
         line_number=job.line_number,
         exported_symbols=set(job.exported_symbols),
         is_procedure_member=job.is_procedure_member,
+        dialect=job.dialect,
     )
 
     # Preserve post-parse analysis metadata so consumers of the exploded job

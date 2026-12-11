@@ -59,13 +59,77 @@ def _is_message(text: str) -> bool:
     return len(_WORDS.findall(text)) >= 2
 
 
+_SET_TO_TRUE = re.compile(r"\s+TO\s+TRUE\s*$", re.IGNORECASE)
+_STRING_INTO = re.compile(
+    r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|(?P<into>\s+INTO\s+)",
+    re.IGNORECASE,
+)
+
+
+def _before_into(text: str) -> str:
+    """The part of a STRING action before its ``INTO`` clause (outside quotes)."""
+    for match in _STRING_INTO.finditer(text):
+        if match.group("into") is not None:
+            return text[: match.start()].strip()
+    return text.strip()
+
+
+def _strip_parens(text: str) -> str:
+    """Replace ``(...)`` subscript groups, including nested parentheses, with spaces."""
+    out: list[str] = []
+    depth = 0
+    quote = ""
+    for ch in text:
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif depth:
+            if ch in ("'", '"'):
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+        elif ch == "(":
+            out.append(" ")
+            depth = 1
+        elif ch == ")":
+            out.append(" ")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _set_targets(head: str) -> list[str]:
+    """Condition names in a ``SET ... TO TRUE`` target list, skipping
+    ``OF`` / ``IN`` qualifier chains and subscripts."""
+    cleaned = _strip_parens(head)
+    targets: list[str] = []
+    skip_qualifier = False
+    for token in re.split(r"[\s,]+", cleaned.strip()):
+        upper = token.upper()
+        if not upper:
+            continue
+        if upper in ("OF", "IN"):
+            skip_qualifier = True
+            continue
+        if skip_qualifier:
+            skip_qualifier = False
+            continue
+        targets.append(upper)
+    return targets
+
+
 def _literal_message(action: str, names: dict[str, str]) -> str:
     """The message one action shows, or ""."""
     verb = action.split(" ", 1)[0].upper()
-    if verb == "SET" and action.upper().endswith(" TO TRUE"):
-        targets = action[4:].rsplit(" TO ", 1)[0].split(",")  # SET A, B TO TRUE
-        for target in targets:
-            value = names.get(target.strip().upper(), "")
+    if verb == "SET":
+        to_true = _SET_TO_TRUE.search(action[4:])
+        if to_true is None:
+            return ""
+        head = action[4 : 4 + to_true.start()]
+        for target in _set_targets(head):
+            value = names.get(target, "")
             if _is_message(value):
                 return _sentence(value)
         return ""
@@ -74,7 +138,7 @@ def _literal_message(action: str, names: dict[str, str]) -> str:
         if found and _is_message(_unquote(found)):
             return _sentence(_unquote(found))
     if verb == "STRING":
-        body = action[6:].split(" INTO ", 1)[0].strip()
+        body = _before_into(action[6:])
         text = "".join(_unquote(m) for m in _QUOTED.finditer(body))
         if not _is_message(text):
             return ""

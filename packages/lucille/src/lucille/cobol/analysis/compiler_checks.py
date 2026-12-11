@@ -1420,9 +1420,13 @@ def _arithmetic_roles(stmt: Any) -> tuple[list[str], list[str], list[str]]:
 
     When ``GIVING`` is present on ``ADD``/``SUBTRACT``/``MULTIPLY``/``DIVIDE``,
     the ``TO``/``FROM``/``BY``/``INTO`` operands stored in ``stmt.targets`` are
-    sending operands rather than receivers.
+    sending operands rather than receivers. A ``DIVIDE ... REMAINDER`` receiver
+    follows the same rules as ``GIVING`` (numeric or numeric-edited).
     """
     givings = [str(g) for g in (getattr(stmt, "givings", None) or [])]
+    remainder = getattr(stmt, "remainder", None)
+    if remainder:
+        givings.append(str(remainder))
     targets = [str(t) for t in (getattr(stmt, "targets", None) or [])]
     if isinstance(stmt, ComputeStatement):
         # A COMPUTE result may go to a numeric-edited item, like GIVING.

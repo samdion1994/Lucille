@@ -2071,6 +2071,26 @@ def _skip_sql_line_comment(stream: ITokenStream) -> None:
         stream.consume()
 
 
+def _skip_sql_block_comment(stream: ITokenStream) -> None:
+    """Drop a bracketed ``/* ... */`` SQL comment without swallowing END-EXEC."""
+    stream.consume()
+    stream.consume()
+    while not stream.is_empty():
+        pending = stream.peek(0)
+        if pending is None or _is_end_exec(pending):
+            return
+        if _abutting_pair(
+            pending,
+            peek_token(stream, 1),
+            TokenType.MULTIPLY_OP,
+            TokenType.DIVIDE_OP,
+        ):
+            stream.consume()
+            stream.consume()
+            return
+        stream.consume()
+
+
 def collect_exec_sql_text(
     stream: ITokenStream, sql: bool = False, quoted_text: list[str] | None = None
 ) -> str:
@@ -2129,6 +2149,10 @@ def collect_exec_sql_text(
             terminated = True
             break
 
+        if token.type == TokenType.COMMENT:
+            stream.consume()
+            continue
+
         if sql and _starts_sql_comment(token, peek_token(stream, 1)):
             _skip_sql_line_comment(stream)
             continue
@@ -2136,26 +2160,7 @@ def collect_exec_sql_text(
         if sql and _abutting_pair(
             token, peek_token(stream, 1), TokenType.DIVIDE_OP, TokenType.MULTIPLY_OP
         ):
-            # A bracketed ``/* ... */`` comment: dropped like ``--``, since
-            # the token-joined text (``/ *``) is no longer recognisable as
-            # one and its words read as host variables and tables. It may
-            # span lines; it never swallows END-EXEC.
-            stream.consume()
-            stream.consume()
-            while not stream.is_empty():
-                pending = stream.peek(0)
-                if pending is None or _is_end_exec(pending):
-                    break
-                if _abutting_pair(
-                    pending,
-                    peek_token(stream, 1),
-                    TokenType.MULTIPLY_OP,
-                    TokenType.DIVIDE_OP,
-                ):
-                    stream.consume()
-                    stream.consume()
-                    break
-                stream.consume()
+            _skip_sql_block_comment(stream)
             continue
 
         if token.value or (sql and token.type == TokenType.STRING_LITERAL):

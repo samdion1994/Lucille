@@ -104,16 +104,18 @@ def _statements(text: str) -> list[tuple[int, str]]:
     statements: list[tuple[int, str]] = []
     pending: tuple[int, str] | None = None
     for number, line in enumerate(split_source_lines(text), start=1):
-        card = line[:72].strip().upper()
+        continued = len(line) >= 72 and line[71] != " "
+        card = line[:71].strip().upper()
         if not card or card.startswith("*"):
             continue
         if pending is not None:
             card = pending[1] + card.split(" ")[0]
             number = pending[0]
             pending = None
-        operand = card.split(None, 1)[1].split(" ")[0] if " " in card else ""
-        if operand.endswith(","):
-            pending = (number, card)
+        parts = card.split(None, 1)
+        operand = parts[1].split(" ")[0] if len(parts) > 1 else ""
+        if operand.endswith(",") or continued:
+            pending = (number, f"{parts[0]} {operand}" if operand else parts[0])
             continue
         statements.append((number, card))
     if pending is not None:

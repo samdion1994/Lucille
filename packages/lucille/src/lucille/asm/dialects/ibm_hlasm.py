@@ -144,7 +144,9 @@ HLASM_BRANCH_MNEMONICS: frozenset[str] = frozenset(
 HLASM_CONDITIONAL_ASSEMBLY_OPS: frozenset[str] = frozenset(
     {
         "AIF",
+        "AIFB",
         "AGO",
+        "AGOB",
         "ANOP",
         "ACTR",
         "AREAD",

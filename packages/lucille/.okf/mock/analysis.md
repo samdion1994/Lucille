@@ -715,3 +715,5 @@ the program otherwise only tests, `IF ptr = NULL`) is the program's own,
 so a `SET ADDRESS OF <item> TO ptr` rebinds instead of being redirected.
 
 CodeRabbit on PR 142 (2026-12-09): `pure_sort_keys` holds an SD only when every SORT on it is pure-procedure; one with USING / GIVING keeps its RELEASE / RETURN mocks.
+
+2026-12-10 (bug hunt 1210): `analysis/cics_resp.py` ignores inline `*>` comments during `expand_dfhresp`/`expand_dfhvalue`/`expand_dfhvalue_source`; `analysis/mock_contracts.py` accepts underscore DB2 special registers (`CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`, `CURRENT_USER`, `SESSION_USER`), classifies `PIC N`/`G` as alphanumeric, and uses COBOL hyphen-aware word boundaries in `_directive_writes_field`.

@@ -304,6 +304,16 @@ def plan_captures(
                     if argument is not None
                 }
                 source_names = {text for _, text in arguments}
+                if target in index:
+                    unresolved.append(
+                        f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
+                        f"{directive.describe()}: {target} is already "
+                        f"declared by the program itself, so lu mock "
+                        f"cannot synthesize it -- rename the target, or "
+                        f"drop the {CAPTURE_TARGET_PREFIX} prefix to "
+                        f"capture into the program's own field deliberately"
+                    )
+                    continue
                 shared = _shared_item_declaration(target, arguments, index)
                 if shared is not None:
                     declaration, reset_line = shared
@@ -338,16 +348,6 @@ def plan_captures(
                     )
                     continue
                 kind, source_name = next(iter(arguments))
-                if target in index:
-                    unresolved.append(
-                        f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
-                        f"{directive.describe()}: {target} is already "
-                        f"declared by the program itself, so lu mock "
-                        f"cannot synthesize it -- rename the target, or "
-                        f"drop the {CAPTURE_TARGET_PREFIX} prefix to "
-                        f"capture into the program's own field deliberately"
-                    )
-                    continue
                 if kind == "literal":
                     built = _literal_declaration(target, source_name)
                     if built is None:

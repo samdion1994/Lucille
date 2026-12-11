@@ -41,6 +41,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.jcl import api as jcl_api
+from lucille.scan.discover import decode
 
 #: A field named as a block of bytes another layout describes (FD-ACCT-DATA,
 #: IN-REST, CUST-AREA), not as one value (K-NAME, CODE-DESC).
@@ -49,8 +50,8 @@ _BLOCK_NAME = re.compile(
 )
 _DSN = re.compile(r"^[A-Z0-9@#$][A-Z0-9@#$.\-]*$")
 _REPRO = re.compile(
-    r"\bREPRO\s+(?:-\s*)?INFILE\s*\(\s*(\w+)\s*\)\s*(?:-\s*)?"
-    r"OUTFILE\s*\(\s*(\w+)\s*\)",
+    r"\bREPRO\s+(?:-\s*)?I(?:N)?FILE\s*\(\s*([A-Z0-9@#$]+)\s*\)\s*(?:-\s*)?"
+    r"O(?:UT)?FILE\s*\(\s*([A-Z0-9@#$]+)\s*\)",
     re.IGNORECASE,
 )
 _READS, _WRITES = "COBOL_DATASET_READS", "COBOL_DATASET_WRITES"
@@ -1018,7 +1019,7 @@ def _record_book(
 def _text(plan: Plan, path: str, texts: dict[str, str | None]) -> str | None:
     if path not in texts:
         try:
-            texts[path] = (plan.root / path).read_text("latin-1")
+            texts[path] = decode((plan.root / path).read_bytes())
         except OSError:
             texts[path] = None
     return texts[path]
@@ -1184,7 +1185,7 @@ def _repro_pairs(con: sqlite3.Connection, root: Path) -> Iterator[tuple[str, str
     for (file_id, job, step), dds in sorted(touches.items()):
         if file_id not in parsed_files:
             try:
-                text = (root / paths[file_id]).read_text("utf-8", errors="replace")
+                text = decode((root / paths[file_id]).read_bytes())
             except (OSError, KeyError):
                 continue
             parsed_files[file_id] = _step_texts(text)

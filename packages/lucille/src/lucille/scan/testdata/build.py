@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.scan.discover import decode
 from lucille.scan.testdata.match import keeps_keys_apart, key_parts, match_keys
 from lucille.scan.testdata.plan import AlternatePath, Column, Layout, Link, Plan
 
@@ -46,7 +47,7 @@ def program_records(
     """The record roots of the program at *path*, ``COPY`` expanded from
     *dirs*; each FILE SECTION record carries its FD as ``fd_file_name``."""
     try:
-        text = path.read_text("utf-8", errors="replace")
+        text = decode(path.read_bytes())
         return list(
             cobol_api.parse_copybook_records(
                 text, filename=path.name, copybook_paths=dirs, warnings=warnings

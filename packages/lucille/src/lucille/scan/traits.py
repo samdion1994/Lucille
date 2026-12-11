@@ -156,15 +156,28 @@ def cobol_traits(
     return traits
 
 
+#: A single- or double-quoted COBOL literal on one line (honouring doubled
+#: quote escapes ``''`` / ``""``, and stopping at newline if unclosed).
+_LITERAL = re.compile(r"'(?:[^'\n]|'')*'?|\"(?:[^\"\n]|\"\")*\"?")
 #: The CICS start-up code that marks a transaction program in its opening
 #: paragraph: what each pattern found is called in ``cics.startup``.
 _STARTUP = (
     ("eibcalen", re.compile(r"\b(?:IF|WHEN|EVALUATE)\b[^\n]*\bEIBCALEN\b")),
     ("commarea", re.compile(r"\b(?:IF|WHEN)\b[^\n]*\bDFHCOMMAREA\b")),
     ("receive", re.compile(r"\bEXEC\s+CICS\s+RECEIVE\b")),
-    ("return_transid", re.compile(r"\bEXEC\s+CICS\s+RETURN\b[^.]*?\bTRANSID\b")),
+    (
+        "return_transid",
+        re.compile(
+            r"\bEXEC\s+CICS\s+RETURN\b"
+            r"(?:(?!(?<![A-Z0-9-])END-EXEC(?![A-Z0-9-]))[^.])*?"
+            r"(?<![A-Z0-9-])TRANSID(?![A-Z0-9-])"
+        ),
+    ),
 )
-_ENTRY = re.compile(r"\bENTRY\s+['\"]([A-Z0-9@#$-]{1,30})['\"]")
+_ENTRY = re.compile(
+    r"'(?:[^'\n]|'')*'?|\"(?:[^\"\n]|\"\")*\"?"
+    r"|(?<![A-Z0-9-])ENTRY\s+(?:'([A-Z0-9@#$-]{1,30})'|\"([A-Z0-9@#$-]{1,30})\")"
+)
 _PROCEDURE = re.compile(r"\bPROCEDURE\s+DIVISION\b[^.]*\.")
 _LABEL = re.compile(r"^([A-Z0-9][A-Z0-9-]*)(?:\s+SECTION(?:\s+\d+)?)?\s*\.$")
 #: One-word statements that look like a paragraph label in Area A.
@@ -175,18 +188,44 @@ _END_DECLARATIVES = re.compile(r"\bEND\s+DECLARATIVES\s*\.")
 MAX_OPENING = 200
 
 
+def _strip_inline_comment(line: str) -> str:
+    """Return *line* up to the first ``*>`` outside single- or double-quoted
+    COBOL literals (honouring doubled-quote escapes ``''`` / ``""``)."""
+    if "*>" not in line:
+        return line
+    quote = ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == quote:
+                if line[i + 1 : i + 2] == quote:
+                    i += 2
+                    continue
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif line[i : i + 2] == "*>":
+            return line[:i]
+        i += 1
+    return line
+
+
 def _code_lines(text: str) -> tuple[list[str], bool]:
     """The source lines without sequence area and comments, upper case, and
     whether it is free format (no Area A then)."""
     if _FREE.search(text):
         return [
-            ln.split("*>", 1)[0].rstrip().upper() for ln in split_source_lines(text)
+            _strip_inline_comment(ln).rstrip().upper()
+            for ln in split_source_lines(text)
         ], True
     lines = []
     for raw in split_source_lines(text):
         if len(raw) > 6 and raw[6] in "*/":
             continue
-        lines.append(raw[7:72].rstrip().upper() if len(raw) > 7 else "")
+        lines.append(
+            _strip_inline_comment(raw[7:72]).rstrip().upper() if len(raw) > 7 else ""
+        )
     return lines, False
 
 
@@ -221,6 +260,16 @@ def opening(text: str) -> str:
     return "\n".join(out)
 
 
+def _opening_entries(code: str) -> list[str]:
+    """``ENTRY 'name'`` targets in *code*, ignoring anything inside literals."""
+    entries: list[str] = []
+    for match in _ENTRY.finditer(code):
+        name = match.group(1) or match.group(2)
+        if name and name not in entries:
+            entries.append(name)
+    return entries
+
+
 def opening_traits(text: str, found: dict[str, Any]) -> None:
     """Add to *found* what the opening code says: the CICS start-up code
     (``cics.startup``) and the ``ENTRY 'name'`` statements there
@@ -228,9 +277,10 @@ def opening_traits(text: str, found: dict[str, Any]) -> None:
     code = opening(text)
     if not code:
         return
-    startup = [name for name, pattern in _STARTUP if pattern.search(code)]
+    masked = _LITERAL.sub("''", code)
+    startup = [name for name, pattern in _STARTUP if pattern.search(masked)]
     if startup and "cics" in found:
         found["cics"]["startup"] = startup
-    entries = list(dict.fromkeys(_ENTRY.findall(code)))
+    entries = _opening_entries(code)
     if entries:
         found["entries"] = entries

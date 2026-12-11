@@ -18,6 +18,7 @@ by a :class:`SarifRule`, which can add a ``name`` and a ``fullDescription``.
 
 from __future__ import annotations
 
+import os
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -97,8 +98,16 @@ def _notification_level(level: str) -> str:
     return LEVELS[Severity.parse(level, "SARIF notification level").value]
 
 
+def _resolve_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        # Python 3.11 / 3.12 raise RuntimeError on a symlink loop.
+        return Path(os.path.abspath(path))
+
+
 def _artifact(file: str, base: Path) -> dict[str, Any]:
-    absolute = Path(file).resolve()
+    absolute = _resolve_path(Path(file))
     try:
         relative = absolute.relative_to(base)
     except ValueError:
@@ -137,9 +146,9 @@ def _result(
         "level": _level(result.severity),
         "message": {"text": result.message},
     }
-    if result.file and result.line:
+    if result.file and result.line is not None and result.line > 0:
         region: dict[str, Any] = {"startLine": int(result.line)}
-        if result.column:
+        if result.column is not None and result.column > 0:
             region["startColumn"] = int(result.column)
         entry["locations"] = [
             {
@@ -187,7 +196,7 @@ def sarif_log(
     file. A severity or notification level that is not a known name raises
     ``ValueError``."""
     descriptions = rule_descriptions or {}
-    root = Path(base).resolve() if base else Path.cwd().resolve()
+    root = _resolve_path(Path(base) if base else Path.cwd())
     results = list(results)
     rule_ids = list(dict.fromkeys(result.rule for result in results))
     index = {rule: i for i, rule in enumerate(rule_ids)}

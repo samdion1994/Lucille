@@ -198,7 +198,7 @@ def floorplan_dir(root: str | Path, *, migrate: bool = True) -> Path:
     old = Path(root, FLOORPLAN)
     if new.exists() or not _is_old_map(old):
         return new
-    if not migrate or not _safe_target(root):
+    if not migrate or new.is_symlink() or not _safe_target(root):
         return old
     try:
         ensure_dir(root)

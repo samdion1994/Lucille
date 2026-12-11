@@ -1314,21 +1314,23 @@ async def _serve_stdio(server: FastMCP) -> None:
     from mcp.server.stdio import stdio_server
 
     owed = _OwedAnswers()
-    stdin = _DrainingInput(
-        anyio.wrap_file(
-            TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace")
-        ),
-        owed,
-    )
-    stdout = _AnsweringOutput(
-        anyio.wrap_file(TextIOWrapper(sys.stdout.buffer, encoding="utf-8")), owed
-    )
-    async with stdio_server(stdin, stdout) as (read_stream, write_stream):  # type: ignore[arg-type]
-        await server._mcp_server.run(
-            read_stream,
-            write_stream,
-            server._mcp_server.create_initialization_options(),
-        )
+    raw_stdin = TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace")
+    raw_stdout = TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+    stdin = _DrainingInput(anyio.wrap_file(raw_stdin), owed)
+    stdout = _AnsweringOutput(anyio.wrap_file(raw_stdout), owed)
+    try:
+        async with stdio_server(stdin, stdout) as (read_stream, write_stream):  # type: ignore[arg-type]
+            await server._mcp_server.run(
+                read_stream,
+                write_stream,
+                server._mcp_server.create_initialization_options(),
+            )
+    finally:
+        for wrapper in (raw_stdout, raw_stdin):
+            try:
+                wrapper.detach()
+            except (OSError, ValueError):
+                pass
 
 
 #: Seconds end of input waits for the answers still owed before the server
@@ -1376,15 +1378,16 @@ class _OwedAnswers:
 def _is_request(message: dict[str, Any]) -> bool:
     """Whether the SDK will answer *message* with a response carrying its id.
     One that fails its request validation (no ``"jsonrpc": "2.0"``, a
-    ``params`` that is not an object, an id that is not a string or an
+    ``params`` that is not an object or null, an id that is not a string or an
     integer) only gets a log notification, so it is never owed (#335)."""
     request_id = message.get("id")
+    params = message.get("params")
     return (
         message.get("jsonrpc") == "2.0"
         and isinstance(message.get("method"), str)
         and isinstance(request_id, str | int)
         and not isinstance(request_id, bool)
-        and isinstance(message.get("params", {}), dict)
+        and (params is None or isinstance(params, dict))
     )
 
 
@@ -1421,7 +1424,7 @@ class _DrainingInput:
 
 
 class _AnsweringOutput:
-    """stdout, noting each answer it writes."""
+    """stdout, noting each answer after flushing it."""
 
     def __init__(self, out: Any, owed: _OwedAnswers) -> None:
         self._out = out
@@ -1429,6 +1432,7 @@ class _AnsweringOutput:
 
     async def write(self, text: str) -> None:
         await self._out.write(text)
+        await self._out.flush()
         self._owed.written(text)
 
     async def flush(self) -> None:

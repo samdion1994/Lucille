@@ -387,6 +387,7 @@ def redact_decode_result(
     by_col = {specs[idx].column: (specs[idx], cat) for idx, cat in effective.items()}
     new_records = []
     for record in result.records:
+        raw_buf = bytearray(record.raw)
         new_fields = []
         for fld in record.fields:
             hit = by_col.get(fld.name)
@@ -398,6 +399,10 @@ def redact_decode_result(
                     if fld.error is not None
                     else None
                 )
+                if fld.present and fld.length > 0:
+                    end = min(fld.offset + fld.length, len(raw_buf))
+                    if fld.offset < end:
+                        raw_buf[fld.offset : end] = bytes(end - fld.offset)
                 new_fields.append(
                     replace(
                         fld,
@@ -408,6 +413,6 @@ def redact_decode_result(
                 )
             else:
                 new_fields.append(fld)
-        new_records.append(replace(record, fields=new_fields))
+        new_records.append(replace(record, fields=new_fields, raw=bytes(raw_buf)))
     result.records = new_records
     return {col: cat.value for col, (_, cat) in by_col.items()}

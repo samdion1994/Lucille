@@ -56,7 +56,7 @@ tokens = Lexer(source).tokenize()   # equivalent
 ## Gotchas / Invariants
 
 - Only `\n` ends a line (`Token.line`). A form feed (page eject), `\v`, NEL (U+0085) or U+2028 is a blank, not a line break as for `str.splitlines()`, so line numbers do not move; inside a string literal or comment it is kept as is. Before #539 each was an `UNKNOWN` token that hid the next statement from the walker.
-- String literals may use `'` or `"`; a doubled delimiter inside the literal is one literal quote. The token value is the **content without the quotes**.
+- String literals may use `'` or `"`; a doubled delimiter inside the literal is one literal quote. The token value is the **content without the quotes**, while `location.length` records the coded source length (including delimiters and doubled quotes) so suffix checks (`_utils._literal_suffix`) know the exact end offset even across line breaks or embedded alternate quotes.
 - `EXEC SQL` is **not recognized** — there is no `EXEC_SQL` token type. `EXEC` tokenizes as a plain `IDENTIFIER`; the rest of the SQL block also tokenizes as identifiers/unknowns. No opaque block capture occurs. See [gotchas.md](gotchas.md).
 - DECLARE statements are not parsed at all (`DECLARE`/`DCL` are `IDENTIFIER`s and the walker skips them); their type clauses are never assembled.
 - PL/1 is case-insensitive: keyword lookup upper-cases the word, but the token `value` keeps the **source case**. Upper-casing of names happens later, in the statement parsers. See [gotchas.md](gotchas.md) §14.

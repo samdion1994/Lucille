@@ -109,3 +109,5 @@ TDD is the standard workflow: write a failing test first, then implement.
 - Source of truth: `tests/asm/` directory and `pyproject.toml` (`[tool.pytest.ini_options]`, `[tool.coverage.report]`). Originally distilled from the pre-merge docs/okf/testing.md (since superseded by this file).
 
 2026-12-09: `tests/asm/unit/test_lexer.py` covers continued comment records (column 72), and `test_phantom_dependencies.py` the duplicated `DC 2V(X)` V-constant.
+
+2026-12-10 (bug hunt): `tests/asm/test_bug_hunt_1210_asm.py` (14 tests) covers `OR NOT`/`XOR NOT` precedence, parenthesized character substrings, computed `AGO` with quoted `).`, `split_sublist`/subscript with quoted parens, national-char attribute refs in `split_operands`, macro-generated `*` comment lines, `AIFB`/`AGOB`, omitted entry point in `CALL ,PARM1,MF=(E,LIST)`, `EXEC CICS PROGRAM(=CL8'...')`/`=CL(8)'...'`, and blank-line col 72 continuation guard.

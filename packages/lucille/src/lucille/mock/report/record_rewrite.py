@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 
 from lucille.core.lines import split_source_lines
+from lucille.mock._qualified import qualified_member
 from lucille.mock.analysis.assertion_labels import RECORDED_LABEL, scan_assertion_labels
 from lucille.mock.dsl.generator.branch_reach import REACH_CHECK_MARK
 from lucille.mock.dsl.pictures import (
@@ -192,7 +193,10 @@ def build_recording_report(
                 )
             )
             continue
-        if base_name in condition_names and value.strip() in ("TRUE", "FALSE"):
+        if qualified_member(stub.data_name, condition_names) and value.strip() in (
+            "TRUE",
+            "FALSE",
+        ):
             # The driver records an 88's truth value (issue #237).
             report.recorded.append(
                 RecordedExpectation(stub=stub, value=value, rendered=value.strip())
@@ -322,27 +326,30 @@ def demote_reach_checks(cut_text: str, failed_lines: set[int]) -> str | None:
     (`rewrite_cut_text` runs on the result with the stub scan's numbers).
     A hand-written VERIFY is never touched."""
 
-    newline = "\r\n" if "\r\n" in cut_text else "\n"
-    lines = cut_text.split(newline)
+    lines = split_source_lines(cut_text, keepends=True)
     changed = False
     for number in sorted(failed_lines):
         if not (1 <= number <= len(lines)):
             continue
-        text = lines[number - 1]
-        stripped = text.strip()
+        raw = lines[number - 1]
+        body = raw.rstrip("\r\n")
+        ending = raw[len(body) :]
+        stripped = body.strip()
         if not stripped.startswith("VERIFY ") or not stripped.endswith(
             REACH_CHECK_MARK
         ):
             continue
         check = stripped.removesuffix(REACH_CHECK_MARK).strip()
-        indent = text[: len(text) - len(text.lstrip())]
+        indent = body[: len(body) - len(body.lstrip())]
         lines[number - 1] = (
             f"{indent}*> NOTE: this case never reached the arm it is named for, so "
             f"its generated data does not drive the program there (run "
-            f"--record-expectations demoted the failed check: {check})"
+            f"--record-expectations demoted the failed check: {check}){ending}"
         )
         changed = True
-    return newline.join(lines) if changed else None
+    if not changed:
+        return None
+    return "".join(lines)
 
 
 def rewrite_cut_text(

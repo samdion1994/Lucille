@@ -261,10 +261,13 @@ def _check_root(root: str) -> None:
     everything, and the first answer never comes."""
     try:
         found = Path(root).resolve()
-        home = Path.home().resolve()
     except (OSError, RuntimeError):
         return
-    if found == Path(found.anchor) or found == home:
+    try:
+        home: Path | None = Path.home().resolve()
+    except (OSError, RuntimeError):
+        home = None
+    if found == Path(found.anchor) or (home is not None and found == home):
         where = "the root of the disk" if found != home else "the home folder"
         raise _UsageError(
             f"workspace root {found} is {where}: start the server in the "

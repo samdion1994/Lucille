@@ -850,23 +850,25 @@ class _ExpressionTreeParser:
         if not _is_identifier_token(tok):
             return tok
         parts = [tok]
-        # ``A OF G`` / ``LENGTH OF A``: fold an OF/IN qualifier chain into
-        # the leaf, as _consume_arithmetic_operand does (it was a "trailing
-        # token" and the whole tree was lost).
-        while (self._peek() or "").upper() in ("OF", "IN"):
-            nxt = (
-                self._tokens[self._pos + 1] if self._pos + 1 < len(self._tokens) else ""
-            )
-            if not _is_identifier_token(nxt):
+        # Fold any interleaved OF/IN qualifier chains and subscript /
+        # reference-modification groups (e.g. ``A OF G``, ``LENGTH OF A``,
+        # ``WS-TBL ( 1 ) ( 2 : 3 )``, ``WS-TBL ( 1 ) OF WS-GRP``) into the
+        # leaf string, mirroring ``consume_optional_qualifiers``.
+        while True:
+            if (self._peek() or "").upper() in ("OF", "IN"):
+                nxt = (
+                    self._tokens[self._pos + 1]
+                    if self._pos + 1 < len(self._tokens)
+                    else ""
+                )
+                if not _is_identifier_token(nxt):
+                    break
+                parts.append(self._advance())
+                parts.append(self._advance())
+            elif self._peek() == "(":
+                parts.extend(self._consume_balanced_group())
+            else:
                 break
-            parts.append(self._advance())
-            parts.append(self._advance())
-        # Subscripted identifier: fold "NAME ( I [, J] )" into the leaf
-        # string, mirroring _consume_arithmetic_operand's "TABLE1 ( INDEX1 )"
-        # shape (COBOL has no implicit multiplication, so IDENTIFIER "("
-        # can only be a subscript/reference-modification group here).
-        if self._peek() == "(":
-            parts.extend(self._consume_balanced_group())
         return " ".join(parts)
 
     def _consume_balanced_group(self) -> list[str]:
