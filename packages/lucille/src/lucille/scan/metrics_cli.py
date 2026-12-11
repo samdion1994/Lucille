@@ -1,21 +1,24 @@
 """``lu metrics``: the numbers a scan stored, in a few lines.
 
 With no name, the checkout at a glance: what was scanned, the files not
-read whole, the files changed since the scan, and the programs ranked
+read whole, the files changed since the scan, the programs ranked
 (``--by risk``, the default, ``blast``, ``complexity``, ``tokens``,
-``fan-in``, ``dead`` or ``lint``; ``--top N``), what nothing uses and the
-lint findings by severity (``unused_code``, ``lint_findings``). With a NAME, everything stored about
-that program, job, copybook, dataset or copybook field
-(``COPYBOOK.FIELD`` or a bare field name): its stored summary first, then
-size, complexity, dead code, reach, what a test has to mock, test status,
-risk, whether nothing uses it, and its lint findings.
+``fan-in``, ``dead`` or ``lint``; ``--top N``, ``--min N``), what nothing
+uses, the lint findings by severity (``unused_code``, ``lint_findings``)
+and the programs no entry point reaches (``--unreachable`` lists all of
+them). With a NAME, everything stored about that program, job, copybook,
+dataset or copybook field (``COPYBOOK.FIELD`` or a bare field name): its
+stored summary first, then size, complexity, dead code, reach, which entry
+points reach it, what a test has to mock, test status, risk, whether
+nothing uses it, and its lint findings.
 
 It reads the database ``lu scan`` writes, as ``lu entry-points`` does: the
 default ``./.lucille/lucille-connections.db`` is scanned from ``--repo`` when it
 does not exist and brought up to date otherwise; a named ``--db`` is read
 as it is, and the files that changed since its scan are listed. Exit
 codes: 0 done, 2 a usage error, an unreadable database, one from before
-the metrics, or a name that matches nothing.
+the metrics, ``--unreachable`` on a database with no entry point data, or
+a name that matches nothing.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from typing import Any
 
 from lucille.jcl import api as jcl_api
 from lucille.scan import cli as scan_cli
-from lucille.scan import findings, map_cli
+from lucille.scan import findings, map_cli, reachability
 from lucille.scan.metrics import TABLES
 
 #: ``--by``: the ``program_overview`` column each ranks by, highest first.
@@ -53,6 +56,15 @@ _SHOWN_KEY = {
 }
 #: How many names a line lists before "+N more".
 LISTED = 8
+#: Plain labels for ``entry_points.kind`` in the per-program ``reached by`` line.
+_ENTRY_KIND_LABEL = {
+    "batch_job": "job",
+    "cics_transaction": "transaction",
+    "cics_program": "CICS program",
+    "ims_transaction": "IMS transaction",
+    "mq_listener": "MQ listener",
+    "program_entry": "entry",
+}
 
 
 def _rows(con: sqlite3.Connection, sql: str, *args: object) -> list[dict[str, Any]]:
@@ -75,6 +87,17 @@ def _top_count(text: str) -> int:
         raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
     if value < 1:
         raise argparse.ArgumentTypeError(f"must be at least 1: {value}")
+    return value
+
+
+def _min_value(text: str) -> int:
+    """``--min N``: a whole number, 0 or more."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more: {value}")
     return value
 
 
@@ -143,7 +166,41 @@ def _lint_column(con: sqlite3.Connection) -> str:
     return "o.lint_issues" if "lint_issues" in have else "NULL"
 
 
-def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
+def _unreachable_payload(con: sqlite3.Connection) -> dict[str, Any]:
+    """The JSON shape shared by the overview's ``unreachable`` key and
+    ``--unreachable --format json``."""
+    programs = reachability.unreachable(con)
+    return {
+        "count": len(programs),
+        "programs": [{"name": u.name, "path": u.path} for u in programs],
+    }
+
+
+def _ranked_programs(
+    con: sqlite3.Connection, by: str, top: int, minimum: int | None
+) -> list[dict[str, Any]]:
+    col = RANKS[by]
+    where = f" WHERE o.{col} >= ?" if minimum is not None else ""
+    params: tuple[object, ...] = (minimum, top) if minimum is not None else (top,)
+    ranked = _rows(
+        con,
+        "SELECT o.name, o.path, o.risk, o.risk_level, o.lines, o.tokens,"
+        " o.max_complexity, o.fan_in, o.blast_files, o.blast_programs,"
+        " o.blast_jobs, o.blast_entry_points, o.dead_paragraphs,"
+        f" {_lint_column(con)} AS lint_issues, o.test_result,"
+        " COALESCE(r.reasons_json, '[]') AS reasons"
+        " FROM program_overview o LEFT JOIN risk r ON r.file_id = o.file_id"
+        f"{where} ORDER BY COALESCE(o.{col}, -1) DESC, o.name LIMIT ?",
+        *params,
+    )
+    for row in ranked:
+        row["reasons"] = json.loads(row["reasons"])
+    return ranked
+
+
+def overview(
+    con: sqlite3.Connection, by: str, top: int, minimum: int | None = None
+) -> dict[str, Any]:
     """The checkout at a glance (module doc)."""
     scanned_at, stale = stale_files(con)
     kinds = dict(con.execute("SELECT kind, COUNT(*) FROM files GROUP BY kind"))
@@ -154,21 +211,9 @@ def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
     )
     levels = dict(con.execute("SELECT level, COUNT(*) FROM risk GROUP BY level"))
     tested = con.execute("SELECT COUNT(*) FROM test_status").fetchone()[0]
-    ranked = _rows(
-        con,
-        "SELECT o.name, o.path, o.risk, o.risk_level, o.lines, o.tokens,"
-        " o.max_complexity, o.fan_in, o.blast_files, o.blast_programs,"
-        " o.blast_jobs, o.blast_entry_points, o.dead_paragraphs,"
-        f" {_lint_column(con)} AS lint_issues, o.test_result,"
-        " COALESCE(r.reasons_json, '[]') AS reasons"
-        " FROM program_overview o LEFT JOIN risk r ON r.file_id = o.file_id"
-        f" ORDER BY COALESCE(o.{RANKS[by]}, -1) DESC, o.name LIMIT ?",
-        top,
-    )
-    for row in ranked:
-        row["reasons"] = json.loads(row["reasons"])
+    ranked = _ranked_programs(con, by, top, minimum)
     unused, lint = _findings_overview(con)
-    return {
+    data: dict[str, Any] = {
         "scanned_at": scanned_at,
         "files": sum(kinds.values()),
         "by_kind": kinds,
@@ -181,6 +226,9 @@ def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
         "unused": unused,
         "lint": lint,
     }
+    if reachability.has_flows(con):
+        data["unreachable"] = _unreachable_payload(con)
+    return data
 
 
 def _has_findings(con: sqlite3.Connection) -> bool:
@@ -264,6 +312,17 @@ def _findings_text(data: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _unreachable_text(data: dict[str, Any]) -> list[str]:
+    unreached = data.get("unreachable")
+    if unreached is None:
+        return []
+    names = [p["name"] for p in unreached["programs"]]
+    suffix = f": {_listed(names)}" if names else ""
+    return [
+        f"unreachable: {unreached['count']} programs no entry point reaches{suffix}"
+    ]
+
+
 def _overview_text(data: dict[str, Any]) -> str:
     kinds = ", ".join(f"{kind} {n}" for kind, n in sorted(data["by_kind"].items()))
     lines = [f"{data['files']} files scanned {data['scanned_at']}: {kinds}"]
@@ -293,6 +352,7 @@ def _overview_text(data: dict[str, Any]) -> str:
         f"{levels.get('low', 0)} low; {data['programs_with_tests']} programs have tests"
     )
     lines += _findings_text(data)
+    lines += _unreachable_text(data)
     lines.append(f"top {len(data['programs'])} programs by {data['ranked_by']}:")
     shown = _SHOWN_KEY.get(data["ranked_by"])
     for p in data["programs"]:
@@ -319,6 +379,16 @@ def _needs(con: sqlite3.Connection, file_id: int) -> dict[str, list[str]]:
     ):
         found.setdefault(kind, []).append(name)
     return found
+
+
+def _attach_reachability(
+    con: sqlite3.Connection, row: dict[str, Any], item: dict[str, Any]
+) -> None:
+    if row["kind"] in reachability.PROGRAM_KINDS and reachability.has_flows(con):
+        item["reached_by"] = [
+            {"kind": ref.kind, "name": ref.name, "path": ref.path}
+            for ref in reachability.reached_by(con, row["id"])
+        ]
 
 
 def _file_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
@@ -359,6 +429,7 @@ def _file_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
             " FROM lint_findings WHERE file_id = ? ORDER BY id",
             file_id,
         )
+    _attach_reachability(con, row, item)
     if row["kind"] == "copybook":
         item["fields"] = _rows(
             con,
@@ -636,6 +707,23 @@ def _field_lines(fields: list[dict[str, Any]], every: bool) -> list[str]:
     return lines
 
 
+def _entry_label(entry: dict[str, str]) -> str:
+    kind = entry["kind"]
+    label = _ENTRY_KIND_LABEL.get(kind, kind.replace("_", " "))
+    return f"{entry['name']} ({label})"
+
+
+def _reached_by_lines(item: dict[str, Any], every: bool) -> list[str]:
+    entries = item.get("reached_by")
+    if entries is None:
+        return []
+    if not entries:
+        return ["reached by: no entry point"]
+    labels = [_entry_label(e) for e in entries]
+    limit = len(labels) if every else LISTED
+    return [f"reached by: {_listed(labels, limit)}"]
+
+
 def _file_text(item: dict[str, Any], every: bool) -> str:
     head = f"{item['name']}  {item['path']}  ({item['language']} {item['kind']})"
     lines = [head]
@@ -650,6 +738,7 @@ def _file_text(item: dict[str, Any], every: bool) -> str:
         lines.append(_size_line(item))
         lines += _code_lines(item)
         lines.append(_reach_line(item["file_metrics"]))
+    lines += _reached_by_lines(item, every)
     lines += _test_lines(item)
     lines += _file_findings_lines(item, every)
     if item.get("fields"):
@@ -774,12 +863,14 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         prog=prog,
         description=(
             "Show the metrics a `lu scan` database stores. With no NAME: what "
-            "was scanned, the files not read whole or changed since, and the "
-            "programs ranked by risk. With a NAME (a program, job, copybook, "
-            "dataset, or COPYBOOK.FIELD): its stored summary, size and token "
-            "cost, complexity, dead code, blast radius, what a test has to "
-            "mock, test status, risk, whether nothing uses it and its lint "
-            "findings."
+            "was scanned, the files not read whole or changed since, the "
+            "programs no entry point reaches, and the programs ranked by risk "
+            "(--by, --top, --min). With --unreachable: every program no entry "
+            "point reaches. With a NAME (a program, job, copybook, dataset, "
+            "or COPYBOOK.FIELD): its stored summary, size and token cost, "
+            "complexity, dead code, blast radius, which entry points reach it, "
+            "what a test has to mock, test status, risk, whether nothing uses "
+            "it and its lint findings."
         ),
     )
     parser.add_argument("names", nargs="*", metavar="NAME", help="what to show")
@@ -792,6 +883,18 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         default=10,
         metavar="N",
         help="how many programs (default 10)",
+    )
+    parser.add_argument(
+        "--min",
+        type=_min_value,
+        default=None,
+        metavar="N",
+        help="with --by, drop ranked programs whose value is below N",
+    )
+    parser.add_argument(
+        "--unreachable",
+        action="store_true",
+        help="list every program no entry point reaches (NAME  PATH per line)",
     )
     parser.add_argument(
         "--fields",
@@ -866,23 +969,67 @@ def _missing_rank(con: sqlite3.Connection, by: str) -> str | None:
     )
 
 
+def _no_flows_reason(con: sqlite3.Connection) -> str:
+    """Why ``--unreachable`` has nothing to measure against."""
+    if reachability.has_flow_tables(con):
+        return (
+            "the database holds no entry point (no job, transaction or ENTRY "
+            "was found, or storing them failed, which `lu scan` reports as "
+            "'entry points: not stored'), so no program can be called "
+            "unreachable"
+        )
+    return (
+        "the database has no entry point tables (it was scanned before they "
+        "were stored): run `lu scan` again"
+    )
+
+
+def _unreachable_mode(
+    con: sqlite3.Connection, args: argparse.Namespace, prog: str
+) -> int:
+    if not reachability.has_flows(con):
+        print(f"{prog}: {_no_flows_reason(con)}", file=sys.stderr)
+        return 2
+    payload = _unreachable_payload(con)
+    if args.format == "json":
+        print(json.dumps(payload, indent=2))
+        return 0
+    for item in payload["programs"]:
+        print(f"{item['name']}  {item['path']}")
+    return 0
+
+
 def main(argv: Sequence[str], prog: str = "lu metrics") -> int:
     """Run ``lu metrics``."""
     args = map_cli._parse(_parser(prog), argv)
     if isinstance(args, int):
         return args
+    if args.unreachable and args.names:
+        print(
+            f"{prog}: pass NAME or --unreachable, not both",
+            file=sys.stderr,
+        )
+        return 2
+    if args.min is not None and args.names:
+        print(
+            f"{prog}: --min ranks the overview: pass NAME or --min, not both",
+            file=sys.stderr,
+        )
+        return 2
     con = open_database(args.db, args.repo)
     if isinstance(con, str):
         print(f"{prog}: {con}", file=sys.stderr)
         return 2
     try:
+        if args.unreachable:
+            return _unreachable_mode(con, args, prog)
         if args.names:
             return _named(con, args, prog)
         missing = _missing_rank(con, args.by)
         if missing is not None:
             print(f"{prog}: {missing}", file=sys.stderr)
             return 2
-        data = overview(con, args.by, args.top)
+        data = overview(con, args.by, args.top, minimum=args.min)
         print(
             json.dumps(data, indent=2)
             if args.format == "json"

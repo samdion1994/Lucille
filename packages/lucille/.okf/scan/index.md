@@ -84,6 +84,7 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 | `summaries.py` | `risk_rows` (the score, its level and plain reasons) and `summary_rows` (a few sentences per program, exec and job, with their token cost), both from the stored rows. A CICS program's summary names the mapsets it sends or receives (resolved rows only: "Shows mapset X.") and the transactions it starts next other than its own ("Starts transaction Y next."; its own is the pseudo-conversation). A job's step count is its `executes` rows' distinct steps (a step naming no dataset counts), and its reads and writes follow `dataset_touches.mode` (`update` is both). |
 | `findings.py` | `lint_findings` and `unused_code` ("Lint findings and unused code" below): `cobol_lint(result, rel, abs_path, text)`, run by `cobol.extract_program` on the parse it already made (`measures["lint"]`), and `jcl_lint(job, text, rel, skipped, validate=)`, run by `jcl.extract_job` (validated) / `extract_proc` before step names are made unique (`JclExtract.lint`); `lint_rows` and `unused_rows`, written by `metrics.write_metrics` in its savepoint. |
 | `metrics_cli.py` | `lu metrics` (below). |
+| `reachability.py` | Which programs the stored entry points reach, read from `entry_points` and `entry_point_members` (no graph walk, so call cycles cost nothing): `has_flow_tables(con)` (the three flow objects exist) and `has_flows(con)` (they exist and hold at least one entry point; a pre-flows database is False, and so are empty tables: a scan that found no entry point and one whose flows write failed and rolled back look the same, since `flows_error` is not stored, so `lu metrics --unreachable` says the database holds no entry point instead of listing every program, and asks for a new scan only when the tables are missing), `unreachable(con)` (program files, `files.kind IN PROGRAM_KINDS` = `('program', 'exec')` as `program_overview`, that no entry point reaches and none is defined in, by path) and `reached_by(con, file_id)` (the entry points whose tree reaches the file or that the file defines, by kind, name, path); both answer `[]` without flows. `lu metrics` reads it. |
 | `results.py` | Each COBOL program's analysis results, stored by `lu scan` ("Stored results" below): `SCHEMA` (`file_results`, `data_items`, `field_flows`, and the scope tables `scope_files`, `scope_names`, `field_declarations`, `field_references`, `statements`, `statement_operands`, `program_dd_uses`), `carry(con, previous)`, `fill(root, db)`, `write_tables(db, root)`. |
 | `flows.py` | `write_flows(con)`, run by `store` after the connections are written: finds every entry point, walks its tree and stores both (`entry_points`, `flow_nodes`, view `entry_point_members`, below); returns the counts by kind, which `ScanSummary.entry_points` carries and the summary prints (`entry points: N (batch_job ...)`). A failure there (inside a savepoint) stores no flow, keeps the files and connections and prints `entry points: not stored (<error>)` (`ScanSummary.flows_error`). |
 | `testdata/` | Cohesive key-linked test-data planning and generation (`plan.py`, `match.py`, `build.py`), promoted from `lucille.workspace.testdata` and re-exported through `lucille.scan.api` (`load_testdata_plan`, `build_testdata`, `match_testdata_keys`, `MockDataError`, `program_records`) so both `lu testdata` and `lu mock app init` share key-linked generation while keeping `mock` and `workspace` independent. `build_testdata` supports both `Charset.EBCDIC` (default for `lu testdata`) and `Charset.ASCII` (for `lu mock app`); its PII mask spares the fields of the links that were applied (`Result.links`), not of every planned one. A field moved to a numeric item gets digits (`use_digits`), keeps them through the mask, and loses the claim (a note instead) when a link gives it letters (`_check_digits`). `tests/scan/test_scan_testdata_cics.py` scans the same CICS checkout in UTF-8 and in cp037 and gets the same AIX relations and links. `plan.alternate_paths(con)` (2026-12-06; `Plan.paths`, `AlternatePath(dataset, base, offset, length, unique)`, exported as `TestdataAlternatePath`) joins each PATH's `relate` to its AIX's `keys`; `build.link(..., paths)` gives the field at a path's key (`_alternate_columns`) each value once while they last (`_distinct_first`), and `match.match_keys(..., kept)` / `_rebuild(..., kept)` never cut a feed holding such a column (`_copy(..., kept)` holds such a column like a settled one, so a whole key drawn from one file keeps each record's value): the other feeds share `budget / fixed`, and a key the kept feeds alone overfill is left as it was. A READ through a non-unique path that finds two records answers DUPKEY. The planner's IDCAMS loads (`plan._loads`) read a step's cards without its `//*` comment cards. A layout comes from a file its reader reads the dataset through, links join only datasets one job step binds together, a record shorter than its recorded key is skipped, and `match.py` never rewrites a column (nor does `build._share`) when that could give two records one key or undo an earlier match (detail in `.okf/workspace/index.md`, testdata). |
@@ -616,7 +617,8 @@ Parse status and freshness were already stored (`files.parse_status`,
 `error`, `sha256`, `mtime`); `lu metrics` reports both.
 
 ```text
-lu metrics [--by risk|blast|complexity|tokens|fan-in|dead|lint] [--top N]
+lu metrics [--by risk|blast|complexity|tokens|fan-in|dead|lint] [--top N] [--min N]
+lu metrics --unreachable          # every program no entry point reaches, NAME  PATH per line
 lu metrics NAME... [--fields]      # program, job, copybook, dataset (any GDG generation: X(+1) is X), table, view, CICS file, COPYBOOK.FIELD or FIELD
            [--db FILE] [--repo DIR] [--format text|json]
 ```
@@ -627,10 +629,21 @@ modification time moved), the risk levels, what nothing uses (`unused_code`
 counts per kind; the programs and copybooks by path), the lint findings per
 severity with the rules that have the most errors and warnings (both
 left out when the tables are missing or a failed metrics write left them
-empty, `_has_findings`), and the
-programs ranked. With a
+empty, `_has_findings`), the programs no entry point reaches
+(`unreachable: N programs ...`, the first eight named; JSON `unreachable`
+`{count, programs: [{name, path}]}`, left out when `reachability.has_flows`
+is False), and the programs ranked (`--min N`: only those whose `--by`
+value is N or more; a NULL value is left out). `--unreachable` lists every
+unreached program (JSON: the same object as the overview's key); with a
+NAME it is a usage error, as is `--min` with a NAME; on a database without
+entry points it exits 2, saying whether the tables are missing (scan again) or
+hold no entry point.
+With a
 name: the stored summary, size and token cost, complexity, dead code,
-reach, what to mock, tests and risk, `UNUSED` when nothing uses it, and its
+reach, `reached by:` the entry points reaching a program or exec (`no
+entry point` when none; eight listed unless `--fields`; JSON `reached_by`
+`[{kind, name, path}]`, left out without flows and for other kinds), what
+to mock, tests and risk, `UNUSED` when nothing uses it, and its
 lint findings counted per severity with the errors and warnings listed
 (`--fields`: all; JSON: `lint` and `unused` rows); a copybook lists its fields
 (`--fields`: all), a dataset its touches in job order, then the CICS
@@ -715,8 +728,14 @@ closure through cycles, a metrics failure, incremental == rebuild, `lu
 metrics` and its errors), `tests/scan/test_scan_findings.py` (the stored
 lint for COBOL, copybooks, JCL jobs and PROC members, inline directives,
 incremental reuse, every unused kind, all dead paragraphs past 50, `lu
-metrics` and the Health panel reading them) and the `scan`, `entry-points`, `call-tree` and
-`metrics` cases in `tests/cli/test_e2e_commands.py`.
+metrics` and the Health panel reading them), `tests/scan/test_scan_reachability.py`
+(`unreachable` / `reached_by` over a scanned job and CSD, a call cycle,
+an entry point's own file, databases without flow tables, with an empty
+`entry_points` or a partial flow schema), `tests/scan/test_scan_metrics_reachability.py`
+(the overview's `unreachable`, `--unreachable`, `reached by`, `--min`, the
+degrade on a database without flows) and the `scan`, `entry-points`, `call-tree` and
+`metrics` cases in `tests/cli/test_e2e_commands.py`, with
+`test_metrics_unreachable_runs_end_to_end` there for `--unreachable`.
 `tests/scan/test_scan_agrees_with_other_readers.py` runs the scan and the two
 readers that parse on their own over `examples/mock` and fails when they
 differ: the `calls` rows against `CodebaseGraphBuilder`'s call edges (a nested

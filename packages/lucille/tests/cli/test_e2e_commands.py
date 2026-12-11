@@ -567,6 +567,35 @@ def test_command_runs_end_to_end(
         assert (cwd / created).is_file(), created
 
 
+ORPHAN_PROGRAM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ORPHANP.
+       PROCEDURE DIVISION.
+           GOBACK.
+"""
+
+
+def test_metrics_unreachable_runs_end_to_end(
+    ws: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``lu metrics --unreachable`` lists a program no job or transaction
+    reaches, and only it: the job's own programs are reached."""
+    flow = ws / "jobflow"
+    (flow / "src" / "ORPHANP.cbl").write_text(ORPHAN_PROGRAM, encoding="utf-8")
+    db = str(ws / "reach.db")
+    assert main(["scan", str(flow), "--db", db, "--no-progress"]) == 0
+    capsys.readouterr()
+    assert main(["metrics", "--unreachable", "--db", db]) == 0
+    out = capsys.readouterr().out
+    assert out.split() == ["ORPHANP", "src/ORPHANP.cbl"], out
+    assert main(["metrics", "--unreachable", "--db", db, "--format", "json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data == {
+        "count": 1,
+        "programs": [{"name": "ORPHANP", "path": "src/ORPHANP.cbl"}],
+    }
+
+
 def _child_env() -> dict[str, str]:
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
