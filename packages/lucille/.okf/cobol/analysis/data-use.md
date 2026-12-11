@@ -210,7 +210,7 @@ touch `.operands` at all), `UnstringStatement.source_operand`/
 `"field"` key), and `PerformStatement.varying_clause`/`.after_clauses`
 (`"variable"`/`"from_value"`/`"by_value"`). All handled via the module-level
 `_STR_ATTR_EXTRAS`/`_DICT_LIST_EXTRAS` lookup tables plus explicit
-per-type branches in `_collect_referenced_names`, rather than trusting
+per-type branches (`_statement_type_names`, `_perform_names`, `_evaluate_names`, called from `_collect_referenced_names`), rather than trusting
 `.operands` alone. The tables are looked up by walking `type(stmt).__mro__`,
 not exact type — an exact-type lookup would silently lose a keyed
 statement class's extras the moment any real subclass of it existed (none

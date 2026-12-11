@@ -36,6 +36,7 @@ next.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.cobol.ast import (
@@ -110,6 +111,70 @@ def _walk(statements: list[Any]) -> Any:
             yield from _walk(nested)
 
 
+@dataclass
+class _Layout:
+    """Where each paragraph and section of a PROCEDURE DIVISION is."""
+
+    ordered: list[Any] | None
+    by_name: dict[str, Any]
+    section_members: dict[str, list[str]]
+    #: What one `PERFORM <section>` runs: its first paragraph and the ones
+    #: reached from it by fall-through, not a member after an EXIT SECTION
+    #: / GOBACK / GO TO that ends the range.
+    section_ranges: dict[str, list[str]]
+
+    def members(self, target: str | None, thru: str | None) -> list[str] | None:
+        """Paragraph names one PERFORM of `target` [THRU `thru`] executes
+        directly, or None when the range can't be resolved."""
+        from lucille.mock.analysis.refusal._reachability import _expand_thru_range
+
+        if not target:
+            return None
+        if thru:
+            names, problem = _expand_thru_range(self.ordered, target, thru, "")
+            return None if problem is not None else names
+        if target in self.section_ranges:
+            return list(self.section_ranges[target])
+        return [target] if target in self.by_name else None
+
+
+def _layout(procedure: Any) -> _Layout:
+    from lucille.mock.analysis.refusal._reachability import (
+        _section_range,
+        _source_ordered_paragraphs,
+    )
+
+    by_name: dict[str, Any] = {}
+    for para in _all_paragraphs(procedure):
+        by_name.setdefault(para.paragraph_name, para)
+    sections = getattr(procedure, "_sections", {})
+    return _Layout(
+        ordered=_source_ordered_paragraphs(procedure),
+        by_name=by_name,
+        section_members={
+            name: [p.paragraph_name for p in section.paragraphs]
+            for name, section in sections.items()
+            if name
+        },
+        section_ranges={
+            name: [p.paragraph_name for p in _section_range(section)]
+            for name, section in sections.items()
+            if name
+        },
+    )
+
+
+@dataclass
+class _Edges:
+    """Edges out of every reachable paragraph: the top-level PERFORMs
+    (`straight`), and every other way it hands control to a paragraph."""
+
+    straight: dict[str, list[str]] = field(default_factory=dict)
+    other: dict[str, set[str]] = field(default_factory=dict)
+    go_to: set[str] = field(default_factory=set)
+    range_ends: set[str] = field(default_factory=set)
+
+
 def exact_count_scope(
     program: Any,
     entry: str,
@@ -121,16 +186,6 @@ def exact_count_scope(
     run on every `PERFORM entry` -- see the module docstring -- or None
     when the program's paragraphs can't be laid out (the caller then keeps
     its older, coarser check)."""
-    from lucille.mock.analysis.refusal._reachability import (
-        _expand_thru_range,
-        _find_sort_merge_statements,
-        _find_xml_parse_statements,
-        _go_statement_target,
-        _reachable_paragraphs,
-        _section_range,
-        _source_ordered_paragraphs,
-    )
-
     procedure = program.get_division("PROCEDURE") if program is not None else None
     if procedure is None:
         return None
@@ -141,122 +196,181 @@ def exact_count_scope(
         # procedure, which may end a loop or change what runs next (NIST
         # SQ122A): no count is exact.
         return set(), set()
-    ordered = _source_ordered_paragraphs(procedure)
-    by_name: dict[str, Any] = {}
-    for para in _all_paragraphs(procedure):
-        by_name.setdefault(para.paragraph_name, para)
-    section_members: dict[str, list[str]] = {
-        name: [p.paragraph_name for p in section.paragraphs]
-        for name, section in getattr(procedure, "_sections", {}).items()
-        if name
+    layout = _layout(procedure)
+    edges = _collect_edges(layout, reachable, neutralized_goto, loops_exact)
+    if edges is None:
+        return None
+    start = layout.members(entry, None) or []
+    tainted = _tainted_paragraphs(
+        program, layout, edges, start, neutralized_goto, loops_exact
+    )
+    exact = _exact_paragraphs(start, edges.straight, tainted)
+    statement_ids = {
+        id(statement)
+        for name in exact
+        if name in layout.by_name
+        for statement in _unconditional(layout.by_name[name].statements, loops_exact)
     }
-    # What one `PERFORM <section>` runs: its first paragraph and the ones
-    # reached from it by fall-through, not a member after an EXIT SECTION
-    # / GOBACK / GO TO that ends the range.
-    section_ranges: dict[str, list[str]] = {
-        name: [p.paragraph_name for p in _section_range(section)]
-        for name, section in getattr(procedure, "_sections", {}).items()
-        if name
-    }
+    before_stop = _before_first_conditional_stop(
+        start, exact, layout.by_name, layout.members, loops_exact
+    )
+    return exact, statement_ids & before_stop
 
-    def members(target: str | None, thru: str | None) -> list[str] | None:
-        """Paragraph names one PERFORM of `target` [THRU `thru`] executes
-        directly, or None when the range can't be resolved."""
-        if not target:
-            return None
-        if thru:
-            names, problem = _expand_thru_range(ordered, target, thru, "")
-            return None if problem is not None else names
-        if target in section_ranges:
-            return list(section_ranges[target])
-        return [target] if target in by_name else None
 
-    # Edges out of every reachable paragraph: the top-level PERFORMs, and
-    # every other way it hands control to a paragraph.
-    straight: dict[str, list[str]] = {}
-    other: dict[str, set[str]] = {}
-    go_to: set[str] = set()
-    range_ends: set[str] = set()
+def _collect_edges(
+    layout: _Layout,
+    reachable: set[str],
+    neutralized_goto: frozenset[str],
+    loops_exact: bool,
+) -> _Edges | None:
+    """The edges out of every reachable paragraph, or None when a straight
+    PERFORM's range can't be resolved."""
+    edges = _Edges()
     for name in reachable:
-        paragraph = by_name.get(name)
+        paragraph = layout.by_name.get(name)
         if paragraph is None:
             continue
-        targets: list[str] = []
-        others: set[str] = set()
-        for statement in _unconditional(paragraph.statements, loops_exact):
-            if isinstance(statement, PerformStatement) and statement.target_paragraph:
-                names = members(statement.target_paragraph, statement.thru_paragraph)
-                if names is None:
-                    return None
-                if loops_exact or not _is_loop(statement):
-                    targets.extend(names)
-                else:
-                    others.update(names)
+        straight = _straight_performs(paragraph, layout, loops_exact)
+        if straight is None:
+            return None
+        targets, others = straight
         if not loops_exact:
-            # A PERFORM nested in an inline loop's body runs once per pass
-            # of the loop: whatever it reaches is not exact either.
-            for statement in _unconditional(paragraph.statements):
-                if isinstance(statement, PerformStatement) and _is_loop(statement):
-                    for inner in _walk(statement.inline_statements or []):
-                        if (
-                            isinstance(inner, PerformStatement)
-                            and inner.target_paragraph
-                        ):
-                            names = members(
-                                inner.target_paragraph, inner.thru_paragraph
-                            )
-                            others.update(names or [inner.target_paragraph])
-        for statement in _walk(paragraph.statements):
-            if isinstance(statement, PerformStatement) and statement.thru_paragraph:
-                range_ends.add(statement.thru_paragraph)
-            elif isinstance(statement, GoStatement):
-                found = _go_targets(statement, neutralized_goto, _go_statement_target)
-                go_to |= found
-                others |= found
-        for statement in _conditional_performs(paragraph.statements):
-            names = members(statement.target_paragraph, statement.thru_paragraph)
-            others.update(names or [statement.target_paragraph])
-        for statement in _find_sort_merge_statements(paragraph.statements):
-            for attr in ("input_procedure", "output_procedure"):
-                if getattr(statement, attr, None):
-                    others.add(getattr(statement, attr))
-        for statement in _find_xml_parse_statements(paragraph.statements):
-            if getattr(statement, "processing_procedure", None):
-                others.add(statement.processing_procedure)
-        straight[name] = targets
-        other[name] = others
+            others |= _loop_body_performs(paragraph, layout)
+        others |= _jump_edges(paragraph, neutralized_goto, edges)
+        others |= _procedure_handoffs(paragraph, layout)
+        edges.straight[name] = targets
+        edges.other[name] = others
+    return edges
 
-    # Whatever a non-straight edge reaches may run a different number of
-    # times. A GO TO target also falls through into the paragraphs after
-    # it -- unless it is the end of a PERFORM ... THRU range (the `GO TO
-    # nnnn-EXIT` idiom), where the range's own return stops it.
-    tainted: set[str] = set()
-    stack = [target for targets in other.values() for target in targets]
-    start = members(entry, None) or []
+
+def _straight_performs(
+    paragraph: Any, layout: _Layout, loops_exact: bool
+) -> tuple[list[str], set[str]] | None:
+    """(straight targets, looped targets) of the paragraph's unconditional
+    out-of-line PERFORMs, or None when one's range can't be resolved."""
+    targets: list[str] = []
+    others: set[str] = set()
+    for statement in _unconditional(paragraph.statements, loops_exact):
+        if isinstance(statement, PerformStatement) and statement.target_paragraph:
+            names = layout.members(statement.target_paragraph, statement.thru_paragraph)
+            if names is None:
+                return None
+            if loops_exact or not _is_loop(statement):
+                targets.extend(names)
+            else:
+                others.update(names)
+    return targets, others
+
+
+def _loop_body_performs(paragraph: Any, layout: _Layout) -> set[str]:
+    """A PERFORM nested in an inline loop's body runs once per pass
+    of the loop: whatever it reaches is not exact either."""
+    others: set[str] = set()
+    for statement in _unconditional(paragraph.statements):
+        if not (isinstance(statement, PerformStatement) and _is_loop(statement)):
+            continue
+        for inner in _walk(statement.inline_statements or []):
+            if isinstance(inner, PerformStatement) and inner.target_paragraph:
+                names = layout.members(inner.target_paragraph, inner.thru_paragraph)
+                others.update(names or [inner.target_paragraph])
+    return others
+
+
+def _jump_edges(
+    paragraph: Any, neutralized_goto: frozenset[str], edges: _Edges
+) -> set[str]:
+    """GO TO targets (also recorded in `edges.go_to`); records the ends of
+    PERFORM ... THRU ranges in `edges.range_ends`."""
+    from lucille.mock.analysis.refusal._reachability import _go_statement_target
+
+    others: set[str] = set()
+    for statement in _walk(paragraph.statements):
+        if isinstance(statement, PerformStatement) and statement.thru_paragraph:
+            edges.range_ends.add(statement.thru_paragraph)
+        elif isinstance(statement, GoStatement):
+            found = _go_targets(statement, neutralized_goto, _go_statement_target)
+            edges.go_to |= found
+            others |= found
+    return others
+
+
+def _procedure_handoffs(paragraph: Any, layout: _Layout) -> set[str]:
+    """Conditional PERFORM targets, SORT/MERGE procedures and XML PARSE
+    processing procedures."""
+    from lucille.mock.analysis.refusal._reachability import (
+        _find_sort_merge_statements,
+        _find_xml_parse_statements,
+    )
+
+    others: set[str] = set()
+    for statement in _conditional_performs(paragraph.statements):
+        names = layout.members(statement.target_paragraph, statement.thru_paragraph)
+        others.update(names or [statement.target_paragraph])
+    for statement in _find_sort_merge_statements(paragraph.statements):
+        for attr in ("input_procedure", "output_procedure"):
+            if getattr(statement, attr, None):
+                others.add(getattr(statement, attr))
+    for statement in _find_xml_parse_statements(paragraph.statements):
+        if getattr(statement, "processing_procedure", None):
+            others.add(statement.processing_procedure)
+    return others
+
+
+def _tainted_paragraphs(
+    program: Any,
+    layout: _Layout,
+    edges: _Edges,
+    start: list[str],
+    neutralized_goto: frozenset[str],
+    loops_exact: bool,
+) -> set[str]:
+    """Paragraphs that may run a different number of times than the entry.
+
+    Whatever a non-straight edge reaches may run a different number of
+    times. A GO TO target also falls through into the paragraphs after
+    it -- unless it is the end of a PERFORM ... THRU range (the `GO TO
+    nnnn-EXIT` idiom), where the range's own return stops it.
+    """
+    from lucille.mock.analysis.refusal._reachability import _reachable_paragraphs
+
+    stack = [target for targets in edges.other.values() for target in targets]
     if not loops_exact:
-        # Reached by two straight PERFORMs, a paragraph runs twice a pass --
-        # and so does one the entry's own section range falls into that a
-        # straight PERFORM also names.
-        seen: set[str] = set()
-        for targets in [start, *straight.values()]:
-            for target in targets:
-                if target in seen:
-                    stack.append(target)
-                seen.add(target)
-    for target in go_to - range_ends:
+        stack.extend(_reached_twice(start, edges.straight))
+    for target in edges.go_to - edges.range_ends:
         reached, _ = _reachable_paragraphs(
             program, target, neutralized_goto=neutralized_goto
         )
         stack.extend(reached)
+    tainted: set[str] = set()
     while stack:
         name = stack.pop()
         if name in tainted:
             continue
         tainted.add(name)
-        stack.extend(section_members.get(name, []))
-        stack.extend(straight.get(name, []))
-        stack.extend(other.get(name, set()))
+        stack.extend(layout.section_members.get(name, []))
+        stack.extend(edges.straight.get(name, []))
+        stack.extend(edges.other.get(name, set()))
+    return tainted
 
+
+def _reached_twice(start: list[str], straight: dict[str, list[str]]) -> list[str]:
+    """Reached by two straight PERFORMs, a paragraph runs twice a pass --
+    and so does one the entry's own section range falls into that a
+    straight PERFORM also names."""
+    twice: list[str] = []
+    seen: set[str] = set()
+    for targets in [start, *straight.values()]:
+        for target in targets:
+            if target in seen:
+                twice.append(target)
+            seen.add(target)
+    return twice
+
+
+def _exact_paragraphs(
+    start: list[str], straight: dict[str, list[str]], tainted: set[str]
+) -> set[str]:
+    """Paragraphs reached from the entry by straight edges alone."""
     exact: set[str] = set()
     stack = [name for name in start if name not in tainted]
     while stack:
@@ -265,16 +379,7 @@ def exact_count_scope(
             continue
         exact.add(name)
         stack.extend(t for t in straight.get(name, []) if t not in tainted)
-    statement_ids = {
-        id(statement)
-        for name in exact
-        if name in by_name
-        for statement in _unconditional(by_name[name].statements, loops_exact)
-    }
-    before_stop = _before_first_conditional_stop(
-        start, exact, by_name, members, loops_exact
-    )
-    return exact, statement_ids & before_stop
+    return exact
 
 
 def _before_first_conditional_stop(
