@@ -208,17 +208,7 @@ class ProcedureDivisionParser(BaseDivisionParser):
         Returns:
             Dictionary containing parsed paragraphs, sections, and statements
         """
-        procedures: dict[str, Any] = {}
-        paragraphs: list[dict[str, Any]] = []
-        sections: dict[str, Any] = {}
-        # Track ordered list of section names for AST creation
-        section_order: list[str] = []
-        # Track the current section so paragraphs are associated correctly
-        current_section: dict[str, Any] | None = None
-        # True between ``DECLARATIVES.`` and ``END DECLARATIVES.``: every
-        # section opened in that span is a declarative (USE) procedure the
-        # runtime invokes, not one the program's own control flow reaches.
-        in_declaratives = False
+        state = _ProcedureState()
 
         # H9 paragraph-boundary disambiguation: computed once per division
         # parse and threaded to statement parsers via ParseContext.
@@ -226,15 +216,6 @@ class ProcedureDivisionParser(BaseDivisionParser):
         self._condition_names = self._collect_condition_names()
         self._known_file_names = self._collect_known_file_names()
         self._retype_declared_keywords(token_stream)
-
-        # Helper: get the paragraph list that new paragraphs should be added to.
-        # If we're inside a section, add to that section's paragraphs; otherwise
-        # add to the top-level paragraphs list.
-        def _active_paragraphs() -> list[dict[str, Any]]:
-            if current_section is not None:
-                paras: list[dict[str, Any]] = current_section["paragraphs"]
-                return paras
-            return paragraphs
 
         # Skip initial whitespace and comments
         skip_whitespace(token_stream)
@@ -246,15 +227,12 @@ class ProcedureDivisionParser(BaseDivisionParser):
             skip_statement_separators(token_stream)
 
             token = token_stream.peek(0)
-            if not token:
-                break
-
             # The EOF sentinel token has an empty value, which isn't in the
             # keyword-exclusion tuple below, so without this check it falls
             # through to the "unknown token -> paragraph name" branch and
             # manufactures a spurious empty-named, zero-statement trailing
             # paragraph on every program.
-            if token.type == TokenType.EOF:
+            if not token or token.type == TokenType.EOF:
                 break
 
             # A bare period ends a sentence, exactly as in
@@ -274,132 +252,17 @@ class ProcedureDivisionParser(BaseDivisionParser):
                 # ``ID DIVISION`` opening a contained program (CORPUS-C9).
                 token_value = "IDENTIFICATION"
 
-            # Check for next division start or END PROGRAM/DIVISION
-            # Handle both bare keywords and composite tokens (e.g. "DATA DIVISION")
-            _stop_div = ("IDENTIFICATION", "ENVIRONMENT", "DATA")
-            if token_value in _stop_div:
+            if self._ends_procedure_unit(token_stream, token_value):
                 break
-            if any(token_value == f"{kw} DIVISION" for kw in _stop_div):
-                break
-
-            # ``DECLARATIVES.`` opens the declaratives span; the marker is
-            # not a paragraph (previously it produced one named
-            # DECLARATIVES, and ``END DECLARATIVES.`` a second one).
-            if token_value == "DECLARATIVES" and self._next_is_period(token_stream):
-                token_stream.consume()  # DECLARATIVES
-                token_stream.consume()  # .
-                in_declaratives = True
-                current_section = None
+            if self._take_declaratives_marker(token_stream, token_value, state):
                 continue
-
-            # Check for END PROGRAM / END DIVISION (unit ends), END
-            # DECLARATIVES (span ends), and the object-oriented unit ends
-            # END METHOD / END FACTORY / END OBJECT / END CLASS.
-            if token_value == "END":
-                # The second word may start the next line (``END`` alone on
-                # a line): a bare peek(1) saw the NEWLINE, so END
-                # DECLARATIVES never closed the span.
-                next_token, _ = peek_past_noise(token_stream, 1)
-                next_value = (
-                    next_token.value.upper() if next_token and next_token.value else ""
-                )
-                if next_value in ("PROGRAM", "FUNCTION", "DIVISION"):
-                    break
-                if next_value in _OO_UNIT_END_WORDS:
-                    break
-                if next_value == "DECLARATIVES":
-                    token_stream.consume()  # END
-                    skip_whitespace(token_stream)
-                    token_stream.consume()  # DECLARATIVES
-                    if self._next_is_period(token_stream, offset=0):
-                        token_stream.consume()  # .
-                    in_declaratives = False
-                    current_section = None
-                    continue
-
-            # A METHOD-ID / CLASS-ID header ends the (usually empty)
-            # PROCEDURE DIVISION of a FACTORY / OBJECT paragraph and starts
-            # the next unit; the program-level parser takes over from here.
-            if token_value in ("METHOD-ID", "CLASS-ID"):
-                break
-            # A FUNCTION-ID with no IDENTIFICATION DIVISION header in front
-            # starts the next unit the same way.
-            if token_value == "FUNCTION-ID":
-                break
-            # So does a header-less PROGRAM-ID (a nested or stacked program
-            # with no IDENTIFICATION DIVISION header): reading it as a
-            # paragraph swallowed that program's divisions into this one.
-            if token_value == "PROGRAM-ID":
-                break
-
             # Skip stray control markers so following statements can be recovered.
             if token_value in ("ELSE", "WHEN", "END-IF", "END-PERFORM", "END-EVALUATE"):
                 token_stream.consume()
                 continue
 
-            # Check for SECTION keyword
             if self._is_section_marker(token_stream):
-                section_name = token_value  # Normalize to uppercase (like paragraphs)
-                section_location = (
-                    token.location
-                    if hasattr(token, "location")
-                    else SourceLocation(0, 0)
-                )
-                token_stream.consume()  # consume section name
-
-                # Skip to SECTION keyword
-                _ps = token_stream.peek(0)
-                while (
-                    not token_stream.is_empty()
-                    and _ps
-                    and _ps.value
-                    and _ps.value.upper() != "SECTION"
-                ):
-                    token_stream.consume()
-                    _ps = token_stream.peek(0)
-
-                if not token_stream.is_empty():
-                    token_stream.consume()  # consume SECTION
-
-                # ``S1 SECTION 50.``: a COBOL-85 segment-number (priority).
-                # It was left in the stream and became a paragraph named
-                # ``50`` (NIST SG101A).
-                _seg = token_stream.peek(0)
-                if (
-                    _seg is not None
-                    and _seg.type in (TokenType.LEVEL_NUMBER, TokenType.NUMERIC_LITERAL)
-                    and (_seg.value or "").isdigit()
-                    and self._next_is_period(token_stream, offset=1)
-                ):
-                    token_stream.consume()
-
-                _pp = token_stream.peek(0)
-                if not token_stream.is_empty() and _pp and _pp.value == ".":
-                    token_stream.consume()  # consume period
-
-                if section_name in sections:
-                    # Invalid COBOL, but the second header used to replace
-                    # the first section silently, losing its statements.
-                    # Keep both bodies under the one name and say so.
-                    current_section = sections[section_name]
-                    self._warn_duplicate_section(
-                        section_name, current_section["location"], section_location
-                    )
-                    current_section.setdefault("duplicate_lines", []).append(
-                        getattr(section_location, "line", None)
-                    )
-                    continue
-                section_dict = {
-                    "type": "section",
-                    "name": section_name,
-                    "location": section_location,
-                    "paragraphs": [],
-                    "declarative": in_declaratives,
-                }
-                section_order.append(section_name)
-                sections[section_name] = section_dict
-                current_section = section_dict
-
+                self._open_section(token_stream, token, token_value, state)
             elif (
                 self._is_statement_keyword(token_value)
                 or token.type in STATEMENT_TOKEN_TYPES
@@ -407,115 +270,207 @@ class ProcedureDivisionParser(BaseDivisionParser):
                 # This is a statement keyword without an explicit paragraph
                 # (by value, or by token type: the legacy verbs EXAMINE,
                 # NOTE, ... are only typed, see ``STATEMENT_KEYWORDS``)
-                active = _active_paragraphs()
-                # Create implicit paragraph if needed (only if no paragraphs or last is named)
-                if not active or not active[-1].get("_is_implicit_paragraph"):
-                    # Create new implicit paragraph
-                    para_dict = {
-                        "type": "paragraph",
-                        "name": "",  # Implicit paragraph has empty name
-                        "location": (
-                            token.location
-                            if hasattr(token, "location")
-                            else SourceLocation(0, 0)
-                        ),
-                        "statements": [],
-                        "_is_implicit_paragraph": True,
-                    }
-                    active.append(para_dict)
-
-                # Try to parse the statement
-                parser = self._statement_registry.find_parser(token_stream)
-                if parser:
-                    logger.debug(
-                        "Dispatch %s -> %s",
-                        token.value,
-                        type(parser).__name__,
-                    )
-                    self._attach_context(token_stream)
-                    mark_top_level_statement(token_stream)
-                    try:
-                        statement = parser.parse(token_stream)
-                        active[-1]["statements"].append(
-                            {
-                                "type": "statement",
-                                "node_type": type(statement).__name__,
-                                "statement": statement,
-                            }
-                        )
-                    except ParseError as e:
-                        self._handle_statement_error(e, token, token_stream)
-                    except Exception as e:
-                        self._handle_statement_error(
-                            self._wrap_unexpected(e, token), token, token_stream
-                        )
-                else:
-                    # No parser found, skip the statement — but tell the
-                    # caller about it so the drop is not silent.
-                    logger.debug(
-                        "No statement parser matched %s=%r; skipping",
-                        token.type.name,
-                        token.value,
-                    )
-                    self._warn_unsupported_statement(token)
-                    self._skip_to_next_statement(token_stream)
-
-            elif token_value not in (
-                "SECTION",
-                "IDENTIFICATION",
-                "ENVIRONMENT",
-                "DATA",
-                "END",
-                "PROGRAM",
-                "DIVISION",
-            ):
+                self._parse_loose_statement(token_stream, token, state)
+            elif token_value not in _NOT_PARAGRAPH_NAMES:
                 if self._drop_leftover_word(token_stream):
                     continue
-                # Treat as paragraph name (only if not a keyword)
-                para_name = token_value
-                para_location = (
-                    token.location
-                    if hasattr(token, "location")
-                    else SourceLocation(0, 0)
-                )
-                token_stream.consume()  # consume paragraph name
-
-                # Skip period after paragraph name if present
-                _pn = token_stream.peek(0)
-                if not token_stream.is_empty() and _pn and _pn.value == ".":
-                    token_stream.consume()
-
-                # Parse statements in paragraph until next paragraph/section or EOF
-                statements = self._parse_paragraph_statements(token_stream)
-
-                para_dict = {
-                    "type": "paragraph",
-                    "name": para_name,
-                    "location": para_location,
-                    "statements": statements,
-                    "_is_implicit_paragraph": False,
-                }
-                _active_paragraphs().append(para_dict)
+                self._parse_named_paragraph(token_stream, token, token_value, state)
             else:
                 token_stream.consume()
 
-        # Clean up: remove empty implicit paragraphs from top-level and sections
-        def _clean_implicit(para_list: list[dict[str, Any]]) -> None:
-            while (
-                para_list
-                and para_list[-1].get("_is_implicit_paragraph")
-                and not para_list[-1].get("statements")
-            ):
-                para_list.pop()
+        return state.result()
 
-        _clean_implicit(paragraphs)
-        for sec in sections.values():
-            _clean_implicit(sec["paragraphs"])
+    def _ends_procedure_unit(
+        self, token_stream: ITokenStream, token_value: str
+    ) -> bool:
+        """True when *token_value* ends this PROCEDURE DIVISION's unit."""
+        # Check for next division start or END PROGRAM/DIVISION
+        # Handle both bare keywords and composite tokens (e.g. "DATA DIVISION")
+        if token_value in _STOP_DIVISIONS or token_value in _STOP_DIVISION_HEADERS:
+            return True
+        # A METHOD-ID / CLASS-ID header ends the (usually empty)
+        # PROCEDURE DIVISION of a FACTORY / OBJECT paragraph and starts
+        # the next unit; the program-level parser takes over from here.
+        # A FUNCTION-ID with no IDENTIFICATION DIVISION header in front
+        # starts the next unit the same way. So does a header-less
+        # PROGRAM-ID (a nested or stacked program with no IDENTIFICATION
+        # DIVISION header): reading it as a paragraph swallowed that
+        # program's divisions into this one.
+        if token_value in ("METHOD-ID", "CLASS-ID", "FUNCTION-ID", "PROGRAM-ID"):
+            return True
+        # END PROGRAM / END DIVISION (unit ends) and the object-oriented
+        # unit ends END METHOD / END FACTORY / END OBJECT / END CLASS.
+        if token_value != "END":
+            return False
+        next_value = _word_after(token_stream)
+        return next_value in ("PROGRAM", "FUNCTION", "DIVISION") or (
+            next_value in _OO_UNIT_END_WORDS
+        )
 
-        procedures["paragraphs"] = paragraphs
-        procedures["sections"] = sections
-        procedures["section_order"] = section_order
-        return procedures
+    def _take_declaratives_marker(
+        self, token_stream: ITokenStream, token_value: str, state: "_ProcedureState"
+    ) -> bool:
+        """Consume ``DECLARATIVES.`` or ``END DECLARATIVES.`` at the cursor."""
+        # ``DECLARATIVES.`` opens the declaratives span; the marker is
+        # not a paragraph (previously it produced one named
+        # DECLARATIVES, and ``END DECLARATIVES.`` a second one).
+        if token_value == "DECLARATIVES" and self._next_is_period(token_stream):
+            token_stream.consume()  # DECLARATIVES
+            token_stream.consume()  # .
+            state.in_declaratives = True
+            state.current_section = None
+            return True
+        if token_value == "END" and _word_after(token_stream) == "DECLARATIVES":
+            token_stream.consume()  # END
+            skip_whitespace(token_stream)
+            token_stream.consume()  # DECLARATIVES
+            if self._next_is_period(token_stream, offset=0):
+                token_stream.consume()  # .
+            state.in_declaratives = False
+            state.current_section = None
+            return True
+        return False
+
+    def _open_section(
+        self,
+        token_stream: ITokenStream,
+        token: Any,
+        section_name: str,
+        state: "_ProcedureState",
+    ) -> None:
+        """Consume a ``name SECTION [segment] .`` header and make it current."""
+        section_location = _location_of(token)
+        token_stream.consume()  # consume section name
+
+        # Skip to SECTION keyword
+        _ps = token_stream.peek(0)
+        while (
+            not token_stream.is_empty()
+            and _ps
+            and _ps.value
+            and _ps.value.upper() != "SECTION"
+        ):
+            token_stream.consume()
+            _ps = token_stream.peek(0)
+
+        if not token_stream.is_empty():
+            token_stream.consume()  # consume SECTION
+
+        # ``S1 SECTION 50.``: a COBOL-85 segment-number (priority).
+        # It was left in the stream and became a paragraph named
+        # ``50`` (NIST SG101A).
+        _seg = token_stream.peek(0)
+        if (
+            _seg is not None
+            and _seg.type in (TokenType.LEVEL_NUMBER, TokenType.NUMERIC_LITERAL)
+            and (_seg.value or "").isdigit()
+            and self._next_is_period(token_stream, offset=1)
+        ):
+            token_stream.consume()
+
+        _pp = token_stream.peek(0)
+        if not token_stream.is_empty() and _pp and _pp.value == ".":
+            token_stream.consume()  # consume period
+
+        if section_name in state.sections:
+            # Invalid COBOL, but the second header used to replace
+            # the first section silently, losing its statements.
+            # Keep both bodies under the one name and say so.
+            current_section = state.sections[section_name]
+            state.current_section = current_section
+            self._warn_duplicate_section(
+                section_name, current_section["location"], section_location
+            )
+            current_section.setdefault("duplicate_lines", []).append(
+                getattr(section_location, "line", None)
+            )
+            return
+        section_dict = {
+            "type": "section",
+            "name": section_name,
+            "location": section_location,
+            "paragraphs": [],
+            "declarative": state.in_declaratives,
+        }
+        state.section_order.append(section_name)
+        state.sections[section_name] = section_dict
+        state.current_section = section_dict
+
+    def _parse_loose_statement(
+        self, token_stream: ITokenStream, token: Any, state: "_ProcedureState"
+    ) -> None:
+        """Parse one statement that has no paragraph header of its own."""
+        active = state.active_paragraphs()
+        # Create implicit paragraph if needed (only if no paragraphs or last is named)
+        if not active or not active[-1].get("_is_implicit_paragraph"):
+            active.append(
+                {
+                    "type": "paragraph",
+                    "name": "",  # Implicit paragraph has empty name
+                    "location": _location_of(token),
+                    "statements": [],
+                    "_is_implicit_paragraph": True,
+                }
+            )
+
+        parser = self._statement_registry.find_parser(token_stream)
+        if not parser:
+            # No parser found, skip the statement — but tell the
+            # caller about it so the drop is not silent.
+            logger.debug(
+                "No statement parser matched %s=%r; skipping",
+                token.type.name,
+                token.value,
+            )
+            self._warn_unsupported_statement(token)
+            self._skip_to_next_statement(token_stream)
+            return
+        logger.debug("Dispatch %s -> %s", token.value, type(parser).__name__)
+        self._attach_context(token_stream)
+        mark_top_level_statement(token_stream)
+        try:
+            statement = parser.parse(token_stream)
+            active[-1]["statements"].append(
+                {
+                    "type": "statement",
+                    "node_type": type(statement).__name__,
+                    "statement": statement,
+                }
+            )
+        except ParseError as e:
+            self._handle_statement_error(e, token, token_stream)
+        except Exception as e:
+            self._handle_statement_error(
+                self._wrap_unexpected(e, token), token, token_stream
+            )
+
+    def _parse_named_paragraph(
+        self,
+        token_stream: ITokenStream,
+        token: Any,
+        para_name: str,
+        state: "_ProcedureState",
+    ) -> None:
+        """Parse a paragraph header and the statements up to the next one."""
+        para_location = _location_of(token)
+        token_stream.consume()  # consume paragraph name
+
+        # Skip period after paragraph name if present
+        _pn = token_stream.peek(0)
+        if not token_stream.is_empty() and _pn and _pn.value == ".":
+            token_stream.consume()
+
+        # Parse statements in paragraph until next paragraph/section or EOF
+        statements = self._parse_paragraph_statements(token_stream)
+        state.active_paragraphs().append(
+            {
+                "type": "paragraph",
+                "name": para_name,
+                "location": para_location,
+                "statements": statements,
+                "_is_implicit_paragraph": False,
+            }
+        )
 
     def _parse_paragraph_statements(
         self, token_stream: ITokenStream
@@ -838,3 +793,77 @@ class ProcedureDivisionParser(BaseDivisionParser):
         )
 
         return division_node
+
+
+#: Division words that end the PROCEDURE DIVISION, bare or as a composite
+#: ``"DATA DIVISION"`` token.
+_STOP_DIVISIONS = ("IDENTIFICATION", "ENVIRONMENT", "DATA")
+_STOP_DIVISION_HEADERS = tuple(f"{kw} DIVISION" for kw in _STOP_DIVISIONS)
+
+#: Words never taken as a paragraph name.
+_NOT_PARAGRAPH_NAMES = (
+    "SECTION",
+    "IDENTIFICATION",
+    "ENVIRONMENT",
+    "DATA",
+    "END",
+    "PROGRAM",
+    "DIVISION",
+)
+
+
+def _location_of(token: Any) -> Any:
+    return token.location if hasattr(token, "location") else SourceLocation(0, 0)
+
+
+def _word_after(token_stream: ITokenStream) -> str:
+    """The upper-cased word after the cursor's token.
+
+    The second word may start the next line (``END`` alone on a line): a
+    bare peek(1) saw the NEWLINE, so END DECLARATIVES never closed the span.
+    """
+    next_token, _ = peek_past_noise(token_stream, 1)
+    return next_token.value.upper() if next_token and next_token.value else ""
+
+
+def _clean_implicit(para_list: list[dict[str, Any]]) -> None:
+    """Remove trailing empty implicit paragraphs."""
+    while (
+        para_list
+        and para_list[-1].get("_is_implicit_paragraph")
+        and not para_list[-1].get("statements")
+    ):
+        para_list.pop()
+
+
+@dataclasses.dataclass
+class _ProcedureState:
+    """What ``parse_division`` keeps while it reads one PROCEDURE DIVISION."""
+
+    paragraphs: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    sections: dict[str, Any] = dataclasses.field(default_factory=dict)
+    #: Ordered list of section names for AST creation.
+    section_order: list[str] = dataclasses.field(default_factory=list)
+    #: The current section, so paragraphs are associated correctly.
+    current_section: dict[str, Any] | None = None
+    #: True between ``DECLARATIVES.`` and ``END DECLARATIVES.``: every
+    #: section opened in that span is a declarative (USE) procedure the
+    #: runtime invokes, not one the program's own control flow reaches.
+    in_declaratives: bool = False
+
+    def active_paragraphs(self) -> list[dict[str, Any]]:
+        """The paragraph list new paragraphs go to: the section's, or the top's."""
+        if self.current_section is not None:
+            paras: list[dict[str, Any]] = self.current_section["paragraphs"]
+            return paras
+        return self.paragraphs
+
+    def result(self) -> dict[str, Any]:
+        _clean_implicit(self.paragraphs)
+        for sec in self.sections.values():
+            _clean_implicit(sec["paragraphs"])
+        return {
+            "paragraphs": self.paragraphs,
+            "sections": self.sections,
+            "section_order": self.section_order,
+        }

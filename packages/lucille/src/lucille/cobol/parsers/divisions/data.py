@@ -19,6 +19,7 @@ delegated to focused collaborators:
 """
 
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.cobol.frontend.interfaces import ITokenStream
@@ -397,231 +398,211 @@ class DataDivisionParser(BaseDivisionParser):
         # parent division's location).
         section_token = token_stream.peek(0)
         section_location = section_token.location if section_token else None
-
-        # Consume section keyword
-        token_stream.consume()
-
-        # Consume 'SECTION' keyword if present
-        _dt = token_stream.peek()
-        if _dt and _dt.value and _dt.value.upper() == "SECTION":
-            token_stream.consume()
-
-        # Consume period if present
-        _dp = token_stream.peek()
-        if _dp and _dp.type == TokenType.PERIOD:
-            token_stream.consume()
+        self._consume_section_header(token_stream)
 
         # Parse data items until we reach next section or division
-        data_items: list[ConditionNameItem | RenamesItem | CobolDataItem] = []
-        exec_sql_items: list[ExecSQLStatement] = []
-        paren_depth = 0  # Track nesting depth of parentheses
-        current_fd_name: str | None = None  # FD/SD file name for FILE SECTION items
-        # FD/SD clauses (BLOCK CONTAINS, RECORD, LABEL, etc.) for the file the
-        # current 01-level records belong to. Captured rather than discarded so
-        # the record layout's physical attributes survive into the AST.
-        current_fd_clauses: dict[str, Any] = {}
-        # Whether the current record's file description used "FD" or "SD" --
-        # an SD (sort/merge work file) is not a real file a program OPENs, and
-        # downstream tooling (e.g. a boundary inventory) needs to tell the two
-        # apart rather than treating every FILE SECTION entry as an FD.
-        current_fd_record_type: str | None = None
-        # REPORT SECTION: the RD every following report group belongs to,
-        # and its captured clauses (PAGE LIMIT, CONTROLS, ...).
-        current_rd_name: str | None = None
-        current_rd_clauses: dict[str, Any] = {}
-        report_group = section_name == "REPORT"
-        # FILE SECTION: report name (upper) -> the FD whose ``REPORT IS``
-        # names it. A report file has no record description, so this is the
-        # only place the link survives into the AST (section metadata
-        # ``report_files``).
-        report_files: dict[str, str] = {}
-
+        state = _SectionState(section_name)
         while not token_stream.is_empty():
             token = token_stream.peek()
             # A non-empty stream always has a token at the cursor.
             if not token:  # pragma: no cover
                 break
-
-            tok_type = token.type
-            tok_value = token.value
-
-            # Check if we've reached next section/division (by token type, not just value check)
-            if tok_type in _DIVISION_TOKEN_TYPES:
+            # Check if we've reached next section/division (by token type, not
+            # just value check)
+            if token.type in _DIVISION_TOKEN_TYPES:
                 break
-
             # Cheap parenthesis tracking before any keyword work.
-            if tok_value == "(":
-                paren_depth += 1
+            if token.value in ("(", ")"):
+                state.paren_depth += 1 if token.value == "(" else -1
                 token_stream.consume()
                 continue
-            if tok_value == ")":
-                paren_depth -= 1
-                token_stream.consume()
-                continue
-
-            # Compute upper-cased value once per iteration -- the next two
-            # checks each need it (and several deeper branches also do).
-            value_upper = tok_value.upper() if tok_value else ""
-
-            # Stop when we encounter the next section header or division header.
-            if value_upper in _SECTION_BREAK_HEADERS or value_upper in (
-                _UNSUPPORTED_SECTION_HEADERS
-            ):
-                next_token = token_stream.peek(1)
-                if (
-                    next_token
-                    and next_token.value
-                    and next_token.value.upper() == "SECTION"
-                ):
-                    break
-
-            # Also check for section keywords that appear as identifiers
-            if value_upper in _SECTION_KEYWORDS and tok_type != TokenType.IDENTIFIER:
-                # A division word ends the section only at a real division
-                # header. A stray one (``DATA`` from a line of prose) used to
-                # end it here, and parse_division then skipped every entry up
-                # to the next header without a word.
-                if value_upper in DIVISION_KEYWORDS and not at_division_boundary(
-                    token_stream
-                ):
-                    self._warn(
-                        f"Unexpected word '{tok_value}'{_at_line(token)} in "
-                        f"{section_name} SECTION skipped"
-                    )
-                    token_stream.consume()
-                    continue
-                break
-
-            # A division header split across source lines ("PROCEDURE" at the
-            # end of one line, "DIVISION." on the next) reaches this scanner
-            # as plain IDENTIFIER tokens — stop without consuming it.
-            if value_upper in ("IDENTIFICATION", "ENVIRONMENT", "PROCEDURE"):
-                if at_division_boundary(token_stream):
-                    break
-            if _at_unit_boundary(token_stream, value_upper):
-                break
-
-            # In FILE SECTION, detect FD/SD declarations to build record-to-file mapping
-            if (
-                section_name == "FILE"
-                and paren_depth == 0
-                and (
-                    tok_type in (TokenType.FD, TokenType.SD)
-                    or (
-                        tok_type == TokenType.IDENTIFIER and value_upper in ("FD", "SD")
-                    )
-                )
-            ):
-                current_fd_record_type = "SD" if value_upper == "SD" else "FD"
-                token_stream.consume()  # consume FD/SD
-                # The file name may start the next line (``FD`` alone on a
-                # line); a bare peek saw the NEWLINE and lost the name.
-                skip_whitespace(token_stream)
-                fd_name_tok = token_stream.peek()
-                if fd_name_tok and fd_name_tok.type == TokenType.IDENTIFIER:
-                    current_fd_name = fd_name_tok.value
-                    token_stream.consume()  # consume file name
-                # Capture the FD/SD clauses (instead of discarding them) so the
-                # file's physical layout (block/record sizes, recording mode,
-                # labels, code set, EXTERNAL/GLOBAL) is preserved in the AST.
-                current_fd_clauses = self._parse_fd_clauses(token_stream)
-                if current_fd_name is not None:
-                    for report in current_fd_clauses.get("report_names", []):
-                        report_files[report.upper()] = current_fd_name
-                continue
-
-            # In REPORT SECTION, an RD entry introduces the report the
-            # following 01-level report groups describe.
-            if (
-                report_group
-                and paren_depth == 0
-                and tok_type == TokenType.IDENTIFIER
-                and value_upper == "RD"
-            ):
-                token_stream.consume()  # RD
-                skip_whitespace(token_stream)
-                rd_name_tok = token_stream.peek()
-                if rd_name_tok and rd_name_tok.type == TokenType.IDENTIFIER:
-                    current_rd_name = rd_name_tok.value
-                    token_stream.consume()
-                current_rd_clauses = self._rd_parser.parse_rd_clauses(token_stream)
-                continue
-
-            # Parse EXEC SQL blocks that appear in the data division
-            # (e.g. DCLGEN-generated DECLARE TABLE or INCLUDE SQLCA)
-            is_exec = tok_type == TokenType.EXEC or (
-                tok_type == TokenType.IDENTIFIER and value_upper == "EXEC"
+            # Compute upper-cased value once per iteration.
+            value_upper = token.value.upper() if token.value else ""
+            boundary = self._section_boundary(
+                token_stream, token, value_upper, section_name
             )
-            if is_exec and paren_depth == 0:
-                next_tok, _ = peek_past_noise(token_stream, 1)
-                if exec_sql_interface(next_tok) is not None:
-                    sql_stmt = self._parse_exec_sql_in_data(token_stream)
-                    if sql_stmt is not None:
-                        exec_sql_items.append(sql_stmt)
-                    continue
-
-            # Try to parse a data item (should start with level number, but not inside parentheses)
-            if tok_type == TokenType.LEVEL_NUMBER and paren_depth == 0:
-                try:
-                    lvl = int(tok_value)
-                except (ValueError, TypeError):
-                    lvl = -1
-
-                if lvl == 88:
-                    cond_item = self._parse_condition_name_item(token_stream)
-                    if cond_item:
-                        data_items.append(cond_item)
-                elif lvl == 66:
-                    renames_item = self._parse_renames_item(token_stream)
-                    if renames_item:
-                        data_items.append(renames_item)
-                else:
-                    data_item = self._parse_data_item(
-                        token_stream, report_group=report_group
-                    )
-                    if data_item:
-                        if report_group and data_item.level == 1:
-                            if current_rd_name is not None:
-                                data_item.set_metadata(
-                                    "rd_report_name", current_rd_name
-                                )
-                            data_item.set_metadata(
-                                "rd_clauses", dict(current_rd_clauses)
-                            )
-                        # Tag 01-level FILE SECTION records with their parent FD name
-                        if (
-                            section_name == "FILE"
-                            and data_item.level == 1
-                            and current_fd_name is not None
-                        ):
-                            data_item.set_metadata("fd_file_name", current_fd_name)
-                            if current_fd_clauses:
-                                data_item.set_metadata(
-                                    "fd_clauses", dict(current_fd_clauses)
-                                )
-                            if current_fd_record_type is not None:
-                                data_item.set_metadata(
-                                    "fd_record_type", current_fd_record_type
-                                )
-                        data_items.append(data_item)
-            else:
+            if boundary == "end":
+                break
+            if boundary == "skip":
+                token_stream.consume()
+                continue
+            if not self._take_section_entry(token_stream, token, value_upper, state):
                 # Skip unexpected tokens
                 token_stream.consume()
 
         # Build hierarchical structure based on level numbers
-        hierarchical_items = self._build_data_hierarchy(data_items)
+        hierarchical_items = self._build_data_hierarchy(state.data_items)
 
         result: dict[str, Any] = {
             "type": section_name.lower().replace("-", "_"),
             "data_items": hierarchical_items,
-            "exec_sql_items": exec_sql_items,
+            "exec_sql_items": state.exec_sql_items,
         }
-        if report_files:
-            result["report_files"] = report_files
+        if state.report_files:
+            result["report_files"] = state.report_files
         # Callers dispatch on the token at the cursor, so it has a location.
         if section_location is not None:  # pragma: no branch
             result["location"] = section_location
         return result
+
+    @staticmethod
+    def _consume_section_header(token_stream: ITokenStream) -> None:
+        """Consume ``name [SECTION] [.]`` at the cursor."""
+        token_stream.consume()
+        _dt = token_stream.peek()
+        if _dt and _dt.value and _dt.value.upper() == "SECTION":
+            token_stream.consume()
+        _dp = token_stream.peek()
+        if _dp and _dp.type == TokenType.PERIOD:
+            token_stream.consume()
+
+    def _section_boundary(
+        self,
+        token_stream: ITokenStream,
+        token: Any,
+        value_upper: str,
+        section_name: str,
+    ) -> str | None:
+        """``"end"`` when *token* ends the section, ``"skip"`` for a stray word.
+
+        None when the token belongs to the section.
+        """
+        # Stop when we encounter the next section header or division header.
+        if (
+            value_upper in _SECTION_BREAK_HEADERS
+            or value_upper in _UNSUPPORTED_SECTION_HEADERS
+        ) and self._next_is_section_keyword(token_stream):
+            return "end"
+
+        # Also check for section keywords that appear as identifiers
+        if value_upper in _SECTION_KEYWORDS and token.type != TokenType.IDENTIFIER:
+            # A division word ends the section only at a real division
+            # header. A stray one (``DATA`` from a line of prose) used to
+            # end it here, and parse_division then skipped every entry up
+            # to the next header without a word.
+            if value_upper in DIVISION_KEYWORDS and not at_division_boundary(
+                token_stream
+            ):
+                self._warn(
+                    f"Unexpected word '{token.value}'{_at_line(token)} in "
+                    f"{section_name} SECTION skipped"
+                )
+                return "skip"
+            return "end"
+
+        # A division header split across source lines ("PROCEDURE" at the
+        # end of one line, "DIVISION." on the next) reaches this scanner
+        # as plain IDENTIFIER tokens — stop without consuming it.
+        if value_upper in (
+            "IDENTIFICATION",
+            "ENVIRONMENT",
+            "PROCEDURE",
+        ) and at_division_boundary(token_stream):
+            return "end"
+        if _at_unit_boundary(token_stream, value_upper):
+            return "end"
+        return None
+
+    def _take_section_entry(
+        self,
+        token_stream: ITokenStream,
+        token: Any,
+        value_upper: str,
+        state: "_SectionState",
+    ) -> bool:
+        """Parse the FD, SD, RD, EXEC SQL or data item at the cursor.
+
+        False when the token starts none of them (or sits inside parentheses).
+        """
+        if state.paren_depth != 0:
+            return False
+        tok_type = token.type
+        # In FILE SECTION, detect FD/SD declarations to build record-to-file mapping
+        if state.section_name == "FILE" and (
+            tok_type in (TokenType.FD, TokenType.SD)
+            or (tok_type == TokenType.IDENTIFIER and value_upper in ("FD", "SD"))
+        ):
+            self._take_file_description(token_stream, value_upper, state)
+            return True
+        # In REPORT SECTION, an RD entry introduces the report the
+        # following 01-level report groups describe.
+        if (
+            state.report_group
+            and tok_type == TokenType.IDENTIFIER
+            and value_upper == "RD"
+        ):
+            self._take_report_description(token_stream, state)
+            return True
+        # Parse EXEC SQL blocks that appear in the data division
+        # (e.g. DCLGEN-generated DECLARE TABLE or INCLUDE SQLCA)
+        if tok_type == TokenType.EXEC or (
+            tok_type == TokenType.IDENTIFIER and value_upper == "EXEC"
+        ):
+            next_tok, _ = peek_past_noise(token_stream, 1)
+            if exec_sql_interface(next_tok) is not None:
+                sql_stmt = self._parse_exec_sql_in_data(token_stream)
+                if sql_stmt is not None:
+                    state.exec_sql_items.append(sql_stmt)
+                return True
+            return False
+        # A data item starts with a level number.
+        if tok_type == TokenType.LEVEL_NUMBER:
+            self._take_level_entry(token_stream, token.value, state)
+            return True
+        return False
+
+    def _take_file_description(
+        self, token_stream: ITokenStream, value_upper: str, state: "_SectionState"
+    ) -> None:
+        """Consume an FD/SD entry and make it the file of the records after it."""
+        state.fd_record_type = "SD" if value_upper == "SD" else "FD"
+        token_stream.consume()  # consume FD/SD
+        # The file name may start the next line (``FD`` alone on a
+        # line); a bare peek saw the NEWLINE and lost the name.
+        skip_whitespace(token_stream)
+        fd_name_tok = token_stream.peek()
+        if fd_name_tok and fd_name_tok.type == TokenType.IDENTIFIER:
+            state.fd_name = fd_name_tok.value
+            token_stream.consume()  # consume file name
+        # Capture the FD/SD clauses (instead of discarding them) so the
+        # file's physical layout (block/record sizes, recording mode,
+        # labels, code set, EXTERNAL/GLOBAL) is preserved in the AST.
+        state.fd_clauses = self._parse_fd_clauses(token_stream)
+        if state.fd_name is not None:
+            for report in state.fd_clauses.get("report_names", []):
+                state.report_files[report.upper()] = state.fd_name
+
+    def _take_report_description(
+        self, token_stream: ITokenStream, state: "_SectionState"
+    ) -> None:
+        """Consume an RD entry and make it the report of the groups after it."""
+        token_stream.consume()  # RD
+        skip_whitespace(token_stream)
+        rd_name_tok = token_stream.peek()
+        if rd_name_tok and rd_name_tok.type == TokenType.IDENTIFIER:
+            state.rd_name = rd_name_tok.value
+            token_stream.consume()
+        state.rd_clauses = self._rd_parser.parse_rd_clauses(token_stream)
+
+    def _take_level_entry(
+        self, token_stream: ITokenStream, tok_value: str, state: "_SectionState"
+    ) -> None:
+        """Parse the 88, 66 or data item that starts at the cursor."""
+        try:
+            lvl = int(tok_value)
+        except (ValueError, TypeError):
+            lvl = -1
+        item: ConditionNameItem | RenamesItem | CobolDataItem | None
+        if lvl == 88:
+            item = self._parse_condition_name_item(token_stream)
+        elif lvl == 66:
+            item = self._parse_renames_item(token_stream)
+        else:
+            item = self._parse_data_item(token_stream, report_group=state.report_group)
+            if item:
+                state.tag_record(item)
+        if item:
+            state.data_items.append(item)
 
     @staticmethod
     def _next_is_section_keyword(token_stream: ITokenStream) -> bool:
@@ -1020,3 +1001,56 @@ class DataDivisionParser(BaseDivisionParser):
         )
 
         return division_node
+
+
+@dataclass
+class _SectionState:
+    """What ``_parse_section`` keeps while it reads one data section."""
+
+    section_name: str
+    data_items: list[ConditionNameItem | RenamesItem | CobolDataItem] = field(
+        default_factory=list
+    )
+    exec_sql_items: list[ExecSQLStatement] = field(default_factory=list)
+    #: Nesting depth of parentheses.
+    paren_depth: int = 0
+    #: FD/SD file name for FILE SECTION items.
+    fd_name: str | None = None
+    #: FD/SD clauses (BLOCK CONTAINS, RECORD, LABEL, etc.) for the file the
+    #: current 01-level records belong to. Captured rather than discarded so
+    #: the record layout's physical attributes survive into the AST.
+    fd_clauses: dict[str, Any] = field(default_factory=dict)
+    #: Whether the current record's file description used "FD" or "SD" --
+    #: an SD (sort/merge work file) is not a real file a program OPENs, and
+    #: downstream tooling (e.g. a boundary inventory) needs to tell the two
+    #: apart rather than treating every FILE SECTION entry as an FD.
+    fd_record_type: str | None = None
+    #: REPORT SECTION: the RD every following report group belongs to,
+    #: and its captured clauses (PAGE LIMIT, CONTROLS, ...).
+    rd_name: str | None = None
+    rd_clauses: dict[str, Any] = field(default_factory=dict)
+    #: FILE SECTION: report name (upper) -> the FD whose ``REPORT IS``
+    #: names it. A report file has no record description, so this is the
+    #: only place the link survives into the AST (section metadata
+    #: ``report_files``).
+    report_files: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def report_group(self) -> bool:
+        return self.section_name == "REPORT"
+
+    def tag_record(self, data_item: CobolDataItem) -> None:
+        """Tag an 01-level report group or FILE SECTION record with its RD/FD."""
+        if data_item.level != 1:
+            return
+        if self.report_group:
+            if self.rd_name is not None:
+                data_item.set_metadata("rd_report_name", self.rd_name)
+            data_item.set_metadata("rd_clauses", dict(self.rd_clauses))
+        # Tag 01-level FILE SECTION records with their parent FD name
+        if self.section_name == "FILE" and self.fd_name is not None:
+            data_item.set_metadata("fd_file_name", self.fd_name)
+            if self.fd_clauses:
+                data_item.set_metadata("fd_clauses", dict(self.fd_clauses))
+            if self.fd_record_type is not None:
+                data_item.set_metadata("fd_record_type", self.fd_record_type)
