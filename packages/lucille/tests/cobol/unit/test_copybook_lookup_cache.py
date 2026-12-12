@@ -81,7 +81,7 @@ def test_nothing_is_kept_outside_a_block(
     program = str(tmp_path / "PROG.cbl")
     with cached_copybook_lookups():
         _miss(dirs, program)
-    assert _fs_memo._active is None
+    assert _fs_memo._active.get() is None
     # a member added after the block is found by the next lookup
     (Path(dirs[2]) / "RECX.cpy").write_text("       01  RECX PIC X.\n")
     resolver = PathResolver(CopybookSearchPath(directories=dirs))
@@ -91,13 +91,13 @@ def test_nothing_is_kept_outside_a_block(
 def test_blocks_nest_and_share(tmp_path: Path) -> None:
     dirs = _folders(tmp_path, 2)
     with cached_copybook_lookups():
-        outer = _fs_memo._active
+        outer = _fs_memo._active.get()
         with cached_copybook_lookups():
-            assert _fs_memo._active is outer
+            assert _fs_memo._active.get() is outer
             _fs_memo.isfile(str(Path(dirs[0]) / "REC0.cpy"))
-        assert _fs_memo._active is outer  # the inner block left it in place
+        assert _fs_memo._active.get() is outer  # the inner block left it in place
         assert outer is not None and outer.isfile
-    assert _fs_memo._active is None
+    assert _fs_memo._active.get() is None
 
 
 def test_hits_are_the_same_inside_a_block(tmp_path: Path) -> None:
@@ -112,3 +112,43 @@ def test_hits_are_the_same_inside_a_block(tmp_path: Path) -> None:
     with cached_copybook_lookups():
         assert hits() == plain
         assert hits() == plain  # a second resolver reuses the folder index
+
+
+def test_another_thread_reads_the_disk(tmp_path: Path) -> None:
+    """A block holds for its own thread: a server answering another request
+    meanwhile sees a member added during the block."""
+    import threading
+
+    dirs = _folders(tmp_path, 2)
+    seen: list[object] = []
+    with cached_copybook_lookups():
+        _fs_memo.file_names(dirs[1])
+        (Path(dirs[1]) / "RECX.cpy").write_text("       01  RECX PIC X.\n")
+        thread = threading.Thread(
+            target=lambda: seen.extend(
+                [_fs_memo._active.get(), _fs_memo.file_names(dirs[1])]
+            )
+        )
+        thread.start()
+        thread.join()
+    assert seen[0] is None
+    assert "RECX.cpy" in (seen[1] or ())
+
+
+def test_the_scan_progress_callback_runs_outside_the_block(tmp_path: Path) -> None:
+    from lucille.scan import api
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "P.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P.\n"
+        "       PROCEDURE DIVISION.\n           GOBACK.\n"
+    )
+    during: list[object] = []
+
+    def progress(phase: str, done: int, total: int) -> None:
+        if phase == "extract":  # lucille.scan.progress.EXTRACT
+            during.append(_fs_memo._active.get())
+
+    api.scan_repository(repo, tmp_path / "scan.db", jobs=1, progress=progress)
+    assert during and all(facts is None for facts in during)

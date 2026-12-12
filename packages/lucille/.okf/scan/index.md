@@ -269,7 +269,12 @@ could read besides itself, found or not:
   farther namesakes the search never reaches stay out, so editing another
   application's copy of a member leaves the program alone
   (`tests/scan/test_scan_shadowed_members.py`). A nested COPY is searched
-  with the files being expanded left out, so its member keeps every file;
+  with the files being expanded left out, so its member keeps every file.
+  A COPY ... REPLACING, in the program or in any file of its closure, can
+  rewrite a nested COPY into one of the program's own members before it is
+  resolved (`COPY OTHER OF LIB` becoming `COPY X OF LIB`), so then every
+  member keeps every file: the program's `reads` and each copybook's
+  stored member list mark those members with `context.REPLACING`;
 * a JCL job or PROC: for each PROC name its expansion looked up (kept in
   `extract_json` as `reads`), the scanned member it expanded (the nearest)
   and its hash, and the files under `$JCL_PROCLIB_PATH` (INCLUDE members
@@ -283,8 +288,9 @@ A COBOL program's context also ends with the fingerprint of the wrapper
 programs `lucille.toml` declares, when there are any (`_Context.wrappers_tag`):
 declaring, changing or removing one extracts every program again.
 
-Every context starts with `runner.EXTRACT_VERSION` (23 since a COBOL program's
-`reads` mark its library-qualified members; 14 when COBOL programs and JCL
+Every context starts with `runner.EXTRACT_VERSION` (24 since `reads` and the
+copybook member lists mark the members a COPY ... REPLACING names; 23 when a
+COBOL program's `reads` began to mark its library-qualified members; 14 when COBOL programs and JCL
 files keep their lint findings and every dead paragraph and unused field; 13 when a
 `writes_table` row began to carry `write_verb`; 12 when COBOL programs began to yield
 `sends_map`, `receives_map` and `starts_transaction` rows; 11 when a `DEFINE AIX` row began
@@ -322,7 +328,8 @@ files to extract; fewer are extracted in the scanning process. Each worker
 gets only what extraction needs (copybook directories, PROC texts, JCL
 kinds), once, in its warm-up, and keeps its copybook lookups from file to
 file (`lucille.cobol.api.cached_copybook_lookups`, opened in the warm-up;
-the in-process path opens one too), and reads its own files; the largest files
+the in-process path opens one too, and calls the progress callback outside
+it, so what the callback parses reads the disk), and reads its own files; the largest files
 are handed out first and the results are put back in discovery order. The
 workers are `lucille.core.isolated`'s (`iter_isolated`), so a worker that dies
 (segfault, OOM killer) costs only the file it was on: that file comes back
@@ -350,7 +357,10 @@ scenarios (`full` rebuild, `noop` incremental, `copybook`: a comment added
 to the most-included copybook, `program`: one program edited) and compares
 the database each writes with an earlier run's (`--out`, `--compare`:
 `same`, `same rows` when only the `context` columns differ, else
-`DIFFERENT`), so a speed-up is kept only when the output stays put.
+`DIFFERENT`), so a speed-up is kept only when the output stays put. The
+corpus is copied with its symlinks kept as links into `--work`, which is
+emptied and so may not overlap a corpus; two corpora may not share a name,
+and an edit scenario with nothing to edit is skipped, not timed as a no-op.
 
 ## Entry points and call trees
 

@@ -11,7 +11,9 @@ A caller that knows the files stay put for a while (``lu scan``: one scan,
 whose files are hashed before they are read) wraps that while in
 :func:`cached_copybook_lookups`; inside it each probe, folder listing and
 folder index is worked out once and reused. Outside it nothing is kept and
-every lookup reads the disk, as before.
+every lookup reads the disk, as before. The block holds for its own thread
+(a context variable): a resolver another thread runs meanwhile, say a server
+answering another request, still reads the disk.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Hashable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, TypeVar
 
 __all__ = ["cached_copybook_lookups", "file_names", "isfile", "memo"]
@@ -33,7 +36,7 @@ class _Facts:
         self.values: dict[Hashable, Any] = {}
 
 
-_active: _Facts | None = None
+_active: ContextVar[_Facts | None] = ContextVar("copybook_lookups", default=None)
 
 
 @contextmanager
@@ -42,22 +45,21 @@ def cached_copybook_lookups() -> Iterator[None]:
 
     Only for a caller whose copybook folders do not change meanwhile: a file
     added, removed or renamed inside the block may go unseen. Nested blocks
-    share the outermost one's facts.
+    share the outermost one's facts; other threads do not see them.
     """
-    global _active
-    if _active is not None:
+    if _active.get() is not None:
         yield
         return
-    _active = _Facts()
+    token = _active.set(_Facts())
     try:
         yield
     finally:
-        _active = None
+        _active.reset(token)
 
 
 def isfile(path: str) -> bool:
     """``os.path.isfile(path)``, asked once per block."""
-    facts = _active
+    facts = _active.get()
     if facts is None:
         return os.path.isfile(path)
     found = facts.isfile.get(path)
@@ -69,7 +71,7 @@ def isfile(path: str) -> bool:
 def file_names(directory: str) -> tuple[str, ...] | None:
     """The names of the files in *directory*, sorted; None when it cannot be
     listed. Listed once per block."""
-    facts = _active
+    facts = _active.get()
     if facts is not None and directory in facts.names:
         return facts.names[directory]
     try:
@@ -87,7 +89,7 @@ def file_names(directory: str) -> tuple[str, ...] | None:
 def memo(key: Hashable, compute: Callable[[], T]) -> T:
     """``compute()``, once per block for *key*. The value is shared: callers
     must not change it."""
-    facts = _active
+    facts = _active.get()
     if facts is None:
         return compute()
     if key not in facts.values:

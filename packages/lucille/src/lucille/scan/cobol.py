@@ -27,6 +27,7 @@ from lucille.scan import (
     rules,
     traits,
 )
+from lucille.scan.context import replacing_marks
 from lucille.scan.model import (
     CALLS,
     FAILED,
@@ -65,6 +66,9 @@ class CobolExtract:
     copy_members: list[str] = field(default_factory=list)
     #: Those of its COPY members a library qualifies (``COPY X OF LIB``).
     qualified_members: list[str] = field(default_factory=list)
+    #: The words its COPY ... REPLACING statements write, marked
+    #: (``lucille.scan.context.replacing_marks``).
+    replacing_marks: list[str] = field(default_factory=list)
     #: Its nested programs: a CALL of one resolves only from this file.
     nested: list[str] = field(default_factory=list)
     #: How it is started (``lucille.scan.traits``): ``cics``, ``ims``, ``mq``.
@@ -401,12 +405,14 @@ def copy_connections(
     define: Mapping[str, str] | None = None,
     settings: CobolSettings | None = None,
     qualified: list[str] | None = None,
+    replacing: list[str] | None = None,
 ) -> list[Connection]:
     """``includes`` rows for every COPY and EXEC SQL INCLUDE in *text*.
 
     *source_for_line* maps a line number to the including unit's name. The
-    member names, as written, are appended to *members* when given, and
-    those a library qualifies to *qualified*.
+    member names, as written, are appended to *members* when given,
+    those a library qualifies to *qualified*, and the marks of what their
+    REPLACING clauses write to *replacing* (``replacing_marks``).
     *define* holds the symbols ``lucille.toml`` defines (``[cobol.project]
     define``) for a program's ``>>IF`` branches.
     """
@@ -428,6 +434,8 @@ def copy_connections(
             members.append(stmt.member_name)
         if qualified is not None and stmt.member_name and stmt.library_qualifier:
             qualified.append(stmt.member_name)
+        if replacing is not None and stmt.replacing_clauses:
+            replacing.extend(replacing_marks([stmt]))
         name = cobol_api.copy_member_key(stmt.member_name)
         if not name:
             continue
@@ -604,6 +612,7 @@ def extract_program(
             out.copy_members,
             settings=settings,
             qualified=out.qualified_members,
+            replacing=out.replacing_marks,
         )
     )
     if not copybook_dirs:

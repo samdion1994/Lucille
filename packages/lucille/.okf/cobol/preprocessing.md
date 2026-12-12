@@ -1286,7 +1286,9 @@ did-you-mean suggestion and the case-variant check, once per program. Inside
 `isfile` probe of Tier 3, each folder listing (`_find_case_variant`,
 `get_available_copybooks`) and each Tier-2 directory index is worked out
 once and shared; blocks nest (the outermost one's facts are used); outside
-a block nothing is kept and every lookup reads the disk. Only for a caller
+a block nothing is kept and every lookup reads the disk. A block holds for
+its own thread (a `ContextVar`): another thread's resolver, a server
+answering another request, still reads the disk. Only for a caller
 whose folders do not change meanwhile: `lu scan` keeps one open per worker
 process (`runner._init_worker`) and around its in-process extraction. On a
 10-copy CardDemo (2,000 files) a rebuild went from 77 s to 33 s. Pinned by

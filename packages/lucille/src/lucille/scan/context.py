@@ -29,9 +29,11 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.scan.discover import decode
@@ -42,6 +44,15 @@ logger = logging.getLogger(__name__)
 #: LIB``) in its reads: the search then starts in the folders named like the
 #: library, so its nearest namesake shadows nothing.
 QUALIFIED = "OF:"
+
+#: Marks, in a program's reads and in the member lists of copybooks, a word
+#: a COPY ... REPLACING writes (casefolded): the replacing rewrites the COPYs
+#: of the member's text, so a nested COPY may name a member no file spells,
+#: one of the words its BY texts write. ``REPLACING:*`` when the rewrite
+#: cannot be bounded so (:func:`replacing_marks`).
+REPLACING = "REPLACING:"
+_ANY_REWRITE = "*"
+_WORD = re.compile(r"[\w@#$-]+")
 
 JCL_LIBRARY_ENV = "JCL_PROCLIB_PATH"
 ASM_LIBRARY_ENV = "HLASM_MACLIB_PATH"
@@ -268,18 +279,26 @@ class CopybookFiles:
         farther namesakes, which the search never reaches, stay out, so
         editing another application's copy of the member leaves the
         program alone. A nested COPY is searched with the files being
-        expanded left out, so its member keeps every file."""
+        expanded left out, so its member keeps every file. A COPY ...
+        REPLACING anywhere in the closure (marked :data:`REPLACING`) can
+        turn a nested COPY into one naming a word its BY texts write: a
+        member so written keeps every file (every member, for a rewrite
+        :func:`replacing_marks` cannot bound)."""
         keys = self._keys if order is None else self._keys_for(order)
         listed = list(names)
         qualified = {n[len(QUALIFIED) :] for n in listed if n.startswith(QUALIFIED)}
-        top = [n for n in listed if not n.startswith(QUALIFIED)]
+        top = [n for n in listed if not n.startswith((QUALIFIED, REPLACING))]
         with self._memo():
             whole = _Closure(self, keys, top)
+            written = whole.rewrites | _marked(listed)
+            if _ANY_REWRITE in written:
+                return whole.digest()
             narrow = {
                 member
                 for member, found in whole.found.items()
                 if member not in qualified
                 and member not in whole.nested
+                and _bare(member).casefold() not in written
                 and self._shadowed(member, found, whole, origin)
             }
             if not narrow:
@@ -311,6 +330,27 @@ def _bare(member: str) -> str:
     return member.strip().strip("'\"")
 
 
+def _marked(names: Iterable[str]) -> set[str]:
+    """The words *names* marks with :data:`REPLACING`."""
+    return {n[len(REPLACING) :] for n in names if n.startswith(REPLACING)}
+
+
+def replacing_marks(stmts: Iterable[Any]) -> list[str]:
+    """The :data:`REPLACING` marks for the COPY statements *stmts*: each
+    word their BY texts write. With ALL (whole text words replaced), any
+    word of the rewritten text was there before or comes from a BY text.
+    A LEADING or TRAILING replacing makes new words out of parts, and a BY
+    text writing COPY or INCLUDE makes new statements: ``REPLACING:*``."""
+    words: set[str] = set()
+    for stmt in stmts:
+        for clause in stmt.replacing_clauses or ():
+            found = {w.casefold() for w in _WORD.findall(clause.replace_text)}
+            if clause.mode.upper() != "ALL" or found & {"copy", "include"}:
+                return [REPLACING + _ANY_REWRITE]
+            words |= found
+    return sorted(REPLACING + w for w in words)
+
+
 class _Closure:
     """The files a program's members could resolve to (each member's, in
     search order), followed through the members those files name; the
@@ -330,6 +370,8 @@ class _Closure:
         self.found: dict[str, list[str]] = {}
         #: the members a file of the closure names
         self.nested: set[str] = set()
+        #: the words the COPY ... REPLACING of its files write (``_marked``)
+        self.rewrites: set[str] = set()
         self.seen: set[str] = set()
         todo = list(names)
         while todo:
@@ -346,7 +388,9 @@ class _Closure:
             for path in found:
                 if path not in self.seen:
                     self.seen.add(path)
-                    inner = files.nested(path)
+                    names = files.nested(path)
+                    inner = [n for n in names if not n.startswith(REPLACING)]
+                    self.rewrites |= _marked(names)
                     self.nested.update(inner)
                     todo.extend(inner)
 
@@ -374,13 +418,15 @@ def members(text: str, rel: str) -> list[str]:
     """The member names the COPY and EXEC SQL INCLUDE statements of *text*
     name, as written: every branch of a ``>>IF``, active or not, as a nested
     member inherits compiler symbols its includer defines, which this text
-    alone does not show (a fingerprint may name too much, never too little)."""
+    alone does not show (a fingerprint may name too much, never too little).
+    The words its COPY ... REPLACING statements write follow, marked
+    (:func:`replacing_marks`)."""
     try:
         stmts = cobol_api.extract_copy_statements(text, rel, sql_include=True)
     except Exception:  # an unreadable member names nothing
         logger.debug("cannot read COPY statements of %s", rel, exc_info=True)
         return []
-    return [s.member_name for s in stmts if s.member_name]
+    return [s.member_name for s in stmts if s.member_name] + replacing_marks(stmts)
 
 
 def library_fingerprint(env: str, *, several: bool, recursive: bool) -> str:

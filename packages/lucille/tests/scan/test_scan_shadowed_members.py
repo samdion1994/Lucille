@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from lucille.cobol.api import shadows_namesakes
+from lucille.cobol.api import extract_copy_statements, shadows_namesakes
+from lucille.scan import context
 from tests.scan.test_scan_incremental import _calls, _rescan, _write
 
 
@@ -97,6 +98,87 @@ def test_a_nested_member_keeps_every_namesake(tmp_path: Path) -> None:
     _write(root, "app2/copy/FRAG.cpy", "           CALL 'TWO'.\n")
     inc, _detail = _rescan(root, tmp_path, lambda: _edit_app2(root))
     assert ("PROG1", "TWONEW") in _calls(inc)
+
+
+def _replacing_program(root: Path) -> None:
+    """PROG1 copies FRAG itself, and OUTER with OTHER replaced by FRAG."""
+    _write(
+        root,
+        "app1/cobol/PROG1.cbl",
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. PROG1.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           COPY FRAG.\n"
+        "           COPY OUTER REPLACING ==OTHER== BY ==FRAG==.\n"
+        "           GOBACK.\n",
+    )
+    _write(root, "app1/copy/FRAG.cpy", "           CALL 'ONE'.\n")
+    _write(root, "app2/APP2LIB/FRAG.cpy", "           CALL 'LIB'.\n")
+
+
+def _edit_lib(root: Path) -> None:
+    _write(root, "app2/APP2LIB/FRAG.cpy", "           CALL 'LIBNEW'.\n")
+
+
+def test_a_replacing_program_keeps_every_namesake(tmp_path: Path) -> None:
+    """``REPLACING`` rewrites OUTER's ``COPY OTHER OF APP2LIB`` into a
+    qualified COPY of FRAG before it is resolved: no file names it so."""
+    root = tmp_path / "repo"
+    _replacing_program(root)
+    _write(root, "app1/copy/OUTER.cpy", "           COPY OTHER OF APP2LIB.\n")
+    inc, _detail = _rescan(root, tmp_path, lambda: _edit_lib(root))
+    assert ("PROG1", "LIBNEW") in _calls(inc)
+
+
+def test_a_replacing_copybook_keeps_every_namesake(tmp_path: Path) -> None:
+    """The same rewrite, made by a copybook's own COPY ... REPLACING."""
+    root = tmp_path / "repo"
+    _replacing_program(root)
+    _write(
+        root,
+        "app1/copy/OUTER.cpy",
+        "           COPY MID REPLACING ==OTHER== BY ==FRAG==.\n",
+    )
+    _write(root, "app1/copy/MID.cpy", "           COPY OTHER OF APP2LIB.\n")
+    inc, _detail = _rescan(root, tmp_path, lambda: _edit_lib(root))
+    assert ("PROG1", "LIBNEW") in _calls(inc)
+
+
+def test_a_replacing_of_other_words_still_shadows(tmp_path: Path) -> None:
+    """A REPLACING whose BY texts write no member name leaves the
+    narrowing alone: the edit of app2's FRAG still skips PROG1."""
+    root = tmp_path / "repo"
+    _two_apps(root)
+    _write(
+        root,
+        "app1/cobol/PROG1.cbl",
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. PROG1.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           COPY FRAG.\n"
+        "           COPY SHOW REPLACING ==WS-A== BY ==WS-B==.\n"
+        "           GOBACK.\n",
+    )
+    _write(root, "app1/copy/SHOW.cpy", "           DISPLAY WS-A.\n")
+    inc, detail = _rescan(root, tmp_path, lambda: _edit_app2(root))
+    assert ("PROG1", "ONE") in _calls(inc)
+    assert detail["extracted"] == 2
+
+
+def _marks(text: str) -> list[str]:
+    return context.replacing_marks(extract_copy_statements(text, "P.cbl"))
+
+
+def test_replacing_marks() -> None:
+    assert _marks("       COPY A.\n") == []
+    assert _marks("       COPY A REPLACING ==X== BY ==Frag Y-1==.\n") == [
+        "REPLACING:frag",
+        "REPLACING:y-1",
+    ]
+    leading = "       COPY A REPLACING LEADING ==X== BY ==Y==.\n"
+    assert _marks(leading) == ["REPLACING:*"]
+    writes_copy = "       COPY A REPLACING ==X== BY ==COPY Z==.\n"
+    assert _marks(writes_copy) == ["REPLACING:*"]
 
 
 def test_shadows_namesakes(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

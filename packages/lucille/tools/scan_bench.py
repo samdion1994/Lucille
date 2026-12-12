@@ -213,7 +213,10 @@ def _run_child(
     if profile_to is not None:
         cmd += ["--profile-to", str(profile_to)]
     t0 = time.perf_counter()
-    out = subprocess.run(cmd, check=True, capture_output=True, text=True)
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    if out.returncode:
+        sys.stderr.write(out.stderr)  # the scan's own traceback
+        out.check_returncode()
     result: dict[str, Any] = json.loads(out.stdout.strip().splitlines()[-1])
     result["process_s"] = time.perf_counter() - t0
     return result
@@ -263,7 +266,9 @@ def _bench_corpus(
     corpus: Path, args: argparse.Namespace, work: Path
 ) -> dict[str, list[dict[str, Any]]]:
     repo = work / corpus.name
-    shutil.copytree(corpus, repo)
+    # symlinks stay links: the scan judges them as it would in the corpus,
+    # and nothing outside the corpus is copied into the scratch folder
+    shutil.copytree(corpus, repo, symlinks=True)
     db = work / f"{corpus.name}.db"
     runs: dict[str, list[dict[str, Any]]] = {}
 
@@ -291,6 +296,14 @@ def _bench_corpus(
                         target = _hot_copybook(db)
                     elif scenario == "program":
                         target = _a_program(db)
+                    if scenario != "noop" and target is None:
+                        # timing a no-op scan as an edit would mislead
+                        print(
+                            f"{corpus.name} {key}: nothing to edit, skipped",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        break
                     backup = None
                     if target is not None:
                         backup = (repo / target).read_bytes()
@@ -394,6 +407,20 @@ def _environment() -> dict[str, Any]:
     }
 
 
+def _path_problem(corpora: list[Path], work: Path) -> str | None:
+    """Why the resolved *corpora* cannot be benchmarked in *work*, which is
+    emptied: one of them overlaps it, or two share a name (each is copied
+    to ``work/<name>`` and reported under its name)."""
+    names: set[str] = set()
+    for corpus in corpora:
+        if corpus.is_relative_to(work) or work.is_relative_to(corpus):
+            return f"--work {work} overlaps the corpus {corpus}"
+        if corpus.name in names:
+            return f"two corpora are named {corpus.name}"
+        names.add(corpus.name)
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("corpora", nargs="*", type=Path)
@@ -426,13 +453,17 @@ def main(argv: list[str] | None = None) -> int:
     summary: dict[str, Any] = {}
     # One fixed folder, emptied first: the absolute paths a scan stores are
     # then the same from run to run, so the output digests compare.
-    work = args.work or Path(tempfile.gettempdir()) / "scan-bench-work"
+    work = (args.work or Path(tempfile.gettempdir()) / "scan-bench-work").resolve()
+    corpora = [c.resolve() for c in args.corpora]
+    problem = _path_problem(corpora, work)
+    if problem:
+        parser.error(problem)
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     try:
-        for corpus in args.corpora:
+        for corpus in corpora:
             print(f"{corpus}", file=sys.stderr, flush=True)
-            runs = _bench_corpus(corpus.resolve(), args, work)
+            runs = _bench_corpus(corpus, args, work)
             summary[corpus.name] = _summarise(runs)
     finally:
         shutil.rmtree(work, ignore_errors=True)

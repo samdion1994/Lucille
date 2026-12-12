@@ -13,6 +13,7 @@ library, for an assembler program the ``$HLASM_MACLIB_PATH`` library.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import logging
 import os
@@ -296,7 +297,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: fixes, and unnamed DDL view/alias skipping.
 #: 23: a COBOL program's reads mark its library-qualified COPY members
 #: (``lucille.scan.context.QUALIFIED``).
-EXTRACT_VERSION = 23
+#: 24: reads and copybook member lists mark the words a COPY ... REPLACING
+#: writes (``lucille.scan.context.REPLACING``).
+EXTRACT_VERSION = 24
 
 
 def _members_tag() -> str:
@@ -368,6 +371,7 @@ def _extract_cobol(
     record.reads = (
         *found.copy_members,
         *(fingerprint.QUALIFIED + m for m in found.qualified_members),
+        *sorted(set(found.replacing_marks)),
     )
     if found.nested:
         record.defines = {NESTED_PROGRAM: tuple(found.nested)}
@@ -600,10 +604,13 @@ def _extract_here(
     from lucille.cobol.api import cached_copybook_lookups
 
     out = []
+    # The caller's progress callback runs outside the lookups kept for the
+    # scan: what it parses itself reads the disk.
+    outside = contextvars.copy_context()
     with cached_copybook_lookups():  # as a worker keeps them (_init_worker)
         for source in sources:
             out.append(scan_file(source, ctx.inputs))
-            tick()
+            outside.run(tick)
     return out
 
 
