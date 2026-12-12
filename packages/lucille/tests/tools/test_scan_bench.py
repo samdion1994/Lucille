@@ -4,6 +4,7 @@ how it copies a corpus, and how it reports what it could not measure."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -75,10 +76,14 @@ def test_the_copy_keeps_inside_links_and_leaves_out_outside_ones(
     _link(corpus / "ABS.cbl", (corpus / ".hidden" / "P.cbl").resolve())
     _link(corpus / "REL.cbl", Path(".hidden") / "P.cbl")
     _link(corpus / "out", secret)
+    # a relative link leaving the corpus and coming back into it
+    _link(corpus / "BACK.cbl", Path("..") / "corpus" / ".hidden" / "P.cbl")
+    _link(corpus / "LOOP.cbl", Path("LOOP.cbl"))  # resolves nowhere
     repo = tmp_path / "work" / "corpus"
     scan_bench._copy_corpus(corpus.resolve(), repo)
     assert not (repo / "out").exists()
-    for name in ("ABS.cbl", "REL.cbl"):
+    assert not (repo / "LOOP.cbl").is_symlink()
+    for name in ("ABS.cbl", "REL.cbl", "BACK.cbl"):
         assert (repo / name).is_symlink()
         assert (repo / name).resolve() == (repo / ".hidden" / "P.cbl").resolve()
 
@@ -110,3 +115,23 @@ def test_a_failed_scan_shows_its_own_error(
     with pytest.raises(subprocess.CalledProcessError):
         scan_bench._run_child(tmp_path, tmp_path / "x.db", 1, False, None)
     assert "Traceback: boom" in capsys.readouterr().err
+
+
+def test_the_scratch_folder_is_private(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "P.cbl").write_text(PROGRAM)
+    seen: list[int] = []
+    real = scan_bench._bench_corpus
+
+    def record(corpus: Path, args: object, work: Path) -> dict[str, list[object]]:
+        seen.append(work.stat().st_mode & 0o777)
+        return {}
+
+    scan_bench._bench_corpus = record  # type: ignore[assignment]
+    try:
+        scan_bench.main([str(corpus), "--work", str(tmp_path / "w")])
+    finally:
+        scan_bench._bench_corpus = real
+    if os.name == "posix":
+        assert seen == [0o700]

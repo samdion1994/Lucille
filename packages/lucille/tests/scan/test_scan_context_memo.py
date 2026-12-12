@@ -43,11 +43,13 @@ def test_a_fingerprint_resolves_each_path_once(tmp_path: Path) -> None:
 
     with patch.object(Path, "resolve", counting):
         first = files.fingerprint(["TOP", "MID", "LEAF"])
-    # once for the lookup, and once more just before each read of the file
-    # (its hash, its members: test_a_swap_before_the_read_is_refused)
+    # once for the lookup; each read of a file (its hash, its members)
+    # resolves the file and its directory once more, past the memo
+    # (test_a_swap_before_the_read_is_refused)
     copybooks = {k: v for k, v in calls.items() if k.endswith(".cpy")}
+    reads = 2 * len(copybooks)
     assert copybooks and max(copybooks.values()) <= 3, calls
-    assert max(v for k, v in calls.items() if k not in copybooks) == 1, calls
+    assert max(v for k, v in calls.items() if k not in copybooks) <= 1 + reads
     # the answer is the one an unmemoized lookup gives
     assert first == context.CopybookFiles([str(copy_dir)], {}).fingerprint(
         ["TOP", "MID", "LEAF"]
@@ -125,3 +127,23 @@ def test_a_progress_callback_keeps_its_own_context(tmp_path: Path) -> None:
 
     api.scan_repository(repo, tmp_path / "scan.db", jobs=1, progress=progress)
     assert not tokens
+
+
+def test_a_directory_swapped_before_the_read_is_refused(tmp_path: Path) -> None:
+    """The directory is resolved again at the read too: one retargeted since
+    the memoized check no longer holds the file."""
+    copy_dir, outside = _library(tmp_path)
+    files = context.CopybookFiles([str(copy_dir)], {})
+    seen: Counter[str] = Counter()
+    real = Path.resolve
+
+    def retargeted_after_the_check(self: Path, strict: bool = False) -> Path:
+        if self == copy_dir:
+            seen["dir"] += 1
+            if seen["dir"] > 1:  # the check passed; now it is elsewhere
+                return real(outside.parent, strict)
+        return real(self, strict)
+
+    with patch.object(Path, "resolve", retargeted_after_the_check):
+        files.fingerprint(["TOP"])
+    assert files.sha(context.file_key(copy_dir / "TOP.cpy")) == ""

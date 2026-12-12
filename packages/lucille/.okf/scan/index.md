@@ -313,9 +313,10 @@ stored by content in `copy_members(sha256, members_json)` under the extractor an
 fingerprint is worked out, each path is canonicalized once
 (`CopybookFiles._memo`; `Path.resolve` is a system call per path component,
 slow on Windows); nothing is kept between lookups, so a file swapped for an
-escaping symlink after the index was built is still refused, and a file is
-resolved once more just before it is read (`CopybookFiles._read`), so one
-swapped after the memoized check is refused too
+escaping symlink after the index was built is still refused, and a file and
+its directory are resolved once more just before it is read
+(`CopybookFiles._read`), so either swapped after the memoized check is
+refused too
 (`tests/scan/test_scan_context_memo.py`). Added within
 schema version 3; a database without the table is still reused. On
 CardDemo copied 50 times (10,000 files), an unchanged incremental scan went
@@ -365,10 +366,10 @@ to the most-included copybook, `program`: one program edited) and compares
 the database each writes with an earlier run's (`--out`, `--compare`:
 `same`, `same rows` when only the `context` columns differ, else
 `DIFFERENT`), so a speed-up is kept only when the output stays put. The
-corpus is copied into `--work` without the links and junctions leading
-outside it, its other symlinks kept as links (an absolute one re-pointed at
-the copy). `--work` is emptied, so it may not be a link or overlap a
-corpus, and two corpora may not share a path there (`<name>`,
+corpus is copied into a private `--work` (mode 700) without the links and
+junctions leading outside it or resolving nowhere, its other symlinks
+re-pointed at the copy of their targets. `--work` is emptied, so it may not
+be a link or overlap a corpus, and two corpora may not share a path there (`<name>`,
 `<name>.db`); an edit scenario with nothing to edit is skipped, not timed
 as a no-op (`tests/tools/test_scan_bench.py`).
 

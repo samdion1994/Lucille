@@ -262,6 +262,15 @@ def _touch(path: Path) -> None:
     path.write_bytes(data + b"      * scan_bench edit" + newline)
 
 
+def _resolved(path: Path) -> Path | None:
+    """*path* resolved; None when it cannot be (a link loop raises
+    RuntimeError on Python 3.11 and 3.12)."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
 def _is_link(path: Path) -> bool:
     """A symlink, or a Windows junction (which copytree descends into)."""
     if path.is_symlink():
@@ -269,34 +278,38 @@ def _is_link(path: Path) -> bool:
     isjunction = getattr(os.path, "isjunction", None)  # Python 3.12+
     if isjunction is not None:
         return bool(isjunction(path))
-    return path.is_dir() and path.resolve() != path.parent.resolve() / path.name
+    parent = _resolved(path.parent)
+    return (
+        path.is_dir() and parent is not None and _resolved(path) != parent / path.name
+    )
 
 
 def _copy_corpus(corpus: Path, repo: Path) -> None:
     """Copy the resolved *corpus* to *repo*. A link or junction leading
-    outside it is left out, so nothing from outside reaches the scratch
-    folder; a symlink inside stays a link, an absolute one re-pointed at the
-    copy, so the scan judges it as it would in the corpus."""
+    outside it, or resolving nowhere, is left out, so nothing from outside
+    reaches the scratch folder; every other symlink is re-pointed at the
+    copy of its target (a relative one may leave the corpus and come back),
+    so the scan judges it as it would in the corpus."""
+
+    def inside(path: Path) -> bool:
+        real = _resolved(path)
+        return real is not None and real.is_relative_to(corpus)
 
     def outside(folder: str, names: list[str]) -> set[str]:
         return {
             name
             for name in names
-            if _is_link(Path(folder, name))
-            and not Path(folder, name).resolve().is_relative_to(corpus)
+            if _is_link(Path(folder, name)) and not inside(Path(folder, name))
         }
 
     shutil.copytree(corpus, repo, symlinks=True, ignore=outside)
     for folder, dirs, files in os.walk(repo):
         for name in dirs + files:
             link = Path(folder, name)
-            if not link.is_symlink():
-                continue
-            target = Path(os.readlink(link))
-            if not target.is_absolute():
-                continue
-            real = target.resolve()
-            if real.is_relative_to(corpus):
+            if link.is_symlink():
+                real = _resolved(corpus / link.relative_to(repo))
+                if real is None or not real.is_relative_to(corpus):
+                    continue  # the copy left it out (``outside``)
                 link.unlink()
                 link.symlink_to(
                     repo / real.relative_to(corpus), target_is_directory=real.is_dir()
@@ -503,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
     if problem:
         parser.error(problem)
     shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
+    work.mkdir(parents=True, mode=0o700)  # the copies stay private
     try:
         for corpus in corpora:
             print(f"{corpus}", file=sys.stderr, flush=True)

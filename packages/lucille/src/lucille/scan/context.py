@@ -221,16 +221,16 @@ class CopybookFiles:
     def _read(self, path: str) -> bytes | None:
         if self._resolve_contained(path) is None:
             return None
-        # Resolved again just before the read, past the memo: a file swapped
-        # for an escaping link since the memoized check is refused.
-        try:
-            resolved = Path(path).resolve()
-        except (OSError, RuntimeError, ValueError):
+        # Resolved again just before the read, the file and its directory,
+        # past the memo: either swapped for an escaping link since the
+        # memoized check, the file is refused.
+        resolved = _resolve_now(Path(path))
+        if resolved is None:
             return None
         anchors = self._anchors.get(path) or {Path(d) for d in self.dirs}
         if not any(
             base is not None and resolved.is_relative_to(base)
-            for base in map(self._resolved, anchors)
+            for base in map(_resolve_now, anchors)
         ):
             return None
         try:
@@ -345,6 +345,14 @@ class CopybookFiles:
         if key not in self._shadows:
             self._shadows[key] = cobol_api.shadows_namesakes(*key)
         return self._shadows[key]
+
+
+def _resolve_now(path: Path) -> Path | None:
+    """*path* resolved, past any memo; None when it cannot be."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def _bare(member: str) -> str:
