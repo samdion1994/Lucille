@@ -2,8 +2,9 @@
 
 Several analyzers need the same expensive facts about a program: the
 cross-reference (:class:`~.xref.XrefReport`), the control flow graph
-(:class:`~.program_flow.ProgramFlowReport`) and the procedure index
-(:class:`~._procedures.ProcedureIndex`). Before :class:`ProgramContext`, each
+(:class:`~.program_flow.ProgramFlowReport`), the procedure index
+(:class:`~._procedures.ProcedureIndex`), the value tracker's dynamic CALL
+targets and the dead-code report. Before :class:`ProgramContext`, each
 one rebuilt them, so ``lint`` alone ran the flow analyzer several times and
 ``gen-fixtures`` built the cross-reference in three places.
 
@@ -36,9 +37,11 @@ from typing import TYPE_CHECKING
 
 from ..models.program import CobolProgram
 from ._procedures import ProcedureIndex
+from .dead_code import DeadCodeAnalyzer, DeadCodeReport
 
 if TYPE_CHECKING:
     from .program_flow import ProgramFlowReport
+    from .value_tracker import DynamicCallAnalyzer
     from .xref import XrefReport
 
 
@@ -64,6 +67,8 @@ class ProgramContext:
         self._xref = xref
         self._procedures: ProcedureIndex | None = None
         self._procedures_built = False
+        self._dynamic_calls: DynamicCallAnalyzer | None = None
+        self._dead_code: DeadCodeReport | None = None
         self._units: dict[int, ProgramContext] = {}
 
     @classmethod
@@ -115,6 +120,30 @@ class ProgramContext:
             )
             self._procedures_built = True
         return self._procedures
+
+    @property
+    def dynamic_calls(self) -> DynamicCallAnalyzer:
+        """The value tracker run over the unit
+        (:class:`~.value_tracker.DynamicCallAnalyzer`): its dynamic CALLs
+        carry their possible targets, and it answers what values a variable
+        can hold. Running it again over the same unit fills the same
+        targets, so one run serves every reader (the recursion check, the
+        scan's call rows)."""
+        if self._dynamic_calls is None:
+            from .value_tracker import DynamicCallAnalyzer
+
+            analyzer = DynamicCallAnalyzer()
+            analyzer.analyze(self.ast)
+            self._dynamic_calls = analyzer
+        return self._dynamic_calls
+
+    @property
+    def dead_code(self) -> DeadCodeReport:
+        """The unit's unreferenced procedures
+        (:class:`~.dead_code.DeadCodeAnalyzer`)."""
+        if self._dead_code is None:
+            self._dead_code = DeadCodeAnalyzer().analyze(self.ast)
+        return self._dead_code
 
     def unit(self, program: CobolProgram) -> ProgramContext:
         """The context of *program*: this one when it is this context's own

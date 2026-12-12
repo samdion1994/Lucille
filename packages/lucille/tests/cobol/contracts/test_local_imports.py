@@ -43,6 +43,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     # both analyzers import ProgramContext.
     ("analysis/context.py", "xref"): "xref imports context",
     ("analysis/context.py", "flow"): "program_flow.analyzer imports context",
+    ("analysis/context.py", "dynamic_calls"): "value_tracker -> xref -> context",
     # normalize and source_format import each other's helpers.
     ("_source_text/normalize.py", "_fixed_format_directive_text"): (
         "source_format imports normalize at module scope"

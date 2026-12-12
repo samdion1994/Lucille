@@ -306,7 +306,9 @@ already (`origin` = file, line, column; `location` = the expanded line that
 file line became, else the on-disk line). Fixed or free is judged as the
 parse judged it (program: `preprocess_fixed`, else the detector; copybook:
 `_looks_fixed_format`); a free-format file, or a line after `>>SOURCE FORMAT
-FREE`, has no limit. `line_length_findings(path, text, free_lines)` per file:
+FREE`, has no limit. Each file is canonicalized (`Path.resolve`) once per
+call, however many source-map entries name it: on Windows a resolve per entry
+was most of a scan's lint time. `line_length_findings(path, text, free_lines)` per file:
 
 * `LINE_PAST_COLUMN_80` at column 81, one per line past column 80, every
   such line: **error**; **warning** (message says "comment text only") when

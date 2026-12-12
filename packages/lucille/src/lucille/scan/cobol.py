@@ -63,6 +63,8 @@ class CobolExtract:
     connections: list[Connection] = field(default_factory=list)
     #: The members its COPY and EXEC SQL INCLUDE statements name, as written.
     copy_members: list[str] = field(default_factory=list)
+    #: Those of its COPY members a library qualifies (``COPY X OF LIB``).
+    qualified_members: list[str] = field(default_factory=list)
     #: Its nested programs: a CALL of one resolves only from this file.
     nested: list[str] = field(default_factory=list)
     #: How it is started (``lucille.scan.traits``): ``cics``, ``ims``, ``mq``.
@@ -140,16 +142,17 @@ class _Units:
     before it (contained programs follow their container). Lines are the
     program file's own, not the copybook-expanded text's."""
 
-    def __init__(self, ast: Any, fallback: str, line_map: _LineMap) -> None:
+    def __init__(self, ctx: Any, fallback: str, line_map: _LineMap) -> None:
+        """*ctx* is the program's ``ProgramContext`` (None without an AST):
+        each unit's value tracker is the one lint's recursion check reads."""
         self.line_map = line_map
         self.units: list[_Unit] = []
-        for unit in ast.program_units() if ast is not None else ():
+        for unit in ctx.ast.program_units() if ctx is not None else ():
             name = normalize(getattr(unit, "program_name", "") or "")
             kind = str(getattr(unit, "unit_kind", "PROGRAM") or "PROGRAM")
             if not name or name == "UNKNOWN" or kind.upper() not in _CALLABLE_UNITS:
                 continue
-            analyzer = cobol_api.DynamicCallAnalyzer()
-            analyzer.analyze(unit)
+            analyzer = ctx.unit(unit).dynamic_calls
             nested = bool(getattr(unit, "is_nested", False))
             self.units.append(_Unit(name, self.line(unit) or 0, analyzer, nested))
         if not self.units:
@@ -397,11 +400,13 @@ def copy_connections(
     members: list[str] | None = None,
     define: Mapping[str, str] | None = None,
     settings: CobolSettings | None = None,
+    qualified: list[str] | None = None,
 ) -> list[Connection]:
     """``includes`` rows for every COPY and EXEC SQL INCLUDE in *text*.
 
     *source_for_line* maps a line number to the including unit's name. The
-    member names, as written, are appended to *members* when given.
+    member names, as written, are appended to *members* when given, and
+    those a library qualifies to *qualified*.
     *define* holds the symbols ``lucille.toml`` defines (``[cobol.project]
     define``) for a program's ``>>IF`` branches.
     """
@@ -421,6 +426,8 @@ def copy_connections(
     ):
         if members is not None and stmt.member_name:
             members.append(stmt.member_name)
+        if qualified is not None and stmt.member_name and stmt.library_qualifier:
+            qualified.append(stmt.member_name)
         name = cobol_api.copy_member_key(stmt.member_name)
         if not name:
             continue
@@ -565,7 +572,10 @@ def extract_program(
     except Exception as exc:  # the COPY rows below do not need the AST
         result, crash = None, f"{type(exc).__name__}: {exc}"[:1000]
     ast = getattr(result, "ast", None)
-    units = _Units(ast, stem, _LineMap(result, rel))
+    # One context for every analysis below: the value tracker, the flow
+    # graph, the cross-reference and the dead-code report are built once.
+    ctx = cobol_api.ProgramContext(ast) if ast is not None else None
+    units = _Units(ctx, stem, _LineMap(result, rel))
     names = [*units.outer_names]
     out = CobolExtract(units.units[0].name, names, nested=units.nested_names)
     error = crash or _first_error(result)
@@ -576,9 +586,9 @@ def extract_program(
             out.status, out.error = PARTIAL, error
         rows, out.traits = _ast_connections(ast, units, names, wrappers or {})
         out.connections.extend(rows)
-        out.rules = rules.program_rules(result, rel)
-        out.measures = measures.program_measures(result, rel)
-        out.measures["lint"] = findings.cobol_lint(result, rel, path or rel, text)
+        out.rules = rules.program_rules(result, rel, ctx)
+        out.measures = measures.program_measures(result, rel, ctx)
+        out.measures["lint"] = findings.cobol_lint(result, rel, path or rel, text, ctx)
     try:  # ENTRY statements need no AST; a failure costs only the traits
         traits.opening_traits(text, out.traits)
     except Exception:
@@ -593,6 +603,7 @@ def extract_program(
             "program",
             out.copy_members,
             settings=settings,
+            qualified=out.qualified_members,
         )
     )
     if not copybook_dirs:

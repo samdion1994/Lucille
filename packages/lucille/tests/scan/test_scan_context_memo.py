@@ -1,0 +1,72 @@
+"""``CopybookFiles`` resolves each path once per lookup, never across them.
+
+A fingerprint checks a program's members several times over (candidates,
+hash, nested members); each check used to resolve the path again, a system
+call per component, which made an unchanged incremental scan of a large
+checkout spend most of its time in ``realpath``. Inside one lookup a path
+is resolved once; between lookups nothing is kept, so a file that comes to
+resolve outside its directory after the index was built is still refused
+(the symlink TOCTOU test in ``test_scan_audit_fixes.py``, which needs
+symlink rights; these simulate the swap by patching ``Path.resolve``).
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+from unittest.mock import patch
+
+from lucille.scan import context
+
+
+def _library(tmp_path: Path) -> tuple[Path, Path]:
+    copy_dir = tmp_path / "copy"
+    copy_dir.mkdir()
+    (copy_dir / "TOP.cpy").write_text("       COPY MID.\n       01  T PIC X.\n")
+    (copy_dir / "MID.cpy").write_text("       COPY LEAF.\n       01  M PIC X.\n")
+    (copy_dir / "LEAF.cpy").write_text("       01  L PIC X.\n")
+    outside = tmp_path / "outside" / "SECRET.cpy"
+    outside.parent.mkdir()
+    outside.write_text("       01  S PIC X.\n")
+    return copy_dir, outside
+
+
+def test_a_fingerprint_resolves_each_path_once(tmp_path: Path) -> None:
+    copy_dir, _ = _library(tmp_path)
+    files = context.CopybookFiles([str(copy_dir)], {})
+    calls: Counter[str] = Counter()
+    real = Path.resolve
+
+    def counting(self: Path, strict: bool = False) -> Path:
+        calls[str(self)] += 1
+        return real(self, strict)
+
+    with patch.object(Path, "resolve", counting):
+        first = files.fingerprint(["TOP", "MID", "LEAF"])
+    assert calls and max(calls.values()) == 1, calls
+    # the answer is the one an unmemoized lookup gives
+    assert first == context.CopybookFiles([str(copy_dir)], {}).fingerprint(
+        ["TOP", "MID", "LEAF"]
+    )
+
+
+def test_nothing_is_kept_between_lookups(tmp_path: Path) -> None:
+    copy_dir, outside = _library(tmp_path)
+    files = context.CopybookFiles([str(copy_dir)], {})
+    top = context.file_key(copy_dir / "TOP.cpy")
+    assert files._candidates("TOP") == {top}
+    assert files.sha(top) != ""
+    clean = files.fingerprint(["TOP"])
+    real = Path.resolve
+
+    def swapped(self: Path, strict: bool = False) -> Path:
+        # TOP.cpy now resolves outside its directory (a symlink swap)
+        if self.name.upper() == "TOP.CPY":
+            return real(outside, strict)
+        return real(self, strict)
+
+    with patch.object(Path, "resolve", swapped):
+        assert files._candidates("TOP") == set()
+        assert files.sha(top) == ""
+        assert files.nested(top) == []
+        assert files.fingerprint(["TOP"]) != clean

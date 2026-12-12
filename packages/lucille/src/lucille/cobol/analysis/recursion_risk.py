@@ -41,7 +41,6 @@ from .program_flow.edges import (
     PERFORM_EDGE_TYPES,
 )
 from .program_flow.models import FlowEdgeType
-from .value_tracker import DynamicCallAnalyzer
 
 #: Edges that carry control to another paragraph without returning: what a
 #: cycle escapes through. ``INTERNAL_EDGE_TYPES`` also holds the synthetic
@@ -334,7 +333,7 @@ class RecursionRiskAnalyzer:
         """
         ctx = ProgramContext.of(ast, flow=flow_report)
         risks = self._perform_goto_risks(ctx.flow, ctx.procedures)
-        risks.extend(self._call_recursion_risks(ctx.ast))
+        risks.extend(self._call_recursion_risks(ctx))
         return RecursionRiskReport(
             risks=risks,
             caveats=merge_caveats(
@@ -567,12 +566,13 @@ class RecursionRiskAnalyzer:
         return index.has_escape(component)
 
     @staticmethod
-    def _call_recursion_risks(ast: CobolProgram) -> list[RecursionRisk]:
+    def _call_recursion_risks(ctx: ProgramContext) -> list[RecursionRisk]:
+        ast = ctx.ast
         program_name = (ast.program_name or "").strip().upper()
         if not program_name:
             return []
 
-        DynamicCallAnalyzer().analyze(ast)
+        _ = ctx.dynamic_calls  # fills the dynamic CALLs' possible targets
 
         # The programs *ast* is nested in, innermost first. Any of them is
         # necessarily active while *ast* runs -- a contained program is only

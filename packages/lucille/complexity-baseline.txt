@@ -90,7 +90,6 @@ src/lucille/cobol/analysis/lineage_jcl.py::bindings_from_jobs 15
 src/lucille/cobol/analysis/linkage_checker.py::LinkageChecker._check_unit 15
 src/lucille/cobol/analysis/linkage_checker.py::LinkageChecker._validate_call 13
 src/lucille/cobol/analysis/lint.py::LintAnalyzer._analyze_unit 13
-src/lucille/cobol/analysis/lint.py::add_line_length_findings 14
 src/lucille/cobol/analysis/lint.py::line_length_findings 18
 src/lucille/cobol/analysis/lint.py::source_column_offsets 13
 src/lucille/cobol/analysis/move_type_checker.py::_paren_groups 13

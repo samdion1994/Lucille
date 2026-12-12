@@ -11,7 +11,10 @@ extraction could read, found or not:
   file, a ``.cbl`` file or an extensionless one, scanned or not. The
   fingerprint covers every file such a probe could find for each member the
   program names, followed through the members those files name, so an edit,
-  a new file that would now win the search, or a deleted one all show.
+  a new file that would now win the search, or a deleted one all show. A
+  file the search cannot reach is left out: the farther namesakes of a
+  member the program's nearest file certainly answers
+  (``CopybookFiles.fingerprint``).
 * A JCL job or PROC reads the PROC members its expansion looks up (the
   nearest of each name; ``lucille.scan.runner._jcl_context``), and the
   INCLUDE members and PROCs under ``$JCL_PROCLIB_PATH`` when that is set.
@@ -26,14 +29,19 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 from lucille.cobol import api as cobol_api
-from lucille.core.paths import is_within_directory
 from lucille.scan.discover import decode
 
 logger = logging.getLogger(__name__)
+
+#: Marks a member a program's COPY qualifies with a library (``COPY X OF
+#: LIB``) in its reads: the search then starts in the folders named like the
+#: library, so its nearest namesake shadows nothing.
+QUALIFIED = "OF:"
 
 JCL_LIBRARY_ENV = "JCL_PROCLIB_PATH"
 ASM_LIBRARY_ENV = "HLASM_MACLIB_PATH"
@@ -85,20 +93,45 @@ class CopybookFiles:
         #: in the scan database, so a rebuild parses only changed members.
         self.members_by_sha: dict[str, list[str]] = {}
         self._order_keys: dict[tuple[str, ...], list[str]] = {}
+        #: (member, file) -> whether the file shadows the member's farther
+        #: namesakes (``cobol_api.shadows_namesakes``), once per scan.
+        self._shadows: dict[tuple[str, str], bool] = {}
+        #: While one lookup runs (building the index, one ``fingerprint``):
+        #: each path's canonical spelling (None: it cannot be resolved) and
+        #: what ``_resolve_contained`` answered for it. A program's members
+        #: are checked several times over (candidates, hash, nested members),
+        #: and resolve() is a system call per path component. Between
+        #: lookups nothing is kept: a file swapped for an escaping symlink
+        #: after the index was built is still refused (TOCTOU).
+        self._real: dict[str, Path | None] | None = None
+        self._contained: dict[str, Path | None] | None = None
         self._anchors: dict[str, set[Path]] = {}
         self._index: dict[str, set[tuple[str, Path]]] = {}
-        for directory in self.dirs:
-            anchor = Path(directory)
-            for sub in [directory, *_subdirs(directory)]:
-                if not is_within_directory(Path(sub), anchor):
-                    continue
-                for path in _files_in(sub):
-                    if not is_within_directory(Path(path), anchor):
+        with self._memo():
+            for directory in self.dirs:
+                anchor = Path(directory)
+                for sub in [directory, *_subdirs(directory)]:
+                    if not self._within(Path(sub), anchor):
                         continue
-                    key = file_key(path)
-                    self._anchors.setdefault(key, set()).add(anchor)
-                    for name in _names(path):
-                        self._index.setdefault(name, set()).add((key, anchor))
+                    for path in _files_in(sub):
+                        if not self._within(Path(path), anchor):
+                            continue
+                        key = file_key(path)
+                        self._anchors.setdefault(key, set()).add(anchor)
+                        for name in _names(path):
+                            self._index.setdefault(name, set()).add((key, anchor))
+
+    @contextmanager
+    def _memo(self) -> Iterator[None]:
+        """Resolve each path once until the block ends (see ``_real``)."""
+        if self._real is not None:  # already inside one
+            yield
+            return
+        self._real, self._contained = {}, {}
+        try:
+            yield
+        finally:
+            self._real = self._contained = None
 
     def _candidates(self, member: str) -> set[str]:
         member = member.strip().strip("'\"")
@@ -108,40 +141,63 @@ class CopybookFiles:
             return {
                 key
                 for key, anchor in self._index.get(member.casefold(), ())
-                if is_within_directory(Path(key), anchor)
+                if self._within(Path(key), anchor)
             }
         found: set[str] = set()
         for directory in self.dirs:
             anchor = Path(directory)
             target = anchor / member
-            if not is_within_directory(target, anchor) or not is_within_directory(
+            if not self._within(target, anchor) or not self._within(
                 target.parent, anchor
             ):
                 continue
             want = target.name.casefold()
             for path in _files_in(target.parent):
-                if want in _names(path) and is_within_directory(Path(path), anchor):
+                if want in _names(path) and self._within(Path(path), anchor):
                     key = file_key(path)
-                    self._anchors.setdefault(key, set()).add(anchor)
+                    anchors = self._anchors.setdefault(key, set())
+                    if anchor not in anchors:
+                        anchors.add(anchor)
+                        if self._contained is not None:
+                            # judged again, against the anchors it now has
+                            self._contained.pop(key, None)
                     found.add(key)
         return found
+
+    def _resolved(self, path: str | Path) -> Path | None:
+        """*path* resolved (once per ``_memo`` block); None when it cannot be
+        (a symlink loop raises RuntimeError on Python 3.11 and 3.12)."""
+        key = str(path)
+        if self._real is not None and key in self._real:
+            return self._real[key]
+        try:
+            real: Path | None = Path(path).resolve()
+        except (OSError, RuntimeError, ValueError):
+            real = None
+        if self._real is not None:
+            self._real[key] = real
+        return real
+
+    def _within(self, path: str | Path, anchor: str | Path) -> bool:
+        """``lucille.core.paths.is_within_directory``, each path resolved once
+        per ``_memo`` block."""
+        real, base = self._resolved(path), self._resolved(anchor)
+        return real is not None and base is not None and real.is_relative_to(base)
 
     def _resolve_contained(self, path: str) -> Path | None:
         """Return *path*'s resolved canonical path when it still lies within its
         originating configured directory."""
+        if self._contained is not None and path in self._contained:
+            return self._contained[path]
         anchors = self._anchors.get(path)
-        check_anchors = tuple(anchors) if anchors else tuple(Path(d) for d in self.dirs)
-        candidate = Path(path)
-        for anchor in check_anchors:
-            if not is_within_directory(candidate, anchor):
-                continue
-            try:
-                resolved = candidate.resolve()
-                if resolved.is_relative_to(anchor.resolve()):
-                    return resolved
-            except (OSError, RuntimeError, ValueError):
-                return None
-        return None
+        check = tuple(anchors) if anchors else tuple(Path(d) for d in self.dirs)
+        found = next(
+            (self._resolved(path) for anchor in check if self._within(path, anchor)),
+            None,
+        )
+        if self._contained is not None:
+            self._contained[path] = found
+        return found
 
     def _read(self, path: str) -> bytes | None:
         resolved = self._resolve_contained(path)
@@ -190,7 +246,10 @@ class CopybookFiles:
         return self._order_keys[key]
 
     def fingerprint(
-        self, names: Iterable[str], order: Sequence[str] | None = None
+        self,
+        names: Iterable[str],
+        order: Sequence[str] | None = None,
+        origin: str | None = None,
     ) -> str:
         """The fingerprint of what a program whose COPY statements name the
         members *names* can read: for each member, the files it could
@@ -200,33 +259,115 @@ class CopybookFiles:
         their hashes. The directory list itself is left out: a directory
         holding none of the program's members cannot change its extraction.
         Only whether there are copybook directories at all counts, since
-        that decides whether COPY members are expanded."""
+        that decides whether COPY members are expanded.
+
+        A member the program (*origin*) names itself, with no library
+        (*names* marks the others with :data:`QUALIFIED`) and no file of
+        the closure naming it too, keeps only its nearest files when the
+        first of them certainly answers it (``shadows_namesakes``): the
+        farther namesakes, which the search never reaches, stay out, so
+        editing another application's copy of the member leaves the
+        program alone. A nested COPY is searched with the files being
+        expanded left out, so its member keeps every file."""
         keys = self._keys if order is None else self._keys_for(order)
+        listed = list(names)
+        qualified = {n[len(QUALIFIED) :] for n in listed if n.startswith(QUALIFIED)}
+        top = [n for n in listed if not n.startswith(QUALIFIED)]
+        with self._memo():
+            whole = _Closure(self, keys, top)
+            narrow = {
+                member
+                for member, found in whole.found.items()
+                if member not in qualified
+                and member not in whole.nested
+                and self._shadowed(member, found, whole, origin)
+            }
+            if not narrow:
+                return whole.digest()
+            return _Closure(self, keys, top, narrow, whole.found).digest()
 
-        def searched(path: str) -> tuple[int, str]:
-            # Where the search meets *path*: its directory's place, then path.
-            for rank, directory in enumerate(keys):
-                if path.startswith(directory):
-                    return rank, path
-            return len(keys), path
+    def _shadowed(
+        self, member: str, found: list[str], walk: _Closure, origin: str | None
+    ) -> bool:
+        """Whether *member*'s first file *found* certainly answers it, so
+        its namesakes in farther folders can be left out."""
+        if len(found) < 2:
+            return False  # nothing farther
+        first = found[0]
+        rank = walk.rank(first)
+        if rank >= len(walk.keys) or walk.rank(found[-1]) == rank:
+            return False  # outside every folder, or nothing farther
+        if os.path.join(os.path.dirname(first), "") != walk.keys[rank]:
+            return False  # in a subfolder: not where the search probes
+        if origin is not None and file_key(origin) == first:
+            return False  # the program itself, which the search passes
+        key = (_bare(member), first)
+        if key not in self._shadows:
+            self._shadows[key] = cobol_api.shadows_namesakes(*key)
+        return self._shadows[key]
 
-        seen: set[str] = set()
-        parts = [f"expand:{bool(self.dirs)}"]
+
+def _bare(member: str) -> str:
+    return member.strip().strip("'\"")
+
+
+class _Closure:
+    """The files a program's members could resolve to (each member's, in
+    search order), followed through the members those files name; the
+    members of *narrow* keep only their nearest files; *known* holds the
+    members' files an earlier walk over the same keys found."""
+
+    def __init__(
+        self,
+        files: CopybookFiles,
+        keys: Sequence[str],
+        names: Iterable[str],
+        narrow: set[str] | frozenset[str] = frozenset(),
+        known: dict[str, list[str]] | None = None,
+    ) -> None:
+        self.files, self.keys = files, keys
+        #: member -> its files, nearest first
+        self.found: dict[str, list[str]] = {}
+        #: the members a file of the closure names
+        self.nested: set[str] = set()
+        self.seen: set[str] = set()
         todo = list(names)
-        done: set[str] = set()
         while todo:
             member = todo.pop()
-            if member in done:
+            if member in self.found:
                 continue
-            done.add(member)
-            found = sorted(self._candidates(member), key=searched)
-            if found:
-                parts.append(f"member:{member}=" + "|".join(found))
+            if known is not None and member in known:
+                found = known[member]
+            else:
+                found = sorted(files._candidates(member), key=self._searched)
+            if member in narrow:
+                found = [p for p in found if self.rank(p) == self.rank(found[0])]
+            self.found[member] = found
             for path in found:
-                if path not in seen:
-                    seen.add(path)
-                    todo.extend(self.nested(path))
-        return digest(parts + [f"{p}={self.sha(p)}" for p in seen])
+                if path not in self.seen:
+                    self.seen.add(path)
+                    inner = files.nested(path)
+                    self.nested.update(inner)
+                    todo.extend(inner)
+
+    def rank(self, path: str) -> int:
+        """Where the search meets *path*: its directory's place."""
+        for rank, directory in enumerate(self.keys):
+            if path.startswith(directory):
+                return rank
+        return len(self.keys)
+
+    def _searched(self, path: str) -> tuple[int, str]:
+        return self.rank(path), path
+
+    def digest(self) -> str:
+        parts = [f"expand:{bool(self.files.dirs)}"]
+        parts += [
+            f"member:{member}=" + "|".join(found)
+            for member, found in self.found.items()
+            if found
+        ]
+        return digest(parts + [f"{p}={self.files.sha(p)}" for p in self.seen])
 
 
 def members(text: str, rel: str) -> list[str]:

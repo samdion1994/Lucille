@@ -602,7 +602,8 @@ Finds recursion-driven infinite-loop risks. Two mechanisms, both surfaced as
   near-identical risks for that idiom). Pinned by
   `tests/cobol/unit/analysis/test_recursion_risk.py` / `tests/cobol/unit/analysis/program_flow/`.
 - **Self-recursive CALL** — a CALL (static, or dynamic and resolved via
-  `DynamicCallAnalyzer`, which this analyzer runs internally) whose target
+  `DynamicCallAnalyzer`, read from the context's `dynamic_calls`, so one
+  run serves the recursion check and `lu scan`'s call rows) whose target
   is a name the program answers to (`_names_answered_to`: its `PROGRAM-ID`
   plus every `ENTRY 'name'` in its own code -- a CALL to an alternate entry
   re-enters the same load module, #515; the container check below uses the

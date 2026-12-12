@@ -34,8 +34,10 @@ a precomputed `flow_report=`.
 
 **Shared facts: `ProgramContext`.** `analysis/context.py`'s `ProgramContext(ast)`
 builds one unit's cross-reference (`.xref`), flow graph (`.flow`) and
-`ProcedureIndex` (`.procedures`, `None` without a PROCEDURE DIVISION) lazily,
-once each. The analyzers that read those facts take a context wherever they
+`ProcedureIndex` (`.procedures`, `None` without a PROCEDURE DIVISION), the
+value tracker run over it (`.dynamic_calls`, a `DynamicCallAnalyzer` whose run
+filled the dynamic CALLs' possible targets) and its `DeadCodeReport`
+(`.dead_code`) lazily, once each. The analyzers that read those facts take a context wherever they
 take an AST: `XrefAnalyzer` / `ProgramFlowAnalyzer` (which then return the
 memoized report), `LintAnalyzer`, `BugPatternAnalyzer`, `CodePatternAnalyzer`,
 `CompilerCheckAnalyzer`, `ComplexityAnalyzer`, `RecursionRiskAnalyzer`,
@@ -43,7 +45,9 @@ memoized report), `LintAnalyzer`, `BugPatternAnalyzer`, `CodePatternAnalyzer`,
 `ConstraintExtractor.extract` and `ProgramFixtureGenerator.generate*`. A bare
 AST gets a context for that one call (`ProgramContext.of`), so nothing is shared
 across calls unless the caller passes the same context; `ctx.unit(program)`
-keeps one per contained program. The MCP server keeps one per unit per parse
+keeps one per contained program. `lu scan` builds one per program and hands
+it to its call rows, business rules, measures and lint, so the value tracker,
+dead code, flow graph and xref run once per unit, not once per reader. The MCP server keeps one per unit per parse
 (`ParsedProgram.context` / `.xref` / `.flow`). Invariants: facts are shared, so
 a reader must not mutate a report it got from a context (the `xref` CLI appends
 caveats to its own report, which it builds bare); and a context assumes its AST
@@ -55,7 +59,8 @@ and write the instance's state, so a shared report would not do.
 imports left are the lazy facade in `analysis/__init__.py` (a `_LAZY` map
 given to `lucille.core.lazy.lazy_exports`, imported as `_lazy_exports`, not cached; importing the package
 must not load every analyzer) and
-`ProgramContext.xref` / `.flow` (both analyzers import `ProgramContext`).
+`ProgramContext.xref` / `.flow` (both analyzers import `ProgramContext`) and
+`.dynamic_calls` (`value_tracker` imports `xref`).
 `tests/cobol/contracts/test_local_imports.py` (the rule for all of
 `lucille.cobol`: [index.md](index.md)) fails on any other
 import inside a function, and `test_layer_dependencies.py` fails on an
@@ -147,7 +152,7 @@ Report origins after copybook expansion: [analysis/lint.md](analysis/lint.md).
 | `technical_debt.py` | `TechnicalDebtAnalyzer`, `DebtWeights` | [flow](analysis/flow.md) |
 | `protocol.py` | `ProgramAnalyzer`, `Report` (the shared analyzer interface) | [analysis](#calling-conventions) |
 | `caveats.py` | `input_caveats`, `flow_caveats`, `call_caveats`, `parse_caveats`, `error_caveats`, `missing_procedure_caveats`, `merge_caveats`, `with_caveats`, `CAVEATS_KEY` (the shared `caveats` shape), `caveats_text` / `CAVEATS_HEADING` (the block every `to_text()` ends with) | [analysis](#calling-conventions) |
-| `context.py` | `ProgramContext` (memoized xref, flow graph, procedure index) | [analysis](#calling-conventions) |
+| `context.py` | `ProgramContext` (memoized xref, flow graph, procedure index, value tracker, dead code) | [analysis](#calling-conventions) |
 | `_procedures.py` | `ProcedureIndex`, `enclosing_section`, `qualify` | [flow](analysis/flow.md) |
 | `_abend.py` | `abend_call_target`, `is_abend_program`, `set_site_abend_programs` / `site_abend_programs` / `using_site_abend_programs` (exported from `lucille.cobol.analysis`) | [flow](analysis/flow.md) |
 | `_cics.py` | `cics_exit_kind`, `cics_terminator_kind`, `cics_identifier_options` | [flow](analysis/flow.md), [data-use](analysis/data-use.md) |

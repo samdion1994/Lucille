@@ -1,0 +1,96 @@
+"""Filesystem facts a copybook search gathers, kept while nothing changes.
+
+Each program's expansion builds its own resolver, so every program probed the
+copybook folders afresh: for a member no folder holds, every folder times
+every extension (``os.path.isfile``), then every folder listed again for a
+did-you-mean suggestion and a case-variant check. Across a repository of
+hundreds of copybook folders that is most of a program's extraction, and it
+grows with the repository, not the program.
+
+A caller that knows the files stay put for a while (``lu scan``: one scan,
+whose files are hashed before they are read) wraps that while in
+:func:`cached_copybook_lookups`; inside it each probe, folder listing and
+folder index is worked out once and reused. Outside it nothing is kept and
+every lookup reads the disk, as before.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Hashable, Iterator
+from contextlib import contextmanager
+from typing import Any, TypeVar
+
+__all__ = ["cached_copybook_lookups", "file_names", "isfile", "memo"]
+
+T = TypeVar("T")
+
+
+class _Facts:
+    def __init__(self) -> None:
+        self.isfile: dict[str, bool] = {}
+        self.names: dict[str, tuple[str, ...] | None] = {}
+        self.values: dict[Hashable, Any] = {}
+
+
+_active: _Facts | None = None
+
+
+@contextmanager
+def cached_copybook_lookups() -> Iterator[None]:
+    """Keep what copybook lookups learn from the disk until the block ends.
+
+    Only for a caller whose copybook folders do not change meanwhile: a file
+    added, removed or renamed inside the block may go unseen. Nested blocks
+    share the outermost one's facts.
+    """
+    global _active
+    if _active is not None:
+        yield
+        return
+    _active = _Facts()
+    try:
+        yield
+    finally:
+        _active = None
+
+
+def isfile(path: str) -> bool:
+    """``os.path.isfile(path)``, asked once per block."""
+    facts = _active
+    if facts is None:
+        return os.path.isfile(path)
+    found = facts.isfile.get(path)
+    if found is None:
+        found = facts.isfile[path] = os.path.isfile(path)
+    return found
+
+
+def file_names(directory: str) -> tuple[str, ...] | None:
+    """The names of the files in *directory*, sorted; None when it cannot be
+    listed. Listed once per block."""
+    facts = _active
+    if facts is not None and directory in facts.names:
+        return facts.names[directory]
+    try:
+        with os.scandir(directory) as entries:
+            names: tuple[str, ...] | None = tuple(
+                sorted(e.name for e in entries if e.is_file())
+            )
+    except OSError:
+        names = None
+    if facts is not None:
+        facts.names[directory] = names
+    return names
+
+
+def memo(key: Hashable, compute: Callable[[], T]) -> T:
+    """``compute()``, once per block for *key*. The value is shared: callers
+    must not change it."""
+    facts = _active
+    if facts is None:
+        return compute()
+    if key not in facts.values:
+        facts.values[key] = compute()
+    value: T = facts.values[key]
+    return value

@@ -192,13 +192,15 @@ def _selected_rules(policy: Any) -> list[str] | None:
     return [r for r in (policy.rules or cobol_api.LINT_RULES) if r not in disabled]
 
 
-def _cobol_report(result: Any, rel: str, abs_path: str, text: str) -> Any:
+def _cobol_report(
+    result: Any, rel: str, abs_path: str, text: str, ctx: Any = None
+) -> Any:
     policy = _lint_policy(os.path.dirname(abs_path))
     if policy is not None and _lint_excluded(abs_path, policy.exclude):
         return None
     selected = _selected_rules(policy)
     report = cobol_api.LintAnalyzer(selected).analyze(
-        result.ast,
+        ctx if ctx is not None else result.ast,
         copybook_item_names=cobol_api.copybook_item_names(
             result.ast, getattr(result, "expansion_source_map", None), rel
         ),
@@ -244,14 +246,18 @@ def _reader(abs_path: str, text: str) -> Callable[[str], str | None]:
     return read
 
 
-def cobol_lint(result: Any, rel: str, abs_path: str, text: str) -> list[LintRow]:
+def cobol_lint(
+    result: Any, rel: str, abs_path: str, text: str, ctx: Any = None
+) -> list[LintRow]:
     """``lu cobol lint``'s findings for the program a parse *result* holds
     (file *rel*, on disk at *abs_path*, its text *text*), as stored rows;
-    ``[]`` when it has no AST or the lint fails (logged at debug)."""
+    ``[]`` when it has no AST or the lint fails (logged at debug). *ctx* is
+    the program's ``ProgramContext``, when the caller has one: the analyses
+    lint shares with the scan's other passes then run once."""
     if getattr(result, "ast", None) is None:
         return []
     try:
-        report = _cobol_report(result, rel, abs_path, text)
+        report = _cobol_report(result, rel, abs_path, text, ctx)
     except Exception:
         logger.debug("lint failed for %s", rel, exc_info=True)
         return []

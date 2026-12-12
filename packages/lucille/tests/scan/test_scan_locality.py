@@ -222,10 +222,10 @@ def test_incremental_equals_rebuild_when_a_nearer_namesake_appears(
     assert edges[("appA/src/MAINA.cbl", "calls", "UTIL")] == "appA/src/UTIL.cbl"
     assert edges[("appA/jcl/JOBA.jcl", "executes", "UTIL")] == "appA/src/UTIL.cbl"
     assert ("appA/jcl/JOBA.jcl", "executes", "MAINA") not in edges
-    # MAINA (a nearer copybook), JOBA (a nearer PROC) and the two new files,
-    # plus MAINB: a COBOL context lists every file a member could resolve to,
-    # nearer or not. JOBB still expands appB's RUNIT and is reused.
-    assert summary.detail["extracted"] == 5
+    # MAINA (a nearer copybook), JOBA (a nearer PROC) and the two new files.
+    # MAINB's own PGMNAME.cpy shadows the new, farther one, and JOBB still
+    # expands appB's RUNIT: both are reused.
+    assert summary.detail["extracted"] == 4
 
 
 def test_a_proc_edit_reextracts_only_the_jobs_running_it(

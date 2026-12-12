@@ -249,11 +249,12 @@ def complexity_summary(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def program_rules(result: Any, rel: str) -> dict[str, Any]:
+def program_rules(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
     """The rules, counts and complexity of the program a parse *result*
     holds (file *rel*): ``{"rules": [...], "counts": {...}, "complexity":
     {...}}``, or ``{}`` when it has no AST or an analyzer fails (logged at
-    debug: one program never stops the scan)."""
+    debug: one program never stops the scan). *ctx* is the program's
+    ``ProgramContext``, when the caller has one."""
     ast = getattr(result, "ast", None)
     if ast is None:
         return {}
@@ -262,7 +263,13 @@ def program_rules(result: Any, rel: str) -> dict[str, Any]:
             cobol_api.BusinessRuleExtractor().analyze(ast).to_dict(),
             getattr(result, "expansion_source_map", None),
         )
-        complexity = cobol_api.ComplexityAnalyzer().analyze(ast).to_dict()
+        # the program's ProgramContext, when the caller has one: its flow
+        # graph is lint's too
+        complexity = (
+            cobol_api.ComplexityAnalyzer()
+            .analyze(ctx if ctx is not None else ast)
+            .to_dict()
+        )
         # wording too: a report of an unexpected shape costs only the rules,
         # never the program's connections
         return {

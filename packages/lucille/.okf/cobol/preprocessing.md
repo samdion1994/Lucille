@@ -1278,6 +1278,28 @@ costly on Windows. A result outside every directory still goes through
 `validate_path_within_directory` and raises. Pinned by
 `tests/cobol/unit/test_path_resolver_canonical_once.py`.
 
+**Lookups kept across resolvers** (`preprocess/_fs_memo.py`): every program's
+expansion builds its own resolver, so a member no folder holds was probed in
+every folder with every extension, and every folder listed again for the
+did-you-mean suggestion and the case-variant check, once per program. Inside
+`cached_copybook_lookups()` (exported from `lucille.cobol.api`) each
+`isfile` probe of Tier 3, each folder listing (`_find_case_variant`,
+`get_available_copybooks`) and each Tier-2 directory index is worked out
+once and shared; blocks nest (the outermost one's facts are used); outside
+a block nothing is kept and every lookup reads the disk. Only for a caller
+whose folders do not change meanwhile: `lu scan` keeps one open per worker
+process (`runner._init_worker`) and around its in-process extraction. On a
+10-copy CardDemo (2,000 files) a rebuild went from 77 s to 33 s. Pinned by
+`tests/cobol/unit/test_copybook_lookup_cache.py`.
+
+**`shadows_namesakes(member, path)`**: whether `COPY member` (no library, in
+the program itself) is certain to take *path* once the search meets its
+folder first, so no farther namesake is ever read: *path* is named as a
+Tier-2 probe spells the member (default extensions), is not a `.cbl` /
+`.cob` file and does not open as a program (both of which the search may
+pass over); False under `LUCILLE_COPYBOOK_ORDER=nearest`. `lu scan`'s
+incremental context reads it (`scan/context.py`).
+
 **First-configured directory wins** in every tier, then first probe. Pinned
 by `tests/cobol/unit/test_path_resolver_gaps.py::TestPB6FirstDirectoryWins`
 and `tests/cobol/unit/test_path_resolver_gaps.py::TestIndexedLookupHonoursConfiguredExtensions`.
