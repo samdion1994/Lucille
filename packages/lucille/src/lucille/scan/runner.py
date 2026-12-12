@@ -13,7 +13,6 @@ library, for an assembler program the ``$HLASM_MACLIB_PATH`` library.
 
 from __future__ import annotations
 
-import contextvars
 import hashlib
 import logging
 import os
@@ -601,16 +600,15 @@ def _extract(
 def _extract_here(
     sources: list[Source], ctx: _Context, tick: Callable[[], None]
 ) -> list[ScannedFile]:
-    from lucille.cobol.api import cached_copybook_lookups
+    from lucille.cobol.api import cached_copybook_lookups, copybook_lookups_paused
 
     out = []
-    # The caller's progress callback runs outside the lookups kept for the
-    # scan: what it parses itself reads the disk.
-    outside = contextvars.copy_context()
     with cached_copybook_lookups():  # as a worker keeps them (_init_worker)
         for source in sources:
             out.append(scan_file(source, ctx.inputs))
-            outside.run(tick)
+            # the caller's progress callback: what it parses reads the disk
+            with copybook_lookups_paused():
+                tick()
     return out
 
 

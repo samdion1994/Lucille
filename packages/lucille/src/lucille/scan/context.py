@@ -118,14 +118,22 @@ class CopybookFiles:
         self._contained: dict[str, Path | None] | None = None
         self._anchors: dict[str, set[Path]] = {}
         self._index: dict[str, set[tuple[str, Path]]] = {}
+        #: The keys (``_names``) of the files the index leaves out for
+        #: resolving outside their own directory, and whether a whole
+        #: subdirectory was: the expander takes a link landing in any
+        #: configured directory, so such a file may answer a member first.
+        self._escaping: set[str] = set()
+        self._escaping_dir = False
         with self._memo():
             for directory in self.dirs:
                 anchor = Path(directory)
                 for sub in [directory, *_subdirs(directory)]:
                     if not self._within(Path(sub), anchor):
+                        self._escaping_dir = True
                         continue
                     for path in _files_in(sub):
                         if not self._within(Path(path), anchor):
+                            self._escaping.update(_names(path))
                             continue
                         key = file_key(path)
                         self._anchors.setdefault(key, set()).add(anchor)
@@ -211,8 +219,19 @@ class CopybookFiles:
         return found
 
     def _read(self, path: str) -> bytes | None:
-        resolved = self._resolve_contained(path)
-        if resolved is None:
+        if self._resolve_contained(path) is None:
+            return None
+        # Resolved again just before the read, past the memo: a file swapped
+        # for an escaping link since the memoized check is refused.
+        try:
+            resolved = Path(path).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None
+        anchors = self._anchors.get(path) or {Path(d) for d in self.dirs}
+        if not any(
+            base is not None and resolved.is_relative_to(base)
+            for base in map(self._resolved, anchors)
+        ):
             return None
         try:
             return resolved.read_bytes()
@@ -320,6 +339,8 @@ class CopybookFiles:
             return False  # in a subfolder: not where the search probes
         if origin is not None and file_key(origin) == first:
             return False  # the program itself, which the search passes
+        if self._escaping_dir or _bare(member).casefold() in self._escaping:
+            return False  # a link the index leaves out may answer it first
         key = (_bare(member), first)
         if key not in self._shadows:
             self._shadows[key] = cobol_api.shadows_namesakes(*key)

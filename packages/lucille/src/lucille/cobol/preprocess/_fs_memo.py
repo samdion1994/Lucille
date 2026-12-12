@@ -24,7 +24,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, TypeVar
 
-__all__ = ["cached_copybook_lookups", "file_names", "isfile", "memo"]
+__all__ = [
+    "cached_copybook_lookups",
+    "copybook_lookups_paused",
+    "file_names",
+    "isfile",
+    "memo",
+]
 
 T = TypeVar("T")
 
@@ -51,6 +57,20 @@ def cached_copybook_lookups() -> Iterator[None]:
         yield
         return
     token = _active.set(_Facts())
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
+@contextmanager
+def copybook_lookups_paused() -> Iterator[None]:
+    """Read the disk again until the block ends, inside a
+    :func:`cached_copybook_lookups` block too: for code the cached block's
+    owner calls but does not control (``lu scan``'s progress callback). It
+    stays in the caller's context, so a context variable the code sets in
+    one call and resets in another still can be."""
+    token = _active.set(None)
     try:
         yield
     finally:

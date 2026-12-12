@@ -268,7 +268,11 @@ could read besides itself, found or not:
   (`lucille.cobol.api.shadows_namesakes`, `CopybookFiles._shadowed`): the
   farther namesakes the search never reaches stay out, so editing another
   application's copy of a member leaves the program alone
-  (`tests/scan/test_scan_shadowed_members.py`). A nested COPY is searched
+  (`tests/scan/test_scan_shadowed_members.py`). A member some file of the
+  index was left out for (a link resolving outside its own directory,
+  `CopybookFiles._escaping`) shadows nothing: the expander takes a link
+  landing in any configured directory, so it may answer the member first. A
+  nested COPY is searched
   with the files being expanded left out, so its member keeps every file.
   A COPY ... REPLACING, in the program or in any file of its closure, can
   rewrite a nested COPY into one of the program's own members before it is
@@ -309,7 +313,9 @@ stored by content in `copy_members(sha256, members_json)` under the extractor an
 fingerprint is worked out, each path is canonicalized once
 (`CopybookFiles._memo`; `Path.resolve` is a system call per path component,
 slow on Windows); nothing is kept between lookups, so a file swapped for an
-escaping symlink after the index was built is still refused
+escaping symlink after the index was built is still refused, and a file is
+resolved once more just before it is read (`CopybookFiles._read`), so one
+swapped after the memoized check is refused too
 (`tests/scan/test_scan_context_memo.py`). Added within
 schema version 3; a database without the table is still reused. On
 CardDemo copied 50 times (10,000 files), an unchanged incremental scan went
@@ -328,8 +334,9 @@ files to extract; fewer are extracted in the scanning process. Each worker
 gets only what extraction needs (copybook directories, PROC texts, JCL
 kinds), once, in its warm-up, and keeps its copybook lookups from file to
 file (`lucille.cobol.api.cached_copybook_lookups`, opened in the warm-up;
-the in-process path opens one too, and calls the progress callback outside
-it, so what the callback parses reads the disk), and reads its own files; the largest files
+the in-process path opens one too, and pauses it around the progress
+callback, `copybook_lookups_paused`, in the caller's context, so what the
+callback parses reads the disk), and reads its own files; the largest files
 are handed out first and the results are put back in discovery order. The
 workers are `lucille.core.isolated`'s (`iter_isolated`), so a worker that dies
 (segfault, OOM killer) costs only the file it was on: that file comes back
@@ -358,9 +365,12 @@ to the most-included copybook, `program`: one program edited) and compares
 the database each writes with an earlier run's (`--out`, `--compare`:
 `same`, `same rows` when only the `context` columns differ, else
 `DIFFERENT`), so a speed-up is kept only when the output stays put. The
-corpus is copied with its symlinks kept as links into `--work`, which is
-emptied and so may not overlap a corpus; two corpora may not share a name,
-and an edit scenario with nothing to edit is skipped, not timed as a no-op.
+corpus is copied into `--work` without the links and junctions leading
+outside it, its other symlinks kept as links (an absolute one re-pointed at
+the copy). `--work` is emptied, so it may not be a link or overlap a
+corpus, and two corpora may not share a path there (`<name>`,
+`<name>.db`); an edit scenario with nothing to edit is skipped, not timed
+as a no-op (`tests/tools/test_scan_bench.py`).
 
 ## Entry points and call trees
 

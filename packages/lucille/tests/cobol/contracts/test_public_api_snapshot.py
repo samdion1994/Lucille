@@ -131,6 +131,7 @@ API = [
     "contained_node_ids",
     "copy_member_key",
     "copybook_item_names",
+    "copybook_lookups_paused",
     "decode_field",
     "deps",
     "detect_fixed_format",

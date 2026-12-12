@@ -250,6 +250,8 @@ stand-in folder appended once; empty stays empty, as before),
 `cached_copybook_lookups()` (a block inside which copybook probes, folder
 listings and folder indexes are kept: `lu scan`'s workers, see
 [preprocessing.md](preprocessing.md#copybook-path-resolution)),
+`copybook_lookups_paused()` (the disk read again inside one, around
+`lu scan`'s progress callback),
 `shadows_namesakes(member, path)` (whether a program's nearest file for an
 unqualified COPY certainly answers it, so `lu scan` leaves the farther
 namesakes out of its incremental context),

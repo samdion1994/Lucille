@@ -43,7 +43,11 @@ def test_a_fingerprint_resolves_each_path_once(tmp_path: Path) -> None:
 
     with patch.object(Path, "resolve", counting):
         first = files.fingerprint(["TOP", "MID", "LEAF"])
-    assert calls and max(calls.values()) == 1, calls
+    # once for the lookup, and once more just before each read of the file
+    # (its hash, its members: test_a_swap_before_the_read_is_refused)
+    copybooks = {k: v for k, v in calls.items() if k.endswith(".cpy")}
+    assert copybooks and max(copybooks.values()) <= 3, calls
+    assert max(v for k, v in calls.items() if k not in copybooks) == 1, calls
     # the answer is the one an unmemoized lookup gives
     assert first == context.CopybookFiles([str(copy_dir)], {}).fingerprint(
         ["TOP", "MID", "LEAF"]
@@ -70,3 +74,54 @@ def test_nothing_is_kept_between_lookups(tmp_path: Path) -> None:
         assert files.sha(top) == ""
         assert files.nested(top) == []
         assert files.fingerprint(["TOP"]) != clean
+
+
+def test_a_swap_before_the_read_is_refused(tmp_path: Path) -> None:
+    """Within one lookup a file is checked, then read: one swapped for an
+    escaping link in between is refused at the read, as without the memo."""
+    copy_dir, outside = _library(tmp_path)
+    files = context.CopybookFiles([str(copy_dir)], {})
+    seen: Counter[str] = Counter()
+    real = Path.resolve
+
+    def swapped_after_the_check(self: Path, strict: bool = False) -> Path:
+        if self.name.upper() == "TOP.CPY":
+            seen[self.name] += 1
+            if seen[self.name] > 1:  # the check passed; now it escapes
+                return real(outside, strict)
+        return real(self, strict)
+
+    with patch.object(Path, "resolve", swapped_after_the_check):
+        files.fingerprint(["TOP"])
+    assert files.sha(context.file_key(copy_dir / "TOP.cpy")) == ""
+
+
+def test_a_progress_callback_keeps_its_own_context(tmp_path: Path) -> None:
+    """A callback may set a context variable on the first extraction tick
+    and reset it on the last: the in-process scan calls it in the caller's
+    context (copybook lookups are only paused around it)."""
+    import contextvars
+
+    from lucille.scan import api
+    from lucille.scan.progress import EXTRACT
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for name in ("P1", "P2"):
+        (repo / f"{name}.cbl").write_text(
+            f"       IDENTIFICATION DIVISION.\n       PROGRAM-ID. {name}.\n"
+            "       PROCEDURE DIVISION.\n           GOBACK.\n"
+        )
+    phase: contextvars.ContextVar[str] = contextvars.ContextVar("phase")
+    tokens: list[contextvars.Token[str]] = []
+
+    def progress(stage: str, done: int, total: int) -> None:
+        if stage != EXTRACT:
+            return
+        if done == 0:
+            tokens.append(phase.set("extracting"))
+        elif done == total and tokens:
+            phase.reset(tokens.pop())
+
+    api.scan_repository(repo, tmp_path / "scan.db", jobs=1, progress=progress)
+    assert not tokens

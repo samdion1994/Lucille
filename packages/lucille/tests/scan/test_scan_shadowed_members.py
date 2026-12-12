@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from lucille.cobol.api import extract_copy_statements, shadows_namesakes
 from lucille.scan import context
 from tests.scan.test_scan_incremental import _calls, _rescan, _write
@@ -163,6 +165,36 @@ def test_a_replacing_of_other_words_still_shadows(tmp_path: Path) -> None:
     inc, detail = _rescan(root, tmp_path, lambda: _edit_app2(root))
     assert ("PROG1", "ONE") in _calls(inc)
     assert detail["extracted"] == 2
+
+
+def _linked_library(tmp_path: Path, link: bool) -> tuple[list[str], Path]:
+    """Folders A, B, C in search order: B and C hold FRAG; A holds a link
+    to C's FRAG (when *link*), which the expander takes first."""
+    a, b, c = (tmp_path / name for name in "ABC")
+    for folder in (a, b, c):
+        folder.mkdir(parents=True)
+    (b / "FRAG.cpy").write_text("           CALL 'B'.\n")
+    (c / "FRAG.cpy").write_text("           CALL 'C'.\n")
+    if link:
+        try:
+            (a / "FRAG.cpy").symlink_to(c / "FRAG.cpy")
+        except OSError:
+            pytest.skip("no symlink rights")
+    return [str(a), str(b), str(c)], c / "FRAG.cpy"
+
+
+def _edit_changes_fingerprint(tmp_path: Path, link: bool) -> bool:
+    dirs, farther = _linked_library(tmp_path, link)
+    before = context.CopybookFiles(dirs, {}).fingerprint(["FRAG"])
+    farther.write_text("           CALL 'CNEW'.\n")
+    return context.CopybookFiles(dirs, {}).fingerprint(["FRAG"]) != before
+
+
+def test_a_link_the_index_leaves_out_shadows_nothing(tmp_path: Path) -> None:
+    """A's link lands in C, another configured folder: the index leaves it
+    out of A, but the expander reads C's FRAG through it, ahead of B's."""
+    assert not _edit_changes_fingerprint(tmp_path / "plain", link=False)
+    assert _edit_changes_fingerprint(tmp_path / "linked", link=True)
 
 
 def _marks(text: str) -> list[str]:

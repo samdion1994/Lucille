@@ -262,13 +262,52 @@ def _touch(path: Path) -> None:
     path.write_bytes(data + b"      * scan_bench edit" + newline)
 
 
+def _is_link(path: Path) -> bool:
+    """A symlink, or a Windows junction (which copytree descends into)."""
+    if path.is_symlink():
+        return True
+    isjunction = getattr(os.path, "isjunction", None)  # Python 3.12+
+    if isjunction is not None:
+        return bool(isjunction(path))
+    return path.is_dir() and path.resolve() != path.parent.resolve() / path.name
+
+
+def _copy_corpus(corpus: Path, repo: Path) -> None:
+    """Copy the resolved *corpus* to *repo*. A link or junction leading
+    outside it is left out, so nothing from outside reaches the scratch
+    folder; a symlink inside stays a link, an absolute one re-pointed at the
+    copy, so the scan judges it as it would in the corpus."""
+
+    def outside(folder: str, names: list[str]) -> set[str]:
+        return {
+            name
+            for name in names
+            if _is_link(Path(folder, name))
+            and not Path(folder, name).resolve().is_relative_to(corpus)
+        }
+
+    shutil.copytree(corpus, repo, symlinks=True, ignore=outside)
+    for folder, dirs, files in os.walk(repo):
+        for name in dirs + files:
+            link = Path(folder, name)
+            if not link.is_symlink():
+                continue
+            target = Path(os.readlink(link))
+            if not target.is_absolute():
+                continue
+            real = target.resolve()
+            if real.is_relative_to(corpus):
+                link.unlink()
+                link.symlink_to(
+                    repo / real.relative_to(corpus), target_is_directory=real.is_dir()
+                )
+
+
 def _bench_corpus(
     corpus: Path, args: argparse.Namespace, work: Path
 ) -> dict[str, list[dict[str, Any]]]:
     repo = work / corpus.name
-    # symlinks stay links: the scan judges them as it would in the corpus,
-    # and nothing outside the corpus is copied into the scratch folder
-    shutil.copytree(corpus, repo, symlinks=True)
+    _copy_corpus(corpus, repo)
     db = work / f"{corpus.name}.db"
     runs: dict[str, list[dict[str, Any]]] = {}
 
@@ -409,15 +448,17 @@ def _environment() -> dict[str, Any]:
 
 def _path_problem(corpora: list[Path], work: Path) -> str | None:
     """Why the resolved *corpora* cannot be benchmarked in *work*, which is
-    emptied: one of them overlaps it, or two share a name (each is copied
-    to ``work/<name>`` and reported under its name)."""
-    names: set[str] = set()
+    emptied: one of them overlaps it, or two would share a path there (each
+    is copied to ``work/<name>``, scanned into ``work/<name>.db`` and
+    reported under its name)."""
+    taken: set[str] = set()
     for corpus in corpora:
         if corpus.is_relative_to(work) or work.is_relative_to(corpus):
             return f"--work {work} overlaps the corpus {corpus}"
-        if corpus.name in names:
-            return f"two corpora are named {corpus.name}"
-        names.add(corpus.name)
+        paths = {corpus.name, f"{corpus.name}.db"}
+        if paths & taken:
+            return f"the corpus {corpus} would share a path in --work with another"
+        taken |= paths
     return None
 
 
@@ -453,7 +494,10 @@ def main(argv: list[str] | None = None) -> int:
     summary: dict[str, Any] = {}
     # One fixed folder, emptied first: the absolute paths a scan stores are
     # then the same from run to run, so the output digests compare.
-    work = (args.work or Path(tempfile.gettempdir()) / "scan-bench-work").resolve()
+    work = args.work or Path(tempfile.gettempdir()) / "scan-bench-work"
+    if _is_link(work):  # emptying it would empty what it points at
+        parser.error(f"--work {work} is a link: name the folder itself")
+    work = work.resolve()
     corpora = [c.resolve() for c in args.corpora]
     problem = _path_problem(corpora, work)
     if problem:

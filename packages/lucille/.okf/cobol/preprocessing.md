@@ -1288,7 +1288,10 @@ did-you-mean suggestion and the case-variant check, once per program. Inside
 once and shared; blocks nest (the outermost one's facts are used); outside
 a block nothing is kept and every lookup reads the disk. A block holds for
 its own thread (a `ContextVar`): another thread's resolver, a server
-answering another request, still reads the disk. Only for a caller
+answering another request, still reads the disk. Inside one,
+`copybook_lookups_paused()` reads the disk again until it ends, for code the
+block's owner calls but does not control (`lu scan`'s progress callback).
+Only for a caller
 whose folders do not change meanwhile: `lu scan` keeps one open per worker
 process (`runner._init_worker`) and around its in-process extraction. On a
 10-copy CardDemo (2,000 files) a rebuild went from 77 s to 33 s. Pinned by
