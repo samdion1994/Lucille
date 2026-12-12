@@ -260,7 +260,31 @@ could read besides itself, found or not:
   all. The directory list itself is not part of it, so a new or removed
   directory holding none of a program's members leaves the program alone.
   An edited, added (one that would now win the search, in any directory)
-  or deleted member re-extracts exactly the programs that name it;
+  or deleted member re-extracts exactly the programs that name it. A
+  member the program names itself, with no library (`COPY X OF LIB` is
+  marked in `reads` with `context.QUALIFIED`) and that no file of the
+  closure names too, keeps only its files in the nearest folder holding
+  one when the first of them certainly answers it
+  (`lucille.cobol.api.shadows_namesakes`, `CopybookFiles._shadowed`): the
+  farther namesakes the search never reaches stay out, so editing another
+  application's copy of a member leaves the program alone
+  (`tests/scan/test_scan_shadowed_members.py`). A member some file of the
+  index was left out for (a link resolving outside its own directory,
+  `CopybookFiles._escaping`) shadows nothing: the expander takes a link
+  landing in any configured directory, so it may answer the member first. A
+  nested COPY is searched
+  with the files being expanded left out, so its member keeps every file.
+  A COPY ... REPLACING, in the program or in any file of its closure, can
+  rewrite a nested COPY into one of the program's own members before it is
+  resolved (`COPY OTHER OF LIB` becoming `COPY X OF LIB`): the program's
+  `reads` and each copybook's stored member list mark the words its BY
+  texts write (`context.replacing_marks`, `context.REPLACING`), and a
+  member so written keeps every file; a LEADING or TRAILING replacing, or a
+  BY text writing COPY or INCLUDE, keeps every file for every member. The
+  marks start with a NUL, which no file name holds, so a member spelled
+  like one is still a member. Whether the nearest file answers a member is
+  read from that file as checked just before (`CopybookFiles._checked`,
+  as a read);
 * a JCL job or PROC: for each PROC name its expansion looked up (kept in
   `extract_json` as `reads`), the scanned member it expanded (the nearest)
   and its hash, and the files under `$JCL_PROCLIB_PATH` (INCLUDE members
@@ -274,7 +298,9 @@ A COBOL program's context also ends with the fingerprint of the wrapper
 programs `lucille.toml` declares, when there are any (`_Context.wrappers_tag`):
 declaring, changing or removing one extracts every program again.
 
-Every context starts with `runner.EXTRACT_VERSION` (14 since COBOL programs and JCL
+Every context starts with `runner.EXTRACT_VERSION` (24 since `reads` and the
+copybook member lists mark the members a COPY ... REPLACING names; 23 when a
+COBOL program's `reads` began to mark its library-qualified members; 14 when COBOL programs and JCL
 files keep their lint findings and every dead paragraph and unused field; 13 when a
 `writes_table` row began to carry `write_verb`; 12 when COBOL programs began to yield
 `sends_map`, `receives_map` and `starts_transaction` rows; 11 when a `DEFINE AIX` row began
@@ -289,7 +315,15 @@ directory works out its copybook search order once (`_Inputs.nearest`,
 `runner._copybook_dirs`), and the members each copybook names in turn are
 stored by content in `copy_members(sha256, members_json)` under the extractor and lucille version that read them (`runner._members_tag`; another version's lists are read again)
 (`store.load_copy_members`, `CopybookFiles.members_by_sha` /
-`used_members`), so a rescan parses only changed copybooks. Added within
+`used_members`), so a rescan parses only changed copybooks. While one
+fingerprint is worked out, each path is canonicalized once
+(`CopybookFiles._memo`; `Path.resolve` is a system call per path component,
+slow on Windows); nothing is kept between lookups, so a file swapped for an
+escaping symlink after the index was built is still refused, and a file and
+its directory are resolved once more just before it is read
+(`CopybookFiles._read`), so either swapped after the memoized check is
+refused too
+(`tests/scan/test_scan_context_memo.py`). Added within
 schema version 3; a database without the table is still reused. On
 CardDemo copied 50 times (10,000 files), an unchanged incremental scan went
 from 25 s to 11 s. Tests: `tests/scan/test_scan_copy_members.py`.
@@ -305,7 +339,11 @@ Extraction (`scan_file`) runs in `--jobs` worker processes (`runner._extract`,
 default one per CPU, at most 16) once there are at least `PARALLEL_MIN` (64)
 files to extract; fewer are extracted in the scanning process. Each worker
 gets only what extraction needs (copybook directories, PROC texts, JCL
-kinds), once, in its warm-up, and reads its own files; the largest files
+kinds), once, in its warm-up, and keeps its copybook lookups from file to
+file (`lucille.cobol.api.cached_copybook_lookups`, opened in the warm-up;
+the in-process path opens one too, and pauses it around the progress
+callback, `copybook_lookups_paused`, in the caller's context, so what the
+callback parses reads the disk), and reads its own files; the largest files
 are handed out first and the results are put back in discovery order. The
 workers are `lucille.core.isolated`'s (`iter_isolated`), so a worker that dies
 (segfault, OOM killer) costs only the file it was on: that file comes back
@@ -320,6 +358,26 @@ scanning process (an exception from the `progress` callback is not taken
 for one: it propagates). On a 1.09 million line corpus (5,208
 files, 8 cores / 16 threads) a rebuild takes about 40 s (157 s in one
 process), an unchanged incremental scan about 4 s.
+
+A COBOL program's extraction builds one `ProgramContext` (`cobol.extract_program`)
+and hands it to its call rows (`_Units`: each unit's `dynamic_calls`), its
+business rules and complexity (`rules.program_rules`), its measures
+(`measures.program_measures`: each unit's `dead_code`) and its lint
+(`findings.cobol_lint`), so the value tracker, dead-code analysis, flow graph
+and xref run once per unit instead of once per reader.
+
+`tools/scan_bench.py` times `lu scan` stage by stage over corpora in four
+scenarios (`full` rebuild, `noop` incremental, `copybook`: a comment added
+to the most-included copybook, `program`: one program edited) and compares
+the database each writes with an earlier run's (`--out`, `--compare`:
+`same`, `same rows` when only the `context` columns differ, else
+`DIFFERENT`), so a speed-up is kept only when the output stays put. The
+corpus is copied into a private `--work` (mode 700) without the links and
+junctions leading outside it or resolving nowhere, its other symlinks
+re-pointed at the copy of their targets. `--work` is emptied, so it may not
+be a link or overlap a corpus, and two corpora may not share a path there (`<name>`,
+`<name>.db`); an edit scenario with nothing to edit is skipped, not timed
+as a no-op (`tests/tools/test_scan_bench.py`).
 
 ## Entry points and call trees
 

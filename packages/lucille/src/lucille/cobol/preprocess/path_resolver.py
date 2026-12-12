@@ -24,6 +24,7 @@ from .._source_text.normalize import (
     CopybookSizeExceededError,
     PathTraversalError,
 )
+from . import _fs_memo
 from .models import CopybookSearchPath
 
 
@@ -106,6 +107,18 @@ def get_available_copybooks(search_config: CopybookSearchPath) -> list[str]:
         >>> get_available_copybooks(config)
         ['EMPLOYEE', 'CUSTOMER', 'ADDRESS']
     """
+    # Listed once per program for each copybook it misses (a suggestion and a
+    # case-variant check): kept for the scan's length (``_fs_memo``).
+    key = (
+        "available",
+        os.getcwd(),
+        tuple(map(str, search_config.directories)),
+        tuple(search_config.extensions),
+    )
+    return list(_fs_memo.memo(key, lambda: _available_copybooks(search_config)))
+
+
+def _available_copybooks(search_config: CopybookSearchPath) -> tuple[str, ...]:
     available = set()
 
     for search_dir in search_config.directories:
@@ -131,7 +144,7 @@ def get_available_copybooks(search_config: CopybookSearchPath) -> list[str]:
                     if path.is_file() and not path.suffix:
                         available.add(path.name.upper())
 
-    return sorted(available)
+    return tuple(sorted(available))
 
 
 # Extensions considered for a did-you-mean suggestion: unambiguous copybook
@@ -239,10 +252,8 @@ def _find_case_variant(
                 search_dir, library_qualifier, case_sensitive=False
             )
         for actual_dir in candidate_dirs:
-            try:
-                with os.scandir(actual_dir) as entries:
-                    files = sorted(e.name for e in entries if e.is_file())
-            except OSError:
+            files = _fs_memo.file_names(actual_dir)
+            if files is None:
                 continue
             by_fold: dict[str, str] = {}
             for entry_name in files:
@@ -504,6 +515,31 @@ def is_program_source(path: str) -> bool:
     return _program_source_cached(path, mtime)
 
 
+def shadows_namesakes(member_name: str, path: str) -> bool:
+    """Whether ``COPY member_name`` (no library, in the program itself) is
+    certain to take *path* when the search meets *path*'s folder before any
+    other folder holding a namesake: a farther namesake is then never read.
+
+    True only for a file the directory index takes as soon as it meets it
+    (:meth:`PathResolver.resolve`, Tier 2, with the default extensions): one
+    named as a probe spells the member, neither a ``.cbl`` / ``.cob`` file
+    nor one that opens as a program, both of which the search may pass over.
+    False when ``LUCILLE_COPYBOOK_ORDER=nearest`` reorders the folders.
+    ``lu scan`` leaves the farther namesakes out of a program's context.
+    """
+    if os.environ.get("LUCILLE_COPYBOOK_ORDER", "") == "nearest":
+        return False
+    if not member_name or _is_path_literal(member_name):
+        return False
+    if path.lower().endswith(_PROGRAM_SUFFIXES):
+        return False
+    probes = _member_probe_names(member_name, CopybookSearchPath().extensions)
+    name = os.path.normcase(os.path.basename(path))
+    if name not in {os.path.normcase(p) for p in probes}:
+        return False
+    return os.path.isfile(path) and not _is_program_source(path)
+
+
 def _library_first(dirs: Sequence[str], library: str | None) -> list[str]:
     """*dirs* with the folders named like *library* first (``COPY X OF
     LIBB`` takes ``LIBB/X.cpy`` over ``LIBA/X.cpy``)."""
@@ -599,7 +635,7 @@ def find_copybook_file(
                 # Check if file exists (spelled exactly so, when the search
                 # is case-sensitive, even on a case-insensitive filesystem)
                 if (
-                    os.path.isfile(file_path)
+                    _fs_memo.isfile(file_path)
                     and _path_key(file_path) not in excluded
                     and not is_program_source(file_path)
                     and (
@@ -696,7 +732,20 @@ class PathResolver:
         ``CopybookSearchPath.extensions`` in order the way Tier 3 does.
         The member name plus each configured extension is looked up
         explicitly in :meth:`resolve` instead.
+
+        Every program's expansion makes a resolver over the same folders: the
+        index is built once for the scan's length (``_fs_memo``) and shared,
+        read only.
         """
+        key = (
+            "index",
+            os.getcwd(),
+            tuple(map(str, self.search_config.directories)),
+            self.search_config.case_sensitive,
+        )
+        return _fs_memo.memo(key, self._index_directories)
+
+    def _index_directories(self) -> dict[str, list[str]]:
         index: dict[str, list[str]] = {}
         for search_dir in self.search_config.directories:
             if not os.path.isdir(search_dir):

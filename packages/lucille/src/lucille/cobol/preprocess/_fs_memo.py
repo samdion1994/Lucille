@@ -1,0 +1,118 @@
+"""Filesystem facts a copybook search gathers, kept while nothing changes.
+
+Each program's expansion builds its own resolver, so every program probed the
+copybook folders afresh: for a member no folder holds, every folder times
+every extension (``os.path.isfile``), then every folder listed again for a
+did-you-mean suggestion and a case-variant check. Across a repository of
+hundreds of copybook folders that is most of a program's extraction, and it
+grows with the repository, not the program.
+
+A caller that knows the files stay put for a while (``lu scan``: one scan,
+whose files are hashed before they are read) wraps that while in
+:func:`cached_copybook_lookups`; inside it each probe, folder listing and
+folder index is worked out once and reused. Outside it nothing is kept and
+every lookup reads the disk, as before. The block holds for its own thread
+(a context variable): a resolver another thread runs meanwhile, say a server
+answering another request, still reads the disk.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Hashable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, TypeVar
+
+__all__ = [
+    "cached_copybook_lookups",
+    "copybook_lookups_paused",
+    "file_names",
+    "isfile",
+    "memo",
+]
+
+T = TypeVar("T")
+
+
+class _Facts:
+    def __init__(self) -> None:
+        self.isfile: dict[str, bool] = {}
+        self.names: dict[str, tuple[str, ...] | None] = {}
+        self.values: dict[Hashable, Any] = {}
+
+
+_active: ContextVar[_Facts | None] = ContextVar("copybook_lookups", default=None)
+
+
+@contextmanager
+def cached_copybook_lookups() -> Iterator[None]:
+    """Keep what copybook lookups learn from the disk until the block ends.
+
+    Only for a caller whose copybook folders do not change meanwhile: a file
+    added, removed or renamed inside the block may go unseen. Nested blocks
+    share the outermost one's facts; other threads do not see them.
+    """
+    if _active.get() is not None:
+        yield
+        return
+    token = _active.set(_Facts())
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
+@contextmanager
+def copybook_lookups_paused() -> Iterator[None]:
+    """Read the disk again until the block ends, inside a
+    :func:`cached_copybook_lookups` block too: for code the cached block's
+    owner calls but does not control (``lu scan``'s progress callback). It
+    stays in the caller's context, so a context variable the code sets in
+    one call and resets in another still can be."""
+    token = _active.set(None)
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
+def isfile(path: str) -> bool:
+    """``os.path.isfile(path)``, asked once per block."""
+    facts = _active.get()
+    if facts is None:
+        return os.path.isfile(path)
+    found = facts.isfile.get(path)
+    if found is None:
+        found = facts.isfile[path] = os.path.isfile(path)
+    return found
+
+
+def file_names(directory: str) -> tuple[str, ...] | None:
+    """The names of the files in *directory*, sorted; None when it cannot be
+    listed. Listed once per block."""
+    facts = _active.get()
+    if facts is not None and directory in facts.names:
+        return facts.names[directory]
+    try:
+        with os.scandir(directory) as entries:
+            names: tuple[str, ...] | None = tuple(
+                sorted(e.name for e in entries if e.is_file())
+            )
+    except OSError:
+        names = None
+    if facts is not None:
+        facts.names[directory] = names
+    return names
+
+
+def memo(key: Hashable, compute: Callable[[], T]) -> T:
+    """``compute()``, once per block for *key*. The value is shared: callers
+    must not change it."""
+    facts = _active.get()
+    if facts is None:
+        return compute()
+    if key not in facts.values:
+        facts.values[key] = compute()
+    value: T = facts.values[key]
+    return value

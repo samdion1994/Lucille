@@ -176,6 +176,30 @@ class TestAddLineLengthFindings:
         assert finding.origin_line == 1
         assert finding.location is not None and finding.location.line == 5
 
+    def test_each_file_is_resolved_once(self, tmp_path: Path) -> None:
+        # The source map names a file once per line: resolving every entry
+        # cost a system call each (a scan's slowest step on Windows).
+        main_file = tmp_path / "P.cbl"
+        main_file.write_text(CLEAN)
+        copybook = tmp_path / "C.cpy"
+        copybook.write_text(_fixed("01  A PIC X.", "SEQ00001EXTRA") + "\n")
+        source_map = {n: (str(main_file), n) for n in range(1, 5)}
+        source_map.update({n: (str(copybook), 1) for n in range(5, 50)})
+        calls: list[str] = []
+        real = Path.resolve
+
+        def counting(self: Path, strict: bool = False) -> Path:
+            calls.append(str(self))
+            return real(self, strict)
+
+        with patch.object(Path, "resolve", counting):
+            report = add_line_length_findings(
+                LintReport(), str(main_file), source_map, True
+            )
+        assert sorted(calls) == sorted([str(main_file), str(copybook)])
+        [finding] = report.findings
+        assert finding.location is not None and finding.location.line == 5
+
     def test_unreadable_copybook_is_skipped(self, tmp_path: Path) -> None:
         main_file = tmp_path / "P.cbl"
         main_file.write_text(CLEAN)

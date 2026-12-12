@@ -9,11 +9,13 @@ import pytest
 
 from lucille.cobol.analysis.complexity import ComplexityAnalyzer
 from lucille.cobol.analysis.context import ProgramContext
+from lucille.cobol.analysis.dead_code import DeadCodeAnalyzer
 from lucille.cobol.analysis.lint import LintAnalyzer
 from lucille.cobol.analysis.program_flow import ProgramFlowAnalyzer
 from lucille.cobol.analysis.program_signature import ProgramSignatureExtractor
 from lucille.cobol.analysis.recursion_risk import RecursionRiskAnalyzer
 from lucille.cobol.analysis.technical_debt import TechnicalDebtAnalyzer
+from lucille.cobol.analysis.value_tracker import DynamicCallAnalyzer
 from lucille.cobol.analysis.xref import XrefAnalyzer
 from tests.cobol._builders import FAIL_FAST, parse
 
@@ -131,3 +133,35 @@ def test_technical_debt_shares_the_callers_flow(ast):
     with flow_patch:
         TechnicalDebtAnalyzer().analyze(ctx)
     assert flow_calls == []
+
+
+def test_dead_code_and_dynamic_calls_are_built_once(ast):
+    ctx = ProgramContext(ast)
+    assert ctx.dead_code is ctx.dead_code
+    assert ctx.dynamic_calls is ctx.dynamic_calls
+    assert ctx.dead_code.to_dict() == DeadCodeAnalyzer().analyze(ast).to_dict()
+
+
+def test_lint_and_recursion_share_dead_code_and_dynamic_calls(ast):
+    """``lu scan`` runs both over one context: each fact is built once."""
+    ctx = ProgramContext(ast)
+    with (
+        mock.patch.object(
+            DeadCodeAnalyzer,
+            "analyze",
+            autospec=True,
+            side_effect=DeadCodeAnalyzer.analyze,
+        ) as dead,
+        mock.patch.object(
+            DynamicCallAnalyzer,
+            "analyze",
+            autospec=True,
+            side_effect=DynamicCallAnalyzer.analyze,
+        ) as calls,
+    ):
+        LintAnalyzer().analyze(ctx)
+        RecursionRiskAnalyzer().analyze(ctx)
+        LintAnalyzer().analyze(ctx)
+        RecursionRiskAnalyzer().analyze(ctx)
+    assert dead.call_count == 1
+    assert calls.call_count == 1

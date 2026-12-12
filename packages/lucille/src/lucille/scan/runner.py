@@ -19,6 +19,7 @@ import os
 import pickle
 import time
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -293,7 +294,11 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: PL/I PACKAGE EXEC depth, HLASM banner comments and continued-statement word
 #: boundaries, REXX ALLOCATE DISP parsing, COBOL rules/traits/copybook measures
 #: fixes, and unnamed DDL view/alias skipping.
-EXTRACT_VERSION = 22
+#: 23: a COBOL program's reads mark its library-qualified COPY members
+#: (``lucille.scan.context.QUALIFIED``).
+#: 24: reads and copybook member lists mark the words a COPY ... REPLACING
+#: writes (``lucille.scan.context.REPLACING``).
+EXTRACT_VERSION = 24
 
 
 def _members_tag() -> str:
@@ -313,7 +318,7 @@ def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> st
     if source.language == "cobol" and source.kind == "program":
         assert ctx.copybooks is not None
         order = _copybook_dirs(source, ctx.inputs)
-        found = ctx.copybooks.fingerprint(reads, order)
+        found = ctx.copybooks.fingerprint(reads, order, origin=str(source.path))
         # Declaring, changing or removing a wrapper reads every program again.
         return f"{found}|{ctx.wrappers_tag}" if ctx.wrappers_tag else found
     if source.language == "jcl":
@@ -362,7 +367,11 @@ def _extract_cobol(
     record.name, record.names = found.name, tuple(found.names)
     record.parse_status, record.error = found.status, found.error
     record.connections = found.connections
-    record.reads = tuple(found.copy_members)
+    record.reads = (
+        *found.copy_members,
+        *(fingerprint.QUALIFIED + m for m in found.qualified_members),
+        *sorted(set(found.replacing_marks)),
+    )
     if found.nested:
         record.defines = {NESTED_PROGRAM: tuple(found.nested)}
     record.traits = found.traits
@@ -488,6 +497,9 @@ PARALLEL_MIN = 64
 #: twenty of them take longer here than across the workers (2026-12-09).
 PARALLEL_MIN_BYTES = 256 * 1024
 _worker_inputs: _Inputs | None = None
+#: A worker's copybook lookups, kept for its life (one scan): see
+#: ``lucille.cobol.api.cached_copybook_lookups``.
+_worker_lookups = ExitStack()
 
 
 def _worth_workers(sources: Sequence[Source], ctx: _Context, jobs: int) -> bool:
@@ -507,9 +519,14 @@ def default_jobs() -> int:
 
 def _init_worker(inputs: _Inputs) -> None:
     """A worker's warm-up: keep the scan-wide inputs for every file it gets,
-    so they cross the process boundary once per worker, not once per file."""
+    so they cross the process boundary once per worker, not once per file.
+    Its copybook lookups are kept from file to file: every program probes
+    the same folders, which do not change during the scan."""
+    from lucille.cobol.api import cached_copybook_lookups
+
     global _worker_inputs
     _worker_inputs = inputs
+    _worker_lookups.enter_context(cached_copybook_lookups())
 
 
 def _scan_in_worker(source: Source) -> ScannedFile:
@@ -583,10 +600,15 @@ def _extract(
 def _extract_here(
     sources: list[Source], ctx: _Context, tick: Callable[[], None]
 ) -> list[ScannedFile]:
+    from lucille.cobol.api import cached_copybook_lookups, copybook_lookups_paused
+
     out = []
-    for source in sources:
-        out.append(scan_file(source, ctx.inputs))
-        tick()
+    with cached_copybook_lookups():  # as a worker keeps them (_init_worker)
+        for source in sources:
+            out.append(scan_file(source, ctx.inputs))
+            # the caller's progress callback: what it parses reads the disk
+            with copybook_lookups_paused():
+                tick()
     return out
 
 

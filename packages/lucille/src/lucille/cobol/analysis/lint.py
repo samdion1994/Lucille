@@ -78,7 +78,6 @@ from .compiler_checks import COMPILER_RULES, CompilerChecks
 from .complexity import ComplexityAnalyzer
 from .context import ProgramContext
 from .dclgen_check import DclgenChecker
-from .dead_code import DeadCodeAnalyzer
 from .io_sequence import IOSequenceAnalyzer
 from .linkage_checker import LinkageChecker
 from .move_type_checker import MoveTypeChecker
@@ -1166,6 +1165,21 @@ def _literal_open_before_col_72(line: str) -> bool:
     return quote is not None
 
 
+class _ResolvedPaths(dict[str, str]):
+    """Each path's resolved spelling, worked out on first use. The source map
+    names a file once per line it placed, and resolve() is a system call per
+    path component (realpath on Windows costs ~50 us): each distinct name is
+    resolved once. A path that cannot be resolved stands for itself."""
+
+    def __missing__(self, path: str) -> str:
+        try:
+            found = str(Path(path).resolve())
+        except OSError:
+            found = path
+        self[path] = found
+        return found
+
+
 def add_line_length_findings(
     report: LintReport,
     main_file: str,
@@ -1190,13 +1204,7 @@ def add_line_length_findings(
     another adds no line of its own). A file that cannot be read again is
     skipped. Modified in place and returned.
     """
-
-    def key(path: str) -> str:
-        try:
-            return str(Path(path).resolve())
-        except OSError:
-            return path
-
+    key = _ResolvedPaths().__getitem__
     files: dict[str, str] = {key(main_file): main_file}
     for name, _ in (source_map or {}).values():
         files.setdefault(key(name), name)
@@ -1586,7 +1594,7 @@ class LintAnalyzer:
 
     def _dead_code(self, ctx: ProgramContext) -> list[LintFinding]:
 
-        report = DeadCodeAnalyzer().analyze(ctx.ast)
+        report = ctx.dead_code
         procedures = _procedure_nodes(ctx)
         findings: list[LintFinding] = []
         for item in report.dead_items:

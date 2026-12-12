@@ -278,15 +278,20 @@ def _once(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def _dead_and_unused(result: Any, rel: str) -> dict[str, Any]:
+def _dead_and_unused(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
     source_map = getattr(result, "expansion_source_map", None)
     dead: dict[str, Any] = {"dead_code": []}
     unused: dict[str, Any] = {"unused_variables": []}
     # each unit, nested programs too: one analysis of the outer program
     # leaves a nested program's fields and paragraphs out
     for unit in _units(result.ast):
+        report = (
+            ctx.unit(unit).dead_code  # lint's own, shared
+            if ctx is not None
+            else cobol_api.DeadCodeAnalyzer().analyze(unit)
+        )
         dead["dead_code"] += cobol_api.stamp_report_origins(
-            cobol_api.DeadCodeAnalyzer().analyze(unit).to_dict(), source_map
+            report.to_dict(), source_map
         ).get("dead_code", [])
         unused["unused_variables"] += cobol_api.stamp_report_origins(
             cobol_api.UnusedVariableAnalyzer().analyze(unit).to_dict(), source_map
@@ -317,16 +322,18 @@ def _dead_and_unused(result: Any, rel: str) -> dict[str, Any]:
     }
 
 
-def program_measures(result: Any, rel: str) -> dict[str, Any]:
+def program_measures(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
     """The code facts of the COBOL program a parse *result* holds (file
     *rel*), or ``{}`` when it has no AST. Each half that fails is left out
-    (logged at debug): one program never stops the scan."""
+    (logged at debug): one program never stops the scan. *ctx* is the
+    program's ``ProgramContext``, when the caller has one: its dead-code
+    reports are the ones lint reads."""
     if getattr(result, "ast", None) is None:
         return {}
     out: dict[str, Any] = {}
     for part in (
         lambda: _code_shape(result.ast),
-        lambda: _dead_and_unused(result, rel),
+        lambda: _dead_and_unused(result, rel, ctx),
     ):
         try:
             out.update(part())

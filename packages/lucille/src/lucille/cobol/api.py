@@ -211,6 +211,7 @@ if TYPE_CHECKING:
         preprocess_conditional_compilation,
         strip_compiler_directives,
     )
+    from .preprocess._fs_memo import cached_copybook_lookups, copybook_lookups_paused
     from .preprocess._system_copybooks import (
         SYSTEM_COPYBOOK_DIR,
         with_system_copybooks,
@@ -221,6 +222,7 @@ if TYPE_CHECKING:
     )
     from .preprocess.copybook_expander import _looks_fixed_format as looks_fixed_format
     from .preprocess.copybook_expander import read_program_source
+    from .preprocess.path_resolver import shadows_namesakes
     from .preprocess.source_format import detect_fixed_format
 
 _LAZY: dict[str, str] = {
@@ -305,6 +307,9 @@ _LAZY: dict[str, str] = {
     "CopybookNotFoundError": ".preprocess",
     "SYSTEM_COPYBOOK_DIR": ".preprocess._system_copybooks",
     "with_system_copybooks": ".preprocess._system_copybooks",
+    "shadows_namesakes": ".preprocess.path_resolver",
+    "cached_copybook_lookups": ".preprocess._fs_memo",
+    "copybook_lookups_paused": ".preprocess._fs_memo",
     "expand_copybooks": ".preprocess",
     "normalize_fixed_format": ".preprocess",
     "strip_compiler_directives": ".preprocess",
@@ -463,6 +468,11 @@ __all__ = [
     "CopyStatementLexer",
     "SYSTEM_COPYBOOK_DIR",
     "with_system_copybooks",
+    # Copybook lookups kept while the folders stay put (``lu scan``)
+    "cached_copybook_lookups",
+    "copybook_lookups_paused",
+    # Whether a program's nearest namesake shadows the farther ones (``lu scan``)
+    "shadows_namesakes",
     # One fixed-format line's columns (sequence, indicator, code areas)
     "code_area",
     "has_plain_sequence_area",

@@ -247,6 +247,14 @@ COBOL DD bindings, project config (`load_project_config` / `ConfigError`; since 
 `SYSTEM_COPYBOOK_DIR`: the CICS stand-ins, which mock's GnuCOBOL copies are
 generated from, #67), `with_system_copybooks(paths)` (the paths with the
 stand-in folder appended once; empty stays empty, as before),
+`cached_copybook_lookups()` (a block inside which copybook probes, folder
+listings and folder indexes are kept: `lu scan`'s workers, see
+[preprocessing.md](preprocessing.md#copybook-path-resolution)),
+`copybook_lookups_paused()` (the disk read again inside one, around
+`lu scan`'s progress callback),
+`shadows_namesakes(member, path)` (whether a program's nearest file for an
+unqualified COPY certainly answers it, so `lu scan` leaves the farther
+namesakes out of its incremental context),
 `lucille.cobol.ast` (every AST node class, the EXEC CICS / IMS nodes included,
 the statement-body walkers with `ClauseAttr`, the attribute-name
 constants, and `parse_exec_sql`, which `lucille.scan` uses for
