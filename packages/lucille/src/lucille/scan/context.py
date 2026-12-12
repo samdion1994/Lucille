@@ -43,14 +43,16 @@ logger = logging.getLogger(__name__)
 #: Marks a member a program's COPY qualifies with a library (``COPY X OF
 #: LIB``) in its reads: the search then starts in the folders named like the
 #: library, so its nearest namesake shadows nothing.
-QUALIFIED = "OF:"
+#: (Every mark starts with a NUL, which no file name holds, so no member
+#: name, quoted or not, is taken for one.)
+QUALIFIED = "\0OF:"
 
 #: Marks, in a program's reads and in the member lists of copybooks, a word
 #: a COPY ... REPLACING writes (casefolded): the replacing rewrites the COPYs
 #: of the member's text, so a nested COPY may name a member no file spells,
 #: one of the words its BY texts write. ``REPLACING:*`` when the rewrite
 #: cannot be bounded so (:func:`replacing_marks`).
-REPLACING = "REPLACING:"
+REPLACING = "\0REPLACING:"
 _ANY_REWRITE = "*"
 _WORD = re.compile(r"[\w@#$-]+")
 
@@ -218,12 +220,13 @@ class CopybookFiles:
             self._contained[path] = found
         return found
 
-    def _read(self, path: str) -> bytes | None:
+    def _checked(self, path: str) -> Path | None:
+        """*path* resolved for a read, when it still lies within its
+        directory. Resolved again just before the read, the file and its
+        directory, past the memo: either swapped for an escaping link since
+        the memoized check, the file is refused."""
         if self._resolve_contained(path) is None:
             return None
-        # Resolved again just before the read, the file and its directory,
-        # past the memo: either swapped for an escaping link since the
-        # memoized check, the file is refused.
         resolved = _resolve_now(Path(path))
         if resolved is None:
             return None
@@ -232,6 +235,12 @@ class CopybookFiles:
             base is not None and resolved.is_relative_to(base)
             for base in map(_resolve_now, anchors)
         ):
+            return None
+        return resolved
+
+    def _read(self, path: str) -> bytes | None:
+        resolved = self._checked(path)
+        if resolved is None:
             return None
         try:
             return resolved.read_bytes()
@@ -343,7 +352,12 @@ class CopybookFiles:
             return False  # a link the index leaves out may answer it first
         key = (_bare(member), first)
         if key not in self._shadows:
-            self._shadows[key] = cobol_api.shadows_namesakes(*key)
+            # it opens the file: the path checked just before, as a read
+            # (a link named otherwise than the member shadows nothing)
+            checked = self._checked(first)
+            self._shadows[key] = checked is not None and cobol_api.shadows_namesakes(
+                key[0], str(checked)
+            )
         return self._shadows[key]
 
 

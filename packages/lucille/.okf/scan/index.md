@@ -276,9 +276,15 @@ could read besides itself, found or not:
   with the files being expanded left out, so its member keeps every file.
   A COPY ... REPLACING, in the program or in any file of its closure, can
   rewrite a nested COPY into one of the program's own members before it is
-  resolved (`COPY OTHER OF LIB` becoming `COPY X OF LIB`), so then every
-  member keeps every file: the program's `reads` and each copybook's
-  stored member list mark those members with `context.REPLACING`;
+  resolved (`COPY OTHER OF LIB` becoming `COPY X OF LIB`): the program's
+  `reads` and each copybook's stored member list mark the words its BY
+  texts write (`context.replacing_marks`, `context.REPLACING`), and a
+  member so written keeps every file; a LEADING or TRAILING replacing, or a
+  BY text writing COPY or INCLUDE, keeps every file for every member. The
+  marks start with a NUL, which no file name holds, so a member spelled
+  like one is still a member. Whether the nearest file answers a member is
+  read from that file as checked just before (`CopybookFiles._checked`,
+  as a read);
 * a JCL job or PROC: for each PROC name its expansion looked up (kept in
   `extract_json` as `reads`), the scanned member it expanded (the nearest)
   and its hash, and the files under `$JCL_PROCLIB_PATH` (INCLUDE members

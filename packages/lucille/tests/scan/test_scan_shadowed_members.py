@@ -11,7 +11,9 @@ Each case is checked against a full rebuild (``_rescan``).
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -204,13 +206,13 @@ def _marks(text: str) -> list[str]:
 def test_replacing_marks() -> None:
     assert _marks("       COPY A.\n") == []
     assert _marks("       COPY A REPLACING ==X== BY ==Frag Y-1==.\n") == [
-        "REPLACING:frag",
-        "REPLACING:y-1",
+        context.REPLACING + "frag",
+        context.REPLACING + "y-1",
     ]
     leading = "       COPY A REPLACING LEADING ==X== BY ==Y==.\n"
-    assert _marks(leading) == ["REPLACING:*"]
+    assert _marks(leading) == [context.REPLACING + "*"]
     writes_copy = "       COPY A REPLACING ==X== BY ==COPY Z==.\n"
-    assert _marks(writes_copy) == ["REPLACING:*"]
+    assert _marks(writes_copy) == [context.REPLACING + "*"]
 
 
 def test_shadows_namesakes(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -238,3 +240,50 @@ def test_shadows_namesakes(tmp_path: Path, monkeypatch) -> None:  # type: ignore
     assert not shadows_namesakes("FRAG", str(copy / "MISSING.cpy"))
     monkeypatch.setenv("LUCILLE_COPYBOOK_ORDER", "nearest")
     assert not shadows_namesakes("FRAG", str(copy / "FRAG.cpy"))
+
+
+def test_a_member_named_like_a_mark_is_a_member(tmp_path: Path) -> None:
+    """The marks start with a NUL, which no file name holds: a quoted
+    ``COPY 'OF:X'`` is followed like any member."""
+    if os.name != "posix":  # NTFS takes "OF:X.cpy" for a data stream of OF
+        pytest.skip("no ':' in file names here")
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    (copy / "OF:X.cpy").write_text("           CALL 'X'.\n")
+    before = context.CopybookFiles([str(copy)], {}).fingerprint(["OF:X"])
+    (copy / "OF:X.cpy").write_text("           CALL 'Y'.\n")
+    assert context.CopybookFiles([str(copy)], {}).fingerprint(["OF:X"]) != before
+
+
+def test_the_namesake_check_opens_only_a_checked_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether the nearest FRAG shadows the farther one is read from the
+    file just checked, as a read: one swapped for an escaping link after
+    the memoized check is not opened."""
+    dirs, _farther = _linked_library(tmp_path, link=False)
+    near = Path(dirs[0]) / "FRAG.cpy"
+    near.write_text("           CALL 'A'.\n")
+    outside = tmp_path / "outside" / "FRAG.cpy"
+    outside.parent.mkdir()
+    outside.write_text("           CALL 'S'.\n")
+    opened: list[str] = []
+    monkeypatch.setattr(
+        context.cobol_api,
+        "shadows_namesakes",
+        lambda member, path: opened.append(path) or True,
+    )
+    files = context.CopybookFiles(dirs, {})
+    seen = [0]
+    real = Path.resolve
+
+    def swapped_after_the_check(self: Path, strict: bool = False) -> Path:
+        if self == near:
+            seen[0] += 1
+            if seen[0] > 2:  # the index and the fingerprint checked it
+                return real(outside, strict)
+        return real(self, strict)
+
+    with patch.object(Path, "resolve", swapped_after_the_check):
+        files.fingerprint(["FRAG"])
+    assert seen[0] > 2 and opened == []
