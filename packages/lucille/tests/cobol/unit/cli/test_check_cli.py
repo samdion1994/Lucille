@@ -273,6 +273,11 @@ def test_deleting_a_suffix_less_program_in_a_copybook_folder_checks_callers(
     data = json.loads(capsys.readouterr().out)
     checked = {p["file"] for p in data["checked"]["programs"]}
     assert "src/CALLT1.cbl" in checked
+    # the call it broke is new: the baseline still found T1 in cpy/
+    assert any(
+        f["file"] == "src/CALLT1.cbl" and "T1" in json.dumps(f)
+        for f in data["findings"]
+    ), data
 
 
 @needs_git

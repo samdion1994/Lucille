@@ -1408,3 +1408,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `check edits` treats a deleted suffix
 CodeRabbit round 3 on PR 154 (2026-12-13): a deleted suffix-less member whose baseline text names a PROGRAM-ID is a program wherever it was (a copybook or procedure folder too), so `check edits` checks its callers (`test_deleting_a_suffix_less_program_in_a_copybook_folder_checks_callers`).
 
 CodeRabbit round 4 on PR 154 (2026-12-13): `program_ids` skips comment lines (`*` or `/` in column 7) and inline `*>` comments, so a deleted copybook holding `* PROGRAM-ID. X.` stays a copybook in `check edits`.
+
+CodeRabbit round 4 on PR 154 (2026-12-13): the baseline check of `check edits` puts a deleted program back on the baseline's program list and, when the callee path was discovered, its folder back on the callee path, so the call its deletion breaks stays a new finding.

@@ -905,3 +905,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): a COPY spelled with its suffix (`COPY
 CodeRabbit round 3 on PR 154 (2026-12-13): a REXX EXECIO takes the ALLOCATE of its DD in force by command order, not line (`_Reader.allocated` / `commands`), so two ALLOCs on one line `;` apart stay apart; `lu testdata` keeps a group no value fits out of `match_keys` too, so a composite key never copies its value.
 
 CodeRabbit round 4 on PR 154 (2026-12-13): an EXECIO finds its DD's allocation by binary search over the allocations in source order (linear in commands, not quadratic); on a case-blind file system the resolver's first probe compares the whole COPY operand as written (`custrec.cpy` takes `CUSTREC.cpy` over a bare `CUSTREC`).
+
+CodeRabbit round 4 on PR 154 (2026-12-13): `lu testdata` `link()` keeps the records a giver key leaves out (`_note_lost_rows`) and, after the groups, re-points every linked field holding one of their values (`_with_lost` + `_repoint_links`), so a value an earlier group shared does not point at a record that went.

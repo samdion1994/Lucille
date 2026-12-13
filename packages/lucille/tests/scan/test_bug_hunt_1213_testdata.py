@@ -530,3 +530,54 @@ def test_a_group_no_value_fits_does_not_feed_a_composite_key(
     monkeypatch.setattr(build, "match_keys", lambda _t, pairs, *_a: fed.extend(pairs))
     build.link(tables, [], seed=1, result=build.Result())
     assert fed == []
+
+
+def test_records_a_giver_key_leaves_out_take_their_shared_values_along(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # CodeRabbit on PR 154: an earlier group gave A values of S.ALT; then S
+    # records were left out for their key, and A kept values no S held
+    from types import SimpleNamespace
+
+    from lucille.cobol.api import FieldCategory
+    from lucille.scan.testdata import build
+    from lucille.scan.testdata.plan import Column, Link
+
+    def spec(name: str, signed: bool, conditions: list[str]) -> SimpleNamespace:
+        return SimpleNamespace(
+            name=name,
+            category=FieldCategory.NUMERIC,
+            decimal_digits=0,
+            integer_digits=2,
+            is_signed=signed,
+            size=2,
+            condition_values=conditions,
+        )
+
+    giver = build.Table(
+        SimpleNamespace(dataset="S", key=(0, 2)),  # type: ignore[arg-type]
+        SimpleNamespace(  # type: ignore[arg-type]
+            fields=[spec("S-ID", True, ["-1", "2", "-3"]), spec("S-ALT", False, [])],
+            rows=[["-1", "10"], ["2", "20"], ["-3", "30"]],
+        ),
+        [(0, 2), (2, 2)],
+    )
+    tables = {
+        "S": giver,
+        "A": _numeric_table("A", 2, False, ["5", "6", "7"]),
+        "K": _numeric_table("K", 4, False, ["7", "8"]),
+    }
+    links = [
+        Link(Column("A", 0, 2), Column("S", 2, 2), "a"),
+        Link(Column("S", 0, 2), Column("K", 0, 4), "k"),
+    ]
+
+    def resolve(_t: object, _l: object, result: build.Result) -> list[object]:
+        result.links.extend(links)
+        return [(("A", 0), ("S", 1)), (("S", 0), ("K", 0))]
+
+    monkeypatch.setattr(build, "_resolve", resolve)
+    monkeypatch.setattr(build, "match_keys", lambda *_a: None)
+    build.link(tables, [], seed=1, result=build.Result())
+    assert [r[0] for r in giver.data.rows] == ["2"]
+    assert {r[0] for r in tables["A"].data.rows} == {"20"}

@@ -571,6 +571,15 @@ def _rebase(path: str, old_root: str, new_root: str) -> str:
     return os.path.join(new_root, os.path.relpath(path, old_root))
 
 
+def _baseline_callee_dirs(layout: Layout, gone: Sequence[str]) -> list[str]:
+    """The callee path at the baseline: a discovered one also holds the
+    folders of the deleted programs *gone*."""
+    if "callee path" not in layout.discovered:
+        return list(layout.callee_dirs)
+    extra = {os.path.dirname(p) for p in gone} - set(layout.callee_dirs)
+    return [*layout.callee_dirs, *sorted(extra)]
+
+
 def run_check(
     layout: Layout,
     changed: Sequence[str],
@@ -638,7 +647,11 @@ def run_check(
 
     # The baseline: the same files, and everything they resolve against, as
     # they were at the baseline commit, in a temporary tree.
-    dirs = [*layout.copybook_dirs, *layout.callee_dirs, *layout.proc_dirs]
+    # a deleted program still resolves at the baseline: its folder may have
+    # left the discovered callee path with it (cpy/T1 the only program there)
+    gone = [p for p in deleted if old_names.get(p)]
+    callee_dirs = _baseline_callee_dirs(layout, gone)
+    dirs = [*layout.copybook_dirs, *callee_dirs, *layout.proc_dirs]
     back = {new: old for old, new in (renamed or {}).items()}
     base_programs = [back.get(p, p) for p in plan.programs]
     base_jcl = [back.get(p, p) for p in plan.jcl]
@@ -665,9 +678,9 @@ def run_check(
             os.makedirs(_rebase(directory, root, tmp), exist_ok=True)
         base_layout = Layout(
             root=tmp,
-            programs=[_rebase(p, root, tmp) for p in layout.programs],
+            programs=[_rebase(p, root, tmp) for p in [*layout.programs, *gone]],
             copybook_dirs=[_rebase(d, root, tmp) for d in layout.copybook_dirs],
-            callee_dirs=[_rebase(d, root, tmp) for d in layout.callee_dirs],
+            callee_dirs=[_rebase(d, root, tmp) for d in callee_dirs],
             proc_dirs=[_rebase(d, root, tmp) for d in layout.proc_dirs],
             program_exts=layout.program_exts,
         )

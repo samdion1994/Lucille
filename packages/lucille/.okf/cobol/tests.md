@@ -690,3 +690,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `test_bug_hunt_1208_discovery.py` cov
 CodeRabbit round 3 on PR 154 (2026-12-13): `tests/cobol/unit/cli/test_check_cli.py` deletes a suffix-less program from a copybook folder against a git baseline and checks its caller is checked.
 
 CodeRabbit round 4 on PR 154 (2026-12-13): `tests/cobol/unit/cli/test_check_cli.py` deletes a copybook whose only PROGRAM-ID is in a comment and checks the program COPYing it is checked.
+
+CodeRabbit round 4 on PR 154 (2026-12-13): the suffix-less deletion test in `tests/cobol/unit/cli/test_check_cli.py` also asserts the broken `CALL 'T1'` stays a new finding against the baseline.

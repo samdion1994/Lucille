@@ -660,9 +660,16 @@ def link(
     drawn: set[_Node] = set()
     alternate = _alternate_columns(tables, paths)
     declined: set[_Node] = set()
+    lost: dict[str, list[list[str]]] = {}
     for group in _groups(pairs):
+        held = {name: list(tables[name].data.rows) for name, _ in group}
         if not _share(tables, group, targets, rng, drawn, result.notes, alternate):
             declined.update(group)
+        _note_lost_rows(tables, held, lost)
+    if lost:
+        # a giver key's records left out (`_keep_to_pool`) may hold values
+        # an earlier group shared: whoever holds those takes one that stayed
+        _repoint_links(tables, result.links, _with_lost(tables, result, lost), rng)
     if declined:
         # a group no value fits keeps its own values: not a link, so its
         # fields are masked like any other (`_mask_tables`)
@@ -673,6 +680,36 @@ def link(
         # not fit it
         pairs = [pair for pair in pairs if pair[0] not in declined]
     match_keys(tables, pairs, rows or _most_rows(tables), seed, result, alternate)
+
+
+def _note_lost_rows(
+    tables: dict[str, Table],
+    held: dict[str, list[list[str]]],
+    lost: dict[str, list[list[str]]],
+) -> None:
+    """Add to *lost* the records of *held* (rows by dataset, before) that
+    are no longer in their table."""
+    for name, rows in held.items():
+        now = tables[name].data.rows
+        if len(now) < len(rows):
+            kept = {id(row) for row in now}
+            lost.setdefault(name, []).extend(r for r in rows if id(r) not in kept)
+
+
+def _with_lost(
+    tables: dict[str, Table], result: Result, lost: dict[str, list[list[str]]]
+) -> dict[Column, set[str]]:
+    """Per link target in a file that lost records: the values it holds
+    and the values of the records it lost (`_repoint_links`' *before*)."""
+    before: dict[Column, set[str]] = {}
+    for applied in result.links:
+        table = tables.get(applied.target.dataset)
+        index = table.field_at(applied.target) if table else None
+        if table is None or index is None or applied.target.dataset not in lost:
+            continue
+        gone = {row[index] for row in lost[applied.target.dataset]}
+        before[applied.target] = set(table.values(index)) | gone
+    return before
 
 
 def _most_rows(tables: dict[str, Table]) -> int:
