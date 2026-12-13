@@ -429,6 +429,8 @@ def _without_redirections(words: list[str]) -> list[str] | None:
     skip = False
     for word in words:
         if skip:
+            if word in (_REDIRECT, _DUPLICATE):
+                return None  # an operator where a target must be: no command
             skip = False
         elif word == _REDIRECT:
             skip = True
@@ -451,9 +453,12 @@ def _redirection(text: str, at: int, current: list[str]) -> tuple[str, int]:
         at += 1
     if at < len(text) and text[at] == "&":
         at += 1
+        first = at
         while at < len(text) and (text[at].isdigit() or text[at] == "-"):
             at += 1
-        return f" {_DUPLICATE} ", at
+        if at > first:
+            return f" {_DUPLICATE} ", at
+        # ``>&word``: the next word is the target, as with ``>``
     return f" {_REDIRECT} ", at
 
 

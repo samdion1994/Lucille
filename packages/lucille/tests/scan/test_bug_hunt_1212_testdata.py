@@ -572,3 +572,18 @@ def test_a_record_key_a_repointed_link_repeats_keeps_its_links_whole() -> None:
         finish(one)
     xs = {row[2] for row in tables["U"].data.rows}
     assert {row[0] for row in tables["V"].data.rows} <= xs
+
+
+def test_settling_masked_tables_gives_no_unmasked_value() -> None:
+    """With the mask on, a repeat a link makes in a unique key is left out,
+    not given a raw generator value (CodeRabbit on PR 155)."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Result, _settle_alternates
+
+    rows = [["1", "a", "0"], ["2", "a", "0"]]
+    table = _keyed_table(rows, [(0, 1), (1, 1), (2, 1)])
+    table.digit_fields[2] = ["0", "1", "2"]
+    plan = SimpleNamespace(unique={"T": {(1, 2)}}, root=Path("."))
+    _settle_alternates({"T": table}, plan, 1, Result(), vary=False)  # type: ignore[arg-type]
+    assert [r[2] for r in table.data.rows] == ["0"]

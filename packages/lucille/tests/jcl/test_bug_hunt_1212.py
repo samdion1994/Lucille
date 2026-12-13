@@ -475,6 +475,33 @@ def test_a_delete_in_one_branch_leaves_the_other_open(tmp_path: Path) -> None:
     assert ("A.jcl", "B.jcl") not in edges
 
 
+def test_a_new_allocation_in_one_branch_leaves_the_other_open(
+    tmp_path: Path,
+) -> None:
+    """W.X passed before the IF; THEN deletes it and allocates a new one,
+    ELSE defines then deletes the first: the DEFINE stays inside A's
+    lifetime (CodeRabbit on PR 155)."""
+    stream = _stream(
+        tmp_path,
+        {
+            "A.jcl": "//A JOB (A),'A'\n//S0 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,PASS),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n"
+            "//S2 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,DELETE),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// ELSE\n"
+            "//DEF EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n DEFINE NONVSAM (NAME(W.X) VOLUMES(V00001))\n/*\n"
+            "//S3 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n"
+            "// ENDIF\n",
+            "B.jcl": "//B JOB (A),'B'\n//S1 EXEC PGM=READER\n//I DD DSN=W.X,DISP=SHR\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("A.jcl", "B.jcl") not in edges
+
+
 def test_cp_redirections_are_read_as_the_shell_reads_them() -> None:
     """``2>&1`` is no command split, ``>`` glued to an operand ends it, and
     a quoted ``">name"`` is an operand (CodeRabbit on PR 155)."""
@@ -496,3 +523,10 @@ def test_cp_redirections_are_read_as_the_shell_reads_them() -> None:
     escaped = uses("SH cp \\>filename \"//'P.OUT'\"")
     assert ("write", "P.OUT", "SYSIN", "USS cp") in escaped
     assert uses("SH cp /u/in \"//'P.OUT'\" >") == []
+    # >& with no descriptor takes the next word; two operators in a row
+    # and a >& with no word are no command the shell runs
+    assert uses("SH cp /u/in \"//'P.OUT'\" >& /dev/null") == [
+        ("write", "P.OUT", "SYSIN", "USS cp")
+    ]
+    assert uses("SH cp /u/in \"//'P.OUT'\" 2>&") == []
+    assert uses("SH cp /u/in > > \"//'P.OUT'\"") == []

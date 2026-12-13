@@ -592,12 +592,15 @@ def _distinct_alternates(
     seed: int,
     result: Result,
     charset: cobol_api.Charset = cobol_api.Charset.EBCDIC,
+    *,
+    vary: bool = True,
 ) -> None:
     """Give each unique alternate key (`Plan.unique`) one record per value,
     as z/OS needs (BLDINDEX into a UNIQUEKEY index, or a WRITE, fails on
     the first duplicate): a repeated value is replaced by a fresh one the
     generator makes for that field; a field a link fills keeps its values,
-    so its repeats are left out instead, with a note."""
+    so its repeats are left out instead, with a note; with *vary* off (the
+    values are masked), every repeat is."""
     linked = {
         (column.dataset, column.offset, column.length)
         for applied in result.links
@@ -619,7 +622,8 @@ def _distinct_alternates(
             varies = [
                 i
                 for i in reversed(indices)
-                if (dataset, *table.spans[i]) not in linked
+                if vary
+                and (dataset, *table.spans[i]) not in linked
                 and not _in_record_key(table, i)
             ]
             fresh = _FreshValues(table, plan.root, seed)
@@ -732,6 +736,8 @@ def _settle_alternates(
     seed: int,
     result: Result,
     charset: cobol_api.Charset = cobol_api.Charset.EBCDIC,
+    *,
+    vary: bool = True,
 ) -> None:
     """Check the unique alternate keys again after links (one may fill
     one); a record that goes there may hold a key another file took, so a
@@ -741,11 +747,12 @@ def _settle_alternates(
     which only a record leaving does, so the rounds end; the cap is a
     guard, noted if it is ever reached. A record key a re-pointed link
     repeats loses its record in the same round (`finish`), so the last
-    `finish` leaves out no record a link still uses."""
+    `finish` leaves out no record a link still uses. *vary*: as for
+    `_distinct_alternates`."""
     rng = random.Random(seed + 104729)
     for _ in range(_SETTLE_ROUNDS):
         before = _linked_target_values(tables, result.links)
-        _distinct_alternates(tables, plan, seed, result, charset)
+        _distinct_alternates(tables, plan, seed, result, charset, vary=vary)
         for table in tables.values():
             finish(table, charset=charset)
         if not _repoint_links(tables, result.links, before, rng):
@@ -1010,7 +1017,9 @@ def build(
         # Only a link that was applied keeps its field from the mask.
         _mask_tables(tables, result.links, result, seed)
     _check_digits(tables, result)
-    _settle_alternates(tables, plan, seed, result, charset)
+    # after the mask, a repeat is left out rather than given a new value:
+    # the generator's values are not masked
+    _settle_alternates(tables, plan, seed, result, charset, vary=not mask_pii)
     for table in tables.values():
         finish(table, charset=charset)
     result.tables = list(tables.values())

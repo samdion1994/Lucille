@@ -337,3 +337,36 @@ def test_set_values_of_two_jobs_each_name_their_own_dataset() -> None:
         "PROD.ACCTDATA",
         "&HLQ..OTHER",
     }
+
+
+def test_a_proc_with_no_operands_takes_its_callers_overrides() -> None:
+    """``//P PROC`` with no defaults is still a PROC: a job running it with
+    HLQ=PROD names PROD.ACCTDATA (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(
+        checkout,
+        "procs/P.proc",
+        """
+        //P PROC
+        //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+        """,
+    )
+    _jcl(checkout, "jcl/A.jcl", "//S1 EXEC P,HLQ=PROD")
+    assert checkout.dataset_names() == {"PROD.ACCTDATA"}
+
+
+def test_a_set_inside_a_proc_goes_with_the_proc() -> None:
+    """A SET inside cataloged PROC P names P's dataset when another member
+    runs P (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(
+        checkout,
+        "procs/P.proc",
+        """
+        //P PROC UNUSED=X
+        // SET HLQ=TEST
+        //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+        """,
+    )
+    _jcl(checkout, "jcl/A.jcl", "//S1 EXEC P")
+    assert checkout.dataset_names() == {"TEST.ACCTDATA"}
