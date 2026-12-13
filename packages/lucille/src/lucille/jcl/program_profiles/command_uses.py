@@ -258,7 +258,11 @@ def adrdssu_uses(step: Step) -> list[Use]:
         if renamed:
             uses += [("write", n, "SYSIN", f"ADRDSSU {verb} RENAMEU") for n in renamed]
         elif verb == "RESTORE":
-            uses += [("write", n, "SYSIN", "ADRDSSU RESTORE") for n in names]
+            # a generic INCLUDE beside an EXCLUDE still writes what it selects
+            written = [
+                n.upper() for n in _include_names(statement, keep_generic=True) or ()
+            ]
+            uses += [("write", n, "SYSIN", "ADRDSSU RESTORE") for n in written]
     return uses
 
 

@@ -209,3 +209,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the f
 2026-12-12 (bug hunt 1212): `tests/jcl/test_bug_hunt_1212.py` holds the ABENDCC condition tests that read `lucille.jcl.condition_parser`; the scan side of the hunt is `tests/scan/test_bug_hunt_1212_jcl.py`.
 
 2026-12-13: `tests/jcl/test_bug_hunt_1212.py` holds the PR 152 review regressions (command uses, UNCATLG, utility outputs, INTRDR parents, control members by folder).
+
+2026-12-13: `tests/jcl/test_bug_hunt_1212.py` also covers a RESTORE with a generic INCLUDE and an EXCLUDE.

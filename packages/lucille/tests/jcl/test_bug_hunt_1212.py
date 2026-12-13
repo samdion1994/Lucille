@@ -214,3 +214,11 @@ def test_same_named_control_members_go_to_their_own_jobs(tmp_path: Path) -> None
         for job_id, job in stream.jobs.items()
     }
     assert "1,4" in texts["a/jcl/A.jcl"] and "5,4" in texts["b/jcl/B.jcl"]
+
+
+def test_a_restore_keeps_a_generic_include_beside_an_exclude() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        " RESTORE DATASET(INCLUDE(PROD.**) EXCLUDE(PROD.KEEP)) INDDNAME(T)\n/*\n"
+    )
+    assert ("write", "PROD.**", "SYSIN", "ADRDSSU RESTORE") in uses
