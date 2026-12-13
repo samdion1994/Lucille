@@ -120,6 +120,7 @@ _WHAT_JOB_DOES = re.compile(
     r"\bwhat\s+(?:does|do|is)\b|\b(?:describe|explain|summari[sz]e)\b", re.I
 )
 _PROGRAMS = re.compile(r"\bprograms?\b|\bcode\b", re.I)
+_JOB_WORD = re.compile(r"\bjobs?\b", re.I)
 #: "which transactions (entry points, jobs) reach X": who runs it.
 _REACHED_BY = re.compile(
     r"\b(?:transactions?|entry\s+points?|transids?)\b.*\breach", re.I
@@ -255,6 +256,8 @@ class Checkout:
     #: Every dataset name a JCL member codes, and those a step reads.
     datasets: set[str] = field(default_factory=set)
     read_datasets: set[str] = field(default_factory=set)
+    #: JCL symbol -> the values PROC defaults and SET statements give it.
+    symbols: dict[str, set[str]] = field(default_factory=dict)
     #: Copybook member name -> its path.
     copybooks: dict[str, str] = field(default_factory=dict)
     #: Dot-joined names a program's code spells: its qualified DB2 tables
@@ -281,6 +284,12 @@ class Checkout:
     def _note_datasets(self, statement: str) -> None:
         """Note the datasets one JCL statement (continuations joined) codes,
         and those it reads: DISP is often on the next line of the DD."""
+        symbols = _SYMBOL_STATEMENT.match(statement)
+        if symbols:
+            for name, value in _SYMBOL_VALUE.findall(symbols.group(1)):
+                self.symbols.setdefault(name.upper(), set()).add(
+                    value.strip("'").upper()
+                )
         disp = _DISP.search(statement)
         status = disp.group(1).upper() if disp else ""
         reads = disp is None or (
@@ -463,7 +472,12 @@ def plan(
     if early:
         return early
     fields = [n for n in names if n in checkout.fields]
-    if not fields and (_STEPS.search(question) or _WHAT_JOB_DOES.search(question)):
+    # "what does PAY do" is the job only when no program is named PAY, or
+    # the question says job ("what does program PAY do" is the program)
+    job_asked = _WHAT_JOB_DOES.search(question) and (
+        _JOB_WORD.search(question) or not programs
+    )
+    if not fields and (_STEPS.search(question) or job_asked):
         # "what does job POSTTRAN do": its steps, not the lineage of every
         # job folder
         steps = _job_steps_plan(question, checkout)
@@ -779,7 +793,7 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
             found += _one_ending(word, tables if "_" in word else qualified)
     if not found and not names and _DATA_VERB.search(question):
         # job and CSD datasets only: a bare SQL table name stays ambiguous
-        jobs = {d.split("(")[0] for d in checkout.datasets}
+        jobs = {_resolved(d.split("(")[0], checkout.symbols) for d in checkout.datasets}
         found += _qualifier_datasets(question, jobs | checkout.csd_datasets())
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
@@ -788,6 +802,24 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
 
 
 _VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
+
+
+#: A PROC or SET statement: its operands give symbols their values.
+_SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(?:PROC|SET)\s+(.*)$", re.I | re.S)
+_SYMBOL_VALUE = re.compile(r"([A-Z@#$][A-Z0-9@#$]{0,7})=('[^']*'|[^,\s]+)", re.I)
+_SYMBOL_USE = re.compile(r"&([A-Z@#$][A-Z0-9@#$]{0,7})\.?", re.I)
+
+
+def _resolved(name: str, symbols: dict[str, set[str]]) -> str:
+    """*name* with each ``&SYM.`` replaced by the one value the checkout's
+    PROC defaults and SET statements give it (``&HLQ..ACCTDATA`` is
+    ``APP.ACCTDATA``); a symbol with no value, or several, stays."""
+
+    def value(match: re.Match[str]) -> str:
+        found = symbols.get(match.group(1).upper(), set())
+        return next(iter(found)) if len(found) == 1 else match.group(0)
+
+    return _SYMBOL_USE.sub(value, name)
 
 
 def _qualifier_datasets(question: str, known: set[str]) -> list[str]:

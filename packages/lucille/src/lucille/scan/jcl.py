@@ -864,9 +864,14 @@ def _instream_csd(
             if (dd.name or "").upper() != "SYSIN" or not dd.inline_data:
                 continue
             found = defs.extract_definitions(dd.inline_data, "csd", name)
+            # a control member's cards (SYSIN DD DSN=LIB(CSDDEFS)) are not
+            # lines of this file: each row points at the DD that names it
+            member = bool(dd.dataset_name)
             offset = _data_start(lines, dd.line_number or 0) - 1
             for conn in found.connections:
-                if conn.line is not None:
+                if member:
+                    conn.line = dd.line_number or conn.line
+                elif conn.line is not None:
                     conn.line += offset
                 conn.detail["step"] = step.name
                 out.connections.append(conn)

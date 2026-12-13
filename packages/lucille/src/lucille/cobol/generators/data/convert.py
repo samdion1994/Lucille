@@ -145,6 +145,8 @@ def _read_csv_rows(
 
 
 _EXTRA = "\x00extra"
+#: Ends the error of a CSV row left out, so it still counts as read.
+_NOT_WRITTEN = "record not written"
 _SHORT = "\x00short"
 
 
@@ -181,7 +183,7 @@ def _csv_rows(text: str, errors: list[FieldConversionError]) -> list[dict[str, s
                     message=(
                         f"CSV line {reader.line_num} has {width + len(extra)} "
                         f"cells and the header names {width}: a value holding "
-                        "a comma must be quoted; record not written"
+                        f"a comma must be quoted; {_NOT_WRITTEN}"
                     ),
                 )
             )
@@ -401,7 +403,10 @@ def _count_lost_bytes(
         return
     category = getattr(fld, "category", None)
     text = category in (FieldCategory.ALPHANUMERIC, FieldCategory.ALPHABETIC)
-    if text and raw.endswith(b"\x00"):
+    # the decoder strips the trailing blanks and NULs together: a NUL there
+    # (A, NUL, space) comes back a space; one inside the value stays
+    padding = raw[len(raw.rstrip(bytes((0, opts.space)))) :]
+    if text and b"\x00" in padding:
         lost["low-values"] = lost.get("low-values", 0) + 1
 
 
@@ -546,12 +551,14 @@ def _absent_values(
     in a record: no column (key) for it, or for a number a blank cell or a
     JSON null. It is written as zero or spaces, which a column renamed in
     the spreadsheet would make of every record; ``--strict`` refuses it.
-    The records are still written."""
+    The records are still written. An occurrence of an OCCURS DEPENDING ON
+    table is left out: the input gives only the occurrences its counter
+    holds."""
     found: dict[str, tuple[int, str, str]] = {}
     for idx, row in enumerate(rows):
         upper = {key.upper(): value for key, value in row.items()}
         for spec in specs:
-            if spec.is_filler or spec.column in found:
+            if spec.is_filler or spec.odo_controls or spec.column in found:
                 continue
             names = (spec.column, spec.name, spec.qualified_name)
             cell = next(
@@ -871,7 +878,7 @@ def _encode_rows(
             out_opts.resolved_format(specs, varying=effective_len is not None)
             is not RecordFormat.FIXED
         ):
-            errors.extend(_past_counter(specs, cells, idx))
+            errors.extend(_past_counter(specs, cells, idx, row))
         try:
             chunk = encode_record(
                 specs, cells, out_opts, data_length=effective_len, pad_to=pad_to
@@ -905,10 +912,12 @@ def _encode_rows(
 
 
 def _past_counter(
-    specs: list[FieldSpec], cells: list[str], idx: int
+    specs: list[FieldSpec], cells: list[str], idx: int, row: dict[str, str]
 ) -> list[FieldConversionError]:
-    """A value given to an occurrence past its table's OCCURS DEPENDING ON
-    counter: a variable-length record has no room for it, so it is lost."""
+    """A value the input gave (*row*, not a default filled in for an
+    occurrence it left out) to an occurrence past its table's OCCURS
+    DEPENDING ON counter: a variable-length record has no room for it, so
+    it is lost."""
     if not any(spec.odo_controls for spec in specs):
         return []
     present = set(present_indexes(specs, cells))
@@ -923,7 +932,9 @@ def _past_counter(
             ),
         )
         for index, (spec, cell) in enumerate(zip(specs, cells, strict=True))
-        if spec.odo_controls and index not in present and str(cell).strip()
+        if spec.odo_controls
+        and index not in present
+        and str(row.get(spec.column, "")).strip()
     ]
 
 
@@ -1154,7 +1165,11 @@ def convert_bytes(
             for idx, name, message in _absent_values(specs, rows)
         ]
     rows = _canonicalize_rows(specs, rows)
-    records_read = len(rows)
+    # a CSV row refused for extra cells was read too: the CLI fails on the
+    # difference between read and written
+    records_read = len(rows) + sum(
+        e.field == "(row)" and e.message.endswith(_NOT_WRITTEN) for e in errors
+    )
 
     if ConvertFormat.RECORD not in (source_format, target_format):
         errors.extend(_odo_errors(specs, rows))  # --to record checks its own

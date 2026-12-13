@@ -294,7 +294,9 @@ def _sql_statement_counts(
             1
             for site in surface.boundary_sites
             if site.category is MockCategory.SQL
-            and " ".join((site.match_text or "").upper().split()).startswith(key)
+            and _starts_with_name(
+                " ".join((site.match_text or "").upper().split()), key
+            )
         )
         if sites:
             counted.add(expectation.ref)
@@ -461,3 +463,12 @@ def _with_accept_keys(bundle: FixtureBundle) -> FixtureBundle:
             replace(scenario, fixtures=fixtures, expectations=expectations)
         )
     return replace(bundle, scenarios=scenarios)
+
+
+def _starts_with_name(text: str, key: str) -> bool:
+    """Whether *text* starts with *key* and the name it ends on ends there
+    too (``DELETE FROM CUST`` is no prefix of ``DELETE FROM CUSTOMER_X``)."""
+    if not text.startswith(key):
+        return False
+    rest = text[len(key) : len(key) + 1]
+    return not (rest and (rest.isalnum() or rest in "_#@$-"))

@@ -257,17 +257,27 @@ def _control_members(root: str | None) -> dict[str, dict[str, str]]:
     if root is None:
         return found
     base = Path(root)
+    home = base.resolve()
     for directory, dirs, files in os.walk(base):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         for entry in sorted(files):
             path = Path(directory, entry)
-            if not jcl_api.is_control_member(path):
+            if not jcl_api.is_control_member(path) or not _inside(path, home):
                 continue
             text = jcl_api.read_member(path)
             if text is not None:
                 rel = path.relative_to(base).as_posix()
                 found.setdefault(path.stem.upper(), {})[rel] = text
     return found
+
+
+def _inside(path: Path, home: Path) -> bool:
+    """Whether *path*, its links followed, stays under *home*: a member
+    linked to a file outside the checkout is not read."""
+    try:
+        return path.resolve(strict=True).is_relative_to(home)
+    except (OSError, RuntimeError):
+        return False
 
 
 def procs_for(rel: str, procs: dict[str, dict[str, str]]) -> dict[str, str]:
@@ -836,8 +846,15 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
         folder = folder if folder.is_absolute() else root / folder
         if not folder.is_dir() or folder.resolve().is_relative_to(root.resolve()):
             continue  # inside the checkout: scanned with it already
-        for path in sorted(folder.iterdir()):
+        try:
+            members = sorted(folder.iterdir())
+        except OSError:  # an unreadable library: the others still count
+            logger.warning("cannot list the PROC library %s", folder, exc_info=True)
+            continue
+        for path in members:
             name = path.stem.upper()
+            if path.suffix.lower() not in _PROC_SUFFIXES:
+                continue  # PAYPROC.bak is no member of the library
             if not path.is_file() or name in ctx.inputs.procs:
                 continue
             try:
@@ -848,6 +865,11 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
             label = str(path.resolve())
             ctx.inputs.procs[name] = {label: member}
             ctx.sha[label] = hashlib.sha256(data).hexdigest()
+
+
+#: The files of a PROC library that are members: those the JCL loader
+#: reads (``lucille.jcl``'s library member suffixes, or none).
+_PROC_SUFFIXES = frozenset({".jcl", ".prc", ".proc", ""})
 
 
 def _configured_copybook_dirs(root: Path) -> list[str]:
@@ -1114,6 +1136,7 @@ def _mark_abend_calls(files: list[ScannedFile], root: Path) -> None:
         for row in record.connections:
             if (
                 row.type == CALLS
+                and row.target_kind == "program"  # not a CALL of a variable
                 and row.resolution in (None, UNRESOLVED)
                 and row.target_name.upper() in names
             ):

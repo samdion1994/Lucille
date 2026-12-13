@@ -78,6 +78,7 @@ def reached_file_ids(con: sqlite3.Connection) -> set[int]:
     which copy a step loads is not known (bug hunt 1212). The one answer
     ``unreachable`` and the ``unused_code`` table both read."""
     walked = ", ".join("?" for _ in _WALKED)
+    _program_names(con)
     rows = con.execute(
         "WITH RECURSIVE reached(id) AS ("
         "  SELECT n.file_id FROM flow_nodes n"
@@ -88,13 +89,26 @@ def reached_file_ids(con: sqlite3.Connection) -> set[int]:
         "  UNION SELECT c.target_file_id FROM connections c"
         "  JOIN reached r ON c.source_file_id = r.id"
         f"  WHERE c.type IN ({walked}) AND c.target_file_id IS NOT NULL"
-        ") SELECT f.id FROM files f WHERE f.id IN (SELECT id FROM reached)"
-        "  OR (f.kind IN ('program', 'exec') AND UPPER(f.name) IN ("
-        "    SELECT UPPER(g.name) FROM files g JOIN reached r ON r.id = g.id"
-        "    WHERE g.kind IN ('program', 'exec')))",
+        # each copy of a reached program's name may be the one loaded: its
+        # own calls are walked too (SQLite 3.34+ takes two recursive terms)
+        "  UNION SELECT g.id FROM reached r JOIN temp._lu_programs f ON f.id = r.id"
+        "  JOIN temp._lu_programs g ON g.name = f.name"
+        ") SELECT id FROM reached",
         _WALKED,
-    )
+    ).fetchall()
+    con.execute("DROP TABLE IF EXISTS temp._lu_programs")
     return {int(row[0]) for row in rows}
+
+
+def _program_names(con: sqlite3.Connection) -> None:
+    """``temp._lu_programs``: each program file's id and upper-case name,
+    indexed by name (the same-name step of :func:`reached_file_ids`)."""
+    con.execute("DROP TABLE IF EXISTS temp._lu_programs")
+    con.execute(
+        "CREATE TEMP TABLE _lu_programs AS SELECT id, UPPER(name) AS name"
+        " FROM files WHERE kind IN ('program', 'exec')"
+    )
+    con.execute("CREATE INDEX temp._lu_programs_name ON _lu_programs(name)")
 
 
 def unreachable(con: sqlite3.Connection) -> list[Unreachable]:

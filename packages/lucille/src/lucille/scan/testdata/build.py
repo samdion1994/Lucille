@@ -362,8 +362,8 @@ def _same_digits(one: tuple[Table, int], other: tuple[Table, int]) -> bool:
         display = str(usage or "DISPLAY").upper() == "DISPLAY"
         numeric = str(category).upper().startswith("NUMERIC")
         signed = "S" in str(picture).upper() or "V" in str(picture).upper()
-        if not display or signed:
-            return False
+        if not display or signed or "EDITED" in str(category).upper():
+            return False  # an edited key (ZZ9) holds "  1" where X(3) holds 001
         kinds.append((numeric, size, numeric or index in table.digit_fields))
     return (
         kinds[0][1] == kinds[1][1]
@@ -700,13 +700,80 @@ def _distinct_alternates(
                 )
 
 
+def _settle_alternates(
+    tables: dict[str, Table], plan: Plan, seed: int, result: Result
+) -> None:
+    """Check the unique alternate keys again after links (one may fill
+    one); a record that goes there may hold a key another file took, so a
+    value of the key that went is replaced, in each file holding it through
+    a link, by one that stayed. That may repeat a unique key again: a few
+    rounds, until no record goes."""
+    rng = random.Random(seed + 104729)
+    for _ in range(5):
+        before = _linked_target_values(tables, result.links)
+        _distinct_alternates(tables, plan, seed, result)
+        if not _repoint_links(tables, result.links, before, rng):
+            return
+
+
+def _linked_target_values(
+    tables: dict[str, Table], links: list[Link]
+) -> dict[Column, set[str]]:
+    held: dict[Column, set[str]] = {}
+    for applied in links:
+        table = tables.get(applied.target.dataset)
+        index = table.field_at(applied.target) if table else None
+        if table is not None and index is not None:
+            held[applied.target] = set(table.values(index))
+    return held
+
+
+def _repoint_links(
+    tables: dict[str, Table],
+    links: list[Link],
+    before: dict[Column, set[str]],
+    rng: random.Random,
+) -> int:
+    """Give each linked field holding a key value that went one that stayed;
+    the number of values changed."""
+    changed = 0
+    for applied in links:
+        target = tables.get(applied.target.dataset)
+        source = tables.get(applied.source.dataset)
+        if target is None or source is None or applied.target not in before:
+            continue
+        t_index = target.field_at(applied.target)
+        s_index = source.field_at(applied.source)
+        if t_index is None or s_index is None:
+            continue
+        stayed = sorted(set(target.values(t_index)))
+        gone = before[applied.target] - set(stayed)
+        if not gone or not stayed:
+            continue
+        for row in source.data.rows:
+            if row[s_index] in gone:
+                row[s_index] = rng.choice(stayed)
+                changed += 1
+    return changed
+
+
 def _fresh_values(table: Table, index: int, root: Path, seed: int) -> list[str]:
     """Values the generator makes for field *index* of *table*'s record,
-    beyond those it holds: a wider pool to replace repeats from."""
-    try:
-        more = generate(
-            table.layout, root, max(4 * len(table.data.rows), 100), seed + 7919
+    beyond those it holds: a wider pool to replace repeats from. A field
+    that holds digits only (`use_digits`) draws digits, kept to its level
+    88 values."""
+    count = max(4 * len(table.data.rows), 100)
+    if index in table.digit_fields:
+        allowed = table.digit_fields[index]
+        if allowed:
+            return list(allowed)
+        rng = random.Random(f"fresh:{seed}:{table.layout.dataset}:{index}")
+        length = table.spans[index][1]
+        return _unique(
+            [_digits_for(length, n, False, rng, allowed) for n in range(1, count + 1)]
         )
+    try:
+        more = generate(table.layout, root, count, seed + 7919)
     except MockDataError:
         return []
     if more.spans != table.spans:
@@ -837,7 +904,7 @@ def build(
         # Only a link that was applied keeps its field from the mask.
         _mask_tables(tables, result.links, result, seed)
     _check_digits(tables, result)
-    _distinct_alternates(tables, plan, seed, result)
+    _settle_alternates(tables, plan, seed, result)
     for table in tables.values():
         finish(table, charset=charset)
     result.tables = list(tables.values())

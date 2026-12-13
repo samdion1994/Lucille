@@ -2210,3 +2210,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): A DL/I end reply gated by function co
 2026-12-10 (bug hunt 1210): `dsl/fixture_bundle.py` validates `coverage` as a JSON object via `_object` and validates v2 `scenarios`/`fixtures` lists inside `inline_fixtures` so malformed inputs always raise `MalformedBundleError`; `dsl/screen_script.py` strips inline `*>` comments outside `shlex(posix=False)`-bounded quoted tokens before tokenization so embedded apostrophes in words (e.g. `O'Brien`) or adjacent comments never break parsing.
 
 2026-12-12 (bug hunt 1212): `generate` passes the main-line THRU to the exact-count scope; an SQL statement the bundle gives only a stub (INSERT, UPDATE, DELETE) gets a count per matching statement site (`normalize._sql_statement_counts`), demoted like any other count when not exact.
+
+2026-12-13 (PR 152 review): the SQL stub counts `generate` adds match a statement site only on a whole name (`_starts_with_name`: DELETE FROM CUST is no prefix of DELETE FROM CUSTOMER_X).

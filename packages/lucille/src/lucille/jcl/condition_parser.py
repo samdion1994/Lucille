@@ -194,12 +194,26 @@ class AbendCondition(ConditionNode):
 
 @dataclass
 class AbendCodeCondition(AbendCondition):
-    """``[STEPNAME.]ABENDCC = Sxxx`` / ``Uxxxx``: true when the step abended
-    with that code. The code an abend will have is not known before the
-    job runs, so an abended step may have it: it is judged as ``ABEND``
-    (true when the step abended, false when it did not or did not run)."""
+    """``[STEPNAME.]ABENDCC = Sxxx`` / ``Uxxxx`` (``¬=`` when *negated*):
+    whether the step abended with that code. The code an abend will have is
+    not known before the job runs, so for an abended step the answer is
+    unknown (None), either way. A step that did not run makes the test
+    false, ``=`` and ``¬=`` alike (relational tests on a step that did not
+    run are false); one that ran without abending is false for ``=`` and
+    unknown for ``¬=``."""
 
     code: str = ""
+    negated: bool = False
+
+    def evaluate(self, step_results: dict[str, StepResult]) -> bool | None:
+        abended = super().evaluate(step_results)
+        if abended is None or abended:
+            return None
+        if self.step_name and isinstance(
+            step_results.get(self.step_name.upper()), _NotRun
+        ):
+            return False
+        return None if self.negated else False
 
 
 @dataclass
@@ -574,8 +588,7 @@ class _Parser:
         if not code or not _RE_ABEND_CODE.match(code):
             raise ValueError(f"Expected an abend code (Sxxx, Uxxxx), got {code!r}")
         self._consume()
-        node = AbendCodeCondition(step_name=step_name, code=code)
-        return node if op == "EQ" else NotCondition(node)
+        return AbendCodeCondition(step_name=step_name, code=code, negated=op == "NE")
 
     def _boolean_test(self, node: ConditionNode) -> ConditionNode:
         """Consume an optional ``= TRUE`` / ``= FALSE`` after ABEND or RUN."""

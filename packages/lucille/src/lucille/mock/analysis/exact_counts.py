@@ -241,9 +241,15 @@ def _start_range(layout: _Layout, entry: str, thru: str | None) -> list[str]:
 
 
 def _enters_range(statements: list[Any], inside: set[str]) -> bool:
-    """A GO TO anywhere, or a PERFORM of a paragraph in `inside`."""
+    """A GO TO anywhere, a PERFORM of a paragraph in `inside`, or an EXIT
+    PARAGRAPH / SECTION (what follows it in the paragraph may not run)."""
     for statement in _walk(statements):
         if isinstance(statement, GoStatement):
+            return True
+        if isinstance(statement, ExitStatement) and statement.exit_type in (
+            "PARAGRAPH",
+            "SECTION",
+        ):
             return True
         if isinstance(statement, PerformStatement) and (
             statement.target_paragraph in inside or statement.thru_paragraph in inside

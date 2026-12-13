@@ -46,15 +46,18 @@ _END = re.compile(r"^%\s*END\b(?!\s*=)", re.IGNORECASE)
 #: ``%NAME: PROC`` / ``%PROC``: a preprocessor procedure, whose body is
 #: preprocessor code, not program text.
 _PROC_OPEN = re.compile(
-    rf"^%\s*(?:{_NAME}\s*:\s*)+(?:PROC|PROCEDURE)\b|^%\s*(?:PROC|PROCEDURE)\b",
+    rf"^%\s*(?:({_NAME})\s*:\s*)+(?:PROC|PROCEDURE)\b"
+    r"|^%\s*(?:PROC|PROCEDURE)\b(?!\s*(?:\([^)]*\))?\s*=)",
     re.IGNORECASE,
 )
 #: A group opening or closing inside a preprocessor procedure (the ``%`` is
 #: optional there).
 _BODY_OPEN = re.compile(
-    rf"^%?\s*(?:{_NAME}\s*:\s*)*(?:DO|SELECT|BEGIN)\b(?!\s*=)", re.IGNORECASE
+    rf"^%?\s*(?:{_NAME}\s*:\s*)*(?:DO|SELECT|BEGIN)\b(?!\s*=)"
+    r"|\b(?:THEN|ELSE)\s+%?\s*(?:DO|BEGIN)\b(?!\s*=)",
+    re.IGNORECASE,
 )
-_BODY_END = re.compile(r"^%?\s*END\b(?!\s*=)", re.IGNORECASE)
+_BODY_END = re.compile(rf"^%?\s*END\b(?!\s*=)\s*({_NAME})?", re.IGNORECASE)
 #: ``%DEACTIVATE A, B;`` / ``%ACTIVATE A;`` (``DEACT`` / ``ACT``).
 _ACTIVATION = re.compile(
     rf"^%\s*(DEACTIVATE|DEACT|ACTIVATE|ACT)\s+({_NAME_LIST})", re.IGNORECASE
@@ -212,9 +215,13 @@ class _Preprocessor:
         #: (start, end, the values in force there) of each statement taken
         self.substitutions: list[tuple[int, int, dict[str, str]]] = []
         #: values of names ``%DEACTIVATE``d, back on ``%ACTIVATE``
-        self.inactive: dict[str, str] = {}
+        #: names %DEACTIVATEd: they keep their value (an assignment still
+        #: sets it) but are not replaced in the text until %ACTIVATEd
+        self.inactive: set[str] = set()
         #: open groups in the preprocessor procedure being skipped, or None
         self.proc_depth: int | None = None
+        #: that procedure's label: ``%END LABEL;`` closes it and its groups
+        self.proc_label = ""
 
     @property
     def active(self) -> bool:
@@ -226,8 +233,9 @@ class _Preprocessor:
         return all(frame.taken is not None for frame in self.frames)
 
     def substitute(self, start: int, end: int) -> None:
-        if self.values:
-            self.substitutions.append((start, end, dict(self.values)))
+        active = {k: v for k, v in self.values.items() if k not in self.inactive}
+        if active:
+            self.substitutions.append((start, end, active))
 
     def blank(self, start: int, end: int) -> None:
         for index in range(start, end):
@@ -351,22 +359,27 @@ class _Preprocessor:
         (``DCL``, ``RETURN``, without ``%``) are no program text."""
         self.blank(start, end)
         if self.proc_depth is None:
+            opened = _PROC_OPEN.match(clean)
             self.proc_depth = 0
-        elif _BODY_END.match(clean):
+            self.proc_label = (opened.group(1) or "").upper() if opened else ""
+            self.pending_else = None
+            return
+        ended = _BODY_END.match(clean)
+        if ended is not None:
+            label = (ended.group(1) or "").upper()
             self.proc_depth -= 1
-            if self.proc_depth < 0:
-                self.proc_depth = None
-        elif _BODY_OPEN.match(clean):
+            if self.proc_depth < 0 or (label and label == self.proc_label):
+                self.proc_depth = None  # a labelled END closes its groups too
+        elif _BODY_OPEN.search(clean):
             self.proc_depth += 1
         self.pending_else = None
 
     def activation(self, verb: str, names: str) -> None:
         for name in (n.strip().upper() for n in names.split(",")):
             if verb.upper().startswith("DEACT"):
-                if name in self.values:
-                    self.inactive[name] = self.values.pop(name)
-            elif name in self.inactive:
-                self.values[name] = self.inactive.pop(name)
+                self.inactive.add(name)
+            else:
+                self.inactive.discard(name)
 
     def declaration(self, clean: str, start: int, end: int) -> None:
         if not self.active:

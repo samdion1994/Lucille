@@ -824,6 +824,12 @@ def _merged_stream(paths: list[Path], args: argparse.Namespace) -> JobStream:
         merged.deck_jobs.update(
             {prefix + k: prefix + v for k, v in stream.deck_jobs.items()}
         )
+        merged.more_submitters.update(
+            {
+                prefix + k: [prefix + v for v in parents]
+                for k, parents in stream.more_submitters.items()
+            }
+        )
     return merged
 
 

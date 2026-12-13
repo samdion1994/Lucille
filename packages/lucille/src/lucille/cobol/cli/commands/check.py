@@ -491,9 +491,34 @@ def _other_language_programs(root: str) -> set[str]:
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for name in files:
             stem, suffix = os.path.splitext(name)
-            if suffix.lower() in _OTHER_PROGRAM_EXTENSIONS:
+            if suffix.lower() in _OTHER_PROGRAM_EXTENSIONS and _is_program(
+                os.path.join(_folder, name), suffix.lower()
+            ):
                 found.add(stem.upper())
     return found
+
+
+#: A PL/I procedure statement (``NAME: PROC``); an %INCLUDE member of
+#: declarations has none.
+_PLI_PROC = re.compile(r"[A-Z@#$_][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE)
+#: An assembler macro definition (``MACRO`` as the first operation).
+_ASM_MACRO = re.compile(r"^\s+MACRO\b", re.IGNORECASE | re.MULTILINE)
+
+
+def _is_program(path: str, suffix: str) -> bool:
+    """Whether the member at *path* is a program a CALL may load, not a
+    PL/I include of declarations or an assembler macro."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(65536).decode("latin-1")
+    except OSError:
+        return False
+    if suffix in (".pli", ".pl1"):
+        return bool(_PLI_PROC.search(head))
+    first = next(
+        (line for line in head.splitlines() if line.strip() and line[:1] != "*"), ""
+    )
+    return not _ASM_MACRO.match(first)
 
 
 def _checker(layout: Layout, debug_lines: bool) -> Any:

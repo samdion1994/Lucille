@@ -28,7 +28,14 @@ from ..utils import control_card_text
 from ._control import parse_control_statements, split_operands
 from ._invoked import _normalize_control_text, collect_control_text
 from ._launched import TSO_LAUNCHERS, USS_LAUNCHERS
-from .adrdssu import _include_names, _statements
+from .adrdssu import (
+    _RE_EXCLUDE,
+    _filter_names,
+    _include_names,
+    _mask,
+    _matches,
+    _statements,
+)
 from .base import _sysin_text
 
 if TYPE_CHECKING:
@@ -43,6 +50,8 @@ _IEHPROGM_OPERATIONS = frozenset(
 _TSO = TSO_LAUNCHERS
 _USS = USS_LAUNCHERS | frozenset({"BPXBATSL", "BPXBATA2", "BPXBATA8"})
 _FTP = frozenset({"FTP", "EZAFTPAP"})
+#: Every program :func:`command_dataset_uses` reads the commands of.
+COMMAND_PROGRAMS = frozenset({"IDCAMS", "ADRDSSU", "IEHPROGM"}) | _TSO | _USS | _FTP
 
 #: A TSO dataset name operand: quoted (fully qualified) or not.
 _TSO_NAME = r"'[^']+'|[A-Z@#$][A-Z0-9@#$.()+-]*"
@@ -61,9 +70,12 @@ _RE_TSO_RENAME = re.compile(
     re.IGNORECASE,
 )
 _RE_TSO_REPRO = re.compile(r"^\s*REPRO\b(.*)$", re.IGNORECASE)
+#: A REPRO operand: a member's parentheses belong to the name, the
+#: operand's own closing one does not (``INFILE(IN)`` is ``IN``).
+_TSO_OPERAND = r"'[^']+'|[A-Z@#$][A-Z0-9@#$.+-]*(?:\([A-Z0-9@#$+-]+\))?"
 _RE_TSO_REPRO_DSN = re.compile(
     r"\b(INDATASET|IDS|OUTDATASET|ODS|INFILE|IFILE|OUTFILE|OFILE)\s*\(\s*("
-    + _TSO_NAME
+    + _TSO_OPERAND
     + r")",
     re.IGNORECASE,
 )
@@ -74,10 +86,15 @@ _RE_TSO_DD = re.compile(
 _RE_TSO_DELETE = re.compile(r"^\s*DEL(?:ETE)?\s+(?=\S)", re.IGNORECASE)
 
 _RE_FTP_TRANSFER = re.compile(r"^\s*(PUT|GET|APPEND)\s+(.*)$", re.IGNORECASE)
+_RE_FTP_WORD = re.compile(r"'[^']*'|[^\s']+")
 _RE_QUOTED = re.compile(r"^'([^']+)'$")
 _RE_DD_NAME = re.compile(r"^//DD:([A-Z@#$][A-Z0-9@#$]{0,7})$", re.IGNORECASE)
 
-_RE_USS_CP = re.compile(r"\bcp\s+((?:-\S+\s+)*)(\S+)\s+(\S+)")
+#: ``cp`` run as a command: first, or after ``SH``, ``;``, ``&`` or ``|``
+#: (``echo cp ...`` only prints).
+_RE_USS_CP = re.compile(
+    r"(?:^|[;&|]|\bSH\b)\s*cp\s+((?:-\S+\s+)*)(\S+)\s+(\S+)", re.IGNORECASE
+)
 _RE_USS_DSN = re.compile(
     r"""^["']?//'([^']+)'["']?$|^["']?//([A-Z@#$][^'"\s]*)["']?$"""
 )
@@ -95,7 +112,11 @@ def _unquote(name: str) -> str:
 
 
 def _dd_dataset(step: Step, dd_name: str) -> str | None:
+    """The dataset DD *dd_name* names; none for a DD DUMMY (or NULLFILE),
+    which reads and writes nothing."""
     dd = step.get_dd(dd_name.upper())
+    if dd is None or getattr(dd, "is_dummy", False):
+        return None
     dsn = getattr(dd, "dataset_name", None)
     return dsn if isinstance(dsn, str) and dsn else None
 
@@ -127,7 +148,8 @@ def iehprogm_uses(step: Step) -> list[Use]:
             continue
         member = _keyword(statement.operands, "MEMBER")
         old = f"{dsn}({member})" if member else dsn
-        uses.append(("delete", old, "SYSIN", f"IEHPROGM {operation}"))
+        role = "uncatalog" if operation == "UNCATLG" else "delete"
+        uses.append((role, old, "SYSIN", f"IEHPROGM {operation}"))
         newname = _keyword(statement.operands, "NEWNAME")
         if operation == "RENAME" and newname:
             new = f"{dsn}({newname})" if member else newname
@@ -230,22 +252,68 @@ def adrdssu_uses(step: Step) -> list[Use]:
         names = [n.upper() for n in _include_names(statement) or ()]
         outside = re.sub(r"\([^()]*(?:\([^()]*\)[^()]*)*\)", " ", statement)
         deletes = bool(_RE_DELETE_WORD.search(outside))
-        renamed = _renameu_targets(statement)
+        pairs = _renameu_targets(statement)
         if verb == "DUMP":
             if deletes:
                 uses += [("delete", n, "SYSIN", "ADRDSSU DUMP DELETE") for n in names]
             continue
+        if verb == "COPY":
+            uses += [("read", n, "SYSIN", "ADRDSSU COPY") for n in names]
         if verb == "COPY" and deletes:
             uses += [("delete", n, "SYSIN", "ADRDSSU COPY DELETE") for n in names]
+        renamed = [new for old, new in pairs if _selected(old, names)]
         if renamed:
             uses += [("write", n, "SYSIN", f"ADRDSSU {verb} RENAMEU") for n in renamed]
         elif verb == "RESTORE":
-            uses += [("write", n, "SYSIN", "ADRDSSU RESTORE") for n in names]
+            # a generic INCLUDE beside an EXCLUDE still writes what it selects
+            written = [
+                n.upper() for n in _include_names(statement, keep_generic=True) or ()
+            ]
+            label = "ADRDSSU RESTORE" + _exclude_suffix(statement)
+            uses += [("write", n, "SYSIN", label) for n in written]
     return uses
 
 
-def _renameu_targets(statement: str) -> list[str]:
-    """The new names of a ``RENAMEU((old,new)...)``."""
+def _exclude_suffix(statement: str) -> str:
+    """`` EXCLUDE(A,B)`` for a statement whose filter excludes names, so a
+    generic write's command keeps them (:func:`excluded_by`); else ``""``."""
+    names = [n.upper() for n in _filter_names(statement, _RE_EXCLUDE) or ()]
+    return f" EXCLUDE({','.join(names)})" if names else ""
+
+
+_RE_LABEL_EXCLUDE = re.compile(r"\bEXCLUDE\(([^)]*)\)")
+
+
+def excluded_by(command: str, name: str) -> bool:
+    """Whether a command use's ``EXCLUDE(...)`` (an ADRDSSU RESTORE of a
+    generic mask, see :func:`_exclude_suffix`) leaves the dataset *name*
+    out: lineage must not move the generic write onto it."""
+    found = _RE_LABEL_EXCLUDE.search(command)
+    if found is None:
+        return False
+    masks = [_mask(n) for n in found.group(1).split(",") if n]
+    return any(_matches(m, name.strip().upper()) for m in masks)
+
+
+def _dss_pattern(name: str) -> re.Pattern[str]:
+    """An ADRDSSU name filter as a regex: ``**`` any qualifiers, ``*`` one
+    qualifier or part of one, ``%`` one character."""
+    parts = re.split(r"(\*\*|\*|%)", name)
+    wild = {"**": ".*", "*": "[^.]*", "%": "."}
+    return re.compile("".join(wild.get(p, re.escape(p)) for p in parts) + r"\Z")
+
+
+def _selected(old: str, names: list[str]) -> bool:
+    """Whether a ``RENAMEU`` source *old* is among the datasets the
+    statement selects (``INCLUDE`` less ``EXCLUDE``): either may be a
+    filter."""
+    return any(
+        _dss_pattern(name).match(old) or _dss_pattern(old).match(name) for name in names
+    )
+
+
+def _renameu_targets(statement: str) -> list[tuple[str, str]]:
+    """The ``(old, new)`` names of a ``RENAMEU((old,new)...)``."""
     found = _RE_RENAMEU.search(statement)
     if found is None:
         return []
@@ -254,7 +322,10 @@ def _renameu_targets(statement: str) -> list[str]:
         depth += {"(": 1, ")": -1}.get(statement[end], 0)
         end += 1
     inner = statement[found.end() : end - 1]
-    return [m.group(2).upper() for m in _RE_RENAMEU_PAIR.finditer(inner)]
+    return [
+        (m.group(1).upper(), m.group(2).upper())
+        for m in _RE_RENAMEU_PAIR.finditer(inner)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +359,13 @@ def ftp_uses(step: Step) -> list[Use]:
         if match is None:
             continue
         verb = match.group(1).upper()
-        operands = match.group(2).split("(")[0].split()
+        # a quoted name keeps its member's parentheses; a word that opens
+        # with one starts the transfer options
+        operands = []
+        for word in _RE_FTP_WORD.findall(match.group(2)):
+            if word.startswith("("):
+                break
+            operands.append(word)
         if len(operands) < 2 and verb == "GET":
             continue
         local = operands[1] if verb == "GET" else (operands[0] if operands else "")
@@ -316,7 +393,8 @@ def uss_copy_uses(step: Step) -> list[Use]:
     from .bpxbatch import _parm_text, _stdparm
 
     text, _ = _stdparm(step)
-    command = f"{_parm_text(step)} {text or ''}"
+    # STDPARM, when there is one, is what runs: PARM is then ignored
+    command = text if text else _parm_text(step)
     uses: list[Use] = []
     for match in _RE_USS_CP.finditer(command):
         source, target = _uss_dataset(match.group(2)), _uss_dataset(match.group(3))
@@ -360,6 +438,7 @@ def command_dataset_uses(step: Step) -> list[Use]:
 
 
 __all__ = [
+    "COMMAND_PROGRAMS",
     "adrdssu_uses",
     "command_label",
     "command_dataset_uses",

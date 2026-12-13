@@ -89,6 +89,9 @@ SQLSTATE_BY_SQLCODE: dict[int, str] = {
     SQLCODE_DUPLICATE_KEY: "23505",
     SQLCODE_CARDINALITY: "21000",
     SQLCODE_UNTRANSLATABLE: "58004",
+    SQLCODE_DATETIME_INVALID: "22007",
+    SQLCODE_HOST_VALUE_TOO_LARGE: "22001",
+    SQLCODE_STRING_TOO_LONG: "22001",
 }
 
 _SUPPORTED_VERBS = frozenset(
@@ -1377,9 +1380,13 @@ _AVG_RE = re.compile(
 )
 
 
+_QUOTED_TEXT = re.compile(r"('(?:[^']|'')*')")
+
+
 def _integer_averages(sql: str, integer_columns: set[str]) -> str:
     """*sql* with each ``AVG`` of a binary integer column cut to an integer,
-    as Db2 types it (the average of 7, 7 and 2 is 5, not 5.33)."""
+    as Db2 types it (the average of 7, 7 and 2 is 5, not 5.33). A string
+    literal (``'AVG(V)'``) is left as it is."""
 
     def _cut(match: re.Match[str]) -> str:
         column = match.group(2).replace('"', "").upper()
@@ -1387,7 +1394,11 @@ def _integer_averages(sql: str, integer_columns: set[str]) -> str:
             return match.group(0)
         return f"CAST({match.group(0)} AS INTEGER)"
 
-    return _AVG_RE.sub(_cut, sql)
+    pieces = _QUOTED_TEXT.split(sql)
+    return "".join(
+        piece if index % 2 else _AVG_RE.sub(_cut, piece)
+        for index, piece in enumerate(pieces)
+    )
 
 
 def _format_cell(value: Any) -> str:
@@ -1535,6 +1546,8 @@ class Db2SqliteEngine:
         #: SMALLINT / INTEGER / BIGINT columns (bare and TABLE.COLUMN):
         #: Db2's AVG of one is an integer.
         self._integer_columns: set[str] = set()
+        #: Bare column names some table holds as no binary integer.
+        self._not_integer: set[str] = set()
         #: The host variables' shapes the statement running now was sent.
         self._shapes: dict[str, Shape] = {}
         self._in_txn = False
@@ -1612,12 +1625,19 @@ class Db2SqliteEngine:
         self._create_indexes(parsed.indexes)
         for table in parsed.tables:
             for col in table.columns:
-                if col.data_type.upper().split("(", 1)[0].strip() in _INTEGER_RANGE:
+                integer = (
+                    col.data_type.upper().split("(", 1)[0].strip() in _INTEGER_RANGE
+                )
+                bare_name = col.name.upper()
+                if integer:
                     short = table.name.upper().rpartition(".")[2]
-                    self._integer_columns |= {
-                        col.name.upper(),
-                        f"{short}.{col.name.upper()}",
-                    }
+                    self._integer_columns.add(f"{short}.{bare_name}")
+                    if bare_name not in self._not_integer:
+                        self._integer_columns.add(bare_name)
+                else:
+                    # a bare AVG(V) another table holds as DECIMAL is not cut
+                    self._not_integer.add(bare_name)
+                    self._integer_columns.discard(bare_name)
                 shape = _column_shape(col.data_type)
                 if shape is None:
                     continue
@@ -1652,11 +1672,19 @@ class Db2SqliteEngine:
 
     def seed_rows(self, table: str, rows: Sequence[Mapping[str, Any]]) -> int:
         """Insert seed rows into *table* (committed immediately)."""
+        shape: object = rows  # read from JSON: any shape may come
+        if not isinstance(shape, (list, tuple)):
+            raise SeedError(f"the seed of table {table.upper()} is no list of rows")
         if not rows:
             return 0
         target = self._resolve_table(table)
         count = 0
         for row in rows:
+            if not isinstance(row, Mapping):
+                raise SeedError(
+                    f"seed row {count + 1} of table {table.upper()} is no object "
+                    f"of column values: {row!r}"
+                )
             cols = [str(k).upper() for k in row]
             col_sql = ", ".join(f'"{c}"' for c in cols)
             placeholders = ", ".join("?" for _ in cols)

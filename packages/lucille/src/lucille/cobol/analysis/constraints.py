@@ -4777,9 +4777,16 @@ def _always_one_row(statement: Any) -> bool:
     columns = getattr(statement, "select_columns", None) or []
     if not text.startswith("SELECT") or " INTO " not in text or not columns:
         return False
-    if " GROUP BY " in text:
-        return False
-    return all(_AGGREGATE.match(str(column).strip()) for column in columns)
+    if " GROUP BY " in text or " HAVING " in text:
+        return False  # HAVING can refuse the one row: SQLCODE +100
+    return all(
+        _AGGREGATE.match(str(column).strip()) and not _WINDOW.search(str(column))
+        for column in columns
+    )
+
+
+#: ``COUNT(*) OVER (...)``: a window function adds no row to an empty table.
+_WINDOW = re.compile(r"\)\s*OVER\s*\(", re.IGNORECASE)
 
 
 def _statement_sites(

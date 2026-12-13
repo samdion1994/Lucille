@@ -207,6 +207,14 @@ def test_the_mask_names_the_lowest_level_satisfied_after_ge() -> None:
     assert mask[36:42] == b"100002"
 
 
+def test_the_ge_mask_follows_command_code_l() -> None:
+    # CodeRabbit on PR 152: ACCOUNT *L picks the last account, 100003
+    pcb = DliPcb(_database(), "A")
+    result = pcb.call("GU", b"", [b"ACCOUNT *L ", b"TRANS    "])
+    assert result.status == "GE"
+    assert pcb.mask(46)[36:42] == b"100003"
+
+
 # -- 7: lu mock generate -------------------------------------------------------
 
 FALL_THROUGH = """\
@@ -289,3 +297,109 @@ def test_generate_empty_input_never_answers_100_to_select_count(
     # The aggregate answers one row even on an empty table, so there is
     # no "empty input" case for it and nothing answers +100.
     assert "MOVE 100 TO SQLCODE" not in cut
+
+
+# -- CodeRabbit review of the fixes --------------------------------------------
+
+
+def test_a_text_key_and_a_staged_binary_key_stay_two_keys() -> None:
+    """'A' and hex C1 sort alike in EBCDIC order; a READ finds its own."""
+    store = VsamStore()
+    store.define_file(VsamFileSpec("K", 4, VsamKeySpec("PRIMARY", 0, 1)))
+    store.stage_records("K", [b"\xc1bin", b"Atxt"])
+    store.open("K", "INPUT")
+    assert store.read_key("K", b"A").record == b"Atxt"
+    assert store.read_key("K", b"\xc1").record == b"\xc1bin"
+
+
+def test_avg_leaves_a_string_literal_alone(engine: Db2SqliteEngine) -> None:
+    result = _run(engine, "SELECT 'AVG(QTY)', AVG(QTY) INTO :T, :A FROM CUST")
+    assert result.outputs == {"T": "AVG(QTY)", "A": "5"}
+
+
+def test_avg_of_a_name_another_table_holds_as_decimal_keeps_the_fraction() -> None:
+    db = Db2SqliteEngine()
+    db.load_ddl("CREATE TABLE A1 (V SMALLINT);\nCREATE TABLE B1 (V DECIMAL(5,2));\n")
+    db.seed_rows("B1", [{"V": "1.00"}, {"V": "2.00"}])
+    db.seed_rows("A1", [{"V": 1}, {"V": 2}])
+    assert db.execute_sql("SELECT AVG(V) INTO :X FROM B1", {}).outputs["X"] != "1"
+    assert db.execute_sql("SELECT AVG(A1.V) INTO :X FROM A1", {}).outputs == {"X": "1"}
+
+
+def test_a_generic_read_finds_a_key_kept_raw() -> None:
+    store = VsamStore()
+    store.define_file(VsamFileSpec("G", 4, VsamKeySpec("PRIMARY", 0, 2)))
+    store.stage_records("G", [b"A\x00xy", b"B\x00zz"])
+    store.open("G", "INPUT")
+    assert store.read_key("G", b"A", generic=1).record == b"A\x00xy"
+    assert store.read_key("G", b"", generic=0).record == b"A\x00xy"
+
+
+def test_usa_times_check_their_minutes() -> None:
+    from lucille.mock.runtime.db2_functions import _valid
+
+    assert _valid("time", "01:59 PM") == 1
+    assert _valid("time", "01:99 PM") == 0
+
+
+def test_a_seed_row_that_is_no_object_is_refused() -> None:
+    db = Db2SqliteEngine()
+    db.load_ddl(DDL)
+    with pytest.raises(SeedError):
+        db.seed_rows("CUST", [1])  # type: ignore[list-item]
+    with pytest.raises(SeedError):
+        db.seed_rows("CUST", 1)  # type: ignore[arg-type]
+
+
+def test_new_sqlcodes_have_their_sqlstates() -> None:
+    from lucille.mock.runtime.db2_sqlite import SQLSTATE_BY_SQLCODE
+
+    assert SQLSTATE_BY_SQLCODE[-181] == "22007"
+    assert SQLSTATE_BY_SQLCODE[-302] == "22001"
+    assert SQLSTATE_BY_SQLCODE[-404] == "22001"
+
+
+def test_a_binary_sequence_key_keeps_its_numeric_order() -> None:
+    from lucille.mock.runtime.dli_store import DliSegment, DliSegmentType
+
+    root = DliSegmentType("ROOT", None, 2, 1, (0, 2, True), {"K": (0, 2, "H")})
+    db = DliDatabase("DB", [root])
+    for key in (b"\x20\xc1", b"\x20\x41"):
+        assert db.insert(DliSegment("ROOT", bytearray(key)), None)
+    assert [bytes(s.data) for s in db.roots] == [b"\x20\x41", b"\x20\xc1"]
+
+
+def test_an_exit_paragraph_keeps_the_range_counts_inexact(tmp_path: Path) -> None:
+    source = tmp_path / "V6.cbl"
+    source.write_text(
+        FALL_THROUGH.replace("V5", "V6").replace(
+            "       P2.\n",
+            "       P2.\n           IF WS-CNT > 0 EXIT PARAGRAPH END-IF.\n",
+        )
+    )
+    out = tmp_path / "V6.cut"
+    assert main(["generate", str(source), "-o", str(out), "--seed", "1"]) == 0
+    assert 'VERIFY CALL "B" WAS CALLED 1 TIMES' not in out.read_text()
+
+
+def test_having_or_over_may_answer_no_row(tmp_path: Path) -> None:
+    for name, clause in (("SQ3", "HAVING COUNT(*) > 0"), ("SQ4", "")):
+        text = SQL_RANGE.replace("SQ2", name).replace(
+            "FROM CUST END-EXEC.\n       P2.",
+            f"FROM CUST\n               {clause} END-EXEC.\n       P2.",
+        )
+        if not clause:
+            text = text.replace("COUNT(*) INTO", "COUNT(*) OVER () INTO")
+        source = tmp_path / f"{name}.cbl"
+        source.write_text(text)
+        out = tmp_path / f"{name}.cut"
+        args = ["generate", str(source), "-o", str(out), "--seed", "1"]
+        assert main([*args, "--scenarios", "all"]) == 0
+        assert "MOVE 100 TO SQLCODE" in out.read_text(), name
+
+
+def test_a_sql_count_matches_whole_table_names_only() -> None:
+    from lucille.mock.dsl.generator.normalize import _starts_with_name
+
+    assert _starts_with_name("DELETE FROM CUST WHERE X = 1", "DELETE FROM CUST")
+    assert not _starts_with_name("DELETE FROM CUSTOMER_X", "DELETE FROM CUST")

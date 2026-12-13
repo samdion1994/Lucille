@@ -131,19 +131,38 @@ def read_member(path: Path) -> str | None:
     return "\n".join(line[:72].rstrip() for line in text.splitlines())
 
 
+def _resolved(path: Path) -> Path | None:
+    try:
+        return path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+
+
+def _stays_in(path: Path, home: Path) -> bool:
+    """Whether *path*, its links followed, is still under *home*: a member
+    linked to a file outside the folders searched is never read (its text
+    would end up in the JSON a command prints)."""
+    real = _resolved(path)
+    return real is not None and real.is_relative_to(home)
+
+
 class ControlMemberIndex:
     """The control members under some folders, by member name (the file's
-    stem, upper case), walked once when first asked."""
+    stem, upper case), walked once when first asked. Two folders may hold
+    a member of one name: :meth:`near` picks the one closest to a job."""
 
     def __init__(self, roots: Sequence[Path]) -> None:
         self.roots = [Path(r) for r in roots]
-        self._by_name: dict[str, Path] | None = None
+        self._by_name: dict[str, list[Path]] | None = None
 
-    def _walk(self) -> dict[str, Path]:
-        found: dict[str, Path] = {}
+    def _walk(self) -> dict[str, list[Path]]:
+        found: dict[str, list[Path]] = {}
         seen = 0
         for root in self.roots:
             if not root.is_dir():
+                continue
+            home = _resolved(root)
+            if home is None:
                 continue
             for directory, dirs, files in os.walk(root):
                 dirs[:] = sorted(d for d in dirs if not d.startswith("."))
@@ -152,15 +171,42 @@ class ControlMemberIndex:
                     if seen > _WALK_LIMIT:
                         return found
                     path = Path(directory, entry)
-                    if is_control_member(path):
-                        found.setdefault(path.stem.upper(), path)
+                    if is_control_member(path) and _stays_in(path, home):
+                        found.setdefault(path.stem.upper(), []).append(path)
         return found
 
-    def lookup(self, member: str) -> str | None:
+    def _paths(self, member: str) -> list[Path]:
         if self._by_name is None:
             self._by_name = self._walk()
-        path = self._by_name.get(member.upper())
-        return read_member(path) if path is not None else None
+        return self._by_name.get(member.upper(), [])
+
+    def lookup(self, member: str) -> str | None:
+        """The text of the first member of that name found."""
+        paths = self._paths(member)
+        return read_member(paths[0]) if paths else None
+
+    def near(self, job: Path) -> Callable[[str], str | None]:
+        """A lookup for the job at *job*: of the members of one name, the
+        one whose folder shares the most of the job's path."""
+
+        def lookup(member: str) -> str | None:
+            paths = self._paths(member)
+            if not paths:
+                return None
+            best = max(paths, key=lambda p: (_shared(p.parent, job), -paths.index(p)))
+            return read_member(best)
+
+        return lookup
+
+
+def _shared(folder: Path, job: Path) -> int:
+    """How many leading path parts *folder* and *job* have in common."""
+    count = 0
+    for one, other in zip(folder.parts, job.parts, strict=False):
+        if one != other:
+            break
+        count += 1
+    return count
 
 
 def control_roots(target: Path) -> list[Path]:

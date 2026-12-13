@@ -153,14 +153,16 @@ def command_named_rows(
     (``jcl_api.command_dataset_uses``): ``use`` ``read``, ``write`` or
     ``delete``, as IDCAMS's."""
     rows = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
     for role, dsn, dd, verb in jcl_api.command_dataset_uses(step):
         name, command = dsn.strip().upper(), jcl_api.command_label(verb)
         if dd.upper() != "SYSIN" or not name or "&" in name:
             continue
-        if (name, command) in seen:
+        # IEHPROGM UNCATLG is stored as the delete it is to the catalog
+        role = "delete" if role == "uncatalog" else role
+        if (name, command, role) in seen:  # RENAME A B then B C: B both ways
             continue
-        seen.add((name, command))
+        seen.add((name, command, role))
         rows.append(
             Connection(
                 source,

@@ -722,4 +722,6 @@ CodeRabbit on PR 142 (2026-12-09): `pure_sort_keys` holds an SD only when every 
 
 2026-12-12 (bug hunt 1212): `exact_count_scope(..., thru=)`: a case that runs `PERFORM first THRU last` over paragraphs that fall into each other (no GO TO, no PERFORM into the range) counts every paragraph of the range up to the first one that ends the run, so their sites keep exact counts. `REAL_SQL_SEED_REFUSED` is catalogued.
 
+2026-12-13 (PR 152 review): `_start_range` keeps a fall-through range to its entry paragraph when a paragraph of it has an EXIT PARAGRAPH or EXIT SECTION (what follows may not run).
+
 2026-12-13 (bug hunt 1213): `FETCH ... FROM C2` names a cursor, not a table: the contract finds no table in it (a ROWSET FETCH was refused as "unknown table C2").

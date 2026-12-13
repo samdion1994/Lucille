@@ -247,18 +247,32 @@ def _files_table(files: list[dict[str, Any]], encoding: str = EBCDIC) -> list[st
 
 def _ftp(files: list[dict[str, Any]]) -> list[str]:
     lines = ["```text", "binary"]
+    fixed = [e for e in files if e["load_job"] or not e["key"]]
+    taken = {str(e["file"]).upper() for e in fixed}
     for e in files:
-        # a KSDS no job loads: a flat dataset of its own to REPRO from (one
-        # name for all would have each upload overwrite the one before)
-        flat = f"{e['dataset']}.FLAT"
-        if len(flat) > 44:
-            flat = f"YOUR.FLAT.DS{files.index(e) + 1}"
-        target = e["file"] if e["load_job"] or not e["key"] else flat
-        if e.get("gdg") and not e["load_job"] and not e["key"]:
-            target = f"{e['dataset']}(+1)"
+        target = e["file"] if e in fixed else _flat_target(e, taken)
+        if e.get("gdg") and e in fixed and not e["load_job"]:
+            target = f"{e['dataset']}(+1)"  # a new generation of the GDG
         lines.append(f"quote site recfm=fb lrecl={e['record_length']}")
         lines.append(f"put {e['file']} '{target}'")
     return [*lines, "```"]
+
+
+def _flat_target(entry: dict[str, Any], taken: set[str]) -> str:
+    """A KSDS no job loads: a flat dataset of its own to REPRO from, named
+    after it, and no name another upload already takes (each would
+    overwrite the one before)."""
+    base = f"{entry['dataset']}.FLAT"
+    candidates = [base, *(f"{base}{n}" for n in range(2, 10))]
+    for name in candidates:
+        if len(name) <= 44 and name.upper() not in taken:
+            taken.add(name.upper())
+            return name
+    number = 1
+    while f"YOUR.FLAT.DS{number}" in taken:
+        number += 1
+    taken.add(f"YOUR.FLAT.DS{number}")
+    return f"YOUR.FLAT.DS{number}"
 
 
 def _code_page(files: list[dict[str, Any]]) -> list[str]:
