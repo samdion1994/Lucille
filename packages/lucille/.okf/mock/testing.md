@@ -850,3 +850,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): test_bug_hunt_1207 finds the request 
 CodeRabbit on PR 154 (2026-12-13): `tests/mock/integration/test_link_commarea_length.py` (LINK LENGTH(3) keeps the caller's bytes past 3, under GnuCOBOL); a unit test that a rollback ends a REQID browse; CAST(TRUNCATE(...)) and binary-key order cases in `tests/mock/unit/test_bug_hunt_1213.py`.
 
 CodeRabbit round 2 on PR 154 (2026-12-13): `tests/mock/unit/test_bug_hunt_1213.py` covers 25 nested CASTs.
+
+CodeRabbit round 3 on PR 154 (2026-12-13): `tests/mock/integration/test_link_commarea_length.py` also runs LINK into a reference-modified COMMAREA.

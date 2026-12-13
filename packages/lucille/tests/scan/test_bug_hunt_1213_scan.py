@@ -200,6 +200,21 @@ def test_execio_uses_the_allocation_in_force_at_its_line() -> None:
     assert files == {("reads_file", "A.IN"), ("writes_file", "B.OUT")}
 
 
+def test_execio_tells_two_allocations_on_one_line_apart() -> None:
+    # CodeRabbit on PR 154: clauses `;` apart share their line
+    text = (
+        "/* REXX */\n\"ALLOC FI(OUT) DA('A.IN') SHR\"; "
+        '"EXECIO * DISKR OUT (STEM L. FINIS"; "FREE FI(OUT)"; '
+        "\"ALLOC FI(OUT) DA('B.OUT') OLD\"; "
+        '"EXECIO * DISKW OUT (STEM L. FINIS"\n'
+    )
+    rows = rexx.extract_exec(text, "t.rexx", "T").connections
+    files = {
+        (c.type, c.detail.get("assign_target")) for c in rows if c.target_kind == "file"
+    }
+    assert files == {("reads_file", "A.IN"), ("writes_file", "B.OUT")}
+
+
 def test_own_transactions_follow_the_csd_of_the_programs_own_application(
     tmp_path: Path,
 ) -> None:

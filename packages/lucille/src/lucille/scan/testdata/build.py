@@ -669,6 +669,9 @@ def link(
         result.links[:] = [
             one for one in result.links if _link_node(tables, one) not in declined
         ]
+        # nor do the keys: a composite key must not copy a value that does
+        # not fit it
+        pairs = [pair for pair in pairs if pair[0] not in declined]
     match_keys(tables, pairs, rows or _most_rows(tables), seed, result, alternate)
 
 

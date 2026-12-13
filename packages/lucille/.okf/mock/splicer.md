@@ -2151,3 +2151,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): Every STRING building a broker reques
 2026-12-13 (bug hunt 1213): `REQID` is a numeric option of the CICS wire (`NUMERIC_OPTIONS`), so a browse's REQID reaches the runtime.
 
 CodeRabbit on PR 154 (2026-12-13): LINK `COMMAREA LENGTH(n)` writes back with a reference modification `target(1:UT-CICS-LEN)` when the target has none of its own, so bytes past n keep the caller's values.
+
+CodeRabbit round 3 on PR 154 (2026-12-13): the LINK COMMAREA copy-back into a reference-modified or subscripted item (`COMMAREA(WS-AREA(2:8)) LENGTH(3)`) keeps the item's bytes in `UT-CICS-KEEP`, overlays what came back on them and moves the whole back, so the bytes past LENGTH stay; a plain item still takes `(1:UT-CICS-LEN)`.

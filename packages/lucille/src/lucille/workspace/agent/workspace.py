@@ -1051,11 +1051,12 @@ class Workspace:
             if not self._within(path):
                 # a link out of the guard: never opened (not even sniffed)
                 continue
-            if not suffix and not path.is_file():
-                continue  # a FIFO or device: never opened
-            if (sniff and suffix in self._program_suffixes()) or (
+            opened = (sniff and suffix in self._program_suffixes()) or (
                 not suffix and "" in suffixes
-            ):
+            )
+            if (opened or not suffix) and not path.is_file():
+                continue  # a FIFO or device (X.cbl too): never opened
+            if opened:
                 sniffed[path] = _stat_stamp(str(path))
                 if not _has_program_id(path):
                     continue  # a copybook saved with a program suffix

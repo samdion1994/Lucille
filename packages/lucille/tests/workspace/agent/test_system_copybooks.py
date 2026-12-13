@@ -49,3 +49,21 @@ def test_without_any_path_the_copy_stays_unresolved(tmp_path: Path) -> None:
     tools = CobolTools(Workspace(tmp_path, ProjectConfig()))
     details = _program_with(tools)
     assert any("DFHAID" in detail for detail in details)
+
+
+def test_a_fifo_with_a_program_suffix_in_a_copybook_folder_is_not_opened(
+    tmp_path: Path,
+) -> None:
+    # CodeRabbit on PR 154: X.cbl as a FIFO blocked the PROGRAM-ID sniff
+    import os
+
+    import pytest
+
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("needs FIFOs")
+    (tmp_path / "CICSPROG.cbl").write_text(PROGRAM, encoding="utf-8")
+    (tmp_path / "copybooks").mkdir()
+    os.mkfifo(tmp_path / "copybooks" / "X.cbl")
+    config = ProjectConfig(copybook_path=(str(tmp_path / "copybooks"),))
+    names = [p.name for p in Workspace(tmp_path, config).program_files()]
+    assert names == ["CICSPROG.cbl"]

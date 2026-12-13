@@ -73,3 +73,27 @@ def test_link_length_keeps_the_rest_of_the_callers_area(
     out = capsys.readouterr().out
     assert code == 0, out
     assert "1 turn, 1 passed, 0 failed" in out
+
+
+REF_CALLER = CALLER.replace("COMMAREA(WS-AREA)", "COMMAREA(WS-AREA(2:8))")
+REF_SCENARIO = SCENARIO.replace("XYZDEFGHIJ", "AXYZEFGHIJ")
+
+
+@requires_docker
+def test_link_length_into_a_reference_modified_area_keeps_its_rest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # CodeRabbit on PR 154: COMMAREA(WS-AREA(2:8)) LENGTH(3) padded the
+    # five bytes past the callee's three with spaces
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "CALLER.cbl").write_text(REF_CALLER)
+    (tmp_path / "src" / "SUBPGM.cbl").write_text(SUBPGM)
+    (tmp_path / "app.csd").write_text(
+        "DEFINE TRANSACTION(LNK1) GROUP(APP) PROGRAM(CALLER)\n"
+    )
+    scenario = tmp_path / "link.screens"
+    scenario.write_text(REF_SCENARIO)
+    code = main(["screens", str(scenario)])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "1 turn, 1 passed, 0 failed" in out

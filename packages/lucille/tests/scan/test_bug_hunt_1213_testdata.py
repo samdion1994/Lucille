@@ -512,3 +512,21 @@ def test_a_group_no_value_fits_is_not_applied() -> None:
     group = [("S", 0), ("K", 0)]
     assert not _share(tables, group, {("K", 0)}, random.Random(1), set(), notes)
     assert any("keeps its own values" in n for n in notes)
+
+
+def test_a_group_no_value_fits_does_not_feed_a_composite_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # CodeRabbit on PR 154: a declined group still reached match_keys, which
+    # could copy its oversized value into a composite key
+    from lucille.scan.testdata import build
+
+    tables = {
+        "S": _numeric_table("S", 9, False, ["123456789"], ["123456789"]),
+        "K": _numeric_table("K", 4, False, ["1", "2"]),
+    }
+    monkeypatch.setattr(build, "_resolve", lambda *_: [(("S", 0), ("K", 0))])
+    fed: list[object] = []
+    monkeypatch.setattr(build, "match_keys", lambda _t, pairs, *_a: fed.extend(pairs))
+    build.link(tables, [], seed=1, result=build.Result())
+    assert fed == []

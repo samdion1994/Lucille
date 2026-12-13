@@ -332,8 +332,13 @@ class _Reader:
     sql_vars: set[str] = field(default_factory=set)
     #: The environment a bare ``ADDRESS`` swaps back to.
     previous: str | None = "TSO"
-    #: ``(DISKR|DISKRU|DISKW, ddname, line)`` of each EXECIO.
-    execio: list[tuple[str, str, int]] = field(default_factory=list)
+    #: ``(DISKR|DISKRU|DISKW, ddname, line, order)`` of each EXECIO.
+    execio: list[tuple[str, str, int, int]] = field(default_factory=list)
+    #: Each TSO ALLOCATE row with its command's place in source order:
+    #: clauses on one line (``;``) share the line, not the order.
+    allocated: list[tuple[Connection, int]] = field(default_factory=list)
+    #: The TSO commands seen so far (the order of the next one).
+    commands: int = 0
 
     def row(
         self,
@@ -460,6 +465,7 @@ class _Reader:
             self.tso(text, line)
 
     def tso(self, text: str, line: int) -> None:
+        self.commands += 1
         words = text.split(None, 1)
         if words and words[0].upper() == "ISPEXEC" and len(words) > 1:
             self.ispexec(words[1], line)
@@ -475,7 +481,8 @@ class _Reader:
             self.allocate(text, line)
             return
         if io := _EXECIO.match(text):
-            self.execio.append((io.group(1).upper(), io.group(2).upper(), line))
+            mode, ddname = io.group(1).upper(), io.group(2).upper()
+            self.execio.append((mode, ddname, line, self.commands))
             return
         if self.dataset_command(text, line):
             return
@@ -533,6 +540,7 @@ class _Reader:
             detail["ddname"] = ddname.group(1).upper()
         for dataset in datasets:
             self.row(kind, dataset, "dataset", 0.8, line, dict(detail), EXTERNAL)
+            self.allocated.append((self.rows[-1], self.commands))
 
     def ispexec(self, text: str, line: int) -> None:
         if not re.match(r"\s*SELECT\b", text, re.I):
@@ -594,29 +602,25 @@ def _file_rows(reader: _Reader) -> list[Connection]:
     whole-scan pass (``lucille.scan.datasets``) ties each to the dataset of
     the JCL step running the exec, or to the one ALLOCATEd, as a COBOL
     program's SELECT. A DISKW (or DISKRU) writes; NEW or MOD writes."""
-    allocations = [
-        row
-        for row in reader.rows
-        if row.target_kind == "dataset" and row.detail.get("via") == "TSO ALLOCATE"
-    ]
-    # an EXECIO uses the allocation of its DD in force at its line: the last
-    # ALLOCATE of that DD before it (source order), else the JCL step's DD
+    # an EXECIO uses the allocation of its DD in force at that point: the
+    # last ALLOCATE of that DD before it in source order (two on one line,
+    # `;` apart, stay apart), else the JCL step's DD
     starts: dict[str, list[int]] = {}
-    for row in allocations:
-        starts.setdefault(str(row.detail.get("ddname") or ""), []).append(row.line or 0)
+    for row, order in reader.allocated:
+        starts.setdefault(str(row.detail.get("ddname") or ""), []).append(order)
     io: dict[tuple[str, int | None], set[str]] = {}
     lines: dict[tuple[str, int | None], int] = {}
-    for mode, ddname, line in reader.execio:
-        before = [at for at in starts.get(ddname, []) if at <= line]
+    for mode, ddname, line, order in reader.execio:
+        before = [at for at in starts.get(ddname, []) if at < order]
         key = (ddname, max(before) if before else None)
         io.setdefault(key, set()).add("write" if mode != "DISKR" else "read")
         if mode == "DISKRU":
             io[key].add("read")
         lines.setdefault(key, line)
     rows: list[Connection] = []
-    for row in allocations:
+    for row, order in reader.allocated:
         ddname = str(row.detail.get("ddname") or "")
-        modes = set(io.get((ddname, row.line or 0), ()))
+        modes = set(io.get((ddname, order), ()))
         if row.type == CREATES_DATASET:
             modes.add("write")
         if "write" in modes and row.type == DEPENDS_ON_DATASET:

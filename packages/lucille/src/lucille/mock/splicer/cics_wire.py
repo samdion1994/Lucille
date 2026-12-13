@@ -352,16 +352,27 @@ def _get_lines(
             f"    MOVE UT-CICS-NUMV TO {target}",
             "END-IF",
         ]
+    # *prefix_only*: what came back fills only its own bytes, not the rest
+    # of the item with spaces
+    if not prefix_only:
+        copy = [f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}"]
+    elif "(" not in target:
+        copy = [f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}(1:UT-CICS-LEN)"]
+    else:
+        # a reference-modified or subscripted item takes no second
+        # reference modification: its bytes are kept aside, overlaid with
+        # what came back, and moved back whole
+        copy = [
+            f"    MOVE {target} TO UT-CICS-KEEP",
+            "    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO UT-CICS-KEEP(1:UT-CICS-LEN)",
+            f"    MOVE UT-CICS-KEEP(1:UT-CICS-MAX) TO {target}",
+        ]
     return [
         name,
         f"MOVE LENGTH OF {target} TO UT-CICS-MAX",
         "PERFORM UT-CICS-GET",
         'IF UT-CICS-FOUND = "Y" AND UT-CICS-LEN > 0',
-        # *prefix_only*: what came back fills only its own bytes, not the
-        # rest of the item with spaces (a reference-modified item already
-        # names just its bytes)
-        f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}"
-        + ("(1:UT-CICS-LEN)" if prefix_only and "(" not in target else ""),
+        *copy,
         "END-IF",
     ]
 
@@ -572,6 +583,7 @@ def working_storage_lines() -> list[str]:
         f"01  UT-CICS-CHUNK          PIC X({GET_CHUNK}) VALUE SPACES.",
         f"01  UT-CICS-HEX            PIC X({MAX_OPERAND * 2}) VALUE SPACES.",
         f"01  UT-CICS-BUF            PIC X({MAX_OPERAND}) VALUE SPACES.",
+        f"01  UT-CICS-KEEP           PIC X({MAX_OPERAND}) VALUE SPACES.",
         "01  UT-CICS-PTR            USAGE POINTER.",
         f"01  UT-CICS-SETAREA        PIC X({MAX_OPERAND}) BASED.",
     ]
