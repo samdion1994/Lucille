@@ -7,7 +7,7 @@ Where each kind of documentation lives, so a fact is written down once.
 | Guide | What it covers |
 |---|---|
 | [public-api.md](public-api.md) | What is public and semver-stable (the facade list, stable subpackages, internals), the `ProgramAnalyzer` interface, and moved names |
-| [ai-agents.md](ai-agents.md) | AI coding agents with lu cobol, lu jcl and mocky-mock: Claude Code plugins and hooks, MCP for Cursor, Copilot and Codex, which command answers which question, workflows, benchmark results |
+| [ai-agents.md](ai-agents.md) | AI coding agents with lu cobol, lu jcl and lu mock: Claude Code plugins and hooks, MCP for Cursor, Copilot and Codex, which command answers which question, workflows, benchmark results |
 | [mcp-server.md](mcp-server.md) | `lu mcp`: install, connect a client, every tool and prompt, how to read an answer |
 | [project-config.md](project-config.md) | `lucille.toml`: where it is looked for, every key and which subcommands it fills |
 | [ci-lint.md](ci-lint.md) | Linting in CI: many files, `--changed-since`, GitHub annotations, the `line-length` rule, a workflow and pre-commit hooks |

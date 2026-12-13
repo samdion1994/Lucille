@@ -32,17 +32,18 @@ indexed in [design/mock/index.md](../../../design/mock/index.md).
 
 ### As a CLI tool
 
-lu mock is part of the `lucille` distribution, which is not on PyPI. The
-repository is private, so installing from git needs GitHub access.
+lu mock is part of the `lucille` distribution (Python 3.11+, AGPL-3.0-or-later).
 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
-uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
+uv tool install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 ```
 
 Upgrade by running the same command with `--force`; remove with
-`uv tool uninstall lucille`.
+`uv tool uninstall lucille`. Standalone single-file binaries for Linux,
+macOS, and Windows are also attached to
+[GitHub Releases](https://github.com/samdion1994/Lucille/releases).
 
 `lu mock run` compiles with GnuCOBOL on your machine. Install
 GnuCOBOL 3.2 or later yourself so `cobc` is on PATH (on macOS
@@ -79,9 +80,9 @@ For the whole picture (setting up Claude Code with both plugins and their
 hooks, Cursor, Copilot and Codex through `lu mcp`, which command an
 agent should run for which question, workflows, and benchmark results), see
 the guide [Using AI coding agents with lu cobol, lu jcl and
-mocky-mock](../../../design/cobol/ai-agents.md).
+lu mock](../../../design/cobol/ai-agents.md).
 
-lu mock ships four [Claude Code](https://claude.com/claude-code) skills,
+lu mock ships five [Claude Code](https://claude.com/claude-code) skills,
 also packaged as the `cobol-testing` plugin:
 
 | Skill | What it teaches the assistant |
@@ -90,6 +91,7 @@ also packaged as the `cobol-testing` plugin:
 | `lucille-mock` | The `.cut` DSL, every CLI flag, the paragraph-first loop. |
 | `cobol-analysis` | Which lu cobol analyzer answers which question. |
 | `lucille-mock-setup` | Set a repository and VS Code workspace up for lu mock and its VS Code extension: finds the programs and copybooks, asks for what it cannot work out (copybook folders, source and test folders, toolchain, AI mode), writes `lucille.toml` and `.vscode/settings.json`, and checks every program's copybooks resolve. Ask "set this repo up for lu mock". |
+| `lucille-floorplan` | Build and serve the interactive floorplan map of the checkout. |
 
 Install as a plugin (Claude Code), from GitHub:
 
@@ -287,21 +289,21 @@ rest each add one distinctive feature.
 
 ### Beyond pass/fail
 
-- `USE REAL CALL "X" FROM "x.cbl"` -- load-module integration: the real subprogram is linked into the test binary and only the boundaries leaving the module are mocked, its own included; `lu mock generate MAIN.cbl --real X.cbl` scaffolds such a suite ([design](../../../design/mock/2026-11-01-real-call-integration-design.md))
-- `USE REAL FILE F FROM "data.dat"` / `EXPECT FILE F MATCHES "golden.dat"` -- integration tests level 2: sequential files are real, staged per case and compared record by record after the run; `lu mock generate PROG.cbl --real-files` scaffolds such a suite from the generated READ data, and `--record-expectations` records the golden files ([design](../../../design/mock/2026-11-06-real-files-and-job-runs-design.md))
-- `lu mock job JOB.jcl --src src --data data --expected expected [--record]` -- integration tests level 3: runs a whole JCL job (COBOL steps on real files, IEFBR14 / IEBGENER / SORT emulated, `COND=` and `IF` on the real return codes) and compares every dataset it wrote([design](../../../design/mock/2026-11-06-real-files-and-job-runs-design.md))
+- `USE REAL CALL "X" FROM "x.cbl"` -- load-module integration: the real subprogram is linked into the test binary and only the boundaries leaving the module are mocked, its own included; `lu mock generate MAIN.cbl --real X.cbl` scaffolds such a suite ([`.okf/mock/dsl.md`](../../../.okf/mock/dsl.md))
+- `USE REAL FILE F FROM "data.dat"` / `EXPECT FILE F MATCHES "golden.dat"` -- integration tests level 2: sequential files are real, staged per case and compared record by record after the run; `lu mock generate PROG.cbl --real-files` scaffolds such a suite from the generated READ data, and `--record-expectations` records the golden files ([`.okf/mock/dsl.md`](../../../.okf/mock/dsl.md))
+- `lu mock job JOB.jcl --src src --data data --expected expected [--record]` -- integration tests level 3: runs a whole JCL job (COBOL steps on real files, IEFBR14 / IEBGENER / SORT emulated, `COND=` and `IF` on the real return codes) and compares every dataset it wrote ([`.okf/mock/cli.md`](../../../.okf/mock/cli.md))
 - `lu mock app init [DIR]` then `lu mock app run --record` / `lu mock app run` -- a whole batch application module: finds every job, PROC library, program and copybook folder, orders the jobs by the datasets they hand each other (lucille jcl's lineage rules), lists the datasets from outside, and writes every mock the run needs (DB2 tables and SQL/CICS/CALL/MQ mock bodies per program, a stub per program with no source) into one editable `app.toml`; `app run` runs every job in order through one catalog, records each job's datasets once and compares later runs, naming the first job whose output changed. A program fed by an earlier step or job also gets probe records (its own lu cobol scenarios, appended to what it reads in every run), so a guard several jobs down is exercised even when the module's data never reaches it (`--no-probes` to turn off)
 - `lu mock datasets jcl/` (or `JOB.jcl`, or `PROG.cbl`) -- writes every dataset the jobs read (named by DSN) or the program reads (named by DD), with records built from the copybooks that map each file: lucille cobol's fixture scenarios (both arms of each IF on the input, boundary values) plus random records, or `--random` for random records only. `app init` writes a module's outside datasets the same way
-- `lu mock run --branch-coverage FILE` — paragraph, IF / EVALUATE outcome and statement coverage of the suite, read from the GnuCOBOL trace (works on GnuCOBOL 3.1, measures real subprograms too); code no test can ever reach, such as a self-check's FAIL branch, is reported as unreachable rather than as a gap ([design](../../../design/mock/2026-11-06-branch-coverage-design.md))
-- `lu mock run --coverage` — line coverage via GnuCOBOL/gcov ([design](../../../design/mock/2026-07-17-coverage-reporting-design.md))
-- `lu mock run --trace` — replay one test case's execution path and mock timeline ([design](../../../design/mock/2026-07-21-debug-trace-design.md))
-- `lu mock run --record-expectations` — golden/characterization mode: run the suite and turn every `*> STUB EXPECT <name>` comment in the `.cut` file into a real `EXPECT` line, filled in with the value the program actually produced ([design](../../../design/mock/2026-08-04-record-expectations-design.md))
-- `lu mock run --record-baseline FILE` / `--baseline FILE` — behaviour baselines: record everything each case sends out of the program (every mocked boundary, the bytes passed to it, DISPLAY output, RETURN-CODE), then check a changed program or load module against it; a difference fails the run even when every `EXPECT` passes ([design](../../../design/mock/2026-11-01-baseline-design.md))
-- `lu mock runner` — the worker of the LegacyLens change-impact oracle: claims baseline and compare jobs from the backend, runs each load module's suites with `--record-baseline` / `--baseline`, and reports back; ships as its own container (`docker/mock/runner/Dockerfile`, [design](../../../design/mock/2026-11-01-runner-design.md))
-- `lu mock debug --dap-stdio` — a real [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/) session: breakpoints, stepping, and variable inspection on your original `.cbl` ([design](../../../design/mock/2026-07-22-dap-debugger-design.md))
+- `lu mock run --branch-coverage FILE` — paragraph, IF / EVALUATE outcome and statement coverage of the suite, read from the GnuCOBOL trace (works on GnuCOBOL 3.1, measures real subprograms too); code no test can ever reach, such as a self-check's FAIL branch, is reported as unreachable rather than as a gap ([`.okf/mock/cli.md`](../../../.okf/mock/cli.md))
+- `lu mock run --coverage` — line coverage via GnuCOBOL/gcov ([`.okf/mock/cli.md`](../../../.okf/mock/cli.md))
+- `lu mock run --trace` — replay one test case's execution path and mock timeline ([`.okf/mock/cli.md`](../../../.okf/mock/cli.md))
+- `lu mock run --record-expectations` — golden/characterization mode: run the suite and turn every `*> STUB EXPECT <name>` comment in the `.cut` file into a real `EXPECT` line, filled in with the value the program actually produced ([`.okf/mock/cli.md`](../../../.okf/mock/cli.md))
+- `lu mock run --record-baseline FILE` / `--baseline FILE` — behaviour baselines: record everything each case sends out of the program (every mocked boundary, the bytes passed to it, DISPLAY output, RETURN-CODE), then check a changed program or load module against it; a difference fails the run even when every `EXPECT` passes ([`.okf/mock/cli.md`](../../../.okf/mock/cli.md))
+- `lu mock runner` — the worker of the LegacyLens change-impact oracle: claims baseline and compare jobs from the backend, runs each load module's suites with `--record-baseline` / `--baseline`, and reports back; ships as its own container (`docker/mock/runner/Dockerfile`, [`.okf/mock/runtime.md`](../../../.okf/mock/runtime.md))
+- `lu mock debug --dap-stdio` — a real [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/) session: breakpoints, stepping, and variable inspection on your original `.cbl` ([`.okf/mock/cli.md`](../../../.okf/mock/cli.md))
 - `lu mock suites ORDRPROC.cbl --cases [--json]` — list a suite's cases with line numbers and tags, no Docker needed
 - `lu mock dashboard` — a local page (loopback only) showing at a glance whether Docker and the GnuCOBOL toolchain are up (read-only, it never builds or starts anything), the `lu mock report` HTML test results under the current directory (or `--reports-dir`), and whether the cobol-testing skills are installed for Claude Code and GitHub Copilot, with a button per assistant that installs and verifies them ([details](../../../.okf/mock/dashboard.md))
-- `lu mock export` — write the instrumented source to a file, adjusted for a real fixed-format (z/OS) COBOL compile instead of GnuCOBOL-only; validates the computational core against a real IBM compiler, not real I/O ([details](../../../design/mock/2026-08-03-mainframe-export-command-design.md))
+- `lu mock export` — write the instrumented source to a file, adjusted for a real fixed-format (z/OS) COBOL compile instead of GnuCOBOL-only; validates the computational core against a real IBM compiler, not real I/O ([`.okf/mock/cli.md`](../../../.okf/mock/cli.md))
 
 ## Design goals
 

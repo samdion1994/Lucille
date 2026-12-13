@@ -224,29 +224,30 @@ def _strip_embedded_literals(text: str | None) -> str | None:
     return _EMBEDDED_LITERAL_RE.sub("''", text)
 
 
-def _collect_text_fields(stmt: CobolStatement) -> list[str]:
-    """Collect all text fields from a statement that may contain FUNCTION refs.
+class _FieldCollector:
+    """De-duplicated collector of text fragments that may contain FUNCTION refs."""
 
-    Returns a list of (non-empty, non-duplicate) strings to scan for
-    ``FUNCTION <name>`` patterns.
-    """
-    seen: set[str] = set()
-    fields: list[str] = []
+    def __init__(self) -> None:
+        self._seen: set[str] = set()
+        self.fields: list[str] = []
 
-    def _add(text: str | None) -> None:
-        if not text or text in seen:
+    def add(self, text: str | None) -> None:
+        if not text or text in self._seen:
             return
         # A quoted string literal can never contain a real intrinsic-function
         # reference — DISPLAY 'FUNCTION KEYS ARE DISABLED' is prose, not a
         # FUNCTION call — so scanning it only manufactures false positives.
         if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
             return
-        seen.add(text)
-        fields.append(text)
+        self._seen.add(text)
+        self.fields.append(text)
 
-    def _add_unquoted(text: str | None) -> None:
-        _add(_strip_embedded_literals(text))
+    def add_unquoted(self, text: str | None) -> None:
+        self.add(_strip_embedded_literals(text))
 
+
+def _collect_operands(stmt: CobolStatement, collector: _FieldCollector) -> None:
+    """Collect base operands, rejoining split ``FUNCTION`` + call pairs."""
     # Base operands list present on every statement. Some parsers (STRING)
     # split `FUNCTION UPPER-CASE(X)` into a bare "FUNCTION" operand and the
     # call that follows it; rejoin the pair so the reference is not lost.
@@ -257,101 +258,127 @@ def _collect_text_fields(stmt: CobolStatement) -> list[str]:
             and op.strip().upper() == "FUNCTION"
             and index + 1 < len(operands)
         ):
-            _add(f"FUNCTION {operands[index + 1]}")
+            collector.add(f"FUNCTION {operands[index + 1]}")
         else:
-            _add(op)
+            collector.add(op)
+
+
+def _collect_condition(node: object, collector: _FieldCollector) -> None:
+    """Collect text from IF / PERFORM UNTIL condition trees."""
+    raw = getattr(node, "operands", None)
+    if isinstance(raw, list) and raw:
+        # The whole condition's text (PERFORM UNTIL); its tree below
+        # repeats the same operands, so stop here.
+        for text in raw:
+            if isinstance(text, str):
+                collector.add_unquoted(text)
+        return
+    for attr in ("left_operand", "right_operand"):
+        value = getattr(node, attr, None)
+        if isinstance(value, str):
+            collector.add_unquoted(value)
+    for child in getattr(node, "children", None) or []:
+        _collect_condition(child, collector)
+
+
+_WHEN_SELECTOR_KEYS: tuple[tuple[str, str | None], ...] = (
+    ("text", None),
+    ("value", "quoted"),
+    ("start", "start_quoted"),
+    ("end", "end_quoted"),
+)
+
+
+def _collect_when_selector(selector: object, collector: _FieldCollector) -> None:
+    if not isinstance(selector, dict):
+        return
+    for key, quoted_key in _WHEN_SELECTOR_KEYS:
+        value = selector.get(key)
+        if isinstance(value, str) and not (quoted_key and selector.get(quoted_key)):
+            collector.add_unquoted(value)
+
+
+def _collect_when_clauses(stmt: CobolStatement, collector: _FieldCollector) -> None:
+    """Collect EVALUATE WHEN selectors and SEARCH WHEN conditions (#506)."""
+    # An EVALUATE arm is a WhenClause node with ``selectors`` dicts; a SEARCH
+    # arm is a plain dict with its ``condition`` text. A quoted selector
+    # literal is prose (its quotes are stripped, so the flag is the only tell);
+    # a literal inside a condition's text keeps its quotes and is blanked out,
+    # so ``WHEN A = 'FUNCTION LENGTH(B)'`` names no function.
+    for clause in getattr(stmt, ClauseAttr.WHEN_CLAUSES, None) or []:
+        if isinstance(clause, dict):
+            condition_text = clause.get("condition")
+            if isinstance(condition_text, str):
+                collector.add_unquoted(condition_text)
+            continue
+        for selector in getattr(clause, "selectors", None) or []:
+            _collect_when_selector(selector, collector)
+
+
+_INSPECT_CLAUSE_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("tallying_clauses", ("value", "before", "after")),
+    ("replacing_clauses", ("from_value", "to_value", "before", "after")),
+)
+_INSPECT_CONVERTING_ATTRS: tuple[str, ...] = (
+    "converting_from",
+    "converting_to",
+    "converting_before",
+    "converting_after",
+)
+
+
+def _collect_inspect_fields(stmt: CobolStatement, collector: _FieldCollector) -> None:
+    """Collect INSPECT TALLYING / REPLACING / CONVERTING operands (#506)."""
+    for attr, keys in _INSPECT_CLAUSE_KEYS:
+        for inspect_clause in getattr(stmt, attr, None) or []:
+            if not isinstance(inspect_clause, dict):
+                continue
+            for key in keys:
+                value = inspect_clause.get(key)
+                if isinstance(value, str):
+                    collector.add(value)
+    for attr in _INSPECT_CONVERTING_ATTRS:
+        value = getattr(stmt, attr, None)
+        if isinstance(value, str):
+            collector.add(value)
+
+
+def _collect_text_fields(stmt: CobolStatement) -> list[str]:
+    """Collect all text fields from a statement that may contain FUNCTION refs.
+
+    Returns a list of (non-empty, non-duplicate) strings to scan for
+    ``FUNCTION <name>`` patterns.
+    """
+    collector = _FieldCollector()
+    _collect_operands(stmt, collector)
 
     # IF / PERFORM UNTIL conditions: `IF FUNCTION LENGTH(X) > 3` keeps its
     # operand text on the condition tree, not on the statement's operands.
-    def _add_condition(node: object) -> None:
-        raw = getattr(node, "operands", None)
-        if isinstance(raw, list) and raw:
-            # The whole condition's text (PERFORM UNTIL); its tree below
-            # repeats the same operands, so stop here.
-            for text in raw:
-                if isinstance(text, str):
-                    _add_unquoted(text)
-            return
-        for attr in ("left_operand", "right_operand"):
-            value = getattr(node, attr, None)
-            if isinstance(value, str):
-                _add_unquoted(value)
-        for child in getattr(node, "children", None) or []:
-            _add_condition(child)
-
     for attr in ("condition", "until_condition"):
         condition = getattr(stmt, attr, None)
         if condition is not None and not isinstance(condition, str):
-            _add_condition(condition)
+            _collect_condition(condition, collector)
 
     # ComputeStatement.expression (stored as space-joined token values)
-    _add_unquoted(getattr(stmt, "expression", None))
+    collector.add_unquoted(getattr(stmt, "expression", None))
 
     # MoveStatement.source (stored as concatenated token values, no spaces).
     # Skip it when it is already present in operands to avoid double-counting
     # FUNCTION occurrences from the same canonical source text.
     source = getattr(stmt, "source", None)
     if isinstance(source, str) and source not in stmt.operands:
-        _add(source)
+        collector.add(source)
 
     # DisplayStatement.display_items
     display_items = getattr(stmt, "display_items", None)
     if isinstance(display_items, list):
         for item in display_items:
             if isinstance(item, str):
-                _add(item)
+                collector.add(item)
 
-    # EVALUATE WHEN selectors and SEARCH WHEN conditions (#506). An EVALUATE
-    # arm is a WhenClause node with ``selectors`` dicts; a SEARCH arm is a
-    # plain dict with its ``condition`` text. A quoted selector literal is
-    # prose (its quotes are stripped, so the flag is the only tell); a literal
-    # inside a condition's text keeps its quotes and is blanked out, so
-    # ``WHEN A = 'FUNCTION LENGTH(B)'`` names no function.
-
-    for clause in getattr(stmt, ClauseAttr.WHEN_CLAUSES, None) or []:
-        if isinstance(clause, dict):
-            condition_text = clause.get("condition")
-            if isinstance(condition_text, str):
-                _add_unquoted(condition_text)
-            continue
-        for selector in getattr(clause, "selectors", None) or []:
-            if not isinstance(selector, dict):
-                continue
-            for key, quoted_key in (
-                ("text", None),
-                ("value", "quoted"),
-                ("start", "start_quoted"),
-                ("end", "end_quoted"),
-            ):
-                value = selector.get(key)
-                if isinstance(value, str) and not (
-                    quoted_key and selector.get(quoted_key)
-                ):
-                    _add_unquoted(value)
-
-    # INSPECT operands: TALLYING FOR / REPLACING BY / CONVERTING FROM-TO and
-    # every BEFORE / AFTER delimiter (#506).
-    for attr, keys in (
-        ("tallying_clauses", ("value", "before", "after")),
-        ("replacing_clauses", ("from_value", "to_value", "before", "after")),
-    ):
-        for inspect_clause in getattr(stmt, attr, None) or []:
-            if isinstance(inspect_clause, dict):
-                for key in keys:
-                    value = inspect_clause.get(key)
-                    if isinstance(value, str):
-                        _add(value)
-    for attr in (
-        "converting_from",
-        "converting_to",
-        "converting_before",
-        "converting_after",
-    ):
-        value = getattr(stmt, attr, None)
-        if isinstance(value, str):
-            _add(value)
-
-    return fields
+    _collect_when_clauses(stmt, collector)
+    _collect_inspect_fields(stmt, collector)
+    return collector.fields
 
 
 def function_references(

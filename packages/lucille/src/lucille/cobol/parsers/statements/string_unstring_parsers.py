@@ -131,6 +131,170 @@ def _next_is_delimiter(token_stream: ITokenStream) -> bool:
     )
 
 
+def _consume_optional_keyword(token_stream: ITokenStream, keyword: str) -> bool:
+    """Consume *keyword* if it is next on *token_stream*, skipping whitespace."""
+    nxt = token_stream.peek()
+    if nxt and _val(nxt) == keyword:
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        return True
+    return False
+
+
+def _at_clause_loop_end(
+    token_stream: ITokenStream,
+    token: Any,
+    val: str,
+    end_keyword: str,
+    start_column: int | None,
+) -> bool:
+    """Consume a statement terminator or report a missing-period boundary."""
+    if token.type == TokenType.PERIOD:
+        token_stream.consume()
+        return True
+    if val == end_keyword:
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        consume_period(token_stream)
+        return True
+    if is_statement_boundary(token):
+        # No period / END-* terminator before the next statement:
+        # stop rather than swallow it (audit 2026-07-06 H2).
+        return True
+    if (
+        token.type == TokenType.IDENTIFIER
+        and looks_like_paragraph_boundary(token_stream)
+        and looks_dedented_relative_to(token_stream, start_column)
+    ):
+        # A missing period followed by what looks like the next
+        # paragraph/section header (H9): stop instead of folding or
+        # discarding it. Disambiguated by indentation (Area A vs Area B) so
+        # a wrapped continuation operand isn't misread as a boundary.
+        warn_paragraph_boundary_swallowed(token_stream)
+        return True
+    return False
+
+
+def _parse_pointer_clause(
+    token_stream: ITokenStream, val: str, stmt: StringStatement | UnstringStatement
+) -> None:
+    """Parse ``[WITH] POINTER identifier``."""
+    # ``WITH`` is optional: a bare ``POINTER I`` is the same clause.
+    if val == "WITH":
+        token_stream.consume()
+        skip_whitespace(token_stream)
+    if _consume_optional_keyword(token_stream, "POINTER"):
+        pointer = _consume_operand(token_stream)
+        if pointer is not None:
+            stmt.set_pointer_variable(pointer)
+
+
+def _parse_overflow_clause(
+    token_stream: ITokenStream, val: str, stmt: StringStatement | UnstringStatement
+) -> None:
+    """Parse ``[ON] OVERFLOW`` or ``NOT [ON] OVERFLOW``."""
+    token_stream.consume()
+    skip_whitespace(token_stream)
+    if val == "OVERFLOW":
+        overflow_stmts = _parse_overflow_stmts(token_stream)
+        if overflow_stmts:
+            stmt.set_on_overflow_clause(overflow_stmts)
+        return
+    if val == "ON":
+        if _consume_optional_keyword(token_stream, "OVERFLOW"):
+            overflow_stmts = _parse_overflow_stmts(token_stream)
+            if overflow_stmts:
+                stmt.set_on_overflow_clause(overflow_stmts)
+        return
+    # NOT [ON] OVERFLOW
+    _consume_optional_keyword(token_stream, "ON")
+    if _consume_optional_keyword(token_stream, "OVERFLOW"):
+        overflow_stmts = _parse_overflow_stmts(token_stream)
+        if overflow_stmts:
+            stmt.set_not_on_overflow_clause(overflow_stmts)
+
+
+def _parse_string_delimited(token_stream: ITokenStream, stmt: StringStatement) -> None:
+    """Parse ``DELIMITED [BY] delimiter`` for STRING."""
+    token_stream.consume()
+    skip_whitespace(token_stream)
+    # ``BY`` is optional (``DELIMITED SIZE``, ``DELIMITED ","``).
+    _consume_optional_keyword(token_stream, "BY")
+    if _next_is_delimiter(token_stream):
+        delimiter = _consume_operand(token_stream)
+        if delimiter is not None:
+            stmt.add_delimiter(delimiter)
+
+
+def _parse_unstring_delimited(
+    token_stream: ITokenStream, stmt: UnstringStatement
+) -> None:
+    """Parse ``DELIMITED [BY] [ALL] delim [OR [ALL] delim ...]``."""
+    token_stream.consume()
+    skip_whitespace(token_stream)
+    # ``BY`` is optional (``DELIMITED "," OR ALL SPACE``).
+    _consume_optional_keyword(token_stream, "BY")
+    while True:
+        is_all = _consume_optional_keyword(token_stream, "ALL")
+        if not _next_is_delimiter(token_stream):
+            break
+        delimiter = _consume_operand(token_stream)
+        if delimiter is None:
+            break
+        stmt.add_delimiter(delimiter, all_occurrences=is_all)
+        skip_whitespace(token_stream)
+        if not _consume_optional_keyword(token_stream, "OR"):
+            break
+
+
+def _parse_tallying_clause(token_stream: ITokenStream, stmt: UnstringStatement) -> None:
+    """Parse ``TALLYING [IN] identifier``."""
+    token_stream.consume()
+    skip_whitespace(token_stream)
+    # ``IN`` is optional: a bare ``TALLYING C`` is the same clause.
+    _consume_optional_keyword(token_stream, "IN")
+    tally = _consume_operand(token_stream)
+    if tally is not None:
+        stmt.set_tallying_variable(tally)
+
+
+_STRING_OPERAND_TYPES = (
+    TokenType.IDENTIFIER,
+    TokenType.STRING_LITERAL,
+    TokenType.NUMERIC_LITERAL,
+    TokenType.FIGURATIVE_CONSTANT,
+)
+
+_UNSTRING_INTO_STOP_KEYWORDS = frozenset(
+    {"WITH", "POINTER", "TALLYING", "ON", "OVERFLOW", "NOT", "END-UNSTRING"}
+)
+
+
+def _consume_optional_in_operand(token_stream: ITokenStream) -> str | None:
+    """Consume the keyword, optional ``IN``, and operand for DELIMITER/COUNT."""
+    token_stream.consume()
+    skip_whitespace(token_stream)
+    _consume_optional_keyword(token_stream, "IN")
+    return _consume_operand(token_stream)
+
+
+def _is_into_target_boundary(
+    token_stream: ITokenStream, tgt: Any, reference_column: int | None
+) -> bool:
+    """True when *tgt* terminates an UNSTRING INTO target list."""
+    if tgt.type == TokenType.PERIOD or _val(tgt) in _UNSTRING_INTO_STOP_KEYWORDS:
+        return True
+    if tgt.type == TokenType.IDENTIFIER and is_statement_boundary(tgt):
+        # A following statement's verb that lexes as a plain IDENTIFIER
+        # (e.g. PURGE/RAISE/RESUME) must not be folded into the INTO target list.
+        return True
+    return (
+        tgt.type == TokenType.IDENTIFIER
+        and looks_like_paragraph_boundary(token_stream)
+        and looks_dedented_relative_to(token_stream, reference_column)
+    )
+
+
 class StringStatementParser(IStatementParser):
     """Parser for STRING statements.
 
@@ -159,116 +323,49 @@ class StringStatementParser(IStatementParser):
             if not token:
                 break
             val = _val(token)
-
-            if token.type == TokenType.PERIOD:
-                token_stream.consume()
-                break
-            if val == "END-STRING":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                consume_period(token_stream)
-                break
-            if is_statement_boundary(token):
-                # No period / END-STRING terminator before the next statement:
-                # stop rather than swallow it (audit 2026-07-06 H2).
-                break
-            if (
-                token.type == TokenType.IDENTIFIER
-                and looks_like_paragraph_boundary(token_stream)
-                and looks_dedented_relative_to(token_stream, start_column)
+            if _at_clause_loop_end(
+                token_stream, token, val, "END-STRING", start_column
             ):
-                # A missing period on this STRING followed by what looks
-                # like the next paragraph/section header (H9): stop instead
-                # of folding it into the operand list. Disambiguated by
-                # indentation (Area A vs Area B) so an operand that merely
-                # wraps onto its own continuation line -- legitimate for any
-                # operand in the list, not just the first -- isn't misread
-                # as a boundary and dropped.
-                warn_paragraph_boundary_swallowed(token_stream)
                 break
-            if val == "DELIMITED":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                # ``BY`` is optional (``DELIMITED SIZE``, ``DELIMITED ","``).
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "BY":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                if _next_is_delimiter(token_stream):
-                    delimiter = _consume_operand(token_stream)
-                    if delimiter is not None:
-                        stmt.add_delimiter(delimiter)
-            elif val == "INTO":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                target = _consume_operand(token_stream)
-                if target is not None:
-                    stmt.set_into_target(target)
-            elif val in ("WITH", "POINTER"):
-                # ``WITH`` is optional: a bare ``POINTER I`` is the same
-                # clause (previously POINTER and I both became operands).
-                if val == "WITH":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "POINTER":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    pointer = _consume_operand(token_stream)
-                    if pointer is not None:
-                        stmt.set_pointer_variable(pointer)
-            elif val in ("ON", "NOT") and not _starts_overflow_phrase(token_stream):
-                # An enclosing statement's phrase (``NOT AT END``, ``NOT ON
-                # EXCEPTION``, ...): this statement ends here.
+            if not self._parse_clause(token_stream, token, val, stmt):
                 break
-            elif val == "ON":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "OVERFLOW":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    overflow_stmts = _parse_overflow_stmts(token_stream)
-                    if overflow_stmts:
-                        stmt.set_on_overflow_clause(overflow_stmts)
-            elif val == "NOT":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "ON":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "OVERFLOW":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    overflow_stmts = _parse_overflow_stmts(token_stream)
-                    if overflow_stmts:
-                        stmt.set_not_on_overflow_clause(overflow_stmts)
-            elif val == "OVERFLOW":
-                # Standalone OVERFLOW (without ON prefix)
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                overflow_stmts = _parse_overflow_stmts(token_stream)
-                if overflow_stmts:
-                    stmt.set_on_overflow_clause(overflow_stmts)
-            elif token.type in (
-                TokenType.IDENTIFIER,
-                TokenType.STRING_LITERAL,
-                TokenType.NUMERIC_LITERAL,
-                TokenType.FIGURATIVE_CONSTANT,
-            ):
-                operand = _consume_operand(token_stream)
-                if operand is not None:
-                    stmt.add_operand(operand)
-            else:
-                token_stream.consume()
-
             skip_whitespace(token_stream)
             if _handler_ended_sentence(token_stream):
                 break
 
         return stmt
+
+    @staticmethod
+    def _parse_clause(
+        token_stream: ITokenStream,
+        token: Any,
+        val: str,
+        stmt: StringStatement,
+    ) -> bool:
+        """Consume one STRING clause or operand; False to stop the loop."""
+        if val == "DELIMITED":
+            _parse_string_delimited(token_stream, stmt)
+        elif val == "INTO":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            target = _consume_operand(token_stream)
+            if target is not None:
+                stmt.set_into_target(target)
+        elif val in ("WITH", "POINTER"):
+            _parse_pointer_clause(token_stream, val, stmt)
+        elif val in ("ON", "NOT") and not _starts_overflow_phrase(token_stream):
+            # An enclosing statement's phrase (``NOT AT END``, ``NOT ON
+            # EXCEPTION``, ...): this statement ends here.
+            return False
+        elif val in ("ON", "NOT", "OVERFLOW"):
+            _parse_overflow_clause(token_stream, val, stmt)
+        elif token.type in _STRING_OPERAND_TYPES:
+            operand = _consume_operand(token_stream)
+            if operand is not None:
+                stmt.add_operand(operand)
+        else:
+            token_stream.consume()
+        return True
 
 
 class UnstringStatementParser(IStatementParser):
@@ -306,127 +403,45 @@ class UnstringStatementParser(IStatementParser):
             if not token:
                 break
             val = _val(token)
-
-            if token.type == TokenType.PERIOD:
-                token_stream.consume()
-                break
-            if val == "END-UNSTRING":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                consume_period(token_stream)
-                break
-            if is_statement_boundary(token):
-                # No period / END-UNSTRING terminator before the next
-                # statement: stop rather than swallow it (audit 2026-07-06 H2).
-                break
-            if (
-                token.type == TokenType.IDENTIFIER
-                and looks_like_paragraph_boundary(token_stream)
-                and looks_dedented_relative_to(token_stream, start_column)
+            if _at_clause_loop_end(
+                token_stream, token, val, "END-UNSTRING", start_column
             ):
-                # A missing period on this UNSTRING followed by what looks
-                # like the next paragraph/section header (H9): stop instead
-                # of silently discarding it in this clause dispatch loop.
-                warn_paragraph_boundary_swallowed(token_stream)
                 break
-            if val == "DELIMITED":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                # ``BY`` is optional (``DELIMITED "," OR ALL SPACE``).
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "BY":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                # Optional ALL delimiter [OR [ALL] delimiter ...]
-                while True:
-                    nxt = token_stream.peek()
-                    is_all = bool(nxt and _val(nxt) == "ALL")
-                    if is_all:
-                        token_stream.consume()
-                        skip_whitespace(token_stream)
-                    if not _next_is_delimiter(token_stream):
-                        break
-                    delimiter = _consume_operand(token_stream)
-                    if delimiter is None:
-                        break
-                    stmt.add_delimiter(delimiter, all_occurrences=is_all)
-                    skip_whitespace(token_stream)
-                    nxt = token_stream.peek()
-                    if nxt and _val(nxt) == "OR":
-                        token_stream.consume()
-                        skip_whitespace(token_stream)
-                    else:
-                        break
-            elif val == "INTO":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                self._parse_into_targets(token_stream, stmt, start_column)
-            elif val in ("WITH", "POINTER"):
-                # ``WITH`` is optional: a bare ``POINTER I`` is the same clause.
-                if val == "WITH":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "POINTER":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    pointer = _consume_operand(token_stream)
-                    if pointer is not None:
-                        stmt.set_pointer_variable(pointer)
-            elif val == "TALLYING":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                # ``IN`` is optional: a bare ``TALLYING C`` is the same clause.
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "IN":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                tally = _consume_operand(token_stream)
-                if tally is not None:
-                    stmt.set_tallying_variable(tally)
-            elif val in ("ON", "NOT") and not _starts_overflow_phrase(token_stream):
-                # An enclosing statement's phrase (``NOT AT END``, ``NOT ON
-                # EXCEPTION``, ...): this statement ends here.
+            if not self._parse_clause(token_stream, val, stmt, start_column):
                 break
-            elif val == "ON":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "OVERFLOW":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    overflow_stmts = _parse_overflow_stmts(token_stream)
-                    if overflow_stmts:
-                        stmt.set_on_overflow_clause(overflow_stmts)
-            elif val == "NOT":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "ON":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "OVERFLOW":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    overflow_stmts = _parse_overflow_stmts(token_stream)
-                    if overflow_stmts:
-                        stmt.set_not_on_overflow_clause(overflow_stmts)
-            elif val == "OVERFLOW":
-                # Standalone OVERFLOW (without ON prefix)
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                overflow_stmts = _parse_overflow_stmts(token_stream)
-                if overflow_stmts:
-                    stmt.set_on_overflow_clause(overflow_stmts)
-            else:
-                token_stream.consume()
-
             skip_whitespace(token_stream)
             if _handler_ended_sentence(token_stream):
                 break
 
         return stmt
+
+    def _parse_clause(
+        self,
+        token_stream: ITokenStream,
+        val: str,
+        stmt: UnstringStatement,
+        start_column: int | None,
+    ) -> bool:
+        """Consume one UNSTRING clause; False to stop the loop."""
+        if val == "DELIMITED":
+            _parse_unstring_delimited(token_stream, stmt)
+        elif val == "INTO":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            self._parse_into_targets(token_stream, stmt, start_column)
+        elif val in ("WITH", "POINTER"):
+            _parse_pointer_clause(token_stream, val, stmt)
+        elif val == "TALLYING":
+            _parse_tallying_clause(token_stream, stmt)
+        elif val in ("ON", "NOT") and not _starts_overflow_phrase(token_stream):
+            # An enclosing statement's phrase (``NOT AT END``, ``NOT ON
+            # EXCEPTION``, ...): this statement ends here.
+            return False
+        elif val in ("ON", "NOT", "OVERFLOW"):
+            _parse_overflow_clause(token_stream, val, stmt)
+        else:
+            token_stream.consume()
+        return True
 
     @staticmethod
     def _parse_into_targets(
@@ -441,56 +456,14 @@ class UnstringStatementParser(IStatementParser):
 
         while not token_stream.is_empty():
             tgt = token_stream.peek()
-            if not tgt:
+            if not tgt or _is_into_target_boundary(token_stream, tgt, reference_column):
                 break
             tval = _val(tgt)
-            if tgt.type == TokenType.PERIOD or tval in (
-                "WITH",
-                "POINTER",
-                "TALLYING",
-                "ON",
-                "OVERFLOW",
-                "NOT",
-                "END-UNSTRING",
-            ):
-                break
             if tval == "DELIMITER":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                n = token_stream.peek()
-                if n and _val(n) == "IN":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                current_delim_var = _consume_operand(token_stream)
+                current_delim_var = _consume_optional_in_operand(token_stream)
             elif tval == "COUNT":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                n = token_stream.peek()
-                if n and _val(n) == "IN":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                current_count_var = _consume_operand(token_stream)
-            elif tgt.type == TokenType.IDENTIFIER and is_statement_boundary(tgt):
-                # A following statement's verb that lexes as a plain
-                # IDENTIFIER (e.g. PURGE/RAISE/RESUME have no dedicated
-                # TokenType) must not be folded into the INTO target list.
-                break
-            elif (
-                tgt.type == TokenType.IDENTIFIER
-                and looks_like_paragraph_boundary(token_stream)
-                and looks_dedented_relative_to(token_stream, reference_column)
-            ):
-                # A missing period on this UNSTRING followed by what looks
-                # like the next paragraph/section header (H9): stop instead
-                # of folding it into the INTO target list -- for any target
-                # in the list, not just the first, so a target that merely
-                # wraps onto its own continuation line isn't dropped. The
-                # outer clause dispatch loop in parse() re-checks this same
-                # token and owns the warning, so this just needs to break,
-                # not warn.
-                break
+                current_count_var = _consume_optional_in_operand(token_stream)
             elif tgt.type in (TokenType.IDENTIFIER, TokenType.STRING_LITERAL):
-                # Flush previous target if any
                 if current_target is not None:
                     stmt.add_into_target(
                         current_target, current_delim_var, current_count_var

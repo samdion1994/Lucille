@@ -121,12 +121,16 @@ the existing `analysis/` module shape (`<Analyzer>().analyze(ast) ->
 Report`) and slots into the same CLI pattern as `move-type-check` /
 `linkage-check`.
 
-## 8. Turn `gen-fixtures` bundles into runnable test files (M)
+## 8. Turn `gen-fixtures` bundles into runnable test files (M) — SHIPPED
+
+> **Shipped** as `generators/data/cut_emitter.py` (emits runnable `.cut` suites
+> for `lu mock` directly from a `FixtureBundle`, wired into `lu cobol generate
+> fixtures` and `lu mock generate --with-data`).
 
 `ProgramFixtureGenerator` (Phase 3/6/7, see `.okf/cobol/generators.md`) already
 produces a `FixtureBundle` with generated mock data and computed
 expectations (`call_count`, `field_equals`). It stops at the data — nothing
-emits an actual pytest/mockymock test module wired to that bundle. A
+emits an actual pytest/lu mock test module wired to that bundle. A
 `--emit-test` mode on the `gen-fixtures` CLI subcommand that renders a
 runnable test file (import the program's mock harness, load the bundle,
 assert the `Expectation` list) closes the loop from "here's test data" to
@@ -263,7 +267,11 @@ from Vim, Emacs and Eclipse rather than VS Code alone. Natural successor to 25.
 
 ## Schema and data interop
 
-### 17. Copybook → JSON Schema / Avro / Protobuf / OpenAPI component (S/M)
+### 17. Copybook → JSON Schema / Avro / Protobuf / OpenAPI component (S/M) — SHIPPED
+
+> **Shipped** as `generators/data/schema.py` behind `lu cobol generate schema`
+> (`json-schema`, `avro`, `protobuf`, `sql`, plus `python` and `java` record
+> codecs). OpenAPI component wrapping is not emitted as its own format.
 
 `flatten_record` + `FieldSpec` + `storage.py` already resolve PIC / USAGE /
 OCCURS / REDEFINES into a fully typed layout with exact byte sizes; nothing
@@ -272,7 +280,11 @@ front of the mainframe" project, and it is a serializer over data already
 computed. The same machinery gives **copybook → SQL DDL**, which is
 `DclgenChecker` run backwards.
 
-### 18. `lu cobol convert` — data file migration in one command (S)
+### 18. `lu cobol convert` — data file migration in one command (S) — SHIPPED
+
+> **Shipped** as `generators/data/convert.py` behind `lu cobol convert`
+> (copybook-driven EBCDIC/ASCII fixed ↔ CSV/JSON conversion with per-field
+> diagnostics and `--mask`).
 
 `decoding.py` reads a real EBCDIC / COMP-3 / RDW record image and
 `encoding.py` writes one, but the CLI exposes only `decode` → csv/json/hex. A
@@ -281,7 +293,11 @@ directions, with a per-field report of what failed to decode) is the "get this
 tape extract into the data lake" tool, and it is mostly CLI surface over
 shipped code.
 
-### 19. PII / sensitive-field classification (S/M)
+### 19. PII / sensitive-field classification (S/M) — SHIPPED
+
+> **Shipped** as `analysis/pii.py` (`PiiAnalyzer`, `lu cobol analyze pii`, and
+> the `pii-exposure` lint rule) plus `generators/data/masking.py` (`--mask`,
+> `--redact`, and `--mask-pii` in `lu mock`).
 
 Nothing classifies data items today. Name-pattern plus PIC-shape heuristics
 (`*-SSN`, a `PIC 9(16)` named `*-CARD*`, `*-IBAN`, `*-DOB`, `*-SALARY`) over
@@ -292,7 +308,10 @@ is currently answered with grep.
 
 ## Documentation — the deliverable nobody emits
 
-### 20. `lu cobol doc <file.cbl>` — a generated program specification (M)
+### 20. `lu cobol doc <file.cbl>` — a generated program specification (M) — SHIPPED
+
+> **Shipped** as `lu docs` (`lucille.workspace.docs`): generates a Markdown page
+> per program and job with Mermaid diagrams from the scan database.
 
 Every analyzer returns JSON for machines; there is no Markdown or HTML output
 anywhere in the CLI. A doc subcommand assembling what already exists — program
@@ -359,7 +378,10 @@ index, different protocol).
 The JCL front end proved the pattern: read a *second* z/OS language, then join
 it to the COBOL side. Three more sit right there.
 
-### 26. BMS mapset front end (M)
+### 26. BMS mapset front end (M) — SHIPPED
+
+> **Shipped** as `lucille.defs.bms` (`parse_bms`, `lu defs`), 3270 BMS screen
+> preview in `lu floorplan`, and stateful screen execution in `lu mock screens`.
 
 `EXEC CICS SEND MAP('MAP1') MAPSET('SET1')` parses as structured options, but
 nothing reads the `DFHMSD` / `DFHMDI` / `DFHMDF` macros that define the screen.
@@ -396,7 +418,12 @@ being stale against the table**.
 
 ## Migration
 
-### 29. Record-class emitter, the honest half of a transpiler (M)
+### 29. Record-class emitter, the honest half of a transpiler (M) — SHIPPED
+
+> **Shipped** as `generators/data/_record_emitters.py` behind
+> `lu cobol generate schema --format python|java` (self-contained Python
+> `@dataclass` and Java `record` classes with zero-dependency EBCDIC/ASCII,
+> COMP-3, COMP, and zoned-decimal codecs).
 
 Full COBOL → Java/Python transpilation is a trap. Copybook → typed record
 class, with the exact COMP-3 / zoned codecs from `encoding.py` attached, is
@@ -412,8 +439,8 @@ Ideas 30-43 are about making *someone else's* model good at COBOL. They share a
 design rule worth stating once:
 
 **No model calls inside `lucille.cobol`.** The library has zero runtime
-dependencies, byte-identical outputs pinned by tests, and ships as
-closed-source wheels; an LLM dependency breaks all three. What the library adds
+dependencies, byte-identical outputs pinned by tests, and runs 100% locally;
+an LLM dependency breaks all three. What the library adds
 is the substrate an AI layer stands on — exact slices, citations, budgets and
 verdicts. The model calls live in the extension, in a sibling tool, or in the
 consumer.
@@ -588,22 +615,24 @@ Not new capability — shipped features that are quietly less true than they loo
 
 # Suggested next step
 
-Shipped from the two batches so far: 2, 3, 5, 6, 7, 9, 11, 12, 13, 15, 21, 24,
-30, 31, 36 and 41, with 14 partly done, plus the JCL front end that was never
-on the list. What remains from the original ten is **1** (dialect classes),
-**4** (pretty-printer/formatter), **8** (`gen-fixtures --emit-test`) and **10**
-(plugin entry-points).
+Shipped from the two batches so far: 2, 3, 5, 6, 7, 8, 9, 11, 12, 13, 15, 17,
+18, 19, 20, 21, 24, 26, 28, 29, 30, 31, 36 and 41, with 14 and 27 partly done,
+plus the JCL front end and `lu scan` / `lu floorplan` that were never on the
+list. What remains from the original ten is **1** (dialect classes), **4**
+(pretty-printer/formatter) and **10** (plugin entry-points).
 
-In the order I would do them next:
+In the order worth considering next:
 
-1. **8** (`gen-fixtures --emit-test`) — the cheapest closed loop left: bundles
-   already carry exact expectations, and lu mock already runs them.
-2. **38** (caveat envelope) — the MCP server has one; the CLI reports still
-   differ in shape. About a day, felt everywhere.
-3. **35** (fixtures as an equivalence oracle) — the strategic bet: it is what
-   makes an AI-assisted migration defensible rather than hopeful.
-4. **20** (`doc`) and **17** (copybook → JSON Schema) — both are serializers
-   over facts that already exist.
+1. **35** (fixtures as an equivalence oracle) — the strategic bet: run the
+   COBOL program and a migrated target against the same fixtures and compare
+   field by field.
+2. **16 / 25** (LSP server / resident `lu serve`) — unlocks real-time IDE
+   diagnostics, hover layouts, and go-to-definition across editors without
+   spawning the CLI per save.
+3. **27** (IMS DBD validation) — closes the remaining half of IMS validation
+   (hierarchy and SSA key fields alongside the shipped PSB checks).
+4. **37 / 38 / 32** (`diff --expect` agent guardrail, uniform CLI caveat
+   envelope, and structure-aware `lu cobol chunks`).
 
 **4** is worth more than its own description suggests now that a lint stream
 exists: an AST pretty-printer is what a `lint --fix` would need.

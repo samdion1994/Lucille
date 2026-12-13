@@ -100,20 +100,16 @@ pytest -m unit
 # Lint / format / type-check
 ruff check . && ruff format .
 python tools/mypy_ratchet.py   # mypy strict against the known-error baseline, as CI runs it
-
-# Vendor sync (after changes to src/lucille/jcl/) — rm first: plain `cp -r` nests
-# into dest/lucille.jcl/lucille.jcl/ and leaves stale files when dest exists
-rm -rf ../backend/_vendor/jcl-parser/lucille.jcl && cp -r src/lucille/jcl/ ../backend/_vendor/jcl-parser/lucille.jcl
 ```
 
 ## Documentation
 
 Full reference: [`.okf/jcl/index.md`](../../../.okf/jcl/index.md). Contributors: start with [`src/lucille/jcl/CLAUDE.md`](CLAUDE.md)
 (commands, architecture, invariants) and [`.okf/jcl/development/invariants.md`](../../../.okf/jcl/development/invariants.md).
-Changes are listed in `packages/lucille/CHANGELOG.md` (release-please), [`design/jcl/CHANGELOG.md`](../../../design/jcl/CHANGELOG.md) (the old jcl-parser releases) and, until 2026-11-25, [`.okf/jcl/log.md`](../../../.okf/jcl/log.md).
+Changes are listed in [`packages/lucille/CHANGELOG.md`](../../../CHANGELOG.md) (release-please) and, until 2026-11-25, [`.okf/jcl/log.md`](../../../.okf/jcl/log.md).
 
 Using an AI coding agent on a COBOL and JCL checkout: the guide [Using AI coding agents with
-lu cobol, lu jcl and mocky-mock](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/design/cobol/ai-agents.md)
+lu cobol, lu jcl and lu mock](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/design/cobol/ai-agents.md)
 covers setup (Claude Code plugins and hooks, MCP for Cursor, Copilot and Codex), when an agent should
 run `lu jcl analyze lineage DIR` and the other commands, and what the benchmarks show.
 

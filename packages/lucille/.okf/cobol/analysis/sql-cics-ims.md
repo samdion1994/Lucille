@@ -359,11 +359,14 @@ Detects COBOL intrinsic function references (`FUNCTION LENGTH`,
 `FUNCTION UPPER-CASE`, ...) and calls to IBM LE callable services
 (`CEEGTST`, `CEEDAYS`, `CEEHDLR`, ...). `to_dict()` uses the same two keys.
 
-**Intrinsic references are words in code, not text.** `_collect_text_fields`'s
-`_add` skips operands that are quoted literals (`DISPLAY 'FUNCTION KEYS ARE
-DISABLED'` names no function `KEYS`). `FUNCTION` must be its own word (no name
-character before it, so `WS-FUNCTIONAL` / `DLI-FUNCTIONS` are data names), and
-the no-blank form (`FUNCTIONLENGTH`) is accepted only for a known intrinsic.
+**Intrinsic references are words in code, not text.** `_collect_text_fields`
+(backed by `_FieldCollector` and per-construct helpers `_collect_operands`,
+`_collect_condition`, `_collect_when_clauses`, `_collect_inspect_fields`)
+skips operands that are quoted literals (`_FieldCollector.add` ignores
+`DISPLAY 'FUNCTION KEYS ARE DISABLED'`, which names no function `KEYS`).
+`FUNCTION` must be its own word (no name-character before it, so
+`WS-FUNCTIONAL` / `DLI-FUNCTIONS` are data names), and the no-blank form
+(`FUNCTIONLENGTH`) is accepted only for a known intrinsic.
 `function_references(stmt, user_functions)` is the same scan as a public
 helper returning the names in order; a name in *user_functions* (a REPOSITORY-
 declared user-defined function) is accepted in the no-blank form too. The
