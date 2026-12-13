@@ -132,7 +132,13 @@ def sniff(text: str) -> tuple[str, str] | None:
     first = lines[0]
     if first.startswith("//") and _JCL_STATEMENT.search(text):
         return "jcl", "jcl"
-    if first.lstrip().startswith("/*") and "REXX" in first.upper():
+    if (
+        first.lstrip().startswith("/*")
+        and re.search(r"\bREXX\b", first, re.I)
+        and not _PLI_MAIN.search(_PLI_COMMENT.sub(" ", text))
+    ):
+        # the comment names REXX as a word, and no PL/I PROC OPTIONS(MAIN)
+        # follows (``/* PL/I DRIVER STARTED BY THE REXX EXEC */``)
         return "rexx", "exec"
     if _COBOL_HEADER.search(text):
         return "cobol", "program"

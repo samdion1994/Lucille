@@ -16,7 +16,9 @@ simple ``COMMAND OBJECT`` forms.  Unrecognised commands land in
 
 from __future__ import annotations
 
+import operator
 import re
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from ..dataset_lifecycle import DatasetEvent
@@ -66,6 +68,10 @@ _RE_NAME_PARAM = re.compile(
     r"NAME\s*\(\s*('[^']*'|[A-Z0-9.@#$&\-]+(?:\([A-Z0-9@#$+\-]+\))?)\s*\)",
     re.IGNORECASE,
 )
+#: A cluster's ``DATA (NAME(entry) ...)`` component name.
+_RE_DATA_COMPONENT = re.compile(
+    r"\bDATA\s*\(\s*NAME\s*\(\s*('[^']*'|[A-Z0-9.@#$&\-]+)\s*\)", re.IGNORECASE
+)
 _RE_REPRO = re.compile(r"^\s*REPRO\b", re.IGNORECASE | re.MULTILINE)
 _RE_ALTER = re.compile(r"^\s*ALTER\s+([A-Z0-9.@#$\-']+)", re.IGNORECASE | re.MULTILINE)
 _RE_LISTCAT = re.compile(r"^\s*LISTCAT\b", re.IGNORECASE | re.MULTILINE)
@@ -107,6 +113,26 @@ def _bldindex_notes(text: str) -> list[str]:
         if target:
             note += f" -> {_strip_quotes(target.group(1))}"
         notes.append(note)
+    return notes
+
+
+def _portable_copy_notes(step: Step) -> list[str]:
+    """One note per ``EXPORT`` / ``IMPORT`` command: ``IDCAMS EXPORT
+    from -> to``."""
+    notes: list[str] = []
+    sides: dict[str, str] = {}
+    verb = ""
+    for role, dsn, _dd, command in [*idcams_command_uses(step), ("", "", "", "")]:
+        word = command.split(" ", 1)[0]
+        if verb and (word != verb or role in sides):
+            notes.append(
+                f"IDCAMS {verb} {sides.get('read', '(unknown)')}"
+                f" -> {sides.get('write', '(unknown)')}"
+            )
+            verb, sides = "", {}
+        if word in ("EXPORT", "IMPORT") and role in ("read", "write"):
+            verb = word
+            sides[role] = dsn
     return notes
 
 
@@ -298,28 +324,104 @@ def idcams_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
     """
     text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
     uses: list[tuple[str, str, str, str]] = []
-    for line in text.splitlines():
-        define = _RE_DEFINE.match(line)
-        delete = _RE_DELETE.match(line)
-        kind = _DEFINE_KINDS[define.group(1).upper()] if define else ""
-        if define and kind in _DATASET_DEFINE_KINDS | {"ALIAS"}:
-            rest = line[define.end() :]
-            name = _RE_NAME_PARAM.search(rest)
-            related = _RE_RELATE.search(rest) if kind in ("AIX", "ALIAS") else None
-            if related:
-                # an AIX is built over its base cluster, an alias stands for
-                # its dataset: both need what they relate to to exist first
-                over = _strip_quotes(related.group(1))
-                uses.append(("read", over, "SYSIN", f"DEFINE {kind} RELATE"))
-            if name and (kind != "ALIAS" or related):
-                dsn = _strip_quotes(name.group(1))
-                uses.append(("write", dsn, "SYSIN", f"DEFINE {kind}"))
-        elif delete:
-            uses.extend(("delete", n, "SYSIN", "DELETE") for n in _delete_names(delete))
-        elif _RE_REPRO.match(line):
-            uses.extend(_repro_uses(step, line))
-        else:
-            uses.extend(_other_command_uses(step, line))
+    for line, on_failure in _branch_lines(text.splitlines()):
+        found = _line_uses(step, line)
+        if on_failure:
+            found = [(r, d, dd, c + ON_FAILURE) for r, d, dd, c in found]
+        uses.extend(found)
+    return uses
+
+
+#: Marks the command of a use an IDCAMS ``IF LASTCC``/``MAXCC`` runs only
+#: when an earlier command failed (``IF LASTCC > 0 THEN DELETE X``): failure
+#: cleanup, not part of the step's normal run.
+ON_FAILURE = " (ON FAILURE)"
+
+_RE_IF_CC = re.compile(
+    r"^\s*IF\s+(?:LASTCC|MAXCC)\s*(¬=|\^=|<>|>=|<=|¬>|¬<|=|>|<|EQ|NE|GT|GE|LT|LE|NG|NL)"
+    r"\s*(\d+)\s*(?:THEN)?\s*$",
+    re.IGNORECASE,
+)
+_CC_TESTS: dict[str, Callable[[int, int], bool]] = {
+    **dict.fromkeys(("=", "EQ"), operator.eq),
+    **dict.fromkeys(("¬=", "^=", "<>", "NE"), operator.ne),
+    **dict.fromkeys((">", "GT"), operator.gt),
+    **dict.fromkeys((">=", "GE", "¬<", "NL"), operator.ge),
+    **dict.fromkeys(("<", "LT"), operator.lt),
+    **dict.fromkeys(("<=", "LE", "¬>", "NG"), operator.le),
+}
+
+
+def _branch_lines(lines: list[str]) -> list[tuple[str, bool]]:
+    """Each command line of IDCAMS control text, with True when an ``IF
+    LASTCC``/``MAXCC`` branch runs it only on a failure: the THEN of a test
+    a return code of 0 fails (``> 0``), the ELSE of one it passes (``= 0``).
+    A ``DO`` ... ``END`` group is one branch."""
+    out: list[tuple[str, bool]] = []
+    then_fail = else_fail = False
+    branch: bool | None = None  # the next command's branch, once
+    blocks: list[bool] = []
+    for line in lines:
+        word = line.strip().upper()
+        if not word:
+            continue
+        test = _RE_IF_CC.match(line)
+        if test:
+            passes = _CC_TESTS[test.group(1).upper()](0, int(test.group(2)))
+            then_fail, else_fail = not passes, passes
+            branch = then_fail or any(blocks)
+            continue
+        if word == "ELSE":
+            branch = else_fail or any(blocks)
+            continue
+        if word == "DO":
+            blocks.append(bool(branch) or any(blocks))
+            branch = None
+            continue
+        if word == "END":
+            if blocks:
+                blocks.pop()
+            continue
+        out.append((line, branch if branch is not None else any(blocks)))
+        branch = None
+    return out
+
+
+def _line_uses(step: Step, line: str) -> list[tuple[str, str, str, str]]:
+    """The uses of one IDCAMS command line."""
+    uses: list[tuple[str, str, str, str]] = []
+    define = _RE_DEFINE.match(line)
+    delete = _RE_DELETE.match(line)
+    kind = _DEFINE_KINDS[define.group(1).upper()] if define else ""
+    if define and kind in _DATASET_DEFINE_KINDS | {"ALIAS"}:
+        rest = line[define.end() :]
+        name = _RE_NAME_PARAM.search(rest)
+        related = _RE_RELATE.search(rest) if kind in ("AIX", "ALIAS") else None
+        if related:
+            # an AIX is built over its base cluster, an alias stands for
+            # its dataset: both need what they relate to to exist first
+            over = _strip_quotes(related.group(1))
+            uses.append(("read", over, "SYSIN", f"DEFINE {kind} RELATE"))
+        if name and (kind != "ALIAS" or related):
+            dsn = _strip_quotes(name.group(1))
+            uses.append(("write", dsn, "SYSIN", f"DEFINE {kind}"))
+        if kind in ("CLUSTER", "AIX"):
+            # ``DATA(NAME(X.DATA))``: a job may read the data component
+            for part in _RE_DATA_COMPONENT.finditer(rest):
+                uses.append(
+                    (
+                        "write",
+                        _strip_quotes(part.group(1)),
+                        "SYSIN",
+                        f"DEFINE {kind} DATA",
+                    )
+                )
+    elif delete:
+        uses.extend(("delete", n, "SYSIN", "DELETE") for n in _delete_names(delete))
+    elif _RE_REPRO.match(line):
+        uses.extend(_repro_uses(step, line))
+    else:
+        uses.extend(_other_command_uses(step, line))
     return uses
 
 
@@ -527,6 +629,7 @@ class IDCAMSProfile(ProgramProfile):
             )
 
         notes.extend(_bldindex_notes(text))
+        notes.extend(_portable_copy_notes(step))
 
         notes.extend(_repro_notes(step, text))
 

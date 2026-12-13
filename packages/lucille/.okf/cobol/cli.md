@@ -1394,3 +1394,5 @@ CodeRabbit on PR 140, third review (2026-12-09): Lint marks copybook discovery a
 2026-12-09 (bug hunt 1209b): `lu cobol lineage` expands a folder argument with the default suffixes plus `[cobol.project] extensions` (`_cobol_files(paths, extensions)`), the suffixes the scan reads. `program_deps` lists user-defined function calls (FUNCTION-ID, `unit.user_function_calls()`) with the static CALL targets.
 
 2026-12-12 (bug hunt 1212): `check edits` counts the member names of assembler and PL/I sources under the root (`.asm`, `.hlasm`, `.mlc`, `.pli`, `.pl1`; dot-folders skipped) as programs, so `CALL 'COBDATFT'` to `app/asm/COBDATFT.asm` is no `unresolved-call`.
+
+2026-12-13 (bug hunt 1213): `check` and `lineage` file a suffix-less PDS member (`COBOL/PAYROLL`, no dot) by its text (`path_resolver.sniff_member`: PROGRAM-ID makes a program, a data-only member a copybook); `.dcl` is a copybook suffix (DCLGEN folders). `data convert` lists a missing CSV column, JSON key, null or blank number as a note (`ConversionReport.absent`) and `--strict` fails on it. The QUESTIONS help names `lu jcl analyze JOB.jcl --explode --proc-path proclib/`.

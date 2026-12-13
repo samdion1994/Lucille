@@ -198,7 +198,11 @@ def resolve_datasets(files: list[ScannedFile]) -> None:
         # PL/I and assembler file rows join the same way (the DD is the
         # file's TITLE or name, a DCB's DDNAME=): a WRITE to a DISP=SHR
         # dataset was stored as a read.
-        if f.language not in ("cobol", "pl1", "asm") or f.kind != "program":
+        # A REXX exec's EXECIO and ALLOCATE rows join the same way.
+        if not (
+            (f.language in ("cobol", "pl1", "asm") and f.kind == "program")
+            or (f.language == "rexx" and f.kind == "exec")
+        ):
             continue
         seen: set[tuple[str, str, str, str, str, str, str]] = set()
         derived = []

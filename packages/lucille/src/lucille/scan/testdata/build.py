@@ -158,6 +158,7 @@ def generate(layout: Layout, root: Path, rows: int, seed: int) -> Table:
     record = _record_item(records, layout.record)
     if record is None:
         raise MockDataError(f"{layout.program} has no record {layout.record}")
+    layout.lrecl = max(layout.lrecl, _record_contains(record))
     options = cobol_api.DataGeneratorOptions(rows=rows, seed=seed).for_record_image()
     try:
         data = cobol_api.CopybookDataGenerator(options).generate_from_record(record)
@@ -169,6 +170,17 @@ def generate(layout: Layout, root: Path, rows: int, seed: int) -> Table:
             "VARYING); only fixed-length records are written"
         )
     return Table(layout, data, _spans(data.fields))
+
+
+def _record_contains(record: Any) -> int:
+    """The FD's fixed ``RECORD CONTAINS n CHARACTERS`` (0 for none, or a
+    range): the file's records are *n* bytes even when every 01 under the
+    FD is shorter (the rest of each record is spaces)."""
+    block = (record.get_metadata("fd_clauses") or {}).get("record") or {}
+    declared = block.get("max")
+    if declared is None or block.get("min") is not None or block.get("varying"):
+        return 0
+    return int(declared)
 
 
 def _encode(
@@ -276,7 +288,8 @@ def _resolve(
     tables: dict[str, Table], links: list[Link], result: Result
 ) -> list[tuple[_Node, _Node]]:
     """Each link as a pair of ``(dataset, field index)``; one whose columns
-    are not single fields of the same kind is noted and left out."""
+    are not single fields of a kind a MOVE carries the value between is
+    noted and left out."""
     pairs = []
     for link in links:
         ends = []
@@ -285,18 +298,59 @@ def _resolve(
             index = table.field_at(column) if table else None
             if table is not None and index is not None:
                 ends.append((table, index))
-        if len(ends) < 2:
-            result.notes.append(
-                f"not linked (not one field in both records): {link.why}"
-            )
-        elif ends[0][0].kind(ends[0][1]) != ends[1][0].kind(ends[1][1]) and not (
-            _same_digits(ends[0], ends[1])
-        ):
-            result.notes.append(f"not linked (PICTURE or USAGE differ): {link.why}")
+        why = _unlinked(ends, link)
+        if why:
+            result.notes.append(f"not linked ({why}): {link.why}")
         else:
             pairs.append(tuple((t.layout.dataset, i) for t, i in ends))
             result.links.append(link)
     return pairs  # type: ignore[return-value]
+
+
+def _unlinked(ends: list[tuple[Table, int]], link: Link) -> str:
+    """Why *link* is not applied, or ``""``."""
+    if len(ends) < 2:
+        return "not one field in both records"
+    if link.changed:
+        return f"{link.changed} changes the value on the way"
+    if ends[0][0].kind(ends[0][1]) == ends[1][0].kind(ends[1][1]):
+        return ""
+    if _same_digits(ends[0], ends[1]) or _same_class(ends[0], ends[1]):
+        return ""
+    return "PICTURE or USAGE differ"
+
+
+def _value_class(table: Table, index: int) -> str:
+    """``"integer"`` for a numeric field with no decimals, ``"text"`` for an
+    alphanumeric or alphabetic one, ``""`` for any other: a MOVE between
+    two fields of one class keeps the value (a text one padded with
+    spaces), whatever their sizes and usages."""
+    spec = _spec(table, index)
+    category = str(getattr(spec, "category", ""))
+    if category == "numeric" and not spec.decimal_digits:
+        return "integer"
+    if category in ("alphanumeric", "alphabetic"):
+        return "text"
+    return ""
+
+
+def _capacity(table: Table, index: int) -> int:
+    """How many digits (integer) or characters (text) field *index* holds."""
+    spec = _spec(table, index)
+    if _value_class(table, index) == "integer":
+        return int(spec.integer_digits)
+    return int(spec.size)
+
+
+def _spec(table: Table, index: int) -> Any:
+    """Field *index*'s spec, or None where the table has none."""
+    fields = getattr(table.data, "fields", None) or []
+    return fields[index] if index < len(fields) else None
+
+
+def _same_class(one: tuple[Table, int], other: tuple[Table, int]) -> bool:
+    kind = _value_class(*one)
+    return bool(kind) and kind == _value_class(*other)
 
 
 def _same_digits(one: tuple[Table, int], other: tuple[Table, int]) -> bool:
@@ -340,8 +394,10 @@ def _share(
     answers DUPKEY, which a program reading one record treats as an
     error."""
     owners = [n for n in group if tables[n[0]].is_key(n[1])]
-    giver = (owners or [n for n in group if n in targets] or group)[0]
-    pool = _unique(tables[giver[0]].values(giver[1]))
+    giver = _with_conditions(tables, group) or _narrowest(
+        tables, group, (owners or [n for n in group if n in targets] or group)[0]
+    )
+    pool = _fitting(tables, group, _unique(tables[giver[0]].values(giver[1])))
     if not pool:
         return
     for dataset, index in group:
@@ -377,6 +433,49 @@ def _share(
         drawn.add((dataset, index))
         for row, value in zip(table.data.rows, values, strict=True):
             row[index] = value
+
+
+def _with_conditions(tables: dict[str, Table], group: list[_Node]) -> _Node | None:
+    """The field of *group* whose level 88 values its values keep to
+    (``88 TXN-VALID VALUES 'DB' 'CR' 'RF'``), if any: the program tests
+    them, so every column of the group takes them (the type file is keyed
+    on DB, CR and RF)."""
+    for dataset, index in group:
+        if getattr(_spec(tables[dataset], index), "condition_values", None):
+            return dataset, index
+    return None
+
+
+def _narrowest(tables: dict[str, Table], group: list[_Node], first: _Node) -> _Node:
+    """The field of *group* that holds the fewest digits or characters
+    (``9(5)`` moved into a ``9(9)`` key): its values fit every other one.
+    *first* when all are alike."""
+    sized = [
+        (_capacity(tables[n[0]], n[1]), n)
+        for n in group
+        if _value_class(tables[n[0]], n[1])
+    ]
+    if len(sized) < len(group) or len({size for size, _ in sized}) < 2:
+        return first
+    least = min(size for size, _ in sized)
+    if _capacity(tables[first[0]], first[1]) == least:
+        return first
+    return next(n for size, n in sized if size == least)
+
+
+def _fitting(
+    tables: dict[str, Table], group: list[_Node], pool: list[str]
+) -> list[str]:
+    """*pool* without the negative values when a field of *group* is
+    unsigned: a MOVE there drops the sign."""
+    unsigned = any(
+        _value_class(tables[n[0]], n[1]) == "integer"
+        and not _spec(tables[n[0]], n[1]).is_signed
+        for n in group
+    )
+    if not unsigned:
+        return pool
+    return [value for value in pool if not str(value).lstrip().startswith("-")]
 
 
 def _field_name(table: Table, index: int) -> Any:
@@ -705,7 +804,7 @@ def build(
 ) -> Result:
     """Generate every dataset of *plan*: *rows* records each before one per
     key is kept; the same *seed* gives the same files."""
-    result = Result()
+    result = Result(notes=list(plan.notes))
     tables: dict[str, Table] = {}
     for number, layout in enumerate(plan.layouts):
         try:

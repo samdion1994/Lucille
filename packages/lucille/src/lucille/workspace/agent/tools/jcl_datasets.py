@@ -283,12 +283,22 @@ def _jobs_by_effect(found: list[dict[str, Any]]) -> dict[str, Any]:
     load, delete, define, or DISP=OLD with nothing more known), each with
     every step that uses it and what it does (a utility's copy with where
     it copies from or to), and the jobs that only read it. Counted,
-    so an answer's "N jobs change it" is never a guess."""
-    changing = {str(r["job"]) for r in found if r["access"] != "read"}
+    so an answer's "N jobs change it" is never a guess. A JOB name two
+    files share (one per environment, a restart copy) is two jobs, each
+    named with its file."""
+    files: dict[str, set[str]] = {}
+    for row in found:
+        files.setdefault(str(row["job"]), set()).add(str(row.get("file") or ""))
+
+    def label(row: dict[str, Any]) -> str:
+        job = str(row["job"])
+        return f"{job} ({row.get('file')})" if len(files[job]) > 1 else job
+
+    changing = {label(r) for r in found if r["access"] != "read"}
     steps: dict[str, list[tuple[tuple[int, int], str]]] = {}
     readers: set[str] = set()
     for row in found:
-        job = str(row["job"])
+        job = label(row)
         if job not in changing:
             readers.add(job)
             continue

@@ -709,7 +709,7 @@ class TestOtherSources:
         assert present["COBDATFT"]["sources"] == [
             {"file": "asm/DATEUTIL.mac", "language": "assembler"}
         ]
-        assert answer["index"]["other_sources_not_analyzed"] == {"assembler": 2}
+        assert answer["index"]["other_sources_not_analyzed"] == {"assembler macro": 2}
 
     def test_program_callers_point_at_the_source(self, root: Path) -> None:
         answer = CobolTools(workspace(root)).callers_of(None, "COBDATFT")["answer"]

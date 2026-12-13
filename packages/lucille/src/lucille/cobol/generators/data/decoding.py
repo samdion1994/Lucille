@@ -1068,6 +1068,15 @@ def _rdw_error(position: int, total: int, remaining: int) -> str:
     )
 
 
+def _segment_error(position: int, flags: int) -> str:
+    """Why a segment descriptor word (RECFM=VBS) is refused."""
+    return (
+        f"record {position}: the descriptor word flags X'{flags:02X}' a spanned "
+        "segment (RECFM=VBS), which is read only as part of its record; the "
+        "segments are not joined here: copy the dataset to RECFM=VB first"
+    )
+
+
 class RecordDecoder:
     """Reads a record image file back through a copybook layout.
 
@@ -1448,6 +1457,32 @@ class RecordDecoder:
 
     # -- framing ------------------------------------------------------------
 
+    def _variable_frame(
+        self, data: bytes, position: int, remaining: int, separator: Any
+    ) -> tuple[bytes, int, bytes] | None:
+        """The RDW-framed record at *position* (``_next_frame``'s VARIABLE
+        case)."""
+        if remaining < RDW_SIZE:
+            return None
+        rdw = data[position : position + RDW_SIZE]
+        total = int.from_bytes(rdw[:2], "big")
+        if RDW_SIZE <= total and total > remaining and position > 0:
+            # A well-formed RDW after at least one whole record, cut
+            # short by the end of the file: a truncated last record,
+            # reported as trailing bytes exactly as the fixed and
+            # variable-bare framings report a short tail.
+            return None
+        if total < RDW_SIZE or total > remaining:
+            raise RecordDecodingError(_rdw_error(position, total, remaining))
+        if rdw[2] & 0x03:
+            raise RecordDecodingError(_segment_error(position, rdw[2]))
+        body = data[position + RDW_SIZE : position + total]
+        return (
+            body,
+            total + self._separator_width(data, position + total, separator),
+            rdw,
+        )
+
     def _next_frame(
         self,
         data: bytes,
@@ -1475,24 +1510,7 @@ class RecordDecoder:
         remaining = len(data) - position
 
         if fmt is RecordFormat.VARIABLE:
-            if remaining < RDW_SIZE:
-                return None
-            rdw = data[position : position + RDW_SIZE]
-            total = int.from_bytes(rdw[:2], "big")
-            if RDW_SIZE <= total and total > remaining and position > 0:
-                # A well-formed RDW after at least one whole record, cut
-                # short by the end of the file: a truncated last record,
-                # reported as trailing bytes exactly as the fixed and
-                # variable-bare framings report a short tail.
-                return None
-            if total < RDW_SIZE or total > remaining:
-                raise RecordDecodingError(_rdw_error(position, total, remaining))
-            body = data[position + RDW_SIZE : position + total]
-            return (
-                body,
-                total + self._separator_width(data, position + total, separator),
-                rdw,
-            )
+            return self._variable_frame(data, position, remaining, separator)
 
         if fmt is RecordFormat.FIXED:
             # framing_length, not view.length: an overlay wider than what it

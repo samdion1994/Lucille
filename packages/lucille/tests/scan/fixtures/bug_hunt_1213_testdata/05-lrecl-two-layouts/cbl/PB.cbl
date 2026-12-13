@@ -1,0 +1,21 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PB.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT XF ASSIGN TO XDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD XF.
+       01 X-REC.
+          05 X-ID    PIC 9(6).
+          05 X-QTY   PIC S9(7) COMP-3.
+          05 X-NAME  PIC X(20).
+          05 X-MORE  PIC X(30).
+       WORKING-STORAGE SECTION.
+       01 WS-EOF PIC X VALUE 'N'.
+       PROCEDURE DIVISION.
+           OPEN INPUT XF
+           READ XF AT END MOVE 'Y' TO WS-EOF END-READ
+           IF X-QTY > 0 DISPLAY X-NAME END-IF
+           GOBACK.

@@ -15,6 +15,7 @@ Like :mod:`.tools`, this module imports no SDK.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field as dc_field
@@ -41,8 +42,14 @@ CLAIM_KINDS: dict[str, str] = {
     "reachable": "in file, procedure S can run",
     "writes_field": "in file, paragraph S writes field O (S omitted: anywhere)",
     "sets_only_in": "in file, field O is written only in paragraphs S (comma list)",
-    "reads_dataset": "program S reads dataset O (from the JCL under the root)",
-    "writes_dataset": "program S writes dataset O (from the JCL under the root)",
+    "reads_dataset": (
+        "program S reads dataset O (the JCL under the root, CICS files the CSD "
+        "defines, SQL tables)"
+    ),
+    "writes_dataset": (
+        "program S writes dataset O (the JCL under the root, CICS files the CSD "
+        "defines, SQL tables)"
+    ),
     "flows_to": "the value of field S reaches O (a field, dataset or table column)",
 }
 
@@ -125,6 +132,8 @@ _CLAIM_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
     "reads_dataset": {"subject": ("program",), "object": ("dataset", "name")},
     "writes_dataset": {"subject": ("program",), "object": ("dataset", "name")},
     "flows_to": {"subject": ("field", "source"), "object": ("target", "name")},
+    "reachable": {"subject": ("procedure", "paragraph", "name")},
+    "unreachable": {"subject": ("procedure", "paragraph", "name")},
 }
 
 
@@ -511,10 +520,37 @@ def _alias_writes(
     return direct, sure, possible, storage.placed
 
 
+def _exec_rows(tools: CobolTools, claim: dict[str, Any]) -> list[dict[str, Any]]:
+    """EXEC SQL / CICS / DLI statements naming field O: the analysis gives
+    their operands no write role (a host variable, a CICS option)."""
+    answer = tools.find_statements(
+        operand=claim["object"],
+        file=claim["file"],
+        program=claim.get("program"),
+        limit=1000,
+    )["answer"]
+    rows: list[dict[str, Any]] = answer.get("statements") or []
+    return [r for r in rows if str(r.get("verb") or "").upper().startswith("EXEC ")]
+
+
+def _exec_writes(row: dict[str, Any], field_name: str) -> bool:
+    """Whether EXEC statement *row*'s text receives *field_name*: ``INTO
+    :X`` of SQL (a list, X anywhere in it), ``INTO(X)`` / ``SET(X)`` of
+    CICS."""
+    text = _norm(row.get("text"))
+    name = re.escape(field_name.split(" OF ")[0])
+    if str(row.get("verb") or "").upper().startswith("EXEC SQL"):
+        into = re.search(r"\bINTO\b(.*?)(?:\bFROM\b|\bWHERE\b|$)", text)
+        return bool(into and re.search(rf":{name}(?![\w-])", into.group(1)))
+    return bool(re.search(rf"\b(?:INTO|SET)\s*\(\s*{name}\s*\)", text))
+
+
 def _writes_field(tools: CobolTools, claim: dict[str, Any]) -> _Verdict:
     field_name = _norm(claim.get("object"))
-    extra, sure, possible, _placed = _alias_writes(tools, claim)
-    direct = _writes(tools, claim) + extra
+    extra, sure, possible, placed = _alias_writes(tools, claim)
+    exec_rows = _exec_rows(tools, claim)
+    receives = [r for r in exec_rows if _exec_writes(r, field_name)]
+    direct = _writes(tools, claim) + extra + receives
     paragraph = _norm(claim.get("subject"))
 
     def here(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -549,7 +585,24 @@ def _writes_field(tools: CobolTools, claim: dict[str, Any]) -> _Verdict:
             ),
             [r["location"] for r in here(possible)],
         )
+    unsettled = here([r for r in exec_rows if r not in receives])
+    if unsettled:
+        return (
+            NOT_CHECKABLE,
+            f"{field_name} is named {where} by "
+            + ", ".join(sorted({str(r.get("verb")) for r in unsettled}))
+            + ", whose operands the analysis does not split into read and "
+            "written (an INTO list past the first line, a CICS option)",
+            [r["location"] for r in unsettled][:5],
+        )
     rows = direct + sure
+    if not rows and not placed:
+        return (
+            NOT_CHECKABLE,
+            f"{field_name} is not declared in what was read of the program "
+            "(a COPY member that was not found, or a name it does not have)",
+            [],
+        )
     elsewhere = sorted({str(r.get("paragraph")) for r in rows})
     return (
         CONTRADICTED,
@@ -724,6 +777,18 @@ def _dataset(want_write: bool) -> Callable[[CobolTools, dict[str, Any]], _Verdic
             for u in answer["uses"]
             if program in [_norm(p) for p in u.get("programs") or []]
         ]
+        online = _online_verdict(tools, answer, program, dataset, want_write)
+        if online is not None and not uses:
+            return online
+        if not uses and not (answer["uses"] and _runs_in_jcl(tools, program)):
+            return (
+                NOT_CHECKABLE,
+                f"no JCL step running {program} names {dataset}, and no CICS "
+                f"file or SQL table of {program} is {dataset}; an IMS segment, "
+                "a dataset named at run time (dynamic allocation) or a "
+                "program not run by the JCL here is not checked",
+                [],
+            )
         if not uses:
             return (
                 CONTRADICTED,
@@ -760,6 +825,54 @@ def _dataset(want_write: bool) -> Callable[[CobolTools, dict[str, Any]], _Verdic
         )
 
     return check
+
+
+def _online_verdict(
+    tools: CobolTools,
+    answer: dict[str, Any],
+    program: str,
+    dataset: str,
+    want_write: bool,
+) -> _Verdict | None:
+    """The verdict EXEC CICS file commands (through the CSD's FILE) or EXEC
+    SQL statements of *program* give, or None when neither names
+    *dataset* (``dataset_users``' ``cics_programs`` and ``sql_programs``).
+    A program that only reads it contradicts a write; one that changes it
+    confirms either."""
+    for key, what in (("cics_programs", "CICS file"), ("sql_programs", "SQL")):
+        block = answer.get(key) or {}
+        changed = {
+            _norm(p): v
+            for p, v in (block.get("change_it") or {}).get("programs", {}).items()
+        }
+        read = (block.get("only_read_it") or {}).get("programs") or {}
+        read = {
+            _norm(p): v for p, v in (read.items() if isinstance(read, dict) else [])
+        }
+        if program in changed:
+            return (
+                CONFIRMED,
+                f"{program} changes {dataset} through {what} commands",
+                list(changed[program])[:5],
+            )
+        if program in read:
+            verdict = CONTRADICTED if want_write else CONFIRMED
+            return (
+                verdict,
+                f"{program} only reads {dataset} through {what} commands",
+                list(read[program])[:5],
+            )
+    return None
+
+
+def _runs_in_jcl(tools: CobolTools, program: str) -> bool:
+    """Whether a JCL step under the root runs *program* (a batch program,
+    whose datasets the JCL names)."""
+    try:
+        answer = tools.jobs_running(program, 1)["answer"]
+    except ToolError:
+        return False
+    return bool(answer.get("steps") or answer.get("step_count") or answer.get("jobs"))
 
 
 _CHECKERS: dict[str, Callable[[CobolTools, dict[str, Any]], _Verdict]] = {

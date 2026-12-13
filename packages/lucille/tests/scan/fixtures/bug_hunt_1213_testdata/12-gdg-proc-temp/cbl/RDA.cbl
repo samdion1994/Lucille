@@ -1,0 +1,28 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RDA.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT INF ASSIGN TO INDD.
+           SELECT OUTF ASSIGN TO OUTDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD INF.
+       01 IN-REC.
+          05 IN-ID   PIC 9(6).
+          05 IN-AMT  PIC S9(5)V99 COMP-3.
+          05 IN-NAME PIC X(20).
+       FD OUTF.
+       01 OUT-REC.
+          05 OUT-ID  PIC 9(6).
+          05 OUT-AMT PIC S9(5)V99 COMP-3.
+          05 OUT-NAME PIC X(20).
+       WORKING-STORAGE SECTION.
+       01 WS-EOF PIC X VALUE 'N'.
+       PROCEDURE DIVISION.
+           OPEN INPUT INF OUTPUT OUTF
+           READ INF AT END MOVE 'Y' TO WS-EOF END-READ
+           MOVE IN-REC TO OUT-REC
+           WRITE OUT-REC
+           CLOSE INF OUTF
+           GOBACK.

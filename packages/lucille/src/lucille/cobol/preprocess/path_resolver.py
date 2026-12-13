@@ -439,6 +439,35 @@ _DATA_ENTRY_RE = re.compile(
 )
 
 
+_MEMBER_JOB = re.compile(r"^//[A-Z0-9@#$]{1,8}\s+JOB\b", re.M)
+_MEMBER_PROC = re.compile(r"^//[A-Z0-9@#$]{0,8}\s+PROC\b", re.M)
+_MEMBER_PROGRAM_ID = re.compile(r"\bPROGRAM-ID\s*\.?\s*['\"]?[A-Z0-9]", re.I)
+_MEMBER_DATA_ENTRY = re.compile(r"^[ \d]{6}[ ]\s*0?1\s+[A-Z0-9-]+", re.M | re.I)
+
+
+def sniff_member(path: str) -> str | None:
+    """``program``, ``copybook``, ``jcl`` or ``proc`` for a member saved
+    without a suffix (a PDS download: ``COBOL/PAYCALC``), by its first 64
+    KiB; None for anything else (a README, a Makefile)."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(65536)
+    except OSError:
+        return None
+    if b"\0" in head[:1024]:
+        return None  # binary
+    text = head.decode("latin-1")
+    if _MEMBER_JOB.search(text):
+        return "jcl"
+    if _MEMBER_PROC.search(text) and text.lstrip().startswith("//"):
+        return "proc"
+    if _MEMBER_PROGRAM_ID.search(text):
+        return "program"
+    if _MEMBER_DATA_ENTRY.search(text):
+        return "copybook"
+    return None
+
+
 def may_be_program(path: str) -> bool:
     """Whether a member found by a directory walk may be a program: it has
     a division header or a ``PROGRAM-ID`` in its first 4 MiB (or is longer,

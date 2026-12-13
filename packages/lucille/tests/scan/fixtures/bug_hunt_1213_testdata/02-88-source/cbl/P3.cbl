@@ -1,0 +1,58 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. P3.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT TXNF ASSIGN TO TXNDD.
+           SELECT TYPF ASSIGN TO TYPDD
+              ORGANIZATION IS INDEXED ACCESS IS RANDOM
+              RECORD KEY IS TYP-CD.
+           SELECT STF ASSIGN TO STDD
+              ORGANIZATION IS INDEXED ACCESS IS RANDOM
+              RECORD KEY IS ST-CD.
+           SELECT DTF ASSIGN TO DTDD
+              ORGANIZATION IS INDEXED ACCESS IS RANDOM
+              RECORD KEY IS DT-KEY.
+       DATA DIVISION.
+       FILE SECTION.
+       FD TXNF.
+       01 TXN-REC.
+          05 TXN-TYPE    PIC X(2).
+             88 TXN-VALID VALUES 'DB' 'CR' 'RF'.
+          05 TXN-STATE   PIC X(2).
+          05 TXN-DATE    PIC 9(8).
+          05 TXN-ACCT    PIC 9(5).
+          05 TXN-AMT     PIC S9(7)V99 COMP-3.
+       FD TYPF.
+       01 TYP-REC.
+          05 TYP-CD      PIC X(2).
+          05 TYP-DESC    PIC X(20).
+       FD STF.
+       01 ST-REC.
+          05 ST-CD       PIC X(2).
+             88 ST-KNOWN VALUES 'NY' 'CA' 'TX' 'FL'.
+          05 ST-NAME     PIC X(20).
+       FD DTF.
+       01 DT-REC.
+          05 DT-KEY.
+             10 DT-ACCT  PIC 9(5).
+             10 DT-DATE  PIC 9(8).
+          05 DT-BAL      PIC S9(9)V99 COMP-3.
+       WORKING-STORAGE SECTION.
+       01 WS-EOF PIC X VALUE 'N'.
+       PROCEDURE DIVISION.
+           OPEN INPUT TXNF TYPF STF DTF
+           PERFORM UNTIL WS-EOF = 'Y'
+              READ TXNF AT END MOVE 'Y' TO WS-EOF
+              NOT AT END PERFORM 100-LOOKUP
+              END-READ
+           END-PERFORM
+           GOBACK.
+       100-LOOKUP.
+           MOVE TXN-TYPE TO TYP-CD
+           READ TYPF INVALID KEY DISPLAY 'NO TYPE' END-READ
+           MOVE TXN-STATE TO ST-CD
+           READ STF INVALID KEY DISPLAY 'NO STATE' END-READ
+           MOVE TXN-ACCT TO DT-ACCT
+           MOVE TXN-DATE TO DT-DATE
+           READ DTF INVALID KEY DISPLAY 'NO DT' END-READ.

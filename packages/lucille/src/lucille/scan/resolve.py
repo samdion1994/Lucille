@@ -261,6 +261,11 @@ def resolve_connection(
                 if configured[0] != candidates[0]:
                     conn.detail["candidate_choice"] = "configured"
                 candidates = configured
+            if conn.target_kind == "copybook" and language == "cobol":
+                spelled = _expander_order(candidates, conn.target_name)
+                if spelled[0] != candidates[0]:
+                    conn.detail["candidate_choice"] = "spelling"
+                candidates = spelled
             library = (
                 conn.detail.get("library") if conn.target_kind == "copybook" else None
             )
@@ -278,6 +283,40 @@ def resolve_connection(
             conn.detail["candidates"] = list(candidates)
         return
     conn.resolution = _fallback(conn)
+
+
+#: The extensions the COPY expander tries, in its order
+#: (``CopybookSearchPath.extensions``; a program suffix is never a copybook).
+_EXPANDER_SUFFIXES = (
+    ".cpy", ".CPY", ".copy", ".COPY", ".dcl", ".DCL", ".inc", ".INC",
+    ".cblcpy", ".CBLCPY", ".dclgen", ".DCLGEN", "",
+)  # fmt: skip
+_FOLDED_SUFFIXES = [s.casefold() for s in _EXPANDER_SUFFIXES]
+
+
+def _expander_order(candidates: list[str], name: str) -> list[str]:
+    """*candidates* (in folder order) as the COPY expander takes them: a
+    file spelled exactly as the upper-cased member name plus one of its
+    extensions in any folder first (folder, then extension order), then
+    the files that differ only in letter case. So the ``includes`` row
+    names the file whose fields the scan stores (``CUSTREC.cpy`` over a
+    nearer ``custrec.cpy``; ``CUSTREC.cpy`` over ``CUSTREC.copy``)."""
+    folders: dict[str, int] = {}
+    for path in candidates:
+        folders.setdefault(path.rpartition("/")[0], len(folders))
+    member = name.upper()
+
+    def key(path: str) -> tuple[int, int, int]:
+        folder, _, file_name = path.rpartition("/")
+        stem, dot, suffix = file_name.partition(".")
+        ext = dot + suffix
+        if stem == member and ext in _EXPANDER_SUFFIXES:
+            return (0, folders[folder], _EXPANDER_SUFFIXES.index(ext))
+        folded = ext.casefold()
+        rank = _FOLDED_SUFFIXES.index(folded) if folded in _FOLDED_SUFFIXES else 99
+        return (1, folders[folder], rank)
+
+    return sorted(candidates, key=key)
 
 
 def _configured_first(candidates: list[str], order: tuple[str, ...]) -> list[str]:

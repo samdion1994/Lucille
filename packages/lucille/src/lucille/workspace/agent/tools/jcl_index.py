@@ -257,7 +257,7 @@ def jcl_index(workspace: Workspace) -> JclIndex:
         # A .jcl member of a procedure library is a procedure, not a job.
         files = [
             p
-            for p in workspace.files_named(JCL_SUFFIXES)
+            for p in [*workspace.files_named(JCL_SUFFIXES), *workspace.job_members()]
             if p.parent not in libraries.configured
         ]
         index = JclIndex(libraries=libraries)

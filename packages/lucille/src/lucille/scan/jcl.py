@@ -93,10 +93,43 @@ class JclExtract:
     lint: list[list[Any]] = field(default_factory=list)
 
 
-def _parse(text: str) -> tuple[jcl_api.Job, list[jcl_api.SkippedStatement]]:
+#: What a JCL file's reads mark an ``INCLUDE MEMBER=`` with.
+INCLUDE_READ = "inc:"
+
+
+class _ScanMembers(jcl_api.IncludeMemberLoader):
+    """The scanned INCLUDE members, by member name; records each name looked
+    up, so an edit of the member (or a new one) extracts the job again."""
+
+    def __init__(self, members: Mapping[str, str]) -> None:
+        self._members = {k.upper(): v for k, v in members.items()}
+        # then ``$JCL_PROCLIB_PATH`` (the context's ``library``)
+        self._library = jcl_api.JCLLIBMemberLoader()
+        self.looked: list[str] = []
+
+    def load_member(
+        self, member_name: str, libraries: list[str] | None = None
+    ) -> str | None:
+        name = member_name.upper()
+        if name not in self.looked:
+            self.looked.append(name)
+        found = self._members.get(name)
+        if found is None:
+            found = self._library.load_member(member_name, libraries)
+        return found
+
+
+def _parse(
+    text: str, members: _ScanMembers | None = None
+) -> tuple[jcl_api.Job, list[jcl_api.SkippedStatement]]:
     """The job in *text*, past the statements the parser rejects (the JCL
-    parser would otherwise stop at the first and cost every other step)."""
-    return jcl_api.parse_jcl_recovering(text, enable_external_procs=False)
+    parser would otherwise stop at the first and cost every other step);
+    its ``INCLUDE MEMBER=`` statements read from the scanned *members*."""
+    return jcl_api.parse_jcl_recovering(
+        text,
+        enable_external_procs=False,
+        include_loader=members if members is not None else _ScanMembers({}),
+    )
 
 
 def _skipped_warning(skipped: Sequence[jcl_api.SkippedStatement]) -> str | None:
@@ -581,24 +614,28 @@ def extract_job(
     stem: str,
     procs: Mapping[str, str],
     controls: Mapping[str, str] | None = None,
+    members: Mapping[str, str] | None = None,
 ) -> JclExtract:
     """Parse the job in *text* and list its connections. *procs* maps the
-    scanned PROC members' names to their text.
+    scanned PROC members' names to their text, *members* the scanned
+    INCLUDE members'.
 
     A multi-job deck (several JOB statements in one member) gives every job's
     connections, each under its own job name, with lines counted in the
     whole member; the member is known by every job name and its stem."""
     parts = jcl_api.split_deck(text)
     if len(parts) <= 1:
-        out = _extract_one_job(text, rel, stem, procs, controls=controls)
-        _add_submitted(out, text, rel, stem, procs)
+        out = _extract_one_job(
+            text, rel, stem, procs, controls=controls, members=members
+        )
+        _add_submitted(out, text, rel, stem, procs, members)
         return out
     preamble = _deck_preamble(text)
     found: JclExtract | None = None
     warnings: list[str] = []
     for offset, chunk in parts:
-        one = _extract_one_job(chunk, rel, stem, procs, preamble, controls)
-        _add_submitted(one, chunk, rel, stem, procs)
+        one = _extract_one_job(chunk, rel, stem, procs, preamble, controls, members)
+        _add_submitted(one, chunk, rel, stem, procs, members)
         if one.warning:
             warnings.append(one.warning)
         if found is None:
@@ -633,13 +670,18 @@ def _merge(out: JclExtract, one: JclExtract, offset: int) -> None:
 
 
 def _add_submitted(
-    out: JclExtract, text: str, rel: str, stem: str, procs: Mapping[str, str]
+    out: JclExtract,
+    text: str,
+    rel: str,
+    stem: str,
+    procs: Mapping[str, str],
+    members: Mapping[str, str] | None = None,
 ) -> None:
     """The jobs the job submits through the internal reader (an in-stream
     job copied to ``SYSOUT=(A,INTRDR)``): their rows join the member's,
     each under its own job name, its lint left out (not the member's)."""
     try:
-        job, _skipped = _parse(text)
+        job, _skipped = _parse(text, _ScanMembers(members or {}))
     except (jcl_api.JCLParseError, ValueError):
         return
     lines = split_source_lines(text)
@@ -648,7 +690,7 @@ def _add_submitted(
         # one DD may hold several jobs: each is read on its own
         for offset, chunk in jcl_api.split_deck(data) or [(0, data)]:
             try:
-                child = _extract_one_job(chunk, rel, stem, procs)
+                child = _extract_one_job(chunk, rel, stem, procs, members=members)
             except (jcl_api.JCLParseError, ValueError):
                 logger.debug("submitted job not read", exc_info=True)
                 continue
@@ -700,8 +742,10 @@ def _extract_one_job(
     procs: Mapping[str, str],
     preamble: Sequence[jcl_api.Procedure] = (),
     controls: Mapping[str, str] | None = None,
+    members: Mapping[str, str] | None = None,
 ) -> JclExtract:
-    job, skipped = _parse(text)
+    included = _ScanMembers(members or {})
+    job, skipped = _parse(text, included)
     own = {p.name.upper() for p in job.procedures if p.name}
     # a later deck job may call a PROC coded before the first JOB card
     job.procedures[:0] = [p for p in preamble if p.name.upper() not in own]
@@ -744,7 +788,11 @@ def _extract_one_job(
     steps = jcl_api.iter_execution_steps(job.steps)
     _instream_csd(steps, name, split_source_lines(text), out)
     out.connections.extend(_member_submissions(exploded_job or job, name))
-    out.reads = [*loader.reads(), *(CONTROL_READ + n for n in looked)]
+    out.reads = [
+        *loader.reads(),
+        *(CONTROL_READ + n for n in looked),
+        *(INCLUDE_READ + n for n in included.looked),
+    ]
     for member in job.includes:
         out.connections.append(
             Connection(
@@ -887,7 +935,11 @@ def _proc_step_rows(
 
 
 def extract_proc(
-    text: str, rel: str, stem: str, procs: Mapping[str, str]
+    text: str,
+    rel: str,
+    stem: str,
+    procs: Mapping[str, str],
+    members: Mapping[str, str] | None = None,
 ) -> JclExtract:
     """List the connections of the PROC member in *text*, its symbolic
     parameters at their defaults. A PROC is called by its member name, so
@@ -896,7 +948,8 @@ def extract_proc(
     name = stem
     out = JclExtract("proc", name, [name] if label == stem else [name, label])
     source, added = proc_member_text(text, stem)
-    parsed, skipped = _parse(source)
+    included = _ScanMembers(members or {})
+    parsed, skipped = _parse(source, included)
     out.lint = findings.jcl_lint(parsed, source, rel, skipped)
     for row in out.lint:  # lines of *text*: the PROC line added is not one
         row[3] = row[3] - added if row[3] and row[3] > added else row[3]
@@ -918,6 +971,7 @@ def extract_proc(
     wrapper = jcl_api.parse_jcl(
         f"//{_WRAPPER} JOB\n//{_WRAPPER} EXEC {_STAND_IN_PROC}\n",
         enable_external_procs=False,
+        include_loader=included,
     )
     loader = _ScanLoader([procedure], procs)
     expanded, _, out.warning = _explode(wrapper, loader)
@@ -929,5 +983,5 @@ def extract_proc(
             _proc_step_rows(step, name, raw, loader.origins, expanded[:index])
         )
     out.connections.extend(heuristic_file_rows(body, name, "proc"))
-    out.reads = loader.reads()
+    out.reads = [*loader.reads(), *(INCLUDE_READ + n for n in included.looked)]
     return out

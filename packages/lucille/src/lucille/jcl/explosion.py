@@ -234,6 +234,8 @@ def _clone_dd_statement(dd: DDStatement) -> DDStatement:
     )
     new_dd.output_refs = dd.output_refs
     new_dd.coded_dataset_name = dd.coded_dataset_name
+    if getattr(dd, "_template_dd", False):  # a bundled template's DD
+        setattr(new_dd, "_template_dd", True)  # noqa: B010 -- no such field
     return new_dd
 
 

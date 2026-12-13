@@ -127,6 +127,8 @@ def idcams_named_rows(
         seen.add((name, command))
         use = "define" if " DEFINE" in command else role
         detail = _idcams_detail(base, name, command, use, over, keys, gdgs)
+        if command.endswith(jcl_api.IDCAMS_ON_FAILURE):
+            detail["failure_only"] = True
         rows.append(
             Connection(
                 source,

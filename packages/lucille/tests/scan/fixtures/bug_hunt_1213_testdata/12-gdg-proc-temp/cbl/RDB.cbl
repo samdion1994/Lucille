@@ -1,0 +1,20 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RDB.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT BF ASSIGN TO BDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD BF.
+       01 B-REC.
+          05 B-ID    PIC 9(6).
+          05 B-AMT   PIC S9(5)V99 COMP-3.
+          05 B-NAME  PIC X(20).
+       WORKING-STORAGE SECTION.
+       01 WS-EOF PIC X VALUE 'N'.
+       PROCEDURE DIVISION.
+           OPEN INPUT BF
+           READ BF AT END MOVE 'Y' TO WS-EOF END-READ
+           CLOSE BF
+           GOBACK.

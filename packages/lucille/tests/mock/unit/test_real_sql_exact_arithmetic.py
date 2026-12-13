@@ -19,6 +19,7 @@ from lucille.mock.runtime.db2_exact import (
     exact_binary,
     register_exact_arithmetic,
     rewrite_arithmetic,
+    take_divide_error,
 )
 from lucille.mock.runtime.db2_sqlite import (
     SQLCODE_NOT_FOUND,
@@ -157,9 +158,11 @@ def test_integers_stay_integers() -> None:
     eng.execute_sql("INSERT INTO ACCT (ID, BAL, QTY) VALUES (1, 1, 7)")
     assert _one(
         eng,
-        "SELECT QTY / 2, -QTY / 2, QTY * 3 - 1, QTY / 0 "
-        "INTO :H, :N, :M, :Z :ZI FROM ACCT WHERE ID = 1",
+        "SELECT QTY / 2, -QTY / 2, QTY * 3 - 1 INTO :H, :N, :M FROM ACCT WHERE ID = 1",
     ) == {"H": "3", "N": "-3", "M": "20"}
+    # By zero is Db2's -802, not SQLite's null (bug hunt 1213).
+    zero = eng.execute_sql("SELECT QTY / 0 INTO :Z :ZI FROM ACCT WHERE ID = 1")
+    assert zero.sqlcode == -802
     big = 999999999999999999
     assert _one(eng, "SELECT :BIG - 1 INTO :B FROM ACCT WHERE ID = 1", BIG=big) == {
         "B": "999999999999999998"
@@ -198,7 +201,6 @@ def test_the_broker_handler_computes_marked_numbers_exactly() -> None:
         (DIV, 1, 8.0, 0.125),
         (DIV, 7, 2, 3),
         (DIV, -7, 2, -3),
-        (DIV, 7.5, 0, None),
         (ADD, None, 1, None),
         (ADD, 1, None, None),
         (SUB, "7588.91", "7588", 0.91),
@@ -208,7 +210,6 @@ def test_the_broker_handler_computes_marked_numbers_exactly() -> None:
         (ADD, 2**62, 2**62, float(2**63)),
         (ADD, math.inf, 1, math.inf),
         (SUB, math.inf, math.inf, None),
-        (DIV, math.inf, 0, None),
     ],
 )
 def test_exact_binary(name: str, left: object, right: object, want: object) -> None:
@@ -216,6 +217,15 @@ def test_exact_binary(name: str, left: object, right: object, want: object) -> N
     assert got == want
     assert type(got) is type(want)
     assert str(got) != "-0.0"
+
+
+@pytest.mark.parametrize("left", [7.5, math.inf, 3])
+def test_dividing_by_zero_is_an_error_as_in_db2(left: object) -> None:
+    # Db2 answers SQLCODE -802; SQLite's null would hide it.
+    with pytest.raises(ZeroDivisionError):
+        exact_binary(DIV)(left, 0)
+    assert take_divide_error()
+    assert not take_divide_error()
 
 
 def test_a_third_is_cut_as_a_db2_decimal_is() -> None:

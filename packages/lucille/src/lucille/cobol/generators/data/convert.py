@@ -109,6 +109,10 @@ class ConversionReport:
     masked_fields: dict[str, str] = field(default_factory=dict)
     errors: list[FieldConversionError] = field(default_factory=list)
     caveats: list[str] = field(default_factory=list)
+    #: Fields the input gives no value (no column, a blank number): written
+    #: as zero or spaces. Not errors (a partial input is allowed), but
+    #: ``--strict`` refuses them: a renamed column would zero every record.
+    absent: list[FieldConversionError] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -127,6 +131,7 @@ class ConversionReport:
             "error_count": len(self.errors),
             "errors": [e.to_dict() for e in self.errors],
             "caveats": list(self.caveats),
+            "absent": [e.to_dict() for e in self.absent],
         }
 
 
@@ -532,6 +537,38 @@ def _unknown_columns(
             if key.upper() not in known and key not in found:
                 found[key] = idx
     return [(idx, key) for key, idx in found.items()]
+
+
+def _absent_values(
+    specs: list[FieldSpec], rows: list[dict[str, str]]
+) -> list[tuple[int, str, str]]:
+    """(first record, field, why) for each field the input gives no value
+    in a record: no column (key) for it, or for a number a blank cell or a
+    JSON null. It is written as zero or spaces, which a column renamed in
+    the spreadsheet would make of every record; ``--strict`` refuses it.
+    The records are still written."""
+    found: dict[str, tuple[int, str, str]] = {}
+    for idx, row in enumerate(rows):
+        upper = {key.upper(): value for key, value in row.items()}
+        for spec in specs:
+            if spec.is_filler or spec.column in found:
+                continue
+            names = (spec.column, spec.name, spec.qualified_name)
+            cell = next(
+                (upper[n.upper()] for n in names if n and n.upper() in upper), None
+            )
+            if cell is None:
+                why = f"no column {spec.column!r}: written as {_blank_word(spec)}"
+            elif not cell.strip() and _is_fixed_point(spec):
+                why = f"no number for {spec.column!r}: written as zero"
+            else:
+                continue
+            found[spec.column] = (idx, spec.column, why)
+    return sorted(found.values())
+
+
+def _blank_word(spec: FieldSpec) -> str:
+    return "zero" if _default_cell(spec) == "0" else "spaces"
 
 
 def _odo_errors(
@@ -1087,6 +1124,7 @@ def convert_bytes(
     except RecordDecodingError as exc:
         raise ConversionError(str(exc)) from exc
 
+    absent: list[FieldConversionError] = []
     if source_format is not ConvertFormat.RECORD:
         errors.extend(
             FieldConversionError(
@@ -1111,6 +1149,10 @@ def convert_bytes(
             )
             for idx, key, named in _ambiguous_columns(specs, rows)
         )
+        absent = [
+            FieldConversionError(record_index=idx, field=name, message=message)
+            for idx, name, message in _absent_values(specs, rows)
+        ]
     rows = _canonicalize_rows(specs, rows)
     records_read = len(rows)
 
@@ -1177,5 +1219,6 @@ def convert_bytes(
         masked_fields=masked_map,
         errors=errors,
         caveats=caveats,
+        absent=absent,
     )
     return out_bytes, report

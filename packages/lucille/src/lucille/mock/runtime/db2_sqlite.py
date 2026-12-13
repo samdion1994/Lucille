@@ -36,6 +36,7 @@ from lucille.mock.runtime.db2_exact import (
     float_decimal,
     register_exact_arithmetic,
     rewrite_arithmetic,
+    take_divide_error,
 )
 from lucille.mock.runtime.db2_functions import (
     digits,
@@ -45,6 +46,7 @@ from lucille.mock.runtime.db2_functions import (
     take_range_error,
 )
 from lucille.mock.runtime.executor import fixed_now
+from lucille.mock.runtime.vsam_store import ebcdic_text
 
 #: Documented DB2 SQLCODE constants emulated by :class:`Db2SqliteEngine`.
 SQLCODE_OK = 0
@@ -63,6 +65,7 @@ SQLCODE_CURSOR_ALREADY_OPEN = -502
 SQLCODE_CURSOR_NOT_DECLARED = -504
 SQLCODE_FK_VIOLATION = -530
 SQLCODE_FK_DELETE_VIOLATION = -532
+SQLCODE_DIVIDE_BY_ZERO = -802
 SQLCODE_DUPLICATE_KEY = -803
 SQLCODE_CARDINALITY = -811
 SQLCODE_UNTRANSLATABLE = -901
@@ -82,6 +85,7 @@ SQLSTATE_BY_SQLCODE: dict[int, str] = {
     SQLCODE_CURSOR_NOT_DECLARED: "34000",
     SQLCODE_FK_VIOLATION: "23503",
     SQLCODE_FK_DELETE_VIOLATION: "23504",
+    SQLCODE_DIVIDE_BY_ZERO: "22012",
     SQLCODE_DUPLICATE_KEY: "23505",
     SQLCODE_CARDINALITY: "21000",
     SQLCODE_UNTRANSLATABLE: "58004",
@@ -130,6 +134,10 @@ _FORBIDDEN_CONSTRUCTS: tuple[tuple[re.Pattern[str], str], ...] = (
         # as a plain ROLLBACK it would silently undo all of it.
         re.compile(r"^ROLLBACK\s+(?:WORK\s+)?TO\b", re.IGNORECASE),
         "ROLLBACK TO SAVEPOINT",
+    ),
+    (
+        re.compile(r"^FETCH\b(?:(?!\bINTO\b).)*\bROWSET\b", re.IGNORECASE | re.DOTALL),
+        "multi-row FETCH (ROWSET)",
     ),
     (
         re.compile(r"^DECLARE\s+GLOBAL\s+TEMPORARY\s+TABLE\b", re.IGNORECASE),
@@ -351,8 +359,9 @@ _FETCH_FIRST_RE = re.compile(
     r"\bFETCH\s+FIRST\s+(?:(?P<n>\d+)\s+)?ROWS?\s+ONLY\b", re.IGNORECASE
 )
 _STRIP_CLAUSES_RE = re.compile(
-    r"\b(?:WITH\s+(?:UR|CS|RS|RR)|FOR\s+(?:READ|FETCH)\s+ONLY|"
-    r"OPTIMIZE\s+FOR\s+\d+\s+ROWS?)\b",
+    r"\b(?:WITH\s+(?:UR|CS|RS|RR)(?:\s+KEEP\s+(?:UPDATE|SHARE|EXCLUSIVE)\s+LOCKS)?"
+    r"|FOR\s+(?:READ|FETCH)\s+ONLY|OPTIMIZE\s+FOR\s+\d+\s+ROWS?"
+    r"|QUERYNO\s+\d+|SKIP\s+LOCKED\s+DATA)\b",
     re.IGNORECASE,
 )
 _CURRENT_DATE_RE = re.compile(r"\bCURRENT[\s_]DATE\b", re.IGNORECASE)
@@ -849,8 +858,8 @@ def _ebcdic_collation(left: str, right: str) -> int:
     digits (``a001 < A001 < 1001``). Db2 compares two strings padded with
     blanks to one length, so trailing blanks never make them differ
     (``'0001  ' = '0001'``)."""
-    a = left.rstrip(" ").encode("cp037", errors="replace")
-    b = right.rstrip(" ").encode("cp037", errors="replace")
+    a = ebcdic_text(left.rstrip(" "))
+    b = ebcdic_text(right.rstrip(" "))
     return (a > b) - (a < b)
 
 
@@ -920,6 +929,11 @@ def _sqlite_default(col: DdlColumn, col_type: str) -> str:
         # and '(type default)' is that text, not the sentinel.
         return " DEFAULT '" + col.default.replace("'", "''") + "'"
     if col.default == SYSTEM_DEFAULT:
+        # Db2's WITH DEFAULT: a date, time or timestamp column gets the
+        # current one (the emulator's clock), a number 0, text blanks.
+        kind = col.data_type.upper().split("(", 1)[0].strip()
+        if kind in ("DATE", "TIME", "TIMESTAMP"):
+            return f" DEFAULT (__LU_CURRENT_{kind}())"
         return " DEFAULT 0" if col_type in ("INTEGER", "REAL") else " DEFAULT ''"
     raw = col.default.strip()
     upper = raw.upper()
@@ -1336,6 +1350,8 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str, bound: bool = False) -> int
         return SQLCODE_NUMERIC_RANGE
     if "user-defined function raised exception" in msg and take_range_error():
         return SQLCODE_NUMERIC_RANGE  # DECIMAL(x, p, s) with x too big
+    if "user-defined function raised exception" in msg and take_divide_error():
+        return SQLCODE_DIVIDE_BY_ZERO
     if "no such table" in msg:
         return SQLCODE_NO_SUCH_TABLE
     if "no such column" in msg:

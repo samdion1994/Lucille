@@ -506,16 +506,24 @@ def plan(
                     + [*copy, "--format", "text"]
                 )
         elif _WHERE_FROM.search(question):
-            cmds.append(["where-from", name, "--root", ".", *copy, "--format", "text"])
+            # "... in CBTRN02C": that program's declaration, not every one
+            inside = [checkout.rel(p) for p in programs][:1]
+            cmds.append(
+                ["where-from", name, *inside, "--root", ".", *copy, "--format", "text"]
+            )
         else:
             cmds.append(_change_scope(name, question, checkout, copy, copybook_flag))
     if cmds:
         return cmds
-    return [
-        *_dataset_plan(question, checkout),
-        *_program_plan(question, programs, checkout),
-        *_copybook_plan(words, programs, checkout, config),
-    ] or _scan_db_plan(words, checkout.layout.root)
+    return (
+        [
+            *_dataset_plan(question, checkout),
+            *_program_plan(question, programs, checkout),
+            *_copybook_plan(words, programs, checkout, config),
+        ]
+        or _scan_db_plan(words, checkout.layout.root)
+        or _ranking_plan(question, checkout.layout.root)
+    )
 
 
 def _program_question_plan(
@@ -595,6 +603,26 @@ def _job_steps_plan(question: str, checkout: Checkout) -> list[list[str]]:
         for p in checkout.layout.jcl
         if Path(p).stem.upper() in jobs and has_job_card(_read(p))
     ]
+
+
+#: A question that ranks the programs: risk, size, complexity, tests.
+_RANKING = re.compile(
+    r"\b(?:riskiest|most\s+risky|highest\s+risk|most\s+complex|biggest|largest"
+    r"|ranks?|ranking)\b"
+    r"|\b(?:no|without|lacks?|lacking|missing)\s+(?:unit\s+)?tests?\b|\buntested\b",
+    re.I,
+)
+
+
+def _ranking_plan(question: str, root: str) -> list[list[str]]:
+    """``lu metrics`` (programs ranked by risk, with a tests column) for a
+    question that ranks the programs, from the scan database."""
+    if not _RANKING.search(question):
+        return []
+    pinned = _scan_db_pin(root)
+    if pinned is None:
+        return []
+    return [[LU, "metrics", *pinned[1]]]
 
 
 def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
@@ -1451,8 +1479,8 @@ def _jcl_lines(checkout: Checkout) -> str:
     argv = lineage_argv(checkout)
     if not argv:
         return ""
-    proc = "".join(f" --proc-path {b}" for b in checkout.proc_bases())
-    job = f"{argv[0][0]}/JOB.jcl"
+    proc = _proc_flags(checkout)
+    job = shlex.quote(f"{argv[0][0]}/JOB.jcl")
     return (
         "JCL, with every PROC, nested PROC, symbol, SET and INCLUDE resolved:\n\n"
         "```\n"
@@ -1464,14 +1492,35 @@ def _jcl_lines(checkout: Checkout) -> str:
     )
 
 
+def _folder(path: str) -> str:
+    """*path* as a folder argument a shell reads as one word (``'legacy
+    app/cbl/'``)."""
+    return shlex.quote(f"{path}/")
+
+
+def _proc_flags(checkout: Checkout) -> str:
+    return "".join(f" --proc-path {shlex.quote(b)}" for b in checkout.proc_bases())
+
+
+def _job_command(checkout: Checkout) -> str:
+    """``lu jcl analyze`` for one of the checkout's jobs, its PROCs expanded
+    from the checkout's procedure folders (without them a PROC step shows
+    no DDs)."""
+    dirs = checkout.job_dirs() or checkout.jcl_dirs()
+    job = shlex.quote(f"{dirs[0]}/JOB.jcl") if dirs else "JOB.jcl"
+    proc = _proc_flags(checkout)
+    return f"lu jcl analyze {job} --explode{proc}"
+
+
 def routing_block(checkout: Checkout) -> str:
     """The AGENTS.md / CLAUDE.md block: the --help question table with this
     checkout's folders."""
-    src = " ".join(f"{d}/" for d in checkout.program_dirs()) or "."
+    src = " ".join(_folder(d) for d in checkout.program_dirs()) or "."
     # --jcl takes one folder per flag.
-    jcl = " ".join(f"--jcl {d}/" for d in checkout.jcl_dirs()) or "--jcl ."
+    jcl = " ".join(f"--jcl {_folder(d)}" for d in checkout.jcl_dirs()) or "--jcl ."
     copies = " ".join(
-        f"--copybook-path {checkout.rel(d)}/" for d in checkout.layout.copybook_dirs
+        f"--copybook-path {_folder(checkout.rel(d))}"
+        for d in checkout.layout.copybook_dirs
     )
     table = (
         QUESTIONS.replace("src/ --jcl jcl/", f"{src} {jcl}")
@@ -1481,6 +1530,10 @@ def routing_block(checkout: Checkout) -> str:
         .replace(
             "codebase-graph src/ --copybook-path copy/",
             f"codebase-graph {src} {copies}".rstrip(),
+        )
+        .replace(
+            "lu jcl analyze JOB.jcl --explode --proc-path proclib/",
+            _job_command(checkout),
         )
     )
     table = "\n".join(table.splitlines()[1:])  # drop the heading line

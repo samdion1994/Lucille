@@ -332,6 +332,9 @@ class ValueFactory:
         #: Columns of ``unique_fields`` where a repeat could not be avoided:
         #: the fallback counter ran out of values the PICTURE can hold.
         self.duplicate_columns: list[str] = []
+        #: Columns of ``unique_fields`` whose level 88 values ran out: a
+        #: counter would write a value no 88 allows, so the repeat stays.
+        self.condition_repeats: list[str] = []
 
     def value_for(self, spec: FieldSpec, row: int) -> str:
         """Generate the CSV cell for *spec* in row *row* (0-based).
@@ -387,6 +390,12 @@ class ValueFactory:
             if candidate not in seen:
                 seen.add(candidate)
                 return candidate
+        if spec.condition_values:
+            # A counter would break the 88s the program tests (U-FLAG Y/N
+            # getting 0, 1, 2): keep the repeat, and say so.
+            if spec.column not in self.condition_repeats:
+                self.condition_repeats.append(spec.column)
+            return candidate
         fallback = self._sequential(spec, seen)
         if fallback is None:
             # The PICTURE holds no further distinct value the counter can
@@ -920,8 +929,9 @@ class ValueFactory:
             return rng.choice(_LAST_NAMES)
         if "NAME" in tokens:
             return f"{rng.choice(_FIRST_NAMES)} {rng.choice(_LAST_NAMES)}"
-        if tokens & _DATE_TOKENS:
-            return f"{rng.randint(1970, 2030):04d}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}"
+        dated = self._date_time_text(tokens, spec.character_positions)
+        if dated is not None:
+            return dated
         if {"DESC", "DESCRIPTION", "TEXT", "COMMENT", "NOTE", "MEMO"} & tokens:
             words = [rng.choice(_WORDS) for _ in range(3)]
             return " ".join(words)
@@ -931,6 +941,38 @@ class ValueFactory:
         if tokens & _ID_TOKENS:
             return f"{spec.name.split('-')[0][:3]}{row + 1:0{max(1, spec.character_positions - 3)}d}"
         return None
+
+    def _date_time_text(self, tokens: set[str], size: int) -> str | None:
+        """A date, time or timestamp in a text field of *size* characters,
+        in the shape that size holds whole (``None``: none fits, random
+        text): a Db2 timestamp ``YYYY-MM-DD-HH.MM.SS.NNNNNN`` (26) or its
+        first 19, an ISO date (10), ``YYYYMMDD`` (8), ``YYMMDD`` (6); a time
+        ``HH:MM:SS`` (8), ``HHMMSS`` (6), ``HHMM`` (4). None too for a
+        field named as neither."""
+        if not tokens & (_DATE_TOKENS | _TIME_TOKENS):
+            return None
+        rng = self._rng
+        date = (
+            f"{rng.randint(1970, 2030):04d}-{rng.randint(1, 12):02d}"
+            f"-{rng.randint(1, 28):02d}"
+        )
+        clock = f"{rng.randint(0, 23):02d}.{rng.randint(0, 59):02d}.{rng.randint(0, 59):02d}"
+        stamp = {"TIMESTAMP", "TS"} & tokens or (
+            tokens & _DATE_TOKENS and tokens & _TIME_TOKENS
+        )
+        if stamp and size >= 19:
+            micro = f".{rng.randint(0, 999999):06d}" if size >= 26 else ""
+            return f"{date}-{clock}{micro}"
+        if tokens & _DATE_TOKENS or stamp:
+            shapes = {10: date, 8: date.replace("-", ""), 6: date.replace("-", "")[2:]}
+        else:
+            shapes = {
+                8: clock.replace(".", ":"),
+                6: clock.replace(".", ""),
+                4: clock.replace(".", "")[:4],
+            }
+        fits = [width for width in shapes if width <= size]
+        return shapes[max(fits)] if fits else None
 
     def _fit_text(self, value: str, spec: FieldSpec) -> str:
         """Truncate *value* to the field's character capacity.

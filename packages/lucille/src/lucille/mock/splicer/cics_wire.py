@@ -63,6 +63,7 @@ NUMERIC_OPTIONS = frozenset(
         "ABSTIME",
         "MAXLENGTH",
         "NUMREC",
+        "REQID",
     }
 )
 #: Options that say how a failure is reported, not what the command does.

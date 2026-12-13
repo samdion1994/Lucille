@@ -29,7 +29,7 @@ from lucille import __version__
 from lucille.asm import DirectoryMacroLibrary
 from lucille.core import workdir
 from lucille.core.config import ConfigError
-from lucille.core.isolated import iter_isolated
+from lucille.core.isolated import iter_isolated, oversize_reason
 from lucille.core.wrappers import Wrapper, load_wrappers
 from lucille.jcl import api as jcl_api
 from lucille.scan import (
@@ -51,14 +51,17 @@ from lucille.scan.model import (
     CALLS,
     CREATES_DATASET,
     DEPENDS_ON_DATASET,
+    EXECUTES,
     EXTERNAL,
     FAILED,
     INCLUDES,
     NESTED_PROGRAM,
     NOT_PARSED,
     PARTIAL,
+    STARTS_TRANSACTION,
     SYSTEM,
     UNRESOLVED,
+    Connection,
     ScannedFile,
     ScanSummary,
 )
@@ -92,6 +95,8 @@ class _Inputs:
     #: PROC name (and member name) -> {path: member text}: a name several
     #: PROC members answer to expands to the one nearest the job.
     procs: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: INCLUDE member name -> {path: member text}, nearest first as ``procs``.
+    includes: dict[str, dict[str, str]] = field(default_factory=dict)
     #: Program directory -> ``copybook_dirs`` nearest first, as they are
     #: worked out (``_copybook_dirs``).
     nearest: dict[str, list[str]] = field(default_factory=dict)
@@ -114,6 +119,12 @@ class _Inputs:
     #: Control member name -> {path: text}: the control cards a SYSIN
     #: ``DD DSN=LIB(MEMBER)`` reads, kept as ``ctl/MEMBER.ctl``.
     controls: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: ``[cobol.limits] max_file_bytes``: a bigger file is not read and is
+    #: stored failed, with the reason.
+    max_file_bytes: int | None = None
+    #: ``[cobol.limits] timeout_seconds``: a file whose extraction runs
+    #: longer is abandoned (its worker is stopped) and stored failed.
+    timeout_seconds: float | None = None
 
 
 @dataclass
@@ -197,6 +208,9 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
             continue
         text = decode(data)
         inputs.jcl_kind[s.rel] = kind = jcl.classify(text)
+        # a member of only steps reads as a PROC with no PROC statement
+        if kind in ("member", "proc"):
+            inputs.includes.setdefault(_stem(s), {})[s.rel] = text
         if kind == "proc":
             member, _ = jcl.proc_member_text(text, _stem(s))
             inputs.procs.setdefault(_stem(s), {})[s.rel] = member
@@ -331,7 +345,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 25: 2026-12-12 bug hunt: control cards in library members, IEHPROGM /
 #: TSO / ADRDSSU / FTP / USS command datasets, INTRDR member submissions,
 #: steps an IF never runs.
-EXTRACT_VERSION = 25
+#: 26: 2026-12-13 bug hunt: steps and DDs of INCLUDE members, and the rest of
+#: that hunt's scan fixes.
+EXTRACT_VERSION = 26
 
 
 def _members_tag() -> str:
@@ -372,7 +388,11 @@ def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
         if name.startswith(jcl.CONTROL_READ):
             parts.append(_control_context(source, ctx, name))
             continue
-        members = list(ctx.inputs.procs.get(name, {}))
+        library = ctx.inputs.procs
+        if name.startswith(jcl.INCLUDE_READ):
+            name, library = name[len(jcl.INCLUDE_READ) :], ctx.inputs.includes
+            parts.append("include")
+        members = list(library.get(name, {}))
         found = ""
         if members:
             path = nearest_files(source.rel, members)[0][0]
@@ -435,11 +455,12 @@ def _extract_jcl(
     if kind == "member":
         return
     procs = procs_for(source.rel, inputs.procs)
+    members = procs_for(source.rel, inputs.includes)
     if kind == "job":
         controls = procs_for(source.rel, inputs.controls)
-        found = jcl.extract_job(text, source.rel, stem, procs, controls)
+        found = jcl.extract_job(text, source.rel, stem, procs, controls, members)
     else:
-        found = jcl.extract_proc(text, source.rel, stem, procs)
+        found = jcl.extract_proc(text, source.rel, stem, procs, members)
     record.name, record.names = found.name, tuple(found.names)
     record.connections = found.connections
     record.reads = tuple(found.reads)
@@ -495,6 +516,11 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     record = ScannedFile(
         source.rel, source.language, source.kind, stem, "", 0.0, names=(stem,)
     )
+    too_big = oversize_reason(str(source.path), inputs.max_file_bytes)
+    if too_big:
+        record.parse_status = FAILED
+        record.error = too_big[:1000]
+        return record
     try:
         data = source.path.read_bytes()
         record.sha256 = hashlib.sha256(data).hexdigest()
@@ -533,6 +559,8 @@ def _reuse(
         return None
     if source.language in ("cobol", "pl1") and record.kind != source.kind:
         return None
+    if oversize_reason(str(source.path), ctx.inputs.max_file_bytes):
+        return None
     try:
         record.mtime = source.path.stat().st_mtime
     except OSError:
@@ -556,6 +584,9 @@ _worker_lookups = ExitStack()
 def _worth_workers(sources: Sequence[Source], ctx: _Context, jobs: int) -> bool:
     """Whether worker processes pay for themselves: many files, or a few
     big ones (see `PARALLEL_MIN_BYTES`)."""
+    inputs = getattr(ctx, "inputs", None)
+    if inputs is not None and inputs.timeout_seconds is not None and sources:
+        return True  # only a worker process can be stopped at the deadline
     if jobs <= 1 or len(sources) < 2:
         return False
     if len(sources) >= PARALLEL_MIN:
@@ -620,8 +651,9 @@ def _extract(
     finished = iter_isolated(
         _scan_in_worker,
         [(sources[i],) for i in order],
-        workers=jobs,
+        workers=max(1, jobs),
         failure=lambda i, reason: _failed(sources[order[i]], reason),
+        timeout_seconds=ctx.inputs.timeout_seconds,
         warmup=_init_worker,
         warmup_args=(ctx.inputs,),
     )
@@ -720,6 +752,7 @@ def _load_wrappers(root: Path, ctx: _Context) -> str | None:
     settings = _cobol_settings(root)
     if settings:
         parts.append(settings)
+    _load_limits(root, ctx.inputs)
     ctx.inputs.external_copybook_dirs = _external_copybook_dirs(root)
     if ctx.inputs.external_copybook_dirs:
         # Their members are no scanned file, so an edit there must change
@@ -728,6 +761,20 @@ def _load_wrappers(root: Path, ctx: _Context) -> str | None:
     if parts:
         ctx.wrappers_tag = fingerprint.digest(parts)
     return error
+
+
+def _load_limits(root: Path, inputs: _Inputs) -> None:
+    """``[cobol.limits]`` of the config at or above *root*: the per-file
+    caps the scan keeps as ``parse`` and ``batch`` do."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        limits = load_project_config(root).limits
+    except ConfigError:
+        logger.debug("cobol limits not read", exc_info=True)
+        return
+    inputs.max_file_bytes = limits.max_file_bytes
+    inputs.timeout_seconds = limits.timeout_seconds
 
 
 def _cobol_define(root: Path) -> dict[str, str]:
@@ -998,6 +1045,58 @@ def _drop_proc_defaults(files: list[ScannedFile]) -> None:
         ]
 
 
+#: The EIB field that holds the transaction the task runs under.
+_OWN_TRANSID = "EIBTRNID"
+
+
+def _own_transactions(files: list[ScannedFile]) -> None:
+    """``EXEC CICS RETURN TRANSID(EIBTRNID)`` (the pseudo-conversational
+    "come back to me") starts the transaction the program runs under: the
+    ones the CSD gives it. With no CSD row the variable row stays, marked
+    as the program's own transaction."""
+    own: dict[str, list[str]] = {}
+    for record in files:
+        for row in record.connections:
+            if row.type == EXECUTES and row.source_kind == "transaction":
+                own.setdefault(row.target_name.upper(), []).append(row.source_name)
+    for record in files:
+        if any(_is_own_transid(row) for row in record.connections):
+            record.connections = [
+                new for row in record.connections for new in _own_rows(row, own)
+            ]
+
+
+def _is_own_transid(row: Connection) -> bool:
+    detail = row.detail or {}
+    return (
+        row.type == STARTS_TRANSACTION
+        and str(detail.get("variable_name") or "").upper() == _OWN_TRANSID
+    )
+
+
+def _own_rows(row: Connection, own: dict[str, list[str]]) -> list[Connection]:
+    if not _is_own_transid(row):
+        return [row]
+    names = sorted(set(own.get(row.source_name.upper(), ())))
+    detail = {**(row.detail or {}), "own_transaction": True}
+    if not names:
+        row.detail = detail
+        return [row]
+    return [
+        Connection(
+            row.source_name,
+            row.source_kind,
+            row.type,
+            name,
+            "transaction",
+            0.8,
+            row.line,
+            dict(detail),
+        )
+        for name in names
+    ]
+
+
 def _mark_abend_calls(files: list[ScannedFile], root: Path) -> None:
     """A CALL of a site abend routine the config names (``abend_programs``)
     that the checkout does not hold is ``system``: the program is the
@@ -1146,6 +1245,7 @@ def scan_repository(
         report,
     )
     report(RESOLVE, 0, 1)
+    _own_transactions(files)
     resolve(files, _configured_copybook_dirs(root))
     _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
     _mark_external_procs(files, ctx.inputs.procs)

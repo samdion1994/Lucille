@@ -184,3 +184,5 @@ resolves system symbols). An undefined symbol stays as coded.
 [3] [integration/backend-contract.md](../integration/backend-contract.md) — how the backend chains loaders
 
 2026-12-12 (bug hunt 1212): a symbol kept as written (`KeepSymbolProvider`, an undefined `&LYYMMDD`) gets its own delimiting period only when the text goes on with a period or a name character (`explosion._splice_ready_value(value, collapse, following)`): `PROD.D&LYYMMDD` stays as coded, `PROD.E&LYYMMDD..X` keeps both periods.
+
+2026-12-13 (bug hunt 1213): the DDs a bundled IBM PROC template (`builtin_procs`: IGYWCL, DLIBATCH, IMSBATCH, DSNUPROC) brings are marked `_template_dd` when exploded; `model._dataset_dds` leaves them out, so lineage and the scan no longer show `IGY.V6R3M0.*`, `CEE.SCEELKED` or `IMS.SLDS` as the job's datasets.

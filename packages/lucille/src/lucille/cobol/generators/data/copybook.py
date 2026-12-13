@@ -459,6 +459,12 @@ class CopybookDataGenerator:
                 f"unique field {column} repeats a value: its PICTURE cannot "
                 f"hold {self.options.rows} distinct values"
             )
+        for column in factory.condition_repeats:
+            caveats.append(
+                f"unique field {column} repeats a value: its level 88 values "
+                f"are fewer than {self.options.rows}, and a value outside "
+                "them would fail the program's tests"
+            )
         return caveats
 
     # -- variable record length ---------------------------------------------

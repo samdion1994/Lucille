@@ -221,9 +221,9 @@ def test_comment_markers_inside_literals_keep_the_statements_between() -> None:
         "//T JOB 1\n//S1 EXEC PGM=ICETOOL\n//TOOLMSG DD SYSOUT=*\n"
         "//IN1 DD DSN=APP.IN,DISP=SHR\n//OUT1 DD DSN=APP.OUT,DISP=SHR\n"
         "//TOOLIN DD DATA,DLM=@@\n"
-        "  DISPLAY FROM(IN1) LIST(IN1) ON(1,8,CH) HEADER('/*')\n"
+        "  DISPLAY FROM(IN1) LIST(RPT) ON(1,8,CH) HEADER('/*')\n"
         "  COPY FROM(IN1) TO(OUT1)\n"
-        "  DISPLAY FROM(IN1) LIST(IN1) ON(1,8,CH) HEADER('*/')\n"
+        "  DISPLAY FROM(IN1) LIST(RPT) ON(1,8,CH) HEADER('*/')\n"
         "* COPY FROM(IN1) TO(IN1) 'QUOTE\n@@\n"
     )
     (step,) = job.steps

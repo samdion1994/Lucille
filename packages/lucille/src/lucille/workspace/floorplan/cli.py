@@ -487,6 +487,12 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
         raise ScanDataError(
             f"no map in {out}: build it first with lu floorplan build {repo}"
         )
+    already = serve.running(out)
+    if already:
+        raise ScanDataError(
+            f"a map server already serves this map at {already}: open it, or "
+            f"stop it first with lu floorplan serve {repo} --stop"
+        )
     engine, cli = agents.pick_engine(args.engine, args.claude, args.copilot, repo)
     db = Path(args.db) if args.db else None
     state = serve.MapServer(

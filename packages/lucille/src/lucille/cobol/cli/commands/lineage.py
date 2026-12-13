@@ -13,6 +13,7 @@ from typing import Any
 from lucille.core.exit_codes import FAIL_ON_CHOICES, FINDINGS, NEVER, exit_for
 from lucille.core.lines import split_source_lines
 
+from ...preprocess.path_resolver import sniff_member
 from .._common import (
     _add_cache_args,
     _add_compact_arg,
@@ -375,6 +376,10 @@ def _cobol_files(paths: list[str], extensions: list[str] | None = None) -> list[
                     os.path.join(root, n)
                     for n in sorted(names)
                     if n.lower().endswith(suffixes)
+                    or (
+                        "." not in n
+                        and sniff_member(os.path.join(root, n)) == "program"
+                    )
                 ]
         else:
             files.append(raw)

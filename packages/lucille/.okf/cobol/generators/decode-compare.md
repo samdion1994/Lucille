@@ -431,3 +431,5 @@ CodeRabbit on PR 142 (2026-12-09): JSON input keeps each number's own token (`pa
 CodeRabbit round 3 on PR 142 (2026-12-10): Kept undecodable bytes go to the as-read offset for any variable output (VARIABLE and VARIABLE_BARE), the static offset only for FIXED. A hex level-88 selector value stays a `LiteralCell` (its bytes).
 
 2026-12-12 (bug hunt 1212): convert: a CSV row with more cells than the header is an error and is not written (an unquoted comma), one with fewer is an error with the missing fields written as defaults; a value past an OCCURS DEPENDING ON counter in variable output is an error; PIC A refuses a non-letter; an input read as ASCII whose text bytes are EBCDIC gets a "try --charset ebcdic" note; the LOW-VALUES caveat counts only values ending in X'00'.
+
+2026-12-13 (bug hunt 1213): `convert` reports absent values (no CSV column, no JSON key, null, blank number) in `ConversionReport.absent` (`to_dict()['absent']`), written as defaults; only `--strict` fails on them. The decoder refuses a variable record whose RDW segment flags are set (`rdw[2] & 0x03`, a VBS spanned segment; `_variable_frame`) instead of reading it as a whole record.

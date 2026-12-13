@@ -1107,7 +1107,8 @@ def _dataset_dds(step: Step) -> list[DDStatement]:
     (it is reported at parse time), so it is left out here as well.
     """
     if not step.is_procedure:
-        return step.dd_statements
+        # a bundled IBM PROC template's own DDs name made-up datasets
+        return [dd for dd in step.dd_statements if not getattr(dd, "_template_dd", 0)]
     overrides = [
         member
         for key, dd in step.dd_overrides.items()

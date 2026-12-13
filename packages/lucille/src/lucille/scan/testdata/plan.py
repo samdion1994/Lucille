@@ -76,6 +76,10 @@ class Link:
     source: Column
     target: Column
     why: str
+    #: A field on the way that a statement other than MOVE changes (``ADD
+    #: 1 TO WS-HOLD``): the key then holds another value, and the link is
+    #: left out with a note naming it.
+    changed: str = ""
 
 
 @dataclass
@@ -105,6 +109,9 @@ class Layout:
     #: The file's record length, when *record* is a shorter area it is
     #: read INTO: each record is padded with spaces to it.
     lrecl: int = 0
+    #: A generation data group the programs read by generation (``(0)``):
+    #: the file goes up as a new generation, ``BASE(+1)``.
+    gdg: bool = False
 
 
 @dataclass
@@ -124,6 +131,9 @@ class Plan:
     #: ``ALTERNATE RECORD KEY`` without ``WITH DUPLICATES``, or an IDCAMS
     #: ``DEFINE AIX ... UNIQUEKEY`` over it. No two records may share one.
     unique: dict[str, set[tuple[int, int]]] = field(default_factory=dict)
+    #: What the output should say about a choice made (a dataset two
+    #: programs read with records of different lengths).
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -180,6 +190,9 @@ class _Program:
     overlays: dict[str, set[str]] = field(default_factory=dict)
     #: Target qualified name -> the sources MOVEd to it.
     moves: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    #: Qualified name -> the statement (ADD, COMPUTE, STRING...) that
+    #: changes the item's value in place.
+    changed: dict[str, str] = field(default_factory=dict)
     #: Source qualified name -> the items it is MOVEd to, a table element
     #: (not exact) included: what a value is moved on to, whichever row.
     onward: dict[str, set[str]] = field(default_factory=dict)
@@ -326,7 +339,12 @@ class _Program:
                     or (
                         own
                         and (
-                            _BLOCK_NAME.search(item.name)
+                            # a key and the block (FD-ACCT-ID, FD-ACCT-DATA);
+                            # with more fields beside it, CUST-INFO is a value
+                            (
+                                _BLOCK_NAME.search(item.name)
+                                and self.named_fields(record) <= 2
+                            )
                             or self.named_fields(record) <= 1
                         )
                     )
@@ -697,6 +715,24 @@ def _load_move(
         program.onward.setdefault(source, set()).add(target)
         if paragraph is not None:
             program.moves.setdefault(target, []).append((source, paragraph))
+    elif statement in _CHANGES:
+        program.changed.setdefault(target, statement)
+
+
+#: Statements that change a field's value in place.
+_CHANGES = frozenset(
+    {
+        "ADD",
+        "SUBTRACT",
+        "MULTIPLY",
+        "DIVIDE",
+        "COMPUTE",
+        "STRING",
+        "UNSTRING",
+        "INSPECT",
+        "INITIALIZE",
+    }
+)
 
 
 def _include_books(con: sqlite3.Connection) -> dict[int, list[str]]:
@@ -747,6 +783,20 @@ def _users(con: sqlite3.Connection) -> dict[str, tuple[list[str], list[str]]]:
         users = out.setdefault(dataset, ([], []))[kind == _WRITES]
         if name not in users:
             users.append(name)
+    return out
+
+
+def _gdg_bases(con: sqlite3.Connection) -> set[str]:
+    """The datasets programs read or write by GDG generation."""
+    out: set[str] = set()
+    for (name,) in _rows(
+        con,
+        "SELECT DISTINCT target_name FROM connections WHERE type IN (?, ?)",
+        (_READS, _WRITES),
+    ):
+        ref = jcl_api.gdg_reference(str(name or "").strip().upper())
+        if ref is not None:
+            out.add(ref.base)
     return out
 
 
@@ -820,6 +870,7 @@ def _layouts(
 ) -> None:
     dirs = _include_dirs(con)
     steps = _writing_steps(con)
+    gdgs = _gdg_bases(con)
     for dataset, (readers, writers) in sorted(_users(con).items()):
         if not readers:
             continue
@@ -833,6 +884,7 @@ def _layouts(
             )
             continue
         program, fd, record = found[0]
+        _note_other_lengths(plan, dataset, found)
         unique = _unique_keys(programs, dataset)
         if unique:
             plan.unique.setdefault(dataset, set()).update(unique)
@@ -854,7 +906,31 @@ def _layouts(
                 key_text=_key_text(programs, dataset),
                 readers=readers,
                 writers=writers + steps.get(dataset, []),
+                gdg=dataset in gdgs,
             )
+        )
+
+
+def _note_other_lengths(
+    plan: Plan, dataset: str, found: list[tuple[_Program, str, str]]
+) -> None:
+    """A note when another reader of *dataset* has a record of another
+    length than the one generated from (``found[0]``): one of the programs,
+    or the JCL binding them, is wrong, and that program cannot read the
+    file written."""
+    program, fd, record = found[0]
+    length = program.fd_length(fd)
+    others = sorted(
+        {
+            f"{other.name} ({other_record}, {other.fd_length(other_fd)} bytes)"
+            for other, other_fd, other_record in found[1:]
+            if other.fd_length(other_fd) != length
+        }
+    )
+    if others:
+        plan.notes.append(
+            f"{dataset}: written from {program.name}'s {record} ({length} bytes);"
+            f" also read as {', '.join(others)}: check the programs or the JCL"
         )
 
 
@@ -862,13 +938,28 @@ def _sources(
     program: _Program, target: str, hops: int = MAX_HOPS
 ) -> Iterator[tuple[str, str]]:
     """The fields of a file's record whose value reaches *target* through
-    MOVEs, with the paragraph of the last one."""
+    MOVEs unchanged, with the paragraph of the last one."""
+    for source, paragraph, changed in _moved_from(program, target, hops):
+        if not changed:
+            yield source, paragraph
+
+
+def _moved_from(
+    program: _Program, target: str, hops: int = MAX_HOPS, changed: str = ""
+) -> Iterator[tuple[str, str, str]]:
+    """:func:`_sources`, each with the first field on the way that a
+    statement other than MOVE changes (``""`` for none), as
+    ``"WS-HOLD (ADD)"``."""
     for source, paragraph in program.moves.get(target, ()):
         if program.file_of(program.items[source].record):
-            yield source, paragraph
+            yield source, paragraph, changed
         elif hops > 1:
-            for found, _ in _sources(program, source, hops - 1):
-                yield found, paragraph
+            statement = program.changed.get(source)
+            via = changed or (
+                f"{program.items[source].name} ({statement})" if statement else ""
+            )
+            for found, _, why in _moved_from(program, source, hops - 1, via):
+                yield found, paragraph, why
 
 
 def _key_fields(program: _Program, fd: str) -> Iterator[tuple[str, _Item]]:
@@ -894,10 +985,8 @@ def _key_fields(program: _Program, fd: str) -> Iterator[tuple[str, _Item]]:
 def _program_links(program: _Program) -> Iterator[Link]:
     for fd, datasets in sorted(program.datasets.items()):
         for qualified, target in _key_fields(program, fd):
-            for source_name, paragraph in _sources(program, qualified):
+            for source_name, paragraph, changed in _moved_from(program, qualified):
                 source = program.items[source_name]
-                if source.length != target.length:
-                    continue
                 where = f" in {paragraph}" if paragraph else ""
                 why = (
                     f"{program.name} moves {source.name} to {target.name}, "
@@ -912,6 +1001,7 @@ def _program_links(program: _Program) -> Iterator[Link]:
                                 Column(one, source.offset, source.length),
                                 Column(other, target.offset, target.length),
                                 why,
+                                changed,
                             )
 
 
@@ -976,7 +1066,7 @@ def _cics_links(program: _Program, keys: dict[str, tuple[int, int]]) -> Iterator
             for source, why in _ridfld_sources(program, fd, qualified):
                 for dataset in sorted(program.datasets[fd]):
                     key = keys.get(dataset)
-                    if key is None or not key[1] == length == source.length:
+                    if key is None or key[1] != length:
                         continue
                     for _, _, column in _held_columns(program, source, skip=fd):
                         yield Link(
@@ -991,7 +1081,8 @@ def _links(programs: dict[int, _Program], plan: Plan) -> None:
     keys = {layout.dataset: layout.key for layout in plan.layouts if layout.key}
     seen: set[tuple[Column, Column]] = set()
     for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
-        for link in [*_program_links(program), *_cics_links(program, keys)]:
+        found = [*_program_links(program), *_cics_links(program, keys)]
+        for link in sorted(found, key=lambda one: bool(one.changed)):
             pair = (link.source, link.target)
             same = link.source.dataset == link.target.dataset
             if same or pair in seen or not {pair[0].dataset, pair[1].dataset} <= made:
@@ -1050,6 +1141,7 @@ def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
                     column,
                     link.target,
                     f"{link.why} (the same record as {source.dataset})",
+                    link.changed,
                 )
             )
 
@@ -1112,7 +1204,9 @@ def _carried_links(
                 if (read, link.target) in seen or read.dataset == link.target.dataset:
                     continue
                 seen.add((read, link.target))
-                plan.links.append(Link(read, link.target, f"{why}, and {link.why}"))
+                plan.links.append(
+                    Link(read, link.target, f"{why}, and {link.why}", link.changed)
+                )
                 added = True
         if not added:
             return

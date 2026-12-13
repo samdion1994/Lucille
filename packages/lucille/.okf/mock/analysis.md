@@ -721,3 +721,5 @@ CodeRabbit on PR 142 (2026-12-09): `pure_sort_keys` holds an SD only when every 
 2026-12-10 (bug hunt 1210): `analysis/cics_resp.py` ignores inline `*>` comments during `expand_dfhresp`/`expand_dfhvalue`/`expand_dfhvalue_source`; `analysis/mock_contracts.py` accepts underscore DB2 special registers (`CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`, `CURRENT_USER`, `SESSION_USER`), classifies `PIC N`/`G` as alphanumeric, and uses COBOL hyphen-aware word boundaries in `_directive_writes_field`.
 
 2026-12-12 (bug hunt 1212): `exact_count_scope(..., thru=)`: a case that runs `PERFORM first THRU last` over paragraphs that fall into each other (no GO TO, no PERFORM into the range) counts every paragraph of the range up to the first one that ends the run, so their sites keep exact counts. `REAL_SQL_SEED_REFUSED` is catalogued.
+
+2026-12-13 (bug hunt 1213): `FETCH ... FROM C2` names a cursor, not a table: the contract finds no table in it (a ROWSET FETCH was refused as "unknown table C2").

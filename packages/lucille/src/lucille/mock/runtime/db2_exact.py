@@ -25,7 +25,7 @@ import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal, InvalidOperation, localcontext
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from typing import Any
 
 #: Significant digits a binary64 number gives back as the decimal that was
@@ -103,11 +103,30 @@ def _result(value: int | Decimal) -> int | float:
     return float(value) + 0.0  # -0.0 + 0.0 is 0.0
 
 
+#: Set when a division by zero stops the statement: SQLite reports only
+#: that a function raised, and the engine reads this to answer SQLCODE -802
+#: (one flag: SQLite runs one statement at a time on its thread).
+_DIVIDE_ERROR = [False]
+
+
+def take_divide_error() -> bool:
+    """Whether the statement that just failed divided by zero (the flag is
+    cleared)."""
+    was = _DIVIDE_ERROR[0]
+    _DIVIDE_ERROR[0] = False
+    return was
+
+
+def _by_zero() -> ZeroDivisionError:
+    _DIVIDE_ERROR[0] = True
+    return ZeroDivisionError("division by zero")
+
+
 def _divide(left: int | Decimal, right: int | Decimal) -> int | Decimal | None:
-    """Db2's division; by zero it is null, as SQLite answers. Two integers
-    divide to an integer, cut toward zero."""
+    """Db2's division; by zero it is an error, SQLCODE -802 (SQLite would
+    answer null). Two integers divide to an integer, cut toward zero."""
     if right == 0:
-        return None
+        raise _by_zero()
     if isinstance(left, int) and isinstance(right, int):
         quotient = abs(left) // abs(right)
         return quotient if (left < 0) == (right < 0) else -quotient
@@ -127,8 +146,14 @@ _FLOAT: dict[str, Callable[[float, float], float]] = {
     ADD: lambda left, right: left + right,
     SUB: lambda left, right: left - right,
     MUL: lambda left, right: left * right,
-    DIV: lambda left, right: left / right if right else math.nan,
+    DIV: lambda left, right: _float_divide(left, right),
 }
+
+
+def _float_divide(left: float, right: float) -> float:
+    if not right:
+        raise _by_zero()
+    return left / right
 
 
 def exact_binary(name: str) -> Callable[[Any, Any], int | float | None]:
@@ -190,11 +215,49 @@ class ExactAvg(ExactSum):
         return float(Decimal(self.total) / self.count) + 0.0
 
 
+def exact_round(value: Any, places: Any = 0) -> int | float | None:
+    """Db2's ``ROUND(x, n)`` of a decimal: half away from zero on the exact
+    value (``ROUND(2.675, 2)`` is 2.68, where SQLite's binary round gives
+    2.67). A negative *n* rounds left of the point. Null in, null out."""
+    if value is None or places is None:
+        return None
+    number = _number(value)
+    if isinstance(number, float):
+        return number  # not finite: nothing to round
+    digits = int(_number(places))
+    with localcontext() as ctx:
+        ctx.prec = 4 * FLOAT_DIGITS
+        rounded = Decimal(number).quantize(Decimal(1).scaleb(-digits), ROUND_HALF_UP)
+    if isinstance(number, int):
+        return _result(int(rounded))
+    return _result(rounded)
+
+
+def exact_truncate(value: Any, places: Any = 0) -> int | float | None:
+    """Db2's ``TRUNCATE(x, n)`` (``TRUNC``): *x* cut toward zero at *n*
+    decimals, exactly."""
+    if value is None or places is None:
+        return None
+    number = _number(value)
+    if isinstance(number, float):
+        return number
+    digits = int(_number(places))
+    with localcontext() as ctx:
+        ctx.prec = 4 * FLOAT_DIGITS
+        cut = Decimal(number).quantize(Decimal(1).scaleb(-digits), ROUND_DOWN)
+    return _result(int(cut)) if isinstance(number, int) else _result(cut)
+
+
 def register_exact_arithmetic(conn: sqlite3.Connection) -> None:
-    """Register what :func:`rewrite_arithmetic` calls, and exact `SUM` and
-    `AVG` over SQLite's own."""
+    """Register what :func:`rewrite_arithmetic` calls, exact `ROUND`, and
+    exact `SUM` and `AVG` over SQLite's own."""
     for name in (ADD, SUB, MUL, DIV):
         conn.create_function(name, 2, exact_binary(name), deterministic=True)
+    conn.create_function("ROUND", 1, exact_round, deterministic=True)
+    conn.create_function("ROUND", 2, exact_round, deterministic=True)
+    for name in ("TRUNCATE", "TRUNC"):
+        conn.create_function(name, 1, exact_truncate, deterministic=True)
+        conn.create_function(name, 2, exact_truncate, deterministic=True)
     conn.create_aggregate("SUM", 1, ExactSum)  # type: ignore[arg-type]
     conn.create_aggregate("AVG", 1, ExactAvg)  # type: ignore[arg-type]
 

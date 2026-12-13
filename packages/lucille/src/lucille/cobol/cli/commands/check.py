@@ -50,7 +50,7 @@ from lucille.core.paths import find_executable
 from lucille.core.severity import Severity
 from lucille.core.source_io import read_source
 
-from ...preprocess.path_resolver import may_be_program
+from ...preprocess.path_resolver import may_be_program, sniff_member
 from .._changed_files import unborn_head_base
 from .._common import (
     _add_compact_arg,
@@ -63,7 +63,14 @@ from .._common import (
 from .._help import Subparsers
 
 PROGRAM_EXTENSIONS: tuple[str, ...] = (".cbl", ".cob", ".cobol")
-COPYBOOK_EXTENSIONS: tuple[str, ...] = (".cpy", ".copy", ".cpyb", ".cbk", ".inc")
+COPYBOOK_EXTENSIONS: tuple[str, ...] = (
+    ".cpy",
+    ".copy",
+    ".cpyb",
+    ".cbk",
+    ".inc",
+    ".dcl",  # DCLGEN members (CardDemo app/*/dcl/), bug hunt 1213
+)
 JCL_EXTENSIONS: tuple[str, ...] = (".jcl", ".job", ".jcljob")
 PROC_EXTENSIONS: tuple[str, ...] = (".proc", ".prc")
 
@@ -304,6 +311,10 @@ def discover_layout(
             elif suffix in PROC_EXTENSIONS:
                 layout.procs.append(path)
                 proc_dirs.add(dirpath)
+            elif suffix == "" and not name.startswith("."):
+                _add_member(
+                    layout, path, found_programs, (copy_dirs, jcl_dirs, proc_dirs)
+                )
     if not layout.copybook_dirs:
         layout.copybook_dirs = sorted(copy_dirs)
         layout.discovered.append("copybook path")
@@ -326,6 +337,28 @@ def discover_layout(
         layout.procs += [p for p in layout.jcl if p not in jobs]
         layout.jcl = jobs
     return layout
+
+
+def _add_member(
+    layout: Layout,
+    path: str,
+    programs: list[str],
+    dirs: tuple[set[str], set[str], set[str]],
+) -> None:
+    """File the suffix-less member *path* by :func:`sniff_member`."""
+    copy_dirs, jcl_dirs, proc_dirs = dirs
+    kind = sniff_member(path)
+    folder = os.path.dirname(path)
+    if kind == "program":
+        programs.append(path)
+    elif kind == "copybook":
+        copy_dirs.add(folder)
+    elif kind == "jcl":
+        layout.jcl.append(path)
+        jcl_dirs.add(folder)
+    elif kind == "proc":
+        layout.procs.append(path)
+        proc_dirs.add(folder)
 
 
 # -- what the change reaches --------------------------------------------------

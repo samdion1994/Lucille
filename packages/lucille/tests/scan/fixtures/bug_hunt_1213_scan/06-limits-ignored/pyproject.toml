@@ -1,0 +1,8 @@
+[project]
+name="x"
+
+[tool.lucille.cobol.project]
+copybook_path = ["cpy"]
+[tool.lucille.cobol.limits]
+max_file_bytes = 100
+timeout_seconds = 0.001

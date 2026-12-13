@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
@@ -139,10 +140,112 @@ def _mask_text(size: int, category: PiiCategory) -> str:
     return "X" * size
 
 
+_SEPARATED_DATE = re.compile(r"^(\d{2}|\d{4})([-/.])(\d{2})(?:\2(\d{2}|\d{4}))?$")
+_EXPIRY_TOKENS = frozenset({"EXP", "EXPIRY", "EXPIRATION", "EXPIRAION", "CARDEXP"})
+
+
+def _plausible_year(text: str) -> bool:
+    return 1900 <= int(text) <= 2099
+
+
+def _month(text: str) -> bool:
+    return 1 <= int(text) <= 12
+
+
+def _date_shape(value: str) -> list[tuple[str, str]] | None:
+    """*value* (a date) as its parts in order: ``("Y4", "2027")``, ``("-",
+    "-")``...; None when it reads as no date shape."""
+    match = _SEPARATED_DATE.match(value)
+    if match:
+        first, sep, second, third = match.groups()
+        if third is None:  # MM/YY or YYYY-MM
+            parts = (
+                [("M", first), ("Y2", second)]
+                if len(first) == 2
+                else [
+                    ("Y4", first),
+                    ("M", second),
+                ]
+            )
+            return [parts[0], (sep, sep), parts[1]]
+        if len(first) == 4:
+            names = [("Y4", first), ("M", second), ("D", third)]
+        elif _month(first):
+            names = [("M", first), ("D", second), (f"Y{len(third)}", third)]
+        else:
+            names = [("D", first), ("M", second), (f"Y{len(third)}", third)]
+        return [names[0], (sep, sep), names[1], (sep, sep), names[2]]
+    if not value.isdigit():
+        return None
+    return _digit_date_shape(value)
+
+
+def _digit_date_shape(value: str) -> list[tuple[str, str]] | None:
+    size = len(value)
+    if size == 8:
+        if _plausible_year(value[:4]) and _month(value[4:6]):
+            return [("Y4", value[:4]), ("M", value[4:6]), ("D", value[6:])]
+        if _month(value[:2]):
+            return [("M", value[:2]), ("D", value[2:4]), ("Y4", value[4:])]
+        return [("D", value[:2]), ("M", value[2:4]), ("Y4", value[4:])]
+    if size == 7:
+        if _plausible_year(value[:4]):
+            return [("Y4", value[:4]), ("J", value[4:])]
+        return [
+            ("C", value[:1]),
+            ("Y2", value[1:3]),
+            ("M", value[3:5]),
+            ("D", value[5:]),
+        ]
+    if size == 6:
+        if _plausible_year(value[:4]) and _month(value[4:]):
+            return [("Y4", value[:4]), ("M", value[4:])]
+        if _month(value[2:4]):
+            return [("Y2", value[:2]), ("M", value[2:4]), ("D", value[4:])]
+        return [("M", value[:2]), ("D", value[2:4]), ("Y2", value[4:])]
+    if size == 5:
+        return [("Y2", value[:2]), ("J", value[2:])]
+    if size == 4:
+        if _month(value[:2]):
+            return [("M", value[:2]), ("Y2", value[2:])]
+        return [("Y2", value[:2]), ("M", value[2:])]
+    return None
+
+
+#: The date a masked value stands at: 1900-01-01 for a birth date, the last
+#: day of 2099 for a card expiry (a card that never expires, as the real
+#: ones were valid).
+_STAND_IN_DATES = {
+    False: {"Y4": "1900", "Y2": "00", "M": "01", "D": "01", "J": "001", "C": "0"},
+    True: {"Y4": "2099", "Y2": "99", "M": "12", "D": "31", "J": "365", "C": "1"},
+}
+
+
+def _date_stand_in(spec: FieldSpec, value: str) -> str | None:
+    """A birth date or card expiry *value* masked in its own shape
+    (``01/15/1980`` -> ``01/01/1900``, ``12/27`` -> ``12/99``), or None
+    when it reads as no date."""
+    plain = value.strip()
+    if spec.category is FieldCategory.NUMERIC:
+        if spec.decimal_digits or not plain.lstrip("+-").isdigit():
+            return None
+        plain = plain.lstrip("+-").zfill(spec.integer_digits)
+    shape = _date_shape(plain)
+    if shape is None:
+        return None
+    tokens = set(re.split(r"[-_]", spec.name.upper()))
+    stand_in = _STAND_IN_DATES[bool(tokens & _EXPIRY_TOKENS)]
+    return "".join(stand_in.get(kind, text) for kind, text in shape)
+
+
 def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
     """Return a format-preserving masked replacement for *value*."""
     if not value and spec.category not in (FieldCategory.NUMERIC, FieldCategory.FLOAT):
         return ""
+    if category is PiiCategory.DOB and value.strip():
+        dated = _date_stand_in(spec, value)
+        if dated is not None:
+            return dated
     if category in _PSEUDONYMIZED and value.strip():
         stand_in = (
             _pseudonym_for(spec, value)
@@ -226,6 +329,28 @@ def _email_stand_in(spec: FieldSpec, value: str) -> str | None:
     return f"u{local}{domain}"
 
 
+def _luhn_digit(body: str) -> str:
+    """The check digit that makes *body* + it pass the Luhn check."""
+    total = 0
+    for i, ch in enumerate(reversed(body)):
+        x = int(ch) * (2 if i % 2 == 0 else 1)
+        total += x - 9 if x > 9 else x
+    return str((10 - total % 10) % 10)
+
+
+def _card_stand_in(number: str) -> str:
+    """*number*'s stand-in: a card that passes the Luhn check keeps its
+    first digit (the brand: 4 Visa, 5 Mastercard) and gets a check digit
+    that passes, its other digits shuffled one to one (`_permute`), so a
+    program checking either still takes it; any other number is shuffled
+    whole."""
+    plain = number.lstrip("0")
+    if len(plain) < 12 or _luhn_digit(plain[:-1]) != plain[-1]:
+        return _permute(number)
+    body = plain[0] + _permute(plain[1:-1])
+    return (body + _luhn_digit(body)).zfill(len(number))
+
+
 def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
     """A stand-in for a card number *value* of *spec*: its digits shuffled
     one to one (`_permute`: two cards never share one), the same card the
@@ -236,7 +361,7 @@ def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
     digits = _digits_of(value).lstrip("0")
     if not digits:
         return None
-    card = _permute(digits.zfill(16) if len(digits) <= 16 else digits)
+    card = _card_stand_in(digits.zfill(16) if len(digits) <= 16 else digits)
     if spec.category is FieldCategory.NUMERIC:
         if spec.decimal_digits or spec.integer_digits < 12:
             return None

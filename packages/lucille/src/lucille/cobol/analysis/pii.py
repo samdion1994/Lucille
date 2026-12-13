@@ -171,7 +171,8 @@ _RULES: tuple[_Rule, ...] = (
             ("DATE", "BIRTH"),
             ("DT", "BIRTH"),
         ),
-        min_size=6,
+        # 4: a packed S9(7) or a Julian 9(5) birth date is one too
+        min_size=4,
         confidence="high",
         reason="date-of-birth field name",
     ),

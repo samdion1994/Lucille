@@ -39,9 +39,12 @@ from lucille.scan.model import (
     DEPENDS_ON_DATASET,
     EXECUTES,
     EXTERNAL,
+    NAMES_DATASET,
     PARSED,
+    READS_FILE,
     SPECULATIVE,
     SYSTEM,
+    WRITES_FILE,
     Connection,
 )
 
@@ -54,7 +57,9 @@ BUILTINS = frozenset(
     JUSTIFY LASTPOS LEFT LENGTH LINEIN LINEOUT LINES LINESIZE MAX MIN OVERLAY
     POS QUEUED RANDOM REVERSE RIGHT SIGN SOURCELINE SPACE STREAM STRIP SUBSTR
     SUBWORD SYMBOL TIME TRACE TRANSLATE TRUNC USERID VALUE VERIFY WORD
-    WORDINDEX WORDLENGTH WORDPOS WORDS X2B X2C X2D
+    WORDINDEX WORDLENGTH WORDPOS WORDS X2B X2C X2D XRANGE
+    DBADJUST DBBRACKET DBCENTER DBLEFT DBRIGHT DBRLEFT DBRRIGHT DBTODBCS
+    DBTOSBCS DBUNBRACKET DBVALIDATE DBWIDTH
     """.split()
 )
 
@@ -74,21 +79,43 @@ _NAME = re.compile(r"^[A-Za-z@#$][A-Za-z0-9@#$_]{0,7}$")
 _SELECT_PGM = re.compile(r"\bPGM\s*\(\s*([A-Za-z@#$][A-Za-z0-9@#$]{0,7})\s*\)", re.I)
 _SELECT_CMD = re.compile(r"\bCMD\s*\(\s*%?([A-Za-z@#$][A-Za-z0-9@#$]{0,7})\b", re.I)
 _SUBMIT = re.compile(
-    r"^\s*SUB(?:MIT)?\s+'?[A-Za-z0-9@#$.]+\(([A-Za-z@#$][A-Za-z0-9@#$]{0,7})\)'?",
+    r"^\s*SUB(?:MIT)?\s+'?[A-Za-z0-9@#$.?]+\(([A-Za-z@#$][A-Za-z0-9@#$]{0,7})\)'?",
     re.I,
 )
 _SUBMIT_DYNAMIC = re.compile(r"^\s*SUB(?:MIT)?\s+'?[A-Za-z0-9@#$.]+\(\?\)'?\s*$", re.I)
 _ALLOCATE = re.compile(r"^\s*ALLOC(?:ATE)?\b", re.I)
-_ALLOC_DATASET = re.compile(
-    r"\b(?:DA|DS|DSN|DSNAME|DATASET)\s*\(\s*'([A-Za-z0-9@#$.\-]+)(?:\([^)']*\))?'\s*\)",
-    re.I,
-)
 _ALLOC_FILE = re.compile(
     r"\b(?:F|FI|FILE|DD|DDN|DDNAME)\s*\(\s*([A-Za-z@#$][A-Za-z0-9@#$]*)\s*\)", re.I
 )
 #: A member-like string literal: what a variable naming a member may hold.
 _MEMBER_LITERAL = re.compile(r"^[A-Z@#$][A-Z0-9@#$]{0,7}$")
 _SQL_START = re.compile(r"^\s*(SELECT|INSERT|UPDATE|DELETE|MERGE|WITH)\b", re.I)
+#: The shape an SQL statement held in a variable has past its first word
+#: (``UPDATE t SET``, ``DELETE FROM t``, ``INSERT INTO t``, ``SELECT ...
+#: FROM``, ``MERGE INTO``, ``WITH x AS (``): a prompt that starts with the
+#: same word (``'Update the record and press Enter'``) has none.
+_SQL_SHAPE = re.compile(
+    r"^\s*(?:UPDATE\s+[\w.$#@?\"]+(?:\s+\w+)?\s+SET\b"
+    r"|DELETE\s+FROM\s+[\w.$#@?\"]+(?:\s+\w+)?\s*(?:WHERE\b|$)"
+    r"|INSERT\s+INTO\s+[\w.$#@?\"]+\s*(?:\(|VALUES\b|SELECT\b|$)"
+    r"|SELECT\b.*\bFROM\s+[\w.$#@?\"]+(?:\s+(?:AS\s+)?\w+)?\s*"
+    r"(?:WHERE\b|ORDER\b|GROUP\b|FETCH\b|FOR\b|WITH\b|UNION\b|,|JOIN\b|INNER\b|LEFT\b|$)"
+    r"|MERGE\s+INTO\b|WITH\s+\w+\s*(?:\([^)]*\)\s*)?AS\s*\()",
+    re.I | re.S,
+)
+#: ``EXECIO n DISKR|DISKRU|DISKW ddname``: a TSO/E record read or write.
+_EXECIO = re.compile(
+    r"^\s*EXECIO\s+\S+\s+(DISKW|DISKRU|DISKR)\s+([A-Za-z@#$][A-Za-z0-9@#$]{0,7})\b",
+    re.I,
+)
+#: ``DA(``/``DSN(`` ... of an ALLOCATE: a dataset list may follow.
+_ALLOC_DA = re.compile(r"\b(?:DA|DS|DSN|DSNAME|DATASET)\s*\(", re.I)
+_QUOTED_DSN = re.compile(r"'([A-Za-z0-9@#$.\-]+)(?:\([^)']*\))?'")
+#: TSO ``DELETE 'X'`` and ``RENAME 'X' 'Y'``.
+_TSO_DELETE = re.compile(r"^\s*DEL(?:ETE)?\s+(.*)$", re.I)
+_TSO_RENAME = re.compile(
+    r"^\s*REN(?:AME)?\s+'([A-Za-z0-9@#$.\-]+)'\s+'([A-Za-z0-9@#$.\-]+)'", re.I
+)
 #: A part of a command or string built from a variable: no name contains it,
 #: and in SQL it reads as a parameter marker.
 _HOLE = "?"
@@ -298,6 +325,10 @@ class _Reader:
     environment: str | None = "TSO"
     uses_dsnrexx: bool = False
     assigned: list[tuple[str, int]] = field(default_factory=list)
+    #: The environment a bare ``ADDRESS`` swaps back to.
+    previous: str | None = "TSO"
+    #: ``(DISKR|DISKRU|DISKW, ddname, line)`` of each EXECIO.
+    execio: list[tuple[str, str, int]] = field(default_factory=list)
 
     def row(
         self,
@@ -372,16 +403,18 @@ class _Reader:
 
     def address(self, clause: list[_Token]) -> None:
         if len(clause) == 1:
+            # a bare ADDRESS swaps back to the environment before the last
+            self.environment, self.previous = self.previous, self.environment
             return
         env = clause[1]
         if env.kind == "op" or env.text.upper() == "VALUE":
-            self.environment = None
+            self.environment, self.previous = None, self.environment
             return
         name = env.text.upper()
         if name == "DSNREXX":
             self.uses_dsnrexx = True
         if len(clause) == 2:
-            self.environment = name
+            self.environment, self.previous = name, self.environment
             return
         self.functions(clause[2:])
         text = _expression_text(clause[2:], False, self.values)
@@ -390,7 +423,7 @@ class _Reader:
     def assignment(self, tokens: list[_Token]) -> None:
         if any(t.kind == "str" for t in tokens):
             text = _expression_text(tokens, False)
-            if _SQL_START.match(text):
+            if _SQL_START.match(text) and _is_sql(text):
                 self.assigned.append((text, tokens[0].line))
 
     def command(self, env: str | None, text: str, line: int) -> None:
@@ -425,6 +458,11 @@ class _Reader:
         if _ALLOCATE.match(text):
             self.allocate(text, line)
             return
+        if io := _EXECIO.match(text):
+            self.execio.append((io.group(1).upper(), io.group(2).upper(), line))
+            return
+        if self.dataset_command(text, line):
+            return
         for invoked in jcl_api.extract_invoked_programs(text):
             exec_ = invoked.via == "EXEC"
             detail = {"call_type": f"TSO {invoked.via}", "dep_type": "rexx_command"}
@@ -445,11 +483,29 @@ class _Reader:
             }
             self.row(EXECUTES, member, "job", 0.5, line, detail)
 
+    def dataset_command(self, text: str, line: int) -> bool:
+        """TSO ``DELETE 'X'`` (``names_dataset``, use ``delete``) and
+        ``RENAME 'X' 'Y'`` (X deleted, Y written), as IDCAMS's rows."""
+        uses: list[tuple[str, str, str]] = []
+        if renamed := _TSO_RENAME.match(text):
+            uses = [
+                ("delete", renamed.group(1), "TSO RENAME"),
+                ("write", renamed.group(2), "TSO RENAME"),
+            ]
+        elif deleted := _TSO_DELETE.match(text):
+            names = _QUOTED_DSN.findall(deleted.group(1))
+            uses = [("delete", name, "TSO DELETE") for name in names]
+        for use, name, command in uses:
+            detail = {"via": command, "command": command, "use": use}
+            self.row(NAMES_DATASET, name, "dataset", 0.8, line, detail, EXTERNAL)
+        return bool(uses)
+
     def allocate(self, text: str, line: int) -> None:
-        """TSO ALLOCATE of a quoted dataset: NEW or MOD creates it, the
-        rest depend on it (as a JCL DD's DISP)."""
-        dataset = _ALLOC_DATASET.search(text)
-        if not dataset:
+        """TSO ALLOCATE of quoted datasets (a list is a concatenation): NEW
+        or MOD creates them, the rest depend on them (as a JCL DD's
+        DISP)."""
+        datasets = _alloc_datasets(text)
+        if not datasets:
             return
         no_quotes = re.sub(r"'[^']*'", " ", text)
         no_parens = re.sub(r"\([^)]*\)", " ", no_quotes)
@@ -459,7 +515,8 @@ class _Reader:
         detail: dict[str, Any] = {"via": "TSO ALLOCATE", "disp": disp}
         if ddname := _ALLOC_FILE.search(text):
             detail["ddname"] = ddname.group(1).upper()
-        self.row(kind, dataset.group(1), "dataset", 0.8, line, detail, EXTERNAL)
+        for dataset in datasets:
+            self.row(kind, dataset, "dataset", 0.8, line, dict(detail), EXTERNAL)
 
     def ispexec(self, text: str, line: int) -> None:
         if not re.match(r"\s*SELECT\b", text, re.I):
@@ -485,6 +542,79 @@ class _Reader:
             self.row(ACCESSES_DATABASE, ssid, "database", 0.8, line, detail, SYSTEM)
 
 
+def _is_sql(text: str) -> bool:
+    """*text* reads as an SQL statement, not a message that starts with the
+    same word: the statement's shape follows, and its first word is not
+    written as the start of a sentence (``Update``)."""
+    first = text.split(None, 1)[0] if text.split() else ""
+    if first[:1].isupper() and first[1:].islower():
+        return False
+    return bool(_SQL_SHAPE.match(text))
+
+
+def _alloc_datasets(text: str) -> list[str]:
+    """The quoted dataset names of an ALLOCATE's ``DA(...)`` operand, one or
+    a concatenation (``DA('A.B' 'C.D')``)."""
+    found = _ALLOC_DA.search(text)
+    if not found:
+        return []
+    depth, end = 1, len(text)
+    for index in range(found.end(), len(text)):
+        char = text[index]
+        if char == "'":
+            continue
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth == 0:
+            end = index
+            break
+    return _QUOTED_DSN.findall(text[found.end() : end])
+
+
+def _file_rows(reader: _Reader) -> list[Connection]:
+    """``reads_file`` / ``writes_file`` for each DD the exec reads or writes
+    with EXECIO, and for each dataset it ALLOCATEs: the file is the DD, and
+    one the exec ALLOCATEs names its dataset (``assign_target``), so the
+    whole-scan pass (``lucille.scan.datasets``) ties each to the dataset of
+    the JCL step running the exec, or to the one ALLOCATEd, as a COBOL
+    program's SELECT. A DISKW (or DISKRU) writes; NEW or MOD writes."""
+    io: dict[str, set[str]] = {}
+    lines: dict[str, int] = {}
+    for mode, ddname, line in reader.execio:
+        io.setdefault(ddname, set()).add("write" if mode != "DISKR" else "read")
+        if mode == "DISKRU":
+            io[ddname].add("read")
+        lines.setdefault(ddname, line)
+    rows: list[Connection] = []
+    allocated: set[str] = set()
+    for row in list(reader.rows):
+        if row.target_kind != "dataset" or row.detail.get("via") != "TSO ALLOCATE":
+            continue
+        ddname = str(row.detail.get("ddname") or "")
+        allocated.add(ddname)
+        modes = set(io.get(ddname, ()))
+        if row.type == CREATES_DATASET:
+            modes.add("write")
+        if "write" in modes and row.type == DEPENDS_ON_DATASET:
+            row.detail["written_by"] = "EXECIO DISKW"
+        for mode in sorted(modes or {"read"}):
+            rows.append(_file_row(reader.name, mode, ddname, row.line, row.target_name))
+    for ddname, modes in io.items():
+        if ddname not in allocated:
+            for mode in sorted(modes):
+                rows.append(_file_row(reader.name, mode, ddname, lines[ddname], ""))
+    return rows
+
+
+def _file_row(
+    name: str, mode: str, ddname: str, line: int | None, dataset: str
+) -> Connection:
+    detail: dict[str, Any] = {"ddname": ddname, "via": "EXECIO"}
+    if dataset:
+        detail.update(assign_target=dataset, via="TSO ALLOCATE")
+    kind = WRITES_FILE if mode == "write" else READS_FILE
+    return Connection(name, "exec", kind, ddname or dataset, "file", 0.8, line, detail)
+
+
 def extract_exec(text: str, rel: str, stem: str) -> RexxExtract:
     """Read the REXX exec in *text* (named *stem*, the member name) and list
     its connections."""
@@ -501,6 +631,7 @@ def extract_exec(text: str, rel: str, stem: str) -> RexxExtract:
     for clause in clauses:
         if not _is_label(clause):
             reader.clause(clause)
+    reader.rows.extend(_file_rows(reader))
     if reader.uses_dsnrexx and reader.assigned:
         reader.rows.extend(
             text_sql_connections(reader.assigned, stem, source_kind="exec")

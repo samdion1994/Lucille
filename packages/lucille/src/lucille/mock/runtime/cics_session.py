@@ -63,6 +63,10 @@ _ABSTIME_EPOCH = _dt.datetime(1900, 1, 1, 0, 0, 0)
 #: transfer still to run (CICS's own code for a runaway task).
 HOP_LIMIT_ABEND = "AICA"
 
+#: The commands a REQID names one of a file's browses for.
+_BROWSE_COMMANDS = frozenset({"STARTBR", "RESETBR", "READNEXT", "READPREV", "ENDBR"})
+#: Joins a file's name and a REQID into the name of one browse.
+_REQID_MARK = "#REQID"
 #: A file request CICS answers INVREQ (an ENDBR with no browse to end).
 _INVALID_REQUEST = VsamResult("90", message="invalid request")
 #: A WRITE / REWRITE longer than the file's record: CICS answers LENGERR
@@ -1143,8 +1147,12 @@ class CicsSession:
         target = self.file_to_dsname.get(cics_file, cics_file)
         if cics_file in self.file_key_names and not args.get("KEY_NAME"):
             args = {**args, "KEY_NAME": self.file_key_names[cics_file]}
+        browse = cics_file or target
+        if cmd in _BROWSE_COMMANDS and args.get("REQID", "0").strip() not in ("", "0"):
+            # CICS keeps one browse of a file per REQID
+            browse = f"{browse}{_REQID_MARK}{int(args['REQID'])}"
         try:
-            res = self._run_vsam_for_cics(cmd, target, args, cics_file or target)
+            res = self._run_vsam_for_cics(cmd, target, args, browse)
         except KeyError:
             return RESP_FILENOTFOUND, {"FILE": cics_file}
         resp = (
@@ -1338,7 +1346,7 @@ class CicsSession:
         store = self.vsam_store
         if store is None:
             return None
-        name = cics_file.upper()
+        name = cics_file.upper().split(_REQID_MARK, 1)[0]
         target = self.file_to_dsname.get(name, name)
         key_name = self.file_key_names.get(name)
         if key_name is None:

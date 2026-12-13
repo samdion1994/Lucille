@@ -1434,3 +1434,5 @@ CodeRabbit on PR 142 (2026-12-09): `option_card_defines` reads only the option c
 2026-12-10 (bug hunt 1210): `_ReplacePair` preserves original token adjacency from `_tokenize_text_words` spans rather than inserting a space after `)` or gluing before `(`, so `REPLACE` substitutions for PICTURE strings like `S9(7)V99` and `Z(5).99` stay intact and `IF (A = 1)` keeps its space before `(`.
 
 2026-12-12 (bug hunt 1212): `CopybookSearchPath.extensions` also tries `.inc`, `.cblcpy` and `.dclgen` (both cases), the members `lu mock` stages and the scan files as copybooks; an `.inc` DCLGEN was "resolved" in the scan and "not found" here. Not `.txt`: the agent tools serve a copybook folder outside the checkout by these suffixes only.
+
+2026-12-13 (bug hunt 1213): `path_resolver.sniff_member(path)` tells what a suffix-less member is (job, proc, program, copybook) from its first lines.

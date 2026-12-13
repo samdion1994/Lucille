@@ -37,6 +37,15 @@ USS_LAUNCHERS = frozenset({"BPXBATCH"})
 #: The batch REXX runner: the first word of ``PARM`` names the exec.
 REXX_LAUNCHERS = frozenset({"IRXJCL"})
 _EXEC_NAME = re.compile(r"^[A-Z@#$][A-Z0-9@#$]{0,7}$")
+#: TSO commands a ``PARM`` may start with: any other first word is an exec
+#: or CLIST run implicitly (``PARM='MYEXEC'``, the ``%`` left out).
+_TSO_COMMANDS = frozenset(
+    "ALLOC ALLOCATE ALTLIB ATTRIB CALL CANCEL DELETE DEL DSN EDIT EX EXEC FREE"
+    " HELP ISPSTART ISPF LINK LISTALC LISTA LISTBC LISTCAT LISTC LISTDS LISTD"
+    " LOADGO LOGOFF OUTPUT PRINTDS PROFILE PROTECT RECEIVE RENAME REN RUN SEND"
+    " SMCOPY STATUS SUBMIT SUB TERMINAL TIME TRANSMIT XMIT WHEN"
+    " OSHELL OMVS BPXBATCH SDSF SE".split()
+)
 #: Every program whose step runs another program.
 LAUNCHERS = TSO_LAUNCHERS | IMS_LAUNCHERS | USS_LAUNCHERS
 
@@ -115,6 +124,16 @@ def _bpxbatch_program(text: str) -> LaunchedProgram | None:
     return LaunchedProgram(name=parts[1].rsplit("/", 1)[-1].upper(), via="PGM")
 
 
+def _implicit_exec(parm: object) -> LaunchedProgram | None:
+    """The exec a TSO ``PARM`` runs by name alone (``PARM='E4 ARG'``): its
+    first word, when that is a member name and no TSO command."""
+    words = parm_text(parm).strip("'\" ").split()
+    first = words[0].upper() if words else ""
+    if not _EXEC_NAME.match(first) or first in _TSO_COMMANDS:
+        return None
+    return LaunchedProgram(name=first, via="EXEC", kind="exec")
+
+
 def launched_programs(
     program: str | None, *, parm: object = None, control_text: str | None = None
 ) -> list[LaunchedProgram]:
@@ -141,14 +160,18 @@ def launched_programs(
         # still continues the line.
         cards = control_card_text(control_text) if control_text else ""
         text = "\n".join(t for t in (parm_text(parm), cards) if t)
-        return [
+        found = [
             LaunchedProgram(
-                name=found.name,
-                via=found.via,
-                kind="exec" if found.via == "EXEC" else "program",
+                name=one.name,
+                via=one.via,
+                kind="exec" if one.via == "EXEC" else "program",
             )
-            for found in extract_invoked_programs(text)
+            for one in extract_invoked_programs(text)
         ]
+        implicit = _implicit_exec(parm)
+        if implicit and all(f.name != implicit.name for f in found):
+            found.append(implicit)
+        return found
     if name in IMS_LAUNCHERS:
         launched = ims_batch_program(parm)
         return [launched] if launched else []

@@ -127,11 +127,16 @@ def _column(dataset, name: str) -> list[str]:
 
 def test_narrow_text_fields_stay_distinct_issue_526() -> None:
     dataset = _generate(40, "STATUS-CD", "REGION")
-    for name in ("STATUS-CD", "REGION"):
-        values = _column(dataset, name)
-        assert len(set(values)) == len(values), (name, values)
-        assert all(len(v) <= (3 if name == "STATUS-CD" else 2) for v in values)
-    assert dataset.caveats == []
+    values = _column(dataset, "REGION")
+    assert len(set(values)) == len(values), values
+    assert all(len(v) <= 2 for v in values)
+    # STATUS-CD's 88s allow NEW and OLD only: a counter value would fail the
+    # program's tests, so the repeats stay, with a caveat (bug hunt 1213)
+    assert set(_column(dataset, "STATUS-CD")) <= {"NEW", "OLD"}
+    assert dataset.caveats == [
+        "unique field STATUS-CD repeats a value: its level 88 values are fewer "
+        "than 40, and a value outside them would fail the program's tests"
+    ]
 
 
 def test_exhausted_picture_is_reported_issue_526() -> None:

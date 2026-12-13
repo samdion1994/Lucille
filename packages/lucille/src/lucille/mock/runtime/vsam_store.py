@@ -88,16 +88,39 @@ class _CursorPos:
     inclusive: bool = True
 
 
+def _ebcdic_table() -> bytes:
+    """Each byte's EBCDIC (code page 037) value. X'00' and X'FF' stay as
+    they are: LOW-VALUES and HIGH-VALUES are the same bytes in both codes
+    (Latin-1 X'FF', y with diaeresis, would become X'DF')."""
+    table = bytearray(bytes(range(256)).decode("latin-1").encode("cp037"))
+    table[0x9F], table[0xFF] = table[0xFF], table[0x9F]
+    return bytes(table)
+
+
+#: :func:`ebcdic_order`'s byte map (a permutation of the 256 bytes).
+EBCDIC_TABLE = _ebcdic_table()
+#: The bytes a key may hold and still be read as text: printable ASCII,
+#: LOW-VALUES and HIGH-VALUES (``'B'`` + LOW-VALUES is a generic start).
+_TEXT_BYTES = frozenset([0x00, *range(0x20, 0x7F), 0xFF])
+
+
 def ebcdic_order(key: bytes) -> bytes:
     """*key* as it sorts under CICS: the records hold the program's text in
     ASCII, but a KSDS on z/OS is in EBCDIC (code page 037) order, where
-    letters come before digits. A key of printable characters is turned
-    into its EBCDIC bytes; any other key (packed or binary, whose bytes are
+    letters come before digits. A key of printable characters, LOW-VALUES
+    and HIGH-VALUES is turned into its EBCDIC bytes (X'00' and X'FF' stay
+    lowest and highest); any other key (packed or binary, whose bytes are
     the same on both) keeps its bytes. The map is one to one, so two keys
     are equal after it exactly when they were before."""
-    if all(0x20 <= byte <= 0x7E for byte in key):
-        return key.decode("latin-1").encode("cp037")
+    if all(byte in _TEXT_BYTES for byte in key):
+        return key.translate(EBCDIC_TABLE)
     return key
+
+
+def ebcdic_text(text: str) -> bytes:
+    """*text* (a Python string of the program's Latin-1 characters, as the
+    SQL engine holds it) as EBCDIC bytes, HIGH-VALUES (U+00FF) kept X'FF'."""
+    return text.encode("latin-1", errors="replace").translate(EBCDIC_TABLE)
 
 
 def _fit_record(record: bytes, length: int) -> bytes:

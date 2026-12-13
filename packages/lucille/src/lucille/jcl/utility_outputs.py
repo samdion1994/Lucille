@@ -26,6 +26,13 @@ COMPILER_PROGRAMS = frozenset(
 _IEBCOPY_OUT = re.compile(r"\b(?:OUTDD|O)\s*=\s*\(?\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
 #: ICETOOL / SYNCTOOL ``TO(dd[,dd...])``.
 _TOOL_TO = re.compile(r"\bTO\s*\(([^)]*)\)", re.I)
+#: ICETOOL's other outputs: ``LIST(dd)`` (DISPLAY, OCCUR, DEFAULTS),
+#: ``DISCARD(dd)`` (SELECT, SUBSET) and ``WRITE(dd)`` (COUNT).
+_TOOL_OTHER_OUT = re.compile(r"\b(?:LIST|DISCARD|WRITE)\s*\(([^)]*)\)", re.I)
+#: TSO ``RUN PROGRAM(DSNTIAUL)``: the DB2 sample unload writes ``SYSRECnn``
+#: and ``SYSPUNCH``.
+_RUN_DSNTIAUL = re.compile(r"\bRUN\s+PROG(?:RAM)?\s*\(\s*DSNTIAUL\s*\)", re.I)
+_TIAUL_OUT = re.compile(r"SYSREC\d\d|SYSPUNCH")
 #: ICETOOL ``USING(xxxx)``: the operator's DFSORT statements are in DD
 #: ``xxxxCNTL``.
 _TOOL_USING = re.compile(r"\bUSING\s*\(\s*([A-Z@#$][A-Z0-9@#$]{0,3})\s*\)", re.I)
@@ -102,7 +109,9 @@ def utility_output_dds(step: Any) -> dict[str, str]:
         unloads = _db2_unload_outputs(step)
         return {n: f"DSNUTILB {unloads[n]}" for n in names if n in unloads}
     if program in TOOL_PROGRAMS:
-        outputs = _named_dds(step, "TOOLIN", (_TOOL_TO,)) | _tool_using_outputs(step)
+        outputs = _named_dds(
+            step, "TOOLIN", (_TOOL_TO, _TOOL_OTHER_OUT)
+        ) | _tool_using_outputs(step)
         return {n: program for n in names if n and n in outputs}
     if program == "ADRDSSU":
         outputs = _named_dds(step, "SYSIN", (_DSS_OUT,))
@@ -113,6 +122,8 @@ def utility_output_dds(step: Any) -> dict[str, str]:
             for role, _, dd, command in idcams_command_uses(step)
             if role == "write" and dd.upper() != "SYSIN"
         }
+    if _runs_dsntiaul(step):
+        return {n: "DSNTIAUL" for n in names if _TIAUL_OUT.fullmatch(n)}
     # TSO OCOPY OUTDD(dd), FTP GET ... //DD:dd
     return {
         dd.upper(): command
@@ -126,6 +137,16 @@ def utility_output_dds(step: Any) -> dict[str, str]:
 _DB2_UNLOAD = re.compile(r"^\s*(UNLOAD|REORG)\b", re.I | re.M)
 _DB2_UNLDDN = re.compile(r"\bUNLDDN\s*\(\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
 _DB2_PUNCHDDN = re.compile(r"\bPUNCHDDN\s*\(\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
+
+
+def _runs_dsntiaul(step: Any) -> bool:
+    """True when *step*'s ``SYSTSIN`` runs the DB2 sample unload DSNTIAUL."""
+    from .program_profiles.base import _concatenated_inline_data
+
+    text = _blank_literals_and_comments(
+        _concatenated_inline_data(step, "SYSTSIN") or ""
+    )
+    return bool(_RUN_DSNTIAUL.search(text))
 
 
 def _has_statements(step: Any, dd: str) -> bool:
