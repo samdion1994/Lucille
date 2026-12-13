@@ -262,6 +262,18 @@ class _ProcCall:
     sets: dict[str, str]
 
 
+@dataclass(frozen=True)
+class _Entry:
+    """One way a run enters a PROC."""
+
+    #: The values in force around the EXEC (below the PROC's own SETs).
+    outer: dict[str, str]
+    #: Its defaults and the EXEC's overrides (above them).
+    top: dict[str, str]
+    #: What the EXEC sets.
+    overrides: dict[str, str]
+
+
 @dataclass
 class Checkout:
     """What a question can be matched against."""
@@ -299,6 +311,9 @@ class Checkout:
     _member: str = ""
     _proc: ProcKey | None = None
     _in_job: bool = False
+    _entry_cache: dict[ProcKey, list[_Entry]] | None = None
+    #: Whether some PROC had more ways in than :data:`_MAX_ENTRIES`.
+    entries_capped: bool = False
     #: Copybook member name -> its path.
     copybooks: dict[str, str] = field(default_factory=dict)
     #: Dot-joined names a program's code spells: its qualified DB2 tables
@@ -378,6 +393,7 @@ class Checkout:
             )
             self._proc = (self._member if self._in_job else None, label)
             self.proc_symbols.setdefault(self._proc, {})
+            self._entry_cache = None
         # a SET inside a PROC goes with the PROC, not its member's jobs
         target = self.proc_symbols[self._proc] if is_proc and self._proc else None
         for name, value in _SYMBOL_VALUE.findall(found.group(2) or ""):
@@ -397,6 +413,7 @@ class Checkout:
                 text = value.strip("'").upper()
                 self.symbols.setdefault(name.upper(), set()).add(text)
                 sets[name.upper()] = text
+        self._entry_cache = None
         self.proc_calls.append(
             _ProcCall(
                 self._member,
@@ -407,55 +424,82 @@ class Checkout:
             )
         )
 
-    def _callee(self, call: _ProcCall) -> ProcKey:
-        """The PROC *call* runs: an in-stream one of its member first, else
-        the cataloged one."""
-        own = (call.member, call.label)
-        return own if own in self.proc_symbols else (None, call.label)
+    def _resolve(self, origin: str, label: str) -> ProcKey:
+        """The PROC an EXEC of *label* runs in a job of member *origin*:
+        that job's in-stream one first, else the cataloged one."""
+        own = (origin, label)
+        return own if own in self.proc_symbols else (None, label)
 
-    def _calls_of(self, proc: ProcKey) -> list[_ProcCall]:
-        return [c for c in self.proc_calls if self._callee(c) == proc]
+    def _entries(self) -> dict[ProcKey, list[_Entry]]:
+        """PROC -> each distinct way a run enters it, walked down from the
+        jobs' EXECs: a PROC run from a PROC takes the values in force at
+        that EXEC (its caller's, the calling PROC's SETs, defaults and
+        overrides) and resolves in-stream PROCs in the job it started in.
+        Each (job, PROC, values) is walked once, so a PROC called from
+        many places costs one pass per distinct context, and a cycle ends;
+        a PROC no job runs walks its own EXECs at its defaults;
+        past :data:`_MAX_ENTRIES` for one PROC the rest are left out
+        (``entries_capped``). Computed once."""
+        if self._entry_cache is not None:
+            return self._entry_cache
+        by_caller: dict[ProcKey | None, list[_ProcCall]] = {}
+        for call in self.proc_calls:
+            by_caller.setdefault(call.caller, []).append(call)
+        found: dict[ProcKey, list[_Entry]] = {}
+        walked: set[tuple[object, ...]] = set()
+        work: list[tuple[str, ProcKey, dict[str, str], dict[str, str]]] = []
 
-    def _contexts(
-        self, proc: ProcKey, seen: frozenset[ProcKey] = frozenset()
-    ) -> list[tuple[dict[str, str], dict[str, str]]]:
-        """How a run may enter PROC *proc*: per EXEC of it, the values in
-        force around it (the caller's, a calling PROC's included) and those
-        on top of the PROC's own SETs (its defaults, then the EXEC's
-        overrides). A PROC nothing here runs: its defaults alone."""
-        defaults = self.proc_symbols.get(proc, {})
-        found: list[tuple[dict[str, str], dict[str, str]]] = []
-        for call in self._calls_of(proc):
-            top = {**defaults, **call.overrides}
-            if call.caller is None:
-                outers = [call.sets]
-            elif call.caller in seen or len(seen) > _NESTING:
-                continue  # a PROC calling itself: no run gets here
-            else:
-                outers = [
-                    {**outer, **call.sets, **above}
-                    for outer, above in self._contexts(call.caller, seen | {proc})
-                ]
-            for outer in outers:
-                if (outer, top) not in found:
-                    found.append((outer, top))
-        return found or [({}, defaults)]
+        def enter(origin: str, call: _ProcCall, outer: dict[str, str]) -> None:
+            proc = self._resolve(origin, call.label)
+            top = {**self.proc_symbols.get(proc, {}), **call.overrides}
+            key = (origin, proc, *(frozenset(m.items()) for m in (outer, top)))
+            if key in walked:
+                return
+            entries = found.setdefault(proc, [])
+            if len(entries) >= _MAX_ENTRIES:
+                self.entries_capped = True
+                return
+            walked.add(key)
+            entry = _Entry(outer, top, call.overrides)
+            if entry not in entries:
+                entries.append(entry)
+            work.append((origin, proc, outer, top))
+
+        for call in by_caller.get(None, []):
+            enter(call.member, call, call.sets)
+        # a PROC no job here runs still runs its EXECs, at its defaults
+        unreached = [p for p in self.proc_symbols if p in by_caller]
+        while work or unreached:
+            if not work:
+                proc = unreached.pop(0)
+                if proc not in found:
+                    defaults = self.proc_symbols[proc]
+                    work.append((proc[0] or "", proc, {}, defaults))
+                continue
+            origin, proc, outer, top = work.pop()
+            for call in by_caller.get(proc, []):
+                enter(origin, call, {**outer, **call.sets, **top})
+        self._entry_cache = found
+        return found
 
     def bindings(
         self, proc: ProcKey | None, in_force: Mapping[str, str]
     ) -> list[dict[str, str]]:
         """The symbol values one run may use together for a name coded
         with SET values *in_force*: outside a PROC, those; in PROC *proc*,
-        one map per way a run enters it (:meth:`_contexts`: the caller's
+        one map per way a run enters it (:meth:`_entries`: the caller's
         values, a calling PROC's SETs included, the PROC's SETs before
         the name, its defaults, the EXEC's overrides). A job at
         ``HLQ=PROD,ENV=LIVE`` and one at the defaults are two maps, never
         mixed, and no job's values reach another's names."""
         if proc is None:
             return [dict(in_force)]
+        entries = self._entries().get(proc) or [
+            _Entry({}, self.proc_symbols.get(proc, {}), {})
+        ]
         found: list[dict[str, str]] = []
-        for outer, top in self._contexts(proc):
-            one = {**outer, **in_force, **top}
+        for entry in entries:
+            one = {**entry.outer, **in_force, **entry.top}
             if one not in found:
                 found.append(one)
         return found
@@ -476,8 +520,8 @@ class Checkout:
         for proc, defaults in self.proc_symbols.items():
             if symbol not in defaults:
                 continue
-            calls = self._calls_of(proc)
-            if not calls or any(symbol not in c.overrides for c in calls):
+            entries = self._entries().get(proc)
+            if not entries or any(symbol not in e.overrides for e in entries):
                 return True
         return False
 
@@ -964,8 +1008,8 @@ _VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
 
 _PEND = re.compile(r"^//\S*\s+PEND\b", re.I)
 _JOB_STATEMENT = re.compile(r"^//\S+\s+JOB\b", re.I)
-#: How deep PROCs may call PROCs (z/OS allows 15 levels).
-_NESTING = 15
+#: The most distinct ways into one PROC that `lu ask` follows.
+_MAX_ENTRIES = 256
 #: A PROC or SET statement: its operands give symbols their values.
 _SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(PROC|SET)(?:\s+(.*))?$", re.I | re.S)
 #: An EXEC of a PROC: its ``SYM=value`` operands override the defaults.

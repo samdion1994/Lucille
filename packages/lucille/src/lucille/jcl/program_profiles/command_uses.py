@@ -464,13 +464,24 @@ def _descriptor(current: list[str]) -> str:
     return number
 
 
-def _word_at(text: str, at: int) -> tuple[str, int]:
-    """The shell word starting at *text*[*at*], its quotes taken off, and
-    where it ends (blank or an operator outside quotes)."""
+def _word_at(text: str, at: int) -> tuple[str | None, int]:
+    """The shell word starting at *text*[*at*], with its quotes and
+    escapes taken off as the shell does (``\\1`` is ``1``; a backslash is
+    literal inside single quotes, and inside double quotes escapes only
+    ``"``, ``\\``, ``$`` and a backquote), and where it ends (blank or an
+    operator outside quotes); None for the word when a quote does not
+    close."""
     word: list[str] = []
     quote = ""
     while at < len(text):
         char = text[at]
+        if char == "\\" and quote != "'" and at + 1 < len(text):
+            escaped = text[at + 1]
+            if quote and escaped not in '"\\$`':
+                word.append(char)
+            word.append(escaped)
+            at += 2
+            continue
         if quote:
             if char == quote:
                 quote = ""
@@ -483,7 +494,7 @@ def _word_at(text: str, at: int) -> tuple[str, int]:
         else:
             word.append(char)
         at += 1
-    return "".join(word), at
+    return (None if quote else "".join(word)), at
 
 
 def _redirection(text: str, at: int, current: list[str]) -> tuple[str, int]:
@@ -503,6 +514,8 @@ def _redirection(text: str, at: int, current: list[str]) -> tuple[str, int]:
         return f" {_REDIRECT} ", at
     at += 1
     word, end = _word_at(text, at)
+    if word is None:
+        return f" {_INVALID} ", end  # an unclosed quote: no command
     if not word:
         return f" {_REDIRECT} ", at  # ``>& name``: the next word is the target
     if re.fullmatch(r"\d*-?", word):

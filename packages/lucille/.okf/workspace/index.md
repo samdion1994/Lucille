@@ -560,3 +560,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x
 - 2026-12-13 (PR 155, third review): `lu ask`: `//P PROC` with no operands is a PROC; SETs inside a PROC go with the PROC (below its defaults and EXEC overrides).
 
 - 2026-12-13 (PR 155, fourth review): `lu ask`: a &SYM. name takes the SET values in force where it is coded (a later SET does not reach it); a PROC run from a PROC takes the caller's SETs at that EXEC; in-stream PROCs are keyed by (member, name) and an EXEC runs its own member's first, else the cataloged one.
+
+- 2026-12-13 (PR 155, fifth review): `lu ask`: ways into each PROC (`Checkout._entries`) are walked down once from the jobs' EXECs, each distinct (job, PROC, values) once, capped at 256 per PROC (`entries_capped`); a nested EXEC resolves in-stream PROCs in the job it started in; a PROC no job runs walks its EXECs at its defaults.

@@ -551,3 +551,18 @@ def test_cp_descriptors_and_dup_words_are_read_as_the_shell_reads_them() -> None
     assert uses("SH cp /u/in \"//'P.OUT'\" 2>&1 >&2-") == write
     # digits ending a word are no descriptor: name2 stays an operand
     assert uses("SH cp /u/name2>/u/log \"//'P.OUT'\"") == write
+
+
+def test_cp_descriptor_words_take_escapes_and_need_closed_quotes() -> None:
+    """``2>&\\1`` duplicates as ``2>&1`` does; ``2>&"1`` with no closing
+    quote runs nothing (CodeRabbit on PR 155)."""
+
+    def uses(line: str) -> list[tuple[str, str, str, str]]:
+        return _uses(
+            f"//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n{line}\n/*\n"
+        )
+
+    write = [("write", "P.OUT", "SYSIN", "USS cp")]
+    assert uses("SH cp /u/in \"//'P.OUT'\" 2>&\\1") == write
+    assert uses('SH cp /u/in "//\'P.OUT\'" 2>&"1"') == write
+    assert uses('SH cp /u/in "//\'P.OUT\'" 2>&"1') == []

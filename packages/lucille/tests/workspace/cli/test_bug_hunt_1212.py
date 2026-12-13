@@ -462,3 +462,65 @@ def test_an_exec_runs_the_cataloged_proc_outside_its_own_member() -> None:
     )
     _jcl(checkout, "jcl/B.jcl", "//B JOB 1\n//S1 EXEC P")
     assert checkout.dataset_names() == {"INSTRM.ACCTDATA", "CATLG.CUSTDATA"}
+
+
+def test_a_nested_exec_runs_the_in_stream_proc_of_the_job_it_started_in() -> None:
+    """Job A has in-stream Q and runs cataloged P, which runs Q with
+    HLQ=PROD: A's own Q takes PROD (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(checkout, "procs/P.proc", "//P PROC\n//S1 EXEC Q,HLQ=PROD")
+    _jcl(
+        checkout,
+        "jcl/A.jcl",
+        """
+        //A JOB 1
+        //Q PROC HLQ=TEST
+        //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+        // PEND
+        //S1 EXEC P
+        """,
+    )
+    assert checkout.dataset_names() == {"PROD.ACCTDATA"}
+
+
+def test_many_calls_down_deep_procs_are_walked_once_each() -> None:
+    """15 PROC levels, each running the next three times: one pass per
+    distinct context, not one per path (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    for level in range(15):
+        calls = "\n".join(f"//S{n} EXEC P{level + 1}" for n in range(3))
+        _jcl(checkout, f"procs/P{level}.proc", f"//P{level} PROC\n{calls}")
+    _jcl(
+        checkout,
+        "procs/P15.proc",
+        "//P15 PROC HLQ=TEST\n//DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR",
+    )
+    _jcl(checkout, "jcl/A.jcl", "//A JOB 1\n//S1 EXEC P0")
+    calls = 0
+    resolve = checkout._resolve
+
+    def counted(origin: str, label: str) -> agent.ProcKey:
+        nonlocal calls
+        calls += 1
+        return resolve(origin, label)
+
+    checkout._resolve = counted  # type: ignore[method-assign]
+    assert checkout.dataset_names() == {"TEST.ACCTDATA"}
+    assert calls <= 3 * 16
+
+
+def test_a_proc_running_itself_ends_and_too_many_ways_in_are_capped() -> None:
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(
+        checkout,
+        "procs/P.proc",
+        "//P PROC HLQ=TEST\n//S1 EXEC P\n//DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR",
+    )
+    _jcl(checkout, "jcl/A.jcl", "//A JOB 1\n//S1 EXEC P")
+    assert checkout.dataset_names() == {"TEST.ACCTDATA"}
+    assert not checkout.entries_capped
+    for n in range(agent._MAX_ENTRIES + 5):
+        _jcl(checkout, f"jcl/J{n}.jcl", f"//J{n} JOB 1\n//S1 EXEC P,HLQ=H{n}")
+    names = checkout.dataset_names()
+    assert checkout.entries_capped
+    assert len(names) <= agent._MAX_ENTRIES + 1
