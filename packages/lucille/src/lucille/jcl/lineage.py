@@ -44,9 +44,14 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .control_members import (
+    ControlMemberIndex,
+    attach_control_members,
+    control_roots,
+)
 from .dataset_lifecycle import (
     _UNNAMED_STEP,
     DatasetEvent,
@@ -75,6 +80,7 @@ from .proc_loader import (
     InlineProcedureLoader,
     ProcedureLoader,
 )
+from .program_profiles.command_uses import command_label
 from .system_symbols import KeepSymbolProvider
 from .utils import ProcBasePath, glob_files, proc_base_paths
 
@@ -180,7 +186,7 @@ class DatasetUse:
             "dd": self.dd,
             "dataset": self.dataset,
             "disp": self.disp,
-            "command": f"IDCAMS {self.command}" if self.command else "",
+            "command": command_label(self.command) if self.command else "",
             "line_number": self.line_number,
             "deletes": self.deletes,
         }
@@ -553,13 +559,18 @@ def _utility_outputs(job: Job) -> set[tuple[int, str]]:
     """``(step position, DD name)`` of each DD a sort or copy utility writes
     whatever its DISP (IDCAMS ``REPRO OUTFILE`` is read from its commands
     by :func:`_record_idcams_uses`)."""
+    from .program_profiles.command_uses import command_dataset_uses
     from .utility_outputs import utility_output_dds
 
     found: set[tuple[int, str]] = set()
     for index, step in enumerate(iter_execution_steps(job.steps)):
         if (step.program or "").upper() == "IDCAMS":
             continue
-        found.update((index, name) for name in utility_output_dds(step))
+        # a DD a TSO OCOPY or an FTP GET writes is recorded with its command
+        by_command = {dd.upper() for _, _, dd, _ in command_dataset_uses(step)}
+        found.update(
+            (index, name) for name in utility_output_dds(step) if name not in by_command
+        )
     return found
 
 
@@ -644,21 +655,12 @@ def _record_idcams_uses(
 
 def _sysin_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
     """``(role, dataset, dd, command)`` of the dataset commands a step's
-    control statements run: IDCAMS, a TSO ``DELETE`` (IKJEFT01) and
-    ADRDSSU ``DUMP ... DELETE`` (each a delete of the datasets it names)."""
-    from .program_profiles._launched import TSO_LAUNCHERS
-    from .program_profiles.adrdssu import dump_delete_names
-    from .program_profiles.idcams import idcams_command_uses
-    from .program_profiles.ikjeft01 import tso_delete_names
+    control statements run: IDCAMS, TSO batch (DELETE, ALLOC NEW, RENAME,
+    REPRO, OCOPY), ADRDSSU (DUMP DELETE, RESTORE, COPY), IEHPROGM
+    (SCRATCH, RENAME, UNCATLG), FTP (GET, PUT) and BPXBATCH ``cp``."""
+    from .program_profiles.command_uses import command_dataset_uses
 
-    program = (step.program or "").upper()
-    if program == "IDCAMS":
-        return idcams_command_uses(step)
-    if program in TSO_LAUNCHERS:
-        return [("delete", n, "SYSIN", "TSO DELETE") for n in tso_delete_names(step)]
-    if program == "ADRDSSU":
-        return [("delete", n, "SYSIN", "DUMP DELETE") for n in dump_delete_names(step)]
-    return []
+    return command_dataset_uses(step)
 
 
 def _coded_status(dd: DDStatement | None, dd_name: str) -> str:
@@ -765,6 +767,23 @@ def _close_scratch_path(open_paths: set[_Path], path: _Path) -> None:
                 open_paths.add((*path[: len(existing) + idx], (if_id, not is_then)))
 
 
+def _job_local_span(events: Sequence[DatasetEvent], index: int) -> range | None:
+    """Indices from the ``NEW`` at *index* to the DD that deletes the dataset
+    later in the same job on the same branch path (every run that creates
+    it deletes it, and every run that deletes it created it), when no DD
+    between them creates it
+    again: a work dataset cataloged and deleted inside one job (a
+    ``(NEW,CATLG,DELETE)`` then ``(OLD,DELETE)``), no lasting write."""
+    origin = events[index].path
+    for later in range(index + 1, len(events)):
+        evt = events[later]
+        if evt.disp_status == "NEW":
+            return None
+        if evt.disp_normal == "DELETE" and evt.path == origin:
+            return range(index, later + 1)
+    return None
+
+
 def _scratch_event_indices(events: Sequence[DatasetEvent]) -> set[int]:
     """Indices in *events* that belong to a job-internal scratch lifecycle:
     from a scratch ``NEW`` on, until a ``DELETE`` (or the end of the creating
@@ -774,7 +793,13 @@ def _scratch_event_indices(events: Sequence[DatasetEvent]) -> set[int]:
     for index, evt in enumerate(events):
         if evt.disp_status == "NEW":
             kept = _kept_later(events, index)
-            if _role("NEW", evt.disp_normal, kept=kept) is None:
+            span = _job_local_span(events, index) if evt.disp_normal else None
+            if span and _role("NEW", evt.disp_normal, kept=kept) == "write":
+                # cataloged here, deleted later in the job on every path
+                # that created it: nothing outlives the job (#1212-1)
+                indices.update(span)
+                _close_scratch_path(open_paths, evt.path)
+            elif _role("NEW", evt.disp_normal, kept=kept) is None:
                 indices.add(index)
                 if _closes_scratch(evt):
                     _close_scratch_path(open_paths, evt.path)
@@ -1092,6 +1117,54 @@ def submitted_jobs(job: Job) -> list[tuple[int, str]]:
             if data and _INSTREAM_JOB.search(data):
                 found.append((dd.line_number, data))
     return found
+
+
+def submitted_members(job: Job) -> list[str]:
+    """The library members *job* copies to the internal reader
+    (``SYSUT1 DD DSN=PROD.JCL(CHILD)`` beside ``SYSUT2 DD
+    SYSOUT=(A,INTRDR)``): the member names, upper case, in order."""
+    from .control_members import member_of
+    from .rc_analysis import always_bypassed_steps
+
+    never = {id(step) for step in always_bypassed_steps(job)}
+    found: list[str] = []
+    for step in iter_execution_steps(job.steps):
+        if id(step) in never or not any(
+            _INTRDR.search(str(dd.parameters.get("SYSOUT") or ""))
+            for dd in step.dd_statements
+        ):
+            continue
+        for dd in step.dd_statements:
+            if dd.inline_data is not None or (dd.name or "").upper() in _NOT_JOBS:
+                continue
+            member = member_of(dd.dataset_name)
+            if member and member not in found:
+                found.append(member)
+    return found
+
+
+#: The DDs of a copy step that hold no job to submit.
+_NOT_JOBS = frozenset({"SYSIN", "SYSPRINT", "SYSUDUMP", "SYSABEND", "STEPLIB"})
+
+
+def _link_member_submissions(stream: JobStream) -> None:
+    """Record in :attr:`JobStream.submitted_by` each job of the stream that
+    another copies to the internal reader from a library member, found by
+    the member name (its file's stem, else its JOB name)."""
+    by_name: dict[str, str] = {}
+    for job_id in stream.jobs:
+        if ">" in job_id or "#" in job_id:
+            continue
+        by_name.setdefault(PurePosixPath(job_id).stem.upper(), job_id)
+    for job_id, job in stream.jobs.items():
+        if ">" in job_id or "#" in job_id:
+            continue
+        by_name.setdefault((job.name or "").upper(), job_id)
+    for job_id, job in list(stream.jobs.items()):
+        for member in submitted_members(job):
+            child = by_name.get(member)
+            if child and child != job_id:
+                stream.submitted_by.setdefault(child, job_id)
 
 
 def submitted_job_texts(job: Job) -> list[str]:
@@ -1716,10 +1789,13 @@ def load_job_stream(
         stream.includes.append(job_id)
         members.pop(bare_members[job_id], None)
     member_loader = _MemberLoader({**labels, **members})
+    controls = ControlMemberIndex(control_roots(root))
     pending = list(parsed.items())
     while pending:
         job_id, job = pending.pop(0)
         exploded = _explode(job, job_id, stream, member_loader) if explode else job
+        # control cards kept in a library member (SYSIN DD DSN=CTL(SORTC))
+        attach_control_members(exploded, controls.lookup)
         stream.jobs[job_id] = exploded
         # submissions are found after explosion: an IEBGENER to INTRDR may
         # sit in a PROC; a submitted job is exploded (and searched) in turn
@@ -1728,4 +1804,5 @@ def load_job_stream(
         )
     # after explosion: a cataloged PROC's INCLUDE is read only then
     _move_included_members(stream, includes.loaded)
+    _link_member_submissions(stream)
     return stream

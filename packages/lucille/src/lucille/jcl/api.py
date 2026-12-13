@@ -40,6 +40,12 @@ from .condition_parser import (
     RunCondition,
     parse_condition,
 )
+from .control_members import (
+    ControlMemberIndex,
+    attach_control_members,
+    is_control_member,
+    read_member,
+)
 from .dataset_lifecycle import (
     DatasetEvent,
     analyze_dataset_lifecycle,
@@ -125,6 +131,7 @@ from .lineage import (
     scratch_dds,
     submitted_job_texts,
     submitted_jobs,
+    submitted_members,
 )
 from .lint import (
     INVALID_JCL_CODE,
@@ -195,6 +202,7 @@ from .program_profiles._launched import (
     launched_programs,
     step_launched_programs,
 )
+from .program_profiles.command_uses import command_dataset_uses, command_label
 from .program_profiles.idcams import (
     idcams_aix_keys,
     idcams_command_uses,
@@ -348,6 +356,13 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     # ── Tier 2: Cross-job dataset lineage ─────────────────────────────────────
     "load_job_stream",
     "build_lineage",
+    "ControlMemberIndex",
+    "attach_control_members",
+    "submitted_members",
+    "command_dataset_uses",
+    "command_label",
+    "is_control_member",
+    "read_member",
     "dataset_key",
     "GdgReference",
     "gdg_reference",

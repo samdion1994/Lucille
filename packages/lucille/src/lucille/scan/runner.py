@@ -31,6 +31,7 @@ from lucille.core import workdir
 from lucille.core.config import ConfigError
 from lucille.core.isolated import iter_isolated
 from lucille.core.wrappers import Wrapper, load_wrappers
+from lucille.jcl import api as jcl_api
 from lucille.scan import (
     asm,
     cobol,
@@ -106,6 +107,9 @@ class _Inputs:
     #: The config's ``copybook_path`` folders outside the checkout (a shared
     #: library): searched after the checkout's own, nearest first.
     external_copybook_dirs: list[str] = field(default_factory=list)
+    #: Control member name -> {path: text}: the control cards a SYSIN
+    #: ``DD DSN=LIB(MEMBER)`` reads, kept as ``ctl/MEMBER.ctl``.
+    controls: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -200,6 +204,8 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
     # that name.
     for label, members in labels.items():
         inputs.procs.setdefault(label, members)
+    if inputs.jcl_kind:
+        inputs.controls = _control_members(_checkout_root(sources))
     known = {
         fingerprint.file_key(s.path): ctx.sha[s.rel]
         for s in sources
@@ -224,6 +230,26 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
         + f"|members={macro_members}"
     )
     return ctx
+
+
+def _control_members(root: str | None) -> dict[str, dict[str, str]]:
+    """Control member name -> {path relative to *root*: text}, for every
+    control member under *root* (``jcl_api.is_control_member``)."""
+    found: dict[str, dict[str, str]] = {}
+    if root is None:
+        return found
+    base = Path(root)
+    for directory, dirs, files in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for entry in sorted(files):
+            path = Path(directory, entry)
+            if not jcl_api.is_control_member(path):
+                continue
+            text = jcl_api.read_member(path)
+            if text is not None:
+                rel = path.relative_to(base).as_posix()
+                found.setdefault(path.stem.upper(), {})[rel] = text
+    return found
 
 
 def procs_for(rel: str, procs: dict[str, dict[str, str]]) -> dict[str, str]:
@@ -298,7 +324,10 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: (``lucille.scan.context.QUALIFIED``).
 #: 24: reads and copybook member lists mark the words a COPY ... REPLACING
 #: writes (``lucille.scan.context.REPLACING``).
-EXTRACT_VERSION = 24
+#: 25: 2026-12-12 bug hunt: control cards in library members, IEHPROGM /
+#: TSO / ADRDSSU / FTP / USS command datasets, INTRDR member submissions,
+#: steps an IF never runs.
+EXTRACT_VERSION = 25
 
 
 def _members_tag() -> str:
@@ -336,6 +365,9 @@ def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
     file never runs, or a farther namesake, leaves it alone."""
     parts = [f"library={ctx.jcl_library}"]
     for name in reads:
+        if name.startswith(jcl.CONTROL_READ):
+            parts.append(_control_context(source, ctx, name))
+            continue
         members = list(ctx.inputs.procs.get(name, {}))
         found = ""
         if members:
@@ -343,6 +375,17 @@ def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
             found = f"{path}:{ctx.sha.get(path, '')}"
         parts.append(f"proc:{name}={found}")
     return fingerprint.digest(parts)
+
+
+def _control_context(source: Source, ctx: _Context, read: str) -> str:
+    """The control member a JCL file's ``ctl:NAME`` read found (nearest),
+    with a digest of its text."""
+    members = ctx.inputs.controls.get(read[len(jcl.CONTROL_READ) :], {})
+    if not members:
+        return f"{read}="
+    path = nearest_files(source.rel, list(members))[0][0]
+    text = members[path]
+    return f"{read}={path}:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
 
 
 def _extract_cobol(
@@ -387,8 +430,12 @@ def _extract_jcl(
     record.kind = kind
     if kind == "member":
         return
-    extract = jcl.extract_job if kind == "job" else jcl.extract_proc
-    found = extract(text, source.rel, stem, procs_for(source.rel, inputs.procs))
+    procs = procs_for(source.rel, inputs.procs)
+    if kind == "job":
+        controls = procs_for(source.rel, inputs.controls)
+        found = jcl.extract_job(text, source.rel, stem, procs, controls)
+    else:
+        found = jcl.extract_proc(text, source.rel, stem, procs)
     record.name, record.names = found.name, tuple(found.names)
     record.connections = found.connections
     record.reads = tuple(found.reads)

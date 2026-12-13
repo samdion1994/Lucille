@@ -117,5 +117,6 @@ class TestIdcamsNotes:
             "  LISTCAT ENTRIES(A.KSDS1) ALL\n"
             "  PRINT INDATASET(A.KSDS1) CHARACTER COUNT(10)\n"
         )
-        assert result.summary == "IDCAMS: 3 dataset mutations, 6 commands"
+        # each write and delete the lineage counts (REPRO's outputs too)
+        assert result.summary == "IDCAMS: 5 dataset mutations, 6 commands"
         assert len(result.notes) == 7

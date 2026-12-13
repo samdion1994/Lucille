@@ -572,6 +572,15 @@ def _step_programs(
     return found, order
 
 
+def _open_mode(opens: set[str]) -> str:
+    """The mode the program's OPEN modes give a DD."""
+    if opens >= {"read", "write"}:
+        return "update"
+    if "write" in opens:
+        return "write"
+    return "read"  # a later DISP DELETE does not undo the read
+
+
 def _touch_mode(
     kind: str, facts: dict[str, Any], opens: set[str], program: str = ""
 ) -> str:
@@ -584,11 +593,7 @@ def _touch_mode(
     SHR or OLD does not say a dataset is only read, and a VSAM file a
     program writes is nearly always coded SHR. Else the DISP decides."""
     if opens:
-        if opens >= {"read", "write"}:
-            return "update"
-        if "write" in opens:
-            return "write"
-        return "read"  # a later DISP DELETE does not undo the read
+        return _open_mode(opens)
     disposition = jcl_api.parse_disposition(facts.get("disp"))
     deletes = (disposition.normal or "").upper() == "DELETE"
     if kind == NAMES_DATASET:
@@ -604,6 +609,10 @@ def _touch_mode(
     if facts.get("written_by"):
         return "write"
     status = disposition.status
+    if facts.get("scratch") and kind != NAMES_DATASET:
+        # used only while the job runs (``scratch_dds``): a work dataset
+        # cataloged and deleted in the job, a (NEW,PASS) read next step
+        return "scratch"
     if deletes and status == "NEW":
         # (NEW,DELETE): a scratch dataset, gone when the step ends; the
         # JCL lineage counts no lasting use either

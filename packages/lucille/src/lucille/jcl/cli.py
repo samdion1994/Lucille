@@ -68,6 +68,11 @@ from .checks import (
     render_reports,
     validate_paths,
 )
+from .control_members import (
+    ControlMemberIndex,
+    attach_control_members,
+    control_roots,
+)
 from .dataset_lifecycle import analyze_dataset_lifecycle, validate_dataset_lifecycle
 from .deck import deck_parts
 from .errors import (
@@ -97,6 +102,7 @@ from .parser import parse_jcl, validate_jcl
 from .proc_loader import JCLLIBProcedureLoader
 from .profiling import ProfilingResult
 from .program_profiles import analyze_job, analyze_step
+from .program_profiles.command_uses import command_label
 from .rc_analysis import FeasibilityReport, compute_feasible_paths
 from .serialization import (
     JOB_JSON_SCHEMA,
@@ -491,6 +497,26 @@ def _build_arg_parser(prog: str | None = None) -> argparse.ArgumentParser:
     return parser
 
 
+def _subfolder_hint(path: Path | str) -> str:
+    """A hint when the folder *path* holds no job but its subfolders hold
+    files: the default pattern reads only the folder itself."""
+    folder = Path(path)
+    if not folder.is_dir():
+        return ""
+    try:
+        nested = any(
+            child.is_dir()
+            and not child.name.startswith(".")
+            and any(child.rglob("*.*"))
+            for child in folder.iterdir()
+        )
+    except OSError:
+        return ""
+    return (
+        " (its subfolders hold files: add --glob '**/*' to read them)" if nested else ""
+    )
+
+
 def _load_job(
     path: Path | str, args: argparse.Namespace
 ) -> tuple[Job, ProfilingResult | None] | None:
@@ -527,10 +553,23 @@ def _load_job(
         ) as exc:
             usage_error(args.prog, f"explosion error: {exc}")
             return None
+        if Path(path).is_file():
+            # the PROCs' control DDs too
+            roots = control_roots(Path(path))
+            attach_control_members(job, ControlMemberIndex(roots).lookup)
     return job, prof
 
 
 def _parse_file(path: Path | str, proc_path: Sequence[str] | None) -> Job:
+    job = _parse_file_only(path, proc_path)
+    file = Path(path)
+    if file.is_file():
+        # control cards kept in a library member (SYSIN DD DSN=CTL(SORTC))
+        attach_control_members(job, ControlMemberIndex(control_roots(file)).lookup)
+    return job
+
+
+def _parse_file_only(path: Path | str, proc_path: Sequence[str] | None) -> Job:
     try:
         return parse_jcl(
             path,
@@ -800,7 +839,7 @@ def _cmd_lineage(
     else:
         stream = load_job_stream(path, **_discovery(args))
     if not stream.jobs:
-        usage_error(args.prog, f"no JCL jobs found in {path}")
+        usage_error(args.prog, f"no JCL jobs found in {path}{_subfolder_hint(path)}")
         for job_id, message in stream.errors.items():
             print(f"  {job_id}: {message}", file=sys.stderr)
         return USAGE
@@ -847,7 +886,9 @@ def _cmd_lint_directory(path: Path, args: argparse.Namespace) -> int:
         extensions=args.extensions,
     )
     if not reports:
-        return usage_error(args.prog, f"no JCL jobs found in {path}")
+        return usage_error(
+            args.prog, f"no JCL jobs found in {path}{_subfolder_hint(path)}"
+        )
     reports = filter_reports(reports, args.min_severity)
     _print_reports(reports, args, "OK - no lint findings.")
     return exit_code(reports, config.fail_on)
@@ -1159,7 +1200,7 @@ def _cmd_datasets(job: Job, out: _Out = _TEXT) -> int:
                     "action": ev.action,
                     "disp_status": ev.disp_status,
                     "disp_normal": ev.disp_normal,
-                    "command": f"IDCAMS {ev.command}" if ev.command else "",
+                    "command": command_label(ev.command) if ev.command else "",
                     "line": ev.line_number,
                 }
                 for ev in events
@@ -1190,7 +1231,7 @@ def _print_datasets(lifecycle: dict[str, Any], violations: list[Any]) -> None:
             disp = f"  status={ev.disp_status}" if ev.disp_status else ""
             norm = f", normal={ev.disp_normal}" if ev.disp_normal else ""
             if ev.command:
-                disp, norm = f"  IDCAMS {ev.command}", ""
+                disp, norm = f"  {command_label(ev.command)}", ""
             print(
                 f"  {ev.action:<12} {ev.step_name:<10} line {ev.line_number:>4}"
                 f"  (dd={ev.dd_name}{disp}{norm})"

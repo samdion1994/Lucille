@@ -1,0 +1,370 @@
+"""The datasets the commands of a utility step create, read, rename and delete.
+
+IDCAMS commands are read by :func:`~.idcams.idcams_command_uses`; this
+module adds the other utilities whose control statements, not their DDs'
+``DISP``, say what happens to a dataset:
+
+* IEHPROGM ``SCRATCH`` and ``UNCATLG`` (a delete), ``RENAME`` (a delete of
+  the old name, a write of the new one);
+* TSO batch (IKJEFT01) ``DELETE``, ``ALLOC ... NEW``, ``RENAME``, ``REPRO
+  INDATASET() OUTDATASET()`` and ``OCOPY INDD() OUTDD()``;
+* ADRDSSU ``DUMP ... DELETE``, ``RESTORE`` (writes what it includes) and
+  ``COPY`` (writes its ``RENAMEU`` targets, deletes the sources with
+  ``DELETE``);
+* FTP ``GET remote 'DSN'`` (a write) and ``PUT 'DSN' remote`` (a read);
+* BPXBATCH ``cp`` between ``//'DSN'`` and a z/OS UNIX path.
+
+Each use is ``(role, dataset, dd_name, command)`` as IDCAMS gives it: a
+dataset the command names itself has dd ``SYSIN``; one it reaches through
+a DD (``OUTDD(O)``, ``//DD:NAME``) has that DD's name.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from ..utils import control_card_text
+from ._control import parse_control_statements, split_operands
+from ._invoked import _normalize_control_text, collect_control_text
+from ._launched import TSO_LAUNCHERS, USS_LAUNCHERS
+from .adrdssu import _include_names, _statements
+from .base import _sysin_text
+
+if TYPE_CHECKING:
+    from ..model import Step
+
+Use = tuple[str, str, str, str]
+
+_IEHPROGM_OPERATIONS = frozenset(
+    {"SCRATCH", "RENAME", "CATLG", "UNCATLG", "BLDG", "CONNECT", "RELEASE", "DLTX"}
+)
+#: The TSO launchers whose SYSTSIN commands are read.
+_TSO = TSO_LAUNCHERS
+_USS = USS_LAUNCHERS | frozenset({"BPXBATSL", "BPXBATA2", "BPXBATA8"})
+_FTP = frozenset({"FTP", "EZAFTPAP"})
+
+#: A TSO dataset name operand: quoted (fully qualified) or not.
+_TSO_NAME = r"'[^']+'|[A-Z@#$][A-Z0-9@#$.()+-]*"
+_RE_TSO_ALLOC = re.compile(r"^\s*ALLOC(?:ATE)?\b(.*)$", re.IGNORECASE)
+_RE_TSO_DA = re.compile(
+    r"\b(?:DATASET|DSNAME|DSN|DA)\s*\(\s*((?:"
+    + _TSO_NAME
+    + r")(?:[\s,]+(?:"
+    + _TSO_NAME
+    + r"))*)\s*\)",
+    re.IGNORECASE,
+)
+_RE_TSO_NEW = re.compile(r"(?<![\w'])NEW\b", re.IGNORECASE)
+_RE_TSO_RENAME = re.compile(
+    r"^\s*REN(?:AME)?\s+(" + _TSO_NAME + r")[\s,]+(" + _TSO_NAME + r")",
+    re.IGNORECASE,
+)
+_RE_TSO_REPRO = re.compile(r"^\s*REPRO\b(.*)$", re.IGNORECASE)
+_RE_TSO_REPRO_DSN = re.compile(
+    r"\b(INDATASET|IDS|OUTDATASET|ODS|INFILE|IFILE|OUTFILE|OFILE)\s*\(\s*("
+    + _TSO_NAME
+    + r")",
+    re.IGNORECASE,
+)
+_RE_TSO_OCOPY = re.compile(r"^\s*OCOPY\b(.*)$", re.IGNORECASE)
+_RE_TSO_DD = re.compile(
+    r"\b(INDD|OUTDD|IN|OUT)\s*\(\s*([A-Z@#$][A-Z0-9@#$]{0,7})\s*\)", re.IGNORECASE
+)
+_RE_TSO_DELETE = re.compile(r"^\s*DEL(?:ETE)?\s+(?=\S)", re.IGNORECASE)
+
+_RE_FTP_TRANSFER = re.compile(r"^\s*(PUT|GET|APPEND)\s+(.*)$", re.IGNORECASE)
+_RE_QUOTED = re.compile(r"^'([^']+)'$")
+_RE_DD_NAME = re.compile(r"^//DD:([A-Z@#$][A-Z0-9@#$]{0,7})$", re.IGNORECASE)
+
+_RE_USS_CP = re.compile(r"\bcp\s+((?:-\S+\s+)*)(\S+)\s+(\S+)")
+_RE_USS_DSN = re.compile(
+    r"""^["']?//'([^']+)'["']?$|^["']?//([A-Z@#$][^'"\s]*)["']?$"""
+)
+
+_RE_RENAMEU_PAIR = re.compile(
+    r"\(\s*([A-Z@#$][A-Z0-9@#$.*%-]*)\s*,\s*([A-Z@#$][A-Z0-9@#$.*%-]*)\s*\)",
+    re.IGNORECASE,
+)
+_RE_RENAMEU = re.compile(r"\b(?:RENAMEUNCONDITIONAL|RENAMEU|RENUNC)\s*\(", re.I)
+_RE_DELETE_WORD = re.compile(r"\bDELETE\b", re.IGNORECASE)
+
+
+def _unquote(name: str) -> str:
+    return name.strip().strip("'").upper()
+
+
+def _dd_dataset(step: Step, dd_name: str) -> str | None:
+    dd = step.get_dd(dd_name.upper())
+    dsn = getattr(dd, "dataset_name", None)
+    return dsn if isinstance(dsn, str) and dsn else None
+
+
+# ---------------------------------------------------------------------------
+# IEHPROGM
+# ---------------------------------------------------------------------------
+
+
+def _keyword(operands: str, *names: str) -> str | None:
+    for operand in split_operands(operands):
+        key, _, value = operand.partition("=")
+        if key.strip().upper() in names and value:
+            return value.strip().strip("'").upper()
+    return None
+
+
+def iehprogm_uses(step: Step) -> list[Use]:
+    """``SCRATCH`` and ``UNCATLG`` delete ``DSNAME=``; ``RENAME`` deletes
+    it and writes ``NEWNAME=`` (``MEMBER=`` narrows both to a member)."""
+    text = _sysin_text(step, card_images=True) or ""
+    uses: list[Use] = []
+    for statement in parse_control_statements(text, _IEHPROGM_OPERATIONS):
+        operation = statement.operation
+        if operation not in ("SCRATCH", "RENAME", "UNCATLG"):
+            continue
+        dsn = _keyword(statement.operands, "DSNAME", "DSN")
+        if not dsn:
+            continue
+        member = _keyword(statement.operands, "MEMBER")
+        old = f"{dsn}({member})" if member else dsn
+        uses.append(("delete", old, "SYSIN", f"IEHPROGM {operation}"))
+        newname = _keyword(statement.operands, "NEWNAME")
+        if operation == "RENAME" and newname:
+            new = f"{dsn}({newname})" if member else newname
+            uses.append(("write", new, "SYSIN", "IEHPROGM RENAME NEWNAME"))
+    return uses
+
+
+# ---------------------------------------------------------------------------
+# TSO
+# ---------------------------------------------------------------------------
+
+
+def _tso_names(text: str) -> list[str]:
+    return [_unquote(n) for n in re.findall(_TSO_NAME, text, re.IGNORECASE)]
+
+
+def _tso_line_uses(step: Step, line: str) -> list[Use]:
+    """The uses of one TSO command (``DELETE`` is
+    :func:`~.ikjeft01.tso_delete_names`'s)."""
+    from .ikjeft01 import _delete_operands
+
+    delete = _RE_TSO_DELETE.match(line)
+    if delete:
+        names = _delete_operands(line[delete.end() :])
+        return [("delete", n, "SYSIN", "TSO DELETE") for n in names]
+    alloc = _RE_TSO_ALLOC.match(line)
+    if alloc:
+        rest = alloc.group(1)
+        found = _RE_TSO_DA.search(rest)
+        if found and _RE_TSO_NEW.search(rest[: found.start()] + rest[found.end() :]):
+            return [
+                ("write", n, "SYSIN", "TSO ALLOC NEW")
+                for n in _tso_names(found.group(1))
+            ]
+        return []
+    rename = _RE_TSO_RENAME.match(line)
+    if rename:
+        old, new = _unquote(rename.group(1)), _unquote(rename.group(2))
+        return [
+            ("delete", old, "SYSIN", "TSO RENAME"),
+            ("write", new, "SYSIN", "TSO RENAME"),
+        ]
+    repro = _RE_TSO_REPRO.match(line)
+    if repro:
+        return _tso_repro_uses(step, repro.group(1))
+    ocopy = _RE_TSO_OCOPY.match(line)
+    if ocopy:
+        uses: list[Use] = []
+        for match in _RE_TSO_DD.finditer(ocopy.group(1)):
+            dd = match.group(2).upper()
+            dsn = _dd_dataset(step, dd)
+            if dsn:
+                role = "read" if match.group(1).upper().startswith("IN") else "write"
+                uses.append((role, dsn, dd, f"TSO OCOPY {match.group(1).upper()}"))
+        return uses
+    return []
+
+
+def _tso_repro_uses(step: Step, operands: str) -> list[Use]:
+    uses: list[Use] = []
+    for match in _RE_TSO_REPRO_DSN.finditer(operands):
+        keyword = match.group(1).upper()
+        role = "read" if keyword.startswith("I") else "write"
+        if keyword in ("INDATASET", "IDS", "OUTDATASET", "ODS"):
+            uses.append(
+                (role, _unquote(match.group(2)), "SYSIN", f"TSO REPRO {keyword}")
+            )
+            continue
+        dd = _unquote(match.group(2))
+        dsn = _dd_dataset(step, dd)
+        if dsn:
+            uses.append((role, dsn, dd, f"TSO REPRO {keyword}"))
+    return uses
+
+
+def tso_command_uses(step: Step) -> list[Use]:
+    """The dataset uses of a TSO batch step's SYSTSIN commands."""
+    text = _normalize_control_text(collect_control_text(step))
+    uses: list[Use] = []
+    for line in text.splitlines():
+        uses.extend(_tso_line_uses(step, line))
+    return uses
+
+
+# ---------------------------------------------------------------------------
+# ADRDSSU
+# ---------------------------------------------------------------------------
+
+
+def adrdssu_uses(step: Step) -> list[Use]:
+    """``DUMP ... DELETE`` deletes what it includes; ``RESTORE`` writes
+    what it includes (or its ``RENAMEU`` targets); ``COPY`` writes its
+    ``RENAMEU`` targets and, with ``DELETE``, deletes the sources."""
+    uses: list[Use] = []
+    for statement in _statements(_sysin_text(step) or ""):
+        words = statement.split(None, 1)
+        verb = words[0].upper() if words else ""
+        if verb not in ("DUMP", "RESTORE", "COPY"):
+            continue
+        names = [n.upper() for n in _include_names(statement) or ()]
+        outside = re.sub(r"\([^()]*(?:\([^()]*\)[^()]*)*\)", " ", statement)
+        deletes = bool(_RE_DELETE_WORD.search(outside))
+        renamed = _renameu_targets(statement)
+        if verb == "DUMP":
+            if deletes:
+                uses += [("delete", n, "SYSIN", "ADRDSSU DUMP DELETE") for n in names]
+            continue
+        if verb == "COPY" and deletes:
+            uses += [("delete", n, "SYSIN", "ADRDSSU COPY DELETE") for n in names]
+        if renamed:
+            uses += [("write", n, "SYSIN", f"ADRDSSU {verb} RENAMEU") for n in renamed]
+        elif verb == "RESTORE":
+            uses += [("write", n, "SYSIN", "ADRDSSU RESTORE") for n in names]
+    return uses
+
+
+def _renameu_targets(statement: str) -> list[str]:
+    """The new names of a ``RENAMEU((old,new)...)``."""
+    found = _RE_RENAMEU.search(statement)
+    if found is None:
+        return []
+    depth, end = 1, found.end()
+    while end < len(statement) and depth:
+        depth += {"(": 1, ")": -1}.get(statement[end], 0)
+        end += 1
+    inner = statement[found.end() : end - 1]
+    return [m.group(2).upper() for m in _RE_RENAMEU_PAIR.finditer(inner)]
+
+
+# ---------------------------------------------------------------------------
+# FTP
+# ---------------------------------------------------------------------------
+
+
+def _ftp_local(step: Step, operand: str) -> tuple[str, str] | None:
+    """``(dataset, dd)`` of an FTP client's local file operand: a quoted
+    name (fully qualified) or ``//DD:NAME``; an unquoted name has the
+    user's prefix, which the JCL does not show."""
+    quoted = _RE_QUOTED.match(operand)
+    if quoted:
+        return quoted.group(1).upper(), "SYSIN"
+    dd = _RE_DD_NAME.match(operand)
+    if dd:
+        dsn = _dd_dataset(step, dd.group(1))
+        return (dsn, dd.group(1).upper()) if dsn else None
+    return None
+
+
+def ftp_uses(step: Step) -> list[Use]:
+    """``GET remote local`` writes the local dataset; ``PUT local remote``
+    (``APPEND``) reads it."""
+    dd = step.get_dd("INPUT")
+    data = dd.inline_data if dd is not None else None
+    text = control_card_text(data) if data else (_sysin_text(step) or "")
+    uses: list[Use] = []
+    for line in text.splitlines():
+        match = _RE_FTP_TRANSFER.match(line)
+        if match is None:
+            continue
+        verb = match.group(1).upper()
+        operands = match.group(2).split("(")[0].split()
+        if len(operands) < 2 and verb == "GET":
+            continue
+        local = operands[1] if verb == "GET" else (operands[0] if operands else "")
+        found = _ftp_local(step, local)
+        if found:
+            role = "write" if verb == "GET" else "read"
+            uses.append((role, found[0], found[1], f"FTP {verb}"))
+    return uses
+
+
+# ---------------------------------------------------------------------------
+# BPXBATCH
+# ---------------------------------------------------------------------------
+
+
+def _uss_dataset(operand: str) -> str | None:
+    match = _RE_USS_DSN.match(operand)
+    if match is None:
+        return None
+    return (match.group(1) or match.group(2) or "").upper() or None
+
+
+def uss_copy_uses(step: Step) -> list[Use]:
+    """``cp "//'X'" /u/path`` reads X; ``cp /u/path "//'Y'"`` writes Y."""
+    from .bpxbatch import _parm_text, _stdparm
+
+    text, _ = _stdparm(step)
+    command = f"{_parm_text(step)} {text or ''}"
+    uses: list[Use] = []
+    for match in _RE_USS_CP.finditer(command):
+        source, target = _uss_dataset(match.group(2)), _uss_dataset(match.group(3))
+        if source:
+            uses.append(("read", source, "SYSIN", "USS cp"))
+        if target:
+            uses.append(("write", target, "SYSIN", "USS cp"))
+    return uses
+
+
+#: The first word of a command that is not an IDCAMS command.
+_NOT_IDCAMS = frozenset({"TSO", "IEHPROGM", "FTP", "USS", "ADRDSSU"})
+
+
+def command_label(command: str) -> str:
+    """How a command use is shown: ``IDCAMS DELETE``, ``TSO RENAME``,
+    ``ADRDSSU RESTORE``."""
+    first = command.split(None, 1)[0].upper() if command.strip() else ""
+    return command if first in _NOT_IDCAMS else f"IDCAMS {command}"
+
+
+def command_dataset_uses(step: Step) -> list[Use]:
+    """The dataset uses of the step's control statements, for every
+    utility this module or IDCAMS reads (empty for any other program)."""
+    from .idcams import idcams_command_uses
+
+    program = (step.program or "").upper()
+    if program == "IDCAMS":
+        return idcams_command_uses(step)
+    if program in _TSO:
+        return tso_command_uses(step)
+    if program == "ADRDSSU":
+        return adrdssu_uses(step)
+    if program == "IEHPROGM":
+        return iehprogm_uses(step)
+    if program in _FTP:
+        return ftp_uses(step)
+    if program in _USS:
+        return uss_copy_uses(step)
+    return []
+
+
+__all__ = [
+    "adrdssu_uses",
+    "command_label",
+    "command_dataset_uses",
+    "ftp_uses",
+    "iehprogm_uses",
+    "tso_command_uses",
+    "uss_copy_uses",
+]

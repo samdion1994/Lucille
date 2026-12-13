@@ -95,7 +95,7 @@ def idcams_named_rows(
     A name with a symbol left in is skipped. A type
     of its own: the DD rows keep meaning a DD."""
     if (getattr(step, "program", None) or "").strip().upper() != "IDCAMS":
-        return []
+        return command_named_rows(step, source, source_kind, line, base)
     over = {
         (name.strip().upper(), f"IDCAMS DEFINE {kind}"): target.strip().upper()
         for kind, name, target in jcl_api.idcams_relations(step)
@@ -137,6 +137,38 @@ def idcams_named_rows(
                 0.8,
                 line if line is not None else step.line_number or None,
                 detail,
+                resolution=EXTERNAL,
+            )
+        )
+    return rows
+
+
+def command_named_rows(
+    step: Any, source: str, source_kind: str, line: int | None, base: dict[str, Any]
+) -> list[Connection]:
+    """``names_dataset`` for each dataset the control statements of a TSO
+    batch, ADRDSSU, IEHPROGM, FTP or BPXBATCH step name themselves
+    (``jcl_api.command_dataset_uses``): ``use`` ``read``, ``write`` or
+    ``delete``, as IDCAMS's."""
+    rows = []
+    seen: set[tuple[str, str]] = set()
+    for role, dsn, dd, verb in jcl_api.command_dataset_uses(step):
+        name, command = dsn.strip().upper(), jcl_api.command_label(verb)
+        if dd.upper() != "SYSIN" or not name or "&" in name:
+            continue
+        if (name, command) in seen:
+            continue
+        seen.add((name, command))
+        rows.append(
+            Connection(
+                source,
+                source_kind,
+                NAMES_DATASET,
+                name,
+                "dataset",
+                0.8,
+                line if line is not None else step.line_number or None,
+                {**base, "command": command, "use": role},
                 resolution=EXTERNAL,
             )
         )

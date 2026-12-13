@@ -73,7 +73,8 @@ _RE_PRINT = re.compile(r"^\s*PRINT\b", re.IGNORECASE | re.MULTILINE)
 # The commands the summary counts: one per coded command, however many
 # notes it gives (``DELETE (A B)`` is one command, two notes).
 _RE_COUNTED_COMMAND = re.compile(
-    r"^\s*(?:DEL(?:ETE)?|DEF(?:INE)?|REPRO|ALTER|LISTCAT|PRINT|BLDINDEX|BIX)\b",
+    r"^\s*(?:DEL(?:ETE)?|DEF(?:INE)?|REPRO|ALTER|LISTCAT|LISTC|PRINT|BLDINDEX|BIX"
+    r"|VERIFY|VFY|EXPORT|EXP|IMPORT|IMP|EXAMINE|DIAGNOSE)\b",
     re.IGNORECASE | re.MULTILINE,
 )
 # ``BLDINDEX`` (abbreviation ``BIX``) builds an alternate index from its base.
@@ -348,7 +349,7 @@ def _other_command_uses(step: Step, line: str) -> list[tuple[str, str, str, str]
         # PRINT INFILE(dd) / INDATASET(x) and VERIFY FILE(dd) / DATASET(x)
         # read the dataset, as REPRO's input does
         verb = printing.group(1).upper()
-        uses = []
+        uses = _print_outfile_uses(step, line[printing.end() :], verb)
         for match in _RE_READ_OPERAND.finditer(line[printing.end() :]):
             keyword = match.group(1).upper()
             operand = _strip_quotes(match.group(2))
@@ -393,6 +394,31 @@ _REPRO_FULL = {
     "IDS": "INDATASET",
     "ODS": "OUTDATASET",
 }
+
+
+#: ``PRINT ... OUTFILE(dd)``: the listing goes to the DD's dataset.
+_RE_PRINT_OUTFILE = re.compile(
+    r"\b(?:OUTFILE|OFILE)\s*\(\s*([A-Z@#$][A-Z0-9@#$]{0,7})\s*\)", re.IGNORECASE
+)
+
+
+def _print_outfile_uses(
+    step: Step, operands: str, verb: str
+) -> list[tuple[str, str, str, str]]:
+    """The write of a ``PRINT ... OUTFILE(dd)``'s dataset."""
+    uses = []
+    for match in _RE_PRINT_OUTFILE.finditer(operands):
+        dd = step.get_dd(match.group(1).upper())
+        if dd is not None and isinstance(dd.dataset_name, str) and dd.dataset_name:
+            uses.append(
+                (
+                    "write",
+                    dd.dataset_name,
+                    dd.name or match.group(1).upper(),
+                    f"{verb} OUTFILE",
+                )
+            )
+    return uses
 
 
 def _repro_uses(step: Step, command: str) -> list[tuple[str, str, str, str]]:
@@ -517,8 +543,13 @@ class IDCAMSProfile(ProgramProfile):
             notes.append(f"IDCAMS PRINT{name}")
 
         commands = len(_RE_COUNTED_COMMAND.findall(text))
+        # every write and delete a command makes (REPRO OUTFILE and ALTER
+        # NEWNAME too), as the lineage counts them
+        mutations = sum(
+            1 for role, *_ in idcams_command_uses(step) if role in ("write", "delete")
+        )
         summary = (
-            f"IDCAMS: {len(events)} dataset mutations, {commands} commands"
+            f"IDCAMS: {mutations} dataset mutations, {commands} commands"
             if events or notes
             else "IDCAMS with no recognised commands"
         )

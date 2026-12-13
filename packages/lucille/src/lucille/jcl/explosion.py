@@ -455,16 +455,25 @@ def _make_replacer(
         budget[0] -= len(value)
         if budget[0] < 0:
             raise _SymbolOverflow
-        return _splice_ready_value(value, collapse_double_amp)
+        following = m.string[m.end() : m.end() + 1]
+        return _splice_ready_value(value, collapse_double_amp, following)
 
     return _replacer
 
 
-def _splice_ready_value(value: str, collapse_double_amp: bool) -> str:
-    """Finish a resolved symbol *value* for splicing into the text."""
-    if _TRAILING_SYMBOL_REF.search(value):
+def _splice_ready_value(
+    value: str, collapse_double_amp: bool, following: str = "."
+) -> str:
+    """Finish a resolved symbol *value* for splicing into the text, before
+    the character *following* it there."""
+    if (
+        _TRAILING_SYMBOL_REF.search(value)
+        and (following == "." or following.isalnum() or following in "@#$")
+        and following
+    ):
         # Splicing a bare ``&SYSUID`` in front of ``.DATA`` would make that
-        # period the reference's delimiter; give it its own.
+        # period the reference's delimiter; give it its own (at the end of
+        # the name, or before a comma, none is needed).
         value += "."
     if collapse_double_amp:
         # The nested pass keeps ``&&`` so a value's escaped ampersand is not

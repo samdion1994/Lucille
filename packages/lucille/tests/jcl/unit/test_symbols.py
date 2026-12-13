@@ -21,7 +21,8 @@ class TestSymbolExpansionBounds:
     def test_self_reference_left_as_written(self):
         scope = SymbolScope(set_symbols={"A": "&A&A&A&A&A&A"})
         # The unresolved trailing ``&A`` gets its delimiting period, as before.
-        assert substitute_symbols("X&A", scope) == "X&A&A&A&A&A&A."
+        # no delimiter after the kept reference at the end of the text
+        assert substitute_symbols("X&A", scope) == "X&A&A&A&A&A&A"
 
     def test_nested_reference_still_resolves(self):
         scope = SymbolScope(set_symbols={"HLQ": "&USER", "USER": "IBMUSER"})

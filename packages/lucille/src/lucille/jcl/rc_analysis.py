@@ -718,8 +718,8 @@ def _covers_every_rc(tests: list[tuple[int, str]]) -> bool:
 
 
 def _cond_always_bypassed(job: Job) -> list[str]:
-    """Names of the steps :func:`always_bypassed_steps` finds."""
-    return [step.name or "" for step in always_bypassed_steps(job)]
+    """Names of the steps :func:`_cond_bypassed_steps` finds."""
+    return [step.name or "" for step in _cond_bypassed_steps(job)]
 
 
 def _cond_bypasses_for_preds(
@@ -741,6 +741,32 @@ def _cond_bypasses_for_preds(
 
 
 def always_bypassed_steps(job: Job) -> list[Step]:
+    """Steps no return code runs: those whose ``COND=`` (with the JOB
+    statement's) bypasses them every time (:func:`_cond_bypassed_steps`),
+    and those in an ``IF`` branch :func:`compute_feasible_paths` finds
+    never taken (the ``ELSE`` of ``IF RC >= 0``, ``IF RC > 4095``).
+    A branch step is matched by its name, so a name two steps share is not
+    judged."""
+    bypassed = _cond_bypassed_steps(job)
+    if not any(isinstance(item, ConditionalBlock) for item in job.steps):
+        return bypassed
+    steps = list(iter_execution_steps(job.steps))
+    counts: dict[str, int] = {}
+    for step in steps:
+        name = (step.name or "").upper()
+        counts[name] = counts.get(name, 0) + 1
+    report = compute_feasible_paths(job)
+    never = {n.upper() for n in (*report.unreachable_steps, *report.always_skipped)}
+    known = {id(step) for step in bypassed}
+    for step in steps:
+        name = (step.name or "").upper()
+        if name and name in never and counts[name] == 1 and id(step) not in known:
+            bypassed.append(step)
+    order = {id(step): i for i, step in enumerate(steps)}
+    return sorted(bypassed, key=lambda step: order.get(id(step), 0))
+
+
+def _cond_bypassed_steps(job: Job) -> list[Step]:
     """Steps whose ``COND=`` (with the JOB statement's) bypasses them every time.
 
     z/OS bypasses a step when any of its tests ``code op RC`` is true for a
