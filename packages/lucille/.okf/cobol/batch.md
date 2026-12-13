@@ -487,14 +487,20 @@ Second 2026-12-09 install/CLI bug hunt: a file's facts-cache stamp is `(content 
 mtime per process), not `(mtime_ns, size)`: a `touch` or `git checkout` keeps every stored
 result. Directories keep their listing stamp. `stamp_holds` compares a stored stamp.
 
-A listing stamp also records where each symbolic link in the folder points
-(a link re-pointed in place changes it). `stamp(path, hidden=True)` counts
+A listing stamp also records each entry's kind (`/` for a folder), where
+each symbolic link points, and the role of a `.cbl`/`.cob`/`.cobol` or
+suffix-less file (`_entry_key`, `_role`: a raw PROGRAM-ID, and
+`path_resolver.is_program_source` for a suffixed one, read once per
+`(mtime, size, inode)`), as the file system's bytes (`os.fsencode`, so a
+name that is not UTF-8 counts). A link re-pointed, a file turned into a
+folder, or a copybook replaced by a program under the same name changes it;
+a program replaced by an edited program does not. `stamp(path, hidden=True)` counts
 hidden entries too (not the cache's `.lucille-*.tmp`): `lucille.workspace`
 stamps every directory that way, because a hidden `.X.cbl` is a program
 there. 2026-12-13: the workspace stamped directories by `(mtime_ns, size)`
 until then, so a program replaced under its own name (`sed -i`, an editor's
 atomic save) in a folder that also holds copybooks made every program's
-change-scope facts stale (h5000: 272 s re-scan, now 49 s; in place 47 s).
+change-scope facts stale (h5000: 272 s re-scan, now 47 s; in place 45 s).
 
 CodeRabbit on PR 142 (2026-12-09): `_facts_cache.stamp` never opens a path that is no regular file or directory (a FIFO would block); such a path gets a fresh stamp each time, so no stored stamp holds.
 

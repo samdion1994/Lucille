@@ -178,3 +178,89 @@ def test_a_new_store_reads_only_the_replaced_program(
     parses = _parses(workspace, monkeypatch)
     store.facts()
     assert parses == ["PAYB.cbl"]
+
+
+RECORD_AS_CBL = "       01  X-REC.\n           05  X-A  PIC X(4).\n"
+
+
+def test_folder_stamp_moves_when_a_file_becomes_a_folder(shop: Path) -> None:
+    # Same names, other kind: a new folder may hold programs (tree_stamps).
+    src = shop / "src"
+    (src / "lib").write_text("x")
+    before = _stamp(str(src))
+    (src / "lib").unlink()
+    (src / "lib").mkdir()
+    (src / "lib" / "NEW.cbl").write_text(_program("NEW"))
+    _bump_mtime(src)
+    assert _stamp(str(src)) != before
+
+
+@pytest.mark.parametrize("name", ["MEMBER", "X.cbl"])
+def test_folder_stamp_moves_when_a_member_becomes_a_program(
+    shop: Path, name: str
+) -> None:
+    # A suffix-less member or a .cbl copybook is a program only once it
+    # names a PROGRAM-ID: discovery and COPY resolution read its content.
+    src = shop / "src"
+    (src / name).write_text(RECORD_AS_CBL)
+    before = _stamp(str(src))
+    before_copy = facts_stamp(str(src))
+    _replace(src / name, _program("MEMBER"))
+    _bump_mtime(src)
+    assert _stamp(str(src)) != before
+    assert facts_stamp(str(src)) != before_copy
+
+
+def test_folder_stamp_holds_when_a_program_stays_a_program(shop: Path) -> None:
+    src = shop / "src"
+    (src / "MEMBER").write_text(_program("MEMBER"))
+    before = _stamp(str(src))
+    _replace(src / "MEMBER", _program("MEMBER") + "      * edited\n")
+    _bump_mtime(src)
+    assert _stamp(str(src)) == before
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="any bytes in a name: Linux")
+def test_folder_stamp_takes_names_and_links_that_are_not_utf8(shop: Path) -> None:
+    src = os.fsencode(str(shop / "src"))
+    open(os.path.join(src, b"BAD\xff.cpy"), "w").close()
+    os.symlink(b"target\xff", os.path.join(src, b"LINK.cpy"))
+    stamp = _stamp(str(shop / "src"))
+    assert stamp is not None
+    assert facts_stamp(str(shop / "src")) is not None
+
+
+def test_tree_stamps_move_when_a_rejected_member_becomes_a_program(
+    shop: Path,
+) -> None:
+    src = shop / "src"
+    (src / "MEMBER").write_text(RECORD_AS_CBL)
+    workspace, _store_ = _store(shop, shop.parent / "facts")
+    assert src / "MEMBER" not in workspace.program_files()
+    held = workspace.tree_stamps()
+    _replace(src / "MEMBER", _program("MEMBER"))
+    _bump_mtime(src)
+    assert any(_stamp(path) != stamp for path, stamp in held.items())
+    assert (src / "MEMBER").resolve() in workspace.program_files()
+
+
+def test_parse_goes_stale_when_a_skipped_cbl_namesake_becomes_a_copybook(
+    tmp_path: Path,
+) -> None:
+    # COPY XREC skips first/XREC.cbl while it is a program and takes
+    # second/XREC.cpy; once first/XREC.cbl is a record it may win.
+    shop = tmp_path / "shop"
+    for folder in ("src", "first", "second"):
+        (shop / folder).mkdir(parents=True)
+    (shop / "src" / "MAIN.cbl").write_text(_program("MAIN").replace("PAYREC", "XREC"))
+    (shop / "first" / "XREC.cbl").write_text(_program("XREC"))
+    (shop / "second" / "XREC.cpy").write_text(PAYREC)
+    workspace = Workspace(
+        shop,
+        ProjectConfig(copybook_path=(str(shop / "first"), str(shop / "second"))),
+    )
+    parsed = workspace.cached_or_parse(shop / "src" / "MAIN.cbl")
+    assert all(_stamp(name) == held for name, held in parsed.stamps.items())
+    _replace(shop / "first" / "XREC.cbl", PAYREC)
+    _bump_mtime(shop / "first")
+    assert any(_stamp(name) != held for name, held in parsed.stamps.items())

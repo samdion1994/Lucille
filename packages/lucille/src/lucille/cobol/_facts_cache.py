@@ -109,33 +109,85 @@ def _counted(name: str, hidden: bool) -> bool:
     return True
 
 
+#: Suffixes of the entries whose content decides what they are: a
+#: ``.cbl`` / ``.cob`` / ``.cobol`` file with a PROGRAM-ID is a program and
+#: never a COPY member (``path_resolver.is_program_source``), and a member
+#: saved with no suffix is a program to ``lucille.workspace`` when it names
+#: one. A listing stamp records that role, so a copybook replaced by a
+#: program under the same name (or the other way round) changes it.
+_ROLE_SUFFIXES = frozenset({"", ".cbl", ".cob", ".cobol"})
+_PROGRAM_ID_BYTES = re.compile(rb"\bPROGRAM-ID\b", re.IGNORECASE)
+#: Each role by ``(path, mtime_ns, size, inode)``.
+_ROLES: dict[tuple[str, int, int, int], str] = {}
+
+
+def _role(path: str, suffix: str) -> str:
+    """What the regular file *path* is to discovery and COPY resolution:
+    ``"r"`` with a raw PROGRAM-ID in its first 64 KiB (the workspace's
+    sniff), ``"p"`` when the resolver takes it for a program, ``"-"`` for
+    neither; read once per ``(mtime, size, inode)``."""
+    try:
+        info = os.stat(path)
+        key = (path, info.st_mtime_ns, info.st_size, info.st_ino)
+        if key in _ROLES:
+            return _ROLES[key]
+        with open(path, "rb") as handle:
+            head = handle.read(65536)
+    except OSError:
+        return "?"
+    role = "r" if _PROGRAM_ID_BYTES.search(head) else ""
+    if suffix:
+        from .preprocess.path_resolver import is_program_source
+
+        role += "p" if is_program_source(path) else ""
+    role = role or "-"
+    if len(_ROLES) > 200_000:
+        _ROLES.clear()
+    _ROLES[key] = role
+    return role
+
+
+def _entry_key(entry: os.DirEntry[str]) -> bytes:
+    """One entry of a listing stamp: its name (as the file system's bytes,
+    so a name that is not UTF-8 counts too), ``/`` for a directory, where a
+    symbolic link points, and the role of a file whose content decides
+    whether it is a program (:data:`_ROLE_SUFFIXES`)."""
+    key = os.fsencode(entry.name)
+    if entry.is_symlink():
+        key += b"\0->" + os.fsencode(os.readlink(entry.path))
+    if entry.is_dir():
+        return key + b"\0/"
+    suffix = os.path.splitext(entry.name)[1].lower()
+    if suffix in _ROLE_SUFFIXES and entry.is_file():
+        key += b"\0" + _role(entry.path, suffix).encode("ascii")
+    return key
+
+
 def _listing_stamp(
     path: str, mtime_ns: int | None = None, *, hidden: bool = False
 ) -> Stamp:
     """A directory's stamp: a digest of the names in it that could be a
     COPY member (hidden entries, unless *hidden*, and
-    :data:`_GENERATED_ENTRY` left out), with where each symbolic link
-    points, and how many there are. A member added, removed, renamed or
-    re-pointed changes it; a database written beside the members does not,
-    and neither does a file replaced under its own name (an editor's or
-    ``sed -i``'s atomic save), which moves the directory's mtime alone: that
-    file's own stamp says whether its content changed."""
+    :data:`_GENERATED_ENTRY` left out), with each one's kind, where each
+    symbolic link points and whether a ``.cbl`` or suffix-less member is a
+    program (:func:`_entry_key`), and how many there are. A member added,
+    removed, renamed, re-pointed, turned into a folder or into a program
+    changes it; a database written beside the members does not, and neither
+    does a file replaced under its own name (an editor's or ``sed -i``'s
+    atomic save) that stays what it was, which moves the directory's mtime
+    alone: that file's own stamp says whether its content changed."""
     if mtime_ns is not None and (path, mtime_ns, hidden) in _LISTINGS:
         return _LISTINGS[(path, mtime_ns, hidden)]
     try:
-        names = []
-        for entry in os.scandir(path):
-            if not _counted(entry.name, hidden):
-                continue
-            name = entry.name
-            if entry.is_symlink():
-                name += "\0->" + os.readlink(entry.path)
-            names.append(name)
+        keys = sorted(
+            _entry_key(entry)
+            for entry in os.scandir(path)
+            if _counted(entry.name, hidden)
+        )
     except OSError:
         return None
-    names.sort()
-    digest = hashlib.sha256("\0".join(names).encode("utf-8")).digest()
-    result: Stamp = (int.from_bytes(digest[:7], "big"), len(names))
+    digest = hashlib.sha256(b"\0\0".join(keys)).digest()
+    result: Stamp = (int.from_bytes(digest[:7], "big"), len(keys))
     if mtime_ns is not None:
         if len(_LISTINGS) > 4096:
             _LISTINGS.clear()

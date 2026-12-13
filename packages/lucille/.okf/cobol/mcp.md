@@ -424,9 +424,11 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   drops them all. `tree_stamps()` stamps every directory under the root, so
   an added or removed program is noticed without re-reading every file.
   `_stamp` stamps a directory by its listing (`facts_stamp(path,
-  hidden=True)`: the names in it, hidden ones too, and where each link
-  points), not its mtime, so a file replaced under its own name stales only
-  its own stamp, not every program that stamped its folder.
+  hidden=True)`: the names in it, hidden ones too, each one's kind, where
+  each link points and whether a `.cbl` or suffix-less member is a
+  program), not its mtime, so a file replaced under its own name stales only
+  its own stamp, not every program that stamped its folder; a member that
+  becomes a program (or a folder) still changes it.
 - **stdout.** Over stdio stdout is the protocol; tools run library code
   under `stdout_to_stderr()`, and the server logs at WARNING.
 - **End of input.** `run_stdio` serves through `_serve_stdio`, not
