@@ -98,3 +98,44 @@ def test_phones_differing_only_in_a_country_code_get_two_stand_ins() -> None:
     first = mask_value(spec, "12125551234", PiiCategory.PHONE)
     second = mask_value(spec, "22125551234", PiiCategory.PHONE)
     assert first != second and len(first) == 11 and first.isdigit()
+
+
+def test_check_edits_keeps_a_quoted_comment_opener(tmp_path: Path) -> None:
+    """``'/*'`` in a string opens no comment, so the procedure after it is
+    still found (CodeRabbit on PR 152)."""
+    (tmp_path / "PAY.pli").write_text(
+        " %DCL MARK CHARACTER; %MARK = '/*';\n PAY: PROC OPTIONS(MAIN);\n END;\n"
+    )
+    assert _other_language_programs(str(tmp_path)) == {"PAY"}
+
+
+def test_a_phone_in_a_numeric_and_a_text_field_gets_one_stand_in() -> None:
+    """Leading zeros are padding: 012125551234 in an X(12) and 12125551234
+    in a 9(12) mask to the same digits (CodeRabbit on PR 152)."""
+    from lucille.cobol.generators.data.masking import mask_value
+    from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+
+    def spec(category: FieldCategory, digits: int) -> FieldSpec:
+        return FieldSpec(
+            name="WS-PHONE",
+            path=("REC", "WS-PHONE"),
+            column="WS-PHONE",
+            level=5,
+            picture=None,
+            usage="DISPLAY",
+            category=category,
+            size=12,
+            integer_digits=digits,
+            decimal_digits=0,
+            is_signed=False,
+            is_filler=False,
+        )
+
+    text = mask_value(
+        spec(FieldCategory.ALPHANUMERIC, 0), "012125551234", PiiCategory.PHONE
+    )
+    number = mask_value(
+        spec(FieldCategory.NUMERIC, 12), "12125551234", PiiCategory.PHONE
+    )
+    assert text is not None and number is not None
+    assert text.lstrip("0") == number.lstrip("0")

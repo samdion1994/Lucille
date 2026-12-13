@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import shlex
@@ -258,8 +259,14 @@ class Checkout:
     read_datasets: set[str] = field(default_factory=set)
     #: JCL symbol -> the values SET statements and EXEC overrides give it.
     symbols: dict[str, set[str]] = field(default_factory=dict)
-    #: JCL symbol -> its PROC defaults: in force only where no job sets it.
+    #: JCL symbol -> its PROC defaults: in force where a job runs the PROC
+    #: without setting it.
     proc_defaults: dict[str, set[str]] = field(default_factory=dict)
+    #: JCL symbol -> the PROCs giving it a default ("" for a PROC with no
+    #: name on its statement).
+    default_procs: dict[str, set[str]] = field(default_factory=dict)
+    #: PROC name -> the symbols each EXEC of it sets, one set per EXEC.
+    proc_calls: dict[str, list[set[str]]] = field(default_factory=dict)
     #: Copybook member name -> its path.
     copybooks: dict[str, str] = field(default_factory=dict)
     #: Dot-joined names a program's code spells: its qualified DB2 tables
@@ -307,21 +314,53 @@ class Checkout:
         """Note the symbol values a PROC (its defaults), a SET or an EXEC
         of a PROC (its overrides, ``//S EXEC MYPROC,HLQ=PROD``) gives."""
         found = _SYMBOL_STATEMENT.match(statement)
-        into = self.symbols
-        if found and found.group(1).upper() == "PROC":
-            into = self.proc_defaults
-        elif found is None:
-            found = _EXEC_PROC.match(statement)
+        if found is None:
+            self._note_call(statement)
+            return
+        is_proc = found.group(1).upper() == "PROC"
+        into = self.proc_defaults if is_proc else self.symbols
+        label = (
+            statement[2:].split(None, 1)[0].upper() if statement[2:3].strip() else ""
+        )
+        for name, value in _SYMBOL_VALUE.findall(found.group(2)):
+            into.setdefault(name.upper(), set()).add(value.strip("'").upper())
+            if is_proc:
+                self.default_procs.setdefault(name.upper(), set()).add(label)
+
+    def _note_call(self, statement: str) -> None:
+        """Note an EXEC of a PROC: the symbols it sets (its overrides)."""
+        found = _EXEC_PROC.match(statement)
         if found is None:
             return
-        for name, value in _SYMBOL_VALUE.findall(found.group(2)):
+        sets: set[str] = set()
+        for name, value in _SYMBOL_VALUE.findall(found.group(2) or ""):
             if name.upper() not in _EXEC_KEYWORDS:
-                into.setdefault(name.upper(), set()).add(value.strip("'").upper())
+                self.symbols.setdefault(name.upper(), set()).add(
+                    value.strip("'").upper()
+                )
+                sets.add(name.upper())
+        self.proc_calls.setdefault(found.group(1).upper(), []).append(sets)
+
+    def _default_in_force(self, symbol: str) -> bool:
+        """Whether a PROC default of *symbol* may be what a run uses: some
+        EXEC of a PROC giving it leaves it unset, or no EXEC of that PROC
+        (or of a PROC with no name) was seen."""
+        for proc in self.default_procs.get(symbol, {""}):
+            calls = self.proc_calls.get(proc) if proc else None
+            if not calls or any(symbol not in sets for sets in calls):
+                return True
+        return False
 
     def symbol_values(self) -> dict[str, set[str]]:
         """Symbol -> the values a dataset name may take: those jobs give it
-        (SET, EXEC overrides), else its PROC defaults."""
-        return {**self.proc_defaults, **self.symbols}
+        (SET, EXEC overrides), and its PROC defaults where a job may run
+        the PROC without setting it (one job overriding ``HLQ`` and another
+        leaving it at ``TEST`` give both)."""
+        values = {name: set(found) for name, found in self.symbols.items()}
+        for name, defaults in self.proc_defaults.items():
+            if name not in values or self._default_in_force(name):
+                values.setdefault(name, set()).update(defaults)
+        return values
 
     def _declare(self, text: str) -> None:
         """Note the data item that code line *text* declares, if any."""
@@ -783,7 +822,11 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
     if not found and not names and _DATA_VERB.search(question):
         # job and CSD datasets only: a bare SQL table name stays ambiguous
         values = checkout.symbol_values()
-        jobs = {_resolved(d.split("(")[0], values) for d in checkout.datasets}
+        jobs = {
+            name
+            for d in checkout.datasets
+            for name in _expansions(d.split("(")[0], values)
+        }
         found += _qualifier_datasets(question, jobs | checkout.csd_datasets())
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
@@ -798,7 +841,7 @@ _VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
 _SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(PROC|SET)\s+(.*)$", re.I | re.S)
 #: An EXEC of a PROC: its ``SYM=value`` operands override the defaults.
 _EXEC_PROC = re.compile(
-    r"^//\S*\s+(EXEC)\s+(?!PGM=)(?:PROC=)?[A-Z@#$][A-Z0-9@#$]*\s*,(.*)$",
+    r"^//\S*\s+EXEC\s+(?!PGM=)(?:PROC=)?([A-Z@#$][A-Z0-9@#$]*)\s*(?:,(.*))?$",
     re.I | re.S,
 )
 #: EXEC keywords (``COND.S1=`` too, the dot keeps ``S1`` out): no symbols.
@@ -823,6 +866,31 @@ def _resolved(name: str, symbols: dict[str, set[str]]) -> str:
         return next(iter(found)) if len(found) == 1 else match.group(0)
 
     return _SYMBOL_USE.sub(value, name)
+
+
+def _expansions(name: str, symbols: dict[str, set[str]]) -> set[str]:
+    """Each name *name* may stand for: every ``&SYM.`` replaced by each
+    value *symbols* gives it (``&HLQ..ACCTDATA`` with ``HLQ`` ``TEST`` in
+    one job and ``PROD`` in another is both). Past 16 names, or with a
+    symbol of no value, the symbol stays as written."""
+    import itertools
+
+    used = list(dict.fromkeys(m.upper() for m in _SYMBOL_USE.findall(name)))
+    choices = [sorted(symbols.get(u, ())) or [""] for u in used]
+    if not used or math.prod(len(c) for c in choices) > _MAX_EXPANSIONS:
+        return {_resolved(name, symbols)}
+    out = set()
+    for picked in itertools.product(*choices):
+        one = dict(zip(used, picked, strict=True))
+
+        def value(match: re.Match[str], one: dict[str, str] = one) -> str:
+            return one.get(match.group(1).upper()) or match.group(0)
+
+        out.add(_SYMBOL_USE.sub(value, name))
+    return out
+
+
+_MAX_EXPANSIONS = 16
 
 
 #: A word that may be one qualifier of a dataset name: in capitals, 4 to 8.

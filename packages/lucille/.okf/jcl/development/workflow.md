@@ -217,3 +217,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the f
 2026-12-13 (PR 152 review, third round): `tests/jcl/test_bug_hunt_1212.py` adds EXCLUDE vs generic INCLUDE, RENAMEU with excludes, a backtracking guard, quoted shell separators, DUMMY/unread STDPARM, empty SYSIN member, generation-keyed and command-only internal steps.
 
 2026-12-13 (PR 152 review, fourth round): `test_bug_hunt_1212` covers a ctl folder linked outside the checkout.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers two scratch lifetimes side by side, a PATH SYSIN and `cp` with redirections.

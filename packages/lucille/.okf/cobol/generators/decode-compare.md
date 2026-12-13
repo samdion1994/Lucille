@@ -435,3 +435,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): Kept undecodable bytes go to the as-r
 2026-12-13 (PR 152 review): the convert caveat for LOW-VALUES counts a NUL anywhere in the trailing padding the decoder strips (`A`, NUL, space), not only a last NUL byte. A refused CSV row fails the convert without --strict too, and defaults past an ODO counter are not reported.
 
 2026-12-13 (PR 152 review, fourth round): Phone stand-ins keep the source's digit count (at least 10, capped by the field); dashes only for 10 digits, so a country code is not cut.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): A phone's leading zeros are padding: the stand-in width counts significant digits, so one number in an X and a 9 field gets one stand-in.

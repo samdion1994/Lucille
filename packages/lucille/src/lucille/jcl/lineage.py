@@ -811,7 +811,8 @@ def _internal_steps(
     position -> path)."""
     inside = {events[i].step_index for i in scratch if events[i].step_index >= 0}
     outside = {evt.step_index for i, evt in enumerate(events) if i not in scratch}
-    for first, last in _runs(sorted(scratch)):
+    creates = {i for i in scratch if events[i].disp_status == "NEW"}
+    for first, last in _runs(sorted(scratch), creates):
         start, end = events[first].step_index, events[last].step_index
         if start < 0 or end <= start:
             continue
@@ -824,11 +825,13 @@ def _internal_steps(
     return inside - outside
 
 
-def _runs(indices: list[int]) -> list[tuple[int, int]]:
-    """``(first, last)`` of each run of consecutive *indices* (sorted)."""
+def _runs(indices: list[int], starts: set[int]) -> list[tuple[int, int]]:
+    """``(first, last)`` of each run of consecutive *indices* (sorted); an
+    index in *starts* (a step creating the dataset again) begins a new
+    run: two lifetimes side by side are not one."""
     runs: list[tuple[int, int]] = []
     for index in indices:
-        if runs and runs[-1][1] == index - 1:
+        if runs and runs[-1][1] == index - 1 and index not in starts:
             runs[-1] = (runs[-1][0], index)
         else:
             runs.append((index, index))

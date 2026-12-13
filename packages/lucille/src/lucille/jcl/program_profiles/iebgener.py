@@ -205,6 +205,17 @@ class IEBCOPYProfile(ProgramProfile):
         )
         if copies:
             return _iebcopy_analysis(step, copies)
+        from ..utility_outputs import _sysin_known
+
+        if not _sysin_known(step):
+            # the control statements are in a member or file not read: what
+            # it copies is unknown, not the SYSUT1 -> SYSUT2 default
+            return ProgramAnalysis(
+                program="IEBCOPY",
+                step_name=step.name or "",
+                summary="IEBCOPY: control statements not read",
+                notes=["SYSIN is not in-stream and its text was not read"],
+            )
         # No control statements: IEBCOPY copies SYSUT1 to SYSUT2.
         return _copy_utility_analysis(step, "IEBCOPY")
 

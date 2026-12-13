@@ -404,8 +404,9 @@ class _Preprocessor:
         for name in (n.strip().upper() for n in names.split(",")):
             if not self.certain:
                 # in a branch that may not run: whether the name is replaced
-                # from here is unknown, so it is not replaced
-                self.values.pop(name, None)
+                # from here is unknown, so it is not replaced, even after a
+                # later assignment, until an %ACTIVATE that surely runs
+                self.inactive.add(name)
             elif verb.upper().startswith("DEACT"):
                 self.inactive.add(name)
             else:

@@ -1398,3 +1398,5 @@ CodeRabbit on PR 140, third review (2026-12-09): Lint marks copybook discovery a
 2026-12-13 (PR 152 review): `check edits` registers a `.pli`/`.pl1` member as a program only when it holds a `NAME: PROC` statement and an assembler member only when it is no `MACRO` definition (`_is_program`). `parse` keeps the flags the user typed in `args._provided_dests`, so change-scope tells a typed `--proc-path` from lucille.toml's even when both name one folder.
 
 2026-12-13 (PR 152 review, third round): `check edits`' `_is_program` strips PL/I comments before `NAME: PROC` (`PAY: /* entry */ PROC`) and reads assembler lines with `split_source_lines` (a form feed is no line break).
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `check edits` strips PL/I comments with strings kept (`'/*'` in a string opens no comment).

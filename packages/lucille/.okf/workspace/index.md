@@ -548,3 +548,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x
 2026-12-13 (PR 152 review, fourth round): `lu docs FOLDER` refuses a default output that resolves outside the folder (a linked `.lucille/docs`); an explicit `--out` is followed. The ask hook keeps a dataset whose qualifier word is in the question (`_QUALIFIER_WORD`).
 
 2026-12-13 (PR 152 review, fifth round): With the default output, `lu docs` also refuses when a page, the root pages or the `programs`/`jobs` folders under it are links leading out (`leading_out`).
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `lu ask`: a PROC default counts where some EXEC of that PROC leaves the symbol unset (`default_procs`, `proc_calls`), so one job at HLQ=TEST and one at HLQ=PROD give both names (`_expansions`, up to 16). `lu docs FOLDER` refuses a default database that is a link out of the folder.

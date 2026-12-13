@@ -402,7 +402,7 @@ def uss_copy_uses(step: Step) -> list[Use]:
             words = words[1:]
         if not words or words[0] != "cp":
             continue
-        operands = [w for w in words[1:] if not w.startswith("-")]
+        operands = [w for w in _without_redirections(words[1:]) if w[:1] != "-"]
         if len(operands) != 2:
             continue
         source, target = _uss_dataset(operands[0]), _uss_dataset(operands[1])
@@ -411,6 +411,28 @@ def uss_copy_uses(step: Step) -> list[Use]:
         if target:
             uses.append(("write", target, "SYSIN", "USS cp"))
     return uses
+
+
+#: A shell redirection word: ``>``, ``>>``, ``<``, ``2>``, ``2>&1``, with
+#: its target in the same word or the next one.
+_RE_REDIRECTION = re.compile(r"^\d*(?:>>?|<)(&\d+|.*)$")
+
+
+def _without_redirections(words: list[str]) -> list[str]:
+    """*words* without the shell redirections and their targets
+    (``cp a b > /u/log`` copies two operands, not four)."""
+    kept: list[str] = []
+    skip = False
+    for word in words:
+        if skip:
+            skip = False
+            continue
+        found = _RE_REDIRECTION.match(word)
+        if found is None:
+            kept.append(word)
+        elif not found.group(1):
+            skip = True  # the target is the next word
+    return kept
 
 
 def _shell_commands(text: str) -> list[list[str]]:

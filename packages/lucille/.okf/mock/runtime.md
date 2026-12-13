@@ -1434,3 +1434,5 @@ CodeRabbit on PR 142 (2026-12-09): USE REAL SQL LIKE is matched by a linear wild
 2026-12-13 (PR 152 review, third round): `SqlExecResult.sqlstate`: a binary-integer limit failure (-302 from a host variable) reports 22003, a string 22001 (`_limit_sqlstate`). DL/I character compares tie-break on raw bytes (`A` is not `\\xC1`). VSAM unload sorts by `_order_key`, as a browse does.
 
 2026-12-13 (PR 152 review, fourth round): Seed errors name the SQLCODE and the column, never the row values. AVG of an integer column is resolved through FROM/JOIN aliases (`_from_tables`). VSAM staging, generic START keys and start positions all compare with `_order_key`.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): AVG integer types are keyed by SQLite table name only (S1.T and S2.T stay apart). DL/I insertion orders character keys by `(ebcdic_order, raw)`, as qualifications compare.

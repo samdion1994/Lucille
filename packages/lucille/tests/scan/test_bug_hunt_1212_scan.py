@@ -484,3 +484,18 @@ def test_same_name_programs_are_joined_through_one_copy() -> None:
         " SELECT COUNT(*) FROM r"
     ).fetchone()[0]
     assert reached == 200
+
+
+def test_an_unsure_deactivation_outlives_a_later_assignment() -> None:
+    """``%IF N > 0 %THEN %DEACTIVATE X;`` then ``%X = 'NEW';``: whether X
+    is replaced stays unknown (CodeRabbit on PR 152)."""
+    out = apply_preprocessor(
+        "%DCL X CHAR;\n%X = 'OLD';\n%IF N > 0 %THEN %DEACTIVATE X;\n"
+        "%X = 'NEW';\nCALL X;\n"
+    )
+    assert "CALL X;" in out
+    sure = apply_preprocessor(
+        "%DCL X CHAR;\n%IF N > 0 %THEN %DEACTIVATE X;\n%ACTIVATE X;\n"
+        "%X = 'NEW';\nCALL X;\n"
+    )
+    assert "CALL NEW;" in sure

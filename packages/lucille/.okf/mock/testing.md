@@ -844,3 +844,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): test_bug_hunt_1207 finds the request 
 2026-12-13 (PR 152 review, third round): `tests/mock/unit/test_bug_hunt_1212.py` adds SQLSTATE 22003/22001 through the broker, DL/I raw identity and AIX unload order.
 
 2026-12-13 (PR 152 review, fourth round): `test_bug_hunt_1212` covers raw generic prefixes, AIX staging order, JSON null/object seeds, value-free seed errors and AVG through aliases.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers AVG across two schemas and DL/I siblings tied in EBCDIC order.

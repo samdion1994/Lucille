@@ -895,3 +895,5 @@ CodeRabbit on PR 144 (2026-12-10): `runner.EXTRACT_VERSION` bumped to `22` so in
 2026-12-13 (PR 152 review, fourth round): `_holds_scanned_files` wants most sampled files (up to 50) to be in the folder (content not compared: copies get edited); a copied checkout's database that cannot be scanned again is refused by `_refresh` (map and metrics), not read as the original's. `_repoint_links` repeats until a chain of links settles (`gone_from` per source).
 
 2026-12-13 (PR 152 review, fifth round): `_walked_edges` joins same-name programs through the lowest id both ways (edges linear in the copies). `_distinct_alternates` handles a group alternate key (`Table.fields_in`): the pair is made unique by varying its last unlinked field.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212_scan` covers an unsure deactivation outliving a later assignment.

@@ -368,3 +368,60 @@ def test_a_ctl_folder_linked_outside_is_no_control_root(tmp_path: Path) -> None:
     stream = _stream(tmp_path / "repo", {}, "**/*.jcl")
     sysin = stream.jobs["jcl/J.jcl"].steps[0].get_dd("SYSIN")
     assert sysin.inline_data is None
+
+
+def test_a_path_sysin_is_unknown_not_empty() -> None:
+    """A SYSIN read from a z/OS UNIX file holds statements that were not
+    read: IEBCOPY's SYSUT2 default is not assumed (CodeRabbit on PR 152)."""
+    from lucille.jcl.program_profiles import get_profile
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    job = parse_jcl(
+        "//J JOB (A),'J'\n//S EXEC PGM=IEBCOPY\n//SYSUT1 DD DSN=P.A,DISP=SHR\n"
+        "//SYSUT2 DD DSN=P.B,DISP=OLD\n//SYSIN DD PATH='/u/cards',PATHOPTS=ORDONLY\n"
+    )
+    step = job.steps[0]
+    assert "SYSUT2" not in utility_output_dds(step)
+    analysis = get_profile("IEBCOPY").analyze(step)
+    assert not analysis.dataset_events
+    empty = parse_jcl(
+        "//J JOB (A),'J'\n//S EXEC PGM=IEBCOPY\n//SYSUT1 DD DSN=P.A,DISP=SHR\n"
+        "//SYSUT2 DD DSN=P.B,DISP=OLD\n//SYSIN DD *\n/*\n"
+    )
+    assert "SYSUT2" in utility_output_dds(empty.steps[0])
+
+
+def test_two_scratch_lifetimes_side_by_side_are_not_one(tmp_path: Path) -> None:
+    """A scratch W.X in THEN, then a DEFINE of W.X, and another scratch W.X
+    in ELSE: the DEFINE is a lasting write (CodeRabbit on PR 152)."""
+    stream = _stream(
+        tmp_path,
+        {
+            "A.jcl": "//A JOB (A),'A'\n//S0 EXEC PGM=IEFBR14\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//SCR1 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,DELETE),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//DEF EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n DEFINE CLUSTER (NAME(W.X) INDEXED KEYS(8 0))\n/*\n"
+            "// ELSE\n"
+            "//SCR2 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,DELETE),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// ENDIF\n",
+            "B.jcl": "//B JOB (A),'B'\n//S1 EXEC PGM=READER\n//I DD DSN=W.X,DISP=SHR\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("A.jcl", "B.jcl") in edges
+
+
+def test_a_cp_with_a_redirection_still_writes() -> None:
+    """``cp a "//'P.OUT'" > /u/log``: the redirection is no operand of cp
+    (CodeRabbit on PR 152)."""
+    for line in (
+        "SH cp /u/in \"//'P.OUT'\" > /u/log",
+        "SH cp /u/in //'P.OUT' 2>/u/err",
+    ):
+        uses = _uses(
+            f"//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n{line}\n/*\n"
+        )
+        assert ("write", "P.OUT", "SYSIN", "USS cp") in uses, line

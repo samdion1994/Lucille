@@ -202,3 +202,35 @@ def test_docs_refuses_a_page_linked_out_of_the_default_output(
     monkeypatch.chdir(tmp_path)
     assert lucille_main(["docs", str(root)]) == 2
     assert not target.exists()
+
+
+def test_a_proc_default_one_job_keeps_and_another_overrides_gives_both() -> None:
+    """One job runs MYPROC as it is (HLQ=TEST), another with HLQ=PROD: both
+    TEST.ACCTDATA and PROD.ACCTDATA are names the checkout uses
+    (CodeRabbit on PR 152)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    checkout._note_datasets("//MYPROC PROC HLQ=TEST")
+    checkout._note_datasets("//S1 EXEC MYPROC")
+    checkout._note_datasets("//S1 EXEC MYPROC,HLQ=PROD")
+    assert checkout.symbol_values() == {"HLQ": {"TEST", "PROD"}}
+    assert agent._expansions("&HLQ..ACCTDATA", checkout.symbol_values()) == {
+        "TEST.ACCTDATA",
+        "PROD.ACCTDATA",
+    }
+
+
+def test_docs_refuses_a_default_database_linked_out_of_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder's database is a link to another checkout's: it is not
+    read or scanned into (CodeRabbit on PR 152)."""
+    other = _scanned(tmp_path, "09-proc-default-dataset")
+    root = tmp_path / "mine"
+    root.mkdir()
+    (root / ".lucille").mkdir()
+    (root / ".lucille" / "lucille-connections.db").symlink_to(
+        other / ".lucille" / "lucille-connections.db"
+    )
+    monkeypatch.chdir(tmp_path)
+    assert lucille_main(["docs", str(root)]) == 2
+    assert not (root / ".lucille" / "docs").exists()

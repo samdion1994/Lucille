@@ -211,6 +211,15 @@ def main(argv: Sequence[str], prog: str = "lu docs") -> int:
         # lucille-connections.db at its top is moved in and reused); an
         # explicit --db leaves the folder's own databases alone
         default_db = workdir.default_db(args.folder)
+        if not _stays_in(default_db, Path(args.folder)):
+            # a database linked from elsewhere is another checkout's: it
+            # would be scanned into and its facts published as this one's
+            print(
+                f"{prog}: {default_db} leads out of {Path(args.folder).resolve()}: "
+                "pass --db",
+                file=sys.stderr,
+            )
+            return 2
     if args.out is None:
         base = Path(args.folder) if args.folder is not None else Path()
         args.out = str(base / DEFAULT_OUT)

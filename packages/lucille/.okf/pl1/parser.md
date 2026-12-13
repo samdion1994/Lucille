@@ -153,3 +153,5 @@ Bug hunt (2026-12-10):
 2026-12-13 (PR 152 review, third round): `_preprocess`: the skipped preprocessor procedure keeps a stack of open groups by label (`proc_groups`); a nested `NAME: PROC` pushes its label, `END NAME` closes it and what it holds; a `THEN DO` inside a string opens nothing; `NAME: PROC(...) = v` is an assignment. An `%ACTIVATE`/`%DEACTIVATE` under an unread condition makes the name unknown (no substitution).
 
 2026-12-13 (PR 152 review, fifth round): A skipped preprocessor procedure keeps each open group's labels (`proc_groups` of label sets, `_labels`), so `END LOOP;` closes `LOOP: DO` and the groups inside it.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): An `%ACTIVATE`/`%DEACTIVATE` under an unread condition makes the name inactive (not replaced) until an `%ACTIVATE` that surely runs; a later assignment does not bring it back.

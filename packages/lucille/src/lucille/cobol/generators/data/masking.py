@@ -200,8 +200,10 @@ def _keyed_stand_in(spec: FieldSpec, value: str, category: PiiCategory) -> str |
         )
     # a phone: all its digits (ten at least, the area code too; a country
     # code as well, as many as the field holds) shuffled one to one, so two
-    # numbers differing in any digit never share a stand-in
-    wanted = max(10, len(digits))
+    # numbers differing in any digit never share a stand-in. Leading zeros
+    # are padding (a 9(12) holds 012125551234 as 12125551234), so they do
+    # not widen it: the same number in an X and a 9 field gets one stand-in
+    wanted = max(10, len(digits.lstrip("0")))
     if spec.category is FieldCategory.NUMERIC:
         width = min(spec.integer_digits, wanted)
         if spec.decimal_digits or width < 7:
