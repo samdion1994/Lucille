@@ -496,3 +496,82 @@ def test_a_form_feed_does_not_split_a_comment_record() -> None:
 
     assert program_ids("      * note\f PROGRAM-ID. EXAMPLE.\n") == set()
     assert program_ids("       PROGRAM-ID. REAL.\n") == {"REAL"}
+
+
+def test_a_literal_declares_no_program_id() -> None:
+    # CodeRabbit on PR 154: `VALUE 'PROGRAM-ID. EXAMPLE'` made a copybook a
+    # program
+    from lucille.cobol.cli.commands.check import program_ids
+
+    assert program_ids("       05 X PIC X(30) VALUE 'PROGRAM-ID. EXAMPLE'.\n") == set()
+    assert program_ids('       05 X PIC X(30) VALUE "PROGRAM-ID. EXAMPLE".\n') == set()
+    assert program_ids("       PROGRAM-ID. 'REAL'.\n") == {"REAL"}
+
+
+@needs_git
+def test_a_deleted_copybook_with_a_program_id_literal_stays_a_copybook(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / "cpy" / "CPYB").write_text(
+        "       01  CPYB-REC.\n"
+        "           05 CPYB-X PIC X(30) VALUE 'PROGRAM-ID. EXAMPLE'.\n"
+    )
+    (repo / "src" / "USECPYB.cbl").write_text(
+        PROG1.replace("PROG1", "USECPYB").replace("COPY CUSTREC.", "COPY CPYB.")
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "cpyb")
+    (repo / "cpy" / "CPYB").unlink()
+    _exit_code("check", "--format", "json")
+    data = json.loads(capsys.readouterr().out)
+    checked = {p["file"] for p in data["checked"]["programs"]}
+    assert "src/USECPYB.cbl" in checked
+
+
+def test_a_job_beside_discovered_copybooks_stays_a_job(tmp_path: Path) -> None:
+    # CodeRabbit on PR 154: a .jcl in a folder a copybook was found in was
+    # filed as a copybook, so an edit to it was never checked
+    folder = tmp_path / "mixed"
+    folder.mkdir()
+    (folder / "CUSTREC").write_text("       01  CUST-REC PIC X(4).\n")
+    (folder / "JOB1.jcl").write_text("//JOB1 JOB 1\n//S1 EXEC PGM=PROG1\n")
+    layout = discover_layout(str(tmp_path))
+    assert layout.copybook_dirs == [str(folder)]
+    assert layout.kind_of(str(folder / "JOB1.jcl")) == "jcl"
+    plan = plan_check(layout, [str(folder / "JOB1.jcl")])
+    assert plan.jcl == [str(folder / "JOB1.jcl")]
+
+
+def _drop_program_id(repo: Path) -> Path:
+    (repo / "src" / "T1").write_text(SUBPGM.replace("SUBPGM", "T1"))
+    (repo / "src" / "CALLT1.cbl").write_text(
+        PROG1.replace("PROG1", "CALLT1").replace("'SUBPGM'", "'T1'")
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "t1")
+    target = repo / "src" / "T1"
+    target.write_text("      * no longer a program\n")
+    return target
+
+
+@needs_git
+def test_an_edit_that_drops_a_suffix_less_program_id_checks_callers(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # CodeRabbit on PR 154: src/T1 edited out of its PROGRAM-ID was filed as
+    # nothing, so the program calling T1 was never checked
+    _drop_program_id(repo)
+    _exit_code("check", "--format", "json")
+    data = json.loads(capsys.readouterr().out)
+    checked = {p["file"] for p in data["checked"]["programs"]}
+    assert "src/CALLT1.cbl" in checked
+
+
+@needs_git
+def test_the_hook_sees_a_suffix_less_program_lose_its_program_id(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the hook used to stay silent: nothing filed the edited src/T1
+    target = _drop_program_id(repo)
+    assert _exit_code("check", "--hook", stdin=_event(target, repo)) == 2
+    assert "src/T1" in capsys.readouterr().err

@@ -1412,3 +1412,5 @@ CodeRabbit round 4 on PR 154 (2026-12-13): `program_ids` skips comment lines (`*
 CodeRabbit round 4 on PR 154 (2026-12-13): the baseline check of `check edits` puts a deleted program back on the baseline's program list and, when the callee path was discovered, its folder back on the callee path, so the call its deletion breaks stays a new finding.
 
 CodeRabbit round 5 on PR 154 (2026-12-13): `program_ids` splits records with `split_source_lines` (a form feed inside a comment record does not start a new line).
+
+CodeRabbit round 6 on PR 154 (2026-12-13): `program_ids` ignores a `PROGRAM-ID` that starts inside a quoted literal (`VALUE 'PROGRAM-ID. X'`), while `PROGRAM-ID. 'REAL'.` still counts. With a discovered copybook path a `.jcl` job beside copybooks stays a job. An edited suffix-less member the working tree no longer files (its PROGRAM-ID gone) takes its baseline PROGRAM-IDs, so its callers are checked, and the hook runs for a suffix-less member in a program folder.

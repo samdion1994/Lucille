@@ -92,6 +92,8 @@ SKIPPED_DIRECTORIES: frozenset[str] = frozenset(
 HOOK_MARKER = "lu cobol check edits:"
 
 _PROGRAM_ID = re.compile(r"PROGRAM-ID\s*\.?\s*['\"]?([A-Za-z0-9@#$-]+)", re.IGNORECASE)
+#: A quoted literal on one line (a continued one ends at the line's end).
+_LITERAL = re.compile(r"'[^'\n]*(?:'|$)|\"[^\"\n]*(?:\"|$)", re.MULTILINE)
 
 
 class CheckError(Exception):
@@ -251,7 +253,11 @@ class Layout:
         """``program``, ``copybook``, ``jcl``, ``proc`` or None for *path*
         (absolute), whether or not it still exists."""
         suffix = Path(path).suffix.lower()
-        if suffix in JCL_EXTENSIONS and not _under(path, self.copybook_dirs):
+        if suffix in JCL_EXTENSIONS and (
+            # a discovered copybook folder holds copybooks; a job beside them
+            # stays a job
+            "copybook path" in self.discovered or not _under(path, self.copybook_dirs)
+        ):
             return (
                 "proc"
                 if _under(path, self.proc_dirs) and path not in self.jcl
@@ -383,7 +389,13 @@ def program_ids(text: str) -> set[str]:
         for line in split_source_lines(text)
         if not (len(line) > 6 and line[6] in "*/")
     )
-    return {m.group(1).upper() for m in _PROGRAM_ID.finditer(code)}
+    inside = [m.span() for m in _LITERAL.finditer(code)]
+    return {
+        m.group(1).upper()
+        for m in _PROGRAM_ID.finditer(code)
+        # `VALUE 'PROGRAM-ID. X'` in a copybook declares nothing
+        if not any(start < m.start() < end for start, end in inside)
+    }
 
 
 @dataclass
@@ -402,15 +414,16 @@ class Plan:
 def _kind_of(
     layout: Layout, path: str, old_names: dict[str, set[str]] | None
 ) -> str | None:
-    """:meth:`Layout.kind_of`, and ``program`` for a deleted suffix-less
-    member whose baseline text names a PROGRAM-ID (*old_names*), wherever
-    it was (a copybook or procedure folder too)."""
+    """:meth:`Layout.kind_of`, and ``program`` for a suffix-less member
+    whose baseline text names a PROGRAM-ID (*old_names*): a deleted one
+    wherever it was (a copybook or procedure folder too), an edited one
+    only when the working tree no longer files it (its PROGRAM-ID gone)."""
     kind = layout.kind_of(path)
     if (
         kind != "program"
         and not Path(path).suffix
         and (old_names or {}).get(path)
-        and not os.path.exists(path)
+        and (kind is None or not os.path.exists(path))
     ):
         return "program"
     return kind
@@ -614,9 +627,9 @@ def run_check(
             p
             for p in [*changed, *deleted]
             if layout.kind_of(p) == "program"
-            # a deleted suffix-less member, in any folder: its baseline text
-            # says (PROGRAM-ID)
-            or (p in deleted and not Path(p).suffix)
+            # a deleted suffix-less member, in any folder, or an edited one
+            # nothing files now: its baseline text says (PROGRAM-ID)
+            or (not Path(p).suffix and (p in deleted or layout.kind_of(p) is None))
         ]
         old = read_tree_files(
             baseline_ref,
@@ -934,7 +947,13 @@ def _run(args: argparse.Namespace, hook: bool) -> None:
         )
     files = [f for f in files if _under(f, [root])]
     deleted = [f for f in deleted if _under(f, [root])]
-    if hook and not any(layout.kind_of(f) for f in files):
+    if hook and not any(
+        layout.kind_of(f)
+        # a suffix-less program edited out of its PROGRAM-ID: the baseline
+        # still names it
+        or (not Path(f).suffix and _under(f, layout.callee_dirs))
+        for f in files
+    ):
         return  # not a COBOL / JCL file: nothing to say
 
     label = args.since or baseline
