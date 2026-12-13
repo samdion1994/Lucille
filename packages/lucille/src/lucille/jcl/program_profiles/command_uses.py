@@ -28,7 +28,14 @@ from ..utils import control_card_text
 from ._control import parse_control_statements, split_operands
 from ._invoked import _normalize_control_text, collect_control_text
 from ._launched import TSO_LAUNCHERS, USS_LAUNCHERS
-from .adrdssu import _include_names, _statements
+from .adrdssu import (
+    _RE_EXCLUDE,
+    _filter_names,
+    _include_names,
+    _mask,
+    _matches,
+    _statements,
+)
 from .base import _sysin_text
 
 if TYPE_CHECKING:
@@ -262,8 +269,30 @@ def adrdssu_uses(step: Step) -> list[Use]:
             written = [
                 n.upper() for n in _include_names(statement, keep_generic=True) or ()
             ]
-            uses += [("write", n, "SYSIN", "ADRDSSU RESTORE") for n in written]
+            label = "ADRDSSU RESTORE" + _exclude_suffix(statement)
+            uses += [("write", n, "SYSIN", label) for n in written]
     return uses
+
+
+def _exclude_suffix(statement: str) -> str:
+    """`` EXCLUDE(A,B)`` for a statement whose filter excludes names, so a
+    generic write's command keeps them (:func:`excluded_by`); else ``""``."""
+    names = [n.upper() for n in _filter_names(statement, _RE_EXCLUDE) or ()]
+    return f" EXCLUDE({','.join(names)})" if names else ""
+
+
+_RE_LABEL_EXCLUDE = re.compile(r"\bEXCLUDE\(([^)]*)\)")
+
+
+def excluded_by(command: str, name: str) -> bool:
+    """Whether a command use's ``EXCLUDE(...)`` (an ADRDSSU RESTORE of a
+    generic mask, see :func:`_exclude_suffix`) leaves the dataset *name*
+    out: lineage must not move the generic write onto it."""
+    found = _RE_LABEL_EXCLUDE.search(command)
+    if found is None:
+        return False
+    masks = [_mask(n) for n in found.group(1).split(",") if n]
+    return any(_matches(m, name.strip().upper()) for m in masks)
 
 
 def _dss_pattern(name: str) -> re.Pattern[str]:

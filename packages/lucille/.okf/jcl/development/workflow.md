@@ -211,3 +211,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the f
 2026-12-13: `tests/jcl/test_bug_hunt_1212.py` holds the PR 152 review regressions (command uses, UNCATLG, utility outputs, INTRDR parents, control members by folder).
 
 2026-12-13: `tests/jcl/test_bug_hunt_1212.py` also covers a RESTORE with a generic INCLUDE and an EXCLUDE.
+
+2026-12-13 (PR 152 review): `tests/jcl/test_bug_hunt_1212.py` checks a RESTORE exclusion through `load_job_stream(...).lineage()` (PROD.WORK written, PROD.KEEP not).

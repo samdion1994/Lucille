@@ -221,4 +221,23 @@ def test_a_restore_keeps_a_generic_include_beside_an_exclude() -> None:
         "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
         " RESTORE DATASET(INCLUDE(PROD.**) EXCLUDE(PROD.KEEP)) INDDNAME(T)\n/*\n"
     )
-    assert ("write", "PROD.**", "SYSIN", "ADRDSSU RESTORE") in uses
+    assert ("write", "PROD.**", "SYSIN", "ADRDSSU RESTORE EXCLUDE(PROD.KEEP)") in uses
+
+
+def test_a_restore_exclusion_survives_lineage_expansion(tmp_path: Path) -> None:
+    reader = "//{n} JOB (A),'{n}'\n//S EXEC PGM=READER\n//IN DD DSN={d},DISP=SHR\n"
+    stream = _stream(
+        tmp_path,
+        {
+            "REST.jcl": "//REST JOB (A),'R'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+            " RESTORE DATASET(INCLUDE(PROD.**) EXCLUDE(PROD.KEEP)) INDDNAME(T)\n/*\n",
+            "RWORK.jcl": reader.format(n="RWORK", d="PROD.WORK"),
+            "RKEEP.jcl": reader.format(n="RKEEP", d="PROD.KEEP"),
+        },
+        "*.jcl",
+    )
+    report = stream.lineage()
+    assert [u.job for u in report.datasets["PROD.WORK"].writers] == ["REST.jcl"]
+    assert report.datasets["PROD.KEEP"].writers == []
+    consumers = {d.consumer for d in report.dependencies if d.producer == "REST.jcl"}
+    assert consumers == {"RWORK.jcl"}

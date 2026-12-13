@@ -80,7 +80,7 @@ from .proc_loader import (
     InlineProcedureLoader,
     ProcedureLoader,
 )
-from .program_profiles.command_uses import command_label
+from .program_profiles.command_uses import command_label, excluded_by
 from .system_symbols import KeepSymbolProvider
 from .utils import ProcBasePath, glob_files, proc_base_paths
 
@@ -1464,7 +1464,8 @@ def _generation_uses(uses: list[DatasetUse], name: str) -> list[DatasetUse]:
 def _expand_generic_deletes(datasets: dict[str, DatasetLineage]) -> None:
     """A generic ``DELETE PROD.WORK.*`` deletes each dataset the other jobs
     name that matches it: its uses move onto those datasets (the generic
-    name stays only when it matches none). Matched only through one of a
+    name stays only when it matches none), less a dataset the use's
+    ``EXCLUDE`` leaves out. Matched only through one of a
     GDG's generations, the uses delete that generation, not the GDG, as a
     named generation's delete does."""
     for key in [k for k in datasets if generic_name_pattern(k) is not None]:
@@ -1482,12 +1483,22 @@ def _expand_generic_deletes(datasets: dict[str, DatasetLineage]) -> None:
             continue
         for other, generations in matches:
             if not generations:
-                other.writers.extend(generic.writers)
-                other.readers.extend(generic.readers)
+                other.writers.extend(_kept(generic.writers, other.dataset))
+                other.readers.extend(_kept(generic.readers, other.dataset))
             for name in generations:
-                other.writers.extend(_generation_uses(generic.writers, name))
-                other.readers.extend(_generation_uses(generic.readers, name))
+                other.writers.extend(
+                    _generation_uses(_kept(generic.writers, name), name)
+                )
+                other.readers.extend(
+                    _generation_uses(_kept(generic.readers, name), name)
+                )
         del datasets[key]
+
+
+def _kept(uses: list[DatasetUse], name: str) -> list[DatasetUse]:
+    """*uses* of a generic name that reach the dataset *name*: a RESTORE
+    ``INCLUDE(PROD.**) EXCLUDE(PROD.KEEP)`` does not write PROD.KEEP."""
+    return [u for u in uses if not excluded_by(u.command, name)]
 
 
 def build_lineage(
