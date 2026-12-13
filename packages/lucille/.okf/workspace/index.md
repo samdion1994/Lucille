@@ -552,3 +552,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `lu ask`: a PROC default counts where some EXEC of that PROC leaves the symbol unset (`default_procs`, `proc_calls`), so one job at HLQ=TEST and one at HLQ=PROD give both names (`_expansions`, up to 16). `lu docs FOLDER` refuses a default database that is a link out of the folder.
 
 - 2026-12-13 (PR 155 review): `lu ask` expands &SYM. names per run (Checkout.bindings: PROC defaults plus one EXEC's overrides), never mixing two runs; an empty value counts as known.
+
+- 2026-12-13 (PR 155 review, architecture items): `lu ask` plans no dataset name a symbol value turns into a pattern (`HLQ=*`), as dataset-users would match other datasets.

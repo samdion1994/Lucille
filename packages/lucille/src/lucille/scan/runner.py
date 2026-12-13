@@ -341,7 +341,10 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 25: 2026-12-12 bug hunt: control cards in library members, IEHPROGM /
 #: TSO / ADRDSSU / FTP / USS command datasets, INTRDR member submissions,
 #: steps an IF never runs.
-EXTRACT_VERSION = 25
+#: 26: PRs 152/155 reviews: PL/I labelled END in a skipped PROC, %ACTIVATE
+#: under an uncertain branch, cp/BPXBATCH redirections, IEBCOPY with
+#: unknown SYSIN.
+EXTRACT_VERSION = 26
 
 
 def _members_tag() -> str:

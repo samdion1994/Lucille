@@ -258,3 +258,12 @@ def test_docs_refuses_a_default_database_linked_out_of_the_folder(
     monkeypatch.chdir(tmp_path)
     assert lucille_main(["docs", str(root)]) == 2
     assert not (root / ".lucille" / "docs").exists()
+
+
+def test_a_symbol_value_that_is_a_pattern_gives_no_name() -> None:
+    """``HLQ=*`` would make ``*.ACCTDATA``, which dataset-users reads as a
+    pattern: no name is planned from it (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    checkout._note_datasets("//MYPROC PROC HLQ=TEST")
+    checkout._note_datasets("//S1 EXEC MYPROC,HLQ=*")
+    assert agent._expansions("&HLQ..ACCTDATA", checkout.bindings()) == set()

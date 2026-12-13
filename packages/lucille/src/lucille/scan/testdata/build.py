@@ -609,11 +609,27 @@ def _distinct_alternates(
             if not indices:
                 continue
             # a group key: the last field no link fills takes the new values
-            free = [i for i in indices if (dataset, *table.spans[i]) not in linked]
+            # and none in the record key: a new value there could repeat a
+            # record key, and `finish` would leave out a record a link uses
+            free = [
+                i
+                for i in indices
+                if (dataset, *table.spans[i]) not in linked
+                and not _in_record_key(table, i)
+            ]
             vary = free[-1] if free else None
             fresh = [] if vary is None else _fresh_values(table, vary, plan.root, seed)
             keys.append((indices, vary, fresh))
         _distinct_keys(table, keys, result)
+
+
+def _in_record_key(table: Table, index: int) -> bool:
+    """Whether field *index* of *table* overlaps its record key."""
+    key = table.layout.key
+    if key is None:
+        return False
+    offset, length = table.spans[index]
+    return offset < key[0] + key[1] and key[0] < offset + length
 
 
 def _distinct_keys(

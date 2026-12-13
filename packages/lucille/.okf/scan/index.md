@@ -899,3 +899,5 @@ CodeRabbit on PR 144 (2026-12-10): `runner.EXTRACT_VERSION` bumped to `22` so in
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212_scan` covers an unsure deactivation outliving a later assignment.
 
 - 2026-12-13 (PR 155 review): testdata unique alternate keys: every key repaired in passes until none changes (an overlapping key stays unique), a fresh value tried per group-key prefix.
+
+- 2026-12-13 (PR 155 review, architecture items): EXTRACT_VERSION 26 (PL/I, cp redirection and IEBCOPY extraction changed, so stored facts are read again); a unique-key repair never varies a field in the record key, so `finish` drops no record a link uses.

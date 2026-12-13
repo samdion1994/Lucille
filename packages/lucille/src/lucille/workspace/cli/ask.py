@@ -899,7 +899,9 @@ def _expansions(name: str, bindings: list[dict[str, str]]) -> set[str]:
     *bindings* (:meth:`Checkout.bindings`: the values one run uses
     together), so ``&HLQ..&ENV..X`` gives the names runs use, not every
     mix. A value may be empty (``SUFFIX=''``); a symbol a map has no value
-    for stays as written."""
+    for stays as written. A value that does not make a literal name (``*``,
+    ``%``, a quote) gives no name: ``dataset-users`` would read it as a
+    pattern and answer for other datasets."""
     if not _SYMBOL_USE.search(name):
         return {name}
     out = set()
@@ -909,8 +911,14 @@ def _expansions(name: str, bindings: list[dict[str, str]]) -> set[str]:
             symbol = match.group(1).upper()
             return one[symbol] if symbol in one else match.group(0)
 
-        out.add(_SYMBOL_USE.sub(value, name))
+        expanded = _SYMBOL_USE.sub(value, name)
+        if _LITERAL_NAME.fullmatch(expanded):
+            out.add(expanded)
     return out
+
+
+#: What a dataset name, or one still holding a ``&SYM.``, may hold.
+_LITERAL_NAME = re.compile(r"[A-Z0-9$#@&.-]+", re.IGNORECASE)
 
 
 #: A word that may be one qualifier of a dataset name: in capitals, 4 to 8.

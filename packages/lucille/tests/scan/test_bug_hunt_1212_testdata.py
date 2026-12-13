@@ -464,3 +464,23 @@ def test_repairing_one_unique_key_keeps_an_overlapping_one_unique() -> None:
     for span in ((1, 2), (2, 3)):
         keys = [tuple(r[span[0] : span[1] + 1]) for r in table.data.rows]
         assert len(keys) == len(set(keys)), (span, keys)
+
+
+def test_a_group_key_repair_never_varies_the_record_key() -> None:
+    """A unique alternate key AB, A linked, B the record key: a new B could
+    repeat a record key and `finish` would leave out a record a link uses,
+    so B is not varied and the repeat is left out (CodeRabbit on PR 155)."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Result, _distinct_alternates
+    from lucille.scan.testdata.plan import Column, Link
+
+    rows = [["a", "1"], ["a", "1"], ["b", "2"]]
+    table = _keyed_table(rows, [(0, 1), (1, 1)])
+    table.layout.key = (1, 1)
+    table.digit_fields[1] = ["1", "2", "3"]
+    plan = SimpleNamespace(unique={"T": {(0, 2)}}, root=Path("."))
+    result = Result()
+    result.links = [Link(Column("T", 0, 1), Column("L", 0, 1), "A is linked")]
+    _distinct_alternates({"T": table}, plan, 1, result)  # type: ignore[arg-type]
+    assert [r[1] for r in table.data.rows] == ["1", "2"]
