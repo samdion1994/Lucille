@@ -17,7 +17,6 @@ from dataclasses import replace
 from difflib import get_close_matches
 from pathlib import Path
 
-from lucille.core.lines import split_source_lines
 from lucille.core.paths import is_within_directory
 
 from .._source_text.normalize import (
@@ -25,6 +24,7 @@ from .._source_text.normalize import (
     CopybookSizeExceededError,
     PathTraversalError,
 )
+from .._suffixes import head_names_program_id
 from . import _fs_memo
 from .models import CopybookSearchPath
 
@@ -513,7 +513,6 @@ _PARAGRAPH_RE = re.compile(
 
 _PROGRAM_ID_RE = re.compile(r"(?<![\w-])PROGRAM-ID(?![\w-])", re.IGNORECASE)
 _PROGRAM_SUFFIXES = (".cbl", ".cob", ".cobol")
-_LITERAL_RE = re.compile(r"'[^']*'?|\"[^\"]*\"?")
 
 
 @functools.lru_cache(maxsize=4096)
@@ -523,18 +522,7 @@ def _program_source_cached(path: str, mtime_ns: int) -> bool:
             head = handle.read(65536)
     except OSError:
         return False
-    text = head.decode("latin-1")
-    # source records: a form feed does not end one (str.splitlines broke a
-    # comment record in two and read its tail as code)
-    for line in split_source_lines(text):
-        # A comment line (``*`` or ``/`` in column 7) says nothing.
-        if len(line) > 6 and line[6] in "*/":
-            continue
-        # nor does 'PROGRAM-ID' in a literal
-        code = _LITERAL_RE.sub("''", line.split("*>", 1)[0])
-        if _PROGRAM_ID_RE.search(code):
-            return True
-    return False
+    return head_names_program_id(head)
 
 
 def is_program_source(path: str) -> bool:

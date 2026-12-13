@@ -48,6 +48,8 @@ from typing import Any
 
 from lucille.core.build_fingerprint import build_fingerprint
 
+from ._suffixes import head_names_program_id
+
 #: Bumped when the entry layout changes.
 CACHE_FORMAT = 1
 
@@ -136,10 +138,8 @@ def _role(path: str, suffix: str) -> str:
     except OSError:
         return "?"
     role = "r" if _PROGRAM_ID_BYTES.search(head) else ""
-    if suffix:
-        from .preprocess.path_resolver import is_program_source
-
-        role += "p" if is_program_source(path) else ""
+    if suffix and head_names_program_id(head):
+        role += "p"  # what ``path_resolver.is_program_source`` skips
     role = role or "-"
     if len(_ROLES) > 200_000:
         _ROLES.clear()

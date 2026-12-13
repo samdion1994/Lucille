@@ -490,7 +490,8 @@ result. Directories keep their listing stamp. `stamp_holds` compares a stored st
 A listing stamp also records each entry's kind (`/` for a folder), where
 each symbolic link points, and the role of a `.cbl`/`.cob`/`.cobol` or
 suffix-less file (`_entry_key`, `_role`: a raw PROGRAM-ID, and
-`path_resolver.is_program_source` for a suffixed one, read once per
+the resolver's `_suffixes.head_names_program_id` test for a suffixed one
+(`_facts_cache` is layer 0 and cannot import `path_resolver`), read once per
 `(mtime, size, inode)`), as the file system's bytes (`os.fsencode`, so a
 name that is not UTF-8 counts). A link re-pointed, a file turned into a
 folder, or a copybook replaced by a program under the same name changes it;

@@ -11,6 +11,10 @@ outside this list as "maybe a copybook", not "not a copybook".
 
 from __future__ import annotations
 
+import re
+
+from lucille.core.lines import split_source_lines
+
 SOURCE_SUFFIXES: tuple[str, ...] = (".cbl", ".cob", ".cobol")
 COPYBOOK_SUFFIXES: tuple[str, ...] = (".cpy", ".copy")
 
@@ -30,3 +34,23 @@ def copy_member_key(name: object) -> str:
             text = text[: -len(suffix)]
             break
     return text.upper()
+
+
+_PROGRAM_ID_RE = re.compile(r"(?<![\w-])PROGRAM-ID(?![\w-])", re.IGNORECASE)
+_LITERAL_RE = re.compile(r"'[^']*'?|\"[^\"]*\"?")
+
+
+def head_names_program_id(head: bytes) -> bool:
+    """Whether *head* (the first 64 KiB of a member) names a PROGRAM-ID
+    in code: not on a comment line (``*`` or ``/`` in column 7), after
+    ``*>`` or in a literal. A member under a :data:`SOURCE_SUFFIXES` suffix
+    that does is a program, never a COPY member."""
+    # source records: a form feed does not end one (str.splitlines broke a
+    # comment record in two and read its tail as code)
+    for line in split_source_lines(head.decode("latin-1")):
+        if len(line) > 6 and line[6] in "*/":
+            continue
+        code = _LITERAL_RE.sub("''", line.split("*>", 1)[0])
+        if _PROGRAM_ID_RE.search(code):
+            return True
+    return False
