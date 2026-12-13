@@ -706,3 +706,5 @@ CodeRabbit on PR 142 (2026-12-09): A file listing kept by `_resolved_in` carries
 CodeRabbit round 3 on PR 142 (2026-12-10): A member sniffed for a PROGRAM-ID is stamped by `(mtime_ns, size)` (`_stat_stamp`), never hashed whole; a config change clears the directory listings.
 
 2026-12-10 bug hunt (`tests/mcp/test_bug_hunt_1210_mcp.py`): `_is_request` accepts an explicit `"params": null` so stdin EOF waits for its answer; `_AnsweringOutput.write` flushes before clearing `_OwedAnswers`; `_serve_stdio` detaches its temporary `TextIOWrapper`s in `finally` so GC never closes `sys.stdin.buffer` / `sys.stdout.buffer`; `_check_root` still refuses the disk root when `Path.home()` fails.
+
+2026-12-12 (bug hunt 1212): `unused_code` moves a program a CSD transaction in the checkout starts (`DEFINE TRANSACTION(T) PROGRAM(P)`) out of `uncalled_programs` into `started_by_transaction` with its transactions (COACCT01, CODATE01, COPAUA0C were listed as uncalled). The scope store writes `statements.operands` with sorted keys, so two scans of the same code store the same bytes.

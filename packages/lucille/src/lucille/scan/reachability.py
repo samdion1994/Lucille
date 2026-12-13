@@ -51,59 +51,92 @@ def has_flow_tables(con: sqlite3.Connection) -> bool:
     return _FLOW_OBJECTS <= found
 
 
+#: An ``ENTRY 'name'`` statement is a way in for a CALL, not a root: a
+#: program reached only by its own ENTRY is reached by nothing.
+_ROOT_KINDS = "kind != 'program_entry'"
+#: The connections a call tree walks (``lucille.scan.call_tree``).
+_WALKED = ("calls", "executes", "includes")
+
+
 def has_flows(con: sqlite3.Connection) -> bool:
     """Whether *con* has populated flow tables (``entry_points``,
-    ``flow_nodes`` and ``entry_point_members``) with at least one entry point.
-    Empty tables are False: a scan that found no entry point and one whose
-    flows write failed (rolled back) look the same in the database.
+    ``flow_nodes`` and ``entry_point_members``) with at least one entry point
+    other than an ENTRY statement. Empty tables are False: a scan that found
+    no entry point and one whose flows write failed (rolled back) look the
+    same in the database.
     """
     if not has_flow_tables(con):
         return False
-    return con.execute("SELECT 1 FROM entry_points LIMIT 1").fetchone() is not None
+    found = con.execute(f"SELECT 1 FROM entry_points WHERE {_ROOT_KINDS} LIMIT 1")
+    return found.fetchone() is not None
+
+
+def reached_file_ids(con: sqlite3.Connection) -> set[int]:
+    """Every file an entry point (an ENTRY statement left out) reaches: its
+    flow, walked on over the stored connections past the call trees' depth
+    limit. A program sharing its name with a reached one counts as reached:
+    which copy a step loads is not known (bug hunt 1212). The one answer
+    ``unreachable`` and the ``unused_code`` table both read."""
+    walked = ", ".join("?" for _ in _WALKED)
+    rows = con.execute(
+        "WITH RECURSIVE reached(id) AS ("
+        "  SELECT n.file_id FROM flow_nodes n"
+        "  JOIN entry_points e ON e.id = n.entry_point_id"
+        f"  WHERE n.file_id IS NOT NULL AND e.{_ROOT_KINDS}"
+        "  UNION SELECT file_id FROM entry_points"
+        f"  WHERE {_ROOT_KINDS} AND file_id IS NOT NULL"
+        "  UNION SELECT c.target_file_id FROM connections c"
+        "  JOIN reached r ON c.source_file_id = r.id"
+        f"  WHERE c.type IN ({walked}) AND c.target_file_id IS NOT NULL"
+        ") SELECT f.id FROM files f WHERE f.id IN (SELECT id FROM reached)"
+        "  OR (f.kind IN ('program', 'exec') AND UPPER(f.name) IN ("
+        "    SELECT UPPER(g.name) FROM files g JOIN reached r ON r.id = g.id"
+        "    WHERE g.kind IN ('program', 'exec')))",
+        _WALKED,
+    )
+    return {int(row[0]) for row in rows}
 
 
 def unreachable(con: sqlite3.Connection) -> list[Unreachable]:
-    """Program files that appear in no ``entry_point_members`` row and are not
-    an entry point's own file, sorted by ``path`` then ``name``. Returns ``[]``
-    when :func:`has_flows` is ``False``."""
+    """Program files no entry point reaches (:func:`reached_file_ids`),
+    sorted by ``path`` then ``name``. Returns ``[]`` when :func:`has_flows`
+    is ``False``."""
     if not has_flows(con):
         return []
+    reached = reached_file_ids(con)
     marks = ", ".join("?" for _ in PROGRAM_KINDS)
     rows = con.execute(
-        "SELECT f.id, f.name, f.path FROM files f"
-        f" WHERE f.kind IN ({marks})"
-        " AND NOT EXISTS ("
-        "     SELECT 1 FROM entry_point_members m WHERE m.file_id = f.id"
-        " )"
-        " AND NOT EXISTS ("
-        "     SELECT 1 FROM entry_points e WHERE e.file_id = f.id"
-        " )"
+        f"SELECT f.id, f.name, f.path FROM files f WHERE f.kind IN ({marks})"
         " ORDER BY f.path, f.name",
         PROGRAM_KINDS,
     ).fetchall()
     return [
         Unreachable(file_id=int(file_id), name=str(name), path=str(path))
         for file_id, name, path in rows
+        if int(file_id) not in reached
     ]
 
 
 def reached_by(con: sqlite3.Connection, file_id: int) -> list[EntryRef]:
-    """Every entry point whose ``entry_point_members`` include *file_id* or
-    whose own file is *file_id*, deduplicated and sorted by ``kind``,
-    ``name``, ``path``. Returns ``[]`` when :func:`has_flows` is ``False``."""
+    """Every entry point (an ENTRY statement left out) whose flow runs
+    *file_id* without an ``EXEC CICS XCTL`` on the way, or whose own file is
+    *file_id*, deduplicated and sorted by ``kind``, ``name``, ``path``: a
+    menu XCTLing to every screen does not make every transaction run every
+    screen (bug hunt 1212), as the risk line already counts. Returns ``[]``
+    when :func:`has_flows` is ``False``."""
     if not has_flows(con):
         return []
+    from lucille.scan.metrics import entry_points_reaching
+
+    ids = sorted(entry_points_reaching(con).get(file_id, set()))
+    marks = ", ".join("?" for _ in ids) or "NULL"
     rows = con.execute(
         "SELECT DISTINCT e.kind, e.name, f.path"
         " FROM entry_points e"
         " JOIN files f ON f.id = e.file_id"
-        " WHERE e.file_id = ?"
-        "    OR EXISTS ("
-        "        SELECT 1 FROM entry_point_members m"
-        "        WHERE m.entry_point_id = e.id AND m.file_id = ?"
-        "    )"
+        f" WHERE e.{_ROOT_KINDS} AND (e.file_id = ? OR e.id IN ({marks}))"
         " ORDER BY e.kind, e.name, f.path",
-        (file_id, file_id),
+        (file_id, *ids),
     ).fetchall()
     return [
         EntryRef(kind=str(kind), name=str(name), path=str(path))

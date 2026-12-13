@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 from lucille.asm import api as asm_api
 from lucille.core.lines import split_source_lines
@@ -410,9 +410,22 @@ def _statement_parts(text: str) -> tuple[str, str, str]:
     return label, operation, _QUOTED.sub("''", operands).split(" ", 1)[0].upper()
 
 
-def _control_blocks(lines: list[tuple[str, int]]) -> dict[str, tuple[str, set[str]]]:
-    """DCB / ACB label -> (its DD name, the directions its MACRF allows)."""
-    blocks: dict[str, tuple[str, set[str]]] = {}
+class _Block(NamedTuple):
+    """A DCB or ACB: its DD name, the directions its MACRF allows, and
+    whether it is an ACB (whose OPEN has no INPUT/OUTPUT option)."""
+
+    ddname: str
+    directions: set[str]
+    acb: bool
+
+
+_RPL_ACB = re.compile(r"\bACB=\(?([A-Z@#$][A-Z0-9@#$]*)", re.IGNORECASE)
+_RPL_OPERAND = re.compile(r"\bRPL=\(?([A-Z@#$][A-Z0-9@#$]*)", re.IGNORECASE)
+
+
+def _control_blocks(lines: list[tuple[str, int]]) -> dict[str, _Block]:
+    """DCB / ACB label -> its DD name, MACRF directions and kind."""
+    blocks: dict[str, _Block] = {}
     for text, _line in lines:
         label, operation, operands = _statement_parts(text)
         if operation not in ("DCB", "ACB") or not label:
@@ -429,12 +442,25 @@ def _control_blocks(lines: list[tuple[str, int]]) -> dict[str, tuple[str, set[st
             if any(m[:1] in "PW" for m in macrf):
                 directions.add("W")
         if ddname:
-            blocks[label] = (ddname[:8], directions)
+            blocks[label] = _Block(ddname[:8], directions, operation == "ACB")
     return blocks
 
 
+def _rpl_acbs(lines: list[tuple[str, int]]) -> dict[str, str]:
+    """RPL label -> the ACB it names (``MASTRPL RPL ACB=MASTACB``): a VSAM
+    ``PUT RPL=MASTRPL`` writes through that ACB."""
+    found: dict[str, str] = {}
+    for text, _line in lines:
+        label, operation, operands = _statement_parts(text)
+        acb = _RPL_ACB.search(operands) if operation == "RPL" and label else None
+        if acb:
+            found[label] = acb.group(1).upper()
+    return found
+
+
 def _open_uses(operands: str) -> list[tuple[str, tuple[str, ...]]]:
-    """``OPEN (A,(INPUT),B,(OUTPUT))`` -> [(A, (R,)), (B, (W,))]."""
+    """``OPEN (A,(INPUT),B,(OUTPUT))`` -> [(A, (R,)), (B, (W,))]; a name
+    with no option gets ``()``."""
     inner = operands[1:-1] if operands.startswith("(") else operands
     parts = re.findall(r"\([^)]*\)|[^,]+|,(?=,)", inner)
     uses: list[tuple[str, tuple[str, ...]]] = []
@@ -447,16 +473,54 @@ def _open_uses(operands: str) -> list[tuple[str, tuple[str, ...]]]:
             # `OPEN (OUTDCB,OUTPUT)`: the option list's parentheses are optional
             uses[-1] = (uses[-1][0], _OPEN_OPTIONS[word.upper()])
         elif part not in (",", "") and not part.startswith("("):
-            uses.append((word, ("R",)))
+            uses.append((word, ()))  # no option: INPUT for a DCB, MACRF for an ACB
     return uses
 
 
+def _opened(
+    name: str, opened: tuple[str, ...], blocks: dict[str, _Block]
+) -> tuple[str, ...]:
+    """The directions ``OPEN`` gives *name*: its option, else an ACB's MACRF
+    (``OPEN (ACB)`` with MACRF=OUT writes), else INPUT; a block defined
+    elsewhere (a COPY member) gets ``?`` until the member is known."""
+    if opened:
+        return opened
+    block = blocks.get(name)
+    if block is None:
+        return ("?",)
+    return tuple(sorted(block.directions)) if block.acb else ("R",)
+
+
+def _io_target(operands: str, rpls: dict[str, str]) -> str:
+    """The DCB / ACB a GET/PUT/READ/WRITE names: its first operand, or the
+    ACB of its ``RPL=``."""
+    rpl = _RPL_OPERAND.search(operands)
+    if rpl:
+        return rpls.get(rpl.group(1).upper(), "")
+    return operands.split(",", 1)[0].strip("()")
+
+
+def _macrf_uses(
+    blocks: dict[str, _Block], found: dict[tuple[str, str], tuple[int, list[str]]]
+) -> None:
+    """A block no statement here uses: what its MACRF allows."""
+    for name, block in blocks.items():
+        if not any(key[0] == name for key in found):
+            for direction in sorted(block.directions):
+                found[(name, direction)] = (0, ["MACRF"])
+
+
 def _file_uses(
-    lines: list[tuple[str, int]], blocks: dict[str, tuple[str, set[str]]]
+    lines: list[tuple[str, int]], blocks: dict[str, _Block], local: bool = True
 ) -> dict[tuple[str, str], tuple[int, list[str]]]:
+    """(block, direction) -> (first line, verbs). With *local* False, the
+    uses of blocks not defined here (in a COPY member) instead."""
     found: dict[tuple[str, str], tuple[int, list[str]]] = {}
+    rpls = _rpl_acbs(lines)
 
     def add(name: str, direction: str, line: int, verb: str) -> None:
+        if (name in blocks) != local or not name:
+            return
         verbs = found.setdefault((name, direction), (line, []))[1]
         if verb not in verbs:
             verbs.append(verb)
@@ -465,43 +529,60 @@ def _file_uses(
         _label, operation, operands = _statement_parts(text)
         if operation == "OPEN":
             for name, opened in _open_uses(operands):
-                for direction in opened if name in blocks else ():
+                for direction in _opened(name, opened, blocks):
                     add(name, direction, line, "OPEN")
         elif operation in _IO_MACROS:
-            name = operands.split(",", 1)[0].strip("()")
-            if name in blocks:
-                add(name, _IO_MACROS[operation], line, operation)
-    for name, (_dd, directions) in blocks.items():
-        if not any(key[0] == name for key in found):
-            for direction in sorted(directions):
-                add(name, direction, 0, "MACRF")
+            add(_io_target(operands, rpls), _IO_MACROS[operation], line, operation)
+    if local:
+        _macrf_uses(blocks, found)
     return found
+
+
+def _file_row(
+    name: str,
+    direction: str,
+    line: int,
+    verbs: list[str],
+    source: str,
+    block: _Block | None,
+) -> Connection:
+    detail: dict[str, Any] = {"asm_control_block": name, "operations": sorted(verbs)}
+    if block is not None:
+        detail["ddname"] = block.ddname
+        if block.acb:
+            detail["asm_acb"] = True
+    else:  # defined in a COPY member: the scan fills the DD in from it
+        detail["asm_block_elsewhere"] = True
+    return Connection(
+        source,
+        "program",
+        WRITES_FILE if direction == "W" else READS_FILE,
+        name,
+        "file",
+        0.85,
+        line or None,
+        detail,
+        resolution=INTERNAL,
+    )
 
 
 def file_rows(lines: list[tuple[str, int]], source: str) -> list[Connection]:
     """One row per DCB / ACB and direction: OPEN INPUT/OUTPUT, GET/PUT,
     READ/WRITE, else what its MACRF allows. The DD is its DDNAME=, so the
-    scan joins it to the step's DD like a COBOL file."""
+    scan joins it to the step's DD like a COBOL file. A block the program
+    uses but a COPY member defines gets a row with no DD (direction ``?``
+    for a plain OPEN), which the scan completes from the member
+    (``runner._link_asm_copy_blocks``)."""
     blocks = _control_blocks(lines)
-    rows = []
-    for (name, direction), (line, verbs) in _file_uses(lines, blocks).items():
-        rows.append(
-            Connection(
-                source,
-                "program",
-                READS_FILE if direction == "R" else WRITES_FILE,
-                name,
-                "file",
-                0.85,
-                line or None,
-                {
-                    "ddname": blocks[name][0],
-                    "asm_control_block": name,
-                    "operations": sorted(verbs),
-                },
-                resolution=INTERNAL,
-            )
-        )
+    rows = [
+        _file_row(name, direction, line, verbs, source, blocks[name])
+        for (name, direction), (line, verbs) in _file_uses(lines, blocks).items()
+    ]
+    for (name, direction), (line, verbs) in _file_uses(lines, blocks, False).items():
+        row = _file_row(name, direction, line, verbs, source, None)
+        if direction == "?":
+            row.detail["direction_from_member"] = True
+        rows.append(row)
     return rows
 
 
@@ -543,3 +624,74 @@ def extract_program(
     out.connections.extend(ims_rows(lines, out.name))
     _local_calls(out, rel)
     return out
+
+
+def _member_blocks(files: Sequence[Any]) -> dict[str, dict[str, _Block]]:
+    """COPY member path -> {block label: its DD, MACRF directions, kind}."""
+    found: dict[str, dict[str, _Block]] = {}
+    for record in files:
+        if record.language != "asm" or record.kind != "copybook":
+            continue
+        for row in record.connections:
+            detail = row.detail or {}
+            name, ddname = detail.get("asm_control_block"), detail.get("ddname")
+            if not name or not ddname:
+                continue
+            blocks = found.setdefault(record.path, {})
+            block = blocks.setdefault(
+                name, _Block(ddname, set(), bool(detail.get("asm_acb")))
+            )
+            block.directions.add("W" if row.type == WRITES_FILE else "R")
+    return found
+
+
+def link_copy_blocks(files: Sequence[Any]) -> None:
+    """Complete a program's file rows for the DCBs / ACBs a COPY member it
+    includes defines: the DD comes from the member, and a plain ``OPEN``'s
+    direction from its kind (an ACB's MACRF, else INPUT). Run after
+    resolution, every scan (idempotent): a reused program is linked again."""
+    members = _member_blocks(files)
+    if not members:
+        return
+    for record in files:
+        if record.language != "asm" or record.kind == "copybook":
+            continue
+        included = [
+            members[row.target_path]
+            for row in record.connections
+            if row.type == INCLUDES and row.target_path in members
+        ]
+        if included:
+            _link_rows(record.connections, included)
+
+
+def _link_rows(rows: list[Connection], included: list[dict[str, _Block]]) -> None:
+    for row in list(rows):
+        detail = row.detail or {}
+        name = detail.get("asm_control_block")
+        if not detail.get("asm_block_elsewhere") or not isinstance(name, str):
+            continue
+        block = next((m[name] for m in included if name in m), None)
+        if block is None:
+            continue
+        detail["ddname"] = block.ddname
+        writes = any(r.type == WRITES_FILE and r.target_name == name for r in rows)
+        if (
+            detail.get("direction_from_member")
+            and block.acb
+            and "W" in block.directions
+            and not writes
+        ):
+            rows.append(
+                Connection(
+                    row.source_name,
+                    row.source_kind,
+                    WRITES_FILE,
+                    name,
+                    row.target_kind,
+                    row.confidence,
+                    row.line,
+                    dict(detail),
+                    resolution=row.resolution,
+                )
+            )

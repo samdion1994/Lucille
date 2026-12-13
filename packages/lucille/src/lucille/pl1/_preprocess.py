@@ -10,6 +10,9 @@ called TGT. :func:`apply_preprocessor` reads the simple, common forms:
 - ``%IF name = | ^= | ¬= | <> value %THEN %DO; ... [%END; %ELSE %DO; ... ]
   %END;`` and the one-statement ``%IF ... %THEN stmt;`` / ``%ELSE stmt;``
   (including chained ``%ELSE %IF ...`` and nested ``%IF ... %THEN %IF ...``)
+- ``%DEACTIVATE name;`` stops replacing *name* until ``%ACTIVATE name;``
+- a preprocessor procedure (``%NAME: PROC ...; ... %END;``) is blanked: its
+  statements run at compile time and are no program text
 
 A statement in a branch not taken is blanked (line numbers do not move);
 a declared and assigned name is replaced by the value it holds at that
@@ -40,6 +43,22 @@ _GROUP_OPEN = re.compile(
     re.IGNORECASE,
 )
 _END = re.compile(r"^%\s*END\b(?!\s*=)", re.IGNORECASE)
+#: ``%NAME: PROC`` / ``%PROC``: a preprocessor procedure, whose body is
+#: preprocessor code, not program text.
+_PROC_OPEN = re.compile(
+    rf"^%\s*(?:{_NAME}\s*:\s*)+(?:PROC|PROCEDURE)\b|^%\s*(?:PROC|PROCEDURE)\b",
+    re.IGNORECASE,
+)
+#: A group opening or closing inside a preprocessor procedure (the ``%`` is
+#: optional there).
+_BODY_OPEN = re.compile(
+    rf"^%?\s*(?:{_NAME}\s*:\s*)*(?:DO|SELECT|BEGIN)\b(?!\s*=)", re.IGNORECASE
+)
+_BODY_END = re.compile(r"^%?\s*END\b(?!\s*=)", re.IGNORECASE)
+#: ``%DEACTIVATE A, B;`` / ``%ACTIVATE A;`` (``DEACT`` / ``ACT``).
+_ACTIVATION = re.compile(
+    rf"^%\s*(DEACTIVATE|DEACT|ACTIVATE|ACT)\s+({_NAME_LIST})", re.IGNORECASE
+)
 _CONDITION = re.compile(
     rf"^\s*({_NAME})\s*(=|\^=|¬=|<>)\s*('(?:[^']|'')*'|[+-]?\d+)\s*$", re.I
 )
@@ -192,6 +211,10 @@ class _Preprocessor:
         self.pending_else: _Frame | None = None
         #: (start, end, the values in force there) of each statement taken
         self.substitutions: list[tuple[int, int, dict[str, str]]] = []
+        #: values of names ``%DEACTIVATE``d, back on ``%ACTIVATE``
+        self.inactive: dict[str, str] = {}
+        #: open groups in the preprocessor procedure being skipped, or None
+        self.proc_depth: int | None = None
 
     @property
     def active(self) -> bool:
@@ -225,6 +248,9 @@ class _Preprocessor:
 
     def statement(self, start: int, end: int) -> None:
         clean = _clean(self.text[start:end])
+        if self.proc_depth is not None or _PROC_OPEN.match(clean):
+            self.procedure_body(clean, start, end)
+            return
         if not clean.startswith("%"):
             if not self.active:
                 self.blank(start, end)
@@ -320,9 +346,36 @@ class _Preprocessor:
         if self.pending_else is None and not reopen:
             self.pending_else = frame
 
+    def procedure_body(self, clean: str, start: int, end: int) -> None:
+        """A preprocessor procedure runs at compile time: its statements
+        (``DCL``, ``RETURN``, without ``%``) are no program text."""
+        self.blank(start, end)
+        if self.proc_depth is None:
+            self.proc_depth = 0
+        elif _BODY_END.match(clean):
+            self.proc_depth -= 1
+            if self.proc_depth < 0:
+                self.proc_depth = None
+        elif _BODY_OPEN.match(clean):
+            self.proc_depth += 1
+        self.pending_else = None
+
+    def activation(self, verb: str, names: str) -> None:
+        for name in (n.strip().upper() for n in names.split(",")):
+            if verb.upper().startswith("DEACT"):
+                if name in self.values:
+                    self.inactive[name] = self.values.pop(name)
+            elif name in self.inactive:
+                self.values[name] = self.inactive.pop(name)
+
     def declaration(self, clean: str, start: int, end: int) -> None:
         if not self.active:
             self.blank(start, end)
+            return
+        activation = _ACTIVATION.match(clean)
+        if activation is not None:
+            self.activation(activation.group(1), activation.group(2))
+            self.pending_else = None
             return
         dcl, assign = _DCL.match(clean), _ASSIGN.match(clean)
         if dcl is not None:

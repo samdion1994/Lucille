@@ -48,12 +48,14 @@ from lucille.scan import (
 from lucille.scan import context as fingerprint
 from lucille.scan.discover import Source, decode, discover
 from lucille.scan.model import (
+    CALLS,
     EXTERNAL,
     FAILED,
     INCLUDES,
     NESTED_PROGRAM,
     NOT_PARSED,
     PARTIAL,
+    SYSTEM,
     UNRESOLVED,
     ScannedFile,
     ScanSummary,
@@ -767,6 +769,38 @@ def _cobol_config_error(root: Path) -> str | None:
     return None
 
 
+def _add_configured_procs(ctx: _Context, root: Path) -> None:
+    """The PROC members of the config's ``proc_path`` folders (a PROC
+    library kept outside the checkout): a job's ``EXEC MYPROC`` expands
+    from them where no member of the checkout has the name. Each is keyed
+    by its absolute path, with its hash, so an edit changes the context of
+    the jobs that run it."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        configured = load_project_config(root).proc_path
+    except ConfigError:
+        logger.debug("cobol proc_path not read", exc_info=True)
+        return
+    for entry in configured:
+        folder = Path(entry)
+        folder = folder if folder.is_absolute() else root / folder
+        if not folder.is_dir() or folder.resolve().is_relative_to(root.resolve()):
+            continue  # inside the checkout: scanned with it already
+        for path in sorted(folder.iterdir()):
+            name = path.stem.upper()
+            if not path.is_file() or name in ctx.inputs.procs:
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            member, _ = jcl.proc_member_text(decode(data), name)
+            label = str(path.resolve())
+            ctx.inputs.procs[name] = {label: member}
+            ctx.sha[label] = hashlib.sha256(data).hexdigest()
+
+
 def _configured_copybook_dirs(root: Path) -> list[str]:
     """The config's ``copybook_path`` folders inside *root*, relative to it
     (posix), in their order: COPY resolution follows them as the stored
@@ -860,7 +894,7 @@ class _ExternalMembers:
 
     #: The copybook extensions the expander tries, in its order
     #: (``CopybookSearchPath.extensions``; ``.cbl``/``.cob`` are programs).
-    _SUFFIXES = (".cpy", ".copy", ".dcl", "")
+    _SUFFIXES = (".cpy", ".copy", ".dcl", ".inc", ".cblcpy", ".dclgen", "")
 
     def __init__(self, dirs: list[str]) -> None:
         self.dirs = list(dirs)
@@ -911,6 +945,54 @@ def _mark_external_copybooks(files: list[ScannedFile], dirs: list[str]) -> None:
                 continue
             row.resolution = EXTERNAL
             row.detail = {**(row.detail or {}), "path": path}
+
+
+def _mark_external_procs(
+    files: list[ScannedFile], procs: dict[str, dict[str, str]]
+) -> None:
+    """A job's PROC call that a ``proc_path`` member outside the checkout
+    answers (`_add_configured_procs`) is ``external``, with its path."""
+    for record in files:
+        if record.language != "jcl":
+            continue
+        for row in record.connections:
+            if row.type != INCLUDES or row.resolution not in (None, UNRESOLVED):
+                continue
+            if not (row.detail or {}).get("is_proc_target"):
+                continue
+            members = procs.get(row.target_name.upper(), {})
+            outside = [path for path in members if Path(path).is_absolute()]
+            if outside:
+                row.resolution = EXTERNAL
+                row.detail = {**(row.detail or {}), "path": outside[0]}
+
+
+def _mark_abend_calls(files: list[ScannedFile], root: Path) -> None:
+    """A CALL of a site abend routine the config names (``abend_programs``)
+    that the checkout does not hold is ``system``: the program is the
+    site's, not a missing one (the agent tools read it as an abend too)."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        names = {n.upper() for n in load_project_config(root).abend_programs}
+    except ConfigError:
+        logger.debug("cobol abend_programs not read", exc_info=True)
+        return
+    if not names:
+        return
+    for record in files:
+        for row in record.connections:
+            if (
+                row.type == CALLS
+                and row.resolution in (None, UNRESOLVED)
+                and row.target_name.upper() in names
+            ):
+                row.resolution = SYSTEM
+                row.detail = {
+                    **(row.detail or {}),
+                    "system_type": "abend routine",
+                    "abend_program": True,
+                }
 
 
 def _cobol_project_settings(root: Path, define: dict[str, str]) -> cobol.CobolSettings:
@@ -1017,6 +1099,7 @@ def scan_repository(
         program_suffixes=configured_extensions(root),
     )
     ctx = _prepare(sources, report)
+    _add_configured_procs(ctx, root)
     wrappers_error = _load_wrappers(root, ctx)
     previous, history, reason = (
         store.load_previous(db) if incremental else ({}, [], None)
@@ -1034,6 +1117,9 @@ def scan_repository(
     report(RESOLVE, 0, 1)
     resolve(files, _configured_copybook_dirs(root))
     _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
+    _mark_external_procs(files, ctx.inputs.procs)
+    _mark_abend_calls(files, root)
+    asm.link_copy_blocks(files)
     datasets.resolve_datasets(files)
     detail = _scan_detail(stats, incremental, reason, root)
     if ctx.inputs.wrappers:

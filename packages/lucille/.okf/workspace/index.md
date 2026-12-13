@@ -534,3 +534,5 @@ CodeRabbit on PR 142 (2026-12-09): `LUCILLE_COPYBOOK_ORDER=nearest` (found copyb
 CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x4 cells per field, whatever the map size says.
 
 2026-12-12 (bug hunt 1212): `lu testdata`: notes and digit lines name a dataset by the flat file it is loaded from, as the files table does; the FTP block gives each KSDS no job loads a flat dataset of its own (`<dataset>.FLAT`).
+
+2026-12-12 (bug hunt 1212): `change-scope` reads only a typed `--proc-path` as "goes with --to" (`questions._typed_proc_path`); a `proc_path` in `lucille.toml` no longer makes `lu cobol analyze change-scope FIELD` and `lu ask` fail.

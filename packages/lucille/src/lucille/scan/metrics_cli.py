@@ -316,7 +316,15 @@ def _unreachable_text(data: dict[str, Any]) -> list[str]:
     unreached = data.get("unreachable")
     if unreached is None:
         return []
-    names = [p["name"] for p in unreached["programs"]]
+    programs = unreached["programs"]
+    seen: dict[str, int] = {}
+    for p in programs:
+        seen[p["name"]] = seen.get(p["name"], 0) + 1
+    # a name two files share is shown with its path, not twice alike
+    names = [
+        f"{p['name']} ({p['path']})" if seen[p["name"]] > 1 else p["name"]
+        for p in programs
+    ]
     suffix = f": {_listed(names)}" if names else ""
     return [
         f"unreachable: {unreached['count']} programs no entry point reaches{suffix}"

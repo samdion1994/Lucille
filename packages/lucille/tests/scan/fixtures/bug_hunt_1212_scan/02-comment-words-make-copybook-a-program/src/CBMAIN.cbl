@@ -1,0 +1,9 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CBMAIN.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+           COPY CBLCPY.
+       PROCEDURE DIVISION.
+           MOVE 'X' TO CB-A.
+           GOBACK.
+           COPY ERRPAR.

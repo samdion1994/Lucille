@@ -51,7 +51,8 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.jcl import api as jcl_api
-from lucille.scan.model import CALLS, EXECUTES, INCLUDES
+from lucille.scan import reachability
+from lucille.scan.model import INCLUDES
 
 logger = logging.getLogger(__name__)
 
@@ -378,31 +379,21 @@ def _row(file_id: int, kind: str, name: str, line: Any) -> tuple[Any, ...]:
     return (file_id, kind, name, line, _REASONS[kind])
 
 
-#: The connections a call tree walks (``lucille.scan.call_tree``).
-_WALKED = (CALLS, EXECUTES, INCLUDES)
-
-
 def _unreached_programs(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
-    # The call trees stop MAX_DEPTH levels down: from what they reached,
-    # the walk goes on over the stored connections to the end.
+    # The same answer `lu metrics --unreachable` gives (an ENTRY statement
+    # is no root, a same-name copy of a reached program counts as reached).
+    reached = reachability.reached_file_ids(con)
     marks = ", ".join("?" for _ in _PROGRAM_LANGUAGES)
-    walked = ", ".join("?" for _ in _WALKED)
     found = con.execute(
-        "WITH RECURSIVE reached(id) AS ("
-        "  SELECT n.file_id FROM flow_nodes n"
-        "  JOIN entry_points e ON e.id = n.entry_point_id"
-        "  WHERE n.file_id IS NOT NULL AND e.kind != 'program_entry'"
-        "  UNION SELECT file_id FROM entry_points"
-        "  WHERE kind != 'program_entry' AND file_id IS NOT NULL"
-        "  UNION SELECT c.target_file_id FROM connections c"
-        "  JOIN reached r ON c.source_file_id = r.id"
-        f"  WHERE c.type IN ({walked}) AND c.target_file_id IS NOT NULL"
-        ") SELECT f.id, f.name FROM files f"
-        f" WHERE f.kind = 'program' AND f.language IN ({marks})"
-        " AND f.id NOT IN (SELECT id FROM reached) ORDER BY f.path",
-        (*_WALKED, *_PROGRAM_LANGUAGES),
+        "SELECT f.id, f.name FROM files f"
+        f" WHERE f.kind = 'program' AND f.language IN ({marks}) ORDER BY f.path",
+        _PROGRAM_LANGUAGES,
     )
-    return [_row(file_id, "program", name, None) for file_id, name in found]
+    return [
+        _row(file_id, "program", name, None)
+        for file_id, name in found
+        if file_id not in reached
+    ]
 
 
 def _uncopied_copybooks(con: sqlite3.Connection) -> list[tuple[Any, ...]]:

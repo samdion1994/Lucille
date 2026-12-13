@@ -143,6 +143,19 @@ class TestUnusedCode:
         assert answer["summary"]["jcl_files"] == 1
         assert answer["uncalled_programs"] == []
 
+    def test_a_program_a_csd_transaction_starts_is_not_uncalled(
+        self, repo: Path
+    ) -> None:
+        # bug hunt 1212: CSD-started CardDemo programs were listed as uncalled
+        (repo / "csd").mkdir()
+        (repo / "csd" / "APP.csd").write_text(
+            " DEFINE TRANSACTION(TR01) GROUP(APP) PROGRAM(PROG1)\n"
+        )
+        answer = _tools(repo, repo / "copybooks").unused_code()["answer"]
+        assert answer["uncalled_programs"] == []
+        assert answer["started_by_transaction"][0]["transactions"] == ["TR01"]
+        assert answer["summary"]["uncalled_programs"] == 0
+
     def test_a_path_that_is_no_folder(self, repo: Path) -> None:
         with pytest.raises(ToolError, match="not a folder"):
             _tools(repo).unused_code("src/PROG1.cbl")

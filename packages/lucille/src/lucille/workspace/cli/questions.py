@@ -830,12 +830,20 @@ def _widen(args: argparse.Namespace) -> int:
     return status
 
 
+def _typed_proc_path(args: argparse.Namespace) -> list[str]:
+    """The ``--proc-path`` folders typed on the command line: the ones
+    lucille.toml's ``proc_path`` filled in are not a flag the user gave."""
+    config: ProjectConfig = getattr(args, "_project_config", None) or ProjectConfig()
+    from_config = set(config.proc_path)
+    return [p for p in args.proc_path or [] if p not in from_config]
+
+
 def _cmd_change_scope(args: argparse.Namespace) -> None:
     if args.to is not None:
         if args.copybook:
             _fail("--copybook does not go with --to")
         sys.exit(_widen(args))
-    if args.usage or args.jcl or args.proc_path:
+    if args.usage or args.jcl or _typed_proc_path(args):
         _fail("--usage, --jcl and --proc-path go with --to")
     _run(
         args,
