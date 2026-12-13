@@ -433,3 +433,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): Kept undecodable bytes go to the as-r
 2026-12-12 (bug hunt 1212): convert: a CSV row with more cells than the header is an error and is not written (an unquoted comma), one with fewer is an error with the missing fields written as defaults; a value past an OCCURS DEPENDING ON counter in variable output is an error; PIC A refuses a non-letter; an input read as ASCII whose text bytes are EBCDIC gets a "try --charset ebcdic" note; the LOW-VALUES caveat counts only values ending in X'00'.
 
 2026-12-13 (PR 152 review): the convert caveat for LOW-VALUES counts a NUL anywhere in the trailing padding the decoder strips (`A`, NUL, space), not only a last NUL byte. A refused CSV row fails the convert without --strict too, and defaults past an ODO counter are not reported.
+
+2026-12-13 (PR 152 review, fourth round): Phone stand-ins keep the source's digit count (at least 10, capped by the field); dashes only for 10 digits, so a country code is not cut.

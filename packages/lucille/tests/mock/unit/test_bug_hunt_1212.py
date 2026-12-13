@@ -444,3 +444,59 @@ def test_an_aix_unload_orders_like_a_browse() -> None:
     )
     store.stage_records("U", [b"1\xc1", b"2A"])
     assert store.unload_records("U", key_name="ALT") == [b"2A", b"1\xc1"]
+
+
+def test_a_generic_read_keeps_the_raw_prefix() -> None:
+    store = VsamStore()
+    store.define_file(VsamFileSpec("G2", 4, VsamKeySpec("PRIMARY", 0, 2)))
+    store.stage_records("G2", [b"A\x00tx", b"\xc1\x00bn"])
+    store.open("G2", "INPUT")
+    assert store.read_key("G2", b"\xc1", generic=1).record == b"\xc1\x00bn"
+    assert store.read_key("G2", b"A", generic=1).record == b"A\x00tx"
+
+
+def test_staging_orders_a_shared_aix_key_by_ebcdic_primary_key() -> None:
+    store = VsamStore()
+    store.define_file(
+        VsamFileSpec(
+            "S2",
+            2,
+            VsamKeySpec("PRIMARY", 0, 1),
+            (VsamKeySpec("ALT", 1, 1, duplicates=True),),
+        )
+    )
+    store.stage_records("S2", [b"1x", b"Ax"])
+    store.open("S2", "INPUT")
+    assert store.read_key("S2", b"x", key_name="ALT").record == b"Ax"
+
+
+def test_a_json_seed_of_null_or_an_object_is_refused(tmp_path: Path) -> None:
+    db = Db2SqliteEngine()
+    db.load_ddl(DDL)
+    for payload in ('{"CUST": null}', '{"CUST": {}}'):
+        seed = tmp_path / "seed.json"
+        seed.write_text(payload)
+        with pytest.raises(SeedError):
+            db.seed_json(seed)
+    seed.write_text('{"CUST": []}')
+    assert db.seed_json(seed) == {"CUST": 0}
+
+
+def test_a_refused_seed_row_names_no_values() -> None:
+    db = Db2SqliteEngine()
+    db.load_ddl("CREATE TABLE P (ID INTEGER NOT NULL, SSN CHAR(9));\n")
+    with pytest.raises(SeedError) as refused:
+        db.seed_rows("P", [{"ID": None, "SSN": "123456789"}])
+    assert "123456789" not in str(refused.value)
+
+
+def test_avg_resolves_its_column_through_the_tables_and_aliases_read() -> None:
+    db = Db2SqliteEngine()
+    db.load_ddl("CREATE TABLE A1 (V SMALLINT);\nCREATE TABLE B1 (V DECIMAL(5,2));\n")
+    db.seed_rows("A1", [{"V": 1}, {"V": 2}])
+    db.seed_rows("B1", [{"V": "1.00"}, {"V": "2.00"}])
+    # the bare V of A1 is A1's SMALLINT, whatever B1 holds
+    assert db.execute_sql("SELECT AVG(V) INTO :X FROM A1", {}).outputs == {"X": "1"}
+    # A1 here is an alias of B1: a decimal average
+    out = db.execute_sql("SELECT AVG(A1.V) INTO :X FROM B1 A1", {}).outputs
+    assert out["X"] == "1.5"

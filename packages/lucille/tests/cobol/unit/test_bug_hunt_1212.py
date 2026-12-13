@@ -75,3 +75,26 @@ def test_a_having_inside_a_literal_is_no_clause() -> None:
         select_columns=["COUNT(*)"],
     )
     assert not _always_one_row(clause)
+
+
+def test_phones_differing_only_in_a_country_code_get_two_stand_ins() -> None:
+    from lucille.cobol.generators.data.masking import mask_value
+    from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+
+    spec = FieldSpec(
+        name="WS-PHONE",
+        path=("REC", "WS-PHONE"),
+        column="WS-PHONE",
+        level=5,
+        picture=None,
+        usage="DISPLAY",
+        category=FieldCategory.ALPHANUMERIC,
+        size=12,
+        integer_digits=0,
+        decimal_digits=0,
+        is_signed=False,
+        is_filler=False,
+    )
+    first = mask_value(spec, "12125551234", PiiCategory.PHONE)
+    second = mask_value(spec, "22125551234", PiiCategory.PHONE)
+    assert first != second and len(first) == 11 and first.isdigit()

@@ -401,3 +401,54 @@ def test_reachability_walks_same_name_copies_in_one_recursive_term() -> None:
 
     source = inspect.getsource(reachability.reached_file_ids)
     assert source.count("UNION SELECT") == 2  # seed + one recursive term
+
+
+def _scanned_checkout(tmp_path: Path) -> Path:
+    from lucille.scan import map_cli
+
+    root = tmp_path / "orig"
+    (root / "cbl").mkdir(parents=True)
+    for name in ("PGMA", "PGMB", "PGMC"):
+        (root / "cbl" / f"{name}.cbl").write_text(
+            "       IDENTIFICATION DIVISION.\n"
+            f"       PROGRAM-ID. {name}.\n"
+            "       PROCEDURE DIVISION.\n"
+            "           GOBACK.\n"
+        )
+    (root / ".lucille").mkdir()
+    runner.scan_repository(root, root / ".lucille" / "lucille-connections.db", jobs=1)
+    assert map_cli._scanned_root(root / ".lucille" / "lucille-connections.db")
+    return root
+
+
+def test_a_folder_with_one_same_named_file_is_no_copy(tmp_path: Path) -> None:
+    from lucille.scan import map_cli
+
+    root = _scanned_checkout(tmp_path)
+    db = root / ".lucille" / "lucille-connections.db"
+    copy = tmp_path / "copy"
+    shutil.copytree(root, copy)
+    assert map_cli._holds_scanned_files(db, copy)
+    for name in ("PGMB", "PGMC"):
+        (copy / "cbl" / f"{name}.cbl").unlink()
+    # one file of three still matches: a folder that happens to share a
+    # name, not a copy of the checkout
+    assert not map_cli._holds_scanned_files(db, copy)
+
+
+def test_a_copied_database_that_cannot_be_rescanned_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.scan import map_cli
+
+    root = _scanned_checkout(tmp_path)
+    copy = tmp_path / "copy"
+    shutil.copytree(root, copy)
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(runner, "scan_repository", refuse)
+    refused = map_cli._refresh(copy / ".lucille" / "lucille-connections.db")
+    assert refused is not None
+    assert "could not be scanned into it" in refused

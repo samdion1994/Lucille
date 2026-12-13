@@ -646,26 +646,48 @@ def _repoint_links(
     rng: random.Random,
 ) -> int:
     """Give each linked field holding a key value that went one that stayed;
-    the number of values changed."""
+    the number of values changed. A field changed here may be the key
+    another link points at (A holds B's key, B holds C's): the values it
+    lost count as gone too, and the links are walked again until none
+    changes."""
+    gone_from = {column: set(values) for column, values in before.items()}
     changed = 0
-    for applied in links:
-        target = tables.get(applied.target.dataset)
-        source = tables.get(applied.source.dataset)
-        if target is None or source is None or applied.target not in before:
-            continue
-        t_index = target.field_at(applied.target)
-        s_index = source.field_at(applied.source)
-        if t_index is None or s_index is None:
-            continue
-        stayed = sorted(set(target.values(t_index)))
-        gone = before[applied.target] - set(stayed)
-        if not gone or not stayed:
-            continue
-        for row in source.data.rows:
-            if row[s_index] in gone:
-                row[s_index] = rng.choice(stayed)
-                changed += 1
+    for _ in range(len(links) + 1):
+        moved = sum(_repoint_once(tables, applied, gone_from, rng) for applied in links)
+        changed += moved
+        if not moved:
+            break
     return changed
+
+
+def _repoint_once(
+    tables: dict[str, Table],
+    applied: Link,
+    gone_from: dict[Column, set[str]],
+    rng: random.Random,
+) -> int:
+    """One link of :func:`_repoint_links`: its source rows holding a value
+    its target lost get one the target holds; each value replaced is noted
+    as gone from the source column."""
+    target = tables.get(applied.target.dataset)
+    source = tables.get(applied.source.dataset)
+    if target is None or source is None or applied.target not in gone_from:
+        return 0
+    t_index = target.field_at(applied.target)
+    s_index = source.field_at(applied.source)
+    if t_index is None or s_index is None:
+        return 0
+    stayed = sorted(set(target.values(t_index)))
+    gone = gone_from[applied.target] - set(stayed)
+    if not gone or not stayed:
+        return 0
+    moved = 0
+    for row in source.data.rows:
+        if row[s_index] in gone:
+            gone_from.setdefault(applied.source, set()).add(row[s_index])
+            row[s_index] = rng.choice(stayed)
+            moved += 1
+    return moved
 
 
 def _fresh_values(table: Table, index: int, root: Path, seed: int) -> list[str]:

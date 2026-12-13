@@ -366,3 +366,31 @@ def test_unique_keys_settle_however_long_the_link_chain() -> None:
     for name in names:
         alts = [row[1] for row in tables[name].data.rows]
         assert len(alts) == len(set(alts)), (name, alts)
+
+
+def test_a_repointed_key_carries_on_down_a_chain_of_links() -> None:
+    """A holds B's key, B holds C's: a C key that went changes B's, and A's
+    reference to B's old key follows (CodeRabbit on PR 152)."""
+    import random
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Table, _repoint_links
+    from lucille.scan.testdata.plan import Column, Link
+
+    def table(name: str, rows) -> Table:
+        layout = SimpleNamespace(dataset=name, key=(0, 2))
+        return Table(layout, SimpleNamespace(rows=rows), [(0, 2)])  # type: ignore[arg-type]
+
+    tables = {
+        "A": table("A", [["C2"]]),
+        "B": table("B", [["C2"], ["C1"]]),
+        "C": table("C", [["C1"]]),  # C2 left out for a unique key
+    }
+    links = [
+        Link(Column("A", 0, 2), Column("B", 0, 2), "A holds B's key"),
+        Link(Column("B", 0, 2), Column("C", 0, 2), "B holds C's key"),
+    ]
+    before = {Column("B", 0, 2): {"C1", "C2"}, Column("C", 0, 2): {"C1", "C2"}}
+    _repoint_links(tables, links, before, random.Random(1))
+    held_by_b = {row[0] for row in tables["B"].data.rows}
+    assert all(row[0] in held_by_b for row in tables["A"].data.rows)
