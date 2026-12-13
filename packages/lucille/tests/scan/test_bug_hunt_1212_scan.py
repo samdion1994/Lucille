@@ -7,7 +7,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-from lucille.pl1._preprocess import apply_preprocessor
+from lucille.pl1.api import apply_preprocessor
 from lucille.scan import reachability, runner
 from lucille.scan.discover import sniff
 

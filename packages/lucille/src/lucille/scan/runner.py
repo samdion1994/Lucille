@@ -49,6 +49,8 @@ from lucille.scan import context as fingerprint
 from lucille.scan.discover import Source, decode, discover
 from lucille.scan.model import (
     CALLS,
+    CREATES_DATASET,
+    DEPENDS_ON_DATASET,
     EXTERNAL,
     FAILED,
     INCLUDES,
@@ -968,25 +970,32 @@ def _mark_external_procs(
 
 
 def _drop_proc_defaults(files: list[ScannedFile]) -> None:
-    """A PROC a job in the checkout runs keeps no dataset its symbols'
-    defaults name (``PROC HLQ=TEST`` run with ``HLQ=PROD``): the job's own
-    expanded rows say what it touches, and ``TEST.DAILY.OUT`` nothing
-    writes would show in impact, CRUD, metrics and docs (bug hunt 1212). A
-    PROC no job runs keeps them: its defaults are all there is."""
-    run = {
-        row.target_path
-        for record in files
-        if record.language == "jcl" and record.kind == "job"
-        for row in record.connections
-        if row.type == INCLUDES and row.target_path
-    }
+    """A PROC jobs in the checkout run keeps no dataset its symbols'
+    defaults name that none of those jobs touches (``PROC HLQ=TEST`` run
+    with ``HLQ=PROD``): ``TEST.DAILY.OUT`` nothing writes would show in
+    impact, CRUD, metrics and docs (bug hunt 1212). A default the jobs keep
+    stays, and so does every row of a PROC no job runs."""
+    touched: dict[str, set[str]] = {}
     for record in files:
-        if record.path in run and record.kind == "proc":
-            record.connections = [
-                row
-                for row in record.connections
-                if not (row.detail or {}).get("symbol_default")
-            ]
+        if record.language != "jcl" or record.kind != "job":
+            continue
+        names = {
+            row.target_name
+            for row in record.connections
+            if row.type in (CREATES_DATASET, DEPENDS_ON_DATASET)
+        }
+        for row in record.connections:
+            if row.type == INCLUDES and row.target_path:
+                touched.setdefault(row.target_path, set()).update(names)
+    for record in files:
+        if record.kind != "proc" or record.path not in touched:
+            continue
+        kept = touched[record.path]
+        record.connections = [
+            row
+            for row in record.connections
+            if not (row.detail or {}).get("symbol_default") or row.target_name in kept
+        ]
 
 
 def _mark_abend_calls(files: list[ScannedFile], root: Path) -> None:

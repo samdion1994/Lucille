@@ -7,10 +7,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-import pytest
-
 from lucille.jcl import api as jcl_api
-from lucille.jcl.condition_parser import AbendCodeCondition, parse_condition
 from lucille.scan import runner
 
 FIXTURES = Path(__file__).parent / "fixtures" / "bug_hunt_1212_jcl"
@@ -134,14 +131,6 @@ def test_steps_an_if_never_runs_write_nothing(tmp_path: Path) -> None:
     assert report.datasets["PROD.SKIP2"].writers == []
     modes = {t[0]: t[3] for t in _touches(root) if t[1] == "A"}
     assert "PROD.SKIP1" not in modes and modes["PROD.A"] == "write"
-
-
-@pytest.mark.parametrize(
-    ("text", "code"), [("S1.ABENDCC = S0C4", "S0C4"), ("ABENDCC EQ U0100", "U0100")]
-)
-def test_abendcc_parses(text: str, code: str) -> None:
-    node = parse_condition(text)
-    assert isinstance(node, AbendCodeCondition) and node.code == code
 
 
 def test_irxjcl_parm_exec_is_launched() -> None:

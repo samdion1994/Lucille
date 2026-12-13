@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from lucille.cli import main as lucille_main
-from lucille.cobol.cli.commands.check import _other_language_programs
 from lucille.scan.api import scan_repository
 from lucille.workspace.cli import ask as agent
 
@@ -62,14 +61,6 @@ def test_a_bare_qualifier_names_its_vsam_cluster() -> None:
     assert agent._qualifier_datasets(
         "which programs read ACCTDATA", {"A.ACCTDATA"}
     ) == ["A.ACCTDATA"]
-
-
-def test_check_edits_knows_assembler_and_pli_programs(tmp_path: Path) -> None:
-    (tmp_path / "asm").mkdir()
-    (tmp_path / "asm" / "COBDATFT.asm").write_text(" CSECT\n")
-    (tmp_path / ".git").mkdir()
-    (tmp_path / ".git" / "HIDDEN.asm").write_text("")
-    assert _other_language_programs(str(tmp_path)) == {"COBDATFT"}
 
 
 def test_docs_takes_the_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

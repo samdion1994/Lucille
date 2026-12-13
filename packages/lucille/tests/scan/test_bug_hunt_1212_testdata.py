@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from lucille.cli import main as lu
-from lucille.cobol.analysis.pii import PiiCategory, classify_field
 
 FIXTURES = Path(__file__).parent / "fixtures" / "bug_hunt_1212_testdata"
 
@@ -238,8 +237,3 @@ def test_masked_stand_ins_stay_distinct_and_join_across_shapes(
     assert one["J1-PHONE"].replace("-", "") == two["J2-PHONE"]
     assert two["J2-PHONE"].startswith("555")
     assert one["J1-CARD"].count("-") == 3 and "4111" not in one["J1-CARD"]
-
-
-def test_a_field_named_for_the_card_is_a_card() -> None:
-    found = classify_field("CUST-CARD", picture="X(16)", size=16)
-    assert found is not None and found[0] is PiiCategory.PAYMENT_CARD

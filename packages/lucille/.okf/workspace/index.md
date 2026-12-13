@@ -538,3 +538,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x
 2026-12-12 (bug hunt 1212): `change-scope` reads only a typed `--proc-path` as "goes with --to" (`questions._typed_proc_path`); a `proc_path` in `lucille.toml` no longer makes `lu cobol analyze change-scope FIELD` and `lu ask` fail.
 
 2026-12-12 (bug hunt 1212, ask and docs): `lu ask` routes "what does job X do" to the job's exploded steps, "what programs are dead / unreachable" to `lu metrics --unreachable`, "which transactions reach P" to `lu metrics P` (its reached-by line), and a bare dataset qualifier with a data verb ("which programs read ACCTDATA") to `dataset-users` for the job/CSD datasets holding it (at most three; past three, the VSAM clusters among them; SQL table names stay ambiguous). `_scan_db_pin` is the shared "which database, with which --db" step. `lu docs FOLDER` takes the checkout like `lu scan .`: its database and pages go under FOLDER/.lucille.
+
+2026-12-13: the `check edits` callee-name test moved to `tests/cobol/unit/test_bug_hunt_1212.py` (tests import other subpackages through public modules only).

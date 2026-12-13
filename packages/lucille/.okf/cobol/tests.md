@@ -672,3 +672,5 @@ CodeRabbit on PR 142 (2026-12-09): `tests/cobol/unit/test_bug_hunt_1209b_review.
 CodeRabbit round 3 on PR 142 (2026-12-10): tests/cobol/unit/test_bug_hunt_1209b_review.py adds the round-3 cases (hex selector, range bounds, special stamps, VARIABLE_BARE splice).
 
 CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the rounded-low-end case.
+
+2026-12-12 (bug hunt 1212): `unit/test_bug_hunt_1212.py` (a field named for a card is PAYMENT_CARD; `check edits` counts assembler and PL/I member names as programs, dot-folders skipped).
