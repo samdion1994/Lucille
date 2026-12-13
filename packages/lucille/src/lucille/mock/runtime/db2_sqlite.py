@@ -395,6 +395,9 @@ class SqlExecResult:
     message: str = ""
     #: SQLWARN1: "W" when a string was cut to fit its host variable.
     sqlwarn1: str = ""
+    #: The SQLSTATE when the SQLCODE alone does not tell it (-302 is 22001
+    #: for a string too long, 22003 for a number too big); "" otherwise.
+    sqlstate: str = ""
 
 
 #: A host variable's room, as the splice sends it: ``("N", whole digits,
@@ -1357,6 +1360,14 @@ def _limit_sqlcode(msg: str, bound: bool) -> int | None:
     return None
 
 
+def _limit_sqlstate(message: str) -> str:
+    """22003 for a failed binary-integer limit CHECK (a number too big,
+    whose -302 would otherwise read as 22001, a string too long)."""
+    if _INTEGER_CHECK_PREFIX.lower() in message.lower():
+        return "22003"
+    return ""
+
+
 #: ``AVG(col)`` / ``AVG(DISTINCT t.col)`` over one column.
 _AVG_RE = re.compile(
     r'\bAVG\s*\(\s*(DISTINCT\s+)?((?:"?[A-Z0-9_#@$]+"?\.)?"?[A-Z0-9_#@$]+"?)\s*\)',
@@ -1877,6 +1888,7 @@ class Db2SqliteEngine:
             return SqlExecResult(
                 sqlcode=_map_sqlite_error(exc, translated.kind, bound),
                 message=str(exc),
+                sqlstate=_limit_sqlstate(str(exc)),
             )
         affected = max(cur.rowcount, 0)
         # An INSERT ... SELECT that inserts nothing is "not found" too.
@@ -1928,7 +1940,8 @@ class Db2SqliteBrokerHandler:
         result = self.engine.execute_sql(sql_text, host_vars, shapes)
         fields: dict[str, str] = {
             "SQLCODE": str(result.sqlcode),
-            "SQLSTATE": SQLSTATE_BY_SQLCODE.get(
+            "SQLSTATE": result.sqlstate
+            or SQLSTATE_BY_SQLCODE.get(
                 result.sqlcode, "00000" if result.sqlcode >= 0 else "58004"
             ),
             "SQLERRD3": str(result.sqlerrd3),

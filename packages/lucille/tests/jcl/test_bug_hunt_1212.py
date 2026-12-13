@@ -241,3 +241,110 @@ def test_a_restore_exclusion_survives_lineage_expansion(tmp_path: Path) -> None:
     assert report.datasets["PROD.KEEP"].writers == []
     consumers = {d.consumer for d in report.dependencies if d.producer == "REST.jcl"}
     assert consumers == {"RWORK.jcl"}
+
+
+def test_an_exclude_mask_is_not_matched_against_a_generic_include() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        " RESTORE DATASET(INCLUDE(PROD.**) EXCLUDE(PROD.*)) INDDNAME(T)\n/*\n"
+    )
+    assert [u[1] for u in uses] == ["PROD.**"]
+
+
+def test_a_restore_renameu_keeps_a_generic_selection_less_its_excludes() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        " RESTORE DATASET(INCLUDE(PROD.**) EXCLUDE(PROD.KEEP)) INDDNAME(T) -\n"
+        "   RENAMEU((PROD.WORK,NEW.WORK),(PROD.KEEP,NEW.KEEP))\n/*\n"
+    )
+    written = {u[1] for u in uses if u[0] == "write"}
+    assert written == {"NEW.WORK"}
+
+
+def test_renameu_selection_does_not_backtrack() -> None:
+    import time
+
+    mask = "P." + "*" * 32 + "Z"
+    started = time.perf_counter()
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        f" COPY DATASET(INCLUDE({mask})) RENAMEU((P.{'A' * 30},N.X))\n/*\n"
+    )
+    assert time.perf_counter() - started < 1.0
+    assert not any(u[1] == "N.X" for u in uses)
+
+
+def test_a_quoted_shell_separator_is_not_a_command() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n"
+        "SH echo \"x; cp /u/in //'P.OUT'\"\n/*\n"
+    )
+    assert uses == []
+    real = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n"
+        "SH echo x; cp /u/in \"//'P.OUT'\"\n/*\n"
+    )
+    assert ("write", "P.OUT", "SYSIN", "USS cp") in real
+
+
+def test_an_empty_or_dummy_stdparm_ignores_parm() -> None:
+    for stdparm in ("//STDPARM DD DUMMY\n", "//STDPARM DD DSN=GONE.LIB(M),DISP=SHR\n"):
+        uses = _uses(
+            "//J JOB (A),'J'\n"
+            "//S EXEC PGM=BPXBATCH,PARM='SH cp /u/in //''P.OUT'''\n" + stdparm
+        )
+        assert uses == [], stdparm
+
+
+def test_an_empty_sysin_member_is_known_empty(tmp_path: Path) -> None:
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    stream = _stream(
+        tmp_path,
+        {
+            "jcl/C.jcl": "//C JOB (A),'C'\n//S EXEC PGM=IEBCOPY\n"
+            "//SYSUT1 DD DSN=P.A,DISP=SHR\n//SYSUT2 DD DSN=P.B,DISP=OLD\n"
+            "//SYSIN DD DSN=CTL(EMPTY),DISP=SHR\n",
+            "ctl/EMPTY.ctl": "",
+        },
+        "**/*.jcl",
+    )
+    step = stream.jobs["jcl/C.jcl"].steps[0]
+    assert step.get_dd("SYSIN").inline_data == ""
+    assert "SYSUT2" in utility_output_dds(step)
+
+
+def test_an_internal_generation_keeps_the_previous_one_external(
+    tmp_path: Path,
+) -> None:
+    stream = _stream(
+        tmp_path,
+        {
+            "P.jcl": "//P JOB (A),'P'\n//S EXEC PGM=MAKER\n"
+            "//O DD DSN=PROD.HIST(+1),DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n",
+            "A.jcl": "//A JOB (A),'A'\n//S1 EXEC PGM=IDCAMS\n"
+            "//O DD DSN=PROD.HIST(+1),DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n REPRO INDATASET('PROD.HIST(0)') OUTFILE(O)\n/*\n"
+            "//S2 EXEC PGM=IEFBR14\n//D DD DSN=PROD.HIST(+1),DISP=(OLD,DELETE)\n",
+        },
+    )
+    readers = stream.lineage().datasets["PROD.HIST"].readers
+    assert any(u.job == "A.jcl" and u.command for u in readers)
+
+
+def test_a_command_only_step_inside_a_work_dataset_lifetime(tmp_path: Path) -> None:
+    stream = _stream(
+        tmp_path,
+        {
+            "W.jcl": "//W JOB (A),'W'\n//S0 EXEC PGM=WRITER\n"
+            "//O DD DSN=W.X,DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n",
+            "A.jcl": "//A JOB (A),'A'\n//S1 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//S2 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n REPRO INDATASET(W.X) OUTFILE(SYSPRINT)\n/*\n"
+            "//S3 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("W.jcl", "A.jcl") not in edges

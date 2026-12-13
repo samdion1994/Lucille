@@ -213,3 +213,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the f
 2026-12-13: `tests/jcl/test_bug_hunt_1212.py` also covers a RESTORE with a generic INCLUDE and an EXCLUDE.
 
 2026-12-13 (PR 152 review): `tests/jcl/test_bug_hunt_1212.py` checks a RESTORE exclusion through `load_job_stream(...).lineage()` (PROD.WORK written, PROD.KEEP not).
+
+2026-12-13 (PR 152 review, third round): `tests/jcl/test_bug_hunt_1212.py` adds EXCLUDE vs generic INCLUDE, RENAMEU with excludes, a backtracking guard, quoted shell separators, DUMMY/unread STDPARM, empty SYSIN member, generation-keyed and command-only internal steps.

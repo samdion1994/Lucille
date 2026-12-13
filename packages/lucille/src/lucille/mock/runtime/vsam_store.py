@@ -304,7 +304,7 @@ class VsamStore:
                 "SELECT pk, payload FROM vsam_records WHERE file = ?",
                 (spec.name,),
             )
-            rows = sorted(cur.fetchall(), key=lambda row: ebcdic_order(bytes(row[0])))
+            rows = sorted(cur.fetchall(), key=lambda row: _order_key(bytes(row[0])))
             return [bytes(row[1]) for row in rows]
         cur = self._conn.execute(
             """
@@ -316,7 +316,7 @@ class VsamStore:
             (spec.name, key_spec.name),
         )
         ordered = sorted(
-            cur.fetchall(), key=lambda row: (ebcdic_order(bytes(row[0])), row[1])
+            cur.fetchall(), key=lambda row: (_order_key(bytes(row[0])), row[1])
         )
         return [bytes(row[2]) for row in ordered]
 

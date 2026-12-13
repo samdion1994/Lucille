@@ -197,8 +197,11 @@ def _compare(left: bytes, right: bytes, kind: str) -> int:
         if a is not None and b is not None:
             return (a > b) - (a < b)
     if kind == "C":
-        # IMS compares character fields in EBCDIC: letters before digits.
-        left, right = ebcdic_order(left), ebcdic_order(right)
+        # IMS compares character fields in EBCDIC: letters before digits;
+        # two values that sort alike (text ``A`` and a loaded ``\xC1``)
+        # stay two values, told apart by their raw bytes.
+        lkey, rkey = (ebcdic_order(left), left), (ebcdic_order(right), right)
+        return (lkey > rkey) - (lkey < rkey)
     return (left > right) - (left < right)
 
 

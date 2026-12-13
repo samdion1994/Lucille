@@ -180,3 +180,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): A failure-only generation delete adds
 2026-12-13 (PR 152 review): `JobStream.more_submitters` (child -> the jobs past the first that submit it; in `to_dict` only when not empty) and `build_lineage(jobs, submitted_by, more_submitters=None)`: every job that copies a member to INTRDR gets its edge. Only SYSUT1 (or SORTIN) and its concatenation are read as the submitted input.
 
 2026-12-13 (PR 152 review): a generic lineage use moves onto the datasets it matches less those its command's `EXCLUDE(...)` leaves out (`_kept`, `command_uses.excluded_by`): a RESTORE `INCLUDE(PROD.**) EXCLUDE(PROD.KEEP)` writes PROD.WORK, not PROD.KEEP.
+
+2026-12-13 (PR 152 review, third round): lineage's job-internal steps are keyed by the dataset name with its generation (`PROD.HIST(+1)` internal leaves `PROD.HIST(0)` external) and include command-only steps between the creating and deleting step on the creating step's branch path (`_internal_steps`, `_runs`).

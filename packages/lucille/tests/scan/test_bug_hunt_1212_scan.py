@@ -356,3 +356,48 @@ def test_csd_cards_in_a_control_member_point_at_the_dd(tmp_path: Path) -> None:
         )
     ]
     assert lines and all(line == 3 for line in lines), lines
+
+
+def test_a_nested_preprocessor_procedure_keeps_the_outer_body_blank() -> None:
+    out = apply_preprocessor(
+        "%H: PROC;\n%G: PROC;\n%END G;\nCALL COMPILE_ONLY;\n%END H;\n"
+        "MAIN: PROC;\nCALL LIVE;\nEND MAIN;\n"
+    )
+    assert "COMPILE_ONLY" not in out and "CALL LIVE" in out
+
+
+def test_a_quoted_then_do_opens_no_group() -> None:
+    out = apply_preprocessor(
+        "%H: PROC;\nS = 'THEN DO';\n%END;\nMAIN: PROC;\nCALL LIVE;\nEND MAIN;\n"
+    )
+    assert "MAIN: PROC" in out and "CALL LIVE" in out
+
+
+def test_an_activation_under_an_unread_condition_is_unknown() -> None:
+    out = apply_preprocessor(
+        "%DCL X CHAR;\n%X='REAL';\n%DCL N FIXED;\n%N=0;\n%DEACTIVATE X;\n"
+        "%IF M > 0 %THEN %ACTIVATE X;\nCALL X;\n"
+    )
+    assert "CALL X;" in out and "REAL" not in out.split("CALL", 1)[1]
+
+
+def test_a_pli_include_comment_cut_by_the_sniff_stays_a_comment(
+    tmp_path: Path,
+) -> None:
+    from lucille.scan.discover import SNIFF_BYTES, _pl1_kind
+
+    layout = "".join(
+        f"       05  FIELD-{i:04d}  PIC X(10).\n" for i in range(SNIFF_BYTES // 30)
+    )
+    path = tmp_path / "PXDCL.inc"
+    path.write_text(" DCL X CHAR(1);\n/* layout examples:\n" + layout + "*/\n")
+    assert _pl1_kind(path, "pl1", "copybook") == ("pl1", "copybook")
+
+
+def test_reachability_walks_same_name_copies_in_one_recursive_term() -> None:
+    import inspect
+
+    from lucille.scan import reachability
+
+    source = inspect.getsource(reachability.reached_file_ids)
+    assert source.count("UNION SELECT") == 2  # seed + one recursive term

@@ -335,3 +335,34 @@ def test_a_fresh_unique_value_keeps_to_digits() -> None:
     )  # type: ignore[arg-type]
     out.digit_fields[0] = []
     assert all(v.isdigit() for v in _fresh_values(out, 0, Path("."), 1))
+
+
+def test_unique_keys_settle_however_long_the_link_chain() -> None:
+    """Each round can move the repeat one file down a chain of links: the
+    rounds go on until no unique alternate key repeats (CodeRabbit, PR 152)."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Result, Table, _settle_alternates
+    from lucille.scan.testdata.plan import Column, Link
+
+    def table(name: str, rows) -> Table:
+        layout = SimpleNamespace(dataset=name, key=(0, 2))
+        spans = [(0, 2), (2, 2)] if len(rows[0]) == 2 else [(0, 2)]
+        return Table(layout, SimpleNamespace(rows=rows), spans)  # type: ignore[arg-type]
+
+    names = [f"D{i}" for i in range(8)]
+    tables = {"L": table("L", [["L1"]])}
+    tables[names[0]] = table(names[0], [["P1", "L1"], ["P2", "L1"]])
+    for name in names[1:]:
+        tables[name] = table(name, [["P1", "P1"], ["P2", "P2"]])
+    result = Result()
+    result.links = [Link(Column(names[0], 2, 2), Column("L", 0, 2), "lookup")]
+    result.links += [
+        Link(Column(name, 2, 2), Column(before, 0, 2), "chain")
+        for before, name in zip(names, names[1:], strict=False)
+    ]
+    plan = SimpleNamespace(unique={n: {(2, 2)} for n in names}, root=Path("."))
+    _settle_alternates(tables, plan, 1, result)  # type: ignore[arg-type]
+    for name in names:
+        alts = [row[1] for row in tables[name].data.rows]
+        assert len(alts) == len(set(alts)), (name, alts)

@@ -676,3 +676,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the r
 2026-12-12 (bug hunt 1212): `unit/test_bug_hunt_1212.py` (a field named for a card is PAYMENT_CARD; `check edits` counts assembler and PL/I member names as programs, dot-folders skipped).
 
 2026-12-13: `tests/cobol/unit/test_bug_hunt_1212.py` also covers `check edits`' program members and ASCII digits in masking (PR 152 review).
+
+2026-12-13 (PR 152 review, third round): `tests/cobol/unit/test_bug_hunt_1212.py` covers PL/I comments and form feeds in `check edits` and a HAVING inside a literal.

@@ -542,3 +542,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x
 2026-12-13: the `check edits` callee-name test moved to `tests/cobol/unit/test_bug_hunt_1212.py` (tests import other subpackages through public modules only).
 
 2026-12-13 (PR 152 review): `lu ask` takes "what does X do" as a job only when it says job or no program is named X; a bare-qualifier dataset question resolves `&SYM.` from the checkout's PROC defaults and SET statements (`Checkout.symbols`, `_resolved`). `lu docs FOLDER` finds the folder's database through `workdir.default_db` (an old top-level one is moved in). `lu testdata`'s FTP block never gives two uploads one target (`_flat_target`).
+
+2026-12-13 (PR 152 review, third round): `lu ask`: `Checkout.proc_defaults` keeps PROC defaults apart from SET and EXEC overrides (`//S EXEC MYPROC,HLQ=PROD`); `symbol_values()` takes a PROC default only where no job sets the symbol. `lu docs FOLDER --db X` no longer moves the folder's old database.

@@ -46,6 +46,7 @@ from typing import Any
 
 from lucille.core.cli_flags import git_revision, is_option_like
 from lucille.core.exit_codes import FAIL_ON_CHOICES
+from lucille.core.lines import split_source_lines
 from lucille.core.paths import find_executable
 from lucille.core.severity import Severity
 from lucille.core.source_io import read_source
@@ -468,6 +469,8 @@ def _other_language_programs(root: str) -> set[str]:
 #: A PL/I procedure statement (``NAME: PROC``); an %INCLUDE member of
 #: declarations has none.
 _PLI_PROC = re.compile(r"[A-Z@#$_][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE)
+#: A PL/I comment (one cut off by the read is cut to its end).
+_PLI_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.DOTALL)
 #: An assembler macro definition (``MACRO`` as the first operation).
 _ASM_MACRO = re.compile(r"^\s+MACRO\b", re.IGNORECASE | re.MULTILINE)
 
@@ -481,9 +484,11 @@ def _is_program(path: str, suffix: str) -> bool:
     except OSError:
         return False
     if suffix in (".pli", ".pl1"):
-        return bool(_PLI_PROC.search(head))
+        # ``PAY: /* entry */ PROC`` is a procedure too
+        return bool(_PLI_PROC.search(_PLI_COMMENT.sub(" ", head)))
     first = next(
-        (line for line in head.splitlines() if line.strip() and line[:1] != "*"), ""
+        (line for line in split_source_lines(head) if line.strip() and line[:1] != "*"),
+        "",
     )
     return not _ASM_MACRO.match(first)
 

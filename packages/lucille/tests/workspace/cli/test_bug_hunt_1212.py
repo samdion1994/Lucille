@@ -91,7 +91,19 @@ def test_a_symbolic_dataset_name_is_resolved_from_its_default() -> None:
     assert agent._resolved("&HLQ..X", {"HLQ": {"A", "B"}}) == "&HLQ..X"
     checkout = agent.Checkout(agent.discover_layout("."))
     checkout._note_datasets("//MYPROC PROC HLQ=APP,SPACE='X'")
-    assert checkout.symbols["HLQ"] == {"APP"}
+    assert checkout.symbol_values()["HLQ"] == {"APP"}
+
+
+def test_an_exec_override_replaces_the_proc_default() -> None:
+    """``HLQ=TEST`` in the PROC, ``HLQ=PROD`` where the job runs it: the
+    dataset is PROD.ACCTDATA (CodeRabbit on PR 152)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    checkout._note_datasets("//MYPROC PROC HLQ=TEST")
+    checkout._note_datasets("//S1 EXEC MYPROC,HLQ=PROD,COND.S1=(4,LT)")
+    assert checkout.symbol_values() == {"HLQ": {"PROD"}}
+    assert agent._resolved("&HLQ..ACCTDATA", checkout.symbol_values()) == (
+        "PROD.ACCTDATA"
+    )
 
 
 def test_docs_of_a_folder_reuses_its_old_top_level_database(
@@ -138,3 +150,17 @@ def test_flat_upload_targets_never_collide() -> None:
     ]
     puts = [line.split()[2] for line in _ftp(files) if line.startswith("put ")]
     assert len(set(puts)) == 2, puts
+
+
+def test_docs_with_an_explicit_db_leaves_the_folders_old_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    snapshot = tmp_path / "snapshot.db"
+    (root / ".lucille" / "lucille-connections.db").rename(snapshot)
+    old = root / "lucille-connections.db"
+    old.write_bytes(snapshot.read_bytes())
+    monkeypatch.chdir(tmp_path)
+    assert lucille_main(["docs", str(root), "--db", str(snapshot)]) == 0
+    assert old.is_file()  # not moved: the command reads snapshot.db
+    assert not (root / ".lucille" / "lucille-connections.db").exists()

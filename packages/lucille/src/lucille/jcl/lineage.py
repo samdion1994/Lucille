@@ -378,14 +378,20 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
     orders = _StepOrders.of_job(job)
     outputs = _utility_outputs(job)
     failing = _failure_only_positions(job)
-    #: dataset -> the steps whose every DD use of it is job-internal
+    # each step's IF / COND branch path, for its IDCAMS command and PATH
+    # uses: known also for a step with no dataset DD (only SYSIN and SYSPRINT)
+    paths = step_paths(job)
+    #: dataset name, generation kept -> the steps inside one of its
+    #: job-internal lifetimes (``PROD.HIST(+1)`` is not ``PROD.HIST(0)``)
     internal: dict[str, set[int]] = {}
     for dsn, events in analyze_dataset_lifecycle(job).items():
         if dsn.startswith("&&"):
             continue
         key = dataset_key(dsn)
         scratch_indices = _scratch_event_indices(events)
-        internal[key] = _internal_steps(events, scratch_indices)
+        steps = _internal_steps(events, scratch_indices, paths)
+        name = dsn.strip().upper()
+        internal[name] = internal[name] & steps if name in internal else steps
         for index, evt in enumerate(events):
             if index in scratch_indices:
                 continue
@@ -434,9 +440,6 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 lineage.writers.append(use)
             else:
                 lineage.readers.append(use)
-    # each step's IF / COND branch path, for its IDCAMS command and PATH
-    # uses: known also for a step with no dataset DD (only SYSIN and SYSPRINT)
-    paths = step_paths(job)
     _record_model_uses(job_id, job, datasets, failing, paths)
     _record_path_uses(job_id, job, datasets, failing, paths)
     _record_idcams_uses(job_id, job, datasets, paths, failing, internal)
@@ -639,7 +642,7 @@ def _record_idcams_uses(
             if dsn is None:
                 continue
             key = dataset_key(dsn)
-            if index in (internal or {}).get(key, ()):
+            if index in (internal or {}).get(dsn.strip().upper(), ()):
                 continue  # created and deleted inside this job
             lineage = datasets.setdefault(key, DatasetLineage(key))
             use = DatasetUse(
@@ -795,12 +798,41 @@ def _close_scratch_path(open_paths: set[_Path], path: _Path) -> None:
                 open_paths.add((*path[: len(existing) + idx], (if_id, not is_then)))
 
 
-def _internal_steps(events: Sequence[DatasetEvent], scratch: set[int]) -> set[int]:
-    """The step positions where every DD use of the dataset is one of the
-    job's internal (*scratch*) events."""
+def _internal_steps(
+    events: Sequence[DatasetEvent],
+    scratch: set[int],
+    paths: Mapping[int, _Path] | None = None,
+) -> set[int]:
+    """The step positions inside one of the dataset's job-internal
+    (*scratch*) lifetimes with no DD use of it outside them: from the step
+    that creates it to the step that deletes it, a step between them with
+    no DD of the dataset (a command-only ``REPRO INDATASET``) included
+    when it runs on the creating step's branch path (*paths*: step
+    position -> path)."""
     inside = {events[i].step_index for i in scratch if events[i].step_index >= 0}
     outside = {evt.step_index for i, evt in enumerate(events) if i not in scratch}
+    for first, last in _runs(sorted(scratch)):
+        start, end = events[first].step_index, events[last].step_index
+        if start < 0 or end <= start:
+            continue
+        origin = events[first].path
+        inside.update(
+            step
+            for step in range(start + 1, end)
+            if paths is not None and _dominates(origin, paths.get(step, ()))
+        )
     return inside - outside
+
+
+def _runs(indices: list[int]) -> list[tuple[int, int]]:
+    """``(first, last)`` of each run of consecutive *indices* (sorted)."""
+    runs: list[tuple[int, int]] = []
+    for index in indices:
+        if runs and runs[-1][1] == index - 1:
+            runs[-1] = (runs[-1][0], index)
+        else:
+            runs.append((index, index))
+    return runs
 
 
 def _job_local_span(events: Sequence[DatasetEvent], index: int) -> range | None:
