@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from lucille.cobol.analysis.pii import PiiCategory, classify_field
 from lucille.cobol.cli.commands.check import _other_language_programs
 
@@ -107,3 +109,85 @@ def test_a_date_with_non_ascii_digits_is_not_read_as_a_date() -> None:
 
     assert _date_shape("19٨٥0101") is None
     assert _date_shape("19850101") is not None
+
+
+def test_check_edits_keeps_a_quoted_comment_opener(tmp_path: Path) -> None:
+    """``'/*'`` in a string opens no comment, so the procedure after it is
+    still found (CodeRabbit on PR 152)."""
+    (tmp_path / "PAY.pli").write_text(
+        " %DCL MARK CHARACTER; %MARK = '/*';\n PAY: PROC OPTIONS(MAIN);\n END;\n"
+    )
+    assert _other_language_programs(str(tmp_path)) == {"PAY"}
+
+
+def test_a_phone_in_a_numeric_and_a_text_field_gets_one_stand_in() -> None:
+    """Leading zeros are padding: 012125551234 in an X(12) and 12125551234
+    in a 9(12) mask to the same digits (CodeRabbit on PR 152)."""
+    from lucille.cobol.generators.data.masking import mask_value
+    from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+
+    def spec(category: FieldCategory, digits: int) -> FieldSpec:
+        return FieldSpec(
+            name="WS-PHONE",
+            path=("REC", "WS-PHONE"),
+            column="WS-PHONE",
+            level=5,
+            picture=None,
+            usage="DISPLAY",
+            category=category,
+            size=12,
+            integer_digits=digits,
+            decimal_digits=0,
+            is_signed=False,
+            is_filler=False,
+        )
+
+    text = mask_value(
+        spec(FieldCategory.ALPHANUMERIC, 0), "012125551234", PiiCategory.PHONE
+    )
+    number = mask_value(
+        spec(FieldCategory.NUMERIC, 12), "12125551234", PiiCategory.PHONE
+    )
+    assert text is not None and number is not None
+    assert text.lstrip("0") == number.lstrip("0")
+
+
+def test_phone_stand_ins_of_two_widths_never_meet_in_one_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """11- and 12-digit phones zero-filled into one 9(12) field: a 12-digit
+    number's stand-in has 12 significant digits, an 11-digit one's fewer,
+    so the two never meet (CodeRabbit on PR 155)."""
+    import random
+
+    from lucille.cobol.generators.data import masking
+    from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+
+    monkeypatch.setattr(masking, "_MASK_KEY", b"review-key")
+    spec = FieldSpec(
+        name="WS-PHONE",
+        path=("REC", "WS-PHONE"),
+        column="WS-PHONE",
+        level=5,
+        picture=None,
+        usage="DISPLAY",
+        category=FieldCategory.NUMERIC,
+        size=12,
+        integer_digits=12,
+        decimal_digits=0,
+        is_signed=False,
+        is_filler=False,
+    )
+    rng = random.Random(7)
+    for _ in range(300):
+        wide = str(rng.randrange(10**11, 10**12))
+        narrow = str(rng.randrange(10**10, 10**11))
+        assert masking.mask_value(spec, wide, PiiCategory.PHONE)[0] != "0", wide
+        assert masking.mask_value(spec, narrow, PiiCategory.PHONE)[0] == "0", narrow
+
+
+def test_check_edits_reads_no_procedure_in_a_string(tmp_path: Path) -> None:
+    """``INIT('/* FAKE: PROC */')`` declares a string, no procedure
+    (CodeRabbit on PR 155)."""
+    (tmp_path / "FAKE.pli").write_text(" DCL TEXT CHAR(40) INIT('/* FAKE: PROC */');\n")
+    assert _other_language_programs(str(tmp_path)) == set()

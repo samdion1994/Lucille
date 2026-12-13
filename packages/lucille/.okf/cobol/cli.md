@@ -1414,3 +1414,7 @@ CodeRabbit round 4 on PR 154 (2026-12-13): the baseline check of `check edits` p
 CodeRabbit round 5 on PR 154 (2026-12-13): `program_ids` splits records with `split_source_lines` (a form feed inside a comment record does not start a new line).
 
 CodeRabbit round 6 on PR 154 (2026-12-13): `program_ids` ignores a `PROGRAM-ID` that starts inside a quoted literal (`VALUE 'PROGRAM-ID. X'`), while `PROGRAM-ID. 'REAL'.` still counts. With a discovered copybook path a `.jcl` job beside copybooks stays a job. An edited suffix-less member the working tree no longer files (its PROGRAM-ID gone) takes its baseline PROGRAM-IDs, so its callers are checked, and the hook runs for a suffix-less member in a program folder.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `check edits` strips PL/I comments with strings kept (`'/*'` in a string opens no comment).
+
+- 2026-12-13 (PR 155 review): `check edits` blanks PL/I strings as well as comments before looking for a PROCEDURE, so a quoted word no longer counts.

@@ -1680,10 +1680,12 @@ class Db2SqliteEngine:
                 integer = (
                     col.data_type.upper().split("(", 1)[0].strip() in _INTEGER_RANGE
                 )
-                full = table.name.upper()
-                for name in {full, full.rpartition(".")[2], self.schema_map[full]}:
-                    kinds = self._integer_columns.setdefault(name.upper(), {})
-                    kinds[col.name.upper()] = integer
+                # under the SQLite name only: AVG is cut on translated SQL,
+                # and a short name two schemas share (S1.T, S2.T) would let
+                # one table's types stand for the other's
+                sqlite_name = self.schema_map[table.name.upper()].upper()
+                kinds = self._integer_columns.setdefault(sqlite_name, {})
+                kinds[col.name.upper()] = integer
                 shape = _column_shape(col.data_type)
                 if shape is None:
                     continue

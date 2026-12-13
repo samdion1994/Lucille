@@ -186,3 +186,13 @@ CodeRabbit round 4 on PR 142 (2026-12-10): A failure-only generation delete adds
 2026-12-13 (bug hunt 1213): IDCAMS `IF LASTCC/MAXCC ... THEN ... ELSE` branches are read; a command run only on failure carries `IDCAMS_ON_FAILURE` and lineage does not draw its edges (`failure_only`), so a delete-on-failure no longer makes a cycle. A VSAM DATA/INDEX component name is tied to its cluster. ICETOOL `LIST()`, `DISCARD()` and `WRITE()` DDs are outputs; `final_outputs` ignores a job's own read-back and pre-delete. `launched_programs` names the exec of a TSO PARM whose first word is no TSO command (`IKJEFT1B PARM='E4'`).
 
 CodeRabbit on PR 154 (2026-12-13): lineage counts a use as delete-only when one of a command's first two words is DELETE, DEL, SCRATCH or UNCATLG (`_PURE_DELETES`), and `final_outputs` drops only a dataset the writing job itself reads back after the write (`_reads_own_write`).
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): Lineage: a step creating a scratch dataset again starts a new lifetime (`_runs` splits there), so a DEFINE between two scratch lifetimes stays a lasting write. A SYSIN part with no text (PATH file, unread member) is unknown; IEBCOPY then assumes no SYSUT1 -> SYSUT2 copy. A `cp` with shell redirections keeps its two operands.
+
+- 2026-12-13 (PR 155 review): lineage splits a scratch dataset lifetime into runs only after a step that deletes it, so a NEW in the other IF branch keeps one lifetime.
+
+- 2026-12-13 (PR 155, second review): a scratch lifetime splits only where a delete is followed by a NEW, so a delete in one IF branch leaves the other branch's lifetime open.
+
+- 2026-12-13 (PR 155, third review): a scratch lifetime ends after a delete that runs whenever its first event does (`_lifetimes`), so a delete or a new allocation in one IF branch leaves the other open.
+
+- 2026-12-13 (PR 155, follow-up): `_lifetimes` ends a run at any step-end delete (`_closes_scratch`: a bare DISP=NEW too).

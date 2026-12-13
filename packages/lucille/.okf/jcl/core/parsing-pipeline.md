@@ -147,3 +147,15 @@ CodeRabbit round 3 on PR 142 (2026-12-10): ADRDSSU EXCLUDE masks are matched by 
 CodeRabbit on PR 154 (2026-12-13): IDCAMS `_branch_lines` keeps a stack of IF blocks, so a nested IF's END restores the outer ELSE's failure branch; EXPORT's source may be a delete role (stored as read). A DSNTIAUL step's unload outputs are added to what its other commands write instead of replacing them.
 
 CodeRabbit round 2 on PR 154 (2026-12-13): two EXPORTs in a row give two notes (the delete role is normalised to read before the repeat check); DSNTIAUL outputs need a TSO launcher (`TSO_BATCH_PROGRAMS`): an IEFBR14 step's stray SYSTSIN is no unload.
+
+2026-12-13 (PR 152 review, fourth round): `control_roots` keeps a sibling control folder only when it resolves inside the resolved parent of the jobs' folder (for `/work/repo/jcl/J.jcl`, inside `/work/repo`; a linked `ctl` pointing elsewhere is not read).
+
+- 2026-12-13 (PR 155 review): BPXBATCH/cp command reading: a quote-aware scan finds unquoted redirections (fd digits, >>, >&N, &>), and the word after a redirection is never a source or target.
+
+- 2026-12-13 (PR 155, second review): cp redirections: a backslash-escaped `>` stays in its word; a redirection with no target means the command runs nothing (no use).
+
+- 2026-12-13 (PR 155, third review): cp: `>&` with no descriptor takes the next word as target; an operator where a target must be (`> >`, a bare `2>&`) means no command.
+
+- 2026-12-13 (PR 155, fourth review): cp: digits right after an operator are a descriptor (`>2>&1` leaves `>` without a target: no command); after `>&` a number or `-` duplicates, another word is the file for `>&`/`1>&` (`>&1log`) and refused otherwise (`2>&1"x"`, `<&name`).
+
+- 2026-12-13 (PR 155, fifth review): cp: a word after `>&` takes the shell's escapes (`2>&\1` duplicates); an unclosed quote there means no command.

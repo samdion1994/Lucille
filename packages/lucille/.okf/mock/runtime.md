@@ -1440,3 +1440,5 @@ CodeRabbit on PR 142 (2026-12-09): USE REAL SQL LIKE is matched by a linear wild
 CodeRabbit on PR 154 (2026-12-13): a rollback ends a REQID browse of the file (`cics_session._browse_dataset`). Real SQL: `CAST(... AS DECIMAL(p,s))` matches balanced parentheses (`_rewrite_cast_decimal`), `LAST_DAY` keeps a timestamp's time, two-argument `TRANSLATE` uses the EBCDIC default table, `VARCHAR_FORMAT` HH is 12-hour, ROUND/TRUNCATE leave a value that already fits untouched. `vsam_store.ebcdic_order(key, text=False)` reads a key as text only when it is printable bytes then at most one trailing run of LOW or HIGH-VALUES; a binary key with X'00' inside keeps its bytes. DL/I character keys pass `text=True`.
 
 CodeRabbit round 2 on PR 154 (2026-12-13): the DECIMAL cast rewrite resumes past a non-decimal CAST it already rewrote inside, so nested casts take linear time instead of 2**n.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): AVG integer types are keyed by SQLite table name only (S1.T and S2.T stay apart). DL/I insertion orders character keys by `(ebcdic_order, raw)`, as qualifications compare.

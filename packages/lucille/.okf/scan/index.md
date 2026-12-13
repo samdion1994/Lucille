@@ -911,3 +911,17 @@ CodeRabbit round 4 on PR 154 (2026-12-13): `lu testdata` `link()` keeps the reco
 CodeRabbit round 5 on PR 154 (2026-12-13): the left-out-record repair in `link()` runs after declined groups' links are dropped, so a declined group's fields keep their own values.
 
 CodeRabbit round 6 on PR 154 (2026-12-13): `_repoint_once` re-points a source field that is its file's own key only to a value no other record of that file holds (`_repoint_key`); a record with none left goes, and the values it held count as gone from every link target in its file, so `finish` (one record per key) drops nothing a link still needs (the regression runs `finish`).
+
+2026-12-13 (PR 152 review, fifth round): `_walked_edges` joins same-name programs through the lowest id both ways (edges linear in the copies). `_distinct_alternates` handles a group alternate key (`Table.fields_in`): the pair is made unique by varying its last unlinked field.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212_scan` covers an unsure deactivation outliving a later assignment.
+
+- 2026-12-13 (PR 155 review): testdata unique alternate keys: every key repaired in passes until none changes (an overlapping key stays unique), a fresh value tried per group-key prefix.
+
+- 2026-12-13 (PR 155 review, architecture items): EXTRACT_VERSION 26 (PL/I, cp redirection and IEBCOPY extraction changed, so stored facts are read again); a unique-key repair never varies a field in the record key, so `finish` drops no record a link uses.
+
+- 2026-12-13 (PR 155, second review): testdata unique keys: each free field of a group key is tried (last first, fresh values made lazily); records whose key bytes repeat once encoded keep one; settlement prunes record-key repeats each round so the last `finish` drops no linked record. Scan: a file whose read or stat failed is stored with no hash, so the next incremental scan reads it again.
+
+- 2026-12-13 (PR 155, third review): with --mask-pii, settlement leaves repeats out instead of giving raw generator values (`vary=False`).
+
+- 2026-12-13 (PR 155, follow-up): testdata unique keys: a byte-level repeat (two texts, one encoding) first takes a fresh value in a field the key may vary (`_encoded_repair`), checked on the bytes, before the record is left out.

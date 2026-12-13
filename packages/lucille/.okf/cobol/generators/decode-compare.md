@@ -441,3 +441,7 @@ CodeRabbit round 3 on PR 142 (2026-12-10): Kept undecodable bytes go to the as-r
 CodeRabbit on PR 154 (2026-12-13): `convert._absent_values` skips only the ODO occurrences past the counter (`present_indexes`), reads a cell the way the record is filled (`_lookup_cell`, canonical name first), and counts a blank FLOAT as absent like a blank fixed-point number. Masking: a 6-digit card expiry is YYYYMM and a 4-digit one MMYY (`_date_shape(expiry=True)`); a card number that already fails Luhn is masked to one that fails it too (cycle walking), so a test of the invalid branch keeps working.
 
 CodeRabbit round 2 on PR 154 (2026-12-13): a digit date shape needs ASCII digits (`_all_digits`; `str.isdigit` takes other scripts' digits).
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): A phone's leading zeros are padding: the stand-in width counts significant digits, so one number in an X and a 9 field gets one stand-in.
+
+- 2026-12-13 (PR 155 review): phone stand-ins keep the significant-digit width; a field wider than 10 digits cycle-walks the permutation until the first digit is nonzero, so stand-ins of two widths never meet in one field.

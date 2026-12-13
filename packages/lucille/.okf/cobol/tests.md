@@ -696,3 +696,7 @@ CodeRabbit round 4 on PR 154 (2026-12-13): the suffix-less deletion test in `tes
 CodeRabbit round 5 on PR 154 (2026-12-13): `test_a_form_feed_does_not_split_a_comment_record` in `tests/cobol/unit/cli/test_check_cli.py`.
 
 CodeRabbit round 6 on PR 154 (2026-12-13): `test_check_cli.py` covers a PROGRAM-ID inside a literal, a job beside discovered copybooks, and an edit that drops a suffix-less program's PROGRAM-ID (plan and hook).
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers a quoted comment opener and a phone in an X and a 9 field.
+
+- 2026-12-13 (PR 155 review): tests/cobol/unit/test_bug_hunt_1212.py: a PROCEDURE in a PL/I string, phone stand-ins of two widths.

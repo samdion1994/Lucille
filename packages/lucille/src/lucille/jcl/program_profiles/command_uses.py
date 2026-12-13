@@ -402,8 +402,9 @@ def uss_copy_uses(step: Step) -> list[Use]:
             words = words[1:]
         if not words or words[0] != "cp":
             continue
-        operands = [w for w in words[1:] if not w.startswith("-")]
-        if len(operands) != 2:
+        kept = _without_redirections(words[1:])
+        operands = [w for w in kept or () if w[:1] != "-"]
+        if kept is None or len(operands) != 2:
             continue
         source, target = _uss_dataset(operands[0]), _uss_dataset(operands[1])
         if source:
@@ -413,26 +414,156 @@ def uss_copy_uses(step: Step) -> list[Use]:
     return uses
 
 
+#: Stand-ins the shell splitter puts for a redirection operator outside
+#: quotes: one whose target is the next word (``>``, ``2>>``, ``<``), one
+#: with none (``2>&1``), and one the shell refuses (``2>&1"x"``: an
+#: ambiguous redirect), so the command does not run.
+_REDIRECT = "\x00redirect"
+_DUPLICATE = "\x00duplicate"
+_INVALID = "\x00invalid"
+_STAND_INS = (f" {_REDIRECT} ", f" {_DUPLICATE} ", f" {_INVALID} ")
+
+
+def _without_redirections(words: list[str]) -> list[str] | None:
+    """*words* without the shell redirections and their targets
+    (``cp a b > /u/log`` copies two operands, not four); None when a
+    redirection has no target (``cp a b >``, ``cp a b >2>&1``) or the
+    shell refuses one: the shell runs nothing."""
+    if _INVALID in words:
+        return None
+    kept: list[str] = []
+    skip = False
+    for word in words:
+        if skip:
+            if word in (_REDIRECT, _DUPLICATE):
+                return None  # an operator where a target must be: no command
+            skip = False
+        elif word == _REDIRECT:
+            skip = True
+        elif word != _DUPLICATE:
+            kept.append(word)
+    return None if skip else kept
+
+
+def _descriptor(current: list[str]) -> str:
+    """The file descriptor number just before a redirection operator
+    (``2>``), taken off *current*; "" when there is none. Digits right
+    after another operator (``>2>&1``) are a descriptor too, so that
+    operator is left with no target, as the shell reads it."""
+    digits = len(current)
+    while digits and current[digits - 1].isdigit():
+        digits -= 1
+    if digits == len(current):
+        return ""
+    if digits and not (
+        current[digits - 1].isspace() or current[digits - 1] in _STAND_INS
+    ):
+        return ""  # ``name2>``: the digits end a word
+    number = "".join(current[digits:])
+    del current[digits:]
+    return number
+
+
+def _word_at(text: str, at: int) -> tuple[str | None, int]:
+    """The shell word starting at *text*[*at*], with its quotes and
+    escapes taken off as the shell does (``\\1`` is ``1``; a backslash is
+    literal inside single quotes, and inside double quotes escapes only
+    ``"``, ``\\``, ``$`` and a backquote), and where it ends (blank or an
+    operator outside quotes); None for the word when a quote does not
+    close."""
+    word: list[str] = []
+    quote = ""
+    while at < len(text):
+        char = text[at]
+        if char == "\\" and quote != "'" and at + 1 < len(text):
+            escaped = text[at + 1]
+            if quote and escaped not in '"\\$`':
+                word.append(char)
+            word.append(escaped)
+            at += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            else:
+                word.append(char)
+        elif char in "'\"":
+            quote = char
+        elif char.isspace() or char in ";&|<>":
+            break
+        else:
+            word.append(char)
+        at += 1
+    return (None if quote else "".join(word)), at
+
+
+def _redirection(text: str, at: int, current: list[str]) -> tuple[str, int]:
+    """The stand-in for the redirection operator at *text*[*at*] (``>`` or
+    ``<``, outside quotes) and where the text goes on; a file descriptor
+    number just before it (``2>``) is taken off *current*. After ``>&``
+    or ``<&`` a number or ``-`` (``2>&1``, ``>&-``) duplicates or closes a
+    descriptor; any other word is the target of ``>&`` or ``1>&``
+    (``>&1log`` writes file ``1log``) and refused otherwise (``2>&1"x"``,
+    ``<&name``: an ambiguous redirect)."""
+    number = _descriptor(current)
+    operator = text[at]
+    at += 1
+    if operator == ">" and text[at : at + 1] == ">":
+        at += 1
+    if text[at : at + 1] != "&":
+        return f" {_REDIRECT} ", at
+    at += 1
+    word, end = _word_at(text, at)
+    if word is None:
+        return f" {_INVALID} ", end  # an unclosed quote: no command
+    if not word:
+        return f" {_REDIRECT} ", at  # ``>& name``: the next word is the target
+    if re.fullmatch(r"\d*-?", word):
+        return f" {_DUPLICATE} ", end
+    if operator == ">" and number in ("", "1"):
+        return f" {_REDIRECT} ", at  # the word itself is the target
+    return f" {_INVALID} ", end
+
+
 def _shell_commands(text: str) -> list[list[str]]:
     """The words of each command in a shell line: split at ``;``, ``&``
     and ``|`` outside quotes (``echo "x; cp a b"`` only prints), each
-    split into words with the quotes taken off; a command whose quotes
-    do not close is left out."""
+    split into words with the quotes taken off; a redirection outside
+    quotes (``>log``, ``2>&1``, ``&>log``) becomes a stand-in word, so a
+    quoted ``">name"`` stays an operand; a command whose quotes do not
+    close is left out."""
     import shlex
 
     commands: list[str] = []
     current: list[str] = []
     quote = ""
-    for char in text:
+    at = 0
+    while at < len(text):
+        char = text[at]
+        if char == "\\" and quote != "'" and at + 1 < len(text):
+            # an escaped character (``\>name``) is part of its word
+            current.append(text[at : at + 2])
+            at += 2
+            continue
         if quote:
             quote = "" if char == quote else quote
         elif char in "'\"":
             quote = char
+        elif char in "<>":
+            stand_in, at = _redirection(text, at, current)
+            current.append(stand_in)
+            continue
+        elif char == "&" and text[at + 1 : at + 2] == ">":
+            current.append(" ")  # bash's &>file: a redirection, no split
+            at += 1
+            continue
         elif char in ";&|":
             commands.append("".join(current))
             current = []
+            at += 1
             continue
         current.append(char)
+        at += 1
     commands.append("".join(current))
     found: list[list[str]] = []
     for command in commands:

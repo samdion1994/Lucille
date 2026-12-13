@@ -854,3 +854,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `tests/mock/unit/test_bug_hunt_1213.p
 CodeRabbit round 3 on PR 154 (2026-12-13): `tests/mock/integration/test_link_commarea_length.py` also runs LINK into a reference-modified COMMAREA.
 
 CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also links into a 40,000-byte reference-modified COMMAREA.
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers AVG across two schemas and DL/I siblings tied in EBCDIC order.

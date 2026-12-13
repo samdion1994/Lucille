@@ -3,6 +3,7 @@ scan database bug hunt (fixtures in ``fixtures/bug_hunt_1212_scan``)."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 from pathlib import Path
@@ -452,3 +453,78 @@ def test_a_copied_database_that_cannot_be_rescanned_is_not_read(
     refused = map_cli._refresh(copy / ".lucille" / "lucille-connections.db")
     assert refused is not None
     assert "could not be scanned into it" in refused
+
+
+def test_a_labelled_end_closes_a_labelled_do_in_a_preprocessor_procedure() -> None:
+    """``END LOOP;`` closes ``LOOP: DO`` and the unlabelled group inside it,
+    so the procedure's own ``%END;`` ends it (CodeRabbit on PR 152)."""
+    out = apply_preprocessor(
+        "%H: PROC;\nLOOP: DO I = 1 TO 2;\nDO;\nEND LOOP;\n%END;\n"
+        "MAIN: PROC;\nCALL LIVE;\nEND MAIN;\n"
+    )
+    assert "MAIN: PROC" in out and "CALL LIVE" in out
+
+
+def test_same_name_programs_are_joined_through_one_copy() -> None:
+    """Edges between copies of one name grow with the copies, not their
+    square, and every copy is still reached (CodeRabbit on PR 152)."""
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE files (id INTEGER PRIMARY KEY, name TEXT, kind TEXT)")
+    con.execute(
+        "CREATE TABLE connections (source_file_id INT, target_file_id INT, type TEXT)"
+    )
+    con.executemany(
+        "INSERT INTO files VALUES (?, 'DUP', 'program')", [(i,) for i in range(1, 201)]
+    )
+    reachability._walked_edges(con)
+    edges = con.execute("SELECT COUNT(*) FROM temp._lu_edges").fetchone()[0]
+    assert edges == 2 * 199
+    reached = con.execute(
+        "WITH RECURSIVE r(id) AS (SELECT 150 UNION"
+        " SELECT e.dst FROM temp._lu_edges e JOIN r ON e.src = r.id)"
+        " SELECT COUNT(*) FROM r"
+    ).fetchone()[0]
+    assert reached == 200
+
+
+def test_an_unsure_deactivation_outlives_a_later_assignment() -> None:
+    """``%IF N > 0 %THEN %DEACTIVATE X;`` then ``%X = 'NEW';``: whether X
+    is replaced stays unknown (CodeRabbit on PR 152)."""
+    out = apply_preprocessor(
+        "%DCL X CHAR;\n%X = 'OLD';\n%IF N > 0 %THEN %DEACTIVATE X;\n"
+        "%X = 'NEW';\nCALL X;\n"
+    )
+    assert "CALL X;" in out
+    sure = apply_preprocessor(
+        "%DCL X CHAR;\n%IF N > 0 %THEN %DEACTIVATE X;\n%ACTIVATE X;\n"
+        "%X = 'NEW';\nCALL X;\n"
+    )
+    assert "CALL NEW;" in sure
+
+
+def test_a_file_whose_read_failed_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stat that fails after the read leaves no hash on the failed record,
+    so the next incremental scan does not keep the failure (CodeRabbit on
+    PR 155)."""
+    from types import SimpleNamespace
+
+    from lucille.scan import runner
+    from lucille.scan.discover import Source
+
+    member = tmp_path / "J.jcl"
+    member.write_text("//J JOB (A),'J'\n//S EXEC PGM=IEFBR14\n")
+
+    class Flaky(type(member)):  # type: ignore[misc]
+        def stat(self, *args: object, **kwargs: object) -> os.stat_result:
+            raise PermissionError("locked")
+
+    # no [cobol.limits] size cap: the read is what fails
+    inputs = SimpleNamespace(max_file_bytes=None)
+    record = runner.scan_file(
+        Source(Flaky(member), "J.jcl", "jcl", "job"),
+        inputs,  # type: ignore[arg-type]
+    )
+    assert record.parse_status == runner.FAILED
+    assert record.sha256 == ""

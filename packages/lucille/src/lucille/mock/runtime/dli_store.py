@@ -312,17 +312,19 @@ class DliDatabase:
         siblings.insert(at, segment)
         return True
 
-    def _key_order(self, segment_type: str, key: bytes) -> bytes:
-        """Where *key* sorts: a character key in EBCDIC order, a binary or
-        packed one (``TYPE=X``, ``H``, ``F``, ``P``) by its bytes."""
+    def _key_order(self, segment_type: str, key: bytes) -> tuple[bytes, bytes]:
+        """Where *key* sorts: a character key in EBCDIC order then by its
+        bytes (as a qualification compares: ``A`` and X'C1' tie in EBCDIC
+        but are two keys), a binary or packed one (``TYPE=X``, ``H``,
+        ``F``, ``P``) by its bytes."""
         seg = self.types[segment_type]
         if seg.key is None:
-            return key
+            return key, key
         offset, length, _ = seg.key
         kind = next(
             (k for o, n, k in seg.fields.values() if (o, n) == (offset, length)), "C"
         )
-        return ebcdic_order(key, text=True) if kind == "C" else key
+        return (ebcdic_order(key, text=True) if kind == "C" else key), key
 
     def remove(self, segment: DliSegment) -> None:
         self._siblings(segment.parent).remove(segment)

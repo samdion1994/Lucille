@@ -540,8 +540,11 @@ def _other_language_programs(root: str) -> set[str]:
 #: A PL/I procedure statement (``NAME: PROC``); an %INCLUDE member of
 #: declarations has none.
 _PLI_PROC = re.compile(r"[A-Z@#$_][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE)
-#: A PL/I comment (one cut off by the read is cut to its end).
-_PLI_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.DOTALL)
+#: A PL/I string (so a ``'/*'`` in it opens no comment) or comment
+#: (one cut off by the read runs to its end).
+_PLI_COMMENT = re.compile(
+    r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\")|/\*.*?(?:\*/|\Z)", re.DOTALL
+)
 #: An assembler macro definition (``MACRO`` as the first operation).
 _ASM_MACRO = re.compile(r"^\s+MACRO\b", re.IGNORECASE | re.MULTILINE)
 
@@ -556,7 +559,10 @@ def _is_program(path: str, suffix: str) -> bool:
         return False
     if suffix in (".pli", ".pl1"):
         # ``PAY: /* entry */ PROC`` is a procedure too
-        return bool(_PLI_PROC.search(_PLI_COMMENT.sub(" ", head)))
+        # strings and comments blanked: neither ``'/*'`` nor ``'X: PROC'``
+        # in a string is code
+        code = _PLI_COMMENT.sub(" ", head)
+        return bool(_PLI_PROC.search(code))
     first = next(
         (line for line in split_source_lines(head) if line.strip() and line[:1] != "*"),
         "",

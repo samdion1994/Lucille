@@ -303,22 +303,46 @@ def _keyed_stand_in(spec: FieldSpec, value: str, category: PiiCategory) -> str |
             if spec.size >= 11 and "-" in value
             else ssn
         )
-    # a phone: all its digits (ten at least, the area code too; a country
-    # code as well, as many as the field holds) shuffled one to one, so two
-    # numbers differing in any digit never share a stand-in
-    wanted = max(10, len(digits))
+    # a phone: all its significant digits (ten at least, the area code too;
+    # a country code as well, as many as the field holds) shuffled one to
+    # one, so two numbers differing in any digit never share a stand-in.
+    # Leading zeros are padding (a 9(12) holds 012125551234 as
+    # 12125551234): the same number in an X and a 9 field gets one stand-in
+    significant = digits.lstrip("0")
+    wanted = max(10, len(significant))
     if spec.category is FieldCategory.NUMERIC:
         width = min(spec.integer_digits, wanted)
         if spec.decimal_digits or width < 7:
             return None
-        return _permute(digits[-width:].zfill(width)).zfill(spec.integer_digits)
+        return _phone_digits(digits, width).zfill(spec.integer_digits)
     if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 10:
         return None
     width = min(spec.size, wanted)
-    number = _permute(digits[-width:].zfill(width))
+    number = _phone_digits(digits, width)
     if width == 10 and spec.size >= 12 and "-" in value:
         return f"{number[:3]}-{number[3:6]}-{number[6:]}"
     return number
+
+
+def _phone_digits(digits: str, width: int) -> str:
+    """The last *width* digits of *digits* shuffled one to one within the
+    numbers of exactly *width* significant digits (any of ten or fewer for
+    a width of ten), by walking the shuffle's cycle until it lands there.
+    Numbers of different widths so never share a stand-in, even zero-filled
+    into one field."""
+    start = digits[-width:].zfill(width)
+    walk = width > 10 and start[0] != "0"
+    number = _permute(start)
+    for _ in range(_CYCLE_WALK):
+        if not walk or number[0] != "0":
+            break
+        number = _permute(number)
+    return number
+
+
+#: The most steps a cycle walk takes (one in ten lands outside, so about
+#: 1.1 on average; the cap only guards against a key gone wrong).
+_CYCLE_WALK = 10_000
 
 
 _BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
