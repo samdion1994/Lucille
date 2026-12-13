@@ -653,16 +653,36 @@ def link_copy_blocks(files: Sequence[Any]) -> None:
     members = _member_blocks(files)
     if not members:
         return
+    copies = {
+        record.path: [
+            row.target_path
+            for row in record.connections
+            if row.type == INCLUDES and row.target_path
+        ]
+        for record in files
+        if record.language == "asm"
+    }
     for record in files:
         if record.language != "asm" or record.kind == "copybook":
             continue
         included = [
-            members[row.target_path]
-            for row in record.connections
-            if row.type == INCLUDES and row.target_path in members
+            members[path] for path in _copied(record.path, copies) if path in members
         ]
         if included:
             _link_rows(record.connections, included)
+
+
+def _copied(start: str, copies: dict[str, list[str]]) -> list[str]:
+    """The members *start* COPYs, and those they COPY in turn, in order."""
+    found: list[str] = []
+    pending = list(copies.get(start, ()))
+    while pending:
+        path = pending.pop(0)
+        if path in found or path == start:
+            continue
+        found.append(path)
+        pending.extend(copies.get(path, ()))
+    return found
 
 
 def _link_rows(rows: list[Connection], included: list[dict[str, _Block]]) -> None:

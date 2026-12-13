@@ -235,5 +235,103 @@ def test_masked_stand_ins_stay_distinct_and_join_across_shapes(
     assert one["J1-SSN"].replace("-", "") == two["J2-SSN"]
     assert one["J1-CARD"].replace("-", "") == two["J2-CARD"]
     assert one["J1-PHONE"].replace("-", "") == two["J2-PHONE"]
-    assert two["J2-PHONE"].startswith("555")
+    assert len(two["J2-PHONE"]) == 10 and two["J2-PHONE"].isdigit()
     assert one["J1-CARD"].count("-") == 3 and "4111" not in one["J1-CARD"]
+
+
+def test_a_refused_csv_row_fails_the_convert_without_strict(tmp_path: Path) -> None:
+    # review of PR 152: the refused row was not counted as read, so the
+    # partial file was a success
+    data = tmp_path / "rc.csv"
+    data.write_text("R-ID,R-AMT,R-NAME\n1,10.00,SMITH, JOHN\n2,20.00,DOE\n")
+    args = ["-c", str(FIXTURES / "R.cpy"), "--from", "csv", "--to", "record"]
+    assert _convert(tmp_path, *args, str(data), "-o", str(tmp_path / "r.dat")) != 0
+
+
+def test_defaults_past_the_odo_counter_are_not_reported(tmp_path: Path) -> None:
+    # review of PR 152: the "0" filled in for omitted numeric occurrences
+    # was reported as a discarded value under --strict
+    data = tmp_path / "n.json"
+    data.write_text(json.dumps([{"N-ID": "AAA", "N-CNT": "0"}]))
+    args = ["-c", str(FIXTURES / "N.cpy"), "--from", "json", "--to", "record"]
+    args += ["--record-format", "variable", "--strict"]
+    assert _convert(tmp_path, *args, str(data), "-o", str(tmp_path / "n.dat")) == 0
+
+
+def test_masking_keeps_no_name_and_no_area_code_collision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # review of PR 152: text after a card number was copied through, and
+    # two phones sharing their last seven digits shared a stand-in
+    monkeypatch.setenv("LUCILLE_MASK_KEY", "k")
+    rows = _masked(
+        tmp_path,
+        "K",
+        "K-PAN,K-PHONE\n"
+        '"4111-1111-1111-1111 JOHN SMITH",212-555-1234\n'
+        "4111-1111-1111-1112,415-555-1234\n",
+    )
+    assert "JOHN" not in rows[0]["K-PAN"] and "SMITH" not in rows[0]["K-PAN"]
+    assert rows[0]["K-PHONE"] != rows[1]["K-PHONE"]
+
+
+def test_a_record_left_out_for_a_unique_key_takes_no_link_with_it() -> None:
+    """A unique alternate key a link fills can lose a record after links
+    were shared out: a file holding that record's key gets one that stayed."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Result, Table, _settle_alternates
+    from lucille.scan.testdata.plan import Column, Link
+
+    def table(name: str, key: tuple[int, int], spans, rows) -> Table:
+        layout = SimpleNamespace(dataset=name, key=key)
+        return Table(layout, SimpleNamespace(rows=rows), spans)  # type: ignore[arg-type]
+
+    tables = {
+        "T": table(
+            "T", (0, 2), [(0, 2), (2, 2)], [["K1", "X1"], ["K2", "X1"], ["K3", "X2"]]
+        ),
+        "S": table("S", (0, 2), [(0, 2)], [["K1"], ["K2"], ["K3"]]),
+        "U": table("U", (0, 2), [(0, 2)], [["X1"], ["X2"]]),
+    }
+    result = Result()
+    result.links = [
+        Link(Column("T", 2, 2), Column("U", 0, 2), "T's ALT holds U's key"),
+        Link(Column("S", 0, 2), Column("T", 0, 2), "S holds T's key"),
+    ]
+    plan = SimpleNamespace(unique={"T": {(2, 2)}}, root=Path("."))
+    _settle_alternates(tables, plan, 1, result)  # type: ignore[arg-type]
+    assert [row[0] for row in tables["T"].data.rows] == ["K1", "K3"]
+    assert {row[0] for row in tables["S"].data.rows} <= {"K1", "K3"}
+
+
+def test_an_edited_key_does_not_link_to_digits() -> None:
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Table, _same_digits
+
+    def table(category: str, picture: str, digits: bool) -> Table:
+        spec = SimpleNamespace(
+            picture=picture, usage="DISPLAY", category=category, size=3
+        )
+        out = Table(SimpleNamespace(key=None), SimpleNamespace(fields=[spec]), [(0, 3)])  # type: ignore[arg-type]
+        if digits:
+            out.digit_fields[0] = []
+        return out
+
+    text = table("ALPHANUMERIC", "X(3)", True)
+    assert _same_digits((table("NUMERIC", "9(3)", False), 0), (text, 0))
+    assert not _same_digits((table("NUMERIC_EDITED", "ZZ9", False), 0), (text, 0))
+
+
+def test_a_fresh_unique_value_keeps_to_digits() -> None:
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Table, _fresh_values
+
+    rows = [["1"], ["1"]]
+    out = Table(
+        SimpleNamespace(key=None, dataset="D"), SimpleNamespace(rows=rows), [(0, 1)]
+    )  # type: ignore[arg-type]
+    out.digit_fields[0] = []
+    assert all(v.isdigit() for v in _fresh_values(out, 0, Path("."), 1))

@@ -838,3 +838,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): test_bug_hunt_1207 finds the request 
 2026-12-12 (bug hunt 1212): `tests/mock/unit/test_bug_hunt_1212.py` covers the nine findings; older tests now expect CHAR columns back blank-padded.
 
 2026-12-12 (bug hunt 1212): `lu cobol` now finds an `.inc` copybook itself, so the copybook-alias tests that need a member it cannot find use `.txt`.
+
+2026-12-13: `tests/mock/unit/test_bug_hunt_1212.py` also holds the PR 152 review regressions (VSAM raw and generic keys, AVG, USA times, seeds, SQLSTATEs, DL/I binary keys and L, EXIT PARAGRAPH ranges, HAVING/OVER).

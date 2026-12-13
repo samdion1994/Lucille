@@ -1132,3 +1132,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): A decimal THRU range rounds its low e
 CodeRabbit round 4 on PR 142 (2026-12-10): A decimal THRU range lists both rounded ends (the low one may differ from the written start).
 
 2026-12-12 (bug hunt 1212): masking: SSN, phone and card stand-ins read the value's digits (one stand-in whatever the separators or field type) and shuffle them one to one (`masking._permute`, a keyed Feistel network), so distinct values never collide; a phone is 555 plus its permuted last seven digits; a dashed card keeps its dashes; an email's local part is base 36.
+
+2026-12-13 (PR 152 review): masking reads ASCII digits only (`_DIGITS`; `str.isdigit` takes superscripts that `int` refuses). A phone stand-in is a keyed permutation of up to 10 digits (no 555 prefix); a card keeps its shape only when the value holds digits, blanks and `-./` alone.

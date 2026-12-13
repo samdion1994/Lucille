@@ -20,3 +20,35 @@ def test_check_edits_knows_assembler_and_pli_programs(tmp_path: Path) -> None:
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "HIDDEN.asm").write_text("")
     assert _other_language_programs(str(tmp_path)) == {"COBDATFT"}
+
+
+def test_check_edits_leaves_out_pli_includes_and_asm_macros(tmp_path: Path) -> None:
+    (tmp_path / "TARGET.pli").write_text(" DCL FIELD CHAR(10);\n")
+    (tmp_path / "PAYP.pli").write_text(" PAYP: PROC OPTIONS(MAIN);\n END PAYP;\n")
+    (tmp_path / "MYMAC.asm").write_text(
+        "         MACRO\n&L       MYMAC\n         MEND\n"
+    )
+    assert _other_language_programs(str(tmp_path)) == {"PAYP"}
+
+
+def test_masking_ignores_superscript_digits() -> None:
+    from lucille.cobol.generators.data.masking import _digits_of
+
+    assert _digits_of("12345678²") == "12345678"
+
+
+def test_a_nul_before_trailing_blanks_is_reported_lost() -> None:
+    from types import SimpleNamespace
+
+    from lucille.cobol.generators.data.convert import (
+        EncodingOptions,
+        FieldCategory,
+        _count_lost_bytes,
+    )
+
+    opts = EncodingOptions()
+    for raw, expected in ((b"A\x00 ", 1), (b"A\x00A", 0)):
+        lost: dict[str, int] = {}
+        field = SimpleNamespace(raw=raw, category=FieldCategory.ALPHANUMERIC)
+        _count_lost_bytes(field, False, opts, lost)
+        assert lost.get("low-values", 0) == expected

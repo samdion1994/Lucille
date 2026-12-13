@@ -60,7 +60,7 @@ def _pseudonym(value: str, width: int) -> str:
     9(16) field decodes 0004111... as 4111..., a PIC X(16) one keeps them),
     so they are not part of what is hashed."""
     plain = value.strip()
-    if plain.isdigit():
+    if _all_digits(plain):
         plain = plain.lstrip("0") or "0"
     digits = ""
     counter = 0
@@ -71,10 +71,18 @@ def _pseudonym(value: str, width: int) -> str:
     return digits[:width]
 
 
+#: The digits ``int()`` reads: ``str.isdigit`` also takes ``²`` and the like.
+_DIGITS = frozenset("0123456789")
+
+
+def _all_digits(value: str) -> bool:
+    return bool(value) and set(value) <= _DIGITS
+
+
 def _digits_of(value: str) -> str:
     """The digits of *value*, whatever separates them (``123-45-6789`` and
     ``123456789`` are one SSN)."""
-    return "".join(ch for ch in value if ch.isdigit())
+    return "".join(ch for ch in value if ch in _DIGITS)
 
 
 def _permute(digits: str) -> str:
@@ -103,7 +111,7 @@ def _in_shape(value: str, digits: str) -> str:
     (``4111-1111-...`` stays dashed)."""
     out, rest = [], iter(digits)
     for ch in value:
-        out.append(next(rest, "0") if ch.isdigit() else ch)
+        out.append(next(rest, "0") if ch in _DIGITS else ch)
     return "".join(out)
 
 
@@ -190,19 +198,19 @@ def _keyed_stand_in(spec: FieldSpec, value: str, category: PiiCategory) -> str |
             if spec.size >= 11 and "-" in value
             else ssn
         )
-    # a phone: a 555 number whose last seven digits stand for the number's
-    line = _permute(digits[-7:].zfill(7))
+    # a phone: all its digits (up to ten, the area code too) shuffled one to
+    # one, so two numbers sharing their last seven never share a stand-in
     if spec.category is FieldCategory.NUMERIC:
-        if spec.decimal_digits or spec.integer_digits < 7:
+        width = min(spec.integer_digits, 10)
+        if spec.decimal_digits or width < 7:
             return None
-        if spec.integer_digits < 10:
-            return line.zfill(spec.integer_digits)
-        return ("555" + line).zfill(spec.integer_digits)
-    if spec.category is not FieldCategory.ALPHANUMERIC:
+        return _permute(digits[-width:].zfill(width)).zfill(spec.integer_digits)
+    if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 10:
         return None
-    if spec.size >= 12:
-        return f"555-{line[:3]}-{line[3:]}"
-    return "555" + line if spec.size >= 10 else None
+    number = _permute(digits[-10:].zfill(10))
+    if spec.size >= 12 and "-" in value:
+        return f"{number[:3]}-{number[3:6]}-{number[6:]}"
+    return number
 
 
 _BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -226,13 +234,18 @@ def _email_stand_in(spec: FieldSpec, value: str) -> str | None:
     return f"u{local}{domain}"
 
 
+#: What a card number written as text may hold besides digits: only these
+#: separators are kept; any other text (a name after the number) is not.
+_CARD_CHARACTERS = frozenset("0123456789 -./")
+
+
 def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
     """A stand-in for a card number *value* of *spec*: its digits shuffled
     one to one (`_permute`: two cards never share one), the same card the
     same stand-in with or without dashes or leading zeros. A whole number
     field gets digits; a text field of 12 or more bytes digits in the
     value's own shape, separators kept (a CVV and other short fields keep
-    the plain mask)."""
+    the plain mask). Text other than separators is never copied through."""
     digits = _digits_of(value).lstrip("0")
     if not digits:
         return None
@@ -247,7 +260,11 @@ def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
     if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 12:
         return None
     plain = value.strip()
-    if not plain.isdigit() and len(_digits_of(plain)) >= 12:
+    if (
+        not _all_digits(plain)
+        and len(_digits_of(plain)) >= 12
+        and set(plain) <= _CARD_CHARACTERS
+    ):
         shaped = _in_shape(plain, card[-len(_digits_of(plain)) :])
         return shaped.ljust(spec.size)[: spec.size]
     width = min(spec.size, 16)

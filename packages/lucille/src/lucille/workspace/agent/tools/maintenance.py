@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.cobol.api import ConfigError
@@ -376,6 +376,13 @@ def _transaction_programs(
                 "programs its transactions start may read as uncalled",
             )
             continue
+        for warning in deck.warnings:
+            response.caveat(
+                "incomplete-analysis",
+                f"{workspace.display(path)} line {warning.get('line')}: "
+                f"{warning.get('message')}",
+                "a transaction it leaves out is not checked as an entry point",
+            )
         for resource in deck.of_type("TRANSACTION"):
             program = str(resource.attributes.get("PROGRAM") or "").upper()
             if program:
@@ -397,9 +404,14 @@ def _move_transaction_programs(
         return
     kept, moved = [], []
     for item in uncalled:
-        name = str(item.get("program_id") or "").upper()
-        if name in started:
-            moved.append({**item, "transactions": sorted(set(started[name]))})
+        names = {str(item.get("program_id") or "").upper()}
+        # the source member is a name a CSD PROGRAM() may use too
+        source = str(item.get("path") or item.get("file") or "")
+        if source:
+            names.add(PurePosixPath(source.replace("\\", "/")).stem.upper())
+        transactions = {t for n in names - {""} for t in started.get(n, ())}
+        if transactions:
+            moved.append({**item, "transactions": sorted(transactions)})
         else:
             kept.append(item)
     report["uncalled_programs"] = kept

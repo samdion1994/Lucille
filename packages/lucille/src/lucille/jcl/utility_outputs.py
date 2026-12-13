@@ -94,7 +94,7 @@ def utility_output_dds(step: Any) -> dict[str, str]:
         return {n: program for n in names if n in ("SYSLIN", "SYSPUNCH")}
     if program == "IEBCOPY":
         outputs = _named_dds(step, "SYSIN", (_IEBCOPY_OUT,))
-        if not outputs and not _has_statements(step, "SYSIN"):
+        if not outputs and _sysin_known(step) and not _has_statements(step, "SYSIN"):
             # no control statements: IEBCOPY copies SYSUT1 to SYSUT2
             outputs = {"SYSUT2"}
         return {n: program for n in names if n and n in outputs}
@@ -123,9 +123,25 @@ def utility_output_dds(step: Any) -> dict[str, str]:
 
 #: A DB2 utility that unloads rows into its UNLDDN (SYSREC) and PUNCHDDN
 #: (SYSPUNCH) datasets.
-_DB2_UNLOAD = re.compile(r"^\s*(UNLOAD|REORG)\b", re.I | re.M)
-_DB2_UNLDDN = re.compile(r"\bUNLDDN\s*\(\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
-_DB2_PUNCHDDN = re.compile(r"\bPUNCHDDN\s*\(\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
+#: A statement may carry a label first (``UTIL1 UNLOAD TABLESPACE ...``).
+_DB2_UNLOAD = re.compile(r"^\s*(?:[A-Z@#$][\w@#$]*\s+)?(UNLOAD|REORG)\b", re.I | re.M)
+#: ``UNLDDN(DD)`` or ``UNLDDN DD``: Db2 takes the operand with or without
+#: parentheses.
+_DB2_UNLDDN = re.compile(r"\bUNLDDN\s*(?:\(\s*)?([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
+_DB2_PUNCHDDN = re.compile(r"\bPUNCHDDN\s*(?:\(\s*)?([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
+
+
+def _sysin_known(step: Any) -> bool:
+    """False when *step*'s SYSIN names a member whose text was not found:
+    its statements are unknown, not absent."""
+    from .program_profiles.base import _concatenated_inline_data
+
+    dd = step.get_dd("SYSIN")
+    if dd is None or getattr(dd, "is_dummy", False):
+        return True
+    if not getattr(dd, "dataset_name", None):
+        return True  # in-stream (DD *), empty or not
+    return _concatenated_inline_data(step, "SYSIN") is not None
 
 
 def _has_statements(step: Any, dd: str) -> bool:

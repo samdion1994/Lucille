@@ -145,11 +145,22 @@ def sniff(text: str) -> tuple[str, str] | None:
         return "asm", asm_member_kind(text) or "program"
     if _PLI_MAIN.search(text):
         return "pl1", "program"
-    if _PLI_DECLARE.match(first) and ";" in text:
+    if _pli_declares(text):
         return "pl1", "copybook"  # an %INCLUDE member: declarations, no PROC
     if _looks_like_copybook(lines):
         return "cobol", "copybook"
     return None
+
+
+def _pli_declares(text: str) -> bool:
+    """Whether *text*, past any leading ``/* ... */`` comments, opens with a
+    PL/I declaration (an ``%INCLUDE`` member)."""
+    rest = _PLI_COMMENT.sub(" ", text).lstrip()
+    first = rest.splitlines()[0] if rest else ""
+    return bool(_PLI_DECLARE.match(first)) and ";" in rest
+
+
+_PLI_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 
 def _sniff_file(path: Path) -> tuple[str, str] | None:

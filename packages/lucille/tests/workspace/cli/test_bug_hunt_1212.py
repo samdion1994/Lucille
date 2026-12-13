@@ -68,3 +68,73 @@ def test_docs_takes_the_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.chdir(tmp_path)
     assert lucille_main(["docs", str(root)]) == 0
     assert (root / ".lucille" / "docs" / "index.md").is_file()
+
+
+# -- CodeRabbit review of the fixes --------------------------------------------
+
+
+def test_what_does_program_x_do_stays_with_the_program(tmp_path: Path) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    shutil.copy(root / "cbl" / "WRT.cbl", root / "cbl" / "JOBW.cbl")
+    checkout = agent.Checkout.scan(agent.discover_layout(str(root)))
+    planned = agent.plan("what does program JOBW do", checkout)
+    assert planned and planned[0][:3] != [agent.LU, "jcl", "analyze"]
+    planned = agent.plan("what does job JOBW do", checkout)
+    assert planned[0][:3] == [agent.LU, "jcl", "analyze"]
+
+
+def test_a_symbolic_dataset_name_is_resolved_from_its_default() -> None:
+    assert (
+        agent._resolved("&HLQ..ACCTDATA.VSAM.KSDS", {"HLQ": {"APP"}})
+        == "APP.ACCTDATA.VSAM.KSDS"
+    )
+    assert agent._resolved("&HLQ..X", {"HLQ": {"A", "B"}}) == "&HLQ..X"
+    checkout = agent.Checkout(agent.discover_layout("."))
+    checkout._note_datasets("//MYPROC PROC HLQ=APP,SPACE='X'")
+    assert checkout.symbols["HLQ"] == {"APP"}
+
+
+def test_docs_of_a_folder_reuses_its_old_top_level_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    old = root / "lucille-connections.db"
+    (root / ".lucille" / "lucille-connections.db").rename(old)
+    monkeypatch.chdir(tmp_path)
+    assert lucille_main(["docs", str(root)]) == 0
+    assert (root / ".lucille" / "lucille-connections.db").is_file()
+    assert not old.exists()
+
+
+def test_a_typed_proc_path_is_typed_even_when_the_config_names_it() -> None:
+    import argparse
+
+    from lucille.workspace.cli.questions import _typed_proc_path
+
+    args = argparse.Namespace(proc_path=["/lib/procs"], _provided_dests={"proc_path"})
+    assert _typed_proc_path(args) == ["/lib/procs"]
+    args = argparse.Namespace(proc_path=["/lib/procs"], _provided_dests=set())
+    assert _typed_proc_path(args) == []
+
+
+def test_flat_upload_targets_never_collide() -> None:
+    from lucille.workspace.testdata.cli import _ftp
+
+    files = [
+        {
+            "file": "MY.FOO.FLAT",
+            "dataset": "MY.FOO.FLAT",
+            "load_job": None,
+            "key": None,
+            "record_length": 80,
+        },
+        {
+            "file": "MY.FOO",
+            "dataset": "MY.FOO",
+            "load_job": None,
+            "key": [0, 4],
+            "record_length": 80,
+        },
+    ]
+    puts = [line.split()[2] for line in _ftp(files) if line.startswith("put ")]
+    assert len(set(puts)) == 2, puts

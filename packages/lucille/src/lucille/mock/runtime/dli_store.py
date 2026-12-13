@@ -299,12 +299,26 @@ class DliDatabase:
             other_key = self.key_of(other)
             if other_key == key and key_spec[2]:
                 return False
-            if ebcdic_order(other_key) > ebcdic_order(key):
+            if self._key_order(segment.type, other_key) > self._key_order(
+                segment.type, key
+            ):
                 at = index
                 break
         segment.parent = parent
         siblings.insert(at, segment)
         return True
+
+    def _key_order(self, segment_type: str, key: bytes) -> bytes:
+        """Where *key* sorts: a character key in EBCDIC order, a binary or
+        packed one (``TYPE=X``, ``H``, ``F``, ``P``) by its bytes."""
+        seg = self.types[segment_type]
+        if seg.key is None:
+            return key
+        offset, length, _ = seg.key
+        kind = next(
+            (k for o, n, k in seg.fields.values() if (o, n) == (offset, length)), "C"
+        )
+        return ebcdic_order(key) if kind == "C" else key
 
     def remove(self, segment: DliSegment) -> None:
         self._siblings(segment.parent).remove(segment)
@@ -667,9 +681,11 @@ class DliPcb:
             candidates = self._candidates(function)
             if candidates is None:
                 return
-            found = next(
-                (n for n in candidates if self._matches(n, ssas[:depth])), None
-            )
+            prefix = ssas[:depth]
+            if any("L" in s.codes for s in prefix):
+                found = self._last_path(list(candidates), prefix)
+            else:
+                found = next((n for n in candidates if self._matches(n, prefix)), None)
             if found is not None:
                 self.level = self.database.types[found.type].level
                 self.segment_name = found.type

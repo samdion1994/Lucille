@@ -7,6 +7,8 @@ import shutil
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from lucille.pl1.api import apply_preprocessor
 from lucille.scan import reachability, runner
 from lucille.scan.discover import sniff
@@ -150,3 +152,207 @@ def test_a_same_name_copy_of_a_run_program_is_not_unreachable(
         )
     }
     assert "PAYCALC" not in unused
+
+
+# -- CodeRabbit review of the fixes --------------------------------------------
+
+
+def test_preprocessor_procedures_with_then_do_a_labelled_end_and_proc_assignment() -> (
+    None
+):
+    text = (
+        " %H: PROC(X) RETURNS(CHAR);\n"
+        "   IF X = 'A' THEN DO;\n"
+        "     RETURN('ONE');\n"
+        "   END;\n"
+        "   RETURN('TWO');\n"
+        " %END H;\n"
+        " CALL AFTERH;\n"
+        " %G: PROC;\n"
+        "   DO;\n"
+        " %END G;\n"
+        " CALL AFTERG;\n"
+        " %DCL PROC CHAR;\n"
+        " %PROC = 'X';\n"
+        " CALL AFTERASSIGN;\n"
+    )
+    out = apply_preprocessor(text)
+    assert "RETURN('TWO')" not in out
+    assert "CALL AFTERH;" in out
+    assert "CALL AFTERG;" in out
+    assert "CALL AFTERASSIGN;" in out
+
+
+def test_control_members_linked_outside_the_checkout_are_not_read(
+    tmp_path: Path,
+) -> None:
+    from lucille.jcl.api import ControlMemberIndex
+
+    outside = tmp_path / "secret.ctl"
+    outside.write_text("PASSWORD=HUNTER2\n")
+    repo = tmp_path / "repo"
+    (repo / "ctl").mkdir(parents=True)
+    (repo / "ctl" / "OWN.ctl").write_text("SORT FIELDS=COPY\n")
+    (repo / "ctl" / "LEAK.ctl").symlink_to(outside)
+    index = ControlMemberIndex([repo])
+    assert index.lookup("OWN") is not None
+    assert index.lookup("LEAK") is None
+    assert set(runner._control_members(str(repo))) == {"OWN"}
+
+
+def test_an_unreadable_proc_library_does_not_stop_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    name = "01-proc-path-breaks-change-scope"
+    shutil.copytree(FIXTURES / name, tmp_path / name)
+    library = (tmp_path / name / "shared" / "procs").resolve()
+    real = Path.iterdir
+
+    def refuse(self: Path):  # type: ignore[no-untyped-def]
+        if self.resolve() == library:
+            raise PermissionError("no")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    caplog.set_level("WARNING")
+    runner.scan_repository(tmp_path / name / "repo", tmp_path / "scan.db", jobs=1)
+    assert "cannot list the PROC library" in caplog.text
+    rows = _rows(sqlite3.connect(tmp_path / "scan.db"))
+    assert ("cbl/PAY01.cbl", "calls", "SITEABND", "system") in rows
+
+
+def test_a_deactivated_variable_keeps_its_new_value() -> None:
+    out = apply_preprocessor(
+        " %DCL X CHAR;\n %X='OLD';\n %DEACTIVATE X;\n %X='NEW';\n CALL X;\n"
+        " %ACTIVATE X;\n CALL X;\n"
+    )
+    calls = [line.strip() for line in out.splitlines() if "CALL" in line]
+    assert calls == ["CALL X;", "CALL NEW;"]
+
+
+def test_a_pli_include_opening_with_a_comment_is_an_include() -> None:
+    assert sniff("/* declarations */\n DCL 1 PXREC,\n   2 A CHAR(3);\n") == (
+        "pl1",
+        "copybook",
+    )
+
+
+def _write(root: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return root
+
+
+def _scan_tree(tmp_path: Path, files: dict[str, str]) -> sqlite3.Connection:
+    root = _write(tmp_path / "repo", files)
+    runner.scan_repository(root, tmp_path / "scan.db", jobs=1)
+    return sqlite3.connect(tmp_path / "scan.db")
+
+
+def test_a_call_made_only_by_a_same_name_copy_is_reached(tmp_path: Path) -> None:
+    called = (
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. SUBC.\n"
+        "       PROCEDURE DIVISION.\n           GOBACK.\n"
+    )
+    shutil.copytree(FIXTURES / "10-duplicate-names", tmp_path / "repo")
+    paycalc = tmp_path / "repo" / "b" / "PAYCALC.cbl"
+    paycalc.write_text(paycalc.read_text().replace("DISPLAY 'B'.", "CALL 'SUBC'."))
+    (tmp_path / "repo" / "b" / "SUBC.cbl").write_text(called)
+    runner.scan_repository(tmp_path / "repo", tmp_path / "scan.db", jobs=1)
+    con = sqlite3.connect(tmp_path / "scan.db")
+    assert not any(u.name == "SUBC" for u in reachability.unreachable(con))
+
+
+def test_a_dcb_in_a_nested_copy_member_reaches_the_program(tmp_path: Path) -> None:
+    shutil.copytree(FIXTURES / "04-asm-dcb-in-copy-member", tmp_path / "repo")
+    mac = tmp_path / "repo" / "mac"
+    (mac / "INNER.mac").write_text((mac / "DCBS.mac").read_text())
+    (mac / "DCBS.mac").write_text("         COPY  INNER\n")
+    runner.scan_repository(tmp_path / "repo", tmp_path / "scan.db", jobs=1)
+    rows = _rows(sqlite3.connect(tmp_path / "scan.db"))
+    assert (
+        "asm/CPYDCB.asm",
+        "COBOL_DATASET_WRITES",
+        "PROD.REPORT.OUT",
+        "external",
+    ) in rows
+
+
+def test_tso_rename_chain_keeps_both_uses_of_the_middle_name(tmp_path: Path) -> None:
+    con = _scan_tree(
+        tmp_path,
+        {
+            "jcl/REN.jcl": "//REN JOB (A),'R'\n//S EXEC PGM=IKJEFT01\n"
+            "//SYSTSIN DD *\n RENAME 'PROD.A' 'PROD.B'\n RENAME 'PROD.B' 'PROD.C'\n/*\n"
+        },
+    )
+    uses = {
+        json_use
+        for (json_use,) in con.execute(
+            "SELECT json_extract(detail_json, '$.use') FROM connections"
+            " WHERE target_name = 'PROD.B' AND type = 'names_dataset'"
+        )
+    }
+    assert uses == {"write", "delete"}
+
+
+def test_only_proc_members_of_a_library_are_read(tmp_path: Path) -> None:
+    lib = _write(
+        tmp_path / "procs",
+        {
+            "PAYPROC.bak": "//PAYPROC PROC\n//S EXEC PGM=OLDPGM\n",
+            "PAYPROC.prc": "//PAYPROC PROC\n//S EXEC PGM=NEWPGM\n",
+        },
+    )
+    con = _scan_tree(
+        tmp_path,
+        {
+            "lucille.toml": f'[cobol]\nversion = 1\n[cobol.project]\nproc_path = ["{lib.as_posix()}"]\n',
+            "jcl/PAY.jcl": "//PAY JOB (A),'P'\n//S1 EXEC PAYPROC\n",
+        },
+    )
+    targets = {r[2] for r in _rows(con) if r[1] == "executes"}
+    assert "NEWPGM" in targets and "OLDPGM" not in targets
+
+
+def test_a_dynamic_call_variable_is_no_abend_program(tmp_path: Path) -> None:
+    con = _scan_tree(
+        tmp_path,
+        {
+            "lucille.toml": '[cobol]\nversion = 1\n[cobol.project]\nabend_programs = ["SITEABND"]\n',
+            "cbl/P.cbl": "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P.\n"
+            "       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n"
+            "       01  SITEABND PIC X(8).\n       PROCEDURE DIVISION.\n"
+            "           CALL SITEABND.\n           CALL 'SITEABND'.\n"
+            "           GOBACK.\n",
+        },
+    )
+    rows = {(r[2], r[3]) for r in _rows(con) if r[1] == "calls"}
+    assert ("SITEABND", "system") in rows
+    kinds = dict(
+        con.execute(
+            "SELECT target_kind, resolution FROM connections WHERE type = 'calls'"
+            " AND target_kind = 'variable'"
+        ).fetchall()
+    )
+    assert kinds.get("variable") != "system"
+
+
+def test_csd_cards_in_a_control_member_point_at_the_dd(tmp_path: Path) -> None:
+    con = _scan_tree(
+        tmp_path,
+        {
+            "jcl/CSD.jcl": "//CSD JOB (A),'C'\n//S EXEC PGM=DFHCSDUP\n"
+            "//SYSIN DD DSN=CTL(CSDDEFS),DISP=SHR\n",
+            "ctl/CSDDEFS.ctl": " DEFINE TRANSACTION(TR01) GROUP(G) PROGRAM(P1)\n",
+        },
+    )
+    lines = [
+        line
+        for (line,) in con.execute(
+            "SELECT c.line FROM connections c WHERE c.target_name = 'P1'"
+        )
+    ]
+    assert lines and all(line == 3 for line in lines), lines

@@ -182,7 +182,9 @@ def main(argv: Sequence[str], prog: str = "lu docs") -> int:
     default_db = None
     if args.folder is not None:
         args.repo = args.folder
-        default_db = Path(args.folder) / scan_api.DEFAULT_DB
+        # the folder's database as `lu docs` run there finds it (an old
+        # lucille-connections.db at its top is moved in and reused)
+        default_db = workdir.default_db(args.folder)
     if args.out is None:
         base = Path(args.folder) if args.folder is not None else Path()
         args.out = str(base / DEFAULT_OUT)

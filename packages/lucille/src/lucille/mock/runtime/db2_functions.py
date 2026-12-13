@@ -173,7 +173,7 @@ def _parse(value: Any) -> tuple[str, _dt.datetime] | None:
 #: The other date shapes Db2 takes as input: USA and EUR.
 _USA_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _EUR_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
-_USA_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$", re.I)
+_USA_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$", re.I)
 
 
 def _valid(kind: str, value: Any) -> int:
@@ -192,7 +192,9 @@ def _valid(kind: str, value: Any) -> int:
                 return 1
         usa_time = _USA_TIME_RE.match(text) if kind == "time" else None
         if usa_time:
-            return 1 if 1 <= int(usa_time[1]) <= 12 else 0
+            hour, minute = int(usa_time[1]), int(usa_time[2])
+            second = int(usa_time[3] or 0)
+            return 1 if 1 <= hour <= 12 and minute < 60 and second < 60 else 0
         found = _parse(text)
     except ValueError:
         return 0

@@ -275,7 +275,7 @@ def _step_events(
         events = lifecycle.setdefault(dsn_key, [])
         step_events.append((dsn_key, len(events), event))
         events.append(event)
-    if idcams and (step.program or "").upper() in _COMMAND_PROGRAMS:
+    if idcams and (step.program or "").upper() in _command_programs():
         for dsn_key, event in _idcams_events(step, path, step_index):
             events = lifecycle.setdefault(dsn_key, [])
             step_events.append((dsn_key, len(events), event))
@@ -283,21 +283,12 @@ def _step_events(
     return _StepEvents(step_events, path) if step_events else None
 
 
-#: The programs whose control statements create, read or delete datasets
-#: (``command_uses.command_dataset_uses``).
-_COMMAND_PROGRAMS = frozenset(
-    {
-        "IDCAMS",
-        "IKJEFT01",
-        "IKJEFT1A",
-        "IKJEFT1B",
-        "ADRDSSU",
-        "IEHPROGM",
-        "FTP",
-        "EZAFTPAP",
-        "BPXBATCH",
-    }
-)
+def _command_programs() -> frozenset[str]:
+    """The programs whose control statements create, read or delete
+    datasets (``command_uses.COMMAND_PROGRAMS``)."""
+    from .program_profiles.command_uses import COMMAND_PROGRAMS
+
+    return COMMAND_PROGRAMS
 
 
 def _label(command: str) -> str:
@@ -312,6 +303,8 @@ def _idcams_action(role: str, command: str) -> tuple[str, str, str]:
     deletes it, the other writes load it and the reads read it."""
     if role == "delete":
         return "DELETE", "OLD", "DELETE"
+    if role == "uncatalog":  # IEHPROGM UNCATLG: the dataset stays on its volume
+        return "UNCATLG", "OLD", "UNCATLG"
     if role == "write" and (
         command.startswith(("DEFINE", "ALTER"))
         or "RENAME" in command

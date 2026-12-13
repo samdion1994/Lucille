@@ -147,3 +147,5 @@ Bug hunt (2026-12-10):
 - `_utils.py`: `_literal_suffix` uses `Token.location.length` for exact adjacency, preventing false suffix gluing after strings containing the other quote kind and preserving suffixes on multi-line literals.
 
 2026-12-12 (bug hunt 1212): the preprocessor (`_preprocess.py`) reads `%DEACTIVATE name;` (the name is no longer replaced until `%ACTIVATE name;`) and blanks a preprocessor procedure (`%NAME: PROC ...; ... %END;`): its statements run at compile time and were passed to the parser as program text.
+
+2026-12-13 (PR 152 review): preprocessor procedures: `%PROC = ...` is an assignment, not a procedure; `THEN DO` / `ELSE DO` open a group; `%END LABEL;` naming the procedure closes it and its groups. `%DEACTIVATE` no longer drops the value: an assignment while inactive still sets it, and `%ACTIVATE` substitutes the current value.

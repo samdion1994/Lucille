@@ -93,11 +93,19 @@ def ebcdic_order(key: bytes) -> bytes:
     ASCII, but a KSDS on z/OS is in EBCDIC (code page 037) order, where
     letters come before digits. A key of printable characters is turned
     into its EBCDIC bytes; any other key (packed or binary, whose bytes are
-    the same on both) keeps its bytes. The map is one to one, so two keys
-    are equal after it exactly when they were before."""
+    the same on both) keeps its bytes. It orders keys only: a text key and
+    a binary key can sort alike (``A`` and ``\\xC1``), so key equality is
+    always tested on the raw bytes."""
     if all(0x20 <= byte <= 0x7E for byte in key):
         return key.decode("latin-1").encode("cp037")
     return key
+
+
+def _order_key(key: bytes) -> bytes:
+    """*key*'s place in a KSDS: its EBCDIC order, then its raw bytes, so two
+    keys that sort alike (text ``A`` and a staged ``\\xC1``) stay two keys.
+    A generic search compares the first bytes only, the EBCDIC part."""
+    return ebcdic_order(key) + b"\x00" + key
 
 
 def _fit_record(record: bytes, length: int) -> bytes:
@@ -627,11 +635,14 @@ class VsamStore:
         target = _fit_record(key_value, key_spec.length)
         if key_spec.name == spec.primary_key.name:
             return target, False
-        matches = [
-            entry[1]
-            for entry in self._entries_for_key(spec, key_spec)
-            if entry[0] == ebcdic_order(target)
-        ]
+        # the raw key, not its EBCDIC order: a key staged as hex C1 and the
+        # text key 'A' sort alike but are two keys
+        cur = self._conn.execute(
+            "SELECT pk FROM vsam_aix WHERE file = ? AND key_name = ?"
+            " AND aix_key = ? ORDER BY seq ASC",
+            (spec.name, key_spec.name, target),
+        )
+        matches = [bytes(row[0]) for row in cur.fetchall()]
         return (matches[0], len(matches) > 1) if matches else None
 
     # -- internal helpers ----------------------------------------------------
@@ -654,7 +665,7 @@ class VsamStore:
                 (spec.name, key_spec.name),
             )
         entries = [
-            (ebcdic_order(bytes(r[0])), bytes(r[1]), int(r[2])) for r in cur.fetchall()
+            (_order_key(bytes(r[0])), bytes(r[1]), int(r[2])) for r in cur.fetchall()
         ]
         entries.sort(key=lambda entry: (entry[0], entry[2]))
         return entries
@@ -727,7 +738,12 @@ def _search_key(
     finds the first record, as CICS does."""
     if generic is not None and 0 <= generic < length:
         return ebcdic_order(key_value[:generic].ljust(generic, b" ")), generic
-    return ebcdic_order(_fit_record(key_value, length)), None
+    return _order_key(_fit_record(key_value, length)), None
+
+
+def _raw_key(order_key: bytes) -> bytes:
+    """The stored key of an :func:`_order_key` (its second half)."""
+    return order_key[(len(order_key) + 1) // 2 :]
 
 
 def _find_start_position(
@@ -736,7 +752,11 @@ def _find_start_position(
     op: str,
     width: int | None = None,
 ) -> int | None:
-    keys = [e[0] if width is None else e[0][:width] for e in entries]
+    # a generic prefix is compared as its own EBCDIC order: the stored key
+    # it starts may be kept raw (``A\x00`` is no text key) while ``A`` is
+    keys = [
+        e[0] if width is None else ebcdic_order(_raw_key(e[0])[:width]) for e in entries
+    ]
     if op == "=":
         return next((i for i, k in enumerate(keys) if k == target), None)
     if op == ">=":

@@ -198,8 +198,9 @@ class _Program:
     #: The CICS files read through an alternate index path: their RIDFLD
     #: is not the base cluster's key.
     alternate: set[str] = field(default_factory=set)
-    #: Record -> the COBOL files a ``WRITE ... FROM`` it writes.
-    written_from: dict[str, set[str]] = field(default_factory=dict)
+    #: Record -> ``(COBOL file, offset, length)`` of each ``WRITE ... FROM``
+    #: an item of it (at that offset in the record) that writes the file.
+    written_from: dict[str, set[tuple[str, int, int]]] = field(default_factory=dict)
 
     def together(self, fd: str, dataset: str, other_fd: str, other: str) -> bool:
         """Whether one execution binds *fd* to *dataset* and *other_fd* to
@@ -688,11 +689,14 @@ def _load_move(
             if into.offset == program.items[source].offset:
                 program.into.setdefault(fd, set()).add(into.record)
     elif statement == "WRITE FROM":
+        moved = program.items[source]
         for fd, records in program.fd_records.items():
             if program.items[target].record in records:
-                program.written_from.setdefault(
-                    program.items[source].record, set()
-                ).add(fd)
+                # the FROM item's bytes land at the start of the FD record:
+                # a field at offset N of it is at N - its own offset there
+                program.written_from.setdefault(moved.record, set()).add(
+                    (fd, moved.offset, moved.length)
+                )
     elif statement in ("MOVE", "MOVE CORRESPONDING"):
         program.onward.setdefault(source, set()).add(target)
         if paragraph is not None:
@@ -1060,30 +1064,34 @@ def _carries(program: _Program) -> Iterator[tuple[Column, Column, str]]:
     the value is carried from one file to the next (CBTRN02C moves
     DALYTRAN-TYPE-CD to TRAN-TYPE-CD of the TRANSACT file it writes)."""
     for target, sources in sorted(program.moves.items()):
-        record = program.items[target].record
+        item = program.items[target]
+        record = item.record
         written = sorted(
-            {
-                fd
-                for fd in program.file_of(record)
-                + sorted(program.written_from.get(record, ()))
+            {(fd, 0) for fd in program.file_of(record) if not program.reads.get(fd)}
+            | {
+                (fd, start)
+                for fd, start, length in program.written_from.get(record, ())
                 if not program.reads.get(fd)
+                and start <= item.offset
+                and item.offset + item.length <= start + length
             }
         )
         if not written:
             continue
-        item = program.items[target]
         for source_name, _ in sources:
             source = program.items[source_name]
             if source.length != item.length or source.is_group != item.is_group:
                 continue
             why = f"{program.name} moves {source.name} to {item.name}"
-            for fd in written:
+            for fd, shift in written:
                 for out in sorted(program.datasets.get(fd, ())):
                     for held in program.file_of(source.record):
                         for one in sorted(program.reads.get(held, ())):
+                            if not program.together(held, one, fd, out):
+                                continue  # two jobs' bindings, no one run
                             yield (
                                 Column(one, source.offset, source.length),
-                                Column(out, item.offset, item.length),
+                                Column(out, item.offset - shift, item.length),
                                 why,
                             )
 
