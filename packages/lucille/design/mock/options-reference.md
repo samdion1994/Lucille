@@ -231,7 +231,7 @@ This is the only subcommand other than `setup` that requires Docker.
 | `--boundary-coverage PATH` | none | Write which of the program's boundaries (every CALL, file I/O statement, EXEC SQL/CICS/DLI, ACCEPT, SORT/MERGE, Report Writer verb) the suite reached, and which of those a `VERIFY` (count or order) pins, to a JSON file. Prints a summary that lists the boundaries no case reached, and those reached but never `VERIFY`ed. Unmockable boundary statements are counted apart. |
 | `--boundary-coverage-fail-under PERCENT` | none | Exit 1 when fewer than PERCENT of the program's boundaries were reached. Prints the summary even without `--boundary-coverage`. |
 | `--record-expectations` | off | Golden/characterization mode. For every `*> STUB EXPECT <name>` comment in the `.cut` file (see below), capture the value the program actually produced at runtime and rewrite that line into a real `EXPECT <name> TO BE <value>` line, in place. Never overwrites a hand-written `EXPECT`. Best-effort: prints a `recorded N, skipped M` summary and never changes the run's exit code. |
-| `--record-baseline FILE` | none | Behaviour baseline. Record what every case sends out of the program to FILE (JSON): each mocked boundary it reaches, in order, with the bytes of every value passed to it (CALL arguments, records written, SQL host variables, CICS FROM/COMMAREA), plus the program's own DISPLAY output and the RETURN-CODE the case ended with. USE REAL CALLs are not recorded: they stay inside the load module. See [the design](2026-11-01-baseline-design.md). |
+| `--record-baseline FILE` | none | Behaviour baseline. Record what every case sends out of the program to FILE (JSON): each mocked boundary it reaches, in order, with the bytes of every value passed to it (CALL arguments, records written, SQL host variables, CICS FROM/COMMAREA), plus the program's own DISPLAY output and the RETURN-CODE the case ended with. USE REAL CALLs are not recorded: they stay inside the load module. See [`.okf/mock/cli.md`](../../.okf/mock/cli.md). |
 | `--baseline FILE` | none | Run the suite the same way and compare each case (matched by name) with the baseline: `SAME`, `DIFFERS` (with the first difference), `NEW` or `NOT RUN`. Exits 1 when any case differs, even if every `EXPECT` passed. Says which input files (`.cut`, program, real programs) changed since the baseline. |
 | `--baseline-json FILE` | none | Write the `--baseline` comparison as JSON. |
 
@@ -617,7 +617,7 @@ LEGACYLENS_URL=http://backend:9999 RUNNER_TOKEN=... lu mock runner [--once]
 ```
 
 The worker of the LegacyLens change-impact oracle
-([design](2026-11-01-runner-design.md)). It claims a baseline or compare
+([`.okf/mock/runtime.md`](../../.okf/mock/runtime.md)). It claims a baseline or compare
 job from the backend's runner API (`/api/v1/runner`, header
 `X-Runner-Token` from `$RUNNER_TOKEN` or `--token-env`), unpacks the job's
 pack, runs every suite listed in its `oracle.json` (scaffolding the `.cut`

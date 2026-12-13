@@ -293,7 +293,7 @@
     if (target.installed) {
       tone = "ok";
       verdict = "Installed and verified: all " + target.skills.length +
-        " skills match this mockymock, in " + target.location + ".";
+        " skills match this lu mock, in " + target.location + ".";
     } else if (states.every(function (s) { return s === "missing"; })) {
       tone = "down";
       verdict = "Not installed. Install copies the skills to " + target.location +
@@ -360,7 +360,7 @@
       var names = replaced.map(function (s) { return s.name; }).join(", ");
       if (!window.confirm(
         "Replace the installed " + names + " for " + target.label +
-        " with this mockymock's copy? Any local edits to those skills will be lost.")) return;
+        " with this lu mock's copy? Any local edits to those skills will be lost.")) return;
       force = true;
     }
     button.disabled = true;

@@ -28,4 +28,4 @@ To scaffold a suite like this one:
 lu mock generate examples/paymod/PAYMAIN.cbl --real examples/paymod/PAYCALC.cbl
 ```
 
-See [design/mock/2026-11-01-real-call-integration-design.md](../../../design/mock/2026-11-01-real-call-integration-design.md).
+See [`.okf/mock/dsl.md`](../../../.okf/mock/dsl.md) for the `USE REAL CALL` specification.

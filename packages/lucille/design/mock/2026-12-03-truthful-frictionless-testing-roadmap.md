@@ -1,7 +1,7 @@
 # Truthful, Frictionless Application Mocking & Unit Testing Roadmap
 
 **Date:** 2026-12-03
-**Status:** proposed
+**Status:** implemented (Phases 1–4 shipped in PRs #86, #87, #88, #91; online CICS/IMS screens extended in #111–#129)
 
 ## Goal & Design Constraints
 

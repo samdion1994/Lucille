@@ -38,7 +38,7 @@ pip install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirect
 uv sync --all-packages     # from a checkout of the repository
 ```
 
-Requires Python 3.11, 3.12 or 3.13. The core library has no runtime
+Requires Python 3.11 or later. The core library has no runtime
 dependencies. Optional extras:
 
 | Extra | Adds |
@@ -46,14 +46,15 @@ dependencies. Optional extras:
 | `mcp` | `lu mcp`, the MCP server ([design/cobol/mcp-server.md](../../../design/cobol/mcp-server.md)) |
 | `profiling` | timing and memory metrics for `--profile` |
 
-JCL, PL/I and assembler support are part of the core install. lucille is not
-on PyPI; the repository is private, so the git install needs GitHub access.
+JCL, PL/I and assembler support are part of the core install. Standalone
+single-file binaries for Linux, macOS, and Windows are also attached to
+[GitHub Releases](https://github.com/samdion1994/Lucille/releases).
 
 To get the CLI on your `PATH` without a project virtualenv:
 
 ```bash
-uv tool install lu cobol
-uv tool install --editable .   # from a clone, picking up code changes
+uv tool install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
+uv tool install --editable packages/lucille   # from a clone, picking up code changes
 ```
 
 The package is pure Python: one `py3-none-any` wheel serves every platform,

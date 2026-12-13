@@ -164,7 +164,7 @@ checkout).
 
 [1] [development/workflow.md](workflow.md) — full workflow doc
 [2] [development/invariants.md](invariants.md) — non-obvious behaviors
-[3] [integration/backend-contract.md](../integration/backend-contract.md) — vendor sync and interface contract
+[3] [integration/backend-contract.md](../integration/backend-contract.md) — backend interface contract
 
 ## Bug hunt regression file
 

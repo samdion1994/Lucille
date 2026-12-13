@@ -1,11 +1,11 @@
 # NIST COBOL-85 CALL examples
 
-These examples are driven straight from the **cobol-parser** project's
+These examples are driven straight from `lucille.cobol`'s
 example corpus (`examples/cobol/` — the public-domain NIST COBOL-85
-validation suite). They exercise mockymock's headline boundary — a static
+validation suite). They exercise `lu mock`'s headline boundary — a static
 subprogram `CALL` — against real, unmodified test-suite programs rather than
 hand-written fixtures, and every one compiles and runs for real under
-GnuCOBOL in the `mockymock-cobc` container.
+GnuCOBOL.
 
 | Program | Boundary mocked | Entry point | Source |
 |---------|-----------------|-------------|--------|
@@ -17,7 +17,7 @@ GnuCOBOL in the `mockymock-cobc` container.
 Run one with:
 
 ```bash
-lu mock run examples/nist-cobol85/IC101A.CBL --cut examples/nist-cobol85/IC101A.cut
+lu mock run examples/mock/nist-cobol85/IC101A.CBL --cut examples/mock/nist-cobol85/IC101A.cut
 ```
 
 ## Why these programs, and why a `PERFORM ... THRU` entry
@@ -30,7 +30,7 @@ feature tests, and WRITEs a formatted pass/fail report, and the paragraphs
 
 - **Bounded entry.** Driving a whole program from its first paragraph makes
   the report `CLOSE PRINT-FILE` statically reachable — but that file was
-  never opened (mockymock doesn't run `OPEN-FILES`), so GnuCOBOL aborts with
+  never opened (`lu mock` doesn't run `OPEN-FILES`), so GnuCOBOL aborts with
   `file not open (status = 42)` at runtime. Several of these `.cut` files use
   `PERFORM <first> THRU <last>` to bound reachability to just the CALL test,
   keeping the run clear of the print machinery. (`IC101A` still mocks the
@@ -43,12 +43,8 @@ feature tests, and WRITEs a formatted pass/fail report, and the paragraphs
   correctly *refused* at run time with `UNMOCKED_FILE_OP`. These curated
   `.cut` files are the hand-finished result.
 
-A wider sweep of the whole cobol-parser example folder — what mocks cleanly,
-what refuses, and why — is written up in
-[`design/mock/2026-07-08-cobol-parser-corpus-sweep.md`](../../../design/mock/2026-07-08-cobol-parser-corpus-sweep.md).
-
 ## Provenance
 
 The `.CBL` files are copied verbatim from the NIST COBOL-85 test suite as
-vendored in the cobol-parser repository (`examples/cobol/`). The suite is a
-US Government work and is in the public domain.
+vendored in `examples/cobol/`. The suite is a US Government work and is in
+the public domain.

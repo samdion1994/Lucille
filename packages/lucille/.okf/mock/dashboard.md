@@ -153,23 +153,18 @@ New fields are additive; existing ones don't move.
 # Asset packaging
 
 `web/static/` lives **inside the package** and is resolved via
-`Path(__file__).resolve().parent / "static"`, with
-`"lucille.mock.web" = ["static/*"]` in pyproject's
-`[tool.setuptools.package-data]`. This is the same constraint the
-Dockerfile is under (see [runtime](runtime.md)): setuptools packages
-nothing outside `src/lucille/mock/`, so a repo-root `web/` directory would ship
-in an editable install and 404 under a real `uv tool install`.
-`test_static_assets_are_bundled_under_the_package` guards it — but only in
-a source checkout, which is where that test always passes. **Two
-distribution modes, two mechanisms:**
+`Path(__file__).resolve().parent / "static"`, packaged into the wheel by
+hatchling (`[tool.hatch.build.targets.wheel]` includes `src/lucille`). This
+keeps static assets self-contained under `src/lucille/mock/`, so editable
+installs, wheels (`uv tool install`), and the Nuitka one-file binary
+(`scripts/build_executable.py`) all locate `static/` beside `server.py`.
+`test_static_assets_are_bundled_under_the_package` guards it in tests.
 
 | Mode | Mechanism | Verified by |
 |------|-----------|-------------|
 | editable / source | files sit next to `server.py` | `test_static_assets_are_bundled_under_the_package` |
-| wheel (`pip`/`uv tool install`) | `[tool.setuptools.package-data]` `"lucille.mock.web" = ["static/**/*"]` | confirmed present in a built wheel (2026-08-03) |
-
-(A third mode, the one-file Nuitka binary, needed its own
-`--include-data-dir` flag per asset folder; that binary was removed.)
+| wheel (`pip`/`uv tool install`) | hatchling packages `src/lucille` | wheel build |
+| standalone binary | Nuitka `--include-data-dir` in `scripts/build_executable.py` | `.github/workflows/binaries.yml` |
 
 # Gotchas
 

@@ -2,7 +2,7 @@
 okf_version: "0.1"
 ---
 
-# mocky-mock OKF Bundle
+# lu mock OKF Bundle
 
 Knowledge bundle for **lu mock** — mocks a COBOL program's external boundaries
 (subprogram `CALL`s including MQ, file I/O, `EXEC SQL`/`CICS`/`DLI`, console
