@@ -90,34 +90,56 @@ _GENERATED_ENTRY = re.compile(
     r"lucille-connections\.db(?:-journal|-wal|-shm|\.[^.]+\.tmp)?", re.IGNORECASE
 )
 
-#: Listing stamps by ``(directory, its mtime_ns)``: the names in a directory
-#: change only with its mtime, so a validation pass over thousands of
-#: programs sharing one copybook folder lists it once, not once a program.
-_LISTINGS: dict[tuple[str, int], Stamp] = {}
+#: The facts cache's own temporaries: never counted, even where hidden
+#: entries are (:func:`stamp` with *hidden*).
+_OWN_TEMPORARY = re.compile(r"\.lucille-.*\.tmp")
+
+#: Listing stamps by ``(directory, its mtime_ns, hidden)``: the names in a
+#: directory change only with its mtime, so a validation pass over thousands
+#: of programs sharing one copybook folder lists it once, not once a program.
+_LISTINGS: dict[tuple[str, int, bool], Stamp] = {}
 
 
-def _listing_stamp(path: str, mtime_ns: int | None = None) -> Stamp:
+def _counted(name: str, hidden: bool) -> bool:
+    """Whether the entry *name* is part of a directory's listing stamp."""
+    if _GENERATED_ENTRY.fullmatch(name):
+        return False
+    if name.startswith("."):
+        return hidden and not _OWN_TEMPORARY.fullmatch(name)
+    return True
+
+
+def _listing_stamp(
+    path: str, mtime_ns: int | None = None, *, hidden: bool = False
+) -> Stamp:
     """A directory's stamp: a digest of the names in it that could be a
-    COPY member (hidden entries and :data:`_GENERATED_ENTRY` left out),
-    and how many there are. A member added, removed or renamed changes it;
-    a database written beside the members does not."""
-    if mtime_ns is not None and (path, mtime_ns) in _LISTINGS:
-        return _LISTINGS[(path, mtime_ns)]
+    COPY member (hidden entries, unless *hidden*, and
+    :data:`_GENERATED_ENTRY` left out), with where each symbolic link
+    points, and how many there are. A member added, removed, renamed or
+    re-pointed changes it; a database written beside the members does not,
+    and neither does a file replaced under its own name (an editor's or
+    ``sed -i``'s atomic save), which moves the directory's mtime alone: that
+    file's own stamp says whether its content changed."""
+    if mtime_ns is not None and (path, mtime_ns, hidden) in _LISTINGS:
+        return _LISTINGS[(path, mtime_ns, hidden)]
     try:
-        names = sorted(
-            entry.name
-            for entry in os.scandir(path)
-            if not entry.name.startswith(".")
-            and not _GENERATED_ENTRY.fullmatch(entry.name)
-        )
+        names = []
+        for entry in os.scandir(path):
+            if not _counted(entry.name, hidden):
+                continue
+            name = entry.name
+            if entry.is_symlink():
+                name += "\0->" + os.readlink(entry.path)
+            names.append(name)
     except OSError:
         return None
+    names.sort()
     digest = hashlib.sha256("\0".join(names).encode("utf-8")).digest()
     result: Stamp = (int.from_bytes(digest[:7], "big"), len(names))
     if mtime_ns is not None:
         if len(_LISTINGS) > 4096:
             _LISTINGS.clear()
-        _LISTINGS[(path, mtime_ns)] = result
+        _LISTINGS[(path, mtime_ns, hidden)] = result
     return result
 
 
@@ -152,9 +174,11 @@ def _content_stamp(path: str, info: os.stat_result) -> Stamp:
     return (found, info.st_size)
 
 
-def stamp(path: str) -> Stamp:
+def stamp(path: str, *, hidden: bool = False) -> Stamp:
     """``(content digest, size)`` of the file *path*, or None when it does
-    not exist; for a directory, :func:`_listing_stamp`. A file is stamped by
+    not exist; for a directory, :func:`_listing_stamp` (counting hidden
+    entries too with *hidden*: a hidden ``.X.cbl`` is a program to
+    ``lucille.workspace``, never a COPY member). A file is stamped by
     its content, so one whose mtime alone moved (``git checkout``,
     ``stash``, ``touch``) keeps what was stored for it; its digest is read
     once per mtime."""
@@ -163,7 +187,7 @@ def stamp(path: str) -> Stamp:
     except OSError:
         return None
     if stat.S_ISDIR(info.st_mode):
-        return _listing_stamp(path, info.st_mtime_ns)
+        return _listing_stamp(path, info.st_mtime_ns, hidden=hidden)
     if not stat.S_ISREG(info.st_mode):
         # a FIFO or device is never read (opening a FIFO blocks until a
         # writer comes); its stamp is new each time, so nothing stored holds

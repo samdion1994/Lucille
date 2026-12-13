@@ -423,6 +423,10 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   the stamps its build returned, and rebuilds when any changed; `_use_config`
   drops them all. `tree_stamps()` stamps every directory under the root, so
   an added or removed program is noticed without re-reading every file.
+  `_stamp` stamps a directory by its listing (`facts_stamp(path,
+  hidden=True)`: the names in it, hidden ones too, and where each link
+  points), not its mtime, so a file replaced under its own name stales only
+  its own stamp, not every program that stamped its folder.
 - **stdout.** Over stdio stdout is the protocol; tools run library code
   under `stdout_to_stderr()`, and the server logs at WARNING.
 - **End of input.** `run_stdio` serves through `_serve_stdio`, not
@@ -533,8 +537,8 @@ earlier versions (`facts-<sha>.pickle` and its shard folder) is removed on
 first load (`_drop_legacy`). Re-validation is cheap: `FileFacts.current()`
 takes a memoized stamp function so a copybook shared by N programs is
 stat-ed once per check, and `Workspace.program_files()` keeps each
-directory's resolved listing while the directory's stamp holds
-(`_resolved_in`; not kept while it is younger than `_SETTLED_NS`, dropped once the directory is no longer walked), so an
+directory's resolved listing while the directory's `(mtime_ns, size)` holds
+(`_resolved_in`, `_stat_stamp`; not kept while it is younger than `_SETTLED_NS`, dropped once the directory is no longer walked), so an
 unchanged tree costs a `stat` per directory, not a `resolve()` per file. So a
 restart loads the core in about a second and pays for lineage only on the
 first `where_from`. `load_extra(name)` / `save_extra(name, value)` keep
