@@ -1406,3 +1406,5 @@ CodeRabbit on PR 154 (2026-12-13): the codebase graph (`commands/codebase._walk_
 CodeRabbit round 2 on PR 154 (2026-12-13): `check edits` treats a deleted suffix-less member as a program when its baseline text names a PROGRAM-ID (`_kind_of` with *old_names*), so its callers are checked.
 
 CodeRabbit round 3 on PR 154 (2026-12-13): a deleted suffix-less member whose baseline text names a PROGRAM-ID is a program wherever it was (a copybook or procedure folder too), so `check edits` checks its callers (`test_deleting_a_suffix_less_program_in_a_copybook_folder_checks_callers`).
+
+CodeRabbit round 4 on PR 154 (2026-12-13): `program_ids` skips comment lines (`*` or `/` in column 7) and inline `*>` comments, so a deleted copybook holding `* PROGRAM-ID. X.` stays a copybook in `check edits`.

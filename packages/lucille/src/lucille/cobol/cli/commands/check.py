@@ -376,7 +376,14 @@ def _read_text(path: str, cache: dict[str, str]) -> str:
 
 
 def program_ids(text: str) -> set[str]:
-    return {m.group(1).upper() for m in _PROGRAM_ID.finditer(text)}
+    """The PROGRAM-IDs *text* declares; a comment line (``*`` or ``/`` in
+    column 7) or an inline ``*>`` comment declares none."""
+    code = "\n".join(
+        line.split("*>", 1)[0]
+        for line in text.splitlines()
+        if not (len(line) > 6 and line[6] in "*/")
+    )
+    return {m.group(1).upper() for m in _PROGRAM_ID.finditer(code)}
 
 
 @dataclass

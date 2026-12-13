@@ -718,3 +718,5 @@ CodeRabbit on PR 154 (2026-12-13): `check_claims` needs `file` and `object` for 
 CodeRabbit round 2 on PR 154 (2026-12-13): `check_claims` weighs the CICS and SQL evidence together (`_online_evidence`): a CICS read no longer hides a SQL change; a changing SQL statement that also reads the table carries `READS_TOO` in `dataset_users` and counts as a read; `writes_field` takes INTO targets only from a statement parsed as SELECT or FETCH.
 
 CodeRabbit round 3 on PR 154 (2026-12-13): `Workspace._resolved_in` checks `is_file()` before it sniffs a program-suffixed member of a copybook folder for a PROGRAM-ID, so a FIFO named `X.cbl` there is never opened (`test_a_fifo_with_a_program_suffix_in_a_copybook_folder_is_not_opened`).
+
+CodeRabbit round 4 on PR 154 (2026-12-13): `check_claims` masks SQL literals and `/* */` comments before it looks for the INTO receivers (`SELECT 'INTO :X' INTO :Y` writes Y only); `jcl_datasets` marks a read merged among a program's changes with `(reads it too)`, so DELETE FROM D plus INSERT ... SELECT FROM D still confirms a read of D.

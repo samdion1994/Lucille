@@ -276,6 +276,27 @@ def test_deleting_a_suffix_less_program_in_a_copybook_folder_checks_callers(
 
 
 @needs_git
+def test_a_deleted_copybook_with_a_commented_program_id_stays_a_copybook(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # CodeRabbit on PR 154: `* PROGRAM-ID. EXAMPLE.` in a deleted cpy/CPYA
+    # made it a program, so the program COPYing it was not checked
+    (repo / "cpy" / "CPYA").write_text(
+        "      * PROGRAM-ID. EXAMPLE.\n       01  CPYA-REC PIC X(4).\n"
+    )
+    (repo / "src" / "USECPYA.cbl").write_text(
+        PROG1.replace("PROG1", "USECPYA").replace("COPY CUSTREC.", "COPY CPYA.")
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "cpya")
+    (repo / "cpy" / "CPYA").unlink()
+    _exit_code("check", "--format", "json")
+    data = json.loads(capsys.readouterr().out)
+    checked = {p["file"] for p in data["checked"]["programs"]}
+    assert "src/USECPYA.cbl" in checked
+
+
+@needs_git
 def test_new_select_needs_a_dd(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = repo / "src" / "PROG2.cbl"
     path.write_text(PROG2.replace("ASSIGN TO CUSTIN", "ASSIGN TO CUSTIN2"))

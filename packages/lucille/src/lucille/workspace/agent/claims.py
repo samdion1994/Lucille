@@ -544,7 +544,9 @@ def _exec_writes(row: dict[str, Any], field_name: str) -> bool:
     if verb.startswith("EXEC SQL"):
         if verb.split()[2:3] not in (["SELECT"], ["FETCH"]):
             return False  # INSERT INTO / MERGE INTO name a table, not a target
-        into = re.search(r"\bINTO\b(.*?)(?:\bFROM\b|\bWHERE\b|$)", text)
+        # a literal or comment holds no receiver: SELECT 'INTO :X' INTO :Y
+        code = re.sub(r"'(?:[^']|'')*'|/\*.*?\*/", "''", text, flags=re.S)
+        into = re.search(r"\bINTO\b(.*?)(?:\bFROM\b|\bWHERE\b|$)", code)
         return bool(into and re.search(rf":{name}(?![\w-])", into.group(1)))
     return bool(re.search(rf"\b(?:INTO|SET)\s*\(\s*{name}\s*\)", text))
 

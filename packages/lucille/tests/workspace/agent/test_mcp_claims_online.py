@@ -33,6 +33,7 @@ MIXED = (
     "           EXEC SQL DELETE FROM APP.D END-EXEC.\n"
 )
 COPIER = "           EXEC SQL INSERT INTO APP.T SELECT * FROM APP.D END-EXEC.\n"
+MOVER = "           EXEC SQL DELETE FROM APP.D END-EXEC.\n" + COPIER
 
 
 @pytest.fixture(scope="module")
@@ -42,6 +43,7 @@ def tools(tmp_path_factory: pytest.TempPathFactory) -> CobolTools:
     (root / "R.cbl").write_text(PROGRAM.format(name="RUPD", body=UPDATE))
     (root / "M.cbl").write_text(PROGRAM.format(name="MIXED", body=MIXED))
     (root / "C.cbl").write_text(PROGRAM.format(name="COPIER", body=COPIER))
+    (root / "V.cbl").write_text(PROGRAM.format(name="MOVER", body=MOVER))
     (root / "D.csd").write_text("DEFINE FILE(APPF) GROUP(G) DSNAME(APP.D)\n")
     (root / "J.jcl").write_text(
         "//J        JOB\n//S1       EXEC PGM=IEFBR14\n//DD1      DD DSN=OTHER.D,DISP=SHR\n"
@@ -78,3 +80,25 @@ def test_a_cics_read_does_not_hide_a_sql_change(tools: CobolTools) -> None:
 def test_insert_select_reads_its_source_table(tools: CobolTools) -> None:
     read = verdict(tools, "reads_dataset", "COPIER")
     assert read["verdict"] == "confirmed", read
+
+
+def test_a_read_merged_among_changes_still_confirms_the_read(
+    tools: CobolTools,
+) -> None:
+    # CodeRabbit on PR 154: DELETE FROM D, then INSERT INTO T SELECT FROM D:
+    # the INSERT's read of D was merged among the changes unmarked
+    assert verdict(tools, "writes_dataset", "MOVER")["verdict"] == "confirmed"
+    read = verdict(tools, "reads_dataset", "MOVER")
+    assert read["verdict"] == "confirmed", read
+
+
+def test_a_literal_holds_no_sql_receiver() -> None:
+    # CodeRabbit on PR 154: SELECT 'INTO :X' INTO :Y gave X as written
+    from lucille.workspace.agent.claims import _exec_writes
+
+    row = {
+        "verb": "EXEC SQL SELECT",
+        "text": "SELECT 'INTO :X' INTO :Y FROM T WHERE C = :X",
+    }
+    assert _exec_writes(row, "Y")
+    assert not _exec_writes(row, "X")

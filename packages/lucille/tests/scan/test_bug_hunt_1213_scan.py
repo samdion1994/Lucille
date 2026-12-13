@@ -200,6 +200,14 @@ def test_execio_uses_the_allocation_in_force_at_its_line() -> None:
     assert files == {("reads_file", "A.IN"), ("writes_file", "B.OUT")}
 
 
+def test_a_folded_first_probe_takes_the_operand_as_written() -> None:
+    # CodeRabbit on PR 154: COPY 'custrec.cpy' on a case-blind file system
+    # ranked a bare CUSTREC first, though the expander opens CUSTREC.cpy
+    found = ["cpy/CUSTREC", "cpy/CUSTREC.cpy"]
+    order = resolve._expander_order(found, "custrec.cpy", fold_case=True)
+    assert order[0] == "cpy/CUSTREC.cpy"
+
+
 def test_execio_tells_two_allocations_on_one_line_apart() -> None:
     # CodeRabbit on PR 154: clauses `;` apart share their line
     text = (

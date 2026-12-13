@@ -381,7 +381,11 @@ def _sql_programs(workspace: Workspace, table: str) -> dict[str, Any] | None:
     only_read = {k: v for k, v in read.items() if k not in changed}
     for program, reads in read.items():
         if program in changed:
-            changed[program] += reads
+            # a read merged among changes says so (an INSERT INTO T SELECT
+            # ... FROM U reads U only)
+            changed[program] += [
+                said if said.endswith(READS_TOO) else said + READS_TOO for said in reads
+            ]
     return {
         "change_it": {"count": len(changed), "programs": dict(sorted(changed.items()))},
         "only_read_it": {
@@ -501,7 +505,11 @@ def _cics_programs(
     only_read = {k: v for k, v in read.items() if k not in changed}
     for program, reads in read.items():
         if program in changed:
-            changed[program] += reads
+            # a read merged among changes says so (an INSERT INTO T SELECT
+            # ... FROM U reads U only)
+            changed[program] += [
+                said if said.endswith(READS_TOO) else said + READS_TOO for said in reads
+            ]
     return {
         "files": [row for rows in defined.values() for row in rows],
         "change_it": {"count": len(changed), "programs": dict(sorted(changed.items()))},

@@ -26,6 +26,7 @@ looks at each clause:
 
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -611,8 +612,10 @@ def _file_rows(reader: _Reader) -> list[Connection]:
     io: dict[tuple[str, int | None], set[str]] = {}
     lines: dict[tuple[str, int | None], int] = {}
     for mode, ddname, line, order in reader.execio:
-        before = [at for at in starts.get(ddname, []) if at < order]
-        key = (ddname, max(before) if before else None)
+        # the DD's allocations are in source order: the last one before
+        held = starts.get(ddname, [])
+        at = bisect.bisect_left(held, order)
+        key = (ddname, held[at - 1] if at else None)
         io.setdefault(key, set()).add("write" if mode != "DISKR" else "read")
         if mode == "DISKRU":
             io[key].add("read")

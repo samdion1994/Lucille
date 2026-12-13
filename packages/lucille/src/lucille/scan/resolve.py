@@ -322,7 +322,7 @@ def _expander_order(
 
     def key(path: str) -> tuple[int, int, int]:
         folder, _, file_name = path.rpartition("/")
-        if file_name == name or (fold_case and file_name.upper() == member):
+        if file_name == name or (fold_case and file_name.upper() == name.upper()):
             # the expander's first probe in each folder: the name as written
             return (0, folders[folder], -1)
         stem, dot, suffix = file_name.partition(".")
