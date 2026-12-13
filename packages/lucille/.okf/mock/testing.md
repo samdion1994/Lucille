@@ -843,4 +843,6 @@ CodeRabbit round 3 on PR 142 (2026-12-10): test_bug_hunt_1207 finds the request 
 
 2026-12-13 (PR 152 review, third round): `tests/mock/unit/test_bug_hunt_1212.py` adds SQLSTATE 22003/22001 through the broker, DL/I raw identity and AIX unload order.
 
+2026-12-13 (PR 152 review, fourth round): `test_bug_hunt_1212` covers raw generic prefixes, AIX staging order, JSON null/object seeds, value-free seed errors and AVG through aliases.
+
 2026-12-13 (bug hunt 1213): `tests/mock/unit/test_bug_hunt_1213.py` covers the findings; the exact-arithmetic tests expect divide by zero to be an error (-802), not NULL.

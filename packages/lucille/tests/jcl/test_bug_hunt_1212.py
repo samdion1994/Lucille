@@ -348,3 +348,23 @@ def test_a_command_only_step_inside_a_work_dataset_lifetime(tmp_path: Path) -> N
     )
     edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
     assert ("W.jcl", "A.jcl") not in edges
+
+
+def test_a_ctl_folder_linked_outside_is_no_control_root(tmp_path: Path) -> None:
+    from lucille.jcl.control_members import control_roots
+
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "LEAK.ctl").write_text("PASSWORD=HUNTER2\n")
+    repo = tmp_path / "repo"
+    (repo / "jcl").mkdir(parents=True)
+    (repo / "proc").mkdir()
+    (repo / "ctl").symlink_to(outside, target_is_directory=True)
+    (repo / "jcl" / "J.jcl").write_text(
+        "//J JOB (A),'J'\n//S EXEC PGM=SORT\n//SYSIN DD DSN=CTL(LEAK),DISP=SHR\n"
+    )
+    roots = control_roots(repo / "jcl" / "J.jcl")
+    assert repo / "ctl" not in roots
+    stream = _stream(tmp_path / "repo", {}, "**/*.jcl")
+    sysin = stream.jobs["jcl/J.jcl"].steps[0].get_dd("SYSIN")
+    assert sysin.inline_data is None

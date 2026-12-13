@@ -434,4 +434,6 @@ CodeRabbit round 3 on PR 142 (2026-12-10): Kept undecodable bytes go to the as-r
 
 2026-12-13 (PR 152 review): the convert caveat for LOW-VALUES counts a NUL anywhere in the trailing padding the decoder strips (`A`, NUL, space), not only a last NUL byte. A refused CSV row fails the convert without --strict too, and defaults past an ODO counter are not reported.
 
+2026-12-13 (PR 152 review, fourth round): Phone stand-ins keep the source's digit count (at least 10, capped by the field); dashes only for 10 digits, so a country code is not cut.
+
 2026-12-13 (bug hunt 1213): `convert` reports absent values (no CSV column, no JSON key, null, blank number) in `ConversionReport.absent` (`to_dict()['absent']`), written as defaults; only `--strict` fails on them. The decoder refuses a variable record whose RDW segment flags are set (`rdw[2] & 0x03`, a VBS spanned segment; `_variable_frame`) instead of reading it as a whole record.

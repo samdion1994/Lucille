@@ -215,14 +215,21 @@ def control_roots(target: Path) -> list[Path]:
     (``jcl/`` beside ``ctl/``)."""
     folder = target if target.is_dir() else target.parent
     roots = [folder]
+    parent = _resolved(folder.parent)
     try:
         siblings = sorted(folder.parent.iterdir())
     except OSError:
         return roots
+    # a sibling linked to a folder elsewhere is no control folder of these
+    # jobs: its members would be read, and printed, from outside
     roots += [
         s
         for s in siblings
-        if s.is_dir() and s != folder and s.name.lower() in CONTROL_FOLDERS
+        if s.is_dir()
+        and s != folder
+        and s.name.lower() in CONTROL_FOLDERS
+        and parent is not None
+        and _stays_in(s, parent)
     ]
     return roots
 

@@ -298,7 +298,8 @@ class VsamStore:
             (number, _fit_record(raw, spec.record_length))
             for number, raw in enumerate(records, start=1)
         ]
-        fitted.sort(key=lambda item: spec.primary_key.extract(item[1]))
+        # in KSDS (EBCDIC) order, so a shared AIX key lists them as a browse
+        fitted.sort(key=lambda item: _order_key(spec.primary_key.extract(item[1])))
         for number, record in fitted:
             res = self._insert_record(spec, record)
             if res.status not in ("00", "02"):
@@ -760,7 +761,7 @@ def _search_key(
     compare (None: all of it). A KEYLENGTH(0) GTEQ compares no bytes, so it
     finds the first record, as CICS does."""
     if generic is not None and 0 <= generic < length:
-        return ebcdic_order(key_value[:generic].ljust(generic, b" ")), generic
+        return _order_key(key_value[:generic].ljust(generic, b" ")), generic
     return _order_key(_fit_record(key_value, length)), None
 
 
@@ -775,10 +776,11 @@ def _find_start_position(
     op: str,
     width: int | None = None,
 ) -> int | None:
-    # a generic prefix is compared as its own EBCDIC order: the stored key
-    # it starts may be kept raw (``A\x00`` is no text key) while ``A`` is
+    # a generic prefix is compared as its own order key: the stored key it
+    # starts may be kept raw (``A\x00`` is no text key) while ``A`` is, and
+    # its raw bytes tell ``A`` from ``\xC1``
     keys = [
-        e[0] if width is None else ebcdic_order(_raw_key(e[0])[:width]) for e in entries
+        e[0] if width is None else _order_key(_raw_key(e[0])[:width]) for e in entries
     ]
     if op == "=":
         return next((i for i, k in enumerate(keys) if k == target), None)

@@ -853,6 +853,10 @@ def _resolved(name: str, symbols: dict[str, set[str]]) -> str:
     return _SYMBOL_USE.sub(value, name)
 
 
+#: A word that may be one qualifier of a dataset name: in capitals, 4 to 8.
+_QUALIFIER_WORD = re.compile(r"\b[A-Z][A-Z0-9$#@]{3,7}\b")
+
+
 def _qualifier_datasets(question: str, known: set[str]) -> list[str]:
     """The datasets one of whose qualifiers is a word *question* spells in
     capitals, at most three; past three, the VSAM clusters among them
@@ -860,7 +864,7 @@ def _qualifier_datasets(question: str, known: set[str]) -> list[str]:
     store the floorplan calls ACCTDATA.VSAM.KSDS, not its five flat copies;
     bug hunt 1212: it ran nothing)."""
     found: list[str] = []
-    for word in dict.fromkeys(re.findall(r"\b[A-Z][A-Z0-9$#@]{3,7}\b", question)):
+    for word in dict.fromkeys(_QUALIFIER_WORD.findall(question)):
         hits = sorted(d for d in known if word in d.split("."))
         if len(hits) > 3:
             hits = [d for d in hits if _VSAM_QUALIFIER.search(d)]
@@ -1331,7 +1335,12 @@ def _spelled(name: str, question: str) -> bool:
         parts = name.split(".")
         tails = [".".join(parts[i:]) for i in range(len(parts) - 1)]
         # bob@example.org must not stand for WWW.APACHE.ORG: whole qualifiers
-        return any(_word_in(t, question, 0) for t in tails)
+        if any(_word_in(t, question, 0) for t in tails):
+            return True
+        # "which programs read ACCTDATA": one qualifier in capitals, as
+        # :func:`_qualifier_datasets` found it
+        words = set(_QUALIFIER_WORD.findall(question))
+        return any(part in words for part in parts)
     plain = name.isalpha()
     return _word_in(name, question, 0 if plain else re.I)
 

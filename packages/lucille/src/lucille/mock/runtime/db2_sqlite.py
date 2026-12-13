@@ -1394,14 +1394,27 @@ _AVG_RE = re.compile(
 _QUOTED_TEXT = re.compile(r"('(?:[^']|'')*')")
 
 
-def _integer_averages(sql: str, integer_columns: set[str]) -> str:
+def _integer_averages(sql: str, columns: Mapping[str, Mapping[str, bool]]) -> str:
     """*sql* with each ``AVG`` of a binary integer column cut to an integer,
-    as Db2 types it (the average of 7, 7 and 2 is 5, not 5.33). A string
-    literal (``'AVG(V)'``) is left as it is."""
+    as Db2 types it (the average of 7, 7 and 2 is 5, not 5.33). The column
+    is looked up in the tables the statement reads, through their aliases
+    (*columns*: table -> column -> is a binary integer); a bare name two of
+    them hold, or none, is left alone. A string literal (``'AVG(V)'``) is
+    left as it is."""
+    tables = _from_tables(_QUOTED_TEXT.sub("''", sql))
+
+    def _integer(column: str) -> bool:
+        qualifier, _, name = column.rpartition(".")
+        if qualifier:
+            table = tables.get(qualifier, qualifier)
+            return columns.get(table, {}).get(name, False)
+        found = [
+            columns[t][name] for t in set(tables.values()) if name in columns.get(t, {})
+        ]
+        return len(found) == 1 and found[0]
 
     def _cut(match: re.Match[str]) -> str:
-        column = match.group(2).replace('"', "").upper()
-        if column not in integer_columns:
+        if not _integer(match.group(2).replace('"', "").upper()):
             return match.group(0)
         return f"CAST({match.group(0)} AS INTEGER)"
 
@@ -1410,6 +1423,36 @@ def _integer_averages(sql: str, integer_columns: set[str]) -> str:
         piece if index % 2 else _AVG_RE.sub(_cut, piece)
         for index, piece in enumerate(pieces)
     )
+
+
+#: A FROM list: up to the clause that ends it.
+_FROM_LIST = re.compile(
+    r"\bFROM\s+(.*?)(?=\bWHERE\b|\bGROUP\b|\bORDER\b|\bHAVING\b|\bUNION\b"
+    r"|\bFETCH\b|\bFOR\b|\bWITH\b|\bEXCEPT\b|\bINTERSECT\b|\bLIMIT\b|[();]|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_JOIN = re.compile(
+    r"\b(?:NATURAL\s+)?(?:(?:INNER|LEFT|RIGHT|FULL|CROSS)\s+)?(?:OUTER\s+)?JOIN\b",
+    re.IGNORECASE,
+)
+_ON = re.compile(r"\b(?:ON|USING)\b.*", re.IGNORECASE | re.DOTALL)
+
+
+def _from_tables(sql: str) -> dict[str, str]:
+    """Name or alias -> table, upper case, of the tables *sql*'s FROM lists
+    read (``FROM B1 A1`` maps both ``A1`` and ``B1`` to ``B1``)."""
+    found: dict[str, str] = {}
+    for listed in _FROM_LIST.finditer(sql):
+        for item in re.split(r",", _JOIN.sub(",", listed.group(1))):
+            words = [w for w in _ON.sub("", item).replace('"', "").split() if w]
+            if not words:
+                continue
+            table = words[0].upper().rpartition(".")[2]
+            found.setdefault(table, table)
+            alias = [w for w in words[1:] if w.upper() != "AS"]
+            if alias:
+                found[alias[0].upper()] = table
+    return found
 
 
 def _format_cell(value: Any) -> str:
@@ -1554,11 +1597,9 @@ class Db2SqliteEngine:
         #: Column names two tables declare with different shapes: DIGITS
         #: of the bare name takes neither.
         self._ambiguous_columns: set[str] = set()
-        #: SMALLINT / INTEGER / BIGINT columns (bare and TABLE.COLUMN):
-        #: Db2's AVG of one is an integer.
-        self._integer_columns: set[str] = set()
-        #: Bare column names some table holds as no binary integer.
-        self._not_integer: set[str] = set()
+        #: Table (its full, short and SQLite names) -> column -> whether it
+        #: is SMALLINT / INTEGER / BIGINT: Db2's AVG of one is an integer.
+        self._integer_columns: dict[str, dict[str, bool]] = {}
         #: The host variables' shapes the statement running now was sent.
         self._shapes: dict[str, Shape] = {}
         self._in_txn = False
@@ -1639,16 +1680,10 @@ class Db2SqliteEngine:
                 integer = (
                     col.data_type.upper().split("(", 1)[0].strip() in _INTEGER_RANGE
                 )
-                bare_name = col.name.upper()
-                if integer:
-                    short = table.name.upper().rpartition(".")[2]
-                    self._integer_columns.add(f"{short}.{bare_name}")
-                    if bare_name not in self._not_integer:
-                        self._integer_columns.add(bare_name)
-                else:
-                    # a bare AVG(V) another table holds as DECIMAL is not cut
-                    self._not_integer.add(bare_name)
-                    self._integer_columns.discard(bare_name)
+                full = table.name.upper()
+                for name in {full, full.rpartition(".")[2], self.schema_map[full]}:
+                    kinds = self._integer_columns.setdefault(name.upper(), {})
+                    kinds[col.name.upper()] = integer
                 shape = _column_shape(col.data_type)
                 if shape is None:
                     continue
@@ -1694,7 +1729,7 @@ class Db2SqliteEngine:
             if not isinstance(row, Mapping):
                 raise SeedError(
                     f"seed row {count + 1} of table {table.upper()} is no object "
-                    f"of column values: {row!r}"
+                    f"of column values (a {type(row).__name__})"
                 )
             cols = [str(k).upper() for k in row]
             col_sql = ", ".join(f'"{c}"' for c in cols)
@@ -1712,7 +1747,7 @@ class Db2SqliteEngine:
                 )
                 raise SeedError(
                     f"seed row {count + 1} of table {table.upper()} is refused "
-                    f"(SQLCODE {code}): {exc}; row: {dict(row)}"
+                    f"(SQLCODE {code}): {exc}"
                 ) from exc
             count += 1
         return count
@@ -1734,7 +1769,8 @@ class Db2SqliteEngine:
             raise ValueError("seed JSON must map table names to lists of row objects")
         counts: dict[str, int] = {}
         for table, rows in payload.items():
-            counts[str(table).upper()] = self.seed_rows(str(table), list(rows))
+            # the value as it is: seed_rows refuses null or an object
+            counts[str(table).upper()] = self.seed_rows(str(table), rows)
         return counts
 
     def dump_table(self, table: str) -> list[dict[str, Any]]:

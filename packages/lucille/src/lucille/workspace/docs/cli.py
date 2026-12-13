@@ -173,6 +173,11 @@ def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     return 0
 
 
+def _stays_in(path: Path, base: Path) -> bool:
+    """Whether *path*, links followed, is inside *base*."""
+    return path.resolve().is_relative_to(base.resolve())
+
+
 def main(argv: Sequence[str], prog: str = "lu docs") -> int:
     """Run ``lu docs``."""
     try:
@@ -190,6 +195,13 @@ def main(argv: Sequence[str], prog: str = "lu docs") -> int:
     if args.out is None:
         base = Path(args.folder) if args.folder is not None else Path()
         args.out = str(base / DEFAULT_OUT)
+        if not _stays_in(Path(args.out), base):
+            # a .lucille folder linked elsewhere would put the pages there
+            print(
+                f"{prog}: {args.out} leads out of {base.resolve()}: pass --out",
+                file=sys.stderr,
+            )
+            return 2
     con = scan_api.open_metrics_database(args.db, args.repo, default_db)
     if isinstance(con, str):
         print(f"{prog}: {con}", file=sys.stderr)

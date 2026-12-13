@@ -164,3 +164,26 @@ def test_docs_with_an_explicit_db_leaves_the_folders_old_database(
     assert lucille_main(["docs", str(root), "--db", str(snapshot)]) == 0
     assert old.is_file()  # not moved: the command reads snapshot.db
     assert not (root / ".lucille" / "lucille-connections.db").exists()
+
+
+def test_the_hook_keeps_a_dataset_found_by_one_qualifier() -> None:
+    argv = ["dataset-users", "AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS"]
+    assert agent._spelled_as_source(argv, "which programs read ACCTDATA")
+    assert not agent._spelled_as_source(argv, "which programs read acctdata files")
+    assert not agent._spelled_as_source(
+        ["dataset-users", "WWW.APACHE.ORG"], "mail bob@example.org"
+    )
+
+
+def test_docs_refuses_a_default_output_linked_out_of_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (root / ".lucille" / "docs").symlink_to(outside, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    assert lucille_main(["docs", str(root)]) == 2
+    assert not list(outside.iterdir())
+    # an explicit --out is the user's choice and is followed
+    assert lucille_main(["docs", str(root), "--out", str(outside)]) == 0

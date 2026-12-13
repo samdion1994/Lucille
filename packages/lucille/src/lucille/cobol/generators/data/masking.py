@@ -301,17 +301,20 @@ def _keyed_stand_in(spec: FieldSpec, value: str, category: PiiCategory) -> str |
             if spec.size >= 11 and "-" in value
             else ssn
         )
-    # a phone: all its digits (up to ten, the area code too) shuffled one to
-    # one, so two numbers sharing their last seven never share a stand-in
+    # a phone: all its digits (ten at least, the area code too; a country
+    # code as well, as many as the field holds) shuffled one to one, so two
+    # numbers differing in any digit never share a stand-in
+    wanted = max(10, len(digits))
     if spec.category is FieldCategory.NUMERIC:
-        width = min(spec.integer_digits, 10)
+        width = min(spec.integer_digits, wanted)
         if spec.decimal_digits or width < 7:
             return None
         return _permute(digits[-width:].zfill(width)).zfill(spec.integer_digits)
     if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 10:
         return None
-    number = _permute(digits[-10:].zfill(10))
-    if spec.size >= 12 and "-" in value:
+    width = min(spec.size, wanted)
+    number = _permute(digits[-width:].zfill(width))
+    if width == 10 and spec.size >= 12 and "-" in value:
         return f"{number[:3]}-{number[3:6]}-{number[6:]}"
     return number
 

@@ -121,7 +121,9 @@ def open_database(
         if problem is not None:
             return problem
     elif not named:
-        map_cli._refresh(path)
+        refused = map_cli._refresh(path)
+        if refused is not None:
+            return refused
     con: sqlite3.Connection | None = None
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
