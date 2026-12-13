@@ -428,7 +428,9 @@ class _Reader:
     def assignment(self, tokens: list[_Token], variable: str) -> None:
         if any(t.kind == "str" for t in tokens):
             text = _expression_text(tokens, False)
-            if _SQL_START.match(text) and _SQL_SHAPE.match(text):
+            if _SQL_START.match(text):
+                # the shape test waits: a variable DSNREXX names is SQL
+                # whatever its shape (UPDATE APP.T AS X SET ...)
                 self.assigned.append((text, tokens[0].line, variable.upper()))
 
     def sql_statements(self) -> list[tuple[str, int]]:

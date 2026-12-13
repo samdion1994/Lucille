@@ -156,7 +156,8 @@ def _rewrite_cast_decimal(masked: str) -> str:
         target = _AS_DECIMAL_RE.match(inner.strip())
         if target is None:
             masked = masked[: m.end()] + inner + masked[close:]
-            start = m.end()
+            # the inner casts are done: resume past this one's ")"
+            start = m.end() + len(inner) + 1
             continue
         call = (
             f"DECIMAL({target.group('arg')}, {target.group('p')}, "

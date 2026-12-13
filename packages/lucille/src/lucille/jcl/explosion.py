@@ -1281,10 +1281,14 @@ def _dsn_keep_undefined(
 
 def _named_by_job(dsn: str, scope: SymbolScope) -> bool:
     """*dsn* holds a symbol the job gives a value (an EXEC override or a
-    SET), not only the procedure's own defaults."""
+    SET the procedure does not shadow with a default of its own: EXEC
+    overrides win over PROC defaults, which win over SET, as in
+    :meth:`SymbolScope.resolve`)."""
+    names = [name.upper() for name in _WHOLE_SYMBOL_RE.findall(dsn)]
     return any(
-        name.upper() in scope.exec_overrides or name.upper() in scope.set_symbols
-        for name in _WHOLE_SYMBOL_RE.findall(dsn)
+        name in scope.exec_overrides
+        or (name in scope.set_symbols and name not in scope.proc_params)
+        for name in names
     )
 
 

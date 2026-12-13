@@ -205,3 +205,38 @@ def test_idcams_nested_if_keeps_the_outer_else() -> None:
     step = parse_jcl(text).steps[0]
     uses = idcams_command_uses(step)
     assert [c for _, d, _, c in uses if d == "X.Y"] == ["DELETE"]
+
+
+def test_two_exports_in_a_row_give_two_notes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # CodeRabbit on PR 154: the second EXPORT's cluster (a delete role)
+    # overwrote the first's instead of closing its note
+    jcl = tmp_path / "EXP2.jcl"
+    jcl.write_text(
+        "//A JOB 1\n//S1 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+        "//P1 DD DSN=PROD.PORT1,DISP=(NEW,CATLG)\n"
+        "//P2 DD DSN=PROD.PORT2,DISP=(NEW,CATLG)\n//SYSIN DD *\n"
+        "  EXPORT PROD.K1 OUTFILE(P1)\n  EXPORT PROD.K2 OUTFILE(P2)\n/*\n"
+    )
+    lu_main(["jcl", "analyze", str(jcl), "utilities"])
+    out = capsys.readouterr().out
+    assert "IDCAMS EXPORT PROD.K1 -> PROD.PORT1" in out
+    assert "IDCAMS EXPORT PROD.K2 -> PROD.PORT2" in out
+
+
+def test_a_set_symbol_a_bundled_proc_default_shadows_is_not_the_shops(
+    tmp_path: Path,
+) -> None:
+    # CodeRabbit on PR 154: the PROC's own LIB default wins over SET LIB=,
+    # so the made-up template dataset stays out
+    root = _copy(tmp_path, "09-builtin-proc-exec-symbol")
+    job = root / "U.jcl"
+    job.write_text(
+        job.read_text()
+        .replace("//U1 EXEC", "// SET LIB='PROD.SET.LOAD'\n//U1 EXEC")
+        .replace(",LIB='PROD.DB2.LOAD'", "")
+    )
+    report = _lineage(root)
+    assert "PROD.SET.LOAD" not in report.datasets
+    assert not [k for k in report.datasets if k.startswith("DSN000.")]

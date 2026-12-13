@@ -186,7 +186,7 @@ def _date_shape(value: str, expiry: bool = False) -> list[tuple[str, str]] | Non
         else:
             names = [("D", first), ("M", second), (f"Y{len(third)}", third)]
         return [names[0], (sep, sep), names[1], (sep, sep), names[2]]
-    if not value.isdigit():
+    if not _all_digits(value):  # ASCII only: str.isdigit takes '²' and '٣'
         return None
     return _digit_date_shape(value, expiry)
 

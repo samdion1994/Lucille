@@ -124,16 +124,17 @@ def _portable_copy_notes(step: Step) -> list[str]:
     verb = ""
     for role, dsn, _dd, command in [*idcams_command_uses(step), ("", "", "", "")]:
         word = command.split(" ", 1)[0]
-        if verb and (word != verb or role in sides):
+        # a non-TEMPORARY EXPORT reads its cluster as a delete
+        side = "read" if role == "delete" else role
+        if verb and (word != verb or side in sides):
             notes.append(
                 f"IDCAMS {verb} {sides.get('read', '(unknown)')}"
                 f" -> {sides.get('write', '(unknown)')}"
             )
             verb, sides = "", {}
-        if word in ("EXPORT", "IMPORT") and role in ("read", "write", "delete"):
-            # a non-TEMPORARY EXPORT reads its cluster as a delete
+        if word in ("EXPORT", "IMPORT") and side in ("read", "write"):
             verb = word
-            sides["read" if role == "delete" else role] = dsn
+            sides[side] = dsn
     return notes
 
 

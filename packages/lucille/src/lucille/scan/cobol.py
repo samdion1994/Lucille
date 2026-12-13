@@ -444,6 +444,9 @@ def copy_connections(
         detail: dict[str, Any] = {"sql_include": bool(stmt.sql_include)}
         if stmt.library_qualifier:
             detail["library"] = normalize(stmt.library_qualifier)
+        if stmt.member_name != name:
+            # as written (COPY 'CUSTREC.cpy'): the expander probes it first
+            detail["written"] = stmt.member_name
         if name in PRECOMPILER_COPYBOOKS:
             detail["precompiler_supplied"] = True
         rows.append(

@@ -368,3 +368,19 @@ def test_a_ctl_folder_linked_outside_is_no_control_root(tmp_path: Path) -> None:
     stream = _stream(tmp_path / "repo", {}, "**/*.jcl")
     sysin = stream.jobs["jcl/J.jcl"].steps[0].get_dd("SYSIN")
     assert sysin.inline_data is None
+
+
+def test_dsntiaul_needs_a_tso_launcher() -> None:
+    # CodeRabbit on PR 154: an IEFBR14 step with stray SYSTSIN text was
+    # read as a DSNTIAUL unload
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    deck = (
+        "//J JOB (A),'J'\n//S EXEC PGM={pgm}\n//SYSREC00 DD DSN=P.UNL,DISP=OLD\n"
+        "//SYSTSIN DD *\n DSN SYSTEM(DB2P)\n RUN PROGRAM(DSNTIAUL) PLAN(DSNTIAUL)\n"
+        "/*\n"
+    )
+    tso = parse_jcl(deck.format(pgm="IKJEFT01"))
+    assert utility_output_dds(tso.steps[0]).get("SYSREC00") == "DSNTIAUL"
+    idle = parse_jcl(deck.format(pgm="IEFBR14"))
+    assert "SYSREC00" not in utility_output_dds(idle.steps[0])

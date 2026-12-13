@@ -28,12 +28,20 @@ UPDATE = (
     "           EXEC CICS REWRITE FILE('APPF') FROM(REC) END-EXEC.\n"
 )
 
+MIXED = (
+    "           EXEC CICS READ FILE('APPF') INTO(REC) RIDFLD(K) END-EXEC.\n"
+    "           EXEC SQL DELETE FROM APP.D END-EXEC.\n"
+)
+COPIER = "           EXEC SQL INSERT INTO APP.T SELECT * FROM APP.D END-EXEC.\n"
+
 
 @pytest.fixture(scope="module")
 def tools(tmp_path_factory: pytest.TempPathFactory) -> CobolTools:
     root: Path = tmp_path_factory.mktemp("online_claims")
     (root / "W.cbl").write_text(PROGRAM.format(name="WONLY", body=WRITE))
     (root / "R.cbl").write_text(PROGRAM.format(name="RUPD", body=UPDATE))
+    (root / "M.cbl").write_text(PROGRAM.format(name="MIXED", body=MIXED))
+    (root / "C.cbl").write_text(PROGRAM.format(name="COPIER", body=COPIER))
     (root / "D.csd").write_text("DEFINE FILE(APPF) GROUP(G) DSNAME(APP.D)\n")
     (root / "J.jcl").write_text(
         "//J        JOB\n//S1       EXEC PGM=IEFBR14\n//DD1      DD DSN=OTHER.D,DISP=SHR\n"
@@ -59,3 +67,14 @@ def test_a_read_for_update_confirms_both(tools: CobolTools) -> None:
     assert read["verdict"] == "confirmed"
     assert all(e.startswith("READ ") for e in read["evidence"])
     assert verdict(tools, "writes_dataset", "RUPD")["verdict"] == "confirmed"
+
+
+def test_a_cics_read_does_not_hide_a_sql_change(tools: CobolTools) -> None:
+    # CodeRabbit on PR 154: the CICS block's "only reads" answered first
+    assert verdict(tools, "writes_dataset", "MIXED")["verdict"] == "confirmed"
+    assert verdict(tools, "reads_dataset", "MIXED")["verdict"] == "confirmed"
+
+
+def test_insert_select_reads_its_source_table(tools: CobolTools) -> None:
+    read = verdict(tools, "reads_dataset", "COPIER")
+    assert read["verdict"] == "confirmed", read

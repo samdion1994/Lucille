@@ -392,6 +392,17 @@ class Plan:
             self.reasons[path] = reason
 
 
+def _kind_of(
+    layout: Layout, path: str, old_names: dict[str, set[str]] | None
+) -> str | None:
+    """:meth:`Layout.kind_of`, and ``program`` for a deleted suffix-less
+    member whose baseline text names a PROGRAM-ID (*old_names*)."""
+    kind = layout.kind_of(path)
+    if kind is None and (old_names or {}).get(path):
+        return "program"
+    return kind
+
+
 def plan_check(
     layout: Layout,
     changed: Sequence[str],
@@ -412,7 +423,7 @@ def plan_check(
     proc_names: set[str] = set()
 
     for path in [*changed, *deleted]:
-        kind = layout.kind_of(path)
+        kind = _kind_of(layout, path, old_names)
         exists = os.path.exists(path)
         if kind == "program":
             names = {Path(path).stem.upper()} | (old_names or {}).get(path, set())
@@ -578,7 +589,11 @@ def run_check(
     old_names: dict[str, set[str]] = {}
     if baseline_ref and git_top:
         programs_changed = [
-            p for p in [*changed, *deleted] if layout.kind_of(p) == "program"
+            p
+            for p in [*changed, *deleted]
+            if layout.kind_of(p) == "program"
+            # a deleted suffix-less member: its baseline text says (PROGRAM-ID)
+            or (p in deleted and not Path(p).suffix and layout.kind_of(p) is None)
         ]
         old = read_tree_files(
             baseline_ref,

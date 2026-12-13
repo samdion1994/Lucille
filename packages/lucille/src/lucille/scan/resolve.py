@@ -267,7 +267,9 @@ def resolve_connection(
                 candidates = configured
             if conn.target_kind == "copybook" and language == "cobol":
                 spelled = _expander_order(
-                    candidates, conn.target_name, fold_case=fold_case
+                    candidates,
+                    str(conn.detail.get("written") or conn.target_name),
+                    fold_case=fold_case,
                 )
                 if spelled[0] != candidates[0]:
                     conn.detail["candidate_choice"] = "spelling"
@@ -316,7 +318,7 @@ def _expander_order(
     folders: dict[str, int] = {}
     for path in candidates:
         folders.setdefault(path.rpartition("/")[0], len(folders))
-    member = name.upper()
+    member = name.upper().partition(".")[0]  # COPY 'CUSTREC.cpy': CUSTREC
 
     def key(path: str) -> tuple[int, int, int]:
         folder, _, file_name = path.rpartition("/")

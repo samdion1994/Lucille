@@ -384,7 +384,7 @@ def _share(
     drawn: set[_Node],
     notes: list[str],
     alternate: frozenset[_Node] = frozenset(),
-) -> None:
+) -> bool:
     """Give every column of *group* values of one of them (module doc). A
     field of a file's own key keeps its values when drawing it could give
     two records one key (`match.keeps_keys_apart`; *drawn*: the columns
@@ -392,7 +392,7 @@ def _share(
     an alternate index path (*alternate*) takes each value once while the
     values last: a CICS READ through a path with two records for one key
     answers DUPKEY, which a program reading one record treats as an
-    error."""
+    error. False when no value fits every field: the link is not applied."""
     owners = [n for n in group if tables[n[0]].is_key(n[1])]
     giver = _with_conditions(tables, group) or _narrowest(
         tables, group, (owners or [n for n in group if n in targets] or group)[0]
@@ -404,12 +404,12 @@ def _share(
             f"{giver[0]}: {_field_name(tables[giver[0]], giver[1])} keeps its own "
             "values: none of them fits every field it is moved to"
         )
-        return
+        return False
     for dataset, index in group:
         table = tables[dataset]
         if (dataset, index) == giver:
             if len(pool) < len(given):
-                _keep_to_pool(table, index, pool, rng)
+                _keep_to_pool(table, index, pool, rng, notes, dataset)
             continue
         if (dataset, index) in owners:
             del table.data.rows[len(pool) :]
@@ -440,17 +440,43 @@ def _share(
         drawn.add((dataset, index))
         for row, value in zip(table.data.rows, values, strict=True):
             row[index] = value
+    return True
 
 
 def _keep_to_pool(
-    table: Table, index: int, pool: list[str], rng: random.Random
+    table: Table,
+    index: int,
+    pool: list[str],
+    rng: random.Random,
+    notes: list[str],
+    dataset: str,
 ) -> None:
     """The giver's values that are not in *pool* take one that is: a value
     that does not survive the MOVE (a sign an unsigned key drops, too many
-    digits) would find no record."""
+    digits) would find no record. A field of the giver's own key cannot
+    take another record's value: those records are left out, with a note."""
+    if table.is_key(index):
+        kept = [row for row in table.data.rows if row[index] in pool]
+        dropped = len(table.data.rows) - len(kept)
+        if dropped:
+            table.data.rows[:] = kept
+            notes.append(
+                f"{dataset}: {dropped} record(s) left out: their "
+                f"{_field_name(table, index)} does not fit every field it is "
+                "moved to"
+            )
+        return
     for row in table.data.rows:
         if row[index] not in pool:
             row[index] = rng.choice(pool)
+
+
+def _link_node(tables: dict[str, Table], one: Link) -> _Node | None:
+    """*one*'s target as a ``(dataset, field index)``, None when no table
+    holds it."""
+    table = tables.get(one.target.dataset)
+    index = table.field_at(one.target) if table is not None else None
+    return None if index is None else (one.target.dataset, index)
 
 
 def _with_conditions(tables: dict[str, Table], group: list[_Node]) -> _Node | None:
@@ -503,6 +529,16 @@ def _fitting(
         for n in group
         if _value_class(tables[n[0]], n[1]) == "text"
     ]
+    # 99PP holds only multiples of 100: a value it cannot hold exactly
+    # comes out of the MOVE changed (1234 as 1200)
+    scaled = max(
+        (
+            int(getattr(_spec(tables[n[0]], n[1]), "scaling_positions", 0) or 0)
+            for n in group
+            if _value_class(tables[n[0]], n[1]) == "integer"
+        ),
+        default=0,
+    )
 
     def fits(value: str) -> bool:
         plain = str(value).strip()
@@ -510,6 +546,8 @@ def _fitting(
             return False
         digits = plain.lstrip("+-").lstrip("0")
         if integer and digits.isdigit() and len(digits) > min(integer):
+            return False
+        if scaled > 0 and digits.isdigit() and int(digits) % 10**scaled:
             return False
         return not (text and len(str(value).rstrip()) > min(text))
 
@@ -621,8 +659,16 @@ def link(
     rng = random.Random(seed)
     drawn: set[_Node] = set()
     alternate = _alternate_columns(tables, paths)
+    declined: set[_Node] = set()
     for group in _groups(pairs):
-        _share(tables, group, targets, rng, drawn, result.notes, alternate)
+        if not _share(tables, group, targets, rng, drawn, result.notes, alternate):
+            declined.update(group)
+    if declined:
+        # a group no value fits keeps its own values: not a link, so its
+        # fields are masked like any other (`_mask_tables`)
+        result.links[:] = [
+            one for one in result.links if _link_node(tables, one) not in declined
+        ]
     match_keys(tables, pairs, rows or _most_rows(tables), seed, result, alternate)
 
 

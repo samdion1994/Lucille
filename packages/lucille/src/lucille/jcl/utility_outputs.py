@@ -87,6 +87,7 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     from .program_profiles.command_uses import command_dataset_uses
     from .program_profiles.idcams import idcams_command_uses
     from .program_profiles.sort import sort_output_ddnames
+    from .sql_detector import TSO_BATCH_PROGRAMS
 
     program = (getattr(step, "program", None) or "").strip().upper()
     names = [(dd.name or "").upper() for dd in step.dd_statements]
@@ -128,7 +129,7 @@ def utility_output_dds(step: Any) -> dict[str, str]:
         for role, _, dd, command in command_dataset_uses(step)
         if role == "write" and dd.upper() != "SYSIN"
     }
-    if _runs_dsntiaul(step):
+    if program in TSO_BATCH_PROGRAMS and _runs_dsntiaul(step):
         # its unloads beside what the step's other commands write
         written.update({n: "DSNTIAUL" for n in names if _TIAUL_OUT.fullmatch(n)})
     return written

@@ -286,3 +286,20 @@ def test_a_suffix_less_member_is_checked_when_it_changes(tmp_path: Path) -> None
     t1 = str(tmp_path / "src" / "T1")
     assert layout.kind_of(t1) == "program"
     assert plan_check(layout, [t1]).programs == [t1]
+
+
+def test_deleting_a_suffix_less_member_checks_its_callers(tmp_path: Path) -> None:
+    # review of PR 154: a deleted src/T1 was no program, so CALL 'T1' was
+    # never checked; its baseline PROGRAM-ID (old_names) says it was one
+    from lucille.cobol.cli.commands.check import plan_check
+
+    (tmp_path / "src").mkdir()
+    caller = tmp_path / "src" / "CALLER.cbl"
+    caller.write_text(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. CALLER.\n"
+        "       PROCEDURE DIVISION.\n           CALL 'T1'\n           GOBACK.\n"
+    )
+    layout = discover_layout(str(tmp_path))
+    t1 = str(tmp_path / "src" / "T1")
+    plan = plan_check(layout, [], [t1], old_names={t1: {"T1"}})
+    assert str(caller) in plan.programs

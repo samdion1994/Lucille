@@ -2001,7 +2001,7 @@ def occurrence_count(control: OdoControl, cells: dict[str, str]) -> int:
         return control.max_times
     try:
         count = int(Decimal(raw))
-    except (InvalidOperation, ValueError):
+    except (InvalidOperation, ValueError, OverflowError):  # "Infinity"
         return control.max_times
     return max(control.min_times, min(control.max_times, count))
 

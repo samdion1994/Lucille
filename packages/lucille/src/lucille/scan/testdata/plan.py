@@ -960,13 +960,15 @@ def _moved_from(
         item = program.items.get(target)
         changed = f"{item.name if item else target} ({statement})" if statement else ""
     for source, paragraph in program.moves.get(target, ()):
+        statement = program.changed.get(source)
+        via = changed or (
+            f"{program.items[source].name} ({statement})" if statement else ""
+        )
         if program.file_of(program.items[source].record):
-            yield source, paragraph, changed
+            # READ S, ADD 1 TO S-ID, MOVE S-ID TO K-ID: the record's own
+            # field changed after the READ counts too
+            yield source, paragraph, via
         elif hops > 1:
-            statement = program.changed.get(source)
-            via = changed or (
-                f"{program.items[source].name} ({statement})" if statement else ""
-            )
             for found, _, why in _moved_from(program, source, hops - 1, via):
                 yield found, paragraph, why
 

@@ -22,6 +22,7 @@ from dataclasses import field as dc_field
 from typing import TYPE_CHECKING, Any
 
 from .envelope import Response, ToolError
+from .tools.jcl_datasets import READS_TOO
 
 if TYPE_CHECKING:
     from .tools import CobolTools
@@ -539,8 +540,9 @@ def _exec_writes(row: dict[str, Any], field_name: str) -> bool:
     CICS."""
     text = _norm(row.get("text"))
     name = re.escape(field_name.split(" OF ")[0])
-    if str(row.get("verb") or "").upper().startswith("EXEC SQL"):
-        if not re.search(r"\b(?:SELECT|FETCH)\b", text):
+    verb = str(row.get("verb") or "").upper()
+    if verb.startswith("EXEC SQL"):
+        if verb.split()[2:3] not in (["SELECT"], ["FETCH"]):
             return False  # INSERT INTO / MERGE INTO name a table, not a target
         into = re.search(r"\bINTO\b(.*?)(?:\bFROM\b|\bWHERE\b|$)", text)
         return bool(into and re.search(rf":{name}(?![\w-])", into.group(1)))
@@ -842,39 +844,59 @@ def _online_verdict(
     *dataset* (``dataset_users``' ``cics_programs`` and ``sql_programs``).
     A program that only reads it contradicts a write; one that changes it
     confirms a write, and a read when one of its commands reads."""
+    changes, reads, kinds = _online_evidence(answer, program)
+    if not changes and not reads:
+        return None
+    how = " and ".join(kinds)
+    if want_write:
+        if changes:
+            return (
+                CONFIRMED,
+                f"{program} changes {dataset} through {how} commands",
+                changes[:5],
+            )
+        return (
+            CONTRADICTED,
+            f"{program} only reads {dataset} through {how} commands",
+            reads[:5],
+        )
+    if reads:
+        return CONFIRMED, f"{program} reads {dataset} through {how} commands", reads[:5]
+    return (
+        NOT_CHECKABLE,
+        f"{program} changes {dataset} through {how} commands, but none of them "
+        "reads it",
+        changes[:5],
+    )
+
+
+def _online_evidence(
+    answer: dict[str, Any], program: str
+) -> tuple[list[str], list[str], list[str]]:
+    """*program*'s evidence lines from both blocks (CICS files and SQL):
+    those that change the dataset, those that read it (a read-only command
+    or a changing one that reads too), and which blocks spoke."""
+    changes: list[str] = []
+    reads: list[str] = []
+    kinds: list[str] = []
     for key, what in (("cics_programs", "CICS file"), ("sql_programs", "SQL")):
         block = answer.get(key) or {}
         changed = {
-            _norm(p): v
+            _norm(p): list(v)
             for p, v in (block.get("change_it") or {}).get("programs", {}).items()
         }
         read = (block.get("only_read_it") or {}).get("programs") or {}
-        read = {
-            _norm(p): v for p, v in (read.items() if isinstance(read, dict) else [])
+        only_read = {
+            _norm(p): list(v)
+            for p, v in (read.items() if isinstance(read, dict) else [])
         }
         if program in changed:
-            said = list(changed[program])
-            reads = [e for e in said if _reading_command(e)]
-            if not want_write and not reads:
-                return (
-                    NOT_CHECKABLE,
-                    f"{program} changes {dataset} through {what} commands, "
-                    "but none of them reads it",
-                    said[:5],
-                )
-            return (
-                CONFIRMED,
-                f"{program} changes {dataset} through {what} commands",
-                (said if want_write else reads)[:5],
-            )
-        if program in read:
-            verdict = CONTRADICTED if want_write else CONFIRMED
-            return (
-                verdict,
-                f"{program} only reads {dataset} through {what} commands",
-                list(read[program])[:5],
-            )
-    return None
+            changes += changed[program]
+            reads += [e for e in changed[program] if _reading_command(e)]
+        reads += only_read.get(program, [])
+        if program in changed or program in only_read:
+            kinds.append(what)
+    return changes, reads, kinds
 
 
 #: The first word of a ``dataset_users`` evidence line for a command that
@@ -885,7 +907,11 @@ _READ_COMMANDS = frozenset(
 
 
 def _reading_command(evidence: str) -> bool:
+    """A reading command, or a changing one ``dataset_users`` marks as also
+    reading the table (``INSERT INTO T SELECT ... FROM U``: U)."""
     words = evidence.split(maxsplit=1)
+    if evidence.endswith(READS_TOO):
+        return True
     return bool(words) and words[0].upper() in _READ_COMMANDS
 
 

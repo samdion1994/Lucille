@@ -284,3 +284,39 @@ def test_a_case_twin_ranks_by_folder_where_case_is_ignored() -> None:
     assert resolve._expander_order(twins, "CUSTREC")[0] == "cpy2/CUSTREC.cpy"
     folded = resolve._expander_order(twins, "CUSTREC", fold_case=True)
     assert folded[0] == "cpy1/custrec.cpy"
+
+
+def test_sql_a_dsnrexx_command_names_is_kept_whatever_its_shape() -> None:
+    found = rexx.extract_exec(
+        "/* REXX */\n"
+        'address dsnrexx "CONNECT DB2P"\n'
+        "sql = 'UPDATE APP.T AS X SET COL = 1'\n"
+        'address dsnrexx "EXECSQL PREPARE S FROM :sql"\n',
+        "X.rexx",
+        "X",
+    )
+    tables = {c.target_name for c in found.connections if c.type == "writes_table"}
+    assert tables == {"APP.T"}
+
+
+def test_a_copy_spelling_its_suffix_takes_that_file(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    shutil.copytree(FIXTURES / "02-copybook-case-extension/same-folder", root)
+    (root / "cpy" / "CUSTREC").write_text(
+        "       01  CUST-REC.\n           05  CUST-ID   PIC X(7).\n"
+    )
+    program = root / "cbl" / "P1.cbl"
+    text = program.read_text()
+    assert "COPY CUSTREC." in text
+    program.write_text(text.replace("COPY CUSTREC.", "COPY 'CUSTREC.cpy'."))
+    db = tmp_path / "scan.db"
+    runner.scan_repository(root, db, jobs=1, store_results=True)
+    con = sqlite3.connect(db)
+    included = _rows(
+        con,
+        "SELECT f.path FROM connections c JOIN files f"
+        " ON f.id = c.target_file_id WHERE c.type = 'includes'",
+    )
+    assert included == {("cpy/CUSTREC.cpy",)}
+    items = _rows(con, "SELECT length FROM data_items WHERE name = 'CUST-ID'")
+    assert items == {(2,)}

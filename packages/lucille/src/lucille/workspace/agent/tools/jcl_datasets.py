@@ -346,6 +346,11 @@ def _utility_datasets(step: JobStep, use: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+#: Marks a changing SQL statement's evidence line that also reads the
+#: table (``check_claims`` takes it as a read).
+READS_TOO = " (reads it too)"
+
+
 def _sql_programs(workspace: Workspace, table: str) -> dict[str, Any] | None:
     """The programs whose EXEC SQL names DB2 table *table* (qualified or
     not), split into those that change its rows (each statement with its
@@ -366,6 +371,8 @@ def _sql_programs(workspace: Workspace, table: str) -> dict[str, Any] | None:
             what += f" cursor {cursor.group(1)}"
         said = f"{what} in {row.paragraph or '-'} at {row.file}:{row.line}"
         bucket = changed if set(roles) - {"read"} else read
+        if bucket is changed and "read" in roles:
+            said += READS_TOO  # INSERT INTO T SELECT ... FROM U: U
         held = bucket.setdefault(row.program, [])
         if said not in held:
             held.append(said)

@@ -400,7 +400,7 @@ class ValueFactory:
             if candidate not in seen:
                 seen.add(candidate)
                 return candidate
-        if self._opts.use_condition_values and spec.condition_values:
+        if self._opts.use_condition_values and _writable_conditions(spec):
             # A counter would break the 88s the program tests (U-FLAG Y/N
             # getting 0, 1, 2): an 88 value not used yet, else the repeat,
             # and say so.

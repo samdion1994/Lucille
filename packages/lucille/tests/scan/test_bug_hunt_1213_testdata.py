@@ -427,3 +427,88 @@ def test_unique_takes_every_level_88_value_before_repeating(
     rows, err = _generated(capsys, tmp_path, cpy, "--rows", "40", "--unique", "CODE-F")
     assert len({r["CODE-F"] for r in rows}) == 40
     assert "repeats a value" not in err
+
+
+def test_a_record_field_changed_before_the_move_is_not_linked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # CodeRabbit on PR 154: READ TXNF, ADD 1 TO TXN-B, MOVE TXN-B TO B-ID
+    root = tmp_path / "01-key-sizes"
+    shutil.copytree(FIXTURES / "01-key-sizes", root)
+    program = root / "cbl" / "P6.cbl"
+    program.write_text(
+        program.read_text().replace(
+            "           MOVE TXN-B TO B-ID\n",
+            "           ADD 1 TO TXN-B\n           MOVE TXN-B TO B-ID\n",
+        )
+    )
+    monkeypatch.chdir(root)
+    code, out, err = _lu(capsys, "testdata", "--out", "out")
+    assert code == 0
+    assert "TXN-B (ADD) changes the value on the way" in out + err
+
+
+def test_a_value_a_scaled_field_cannot_hold_is_not_shared() -> None:
+    # CodeRabbit on PR 154: 1234 moved through a 99PP field arrives as 1200
+    import random
+
+    from lucille.scan.testdata.build import _share
+
+    tables = {
+        "S": _numeric_table("S", 4, False, ["1234", "1200"], ["1234", "1200"]),
+        "B": _numeric_table("B", 4, False, ["1", "2"]),
+        "C": _numeric_table("C", 5, False, ["1", "2"]),
+    }
+    tables["B"].data.fields[0].scaling_positions = 2
+    group = [("S", 0), ("B", 0), ("C", 0)]
+    _share(tables, group, {("B", 0), ("C", 0)}, random.Random(1), set(), [])
+    assert {r[0] for r in tables["C"].data.rows} == {"1200"}
+
+
+def test_a_giver_key_drops_records_instead_of_repeating_a_key() -> None:
+    # CodeRabbit on PR 154: rewriting the giver's own key gave two records one
+    import random
+
+    from lucille.scan.testdata.build import _share
+
+    giver = _numeric_table("S", 2, True, ["-1", "2", "-3"], ["-1", "2", "-3"])
+    giver.layout.key = giver.spans[0]
+    tables = {"S": giver, "K": _numeric_table("K", 4, False, ["7", "8"])}
+    notes: list[str] = []
+    _share(tables, [("S", 0), ("K", 0)], {("K", 0)}, random.Random(1), set(), notes)
+    assert [r[0] for r in giver.data.rows] == ["2"]
+    assert any("2 record(s) left out" in n for n in notes)
+
+
+def test_an_infinite_odo_counter_does_not_crash_strict(tmp_path: Path) -> None:
+    # CodeRabbit on PR 154: int(Decimal("Infinity")) raised OverflowError
+    code = _strict_json(tmp_path, ODO, [{"C-N": "Infinity"}])
+    assert code in (0, 1, 2)
+
+
+def test_unique_with_only_unwritable_88_values_still_counts(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    # CodeRabbit on PR 154: 88 VALUE LOW-VALUES gave every record one value
+    cpy = (
+        "       01 G-REC.\n          05 CODE-F  PIC 9(3).\n"
+        "             88 CODE-NONE VALUE LOW-VALUES.\n"
+    )
+    rows, err = _generated(capsys, tmp_path, cpy, "--rows", "990", "--unique", "CODE-F")
+    assert len({r["CODE-F"] for r in rows}) == 990
+
+
+def test_a_group_no_value_fits_is_not_applied() -> None:
+    # CodeRabbit on PR 154: such a link still kept its fields from masking
+    import random
+
+    from lucille.scan.testdata.build import _share
+
+    tables = {
+        "S": _numeric_table("S", 9, False, ["123456789"], ["123456789"]),
+        "K": _numeric_table("K", 4, False, ["1", "2"]),
+    }
+    notes: list[str] = []
+    group = [("S", 0), ("K", 0)]
+    assert not _share(tables, group, {("K", 0)}, random.Random(1), set(), notes)
+    assert any("keeps its own values" in n for n in notes)

@@ -188,3 +188,5 @@ resolves system symbols). An undefined symbol stays as coded.
 2026-12-13 (bug hunt 1213): the DDs a bundled IBM PROC template (`builtin_procs`: IGYWCL, DLIBATCH, IMSBATCH, DSNUPROC) brings are marked `_template_dd` when exploded; `model._dataset_dds` leaves them out, so lineage and the scan no longer show `IGY.V6R3M0.*`, `CEE.SCEELKED` or `IMS.SLDS` as the job's datasets.
 
 CodeRabbit on PR 154 (2026-12-13): a bundled IBM PROC template DD whose DSN the job's EXEC or SET symbols fill in (`DSNUPROC,LIB='PROD.DB2.LOAD'`) is no longer a template's (`explosion._unmark_named_template`), so its dataset is kept.
+
+CodeRabbit round 2 on PR 154 (2026-12-13): a SET symbol keeps a template DD a template's when the PROC has a default of its own for it (PROC defaults win over SET, as in `SymbolScope.resolve`); only EXEC overrides and unshadowed SET symbols mark the DSN the shop's.

@@ -243,3 +243,16 @@ def test_a_binary_key_with_low_values_inside_keeps_its_byte_order() -> None:
     assert ebcdic_order(b"A\x00B") < ebcdic_order(b"\x80\x00\x00")
     assert ebcdic_order(b"\x00A") == b"\x00A"  # LOW-VALUES before text: binary
     assert ebcdic_order(b"B\xff\xff") > ebcdic_order(b"BOB")  # trailing fill
+
+
+def test_nested_non_decimal_casts_are_rewritten_once() -> None:
+    from lucille.mock.runtime.db2_functions import rewrite_syntax
+
+    sql = "X"
+    for _ in range(25):
+        sql = f"CAST({sql} AS INTEGER)"
+    assert rewrite_syntax(sql, []) == sql  # 2**25 passes before the fix
+    mixed = "CAST(CAST(A AS INTEGER) AS DECIMAL(5,2)) + CAST(B AS DECIMAL(3))"
+    assert rewrite_syntax(mixed, []) == (
+        "DECIMAL(CAST(A AS INTEGER), 5, 2) + DECIMAL(B, 3, 0)"
+    )
