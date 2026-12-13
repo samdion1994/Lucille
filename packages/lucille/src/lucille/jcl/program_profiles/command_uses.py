@@ -413,9 +413,11 @@ def uss_copy_uses(step: Step) -> list[Use]:
     return uses
 
 
-#: A shell redirection word: ``>``, ``>>``, ``<``, ``2>``, ``2>&1``, with
-#: its target in the same word or the next one.
-_RE_REDIRECTION = re.compile(r"^\d*(?:>>?|<)(&\d+|.*)$")
+#: Stand-ins the shell splitter puts for a redirection operator outside
+#: quotes: one whose target is the next word (``>``, ``2>>``, ``<``), and
+#: one with none (``2>&1``).
+_REDIRECT = "\x00redirect"
+_DUPLICATE = "\x00duplicate"
 
 
 def _without_redirections(words: list[str]) -> list[str]:
@@ -426,35 +428,67 @@ def _without_redirections(words: list[str]) -> list[str]:
     for word in words:
         if skip:
             skip = False
-            continue
-        found = _RE_REDIRECTION.match(word)
-        if found is None:
+        elif word == _REDIRECT:
+            skip = True
+        elif word != _DUPLICATE:
             kept.append(word)
-        elif not found.group(1):
-            skip = True  # the target is the next word
     return kept
+
+
+def _redirection(text: str, at: int, current: list[str]) -> tuple[str, int]:
+    """The stand-in for the redirection operator at *text*[*at*] (``>`` or
+    ``<``, outside quotes) and where the text goes on; a file descriptor
+    number just before it (``2>``) is taken off *current*."""
+    digits = len(current)
+    while digits and current[digits - 1].isdigit():
+        digits -= 1
+    if digits < len(current) and (digits == 0 or current[digits - 1].isspace()):
+        del current[digits:]
+    at += 1
+    if at < len(text) and text[at] == ">":
+        at += 1
+    if at < len(text) and text[at] == "&":
+        at += 1
+        while at < len(text) and (text[at].isdigit() or text[at] == "-"):
+            at += 1
+        return f" {_DUPLICATE} ", at
+    return f" {_REDIRECT} ", at
 
 
 def _shell_commands(text: str) -> list[list[str]]:
     """The words of each command in a shell line: split at ``;``, ``&``
     and ``|`` outside quotes (``echo "x; cp a b"`` only prints), each
-    split into words with the quotes taken off; a command whose quotes
-    do not close is left out."""
+    split into words with the quotes taken off; a redirection outside
+    quotes (``>log``, ``2>&1``, ``&>log``) becomes a stand-in word, so a
+    quoted ``">name"`` stays an operand; a command whose quotes do not
+    close is left out."""
     import shlex
 
     commands: list[str] = []
     current: list[str] = []
     quote = ""
-    for char in text:
+    at = 0
+    while at < len(text):
+        char = text[at]
         if quote:
             quote = "" if char == quote else quote
         elif char in "'\"":
             quote = char
+        elif char in "<>":
+            stand_in, at = _redirection(text, at, current)
+            current.append(stand_in)
+            continue
+        elif char == "&" and text[at + 1 : at + 2] == ">":
+            current.append(" ")  # bash's &>file: a redirection, no split
+            at += 1
+            continue
         elif char in ";&|":
             commands.append("".join(current))
             current = []
+            at += 1
             continue
         current.append(char)
+        at += 1
     commands.append("".join(current))
     found: list[list[str]] = []
     for command in commands:

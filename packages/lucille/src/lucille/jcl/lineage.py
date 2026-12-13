@@ -811,8 +811,10 @@ def _internal_steps(
     position -> path)."""
     inside = {events[i].step_index for i in scratch if events[i].step_index >= 0}
     outside = {evt.step_index for i, evt in enumerate(events) if i not in scratch}
-    creates = {i for i in scratch if events[i].disp_status == "NEW"}
-    for first, last in _runs(sorted(scratch), creates):
+    # a lifetime that ended (deleted at its step) is not joined to the next
+    # one; a NEW in another branch while it is open does not end it
+    after_close = {i + 1 for i in scratch if events[i].disp_normal == "DELETE"}
+    for first, last in _runs(sorted(scratch), after_close):
         start, end = events[first].step_index, events[last].step_index
         if start < 0 or end <= start:
             continue
@@ -827,8 +829,8 @@ def _internal_steps(
 
 def _runs(indices: list[int], starts: set[int]) -> list[tuple[int, int]]:
     """``(first, last)`` of each run of consecutive *indices* (sorted); an
-    index in *starts* (a step creating the dataset again) begins a new
-    run: two lifetimes side by side are not one."""
+    index in *starts* (the one after a lifetime's close) begins a new run:
+    two lifetimes side by side are not one."""
     runs: list[tuple[int, int]] = []
     for index in indices:
         if runs and runs[-1][1] == index - 1 and index not in starts:

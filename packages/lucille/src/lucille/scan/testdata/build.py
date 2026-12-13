@@ -601,22 +601,53 @@ def _distinct_alternates(
     }
     for dataset, spans in sorted(plan.unique.items()):
         table = tables.get(dataset)
+        if table is None:
+            continue
+        keys = []
         for span in sorted(spans):
-            indices = table.fields_in(Column(dataset, *span)) if table else None
-            if table is None or not indices:
+            indices = table.fields_in(Column(dataset, *span))
+            if not indices:
                 continue
             # a group key: the last field no link fills takes the new values
             free = [i for i in indices if (dataset, *table.spans[i]) not in linked]
             vary = free[-1] if free else None
             fresh = [] if vary is None else _fresh_values(table, vary, plan.root, seed)
-            dropped = _make_distinct(table, indices, vary, fresh)
-            if dropped:
-                name = " ".join(str(_field_name(table, i)) for i in indices)
-                result.notes.append(
-                    f"{dataset}: {dropped} record(s) left out: "
-                    f"{name} is a unique alternate key and "
-                    "no other value was left for them"
-                )
+            keys.append((indices, vary, fresh))
+        _distinct_keys(table, keys, result)
+
+
+def _distinct_keys(
+    table: Table, keys: list[tuple[list[int], int | None, list[str]]], result: Result
+) -> None:
+    """Make each of *table*'s unique keys distinct. Two keys may share a
+    field, so a value given to repair one can repeat the other: passes go
+    on until one changes nothing; past `_DISTINCT_PASSES`, repeats are left
+    out (leaving a record out never repeats a key)."""
+    dropped = [0] * len(keys)
+    for round_ in range(_DISTINCT_PASSES + 1):
+        changed = False
+        for n, (indices, vary, fresh) in enumerate(keys):
+            last = round_ == _DISTINCT_PASSES
+            gone, touched = _make_distinct(
+                table, indices, None if last else vary, [] if last else fresh
+            )
+            dropped[n] += gone
+            changed = changed or touched
+        if not changed:
+            break
+    for n, (indices, _, _) in enumerate(keys):
+        if dropped[n]:
+            name = " ".join(str(_field_name(table, i)) for i in indices)
+            result.notes.append(
+                f"{table.layout.dataset}: {dropped[n]} record(s) left out: "
+                f"{name} is a unique alternate key and "
+                "no other value was left for them"
+            )
+
+
+#: The passes `_distinct_keys` makes over keys that share fields before it
+#: leaves repeats out instead.
+_DISTINCT_PASSES = 20
 
 
 def _settle_alternates(
@@ -734,31 +765,54 @@ def _fresh_values(table: Table, index: int, root: Path, seed: int) -> list[str]:
 
 def _make_distinct(
     table: Table, indices: list[int], vary: int | None, fresh: list[str]
-) -> int:
+) -> tuple[int, bool]:
     """Each record of *table* a value of the key made of fields *indices*
-    no other has: a repeat gives field *vary* the next unused value of
-    *fresh*, or is dropped (always, with no *vary*). The number of records
-    dropped."""
+    no other has: a repeat gives field *vary* the next value of *fresh*
+    not yet used with the key's other fields (``(a,0)`` and ``(b,0)`` may
+    both take ``1``), or is dropped (always, with no *vary*). The number of
+    records dropped, and whether any record changed or went."""
     seen: set[tuple[str, ...]] = set()
-    pool = iter(fresh)
+    # per value of the key's other fields, how far into *fresh* it got
+    tried: dict[tuple[str, ...], int] = {}
     kept = []
+    changed = False
     for row in table.data.rows:
         key: tuple[str, ...] | None = tuple(row[i] for i in indices)
-        while key in seen:
-            value = next(pool, None) if vary is not None else None
-            if value is None:
-                key = None
-                break
-            assert vary is not None
-            row[vary] = value
-            key = tuple(row[i] for i in indices)
+        if key in seen:
+            key = _fresh_key(row, indices, vary, fresh, seen, tried)
+            changed = True
         if key is None:
             continue
         seen.add(key)
         kept.append(row)
     dropped = len(table.data.rows) - len(kept)
     table.data.rows = kept
-    return dropped
+    return dropped, changed
+
+
+def _fresh_key(
+    row: list[str],
+    indices: list[int],
+    vary: int | None,
+    fresh: list[str],
+    seen: set[tuple[str, ...]],
+    tried: dict[tuple[str, ...], int],
+) -> tuple[str, ...] | None:
+    """*row*'s key with field *vary* set to the first value of *fresh*
+    that makes it unseen (*row* changed), or None."""
+    if vary is None:
+        return None
+    others = tuple(row[i] for i in indices if i != vary)
+    at = tried.get(others, 0)
+    while at < len(fresh):
+        candidate = tuple(fresh[at] if i == vary else row[i] for i in indices)
+        at += 1
+        if candidate not in seen:
+            tried[others] = at
+            row[vary] = fresh[at - 1]
+            return candidate
+    tried[others] = at
+    return None
 
 
 def _check_digits(tables: dict[str, Table], result: Result) -> None:

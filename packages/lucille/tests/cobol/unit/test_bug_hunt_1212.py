@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from lucille.cobol.analysis.pii import PiiCategory, classify_field
 from lucille.cobol.cli.commands.check import _other_language_programs
 
@@ -139,3 +141,44 @@ def test_a_phone_in_a_numeric_and_a_text_field_gets_one_stand_in() -> None:
     )
     assert text is not None and number is not None
     assert text.lstrip("0") == number.lstrip("0")
+
+
+def test_phone_stand_ins_of_two_widths_never_meet_in_one_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """11- and 12-digit phones zero-filled into one 9(12) field: a 12-digit
+    number's stand-in has 12 significant digits, an 11-digit one's fewer,
+    so the two never meet (CodeRabbit on PR 155)."""
+    import random
+
+    from lucille.cobol.generators.data import masking
+    from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+
+    monkeypatch.setattr(masking, "_MASK_KEY", b"review-key")
+    spec = FieldSpec(
+        name="WS-PHONE",
+        path=("REC", "WS-PHONE"),
+        column="WS-PHONE",
+        level=5,
+        picture=None,
+        usage="DISPLAY",
+        category=FieldCategory.NUMERIC,
+        size=12,
+        integer_digits=12,
+        decimal_digits=0,
+        is_signed=False,
+        is_filler=False,
+    )
+    rng = random.Random(7)
+    for _ in range(300):
+        wide = str(rng.randrange(10**11, 10**12))
+        narrow = str(rng.randrange(10**10, 10**11))
+        assert masking.mask_value(spec, wide, PiiCategory.PHONE)[0] != "0", wide
+        assert masking.mask_value(spec, narrow, PiiCategory.PHONE)[0] == "0", narrow
+
+
+def test_check_edits_reads_no_procedure_in_a_string(tmp_path: Path) -> None:
+    """``INIT('/* FAKE: PROC */')`` declares a string, no procedure
+    (CodeRabbit on PR 155)."""
+    (tmp_path / "FAKE.pli").write_text(" DCL TEXT CHAR(40) INIT('/* FAKE: PROC */');\n")
+    assert _other_language_programs(str(tmp_path)) == set()

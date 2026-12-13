@@ -213,9 +213,33 @@ def test_a_proc_default_one_job_keeps_and_another_overrides_gives_both() -> None
     checkout._note_datasets("//S1 EXEC MYPROC")
     checkout._note_datasets("//S1 EXEC MYPROC,HLQ=PROD")
     assert checkout.symbol_values() == {"HLQ": {"TEST", "PROD"}}
-    assert agent._expansions("&HLQ..ACCTDATA", checkout.symbol_values()) == {
+    assert agent._expansions("&HLQ..ACCTDATA", checkout.bindings()) == {
         "TEST.ACCTDATA",
         "PROD.ACCTDATA",
+    }
+
+
+def test_symbols_one_exec_sets_together_are_never_mixed() -> None:
+    """Defaults HLQ=TEST,ENV=DEV and one job at HLQ=PROD,ENV=LIVE: the names
+    are the two the runs use, not TEST.LIVE or PROD.DEV (CodeRabbit on
+    PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    checkout._note_datasets("//MYPROC PROC HLQ=TEST,ENV=DEV")
+    checkout._note_datasets("//S1 EXEC MYPROC")
+    checkout._note_datasets("//S2 EXEC MYPROC,HLQ=PROD,ENV=LIVE")
+    assert agent._expansions("&HLQ..&ENV..ACCTDATA", checkout.bindings()) == {
+        "TEST.DEV.ACCTDATA",
+        "PROD.LIVE.ACCTDATA",
+    }
+
+
+def test_an_empty_symbol_value_is_a_known_value() -> None:
+    """``SUFFIX=''`` makes ``APP&SUFFIX..ACCTDATA`` APP.ACCTDATA, not the name
+    as written (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    checkout._note_datasets("//MYPROC PROC SUFFIX=''")
+    assert agent._expansions("APP&SUFFIX..ACCTDATA", checkout.bindings()) == {
+        "APP.ACCTDATA"
     }
 
 

@@ -411,3 +411,56 @@ def test_a_group_alternate_key_is_made_unique() -> None:
     _distinct_alternates({"T": table}, plan, 1, Result())  # type: ignore[arg-type]
     pairs = [(row[1], row[2]) for row in table.data.rows]
     assert len(pairs) == 3 and len(set(pairs)) == 3, pairs
+
+
+def _keyed_table(rows: list[list[str]], spans: list[tuple[int, int]]):  # noqa: ANN202
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Table
+
+    layout = SimpleNamespace(dataset="T", key=(0, 1))
+    return Table(layout, SimpleNamespace(rows=rows), spans)  # type: ignore[arg-type]
+
+
+def test_a_fresh_value_serves_each_prefix_of_a_group_key() -> None:
+    """``(a,0) (a,0) (b,0) (b,0)`` with fresh values 0 and 1: all four stay,
+    as (a,0) (a,1) (b,0) (b,1) (CodeRabbit on PR 155)."""
+    from lucille.scan.testdata.build import _make_distinct
+
+    table = _keyed_table(
+        [["1", "a", "0"], ["2", "a", "0"], ["3", "b", "0"], ["4", "b", "0"]],
+        [(0, 1), (1, 1), (2, 1)],
+    )
+    dropped, _ = _make_distinct(table, [1, 2], 2, ["0", "1"])
+    assert dropped == 0
+    assert {(r[1], r[2]) for r in table.data.rows} == {
+        ("a", "0"),
+        ("a", "1"),
+        ("b", "0"),
+        ("b", "1"),
+    }
+
+
+def test_repairing_one_unique_key_keeps_an_overlapping_one_unique() -> None:
+    """Unique keys AB and BC share B, C is linked: a B given to repair BC
+    must not repeat AB (CodeRabbit on PR 155)."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Result, _distinct_alternates
+    from lucille.scan.testdata.plan import Column, Link
+
+    rows = [
+        ["1", "a", "0", "0"],
+        ["2", "a", "1", "0"],
+        ["3", "b", "0", "0"],
+        ["4", "b", "2", "1"],
+    ]
+    table = _keyed_table(rows, [(0, 1), (1, 1), (2, 1), (3, 1)])
+    table.digit_fields[2] = ["0", "1", "2"]
+    result = Result()
+    result.links = [Link(Column("T", 3, 1), Column("L", 0, 1), "C is linked")]
+    plan = SimpleNamespace(unique={"T": {(1, 2), (2, 2)}}, root=Path("."))
+    _distinct_alternates({"T": table}, plan, 1, result)  # type: ignore[arg-type]
+    for span in ((1, 2), (2, 3)):
+        keys = [tuple(r[span[0] : span[1] + 1]) for r in table.data.rows]
+        assert len(keys) == len(set(keys)), (span, keys)

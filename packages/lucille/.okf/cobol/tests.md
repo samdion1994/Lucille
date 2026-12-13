@@ -682,3 +682,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the r
 2026-12-13 (PR 152 review, fourth round): `test_bug_hunt_1212` covers a phone with a country code.
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers a quoted comment opener and a phone in an X and a 9 field.
+
+- 2026-12-13 (PR 155 review): tests/cobol/unit/test_bug_hunt_1212.py: a PROCEDURE in a PL/I string, phone stand-ins of two widths.

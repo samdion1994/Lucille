@@ -897,3 +897,5 @@ CodeRabbit on PR 144 (2026-12-10): `runner.EXTRACT_VERSION` bumped to `22` so in
 2026-12-13 (PR 152 review, fifth round): `_walked_edges` joins same-name programs through the lowest id both ways (edges linear in the copies). `_distinct_alternates` handles a group alternate key (`Table.fields_in`): the pair is made unique by varying its last unlinked field.
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212_scan` covers an unsure deactivation outliving a later assignment.
+
+- 2026-12-13 (PR 155 review): testdata unique alternate keys: every key repaired in passes until none changes (an overlapping key stays unique), a fresh value tried per group-key prefix.

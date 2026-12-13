@@ -469,7 +469,7 @@ def _other_language_programs(root: str) -> set[str]:
 #: A PL/I procedure statement (``NAME: PROC``); an %INCLUDE member of
 #: declarations has none.
 _PLI_PROC = re.compile(r"[A-Z@#$_][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE)
-#: A PL/I string (kept, so a ``'/*'`` in it opens no comment) or comment
+#: A PL/I string (so a ``'/*'`` in it opens no comment) or comment
 #: (one cut off by the read runs to its end).
 _PLI_COMMENT = re.compile(
     r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\")|/\*.*?(?:\*/|\Z)", re.DOTALL
@@ -488,7 +488,9 @@ def _is_program(path: str, suffix: str) -> bool:
         return False
     if suffix in (".pli", ".pl1"):
         # ``PAY: /* entry */ PROC`` is a procedure too
-        code = _PLI_COMMENT.sub(lambda m: m.group(1) or " ", head)
+        # strings and comments blanked: neither ``'/*'`` nor ``'X: PROC'``
+        # in a string is code
+        code = _PLI_COMMENT.sub(" ", head)
         return bool(_PLI_PROC.search(code))
     first = next(
         (line for line in split_source_lines(head) if line.strip() and line[:1] != "*"),

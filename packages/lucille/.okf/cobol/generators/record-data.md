@@ -1138,3 +1138,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): A decimal THRU range lists both round
 2026-12-13 (PR 152 review, fourth round): Masked phones keep a country code: width `max(10, digits)` within the field.
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): Phone stand-in width ignores leading zeros (X(12) 012125551234 = 9(12) 12125551234).
+
+- 2026-12-13 (PR 155 review): phone stand-ins keep the significant-digit width; a field wider than 10 digits cycle-walks the permutation until the first digit is nonzero, so stand-ins of two widths never meet in one field.

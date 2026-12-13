@@ -425,3 +425,47 @@ def test_a_cp_with_a_redirection_still_writes() -> None:
             f"//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n{line}\n/*\n"
         )
         assert ("write", "P.OUT", "SYSIN", "USS cp") in uses, line
+
+
+def test_a_new_in_the_other_branch_leaves_the_lifetime_open(tmp_path: Path) -> None:
+    """W.X passed in THEN (with a DEFINE) or in ELSE, deleted after ENDIF:
+    one job-internal lifetime, so the DEFINE is no lasting write
+    (CodeRabbit on PR 155)."""
+    stream = _stream(
+        tmp_path,
+        {
+            "A.jcl": "//A JOB (A),'A'\n//S0 EXEC PGM=IEFBR14\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,PASS),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//DEF EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n DEFINE NONVSAM (NAME(W.X) VOLUMES(V00001))\n/*\n"
+            "// ELSE\n"
+            "//S2 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,PASS),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// ENDIF\n"
+            "//S3 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n",
+            "B.jcl": "//B JOB (A),'B'\n//S1 EXEC PGM=READER\n//I DD DSN=W.X,DISP=SHR\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("A.jcl", "B.jcl") not in edges
+
+
+def test_cp_redirections_are_read_as_the_shell_reads_them() -> None:
+    """``2>&1`` is no command split, ``>`` glued to an operand ends it, and
+    a quoted ``">name"`` is an operand (CodeRabbit on PR 155)."""
+
+    def uses(line: str) -> list[tuple[str, str, str, str]]:
+        return _uses(
+            f"//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n{line}\n/*\n"
+        )
+
+    # three operands: /u/dir is the target, P.OUT one of two sources
+    assert not any(
+        u[0] == "write" for u in uses("SH cp /u/in \"//'P.OUT'\" 2>&1 /u/dir")
+    )
+    glued = uses("SH cp /u/in //P.OUT>/u/log 2>/u/err")
+    assert ("write", "P.OUT", "SYSIN", "USS cp") in glued
+    quoted = uses('SH cp ">filename" "//\'P.OUT\'"')
+    assert ("write", "P.OUT", "SYSIN", "USS cp") in quoted
