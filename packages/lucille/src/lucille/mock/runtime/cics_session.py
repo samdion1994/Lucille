@@ -840,7 +840,7 @@ class CicsSession:
         self._browsing = {
             cics_file
             for cics_file in self._browsing
-            if self.file_to_dsname.get(cics_file, cics_file) not in datasets
+            if self._browse_dataset(cics_file) not in datasets
         }
         for name, pos in positions.items():
             # The read position goes back with the queue; a queue put back to
@@ -850,6 +850,11 @@ class CicsSession:
             else:
                 self._tsq_pos[name] = pos
         return restored
+
+    def _browse_dataset(self, browse: str) -> str:
+        """The data set a browse (``FILE`` or ``FILE#REQIDn``) reads."""
+        cics_file = browse.split(_REQID_MARK, 1)[0]
+        return self.file_to_dsname.get(cics_file, cics_file)
 
     def _program_control(
         self, cmd: str, args: dict[str, str]

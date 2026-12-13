@@ -125,6 +125,11 @@ def test_with_default_date_is_the_current_date(engine: Db2SqliteEngine) -> None:
             "WHERE ACCT_ID = '0001'",
             "12.34",
         ),
+        (  # CodeRabbit on PR 154: an operand with parentheses of its own
+            "SELECT CAST(TRUNCATE(12.345, 3) AS DECIMAL(5,2)) INTO :X FROM ACCT "
+            "WHERE ACCT_ID = '0001'",
+            "12.34",
+        ),
         (
             "SELECT NM INTO :X FROM ACCT WHERE ACCT_ID = '0001' "
             "WITH CS KEEP UPDATE LOCKS",
@@ -228,3 +233,13 @@ def test_real_indexed_file_notes_ascii_key_order(tmp_path: Path) -> None:
     assert any("ASCII key order" in n and "'1001'" in n for n in notes)
     data.write_bytes(b"1001xxxx2001yyyy")
     assert indexed_fixture_notes({(1, "IXF"): (data, "x")}, {"IXF": _Layout()}) == []
+
+
+def test_a_binary_key_with_low_values_inside_keeps_its_byte_order() -> None:
+    # CodeRabbit on PR 154: LOW-VALUES inside a key made a binary key text;
+    # only a trailing run of them is read as a generic start (a key's type
+    # is not known, so b"A\x00" still reads as text)
+    assert ebcdic_order(b"A\x00B") == b"A\x00B"
+    assert ebcdic_order(b"A\x00B") < ebcdic_order(b"\x80\x00\x00")
+    assert ebcdic_order(b"\x00A") == b"\x00A"  # LOW-VALUES before text: binary
+    assert ebcdic_order(b"B\xff\xff") > ebcdic_order(b"BOB")  # trailing fill

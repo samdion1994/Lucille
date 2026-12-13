@@ -160,9 +160,12 @@ def _month(text: str) -> bool:
     return 1 <= int(text) <= 12
 
 
-def _date_shape(value: str) -> list[tuple[str, str]] | None:
+def _date_shape(value: str, expiry: bool = False) -> list[tuple[str, str]] | None:
     """*value* (a date) as its parts in order: ``("Y4", "2027")``, ``("-",
-    "-")``...; None when it reads as no date shape."""
+    "-")``...; None when it reads as no date shape. Six or four digits are
+    read one way for the whole field, not per value: a card expiry
+    (*expiry*) as ``YYYYMM`` / ``MMYY``, any other date as ``YYMMDD`` /
+    ``YYMM``."""
     match = _SEPARATED_DATE.match(value)
     if match:
         first, sep, second, third = match.groups()
@@ -185,10 +188,10 @@ def _date_shape(value: str) -> list[tuple[str, str]] | None:
         return [names[0], (sep, sep), names[1], (sep, sep), names[2]]
     if not value.isdigit():
         return None
-    return _digit_date_shape(value)
+    return _digit_date_shape(value, expiry)
 
 
-def _digit_date_shape(value: str) -> list[tuple[str, str]] | None:
+def _digit_date_shape(value: str, expiry: bool) -> list[tuple[str, str]] | None:
     size = len(value)
     if size == 8:
         if _plausible_year(value[:4]) and _month(value[4:6]):
@@ -206,15 +209,13 @@ def _digit_date_shape(value: str) -> list[tuple[str, str]] | None:
             ("D", value[5:]),
         ]
     if size == 6:
-        if _plausible_year(value[:4]) and _month(value[4:]):
+        if expiry:
             return [("Y4", value[:4]), ("M", value[4:])]
-        if _month(value[2:4]):
-            return [("Y2", value[:2]), ("M", value[2:4]), ("D", value[4:])]
-        return [("M", value[:2]), ("D", value[2:4]), ("Y2", value[4:])]
+        return [("Y2", value[:2]), ("M", value[2:4]), ("D", value[4:])]
     if size == 5:
         return [("Y2", value[:2]), ("J", value[2:])]
     if size == 4:
-        if _month(value[:2]):
+        if expiry:
             return [("M", value[:2]), ("Y2", value[2:])]
         return [("Y2", value[:2]), ("M", value[2:])]
     return None
@@ -238,11 +239,12 @@ def _date_stand_in(spec: FieldSpec, value: str) -> str | None:
         if spec.decimal_digits or not plain.lstrip("+-").isdigit():
             return None
         plain = plain.lstrip("+-").zfill(spec.integer_digits)
-    shape = _date_shape(plain)
+    tokens = set(re.split(r"[-_]", spec.name.upper()))
+    expiry = bool(tokens & _EXPIRY_TOKENS)
+    shape = _date_shape(plain, expiry)
     if shape is None:
         return None
-    tokens = set(re.split(r"[-_]", spec.name.upper()))
-    stand_in = _STAND_IN_DATES[bool(tokens & _EXPIRY_TOKENS)]
+    stand_in = _STAND_IN_DATES[expiry]
     return "".join(stand_in.get(kind, text) for kind, text in shape)
 
 
@@ -349,15 +351,28 @@ def _luhn_digit(body: str) -> str:
     return str((10 - total % 10) % 10)
 
 
+def _passes_luhn(number: str) -> bool:
+    """*number* is a card number (12 digits or more past its leading zeros)
+    whose check digit passes the Luhn check."""
+    plain = number.lstrip("0")
+    return len(plain) >= 12 and _luhn_digit(plain[:-1]) == plain[-1]
+
+
 def _card_stand_in(number: str) -> str:
     """*number*'s stand-in: a card that passes the Luhn check keeps its
     first digit (the brand: 4 Visa, 5 Mastercard) and gets a check digit
     that passes, its other digits shuffled one to one (`_permute`), so a
     program checking either still takes it; any other number is shuffled
-    whole."""
+    whole onto another that fails, so the two kinds never share a stand-in."""
+    if not _passes_luhn(number):
+        # cycle walking: shuffle again until the result fails the check too,
+        # so no number that fails maps onto a stand-in of one that passes
+        # (the walk ends: *number* itself is on the cycle)
+        masked = _permute(number)
+        while _passes_luhn(masked):
+            masked = _permute(masked)
+        return masked
     plain = number.lstrip("0")
-    if len(plain) < 12 or _luhn_digit(plain[:-1]) != plain[-1]:
-        return _permute(number)
     body = plain[0] + _permute(plain[1:-1])
     return (body + _luhn_digit(body)).zfill(len(number))
 

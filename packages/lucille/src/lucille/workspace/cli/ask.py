@@ -646,14 +646,26 @@ _RANKING = re.compile(
 
 
 def _ranking_plan(question: str, root: str) -> list[list[str]]:
-    """``lu metrics`` (programs ranked by risk, with a tests column) for a
-    question that ranks the programs, from the scan database."""
+    """``lu metrics`` (programs ranked by risk, or by the complexity or size
+    the question asks for, with a tests column) for a question that ranks
+    the programs, from the scan database."""
     if not _RANKING.search(question):
         return []
     pinned = _scan_db_pin(root)
     if pinned is None:
         return []
-    return [[LU, "metrics", *pinned[1]]]
+    by = _ranking_measure(question)
+    return [[LU, "metrics", *(["--by", by] if by else []), *pinned[1]]]
+
+
+def _ranking_measure(question: str) -> str | None:
+    """The ``lu metrics --by`` a ranking question asks for: complexity, size
+    (tokens), or None for the default risk ranking."""
+    if re.search(r"\b(?:most\s+complex|complexity)\b", question, re.I):
+        return "complexity"
+    if re.search(r"\b(?:biggest|largest|longest)\b", question, re.I):
+        return "tokens"
+    return None
 
 
 def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:

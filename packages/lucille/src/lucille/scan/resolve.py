@@ -300,7 +300,9 @@ def _expander_order(candidates: list[str], name: str) -> list[str]:
     extensions in any folder first (folder, then extension order), then
     the files that differ only in letter case. So the ``includes`` row
     names the file whose fields the scan stores (``CUSTREC.cpy`` over a
-    nearer ``custrec.cpy``; ``CUSTREC.cpy`` over ``CUSTREC.copy``)."""
+    nearer ``custrec.cpy``; ``CUSTREC.cpy`` over ``CUSTREC.copy``). In each
+    folder the name exactly as written comes first, as the expander probes
+    it first (``CUSTREC`` over ``CUSTREC.cpy``)."""
     folders: dict[str, int] = {}
     for path in candidates:
         folders.setdefault(path.rpartition("/")[0], len(folders))
@@ -308,6 +310,9 @@ def _expander_order(candidates: list[str], name: str) -> list[str]:
 
     def key(path: str) -> tuple[int, int, int]:
         folder, _, file_name = path.rpartition("/")
+        if file_name == name:
+            # the expander's first probe in each folder: the name as written
+            return (0, folders[folder], -1)
         stem, dot, suffix = file_name.partition(".")
         ext = dot + suffix
         if stem == member and ext in _EXPANDER_SUFFIXES:

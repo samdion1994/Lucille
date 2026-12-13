@@ -535,17 +535,20 @@ def _exec_rows(tools: CobolTools, claim: dict[str, Any]) -> list[dict[str, Any]]
 
 def _exec_writes(row: dict[str, Any], field_name: str) -> bool:
     """Whether EXEC statement *row*'s text receives *field_name*: ``INTO
-    :X`` of SQL (a list, X anywhere in it), ``INTO(X)`` / ``SET(X)`` of
+    :X`` of a SQL SELECT or FETCH (a list, X anywhere in it), ``INTO(X)`` / ``SET(X)`` of
     CICS."""
     text = _norm(row.get("text"))
     name = re.escape(field_name.split(" OF ")[0])
     if str(row.get("verb") or "").upper().startswith("EXEC SQL"):
+        if not re.search(r"\b(?:SELECT|FETCH)\b", text):
+            return False  # INSERT INTO / MERGE INTO name a table, not a target
         into = re.search(r"\bINTO\b(.*?)(?:\bFROM\b|\bWHERE\b|$)", text)
         return bool(into and re.search(rf":{name}(?![\w-])", into.group(1)))
     return bool(re.search(rf"\b(?:INTO|SET)\s*\(\s*{name}\s*\)", text))
 
 
 def _writes_field(tools: CobolTools, claim: dict[str, Any]) -> _Verdict:
+    _need(claim, "file", "object")
     field_name = _norm(claim.get("object"))
     extra, sure, possible, placed = _alias_writes(tools, claim)
     exec_rows = _exec_rows(tools, claim)
@@ -838,7 +841,7 @@ def _online_verdict(
     SQL statements of *program* give, or None when neither names
     *dataset* (``dataset_users``' ``cics_programs`` and ``sql_programs``).
     A program that only reads it contradicts a write; one that changes it
-    confirms either."""
+    confirms a write, and a read when one of its commands reads."""
     for key, what in (("cics_programs", "CICS file"), ("sql_programs", "SQL")):
         block = answer.get(key) or {}
         changed = {
@@ -850,10 +853,19 @@ def _online_verdict(
             _norm(p): v for p, v in (read.items() if isinstance(read, dict) else [])
         }
         if program in changed:
+            said = list(changed[program])
+            reads = [e for e in said if _reading_command(e)]
+            if not want_write and not reads:
+                return (
+                    NOT_CHECKABLE,
+                    f"{program} changes {dataset} through {what} commands, "
+                    "but none of them reads it",
+                    said[:5],
+                )
             return (
                 CONFIRMED,
                 f"{program} changes {dataset} through {what} commands",
-                list(changed[program])[:5],
+                (said if want_write else reads)[:5],
             )
         if program in read:
             verdict = CONTRADICTED if want_write else CONFIRMED
@@ -863,6 +875,18 @@ def _online_verdict(
                 list(read[program])[:5],
             )
     return None
+
+
+#: The first word of a ``dataset_users`` evidence line for a command that
+#: reads: a CICS READ (UPDATE too) or browse, a SQL SELECT / FETCH / OPEN.
+_READ_COMMANDS = frozenset(
+    {"READ", "READNEXT", "READPREV", "STARTBR", "RESETBR", "SELECT", "FETCH", "OPEN"}
+)
+
+
+def _reading_command(evidence: str) -> bool:
+    words = evidence.split(maxsplit=1)
+    return bool(words) and words[0].upper() in _READ_COMMANDS
 
 
 def _runs_in_jcl(tools: CobolTools, program: str) -> bool:

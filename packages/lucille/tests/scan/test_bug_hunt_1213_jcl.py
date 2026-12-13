@@ -157,3 +157,51 @@ def test_cluster_data_component_has_a_producer(tmp_path: Path) -> None:
         shutil.copy(FIXTURES / "08-small" / name, root / name)
     report = _lineage(root)
     assert [u.job for u in report.datasets["PROD.KSDS.DATA"].writers] == ["VSAMDEF.jcl"]
+
+
+def test_bundled_proc_dataset_named_by_an_exec_symbol_is_kept(tmp_path: Path) -> None:
+    # CodeRabbit on PR 154: LIB='PROD.DB2.LOAD' on the EXEC names the shop's
+    # own STEPLIB; only the template's own default is made up
+    root = _copy(tmp_path, "09-builtin-proc-exec-symbol")
+    report = _lineage(root)
+    assert "PROD.DB2.LOAD" in report.datasets
+    assert not [k for k in report.datasets if k.startswith("DSN000.")]
+
+
+def test_a_deck_preamble_proc_reads_scanned_include_members() -> None:
+    # CodeRabbit on PR 154: the preamble PROC's INCLUDE reached job A only
+    from lucille.scan.jcl import extract_job
+
+    deck = (
+        "//PP PROC\n//W1 EXEC PGM=IEFBR14\n// INCLUDE MEMBER=DDS\n// PEND\n"
+        "//JA JOB 1\n//S1 EXEC PP\n//JB JOB 1\n//S1 EXEC PP\n"
+    )
+    members = {"DDS": "//IN DD DSN=PROD.INC.IN,DISP=SHR\n"}
+    out = extract_job(deck, "jcl/DECK.jcl", "DECK", {}, members=members)
+    jobs = {c.source_name for c in out.connections if c.target_name == "PROD.INC.IN"}
+    assert jobs == {"JA", "JB"}
+    assert "inc:DDS" in out.reads
+
+
+def test_a_template_temporary_the_job_reads_is_still_created() -> None:
+    # CodeRabbit on PR 154: hiding IGYWCL's own DDs from validation made the
+    # job's LKED.SYSLIN override read a &&LOADSET "never created"
+    from lucille.jcl.api import validate_jcl
+
+    text = "//J JOB 1\n//C1 EXEC IGYWCL\n//LKED.SYSLIN DD DSN=&&LOADSET,DISP=(OLD,DELETE)\n"
+    found = [str(e) for e in validate_jcl(text, level="semantic")]
+    assert not [e for e in found if "LOADSET" in e]
+
+
+def test_idcams_nested_if_keeps_the_outer_else() -> None:
+    # CodeRabbit on PR 154: an inner IF overwrote the outer IF's ELSE state
+    from lucille.jcl.api import idcams_command_uses, parse_jcl
+
+    text = (
+        "//J JOB 1\n//S EXEC PGM=IDCAMS\n//SYSIN DD *\n"
+        "  IF LASTCC > 0 THEN DO\n    IF LASTCC = 0 THEN LISTCAT\n  END\n"
+        "  ELSE DELETE X.Y\n/*\n"
+    )
+    step = parse_jcl(text).steps[0]
+    uses = idcams_command_uses(step)
+    assert [c for _, d, _, c in uses if d == "X.Y"] == ["DELETE"]

@@ -277,3 +277,153 @@ def test_a_spanned_vbs_segment_is_refused(
     )
     assert code != 0
     assert "RECFM=VBS" in err
+
+
+def _numeric_table(name: str, digits: int, signed: bool, rows, conditions=()):
+    from types import SimpleNamespace
+
+    from lucille.cobol.api import FieldCategory
+    from lucille.scan.testdata.build import Table
+
+    spec = SimpleNamespace(
+        name=f"{name}-F",
+        category=FieldCategory.NUMERIC,
+        decimal_digits=0,
+        integer_digits=digits,
+        is_signed=signed,
+        size=digits,
+        condition_values=list(conditions),
+    )
+    layout = SimpleNamespace(dataset=name, key=None)
+    data = SimpleNamespace(fields=[spec], rows=[[v] for v in rows])
+    return Table(layout, data, [(0, digits)])  # type: ignore[arg-type]
+
+
+def test_a_level_88_value_too_wide_for_the_key_is_not_shared() -> None:
+    # CodeRabbit on PR 154: 123456789 (an 88 value of a 9(9)) went into a
+    # 9(4) key and failed the encoding
+    import random
+
+    from lucille.scan.testdata.build import _share
+
+    tables = {
+        "S": _numeric_table("S", 9, False, ["123456789", "12"], ["123456789", "12"]),
+        "K": _numeric_table("K", 4, False, ["1", "2", "3"]),
+    }
+    _share(tables, [("S", 0), ("K", 0)], {("K", 0)}, random.Random(1), set(), [])
+    assert {r[0] for r in tables["K"].data.rows} == {"12"}
+    assert {r[0] for r in tables["S"].data.rows} == {"12"}
+
+
+def test_a_negative_value_an_unsigned_key_drops_leaves_the_giver_too() -> None:
+    # CodeRabbit on PR 154: the giver kept -1, which no record of the key holds
+    import random
+
+    from lucille.scan.testdata.build import _share
+
+    tables = {
+        "S": _numeric_table("S", 2, True, ["-1", "2", "-1"], ["-1", "2"]),
+        "K": _numeric_table("K", 4, False, ["7", "8"]),
+    }
+    _share(tables, [("S", 0), ("K", 0)], {("K", 0)}, random.Random(1), set(), [])
+    assert {r[0] for r in tables["S"].data.rows} == {"2"}
+    assert {r[0] for r in tables["K"].data.rows} == {"2"}
+
+
+def test_a_key_changed_after_the_move_is_not_linked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # CodeRabbit on PR 154: MOVE TXN-B TO B-ID then ADD 1 TO B-ID was linked
+    root = tmp_path / "01-key-sizes"
+    shutil.copytree(FIXTURES / "01-key-sizes", root)
+    program = root / "cbl" / "P6.cbl"
+    program.write_text(
+        program.read_text().replace(
+            "           MOVE TXN-B TO B-ID\n",
+            "           MOVE TXN-B TO B-ID\n           ADD 1 TO B-ID\n",
+        )
+    )
+    monkeypatch.chdir(root)
+    code, out, err = _lu(capsys, "testdata", "--out", "out")
+    assert code == 0
+    assert "B-ID (ADD) changes the value on the way" in out + err
+
+
+def _strict_json(tmp_path: Path, copybook: str, rows: list[dict[str, object]]) -> int:
+    cpy = tmp_path / "C.cpy"
+    cpy.write_text(copybook)
+    data = tmp_path / "c.json"
+    data.write_text(json.dumps(rows))
+    args = ["cobol", "convert", "-c", str(cpy), "--from", "json", "--to", "record"]
+    args += ["--record-format", "variable", "--strict", str(data)]
+    try:
+        return lu([*args, "-o", str(tmp_path / "c.dat")])
+    except SystemExit as exc:
+        return int(exc.code or 0)
+
+
+ODO = (
+    "       01 C-REC.\n          05 C-N   PIC 9.\n"
+    "          05 C-V   PIC 9(2) OCCURS 0 TO 2 TIMES DEPENDING ON C-N.\n"
+)
+
+
+def test_strict_convert_checks_the_occurrences_the_counter_holds(
+    tmp_path: Path,
+) -> None:
+    # CodeRabbit on PR 154: a missing occurrence the counter requires passed
+    assert _strict_json(tmp_path, ODO, [{"C-N": "1"}]) != 0
+    assert _strict_json(tmp_path, ODO, [{"C-N": "0"}]) == 0
+
+
+def test_strict_convert_reads_the_cell_conversion_takes(tmp_path: Path) -> None:
+    # CodeRabbit on PR 154: absence was judged on another case variant
+    cpy = "       01 C-REC.\n          05 AMT   PIC 9(3).\n"
+    assert _strict_json(tmp_path, cpy, [{"AMT": "7", "amt": ""}]) == 0
+
+
+def test_strict_convert_refuses_a_missing_float(tmp_path: Path) -> None:
+    cpy = "       01 C-REC.\n          05 F     USAGE COMP-1.\n"
+    assert _strict_json(tmp_path, cpy, [{"F": None}]) != 0
+    assert _strict_json(tmp_path, cpy, [{"F": "0"}]) == 0
+
+
+def _generated(capsys: pytest.CaptureFixture[str], tmp_path: Path, cpy: str, *extra):
+    path = tmp_path / "G.cpy"
+    path.write_text(cpy)
+    code, out, err = _lu(
+        capsys, "cobol", "generate", "data", str(path), "--seed", "1", *extra
+    )
+    assert code == 0, err
+    return list(csv.DictReader(io.StringIO(out))), err
+
+
+def test_an_alphabetic_time_field_gets_letters(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    # CodeRabbit on PR 154: PIC A(8) PROCESS-TIME got HH:MM:SS
+    rows, _ = _generated(
+        capsys,
+        tmp_path,
+        "       01 R.\n          05 PROCESS-TIME PIC A(8).\n",
+        "--rows",
+        "5",
+    )
+    assert all(r["PROCESS-TIME"].replace(" ", "").isalpha() for r in rows)
+
+
+def test_unique_takes_every_level_88_value_before_repeating(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    # CodeRabbit on PR 154: 32 random draws could miss an unused 88 value
+    lines = [
+        "                " + " ".join(f"'{n:02d}'" for n in range(at, at + 10))
+        for at in range(0, 40, 10)
+    ]
+    cpy = (
+        "       01 R.\n          05 CODE-F PIC X(2).\n"
+        "             88 CODE-OK VALUES\n" + "\n".join(lines) + ".\n"
+    )
+    rows, err = _generated(capsys, tmp_path, cpy, "--rows", "40", "--unique", "CODE-F")
+    assert len({r["CODE-F"] for r in rows}) == 40
+    assert "repeats a value" not in err

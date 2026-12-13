@@ -630,7 +630,8 @@ def extract_job(
         )
         _add_submitted(out, text, rel, stem, procs, members)
         return out
-    preamble = _deck_preamble(text)
+    preamble_members = _ScanMembers(members or {})
+    preamble = _deck_preamble(text, preamble_members)
     found: JclExtract | None = None
     warnings: list[str] = []
     for offset, chunk in parts:
@@ -645,6 +646,11 @@ def extract_job(
             _merge(found, one, offset)
     assert found is not None
     found.warning = "; ".join(warnings) or None
+    found.reads.extend(
+        read
+        for read in (INCLUDE_READ + n for n in preamble_members.looked)
+        if read not in found.reads
+    )
     return found
 
 
@@ -712,11 +718,14 @@ def _submitted_start(lines: list[str], data: str, dd_line: int) -> int:
     return max(dd_line, 0)
 
 
-def _deck_preamble(text: str) -> list[jcl_api.Procedure]:
+def _deck_preamble(
+    text: str, members: _ScanMembers | None = None
+) -> list[jcl_api.Procedure]:
     """The in-stream PROCs coded before a deck's first JOB card, which every
     job of the deck may call (:func:`lucille.jcl.api.parse_deck`'s rule).
     Read past the statements the parser rejects, as :func:`_parse` reads
-    each job: a job needing that recovery still gets the preamble."""
+    each job: a job needing that recovery still gets the preamble. An
+    INCLUDE in them reads the scanned *members*, as every job's does."""
     from lucille.core.recovery import ErrorRecoveryMode
 
     found: dict[str, jcl_api.Procedure] = {}
@@ -725,6 +734,7 @@ def _deck_preamble(text: str) -> list[jcl_api.Procedure]:
             text,
             error_recovery=ErrorRecoveryMode.COLLECT_ALL,
             enable_external_procs=False,
+            include_loader=members if members is not None else _ScanMembers({}),
         )
     except (jcl_api.JCLParseError, ValueError):
         logger.debug("deck preamble not read", exc_info=True)

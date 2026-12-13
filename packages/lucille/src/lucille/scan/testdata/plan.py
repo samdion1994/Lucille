@@ -949,11 +949,16 @@ def _sources(
 
 
 def _moved_from(
-    program: _Program, target: str, hops: int = MAX_HOPS, changed: str = ""
+    program: _Program, target: str, hops: int = MAX_HOPS, changed: str | None = None
 ) -> Iterator[tuple[str, str, str]]:
     """:func:`_sources`, each with the first field on the way that a
     statement other than MOVE changes (``""`` for none), as
-    ``"WS-HOLD (ADD)"``."""
+    ``"WS-HOLD (ADD)"``; *target* itself counts (``MOVE TXN-ID TO KEY-ID``
+    then ``ADD 1 TO KEY-ID``)."""
+    if changed is None:
+        statement = program.changed.get(target)
+        item = program.items.get(target)
+        changed = f"{item.name if item else target} ({statement})" if statement else ""
     for source, paragraph in program.moves.get(target, ()):
         if program.file_of(program.items[source].record):
             yield source, paragraph, changed
@@ -1084,15 +1089,18 @@ def _links(programs: dict[int, _Program], plan: Plan) -> None:
     made = {layout.dataset for layout in plan.layouts}
     keys = {layout.dataset: layout.key for layout in plan.layouts if layout.key}
     seen: set[tuple[Column, Column]] = set()
+    found: list[Link] = []
     for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
-        found = [*_program_links(program), *_cics_links(program, keys)]
-        for link in sorted(found, key=lambda one: bool(one.changed)):
-            pair = (link.source, link.target)
-            same = link.source.dataset == link.target.dataset
-            if same or pair in seen or not {pair[0].dataset, pair[1].dataset} <= made:
-                continue
-            seen.add(pair)
-            plan.links.append(link)
+        found += [*_program_links(program), *_cics_links(program, keys)]
+    # An unchanged link wins over a changed one for the same pair, whichever
+    # program gave it (the sort is stable, so program order stays).
+    for link in sorted(found, key=lambda one: bool(one.changed)):
+        pair = (link.source, link.target)
+        same = link.source.dataset == link.target.dataset
+        if same or pair in seen or not {pair[0].dataset, pair[1].dataset} <= made:
+            continue
+        seen.add(pair)
+        plan.links.append(link)
     _same_record_links(plan, seen)
     _carried_links(programs, plan, seen)
 

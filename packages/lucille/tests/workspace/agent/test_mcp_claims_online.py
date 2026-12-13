@@ -1,0 +1,61 @@
+"""``check_claims`` on a dataset a CICS program reaches through a CSD FILE:
+a program that only writes it does not confirm a read."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lucille.workspace.agent import CobolTools, Workspace
+
+PROGRAM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. {name}.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  REC              PIC X(10).
+       01  K                PIC X(4).
+       PROCEDURE DIVISION.
+       P-W.
+{body}           EXEC CICS RETURN END-EXEC.
+"""
+WRITE = "           EXEC CICS WRITE FILE('APPF') FROM(REC) RIDFLD(K) END-EXEC.\n"
+UPDATE = (
+    "           EXEC CICS READ FILE('APPF') INTO(REC) RIDFLD(K)\n"
+    "                UPDATE END-EXEC.\n"
+    "           EXEC CICS REWRITE FILE('APPF') FROM(REC) END-EXEC.\n"
+)
+
+
+@pytest.fixture(scope="module")
+def tools(tmp_path_factory: pytest.TempPathFactory) -> CobolTools:
+    root: Path = tmp_path_factory.mktemp("online_claims")
+    (root / "W.cbl").write_text(PROGRAM.format(name="WONLY", body=WRITE))
+    (root / "R.cbl").write_text(PROGRAM.format(name="RUPD", body=UPDATE))
+    (root / "D.csd").write_text("DEFINE FILE(APPF) GROUP(G) DSNAME(APP.D)\n")
+    (root / "J.jcl").write_text(
+        "//J        JOB\n//S1       EXEC PGM=IEFBR14\n//DD1      DD DSN=OTHER.D,DISP=SHR\n"
+    )
+    return CobolTools(Workspace(root))
+
+
+def verdict(tools: CobolTools, kind: str, program: str) -> dict[str, Any]:
+    claim = {"kind": kind, "subject": program, "object": "APP.D"}
+    (result,) = tools.check_claims([claim])["answer"]["results"]
+    return result
+
+
+def test_a_write_only_program_does_not_confirm_a_read(tools: CobolTools) -> None:
+    assert verdict(tools, "writes_dataset", "WONLY")["verdict"] == "confirmed"
+    read = verdict(tools, "reads_dataset", "WONLY")
+    assert read["verdict"] == "not_checkable"
+    assert "none of them reads it" in read["why"]
+
+
+def test_a_read_for_update_confirms_both(tools: CobolTools) -> None:
+    read = verdict(tools, "reads_dataset", "RUPD")
+    assert read["verdict"] == "confirmed"
+    assert all(e.startswith("READ ") for e in read["evidence"])
+    assert verdict(tools, "writes_dataset", "RUPD")["verdict"] == "confirmed"

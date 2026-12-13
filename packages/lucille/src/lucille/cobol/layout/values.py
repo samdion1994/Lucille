@@ -304,6 +304,16 @@ def _filler_without_content(spec: FieldSpec) -> bool:
     return word in _FILLER_FILL_WORDS
 
 
+def _writable_conditions(spec: FieldSpec) -> list[str]:
+    """*spec*'s level 88 values a text cell can carry: LOW-/HIGH-VALUES and
+    NULL are bytes no cell holds, so they are not drawn."""
+    return [
+        value
+        for value in spec.condition_values
+        if value.upper() not in _UNWRITABLE_FIGURATIVES
+    ]
+
+
 class ValueFactory:
     """Builds one field's value for one row.
 
@@ -390,9 +400,14 @@ class ValueFactory:
             if candidate not in seen:
                 seen.add(candidate)
                 return candidate
-        if spec.condition_values:
+        if self._opts.use_condition_values and spec.condition_values:
             # A counter would break the 88s the program tests (U-FLAG Y/N
-            # getting 0, 1, 2): keep the repeat, and say so.
+            # getting 0, 1, 2): an 88 value not used yet, else the repeat,
+            # and say so.
+            unused = [v for v in self._condition_cells(spec) if v not in seen]
+            if unused:
+                seen.add(unused[0])
+                return unused[0]
             if spec.column not in self.condition_repeats:
                 self.condition_repeats.append(spec.column)
             return candidate
@@ -447,20 +462,27 @@ class ValueFactory:
             # LOW-/HIGH-VALUES and NULL are bytes no text cell can carry, so
             # they are not drawn at all -- writing them as blanks would
             # satisfy a different condition than the one named.
-            candidates = [
-                value
-                for value in spec.condition_values
-                if value.upper() not in _UNWRITABLE_FIGURATIVES
-            ]
+            candidates = _writable_conditions(spec)
             if candidates:
-                choice = self._rng.choice(candidates)
-                figurative = _FIGURATIVE_CONSTANTS.get(choice.upper())
-                if figurative is not None:
-                    return self._fill_figurative(figurative, spec)
-                return self._fit_domain_value(choice, spec)
+                return self._condition_cell(self._rng.choice(candidates), spec)
         if self._opts.respect_values and spec.value_clause:
             return _mark_initial_value(self._from_value_clause(spec))
         return None
+
+    def _condition_cell(self, value: str, spec: FieldSpec) -> str:
+        """The cell a level 88 *value* gives *spec*."""
+        figurative = _FIGURATIVE_CONSTANTS.get(value.upper())
+        if figurative is not None:
+            return self._fill_figurative(figurative, spec)
+        return self._fit_domain_value(value, spec)
+
+    def _condition_cells(self, spec: FieldSpec) -> list[str]:
+        """Every distinct cell *spec*'s level 88 values give, in order."""
+        return list(
+            dict.fromkeys(
+                self._condition_cell(v, spec) for v in _writable_conditions(spec)
+            )
+        )
 
     def _fill_figurative(self, character: str, spec: FieldSpec) -> str:
         """A figurative constant as the value it gives *spec*: every
@@ -929,7 +951,11 @@ class ValueFactory:
             return rng.choice(_LAST_NAMES)
         if "NAME" in tokens:
             return f"{rng.choice(_FIRST_NAMES)} {rng.choice(_LAST_NAMES)}"
-        dated = self._date_time_text(tokens, spec.character_positions)
+        dated = (
+            None  # PIC A holds letters: no digits, dashes or colons
+            if spec.category is FieldCategory.ALPHABETIC
+            else self._date_time_text(tokens, spec.character_positions)
+        )
         if dated is not None:
             return dated
         if {"DESC", "DESCRIPTION", "TEXT", "COMMENT", "NOTE", "MEMO"} & tokens:

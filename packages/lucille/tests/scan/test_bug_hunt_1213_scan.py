@@ -157,3 +157,118 @@ def test_tso_parm_names_an_exec_without_percent(tmp_path: Path) -> None:
     )
     assert rows == {("E4",), ("E1",)}
     assert launched_programs("IKJEFT1B", parm="LISTCAT") == []
+
+
+def test_rexx_with_an_internal_procedure_is_still_rexx() -> None:
+    # CodeRabbit on PR 154: `helper: PROCEDURE` read as a PL/I main
+    from lucille.scan.discover import sniff
+
+    text = "/* REXX */\nsay 'hi'\ncall helper\nexit\nhelper: PROCEDURE\n  return\n"
+    assert sniff(text) == ("rexx", "exec")
+
+
+def test_dsnrexx_sql_named_by_a_host_variable_whatever_its_case() -> None:
+    # CodeRabbit on PR 154: 'Select ID FROM APP.T' was dropped as a sentence
+    text = (
+        '/* REXX */\naddress dsnrexx "CONNECT DB2P"\n'
+        "msg = 'Update the record and press Enter'\n"
+        "sql = 'Select ID FROM APP.T'\n"
+        'address dsnrexx "EXECSQL PREPARE S1 FROM :sql"\n'
+    )
+    rows = rexx.extract_exec(text, "t.rexx", "T").connections
+    tables = {(c.type, c.target_name) for c in rows if c.target_kind == "table"}
+    assert tables == {("reads_table", "APP.T")}
+
+
+def test_execio_uses_the_allocation_in_force_at_its_line() -> None:
+    # CodeRabbit on PR 154: a DD freed and allocated again got both modes
+    text = (
+        "/* REXX */\n\"ALLOC FI(OUT) DA('A.IN') SHR\"\n"
+        '"EXECIO * DISKR OUT (STEM L. FINIS"\n"FREE FI(OUT)"\n'
+        "\"ALLOC FI(OUT) DA('B.OUT') OLD\"\n"
+        '"EXECIO * DISKW OUT (STEM L. FINIS"\n'
+    )
+    rows = rexx.extract_exec(text, "t.rexx", "T").connections
+    files = {
+        (c.type, c.detail.get("assign_target")) for c in rows if c.target_kind == "file"
+    }
+    assert files == {("reads_file", "A.IN"), ("writes_file", "B.OUT")}
+
+
+def test_own_transactions_follow_the_csd_of_the_programs_own_application(
+    tmp_path: Path,
+) -> None:
+    # CodeRabbit on PR 154: two applications with PROGRAM-ID ONL1 each got
+    # both applications' transactions
+    root = tmp_path / "repo"
+    source = (FIXTURES / "08-small" / "cbl" / "ONL1.cbl").read_text()
+    for app, transid in (("app1", "TA01"), ("app2", "TB01")):
+        (root / app / "cbl").mkdir(parents=True)
+        (root / app / "csd").mkdir()
+        (root / app / "cbl" / "ONL1.cbl").write_text(source)
+        (root / app / "csd" / "APP.csd").write_text(
+            f"DEFINE TRANSACTION({transid}) GROUP(G1) PROGRAM(ONL1)\n"
+        )
+    db = tmp_path / "scan.db"
+    runner.scan_repository(root, db, jobs=1)
+    con = sqlite3.connect(db)
+    rows = _rows(
+        con,
+        "SELECT f.path, c.target_name FROM connections c JOIN files f"
+        " ON f.id = c.source_file_id WHERE c.type = 'starts_transaction' AND c.line = 14",
+    )
+    assert rows == {("app1/cbl/ONL1.cbl", "TA01"), ("app2/cbl/ONL1.cbl", "TB01")}
+
+
+def test_an_oversize_file_is_not_read_while_preparing(tmp_path: Path) -> None:
+    # CodeRabbit on PR 154: [cobol.limits] max_file_bytes applied only after
+    # every file was read, so an oversize INCLUDE member still fed other jobs
+    from lucille.scan.discover import discover
+
+    root = tmp_path / "repo"
+    shutil.copytree(
+        Path(__file__).parent
+        / "fixtures"
+        / "bug_hunt_1213_jcl"
+        / "01-scan-skips-include-members",
+        root,
+    )
+    sources = discover(root)
+    ctx = runner._prepare(sources, max_file_bytes=10)
+    assert ctx.inputs.includes == {} and ctx.sha == {}
+    assert runner._prepare(sources).inputs.includes
+
+
+def test_no_worker_and_a_timeout_fails_the_files_left(tmp_path: Path) -> None:
+    # CodeRabbit on PR 154: the in-process fallback ran with no deadline
+    from lucille.scan.discover import discover
+
+    root = tmp_path / "repo"
+    shutil.copytree(FIXTURES / "08-small", root)
+    sources = discover(root)
+    ctx = runner._prepare(sources)
+    ctx.inputs.timeout_seconds = 5.0
+    done = runner._extract_left(sources, [0, 1], ctx, lambda: None)
+    assert [r.parse_status for r in done] == [runner.FAILED, runner.FAILED]
+    assert "timeout_seconds" in (done[0].error or "")
+
+
+def test_a_member_spelled_as_the_copy_name_comes_first_in_its_folder(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    shutil.copytree(FIXTURES / "02-copybook-case-extension/same-folder", root)
+    (root / "cpy" / "CUSTREC").write_text(
+        "       01  CUST-REC.\n           05  CUST-ID   PIC X(7).\n"
+    )
+    db = tmp_path / "scan.db"
+    runner.scan_repository(root, db, jobs=1, store_results=True)
+    con = sqlite3.connect(db)
+    included = _rows(
+        con,
+        "SELECT f.path FROM connections c JOIN files f"
+        " ON f.id = c.target_file_id WHERE c.type = 'includes'",
+    )
+    assert included == {("cpy/CUSTREC",)}
+    items = _rows(con, "SELECT length FROM data_items WHERE name = 'CUST-ID'")
+    assert items == {(7,)}

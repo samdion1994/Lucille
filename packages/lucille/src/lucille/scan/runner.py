@@ -163,14 +163,22 @@ def _quiet(_phase: str, _done: int, _total: int) -> None:
     """The default progress callback: report nothing."""
 
 
-def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
+def _prepare(
+    sources: list[Source],
+    progress: ProgressFn = _quiet,
+    max_file_bytes: int | None = None,
+) -> _Context:
     """Hash every file; collect the copybook directories and the PROC
     members, so a job can expand the PROCs scanned anywhere in the
     repository; index what each kind of file may read besides itself. Only
     the JCL text is kept: the other files are read again when extracted, so
-    a large repository is never held in memory."""
+    a large repository is never held in memory. A file over
+    *max_file_bytes* (``[cobol.limits]``) is not read at all: no PROC or
+    INCLUDE member of it reaches another job, and its extraction fails with
+    the reason."""
     ctx = _Context()
     inputs = ctx.inputs
+    inputs.max_file_bytes = max_file_bytes
     # COBOL's copybook search: an assembler macro library is not one.
     inputs.copybook_dirs = sorted(
         {
@@ -198,6 +206,8 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
     labels: dict[str, dict[str, str]] = {}
     for number, s in enumerate(sources, 1):
         progress(READ, number, len(sources))
+        if oversize_reason(str(s.path), max_file_bytes):
+            continue
         try:
             data = s.path.read_bytes()
         except OSError:
@@ -679,7 +689,7 @@ def _extract(
                 # No usable worker process (none could start, or they kept
                 # dying while starting up): what is left is extracted here.
                 missing = [i for i, r in enumerate(results) if r is None]
-                rest = _extract_here([sources[i] for i in missing], ctx, tick)
+                rest = _extract_left(sources, missing, ctx, tick)
                 for i, done in zip(missing, rest, strict=True):
                     results[i] = done
                 break
@@ -688,6 +698,30 @@ def _extract(
     finally:
         finished.close()
     return [r for r in results if r is not None]
+
+
+def _extract_left(
+    sources: list[Source],
+    missing: list[int],
+    ctx: _Context,
+    tick: Callable[[], None],
+) -> list[ScannedFile]:
+    """The files no worker extracted, once no worker can start: extracted
+    here, unless ``[cobol.limits] timeout_seconds`` is set (only a worker
+    can be stopped at the deadline), when they fail with that reason."""
+    if ctx.inputs.timeout_seconds is None:
+        return _extract_here([sources[i] for i in missing], ctx, tick)
+    out = []
+    for i in missing:
+        out.append(
+            _failed(
+                sources[i],
+                "not extracted: no worker process could start, and only one "
+                "can be stopped at the timeout_seconds limit",
+            )
+        )
+        tick()
+    return out
 
 
 def _extract_here(
@@ -1088,6 +1122,31 @@ def _own_transactions(files: list[ScannedFile]) -> None:
             ]
 
 
+def _drop_others_transactions(files: list[ScannedFile]) -> None:
+    """After resolution: a transaction ``_own_transactions`` gave a program
+    by its name whose CSD row resolved to another file (two applications
+    with the same PROGRAM-ID) is not that program's own: its row goes."""
+    runs: dict[str, set[str]] = {}
+    for record in files:
+        for row in record.connections:
+            if (
+                row.type == EXECUTES
+                and row.source_kind == "transaction"
+                and row.target_path
+            ):
+                runs.setdefault(row.source_name.upper(), set()).add(row.target_path)
+    for record in files:
+        record.connections = [
+            row
+            for row in record.connections
+            if not (
+                (row.detail or {}).get("own_transaction")
+                and row.target_kind == "transaction"
+                and record.path not in runs.get(row.target_name.upper(), {record.path})
+            )
+        ]
+
+
 def _is_own_transid(row: Connection) -> bool:
     detail = row.detail or {}
     return (
@@ -1251,7 +1310,9 @@ def scan_repository(
         sniff_extensionless=sniff_extensionless,
         program_suffixes=configured_extensions(root),
     )
-    ctx = _prepare(sources, report)
+    limits = _Inputs()
+    _load_limits(root, limits)  # before any file is read
+    ctx = _prepare(sources, report, limits.max_file_bytes)
     _add_configured_procs(ctx, root)
     wrappers_error = _load_wrappers(root, ctx)
     previous, history, reason = (
@@ -1270,6 +1331,7 @@ def scan_repository(
     report(RESOLVE, 0, 1)
     _own_transactions(files)
     resolve(files, _configured_copybook_dirs(root))
+    _drop_others_transactions(files)
     _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
     _mark_external_procs(files, ctx.inputs.procs)
     _mark_abend_calls(files, root)

@@ -816,3 +816,14 @@ def test_a_rollback_puts_back_a_read_position_set_before_the_first_change(
     recoverable.session.backout()
     assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", NEXT="1") == 0
     assert recoverable.get("INTO", 3) == b"one"
+
+
+def test_a_rollback_ends_a_reqid_browse_of_the_file(recoverable: Wire):
+    # CodeRabbit on PR 154: a browse by REQID over a restored data set ended
+    # in the store but stayed open in the session (STARTBR then INVREQ 33)
+    recoverable.put("RIDFLD", b"ALICE   ")
+    assert recoverable.command("STARTBR", FILE="USERS", REQID="1", HANDLED="1") == 0
+    _write_carol(recoverable)
+    assert recoverable.command("SYNCPOINT", ROLLBACK="1") == 0
+    recoverable.put("RIDFLD", b"ALICE   ")
+    assert recoverable.command("STARTBR", FILE="USERS", REQID="1", HANDLED="1") == 0

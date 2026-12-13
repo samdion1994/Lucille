@@ -397,12 +397,19 @@ def _share(
     giver = _with_conditions(tables, group) or _narrowest(
         tables, group, (owners or [n for n in group if n in targets] or group)[0]
     )
-    pool = _fitting(tables, group, _unique(tables[giver[0]].values(giver[1])))
+    given = _unique(tables[giver[0]].values(giver[1]))
+    pool = _fitting(tables, group, given)
     if not pool:
+        notes.append(
+            f"{giver[0]}: {_field_name(tables[giver[0]], giver[1])} keeps its own "
+            "values: none of them fits every field it is moved to"
+        )
         return
     for dataset, index in group:
         table = tables[dataset]
         if (dataset, index) == giver:
+            if len(pool) < len(given):
+                _keep_to_pool(table, index, pool, rng)
             continue
         if (dataset, index) in owners:
             del table.data.rows[len(pool) :]
@@ -433,6 +440,17 @@ def _share(
         drawn.add((dataset, index))
         for row, value in zip(table.data.rows, values, strict=True):
             row[index] = value
+
+
+def _keep_to_pool(
+    table: Table, index: int, pool: list[str], rng: random.Random
+) -> None:
+    """The giver's values that are not in *pool* take one that is: a value
+    that does not survive the MOVE (a sign an unsigned key drops, too many
+    digits) would find no record."""
+    for row in table.data.rows:
+        if row[index] not in pool:
+            row[index] = rng.choice(pool)
 
 
 def _with_conditions(tables: dict[str, Table], group: list[_Node]) -> _Node | None:
@@ -466,16 +484,36 @@ def _narrowest(tables: dict[str, Table], group: list[_Node], first: _Node) -> _N
 def _fitting(
     tables: dict[str, Table], group: list[_Node], pool: list[str]
 ) -> list[str]:
-    """*pool* without the negative values when a field of *group* is
-    unsigned: a MOVE there drops the sign."""
+    """*pool* without the values a field of *group* cannot hold as they
+    are: a negative one when a field is unsigned (a MOVE there drops the
+    sign), one with more digits or characters than a field holds (a MOVE
+    there cuts it; a level 88 value of a wider field)."""
     unsigned = any(
         _value_class(tables[n[0]], n[1]) == "integer"
         and not _spec(tables[n[0]], n[1]).is_signed
         for n in group
     )
-    if not unsigned:
-        return pool
-    return [value for value in pool if not str(value).lstrip().startswith("-")]
+    integer = [
+        _capacity(tables[n[0]], n[1])
+        for n in group
+        if _value_class(tables[n[0]], n[1]) == "integer"
+    ]
+    text = [
+        _capacity(tables[n[0]], n[1])
+        for n in group
+        if _value_class(tables[n[0]], n[1]) == "text"
+    ]
+
+    def fits(value: str) -> bool:
+        plain = str(value).strip()
+        if unsigned and plain.startswith("-"):
+            return False
+        digits = plain.lstrip("+-").lstrip("0")
+        if integer and digits.isdigit() and len(digits) > min(integer):
+            return False
+        return not (text and len(str(value).rstrip()) > min(text))
+
+    return [value for value in pool if fits(value)]
 
 
 def _field_name(table: Table, index: int) -> Any:

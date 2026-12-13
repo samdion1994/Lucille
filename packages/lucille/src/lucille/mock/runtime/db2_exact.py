@@ -215,6 +215,14 @@ class ExactAvg(ExactSum):
         return float(Decimal(self.total) / self.count) + 0.0
 
 
+def _keeps_every_digit(number: Any, places: int) -> bool:
+    """Rounding or cutting *number* at *places* decimals changes nothing:
+    it has no more decimals than that (``ROUND(1.25, 100)`` is 1.25, where
+    quantizing would need more digits than the context holds)."""
+    exponent = Decimal(number).as_tuple().exponent
+    return isinstance(exponent, int) and -exponent <= places
+
+
 def exact_round(value: Any, places: Any = 0) -> int | float | None:
     """Db2's ``ROUND(x, n)`` of a decimal: half away from zero on the exact
     value (``ROUND(2.675, 2)`` is 2.68, where SQLite's binary round gives
@@ -225,6 +233,8 @@ def exact_round(value: Any, places: Any = 0) -> int | float | None:
     if isinstance(number, float):
         return number  # not finite: nothing to round
     digits = int(_number(places))
+    if _keeps_every_digit(number, digits):
+        return _result(number)
     with localcontext() as ctx:
         ctx.prec = 4 * FLOAT_DIGITS
         rounded = Decimal(number).quantize(Decimal(1).scaleb(-digits), ROUND_HALF_UP)
@@ -242,6 +252,8 @@ def exact_truncate(value: Any, places: Any = 0) -> int | float | None:
     if isinstance(number, float):
         return number
     digits = int(_number(places))
+    if _keeps_every_digit(number, digits):
+        return _result(number)
     with localcontext() as ctx:
         ctx.prec = 4 * FLOAT_DIGITS
         cut = Decimal(number).quantize(Decimal(1).scaleb(-digits), ROUND_DOWN)

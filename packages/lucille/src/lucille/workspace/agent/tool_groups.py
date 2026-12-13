@@ -51,7 +51,7 @@ def select_tools(spec: str | None, workspace: Workspace) -> set[str]:
     ``cli``, plus
     ``jcl`` when the root holds JCL and ``map`` when it holds a built
     ``.lucille/floorplan/graph.json``), or a comma-separated list of group
-    and tool names.
+    and tool names (``auto`` among them adds the default set).
     Every tool definition is sent to the model on every turn, so a tool the
     workspace cannot use is tokens spent for nothing.
     """
@@ -59,23 +59,14 @@ def select_tools(spec: str | None, workspace: Workspace) -> set[str]:
     if spec == "all":
         return set(ALL_TOOLS)
     if spec == "auto":
-        enabled = (
-            set(TOOL_GROUPS["core"])
-            | set(TOOL_GROUPS["edit"])
-            | set(TOOL_GROUPS["scan"])
-            | set(TOOL_GROUPS["cli"])
-        )
-        if workspace.has_jcl():
-            enabled |= set(TOOL_GROUPS["jcl"])
-        map_dir = workdir.floorplan_dir(workspace.root, migrate=False)
-        if (map_dir / "graph.json").is_file():
-            enabled |= set(TOOL_GROUPS["map"])
-        return enabled
+        return _auto_tools(workspace)
     enabled = set()
     for part in (p.strip() for p in spec.split(",")):
         if not part:
             continue
-        if part in TOOL_GROUPS:
+        if part == "auto":
+            enabled |= _auto_tools(workspace)
+        elif part in TOOL_GROUPS:
             enabled |= set(TOOL_GROUPS[part])
         elif part in ALL_TOOLS:
             enabled.add(part)
@@ -84,4 +75,21 @@ def select_tools(spec: str | None, workspace: Workspace) -> set[str]:
             raise ValueError(f"unknown tool or group {part!r} (choose from {choices})")
     if not enabled:
         raise ValueError("--tools selects no tool")
+    return enabled
+
+
+def _auto_tools(workspace: Workspace) -> set[str]:
+    """The ``auto`` set: ``core``, ``edit``, ``scan`` and ``cli``, plus ``jcl``
+    and ``map`` when the workspace has them."""
+    enabled = (
+        set(TOOL_GROUPS["core"])
+        | set(TOOL_GROUPS["edit"])
+        | set(TOOL_GROUPS["scan"])
+        | set(TOOL_GROUPS["cli"])
+    )
+    if workspace.has_jcl():
+        enabled |= set(TOOL_GROUPS["jcl"])
+    map_dir = workdir.floorplan_dir(workspace.root, migrate=False)
+    if (map_dir / "graph.json").is_file():
+        enabled |= set(TOOL_GROUPS["map"])
     return enabled

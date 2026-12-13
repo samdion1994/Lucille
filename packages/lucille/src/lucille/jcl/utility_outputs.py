@@ -122,14 +122,16 @@ def utility_output_dds(step: Any) -> dict[str, str]:
             for role, _, dd, command in idcams_command_uses(step)
             if role == "write" and dd.upper() != "SYSIN"
         }
-    if _runs_dsntiaul(step):
-        return {n: "DSNTIAUL" for n in names if _TIAUL_OUT.fullmatch(n)}
     # TSO OCOPY OUTDD(dd), FTP GET ... //DD:dd
-    return {
+    written = {
         dd.upper(): command
         for role, _, dd, command in command_dataset_uses(step)
         if role == "write" and dd.upper() != "SYSIN"
     }
+    if _runs_dsntiaul(step):
+        # its unloads beside what the step's other commands write
+        written.update({n: "DSNTIAUL" for n in names if _TIAUL_OUT.fullmatch(n)})
+    return written
 
 
 #: A DB2 utility that unloads rows into its UNLDDN (SYSREC) and PUNCHDDN

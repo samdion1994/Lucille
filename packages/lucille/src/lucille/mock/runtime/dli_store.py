@@ -200,7 +200,8 @@ def _compare(left: bytes, right: bytes, kind: str) -> int:
         # IMS compares character fields in EBCDIC: letters before digits;
         # two values that sort alike (text ``A`` and a loaded ``\xC1``)
         # stay two values, told apart by their raw bytes.
-        lkey, rkey = (ebcdic_order(left), left), (ebcdic_order(right), right)
+        lkey = (ebcdic_order(left, text=True), left)
+        rkey = (ebcdic_order(right, text=True), right)
         return (lkey > rkey) - (lkey < rkey)
     return (left > right) - (left < right)
 
@@ -321,7 +322,7 @@ class DliDatabase:
         kind = next(
             (k for o, n, k in seg.fields.values() if (o, n) == (offset, length)), "C"
         )
-        return ebcdic_order(key) if kind == "C" else key
+        return ebcdic_order(key, text=True) if kind == "C" else key
 
     def remove(self, segment: DliSegment) -> None:
         self._siblings(segment.parent).remove(segment)

@@ -1400,3 +1400,5 @@ CodeRabbit on PR 140, third review (2026-12-09): Lint marks copybook discovery a
 2026-12-13 (PR 152 review, third round): `check edits`' `_is_program` strips PL/I comments before `NAME: PROC` (`PAY: /* entry */ PROC`) and reads assembler lines with `split_source_lines` (a form feed is no line break).
 
 2026-12-13 (bug hunt 1213): `check` and `lineage` file a suffix-less PDS member (`COBOL/PAYROLL`, no dot) by its text (`path_resolver.sniff_member`: PROGRAM-ID makes a program, a data-only member a copybook); `.dcl` is a copybook suffix (DCLGEN folders). `data convert` lists a missing CSV column, JSON key, null or blank number as a note (`ConversionReport.absent`) and `--strict` fails on it. The QUESTIONS help names `lu jcl analyze JOB.jcl --explode --proc-path proclib/`.
+
+CodeRabbit on PR 154 (2026-12-13): the codebase graph (`commands/codebase._walk_program_files`) also takes a suffix-less file that `sniff_member` calls a program, as `lu check` and lineage do.

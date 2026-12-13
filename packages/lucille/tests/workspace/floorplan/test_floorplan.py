@@ -370,3 +370,26 @@ def test_command_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     blocked = tmp_path / "file"
     blocked.write_text("")
     assert main(["build", str(tmp_path), "--out", str(blocked / "x")]) == 2
+
+
+def test_serve_refuses_while_the_recorded_server_cannot_be_probed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.floorplan import serve
+
+    cache = tmp_path / ".cache"
+    cache.mkdir()
+    (cache / "server.json").write_text('{"port": 8123, "pid": 7}', "utf-8")
+    monkeypatch.setattr(
+        serve,
+        "_probe_status",
+        lambda state, timeout=3.0: serve._StatusProbe("error", error="timed out"),
+    )
+    with pytest.raises(serve.ServeError, match="timed out"):
+        serve.running(tmp_path)
+    monkeypatch.setattr(
+        serve,
+        "_probe_status",
+        lambda state, timeout=3.0: serve._StatusProbe("not_running"),
+    )
+    assert serve.running(tmp_path) is None

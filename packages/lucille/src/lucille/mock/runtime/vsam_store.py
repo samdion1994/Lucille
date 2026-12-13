@@ -99,21 +99,32 @@ def _ebcdic_table() -> bytes:
 
 #: :func:`ebcdic_order`'s byte map (a permutation of the 256 bytes).
 EBCDIC_TABLE = _ebcdic_table()
-#: The bytes a key may hold and still be read as text: printable ASCII,
-#: LOW-VALUES and HIGH-VALUES (``'B'`` + LOW-VALUES is a generic start).
-_TEXT_BYTES = frozenset([0x00, *range(0x20, 0x7F), 0xFF])
+_PRINTABLE = frozenset(range(0x20, 0x7F))
 
 
-def ebcdic_order(key: bytes) -> bytes:
+def _reads_as_text(key: bytes) -> bool:
+    """*key* reads as text: printable ASCII, then at most one trailing run
+    of LOW-VALUES or of HIGH-VALUES (``'B'`` + LOW-VALUES, a generic start).
+    A key whose type is unknown cannot be told apart from a binary one that
+    happens to look like this; LOW or HIGH-VALUES anywhere else make it
+    binary."""
+    body = key.rstrip(b"\x00")
+    if len(body) == len(key):
+        body = key.rstrip(b"\xff")
+    return all(byte in _PRINTABLE for byte in body)
+
+
+def ebcdic_order(key: bytes, *, text: bool = False) -> bytes:
     """*key* as it sorts under CICS: the records hold the program's text in
     ASCII, but a KSDS on z/OS is in EBCDIC (code page 037) order, where
-    letters come before digits. A key of printable characters, LOW-VALUES
-    and HIGH-VALUES is turned into its EBCDIC bytes (X'00' and X'FF' stay
-    lowest and highest); any other key (packed or binary, whose bytes are
-    the same on both) keeps its bytes. It orders keys only: a text key and
-    a binary key can sort alike (``A`` and ``\\xC1``), so key equality is
-    always tested on the raw bytes."""
-    if all(byte in _TEXT_BYTES for byte in key):
+    letters come before digits. A key that reads as text (*text* when its
+    field is known to be character, else :func:`_reads_as_text`) is turned
+    into its EBCDIC bytes (X'00' and X'FF' stay lowest and highest); any
+    other key (packed or binary, whose bytes are the same on both) keeps its
+    bytes. It orders keys only: a text key and a binary key can sort alike
+    (``A`` and ``\\xC1``), so key equality is always tested on the raw
+    bytes."""
+    if text or _reads_as_text(key):
         return key.translate(EBCDIC_TABLE)
     return key
 

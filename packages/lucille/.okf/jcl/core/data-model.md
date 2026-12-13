@@ -196,3 +196,5 @@ The generic pre-model record produced by `parse_statement()`:
 [3] [development/invariants.md](../development/invariants.md) — invariant 8 (comments dropped)
 
 2026-12-13 (bug hunt 1213): `_dataset_dds` skips a DD marked `_template_dd` (a bundled IBM PROC's own DD).
+
+CodeRabbit on PR 154 (2026-12-13): `_dataset_dds(step, templates=False)` leaves bundled template DDs out unless asked; validators and lint ask.

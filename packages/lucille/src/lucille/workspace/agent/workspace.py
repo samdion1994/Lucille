@@ -159,6 +159,8 @@ def _is_member_job(path: Path) -> bool:
     """Whether a member saved without a suffix is a JCL job (``//NAME JOB``
     in its first 4 KiB)."""
     try:
+        if not stat_module.S_ISREG(path.stat().st_mode):
+            return False  # a FIFO or device would block the read
         with path.open("rb") as handle:
             return _MEMBER_JOB.search(handle.read(4096)) is not None
     except OSError:
@@ -1049,6 +1051,8 @@ class Workspace:
             if not self._within(path):
                 # a link out of the guard: never opened (not even sniffed)
                 continue
+            if not suffix and not path.is_file():
+                continue  # a FIFO or device: never opened
             if (sniff and suffix in self._program_suffixes()) or (
                 not suffix and "" in suffixes
             ):
@@ -1086,18 +1090,29 @@ class Workspace:
                 found.setdefault(name, []).append((path, language))
         return found
 
-    def job_members(self) -> list[Path]:
+    def job_members(self, sniffed: dict[str, Stamp] | None = None) -> list[Path]:
         """JCL jobs saved without a suffix (``JCL/PAYJOB``: ``//NAME JOB``
-        in their first 4 KiB), sorted."""
-        found = [
-            Path(directory, name).resolve()
-            for directory, names in self._walk()
-            for name in names
-            if not Path(name).suffix
-            and not name.startswith(".")
-            and _is_member_job(Path(directory, name))
-        ]
-        return sorted(p for p in found if self._within(p))
+        in their first 4 KiB), sorted. *sniffed*, when given, gets the stamp
+        of every member read, a job or not: an index built from this list
+        is out of date once one that was no job becomes one."""
+        found = []
+        for directory, names in self._walk():
+            for name in names:
+                if Path(name).suffix or name.startswith("."):
+                    continue
+                try:
+                    path = Path(directory, name).resolve()
+                except (OSError, RuntimeError):
+                    continue
+                # the file opened is the one checked: a link out of the
+                # guard is never read
+                if not self._within(path):
+                    continue
+                if sniffed is not None:
+                    sniffed[str(path)] = _stamp(str(path))
+                if _is_member_job(path):
+                    found.append(path)
+        return sorted(found)
 
     def has_jcl(self) -> bool:
         """Whether any JCL job or procedure file is under the root, which is

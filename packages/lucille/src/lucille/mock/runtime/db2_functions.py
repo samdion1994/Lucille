@@ -122,11 +122,49 @@ def rewrite_durations(masked: str, literals: list[str]) -> str:
     return masked
 
 
-_CAST_DECIMAL_RE = re.compile(
-    r"\bCAST\s*\(\s*(?P<arg>[^()]+?)\s+AS\s+(?:DECIMAL|DEC|NUMERIC)\s*"
-    r"\(\s*(?P<p>\d+)\s*(?:,\s*(?P<s>\d+)\s*)?\)\s*\)",
-    re.IGNORECASE,
+_CAST_START_RE = re.compile(r"\bCAST\s*\(", re.IGNORECASE)
+_AS_DECIMAL_RE = re.compile(
+    r"^(?P<arg>.+?)\s+AS\s+(?:DECIMAL|DEC|NUMERIC)\s*"
+    r"\(\s*(?P<p>\d+)\s*(?:,\s*(?P<s>\d+)\s*)?\)\s*$",
+    re.IGNORECASE | re.DOTALL,
 )
+
+
+def _closing(text: str, open_at: int) -> int:
+    """The index of the parenthesis closing the one at *open_at*, or -1."""
+    depth = 0
+    for at in range(open_at, len(text)):
+        if text[at] == "(":
+            depth += 1
+        elif text[at] == ")":
+            depth -= 1
+            if depth == 0:
+                return at
+    return -1
+
+
+def _rewrite_cast_decimal(masked: str) -> str:
+    """Each ``CAST(x AS DECIMAL(p, s))`` as ``DECIMAL(x, p, s)``, which cuts
+    the decimals past s; *x* may hold parentheses of its own
+    (``CAST(TRUNCATE(A, 3) AS DECIMAL(5, 2))``), and casts nest."""
+    start = 0
+    while (m := _CAST_START_RE.search(masked, start)) is not None:
+        close = _closing(masked, m.end() - 1)
+        if close < 0:
+            break
+        inner = _rewrite_cast_decimal(masked[m.end() : close])
+        target = _AS_DECIMAL_RE.match(inner.strip())
+        if target is None:
+            masked = masked[: m.end()] + inner + masked[close:]
+            start = m.end()
+            continue
+        call = (
+            f"DECIMAL({target.group('arg')}, {target.group('p')}, "
+            f"{target.group('s') or 0})"
+        )
+        masked = masked[: m.start()] + call + masked[close + 1 :]
+        start = m.start() + len(call)
+    return masked
 
 
 def rewrite_syntax(masked: str, literals: list[str]) -> str:
@@ -136,10 +174,7 @@ def rewrite_syntax(masked: str, literals: list[str]) -> str:
     masked = _FOR_UPDATE_RE.sub("", masked).rstrip()
     masked = _CONCAT_RE.sub("||", masked)
     # CAST(x AS DECIMAL(p, s)) cuts the decimals past s, as DECIMAL() does
-    masked = _CAST_DECIMAL_RE.sub(
-        lambda m: f"DECIMAL({m.group('arg')}, {m.group('p')}, {m.group('s') or 0})",
-        masked,
-    )
+    masked = _rewrite_cast_decimal(masked)
     masked = _CHAR_FORMAT_RE.sub(
         lambda m: (
             m.group("head")
@@ -398,13 +433,17 @@ def dayofweek(value: Any) -> int | None:
 
 
 def last_day(value: Any) -> str | None:
-    """LAST_DAY: the last day of the date's month."""
+    """LAST_DAY: the last day of the date's month; a timestamp keeps its
+    time of day (the mock holds every column as text, so a timestamp is
+    told by its shape)."""
     parsed = _parse(value)
     if parsed is None:
         return None
-    moment = parsed[1]
-    following = (moment.replace(day=28) + _dt.timedelta(days=4)).replace(day=1)
-    return (following - _dt.timedelta(days=1)).strftime("%Y-%m-%d")
+    kind, moment = parsed
+    last = moment.replace(day=calendar.monthrange(moment.year, moment.month)[1])
+    if kind == "timestamp":
+        return last.strftime("%Y-%m-%d-%H.%M.%S.%f")
+    return last.strftime("%Y-%m-%d")
 
 
 def posstr(source: Any, search: Any) -> int | None:
@@ -423,9 +462,12 @@ def translate(source: Any, to: Any = None, start: Any = None, pad: Any = " ") ->
     text = str(source)
     if to is None:
         return text.upper()
-    if start is None:
-        return text
     targets, fill = str(to), (str(pad) or " ")[0]
+    if start is None:
+        # the default from-string: every byte X'00' to X'FF', in EBCDIC
+        # order, so a character's EBCDIC code picks its place in *to*
+        codes = text.encode("latin-1", errors="replace").translate(_EBCDIC_BYTES)
+        return "".join(targets[code] if code < len(targets) else fill for code in codes)
     table: dict[str, str] = {}
     for index, char in enumerate(str(start)):
         table.setdefault(char, targets[index] if index < len(targets) else fill)
@@ -439,10 +481,18 @@ def hex_text(value: Any) -> str | None:
         return None
     if isinstance(value, bytes):
         return value.hex().upper()
+    data = str(value).encode("latin-1", errors="replace").translate(_EBCDIC_BYTES)
+    return data.hex().upper()
+
+
+def _ebcdic_bytes() -> bytes:
+    """Latin-1 to EBCDIC (code page 037), HIGH-VALUES (U+00FF) kept X'FF'."""
     table = bytearray(bytes(range(256)).decode("latin-1").encode("cp037"))
     table[0x9F], table[0xFF] = table[0xFF], table[0x9F]
-    data = str(value).encode("latin-1", errors="replace").translate(bytes(table))
-    return data.hex().upper()
+    return bytes(table)
+
+
+_EBCDIC_BYTES = _ebcdic_bytes()
 
 
 #: VARCHAR_FORMAT's format elements, longest first.
@@ -453,7 +503,7 @@ _FORMAT_ELEMENTS = (
     ("HH12", "%I"),
     ("MM", "%m"),
     ("DD", "%d"),
-    ("HH", "%H"),
+    ("HH", "%I"),  # HH is HH12
     ("MI", "%M"),
     ("SS", "%S"),
     ("YY", "%y"),

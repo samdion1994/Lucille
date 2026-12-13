@@ -227,3 +227,14 @@ def test_a_command_runs_while_another_call_holds_the_lock() -> None:
     finally:
         workspace.lock.release()
     assert ran.structuredContent["answer"]["exit_code"] == 0
+
+
+def test_auto_inside_a_list_adds_the_default_set() -> None:
+    pytest.importorskip("mcp")
+    from lucille.mcp.cobol import select_tools
+
+    workspace = _workspace()
+    auto = select_tools("auto", workspace)
+    combined = select_tools("auto,data", workspace)
+    assert auto < combined
+    assert select_tools("data", workspace) <= combined

@@ -544,6 +544,10 @@ def _unknown_columns(
     return [(idx, key) for key, idx in found.items()]
 
 
+#: The default `_absent_values` gives `_lookup_cell`: no cell at all.
+_NO_CELL = "\x00absent"
+
+
 def _absent_values(
     specs: list[FieldSpec], rows: list[dict[str, str]]
 ) -> list[tuple[int, str, str]]:
@@ -552,21 +556,30 @@ def _absent_values(
     JSON null. It is written as zero or spaces, which a column renamed in
     the spreadsheet would make of every record; ``--strict`` refuses it.
     The records are still written. An occurrence of an OCCURS DEPENDING ON
-    table is left out: the input gives only the occurrences its counter
-    holds."""
+    table past the count its counter holds is left out: the input gives
+    only the occurrences the record has."""
     found: dict[str, tuple[int, str, str]] = {}
+    odo = any(spec.odo_controls for spec in specs)
     for idx, row in enumerate(rows):
         upper = {key.upper(): value for key, value in row.items()}
-        for spec in specs:
-            if spec.is_filler or spec.odo_controls or spec.column in found:
+        present = (
+            set(present_indexes(specs, [_lookup_cell(row, upper, s) for s in specs]))
+            if odo
+            else None
+        )
+        for index, spec in enumerate(specs):
+            if spec.is_filler or spec.column in found:
                 continue
-            names = (spec.column, spec.name, spec.qualified_name)
-            cell = next(
-                (upper[n.upper()] for n in names if n and n.upper() in upper), None
-            )
-            if cell is None:
+            if present is not None and index not in present:
+                continue
+            # the cell conversion takes (`_lookup_cell`: the exact column
+            # first), None when the input has none
+            cell = _lookup_cell(row, upper, spec, default=_NO_CELL)
+            if cell is _NO_CELL:
                 why = f"no column {spec.column!r}: written as {_blank_word(spec)}"
-            elif not cell.strip() and _is_fixed_point(spec):
+            elif (cell is None or not str(cell).strip()) and (
+                _is_fixed_point(spec) or spec.category is FieldCategory.FLOAT
+            ):
                 why = f"no number for {spec.column!r}: written as zero"
             else:
                 continue

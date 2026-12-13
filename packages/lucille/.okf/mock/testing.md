@@ -846,3 +846,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): test_bug_hunt_1207 finds the request 
 2026-12-13 (PR 152 review, fourth round): `test_bug_hunt_1212` covers raw generic prefixes, AIX staging order, JSON null/object seeds, value-free seed errors and AVG through aliases.
 
 2026-12-13 (bug hunt 1213): `tests/mock/unit/test_bug_hunt_1213.py` covers the findings; the exact-arithmetic tests expect divide by zero to be an error (-802), not NULL.
+
+CodeRabbit on PR 154 (2026-12-13): `tests/mock/integration/test_link_commarea_length.py` (LINK LENGTH(3) keeps the caller's bytes past 3, under GnuCOBOL); a unit test that a rollback ends a REQID browse; CAST(TRUNCATE(...)) and binary-key order cases in `tests/mock/unit/test_bug_hunt_1213.py`.

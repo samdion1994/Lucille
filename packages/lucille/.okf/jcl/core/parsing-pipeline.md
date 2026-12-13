@@ -143,3 +143,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): ADRDSSU EXCLUDE masks are matched by 
 2026-12-13 (PR 152 review, fourth round): `control_roots` keeps a sibling control folder only when it resolves inside the checkout's resolved parent (a linked `ctl` pointing elsewhere is not read).
 
 2026-12-13 (bug hunt 1213): `utility_outputs` adds ICETOOL LIST/DISCARD/WRITE outputs; `program_profiles/idcams` reads IF/THEN/ELSE on LASTCC/MAXCC; `rc_analysis` treats a `TYPRUN=SCAN` job as running no step; `_launched._implicit_exec` reads an implicit exec in an IKJEFT01/1A/1B PARM.
+
+CodeRabbit on PR 154 (2026-12-13): IDCAMS `_branch_lines` keeps a stack of IF blocks, so a nested IF's END restores the outer ELSE's failure branch; EXPORT's source may be a delete role (stored as read). A DSNTIAUL step's unload outputs are added to what its other commands write instead of replacing them.

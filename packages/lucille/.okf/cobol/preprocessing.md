@@ -1436,3 +1436,5 @@ CodeRabbit on PR 142 (2026-12-09): `option_card_defines` reads only the option c
 2026-12-12 (bug hunt 1212): `CopybookSearchPath.extensions` also tries `.inc`, `.cblcpy` and `.dclgen` (both cases), the members `lu mock` stages and the scan files as copybooks; an `.inc` DCLGEN was "resolved" in the scan and "not found" here. Not `.txt`: the agent tools serve a copybook folder outside the checkout by these suffixes only.
 
 2026-12-13 (bug hunt 1213): `path_resolver.sniff_member(path)` tells what a suffix-less member is (job, proc, program, copybook) from its first lines.
+
+CodeRabbit on PR 154 (2026-12-13): `path_resolver.sniff_member` returns None for anything but a regular file (a FIFO would block), skips comment lines before looking for PROGRAM-ID, and finds copybook data entries in free format too (`_DATA_ENTRY_RE`).

@@ -103,6 +103,8 @@ _SQL_SHAPE = re.compile(
     r"|MERGE\s+INTO\b|WITH\s+\w+\s*(?:\([^)]*\)\s*)?AS\s*\()",
     re.I | re.S,
 )
+#: A host variable a DSNREXX command names (``PREPARE S FROM :SQLTEXT``).
+_HOST_VARIABLE = re.compile(r":([A-Za-z@#$!?_][\w@#$!?.]*)")
 #: ``EXECIO n DISKR|DISKRU|DISKW ddname``: a TSO/E record read or write.
 _EXECIO = re.compile(
     r"^\s*EXECIO\s+\S+\s+(DISKW|DISKRU|DISKR)\s+([A-Za-z@#$][A-Za-z0-9@#$]{0,7})\b",
@@ -324,7 +326,10 @@ class _Reader:
     rows: list[Connection] = field(default_factory=list)
     environment: str | None = "TSO"
     uses_dsnrexx: bool = False
-    assigned: list[tuple[str, int]] = field(default_factory=list)
+    #: ``(text, line, variable)`` of each string assignment that reads as SQL.
+    assigned: list[tuple[str, int, str]] = field(default_factory=list)
+    #: The host variables (``:SQL``) DSNREXX commands name.
+    sql_vars: set[str] = field(default_factory=set)
     #: The environment a bare ``ADDRESS`` swaps back to.
     previous: str | None = "TSO"
     #: ``(DISKR|DISKRU|DISKW, ddname, line)`` of each EXECIO.
@@ -391,7 +396,7 @@ class _Reader:
             self.address(clause)
         elif len(clause) > 1 and first.kind == "sym" and clause[1].text == "=":
             self.functions(clause)
-            self.assignment(clause[2:])
+            self.assignment(clause[2:], first.text)
         elif word in _KEYWORDS:
             self.functions(clause)
         elif first.kind == "str" or first.kind == "sym":
@@ -420,11 +425,20 @@ class _Reader:
         text = _expression_text(clause[2:], False, self.values)
         self.command(name, text, clause[2].line)
 
-    def assignment(self, tokens: list[_Token]) -> None:
+    def assignment(self, tokens: list[_Token], variable: str) -> None:
         if any(t.kind == "str" for t in tokens):
             text = _expression_text(tokens, False)
-            if _SQL_START.match(text) and _is_sql(text):
-                self.assigned.append((text, tokens[0].line))
+            if _SQL_START.match(text) and _SQL_SHAPE.match(text):
+                self.assigned.append((text, tokens[0].line, variable.upper()))
+
+    def sql_statements(self) -> list[tuple[str, int]]:
+        """The assigned strings read as SQL: those whose variable a DSNREXX
+        command names (``PREPARE S FROM :SQL``), whatever their case; with
+        no such command, those that do not read as a sentence (a message
+        ``'Update the record and press Enter'``, see :func:`_is_sql`)."""
+        if self.sql_vars:
+            return [(t, n) for t, n, var in self.assigned if var in self.sql_vars]
+        return [(t, n) for t, n, _ in self.assigned if _is_sql(t)]
 
     def command(self, env: str | None, text: str, line: int) -> None:
         if env is None or not text.strip():
@@ -529,6 +543,7 @@ class _Reader:
             self.row(CALLS, command.group(1), "exec", 0.85, line, detail)
 
     def dsnrexx(self, text: str, line: int) -> None:
+        self.sql_vars.update(v.upper() for v in _HOST_VARIABLE.findall(text))
         words = text.split(None, 1)
         verb = words[0].upper() if words else ""
         rest = words[1] if len(words) > 1 else ""
@@ -577,31 +592,41 @@ def _file_rows(reader: _Reader) -> list[Connection]:
     whole-scan pass (``lucille.scan.datasets``) ties each to the dataset of
     the JCL step running the exec, or to the one ALLOCATEd, as a COBOL
     program's SELECT. A DISKW (or DISKRU) writes; NEW or MOD writes."""
-    io: dict[str, set[str]] = {}
-    lines: dict[str, int] = {}
+    allocations = [
+        row
+        for row in reader.rows
+        if row.target_kind == "dataset" and row.detail.get("via") == "TSO ALLOCATE"
+    ]
+    # an EXECIO uses the allocation of its DD in force at its line: the last
+    # ALLOCATE of that DD before it (source order), else the JCL step's DD
+    starts: dict[str, list[int]] = {}
+    for row in allocations:
+        starts.setdefault(str(row.detail.get("ddname") or ""), []).append(row.line or 0)
+    io: dict[tuple[str, int | None], set[str]] = {}
+    lines: dict[tuple[str, int | None], int] = {}
     for mode, ddname, line in reader.execio:
-        io.setdefault(ddname, set()).add("write" if mode != "DISKR" else "read")
+        before = [at for at in starts.get(ddname, []) if at <= line]
+        key = (ddname, max(before) if before else None)
+        io.setdefault(key, set()).add("write" if mode != "DISKR" else "read")
         if mode == "DISKRU":
-            io[ddname].add("read")
-        lines.setdefault(ddname, line)
+            io[key].add("read")
+        lines.setdefault(key, line)
     rows: list[Connection] = []
-    allocated: set[str] = set()
-    for row in list(reader.rows):
-        if row.target_kind != "dataset" or row.detail.get("via") != "TSO ALLOCATE":
-            continue
+    for row in allocations:
         ddname = str(row.detail.get("ddname") or "")
-        allocated.add(ddname)
-        modes = set(io.get(ddname, ()))
+        modes = set(io.get((ddname, row.line or 0), ()))
         if row.type == CREATES_DATASET:
             modes.add("write")
         if "write" in modes and row.type == DEPENDS_ON_DATASET:
             row.detail["written_by"] = "EXECIO DISKW"
         for mode in sorted(modes or {"read"}):
             rows.append(_file_row(reader.name, mode, ddname, row.line, row.target_name))
-    for ddname, modes in io.items():
-        if ddname not in allocated:
+    for (ddname, start), modes in io.items():
+        if start is None:
             for mode in sorted(modes):
-                rows.append(_file_row(reader.name, mode, ddname, lines[ddname], ""))
+                rows.append(
+                    _file_row(reader.name, mode, ddname, lines[ddname, start], "")
+                )
     return rows
 
 
@@ -634,6 +659,6 @@ def extract_exec(text: str, rel: str, stem: str) -> RexxExtract:
     reader.rows.extend(_file_rows(reader))
     if reader.uses_dsnrexx and reader.assigned:
         reader.rows.extend(
-            text_sql_connections(reader.assigned, stem, source_kind="exec")
+            text_sql_connections(reader.sql_statements(), stem, source_kind="exec")
         )
     return RexxExtract(stem, [stem], connections=reader.rows)

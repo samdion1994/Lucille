@@ -234,10 +234,23 @@ class JobDependency:
         }
 
 
+#: The commands that remove a dataset and read nothing of it (IDCAMS and
+#: TSO ``DELETE``, IEHPROGM ``SCRATCH`` / ``UNCATLG``), by any word of the
+#: command: ``EXPORT`` (deleting the cluster it copies) and ``REPRO INFILE``
+#: (a DD coded ``(MOD,DELETE)``) read it first.
+_PURE_DELETES = frozenset({"DELETE", "DEL", "SCRATCH", "UNCATLG"})
+
+
 def _only_deletes(use: DatasetUse) -> bool:
     """*use* deletes the dataset and reads nothing of it: an IDCAMS or TSO
-    ``DELETE``, or the IEFBR14 ``(MOD,DELETE)`` idiom."""
-    return use.deletes and (bool(use.command) or use.disp.upper().startswith("MOD"))
+    ``DELETE``, or the IEFBR14 ``(MOD,DELETE)`` idiom (a DD no command
+    reads)."""
+    if not use.deletes:
+        return False
+    if use.command:
+        words = use.command.replace(IDCAMS_ON_FAILURE, "").upper().split()
+        return bool(_PURE_DELETES & set(words[:2]))
+    return use.disp.upper().startswith("MOD")
 
 
 @dataclass
@@ -284,9 +297,8 @@ class LineageReport:
         for key, lineage in self.datasets.items():
             if not lineage.writers:
                 continue
-            own = {w.job for w in lineage.writers}
             if not any(
-                u.job not in own
+                not _reads_own_write(u, lineage)
                 for other, fed in self.datasets.items()
                 if _feeds(key, other)
                 for u in fed.readers

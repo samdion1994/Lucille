@@ -130,9 +130,10 @@ def _portable_copy_notes(step: Step) -> list[str]:
                 f" -> {sides.get('write', '(unknown)')}"
             )
             verb, sides = "", {}
-        if word in ("EXPORT", "IMPORT") and role in ("read", "write"):
+        if word in ("EXPORT", "IMPORT") and role in ("read", "write", "delete"):
+            # a non-TEMPORARY EXPORT reads its cluster as a delete
             verb = word
-            sides[role] = dsn
+            sides["read" if role == "delete" else role] = dsn
     return notes
 
 
@@ -358,9 +359,15 @@ def _branch_lines(lines: list[str]) -> list[tuple[str, bool]]:
     a return code of 0 fails (``> 0``), the ELSE of one it passes (``= 0``).
     A ``DO`` ... ``END`` group is one branch."""
     out: list[tuple[str, bool]] = []
-    then_fail = else_fail = False
+    else_fail = False
     branch: bool | None = None  # the next command's branch, once
-    blocks: list[bool] = []
+    # each open DO: whether it runs only on a failure, and the ELSE of the
+    # IF it belongs to (a nested IF inside must not change that ELSE)
+    blocks: list[tuple[bool, bool]] = []
+
+    def inside_failure() -> bool:
+        return any(fail for fail, _ in blocks)
+
     for line in lines:
         word = line.strip().upper()
         if not word:
@@ -368,21 +375,21 @@ def _branch_lines(lines: list[str]) -> list[tuple[str, bool]]:
         test = _RE_IF_CC.match(line)
         if test:
             passes = _CC_TESTS[test.group(1).upper()](0, int(test.group(2)))
-            then_fail, else_fail = not passes, passes
-            branch = then_fail or any(blocks)
+            else_fail = passes
+            branch = (not passes) or inside_failure()
             continue
         if word == "ELSE":
-            branch = else_fail or any(blocks)
+            branch = else_fail or inside_failure()
             continue
         if word == "DO":
-            blocks.append(bool(branch) or any(blocks))
+            blocks.append((bool(branch) or inside_failure(), else_fail))
             branch = None
             continue
         if word == "END":
             if blocks:
-                blocks.pop()
+                else_fail = blocks.pop()[1]
             continue
-        out.append((line, branch if branch is not None else any(blocks)))
+        out.append((line, branch if branch is not None else inside_failure()))
         branch = None
     return out
 
