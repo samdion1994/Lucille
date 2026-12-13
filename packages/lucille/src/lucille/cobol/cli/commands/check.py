@@ -380,7 +380,7 @@ def program_ids(text: str) -> set[str]:
     column 7) or an inline ``*>`` comment declares none."""
     code = "\n".join(
         line.split("*>", 1)[0]
-        for line in text.splitlines()
+        for line in split_source_lines(text)
         if not (len(line) > 6 and line[6] in "*/")
     )
     return {m.group(1).upper() for m in _PROGRAM_ID.finditer(code)}

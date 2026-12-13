@@ -488,3 +488,11 @@ def test_hook_rerun_line_quotes_a_path_with_a_space(
     assert _exit_code("check", "--hook", stdin=_event(target, repo)) == 2
     err = capsys.readouterr().err
     assert "Rerun: lu cobol check edits 'new dir/PROG1.cbl'" in err
+
+
+def test_a_form_feed_does_not_split_a_comment_record() -> None:
+    # CodeRabbit on PR 154: splitlines() split `* note<FF> PROGRAM-ID. X.`
+    from lucille.cobol.cli.commands.check import program_ids
+
+    assert program_ids("      * note\f PROGRAM-ID. EXAMPLE.\n") == set()
+    assert program_ids("       PROGRAM-ID. REAL.\n") == {"REAL"}

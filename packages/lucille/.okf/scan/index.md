@@ -907,3 +907,5 @@ CodeRabbit round 3 on PR 154 (2026-12-13): a REXX EXECIO takes the ALLOCATE of i
 CodeRabbit round 4 on PR 154 (2026-12-13): an EXECIO finds its DD's allocation by binary search over the allocations in source order (linear in commands, not quadratic); on a case-blind file system the resolver's first probe compares the whole COPY operand as written (`custrec.cpy` takes `CUSTREC.cpy` over a bare `CUSTREC`).
 
 CodeRabbit round 4 on PR 154 (2026-12-13): `lu testdata` `link()` keeps the records a giver key leaves out (`_note_lost_rows`) and, after the groups, re-points every linked field holding one of their values (`_with_lost` + `_repoint_links`), so a value an earlier group shared does not point at a record that went.
+
+CodeRabbit round 5 on PR 154 (2026-12-13): the left-out-record repair in `link()` runs after declined groups' links are dropped, so a declined group's fields keep their own values.

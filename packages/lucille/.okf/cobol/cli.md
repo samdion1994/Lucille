@@ -1410,3 +1410,5 @@ CodeRabbit round 3 on PR 154 (2026-12-13): a deleted suffix-less member whose ba
 CodeRabbit round 4 on PR 154 (2026-12-13): `program_ids` skips comment lines (`*` or `/` in column 7) and inline `*>` comments, so a deleted copybook holding `* PROGRAM-ID. X.` stays a copybook in `check edits`.
 
 CodeRabbit round 4 on PR 154 (2026-12-13): the baseline check of `check edits` puts a deleted program back on the baseline's program list and, when the callee path was discovered, its folder back on the callee path, so the call its deletion breaks stays a new finding.
+
+CodeRabbit round 5 on PR 154 (2026-12-13): `program_ids` splits records with `split_source_lines` (a form feed inside a comment record does not start a new line).

@@ -692,3 +692,5 @@ CodeRabbit round 3 on PR 154 (2026-12-13): `tests/cobol/unit/cli/test_check_cli.
 CodeRabbit round 4 on PR 154 (2026-12-13): `tests/cobol/unit/cli/test_check_cli.py` deletes a copybook whose only PROGRAM-ID is in a comment and checks the program COPYing it is checked.
 
 CodeRabbit round 4 on PR 154 (2026-12-13): the suffix-less deletion test in `tests/cobol/unit/cli/test_check_cli.py` also asserts the broken `CALL 'T1'` stays a new finding against the baseline.
+
+CodeRabbit round 5 on PR 154 (2026-12-13): `test_a_form_feed_does_not_split_a_comment_record` in `tests/cobol/unit/cli/test_check_cli.py`.

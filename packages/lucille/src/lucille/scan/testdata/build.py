@@ -666,10 +666,6 @@ def link(
         if not _share(tables, group, targets, rng, drawn, result.notes, alternate):
             declined.update(group)
         _note_lost_rows(tables, held, lost)
-    if lost:
-        # a giver key's records left out (`_keep_to_pool`) may hold values
-        # an earlier group shared: whoever holds those takes one that stayed
-        _repoint_links(tables, result.links, _with_lost(tables, result, lost), rng)
     if declined:
         # a group no value fits keeps its own values: not a link, so its
         # fields are masked like any other (`_mask_tables`)
@@ -679,6 +675,11 @@ def link(
         # nor do the keys: a composite key must not copy a value that does
         # not fit it
         pairs = [pair for pair in pairs if pair[0] not in declined]
+    if lost:
+        # a giver key's records left out (`_keep_to_pool`) may hold values
+        # an earlier group shared: whoever holds those through an applied
+        # link takes one that stayed
+        _repoint_links(tables, result.links, _with_lost(tables, result, lost), rng)
     match_keys(tables, pairs, rows or _most_rows(tables), seed, result, alternate)
 
 

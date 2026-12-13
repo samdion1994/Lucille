@@ -9,6 +9,7 @@ import io
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -532,8 +533,9 @@ def test_a_group_no_value_fits_does_not_feed_a_composite_key(
     assert fed == []
 
 
+@pytest.mark.parametrize("declined", [False, True])
 def test_records_a_giver_key_leaves_out_take_their_shared_values_along(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, declined: bool
 ) -> None:
     # CodeRabbit on PR 154: an earlier group gave A values of S.ALT; then S
     # records were left out for their key, and A kept values no S held
@@ -578,6 +580,17 @@ def test_records_a_giver_key_leaves_out_take_their_shared_values_along(
 
     monkeypatch.setattr(build, "_resolve", resolve)
     monkeypatch.setattr(build, "match_keys", lambda *_a: None)
+    if declined:
+        # CodeRabbit on PR 154: a declined group's fields keep their values,
+        # even ones a left-out record held
+        share = build._share
+
+        def no_fit(tables: Any, group: Any, *args: Any) -> bool:
+            return False if ("A", 0) in group else share(tables, group, *args)
+
+        monkeypatch.setattr(build, "_share", no_fit)
+        tables["A"].data.rows[:] = [["10"], ["30"]]
     build.link(tables, [], seed=1, result=build.Result())
     assert [r[0] for r in giver.data.rows] == ["2"]
-    assert {r[0] for r in tables["A"].data.rows} == {"20"}
+    held = {r[0] for r in tables["A"].data.rows}
+    assert held == ({"10", "30"} if declined else {"20"})
