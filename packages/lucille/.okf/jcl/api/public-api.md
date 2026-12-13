@@ -190,3 +190,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): A failure-only generation delete adds
 - 2026-12-13 (PR 155, second review): a scratch lifetime splits only where a delete is followed by a NEW, so a delete in one IF branch leaves the other branch's lifetime open.
 
 - 2026-12-13 (PR 155, third review): a scratch lifetime ends after a delete that runs whenever its first event does (`_lifetimes`), so a delete or a new allocation in one IF branch leaves the other open.
+
+- 2026-12-13 (PR 155, follow-up): `_lifetimes` ends a run at any step-end delete (`_closes_scratch`: a bare DISP=NEW too).

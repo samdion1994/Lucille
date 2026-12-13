@@ -840,9 +840,7 @@ def _lifetimes(
         else:
             runs.append((index, index))
         evt = events[index]
-        closed = evt.disp_normal == "DELETE" and _dominates(
-            evt.path, events[runs[-1][0]].path
-        )
+        closed = _closes_scratch(evt) and _dominates(evt.path, events[runs[-1][0]].path)
     return runs
 
 

@@ -391,21 +391,25 @@ def test_a_path_sysin_is_unknown_not_empty() -> None:
     assert "SYSUT2" in utility_output_dds(empty.steps[0])
 
 
-def test_two_scratch_lifetimes_side_by_side_are_not_one(tmp_path: Path) -> None:
+@pytest.mark.parametrize("disp", ["(NEW,DELETE)", "NEW"])
+def test_two_scratch_lifetimes_side_by_side_are_not_one(
+    tmp_path: Path, disp: str
+) -> None:
     """A scratch W.X in THEN, then a DEFINE of W.X, and another scratch W.X
-    in ELSE: the DEFINE is a lasting write (CodeRabbit on PR 152)."""
+    in ELSE: the DEFINE is a lasting write (CodeRabbit on PR 152); a bare
+    DISP=NEW deletes at step end too (CodeRabbit on PR 155)."""
     stream = _stream(
         tmp_path,
         {
             "A.jcl": "//A JOB (A),'A'\n//S0 EXEC PGM=IEFBR14\n"
             "// IF (S0.RC = 0) THEN\n"
             "//SCR1 EXEC PGM=MAKER\n"
-            "//O DD DSN=W.X,DISP=(NEW,DELETE),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            f"//O DD DSN=W.X,DISP={disp},UNIT=SYSDA,SPACE=(TRK,1)\n"
             "//DEF EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
             "//SYSIN DD *\n DEFINE CLUSTER (NAME(W.X) INDEXED KEYS(8 0))\n/*\n"
             "// ELSE\n"
             "//SCR2 EXEC PGM=MAKER\n"
-            "//O DD DSN=W.X,DISP=(NEW,DELETE),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            f"//O DD DSN=W.X,DISP={disp},UNIT=SYSDA,SPACE=(TRK,1)\n"
             "// ENDIF\n",
             "B.jcl": "//B JOB (A),'B'\n//S1 EXEC PGM=READER\n//I DD DSN=W.X,DISP=SHR\n",
         },

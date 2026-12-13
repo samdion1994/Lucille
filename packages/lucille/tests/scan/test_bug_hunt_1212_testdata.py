@@ -587,3 +587,30 @@ def test_settling_masked_tables_gives_no_unmasked_value() -> None:
     plan = SimpleNamespace(unique={"T": {(1, 2)}}, root=Path("."))
     _settle_alternates({"T": table}, plan, 1, Result(), vary=False)  # type: ignore[arg-type]
     assert [r[2] for r in table.data.rows] == ["0"]
+
+
+def test_two_texts_with_one_encoding_take_a_fresh_value_where_one_can_vary() -> None:
+    """The same byte-level repeat in a field no link fills: the second
+    record takes a fresh value instead of being left out (CodeRabbit on
+    PR 155)."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata import build
+    from lucille.scan.testdata.build import Result, _distinct_alternates
+
+    rows = [["1", "A "], ["2", "A"]]
+    table = _keyed_table(rows, [(0, 1), (1, 2)])
+    table.data = _records(rows)
+    table.data.to_records = lambda _options: "".join(  # type: ignore[attr-defined]
+        "".join(c.ljust(w) for c, w in zip(r, (1, 2), strict=True))
+        for r in table.data.rows
+    ).encode("latin-1")
+    plan = SimpleNamespace(unique={"T": {(1, 2)}}, root=Path("."))
+    real = build._fresh_values
+    build._fresh_values = lambda *_a: ["A", "B ", "C "]  # type: ignore[assignment]
+    try:
+        _distinct_alternates({"T": table}, plan, 1, Result())  # type: ignore[arg-type]
+    finally:
+        build._fresh_values = real
+    assert [r[0] for r in table.data.rows] == ["1", "2"]
+    assert table.data.rows[1][1] == "B "

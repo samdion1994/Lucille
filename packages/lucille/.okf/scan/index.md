@@ -905,3 +905,5 @@ CodeRabbit on PR 144 (2026-12-10): `runner.EXTRACT_VERSION` bumped to `22` so in
 - 2026-12-13 (PR 155, second review): testdata unique keys: each free field of a group key is tried (last first, fresh values made lazily); records whose key bytes repeat once encoded keep one; settlement prunes record-key repeats each round so the last `finish` drops no linked record. Scan: a file whose read or stat failed is stored with no hash, so the next incremental scan reads it again.
 
 - 2026-12-13 (PR 155, third review): with --mask-pii, settlement leaves repeats out instead of giving raw generator values (`vary=False`).
+
+- 2026-12-13 (PR 155, follow-up): testdata unique keys: a byte-level repeat (two texts, one encoding) first takes a fresh value in a field the key may vary (`_encoded_repair`), checked on the bytes, before the record is left out.

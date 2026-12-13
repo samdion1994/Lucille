@@ -676,7 +676,8 @@ def _distinct_keys(
     field, so a value given to repair one can repeat the other: passes go
     on until one changes nothing; past `_DISTINCT_PASSES`, repeats are left
     out (leaving a record out never repeats a key). Last, two records whose
-    key is the same once encoded (two texts, one byte string) keep one."""
+    key is the same once encoded (two texts, one byte string) are repaired
+    the same way on their bytes, or one is left out."""
     dropped = [0] * len(keys)
     for round_ in range(_DISTINCT_PASSES + 1):
         changed = False
@@ -704,25 +705,64 @@ def _distinct_keys(
 def _drop_encoded_repeats(
     table: Table, keys: list[_Key], charset: cobol_api.Charset
 ) -> list[int]:
-    """Leave out each record whose bytes at a unique key repeat an earlier
-    record's; the number left out per key."""
+    """Make each record's bytes at every unique key differ from an earlier
+    record's: a repeat first takes a fresh value in a field its key may
+    vary (as `_make_distinct` does, checked on the bytes this time), else
+    the record is left out; the number left out per key."""
     if not keys or not table.data.rows:
         return [0] * len(keys)
     images = _encode(table, charset=charset)
     seen: list[set[bytes]] = [set() for _ in keys]
     dropped = [0] * len(keys)
     kept = []
-    for row, image in zip(table.data.rows, images, strict=False):
-        found = [image[k.span[0] : k.span[0] + k.span[1]] for k in keys]
-        repeat = next((n for n, b in enumerate(found) if b in seen[n]), None)
+    for row, image in zip(list(table.data.rows), images, strict=False):
+        found: list[bytes] | None = _key_bytes(image, keys)
+        repeat = _repeat(found or [], seen)
         if repeat is not None:
-            dropped[repeat] += 1
+            found = _encoded_repair(table, row, keys, keys[repeat], seen, charset)
+        if found is None:
+            dropped[repeat or 0] += 1
             continue
         for n, b in enumerate(found):
             seen[n].add(b)
         kept.append(row)
     table.data.rows = kept
     return dropped
+
+
+def _key_bytes(image: bytes, keys: list[_Key]) -> list[bytes]:
+    return [image[k.span[0] : k.span[0] + k.span[1]] for k in keys]
+
+
+def _repeat(found: list[bytes], seen: list[set[bytes]]) -> int | None:
+    return next((n for n, b in enumerate(found) if b in seen[n]), None)
+
+
+def _encoded_repair(
+    table: Table,
+    row: list[str],
+    keys: list[_Key],
+    key: _Key,
+    seen: list[set[bytes]],
+    charset: cobol_api.Charset,
+) -> list[bytes] | None:
+    """*row* with a field *key* may vary set to the first of its fresh
+    values whose bytes repeat no key seen (*row* changed), or None (*row*
+    as it was)."""
+    rows = table.data.rows
+    for vary in key.varies:
+        before = row[vary]
+        for value in key.fresh[vary]:
+            row[vary] = value
+            table.data.rows = [row]
+            try:
+                found = _key_bytes(_encode(table, charset=charset)[0], keys)
+            finally:
+                table.data.rows = rows
+            if _repeat(found, seen) is None:
+                return found
+        row[vary] = before
+    return None
 
 
 #: The passes `_distinct_keys` makes over keys that share fields before it
