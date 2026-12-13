@@ -910,4 +910,4 @@ CodeRabbit round 4 on PR 154 (2026-12-13): `lu testdata` `link()` keeps the reco
 
 CodeRabbit round 5 on PR 154 (2026-12-13): the left-out-record repair in `link()` runs after declined groups' links are dropped, so a declined group's fields keep their own values.
 
-CodeRabbit round 6 on PR 154 (2026-12-13): `_repoint_once` re-points a source field that is its file's own key only to a value no other record of that file holds (`_repoint_key`); a record with none left goes, and the values it held count as gone from every link target in its file, so `finish` (one record per key) drops nothing a link still needs.
+CodeRabbit round 6 on PR 154 (2026-12-13): `_repoint_once` re-points a source field that is its file's own key only to a value no other record of that file holds (`_repoint_key`); a record with none left goes, and the values it held count as gone from every link target in its file, so `finish` (one record per key) drops nothing a link still needs (the regression runs `finish`).

@@ -615,8 +615,12 @@ def _keyed_table(name: str, rows: list[list[str]]) -> Any:
         )
         for n in (1, 2)
     ]
-    layout = SimpleNamespace(dataset=name, key=(0, 2))
+    layout = SimpleNamespace(dataset=name, key=(0, 2), lrecl=4)
     data = SimpleNamespace(fields=specs, rows=rows)
+    # `finish` encodes the records: two 2-digit fields, as text
+    data.to_records = lambda _options: "".join(
+        "".join(row) for row in data.rows
+    ).encode()
     return Table(layout, data, [(0, 2), (2, 2)])  # type: ignore[arg-type]
 
 
@@ -628,6 +632,7 @@ def test_re_pointing_a_key_field_keeps_its_file_one_record_per_key(
     # record held; `finish` then dropped one, and B held its alternate value
     import random
 
+    from lucille.cobol import api as cobol_api
     from lucille.scan.testdata import build
     from lucille.scan.testdata.plan import Column, Link
 
@@ -649,5 +654,10 @@ def test_re_pointing_a_key_field_keeps_its_file_one_record_per_key(
     assert len(keys) == len(set(keys))
     assert set(keys) <= {row[0] for row in tables["S"].data.rows}
     assert {row[0] for row in tables["B"].data.rows} <= {row[1] for row in a_rows}
-    # distinct keys: `finish`, one record per key, drops none of them
     assert len(a_rows) == (2 if spare else 1)
+    # `finish` keeps one record per key: it drops none of them, and B's
+    # references still find a record
+    build.finish(tables["A"], cobol_api.Charset.ASCII)
+    a_rows = tables["A"].data.rows
+    assert len(a_rows) == (2 if spare else 1)
+    assert {row[0] for row in tables["B"].data.rows} <= {row[1] for row in a_rows}
