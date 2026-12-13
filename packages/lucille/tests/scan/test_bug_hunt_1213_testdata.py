@@ -594,3 +594,60 @@ def test_records_a_giver_key_leaves_out_take_their_shared_values_along(
     assert [r[0] for r in giver.data.rows] == ["2"]
     held = {r[0] for r in tables["A"].data.rows}
     assert held == ({"10", "30"} if declined else {"20"})
+
+
+def _keyed_table(name: str, rows: list[list[str]]) -> Any:
+    """Two 2-digit fields, the first the file's key."""
+    from types import SimpleNamespace
+
+    from lucille.cobol.api import FieldCategory
+    from lucille.scan.testdata.build import Table
+
+    specs = [
+        SimpleNamespace(
+            name=f"{name}-{n}",
+            category=FieldCategory.NUMERIC,
+            decimal_digits=0,
+            integer_digits=2,
+            is_signed=False,
+            size=2,
+            condition_values=[],
+        )
+        for n in (1, 2)
+    ]
+    layout = SimpleNamespace(dataset=name, key=(0, 2))
+    data = SimpleNamespace(fields=specs, rows=rows)
+    return Table(layout, data, [(0, 2), (2, 2)])  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("spare", [False, True])
+def test_re_pointing_a_key_field_keeps_its_file_one_record_per_key(
+    spare: bool,
+) -> None:
+    # CodeRabbit on PR 154: A's key 10 re-pointed to 20, which another A
+    # record held; `finish` then dropped one, and B held its alternate value
+    import random
+
+    from lucille.scan.testdata import build
+    from lucille.scan.testdata.plan import Column, Link
+
+    s_rows = [["20", "01"], ["30", "02"]] if spare else [["20", "01"]]
+    tables = {
+        "S": _keyed_table("S", s_rows),
+        "A": _keyed_table("A", [["10", "11"], ["20", "22"]]),
+        "B": _numeric_table("B", 2, False, ["11", "22"]),
+    }
+    links = [
+        Link(Column("A", 0, 2), Column("S", 0, 2), "a"),
+        Link(Column("B", 0, 2), Column("A", 2, 2), "b"),
+    ]
+    # S lost its record 10
+    before = {links[0].target: {"10", "20", "30"}}
+    build._repoint_links(tables, links, before, random.Random(1))
+    a_rows = tables["A"].data.rows
+    keys = [row[0] for row in a_rows]
+    assert len(keys) == len(set(keys))
+    assert set(keys) <= {row[0] for row in tables["S"].data.rows}
+    assert {row[0] for row in tables["B"].data.rows} <= {row[1] for row in a_rows}
+    # distinct keys: `finish`, one record per key, drops none of them
+    assert len(a_rows) == (2 if spare else 1)

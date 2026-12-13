@@ -877,7 +877,9 @@ def _repoint_links(
     gone_from = {column: set(values) for column, values in before.items()}
     changed = 0
     for _ in range(len(links) + 1):
-        moved = sum(_repoint_once(tables, applied, gone_from, rng) for applied in links)
+        moved = sum(
+            _repoint_once(tables, applied, gone_from, rng, links) for applied in links
+        )
         changed += moved
         if not moved:
             break
@@ -889,10 +891,14 @@ def _repoint_once(
     applied: Link,
     gone_from: dict[Column, set[str]],
     rng: random.Random,
+    links: Sequence[Link] = (),
 ) -> int:
     """One link of :func:`_repoint_links`: its source rows holding a value
     its target lost get one the target holds; each value replaced is noted
-    as gone from the source column."""
+    as gone from the source column. A source field that is its file's own
+    key takes only a value no other record holds (`finish` keeps one record
+    per key); a record with none left goes, and what it held is gone from
+    every column a link of *links* points at in its file."""
     target = tables.get(applied.target.dataset)
     source = tables.get(applied.source.dataset)
     if target is None or source is None or applied.target not in gone_from:
@@ -905,12 +911,49 @@ def _repoint_once(
     gone = gone_from[applied.target] - set(stayed)
     if not gone or not stayed:
         return 0
+    if source.is_key(s_index):
+        return _repoint_key(
+            source, applied, s_index, (gone, stayed), gone_from, rng, links
+        )
     moved = 0
     for row in source.data.rows:
         if row[s_index] in gone:
             gone_from.setdefault(applied.source, set()).add(row[s_index])
             row[s_index] = rng.choice(stayed)
             moved += 1
+    return moved
+
+
+def _repoint_key(
+    source: Table,
+    applied: Link,
+    s_index: int,
+    values: tuple[set[str], list[str]],
+    gone_from: dict[Column, set[str]],
+    rng: random.Random,
+    links: Sequence[Link],
+) -> int:
+    """:func:`_repoint_once` for a source field that is its file's key:
+    *values* is (gone, stayed)."""
+    gone, stayed = values
+    used = {row[s_index] for row in source.data.rows if row[s_index] not in gone}
+    free = [value for value in stayed if value not in used]
+    kept, moved = [], 0
+    for row in source.data.rows:
+        if row[s_index] not in gone:
+            kept.append(row)
+            continue
+        gone_from.setdefault(applied.source, set()).add(row[s_index])
+        moved += 1
+        if free:
+            row[s_index] = free.pop(rng.randrange(len(free)))
+            kept.append(row)
+            continue
+        for other in links:  # the record goes, and what it held with it
+            index = source.field_at(other.target)
+            if other.target.dataset == applied.source.dataset and index is not None:
+                gone_from.setdefault(other.target, set()).add(row[index])
+    source.data.rows[:] = kept
     return moved
 
 
