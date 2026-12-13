@@ -104,6 +104,11 @@ class IKJEFT01Profile(ProgramProfile):
         # embedded SQL recovered from the same control text.
         invoked, control_notes = invoked_and_sql_notes(step, combined)
         notes.extend(control_notes)
+        from .command_uses import tso_command_uses
+
+        notes.extend(
+            f"{command} {dsn}" for _role, dsn, _dd, command in tso_command_uses(step)
+        )
 
         summary = (
             f"{step.program}: {len(notes)} TSO/DSN commands"

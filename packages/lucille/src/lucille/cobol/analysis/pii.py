@@ -490,6 +490,9 @@ def classify_field(
             ):
                 continue
         return (rule.category, rule.confidence, rule.reason)
+    if tokens[-1] == "CARD" and width is not None and 12 <= width <= 19:
+        # CUST-CARD X(16): a field named for the card, as wide as a number
+        return (PiiCategory.PAYMENT_CARD, "medium", "card field name and width")
     return None
 
 

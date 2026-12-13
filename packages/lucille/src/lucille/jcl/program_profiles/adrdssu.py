@@ -86,20 +86,31 @@ def _filter_names(statement: str, keyword: re.Pattern[str]) -> list[str] | None:
     return [n for n in re.split(r"[\s,]+", found.group(1)) if n]
 
 
-def _include_names(statement: str) -> list[str] | None:
+def _include_names(statement: str, *, keep_generic: bool = False) -> list[str] | None:
     """The ``INCLUDE`` names of the statement's ``DATASET(...)`` filter
     that it really selects: with an ``EXCLUDE``, a generic INCLUDE mask is
     left out (lineage cannot carry the exclusion, and the whole mask is
-    not deleted) and so is a name an EXCLUDE mask covers."""
+    not deleted) and so is a name an EXCLUDE mask covers. *keep_generic*
+    keeps the generic mask (what a RESTORE writes: the datasets the mask
+    selects, less the excluded ones, are written, so the mask stands for
+    them as it does with no EXCLUDE)."""
     names = _filter_names(statement, _RE_INCLUDE)
     excludes = [_mask(n) for n in _filter_names(statement, _RE_EXCLUDE) or ()]
     if names is None or not excludes:
         return names
+    # an EXCLUDE mask is matched against dataset names: a generic INCLUDE
+    # kept here is the mask, its exclusions applied when it is expanded
     return [
         n
         for n in names
-        if not _generic(n) and not any(_matches(x, n.upper()) for x in excludes)
+        if (keep_generic and _generic(n))
+        or (not _generic(n) and not any(_matches(x, n.upper()) for x in excludes))
     ]
+
+
+def _exclude_masks(statement: str) -> list[list[str]]:
+    """The statement's ``EXCLUDE`` masks (from :func:`_mask`)."""
+    return [_mask(n) for n in _filter_names(statement, _RE_EXCLUDE) or ()]
 
 
 def _generic(name: str) -> bool:

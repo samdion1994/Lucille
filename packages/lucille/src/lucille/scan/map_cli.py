@@ -100,6 +100,28 @@ def _scan_first(db: str, repo: str) -> str | None:
     return None
 
 
+def _checkout_of(path: Path) -> Path | None:
+    """The checkout a database in its ``.lucille`` folder belongs to."""
+    resolved = path.resolve()
+    if resolved.parent.name != ".lucille":
+        return None
+    return resolved.parent.parent
+
+
+def _holds_scanned_files(path: Path, folder: Path) -> bool:
+    """Whether *folder* is a copy of the checkout the database at *path*
+    scanned, not a folder the database was only put in: most of the files
+    it read (a sample of up to 50) are in *folder*. Content is not
+    compared: a copy is usually copied to be edited."""
+    try:
+        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as con:
+            rows = con.execute("SELECT path FROM files LIMIT 50").fetchall()
+    except sqlite3.Error:
+        return False
+    found = sum((folder / str(row[0])).is_file() for row in rows)
+    return bool(rows) and 2 * found > len(rows)
+
+
 def _scanned_root(path: Path) -> Path | None:
     """The repository the database at *path* was last scanned from, when it
     is still a directory."""
@@ -210,23 +232,47 @@ def _up_to_date(path: Path, root: Path) -> bool:
         return False
 
 
-def _refresh(path: Path) -> None:
+def _refresh(path: Path) -> str | None:
     """Bring the default database up to date with its repository: an
     incremental scan, which reads only the files that changed. A database
     that cannot be refreshed is read as it is, with a warning: an answer
-    from before an edit must not pass for a current one unnoticed."""
+    from before an edit must not pass for a current one unnoticed. A copy
+    of another checkout's database that cannot be scanned again is not
+    read: why is returned."""
     from lucille.scan.runner import scan_repository
 
     root = _scanned_root(path)
+    owner = _checkout_of(path)
+    if (
+        owner is not None
+        and (root is None or root.resolve() != owner)
+        and _holds_scanned_files(path, owner)
+    ):
+        # a checkout copied with its .lucille folder: the database still
+        # names the original, whose files are not this checkout's
+        print(
+            f"note: {path} was scanned from {root or 'another folder'}, not "
+            f"{owner}: scanning {owner} into it again",
+            file=sys.stderr,
+        )
+        try:
+            scan_repository(owner, path, store_results=True)
+        except (OSError, sqlite3.Error) as exc:
+            # read as it is, it would answer for the original checkout
+            return (
+                f"{path} holds the scan of {root or 'another folder'}, and "
+                f"{owner} could not be scanned into it ({exc})"
+            )
+        return None
     if root is None:
         print(
             f"warning: {path} could not be brought up to date (the repository "
             "it was scanned from is not there); it is read as it is",
             file=sys.stderr,
         )
-        return
+        return None
     if _up_to_date(path, root):
-        return
+        return None
     try:
         scan_repository(root, path, incremental=True, store_results=True)
     except (OSError, sqlite3.Error) as exc:
@@ -235,6 +281,7 @@ def _refresh(path: Path) -> None:
             "read as it is",
             file=sys.stderr,
         )
+    return None
 
 
 def _open(db: str | None, repo: str) -> ScanGraph | str:
@@ -249,7 +296,9 @@ def _open(db: str | None, repo: str) -> ScanGraph | str:
         if problem is not None:
             return problem
     elif not named:
-        _refresh(path)
+        refused = _refresh(path)
+        if refused is not None:
+            return refused
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         try:

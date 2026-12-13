@@ -1,0 +1,4 @@
+[cobol]
+version = 1
+[cobol.project]
+copybook_path = ["cpy"]

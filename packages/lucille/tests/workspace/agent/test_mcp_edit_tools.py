@@ -143,6 +143,36 @@ class TestUnusedCode:
         assert answer["summary"]["jcl_files"] == 1
         assert answer["uncalled_programs"] == []
 
+    def test_a_program_a_csd_transaction_starts_is_not_uncalled(
+        self, repo: Path
+    ) -> None:
+        # bug hunt 1212: CSD-started CardDemo programs were listed as uncalled
+        (repo / "csd").mkdir()
+        (repo / "csd" / "APP.csd").write_text(
+            " DEFINE TRANSACTION(TR01) GROUP(APP) PROGRAM(PROG1)\n"
+        )
+        answer = _tools(repo, repo / "copybooks").unused_code()["answer"]
+        assert answer["uncalled_programs"] == []
+        assert answer["started_by_transaction"][0]["transactions"] == ["TR01"]
+        assert answer["summary"]["uncalled_programs"] == 0
+
+    def test_a_csd_program_names_the_source_member_and_warnings_show(
+        self, repo: Path
+    ) -> None:
+        # CodeRabbit on PR 152: PROGRAM(member) of a PROGRAM-ID that differs,
+        # and a deck the parser reads only in part
+        (repo / "src" / "PROG1.cbl").rename(repo / "src" / "LOADMOD.cbl")
+        (repo / "csd").mkdir()
+        (repo / "csd" / "APP.csd").write_text(
+            " DEFINE TRANSACTION(TR01) GROUP(APP) PROGRAM(LOADMOD)\n"
+            " ALTER TRANSACTION(TR09) GROUP(APP) PROGRAM(OTHER)\n"
+        )
+        result = _tools(repo, repo / "copybooks").unused_code()
+        answer = result["answer"]
+        assert answer["uncalled_programs"] == []
+        assert answer["started_by_transaction"][0]["transactions"] == ["TR01"]
+        assert any("APP.csd" in c["detail"] for c in result["caveats"])
+
     def test_a_path_that_is_no_folder(self, repo: Path) -> None:
         with pytest.raises(ToolError, match="not a folder"):
             _tools(repo).unused_code("src/PROG1.cbl")

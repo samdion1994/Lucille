@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from lucille.mock.runtime.vsam_store import ebcdic_order
+
 #: Status codes (two characters, as the PCB mask holds them).
 OK = "  "
 GA = "GA"  # an unqualified GN moved up to a higher level
@@ -194,6 +196,12 @@ def _compare(left: bytes, right: bytes, kind: str) -> int:
         a, b = _number(left, kind), _number(right, kind)
         if a is not None and b is not None:
             return (a > b) - (a < b)
+    if kind == "C":
+        # IMS compares character fields in EBCDIC: letters before digits;
+        # two values that sort alike (text ``A`` and a loaded ``\xC1``)
+        # stay two values, told apart by their raw bytes.
+        lkey, rkey = (ebcdic_order(left), left), (ebcdic_order(right), right)
+        return (lkey > rkey) - (lkey < rkey)
     return (left > right) - (left < right)
 
 
@@ -294,12 +302,26 @@ class DliDatabase:
             other_key = self.key_of(other)
             if other_key == key and key_spec[2]:
                 return False
-            if other_key > key:
+            if self._key_order(segment.type, other_key) > self._key_order(
+                segment.type, key
+            ):
                 at = index
                 break
         segment.parent = parent
         siblings.insert(at, segment)
         return True
+
+    def _key_order(self, segment_type: str, key: bytes) -> bytes:
+        """Where *key* sorts: a character key in EBCDIC order, a binary or
+        packed one (``TYPE=X``, ``H``, ``F``, ``P``) by its bytes."""
+        seg = self.types[segment_type]
+        if seg.key is None:
+            return key
+        offset, length, _ = seg.key
+        kind = next(
+            (k for o, n, k in seg.fields.values() if (o, n) == (offset, length)), "C"
+        )
+        return ebcdic_order(key) if kind == "C" else key
 
     def remove(self, segment: DliSegment) -> None:
         self._siblings(segment.parent).remove(segment)
@@ -640,7 +662,11 @@ class DliPcb:
                 None,
             )
         if found is None:
-            return DliCall(GB if base == "GN" else GE)
+            if base == "GN":
+                return DliCall(GB)
+            if base == "GU" and len(ssas) > 1:
+                self._satisfied_levels(function, ssas)
+            return DliCall(GE)
         status = OK
         if base != "GU" and not ssas:
             status = self._move_status(found)
@@ -648,6 +674,26 @@ class DliPcb:
         if function.startswith("GH"):
             self.held = found
         return DliCall(status, bytes(found.data))
+
+    def _satisfied_levels(self, function: str, ssas: Sequence[Ssa]) -> None:
+        """After a get call ends GE: the mask names the lowest level the
+        SSAs did satisfy (its level, segment name and concatenated key),
+        or level 00 and blanks when not even the first one was."""
+        self.level, self.segment_name, self.key_feedback = 0, "", b""
+        for depth in range(len(ssas) - 1, 0, -1):
+            candidates = self._candidates(function)
+            if candidates is None:
+                return
+            prefix = ssas[:depth]
+            if any("L" in s.codes for s in prefix):
+                found = self._last_path(list(candidates), prefix)
+            else:
+                found = next((n for n in candidates if self._matches(n, prefix)), None)
+            if found is not None:
+                self.level = self.database.types[found.type].level
+                self.segment_name = found.type
+                self.key_feedback = self.database.concatenated_key(found)
+                return
 
     def _may_read(self, segment: str) -> bool:
         return any(option in self.options(segment) for option in _READ_OPTIONS)

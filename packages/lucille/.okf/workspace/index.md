@@ -532,3 +532,17 @@ purpose skips commented-out JCL statements. The testdata mask tests expect disti
 CodeRabbit on PR 142 (2026-12-09): `LUCILLE_COPYBOOK_ORDER=nearest` (found copybook folders) is set for one command only and taken away after it (`_copybook_order`; a value set before is kept). ask passes the copybook folders to the record-layout and byte-offset plans. A commented-out JCL statement needs operand syntax after its keyword (`//*OUTPUT CUSTOMER INVOICES` stays a purpose). The 3270 preview bounds LENGTH, OCCURS and the pieces drawn by the screen size. `okf_staleness_check --mode=diff REF` fails (exit 2) when git cannot resolve REF.
 
 CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x4 cells per field, whatever the map size says.
+
+2026-12-12 (bug hunt 1212): `lu testdata`: notes and digit lines name a dataset by the flat file it is loaded from, as the files table does; the FTP block gives each KSDS no job loads a flat dataset of its own (`<dataset>.FLAT`).
+
+2026-12-12 (bug hunt 1212): `change-scope` reads only a typed `--proc-path` as "goes with --to" (`questions._typed_proc_path`); a `proc_path` in `lucille.toml` no longer makes `lu cobol analyze change-scope FIELD` and `lu ask` fail.
+
+2026-12-12 (bug hunt 1212, ask and docs): `lu ask` routes "what does job X do" to the job's exploded steps, "what programs are dead / unreachable" to `lu metrics --unreachable`, "which transactions reach P" to `lu metrics P` (its reached-by line), and a bare dataset qualifier with a data verb ("which programs read ACCTDATA") to `dataset-users` for the job/CSD datasets holding it (at most three; past three, the VSAM clusters among them; SQL table names stay ambiguous). `_scan_db_pin` is the shared "which database, with which --db" step. `lu docs FOLDER` takes the checkout like `lu scan .`: its database and pages go under FOLDER/.lucille.
+
+2026-12-13: the `check edits` callee-name test moved to `tests/cobol/unit/test_bug_hunt_1212.py` (tests import other subpackages through public modules only).
+
+2026-12-13 (PR 152 review): `lu ask` takes "what does X do" as a job only when it says job or no program is named X; a bare-qualifier dataset question resolves `&SYM.` from the checkout's PROC defaults and SET statements (`Checkout.symbols`, `_resolved`). `lu docs FOLDER` finds the folder's database through `workdir.default_db` (an old top-level one is moved in). `lu testdata`'s FTP block never gives two uploads one target (`_flat_target`).
+
+2026-12-13 (PR 152 review, third round): `lu ask`: `Checkout.proc_defaults` keeps PROC defaults apart from SET and EXEC overrides (`//S EXEC MYPROC,HLQ=PROD`); `symbol_values()` takes a PROC default only where no job sets the symbol. `lu docs FOLDER --db X` no longer moves the folder's old database.
+
+2026-12-13 (PR 152 review, fourth round): `lu docs FOLDER` refuses a default output that resolves outside the folder (a linked `.lucille/docs`); an explicit `--out` is followed. The ask hook keeps a dataset whose qualifier word is in the question (`_QUALIFIER_WORD`).

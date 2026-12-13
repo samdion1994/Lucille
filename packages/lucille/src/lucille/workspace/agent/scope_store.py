@@ -554,7 +554,8 @@ class ScopeDatabase:
                     row.paragraph,
                     row.section,
                     row.text,
-                    json.dumps(row.operands),
+                    # sorted: two scans of the same code store the same bytes
+                    json.dumps(row.operands, sort_keys=True),
                 ),
             ).lastrowid
             con.executemany(
@@ -562,7 +563,7 @@ class ScopeDatabase:
                 " VALUES (?, ?, ?, ?)",
                 [
                     (statement, name, name.rsplit(".", 1)[-1], " ".join(roles))
-                    for name, roles in row.operands.items()
+                    for name, roles in sorted(row.operands.items())
                 ],
             )
 

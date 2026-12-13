@@ -1518,7 +1518,9 @@ def _fixed_families(
 ) -> list[PlannedScenario]:
     scenarios: list[PlannedScenario] = []
 
-    empty_input = _empty_input_scenario(boundary_report)
+    empty_input = _empty_input_scenario(
+        boundary_report, constraint_report.statement_sites
+    )
     if empty_input is not None:
         scenarios.append(empty_input)
 
@@ -1640,7 +1642,17 @@ def _is_zero(value: str | None) -> bool:
         return False
 
 
-def _empty_input_scenario(boundary_report: BoundaryReport) -> PlannedScenario | None:
+def _one_row(
+    boundary: Boundary, statement_sites: dict[int, StatementSite] | None
+) -> bool:
+    site = (statement_sites or {}).get(boundary.ref.line) if boundary.ref.line else None
+    return site is not None and site.always_one_row
+
+
+def _empty_input_scenario(
+    boundary_report: BoundaryReport,
+    statement_sites: dict[int, StatementSite] | None = None,
+) -> PlannedScenario | None:
     sequence_constraints = []
     status_overrides = {}
     for boundary in boundary_report.boundaries:
@@ -1652,7 +1664,9 @@ def _empty_input_scenario(boundary_report: BoundaryReport) -> PlannedScenario | 
                     boundary=boundary.ref, length=0, origin="empty-input-family"
                 )
             )
-        elif boundary.ref.category == "SQL":
+        elif boundary.ref.category == "SQL" and not _one_row(boundary, statement_sites):
+            # An aggregate with no GROUP BY answers one row (SQLCODE 0)
+            # even on an empty table: Db2 never gives it +100.
             status_overrides[f"{boundary.ref.category}:{boundary.ref.key}"] = "100"
 
     if not sequence_constraints and not status_overrides:

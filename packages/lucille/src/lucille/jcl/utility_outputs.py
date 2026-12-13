@@ -73,9 +73,11 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     """DD name -> what writes it, for the DDs the utility *step* runs writes
     by its own rules: a sort's ``SORTOUT``, ``SORTOFnn`` and ``OUTFIL
     FNAMES=`` DDs, IEBGENER's and IEBUPDTE's ``SYSUT2``, IEBCOPY's
-    ``OUTDD=``, ICETOOL's and SYNCTOOL's ``TO()``, ADRDSSU's
+    ``OUTDD=`` (``SYSUT2`` with no control statements), a DB2 ``UNLOAD``'s
+    ``SYSREC`` / ``PUNCHDDN``, ICETOOL's and SYNCTOOL's ``TO()``, ADRDSSU's
     ``OUTDDNAME()``, the binder's SYSLMOD, a compiler's SYSLIN / SYSPUNCH,
     the DD an IDCAMS ``REPRO OUTFILE(dd)`` names. Empty for a program that is none of these."""
+    from .program_profiles.command_uses import command_dataset_uses
     from .program_profiles.idcams import idcams_command_uses
     from .program_profiles.sort import sort_output_ddnames
 
@@ -92,7 +94,13 @@ def utility_output_dds(step: Any) -> dict[str, str]:
         return {n: program for n in names if n in ("SYSLIN", "SYSPUNCH")}
     if program == "IEBCOPY":
         outputs = _named_dds(step, "SYSIN", (_IEBCOPY_OUT,))
+        if not outputs and _sysin_known(step) and not _has_statements(step, "SYSIN"):
+            # no control statements: IEBCOPY copies SYSUT1 to SYSUT2
+            outputs = {"SYSUT2"}
         return {n: program for n in names if n and n in outputs}
+    if program == "DSNUTILB":
+        unloads = _db2_unload_outputs(step)
+        return {n: f"DSNUTILB {unloads[n]}" for n in names if n in unloads}
     if program in TOOL_PROGRAMS:
         outputs = _named_dds(step, "TOOLIN", (_TOOL_TO,)) | _tool_using_outputs(step)
         return {n: program for n in names if n and n in outputs}
@@ -105,7 +113,65 @@ def utility_output_dds(step: Any) -> dict[str, str]:
             for role, _, dd, command in idcams_command_uses(step)
             if role == "write" and dd.upper() != "SYSIN"
         }
-    return {}
+    # TSO OCOPY OUTDD(dd), FTP GET ... //DD:dd
+    return {
+        dd.upper(): command
+        for role, _, dd, command in command_dataset_uses(step)
+        if role == "write" and dd.upper() != "SYSIN"
+    }
+
+
+#: A DB2 utility that unloads rows into its UNLDDN (SYSREC) and PUNCHDDN
+#: (SYSPUNCH) datasets.
+#: A statement may carry a label first (``UTIL1 UNLOAD TABLESPACE ...``).
+_DB2_UNLOAD = re.compile(r"^\s*(?:[A-Z@#$][\w@#$]*\s+)?(UNLOAD|REORG)\b", re.I | re.M)
+#: ``UNLDDN(DD)`` or ``UNLDDN DD``: Db2 takes the operand with or without
+#: parentheses.
+_DB2_UNLDDN = re.compile(r"\bUNLDDN\s*(?:\(\s*)?([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
+_DB2_PUNCHDDN = re.compile(r"\bPUNCHDDN\s*(?:\(\s*)?([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
+
+
+def _sysin_known(step: Any) -> bool:
+    """False when *step*'s SYSIN names a member whose text was not found:
+    its statements are unknown, not absent."""
+    from .program_profiles.base import _concatenation
+
+    dd = step.get_dd("SYSIN")
+    if dd is None or getattr(dd, "is_dummy", False):
+        return True
+    # in-stream (DD *) parts are known, empty or not; a member is known once
+    # its text is attached, even an empty member ("" is not None)
+    return all(
+        getattr(part, "is_dummy", False)
+        or not getattr(part, "dataset_name", None)
+        or part.inline_data is not None
+        for part in _concatenation(step, "SYSIN")
+    )
+
+
+def _has_statements(step: Any, dd: str) -> bool:
+    """True when *step*'s *dd* holds a control statement (not only
+    comments and blank lines)."""
+    from .program_profiles.base import _concatenated_inline_data
+
+    text = _blank_literals_and_comments(_concatenated_inline_data(step, dd) or "")
+    return any(line.strip() for line in text.splitlines())
+
+
+def _db2_unload_outputs(step: Any) -> dict[str, str]:
+    """DD name -> utility of the datasets a DSNUTILB ``UNLOAD`` or ``REORG``
+    writes: its ``UNLDDN`` (``SYSREC`` by default) and ``PUNCHDDN``
+    (``SYSPUNCH``)."""
+    from .program_profiles.base import _concatenated_inline_data
+
+    text = _blank_literals_and_comments(_concatenated_inline_data(step, "SYSIN") or "")
+    verbs = {m.group(1).upper() for m in _DB2_UNLOAD.finditer(text)}
+    if not verbs:
+        return {}
+    verb = "UNLOAD" if "UNLOAD" in verbs else "REORG"
+    unload = [m.group(1).upper() for m in _DB2_UNLDDN.finditer(text)] or ["SYSREC"]
+    punch = [m.group(1).upper() for m in _DB2_PUNCHDDN.finditer(text)] or ["SYSPUNCH"]
+    return dict.fromkeys([*unload, *punch], verb)
 
 
 #: DFSORT control statement operations, so one coded in column 1 reads as

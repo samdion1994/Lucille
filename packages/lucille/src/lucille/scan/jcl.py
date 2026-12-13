@@ -71,6 +71,8 @@ _DSN_SHAPE = re.compile(r"([^()]+)(\([^()]*\))?")
 
 
 _KEEP_SYMBOLS = jcl_api.KeepSymbolProvider()
+#: The prefix of a control member name in :attr:`JclExtract.reads`.
+CONTROL_READ = "ctl:"
 
 
 @dataclass
@@ -573,7 +575,13 @@ def _joblib_rows(job: jcl_api.Job, name: str) -> list[Connection]:
     return dataset_connections(holder, name, "job", None, {"job_level": True})
 
 
-def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> JclExtract:
+def extract_job(
+    text: str,
+    rel: str,
+    stem: str,
+    procs: Mapping[str, str],
+    controls: Mapping[str, str] | None = None,
+) -> JclExtract:
     """Parse the job in *text* and list its connections. *procs* maps the
     scanned PROC members' names to their text.
 
@@ -582,14 +590,14 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     whole member; the member is known by every job name and its stem."""
     parts = jcl_api.split_deck(text)
     if len(parts) <= 1:
-        out = _extract_one_job(text, rel, stem, procs)
+        out = _extract_one_job(text, rel, stem, procs, controls=controls)
         _add_submitted(out, text, rel, stem, procs)
         return out
     preamble = _deck_preamble(text)
     found: JclExtract | None = None
     warnings: list[str] = []
     for offset, chunk in parts:
-        one = _extract_one_job(chunk, rel, stem, procs, preamble)
+        one = _extract_one_job(chunk, rel, stem, procs, preamble, controls)
         _add_submitted(one, chunk, rel, stem, procs)
         if one.warning:
             warnings.append(one.warning)
@@ -691,6 +699,7 @@ def _extract_one_job(
     stem: str,
     procs: Mapping[str, str],
     preamble: Sequence[jcl_api.Procedure] = (),
+    controls: Mapping[str, str] | None = None,
 ) -> JclExtract:
     job, skipped = _parse(text)
     own = {p.name.upper() for p in job.procedures if p.name}
@@ -705,6 +714,7 @@ def _extract_one_job(
     inline = {p.name.upper() for p in job.procedures if p.name}
     loader = _ScanLoader(job.procedures, procs)
     expanded, exploded_job, failure = _explode(job, loader)
+    looked = _attach_controls(job, exploded_job, controls or {})
     out.warning = failure or _skipped_warning(skipped)
     calls: dict[str, tuple[str, int | None]] = {}
     out.connections.extend(_joblib_rows(job, name))
@@ -733,7 +743,8 @@ def _extract_one_job(
     out.connections.extend(heuristic_file_rows(job.steps, name, "job"))
     steps = jcl_api.iter_execution_steps(job.steps)
     _instream_csd(steps, name, split_source_lines(text), out)
-    out.reads = loader.reads()
+    out.connections.extend(_member_submissions(exploded_job or job, name))
+    out.reads = [*loader.reads(), *(CONTROL_READ + n for n in looked)]
     for member in job.includes:
         out.connections.append(
             Connection(
@@ -748,6 +759,39 @@ def _extract_one_job(
             )
         )
     return out
+
+
+def _member_submissions(job: jcl_api.Job, name: str) -> list[Connection]:
+    """An ``executes`` of a job for each library member the job copies to
+    the internal reader (``SYSUT1 DD DSN=PROD.JCL(CHILD)``, ``SYSUT2 DD
+    SYSOUT=(A,INTRDR)``), as a REXX ``SUBMIT`` gives."""
+    return [
+        Connection(
+            name,
+            "job",
+            EXECUTES,
+            member,
+            "job",
+            0.7,
+            None,
+            {"submitted": member, "via": "INTRDR"},
+        )
+        for member in jcl_api.submitted_members(job)
+    ]
+
+
+def _attach_controls(
+    job: jcl_api.Job, exploded: jcl_api.Job | None, controls: Mapping[str, str]
+) -> list[str]:
+    """Give the control DDs naming a library member (``SYSIN DD
+    DSN=CTL(SORTC)``) the member's text, on the job and its expansion;
+    the member names looked up."""
+    looked = jcl_api.attach_control_members(job, controls.get)
+    if exploded is not None:
+        for name in jcl_api.attach_control_members(exploded, controls.get):
+            if name not in looked:
+                looked.append(name)
+    return sorted(looked)
 
 
 def _data_start(lines: Sequence[str], dd_line: int) -> int:
@@ -772,15 +816,38 @@ def _instream_csd(
             if (dd.name or "").upper() != "SYSIN" or not dd.inline_data:
                 continue
             found = defs.extract_definitions(dd.inline_data, "csd", name)
+            # a control member's cards (SYSIN DD DSN=LIB(CSDDEFS)) are not
+            # lines of this file: each row points at the DD that names it
+            member = bool(dd.dataset_name)
             offset = _data_start(lines, dd.line_number or 0) - 1
             for conn in found.connections:
-                if conn.line is not None:
+                if member:
+                    conn.line = dd.line_number or conn.line
+                elif conn.line is not None:
                     conn.line += offset
                 conn.detail["step"] = step.name
                 out.connections.append(conn)
             for kind, names in found.defines.items():
                 known = out.defines.setdefault(kind, [])
                 known.extend(n for n in names if n not in known)
+
+
+def _mark_symbol_defaults(step: Any, rows: list[Connection]) -> None:
+    """Mark the dataset rows of a DD whose name a symbol made (``&HLQ..X``
+    at the PROC's default): a job that runs the PROC usually overrides it,
+    so the scan drops them when one does (``runner._drop_proc_defaults``)."""
+    made = {
+        str(dd.name or "").upper()
+        for dd in getattr(step, "dd_statements", None) or ()
+        if "&" in str(getattr(dd, "coded_dataset_name", "") or "")
+    }
+    if not made:
+        return
+    for row in rows:
+        if row.type in (CREATES_DATASET, DEPENDS_ON_DATASET) and (
+            str(row.detail.get("ddname") or "").upper() in made
+        ):
+            row.detail["symbol_default"] = True
 
 
 def _proc_step_rows(
@@ -812,6 +879,7 @@ def _proc_step_rows(
         expanded=nested,
         earlier=earlier,
     )
+    _mark_symbol_defaults(step, rows)
     program = symbol_text((step.program or "").upper())
     coded_program = (
         symbol_text((coded.program or "").upper()) if coded is not None else ""

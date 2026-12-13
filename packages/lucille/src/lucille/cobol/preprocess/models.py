@@ -281,6 +281,16 @@ class CopybookSearchPath:
             ".COPY",
             ".dcl",
             ".DCL",
+            # What `lu mock` stages and the scan files as copybooks too
+            # (bug hunt 1212): an `.inc` DCLGEN was "resolved" in the scan
+            # and "not found" here. Not `.txt`: the agent tools serve a
+            # copybook folder outside the checkout by these suffixes only.
+            ".inc",
+            ".INC",
+            ".cblcpy",
+            ".CBLCPY",
+            ".dclgen",
+            ".DCLGEN",
             "",
         ]
     )

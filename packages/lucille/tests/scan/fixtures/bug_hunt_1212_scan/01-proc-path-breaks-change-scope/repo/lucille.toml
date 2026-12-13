@@ -1,0 +1,5 @@
+[cobol]
+version = 1
+[cobol.project]
+proc_path = ["../shared/procs"]
+abend_programs = ["SITEABND"]

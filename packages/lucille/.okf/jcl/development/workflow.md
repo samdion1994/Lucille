@@ -203,3 +203,17 @@ CodeRabbit round 3 on PR 142 (2026-12-10): tests/jcl/unit/test_bug_hunt_1209b_re
 CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the failure-only generation cleanup case.
 
 2026-12-10 (bug hunt 1210): `tests/jcl/unit/test_bug_hunt_1210_jcl.py` covers 21 real bugs fixed across parsing, continuation, INCLUDE/JCLLIB pre-scan, explosion, JOBLIB/in-stream SET scoping, condition parsing, file-type detection, backward references, GDG lifecycle, RC feasibility, SQL detection, lint suppressions, validation, and parameter AST validation.
+
+2026-12-12 (bug hunt 1212): regression tests in `tests/scan/test_bug_hunt_1212_jcl.py` (fixtures `tests/scan/fixtures/bug_hunt_1212_jcl/`, the hunt's repros); `test_condition_parser_*` now expect `ABENDCC` to parse, the IDCAMS summary to count REPRO/ALTER writes, a kept symbol at the end of a name to have no period, and IKJEFT01 notes to list TSO DELETE.
+
+2026-12-12 (bug hunt 1212): `tests/jcl/test_bug_hunt_1212.py` holds the ABENDCC condition tests that read `lucille.jcl.condition_parser`; the scan side of the hunt is `tests/scan/test_bug_hunt_1212_jcl.py`.
+
+2026-12-13: `tests/jcl/test_bug_hunt_1212.py` holds the PR 152 review regressions (command uses, UNCATLG, utility outputs, INTRDR parents, control members by folder).
+
+2026-12-13: `tests/jcl/test_bug_hunt_1212.py` also covers a RESTORE with a generic INCLUDE and an EXCLUDE.
+
+2026-12-13 (PR 152 review): `tests/jcl/test_bug_hunt_1212.py` checks a RESTORE exclusion through `load_job_stream(...).lineage()` (PROD.WORK written, PROD.KEEP not).
+
+2026-12-13 (PR 152 review, third round): `tests/jcl/test_bug_hunt_1212.py` adds EXCLUDE vs generic INCLUDE, RENAMEU with excludes, a backtracking guard, quoted shell separators, DUMMY/unread STDPARM, empty SYSIN member, generation-keyed and command-only internal steps.
+
+2026-12-13 (PR 152 review, fourth round): `test_bug_hunt_1212` covers a ctl folder linked outside the checkout.

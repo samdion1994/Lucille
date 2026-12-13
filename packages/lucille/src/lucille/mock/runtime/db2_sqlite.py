@@ -16,6 +16,7 @@ while keeping the rest of the program on real SQLite.
 from __future__ import annotations
 
 import csv
+import dataclasses
 import datetime as _dt
 import json
 import math
@@ -50,8 +51,11 @@ SQLCODE_OK = 0
 SQLCODE_NOT_FOUND = 100
 SQLCODE_NO_SUCH_TABLE = -204
 SQLCODE_NO_SUCH_COLUMN = -206
+SQLCODE_DATETIME_INVALID = -181
+SQLCODE_HOST_VALUE_TOO_LARGE = -302
 SQLCODE_OUT_OF_RANGE = -304
 SQLCODE_NULL_WITHOUT_INDICATOR = -305
+SQLCODE_STRING_TOO_LONG = -404
 SQLCODE_NUMERIC_RANGE = -406
 SQLCODE_NOT_NULL = -407
 SQLCODE_CURSOR_NOT_OPEN = -501
@@ -81,6 +85,9 @@ SQLSTATE_BY_SQLCODE: dict[int, str] = {
     SQLCODE_DUPLICATE_KEY: "23505",
     SQLCODE_CARDINALITY: "21000",
     SQLCODE_UNTRANSLATABLE: "58004",
+    SQLCODE_DATETIME_INVALID: "22007",
+    SQLCODE_HOST_VALUE_TOO_LARGE: "22001",
+    SQLCODE_STRING_TOO_LONG: "22001",
 }
 
 _SUPPORTED_VERBS = frozenset(
@@ -388,6 +395,9 @@ class SqlExecResult:
     message: str = ""
     #: SQLWARN1: "W" when a string was cut to fit its host variable.
     sqlwarn1: str = ""
+    #: The SQLSTATE when the SQLCODE alone does not tell it (-302 is 22001
+    #: for a string too long, 22003 for a number too big); "" otherwise.
+    sqlstate: str = ""
 
 
 #: A host variable's room, as the splice sends it: ``("N", whole digits,
@@ -645,12 +655,25 @@ def _collated_term(term: str) -> str:
     stripped = term.rstrip()
     if not stripped.strip() or re.search(r"\bCOLLATE\b", stripped, re.I):
         return term
-    if re.fullmatch(r"\s*\d+\s*(?:ASC|DESC)?\s*", stripped, re.I):
-        return term  # a column position
+    position = re.fullmatch(r"\s*\d+\s*((?:ASC|DESC)?)\s*", stripped, re.I)
+    if position:  # a column position
+        number = stripped[: len(stripped) - len(position.group(1))].rstrip()
+        return f"{number}{_db2_nulls(' ' + position.group(1) if position.group(1) else '')}{term[len(stripped) :]}"
     trailing = term[len(stripped) :]
     m = _DIRECTION_RE.search(stripped)
     body, direction = (stripped[: m.start()], m.group(0)) if m else (stripped, "")
-    return f"{body} COLLATE EBCDIC{direction}{trailing}"
+    return f"{body} COLLATE EBCDIC{_db2_nulls(direction)}{trailing}"
+
+
+def _db2_nulls(direction: str) -> str:
+    """*direction* with Db2's place for nulls: a null is higher than any
+    value, so last in ascending order and first in descending order (SQLite
+    puts them first in ascending order). One coded stays."""
+    if re.search(r"\bNULLS\b", direction, re.I):
+        return direction
+    if re.search(r"\bDESC\b", direction, re.I):
+        return f"{direction} NULLS FIRST"
+    return f"{direction or ' ASC'} NULLS LAST"
 
 
 def translate_db2_sql(
@@ -776,6 +799,11 @@ _DECIMAL_SHAPE_RE = re.compile(r"\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)")
 
 class UnsupportedDdl(ValueError):
     """The DDL holds something the SQLite emulation cannot keep exactly."""
+
+
+class SeedError(ValueError):
+    """A seed row the table refuses (a duplicate key, a null in a NOT NULL
+    column, a value beyond its column's limits)."""
 
 
 def _decimal_type(db2_type: str) -> str:
@@ -955,6 +983,104 @@ def _decimal_check(col: DdlColumn) -> str:
     )
 
 
+#: The CHECKs that hold a column to its Db2 type's limits (`_limit_check`).
+_LENGTH_CHECK_PREFIX = "__LU_LEN_"
+_INTEGER_CHECK_PREFIX = "__LU_INT_"
+_DATETIME_CHECK_PREFIX = "__LU_DT_"
+#: The range of each binary integer type.
+_INTEGER_RANGE = {
+    "SMALLINT": (-32768, 32767),
+    "INTEGER": (-2147483648, 2147483647),
+    "INT": (-2147483648, 2147483647),
+    "BIGINT": (-9223372036854775808, 9223372036854775807),
+}
+_LENGTH_RE = re.compile(r"\(\s*(\d+)\s*\)")
+#: The datetime column types and the function that checks a value.
+_DATETIME_CHECKS = {
+    "DATE": "__LU_VALID_DATE",
+    "TIME": "__LU_VALID_TIME",
+    "TIMESTAMP": "__LU_VALID_TIMESTAMP",
+}
+
+
+def _char_length(db2_type: str) -> tuple[str, int] | None:
+    """``(CHAR or VARCHAR, length)`` of a character column."""
+    words = db2_type.upper().split("(", 1)[0].split()
+    if not words:
+        return None
+    base = words[0]
+    if base in ("CHAR", "CHARACTER"):
+        varying = len(words) > 1 and words[1] == "VARYING"
+        kind = "VARCHAR" if varying else "CHAR"
+    elif base == "VARCHAR":
+        kind = "VARCHAR"
+    else:
+        return None
+    length = _LENGTH_RE.search(db2_type)
+    if length is None:
+        return (kind, 1) if kind == "CHAR" else None
+    return kind, int(length.group(1))
+
+
+def _limit_check(col: DdlColumn) -> str:
+    """The CHECKs holding *col* to its type's limits, as Db2 refuses a value
+    beyond them: a string longer than the column once its trailing blanks
+    are cut (-302 / -404), a binary integer out of range (-302 / -406), a
+    date, time or timestamp that is no valid one (-181)."""
+    name = col.name.upper()
+    base = col.data_type.upper().split("(", 1)[0].strip()
+    char = _char_length(col.data_type)
+    if char is not None:
+        return (
+            f' CONSTRAINT "{_LENGTH_CHECK_PREFIX}{name}"'
+            f" CHECK (TYPEOF(\"{name}\") <> 'text'"
+            f" OR LENGTH(RTRIM(\"{name}\", ' ')) <= {char[1]})"
+        )
+    if base in _INTEGER_RANGE:
+        low, high = _INTEGER_RANGE[base]
+        return (
+            f' CONSTRAINT "{_INTEGER_CHECK_PREFIX}{name}"'
+            f" CHECK (TYPEOF(\"{name}\") NOT IN ('integer', 'real')"
+            f' OR ("{name}" >= {low} AND "{name}" <= {high}))'
+        )
+    if base in _DATETIME_CHECKS:
+        return (
+            f' CONSTRAINT "{_DATETIME_CHECK_PREFIX}{name}"'
+            f' CHECK ("{name}" IS NULL OR {_DATETIME_CHECKS[base]}("{name}"))'
+        )
+    return ""
+
+
+def _char_triggers(table: DdlTable, sqlite_name: str, row_id: str | None) -> list[str]:
+    """Triggers that store a ``CHAR(n)`` value blank-padded to *n*, and a
+    character value cut to its column's length when only blanks are cut, as
+    Db2 keeps them: ``LENGTH(NAME)`` of a CHAR(10) is 10, ``NAME || '*'``
+    has the blanks, and a fixed-length LIKE pattern meets them."""
+    out: list[str] = []
+    for col in table.columns:
+        char = _char_length(col.data_type)
+        if char is None or row_id is None:
+            continue
+        kind, length = char
+        name = col.name.upper()
+        new = f'NEW."{name}"'
+        if kind == "CHAR":
+            fixed = f"SUBSTR({new} || '{' ' * length}', 1, {length})"
+            when = f"TYPEOF({new}) = 'text' AND LENGTH({new}) <> {length}"
+        else:
+            fixed = f"SUBSTR({new}, 1, {length})"
+            when = f"TYPEOF({new}) = 'text' AND LENGTH({new}) > {length}"
+        for event in ("INSERT", f'UPDATE OF "{name}"'):
+            trigger = f"__LU_CHAR.{sqlite_name}.{name}.{event.split()[0]}"
+            out.append(
+                f'CREATE TRIGGER IF NOT EXISTS "{trigger}" AFTER {event} '
+                f'ON "{sqlite_name}" WHEN {when} '
+                f'BEGIN UPDATE "{sqlite_name}" SET "{name}" = {fixed} '
+                f"WHERE {row_id} = NEW.{row_id}; END"
+            )
+    return out
+
+
 #: SQLite's names for a row's own id. A declared column of the same name
 #: hides one, so the triggers use the first the table leaves free.
 _ROW_ID_ALIASES = ("rowid", "_rowid_", "oid")
@@ -968,6 +1094,7 @@ def _decimal_triggers(table: DdlTable, sqlite_name: str) -> list[str]:
     out: list[str] = []
     declared = {col.name.upper() for col in table.columns}
     row_id = next((a for a in _ROW_ID_ALIASES if a.upper() not in declared), None)
+    out += _char_triggers(table, sqlite_name, row_id)
     for col in table.columns:
         shape = _decimal_shape(col.data_type)
         if shape is None:
@@ -1014,7 +1141,7 @@ def _build_create_table_sql(
         col_type = _sqlite_type(col.data_type)
         nullable = "" if col.nullable else " NOT NULL"
         default = _sqlite_default(col, col_type)
-        check = _decimal_check(col)
+        check = _decimal_check(col) + _limit_check(col)
         collate = " COLLATE EBCDIC" if _is_character(col.data_type) else ""
         defs.append(
             f'"{col.name.upper()}" {col_type}{collate}{nullable}{default}{check}'
@@ -1196,8 +1323,15 @@ class _OpenCursor:
     with_hold: bool = False
 
 
-def _map_sqlite_error(exc: sqlite3.Error, kind: str) -> int:
+def _map_sqlite_error(exc: sqlite3.Error, kind: str, bound: bool = False) -> int:
+    """The SQLCODE of a SQLite error; *bound* when the statement sent host
+    variables (a value too long or too big from one is -302, from the
+    statement's own text -404 / -406)."""
     msg = str(exc).lower()
+    if "check constraint failed" in msg:
+        limit = _limit_sqlcode(msg, bound)
+        if limit is not None:
+            return limit
     if "unique constraint failed" in msg or "primary key" in msg:
         return SQLCODE_DUPLICATE_KEY
     if "foreign key constraint failed" in msg:
@@ -1213,6 +1347,96 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str) -> int:
     if "no such column" in msg:
         return SQLCODE_NO_SUCH_COLUMN
     return SQLCODE_UNTRANSLATABLE
+
+
+def _limit_sqlcode(msg: str, bound: bool) -> int | None:
+    """The SQLCODE of a failed column-limit CHECK (`_limit_check`)."""
+    if _LENGTH_CHECK_PREFIX.lower() in msg:
+        return SQLCODE_HOST_VALUE_TOO_LARGE if bound else SQLCODE_STRING_TOO_LONG
+    if _INTEGER_CHECK_PREFIX.lower() in msg:
+        return SQLCODE_HOST_VALUE_TOO_LARGE if bound else SQLCODE_NUMERIC_RANGE
+    if _DATETIME_CHECK_PREFIX.lower() in msg:
+        return SQLCODE_DATETIME_INVALID
+    return None
+
+
+def _limit_sqlstate(message: str) -> str:
+    """22003 for a failed binary-integer limit CHECK (a number too big,
+    whose -302 would otherwise read as 22001, a string too long)."""
+    if _INTEGER_CHECK_PREFIX.lower() in message.lower():
+        return "22003"
+    return ""
+
+
+#: ``AVG(col)`` / ``AVG(DISTINCT t.col)`` over one column.
+_AVG_RE = re.compile(
+    r'\bAVG\s*\(\s*(DISTINCT\s+)?((?:"?[A-Z0-9_#@$]+"?\.)?"?[A-Z0-9_#@$]+"?)\s*\)',
+    re.IGNORECASE,
+)
+
+
+_QUOTED_TEXT = re.compile(r"('(?:[^']|'')*')")
+
+
+def _integer_averages(sql: str, columns: Mapping[str, Mapping[str, bool]]) -> str:
+    """*sql* with each ``AVG`` of a binary integer column cut to an integer,
+    as Db2 types it (the average of 7, 7 and 2 is 5, not 5.33). The column
+    is looked up in the tables the statement reads, through their aliases
+    (*columns*: table -> column -> is a binary integer); a bare name two of
+    them hold, or none, is left alone. A string literal (``'AVG(V)'``) is
+    left as it is."""
+    tables = _from_tables(_QUOTED_TEXT.sub("''", sql))
+
+    def _integer(column: str) -> bool:
+        qualifier, _, name = column.rpartition(".")
+        if qualifier:
+            table = tables.get(qualifier, qualifier)
+            return columns.get(table, {}).get(name, False)
+        found = [
+            columns[t][name] for t in set(tables.values()) if name in columns.get(t, {})
+        ]
+        return len(found) == 1 and found[0]
+
+    def _cut(match: re.Match[str]) -> str:
+        if not _integer(match.group(2).replace('"', "").upper()):
+            return match.group(0)
+        return f"CAST({match.group(0)} AS INTEGER)"
+
+    pieces = _QUOTED_TEXT.split(sql)
+    return "".join(
+        piece if index % 2 else _AVG_RE.sub(_cut, piece)
+        for index, piece in enumerate(pieces)
+    )
+
+
+#: A FROM list: up to the clause that ends it.
+_FROM_LIST = re.compile(
+    r"\bFROM\s+(.*?)(?=\bWHERE\b|\bGROUP\b|\bORDER\b|\bHAVING\b|\bUNION\b"
+    r"|\bFETCH\b|\bFOR\b|\bWITH\b|\bEXCEPT\b|\bINTERSECT\b|\bLIMIT\b|[();]|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_JOIN = re.compile(
+    r"\b(?:NATURAL\s+)?(?:(?:INNER|LEFT|RIGHT|FULL|CROSS)\s+)?(?:OUTER\s+)?JOIN\b",
+    re.IGNORECASE,
+)
+_ON = re.compile(r"\b(?:ON|USING)\b.*", re.IGNORECASE | re.DOTALL)
+
+
+def _from_tables(sql: str) -> dict[str, str]:
+    """Name or alias -> table, upper case, of the tables *sql*'s FROM lists
+    read (``FROM B1 A1`` maps both ``A1`` and ``B1`` to ``B1``)."""
+    found: dict[str, str] = {}
+    for listed in _FROM_LIST.finditer(sql):
+        for item in re.split(r",", _JOIN.sub(",", listed.group(1))):
+            words = [w for w in _ON.sub("", item).replace('"', "").split() if w]
+            if not words:
+                continue
+            table = words[0].upper().rpartition(".")[2]
+            found.setdefault(table, table)
+            alias = [w for w in words[1:] if w.upper() != "AS"]
+            if alias:
+                found[alias[0].upper()] = table
+    return found
 
 
 def _format_cell(value: Any) -> str:
@@ -1357,6 +1581,9 @@ class Db2SqliteEngine:
         #: Column names two tables declare with different shapes: DIGITS
         #: of the bare name takes neither.
         self._ambiguous_columns: set[str] = set()
+        #: Table (its full, short and SQLite names) -> column -> whether it
+        #: is SMALLINT / INTEGER / BIGINT: Db2's AVG of one is an integer.
+        self._integer_columns: dict[str, dict[str, bool]] = {}
         #: The host variables' shapes the statement running now was sent.
         self._shapes: dict[str, Shape] = {}
         self._in_txn = False
@@ -1434,6 +1661,13 @@ class Db2SqliteEngine:
         self._create_indexes(parsed.indexes)
         for table in parsed.tables:
             for col in table.columns:
+                integer = (
+                    col.data_type.upper().split("(", 1)[0].strip() in _INTEGER_RANGE
+                )
+                full = table.name.upper()
+                for name in {full, full.rpartition(".")[2], self.schema_map[full]}:
+                    kinds = self._integer_columns.setdefault(name.upper(), {})
+                    kinds[col.name.upper()] = integer
                 shape = _column_shape(col.data_type)
                 if shape is None:
                     continue
@@ -1468,18 +1702,37 @@ class Db2SqliteEngine:
 
     def seed_rows(self, table: str, rows: Sequence[Mapping[str, Any]]) -> int:
         """Insert seed rows into *table* (committed immediately)."""
+        shape: object = rows  # read from JSON: any shape may come
+        if not isinstance(shape, (list, tuple)):
+            raise SeedError(f"the seed of table {table.upper()} is no list of rows")
         if not rows:
             return 0
         target = self._resolve_table(table)
         count = 0
         for row in rows:
+            if not isinstance(row, Mapping):
+                raise SeedError(
+                    f"seed row {count + 1} of table {table.upper()} is no object "
+                    f"of column values (a {type(row).__name__})"
+                )
             cols = [str(k).upper() for k in row]
             col_sql = ", ".join(f'"{c}"' for c in cols)
             placeholders = ", ".join("?" for _ in cols)
-            self._conn.execute(
-                f'INSERT INTO "{target}" ({col_sql}) VALUES ({placeholders})',
-                list(row.values()),
-            )
+            try:
+                self._conn.execute(
+                    f'INSERT INTO "{target}" ({col_sql}) VALUES ({placeholders})',
+                    list(row.values()),
+                )
+            except (sqlite3.Error, OverflowError) as exc:
+                code = (
+                    _map_sqlite_error(exc, "INSERT", bound=True)
+                    if isinstance(exc, sqlite3.Error)
+                    else SQLCODE_NUMERIC_RANGE
+                )
+                raise SeedError(
+                    f"seed row {count + 1} of table {table.upper()} is refused "
+                    f"(SQLCODE {code}): {exc}"
+                ) from exc
             count += 1
         return count
 
@@ -1500,7 +1753,8 @@ class Db2SqliteEngine:
             raise ValueError("seed JSON must map table names to lists of row objects")
         counts: dict[str, int] = {}
         for table, rows in payload.items():
-            counts[str(table).upper()] = self.seed_rows(str(table), list(rows))
+            # the value as it is: seed_rows refuses null or an object
+            counts[str(table).upper()] = self.seed_rows(str(table), rows)
         return counts
 
     def dump_table(self, table: str) -> list[dict[str, Any]]:
@@ -1530,6 +1784,9 @@ class Db2SqliteEngine:
         if any(pat.match(cleaned) for pat in _DECLARATIVE_PATTERNS):
             return SqlExecResult(sqlcode=SQLCODE_OK)
         translated = translate_db2_sql(cleaned, self.schema_map)
+        if self._integer_columns and _AVG_RE.search(translated.sql):
+            sql = _integer_averages(translated.sql, self._integer_columns)
+            translated = dataclasses.replace(translated, sql=sql)
         return self._dispatch(translated, vars_map)
 
     def _dispatch(
@@ -1663,8 +1920,11 @@ class Db2SqliteEngine:
         except OverflowError as exc:
             return SqlExecResult(sqlcode=SQLCODE_NUMERIC_RANGE, message=str(exc))
         except sqlite3.Error as exc:
+            bound = bool(translated.in_vars)
             return SqlExecResult(
-                sqlcode=_map_sqlite_error(exc, translated.kind), message=str(exc)
+                sqlcode=_map_sqlite_error(exc, translated.kind, bound),
+                message=str(exc),
+                sqlstate=_limit_sqlstate(str(exc)),
             )
         affected = max(cur.rowcount, 0)
         # An INSERT ... SELECT that inserts nothing is "not found" too.
@@ -1716,7 +1976,8 @@ class Db2SqliteBrokerHandler:
         result = self.engine.execute_sql(sql_text, host_vars, shapes)
         fields: dict[str, str] = {
             "SQLCODE": str(result.sqlcode),
-            "SQLSTATE": SQLSTATE_BY_SQLCODE.get(
+            "SQLSTATE": result.sqlstate
+            or SQLSTATE_BY_SQLCODE.get(
                 result.sqlcode, "00000" if result.sqlcode >= 0 else "58004"
             ),
             "SQLERRD3": str(result.sqlerrd3),

@@ -1,0 +1,4 @@
+ DCL 1 PXREC,
+   2 A CHAR(10),
+   2 B FIXED DEC(5);
+ CALL FROMINC;

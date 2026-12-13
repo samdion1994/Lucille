@@ -1,0 +1,189 @@
+"""Regression tests for the 2026-12-12 floorplan / MCP / ask / docs / check
+bug hunt (the scan side is in ``tests/scan/test_bug_hunt_1212_scan.py``)."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from lucille.cli import main as lucille_main
+from lucille.scan.api import scan_repository
+from lucille.workspace.cli import ask as agent
+
+REPO = Path(__file__).resolve().parents[5]
+FIXTURES = Path(__file__).parents[2] / "scan" / "fixtures" / "bug_hunt_1212_scan"
+
+
+def _scanned(tmp_path: Path, name: str) -> Path:
+    root = tmp_path / name
+    shutil.copytree(FIXTURES / name, root)
+    scan_repository(root, root / ".lucille" / "lucille-connections.db", jobs=1)
+    return root
+
+
+def test_the_release_upload_names_its_repository() -> None:
+    # hunt #1: no checkout in the job, so gh stopped "not a git repository"
+    text = (REPO / ".github" / "workflows" / "binaries.yml").read_text()
+    assert "GH_REPO: ${{ github.repository }}" in text
+    assert '--repo "$GH_REPO"' in text
+
+
+def test_what_does_a_job_do_gets_its_steps(tmp_path: Path) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    checkout = agent.Checkout.scan(agent.discover_layout(str(root)))
+    planned = agent.plan("what does job JOBW do", checkout)
+    assert planned and planned[0][:3] == [agent.LU, "jcl", "analyze"]
+    assert "--explode" in planned[0]
+
+
+def test_dead_programs_and_reaching_transactions_read_the_scan(
+    tmp_path: Path,
+) -> None:
+    root = _scanned(tmp_path, "10-duplicate-names")
+    checkout = agent.Checkout.scan(agent.discover_layout(str(root)))
+    assert agent.plan("what programs are dead", checkout)[0][:3] == [
+        agent.LU,
+        "metrics",
+        "--unreachable",
+    ]
+    reached = agent.plan("which transactions reach LOWER", checkout)
+    assert reached[0][:3] == [agent.LU, "metrics", "LOWER"]
+
+
+def test_a_bare_qualifier_names_its_vsam_cluster() -> None:
+    known = {f"AWS.M2.CARDDEMO.ACCTDATA.{q}" for q in ("PS", "VBPS", "IMPORT", "X")}
+    known.add("AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS")
+    assert agent._qualifier_datasets("which programs read ACCTDATA", known) == [
+        "AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS"
+    ]
+    assert agent._qualifier_datasets(
+        "which programs read ACCTDATA", {"A.ACCTDATA"}
+    ) == ["A.ACCTDATA"]
+
+
+def test_docs_takes_the_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    monkeypatch.chdir(tmp_path)
+    assert lucille_main(["docs", str(root)]) == 0
+    assert (root / ".lucille" / "docs" / "index.md").is_file()
+
+
+# -- CodeRabbit review of the fixes --------------------------------------------
+
+
+def test_what_does_program_x_do_stays_with_the_program(tmp_path: Path) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    shutil.copy(root / "cbl" / "WRT.cbl", root / "cbl" / "JOBW.cbl")
+    checkout = agent.Checkout.scan(agent.discover_layout(str(root)))
+    planned = agent.plan("what does program JOBW do", checkout)
+    assert planned and planned[0][:3] != [agent.LU, "jcl", "analyze"]
+    planned = agent.plan("what does job JOBW do", checkout)
+    assert planned[0][:3] == [agent.LU, "jcl", "analyze"]
+
+
+def test_a_symbolic_dataset_name_is_resolved_from_its_default() -> None:
+    assert (
+        agent._resolved("&HLQ..ACCTDATA.VSAM.KSDS", {"HLQ": {"APP"}})
+        == "APP.ACCTDATA.VSAM.KSDS"
+    )
+    assert agent._resolved("&HLQ..X", {"HLQ": {"A", "B"}}) == "&HLQ..X"
+    checkout = agent.Checkout(agent.discover_layout("."))
+    checkout._note_datasets("//MYPROC PROC HLQ=APP,SPACE='X'")
+    assert checkout.symbol_values()["HLQ"] == {"APP"}
+
+
+def test_an_exec_override_replaces_the_proc_default() -> None:
+    """``HLQ=TEST`` in the PROC, ``HLQ=PROD`` where the job runs it: the
+    dataset is PROD.ACCTDATA (CodeRabbit on PR 152)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    checkout._note_datasets("//MYPROC PROC HLQ=TEST")
+    checkout._note_datasets("//S1 EXEC MYPROC,HLQ=PROD,COND.S1=(4,LT)")
+    assert checkout.symbol_values() == {"HLQ": {"PROD"}}
+    assert agent._resolved("&HLQ..ACCTDATA", checkout.symbol_values()) == (
+        "PROD.ACCTDATA"
+    )
+
+
+def test_docs_of_a_folder_reuses_its_old_top_level_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    old = root / "lucille-connections.db"
+    (root / ".lucille" / "lucille-connections.db").rename(old)
+    monkeypatch.chdir(tmp_path)
+    assert lucille_main(["docs", str(root)]) == 0
+    assert (root / ".lucille" / "lucille-connections.db").is_file()
+    assert not old.exists()
+
+
+def test_a_typed_proc_path_is_typed_even_when_the_config_names_it() -> None:
+    import argparse
+
+    from lucille.workspace.cli.questions import _typed_proc_path
+
+    args = argparse.Namespace(proc_path=["/lib/procs"], _provided_dests={"proc_path"})
+    assert _typed_proc_path(args) == ["/lib/procs"]
+    args = argparse.Namespace(proc_path=["/lib/procs"], _provided_dests=set())
+    assert _typed_proc_path(args) == []
+
+
+def test_flat_upload_targets_never_collide() -> None:
+    from lucille.workspace.testdata.cli import _ftp
+
+    files = [
+        {
+            "file": "MY.FOO.FLAT",
+            "dataset": "MY.FOO.FLAT",
+            "load_job": None,
+            "key": None,
+            "record_length": 80,
+        },
+        {
+            "file": "MY.FOO",
+            "dataset": "MY.FOO",
+            "load_job": None,
+            "key": [0, 4],
+            "record_length": 80,
+        },
+    ]
+    puts = [line.split()[2] for line in _ftp(files) if line.startswith("put ")]
+    assert len(set(puts)) == 2, puts
+
+
+def test_docs_with_an_explicit_db_leaves_the_folders_old_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    snapshot = tmp_path / "snapshot.db"
+    (root / ".lucille" / "lucille-connections.db").rename(snapshot)
+    old = root / "lucille-connections.db"
+    old.write_bytes(snapshot.read_bytes())
+    monkeypatch.chdir(tmp_path)
+    assert lucille_main(["docs", str(root), "--db", str(snapshot)]) == 0
+    assert old.is_file()  # not moved: the command reads snapshot.db
+    assert not (root / ".lucille" / "lucille-connections.db").exists()
+
+
+def test_the_hook_keeps_a_dataset_found_by_one_qualifier() -> None:
+    argv = ["dataset-users", "AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS"]
+    assert agent._spelled_as_source(argv, "which programs read ACCTDATA")
+    assert not agent._spelled_as_source(argv, "which programs read acctdata files")
+    assert not agent._spelled_as_source(
+        ["dataset-users", "WWW.APACHE.ORG"], "mail bob@example.org"
+    )
+
+
+def test_docs_refuses_a_default_output_linked_out_of_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (root / ".lucille" / "docs").symlink_to(outside, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    assert lucille_main(["docs", str(root)]) == 2
+    assert not list(outside.iterdir())
+    # an explicit --out is the user's choice and is followed
+    assert lucille_main(["docs", str(root), "--out", str(outside)]) == 0

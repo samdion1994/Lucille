@@ -370,7 +370,9 @@ _TSO_DELETE_ALTER = (
 class TestProfileSqlMatchesSqlDetectorIssue66:
     def test_tso_delete_alter_not_embedded_sql(self):
         job = parse_jcl(_TSO_DELETE_ALTER)
-        assert analyze_job(job)[0].notes == ["CALL(MYPGM)"]
+        notes = analyze_job(job)[0].notes
+        assert notes[0] == "CALL(MYPGM)"
+        assert all(n.startswith(("CALL", "TSO DELETE")) for n in notes)
         # No DSN command and no DB2 library: TSO batch running no DB2 work
         # is not reported at all, and no SQL statement is found.
         assert detect_sql_in_job(job) == []

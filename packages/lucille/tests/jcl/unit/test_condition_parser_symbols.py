@@ -65,7 +65,7 @@ class TestNoSilentTruncation:
     @pytest.mark.parametrize(
         "cond",
         [
-            "STEP1.ABENDCC = U0100",
+            "STEP1.ABENDCC = U0100 X",
             "RC GT &MAXRC",
             "STEP1.RC EQ 0 STEP2.RC EQ 0",
             "(RC = 0) RC = 4",

@@ -1,0 +1,5 @@
+R0       EQU   0
+R1       EQU   1
+FLD1     DS    CL8
+FLD2     DC    C'ABC'
+FLD3     DS    F

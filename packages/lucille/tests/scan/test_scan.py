@@ -547,7 +547,13 @@ def test_proc_member_uses_its_defaults(db: sqlite3.Connection) -> None:
     assert _one(rows, type="includes")["target_path"] == "proc/INNER.prc"
     nested = _one(rows, type="executes", target_name="INNERPG")
     assert nested["detail"]["via"] == "via_resolved_proc"
-    assert _one(rows, type="creates_dataset")["target_name"] == "PROD.DATA.OUTPUT"
+    # The one job running COBEXEC overrides OUTPUT (PROD.OVERRIDE.OUT): the
+    # default-made PROD.DATA.OUTPUT nothing writes is dropped (bug hunt 1212).
+    assert not [r for r in rows if r["type"] == "creates_dataset"]
+    found = scan_jcl.extract_proc(COBEXEC, "COBEXEC.proc", "COBEXEC", {})
+    made = [c for c in found.connections if c.type == "creates_dataset"]
+    assert [c.target_name for c in made] == ["PROD.DATA.OUTPUT"]
+    assert made[0].detail["symbol_default"] is True
 
 
 def _boom(*_args: object, **_kwargs: object) -> None:

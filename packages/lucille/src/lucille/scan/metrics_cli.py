@@ -101,11 +101,14 @@ def _min_value(text: str) -> int:
     return value
 
 
-def open_database(db: str | None, repo: str) -> sqlite3.Connection | str:
-    """A read-only connection to the database (the default one scanned or
-    brought up to date first), or why it cannot be read."""
+def open_database(
+    db: str | None, repo: str, default: Path | None = None
+) -> sqlite3.Connection | str:
+    """A read-only connection to the database (the default one, *default*
+    or the working folder's, scanned or brought up to date first), or why it
+    cannot be read."""
     named = db is not None
-    path = Path(db) if db else scan_cli.default_db()
+    path = Path(db) if db else (default or scan_cli.default_db())
     if named and not path.is_file():
         # a named database is read as it is: a typo must not scan the
         # folder into a new file
@@ -118,7 +121,9 @@ def open_database(db: str | None, repo: str) -> sqlite3.Connection | str:
         if problem is not None:
             return problem
     elif not named:
-        map_cli._refresh(path)
+        refused = map_cli._refresh(path)
+        if refused is not None:
+            return refused
     con: sqlite3.Connection | None = None
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
@@ -316,7 +321,15 @@ def _unreachable_text(data: dict[str, Any]) -> list[str]:
     unreached = data.get("unreachable")
     if unreached is None:
         return []
-    names = [p["name"] for p in unreached["programs"]]
+    programs = unreached["programs"]
+    seen: dict[str, int] = {}
+    for p in programs:
+        seen[p["name"]] = seen.get(p["name"], 0) + 1
+    # a name two files share is shown with its path, not twice alike
+    names = [
+        f"{p['name']} ({p['path']})" if seen[p["name"]] > 1 else p["name"]
+        for p in programs
+    ]
     suffix = f": {_listed(names)}" if names else ""
     return [
         f"unreachable: {unreached['count']} programs no entry point reaches{suffix}"

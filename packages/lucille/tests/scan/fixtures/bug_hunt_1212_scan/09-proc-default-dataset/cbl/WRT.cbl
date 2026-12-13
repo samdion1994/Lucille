@@ -1,0 +1,15 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. WRT.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUT-F ASSIGN TO OUTDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD OUT-F.
+       01 OUT-R PIC X(80).
+       PROCEDURE DIVISION.
+           OPEN OUTPUT OUT-F.
+           WRITE OUT-R.
+           CLOSE OUT-F.
+           GOBACK.

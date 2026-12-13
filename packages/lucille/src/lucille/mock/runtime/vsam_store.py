@@ -88,6 +88,26 @@ class _CursorPos:
     inclusive: bool = True
 
 
+def ebcdic_order(key: bytes) -> bytes:
+    """*key* as it sorts under CICS: the records hold the program's text in
+    ASCII, but a KSDS on z/OS is in EBCDIC (code page 037) order, where
+    letters come before digits. A key of printable characters is turned
+    into its EBCDIC bytes; any other key (packed or binary, whose bytes are
+    the same on both) keeps its bytes. It orders keys only: a text key and
+    a binary key can sort alike (``A`` and ``\\xC1``), so key equality is
+    always tested on the raw bytes."""
+    if all(0x20 <= byte <= 0x7E for byte in key):
+        return key.decode("latin-1").encode("cp037")
+    return key
+
+
+def _order_key(key: bytes) -> bytes:
+    """*key*'s place in a KSDS: its EBCDIC order, then its raw bytes, so two
+    keys that sort alike (text ``A`` and a staged ``\\xC1``) stay two keys.
+    A generic search compares the first bytes only, the EBCDIC part."""
+    return ebcdic_order(key) + b"\x00" + key
+
+
 def _fit_record(record: bytes, length: int) -> bytes:
     if len(record) == length:
         return record
@@ -255,7 +275,8 @@ class VsamStore:
             (number, _fit_record(raw, spec.record_length))
             for number, raw in enumerate(records, start=1)
         ]
-        fitted.sort(key=lambda item: spec.primary_key.extract(item[1]))
+        # in KSDS (EBCDIC) order, so a shared AIX key lists them as a browse
+        fitted.sort(key=lambda item: _order_key(spec.primary_key.extract(item[1])))
         for number, record in fitted:
             res = self._insert_record(spec, record)
             if res.status not in ("00", "02"):
@@ -281,21 +302,24 @@ class VsamStore:
             raise KeyError(f"unknown key {key_name!r} on VSAM file {spec.name}")
         if key_spec.name == spec.primary_key.name:
             cur = self._conn.execute(
-                "SELECT payload FROM vsam_records WHERE file = ? ORDER BY pk ASC",
+                "SELECT pk, payload FROM vsam_records WHERE file = ?",
                 (spec.name,),
             )
-            return [bytes(row[0]) for row in cur.fetchall()]
+            rows = sorted(cur.fetchall(), key=lambda row: _order_key(bytes(row[0])))
+            return [bytes(row[1]) for row in rows]
         cur = self._conn.execute(
             """
-            SELECT r.payload
+            SELECT a.aix_key, a.seq, r.payload
             FROM vsam_aix a
             JOIN vsam_records r ON r.file = a.file AND r.pk = a.pk
             WHERE a.file = ? AND a.key_name = ?
-            ORDER BY a.aix_key ASC, a.seq ASC
             """,
             (spec.name, key_spec.name),
         )
-        return [bytes(row[0]) for row in cur.fetchall()]
+        ordered = sorted(
+            cur.fetchall(), key=lambda row: (_order_key(bytes(row[0])), row[1])
+        )
+        return [bytes(row[2]) for row in ordered]
 
     def unload_to_file(
         self, file: str, path: Path, *, key_name: str | None = None
@@ -612,11 +636,14 @@ class VsamStore:
         target = _fit_record(key_value, key_spec.length)
         if key_spec.name == spec.primary_key.name:
             return target, False
-        matches = [
-            entry[1]
-            for entry in self._entries_for_key(spec, key_spec)
-            if entry[0] == target
-        ]
+        # the raw key, not its EBCDIC order: a key staged as hex C1 and the
+        # text key 'A' sort alike but are two keys
+        cur = self._conn.execute(
+            "SELECT pk FROM vsam_aix WHERE file = ? AND key_name = ?"
+            " AND aix_key = ? ORDER BY seq ASC",
+            (spec.name, key_spec.name, target),
+        )
+        matches = [bytes(row[0]) for row in cur.fetchall()]
         return (matches[0], len(matches) > 1) if matches else None
 
     # -- internal helpers ----------------------------------------------------
@@ -638,7 +665,11 @@ class VsamStore:
                 """,
                 (spec.name, key_spec.name),
             )
-        return [(bytes(r[0]), bytes(r[1]), int(r[2])) for r in cur.fetchall()]
+        entries = [
+            (_order_key(bytes(r[0])), bytes(r[1]), int(r[2])) for r in cur.fetchall()
+        ]
+        entries.sort(key=lambda entry: (entry[0], entry[2]))
+        return entries
 
     def _fetch_entry(
         self,
@@ -707,8 +738,13 @@ def _search_key(
     compare (None: all of it). A KEYLENGTH(0) GTEQ compares no bytes, so it
     finds the first record, as CICS does."""
     if generic is not None and 0 <= generic < length:
-        return key_value[:generic].ljust(generic, b" "), generic
-    return _fit_record(key_value, length), None
+        return _order_key(key_value[:generic].ljust(generic, b" ")), generic
+    return _order_key(_fit_record(key_value, length)), None
+
+
+def _raw_key(order_key: bytes) -> bytes:
+    """The stored key of an :func:`_order_key` (its second half)."""
+    return order_key[(len(order_key) + 1) // 2 :]
 
 
 def _find_start_position(
@@ -717,7 +753,12 @@ def _find_start_position(
     op: str,
     width: int | None = None,
 ) -> int | None:
-    keys = [e[0] if width is None else e[0][:width] for e in entries]
+    # a generic prefix is compared as its own order key: the stored key it
+    # starts may be kept raw (``A\x00`` is no text key) while ``A`` is, and
+    # its raw bytes tell ``A`` from ``\xC1``
+    keys = [
+        e[0] if width is None else _order_key(_raw_key(e[0])[:width]) for e in entries
+    ]
     if op == "=":
         return next((i for i, k in enumerate(keys) if k == target), None)
     if op == ">=":

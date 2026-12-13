@@ -97,6 +97,12 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "that does not exist. Point SEED at a readable fixture inside the "
         "project tree."
     ),
+    "REAL_SQL_SEED_REFUSED": (
+        "A USE REAL SQL SEED row does not load into the DDL: a duplicate "
+        "key, a missing NOT NULL column, a value too long for its column, "
+        "a number out of range or an invalid date. The message names the "
+        "row, the table and the SQLCODE DB2 would give; fix that row."
+    ),
     "REAL_SQL_PATH_OUTSIDE_ROOT": (
         "A USE REAL SQL FROM or SEED path resolves outside the suite or "
         "project root directory (or uses an absolute path). Keep DDL and "

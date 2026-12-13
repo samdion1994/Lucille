@@ -31,6 +31,7 @@ from lucille.core import workdir
 from lucille.core.config import ConfigError
 from lucille.core.isolated import iter_isolated
 from lucille.core.wrappers import Wrapper, load_wrappers
+from lucille.jcl import api as jcl_api
 from lucille.scan import (
     asm,
     cobol,
@@ -47,12 +48,16 @@ from lucille.scan import (
 from lucille.scan import context as fingerprint
 from lucille.scan.discover import Source, decode, discover
 from lucille.scan.model import (
+    CALLS,
+    CREATES_DATASET,
+    DEPENDS_ON_DATASET,
     EXTERNAL,
     FAILED,
     INCLUDES,
     NESTED_PROGRAM,
     NOT_PARSED,
     PARTIAL,
+    SYSTEM,
     UNRESOLVED,
     ScannedFile,
     ScanSummary,
@@ -106,6 +111,9 @@ class _Inputs:
     #: The config's ``copybook_path`` folders outside the checkout (a shared
     #: library): searched after the checkout's own, nearest first.
     external_copybook_dirs: list[str] = field(default_factory=list)
+    #: Control member name -> {path: text}: the control cards a SYSIN
+    #: ``DD DSN=LIB(MEMBER)`` reads, kept as ``ctl/MEMBER.ctl``.
+    controls: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -200,6 +208,8 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
     # that name.
     for label, members in labels.items():
         inputs.procs.setdefault(label, members)
+    if inputs.jcl_kind:
+        inputs.controls = _control_members(_checkout_root(sources))
     known = {
         fingerprint.file_key(s.path): ctx.sha[s.rel]
         for s in sources
@@ -224,6 +234,36 @@ def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
         + f"|members={macro_members}"
     )
     return ctx
+
+
+def _control_members(root: str | None) -> dict[str, dict[str, str]]:
+    """Control member name -> {path relative to *root*: text}, for every
+    control member under *root* (``jcl_api.is_control_member``)."""
+    found: dict[str, dict[str, str]] = {}
+    if root is None:
+        return found
+    base = Path(root)
+    home = base.resolve()
+    for directory, dirs, files in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for entry in sorted(files):
+            path = Path(directory, entry)
+            if not jcl_api.is_control_member(path) or not _inside(path, home):
+                continue
+            text = jcl_api.read_member(path)
+            if text is not None:
+                rel = path.relative_to(base).as_posix()
+                found.setdefault(path.stem.upper(), {})[rel] = text
+    return found
+
+
+def _inside(path: Path, home: Path) -> bool:
+    """Whether *path*, its links followed, stays under *home*: a member
+    linked to a file outside the checkout is not read."""
+    try:
+        return path.resolve(strict=True).is_relative_to(home)
+    except (OSError, RuntimeError):
+        return False
 
 
 def procs_for(rel: str, procs: dict[str, dict[str, str]]) -> dict[str, str]:
@@ -298,7 +338,10 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: (``lucille.scan.context.QUALIFIED``).
 #: 24: reads and copybook member lists mark the words a COPY ... REPLACING
 #: writes (``lucille.scan.context.REPLACING``).
-EXTRACT_VERSION = 24
+#: 25: 2026-12-12 bug hunt: control cards in library members, IEHPROGM /
+#: TSO / ADRDSSU / FTP / USS command datasets, INTRDR member submissions,
+#: steps an IF never runs.
+EXTRACT_VERSION = 25
 
 
 def _members_tag() -> str:
@@ -336,6 +379,9 @@ def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
     file never runs, or a farther namesake, leaves it alone."""
     parts = [f"library={ctx.jcl_library}"]
     for name in reads:
+        if name.startswith(jcl.CONTROL_READ):
+            parts.append(_control_context(source, ctx, name))
+            continue
         members = list(ctx.inputs.procs.get(name, {}))
         found = ""
         if members:
@@ -343,6 +389,17 @@ def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
             found = f"{path}:{ctx.sha.get(path, '')}"
         parts.append(f"proc:{name}={found}")
     return fingerprint.digest(parts)
+
+
+def _control_context(source: Source, ctx: _Context, read: str) -> str:
+    """The control member a JCL file's ``ctl:NAME`` read found (nearest),
+    with a digest of its text."""
+    members = ctx.inputs.controls.get(read[len(jcl.CONTROL_READ) :], {})
+    if not members:
+        return f"{read}="
+    path = nearest_files(source.rel, list(members))[0][0]
+    text = members[path]
+    return f"{read}={path}:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
 
 
 def _extract_cobol(
@@ -387,8 +444,12 @@ def _extract_jcl(
     record.kind = kind
     if kind == "member":
         return
-    extract = jcl.extract_job if kind == "job" else jcl.extract_proc
-    found = extract(text, source.rel, stem, procs_for(source.rel, inputs.procs))
+    procs = procs_for(source.rel, inputs.procs)
+    if kind == "job":
+        controls = procs_for(source.rel, inputs.controls)
+        found = jcl.extract_job(text, source.rel, stem, procs, controls)
+    else:
+        found = jcl.extract_proc(text, source.rel, stem, procs)
     record.name, record.names = found.name, tuple(found.names)
     record.connections = found.connections
     record.reads = tuple(found.reads)
@@ -720,6 +781,50 @@ def _cobol_config_error(root: Path) -> str | None:
     return None
 
 
+def _add_configured_procs(ctx: _Context, root: Path) -> None:
+    """The PROC members of the config's ``proc_path`` folders (a PROC
+    library kept outside the checkout): a job's ``EXEC MYPROC`` expands
+    from them where no member of the checkout has the name. Each is keyed
+    by its absolute path, with its hash, so an edit changes the context of
+    the jobs that run it."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        configured = load_project_config(root).proc_path
+    except ConfigError:
+        logger.debug("cobol proc_path not read", exc_info=True)
+        return
+    for entry in configured:
+        folder = Path(entry)
+        folder = folder if folder.is_absolute() else root / folder
+        if not folder.is_dir() or folder.resolve().is_relative_to(root.resolve()):
+            continue  # inside the checkout: scanned with it already
+        try:
+            members = sorted(folder.iterdir())
+        except OSError:  # an unreadable library: the others still count
+            logger.warning("cannot list the PROC library %s", folder, exc_info=True)
+            continue
+        for path in members:
+            name = path.stem.upper()
+            if path.suffix.lower() not in _PROC_SUFFIXES:
+                continue  # PAYPROC.bak is no member of the library
+            if not path.is_file() or name in ctx.inputs.procs:
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            member, _ = jcl.proc_member_text(decode(data), name)
+            label = str(path.resolve())
+            ctx.inputs.procs[name] = {label: member}
+            ctx.sha[label] = hashlib.sha256(data).hexdigest()
+
+
+#: The files of a PROC library that are members: those the JCL loader
+#: reads (``lucille.jcl``'s library member suffixes, or none).
+_PROC_SUFFIXES = frozenset({".jcl", ".prc", ".proc", ""})
+
+
 def _configured_copybook_dirs(root: Path) -> list[str]:
     """The config's ``copybook_path`` folders inside *root*, relative to it
     (posix), in their order: COPY resolution follows them as the stored
@@ -813,7 +918,7 @@ class _ExternalMembers:
 
     #: The copybook extensions the expander tries, in its order
     #: (``CopybookSearchPath.extensions``; ``.cbl``/``.cob`` are programs).
-    _SUFFIXES = (".cpy", ".copy", ".dcl", "")
+    _SUFFIXES = (".cpy", ".copy", ".dcl", ".inc", ".cblcpy", ".dclgen", "")
 
     def __init__(self, dirs: list[str]) -> None:
         self.dirs = list(dirs)
@@ -864,6 +969,84 @@ def _mark_external_copybooks(files: list[ScannedFile], dirs: list[str]) -> None:
                 continue
             row.resolution = EXTERNAL
             row.detail = {**(row.detail or {}), "path": path}
+
+
+def _mark_external_procs(
+    files: list[ScannedFile], procs: dict[str, dict[str, str]]
+) -> None:
+    """A job's PROC call that a ``proc_path`` member outside the checkout
+    answers (`_add_configured_procs`) is ``external``, with its path."""
+    for record in files:
+        if record.language != "jcl":
+            continue
+        for row in record.connections:
+            if row.type != INCLUDES or row.resolution not in (None, UNRESOLVED):
+                continue
+            if not (row.detail or {}).get("is_proc_target"):
+                continue
+            members = procs.get(row.target_name.upper(), {})
+            outside = [path for path in members if Path(path).is_absolute()]
+            if outside:
+                row.resolution = EXTERNAL
+                row.detail = {**(row.detail or {}), "path": outside[0]}
+
+
+def _drop_proc_defaults(files: list[ScannedFile]) -> None:
+    """A PROC jobs in the checkout run keeps no dataset its symbols'
+    defaults name that none of those jobs touches (``PROC HLQ=TEST`` run
+    with ``HLQ=PROD``): ``TEST.DAILY.OUT`` nothing writes would show in
+    impact, CRUD, metrics and docs (bug hunt 1212). A default the jobs keep
+    stays, and so does every row of a PROC no job runs."""
+    touched: dict[str, set[str]] = {}
+    for record in files:
+        if record.language != "jcl" or record.kind != "job":
+            continue
+        names = {
+            row.target_name
+            for row in record.connections
+            if row.type in (CREATES_DATASET, DEPENDS_ON_DATASET)
+        }
+        for row in record.connections:
+            if row.type == INCLUDES and row.target_path:
+                touched.setdefault(row.target_path, set()).update(names)
+    for record in files:
+        if record.kind != "proc" or record.path not in touched:
+            continue
+        kept = touched[record.path]
+        record.connections = [
+            row
+            for row in record.connections
+            if not (row.detail or {}).get("symbol_default") or row.target_name in kept
+        ]
+
+
+def _mark_abend_calls(files: list[ScannedFile], root: Path) -> None:
+    """A CALL of a site abend routine the config names (``abend_programs``)
+    that the checkout does not hold is ``system``: the program is the
+    site's, not a missing one (the agent tools read it as an abend too)."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        names = {n.upper() for n in load_project_config(root).abend_programs}
+    except ConfigError:
+        logger.debug("cobol abend_programs not read", exc_info=True)
+        return
+    if not names:
+        return
+    for record in files:
+        for row in record.connections:
+            if (
+                row.type == CALLS
+                and row.target_kind == "program"  # not a CALL of a variable
+                and row.resolution in (None, UNRESOLVED)
+                and row.target_name.upper() in names
+            ):
+                row.resolution = SYSTEM
+                row.detail = {
+                    **(row.detail or {}),
+                    "system_type": "abend routine",
+                    "abend_program": True,
+                }
 
 
 def _cobol_project_settings(root: Path, define: dict[str, str]) -> cobol.CobolSettings:
@@ -970,6 +1153,7 @@ def scan_repository(
         program_suffixes=configured_extensions(root),
     )
     ctx = _prepare(sources, report)
+    _add_configured_procs(ctx, root)
     wrappers_error = _load_wrappers(root, ctx)
     previous, history, reason = (
         store.load_previous(db) if incremental else ({}, [], None)
@@ -987,6 +1171,10 @@ def scan_repository(
     report(RESOLVE, 0, 1)
     resolve(files, _configured_copybook_dirs(root))
     _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
+    _mark_external_procs(files, ctx.inputs.procs)
+    _mark_abend_calls(files, root)
+    asm.link_copy_blocks(files)
+    _drop_proc_defaults(files)
     datasets.resolve_datasets(files)
     detail = _scan_detail(stats, incremental, reason, root)
     if ctx.inputs.wrappers:

@@ -93,6 +93,9 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # no checkout here: gh needs the repository named, or it stops with
+      # "not a git repository" and no release gets its binaries
+      GH_REPO: ${{ github.repository }}
       TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -112,4 +115,5 @@ jobs:
             lu-macos-arm64 \
             lu-windows-x64.exe \
             SHA256SUMS-binaries.txt \
+            --repo "$GH_REPO" \
             --clobber

@@ -275,12 +275,26 @@ def _step_events(
         events = lifecycle.setdefault(dsn_key, [])
         step_events.append((dsn_key, len(events), event))
         events.append(event)
-    if idcams and (step.program or "").upper() == "IDCAMS":
+    if idcams and (step.program or "").upper() in _command_programs():
         for dsn_key, event in _idcams_events(step, path, step_index):
             events = lifecycle.setdefault(dsn_key, [])
             step_events.append((dsn_key, len(events), event))
             events.append(event)
     return _StepEvents(step_events, path) if step_events else None
+
+
+def _command_programs() -> frozenset[str]:
+    """The programs whose control statements create, read or delete
+    datasets (``command_uses.COMMAND_PROGRAMS``)."""
+    from .program_profiles.command_uses import COMMAND_PROGRAMS
+
+    return COMMAND_PROGRAMS
+
+
+def _label(command: str) -> str:
+    from .program_profiles.command_uses import command_label
+
+    return command_label(command)
 
 
 def _idcams_action(role: str, command: str) -> tuple[str, str, str]:
@@ -289,7 +303,13 @@ def _idcams_action(role: str, command: str) -> tuple[str, str, str]:
     deletes it, the other writes load it and the reads read it."""
     if role == "delete":
         return "DELETE", "OLD", "DELETE"
-    if role == "write" and command.startswith(("DEFINE", "ALTER")):
+    if role == "uncatalog":  # IEHPROGM UNCATLG: the dataset stays on its volume
+        return "UNCATLG", "OLD", "UNCATLG"
+    if role == "write" and (
+        command.startswith(("DEFINE", "ALTER"))
+        or "RENAME" in command
+        or "NEW" in command
+    ):
         return "DEFINE", "NEW", "CATLG"
     if role == "write":
         return "LOAD", "OLD", ""
@@ -301,10 +321,10 @@ def _idcams_events(
 ) -> list[tuple[str, DatasetEvent]]:
     """The events of an IDCAMS *step*'s commands, in command order: they run
     after the step's DDs are allocated."""
-    from .program_profiles.idcams import idcams_command_uses
+    from .program_profiles.command_uses import command_dataset_uses
 
     found: list[tuple[str, DatasetEvent]] = []
-    for role, dsn, dd_name, command in idcams_command_uses(step):
+    for role, dsn, dd_name, command in command_dataset_uses(step):
         name = dsn.strip().upper()
         if not name or "&" in name:
             continue
@@ -631,7 +651,7 @@ class _LifecycleChecker:
         if evt.action in _CREATING_ACTIONS and is_catlg and cataloged_by is not None:
             # Already cataloged and not subsequently deleted/uncataloged.
             how = (
-                f"defined by IDCAMS {evt.command}"
+                f"defined by {_label(evt.command)}"
                 if evt.command
                 else "allocated with DISP=NEW,CATLG"
             )
@@ -706,7 +726,7 @@ class _LifecycleChecker:
         if not deleted and evt.explicit_volume:
             return
         verb = "deleted" if deleted else "uncataloged"
-        how = f"used by IDCAMS {evt.command}" if evt.command else "opened"
+        how = f"used by {_label(evt.command)}" if evt.command else "opened"
         where = "" if evt.command else f" (DD {evt.dd_label})"
         self._report(
             dsn,

@@ -1,0 +1,1 @@
+       01 WS-PGM-C PIC X(8) VALUE 'SUBC'.

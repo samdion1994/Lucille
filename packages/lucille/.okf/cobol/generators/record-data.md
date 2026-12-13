@@ -1130,3 +1130,9 @@ CodeRabbit on PR 142 (2026-12-09): a decimal THRU range is quantized in a contex
 CodeRabbit round 3 on PR 142 (2026-12-10): A decimal THRU range rounds its low end up and its high end down to the field scale (no listed value outside the written bounds); a hex selector value keeps its bytes.
 
 CodeRabbit round 4 on PR 142 (2026-12-10): A decimal THRU range lists both rounded ends (the low one may differ from the written start).
+
+2026-12-12 (bug hunt 1212): masking: SSN, phone and card stand-ins read the value's digits (one stand-in whatever the separators or field type) and shuffle them one to one (`masking._permute`, a keyed Feistel network), so distinct values never collide; a phone is 555 plus its permuted last seven digits; a dashed card keeps its dashes; an email's local part is base 36.
+
+2026-12-13 (PR 152 review): masking reads ASCII digits only (`_DIGITS`; `str.isdigit` takes superscripts that `int` refuses). A phone stand-in is a keyed permutation of up to 10 digits (no 555 prefix); a card keeps its shape only when the value holds digits, blanks and `-./` alone.
+
+2026-12-13 (PR 152 review, fourth round): Masked phones keep a country code: width `max(10, digits)` within the field.

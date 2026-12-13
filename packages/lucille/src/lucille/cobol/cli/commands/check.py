@@ -46,6 +46,7 @@ from typing import Any
 
 from lucille.core.cli_flags import git_revision, is_option_like
 from lucille.core.exit_codes import FAIL_ON_CHOICES
+from lucille.core.lines import split_source_lines
 from lucille.core.paths import find_executable
 from lucille.core.severity import Severity
 from lucille.core.source_io import read_source
@@ -447,12 +448,58 @@ def plan_check(
 # -- running ------------------------------------------------------------------
 
 
+#: Programs in another language a COBOL CALL may name (an assembler date
+#: routine): their member names are programs too (bug hunt 1212).
+_OTHER_PROGRAM_EXTENSIONS = (".asm", ".hlasm", ".mlc", ".pli", ".pl1")
+
+
+def _other_language_programs(root: str) -> set[str]:
+    found: set[str] = set()
+    for _folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            stem, suffix = os.path.splitext(name)
+            if suffix.lower() in _OTHER_PROGRAM_EXTENSIONS and _is_program(
+                os.path.join(_folder, name), suffix.lower()
+            ):
+                found.add(stem.upper())
+    return found
+
+
+#: A PL/I procedure statement (``NAME: PROC``); an %INCLUDE member of
+#: declarations has none.
+_PLI_PROC = re.compile(r"[A-Z@#$_][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE)
+#: A PL/I comment (one cut off by the read is cut to its end).
+_PLI_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.DOTALL)
+#: An assembler macro definition (``MACRO`` as the first operation).
+_ASM_MACRO = re.compile(r"^\s+MACRO\b", re.IGNORECASE | re.MULTILINE)
+
+
+def _is_program(path: str, suffix: str) -> bool:
+    """Whether the member at *path* is a program a CALL may load, not a
+    PL/I include of declarations or an assembler macro."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(65536).decode("latin-1")
+    except OSError:
+        return False
+    if suffix in (".pli", ".pl1"):
+        # ``PAY: /* entry */ PROC`` is a procedure too
+        return bool(_PLI_PROC.search(_PLI_COMMENT.sub(" ", head)))
+    first = next(
+        (line for line in split_source_lines(head) if line.strip() and line[:1] != "*"),
+        "",
+    )
+    return not _ASM_MACRO.match(first)
+
+
 def _checker(layout: Layout, debug_lines: bool) -> Any:
     from ...analysis.reference_check import ReferenceChecker
 
     names: set[str] = set()
     for program in layout.programs:
         names.add(Path(program).stem.upper())
+    names |= _other_language_programs(layout.root)
     return ReferenceChecker(
         copybook_paths=layout.copybook_dirs,
         callee_paths=layout.callee_dirs,

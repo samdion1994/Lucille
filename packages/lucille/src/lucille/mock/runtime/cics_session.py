@@ -549,6 +549,7 @@ class CicsSession:
             "REWRITE",
             "DELETE",
             "STARTBR",
+            "RESETBR",
             "READNEXT",
             "READPREV",
             "ENDBR",
@@ -1197,7 +1198,7 @@ class CicsSession:
             if generic is not None and key_bytes:
                 return self._delete_generic(target, key_bytes, key_name, generic)
             return self._delete(target, key_bytes, key_name, browse)
-        if cmd in ("STARTBR", "READNEXT", "READPREV"):
+        if cmd in ("STARTBR", "RESETBR", "READNEXT", "READPREV"):
             return self._browse_command(cmd, target, key_bytes, key_name, args, browse)
         if cmd == "UNLOCK":
             self._held.pop(browse, None)
@@ -1215,7 +1216,18 @@ class CicsSession:
     ) -> Any:
         """STARTBR, READNEXT or READPREV: a second STARTBR with no ENDBR
         (RESP2 33), or a READNEXT / READPREV with no browse started (RESP2
-        34), is an invalid request."""
+        34), is an invalid request. RESETBR starts the browse again at a
+        new key, as STARTBR would, and needs a browse begun (RESP2 35); a
+        key it does not find leaves the browse for ENDBR to end."""
+        if cmd == "RESETBR":
+            if browse not in self._browsing:
+                self.last_resp2 = 35
+                return _INVALID_REQUEST
+            self._browse_way.pop(browse, None)
+            self._browsing.discard(browse)
+            reset = self._start_browse(target, key_bytes, key_name, args, browse)
+            self._browsing.add(browse)
+            return reset
         if (cmd == "STARTBR") == (browse in self._browsing):
             self.last_resp2 = 33 if cmd == "STARTBR" else 34
             return _INVALID_REQUEST

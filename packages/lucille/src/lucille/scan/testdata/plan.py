@@ -120,6 +120,10 @@ class Plan:
     paths: list[AlternatePath] = field(default_factory=list)
     #: Per program path, the copybooks it copies (nested ones included).
     copybooks: dict[str, list[str]] = field(default_factory=dict)
+    #: Dataset -> ``(offset, length)`` of each unique alternate key: an
+    #: ``ALTERNATE RECORD KEY`` without ``WITH DUPLICATES``, or an IDCAMS
+    #: ``DEFINE AIX ... UNIQUEKEY`` over it. No two records may share one.
+    unique: dict[str, set[tuple[int, int]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -194,6 +198,9 @@ class _Program:
     #: The CICS files read through an alternate index path: their RIDFLD
     #: is not the base cluster's key.
     alternate: set[str] = field(default_factory=set)
+    #: Record -> ``(COBOL file, offset, length)`` of each ``WRITE ... FROM``
+    #: an item of it (at that offset in the record) that writes the file.
+    written_from: dict[str, set[tuple[str, int, int]]] = field(default_factory=dict)
 
     def together(self, fd: str, dataset: str, other_fd: str, other: str) -> bool:
         """Whether one execution binds *fd* to *dataset* and *other_fd* to
@@ -383,6 +390,26 @@ class _Program:
             if item.name == name.split(".")[-1] and item.record in records:
                 return item
         return None
+
+    def unique_alternates(self, fd: str) -> Iterator[_Item]:
+        """*fd*'s ``ALTERNATE RECORD KEY`` items declared without ``WITH
+        DUPLICATES``."""
+        return self.alternates(fd, unique_only=True)
+
+    def alternates(self, fd: str, unique_only: bool = False) -> Iterator[_Item]:
+        """*fd*'s ``ALTERNATE RECORD KEY`` items (only those without ``WITH
+        DUPLICATES`` with *unique_only*)."""
+        records = self.fd_records.get(fd, set())
+        for alt in self.files.get(fd, {}).get("keys", {}).get("alternate_keys") or []:
+            if not isinstance(alt, dict) or (
+                unique_only and alt.get("duplicates_allowed")
+            ):
+                continue
+            name = str(alt.get("key") or "").upper().split(".")[-1]
+            for item in self.items.values():
+                if item.name == name and item.record in records:
+                    yield item
+                    break
 
     def file_of(self, record: str) -> list[str]:
         """The COBOL files *record* holds the data of."""
@@ -661,7 +688,16 @@ def _load_move(
             program.into_fields.setdefault(fd, set()).add(target)
             if into.offset == program.items[source].offset:
                 program.into.setdefault(fd, set()).add(into.record)
-    elif statement == "MOVE":
+    elif statement == "WRITE FROM":
+        moved = program.items[source]
+        for fd, records in program.fd_records.items():
+            if program.items[target].record in records:
+                # the FROM item's bytes land at the start of the FD record:
+                # a field at offset N of it is at N - its own offset there
+                program.written_from.setdefault(moved.record, set()).add(
+                    (fd, moved.offset, moved.length)
+                )
+    elif statement in ("MOVE", "MOVE CORRESPONDING"):
         program.onward.setdefault(source, set()).add(target)
         if paragraph is not None:
             program.moves.setdefault(target, []).append((source, paragraph))
@@ -773,6 +809,16 @@ def _key(programs: dict[int, _Program], dataset: str) -> tuple[int, int] | None:
     return (item.offset, item.length) if item is not None else None
 
 
+def _unique_keys(programs: dict[int, _Program], dataset: str) -> set[tuple[int, int]]:
+    """The unique alternate keys any program declares on *dataset*."""
+    found: set[tuple[int, int]] = set()
+    for program in programs.values():
+        for fd, datasets in program.datasets.items():
+            if dataset in datasets:
+                found |= {(i.offset, i.length) for i in program.unique_alternates(fd)}
+    return found
+
+
 def _layouts(
     con: sqlite3.Connection, programs: dict[int, _Program], plan: Plan
 ) -> None:
@@ -791,6 +837,9 @@ def _layouts(
             )
             continue
         program, fd, record = found[0]
+        unique = _unique_keys(programs, dataset)
+        if unique:
+            plan.unique.setdefault(dataset, set()).update(unique)
         thin = program.block(fd, record)
         if thin is not None:
             plan.skipped.append((dataset, thin))
@@ -827,10 +876,16 @@ def _sources(
 
 
 def _key_fields(program: _Program, fd: str) -> Iterator[tuple[str, _Item]]:
+    """The fields of *fd*'s RECORD KEY, and each ALTERNATE RECORD KEY
+    (`READ f KEY IS alt` finds a record by the value moved into it)."""
     key = program.key(fd)
     if key is None:
         return
+    alternates = {(i.record, i.offset, i.length) for i in program.alternates(fd)}
     for qualified, item in program.items.items():
+        if (item.record, item.offset, item.length) in alternates:
+            yield qualified, item
+            continue
         inside = key[0] <= item.offset and item.offset + item.length <= sum(key)
         if (
             inside
@@ -948,6 +1003,7 @@ def _links(programs: dict[int, _Program], plan: Plan) -> None:
             seen.add(pair)
             plan.links.append(link)
     _same_record_links(plan, seen)
+    _carried_links(programs, plan, seen)
 
 
 def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
@@ -968,7 +1024,14 @@ def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
     books = {lay.dataset: _record_book(plan, lay, texts) for lay in plan.layouts}
     programs = {lay.dataset: lay.path for lay in plan.layouts}
     by_dataset = {lay.dataset: (lay.record, lay.length) for lay in plan.layouts}
-    linked = {(link.source.dataset, link.source.offset) for link in plan.links}
+    # A twin with a link at that offset to a file of the target's record
+    # has one of its own; a link to a file of another record (TRANTYPE
+    # beside TRANCATG) is added.
+    kind = {lay.dataset: (lay.record, lay.length) for lay in plan.layouts}
+    linked = {
+        (link.source.dataset, link.source.offset, kind.get(link.target.dataset))
+        for link in plan.links
+    }
     for link in list(plan.links):
         source = link.source
         for twin in twins.get(by_dataset.get(source.dataset, ("", 0)), []):
@@ -979,13 +1042,13 @@ def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
                 book is None or book != books.get(source.dataset)
             ):
                 continue  # two records of one name, not one record
-            if (twin, source.offset) in linked:
+            if (twin, source.offset, kind.get(link.target.dataset)) in linked:
                 continue
             column = Column(twin, source.offset, source.length)
             if (column, link.target) in seen:
                 continue
             seen.add((column, link.target))
-            linked.add((twin, source.offset))
+            linked.add((twin, source.offset, kind.get(link.target.dataset)))
             plan.links.append(
                 Link(
                     column,
@@ -993,6 +1056,74 @@ def _same_record_links(plan: Plan, seen: set[tuple[Column, Column]]) -> None:
                     f"{link.why} (the same record as {source.dataset})",
                 )
             )
+
+
+def _carries(program: _Program) -> Iterator[tuple[Column, Column, str]]:
+    """``(read column, written column, why)`` for each MOVE of a field of a
+    record the program reads to a field (as long) of a record it writes:
+    the value is carried from one file to the next (CBTRN02C moves
+    DALYTRAN-TYPE-CD to TRAN-TYPE-CD of the TRANSACT file it writes)."""
+    for target, sources in sorted(program.moves.items()):
+        item = program.items[target]
+        record = item.record
+        written = sorted(
+            {(fd, 0) for fd in program.file_of(record) if not program.reads.get(fd)}
+            | {
+                (fd, start)
+                for fd, start, length in program.written_from.get(record, ())
+                if not program.reads.get(fd)
+                and start <= item.offset
+                and item.offset + item.length <= start + length
+            }
+        )
+        if not written:
+            continue
+        for source_name, _ in sources:
+            source = program.items[source_name]
+            if source.length != item.length or source.is_group != item.is_group:
+                continue
+            why = f"{program.name} moves {source.name} to {item.name}"
+            for fd, shift in written:
+                for out in sorted(program.datasets.get(fd, ())):
+                    for held in program.file_of(source.record):
+                        for one in sorted(program.reads.get(held, ())):
+                            if not program.together(held, one, fd, out):
+                                continue  # two jobs' bindings, no one run
+                            yield (
+                                Column(one, source.offset, source.length),
+                                Column(out, item.offset - shift, item.length),
+                                why,
+                            )
+
+
+def _carried_links(
+    programs: dict[int, _Program], plan: Plan, seen: set[tuple[Column, Column]]
+) -> None:
+    """A field whose value a program carries into a written file's field
+    takes the link that field has: the next program reading the written
+    file looks its value up (POSTTRAN writes DALYTRAN's type into TRANSACT,
+    TRANREPT reads TRANTYPE by it)."""
+    made = {layout.dataset for layout in plan.layouts}
+    carries = [
+        carry
+        for program in sorted(programs.values(), key=lambda p: (p.name, p.path))
+        for carry in _carries(program)
+        if carry[0].dataset in made and carry[0].dataset != carry[1].dataset
+    ]
+    for _ in range(MAX_HOPS):
+        by_source: dict[Column, list[Link]] = {}
+        for link in plan.links:
+            by_source.setdefault(link.source, []).append(link)
+        added = False
+        for read, written, why in carries:
+            for link in by_source.get(written, []):
+                if (read, link.target) in seen or read.dataset == link.target.dataset:
+                    continue
+                seen.add((read, link.target))
+                plan.links.append(Link(read, link.target, f"{why}, and {link.why}"))
+                added = True
+        if not added:
+            return
 
 
 def _record_book(
@@ -1095,12 +1226,31 @@ def _program_digits(program: _Program, made: set[str]) -> Iterator[tuple[Column,
                 yield column, why
 
 
+def _keys_fed_digits(program: _Program, made: set[str]) -> Iterator[tuple[Column, str]]:
+    """A text key field a numeric DISPLAY field of another file is moved
+    into (``MOVE TXN-PROD (9(6)) TO PROD-CODE (X(6))``): the key holds
+    those digits, so the two can share values."""
+    for fd, datasets in sorted(program.datasets.items()):
+        for qualified, target in _key_fields(program, fd):
+            if target.numeric or not target.display or target.is_group:
+                continue
+            for source_name, _ in _sources(program, qualified):
+                source = program.items[source_name]
+                if not (source.numeric and source.length == target.length):
+                    continue
+                why = f"{program.name} moves the numeric {source.name} to {target.name}"
+                for dataset in sorted(datasets & made):
+                    yield Column(dataset, target.offset, target.length), why
+
+
 def _digits(programs: dict[int, _Program], plan: Plan) -> None:
     """The columns that hold digits only (module doc), and every column
     linked to one, which takes its values."""
     made = {layout.dataset for layout in plan.layouts}
     for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
         for column, why in _program_digits(program, made):
+            plan.digits.setdefault(column, why)
+        for column, why in _keys_fed_digits(program, made):
             plan.digits.setdefault(column, why)
     grew = True
     while grew:
@@ -1244,7 +1394,28 @@ def load(con: sqlite3.Connection, root: Path | None = None) -> Plan:
     _digits(programs, plan)
     _loads(con, plan)
     plan.paths = alternate_paths(con)
+    for base, span in unique_indexes(con):
+        plan.unique.setdefault(base, set()).add(span)
     return plan
+
+
+def unique_indexes(con: sqlite3.Connection) -> list[tuple[str, tuple[int, int]]]:
+    """``(base cluster, (offset, length))`` of each alternate index an
+    IDCAMS ``DEFINE AIX ... UNIQUEKEY`` defines with ``KEYS``."""
+    relations = _relations(con)
+    found = []
+    for name, raw in _rows(
+        con,
+        "SELECT target_name, detail_json FROM connections WHERE type = "
+        "'names_dataset' AND detail_json LIKE '%\"keys\"%' ORDER BY id",
+    ):
+        detail = _detail(raw)
+        aix, pair = dataset_name(str(name or "")), detail.get("keys")
+        base = relations.get(aix or "")
+        if base and detail.get("unique") and isinstance(pair, list) and len(pair) == 2:
+            length, offset = (int(value) for value in pair)
+            found.append((base, (offset, length)))
+    return found
 
 
 def alternate_paths(con: sqlite3.Connection) -> list[AlternatePath]:

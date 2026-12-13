@@ -60,7 +60,7 @@ def _pseudonym(value: str, width: int) -> str:
     9(16) field decodes 0004111... as 4111..., a PIC X(16) one keeps them),
     so they are not part of what is hashed."""
     plain = value.strip()
-    if plain.isdigit():
+    if _all_digits(plain):
         plain = plain.lstrip("0") or "0"
     digits = ""
     counter = 0
@@ -69,6 +69,50 @@ def _pseudonym(value: str, width: int) -> str:
         digits += str(int.from_bytes(mac.digest(), "big"))
         counter += 1
     return digits[:width]
+
+
+#: The digits ``int()`` reads: ``str.isdigit`` also takes ``²`` and the like.
+_DIGITS = frozenset("0123456789")
+
+
+def _all_digits(value: str) -> bool:
+    return bool(value) and set(value) <= _DIGITS
+
+
+def _digits_of(value: str) -> str:
+    """The digits of *value*, whatever separates them (``123-45-6789`` and
+    ``123456789`` are one SSN)."""
+    return "".join(ch for ch in value if ch in _DIGITS)
+
+
+def _permute(digits: str) -> str:
+    """A keyed one-to-one shuffle of the numbers of ``len(digits)`` digits
+    (a Feistel network over the two halves): two different numbers never
+    get one stand-in, so a masked key stays a key, and the same number gets
+    the same stand-in in any field."""
+    n = len(digits)
+    if n < 2:
+        return _pseudonym(digits, n) if n else ""
+    left_size, right_size = n // 2, n - n // 2
+    left, right = int(digits[:left_size]), int(digits[left_size:])
+    for round_ in range(8):
+        size, other = (left_size, right) if round_ % 2 == 0 else (right_size, left)
+        mac = hmac.new(_MASK_KEY, f"p{round_}:{n}:{other}".encode(), hashlib.sha256)
+        step = int.from_bytes(mac.digest(), "big") % 10**size
+        if round_ % 2 == 0:
+            left = (left + step) % 10**left_size
+        else:
+            right = (right + step) % 10**right_size
+    return str(left).zfill(left_size) + str(right).zfill(right_size)
+
+
+def _in_shape(value: str, digits: str) -> str:
+    """*digits* written where *value* has its digits, its separators kept
+    (``4111-1111-...`` stays dashed)."""
+    out, rest = [], iter(digits)
+    for ch in value:
+        out.append(next(rest, "0") if ch in _DIGITS else ch)
+    return "".join(out)
 
 
 def _mask_numeric(spec: FieldSpec, category: PiiCategory) -> str:
@@ -133,47 +177,101 @@ _MIN_KEY_DIGITS = {PiiCategory.SSN: 9, PiiCategory.PHONE: 7}
 def _keyed_stand_in(spec: FieldSpec, value: str, category: PiiCategory) -> str | None:
     """A stand-in for an SSN, phone number or email address that keeps
     distinct values distinct (one is often a key: an AIX, a join), in the
-    value's shape; ``None`` when the field is too small for one."""
-    if spec.category is FieldCategory.NUMERIC:
-        needed = _MIN_KEY_DIGITS.get(category)
-        if needed is None or spec.decimal_digits or spec.integer_digits < needed:
+    value's shape; ``None`` when the field is too small for one. An SSN or
+    phone is read for its digits, so ``123-45-6789`` in an X(11) and
+    ``123456789`` in a 9(9) get one stand-in."""
+    if category is PiiCategory.EMAIL:
+        return _email_stand_in(spec, value)
+    digits = _digits_of(value)
+    if not digits:
+        return None
+    if category is PiiCategory.SSN:
+        ssn = _permute(digits[-9:].zfill(9))
+        if spec.category is FieldCategory.NUMERIC:
+            if spec.decimal_digits or spec.integer_digits < 9:
+                return None
+            return ssn.zfill(spec.integer_digits)
+        if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 9:
             return None
-        return _pseudonym(value, spec.integer_digits)
+        return (
+            f"{ssn[:3]}-{ssn[3:5]}-{ssn[5:]}"
+            if spec.size >= 11 and "-" in value
+            else ssn
+        )
+    # a phone: all its digits (ten at least, the area code too; a country
+    # code as well, as many as the field holds) shuffled one to one, so two
+    # numbers differing in any digit never share a stand-in
+    wanted = max(10, len(digits))
+    if spec.category is FieldCategory.NUMERIC:
+        width = min(spec.integer_digits, wanted)
+        if spec.decimal_digits or width < 7:
+            return None
+        return _permute(digits[-width:].zfill(width)).zfill(spec.integer_digits)
+    if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 10:
+        return None
+    width = min(spec.size, wanted)
+    number = _permute(digits[-width:].zfill(width))
+    if width == 10 and spec.size >= 12 and "-" in value:
+        return f"{number[:3]}-{number[3:6]}-{number[6:]}"
+    return number
+
+
+_BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+
+def _email_stand_in(spec: FieldSpec, value: str) -> str | None:
+    """A reserved domain, the local part (letters and digits, up to 12)
+    standing for the address: an X(18) has room for six, 36**6 values."""
     if spec.category is not FieldCategory.ALPHANUMERIC:
         return None
-    size = spec.size
-    if category is PiiCategory.SSN:
-        if size >= 11 and "-" in value:
-            d = _pseudonym(value, 9)
-            return f"{d[:3]}-{d[3:5]}-{d[5:]}"
-        return _pseudonym(value, 9) if size >= 9 else None
-    if category is PiiCategory.PHONE:
-        if size >= 12:
-            d = _pseudonym(value, 7)
-            return f"555-{d[:3]}-{d[3:]}"
-        return "555" + _pseudonym(value, 7) if size >= 10 else None
-    # email: a reserved domain, the local part standing for the address
     domain = "@ex.invalid"
-    room = min(size - len(domain), 12)
-    return f"u{_pseudonym(value.lower(), room - 1)}{domain}" if room >= 7 else None
+    room = min(spec.size - len(domain), 13) - 1
+    if room < 6:
+        return None
+    mac = hmac.new(_MASK_KEY, f"e:{value.strip().lower()}".encode(), hashlib.sha256)
+    number = int.from_bytes(mac.digest(), "big")
+    local = ""
+    for _ in range(room):
+        number, digit = divmod(number, 36)
+        local += _BASE36[digit]
+    return f"u{local}{domain}"
+
+
+#: What a card number written as text may hold besides digits: only these
+#: separators are kept; any other text (a name after the number) is not.
+_CARD_CHARACTERS = frozenset("0123456789 -./")
 
 
 def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
-    """A stand-in for a card number *value* of *spec*: digits in a whole
-    number field; in a text field of 12 or more bytes, digits too, up to 16
-    of them after asterisks for the rest (a CVV and other short fields keep
-    the plain mask). Sixteen digits keep distinct cards distinct keys in
-    practice; eight would collide by the ten thousand."""
+    """A stand-in for a card number *value* of *spec*: its digits shuffled
+    one to one (`_permute`: two cards never share one), the same card the
+    same stand-in with or without dashes or leading zeros. A whole number
+    field gets digits; a text field of 12 or more bytes digits in the
+    value's own shape, separators kept (a CVV and other short fields keep
+    the plain mask). Text other than separators is never copied through."""
+    digits = _digits_of(value).lstrip("0")
+    if not digits:
+        return None
+    card = _permute(digits.zfill(16) if len(digits) <= 16 else digits)
     if spec.category is FieldCategory.NUMERIC:
         if spec.decimal_digits or spec.integer_digits < 12:
             return None
         # trailing P positions hold zeros: 9(12)P keeps 12 digits, then 0
         zeros = max(spec.scaling_positions, 0)
-        return _pseudonym(value, spec.integer_digits - zeros) + "0" * zeros
+        width = spec.integer_digits - zeros
+        return card.zfill(width)[-width:] + "0" * zeros
     if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 12:
         return None
+    plain = value.strip()
+    if (
+        not _all_digits(plain)
+        and len(_digits_of(plain)) >= 12
+        and set(plain) <= _CARD_CHARACTERS
+    ):
+        shaped = _in_shape(plain, card[-len(_digits_of(plain)) :])
+        return shaped.ljust(spec.size)[: spec.size]
     width = min(spec.size, 16)
-    return "*" * (spec.size - width) + _pseudonym(value, width)
+    return "*" * (spec.size - width) + card[-width:]
 
 
 def mask_rows(

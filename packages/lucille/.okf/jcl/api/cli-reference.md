@@ -158,3 +158,7 @@ Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour chan
 CodeRabbit on PR 142 (2026-12-09): `--validate` on a deck checks the bodies of the PROCs coded before the first JOB card once, as a job of their own (`_preamble_errors`), before it drops the jobs' "not found" for them; the source is read once (a piped `/dev/stdin` works), and the preamble ends at the scanner's first JOB card (`//FAKE JOB` in DD DATA is data). Multi-folder lineage keeps `JCL_PROCLIB_PATH` ahead of the other folders when `--proc-path` is absent, and merges each folder's `submitted_by` and `deck_jobs` under the folder prefix.
 
 2026-12-10 (bug hunt 1210): `deps._command_dataset` checks `dd.is_dummy` so `//SYSTSIN DD DUMMY,DSN=...` emits no false unread-commands warning. `cli._is_step_or_dd_name` keeps exact-case step matching independently of case-insensitive `Job.get_step()`.
+
+2026-12-12 (bug hunt 1212): `DIR lineage` / `DIR lint` say when a folder holds no job but its subfolders hold files (`--glob '**/*'`, `cli._subfolder_hint`). A single-file analysis (and `--explode`) reads control cards kept in a library member (`SYSIN DD DSN=PROD.CTL(SORTC)`) from the file's folder and its sibling control folders (`ctl/`, `cntl/`, `parmlib/`...: `control_members.control_roots`). `analyze datasets` shows the events of IEHPROGM, TSO, ADRDSSU, FTP and BPXBATCH commands (`IEHPROGM SCRATCH`, `TSO RENAME`; `command_uses.command_label`), not only IDCAMS's.
+
+2026-12-13 (PR 152 review): `lu jcl lineage` over several folders merges `JobStream.more_submitters` too.

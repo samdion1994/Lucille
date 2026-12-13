@@ -1,0 +1,370 @@
+"""Regression tests for the 2026-12-12 ``lu jcl`` bug hunt that read
+``lucille.jcl`` internals (the scan side is in
+``tests/scan/test_bug_hunt_1212_jcl.py``)."""
+
+from __future__ import annotations
+
+import pytest
+
+from lucille.jcl.condition_parser import AbendCodeCondition, parse_condition
+
+
+@pytest.mark.parametrize(
+    ("text", "code"), [("S1.ABENDCC = S0C4", "S0C4"), ("ABENDCC EQ U0100", "U0100")]
+)
+def test_abendcc_parses(text: str, code: str) -> None:
+    node = parse_condition(text)
+    assert isinstance(node, AbendCodeCondition) and node.code == code
+
+
+def test_abendcc_is_unknown_for_an_abend_and_false_for_a_step_not_run() -> None:
+    # review of PR 152: `S1.ABEND AND S1.ABENDCC NE S0C4` read as b AND NOT b
+    from lucille.jcl.condition_parser import NOT_RUN
+
+    eq = parse_condition("S1.ABENDCC = S0C4")
+    ne = parse_condition("S1.ABENDCC NE S0C4")
+    assert eq.evaluate({"S1": (0, True)}) is None
+    assert ne.evaluate({"S1": (0, True)}) is None
+    assert eq.evaluate({"S1": NOT_RUN}) is False
+    assert ne.evaluate({"S1": NOT_RUN}) is False
+    assert eq.evaluate({"S1": (0, False)}) is False
+    both = parse_condition("S1.ABEND AND S1.ABENDCC NE S0C4")
+    assert both.evaluate({"S1": (0, True)}) is None
+
+
+# -- CodeRabbit review of the fixes --------------------------------------------
+
+from pathlib import Path  # noqa: E402
+
+from lucille.jcl.parser import parse_jcl  # noqa: E402
+from lucille.jcl.program_profiles.command_uses import (  # noqa: E402
+    command_dataset_uses,
+)
+
+
+def _uses(text: str) -> list[tuple[str, str, str, str]]:
+    job = parse_jcl(text)
+    return [u for step in job.steps for u in command_dataset_uses(step)]
+
+
+def test_ftp_keeps_a_member_name_and_drops_options() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=FTP\n//INPUT DD *\n"
+        "GET remote 'PROD.LIB(M1)' (REPLACE\nPUT 'PROD.LIB(M2)' remote\n/*\n"
+    )
+    assert ("write", "PROD.LIB(M1)", "SYSIN", "FTP GET") in uses
+    assert ("read", "PROD.LIB(M2)", "SYSIN", "FTP PUT") in uses
+
+
+def test_adrdssu_copy_reads_what_it_selects_and_renames_only_that() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        " COPY DATASET(INCLUDE(P.IN)) RENAMEU((P.IN,P.OUT),(Q.IN,Q.OUT))\n/*\n"
+    )
+    assert ("read", "P.IN", "SYSIN", "ADRDSSU COPY") in uses
+    assert ("write", "P.OUT", "SYSIN", "ADRDSSU COPY RENAMEU") in uses
+    assert not any(u[1] == "Q.OUT" for u in uses)
+    excluded = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        " COPY DATASET(INCLUDE(P.IN) EXCLUDE(P.IN)) RENAMEU((P.IN,P.OUT))\n/*\n"
+    )
+    assert not any(u[1] == "P.OUT" for u in excluded)
+
+
+def test_bpxbatch_cp_must_be_a_command_and_stdparm_wins() -> None:
+    echo = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=BPXBATSL,\n"
+        "// PARM='SH echo cp /u/in //''P.OUT'''\n"
+    )
+    assert not any(u[1] == "P.OUT" for u in echo)
+    stdparm = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH,\n"
+        "// PARM='SH cp /u/in //''P.PARM'''\n"
+        "//STDPARM DD *\nSH cp /u/in //'P.STD'\n/*\n"
+    )
+    names = {u[1] for u in stdparm}
+    assert "P.STD" in names and "P.PARM" not in names
+
+
+def test_tso_repro_infile_and_ocopy_to_dummy() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=IKJEFT01\n"
+        "//I DD DSN=P.IN,DISP=SHR\n//O DD DUMMY,DSN=P.OUT\n"
+        "//SYSTSIN DD *\n REPRO INFILE(I) OUTFILE(O)\n OCOPY INDD(I) OUTDD(O)\n/*\n"
+    )
+    assert ("read", "P.IN", "I", "TSO REPRO INFILE") in uses
+    assert not any(u[1] == "P.OUT" for u in uses)
+
+
+def test_iehprogm_uncatlg_is_an_uncatalog_not_a_scratch() -> None:
+    from lucille.jcl.dataset_lifecycle import validate_dataset_lifecycle
+
+    job = parse_jcl(
+        "//J JOB (A),'J'\n//S1 EXEC PGM=IEHPROGM\n//SYSIN DD *\n"
+        "  UNCATLG DSNAME=P.DATA\n/*\n"
+        "//S2 EXEC PGM=READER\n//IN DD DSN=P.DATA,DISP=SHR,VOL=SER=VOL001,UNIT=3390\n"
+    )
+    assert _uses_of(job)[0][0] == "uncatalog"
+    assert not any("deleted" in e.message for e in validate_dataset_lifecycle(job))
+
+
+def _uses_of(job):  # noqa: ANN001, ANN202 - test helper
+    return [u for step in job.steps for u in command_dataset_uses(step)]
+
+
+def test_bpxbatsl_commands_reach_the_lifecycle() -> None:
+    from lucille.jcl.dataset_lifecycle import analyze_dataset_lifecycle
+
+    job = parse_jcl(
+        "//J JOB (A),'J'\n//S EXEC PGM=BPXBATSL,PARM='SH cp /u/in //''P.OUT'''\n"
+    )
+    assert "P.OUT" in analyze_dataset_lifecycle(job, idcams=True)
+
+
+def test_utility_outputs_label_unparenthesized_dd_and_unknown_sysin() -> None:
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    unload = parse_jcl(
+        "//J JOB (A),'J'\n//S EXEC PGM=DSNUTILB\n//DATAOUT DD DSN=P.REC,DISP=OLD\n"
+        "//SYSIN DD *\n UTIL1 UNLOAD TABLESPACE DB1.TS1 UNLDDN DATAOUT\n/*\n"
+    )
+    assert "DATAOUT" in utility_output_dds(unload.steps[0])
+    unknown = parse_jcl(
+        "//J JOB (A),'J'\n//S EXEC PGM=IEBCOPY\n//SYSUT1 DD DSN=P.A,DISP=SHR\n"
+        "//SYSUT2 DD DSN=P.B,DISP=OLD\n//SYSIN DD DSN=CTL.LIB(GONE),DISP=SHR\n"
+    )
+    assert "SYSUT2" not in utility_output_dds(unknown.steps[0])
+    bare = parse_jcl(
+        "//J JOB (A),'J'\n//S EXEC PGM=IEBCOPY\n//SYSUT1 DD DSN=P.A,DISP=SHR\n"
+        "//SYSUT2 DD DSN=P.B,DISP=OLD\n"
+    )
+    assert "SYSUT2" in utility_output_dds(bare.steps[0])
+
+
+def _stream(tmp_path: Path, jobs: dict[str, str], pattern: str = "*"):  # noqa: ANN202
+    from lucille.jcl.lineage import load_job_stream
+
+    for name, text in jobs.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return load_job_stream(tmp_path, pattern)
+
+
+_SUBMIT = (
+    "//{n} JOB (A),'{n}'\n//S EXEC PGM=IEBGENER\n"
+    "//SYSUT1 DD DSN=PROD.JCL(CHILD),DISP=SHR\n"
+    "//WORK DD DSN=PROD.JCL(HELPER),DISP=SHR\n"
+    "//SYSUT2 DD SYSOUT=(A,INTRDR)\n//SYSIN DD DUMMY\n"
+)
+
+
+def test_intrdr_submits_only_sysut1_and_every_parent_counts(tmp_path: Path) -> None:
+    child = "//CHILD JOB (A),'C'\n//S EXEC PGM=IEFBR14\n"
+    stream = _stream(
+        tmp_path,
+        {
+            "A.jcl": _SUBMIT.format(n="A"),
+            "Z.jcl": _SUBMIT.format(n="Z"),
+            "CHILD.jcl": child,
+            "HELPER.jcl": "//HELPER JOB (A),'H'\n//S EXEC PGM=IEFBR14\n",
+        },
+    )
+    assert "HELPER.jcl" not in stream.submitted_by
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("A.jcl", "CHILD.jcl") in edges and ("Z.jcl", "CHILD.jcl") in edges
+
+
+def test_a_command_read_of_a_job_work_dataset_stays_inside(tmp_path: Path) -> None:
+    stream = _stream(
+        tmp_path,
+        {
+            "W.jcl": "//W JOB (A),'W'\n//S0 EXEC PGM=WRITER\n"
+            "//O DD DSN=W.X,DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n",
+            "A.jcl": "//A JOB (A),'A'\n//S1 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//S2 EXEC PGM=IDCAMS\n//I DD DSN=W.X,DISP=SHR\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n REPRO INFILE(I) OUTFILE(SYSPRINT)\n/*\n"
+            "//S3 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("W.jcl", "A.jcl") not in edges
+
+
+def test_same_named_control_members_go_to_their_own_jobs(tmp_path: Path) -> None:
+    sort_job = (
+        "//{n} JOB (A),'{n}'\n//S EXEC PGM=SORT\n//SORTIN DD DSN={n}.IN,DISP=SHR\n"
+        "//SORTOUT DD DSN={n}.OUT,DISP=OLD\n//SYSIN DD DSN=CTL(SORTC),DISP=SHR\n"
+    )
+    stream = _stream(
+        tmp_path,
+        {
+            "a/jcl/A.jcl": sort_job.format(n="A"),
+            "a/ctl/SORTC.ctl": " SORT FIELDS=(1,4,CH,A)\n",
+            "b/jcl/B.jcl": sort_job.format(n="B"),
+            "b/ctl/SORTC.ctl": " SORT FIELDS=(5,4,CH,D)\n",
+        },
+        "**/*.jcl",
+    )
+    texts = {
+        job_id: next(
+            dd.inline_data for dd in job.steps[0].dd_statements if dd.name == "SYSIN"
+        )
+        for job_id, job in stream.jobs.items()
+    }
+    assert "1,4" in texts["a/jcl/A.jcl"] and "5,4" in texts["b/jcl/B.jcl"]
+
+
+def test_a_restore_keeps_a_generic_include_beside_an_exclude() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        " RESTORE DATASET(INCLUDE(PROD.**) EXCLUDE(PROD.KEEP)) INDDNAME(T)\n/*\n"
+    )
+    assert ("write", "PROD.**", "SYSIN", "ADRDSSU RESTORE EXCLUDE(PROD.KEEP)") in uses
+
+
+def test_a_restore_exclusion_survives_lineage_expansion(tmp_path: Path) -> None:
+    reader = "//{n} JOB (A),'{n}'\n//S EXEC PGM=READER\n//IN DD DSN={d},DISP=SHR\n"
+    stream = _stream(
+        tmp_path,
+        {
+            "REST.jcl": "//REST JOB (A),'R'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+            " RESTORE DATASET(INCLUDE(PROD.**) EXCLUDE(PROD.KEEP)) INDDNAME(T)\n/*\n",
+            "RWORK.jcl": reader.format(n="RWORK", d="PROD.WORK"),
+            "RKEEP.jcl": reader.format(n="RKEEP", d="PROD.KEEP"),
+        },
+        "*.jcl",
+    )
+    report = stream.lineage()
+    assert [u.job for u in report.datasets["PROD.WORK"].writers] == ["REST.jcl"]
+    assert report.datasets["PROD.KEEP"].writers == []
+    consumers = {d.consumer for d in report.dependencies if d.producer == "REST.jcl"}
+    assert consumers == {"RWORK.jcl"}
+
+
+def test_an_exclude_mask_is_not_matched_against_a_generic_include() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        " RESTORE DATASET(INCLUDE(PROD.**) EXCLUDE(PROD.*)) INDDNAME(T)\n/*\n"
+    )
+    assert [u[1] for u in uses] == ["PROD.**"]
+
+
+def test_a_restore_renameu_keeps_a_generic_selection_less_its_excludes() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        " RESTORE DATASET(INCLUDE(PROD.**) EXCLUDE(PROD.KEEP)) INDDNAME(T) -\n"
+        "   RENAMEU((PROD.WORK,NEW.WORK),(PROD.KEEP,NEW.KEEP))\n/*\n"
+    )
+    written = {u[1] for u in uses if u[0] == "write"}
+    assert written == {"NEW.WORK"}
+
+
+def test_renameu_selection_does_not_backtrack() -> None:
+    import time
+
+    mask = "P." + "*" * 32 + "Z"
+    started = time.perf_counter()
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=ADRDSSU\n//SYSIN DD *\n"
+        f" COPY DATASET(INCLUDE({mask})) RENAMEU((P.{'A' * 30},N.X))\n/*\n"
+    )
+    assert time.perf_counter() - started < 1.0
+    assert not any(u[1] == "N.X" for u in uses)
+
+
+def test_a_quoted_shell_separator_is_not_a_command() -> None:
+    uses = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n"
+        "SH echo \"x; cp /u/in //'P.OUT'\"\n/*\n"
+    )
+    assert uses == []
+    real = _uses(
+        "//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n"
+        "SH echo x; cp /u/in \"//'P.OUT'\"\n/*\n"
+    )
+    assert ("write", "P.OUT", "SYSIN", "USS cp") in real
+
+
+def test_an_empty_or_dummy_stdparm_ignores_parm() -> None:
+    for stdparm in ("//STDPARM DD DUMMY\n", "//STDPARM DD DSN=GONE.LIB(M),DISP=SHR\n"):
+        uses = _uses(
+            "//J JOB (A),'J'\n"
+            "//S EXEC PGM=BPXBATCH,PARM='SH cp /u/in //''P.OUT'''\n" + stdparm
+        )
+        assert uses == [], stdparm
+
+
+def test_an_empty_sysin_member_is_known_empty(tmp_path: Path) -> None:
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    stream = _stream(
+        tmp_path,
+        {
+            "jcl/C.jcl": "//C JOB (A),'C'\n//S EXEC PGM=IEBCOPY\n"
+            "//SYSUT1 DD DSN=P.A,DISP=SHR\n//SYSUT2 DD DSN=P.B,DISP=OLD\n"
+            "//SYSIN DD DSN=CTL(EMPTY),DISP=SHR\n",
+            "ctl/EMPTY.ctl": "",
+        },
+        "**/*.jcl",
+    )
+    step = stream.jobs["jcl/C.jcl"].steps[0]
+    assert step.get_dd("SYSIN").inline_data == ""
+    assert "SYSUT2" in utility_output_dds(step)
+
+
+def test_an_internal_generation_keeps_the_previous_one_external(
+    tmp_path: Path,
+) -> None:
+    stream = _stream(
+        tmp_path,
+        {
+            "P.jcl": "//P JOB (A),'P'\n//S EXEC PGM=MAKER\n"
+            "//O DD DSN=PROD.HIST(+1),DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n",
+            "A.jcl": "//A JOB (A),'A'\n//S1 EXEC PGM=IDCAMS\n"
+            "//O DD DSN=PROD.HIST(+1),DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n REPRO INDATASET('PROD.HIST(0)') OUTFILE(O)\n/*\n"
+            "//S2 EXEC PGM=IEFBR14\n//D DD DSN=PROD.HIST(+1),DISP=(OLD,DELETE)\n",
+        },
+    )
+    readers = stream.lineage().datasets["PROD.HIST"].readers
+    assert any(u.job == "A.jcl" and u.command for u in readers)
+
+
+def test_a_command_only_step_inside_a_work_dataset_lifetime(tmp_path: Path) -> None:
+    stream = _stream(
+        tmp_path,
+        {
+            "W.jcl": "//W JOB (A),'W'\n//S0 EXEC PGM=WRITER\n"
+            "//O DD DSN=W.X,DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n",
+            "A.jcl": "//A JOB (A),'A'\n//S1 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//S2 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n REPRO INDATASET(W.X) OUTFILE(SYSPRINT)\n/*\n"
+            "//S3 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("W.jcl", "A.jcl") not in edges
+
+
+def test_a_ctl_folder_linked_outside_is_no_control_root(tmp_path: Path) -> None:
+    from lucille.jcl.control_members import control_roots
+
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "LEAK.ctl").write_text("PASSWORD=HUNTER2\n")
+    repo = tmp_path / "repo"
+    (repo / "jcl").mkdir(parents=True)
+    (repo / "proc").mkdir()
+    (repo / "ctl").symlink_to(outside, target_is_directory=True)
+    (repo / "jcl" / "J.jcl").write_text(
+        "//J JOB (A),'J'\n//S EXEC PGM=SORT\n//SYSIN DD DSN=CTL(LEAK),DISP=SHR\n"
+    )
+    roots = control_roots(repo / "jcl" / "J.jcl")
+    assert repo / "ctl" not in roots
+    stream = _stream(tmp_path / "repo", {}, "**/*.jcl")
+    sysin = stream.jobs["jcl/J.jcl"].steps[0].get_dd("SYSIN")
+    assert sysin.inline_data is None

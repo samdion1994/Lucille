@@ -116,6 +116,19 @@ _WHERE_FROM = re.compile(
 )
 #: A question about the steps of a job (``lu jcl analyze JOB --explode``).
 _STEPS = re.compile(r"\bsteps?\b", re.I)
+_WHAT_JOB_DOES = re.compile(
+    r"\bwhat\s+(?:does|do|is)\b|\b(?:describe|explain|summari[sz]e)\b", re.I
+)
+_PROGRAMS = re.compile(r"\bprograms?\b|\bcode\b", re.I)
+_JOB_WORD = re.compile(r"\bjobs?\b", re.I)
+#: "which transactions (entry points, jobs) reach X": who runs it.
+_REACHED_BY = re.compile(
+    r"\b(?:transactions?|entry\s+points?|transids?)\b.*\breach", re.I
+)
+#: Verbs that make a bare qualifier (ACCTDATA) a dataset question.
+_DATA_VERB = re.compile(
+    r"\b(?:reads?|writes?|updates?|uses?|opens?|deletes?|creates?|loads?)\b", re.I
+)
 #: A question about who calls a program, and one about the jobs that run it.
 _CALL = re.compile(r"\b(?:call(?:s|ed|ing|ers?)?|xctls?|links?|invok\w+)\b", re.I)
 _CALLED = re.compile(r"\bcallers?\b|\bcalled\b(?!\s+by\b)", re.I)
@@ -243,6 +256,10 @@ class Checkout:
     #: Every dataset name a JCL member codes, and those a step reads.
     datasets: set[str] = field(default_factory=set)
     read_datasets: set[str] = field(default_factory=set)
+    #: JCL symbol -> the values SET statements and EXEC overrides give it.
+    symbols: dict[str, set[str]] = field(default_factory=dict)
+    #: JCL symbol -> its PROC defaults: in force only where no job sets it.
+    proc_defaults: dict[str, set[str]] = field(default_factory=dict)
     #: Copybook member name -> its path.
     copybooks: dict[str, str] = field(default_factory=dict)
     #: Dot-joined names a program's code spells: its qualified DB2 tables
@@ -269,6 +286,7 @@ class Checkout:
     def _note_datasets(self, statement: str) -> None:
         """Note the datasets one JCL statement (continuations joined) codes,
         and those it reads: DISP is often on the next line of the DD."""
+        self._note_symbols(statement)
         disp = _DISP.search(statement)
         status = disp.group(1).upper() if disp else ""
         reads = disp is None or (
@@ -284,6 +302,26 @@ class Checkout:
                 # a GDG generation (TRANSACT.BKUP(0)) is read under its base
                 # name, as a question spells it
                 self.read_datasets.add(_GENERATION.sub("", dsn))
+
+    def _note_symbols(self, statement: str) -> None:
+        """Note the symbol values a PROC (its defaults), a SET or an EXEC
+        of a PROC (its overrides, ``//S EXEC MYPROC,HLQ=PROD``) gives."""
+        found = _SYMBOL_STATEMENT.match(statement)
+        into = self.symbols
+        if found and found.group(1).upper() == "PROC":
+            into = self.proc_defaults
+        elif found is None:
+            found = _EXEC_PROC.match(statement)
+        if found is None:
+            return
+        for name, value in _SYMBOL_VALUE.findall(found.group(2)):
+            if name.upper() not in _EXEC_KEYWORDS:
+                into.setdefault(name.upper(), set()).add(value.strip("'").upper())
+
+    def symbol_values(self) -> dict[str, set[str]]:
+        """Symbol -> the values a dataset name may take: those jobs give it
+        (SET, EXEC overrides), else its PROC defaults."""
+        return {**self.proc_defaults, **self.symbols}
 
     def _declare(self, text: str) -> None:
         """Note the data item that code line *text* declares, if any."""
@@ -447,16 +485,18 @@ def plan(
         for p in checkout.layout.programs
         if Path(p).stem.upper() in words or checkout.rel(p) in question
     ]
-    if programs and _OFFSETS.search(question):
-        return _offsets_plan(names, programs, checkout, config)
-    if programs and _DEAD.search(question):
-        # `analyze dead-code` is retired: `unused FILE --inside` names it
-        return [
-            ["unused", checkout.rel(p), "--inside", "--format", "text"]
-            for p in programs
-        ]
+    early = _program_question_plan(question, names, programs, checkout, config)
+    if early:
+        return early
     fields = [n for n in names if n in checkout.fields]
-    if not fields and _STEPS.search(question):
+    # "what does PAY do" is the job only when no program is named PAY, or
+    # the question says job ("what does program PAY do" is the program)
+    job_asked = _WHAT_JOB_DOES.search(question) and (
+        _JOB_WORD.search(question) or not programs
+    )
+    if not fields and (_STEPS.search(question) or job_asked):
+        # "what does job POSTTRAN do": its steps, not the lineage of every
+        # job folder
         steps = _job_steps_plan(question, checkout)
         if steps:
             return steps
@@ -507,6 +547,29 @@ def plan(
         *_program_plan(question, programs, checkout),
         *_copybook_plan(words, programs, checkout, config),
     ] or _scan_db_plan(words, checkout.layout.root)
+
+
+def _program_question_plan(
+    question: str,
+    names: list[str],
+    programs: list[str],
+    checkout: Checkout,
+    config: ProjectConfig | None,
+) -> list[list[str]]:
+    """A program's offsets or dead code, or which programs are dead."""
+    if programs and _OFFSETS.search(question):
+        return _offsets_plan(names, programs, checkout, config)
+    if programs and _DEAD.search(question):
+        # `analyze dead-code` is retired: `unused FILE --inside` names it
+        return [
+            ["unused", checkout.rel(p), "--inside", "--format", "text"]
+            for p in programs
+        ]
+    if not programs and _DEAD.search(question) and _PROGRAMS.search(question):
+        # "what programs are dead": the ones no job, transaction or entry
+        # point reaches (bug hunt 1212: it ran nothing)
+        return _metrics_plan(checkout.layout.root, "--unreachable")
+    return []
 
 
 #: Marks a planned command `lucille` runs itself, not `lucille.cobol`.
@@ -573,6 +636,25 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
     it); one scanned from another folder is named with ``--db``, so the
     command reads it as it is instead of bringing it up to date from
     there."""
+    if not words:
+        return []
+    pinned = _scan_db_pin(root)
+    if pinned is None:
+        return []
+    db, pin = pinned
+    found = _scan_db_names(db)
+    if found is None:
+        return []
+    transactions, programs, _scanned = found
+    return [[LU, "call-tree", name, *pin] for name in sorted(words & transactions)] + [
+        [LU, "metrics", name, *pin] for name in sorted(words & programs - transactions)
+    ]
+
+
+def _scan_db_pin(root: str) -> tuple[Path, list[str]] | None:
+    """The scan database under *root* and the flags that read it (``--db``
+    when it was scanned from another folder, or the caller is read-only);
+    None when there is none to read: not a file, or a link out of *root*."""
     # Imported here: lucille.scan takes most of a second to load, and the
     # prompt hook runs ask on every prompt.
     from lucille.core import workdir
@@ -581,21 +663,34 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
     top = Path(root).resolve()
     db = workdir.default_db(root, migrate=not read_only)
     name = db.relative_to(root).as_posix()
-    if not words or db.is_symlink() or not db.is_file():
-        return []
+    if db.is_symlink() or not db.is_file():
+        return None
     if not db.resolve().is_relative_to(top):
-        return []
-    found = _scan_db_names(db)
-    if found is None:
-        return []
-    transactions, programs, scanned = found
+        return None
+    scanned = _scan_db_root(db)
     pin = [] if scanned is None or scanned.is_relative_to(top) else ["--db", name]
     if read_only:
         # started by a read-only tool: read the database as it is
         pin = ["--db", name]
-    return [[LU, "call-tree", name, *pin] for name in sorted(words & transactions)] + [
-        [LU, "metrics", name, *pin] for name in sorted(words & programs - transactions)
-    ]
+    return db, pin
+
+
+def _scan_db_root(db: Path) -> Path | None:
+    try:
+        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            return _last_scan_root(con)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        logger.debug("cannot read the scan database %s", db, exc_info=True)
+        return None
+
+
+def _metrics_plan(root: str, *args: str) -> list[list[str]]:
+    """``lu metrics ARGS`` over the scan database, when there is one."""
+    pinned = _scan_db_pin(root)
+    return [] if pinned is None else [[LU, "metrics", *args, *pinned[1]]]
 
 
 def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
@@ -685,10 +780,69 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
             # ORDER_ITEMS against any table name; ORDERS only against a
             # schema-qualified one (an ordinary word ends no such name)
             found += _one_ending(word, tables if "_" in word else qualified)
+    if not found and not names and _DATA_VERB.search(question):
+        # job and CSD datasets only: a bare SQL table name stays ambiguous
+        values = checkout.symbol_values()
+        jobs = {_resolved(d.split("(")[0], values) for d in checkout.datasets}
+        found += _qualifier_datasets(question, jobs | checkout.csd_datasets())
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
         for name in dict.fromkeys(found)
     ]
+
+
+_VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
+
+
+#: A PROC or SET statement: its operands give symbols their values.
+_SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(PROC|SET)\s+(.*)$", re.I | re.S)
+#: An EXEC of a PROC: its ``SYM=value`` operands override the defaults.
+_EXEC_PROC = re.compile(
+    r"^//\S*\s+(EXEC)\s+(?!PGM=)(?:PROC=)?[A-Z@#$][A-Z0-9@#$]*\s*,(.*)$",
+    re.I | re.S,
+)
+#: EXEC keywords (``COND.S1=`` too, the dot keeps ``S1`` out): no symbols.
+_EXEC_KEYWORDS = frozenset(
+    "PGM PROC PARM PARMDD COND REGION REGIONX TIME ACCT ADDRSPC DPRTY PERFORM"
+    " RD DYNAMNBR CCSID MEMLIMIT TVSMSG TVSAMCOM RLSTMOUT".split()
+)
+_SYMBOL_VALUE = re.compile(
+    r"(?<![\w.@#$&])([A-Z@#$][A-Z0-9@#$]{0,7})=('[^']*'|[^,\s]+)", re.I
+)
+_SYMBOL_USE = re.compile(r"&([A-Z@#$][A-Z0-9@#$]{0,7})\.?", re.I)
+
+
+def _resolved(name: str, symbols: dict[str, set[str]]) -> str:
+    """*name* with each ``&SYM.`` replaced by the one value *symbols*
+    gives it (:meth:`Checkout.symbol_values`: a PROC default only where
+    no job overrides it; ``&HLQ..ACCTDATA`` is ``APP.ACCTDATA``); a symbol
+    with no value, or several, stays."""
+
+    def value(match: re.Match[str]) -> str:
+        found = symbols.get(match.group(1).upper(), set())
+        return next(iter(found)) if len(found) == 1 else match.group(0)
+
+    return _SYMBOL_USE.sub(value, name)
+
+
+#: A word that may be one qualifier of a dataset name: in capitals, 4 to 8.
+_QUALIFIER_WORD = re.compile(r"\b[A-Z][A-Z0-9$#@]{3,7}\b")
+
+
+def _qualifier_datasets(question: str, known: set[str]) -> list[str]:
+    """The datasets one of whose qualifiers is a word *question* spells in
+    capitals, at most three; past three, the VSAM clusters among them
+    ("which programs read ACCTDATA": AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS, the
+    store the floorplan calls ACCTDATA.VSAM.KSDS, not its five flat copies;
+    bug hunt 1212: it ran nothing)."""
+    found: list[str] = []
+    for word in dict.fromkeys(_QUALIFIER_WORD.findall(question)):
+        hits = sorted(d for d in known if word in d.split("."))
+        if len(hits) > 3:
+            hits = [d for d in hits if _VSAM_QUALIFIER.search(d)]
+        if 0 < len(hits) <= 3:
+            found += hits
+    return found
 
 
 def _one_ending(name: str, known: set[str]) -> list[str]:
@@ -726,6 +880,14 @@ def _program_plan(
                 and not _CALLED_BY.search(question)
             )
         )
+        reached = (
+            _metrics_plan(checkout.layout.root, name)
+            if _REACHED_BY.search(question)
+            else []
+        )
+        if reached:
+            cmds += reached
+            continue
         if asks_callers:
             argv = ["callers-of", name, "--root", "."]
         elif _JOBS.search(question) and checkout.layout.jcl:
@@ -1145,7 +1307,12 @@ def _spelled(name: str, question: str) -> bool:
         parts = name.split(".")
         tails = [".".join(parts[i:]) for i in range(len(parts) - 1)]
         # bob@example.org must not stand for WWW.APACHE.ORG: whole qualifiers
-        return any(_word_in(t, question, 0) for t in tails)
+        if any(_word_in(t, question, 0) for t in tails):
+            return True
+        # "which programs read ACCTDATA": one qualifier in capitals, as
+        # :func:`_qualifier_datasets` found it
+        words = set(_QUALIFIER_WORD.findall(question))
+        return any(part in words for part in parts)
     plain = name.isalpha()
     return _word_in(name, question, 0 if plain else re.I)
 

@@ -289,12 +289,33 @@ def _resolve(
             result.notes.append(
                 f"not linked (not one field in both records): {link.why}"
             )
-        elif ends[0][0].kind(ends[0][1]) != ends[1][0].kind(ends[1][1]):
+        elif ends[0][0].kind(ends[0][1]) != ends[1][0].kind(ends[1][1]) and not (
+            _same_digits(ends[0], ends[1])
+        ):
             result.notes.append(f"not linked (PICTURE or USAGE differ): {link.why}")
         else:
             pairs.append(tuple((t.layout.dataset, i) for t, i in ends))
             result.links.append(link)
     return pairs  # type: ignore[return-value]
+
+
+def _same_digits(one: tuple[Table, int], other: tuple[Table, int]) -> bool:
+    """A zoned ``9(n)`` and an ``X(n)`` given digits only (`use_digits`)
+    hold the same bytes for the same value: they may share values."""
+    kinds = []
+    for table, index in (one, other):
+        picture, usage, category, size = table.kind(index)
+        display = str(usage or "DISPLAY").upper() == "DISPLAY"
+        numeric = str(category).upper().startswith("NUMERIC")
+        signed = "S" in str(picture).upper() or "V" in str(picture).upper()
+        if not display or signed or "EDITED" in str(category).upper():
+            return False  # an edited key (ZZ9) holds "  1" where X(3) holds 001
+        kinds.append((numeric, size, numeric or index in table.digit_fields))
+    return (
+        kinds[0][1] == kinds[1][1]
+        and kinds[0][0] != kinds[1][0]
+        and all(digits for _, _, digits in kinds)
+    )
 
 
 def _unique(values: list[str]) -> list[str]:
@@ -547,6 +568,175 @@ def use_digits(table: Table, plan: Plan, seed: int, result: Result) -> None:
         result.digits.append(table.digit_lines[index])
 
 
+def _distinct_alternates(
+    tables: dict[str, Table], plan: Plan, seed: int, result: Result
+) -> None:
+    """Give each unique alternate key (`Plan.unique`) one record per value,
+    as z/OS needs (BLDINDEX into a UNIQUEKEY index, or a WRITE, fails on
+    the first duplicate): a repeated value is replaced by a fresh one the
+    generator makes for that field; a field a link fills keeps its values,
+    so its repeats are left out instead, with a note."""
+    linked = {
+        (column.dataset, column.offset, column.length)
+        for applied in result.links
+        for column in (applied.source, applied.target)
+    }
+    for dataset, spans in sorted(plan.unique.items()):
+        table = tables.get(dataset)
+        for span in sorted(spans):
+            index = table.field_at(Column(dataset, *span)) if table else None
+            if table is None or index is None:
+                continue
+            fresh = (
+                []
+                if (dataset, *span) in linked
+                else _fresh_values(table, index, plan.root, seed)
+            )
+            dropped = _make_distinct(table, index, fresh)
+            if dropped:
+                result.notes.append(
+                    f"{dataset}: {dropped} record(s) left out: "
+                    f"{_field_name(table, index)} is a unique alternate key and "
+                    "no other value was left for them"
+                )
+
+
+def _settle_alternates(
+    tables: dict[str, Table], plan: Plan, seed: int, result: Result
+) -> None:
+    """Check the unique alternate keys again after links (one may fill
+    one); a record that goes there may hold a key another file took, so a
+    value of the key that went is replaced, in each file holding it through
+    a link, by one that stayed. That may repeat a unique key again: rounds
+    until no record goes. A round goes on only when a linked value went,
+    which only a record leaving does, so the rounds end; the cap is a
+    guard, noted if it is ever reached."""
+    rng = random.Random(seed + 104729)
+    for _ in range(_SETTLE_ROUNDS):
+        before = _linked_target_values(tables, result.links)
+        _distinct_alternates(tables, plan, seed, result)
+        if not _repoint_links(tables, result.links, before, rng):
+            return
+    result.notes.append(
+        f"unique alternate keys still repeat after {_SETTLE_ROUNDS} rounds of "
+        "re-pointing links; a load into a UNIQUEKEY index may fail"
+    )
+
+
+#: The most rounds :func:`_settle_alternates` takes (each one drops a record).
+_SETTLE_ROUNDS = 10_000
+
+
+def _linked_target_values(
+    tables: dict[str, Table], links: list[Link]
+) -> dict[Column, set[str]]:
+    held: dict[Column, set[str]] = {}
+    for applied in links:
+        table = tables.get(applied.target.dataset)
+        index = table.field_at(applied.target) if table else None
+        if table is not None and index is not None:
+            held[applied.target] = set(table.values(index))
+    return held
+
+
+def _repoint_links(
+    tables: dict[str, Table],
+    links: list[Link],
+    before: dict[Column, set[str]],
+    rng: random.Random,
+) -> int:
+    """Give each linked field holding a key value that went one that stayed;
+    the number of values changed. A field changed here may be the key
+    another link points at (A holds B's key, B holds C's): the values it
+    lost count as gone too, and the links are walked again until none
+    changes."""
+    gone_from = {column: set(values) for column, values in before.items()}
+    changed = 0
+    for _ in range(len(links) + 1):
+        moved = sum(_repoint_once(tables, applied, gone_from, rng) for applied in links)
+        changed += moved
+        if not moved:
+            break
+    return changed
+
+
+def _repoint_once(
+    tables: dict[str, Table],
+    applied: Link,
+    gone_from: dict[Column, set[str]],
+    rng: random.Random,
+) -> int:
+    """One link of :func:`_repoint_links`: its source rows holding a value
+    its target lost get one the target holds; each value replaced is noted
+    as gone from the source column."""
+    target = tables.get(applied.target.dataset)
+    source = tables.get(applied.source.dataset)
+    if target is None or source is None or applied.target not in gone_from:
+        return 0
+    t_index = target.field_at(applied.target)
+    s_index = source.field_at(applied.source)
+    if t_index is None or s_index is None:
+        return 0
+    stayed = sorted(set(target.values(t_index)))
+    gone = gone_from[applied.target] - set(stayed)
+    if not gone or not stayed:
+        return 0
+    moved = 0
+    for row in source.data.rows:
+        if row[s_index] in gone:
+            gone_from.setdefault(applied.source, set()).add(row[s_index])
+            row[s_index] = rng.choice(stayed)
+            moved += 1
+    return moved
+
+
+def _fresh_values(table: Table, index: int, root: Path, seed: int) -> list[str]:
+    """Values the generator makes for field *index* of *table*'s record,
+    beyond those it holds: a wider pool to replace repeats from. A field
+    that holds digits only (`use_digits`) draws digits, kept to its level
+    88 values."""
+    count = max(4 * len(table.data.rows), 100)
+    if index in table.digit_fields:
+        allowed = table.digit_fields[index]
+        if allowed:
+            return list(allowed)
+        rng = random.Random(f"fresh:{seed}:{table.layout.dataset}:{index}")
+        length = table.spans[index][1]
+        return _unique(
+            [_digits_for(length, n, False, rng, allowed) for n in range(1, count + 1)]
+        )
+    try:
+        more = generate(table.layout, root, count, seed + 7919)
+    except MockDataError:
+        return []
+    if more.spans != table.spans:
+        return []
+    return _unique(more.values(index))
+
+
+def _make_distinct(table: Table, index: int, fresh: list[str]) -> int:
+    """Each record of *table* a value of field *index* no other has: a
+    repeat takes the next unused value of *fresh*, or is dropped. The
+    number of records dropped."""
+    seen: set[str] = set()
+    pool = iter(fresh)
+    kept = []
+    for row in table.data.rows:
+        value = row[index]
+        while value in seen:
+            value = next(pool, None)
+            if value is None:
+                break
+        if value is None:
+            continue
+        seen.add(value)
+        row[index] = value
+        kept.append(row)
+    dropped = len(table.data.rows) - len(kept)
+    table.data.rows = kept
+    return dropped
+
+
 def _check_digits(tables: dict[str, Table], result: Result) -> None:
     """Take back the claim that a field holds digits where a link then gave
     it values of another field that are not (a key kept to its level 88
@@ -639,11 +829,15 @@ def build(
         # as many values as it has records.
         finish(table, charset=charset)
         tables[layout.dataset] = table
+    # Unique alternate keys get fresh values before links share them, and
+    # are checked again after (a link may fill one: its repeats go).
+    _distinct_alternates(tables, plan, seed, result)
     link(tables, plan.links, seed, result, rows, plan.paths)
     if mask_pii:
         # Only a link that was applied keeps its field from the mask.
         _mask_tables(tables, result.links, result, seed)
     _check_digits(tables, result)
+    _settle_alternates(tables, plan, seed, result)
     for table in tables.values():
         finish(table, charset=charset)
     result.tables = list(tables.values())

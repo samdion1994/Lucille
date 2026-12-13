@@ -1021,17 +1021,25 @@ class CommandTools(MaintenanceTools):
         top: int | None = None,
         fields: bool = False,
         db: str | None = None,
+        minimum: int | None = None,
+        unreachable: bool = False,
     ) -> dict[str, Any]:
         """The scan database's measures (``lu metrics``): with no names, what
-        was scanned and the programs ranked (by risk, or *by*); with names,
-        each one's size, token cost, complexity, dead code, blast radius,
-        what a test must mock, risk and lint findings."""
+        was scanned and the programs ranked (by risk, or *by*, those under
+        *minimum* left out); with names, each one's size, token cost,
+        complexity, dead code, blast radius, what a test must mock, risk and
+        lint findings; *unreachable*: every program no entry point reaches
+        (the overview's list is capped)."""
         _check_names(names or [])
         argv = ["metrics", *(names or [])]
         if by is not None:
             argv += ["--by", by]
         if top is not None:
             argv += ["--top", str(max(1, int(top)))]
+        if minimum is not None:
+            argv += ["--min", str(int(minimum))]
+        if unreachable:
+            argv.append("--unreachable")
         if fields:
             argv.append("--fields")
         response = Response()

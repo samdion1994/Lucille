@@ -170,6 +170,37 @@ def _parse(value: Any) -> tuple[str, _dt.datetime] | None:
     return None
 
 
+#: The other date shapes Db2 takes as input: USA and EUR.
+_USA_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
+_EUR_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
+_USA_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$", re.I)
+
+
+def _valid(kind: str, value: Any) -> int:
+    """1 when *value* is a valid Db2 *kind* (``date``, ``time``,
+    ``timestamp``) string, else 0: a column of that type refuses it
+    (SQLCODE -181)."""
+    text = str(value).strip() if isinstance(value, str) else ""
+    try:
+        if kind == "date":
+            usa, eur = _USA_DATE_RE.match(text), _EUR_DATE_RE.match(text)
+            if usa:
+                _dt.date(int(usa[3]), int(usa[1]), int(usa[2]))
+                return 1
+            if eur:
+                _dt.date(int(eur[3]), int(eur[2]), int(eur[1]))
+                return 1
+        usa_time = _USA_TIME_RE.match(text) if kind == "time" else None
+        if usa_time:
+            hour, minute = int(usa_time[1]), int(usa_time[2])
+            second = int(usa_time[3] or 0)
+            return 1 if 1 <= hour <= 12 and minute < 60 and second < 60 else 0
+        found = _parse(text)
+    except ValueError:
+        return 0
+    return 1 if found is not None and found[0] == kind else 0
+
+
 def _render(kind: str, value: _dt.datetime) -> str:
     if kind == "date":
         return value.strftime("%Y-%m-%d")
@@ -355,3 +386,10 @@ def register_date_functions(conn: sqlite3.Connection) -> None:
     for name in ("DECIMAL", "DEC"):
         conn.create_function(name, 2, decimal, deterministic=True)
         conn.create_function(name, 3, decimal, deterministic=True)
+    for kind in ("date", "time", "timestamp"):
+        conn.create_function(
+            f"__LU_VALID_{kind.upper()}",
+            1,
+            lambda value, kind=kind: _valid(kind, value),
+            deterministic=True,
+        )

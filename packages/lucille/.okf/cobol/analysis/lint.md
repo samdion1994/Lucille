@@ -493,3 +493,5 @@ item is graded warning there rather than info. `scan --format sarif` runs
 driver's licence names (`DL-NUM`, `DL-NO`), credit scores (`FICO`, with the
 SALARY rule), `FNAME` / `LNAME` / `CUSTNAME` / `EMPNAME` / maiden names, and
 card expiry dates (category DOB, including CardDemo's spelling `EXPIRAION`).
+
+2026-12-12 (bug hunt 1212): `classify_field` reads a name ending in CARD (`CUST-CARD`) 12 to 19 wide as a payment card (medium confidence).

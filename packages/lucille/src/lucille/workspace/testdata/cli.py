@@ -184,9 +184,24 @@ def report(
             for link in result.links
         ],
         "not_generated": [{"dataset": d, "why": w} for d, w in plan.skipped],
-        "notes": result.notes,
-        "digits": result.digits,
+        "notes": _file_named(result.notes, result),
+        "digits": _file_named(result.digits, result),
     }
+
+
+def _file_named(lines: list[str], result: build_module.Result) -> list[str]:
+    """*lines* with a line about a dataset loaded from a flat file named by
+    that file, as the files table and the files written name it."""
+    names = {
+        t.layout.dataset: file_name(t.layout)
+        for t in result.tables
+        if file_name(t.layout) != t.layout.dataset
+    }
+    out = []
+    for line in lines:
+        dataset, sep, rest = line.partition(": ")
+        out.append(f"{names[dataset]}{sep}{rest}" if dataset in names else line)
+    return out
 
 
 def _where(entry: dict[str, Any], encoding: str = EBCDIC) -> str:
@@ -226,11 +241,30 @@ def _files_table(files: list[dict[str, Any]], encoding: str = EBCDIC) -> list[st
 
 def _ftp(files: list[dict[str, Any]]) -> list[str]:
     lines = ["```text", "binary"]
+    fixed = [e for e in files if e["load_job"] or not e["key"]]
+    taken = {str(e["file"]).upper() for e in fixed}
     for e in files:
-        target = e["file"] if e["load_job"] or not e["key"] else "YOUR.FLAT.DATASET"
+        target = e["file"] if e in fixed else _flat_target(e, taken)
         lines.append(f"quote site recfm=fb lrecl={e['record_length']}")
         lines.append(f"put {e['file']} '{target}'")
     return [*lines, "```"]
+
+
+def _flat_target(entry: dict[str, Any], taken: set[str]) -> str:
+    """A KSDS no job loads: a flat dataset of its own to REPRO from, named
+    after it, and no name another upload already takes (each would
+    overwrite the one before)."""
+    base = f"{entry['dataset']}.FLAT"
+    candidates = [base, *(f"{base}{n}" for n in range(2, 10))]
+    for name in candidates:
+        if len(name) <= 44 and name.upper() not in taken:
+            taken.add(name.upper())
+            return name
+    number = 1
+    while f"YOUR.FLAT.DS{number}" in taken:
+        number += 1
+    taken.add(f"YOUR.FLAT.DS{number}")
+    return f"YOUR.FLAT.DS{number}"
 
 
 def _code_page(files: list[dict[str, Any]]) -> list[str]:

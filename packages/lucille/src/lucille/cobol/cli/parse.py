@@ -449,6 +449,9 @@ def run(
         # the user typed from one that merely defaulted; it only runs when
         # there is a config file with something to say.
         args_provided = _project_config.provided_dests(build_parser, argv)
+        # what the user typed, for a command that must tell a typed flag
+        # from the config's value (change-scope's --proc-path)
+        args._provided_dests = args_provided
         _project_config.apply_project_config(args, config, args_provided)
         for key in _project_config.unapplied_parse_settings(args, config):
             # Silently dropped before: the subcommand then analysed a

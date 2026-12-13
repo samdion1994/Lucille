@@ -263,10 +263,11 @@ def _touch(path: Path) -> None:
 
 
 def _resolved(path: Path) -> Path | None:
-    """*path* resolved; None when it cannot be (a link loop raises
-    RuntimeError on Python 3.11 and 3.12)."""
+    """*path* resolved; None when it cannot be: a link loop or a link to
+    nothing (strict, since on Python 3.13 a loop no longer raises and
+    resolves to itself)."""
     try:
-        return path.resolve()
+        return path.resolve(strict=True)
     except (OSError, RuntimeError, ValueError):
         return None
 

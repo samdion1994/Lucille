@@ -227,3 +227,5 @@ CodeRabbit on PR 142 (2026-12-09): A real SORT's SD is blocked only by file-oper
 CodeRabbit round 3 on PR 142 (2026-12-10): An SD two SORTs share is made real only when every SORT of it can be.
 
 2026-12-10 (bug hunt 1210): `engine/csv_rows.py` checks level-88 condition-name membership via `qualified_member` (matching `pictures.condition_names`, `splicer/driver.py`, and `report/record_rewrite.py`) so a level-88 sharing its leaf name with a non-88 data item resolves by qualification.
+
+2026-12-12 (bug hunt 1212): a USE REAL SQL SEED row the DDL refuses is refused at check time (`REAL_SQL_SEED_REFUSED`) with the row, the table and Db2's SQLCODE, not a traceback.

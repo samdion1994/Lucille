@@ -1432,3 +1432,5 @@ CodeRabbit on PR 140 (2026-12-09): PathResolver: the program-source classifier r
 CodeRabbit on PR 142 (2026-12-09): `option_card_defines` reads only the option cards before the first program (a card after END PROGRAM is the next unit's) and joins a card's `-` continuations. `_sql_comments` skips `*>` floating comments, and looks past literals and comments when checking for a later END-EXEC. `may_be_program` keeps a headerless member with paragraphs when it has a COPY (the COPY may bring the division headers).
 
 2026-12-10 (bug hunt 1210): `_ReplacePair` preserves original token adjacency from `_tokenize_text_words` spans rather than inserting a space after `)` or gluing before `(`, so `REPLACE` substitutions for PICTURE strings like `S9(7)V99` and `Z(5).99` stay intact and `IF (A = 1)` keeps its space before `(`.
+
+2026-12-12 (bug hunt 1212): `CopybookSearchPath.extensions` also tries `.inc`, `.cblcpy` and `.dclgen` (both cases), the members `lu mock` stages and the scan files as copybooks; an `.inc` DCLGEN was "resolved" in the scan and "not found" here. Not `.txt`: the agent tools serve a copybook folder outside the checkout by these suffixes only.

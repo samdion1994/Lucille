@@ -221,7 +221,7 @@ verdict over the whole file as the parse does, then streams.
 
 Every tool returns `{"surface_version", "answer", "caveats", "truncated",
 "program"?, "next"?}` (`Response.build`). `surface_version` is
-`MCP_SURFACE_VERSION` (2 since `floorplan_map`, 3 since `run_command`, 4 since `run_write_command` and the `scan` group); `tests/mcp/golden_tools_list.json` pins the
+`MCP_SURFACE_VERSION` (2 since `floorplan_map`, 3 since `run_command`, 4 since `run_write_command` and the `scan` group, 5 since `metrics` took `minimum` and `unreachable` (bug hunt 1212)); `tests/mcp/golden_tools_list.json` pins the
 the MCP tools list it stands for (names, read-only hints, input schemas without
 prose; `tools/mcp_surface.py --update` refuses a changed surface under the
 same version, #63). Two passes in `lucille/mcp/cobol.py`'s
@@ -706,3 +706,7 @@ CodeRabbit on PR 142 (2026-12-09): A file listing kept by `_resolved_in` carries
 CodeRabbit round 3 on PR 142 (2026-12-10): A member sniffed for a PROGRAM-ID is stamped by `(mtime_ns, size)` (`_stat_stamp`), never hashed whole; a config change clears the directory listings.
 
 2026-12-10 bug hunt (`tests/mcp/test_bug_hunt_1210_mcp.py`): `_is_request` accepts an explicit `"params": null` so stdin EOF waits for its answer; `_AnsweringOutput.write` flushes before clearing `_OwedAnswers`; `_serve_stdio` detaches its temporary `TextIOWrapper`s in `finally` so GC never closes `sys.stdin.buffer` / `sys.stdout.buffer`; `_check_root` still refuses the disk root when `Path.home()` fails.
+
+2026-12-12 (bug hunt 1212): `unused_code` moves a program a CSD transaction in the checkout starts (`DEFINE TRANSACTION(T) PROGRAM(P)`) out of `uncalled_programs` into `started_by_transaction` with its transactions (COACCT01, CODATE01, COPAUA0C were listed as uncalled). The scope store writes `statements.operands` with sorted keys, so two scans of the same code store the same bytes.
+
+2026-12-13 (PR 152 review): `unused_code` matches a CSD `PROGRAM()` against the program's source member name as well as its PROGRAM-ID, and passes the CSD parser's warnings on as `incomplete-analysis` caveats.

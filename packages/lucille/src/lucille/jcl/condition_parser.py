@@ -14,6 +14,7 @@ Grammar (simplified)::
                |  integer op step_ref 'RC'
                |  integer op integer             (constants, e.g. after SET substitution)
                |  step_ref 'ABEND' [ ('=' | '¬=') ('TRUE' | 'FALSE') ]
+               |  step_ref 'ABENDCC' ('=' | '¬=') abend_code
                |  step_ref 'RUN'   [ ('=' | '¬=') ('TRUE' | 'FALSE') ]
     step_ref   := IDENTIFIER '.'                  (optional — omitted means "all steps so far")
                |  IDENTIFIER '.' IDENTIFIER '.'   (qualified after PROC explosion)
@@ -46,7 +47,7 @@ false, as IBM specifies.  A step absent from the mapping is *unknown*, so its
 ``None``).
 
 Unparseable conditions — including any trailing text the grammar does not
-cover, such as ``ABENDCC`` tests — return ``None`` from :func:`parse_condition` so the raw
+cover — return ``None`` from :func:`parse_condition` so the raw
 string stored on :attr:`~lucille.jcl.model.ConditionalBlock.condition` always
 remains authoritative.
 """
@@ -192,6 +193,30 @@ class AbendCondition(ConditionNode):
 
 
 @dataclass
+class AbendCodeCondition(AbendCondition):
+    """``[STEPNAME.]ABENDCC = Sxxx`` / ``Uxxxx`` (``¬=`` when *negated*):
+    whether the step abended with that code. The code an abend will have is
+    not known before the job runs, so for an abended step the answer is
+    unknown (None), either way. A step that did not run makes the test
+    false, ``=`` and ``¬=`` alike (relational tests on a step that did not
+    run are false); one that ran without abending is false for ``=`` and
+    unknown for ``¬=``."""
+
+    code: str = ""
+    negated: bool = False
+
+    def evaluate(self, step_results: dict[str, StepResult]) -> bool | None:
+        abended = super().evaluate(step_results)
+        if abended is None or abended:
+            return None
+        if self.step_name and isinstance(
+            step_results.get(self.step_name.upper()), _NotRun
+        ):
+            return False
+        return None if self.negated else False
+
+
+@dataclass
 class RunCondition(ConditionNode):
     """``[STEPNAME.]RUN`` — true if the step was executed."""
 
@@ -312,6 +337,8 @@ _MIRRORED_OP: dict[str, str] = {
 _TWO_CHAR_OP_STARTS = frozenset("¬^~!<>")
 
 # Precompiled regex pattern for numeric token matching
+#: A system (``S0C4``) or user (``U0100``) abend code.
+_RE_ABEND_CODE = re.compile(r"^(?:S[0-9A-F]{3}|U\d{1,4})$")
 _RE_DIGITS = re.compile(r"\d+$")
 
 
@@ -490,6 +517,8 @@ class _Parser:
             return self._boolean_test(AbendCondition(step_name=step_name))
         if attr == "RUN":
             return self._boolean_test(RunCondition(step_name=step_name))
+        if attr == "ABENDCC":
+            return self._abend_code(step_name)
         if attr == "RC":
             return self._rc_comparison(step_name)
         if attr in ("TRUE", "FALSE") and step_name is None:
@@ -547,6 +576,19 @@ class _Parser:
             operator=_MIRRORED_OP[op],
             value=int(value),
         )
+
+    def _abend_code(self, step_name: str | None) -> ConditionNode:
+        """Parse ``= code`` / ``¬= code`` after ``[STEP.]ABENDCC``."""
+        op_tok = self._peek()
+        op = _OP_MAP.get(op_tok.upper()) if op_tok else None
+        if op not in ("EQ", "NE"):
+            raise ValueError(f"Expected = or ¬= after ABENDCC, got {op_tok!r}")
+        self._consume()
+        code = self._peek_upper()
+        if not code or not _RE_ABEND_CODE.match(code):
+            raise ValueError(f"Expected an abend code (Sxxx, Uxxxx), got {code!r}")
+        self._consume()
+        return AbendCodeCondition(step_name=step_name, code=code, negated=op == "NE")
 
     def _boolean_test(self, node: ConditionNode) -> ConditionNode:
         """Consume an optional ``= TRUE`` / ``= FALSE`` after ABEND or RUN."""

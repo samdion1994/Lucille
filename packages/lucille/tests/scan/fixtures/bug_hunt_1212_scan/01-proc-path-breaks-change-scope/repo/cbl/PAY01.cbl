@@ -1,0 +1,20 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PAY01.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT INF ASSIGN TO IN.
+           SELECT OUTF ASSIGN TO OUT.
+       DATA DIVISION.
+       FILE SECTION.
+       FD INF.
+       01 IN-REC PIC X(80).
+       FD OUTF.
+       01 OUT-REC PIC X(80).
+       PROCEDURE DIVISION.
+           OPEN INPUT INF OUTPUT OUTF.
+           READ INF.
+           WRITE OUT-REC FROM IN-REC.
+           CALL 'SITEABND'.
+           CLOSE INF OUTF.
+           GOBACK.

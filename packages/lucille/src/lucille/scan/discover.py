@@ -22,7 +22,7 @@ ASM_SUFFIXES = (".asm", ".hlasm")
 #: Assembler macro and COPY members (a MACLIB): what COPY and macro calls name.
 ASM_COPYBOOK_SUFFIXES = (".mac", ".macro")
 #: COBOL copybooks beyond the parser's own suffixes: DCLGEN output.
-COBOL_COPYBOOK_SUFFIXES = (".dcl",)
+COBOL_COPYBOOK_SUFFIXES = (".dcl", ".dclgen", ".cblcpy")
 #: Definition members (CSD, BMS, DDL, DBD, PSB): the content decides which.
 DEFS_SUFFIXES = (".csd", ".bms", ".ddl", ".sql", ".dbd", ".psb")
 #: REXX execs.
@@ -118,6 +118,10 @@ def _looks_like_copybook(lines: list[str]) -> bool:
     return data >= max(1, len(lines) // 2)
 
 
+#: A PL/I declaration opening an extensionless ``%INCLUDE`` member.
+_PLI_DECLARE = re.compile(r"\s*(?:DCL|DECLARE)\s+\S", re.IGNORECASE)
+
+
 def sniff(text: str) -> tuple[str, str] | None:
     """``(language, kind)`` of an extensionless member from its content, or
     None when it is no source this scan reads. PDS members exported to a
@@ -134,13 +138,26 @@ def sniff(text: str) -> tuple[str, str] | None:
         return "cobol", "program"
     if _asm_statements(text)[:1] == ["MACRO"]:
         return "asm", "copybook"
-    if _ASM_SECTION.search(text) or len(_ASM_OPS.findall(text)) >= 3:
+    if _ASM_SECTION.search(text):
         return "asm", "program"
+    if len(_ASM_OPS.findall(text)) >= 3:
+        # only EQU/DS/DC and the like, no section: a COPY member
+        return "asm", asm_member_kind(text) or "program"
     if _PLI_MAIN.search(text):
         return "pl1", "program"
+    if _pli_declares(text):
+        return "pl1", "copybook"  # an %INCLUDE member: declarations, no PROC
     if _looks_like_copybook(lines):
         return "cobol", "copybook"
     return None
+
+
+def _pli_declares(text: str) -> bool:
+    """Whether *text*, past any leading ``/* ... */`` comments, opens with a
+    PL/I declaration (an ``%INCLUDE`` member)."""
+    rest = _PLI_COMMENT.sub(" ", text).lstrip()
+    first = rest.splitlines()[0] if rest else ""
+    return bool(_PLI_DECLARE.match(first)) and ";" in rest
 
 
 def _sniff_file(path: Path) -> tuple[str, str] | None:
@@ -240,6 +257,17 @@ _PARAGRAPH = re.compile(
 )
 
 
+_FIXED_COMMENT = re.compile(r"^.{6}[*/].*$", re.MULTILINE)
+_FLOATING_COMMENT = re.compile(r"^\s*\*>?.*$|\*>.*$", re.MULTILINE)
+
+
+def _without_comments(text: str) -> str:
+    """*text* with its comment lines (column 7 ``*`` or ``/``, a line
+    starting ``*``) and ``*>`` comments blanked: a banner saying
+    "COPYBOOK FOR PROGRAM-ID X" does not make a copybook a program."""
+    return _FLOATING_COMMENT.sub("", _FIXED_COMMENT.sub("", text))
+
+
 def _cobol_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
     """*language* and *kind* of a COBOL member, told by its content: an
     export often gives every member ``.cbl``, and a member with no
@@ -253,7 +281,7 @@ def _cobol_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
         return language, kind
     if len(head) >= _WHOLE_MEMBER_BYTES:
         return language, kind  # a header past the bytes read is not known missing
-    text = decode(head)
+    text = _without_comments(decode(head))
     if (
         not text.strip()
         or _PROGRAM_ID.search(text)

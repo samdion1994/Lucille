@@ -1,0 +1,6 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SUBB.
+       PROCEDURE DIVISION.
+           GOBACK.
+       ENTRY 'BENTRY'.
+           GOBACK.

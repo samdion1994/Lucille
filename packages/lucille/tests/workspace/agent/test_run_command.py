@@ -289,6 +289,13 @@ class TestScanDatabaseTools:
         named = tools.metrics(["HELLO"])["answer"]
         assert named["items"][0]["name"] == "HELLO"
 
+    def test_metrics_unreachable_and_minimum(self, tools: CobolTools) -> None:
+        # bug hunt 1212: --unreachable and --min were not reachable over MCP
+        unreached = tools.metrics(unreachable=True)["answer"]
+        assert "count" in unreached and "programs" in unreached
+        ranked = tools.metrics(by="complexity", minimum=10**6)["answer"]
+        assert ranked["programs"] == []
+
     def test_a_db_outside_the_root_is_refused(self, tools: CobolTools) -> None:
         with pytest.raises(ToolError, match="outside the workspace root"):
             tools.metrics(db="/tmp/elsewhere.db")

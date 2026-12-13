@@ -17,6 +17,7 @@ field lineage, ``lu scan`` and the mock job runner all read them here.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -33,6 +34,9 @@ TSO_LAUNCHERS = TSO_BATCH_PROGRAMS
 IMS_LAUNCHERS = frozenset({"DFSRRC00", "DFSRRC02"})
 #: The z/OS UNIX batch runner: ``PGM name`` in its parameters.
 USS_LAUNCHERS = frozenset({"BPXBATCH"})
+#: The batch REXX runner: the first word of ``PARM`` names the exec.
+REXX_LAUNCHERS = frozenset({"IRXJCL"})
+_EXEC_NAME = re.compile(r"^[A-Z@#$][A-Z0-9@#$]{0,7}$")
 #: Every program whose step runs another program.
 LAUNCHERS = TSO_LAUNCHERS | IMS_LAUNCHERS | USS_LAUNCHERS
 
@@ -152,6 +156,12 @@ def launched_programs(
         text = control_text if control_text is not None else parm_text(parm)
         bpx = _bpxbatch_program(text)
         return [bpx] if bpx else []
+    if name in REXX_LAUNCHERS:
+        # IRXJCL runs the exec its PARM names first: PARM='EXEC args'
+        words = parm_text(parm).strip("'\" ").split()
+        exec_name = words[0].upper() if words else ""
+        if _EXEC_NAME.match(exec_name):
+            return [LaunchedProgram(name=exec_name, via="PARM", kind="exec")]
     return []
 
 
@@ -186,6 +196,7 @@ __all__ = [
     "LAUNCHERS",
     "TSO_LAUNCHERS",
     "USS_LAUNCHERS",
+    "REXX_LAUNCHERS",
     "LaunchedProgram",
     "ims_batch_program",
     "ims_parm_fields",

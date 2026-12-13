@@ -1,0 +1,2 @@
+//PAYJOB   JOB (1),'X'
+//STEP1    EXEC MYPROC

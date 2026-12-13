@@ -45,10 +45,18 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "folder",
+        nargs="?",
+        default=None,
+        metavar="FOLDER",
+        help="the checkout to document, as `lu scan FOLDER` takes it: its "
+        "database and pages go under FOLDER/.lucille (default: --repo)",
+    )
+    parser.add_argument(
         "--out",
-        default=DEFAULT_OUT,
+        default=None,
         metavar="DIR",
-        help=f"the folder to write (default: ./{DEFAULT_OUT})",
+        help=f"the folder to write (default: FOLDER/{DEFAULT_OUT}, else ./{DEFAULT_OUT})",
     )
     parser.add_argument(
         "--db",
@@ -165,13 +173,36 @@ def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     return 0
 
 
+def _stays_in(path: Path, base: Path) -> bool:
+    """Whether *path*, links followed, is inside *base*."""
+    return path.resolve().is_relative_to(base.resolve())
+
+
 def main(argv: Sequence[str], prog: str = "lu docs") -> int:
     """Run ``lu docs``."""
     try:
         args = _parser(prog).parse_args(list(argv))
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
-    con = scan_api.open_metrics_database(args.db, args.repo)
+    default_db = None
+    if args.folder is not None:
+        args.repo = args.folder
+    if args.folder is not None and args.db is None:
+        # the folder's database as `lu docs` run there finds it (an old
+        # lucille-connections.db at its top is moved in and reused); an
+        # explicit --db leaves the folder's own databases alone
+        default_db = workdir.default_db(args.folder)
+    if args.out is None:
+        base = Path(args.folder) if args.folder is not None else Path()
+        args.out = str(base / DEFAULT_OUT)
+        if not _stays_in(Path(args.out), base):
+            # a .lucille folder linked elsewhere would put the pages there
+            print(
+                f"{prog}: {args.out} leads out of {base.resolve()}: pass --out",
+                file=sys.stderr,
+            )
+            return 2
+    con = scan_api.open_metrics_database(args.db, args.repo, default_db)
     if isinstance(con, str):
         print(f"{prog}: {con}", file=sys.stderr)
         return 2

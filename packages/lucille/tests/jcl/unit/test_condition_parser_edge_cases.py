@@ -212,9 +212,12 @@ class TestAtomTypes:
         assert result is not None
 
     def test_abendcc(self):
-        """ABENDCC is currently unsupported and should not parse."""
+        """``STEP.ABENDCC = code`` parses, judged as the step's ABEND."""
+        from lucille.jcl.condition_parser import AbendCodeCondition
+
         result = parse_condition("STEP1.ABENDCC EQ S0C4")
-        assert result is None
+        assert result == AbendCodeCondition(step_name="STEP1", code="S0C4")
+        assert parse_condition("STEP1.ABENDCC = 4") is None
 
     def test_rc_without_step_name(self):
         """Parse bare RC comparison (no step prefix)."""

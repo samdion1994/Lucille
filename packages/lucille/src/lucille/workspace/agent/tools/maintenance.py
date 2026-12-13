@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.cobol.api import ConfigError
@@ -289,8 +289,14 @@ class MaintenanceTools(BaseTools):
         response = Response()
         self._dropped_caveats(response)
         self._carry(response, report.pop("caveats", None), "the lists may be wrong")
+        _move_transaction_programs(self.workspace, folder, report, response)
         cap = clamp_limit(limit)
-        for key in ("unused_copybooks", "uncalled_programs", "jcl_entry_points"):
+        for key in (
+            "unused_copybooks",
+            "uncalled_programs",
+            "jcl_entry_points",
+            "started_by_transaction",
+        ):
             report[key] = response.cap(list(report.get(key) or []), cap, key)
         return response.build(report)
 
@@ -346,3 +352,70 @@ class MaintenanceTools(BaseTools):
         response = Response()
         self._dropped_caveats(response)
         return response.build({"question": question, "ran": ran})
+
+
+def _transaction_programs(
+    workspace: Any, folder: str, response: Response
+) -> dict[str, list[str]]:
+    """Program name -> the CSD transactions that start it, from the CSD
+    decks under *folder* (``DEFINE TRANSACTION(T) PROGRAM(P)``)."""
+    from lucille.defs.api import parse_csd
+
+    base = (workspace.root / folder).resolve()
+    started: dict[str, list[str]] = {}
+    for path in workspace.files_named((".csd",)):
+        if not path.is_relative_to(base):
+            continue
+        try:
+            deck = parse_csd(workspace.read_text(path))
+        except Exception as exc:  # a bad deck: say so, keep the rest
+            response.caveat(
+                "analyzer-failed",
+                f"{workspace.display(path)}: the CSD could not be read: "
+                f"{type(exc).__name__}: {exc}",
+                "programs its transactions start may read as uncalled",
+            )
+            continue
+        for warning in deck.warnings:
+            response.caveat(
+                "incomplete-analysis",
+                f"{workspace.display(path)} line {warning.get('line')}: "
+                f"{warning.get('message')}",
+                "a transaction it leaves out is not checked as an entry point",
+            )
+        for resource in deck.of_type("TRANSACTION"):
+            program = str(resource.attributes.get("PROGRAM") or "").upper()
+            if program:
+                started.setdefault(program, []).append(resource.name.upper())
+    return started
+
+
+def _move_transaction_programs(
+    workspace: Any, folder: str, report: dict[str, Any], response: Response
+) -> None:
+    """A program a CSD transaction in the checkout starts is not uncalled
+    (bug hunt 1212: COACCT01, CODATE01, COPAUA0C were listed): move it to
+    ``started_by_transaction`` with its transactions."""
+    uncalled = list(report.get("uncalled_programs") or [])
+    if not uncalled:
+        return
+    started = _transaction_programs(workspace, folder, response)
+    if not started:
+        return
+    kept, moved = [], []
+    for item in uncalled:
+        names = {str(item.get("program_id") or "").upper()}
+        # the source member is a name a CSD PROGRAM() may use too
+        source = str(item.get("path") or item.get("file") or "")
+        if source:
+            names.add(PurePosixPath(source.replace("\\", "/")).stem.upper())
+        transactions = {t for n in names - {""} for t in started.get(n, ())}
+        if transactions:
+            moved.append({**item, "transactions": sorted(transactions)})
+        else:
+            kept.append(item)
+    report["uncalled_programs"] = kept
+    report["started_by_transaction"] = moved
+    summary = report.get("summary")
+    if isinstance(summary, dict) and "uncalled_programs" in summary:
+        summary["uncalled_programs"] = len(kept)

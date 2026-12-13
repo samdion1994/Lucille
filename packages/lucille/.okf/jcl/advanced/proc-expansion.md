@@ -182,3 +182,5 @@ resolves system symbols). An undefined symbol stays as coded.
 [1] [api/public-api.md](../api/public-api.md) — Tier 2 loader and explosion exports
 [2] [core/parsing-pipeline.md](../core/parsing-pipeline.md) — stage 7 context
 [3] [integration/backend-contract.md](../integration/backend-contract.md) — how the backend chains loaders
+
+2026-12-12 (bug hunt 1212): a symbol kept as written (`KeepSymbolProvider`, an undefined `&LYYMMDD`) gets its own delimiting period only when the text goes on with a period or a name character (`explosion._splice_ready_value(value, collapse, following)`): `PROD.D&LYYMMDD` stays as coded, `PROD.E&LYYMMDD..X` keeps both periods.
