@@ -225,3 +225,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the f
 - 2026-12-13 (PR 155, second review): tests/jcl/test_bug_hunt_1212.py: a delete in one branch, escaped and dangling cp redirections.
 
 - 2026-12-13 (PR 155, third review): tests/jcl/test_bug_hunt_1212.py: a new allocation in one branch, `>&` forms, stacked operators.
+
+- 2026-12-13 (PR 155, fourth review): tests/jcl/test_bug_hunt_1212.py: descriptor after an operator, `>&word` targets, ambiguous redirects.

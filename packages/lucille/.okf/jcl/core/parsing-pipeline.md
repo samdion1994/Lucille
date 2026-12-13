@@ -147,3 +147,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): ADRDSSU EXCLUDE masks are matched by 
 - 2026-12-13 (PR 155, second review): cp redirections: a backslash-escaped `>` stays in its word; a redirection with no target means the command runs nothing (no use).
 
 - 2026-12-13 (PR 155, third review): cp: `>&` with no descriptor takes the next word as target; an operator where a target must be (`> >`, a bare `2>&`) means no command.
+
+- 2026-12-13 (PR 155, fourth review): cp: digits right after an operator are a descriptor (`>2>&1` leaves `>` without a target: no command); after `>&` a number or `-` duplicates, another word is the file for `>&`/`1>&` (`>&1log`) and refused otherwise (`2>&1"x"`, `<&name`).

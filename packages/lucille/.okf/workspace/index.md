@@ -558,3 +558,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x
 - 2026-12-13 (PR 155, second review): `lu ask` expands a &SYM. dataset only with its own scope: a job member's SET values, or for a PROC (an unnamed one known by its member) each EXEC of it with the caller's SETs (Checkout.dataset_names / bindings(member, proc)).
 
 - 2026-12-13 (PR 155, third review): `lu ask`: `//P PROC` with no operands is a PROC; SETs inside a PROC go with the PROC (below its defaults and EXEC overrides).
+
+- 2026-12-13 (PR 155, fourth review): `lu ask`: a &SYM. name takes the SET values in force where it is coded (a later SET does not reach it); a PROC run from a PROC takes the caller's SETs at that EXEC; in-stream PROCs are keyed by (member, name) and an EXEC runs its own member's first, else the cataloged one.

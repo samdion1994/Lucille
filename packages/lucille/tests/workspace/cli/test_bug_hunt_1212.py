@@ -222,7 +222,7 @@ def test_docs_refuses_a_default_database_linked_out_of_the_folder(
 
 
 def _jcl(checkout: agent.Checkout, member: str, text: str) -> None:
-    checkout._member, checkout._proc = member, None
+    checkout._member, checkout._proc, checkout._in_job = member, None, False
     for line in text.strip().splitlines():
         checkout._note_datasets(line.strip())
 
@@ -370,3 +370,95 @@ def test_a_set_inside_a_proc_goes_with_the_proc() -> None:
     )
     _jcl(checkout, "jcl/A.jcl", "//S1 EXEC P")
     assert checkout.dataset_names() == {"TEST.ACCTDATA"}
+
+
+def test_a_later_set_does_not_reach_an_earlier_name() -> None:
+    """A SET after a DD leaves the DD's name at the value before it
+    (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(
+        checkout,
+        "jcl/A.jcl",
+        """
+        //A JOB 1
+        // SET HLQ=TEST
+        //S1 EXEC PGM=X
+        //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+        // SET HLQ=PROD
+        //S2 EXEC PGM=Y
+        //DD2 DD DSN=&HLQ..CUSTDATA,DISP=SHR
+        """,
+    )
+    assert checkout.dataset_names() == {"TEST.ACCTDATA", "PROD.CUSTDATA"}
+
+
+def test_a_nested_proc_takes_its_calling_procs_sets() -> None:
+    """PROC P sets HLQ and runs Q: Q's names take P's value, at the SET in
+    force where P runs Q (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(
+        checkout,
+        "procs/P.proc",
+        """
+        //P PROC
+        // SET HLQ=TEST
+        //S1 EXEC Q
+        // SET HLQ=LATER
+        """,
+    )
+    _jcl(
+        checkout,
+        "procs/Q.proc",
+        """
+        //Q PROC ENV=DEV
+        //DD1 DD DSN=&HLQ..&ENV..ACCTDATA,DISP=SHR
+        """,
+    )
+    _jcl(checkout, "jcl/A.jcl", "//S1 EXEC P")
+    assert checkout.dataset_names() == {"TEST.DEV.ACCTDATA"}
+
+
+def test_in_stream_procs_of_one_name_in_two_jobs_stay_apart() -> None:
+    """Two jobs each with an in-stream PROC P of their own defaults: each
+    job's EXEC runs its own P (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    for member, hlq in (("jcl/A.jcl", "AAA"), ("jcl/B.jcl", "BBB")):
+        _jcl(
+            checkout,
+            member,
+            f"""
+            //{member[4]} JOB 1
+            //P PROC HLQ={hlq}
+            //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+            // PEND
+            //S1 EXEC P
+            """,
+        )
+    assert checkout.dataset_names() == {"AAA.ACCTDATA", "BBB.ACCTDATA"}
+
+
+def test_an_exec_runs_the_cataloged_proc_outside_its_own_member() -> None:
+    """A job without an in-stream P runs the cataloged P, not another
+    job's in-stream one."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(
+        checkout,
+        "jcl/A.jcl",
+        """
+        //A JOB 1
+        //P PROC HLQ=INSTRM
+        //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+        // PEND
+        //S1 EXEC P
+        """,
+    )
+    _jcl(
+        checkout,
+        "procs/P.proc",
+        """
+        //P PROC HLQ=CATLG
+        //DD1 DD DSN=&HLQ..CUSTDATA,DISP=SHR
+        """,
+    )
+    _jcl(checkout, "jcl/B.jcl", "//B JOB 1\n//S1 EXEC P")
+    assert checkout.dataset_names() == {"INSTRM.ACCTDATA", "CATLG.CUSTDATA"}

@@ -415,16 +415,22 @@ def uss_copy_uses(step: Step) -> list[Use]:
 
 
 #: Stand-ins the shell splitter puts for a redirection operator outside
-#: quotes: one whose target is the next word (``>``, ``2>>``, ``<``), and
-#: one with none (``2>&1``).
+#: quotes: one whose target is the next word (``>``, ``2>>``, ``<``), one
+#: with none (``2>&1``), and one the shell refuses (``2>&1"x"``: an
+#: ambiguous redirect), so the command does not run.
 _REDIRECT = "\x00redirect"
 _DUPLICATE = "\x00duplicate"
+_INVALID = "\x00invalid"
+_STAND_INS = (f" {_REDIRECT} ", f" {_DUPLICATE} ", f" {_INVALID} ")
 
 
 def _without_redirections(words: list[str]) -> list[str] | None:
     """*words* without the shell redirections and their targets
     (``cp a b > /u/log`` copies two operands, not four); None when a
-    redirection has no target (``cp a b >``: the shell runs nothing)."""
+    redirection has no target (``cp a b >``, ``cp a b >2>&1``) or the
+    shell refuses one: the shell runs nothing."""
+    if _INVALID in words:
+        return None
     kept: list[str] = []
     skip = False
     for word in words:
@@ -439,27 +445,71 @@ def _without_redirections(words: list[str]) -> list[str] | None:
     return None if skip else kept
 
 
-def _redirection(text: str, at: int, current: list[str]) -> tuple[str, int]:
-    """The stand-in for the redirection operator at *text*[*at*] (``>`` or
-    ``<``, outside quotes) and where the text goes on; a file descriptor
-    number just before it (``2>``) is taken off *current*."""
+def _descriptor(current: list[str]) -> str:
+    """The file descriptor number just before a redirection operator
+    (``2>``), taken off *current*; "" when there is none. Digits right
+    after another operator (``>2>&1``) are a descriptor too, so that
+    operator is left with no target, as the shell reads it."""
     digits = len(current)
     while digits and current[digits - 1].isdigit():
         digits -= 1
-    if digits < len(current) and (digits == 0 or current[digits - 1].isspace()):
-        del current[digits:]
+    if digits == len(current):
+        return ""
+    if digits and not (
+        current[digits - 1].isspace() or current[digits - 1] in _STAND_INS
+    ):
+        return ""  # ``name2>``: the digits end a word
+    number = "".join(current[digits:])
+    del current[digits:]
+    return number
+
+
+def _word_at(text: str, at: int) -> tuple[str, int]:
+    """The shell word starting at *text*[*at*], its quotes taken off, and
+    where it ends (blank or an operator outside quotes)."""
+    word: list[str] = []
+    quote = ""
+    while at < len(text):
+        char = text[at]
+        if quote:
+            if char == quote:
+                quote = ""
+            else:
+                word.append(char)
+        elif char in "'\"":
+            quote = char
+        elif char.isspace() or char in ";&|<>":
+            break
+        else:
+            word.append(char)
+        at += 1
+    return "".join(word), at
+
+
+def _redirection(text: str, at: int, current: list[str]) -> tuple[str, int]:
+    """The stand-in for the redirection operator at *text*[*at*] (``>`` or
+    ``<``, outside quotes) and where the text goes on; a file descriptor
+    number just before it (``2>``) is taken off *current*. After ``>&``
+    or ``<&`` a number or ``-`` (``2>&1``, ``>&-``) duplicates or closes a
+    descriptor; any other word is the target of ``>&`` or ``1>&``
+    (``>&1log`` writes file ``1log``) and refused otherwise (``2>&1"x"``,
+    ``<&name``: an ambiguous redirect)."""
+    number = _descriptor(current)
+    operator = text[at]
     at += 1
-    if at < len(text) and text[at] == ">":
+    if operator == ">" and text[at : at + 1] == ">":
         at += 1
-    if at < len(text) and text[at] == "&":
-        at += 1
-        first = at
-        while at < len(text) and (text[at].isdigit() or text[at] == "-"):
-            at += 1
-        if at > first:
-            return f" {_DUPLICATE} ", at
-        # ``>&word``: the next word is the target, as with ``>``
-    return f" {_REDIRECT} ", at
+    if text[at : at + 1] != "&":
+        return f" {_REDIRECT} ", at
+    at += 1
+    word, end = _word_at(text, at)
+    if not word:
+        return f" {_REDIRECT} ", at  # ``>& name``: the next word is the target
+    if re.fullmatch(r"\d*-?", word):
+        return f" {_DUPLICATE} ", end
+    if operator == ">" and number in ("", "1"):
+        return f" {_REDIRECT} ", at  # the word itself is the target
+    return f" {_INVALID} ", end
 
 
 def _shell_commands(text: str) -> list[list[str]]:

@@ -530,3 +530,24 @@ def test_cp_redirections_are_read_as_the_shell_reads_them() -> None:
     ]
     assert uses("SH cp /u/in \"//'P.OUT'\" 2>&") == []
     assert uses("SH cp /u/in > > \"//'P.OUT'\"") == []
+
+
+def test_cp_descriptors_and_dup_words_are_read_as_the_shell_reads_them() -> None:
+    """``>2>&1`` leaves ``>`` with no target, ``2>&1"x"`` is an ambiguous
+    redirect, ``>&1log`` writes file ``1log`` (CodeRabbit on PR 155)."""
+
+    def uses(line: str) -> list[tuple[str, str, str, str]]:
+        return _uses(
+            f"//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n{line}\n/*\n"
+        )
+
+    write = [("write", "P.OUT", "SYSIN", "USS cp")]
+    assert uses("SH cp /u/in \"//'P.OUT'\" >2>&1") == []
+    assert uses("SH cp /u/in \"//'P.OUT'\" > 2>&1") == []
+    assert uses('SH cp /u/in 2>&1"//P.OUT"') == []
+    assert uses("SH cp /u/in <&name \"//'P.OUT'\"") == []
+    assert uses("SH cp /u/in \"//'P.OUT'\" >&1log") == write
+    assert uses('SH cp /u/in "//\'P.OUT\'" 1>&"log"') == write
+    assert uses("SH cp /u/in \"//'P.OUT'\" 2>&1 >&2-") == write
+    # digits ending a word are no descriptor: name2 stays an operand
+    assert uses("SH cp /u/name2>/u/log \"//'P.OUT'\"") == write

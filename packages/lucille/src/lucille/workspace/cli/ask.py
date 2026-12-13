@@ -242,6 +242,26 @@ def _members(layout: Layout) -> list[str]:
     return [*layout.programs, *copybooks]
 
 
+#: A PROC: the member of the job it is in-stream in (None for a cataloged
+#: PROC) and its name.
+ProcKey = tuple[str | None, str]
+
+
+@dataclass(frozen=True)
+class _ProcCall:
+    """One EXEC of a PROC."""
+
+    #: The member coding it, and the PROC it is in (None in a job).
+    member: str
+    caller: ProcKey | None
+    #: The PROC name it runs.
+    label: str
+    #: The symbols it sets on the EXEC.
+    overrides: dict[str, str]
+    #: The SET values in force where it is coded.
+    sets: dict[str, str]
+
+
 @dataclass
 class Checkout:
     """What a question can be matched against."""
@@ -261,23 +281,24 @@ class Checkout:
     #: JCL symbol -> its PROC defaults: in force where a job runs the PROC
     #: without setting it.
     proc_defaults: dict[str, set[str]] = field(default_factory=dict)
-    #: PROC name (a PROC with no name on its statement: its member's) ->
-    #: its defaults, symbol -> value.
-    proc_symbols: dict[str, dict[str, str]] = field(default_factory=dict)
-    #: PROC name -> each EXEC of it: the member coding it and what it
-    #: sets, symbol -> value.
-    proc_calls: dict[str, list[tuple[str, dict[str, str]]]] = field(
-        default_factory=dict
-    )
-    #: Member -> the values its SET statements give, symbol -> value.
+    #: PROC (its key, :data:`ProcKey`) -> its defaults, symbol -> value.
+    proc_symbols: dict[ProcKey, dict[str, str]] = field(default_factory=dict)
+    #: Each EXEC of a PROC, in the order coded.
+    proc_calls: list[_ProcCall] = field(default_factory=list)
+    #: Member -> the values its SET statements give so far, symbol -> value
+    #: (while reading; each name and EXEC keeps its own copy).
     job_sets: dict[str, dict[str, str]] = field(default_factory=dict)
-    #: PROC name -> the values SET statements inside it give.
-    proc_sets: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: PROC -> the values SET statements inside it give so far.
+    proc_sets: dict[ProcKey, dict[str, str]] = field(default_factory=dict)
     #: Each dataset name holding a ``&SYM.``: the member coding it, the
-    #: PROC it is in (None outside one) and the name.
-    templates: list[tuple[str, str | None, str]] = field(default_factory=list)
+    #: PROC it is in (None outside one), the name and the SET values in
+    #: force where it is coded (a later SET does not reach it).
+    templates: list[tuple[str, ProcKey | None, str, dict[str, str]]] = field(
+        default_factory=list
+    )
     _member: str = ""
-    _proc: str | None = None
+    _proc: ProcKey | None = None
+    _in_job: bool = False
     #: Copybook member name -> its path.
     copybooks: dict[str, str] = field(default_factory=dict)
     #: Dot-joined names a program's code spells: its qualified DB2 tables
@@ -297,7 +318,7 @@ class Checkout:
                     out.dotted.update(_dotted_names(text.upper()))
                 out._declare(text)
         for path in [*layout.jcl, *layout.procs]:
-            out._member, out._proc = path, None
+            out._member, out._proc, out._in_job = path, None, False
             for statement in _jcl_statements(_read(path)):
                 out._note_datasets(statement)
         return out
@@ -318,17 +339,28 @@ class Checkout:
             dsn = m.group(1).upper()
             self.datasets.add(dsn)
             if "&" in dsn:
-                self.templates.append((self._member, self._proc, dsn))
+                in_force = dict(self._sets_here())
+                self.templates.append((self._member, self._proc, dsn, in_force))
             if reads:
                 # a GDG generation (TRANSACT.BKUP(0)) is read under its base
                 # name, as a question spells it
                 self.read_datasets.add(_GENERATION.sub("", dsn))
+
+    def _sets_here(self) -> dict[str, str]:
+        """The SET values in force where the reader is: the PROC's own
+        SETs inside a PROC, else the member's."""
+        if self._proc is not None:
+            return self.proc_sets.setdefault(self._proc, {})
+        return self.job_sets.setdefault(self._member, {})
 
     def _note_symbols(self, statement: str) -> None:
         """Note the symbol values a PROC (its defaults), a SET or an EXEC
         of a PROC (its overrides, ``//S EXEC MYPROC,HLQ=PROD``) gives."""
         if _PEND.match(statement):
             self._proc = None
+            return
+        if _JOB_STATEMENT.match(statement):
+            self._in_job, self._proc = True, None
             return
         found = _SYMBOL_STATEMENT.match(statement)
         if found is None:
@@ -337,27 +369,25 @@ class Checkout:
         is_proc = found.group(1).upper() == "PROC"
         into = self.proc_defaults if is_proc else self.symbols
         if is_proc:
-            # a PROC with no name on its statement is known by its member's
-            self._proc = (
+            # a PROC with no name on its statement is known by its member's;
+            # one in a job's member (in-stream) is that member's own
+            label = (
                 statement[2:].split(None, 1)[0].upper()
                 if statement[2:3].strip()
                 else Path(self._member).stem.upper()
             )
+            self._proc = (self._member if self._in_job else None, label)
             self.proc_symbols.setdefault(self._proc, {})
         # a SET inside a PROC goes with the PROC, not its member's jobs
-        scope = self.proc_symbols[self._proc] if is_proc and self._proc else None
-        sets = (
-            self.proc_sets.setdefault(self._proc, {})
-            if self._proc is not None
-            else self.job_sets.setdefault(self._member, {})
-        )
+        target = self.proc_symbols[self._proc] if is_proc and self._proc else None
         for name, value in _SYMBOL_VALUE.findall(found.group(2) or ""):
             text = value.strip("'").upper()
             into.setdefault(name.upper(), set()).add(text)
-            (sets if scope is None else scope)[name.upper()] = text
+            (self._sets_here() if target is None else target)[name.upper()] = text
 
     def _note_call(self, statement: str) -> None:
-        """Note an EXEC of a PROC: the symbols it sets (its overrides)."""
+        """Note an EXEC of a PROC: the symbols it sets (its overrides) and
+        the SET values in force where it is coded."""
         found = _EXEC_PROC.match(statement)
         if found is None:
             return
@@ -367,25 +397,65 @@ class Checkout:
                 text = value.strip("'").upper()
                 self.symbols.setdefault(name.upper(), set()).add(text)
                 sets[name.upper()] = text
-        self.proc_calls.setdefault(found.group(1).upper(), []).append(
-            (self._member, sets)
+        self.proc_calls.append(
+            _ProcCall(
+                self._member,
+                self._proc,
+                found.group(1).upper(),
+                sets,
+                dict(self._sets_here()),
+            )
         )
 
-    def bindings(self, member: str, proc: str | None) -> list[dict[str, str]]:
-        """The symbol values one run may use together for a name *member*
-        codes: outside a PROC, that member's SET values; in PROC *proc*,
-        one map per EXEC of it (the calling member's SET values, the SETs
-        inside the PROC, its defaults, what that EXEC sets), or its defaults when nothing here
-        runs it. A job at ``HLQ=PROD,ENV=LIVE`` and one at the defaults are
-        two maps, never mixed, and no job's values reach another's names."""
-        if proc is None:
-            return [self.job_sets.get(member, {})]
+    def _callee(self, call: _ProcCall) -> ProcKey:
+        """The PROC *call* runs: an in-stream one of its member first, else
+        the cataloged one."""
+        own = (call.member, call.label)
+        return own if own in self.proc_symbols else (None, call.label)
+
+    def _calls_of(self, proc: ProcKey) -> list[_ProcCall]:
+        return [c for c in self.proc_calls if self._callee(c) == proc]
+
+    def _contexts(
+        self, proc: ProcKey, seen: frozenset[ProcKey] = frozenset()
+    ) -> list[tuple[dict[str, str], dict[str, str]]]:
+        """How a run may enter PROC *proc*: per EXEC of it, the values in
+        force around it (the caller's, a calling PROC's included) and those
+        on top of the PROC's own SETs (its defaults, then the EXEC's
+        overrides). A PROC nothing here runs: its defaults alone."""
         defaults = self.proc_symbols.get(proc, {})
-        inside = self.proc_sets.get(proc, {})
-        calls = self.proc_calls.get(proc) or [(member, {})]
+        found: list[tuple[dict[str, str], dict[str, str]]] = []
+        for call in self._calls_of(proc):
+            top = {**defaults, **call.overrides}
+            if call.caller is None:
+                outers = [call.sets]
+            elif call.caller in seen or len(seen) > _NESTING:
+                continue  # a PROC calling itself: no run gets here
+            else:
+                outers = [
+                    {**outer, **call.sets, **above}
+                    for outer, above in self._contexts(call.caller, seen | {proc})
+                ]
+            for outer in outers:
+                if (outer, top) not in found:
+                    found.append((outer, top))
+        return found or [({}, defaults)]
+
+    def bindings(
+        self, proc: ProcKey | None, in_force: Mapping[str, str]
+    ) -> list[dict[str, str]]:
+        """The symbol values one run may use together for a name coded
+        with SET values *in_force*: outside a PROC, those; in PROC *proc*,
+        one map per way a run enters it (:meth:`_contexts`: the caller's
+        values, a calling PROC's SETs included, the PROC's SETs before
+        the name, its defaults, the EXEC's overrides). A job at
+        ``HLQ=PROD,ENV=LIVE`` and one at the defaults are two maps, never
+        mixed, and no job's values reach another's names."""
+        if proc is None:
+            return [dict(in_force)]
         found: list[dict[str, str]] = []
-        for caller, sets in calls:
-            one = {**self.job_sets.get(caller, {}), **inside, **defaults, **sets}
+        for outer, top in self._contexts(proc):
+            one = {**outer, **in_force, **top}
             if one not in found:
                 found.append(one)
         return found
@@ -395,8 +465,8 @@ class Checkout:
         from the values a run of its job or PROC gives (:meth:`bindings`);
         a symbol nothing gives a value stays as written."""
         names = {d.split("(")[0] for d in self.datasets if "&" not in d}
-        for member, proc, dsn in self.templates:
-            names |= _expansions(dsn.split("(")[0], self.bindings(member, proc))
+        for _member, proc, dsn, in_force in self.templates:
+            names |= _expansions(dsn.split("(")[0], self.bindings(proc, in_force))
         return names
 
     def _default_in_force(self, symbol: str) -> bool:
@@ -406,8 +476,8 @@ class Checkout:
         for proc, defaults in self.proc_symbols.items():
             if symbol not in defaults:
                 continue
-            calls = self.proc_calls.get(proc)
-            if not calls or any(symbol not in sets for _, sets in calls):
+            calls = self._calls_of(proc)
+            if not calls or any(symbol not in c.overrides for c in calls):
                 return True
         return False
 
@@ -892,8 +962,11 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
 _VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
 
 
-#: A PROC or SET statement: its operands give symbols their values.
 _PEND = re.compile(r"^//\S*\s+PEND\b", re.I)
+_JOB_STATEMENT = re.compile(r"^//\S+\s+JOB\b", re.I)
+#: How deep PROCs may call PROCs (z/OS allows 15 levels).
+_NESTING = 15
+#: A PROC or SET statement: its operands give symbols their values.
 _SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(PROC|SET)(?:\s+(.*))?$", re.I | re.S)
 #: An EXEC of a PROC: its ``SYM=value`` operands override the defaults.
 _EXEC_PROC = re.compile(
