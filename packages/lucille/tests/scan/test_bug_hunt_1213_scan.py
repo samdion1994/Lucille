@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.jcl.api import launched_programs
-from lucille.scan import rexx, runner
+from lucille.scan import resolve, rexx, runner
 
 FIXTURES = Path(__file__).parent / "fixtures" / "bug_hunt_1213_scan"
 
@@ -39,8 +39,13 @@ def test_execio_diskw_is_a_write_of_the_dd(tmp_path: Path) -> None:
 def test_copybook_twins_give_the_row_and_the_fields_of_one_file(
     tmp_path: Path,
 ) -> None:
+    # On a file system that ignores case (macOS, Windows) the expander's
+    # probe for CUSTREC.cpy opens cpy1/custrec.cpy, the first folder's.
+    (tmp_path / "Probe").mkdir()
+    folds = (tmp_path / "pROBE").exists()
+    across = ("cpy1/custrec.cpy", 9) if folds else ("cpy2/CUSTREC.cpy", 4)
     for case, path, length in (
-        ("across-folders", "cpy2/CUSTREC.cpy", 4),
+        ("across-folders", *across),
         ("same-folder", "cpy/CUSTREC.cpy", 2),
     ):
         con = _scan(tmp_path / case, f"02-copybook-case-extension/{case}")
@@ -272,3 +277,10 @@ def test_a_member_spelled_as_the_copy_name_comes_first_in_its_folder(
     assert included == {("cpy/CUSTREC",)}
     items = _rows(con, "SELECT length FROM data_items WHERE name = 'CUST-ID'")
     assert items == {(7,)}
+
+
+def test_a_case_twin_ranks_by_folder_where_case_is_ignored() -> None:
+    twins = ["cpy1/custrec.cpy", "cpy2/CUSTREC.cpy"]
+    assert resolve._expander_order(twins, "CUSTREC")[0] == "cpy2/CUSTREC.cpy"
+    folded = resolve._expander_order(twins, "CUSTREC", fold_case=True)
+    assert folded[0] == "cpy1/custrec.cpy"

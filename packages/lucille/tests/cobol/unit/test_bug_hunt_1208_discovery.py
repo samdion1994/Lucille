@@ -273,3 +273,16 @@ def test_nested_copy_edges_stay_with_the_program_they_were_resolved_for(
     by_id = {e["program_id"]: e for e in graph.to_dict()["programs"]}
     assert "ONLYB" not in by_id["P"]["transitive_copies"]
     assert "ONLYB" in by_id["Q"]["transitive_copies"]
+
+
+def test_a_suffix_less_member_is_checked_when_it_changes(tmp_path: Path) -> None:
+    # review of PR 154: src/PAY was found as a program, but kind_of called
+    # it nothing outside a copybook folder, so `check edits` skipped it.
+    from lucille.cobol.cli.commands.check import plan_check
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "T1").write_text(T1)
+    layout = discover_layout(str(tmp_path))
+    t1 = str(tmp_path / "src" / "T1")
+    assert layout.kind_of(t1) == "program"
+    assert plan_check(layout, [t1]).programs == [t1]

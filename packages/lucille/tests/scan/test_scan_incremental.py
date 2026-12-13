@@ -243,7 +243,7 @@ def test_interrupted_write_leaves_the_old_database(
     before = dump(path)
     _edit(repo)
 
-    def crash(*_args: object) -> None:
+    def crash(*_args: object, **_kwargs: object) -> None:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(store, "_insert_connections", crash)
@@ -262,7 +262,7 @@ def test_interrupted_extraction_leaves_the_old_database(
     before = dump(path)
     _edit(repo)
 
-    def crash(*_args: object) -> None:
+    def crash(*_args: object, **_kwargs: object) -> None:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(runner, "resolve", crash)

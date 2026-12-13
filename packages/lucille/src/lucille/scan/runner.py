@@ -1271,6 +1271,21 @@ def _scan_detail(
     return detail
 
 
+def _folds_case(root: Path, files: list[ScannedFile]) -> bool:
+    """Whether the checkout's file system ignores letter case (macOS,
+    Windows): the first scanned file whose path has letters answers to its
+    swapped-case spelling as the same file."""
+    for scanned in files:
+        swapped = scanned.path.swapcase()
+        if swapped == scanned.path:
+            continue
+        try:
+            return os.path.samefile(root / scanned.path, root / swapped)
+        except OSError:
+            return False
+    return False
+
+
 def scan_repository(
     repo: str | Path,
     db_path: str | Path,
@@ -1330,7 +1345,7 @@ def scan_repository(
     )
     report(RESOLVE, 0, 1)
     _own_transactions(files)
-    resolve(files, _configured_copybook_dirs(root))
+    resolve(files, _configured_copybook_dirs(root), fold_case=_folds_case(root, files))
     _drop_others_transactions(files)
     _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
     _mark_external_procs(files, ctx.inputs.procs)
