@@ -1051,3 +1051,5 @@ CodeRabbit on PR 140 (2026-12-09): `generate data` CSV output keeps the default 
 CodeRabbit on PR 140, third review (2026-12-09): `ProgramLayoutIndex.condition_raw_kinds(name)` gives the `value_kinds` beside `condition_raw_values` (same lookup), and condition values are expanded with them.
 
 2026-12-09 (bug hunt 1209b): `ProgramLayoutIndex` expands a level-88 with its owner's decimal places (`scale=spec.decimal_digits`), so `0 THRU 1` on `V999` steps by 0.001.
+
+2026-12-12 (bug hunt 1212): the "empty input" family no longer answers SQLCODE +100 to a statement whose `StatementSite.always_one_row` is set (an aggregate SELECT with no GROUP BY).

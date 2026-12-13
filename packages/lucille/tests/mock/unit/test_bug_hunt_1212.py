@@ -1,0 +1,291 @@
+"""Regression tests for the `lu mock` findings of the 2026-12-12 bug hunt:
+USE REAL SQL column limits, CHAR padding, NULL order, seed errors and
+integer AVG; EBCDIC key order in the CICS file store and the DL/I store;
+the PCB mask after GE; RESETBR; and `lu mock generate` counts."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from lucille.defs.api import parse_dbd
+from lucille.mock.cli.main import main
+from lucille.mock.runtime.cics_session import CicsSession
+from lucille.mock.runtime.db2_sqlite import Db2SqliteEngine, SeedError
+from lucille.mock.runtime.dli_store import DliDatabase, DliPcb
+from lucille.mock.runtime.vsam_store import (
+    VsamFileSpec,
+    VsamKeySpec,
+    VsamStore,
+    ebcdic_order,
+)
+
+DDL = """
+CREATE TABLE CUST (
+  ID CHAR(4) NOT NULL,
+  NAME CHAR(10),
+  QTY SMALLINT,
+  CNT INTEGER,
+  OPENED DATE,
+  NOTE VARCHAR(8),
+  PRIMARY KEY (ID)
+);
+"""
+
+
+@pytest.fixture
+def engine() -> Db2SqliteEngine:
+    db = Db2SqliteEngine(current_date="2026-01-15")
+    db.load_ddl(DDL)
+    db.seed_rows(
+        "CUST",
+        [
+            {"ID": "0001", "NAME": "ALICE", "QTY": 7},
+            {"ID": "0002", "NAME": None, "QTY": 7},
+            {"ID": "0003", "NAME": "CY", "QTY": 2},
+        ],
+    )
+    return db
+
+
+def _run(engine: Db2SqliteEngine, sql: str, **host: object):
+    return engine.execute_sql(sql, host)
+
+
+# -- 1: column limits ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "host", "sqlcode"),
+    [
+        ("UPDATE CUST SET NAME = :N WHERE ID = '0001'", {"N": "X" * 15}, -302),
+        ("UPDATE CUST SET NAME = 'XXXXXXXXXXXXXXX' WHERE ID = '0001'", {}, -404),
+        ("UPDATE CUST SET QTY = :Q WHERE ID = '0001'", {"Q": "99999"}, -302),
+        ("UPDATE CUST SET QTY = 99999 WHERE ID = '0001'", {}, -406),
+        ("UPDATE CUST SET CNT = 3000000000 WHERE ID = '0001'", {}, -406),
+        ("UPDATE CUST SET OPENED = '2026-02-30' WHERE ID = '0001'", {}, -181),
+        ("UPDATE CUST SET OPENED = '2026-02-28' WHERE ID = '0001'", {}, 0),
+        ("UPDATE CUST SET NAME = :N WHERE ID = '0001'", {"N": "BOB" + " " * 12}, 0),
+    ],
+)
+def test_column_limits_are_enforced(
+    engine: Db2SqliteEngine, sql: str, host: dict[str, str], sqlcode: int
+) -> None:
+    assert _run(engine, sql, **host).sqlcode == sqlcode
+
+
+# -- 2: CHAR(n) keeps its blanks ------------------------------------------------
+
+
+def test_a_char_column_is_blank_padded(engine: Db2SqliteEngine) -> None:
+    got = _run(engine, "SELECT LENGTH(NAME) INTO :L FROM CUST WHERE ID = '0003'")
+    assert got.outputs == {"L": "10"}
+    got = _run(engine, "SELECT NAME || '*' INTO :S FROM CUST WHERE ID = '0003'")
+    assert got.outputs == {"S": "CY        *"}
+
+
+def test_like_with_a_fixed_length_pattern_follows_db2(engine: Db2SqliteEngine) -> None:
+    # Db2: the pattern's trailing blanks are significant, so 'CY%' and
+    # seven blanks matches the CHAR(10) 'CY' (eight blanks), not 'ALICE'.
+    sql = "SELECT COUNT(*) INTO :N FROM CUST WHERE NAME LIKE :P"
+    assert _run(engine, sql, P="CY%".ljust(10)).outputs == {"N": "1"}
+    assert _run(engine, sql, P="AL%".ljust(10)).outputs == {"N": "0"}
+
+
+# -- 3: NULLs sort last ascending ---------------------------------------------
+
+
+def test_nulls_sort_last_ascending_and_first_descending(
+    engine: Db2SqliteEngine,
+) -> None:
+    _run(engine, "DECLARE C1 CURSOR FOR SELECT ID FROM CUST ORDER BY NAME")
+    _run(engine, "OPEN C1")
+    assert _run(engine, "FETCH C1 INTO :X").outputs == {"X": "0001"}
+    _run(engine, "DECLARE C2 CURSOR FOR SELECT ID FROM CUST ORDER BY NAME DESC")
+    _run(engine, "OPEN C2")
+    assert _run(engine, "FETCH C2 INTO :X").outputs == {"X": "0002"}
+
+
+# -- 5: seed rows the table refuses --------------------------------------------
+
+
+def test_a_bad_seed_row_names_the_row_and_the_sqlcode(engine: Db2SqliteEngine) -> None:
+    with pytest.raises(SeedError, match="-803"):
+        engine.seed_rows("CUST", [{"ID": "0001", "NAME": "DUP"}])
+    with pytest.raises(SeedError):
+        engine.seed_rows("CUST", [{"ID": "0009", "NAME": "X" * 15}])
+
+
+# -- 6: AVG of an integer column is an integer ---------------------------------
+
+
+def test_avg_of_a_smallint_drops_the_fraction(engine: Db2SqliteEngine) -> None:
+    assert _run(engine, "SELECT AVG(QTY) INTO :A FROM CUST").outputs == {"A": "5"}
+
+
+# -- 4: EBCDIC key order -------------------------------------------------------
+
+
+def test_ebcdic_order_puts_letters_before_digits() -> None:
+    assert ebcdic_order(b"ALICE") < ebcdic_order(b"1USER")
+    packed = b"\x00\x12\x3c"
+    assert ebcdic_order(packed) == packed
+
+
+def _users() -> CicsSession:
+    store = VsamStore()
+    store.define_file(VsamFileSpec("USERS", 8, VsamKeySpec("PRIMARY", 0, 5)))
+    store.stage_records("USERS", [b"1USERxxx", b"ALICEyyy", b"BOB  zzz"])
+    session = CicsSession()
+    session.vsam_store = store
+    return session
+
+
+def test_a_cics_browse_reads_keys_in_ebcdic_order() -> None:
+    session = _users()
+    assert (
+        session.execute_command("STARTBR", {"FILE": "USERS", "RIDFLD": "     "})[0] == 0
+    )
+    order = [
+        session.execute_command("READNEXT", {"FILE": "USERS"})[1]["INTO"][:5]
+        for _ in range(3)
+    ]
+    assert order == ["ALICE", "BOB  ", "1USER"]
+
+
+# -- 8: RESETBR -----------------------------------------------------------------
+
+
+def test_resetbr_starts_the_browse_again_at_a_new_key() -> None:
+    session = _users()
+    assert (
+        session.execute_command("RESETBR", {"FILE": "USERS", "RIDFLD": "BOB"})[0] == 16
+    )
+    session.execute_command("STARTBR", {"FILE": "USERS", "RIDFLD": "     "})
+    session.execute_command("READNEXT", {"FILE": "USERS"})
+    resp, _ = session.execute_command(
+        "RESETBR", {"FILE": "USERS", "RIDFLD": "BOB  ", "GTEQ": "1"}
+    )
+    assert resp == 0
+    _, out = session.execute_command("READNEXT", {"FILE": "USERS"})
+    assert out["INTO"].startswith("BOB")
+    assert session.execute_command("ENDBR", {"FILE": "USERS"})[0] == 0
+
+
+# -- 4 and 9: the DL/I store ---------------------------------------------------
+
+EXAMPLE = Path(__file__).parents[3] / "examples" / "mock" / "ims-screens"
+
+
+def _database(extra: bytes = b"") -> DliDatabase:
+    report = parse_dbd((EXAMPLE / "dbd" / "ACCTDB.dbd").read_text())
+    database = DliDatabase.from_dbd(report.databases[0])
+    lines = (EXAMPLE / "data" / "acctdb.txt").read_bytes() + extra
+    assert database.load_segments(lines.split(b"\n")) == []
+    return database
+
+
+def test_dli_roots_and_qualifications_follow_ebcdic_order() -> None:
+    extra = b"ACCOUNT A00001ZED" + b" " * 28 + b"555-0199    000000000\n"
+    pcb = DliPcb(_database(extra), "A")
+    first = pcb.call("GN", b"", [b"ACCOUNT "])
+    assert first.io_area[:6] == b"A00001"
+    found = pcb.call("GU", b"", [b"ACCOUNT (ACCTNO  >=200000)"])
+    assert found.status == "GE"
+
+
+def test_the_mask_names_the_lowest_level_satisfied_after_ge() -> None:
+    pcb = DliPcb(_database(), "A")
+    result = pcb.call(
+        "GU", b"", [b"ACCOUNT (ACCTNO  = 100002)", b"TRANS   (TRANSEQ = 0009)"]
+    )
+    assert result.status == "GE"
+    mask = pcb.mask(46)
+    assert mask[8:10] == b"01"
+    assert mask[20:28] == b"ACCOUNT "
+    assert mask[36:42] == b"100002"
+
+
+# -- 7: lu mock generate -------------------------------------------------------
+
+FALL_THROUGH = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. V5.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-CNT             PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       P1.
+           CALL 'A' USING WS-CNT.
+       P2.
+           CALL 'B' USING WS-CNT.
+       P3.
+           CALL 'C' USING WS-CNT.
+"""
+
+SQL_RANGE = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQ2.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-CNT             PIC S9(9) COMP.
+           EXEC SQL INCLUDE SQLCA END-EXEC.
+       PROCEDURE DIVISION.
+       P1.
+           EXEC SQL SELECT COUNT(*) INTO :WS-CNT FROM CUST END-EXEC.
+       P2.
+           EXEC SQL DELETE FROM CUST END-EXEC.
+"""
+
+
+def test_generate_counts_every_paragraph_of_a_fall_through_range(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "V5.cbl"
+    source.write_text(FALL_THROUGH)
+    out = tmp_path / "V5.cut"
+    assert main(["generate", str(source), "-o", str(out), "--seed", "1"]) == 0
+    cut = out.read_text()
+    assert "PERFORM P1 THRU P3" in cut
+    for verify in (
+        'VERIFY CALL "A" WAS CALLED 1 TIMES',
+        'VERIFY CALL "B" WAS CALLED 1 TIMES',
+        'VERIFY CALL "C" WAS CALLED 1 TIMES',
+    ):
+        assert verify in cut
+
+
+def test_generate_counts_sql_delete_statements(tmp_path: Path) -> None:
+    source = tmp_path / "SQ2.cbl"
+    source.write_text(SQL_RANGE)
+    out = tmp_path / "SQ2.cut"
+    assert main(["generate", str(source), "-o", str(out), "--seed", "1"]) == 0
+    assert 'VERIFY SQL "DELETE" WAS CALLED 1 TIMES' in out.read_text()
+
+
+def test_generate_empty_input_never_answers_100_to_select_count(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "SQ2.cbl"
+    source.write_text(SQL_RANGE)
+    out = tmp_path / "SQ2.cut"
+    assert (
+        main(
+            [
+                "generate",
+                str(source),
+                "-o",
+                str(out),
+                "--seed",
+                "1",
+                "--scenarios",
+                "all",
+            ]
+        )
+        == 0
+    )
+    cut = out.read_text()
+    # The aggregate answers one row even on an empty table, so there is
+    # no "empty input" case for it and nothing answers +100.
+    assert "MOVE 100 TO SQLCODE" not in cut

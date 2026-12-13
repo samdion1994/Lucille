@@ -4,6 +4,7 @@ OPEN modes, per-site call counts and ACCEPT keys."""
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import replace
 
 from lucille.cobol.ast import ClauseAttr
@@ -266,10 +267,46 @@ def _with_site_call_counts(
             for fixture in scenario.fixtures
             if f"{fixture.category}:{fixture.key}" not in counted
         ]
+        added += _sql_statement_counts(scenario.expectations, counted, surface)
         if added:
             scenario = replace(scenario, expectations=[*scenario.expectations, *added])
         scenarios.append(scenario)
     return replace(bundle, scenarios=scenarios)
+
+
+def _sql_statement_counts(
+    expectations: Sequence[Expectation], counted: set[str], surface: MockSurface
+) -> list[Expectation]:
+    """A count for each SQL statement the bundle gives no fixture, only a
+    stub (an INSERT, UPDATE or DELETE: nothing comes back but SQLCODE):
+    one per statement site of that key. The exactness analysis demotes it
+    to a comment where the statement may not run once, as for any count."""
+    added: list[Expectation] = []
+    for expectation in expectations:
+        category, _, key = expectation.ref.partition(":")
+        if (
+            expectation.kind != "stub"
+            or category != MockCategory.SQL.value
+            or expectation.ref in counted
+        ):
+            continue
+        sites = sum(
+            1
+            for site in surface.boundary_sites
+            if site.category is MockCategory.SQL
+            and " ".join((site.match_text or "").upper().split()).startswith(key)
+        )
+        if sites:
+            counted.add(expectation.ref)
+            added.append(
+                Expectation(
+                    kind="call_count",
+                    ref=expectation.ref,
+                    value=sites,
+                    note="one per statement site, added by lu mock",
+                )
+            )
+    return added
 
 
 def _site_call_count(fixture: BoundaryFixture, surface: MockSurface) -> int:

@@ -834,3 +834,5 @@ CodeRabbit on PR 142 (2026-12-09): `tests/mock/unit/test_bug_hunt_1209b_review.p
 CodeRabbit round 3 on PR 142 (2026-12-10): test_bug_hunt_1207 finds the request DISPLAY by name (the overflow message is a DISPLAY too); test_bug_hunt_1209b_review adds the round-3 cases.
 
 2026-12-10 (bug hunt 1210): `tests/mock/unit/test_bug_hunt_1210_mock.py` adds 25 unit regression tests covering the 18 fixes across `runtime/` (`db2_sqlite`, `db2_functions`, `dli_store`, `cics_session`), `splicer/` (`cics_wire`, `sqlca`, `captures`, `driver`, `headers`, `insertion`, `real_files`), `analysis/` (`cics_resp`, `mock_contracts`), `dsl/` (`fixture_bundle`, `screen_script`), and `report/` (`record_rewrite`).
+
+2026-12-12 (bug hunt 1212): `tests/mock/unit/test_bug_hunt_1212.py` covers the nine findings; older tests now expect CHAR columns back blank-padded.

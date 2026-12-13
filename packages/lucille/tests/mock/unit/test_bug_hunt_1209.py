@@ -90,7 +90,7 @@ def test_host_structure_fills_each_column() -> None:
     result = engine.execute_sql(sql, {})
     assert result.sqlcode == 0, result.message
     assert result.outputs["DCLCUST.CUST-ID"] == "0002"
-    assert result.outputs["DCLCUST.CUST-NAME"] == "BOB"
+    assert result.outputs["DCLCUST.CUST-NAME"] == "BOB".ljust(10)
     assert result.indicators["WS-IND(3)"] == -1
     assert result.indicators["WS-IND(1)"] == 0
 

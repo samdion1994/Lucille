@@ -94,6 +94,7 @@ _FILE_COMMANDS = frozenset(
         "REWRITE",
         "DELETE",
         "STARTBR",
+        "RESETBR",
         "READNEXT",
         "READPREV",
         "ENDBR",

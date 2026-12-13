@@ -559,15 +559,21 @@ class ProgramContext:
         return not whenever_can_fire(self.program, case.mocks)
 
     def exact_count_scope(
-        self, entry: str, reachable: set[str], loops_exact: bool = False
+        self,
+        entry: str,
+        reachable: set[str],
+        loops_exact: bool = False,
+        thru: str | None = None,
     ) -> tuple[set[str], set[int]] | None:
-        """`analysis.exact_counts.exact_count_scope` for `PERFORM entry`."""
+        """`analysis.exact_counts.exact_count_scope` for `PERFORM entry
+        [THRU thru]`."""
         return exact_count_scope(
             self.program,
             entry,
             reachable,
             neutralized_goto=self.neutralized_goto,
             loops_exact=loops_exact,
+            thru=thru,
         )
 
     def captures_for(self, category: MockCategory, key: str) -> list[str]:

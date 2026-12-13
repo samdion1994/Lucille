@@ -83,7 +83,7 @@ def test_a_duration_in_a_where_clause_and_on_a_host_variable(
     sql = "SELECT COUNT(*) INTO :N FROM T WHERE D > CURRENT DATE - 30 DAYS"
     assert _one(engine, sql) == "1"
     sql = "SELECT ID INTO :X FROM T WHERE D = :HD - 1 DAY"
-    assert _one(engine, sql, HD="2026-02-01") == "A"
+    assert _one(engine, sql, HD="2026-02-01") == "A   "  # CHAR(4) comes back padded
 
 
 # -- 2: -304 when a number does not fit its host variable ---------------------
@@ -119,7 +119,7 @@ def test_a_number_too_big_for_its_host_variable_is_minus_304(
         ("SELECT DECIMAL(AMT, 9, 2) INTO :X FROM T", "5"),
         ("SELECT CHAR(D, ISO) INTO :X FROM T", "2026-01-31"),
         ("SELECT CHAR(D, USA) INTO :X FROM T", "01/31/2026"),
-        ("SELECT ID CONCAT 'X' INTO :X FROM T", "AX"),
+        ("SELECT ID CONCAT 'X' INTO :X FROM T", "A   X"),  # CHAR(4) is padded
     ],
 )
 def test_common_db2_functions(engine: Db2SqliteEngine, sql: str, expected: str) -> None:
@@ -132,7 +132,7 @@ def test_common_db2_functions(engine: Db2SqliteEngine, sql: str, expected: str) 
 def test_a_cursor_for_update_of_opens(engine: Db2SqliteEngine) -> None:
     engine.execute_sql("DECLARE C1 CURSOR FOR SELECT ID FROM T FOR UPDATE OF AMT")
     assert engine.execute_sql("OPEN C1").sqlcode == 0
-    assert engine.execute_sql("FETCH C1 INTO :X").outputs == {"X": "A"}
+    assert engine.execute_sql("FETCH C1 INTO :X").outputs == {"X": "A   "}
 
 
 # -- 8: truncation indicator and SQLWARN1 -------------------------------------

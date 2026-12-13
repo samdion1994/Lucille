@@ -475,6 +475,10 @@ class StatementSite:
     open_modes: tuple[tuple[str, str], ...] = ()
     #: `BranchConstraints.loops` for the statement.
     loops: tuple[str, ...] = ()
+    #: EXEC SQL only: a SELECT INTO whose list is only aggregates (COUNT,
+    #: SUM, AVG, MIN, MAX) with no GROUP BY, which Db2 answers with one row
+    #: even on an empty table, never SQLCODE +100.
+    always_one_row: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         extra: dict[str, Any] = {"loops": list(self.loops)} if self.loops else {}
@@ -4763,6 +4767,21 @@ def _open_modes(statement: Any) -> tuple[tuple[str, str], ...]:
     )
 
 
+_AGGREGATE = re.compile(r"^(?:COUNT|SUM|AVG|MIN|MAX)\s*\(", re.IGNORECASE)
+
+
+def _always_one_row(statement: Any) -> bool:
+    """A SELECT INTO of aggregates alone with no GROUP BY (Db2 returns one
+    row on an empty table, a count of 0)."""
+    text = " ".join(str(getattr(statement, "sql_text", "") or "").upper().split())
+    columns = getattr(statement, "select_columns", None) or []
+    if not text.startswith("SELECT") or " INTO " not in text or not columns:
+        return False
+    if " GROUP BY " in text:
+        return False
+    return all(_AGGREGATE.match(str(column).strip()) for column in columns)
+
+
 def _statement_sites(
     procedure_division: CobolDivision,
     boundary_report: BoundaryReport,
@@ -4798,6 +4817,7 @@ def _statement_sites(
                     ),
                     _open_modes(statement),
                     loops_of(statement) if loops_of is not None else (),
+                    _always_one_row(statement),
                 )
             keys.visit(statement)
             is_branch = isinstance(

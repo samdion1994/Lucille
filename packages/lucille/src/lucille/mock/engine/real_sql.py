@@ -121,6 +121,40 @@ def _ddl_problem(ddl_path: Path) -> str | None:
     return None
 
 
+def _seed_problem(real_sql: RealSql, cut_dir: Path) -> str | None:
+    """Why the seed of *real_sql* does not load into its tables (a row the
+    table refuses: a duplicate key, a null in a NOT NULL column, a value
+    beyond its column; a file that does not read), found at check time so
+    the run never stops on a traceback."""
+    try:
+        handler = build_real_sql_handler(real_sql, cut_dir)
+    except (UnsupportedDdl, sqlite3.Error, ValueError, OSError) as exc:
+        return str(exc)
+    handler.engine.close()
+    return None
+
+
+def _schema_refusal(case: MockTestCase, real_sql: Any, cut_dir: Path) -> str | None:
+    """Why the case's DDL or seed rows cannot be loaded, or None."""
+    if real_sql.ddl is not None:
+        unsupported = _ddl_problem(cut_dir / real_sql.ddl)
+        if unsupported is not None:
+            return (
+                f"refused (REAL_SQL_DDL_UNSUPPORTED): TESTCASE {case.name!r} "
+                f"(.cut line {real_sql.line}): USE REAL SQL FROM "
+                f"{real_sql.ddl!r}: {unsupported}"
+            )
+    if real_sql.seed is not None:
+        refused = _seed_problem(real_sql, cut_dir)
+        if refused is not None:
+            return (
+                f"refused (REAL_SQL_SEED_REFUSED): TESTCASE {case.name!r} "
+                f"(.cut line {real_sql.line}): USE REAL SQL SEED "
+                f"{real_sql.seed!r}: {refused}"
+            )
+    return None
+
+
 def _expand_case_real_sql(
     case: MockTestCase,
     ast: Any,
@@ -147,14 +181,9 @@ def _expand_case_real_sql(
             problems.append(err)
     if problems:
         return problems, False
-    if real_sql.ddl is not None:
-        unsupported = _ddl_problem(cut_dir / real_sql.ddl)
-        if unsupported is not None:
-            return [
-                f"refused (REAL_SQL_DDL_UNSUPPORTED): TESTCASE {case.name!r} "
-                f"(.cut line {real_sql.line}): USE REAL SQL FROM "
-                f"{real_sql.ddl!r}: {unsupported}"
-            ], False
+    refused = _schema_refusal(case, real_sql, cut_dir)
+    if refused is not None:
+        return [refused], False
     own: list[MockDirective] = []
     seen_forms: set[str] = set()
     for site in reachable_sites(ast, surface, case, hook_steps):

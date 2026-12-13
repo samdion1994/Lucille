@@ -181,9 +181,11 @@ def exact_count_scope(
     reachable: set[str],
     neutralized_goto: frozenset[str] = frozenset(),
     loops_exact: bool = False,
+    thru: str | None = None,
 ) -> tuple[set[str], set[int]] | None:
     """(paragraph/section names, ids of statements) whose boundary sites
-    run on every `PERFORM entry` -- see the module docstring -- or None
+    run on every `PERFORM entry [THRU thru]` (each paragraph of the range
+    runs once, falling into the next) -- see the module docstring -- or None
     when the program's paragraphs can't be laid out (the caller then keeps
     its older, coarser check)."""
     procedure = program.get_division("PROCEDURE") if program is not None else None
@@ -200,7 +202,7 @@ def exact_count_scope(
     edges = _collect_edges(layout, reachable, neutralized_goto, loops_exact)
     if edges is None:
         return None
-    start = layout.members(entry, None) or []
+    start = _start_range(layout, entry, thru)
     tainted = _tainted_paragraphs(
         program, layout, edges, start, neutralized_goto, loops_exact
     )
@@ -215,6 +217,39 @@ def exact_count_scope(
         start, exact, layout.by_name, layout.members, loops_exact
     )
     return exact, statement_ids & before_stop
+
+
+def _start_range(layout: _Layout, entry: str, thru: str | None) -> list[str]:
+    """What the case's `PERFORM entry [THRU thru]` runs straight through:
+    the whole range when the program falls from one paragraph into the next
+    and nothing in it PERFORMs or jumps into the range (each paragraph then
+    runs once), else the entry alone, as before."""
+    alone = layout.members(entry, None) or []
+    ranged = layout.members(entry, thru) if thru else None
+    if not ranged or len(ranged) <= len(alone):
+        return alone
+    inside = set(ranged)
+    run: list[str] = []
+    for name in ranged:
+        paragraph = layout.by_name.get(name)
+        if paragraph is None or _enters_range(paragraph.statements, inside):
+            return alone
+        run.append(name)
+        if any(_stops_run(st) for st in _unconditional(paragraph.statements)):
+            break  # the run ends here: nothing after it falls in
+    return run
+
+
+def _enters_range(statements: list[Any], inside: set[str]) -> bool:
+    """A GO TO anywhere, or a PERFORM of a paragraph in `inside`."""
+    for statement in _walk(statements):
+        if isinstance(statement, GoStatement):
+            return True
+        if isinstance(statement, PerformStatement) and (
+            statement.target_paragraph in inside or statement.thru_paragraph in inside
+        ):
+            return True
+    return False
 
 
 def _collect_edges(

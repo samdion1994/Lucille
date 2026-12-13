@@ -88,6 +88,18 @@ class _CursorPos:
     inclusive: bool = True
 
 
+def ebcdic_order(key: bytes) -> bytes:
+    """*key* as it sorts under CICS: the records hold the program's text in
+    ASCII, but a KSDS on z/OS is in EBCDIC (code page 037) order, where
+    letters come before digits. A key of printable characters is turned
+    into its EBCDIC bytes; any other key (packed or binary, whose bytes are
+    the same on both) keeps its bytes. The map is one to one, so two keys
+    are equal after it exactly when they were before."""
+    if all(0x20 <= byte <= 0x7E for byte in key):
+        return key.decode("latin-1").encode("cp037")
+    return key
+
+
 def _fit_record(record: bytes, length: int) -> bytes:
     if len(record) == length:
         return record
@@ -281,21 +293,24 @@ class VsamStore:
             raise KeyError(f"unknown key {key_name!r} on VSAM file {spec.name}")
         if key_spec.name == spec.primary_key.name:
             cur = self._conn.execute(
-                "SELECT payload FROM vsam_records WHERE file = ? ORDER BY pk ASC",
+                "SELECT pk, payload FROM vsam_records WHERE file = ?",
                 (spec.name,),
             )
-            return [bytes(row[0]) for row in cur.fetchall()]
+            rows = sorted(cur.fetchall(), key=lambda row: ebcdic_order(bytes(row[0])))
+            return [bytes(row[1]) for row in rows]
         cur = self._conn.execute(
             """
-            SELECT r.payload
+            SELECT a.aix_key, a.seq, r.payload
             FROM vsam_aix a
             JOIN vsam_records r ON r.file = a.file AND r.pk = a.pk
             WHERE a.file = ? AND a.key_name = ?
-            ORDER BY a.aix_key ASC, a.seq ASC
             """,
             (spec.name, key_spec.name),
         )
-        return [bytes(row[0]) for row in cur.fetchall()]
+        ordered = sorted(
+            cur.fetchall(), key=lambda row: (ebcdic_order(bytes(row[0])), row[1])
+        )
+        return [bytes(row[2]) for row in ordered]
 
     def unload_to_file(
         self, file: str, path: Path, *, key_name: str | None = None
@@ -615,7 +630,7 @@ class VsamStore:
         matches = [
             entry[1]
             for entry in self._entries_for_key(spec, key_spec)
-            if entry[0] == target
+            if entry[0] == ebcdic_order(target)
         ]
         return (matches[0], len(matches) > 1) if matches else None
 
@@ -638,7 +653,11 @@ class VsamStore:
                 """,
                 (spec.name, key_spec.name),
             )
-        return [(bytes(r[0]), bytes(r[1]), int(r[2])) for r in cur.fetchall()]
+        entries = [
+            (ebcdic_order(bytes(r[0])), bytes(r[1]), int(r[2])) for r in cur.fetchall()
+        ]
+        entries.sort(key=lambda entry: (entry[0], entry[2]))
+        return entries
 
     def _fetch_entry(
         self,
@@ -707,8 +726,8 @@ def _search_key(
     compare (None: all of it). A KEYLENGTH(0) GTEQ compares no bytes, so it
     finds the first record, as CICS does."""
     if generic is not None and 0 <= generic < length:
-        return key_value[:generic].ljust(generic, b" "), generic
-    return _fit_record(key_value, length), None
+        return ebcdic_order(key_value[:generic].ljust(generic, b" ")), generic
+    return ebcdic_order(_fit_record(key_value, length)), None
 
 
 def _find_start_position(

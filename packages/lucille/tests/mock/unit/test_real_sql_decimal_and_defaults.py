@@ -110,7 +110,10 @@ def test_quoted_default_stays_a_string(written: str, read_back: str) -> None:
         f"V CHAR(8) NOT NULL WITH DEFAULT {written});"
     )
     assert eng.execute_sql("INSERT INTO T1 (ID) VALUES (1)").sqlcode == 0
-    assert _one(eng, "SELECT V INTO :V FROM T1 WHERE ID = 1") == {"V": read_back}
+    # V is CHAR(8): Db2 gives the value back padded to the column length.
+    assert _one(eng, "SELECT V INTO :V FROM T1 WHERE ID = 1") == {
+        "V": read_back.ljust(8)
+    }
 
 
 def test_ddl_tells_a_quoted_null_from_null() -> None:
@@ -163,8 +166,8 @@ def test_a_quoted_default_that_reads_like_the_sentinel_is_text() -> None:
     )
     eng.execute_sql("INSERT INTO T1 (ID) VALUES (1)")
     assert _one(eng, "SELECT V, W INTO :V, :W FROM T1 WHERE ID = 1") == {
-        "V": "(type default)",
-        "W": "",
+        "V": "(type default)".ljust(16),
+        "W": "    ",
     }
 
 

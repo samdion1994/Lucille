@@ -687,8 +687,10 @@ def _scaffold_with_bundle(
         expectations = _merged_call_counts(scenario.expectations)
         scope = row_scope = None
         if source is not None and reachable is not None:
-            scope = source.exact_count_scope(entry, reachable)
-            row_scope = source.exact_count_scope(entry, reachable, loops_exact=True)
+            scope = source.exact_count_scope(entry, reachable, thru=thru)
+            row_scope = source.exact_count_scope(
+                entry, reachable, loops_exact=True, thru=thru
+            )
         for key_pair, reason in _conditional_call_count_keys(
             expectations, surface, reachable, scope, row_scope
         ):
