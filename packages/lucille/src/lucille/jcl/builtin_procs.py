@@ -239,6 +239,11 @@ BUILTIN_UTILITY_PROCS: dict[str, str] = {
 }
 
 
+#: Set on each DD of a bundled template; :func:`lucille.jcl.model._dataset_dds`
+#: leaves those out, so the made-up names never reach lineage or the scan.
+TEMPLATE_DD = "_template_dd"
+
+
 class _BuiltinProcedureLoader(DictProcedureLoader):
     """A :class:`DictProcedureLoader` that marks what it loads ``is_builtin``."""
 
@@ -248,6 +253,11 @@ class _BuiltinProcedureLoader(DictProcedureLoader):
         proc = super().load_procedure(name, libraries)
         if proc is not None:
             proc.is_builtin = True
+            # The templates' dataset names are made up: only a DD the job
+            # overrides (a new DD object) names a dataset of the shop's.
+            for step in proc.steps:
+                for dd in getattr(step, "dd_statements", ()):
+                    setattr(dd, TEMPLATE_DD, True)
         return proc
 
 

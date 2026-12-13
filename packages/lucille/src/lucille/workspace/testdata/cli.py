@@ -137,6 +137,7 @@ def _entry(table: build_module.Table) -> dict[str, Any]:
         "program": layout.program,
         "source": layout.path,
         "load_job": layout.load_job,
+        "gdg": layout.gdg,
         "read_by": layout.readers,
         "written_by": layout.writers,
         "variant_characters": table.variant_characters(),
@@ -214,6 +215,11 @@ def _where(entry: dict[str, Any], encoding: str = EBCDIC) -> str:
             f"upload to a flat dataset, then REPRO it into `{entry['dataset']}` "
             "(no job of the checkout loads it)"
         )
+    if entry.get("gdg"):
+        return (
+            f"upload as a new generation `{entry['dataset']}(+1)` (a GDG: the "
+            "base needs a model, from SMS or a model DSCB)"
+        )
     return f"upload as `{entry['dataset']}`"
 
 
@@ -245,6 +251,8 @@ def _ftp(files: list[dict[str, Any]]) -> list[str]:
     taken = {str(e["file"]).upper() for e in fixed}
     for e in files:
         target = e["file"] if e in fixed else _flat_target(e, taken)
+        if e.get("gdg") and e in fixed and not e["load_job"]:
+            target = f"{e['dataset']}(+1)"  # a new generation of the GDG
         lines.append(f"quote site recfm=fb lrecl={e['record_length']}")
         lines.append(f"put {e['file']} '{target}'")
     return [*lines, "```"]

@@ -666,6 +666,8 @@ def compute_feasible_paths(
     optional_steps = _collect_optional_steps(job, after_abends=include_abends)
     walker = _FeasibilityWalker(report, rc_domain, include_abends, optional_steps)
     bypassed = _cond_always_bypassed(job)
+    if _never_runs(job):
+        bypassed = [s.name for s in iter_execution_steps(job.steps) if s.name]
     walker.never_run.update(name.upper() for name in bypassed if name)
     walker.walk(job.steps, [], [])
     for name in bypassed:
@@ -740,13 +742,22 @@ def _cond_bypasses_for_preds(
     return False
 
 
+def _never_runs(job: Job) -> bool:
+    """True for a job coded ``TYPRUN=SCAN`` or ``TYPRUN=COPY``: JES checks
+    or prints its JCL and runs no step."""
+    return str(job.parameters.get("TYPRUN") or "").strip().upper() in ("SCAN", "COPY")
+
+
 def always_bypassed_steps(job: Job) -> list[Step]:
     """Steps no return code runs: those whose ``COND=`` (with the JOB
     statement's) bypasses them every time (:func:`_cond_bypassed_steps`),
     and those in an ``IF`` branch :func:`compute_feasible_paths` finds
     never taken (the ``ELSE`` of ``IF RC >= 0``, ``IF RC > 4095``).
     A branch step is matched by its name, so a name two steps share is not
-    judged."""
+    judged. A job coded ``TYPRUN=SCAN`` (JES only checks its JCL) or
+    ``TYPRUN=COPY`` (JES only prints it) runs none of its steps."""
+    if _never_runs(job):
+        return list(iter_execution_steps(job.steps))
     bypassed = _cond_bypassed_steps(job)
     if not any(isinstance(item, ConditionalBlock) for item in job.steps):
         return bypassed

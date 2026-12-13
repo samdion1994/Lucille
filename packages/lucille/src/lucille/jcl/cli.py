@@ -1238,8 +1238,12 @@ def _print_datasets(lifecycle: dict[str, Any], violations: list[Any]) -> None:
             norm = f", normal={ev.disp_normal}" if ev.disp_normal else ""
             if ev.command:
                 disp, norm = f"  {command_label(ev.command)}", ""
+            action = ev.action
+            if ev.disp_normal == "DELETE" and ev.disp_status in ("OLD", "SHR", "MOD"):
+                # (MOD,DELETE) / (OLD,DELETE): the step deletes the dataset
+                action = f"{action}+DELETE"
             print(
-                f"  {ev.action:<12} {ev.step_name:<10} line {ev.line_number:>4}"
+                f"  {action:<12} {ev.step_name:<10} line {ev.line_number:>4}"
                 f"  (dd={ev.dd_name}{disp}{norm})"
             )
         print()

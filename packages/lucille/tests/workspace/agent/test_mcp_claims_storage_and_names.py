@@ -121,6 +121,21 @@ FDR = """\
        P-OUT.  RETURN SRT-FILE AT END CONTINUE END-RETURN.
 """
 
+SQL = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLW.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  H-OUT            PIC X(10).
+       01  H-IN             PIC X(10).
+       PROCEDURE DIVISION.
+       P-SEL.
+           EXEC SQL SELECT NAME INTO :H-OUT FROM CUST END-EXEC.
+       P-INS.
+           EXEC SQL INSERT INTO CUST VALUES (:H-IN) END-EXEC.
+           GOBACK.
+"""
+
 
 @pytest.fixture(scope="module")
 def tools(tmp_path_factory: pytest.TempPathFactory) -> CobolTools:
@@ -130,6 +145,7 @@ def tools(tmp_path_factory: pytest.TempPathFactory) -> CobolTools:
     (root / "J.jcl").write_text(JOB)
     (root / "SO.cbl").write_text(SO)
     (root / "FDR.cbl").write_text(FDR)
+    (root / "SQLW.cbl").write_text(SQL)
     return CobolTools(Workspace(root))
 
 
@@ -264,3 +280,18 @@ class TestFileRecordWrites:
         )
         assert result["verdict"] == "not_checkable"
         assert "record area of SRT-FILE" in result["why"]
+
+
+class TestExecSql:
+    def test_select_into_writes_and_insert_into_does_not(
+        self, tools: CobolTools
+    ) -> None:
+        claim = {"kind": "writes_field", "file": "SQLW.cbl"}
+        sel = verdict(tools, subject="P-SEL", object="H-OUT", **claim)
+        assert sel["verdict"] == "confirmed"
+        ins = verdict(tools, subject="P-INS", object="H-IN", **claim)
+        assert ins["verdict"] != "confirmed"
+
+    def test_a_claim_with_no_file_is_not_checkable(self, tools: CobolTools) -> None:
+        result = verdict(tools, kind="writes_field", object="H-OUT")
+        assert result["verdict"] == "not_checkable"

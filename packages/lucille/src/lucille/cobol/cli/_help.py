@@ -167,8 +167,8 @@ Which command answers your question:
       lu testdata              (its README.md says where each file goes)
   Which programs COPY a copybook?
       lu cobol analyze copybook-impact MEMBER src/
-  Which steps does a job run, with which datasets?
-      lu jcl analyze JOB.jcl
+  Which steps does a job run, with which datasets (its PROCs expanded)?
+      lu jcl analyze JOB.jcl --explode --proc-path proclib/
   Did my edit break a reference here or in what it reaches?
       lu cobol check edits --format text   (vs HEAD; --since origin/main in CI)
   Not sure?  lu ask "the question in plain words"   (runs the command for you)

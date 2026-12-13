@@ -304,6 +304,16 @@ def _filler_without_content(spec: FieldSpec) -> bool:
     return word in _FILLER_FILL_WORDS
 
 
+def _writable_conditions(spec: FieldSpec) -> list[str]:
+    """*spec*'s level 88 values a text cell can carry: LOW-/HIGH-VALUES and
+    NULL are bytes no cell holds, so they are not drawn."""
+    return [
+        value
+        for value in spec.condition_values
+        if value.upper() not in _UNWRITABLE_FIGURATIVES
+    ]
+
+
 class ValueFactory:
     """Builds one field's value for one row.
 
@@ -332,6 +342,9 @@ class ValueFactory:
         #: Columns of ``unique_fields`` where a repeat could not be avoided:
         #: the fallback counter ran out of values the PICTURE can hold.
         self.duplicate_columns: list[str] = []
+        #: Columns of ``unique_fields`` whose level 88 values ran out: a
+        #: counter would write a value no 88 allows, so the repeat stays.
+        self.condition_repeats: list[str] = []
 
     def value_for(self, spec: FieldSpec, row: int) -> str:
         """Generate the CSV cell for *spec* in row *row* (0-based).
@@ -387,6 +400,17 @@ class ValueFactory:
             if candidate not in seen:
                 seen.add(candidate)
                 return candidate
+        if self._opts.use_condition_values and _writable_conditions(spec):
+            # A counter would break the 88s the program tests (U-FLAG Y/N
+            # getting 0, 1, 2): an 88 value not used yet, else the repeat,
+            # and say so.
+            unused = [v for v in self._condition_cells(spec) if v not in seen]
+            if unused:
+                seen.add(unused[0])
+                return unused[0]
+            if spec.column not in self.condition_repeats:
+                self.condition_repeats.append(spec.column)
+            return candidate
         fallback = self._sequential(spec, seen)
         if fallback is None:
             # The PICTURE holds no further distinct value the counter can
@@ -438,20 +462,27 @@ class ValueFactory:
             # LOW-/HIGH-VALUES and NULL are bytes no text cell can carry, so
             # they are not drawn at all -- writing them as blanks would
             # satisfy a different condition than the one named.
-            candidates = [
-                value
-                for value in spec.condition_values
-                if value.upper() not in _UNWRITABLE_FIGURATIVES
-            ]
+            candidates = _writable_conditions(spec)
             if candidates:
-                choice = self._rng.choice(candidates)
-                figurative = _FIGURATIVE_CONSTANTS.get(choice.upper())
-                if figurative is not None:
-                    return self._fill_figurative(figurative, spec)
-                return self._fit_domain_value(choice, spec)
+                return self._condition_cell(self._rng.choice(candidates), spec)
         if self._opts.respect_values and spec.value_clause:
             return _mark_initial_value(self._from_value_clause(spec))
         return None
+
+    def _condition_cell(self, value: str, spec: FieldSpec) -> str:
+        """The cell a level 88 *value* gives *spec*."""
+        figurative = _FIGURATIVE_CONSTANTS.get(value.upper())
+        if figurative is not None:
+            return self._fill_figurative(figurative, spec)
+        return self._fit_domain_value(value, spec)
+
+    def _condition_cells(self, spec: FieldSpec) -> list[str]:
+        """Every distinct cell *spec*'s level 88 values give, in order."""
+        return list(
+            dict.fromkeys(
+                self._condition_cell(v, spec) for v in _writable_conditions(spec)
+            )
+        )
 
     def _fill_figurative(self, character: str, spec: FieldSpec) -> str:
         """A figurative constant as the value it gives *spec*: every
@@ -920,8 +951,13 @@ class ValueFactory:
             return rng.choice(_LAST_NAMES)
         if "NAME" in tokens:
             return f"{rng.choice(_FIRST_NAMES)} {rng.choice(_LAST_NAMES)}"
-        if tokens & _DATE_TOKENS:
-            return f"{rng.randint(1970, 2030):04d}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}"
+        dated = (
+            None  # PIC A holds letters: no digits, dashes or colons
+            if spec.category is FieldCategory.ALPHABETIC
+            else self._date_time_text(tokens, spec.character_positions)
+        )
+        if dated is not None:
+            return dated
         if {"DESC", "DESCRIPTION", "TEXT", "COMMENT", "NOTE", "MEMO"} & tokens:
             words = [rng.choice(_WORDS) for _ in range(3)]
             return " ".join(words)
@@ -931,6 +967,38 @@ class ValueFactory:
         if tokens & _ID_TOKENS:
             return f"{spec.name.split('-')[0][:3]}{row + 1:0{max(1, spec.character_positions - 3)}d}"
         return None
+
+    def _date_time_text(self, tokens: set[str], size: int) -> str | None:
+        """A date, time or timestamp in a text field of *size* characters,
+        in the shape that size holds whole (``None``: none fits, random
+        text): a Db2 timestamp ``YYYY-MM-DD-HH.MM.SS.NNNNNN`` (26) or its
+        first 19, an ISO date (10), ``YYYYMMDD`` (8), ``YYMMDD`` (6); a time
+        ``HH:MM:SS`` (8), ``HHMMSS`` (6), ``HHMM`` (4). None too for a
+        field named as neither."""
+        if not tokens & (_DATE_TOKENS | _TIME_TOKENS):
+            return None
+        rng = self._rng
+        date = (
+            f"{rng.randint(1970, 2030):04d}-{rng.randint(1, 12):02d}"
+            f"-{rng.randint(1, 28):02d}"
+        )
+        clock = f"{rng.randint(0, 23):02d}.{rng.randint(0, 59):02d}.{rng.randint(0, 59):02d}"
+        stamp = {"TIMESTAMP", "TS"} & tokens or (
+            tokens & _DATE_TOKENS and tokens & _TIME_TOKENS
+        )
+        if stamp and size >= 19:
+            micro = f".{rng.randint(0, 999999):06d}" if size >= 26 else ""
+            return f"{date}-{clock}{micro}"
+        if tokens & _DATE_TOKENS or stamp:
+            shapes = {10: date, 8: date.replace("-", ""), 6: date.replace("-", "")[2:]}
+        else:
+            shapes = {
+                8: clock.replace(".", ":"),
+                6: clock.replace(".", ""),
+                4: clock.replace(".", "")[:4],
+            }
+        fits = [width for width in shapes if width <= size]
+        return shapes[max(fits)] if fits else None
 
     def _fit_text(self, value: str, spec: FieldSpec) -> str:
         """Truncate *value* to the field's character capacity.

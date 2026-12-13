@@ -162,3 +162,5 @@ CodeRabbit on PR 142 (2026-12-09): `--validate` on a deck checks the bodies of t
 2026-12-12 (bug hunt 1212): `DIR lineage` / `DIR lint` say when a folder holds no job but its subfolders hold files (`--glob '**/*'`, `cli._subfolder_hint`). A single-file analysis (and `--explode`) reads control cards kept in a library member (`SYSIN DD DSN=PROD.CTL(SORTC)`) from the file's folder and its sibling control folders (`ctl/`, `cntl/`, `parmlib/`...: `control_members.control_roots`). `analyze datasets` shows the events of IEHPROGM, TSO, ADRDSSU, FTP and BPXBATCH commands (`IEHPROGM SCRATCH`, `TSO RENAME`; `command_uses.command_label`), not only IDCAMS's.
 
 2026-12-13 (PR 152 review): `lu jcl lineage` over several folders merges `JobStream.more_submitters` too.
+
+2026-12-13 (bug hunt 1213): `analyze datasets` labels DISP deletes (`DELETE`), and the IDCAMS notes name EXPORT/IMPORT.

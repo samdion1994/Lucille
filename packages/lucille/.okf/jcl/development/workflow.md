@@ -218,6 +218,10 @@ CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the f
 
 2026-12-13 (PR 152 review, fourth round): `test_bug_hunt_1212` covers a ctl folder linked outside the checkout.
 
+2026-12-13 (bug hunt 1213): the scan side of the hunt is `tests/scan/test_bug_hunt_1213_jcl.py` (fixtures `bug_hunt_1213_jcl/`); the 1208 tests and the public API list follow the new IDCAMS and lineage exports.
+
+CodeRabbit round 2 on PR 154 (2026-12-13): `tests/jcl/test_bug_hunt_1212.py` checks that DSNTIAUL needs a TSO launcher.
+
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers two scratch lifetimes side by side, a PATH SYSIN and `cp` with redirections.
 
 - 2026-12-13 (PR 155 review): tests/jcl/test_bug_hunt_1212.py: IF/ELSE NEW lifetimes, cp redirections.

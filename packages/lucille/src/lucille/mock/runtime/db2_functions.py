@@ -122,12 +122,60 @@ def rewrite_durations(masked: str, literals: list[str]) -> str:
     return masked
 
 
+_CAST_START_RE = re.compile(r"\bCAST\s*\(", re.IGNORECASE)
+_AS_DECIMAL_RE = re.compile(
+    r"^(?P<arg>.+?)\s+AS\s+(?:DECIMAL|DEC|NUMERIC)\s*"
+    r"\(\s*(?P<p>\d+)\s*(?:,\s*(?P<s>\d+)\s*)?\)\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _closing(text: str, open_at: int) -> int:
+    """The index of the parenthesis closing the one at *open_at*, or -1."""
+    depth = 0
+    for at in range(open_at, len(text)):
+        if text[at] == "(":
+            depth += 1
+        elif text[at] == ")":
+            depth -= 1
+            if depth == 0:
+                return at
+    return -1
+
+
+def _rewrite_cast_decimal(masked: str) -> str:
+    """Each ``CAST(x AS DECIMAL(p, s))`` as ``DECIMAL(x, p, s)``, which cuts
+    the decimals past s; *x* may hold parentheses of its own
+    (``CAST(TRUNCATE(A, 3) AS DECIMAL(5, 2))``), and casts nest."""
+    start = 0
+    while (m := _CAST_START_RE.search(masked, start)) is not None:
+        close = _closing(masked, m.end() - 1)
+        if close < 0:
+            break
+        inner = _rewrite_cast_decimal(masked[m.end() : close])
+        target = _AS_DECIMAL_RE.match(inner.strip())
+        if target is None:
+            masked = masked[: m.end()] + inner + masked[close:]
+            # the inner casts are done: resume past this one's ")"
+            start = m.end() + len(inner) + 1
+            continue
+        call = (
+            f"DECIMAL({target.group('arg')}, {target.group('p')}, "
+            f"{target.group('s') or 0})"
+        )
+        masked = masked[: m.start()] + call + masked[close + 1 :]
+        start = m.start() + len(call)
+    return masked
+
+
 def rewrite_syntax(masked: str, literals: list[str]) -> str:
     """DB2 forms SQLite does not parse: infix CONCAT, CHAR's format word,
     a trailing FOR UPDATE [OF ...], and DIGITS of a name (which is given
     the name, so the function finds its precision)."""
     masked = _FOR_UPDATE_RE.sub("", masked).rstrip()
     masked = _CONCAT_RE.sub("||", masked)
+    # CAST(x AS DECIMAL(p, s)) cuts the decimals past s, as DECIMAL() does
+    masked = _rewrite_cast_decimal(masked)
     masked = _CHAR_FORMAT_RE.sub(
         lambda m: (
             m.group("head")
@@ -373,11 +421,135 @@ def digits(value: Any, precision: int, scale: int) -> str | None:
     return text.zfill(precision)
 
 
+def time(value: Any) -> str | None:
+    """TIME(x): the time of a timestamp or time, in Db2's ``HH.MM.SS``."""
+    parsed = _parse(value)
+    return None if parsed is None else parsed[1].strftime("%H.%M.%S")
+
+
+def dayofweek(value: Any) -> int | None:
+    """DAYOFWEEK: 1 for Sunday to 7 for Saturday."""
+    parsed = _parse(value)
+    return None if parsed is None else parsed[1].isoweekday() % 7 + 1
+
+
+def last_day(value: Any) -> str | None:
+    """LAST_DAY: the last day of the date's month; a timestamp keeps its
+    time of day (the mock holds every column as text, so a timestamp is
+    told by its shape)."""
+    parsed = _parse(value)
+    if parsed is None:
+        return None
+    kind, moment = parsed
+    last = moment.replace(day=calendar.monthrange(moment.year, moment.month)[1])
+    if kind == "timestamp":
+        return last.strftime("%Y-%m-%d-%H.%M.%S.%f")
+    return last.strftime("%Y-%m-%d")
+
+
+def posstr(source: Any, search: Any) -> int | None:
+    """POSSTR(s, search): where *search* starts in *s*, from 1; 0 if absent."""
+    if source is None or search is None:
+        return None
+    return str(source).find(str(search)) + 1
+
+
+def translate(source: Any, to: Any = None, start: Any = None, pad: Any = " ") -> Any:
+    """TRANSLATE(s): *s* in upper case; TRANSLATE(s, to, from[, pad]): each
+    character of *from* in *s* replaced by the one at its place in *to*
+    (*pad* past the end of *to*)."""
+    if source is None:
+        return None
+    text = str(source)
+    if to is None:
+        return text.upper()
+    targets, fill = str(to), (str(pad) or " ")[0]
+    if start is None:
+        # the default from-string: every byte X'00' to X'FF', in EBCDIC
+        # order, so a character's EBCDIC code picks its place in *to*
+        codes = text.encode("latin-1", errors="replace").translate(_EBCDIC_BYTES)
+        return "".join(targets[code] if code < len(targets) else fill for code in codes)
+    table: dict[str, str] = {}
+    for index, char in enumerate(str(start)):
+        table.setdefault(char, targets[index] if index < len(targets) else fill)
+    return "".join(table.get(char, char) for char in text)
+
+
+def hex_text(value: Any) -> str | None:
+    """HEX(s) of character data: its EBCDIC (code page 037) bytes, as Db2
+    for z/OS holds them (``'0001'`` is ``F0F0F0F1``)."""
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        return value.hex().upper()
+    data = str(value).encode("latin-1", errors="replace").translate(_EBCDIC_BYTES)
+    return data.hex().upper()
+
+
+def _ebcdic_bytes() -> bytes:
+    """Latin-1 to EBCDIC (code page 037), HIGH-VALUES (U+00FF) kept X'FF'."""
+    table = bytearray(bytes(range(256)).decode("latin-1").encode("cp037"))
+    table[0x9F], table[0xFF] = table[0xFF], table[0x9F]
+    return bytes(table)
+
+
+_EBCDIC_BYTES = _ebcdic_bytes()
+
+
+#: VARCHAR_FORMAT's format elements, longest first.
+_FORMAT_ELEMENTS = (
+    ("NNNNNN", "%f"),
+    ("YYYY", "%Y"),
+    ("HH24", "%H"),
+    ("HH12", "%I"),
+    ("MM", "%m"),
+    ("DD", "%d"),
+    ("HH", "%I"),  # HH is HH12
+    ("MI", "%M"),
+    ("SS", "%S"),
+    ("YY", "%y"),
+)
+
+
+def varchar_format(value: Any, form: Any = "YYYY-MM-DD-HH24.MI.SS.NNNNNN") -> Any:
+    """VARCHAR_FORMAT(timestamp, format) for the common elements (YYYY, YY,
+    MM, DD, HH24, HH12, HH, MI, SS, NNNNNN)."""
+    parsed = _parse(value)
+    if parsed is None or form is None:
+        return None
+    text, out = str(form).upper(), []
+    while text:
+        for element, code in _FORMAT_ELEMENTS:
+            if text.startswith(element):
+                out.append(code)
+                text = text[len(element) :]
+                break
+        else:
+            out.append(text[0].replace("%", "%%"))
+            text = text[1:]
+    return parsed[1].strftime("".join(out))
+
+
 def register_date_functions(conn: sqlite3.Connection) -> None:
     """The functions above, under their DB2 names."""
     conn.create_function("__LU_ADD_DURATION", 3, add_duration, deterministic=True)
-    for name, attribute in (("YEAR", "year"), ("MONTH", "month"), ("DAY", "day")):
+    for name, attribute in (
+        ("YEAR", "year"),
+        ("MONTH", "month"),
+        ("DAY", "day"),
+        ("HOUR", "hour"),
+        ("MINUTE", "minute"),
+        ("SECOND", "second"),
+        ("MICROSECOND", "microsecond"),
+    ):
         conn.create_function(name, 1, _part(attribute), deterministic=True)
+    conn.create_function("TIME", 1, time, deterministic=True)
+    conn.create_function("DAYOFWEEK", 1, dayofweek, deterministic=True)
+    conn.create_function("LAST_DAY", 1, last_day, deterministic=True)
+    conn.create_function("POSSTR", 2, posstr, deterministic=True)
+    conn.create_function("TRANSLATE", -1, translate, deterministic=True)
+    conn.create_function("HEX", 1, hex_text, deterministic=True)
+    conn.create_function("VARCHAR_FORMAT", -1, varchar_format, deterministic=True)
     conn.create_function("DAYS", 1, days, deterministic=True)
     conn.create_function("DATE", 1, date, deterministic=True)
     conn.create_function("TIMESTAMP", -1, timestamp, deterministic=True)

@@ -1,0 +1,20 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RDC.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT CF ASSIGN TO CDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD CF.
+       01 C-REC.
+          05 C-KEY   PIC X(8).
+          05 C-QTY   PIC 9(5).
+          05 C-TEXT  PIC X(30).
+       WORKING-STORAGE SECTION.
+       01 WS-EOF PIC X VALUE 'N'.
+       PROCEDURE DIVISION.
+           OPEN INPUT CF
+           READ CF AT END MOVE 'Y' TO WS-EOF END-READ
+           CLOSE CF
+           GOBACK.

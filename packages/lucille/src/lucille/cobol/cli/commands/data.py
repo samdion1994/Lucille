@@ -1571,7 +1571,9 @@ def _cmd_convert(args: argparse.Namespace) -> None:
             f"warning: {len(report.errors)} field conversion error(s)",
             file=sys.stderr,
         )
-    if args.strict and not report.ok:
+    for gap in report.absent:
+        print(f"note: record {gap.record_index + 1}: {gap.message}", file=sys.stderr)
+    if args.strict and (not report.ok or report.absent):
         report.records_written = 0
         if args.report:
             _json_out(report.to_dict(), args.compact, args.report)

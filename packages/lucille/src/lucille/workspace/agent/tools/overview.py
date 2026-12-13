@@ -13,6 +13,9 @@ from .common import BaseTools, _carry_index_caveats, _notes
 #: copybooks, worst health, duplicated code); ``limit`` can only lower it.
 OVERVIEW_TOP = 10
 
+#: Assembler macro library members: sources, but no program.
+_MACRO_SUFFIXES = frozenset({".mac", ".maclib"})
+
 
 #: Members shown per duplicated-code group in a codebase overview: enough to
 #: see where the copies are; ``member_count`` says how many there are.
@@ -164,9 +167,13 @@ class OverviewTools(BaseTools):
         for program_id in not_parsed:
             del external[program_id]
         languages: dict[str, int] = {}
-        for _path, language in {
+        for path, language in {
             entry for entries in other_sources.values() for entry in entries
         }:
+            if language == "assembler" and path.suffix.lower() in _MACRO_SUFFIXES:
+                # a macro library member, not an assembler program (those are
+                # analyzed, and counted as program units)
+                language = "assembler macro"
             languages[language] = languages.get(language, 0) + 1
         most_called = sorted(
             (

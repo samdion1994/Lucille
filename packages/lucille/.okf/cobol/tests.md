@@ -681,6 +681,22 @@ CodeRabbit round 4 on PR 142 (2026-12-10): test_bug_hunt_1209b_review adds the r
 
 2026-12-13 (PR 152 review, fourth round): `test_bug_hunt_1212` covers a phone with a country code.
 
+2026-12-13 (bug hunt 1213): issue 526's test now expects a narrow 88-valued field under `--unique` to keep its 88 values (with the caveat); the scan-side tests of the hunt are `tests/scan/test_bug_hunt_1213_*.py`.
+
+CodeRabbit on PR 154 (2026-12-13): `tests/cobol/unit/test_bug_hunt_1208_discovery.py` checks that a suffix-less program member changed alone is planned for `lu check edits`.
+
+CodeRabbit round 2 on PR 154 (2026-12-13): `test_bug_hunt_1208_discovery.py` covers a deleted suffix-less member's callers; `test_bug_hunt_1212.py` non-ASCII digit dates.
+
+CodeRabbit round 3 on PR 154 (2026-12-13): `tests/cobol/unit/cli/test_check_cli.py` deletes a suffix-less program from a copybook folder against a git baseline and checks its caller is checked.
+
+CodeRabbit round 4 on PR 154 (2026-12-13): `tests/cobol/unit/cli/test_check_cli.py` deletes a copybook whose only PROGRAM-ID is in a comment and checks the program COPYing it is checked.
+
+CodeRabbit round 4 on PR 154 (2026-12-13): the suffix-less deletion test in `tests/cobol/unit/cli/test_check_cli.py` also asserts the broken `CALL 'T1'` stays a new finding against the baseline.
+
+CodeRabbit round 5 on PR 154 (2026-12-13): `test_a_form_feed_does_not_split_a_comment_record` in `tests/cobol/unit/cli/test_check_cli.py`.
+
+CodeRabbit round 6 on PR 154 (2026-12-13): `test_check_cli.py` covers a PROGRAM-ID inside a literal, a job beside discovered copybooks, and an edit that drops a suffix-less program's PROGRAM-ID (plan and hook).
+
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers a quoted comment opener and a phone in an X and a 9 field.
 
 - 2026-12-13 (PR 155 review): tests/cobol/unit/test_bug_hunt_1212.py: a PROCEDURE in a PL/I string, phone stand-ins of two widths.

@@ -176,6 +176,7 @@ def generate(layout: Layout, root: Path, rows: int, seed: int) -> Table:
     record = _record_item(records, layout.record)
     if record is None:
         raise MockDataError(f"{layout.program} has no record {layout.record}")
+    layout.lrecl = max(layout.lrecl, _record_contains(record))
     options = cobol_api.DataGeneratorOptions(rows=rows, seed=seed).for_record_image()
     try:
         data = cobol_api.CopybookDataGenerator(options).generate_from_record(record)
@@ -187,6 +188,17 @@ def generate(layout: Layout, root: Path, rows: int, seed: int) -> Table:
             "VARYING); only fixed-length records are written"
         )
     return Table(layout, data, _spans(data.fields))
+
+
+def _record_contains(record: Any) -> int:
+    """The FD's fixed ``RECORD CONTAINS n CHARACTERS`` (0 for none, or a
+    range): the file's records are *n* bytes even when every 01 under the
+    FD is shorter (the rest of each record is spaces)."""
+    block = (record.get_metadata("fd_clauses") or {}).get("record") or {}
+    declared = block.get("max")
+    if declared is None or block.get("min") is not None or block.get("varying"):
+        return 0
+    return int(declared)
 
 
 def _encode(
@@ -294,7 +306,8 @@ def _resolve(
     tables: dict[str, Table], links: list[Link], result: Result
 ) -> list[tuple[_Node, _Node]]:
     """Each link as a pair of ``(dataset, field index)``; one whose columns
-    are not single fields of the same kind is noted and left out."""
+    are not single fields of a kind a MOVE carries the value between is
+    noted and left out."""
     pairs = []
     for link in links:
         ends = []
@@ -303,18 +316,59 @@ def _resolve(
             index = table.field_at(column) if table else None
             if table is not None and index is not None:
                 ends.append((table, index))
-        if len(ends) < 2:
-            result.notes.append(
-                f"not linked (not one field in both records): {link.why}"
-            )
-        elif ends[0][0].kind(ends[0][1]) != ends[1][0].kind(ends[1][1]) and not (
-            _same_digits(ends[0], ends[1])
-        ):
-            result.notes.append(f"not linked (PICTURE or USAGE differ): {link.why}")
+        why = _unlinked(ends, link)
+        if why:
+            result.notes.append(f"not linked ({why}): {link.why}")
         else:
             pairs.append(tuple((t.layout.dataset, i) for t, i in ends))
             result.links.append(link)
     return pairs  # type: ignore[return-value]
+
+
+def _unlinked(ends: list[tuple[Table, int]], link: Link) -> str:
+    """Why *link* is not applied, or ``""``."""
+    if len(ends) < 2:
+        return "not one field in both records"
+    if link.changed:
+        return f"{link.changed} changes the value on the way"
+    if ends[0][0].kind(ends[0][1]) == ends[1][0].kind(ends[1][1]):
+        return ""
+    if _same_digits(ends[0], ends[1]) or _same_class(ends[0], ends[1]):
+        return ""
+    return "PICTURE or USAGE differ"
+
+
+def _value_class(table: Table, index: int) -> str:
+    """``"integer"`` for a numeric field with no decimals, ``"text"`` for an
+    alphanumeric or alphabetic one, ``""`` for any other: a MOVE between
+    two fields of one class keeps the value (a text one padded with
+    spaces), whatever their sizes and usages."""
+    spec = _spec(table, index)
+    category = str(getattr(spec, "category", ""))
+    if category == "numeric" and not spec.decimal_digits:
+        return "integer"
+    if category in ("alphanumeric", "alphabetic"):
+        return "text"
+    return ""
+
+
+def _capacity(table: Table, index: int) -> int:
+    """How many digits (integer) or characters (text) field *index* holds."""
+    spec = _spec(table, index)
+    if _value_class(table, index) == "integer":
+        return int(spec.integer_digits)
+    return int(spec.size)
+
+
+def _spec(table: Table, index: int) -> Any:
+    """Field *index*'s spec, or None where the table has none."""
+    fields = getattr(table.data, "fields", None) or []
+    return fields[index] if index < len(fields) else None
+
+
+def _same_class(one: tuple[Table, int], other: tuple[Table, int]) -> bool:
+    kind = _value_class(*one)
+    return bool(kind) and kind == _value_class(*other)
 
 
 def _same_digits(one: tuple[Table, int], other: tuple[Table, int]) -> bool:
@@ -348,7 +402,7 @@ def _share(
     drawn: set[_Node],
     notes: list[str],
     alternate: frozenset[_Node] = frozenset(),
-) -> None:
+) -> bool:
     """Give every column of *group* values of one of them (module doc). A
     field of a file's own key keeps its values when drawing it could give
     two records one key (`match.keeps_keys_apart`; *drawn*: the columns
@@ -356,15 +410,24 @@ def _share(
     an alternate index path (*alternate*) takes each value once while the
     values last: a CICS READ through a path with two records for one key
     answers DUPKEY, which a program reading one record treats as an
-    error."""
+    error. False when no value fits every field: the link is not applied."""
     owners = [n for n in group if tables[n[0]].is_key(n[1])]
-    giver = (owners or [n for n in group if n in targets] or group)[0]
-    pool = _unique(tables[giver[0]].values(giver[1]))
+    giver = _with_conditions(tables, group) or _narrowest(
+        tables, group, (owners or [n for n in group if n in targets] or group)[0]
+    )
+    given = _unique(tables[giver[0]].values(giver[1]))
+    pool = _fitting(tables, group, given)
     if not pool:
-        return
+        notes.append(
+            f"{giver[0]}: {_field_name(tables[giver[0]], giver[1])} keeps its own "
+            "values: none of them fits every field it is moved to"
+        )
+        return False
     for dataset, index in group:
         table = tables[dataset]
         if (dataset, index) == giver:
+            if len(pool) < len(given):
+                _keep_to_pool(table, index, pool, rng, notes, dataset)
             continue
         if (dataset, index) in owners:
             del table.data.rows[len(pool) :]
@@ -395,6 +458,118 @@ def _share(
         drawn.add((dataset, index))
         for row, value in zip(table.data.rows, values, strict=True):
             row[index] = value
+    return True
+
+
+def _keep_to_pool(
+    table: Table,
+    index: int,
+    pool: list[str],
+    rng: random.Random,
+    notes: list[str],
+    dataset: str,
+) -> None:
+    """The giver's values that are not in *pool* take one that is: a value
+    that does not survive the MOVE (a sign an unsigned key drops, too many
+    digits) would find no record. A field of the giver's own key cannot
+    take another record's value: those records are left out, with a note."""
+    if table.is_key(index):
+        kept = [row for row in table.data.rows if row[index] in pool]
+        dropped = len(table.data.rows) - len(kept)
+        if dropped:
+            table.data.rows[:] = kept
+            notes.append(
+                f"{dataset}: {dropped} record(s) left out: their "
+                f"{_field_name(table, index)} does not fit every field it is "
+                "moved to"
+            )
+        return
+    for row in table.data.rows:
+        if row[index] not in pool:
+            row[index] = rng.choice(pool)
+
+
+def _link_node(tables: dict[str, Table], one: Link) -> _Node | None:
+    """*one*'s target as a ``(dataset, field index)``, None when no table
+    holds it."""
+    table = tables.get(one.target.dataset)
+    index = table.field_at(one.target) if table is not None else None
+    return None if index is None else (one.target.dataset, index)
+
+
+def _with_conditions(tables: dict[str, Table], group: list[_Node]) -> _Node | None:
+    """The field of *group* whose level 88 values its values keep to
+    (``88 TXN-VALID VALUES 'DB' 'CR' 'RF'``), if any: the program tests
+    them, so every column of the group takes them (the type file is keyed
+    on DB, CR and RF)."""
+    for dataset, index in group:
+        if getattr(_spec(tables[dataset], index), "condition_values", None):
+            return dataset, index
+    return None
+
+
+def _narrowest(tables: dict[str, Table], group: list[_Node], first: _Node) -> _Node:
+    """The field of *group* that holds the fewest digits or characters
+    (``9(5)`` moved into a ``9(9)`` key): its values fit every other one.
+    *first* when all are alike."""
+    sized = [
+        (_capacity(tables[n[0]], n[1]), n)
+        for n in group
+        if _value_class(tables[n[0]], n[1])
+    ]
+    if len(sized) < len(group) or len({size for size, _ in sized}) < 2:
+        return first
+    least = min(size for size, _ in sized)
+    if _capacity(tables[first[0]], first[1]) == least:
+        return first
+    return next(n for size, n in sized if size == least)
+
+
+def _fitting(
+    tables: dict[str, Table], group: list[_Node], pool: list[str]
+) -> list[str]:
+    """*pool* without the values a field of *group* cannot hold as they
+    are: a negative one when a field is unsigned (a MOVE there drops the
+    sign), one with more digits or characters than a field holds (a MOVE
+    there cuts it; a level 88 value of a wider field)."""
+    unsigned = any(
+        _value_class(tables[n[0]], n[1]) == "integer"
+        and not _spec(tables[n[0]], n[1]).is_signed
+        for n in group
+    )
+    integer = [
+        _capacity(tables[n[0]], n[1])
+        for n in group
+        if _value_class(tables[n[0]], n[1]) == "integer"
+    ]
+    text = [
+        _capacity(tables[n[0]], n[1])
+        for n in group
+        if _value_class(tables[n[0]], n[1]) == "text"
+    ]
+    # 99PP holds only multiples of 100: a value it cannot hold exactly
+    # comes out of the MOVE changed (1234 as 1200)
+    scaled = max(
+        (
+            int(getattr(_spec(tables[n[0]], n[1]), "scaling_positions", 0) or 0)
+            for n in group
+            if _value_class(tables[n[0]], n[1]) == "integer"
+        ),
+        default=0,
+    )
+
+    def fits(value: str) -> bool:
+        plain = str(value).strip()
+        if unsigned and plain.startswith("-"):
+            return False
+        digits = plain.lstrip("+-").lstrip("0")
+        if integer and digits.isdigit() and len(digits) > min(integer):
+            return False
+        if scaled > 0 and digits.isdigit() and int(digits) % 10**scaled:
+            return False
+        return not (text and len(str(value).rstrip()) > min(text))
+
+    return [value for value in pool if fits(value)]
 
 
 def _field_name(table: Table, index: int) -> Any:
@@ -502,9 +677,58 @@ def link(
     rng = random.Random(seed)
     drawn: set[_Node] = set()
     alternate = _alternate_columns(tables, paths)
+    declined: set[_Node] = set()
+    lost: dict[str, list[list[str]]] = {}
     for group in _groups(pairs):
-        _share(tables, group, targets, rng, drawn, result.notes, alternate)
+        held = {name: list(tables[name].data.rows) for name, _ in group}
+        if not _share(tables, group, targets, rng, drawn, result.notes, alternate):
+            declined.update(group)
+        _note_lost_rows(tables, held, lost)
+    if declined:
+        # a group no value fits keeps its own values: not a link, so its
+        # fields are masked like any other (`_mask_tables`)
+        result.links[:] = [
+            one for one in result.links if _link_node(tables, one) not in declined
+        ]
+        # nor do the keys: a composite key must not copy a value that does
+        # not fit it
+        pairs = [pair for pair in pairs if pair[0] not in declined]
+    if lost:
+        # a giver key's records left out (`_keep_to_pool`) may hold values
+        # an earlier group shared: whoever holds those through an applied
+        # link takes one that stayed
+        _repoint_links(tables, result.links, _with_lost(tables, result, lost), rng)
     match_keys(tables, pairs, rows or _most_rows(tables), seed, result, alternate)
+
+
+def _note_lost_rows(
+    tables: dict[str, Table],
+    held: dict[str, list[list[str]]],
+    lost: dict[str, list[list[str]]],
+) -> None:
+    """Add to *lost* the records of *held* (rows by dataset, before) that
+    are no longer in their table."""
+    for name, rows in held.items():
+        now = tables[name].data.rows
+        if len(now) < len(rows):
+            kept = {id(row) for row in now}
+            lost.setdefault(name, []).extend(r for r in rows if id(r) not in kept)
+
+
+def _with_lost(
+    tables: dict[str, Table], result: Result, lost: dict[str, list[list[str]]]
+) -> dict[Column, set[str]]:
+    """Per link target in a file that lost records: the values it holds
+    and the values of the records it lost (`_repoint_links`' *before*)."""
+    before: dict[Column, set[str]] = {}
+    for applied in result.links:
+        table = tables.get(applied.target.dataset)
+        index = table.field_at(applied.target) if table else None
+        if table is None or index is None or applied.target.dataset not in lost:
+            continue
+        gone = {row[index] for row in lost[applied.target.dataset]}
+        before[applied.target] = set(table.values(index)) | gone
+    return before
 
 
 def _most_rows(tables: dict[str, Table]) -> int:
@@ -833,7 +1057,9 @@ def _repoint_links(
     gone_from = {column: set(values) for column, values in before.items()}
     changed = 0
     for _ in range(len(links) + 1):
-        moved = sum(_repoint_once(tables, applied, gone_from, rng) for applied in links)
+        moved = sum(
+            _repoint_once(tables, applied, gone_from, rng, links) for applied in links
+        )
         changed += moved
         if not moved:
             break
@@ -845,10 +1071,14 @@ def _repoint_once(
     applied: Link,
     gone_from: dict[Column, set[str]],
     rng: random.Random,
+    links: Sequence[Link] = (),
 ) -> int:
     """One link of :func:`_repoint_links`: its source rows holding a value
     its target lost get one the target holds; each value replaced is noted
-    as gone from the source column."""
+    as gone from the source column. A source field that is its file's own
+    key takes only a value no other record holds (`finish` keeps one record
+    per key); a record with none left goes, and what it held is gone from
+    every column a link of *links* points at in its file."""
     target = tables.get(applied.target.dataset)
     source = tables.get(applied.source.dataset)
     if target is None or source is None or applied.target not in gone_from:
@@ -861,12 +1091,49 @@ def _repoint_once(
     gone = gone_from[applied.target] - set(stayed)
     if not gone or not stayed:
         return 0
+    if source.is_key(s_index):
+        return _repoint_key(
+            source, applied, s_index, (gone, stayed), gone_from, rng, links
+        )
     moved = 0
     for row in source.data.rows:
         if row[s_index] in gone:
             gone_from.setdefault(applied.source, set()).add(row[s_index])
             row[s_index] = rng.choice(stayed)
             moved += 1
+    return moved
+
+
+def _repoint_key(
+    source: Table,
+    applied: Link,
+    s_index: int,
+    values: tuple[set[str], list[str]],
+    gone_from: dict[Column, set[str]],
+    rng: random.Random,
+    links: Sequence[Link],
+) -> int:
+    """:func:`_repoint_once` for a source field that is its file's key:
+    *values* is (gone, stayed)."""
+    gone, stayed = values
+    used = {row[s_index] for row in source.data.rows if row[s_index] not in gone}
+    free = [value for value in stayed if value not in used]
+    kept, moved = [], 0
+    for row in source.data.rows:
+        if row[s_index] not in gone:
+            kept.append(row)
+            continue
+        gone_from.setdefault(applied.source, set()).add(row[s_index])
+        moved += 1
+        if free:
+            row[s_index] = free.pop(rng.randrange(len(free)))
+            kept.append(row)
+            continue
+        for other in links:  # the record goes, and what it held with it
+            index = source.field_at(other.target)
+            if other.target.dataset == applied.source.dataset and index is not None:
+                gone_from.setdefault(other.target, set()).add(row[index])
+    source.data.rows[:] = kept
     return moved
 
 
@@ -1024,7 +1291,7 @@ def build(
 ) -> Result:
     """Generate every dataset of *plan*: *rows* records each before one per
     key is kept; the same *seed* gives the same files."""
-    result = Result()
+    result = Result(notes=list(plan.notes))
     tables: dict[str, Table] = {}
     for number, layout in enumerate(plan.layouts):
         try:

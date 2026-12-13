@@ -152,6 +152,21 @@ def _has_program_id(path: Path) -> bool:
         return False
 
 
+_MEMBER_JOB = re.compile(rb"^//[A-Z0-9@#$]{1,8}\s+JOB\b", re.M)
+
+
+def _is_member_job(path: Path) -> bool:
+    """Whether a member saved without a suffix is a JCL job (``//NAME JOB``
+    in its first 4 KiB)."""
+    try:
+        if not stat_module.S_ISREG(path.stat().st_mode):
+            return False  # a FIFO or device would block the read
+        with path.open("rb") as handle:
+            return _MEMBER_JOB.search(handle.read(4096)) is not None
+    except OSError:
+        return False
+
+
 def _stat_stamp(path: str) -> Stamp:
     """``(mtime_ns, size)`` of *path*, None when missing: what a file sniffed
     for a PROGRAM-ID is checked with (reading no more than the sniff does,
@@ -964,8 +979,10 @@ class Workspace:
 
     def program_files(self) -> list[Path]:
         """Every COBOL program under the root, by ``lucille.toml``'s
-        ``extensions`` (default ``.cbl``, ``.cob``, ``.cobol``), sorted."""
-        return self._files_with_suffix(self._program_suffixes())
+        ``extensions`` (default ``.cbl``, ``.cob``, ``.cobol``), and each
+        member saved without a suffix that names a PROGRAM-ID (a PDS
+        download: ``COBOL/PAYCALC``), sorted."""
+        return self._files_with_suffix(self._program_suffixes() | {""})
 
     def _program_suffixes(self) -> set[str]:
         """The suffixes :meth:`program_files` counts as programs, lowercase."""
@@ -1025,7 +1042,7 @@ class Workspace:
         )
         for name in names:
             suffix = Path(name).suffix.lower()
-            if suffix not in suffixes:
+            if suffix not in suffixes or (not suffix and name.startswith(".")):
                 continue
             try:
                 path = Path(directory, name).resolve()
@@ -1034,7 +1051,12 @@ class Workspace:
             if not self._within(path):
                 # a link out of the guard: never opened (not even sniffed)
                 continue
-            if sniff and suffix in self._program_suffixes():
+            opened = (sniff and suffix in self._program_suffixes()) or (
+                not suffix and "" in suffixes
+            )
+            if (opened or not suffix) and not path.is_file():
+                continue  # a FIFO or device (X.cbl too): never opened
+            if opened:
                 sniffed[path] = _stat_stamp(str(path))
                 if not _has_program_id(path):
                     continue  # a copybook saved with a program suffix
@@ -1069,6 +1091,30 @@ class Workspace:
                 found.setdefault(name, []).append((path, language))
         return found
 
+    def job_members(self, sniffed: dict[str, Stamp] | None = None) -> list[Path]:
+        """JCL jobs saved without a suffix (``JCL/PAYJOB``: ``//NAME JOB``
+        in their first 4 KiB), sorted. *sniffed*, when given, gets the stamp
+        of every member read, a job or not: an index built from this list
+        is out of date once one that was no job becomes one."""
+        found = []
+        for directory, names in self._walk():
+            for name in names:
+                if Path(name).suffix or name.startswith("."):
+                    continue
+                try:
+                    path = Path(directory, name).resolve()
+                except (OSError, RuntimeError):
+                    continue
+                # the file opened is the one checked: a link out of the
+                # guard is never read
+                if not self._within(path):
+                    continue
+                if sniffed is not None:
+                    sniffed[str(path)] = _stamp(str(path))
+                if _is_member_job(path):
+                    found.append(path)
+        return sorted(found)
+
     def has_jcl(self) -> bool:
         """Whether any JCL job or procedure file is under the root, which is
         what decides that the JCL tools are worth offering."""
@@ -1076,7 +1122,7 @@ class Workspace:
         for _directory, names in self._walk():
             if any(Path(n).suffix.lower() in suffixes for n in names):
                 return True
-        return bool(self.config.proc_path)
+        return bool(self.config.proc_path) or bool(self.job_members())
 
     def tree_stamps(self) -> dict[str, Stamp]:
         """The stamp of every directory under the root: a file added to or

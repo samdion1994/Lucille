@@ -51,7 +51,7 @@ from lucille.core.paths import find_executable
 from lucille.core.severity import Severity
 from lucille.core.source_io import read_source
 
-from ...preprocess.path_resolver import may_be_program
+from ...preprocess.path_resolver import may_be_program, sniff_member
 from .._changed_files import unborn_head_base
 from .._common import (
     _add_compact_arg,
@@ -64,7 +64,14 @@ from .._common import (
 from .._help import Subparsers
 
 PROGRAM_EXTENSIONS: tuple[str, ...] = (".cbl", ".cob", ".cobol")
-COPYBOOK_EXTENSIONS: tuple[str, ...] = (".cpy", ".copy", ".cpyb", ".cbk", ".inc")
+COPYBOOK_EXTENSIONS: tuple[str, ...] = (
+    ".cpy",
+    ".copy",
+    ".cpyb",
+    ".cbk",
+    ".inc",
+    ".dcl",  # DCLGEN members (CardDemo app/*/dcl/), bug hunt 1213
+)
 JCL_EXTENSIONS: tuple[str, ...] = (".jcl", ".job", ".jcljob")
 PROC_EXTENSIONS: tuple[str, ...] = (".proc", ".prc")
 
@@ -85,6 +92,8 @@ SKIPPED_DIRECTORIES: frozenset[str] = frozenset(
 HOOK_MARKER = "lu cobol check edits:"
 
 _PROGRAM_ID = re.compile(r"PROGRAM-ID\s*\.?\s*['\"]?([A-Za-z0-9@#$-]+)", re.IGNORECASE)
+#: A quoted literal on one line (a continued one ends at the line's end).
+_LITERAL = re.compile(r"'[^'\n]*(?:'|$)|\"[^\"\n]*(?:\"|$)", re.MULTILINE)
 
 
 class CheckError(Exception):
@@ -244,7 +253,11 @@ class Layout:
         """``program``, ``copybook``, ``jcl``, ``proc`` or None for *path*
         (absolute), whether or not it still exists."""
         suffix = Path(path).suffix.lower()
-        if suffix in JCL_EXTENSIONS and not _under(path, self.copybook_dirs):
+        if suffix in JCL_EXTENSIONS and (
+            # a discovered copybook folder holds copybooks; a job beside them
+            # stays a job
+            "copybook path" in self.discovered or not _under(path, self.copybook_dirs)
+        ):
             return (
                 "proc"
                 if _under(path, self.proc_dirs) and path not in self.jcl
@@ -252,10 +265,11 @@ class Layout:
             )
         if suffix in PROC_EXTENSIONS:
             return "proc"
-        if _under(path, self.copybook_dirs) and os.path.abspath(path) in {
-            os.path.abspath(p) for p in self.programs
-        }:
-            # a program kept beside copybooks (it declares a PROGRAM-ID)
+        if (suffix == "" or _under(path, self.copybook_dirs)) and os.path.abspath(
+            path
+        ) in {os.path.abspath(p) for p in self.programs}:
+            # a program kept beside copybooks, or a suffix-less PDS member
+            # (it declares a PROGRAM-ID)
             return "program"
         if _under(path, self.copybook_dirs) or suffix in COPYBOOK_EXTENSIONS:
             return "copybook"
@@ -305,6 +319,10 @@ def discover_layout(
             elif suffix in PROC_EXTENSIONS:
                 layout.procs.append(path)
                 proc_dirs.add(dirpath)
+            elif suffix == "" and not name.startswith("."):
+                _add_member(
+                    layout, path, found_programs, (copy_dirs, jcl_dirs, proc_dirs)
+                )
     if not layout.copybook_dirs:
         layout.copybook_dirs = sorted(copy_dirs)
         layout.discovered.append("copybook path")
@@ -329,6 +347,28 @@ def discover_layout(
     return layout
 
 
+def _add_member(
+    layout: Layout,
+    path: str,
+    programs: list[str],
+    dirs: tuple[set[str], set[str], set[str]],
+) -> None:
+    """File the suffix-less member *path* by :func:`sniff_member`."""
+    copy_dirs, jcl_dirs, proc_dirs = dirs
+    kind = sniff_member(path)
+    folder = os.path.dirname(path)
+    if kind == "program":
+        programs.append(path)
+    elif kind == "copybook":
+        copy_dirs.add(folder)
+    elif kind == "jcl":
+        layout.jcl.append(path)
+        jcl_dirs.add(folder)
+    elif kind == "proc":
+        layout.procs.append(path)
+        proc_dirs.add(folder)
+
+
 # -- what the change reaches --------------------------------------------------
 
 
@@ -342,7 +382,20 @@ def _read_text(path: str, cache: dict[str, str]) -> str:
 
 
 def program_ids(text: str) -> set[str]:
-    return {m.group(1).upper() for m in _PROGRAM_ID.finditer(text)}
+    """The PROGRAM-IDs *text* declares; a comment line (``*`` or ``/`` in
+    column 7) or an inline ``*>`` comment declares none."""
+    code = "\n".join(
+        line.split("*>", 1)[0]
+        for line in split_source_lines(text)
+        if not (len(line) > 6 and line[6] in "*/")
+    )
+    inside = [m.span() for m in _LITERAL.finditer(code)]
+    return {
+        m.group(1).upper()
+        for m in _PROGRAM_ID.finditer(code)
+        # `VALUE 'PROGRAM-ID. X'` in a copybook declares nothing
+        if not any(start < m.start() < end for start, end in inside)
+    }
 
 
 @dataclass
@@ -356,6 +409,24 @@ class Plan:
         if path not in target:
             target.append(path)
             self.reasons[path] = reason
+
+
+def _kind_of(
+    layout: Layout, path: str, old_names: dict[str, set[str]] | None
+) -> str | None:
+    """:meth:`Layout.kind_of`, and ``program`` for a suffix-less member
+    whose baseline text names a PROGRAM-ID (*old_names*): a deleted one
+    wherever it was (a copybook or procedure folder too), an edited one
+    only when the working tree no longer files it (its PROGRAM-ID gone)."""
+    kind = layout.kind_of(path)
+    if (
+        kind != "program"
+        and not Path(path).suffix
+        and (old_names or {}).get(path)
+        and (kind is None or not os.path.exists(path))
+    ):
+        return "program"
+    return kind
 
 
 def plan_check(
@@ -378,7 +449,7 @@ def plan_check(
     proc_names: set[str] = set()
 
     for path in [*changed, *deleted]:
-        kind = layout.kind_of(path)
+        kind = _kind_of(layout, path, old_names)
         exists = os.path.exists(path)
         if kind == "program":
             names = {Path(path).stem.upper()} | (old_names or {}).get(path, set())
@@ -519,6 +590,15 @@ def _rebase(path: str, old_root: str, new_root: str) -> str:
     return os.path.join(new_root, os.path.relpath(path, old_root))
 
 
+def _baseline_callee_dirs(layout: Layout, gone: Sequence[str]) -> list[str]:
+    """The callee path at the baseline: a discovered one also holds the
+    folders of the deleted programs *gone*."""
+    if "callee path" not in layout.discovered:
+        return list(layout.callee_dirs)
+    extra = {os.path.dirname(p) for p in gone} - set(layout.callee_dirs)
+    return [*layout.callee_dirs, *sorted(extra)]
+
+
 def run_check(
     layout: Layout,
     changed: Sequence[str],
@@ -550,7 +630,12 @@ def run_check(
     old_names: dict[str, set[str]] = {}
     if baseline_ref and git_top:
         programs_changed = [
-            p for p in [*changed, *deleted] if layout.kind_of(p) == "program"
+            p
+            for p in [*changed, *deleted]
+            if layout.kind_of(p) == "program"
+            # a deleted suffix-less member, in any folder, or an edited one
+            # nothing files now: its baseline text says (PROGRAM-ID)
+            or (not Path(p).suffix and (p in deleted or layout.kind_of(p) is None))
         ]
         old = read_tree_files(
             baseline_ref,
@@ -581,7 +666,11 @@ def run_check(
 
     # The baseline: the same files, and everything they resolve against, as
     # they were at the baseline commit, in a temporary tree.
-    dirs = [*layout.copybook_dirs, *layout.callee_dirs, *layout.proc_dirs]
+    # a deleted program still resolves at the baseline: its folder may have
+    # left the discovered callee path with it (cpy/T1 the only program there)
+    gone = [p for p in deleted if old_names.get(p)]
+    callee_dirs = _baseline_callee_dirs(layout, gone)
+    dirs = [*layout.copybook_dirs, *callee_dirs, *layout.proc_dirs]
     back = {new: old for old, new in (renamed or {}).items()}
     base_programs = [back.get(p, p) for p in plan.programs]
     base_jcl = [back.get(p, p) for p in plan.jcl]
@@ -608,9 +697,9 @@ def run_check(
             os.makedirs(_rebase(directory, root, tmp), exist_ok=True)
         base_layout = Layout(
             root=tmp,
-            programs=[_rebase(p, root, tmp) for p in layout.programs],
+            programs=[_rebase(p, root, tmp) for p in [*layout.programs, *gone]],
             copybook_dirs=[_rebase(d, root, tmp) for d in layout.copybook_dirs],
-            callee_dirs=[_rebase(d, root, tmp) for d in layout.callee_dirs],
+            callee_dirs=[_rebase(d, root, tmp) for d in callee_dirs],
             proc_dirs=[_rebase(d, root, tmp) for d in layout.proc_dirs],
             program_exts=layout.program_exts,
         )
@@ -864,7 +953,13 @@ def _run(args: argparse.Namespace, hook: bool) -> None:
         )
     files = [f for f in files if _under(f, [root])]
     deleted = [f for f in deleted if _under(f, [root])]
-    if hook and not any(layout.kind_of(f) for f in files):
+    if hook and not any(
+        layout.kind_of(f)
+        # a suffix-less program edited out of its PROGRAM-ID: the baseline
+        # still names it
+        or (not Path(f).suffix and _under(f, layout.callee_dirs))
+        for f in files
+    ):
         return  # not a COBOL / JCL file: nothing to say
 
     label = args.since or baseline

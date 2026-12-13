@@ -495,3 +495,5 @@ SALARY rule), `FNAME` / `LNAME` / `CUSTNAME` / `EMPNAME` / maiden names, and
 card expiry dates (category DOB, including CardDemo's spelling `EXPIRAION`).
 
 2026-12-12 (bug hunt 1212): `classify_field` reads a name ending in CARD (`CUST-CARD`) 12 to 19 wide as a payment card (medium confidence).
+
+2026-12-13 (bug hunt 1213): the DOB rule reads fields 4 wide and up (`min_size` 6 to 4), so an `X(4)`/`9(4)` card expiry `MMYY` is masked too.

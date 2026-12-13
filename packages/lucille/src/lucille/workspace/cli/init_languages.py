@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import posixpath
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,7 +71,7 @@ def _sample_member(members: list[str], placeholder: str) -> str:
     dir0 = _member_dirs(members)[0]
     first = next(m for m in sorted(members) if (posixpath.dirname(m) or ".") == dir0)
     suffix = Path(first).suffix
-    return f"{dir0}/{placeholder}{suffix}"
+    return shlex.quote(f"{dir0}/{placeholder}{suffix}")
 
 
 def _inventory(found: Found) -> str:
@@ -86,8 +87,8 @@ def _inventory(found: Found) -> str:
 
 
 def _jcl_section(members: list[str], jcl_lines: str, proc_bases: list[str]) -> str:
-    dirs = " ".join(f"{d}/" for d in _member_dirs(members))
-    proc = "".join(f" --proc-path {b}" for b in proc_bases)
+    dirs = " ".join(shlex.quote(f"{d}/") for d in _member_dirs(members))
+    proc = "".join(f" --proc-path {shlex.quote(b)}" for b in proc_bases)
     return (
         f"{jcl_lines}"
         "```\n"
@@ -108,7 +109,7 @@ def _pl1_section(members: list[str]) -> str:
 
 
 def _asm_section(members: list[str], maclibs: list[str]) -> str:
-    macro = f" --macro-path {maclibs[0]}" if maclibs else ""
+    macro = f" --macro-path {shlex.quote(maclibs[0])}" if maclibs else ""
     return (
         f"HLASM ({_prose_dirs(members)}):\n\n"
         "```\n"

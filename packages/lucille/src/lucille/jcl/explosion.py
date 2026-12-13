@@ -234,6 +234,8 @@ def _clone_dd_statement(dd: DDStatement) -> DDStatement:
     )
     new_dd.output_refs = dd.output_refs
     new_dd.coded_dataset_name = dd.coded_dataset_name
+    if getattr(dd, "_template_dd", False):  # a bundled template's DD
+        setattr(new_dd, "_template_dd", True)  # noqa: B010 -- no such field
     return new_dd
 
 
@@ -1277,6 +1279,27 @@ def _dsn_keep_undefined(
     return _keep
 
 
+def _named_by_job(dsn: str, scope: SymbolScope) -> bool:
+    """*dsn* holds a symbol the job gives a value (an EXEC override or a
+    SET the procedure does not shadow with a default of its own: EXEC
+    overrides win over PROC defaults, which win over SET, as in
+    :meth:`SymbolScope.resolve`)."""
+    names = [name.upper() for name in _WHOLE_SYMBOL_RE.findall(dsn)]
+    return any(
+        name in scope.exec_overrides
+        or (name in scope.set_symbols and name not in scope.proc_params)
+        for name in names
+    )
+
+
+def _unmark_named_template(dd: DDStatement, dsn: str, scope: SymbolScope) -> None:
+    """A bundled template's DSN the job's EXEC or SET symbols fill in
+    (DSNUPROC,LIB='PROD.DB2.LOAD') names the shop's dataset: the DD is no
+    longer a template's."""
+    if getattr(dd, "_template_dd", False) and _named_by_job(dsn, scope):
+        setattr(dd, "_template_dd", False)  # noqa: B010 -- no such field
+
+
 def substitute_dd_statement(
     dd: DDStatement,
     scope: SymbolScope,
@@ -1312,6 +1335,7 @@ def substitute_dd_statement(
     if dd.dataset_name and isinstance(dd.dataset_name, str):
         if dd.coded_dataset_name is None and "&" in dd.dataset_name:
             dd.coded_dataset_name = dd.dataset_name
+        _unmark_named_template(dd, dd.dataset_name, scope)
         dd.dataset_name = substitute_symbols(
             dd.dataset_name,
             scope,

@@ -26,6 +26,13 @@ COMPILER_PROGRAMS = frozenset(
 _IEBCOPY_OUT = re.compile(r"\b(?:OUTDD|O)\s*=\s*\(?\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
 #: ICETOOL / SYNCTOOL ``TO(dd[,dd...])``.
 _TOOL_TO = re.compile(r"\bTO\s*\(([^)]*)\)", re.I)
+#: ICETOOL's other outputs: ``LIST(dd)`` (DISPLAY, OCCUR, DEFAULTS),
+#: ``DISCARD(dd)`` (SELECT, SUBSET) and ``WRITE(dd)`` (COUNT).
+_TOOL_OTHER_OUT = re.compile(r"\b(?:LIST|DISCARD|WRITE)\s*\(([^)]*)\)", re.I)
+#: TSO ``RUN PROGRAM(DSNTIAUL)``: the DB2 sample unload writes ``SYSRECnn``
+#: and ``SYSPUNCH``.
+_RUN_DSNTIAUL = re.compile(r"\bRUN\s+PROG(?:RAM)?\s*\(\s*DSNTIAUL\s*\)", re.I)
+_TIAUL_OUT = re.compile(r"SYSREC\d\d|SYSPUNCH")
 #: ICETOOL ``USING(xxxx)``: the operator's DFSORT statements are in DD
 #: ``xxxxCNTL``.
 _TOOL_USING = re.compile(r"\bUSING\s*\(\s*([A-Z@#$][A-Z0-9@#$]{0,3})\s*\)", re.I)
@@ -80,6 +87,7 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     from .program_profiles.command_uses import command_dataset_uses
     from .program_profiles.idcams import idcams_command_uses
     from .program_profiles.sort import sort_output_ddnames
+    from .sql_detector import TSO_BATCH_PROGRAMS
 
     program = (getattr(step, "program", None) or "").strip().upper()
     names = [(dd.name or "").upper() for dd in step.dd_statements]
@@ -102,7 +110,9 @@ def utility_output_dds(step: Any) -> dict[str, str]:
         unloads = _db2_unload_outputs(step)
         return {n: f"DSNUTILB {unloads[n]}" for n in names if n in unloads}
     if program in TOOL_PROGRAMS:
-        outputs = _named_dds(step, "TOOLIN", (_TOOL_TO,)) | _tool_using_outputs(step)
+        outputs = _named_dds(
+            step, "TOOLIN", (_TOOL_TO, _TOOL_OTHER_OUT)
+        ) | _tool_using_outputs(step)
         return {n: program for n in names if n and n in outputs}
     if program == "ADRDSSU":
         outputs = _named_dds(step, "SYSIN", (_DSS_OUT,))
@@ -114,11 +124,15 @@ def utility_output_dds(step: Any) -> dict[str, str]:
             if role == "write" and dd.upper() != "SYSIN"
         }
     # TSO OCOPY OUTDD(dd), FTP GET ... //DD:dd
-    return {
+    written = {
         dd.upper(): command
         for role, _, dd, command in command_dataset_uses(step)
         if role == "write" and dd.upper() != "SYSIN"
     }
+    if program in TSO_BATCH_PROGRAMS and _runs_dsntiaul(step):
+        # its unloads beside what the step's other commands write
+        written.update({n: "DSNTIAUL" for n in names if _TIAUL_OUT.fullmatch(n)})
+    return written
 
 
 #: A DB2 utility that unloads rows into its UNLDDN (SYSREC) and PUNCHDDN
@@ -146,6 +160,16 @@ def _sysin_known(step: Any) -> bool:
         getattr(part, "is_dummy", False) or part.inline_data is not None
         for part in _concatenation(step, "SYSIN")
     )
+
+
+def _runs_dsntiaul(step: Any) -> bool:
+    """True when *step*'s ``SYSTSIN`` runs the DB2 sample unload DSNTIAUL."""
+    from .program_profiles.base import _concatenated_inline_data
+
+    text = _blank_literals_and_comments(
+        _concatenated_inline_data(step, "SYSTSIN") or ""
+    )
+    return bool(_RUN_DSNTIAUL.search(text))
 
 
 def _has_statements(step: Any, dd: str) -> bool:

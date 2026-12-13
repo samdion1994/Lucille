@@ -83,6 +83,12 @@ _DATA_ENTRY = re.compile(
 _PLI_MAIN = re.compile(
     r"^\s*[A-Z@#$][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE | re.MULTILINE
 )
+#: A PL/I external procedure: ``NAME: PROC OPTIONS(MAIN)`` (a REXX internal
+#: routine ``helper: PROCEDURE`` has no OPTIONS).
+_PLI_MAIN_OPTIONS = re.compile(
+    r"^\s*[A-Z@#$][\w@#$]*\s*:\s*PROC(?:EDURE)?\s+OPTIONS\s*\(",
+    re.IGNORECASE | re.MULTILINE,
+)
 #: A PL/I comment, or an unclosed one running to the end of the text read.
 _PLI_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.DOTALL)
 _ASM_SECTION = re.compile(
@@ -132,7 +138,13 @@ def sniff(text: str) -> tuple[str, str] | None:
     first = lines[0]
     if first.startswith("//") and _JCL_STATEMENT.search(text):
         return "jcl", "jcl"
-    if first.lstrip().startswith("/*") and "REXX" in first.upper():
+    if (
+        first.lstrip().startswith("/*")
+        and re.search(r"\bREXX\b", first, re.I)
+        and not _PLI_MAIN_OPTIONS.search(_PLI_COMMENT.sub(" ", text))
+    ):
+        # the comment names REXX as a word, and no PL/I PROC OPTIONS(...)
+        # follows (``/* PL/I DRIVER STARTED BY THE REXX EXEC */``)
         return "rexx", "exec"
     if _COBOL_HEADER.search(text):
         return "cobol", "program"

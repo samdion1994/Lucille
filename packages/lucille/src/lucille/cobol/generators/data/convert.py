@@ -109,6 +109,10 @@ class ConversionReport:
     masked_fields: dict[str, str] = field(default_factory=dict)
     errors: list[FieldConversionError] = field(default_factory=list)
     caveats: list[str] = field(default_factory=list)
+    #: Fields the input gives no value (no column, a blank number): written
+    #: as zero or spaces. Not errors (a partial input is allowed), but
+    #: ``--strict`` refuses them: a renamed column would zero every record.
+    absent: list[FieldConversionError] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -127,6 +131,7 @@ class ConversionReport:
             "error_count": len(self.errors),
             "errors": [e.to_dict() for e in self.errors],
             "caveats": list(self.caveats),
+            "absent": [e.to_dict() for e in self.absent],
         }
 
 
@@ -537,6 +542,53 @@ def _unknown_columns(
             if key.upper() not in known and key not in found:
                 found[key] = idx
     return [(idx, key) for key, idx in found.items()]
+
+
+#: The default `_absent_values` gives `_lookup_cell`: no cell at all.
+_NO_CELL = "\x00absent"
+
+
+def _absent_values(
+    specs: list[FieldSpec], rows: list[dict[str, str]]
+) -> list[tuple[int, str, str]]:
+    """(first record, field, why) for each field the input gives no value
+    in a record: no column (key) for it, or for a number a blank cell or a
+    JSON null. It is written as zero or spaces, which a column renamed in
+    the spreadsheet would make of every record; ``--strict`` refuses it.
+    The records are still written. An occurrence of an OCCURS DEPENDING ON
+    table past the count its counter holds is left out: the input gives
+    only the occurrences the record has."""
+    found: dict[str, tuple[int, str, str]] = {}
+    odo = any(spec.odo_controls for spec in specs)
+    for idx, row in enumerate(rows):
+        upper = {key.upper(): value for key, value in row.items()}
+        present = (
+            set(present_indexes(specs, [_lookup_cell(row, upper, s) for s in specs]))
+            if odo
+            else None
+        )
+        for index, spec in enumerate(specs):
+            if spec.is_filler or spec.column in found:
+                continue
+            if present is not None and index not in present:
+                continue
+            # the cell conversion takes (`_lookup_cell`: the exact column
+            # first), None when the input has none
+            cell = _lookup_cell(row, upper, spec, default=_NO_CELL)
+            if cell is _NO_CELL:
+                why = f"no column {spec.column!r}: written as {_blank_word(spec)}"
+            elif (cell is None or not str(cell).strip()) and (
+                _is_fixed_point(spec) or spec.category is FieldCategory.FLOAT
+            ):
+                why = f"no number for {spec.column!r}: written as zero"
+            else:
+                continue
+            found[spec.column] = (idx, spec.column, why)
+    return sorted(found.values())
+
+
+def _blank_word(spec: FieldSpec) -> str:
+    return "zero" if _default_cell(spec) == "0" else "spaces"
 
 
 def _odo_errors(
@@ -1096,6 +1148,7 @@ def convert_bytes(
     except RecordDecodingError as exc:
         raise ConversionError(str(exc)) from exc
 
+    absent: list[FieldConversionError] = []
     if source_format is not ConvertFormat.RECORD:
         errors.extend(
             FieldConversionError(
@@ -1120,6 +1173,10 @@ def convert_bytes(
             )
             for idx, key, named in _ambiguous_columns(specs, rows)
         )
+        absent = [
+            FieldConversionError(record_index=idx, field=name, message=message)
+            for idx, name, message in _absent_values(specs, rows)
+        ]
     rows = _canonicalize_rows(specs, rows)
     # a CSV row refused for extra cells was read too: the CLI fails on the
     # difference between read and written
@@ -1190,5 +1247,6 @@ def convert_bytes(
         masked_fields=masked_map,
         errors=errors,
         caveats=caveats,
+        absent=absent,
     )
     return out_bytes, report

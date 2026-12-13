@@ -147,12 +147,13 @@ def test_init_extensionless_cobol_only(
     (tmp_path / "src" / "PAYROLL").write_text(EXTENSIONLESS_COBOL, encoding="utf-8")
 
     assert _init(tmp_path, "--no-warm") == 0
-    assert not (tmp_path / "lucille.toml").exists()
+    # a suffix-less PDS member with a PROGRAM-ID is a COBOL program to
+    # `lu cobol` as well (bug hunt 2026-12-13): the COBOL block and config
+    assert (tmp_path / "lucille.toml").exists()
     text = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
 
-    assert "COBOL without a suffix (1 member)" in text
-    assert "1 COBOL member(s) without a suffix (`src/`): `lu scan`" in text
-    assert "`lu cobol` reads programs by suffix (.cbl, .cob, .cobol)." in text
+    assert "## COBOL analysis: run lu cobol first" in text
+    assert "COBOL without a suffix" not in text
 
 
 def test_init_empty_and_non_mainframe_exit_2_without_writes(

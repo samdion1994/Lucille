@@ -255,9 +255,12 @@ def jcl_index(workspace: Workspace) -> JclIndex:
             # A proc_path folder may sit where the tree walk does not look.
             stamps[str(directory)] = _stamp(str(directory))
         # A .jcl member of a procedure library is a procedure, not a job.
+        # a member with no suffix is stamped whether it is a job or not, so
+        # one edited into a job in place rebuilds the index
+        members = workspace.job_members(stamps)
         files = [
             p
-            for p in workspace.files_named(JCL_SUFFIXES)
+            for p in [*workspace.files_named(JCL_SUFFIXES), *members]
             if p.parent not in libraries.configured
         ]
         index = JclIndex(libraries=libraries)

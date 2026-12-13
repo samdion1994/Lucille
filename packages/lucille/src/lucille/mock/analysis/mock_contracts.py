@@ -442,7 +442,10 @@ _DUMMY_TABLES = frozenset({"SYSIBM.SYSDUMMY1", "SYSDUMMY1"})
 
 
 def _site_sql_issues(site: Any, ddl: _DdlTables) -> list[ContractIssue]:
-    structure = _sql_structure((site.match_text or "").strip())
+    text = (site.match_text or "").strip()
+    if re.match(r"(?:EXEC\s+SQL\s+)?FETCH\b", text, re.IGNORECASE):
+        return []  # FETCH ... FROM names a cursor, not a table
+    structure = _sql_structure(text)
     refs = _table_refs(structure)
     known: dict[str, set[str]] = {}
     issues: list[ContractIssue] = []

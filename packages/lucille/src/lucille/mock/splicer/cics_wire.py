@@ -63,6 +63,7 @@ NUMERIC_OPTIONS = frozenset(
         "ABSTIME",
         "MAXLENGTH",
         "NUMREC",
+        "REQID",
     }
 )
 #: Options that say how a failure is reported, not what the command does.
@@ -339,7 +340,9 @@ def _put_lines(operand: CicsOperand, number: bool, length: str = "") -> list[str
     ]
 
 
-def _get_lines(option: str, target: str, number: bool) -> list[str]:
+def _get_lines(
+    option: str, target: str, number: bool, *, prefix_only: bool = False
+) -> list[str]:
     name = f'MOVE "{option}" TO UT-CICS-NAME'
     if number:
         return [
@@ -349,12 +352,27 @@ def _get_lines(option: str, target: str, number: bool) -> list[str]:
             f"    MOVE UT-CICS-NUMV TO {target}",
             "END-IF",
         ]
+    # *prefix_only*: what came back fills only its own bytes, not the rest
+    # of the item with spaces
+    if not prefix_only:
+        copy = [f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}"]
+    elif "(" not in target:
+        copy = [f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}(1:UT-CICS-LEN)"]
+    else:
+        # a reference-modified or subscripted item takes no second
+        # reference modification: STRING fills only the bytes it sends and
+        # leaves the rest of the item as it was, whatever its size
+        copy = [
+            "    STRING UT-CICS-BUF(1:UT-CICS-LEN) DELIMITED BY SIZE",
+            f"        INTO {target}",
+            "    END-STRING",
+        ]
     return [
         name,
         f"MOVE LENGTH OF {target} TO UT-CICS-MAX",
         "PERFORM UT-CICS-GET",
         'IF UT-CICS-FOUND = "Y" AND UT-CICS-LEN > 0',
-        f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}",
+        *copy,
         "END-IF",
     ]
 
@@ -512,7 +530,13 @@ def real_cics_site_lines(
             lines.extend(_set_lines(operand.text or ""))
             continue
         lines.extend(
-            _get_lines(operand.option, operand.text or "", _is_number(operand, numeric))
+            _get_lines(
+                operand.option,
+                operand.text or "",
+                _is_number(operand, numeric),
+                # LINK ... LENGTH(n): the bytes past n stay the caller's own
+                prefix_only=verb == "LINK" and operand.option == "COMMAREA",
+            )
         )
     return lines + _aid_go_lines(list(aid_labels.values()))
 

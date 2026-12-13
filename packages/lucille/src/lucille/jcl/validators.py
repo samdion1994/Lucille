@@ -1010,7 +1010,7 @@ class _TempDatasetTracker:
         # A disposition is carried out when the step ends, so a temporary
         # the step deletes stays usable by the step's later DDs.
         deleted_here: list[str] = []
-        for dd in _dataset_dds(step):
+        for dd in _dataset_dds(step, templates=True):
             temp_ds = self._dataset_of(dd, step.name or "")
             if temp_ds.startswith("&&") and self._check_dd(
                 dd, temp_ds, step_name, active

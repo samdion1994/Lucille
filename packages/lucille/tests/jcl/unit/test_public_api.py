@@ -183,6 +183,7 @@ EXPECTED = {
     "launched_programs",
     "idcams_aix_keys",
     "idcams_command_uses",
+    "IDCAMS_ON_FAILURE",
     "idcams_gdg_definitions",
     "idcams_relations",
     "utility_output_dds",

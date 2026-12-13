@@ -1144,6 +1144,11 @@ def _register(
     if registered is not None:
         registered.parameters = compact_schema(registered.parameters)
         registered.fn = _on_the_wire(registered.fn)
+        # An argument the tool does not have (``name`` for ``names``) is an
+        # error, not dropped: the answer would be for another question.
+        model = registered.fn_metadata.arg_model
+        model.model_config["extra"] = "forbid"
+        model.model_rebuild(force=True)
 
 
 def build_server(

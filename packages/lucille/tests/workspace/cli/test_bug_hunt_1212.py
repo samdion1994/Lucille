@@ -189,6 +189,17 @@ def test_docs_refuses_a_default_output_linked_out_of_the_folder(
     assert lucille_main(["docs", str(root), "--out", str(outside)]) == 0
 
 
+def test_a_ranking_question_ranks_by_the_measure_it_names(tmp_path: Path) -> None:
+    root = _scanned(tmp_path, "10-duplicate-names")
+    checkout = agent.Checkout.scan(agent.discover_layout(str(root)))
+    complex_ = agent.plan("which programs are most complex", checkout)[0]
+    assert complex_[:4] == [agent.LU, "metrics", "--by", "complexity"]
+    biggest = agent.plan("what are the biggest programs", checkout)[0]
+    assert biggest[:4] == [agent.LU, "metrics", "--by", "tokens"]
+    risky = agent.plan("which programs are riskiest", checkout)[0]
+    assert risky[:2] == [agent.LU, "metrics"] and "--by" not in risky
+
+
 def test_docs_refuses_a_page_linked_out_of_the_default_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

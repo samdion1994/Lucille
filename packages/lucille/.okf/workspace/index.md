@@ -547,6 +547,10 @@ CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x
 
 2026-12-13 (PR 152 review, fourth round): `lu docs FOLDER` refuses a default output that resolves outside the folder (a linked `.lucille/docs`); an explicit `--out` is followed. The ask hook keeps a dataset whose qualifier word is in the question (`_QUALIFIER_WORD`).
 
+2026-12-13 (bug hunt 1213): `lu init` and `lu ask` quote folders with spaces (`shlex`), name the job command with `--explode` and the PROC folders, route "in PROG" to the named program file and ranking questions to `lu metrics`; init counts suffix-less PDS members with a PROGRAM-ID as COBOL programs (and writes `lucille.toml`) and puts `dcl/` DCLGEN folders on `copybook_path`. `lu floorplan serve` refuses a second server on a map that one serves (`serve.running`). `lu testdata` uploads a GDG as a new generation `BASE(+1)`.
+
+CodeRabbit on PR 154 (2026-12-13): `lu ask` ranking questions pass `--by complexity` (most complex) or `--by tokens` (biggest, largest) to `lu metrics`. `lu floorplan serve` refuses to start when the recorded server's status probe neither answers nor refuses (`serve.running` raises `ServeError`), so a busy server's record is not taken over.
+
 2026-12-13 (PR 152 review, fifth round): With the default output, `lu docs` also refuses when a page, the root pages or the `programs`/`jobs` folders under it are links leading out (`leading_out`).
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `lu ask`: a PROC default counts where some EXEC of that PROC leaves the symbol unset (`default_procs`, `proc_calls`), so one job at HLQ=TEST and one at HLQ=PROD give both names (`_expansions`, up to 16). `lu docs FOLDER` refuses a default database that is a link out of the folder.

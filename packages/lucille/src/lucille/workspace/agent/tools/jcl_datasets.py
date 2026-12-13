@@ -283,12 +283,22 @@ def _jobs_by_effect(found: list[dict[str, Any]]) -> dict[str, Any]:
     load, delete, define, or DISP=OLD with nothing more known), each with
     every step that uses it and what it does (a utility's copy with where
     it copies from or to), and the jobs that only read it. Counted,
-    so an answer's "N jobs change it" is never a guess."""
-    changing = {str(r["job"]) for r in found if r["access"] != "read"}
+    so an answer's "N jobs change it" is never a guess. A JOB name two
+    files share (one per environment, a restart copy) is two jobs, each
+    named with its file."""
+    files: dict[str, set[str]] = {}
+    for row in found:
+        files.setdefault(str(row["job"]), set()).add(str(row.get("file") or ""))
+
+    def label(row: dict[str, Any]) -> str:
+        job = str(row["job"])
+        return f"{job} ({row.get('file')})" if len(files[job]) > 1 else job
+
+    changing = {label(r) for r in found if r["access"] != "read"}
     steps: dict[str, list[tuple[tuple[int, int], str]]] = {}
     readers: set[str] = set()
     for row in found:
-        job = str(row["job"])
+        job = label(row)
         if job not in changing:
             readers.add(job)
             continue
@@ -336,6 +346,11 @@ def _utility_datasets(step: JobStep, use: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+#: Marks a changing SQL statement's evidence line that also reads the
+#: table (``check_claims`` takes it as a read).
+READS_TOO = " (reads it too)"
+
+
 def _sql_programs(workspace: Workspace, table: str) -> dict[str, Any] | None:
     """The programs whose EXEC SQL names DB2 table *table* (qualified or
     not), split into those that change its rows (each statement with its
@@ -356,6 +371,8 @@ def _sql_programs(workspace: Workspace, table: str) -> dict[str, Any] | None:
             what += f" cursor {cursor.group(1)}"
         said = f"{what} in {row.paragraph or '-'} at {row.file}:{row.line}"
         bucket = changed if set(roles) - {"read"} else read
+        if bucket is changed and "read" in roles:
+            said += READS_TOO  # INSERT INTO T SELECT ... FROM U: U
         held = bucket.setdefault(row.program, [])
         if said not in held:
             held.append(said)
@@ -364,7 +381,11 @@ def _sql_programs(workspace: Workspace, table: str) -> dict[str, Any] | None:
     only_read = {k: v for k, v in read.items() if k not in changed}
     for program, reads in read.items():
         if program in changed:
-            changed[program] += reads
+            # a read merged among changes says so (an INSERT INTO T SELECT
+            # ... FROM U reads U only)
+            changed[program] += [
+                said if said.endswith(READS_TOO) else said + READS_TOO for said in reads
+            ]
     return {
         "change_it": {"count": len(changed), "programs": dict(sorted(changed.items()))},
         "only_read_it": {
@@ -484,7 +505,11 @@ def _cics_programs(
     only_read = {k: v for k, v in read.items() if k not in changed}
     for program, reads in read.items():
         if program in changed:
-            changed[program] += reads
+            # a read merged among changes says so (an INSERT INTO T SELECT
+            # ... FROM U reads U only)
+            changed[program] += [
+                said if said.endswith(READS_TOO) else said + READS_TOO for said in reads
+            ]
     return {
         "files": [row for rows in defined.values() for row in rows],
         "change_it": {"count": len(changed), "programs": dict(sorted(changed.items()))},

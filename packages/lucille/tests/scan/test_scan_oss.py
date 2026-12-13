@@ -320,11 +320,23 @@ def _datasets(found: scan_jcl.JclExtract) -> set[str]:
 
 
 def test_a_null_default_that_leaves_a_valid_name_is_substituted() -> None:
-    # The bundled IMS PROCs code IMS.&SYS2.PROCLIB with SYS2= by default.
-    text = "//J JOB\n//S5 EXEC DLIBATCH,MBR=APP,PSB=APP\n"
-    names = _datasets(scan_jcl.extract_job(text, "J.jcl", "J", {}))
+    # As IBM's IMS PROCs code IMS.&SYS2.PROCLIB with SYS2= by default.
+    proc = (
+        "//IMSP PROC MBR=X,SYS2=\n//G EXEC PGM=DFSRRC00\n"
+        "//PROCLIB DD DSN=IMS.&SYS2.PROCLIB,DISP=SHR\n"
+        "//STEPLIB DD DSN=IMS.&SYS2.SDFSRESL,DISP=SHR\n// PEND\n"
+    )
+    text = "//J JOB\n//S5 EXEC IMSP,MBR=APP\n"
+    names = _datasets(scan_jcl.extract_job(text, "J.jcl", "J", {"IMSP": proc}))
     assert {"IMS.PROCLIB", "IMS.SDFSRESL"} <= names
     assert not [n for n in names if "&SYS2" in n]
+
+
+def test_a_bundled_template_proc_names_no_dataset() -> None:
+    # 2026-12-13 bug hunt: the bundled templates' names are made up.
+    text = "//J JOB\n//S5 EXEC DLIBATCH,MBR=APP,PSB=APP\n"
+    names = _datasets(scan_jcl.extract_job(text, "J.jcl", "J", {}))
+    assert not [n for n in names if n.startswith("IMS.")]
 
 
 def test_a_null_default_that_leaves_an_invalid_name_is_kept() -> None:

@@ -29,7 +29,7 @@ class HardcodedHLQRule(LintRule):
         defer = config.should_run(LiteralSetValueHlqRule.code)
         set_values = _qualifier_symbols(job)
         for step in iter_execution_steps(job.steps):
-            dds = _dataset_dds(step)
+            dds = _dataset_dds(step, templates=True)
             for dd in dds:
                 dsn = dd.dataset_name
                 if not dsn or dsn.startswith("&&"):
@@ -70,7 +70,7 @@ class LiteralSysdaUnitRule(LintRule):
 
     def check(self, job: Job, config: LintConfig) -> Iterable[ValidationError]:
         for step in iter_execution_steps(job.steps):
-            dds = _dataset_dds(step)
+            dds = _dataset_dds(step, templates=True)
             for dd in dds:
                 unit = dd.parameters.get("UNIT")
                 if not unit:
@@ -105,7 +105,7 @@ class CriticalDatasetDeleteRule(LintRule):
         if not patterns:
             return
         for step in iter_execution_steps(job.steps):
-            dds = _dataset_dds(step)
+            dds = _dataset_dds(step, templates=True)
             for dd in dds:
                 if not dd.dataset_name:
                     continue
@@ -165,7 +165,7 @@ class NewDatasetWithoutRlseRule(LintRule):
 
     def check(self, job: Job, config: LintConfig) -> Iterable[ValidationError]:
         for step in iter_execution_steps(job.steps):
-            dds = _dataset_dds(step)
+            dds = _dataset_dds(step, templates=True)
             for dd in dds:
                 dsn = dd.dataset_name
                 # A temporary dataset is deleted at the end of the job anyway.
@@ -274,7 +274,7 @@ class LiteralSetValueHlqRule(LintRule):
         if not symbols:
             return
         for step in iter_execution_steps(job.steps):
-            dds = _dataset_dds(step)
+            dds = _dataset_dds(step, templates=True)
             for dd in dds:
                 dsn = dd.dataset_name
                 # coded_dataset_name is set only when the name used symbols.

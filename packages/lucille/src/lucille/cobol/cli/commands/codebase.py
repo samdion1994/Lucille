@@ -437,8 +437,10 @@ def _build_codebase_graph_parser(subparsers: Subparsers) -> None:
 
 def _walk_program_files(root: str, extensions: tuple[str, ...]) -> list[str]:
     """Every COBOL source file under *root* matching *extensions* (a member
-    with no division header and no PROGRAM-ID is a copybook, left out)."""
-    from ...preprocess.path_resolver import may_be_program
+    with no division header and no PROGRAM-ID is a copybook, left out), and
+    every member saved with no suffix that holds a PROGRAM-ID (a PDS
+    download: ``src/PAYROLL``)."""
+    from ...preprocess.path_resolver import may_be_program, sniff_member
 
     wanted = {(ext if ext.startswith(".") else f".{ext}").lower() for ext in extensions}
     found: list[str] = []
@@ -446,7 +448,14 @@ def _walk_program_files(root: str, extensions: tuple[str, ...]) -> list[str]:
         dirnames.sort()
         for filename in sorted(filenames):
             path = str(Path(dirpath) / filename)
-            if Path(filename).suffix.lower() in wanted and may_be_program(path):
+            suffix = Path(filename).suffix.lower()
+            if suffix in wanted and may_be_program(path):
+                found.append(path)
+            elif (
+                not suffix
+                and not filename.startswith(".")
+                and sniff_member(path) == "program"
+            ):
                 found.append(path)
     return found
 

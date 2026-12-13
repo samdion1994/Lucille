@@ -1312,6 +1312,27 @@ def _signal_stop(pid: int, state: dict[str, Any], label: str, record_path: Path)
     return f"stopped the map server ({state.get('url')})"
 
 
+def running(out: Path) -> str | None:
+    """The URL of the map server ``<out>/.cache/server.json`` records, when
+    it still answers as that server: a second server on the same map would
+    take over the record, and ``--stop`` would no longer reach the first.
+    Raises :class:`ServeError` when the probe can tell neither way."""
+    exists, state = _load_record(out / STATE)
+    if not exists or state is None or not _valid_port(state.get("port")):
+        return None
+    probe = _probe_status(state, timeout=1.0)
+    if probe.outcome == "error":
+        # A live server busy past the timeout: starting another would take
+        # over its record, so refuse until it answers or is stopped.
+        raise ServeError(
+            f"could not tell whether the map server recorded in {out / STATE} "
+            f"still runs: {probe.error}; try again, or stop it with --stop"
+        )
+    if probe.outcome != "running":
+        return None
+    return str(state.get("url") or f"http://127.0.0.1:{state.get('port')}")
+
+
 def stop(out: Path, repo: Path | None = None) -> str:
     """Stop the server recorded in ``<out>/.cache/server.json``, once it
     answers as that server (a stale record's pid may be another process).

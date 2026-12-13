@@ -1399,6 +1399,22 @@ CodeRabbit on PR 140, third review (2026-12-09): Lint marks copybook discovery a
 
 2026-12-13 (PR 152 review, third round): `check edits`' `_is_program` strips PL/I comments before `NAME: PROC` (`PAY: /* entry */ PROC`) and reads assembler lines with `split_source_lines` (a form feed is no line break).
 
+2026-12-13 (bug hunt 1213): `check` and `lineage` file a suffix-less PDS member (`COBOL/PAYROLL`, no dot) by its text (`path_resolver.sniff_member`: PROGRAM-ID makes a program, a data-only member a copybook); `.dcl` is a copybook suffix (DCLGEN folders). `data convert` lists a missing CSV column, JSON key, null or blank number as a note (`ConversionReport.absent`) and `--strict` fails on it. The QUESTIONS help names `lu jcl analyze JOB.jcl --explode --proc-path proclib/`.
+
+CodeRabbit on PR 154 (2026-12-13): the codebase graph (`commands/codebase._walk_program_files`) also takes a suffix-less file that `sniff_member` calls a program, as `lu check` and lineage do. `Layout.kind_of` calls a suffix-less file the layout found as a program a program anywhere, not only in a copybook folder, so `lu check edits` (and the edit hook) check it and its callers.
+
+CodeRabbit round 2 on PR 154 (2026-12-13): `check edits` treats a deleted suffix-less member as a program when its baseline text names a PROGRAM-ID (`_kind_of` with *old_names*), so its callers are checked.
+
+CodeRabbit round 3 on PR 154 (2026-12-13): a deleted suffix-less member whose baseline text names a PROGRAM-ID is a program wherever it was (a copybook or procedure folder too), so `check edits` checks its callers (`test_deleting_a_suffix_less_program_in_a_copybook_folder_checks_callers`).
+
+CodeRabbit round 4 on PR 154 (2026-12-13): `program_ids` skips comment lines (`*` or `/` in column 7) and inline `*>` comments, so a deleted copybook holding `* PROGRAM-ID. X.` stays a copybook in `check edits`.
+
+CodeRabbit round 4 on PR 154 (2026-12-13): the baseline check of `check edits` puts a deleted program back on the baseline's program list and, when the callee path was discovered, its folder back on the callee path, so the call its deletion breaks stays a new finding.
+
+CodeRabbit round 5 on PR 154 (2026-12-13): `program_ids` splits records with `split_source_lines` (a form feed inside a comment record does not start a new line).
+
+CodeRabbit round 6 on PR 154 (2026-12-13): `program_ids` ignores a `PROGRAM-ID` that starts inside a quoted literal (`VALUE 'PROGRAM-ID. X'`), while `PROGRAM-ID. 'REAL'.` still counts. With a discovered copybook path a `.jcl` job beside copybooks stays a job. An edited suffix-less member the working tree no longer files (its PROGRAM-ID gone) takes its baseline PROGRAM-IDs, so its callers are checked, and the hook runs for a suffix-less member in a program folder.
+
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `check edits` strips PL/I comments with strings kept (`'/*'` in a string opens no comment).
 
 - 2026-12-13 (PR 155 review): `check edits` blanks PL/I strings as well as comments before looking for a PROCEDURE, so a quoted word no longer counts.

@@ -102,6 +102,15 @@ def test_phones_differing_only_in_a_country_code_get_two_stand_ins() -> None:
     assert first != second and len(first) == 11 and first.isdigit()
 
 
+def test_a_date_with_non_ascii_digits_is_not_read_as_a_date() -> None:
+    # CodeRabbit on PR 154: str.isdigit took '٨' and _digit_date_shape
+    # then failed on int()
+    from lucille.cobol.generators.data.masking import _date_shape
+
+    assert _date_shape("19٨٥0101") is None
+    assert _date_shape("19850101") is not None
+
+
 def test_check_edits_keeps_a_quoted_comment_opener(tmp_path: Path) -> None:
     """``'/*'`` in a string opens no comment, so the procedure after it is
     still found (CodeRabbit on PR 152)."""

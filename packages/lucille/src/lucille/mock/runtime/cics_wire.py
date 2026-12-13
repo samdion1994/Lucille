@@ -528,7 +528,10 @@ class CicsTask(WireTask):
             else:
                 held = returned.encode("latin-1")[: len(passed)]
                 back = held + passed[len(held) :]
-            self._out["COMMAREA"] = (back, False)
+            # LENGTH(n) shorter than the area: the bytes past n are the
+            # caller's own, which CICS never touches
+            whole = command.bytes_of("COMMAREA")
+            self._out["COMMAREA"] = (back + whole[len(back) :], False)
         return resp
 
     def _system(self, command: _Command) -> int:
@@ -590,6 +593,9 @@ class CicsTask(WireTask):
         keylength = command.number("KEYLENGTH")
         if keylength is not None:
             args["KEYLENGTH"] = str(keylength)
+        reqid = command.number("REQID")
+        if reqid is not None:
+            args["REQID"] = str(reqid)
         resp, out = session.execute_command(command.verb, args)
         if session.vsam_store is None or "ERROR" in out or resp == RESP_FILENOTFOUND:
             self.journal.problem(

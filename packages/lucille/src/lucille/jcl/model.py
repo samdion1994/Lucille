@@ -1096,8 +1096,11 @@ def dd_label(dds: list[DDStatement], dd: DDStatement) -> str:
     return f"{owner}, concatenation member {member}"
 
 
-def _dataset_dds(step: Step) -> list[DDStatement]:
-    """The DDs of *step* that can name a dataset, in source order.
+def _dataset_dds(step: Step, *, templates: bool = False) -> list[DDStatement]:
+    """The DDs of *step* that can name a dataset, in source order; a bundled
+    IBM PROC template's own DDs (made-up names) only with *templates*, which
+    a check of the job's own consistency wants (a ``&&LOADSET`` the template
+    creates and the job's override reads).
 
     On a PROC call that is not exploded, the ``//PROCSTEP.DD`` overrides
     (and the concatenation members coded after them) live in
@@ -1107,7 +1110,12 @@ def _dataset_dds(step: Step) -> list[DDStatement]:
     (it is reported at parse time), so it is left out here as well.
     """
     if not step.is_procedure:
-        return step.dd_statements
+        # a bundled IBM PROC template's own DDs name made-up datasets
+        return [
+            dd
+            for dd in step.dd_statements
+            if templates or not getattr(dd, "_template_dd", 0)
+        ]
     overrides = [
         member
         for key, dd in step.dd_overrides.items()

@@ -125,8 +125,14 @@ def idcams_named_rows(
         if (name, command) in seen:
             continue
         seen.add((name, command))
+        failure_only = command.endswith(jcl_api.IDCAMS_ON_FAILURE)
+        # the command as written (``IDCAMS DEFINE AIX``) finds its RELATE,
+        # KEYS and GDG attributes; the branch is the failure_only flag
+        command = command.removesuffix(jcl_api.IDCAMS_ON_FAILURE)
         use = "define" if " DEFINE" in command else role
         detail = _idcams_detail(base, name, command, use, over, keys, gdgs)
+        if failure_only:
+            detail["failure_only"] = True
         rows.append(
             Connection(
                 source,

@@ -1,0 +1,25 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PA.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT AF ASSIGN TO ADD.
+           SELECT BF ASSIGN TO BDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD AF RECORD CONTAINS 100 CHARACTERS.
+       01 A-REC.
+          05 A-ID    PIC 9(6).
+          05 A-AMT   PIC S9(5)V99 COMP-3.
+          05 A-NAME  PIC X(20).
+       FD BF.
+       01 B-REC.
+          05 B-ID    PIC 9(6).
+          05 B-NAME  PIC X(20).
+       WORKING-STORAGE SECTION.
+       01 WS-EOF PIC X VALUE 'N'.
+       PROCEDURE DIVISION.
+           OPEN INPUT AF BF
+           READ AF AT END MOVE 'Y' TO WS-EOF END-READ
+           READ BF AT END MOVE 'Y' TO WS-EOF END-READ
+           GOBACK.

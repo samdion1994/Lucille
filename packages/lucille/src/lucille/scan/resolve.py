@@ -224,6 +224,8 @@ def resolve_connection(
     source_path: str | None = None,
     language: str | None = None,
     copybook_order: tuple[str, ...] = (),
+    *,
+    fold_case: bool = False,
 ) -> None:
     """Set *conn*'s resolution (and target path) unless already decided.
 
@@ -238,7 +240,9 @@ def resolve_connection(
     *copybook_order* is the project config's ``copybook_path`` (folders
     relative to the checkout): when set, a COPY takes the member of the
     first of them that has one, then the first other folder by path, as
-    the stored fields do (``lucille.scan.results.fill``).
+    the stored fields do (``lucille.scan.results.fill``). *fold_case*: the
+    checkout's file system ignores letter case (macOS, Windows), so the
+    COPY expander's probe for ``CUSTREC.cpy`` opens a ``custrec.cpy`` too.
     """
     if conn.resolution is not None:
         return
@@ -261,6 +265,15 @@ def resolve_connection(
                 if configured[0] != candidates[0]:
                     conn.detail["candidate_choice"] = "configured"
                 candidates = configured
+            if conn.target_kind == "copybook" and language == "cobol":
+                spelled = _expander_order(
+                    candidates,
+                    str(conn.detail.get("written") or conn.target_name),
+                    fold_case=fold_case,
+                )
+                if spelled[0] != candidates[0]:
+                    conn.detail["candidate_choice"] = "spelling"
+                candidates = spelled
             library = (
                 conn.detail.get("library") if conn.target_kind == "copybook" else None
             )
@@ -278,6 +291,51 @@ def resolve_connection(
             conn.detail["candidates"] = list(candidates)
         return
     conn.resolution = _fallback(conn)
+
+
+#: The extensions the COPY expander tries, in its order
+#: (``CopybookSearchPath.extensions``; a program suffix is never a copybook).
+_EXPANDER_SUFFIXES = (
+    ".cpy", ".CPY", ".copy", ".COPY", ".dcl", ".DCL", ".inc", ".INC",
+    ".cblcpy", ".CBLCPY", ".dclgen", ".DCLGEN", "",
+)  # fmt: skip
+_FOLDED_SUFFIXES = [s.casefold() for s in _EXPANDER_SUFFIXES]
+
+
+def _expander_order(
+    candidates: list[str], name: str, *, fold_case: bool = False
+) -> list[str]:
+    """*candidates* (in folder order) as the COPY expander takes them: a
+    file spelled exactly as the upper-cased member name plus one of its
+    extensions in any folder first (folder, then extension order), then
+    the files that differ only in letter case. So the ``includes`` row
+    names the file whose fields the scan stores (``CUSTREC.cpy`` over a
+    nearer ``custrec.cpy``; ``CUSTREC.cpy`` over ``CUSTREC.copy``). In each
+    folder the name exactly as written comes first, as the expander probes
+    it first (``CUSTREC`` over ``CUSTREC.cpy``). On a file system that
+    ignores case (*fold_case*) the probe opens a file of any case, so the
+    folder decides first and a case twin ranks as its spelling would."""
+    folders: dict[str, int] = {}
+    for path in candidates:
+        folders.setdefault(path.rpartition("/")[0], len(folders))
+    member = name.upper().partition(".")[0]  # COPY 'CUSTREC.cpy': CUSTREC
+
+    def key(path: str) -> tuple[int, int, int]:
+        folder, _, file_name = path.rpartition("/")
+        if file_name == name or (fold_case and file_name.upper() == name.upper()):
+            # the expander's first probe in each folder: the name as written
+            return (0, folders[folder], -1)
+        stem, dot, suffix = file_name.partition(".")
+        ext = dot + suffix
+        if stem == member and ext in _EXPANDER_SUFFIXES:
+            return (0, folders[folder], _EXPANDER_SUFFIXES.index(ext))
+        folded = ext.casefold()
+        rank = _FOLDED_SUFFIXES.index(folded) if folded in _FOLDED_SUFFIXES else 99
+        if fold_case and stem.upper() == member and rank < 99:
+            return (0, folders[folder], rank)
+        return (1, folders[folder], rank)
+
+    return sorted(candidates, key=key)
 
 
 def _configured_first(candidates: list[str], order: tuple[str, ...]) -> list[str]:
@@ -304,9 +362,14 @@ def _in_library(candidates: list[str], library: object) -> list[str]:
     ]
 
 
-def resolve(files: list[ScannedFile], copybook_order: Iterable[str] = ()) -> None:
-    """Resolve every connection of *files* against *files* (*copybook_order*:
-    see :func:`resolve_connection`)."""
+def resolve(
+    files: list[ScannedFile],
+    copybook_order: Iterable[str] = (),
+    *,
+    fold_case: bool = False,
+) -> None:
+    """Resolve every connection of *files* against *files* (*copybook_order*,
+    *fold_case*: see :func:`resolve_connection`)."""
     order = tuple(copybook_order)
     index = build_index(files)
     for scanned in files:
@@ -321,14 +384,21 @@ def resolve(files: list[ScannedFile], copybook_order: Iterable[str] = ()) -> Non
                     conn.detail["candidates"] = [scanned.path, *others]
                     conn.detail["candidate_choice"] = SAME_FILE
                 continue
-            resolve_connection(conn, index, scanned.path, scanned.language, order)
+            resolve_connection(
+                conn,
+                index,
+                scanned.path,
+                scanned.language,
+                order,
+                fold_case=fold_case,
+            )
         if any(c.detail.get(SPECULATIVE) for c in scanned.connections):
             scanned.connections = [
                 c
                 for c in scanned.connections
                 if c.resolution == RESOLVED or not c.detail.get(SPECULATIVE)
             ]
-    _resolve_nested_copies(files, index, order)
+    _resolve_nested_copies(files, index, order, fold_case)
 
 
 #: ``candidate_choice`` of a nested COPY resolved from its including program.
@@ -356,7 +426,10 @@ def _including_program(
 
 
 def _resolve_nested_copies(
-    files: list[ScannedFile], index: Index, order: tuple[str, ...]
+    files: list[ScannedFile],
+    index: Index,
+    order: tuple[str, ...],
+    fold_case: bool = False,
 ) -> None:
     """A COBOL copybook's own COPY resolves as its including program's
     compile would find it: on z/OS a nested COPY searches the program's
@@ -383,7 +456,7 @@ def _resolve_nested_copies(
     # a changed target is a new parent for its own nested COPYs: repeat
     # until no target moves (bounded: each round settles one more level)
     for _round in range(len(pending) + 1):
-        if not _resolve_round(pending, parents, kinds, index, order):
+        if not _resolve_round(pending, parents, kinds, index, order, fold_case):
             break
 
 
@@ -393,6 +466,7 @@ def _resolve_round(
     kinds: dict[str, str],
     index: Index,
     order: tuple[str, ...],
+    fold_case: bool = False,
 ) -> bool:
     """One pass of :func:`_resolve_nested_copies`; True when a target moved
     (its COPY ancestry is then updated)."""
@@ -405,7 +479,9 @@ def _resolve_round(
             before = conn.target_path
             conn.resolution = None
             conn.detail.pop("candidates", None)
-            resolve_connection(conn, index, program, "cobol", order)
+            resolve_connection(
+                conn, index, program, "cobol", order, fold_case=fold_case
+            )
             if conn.target_path == before:
                 continue
             conn.detail["candidate_choice"] = INCLUDING_PROGRAM

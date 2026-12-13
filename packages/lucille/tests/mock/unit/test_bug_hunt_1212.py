@@ -503,14 +503,16 @@ def test_avg_resolves_its_column_through_the_tables_and_aliases_read() -> None:
 
 
 def test_dli_siblings_tied_in_ebcdic_order_are_stored_as_compared() -> None:
-    """X'C1' and ``A`` tie in EBCDIC; insertion breaks the tie on the raw
-    bytes as a qualification does, so ``A`` is stored first (CodeRabbit on
-    PR 152)."""
+    """Insertion orders siblings as a qualification compares them
+    (CodeRabbit on PR 152). The key field is character (TYPE=C), so the
+    record's X'C1' is the ASCII text ``\xc1`` (Á, X'65' in EBCDIC) and
+    sorts before ``A`` (X'C1'), as on z/OS (bug hunt 1213: a character key
+    is always text)."""
     tail = b" " * 31 + b"555-0199    000000000\n"
-    ebcdic = "A9999Z".encode("cp037")  # sorts with the text key A9999Z
-    database = _database(b"ACCOUNT " + ebcdic + tail + b"ACCOUNT A9999Z" + tail)
+    ebcdic = "A9999Z".encode("cp037")
+    database = _database(b"ACCOUNT A9999Z" + tail + b"ACCOUNT " + ebcdic + tail)
     keys = [database.key_of(root) for root in database.roots]
-    assert keys.index(b"A9999Z") < keys.index(ebcdic)
+    assert keys.index(ebcdic) < keys.index(b"A9999Z")
 
 
 def test_avg_keeps_apart_tables_of_one_name_in_two_schemas() -> None:

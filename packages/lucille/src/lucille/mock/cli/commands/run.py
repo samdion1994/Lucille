@@ -2463,4 +2463,26 @@ def indexed_fixture_notes(
                     "(a duplicate key is INVALID KEY)"
                 )
             keys.setdefault(value, number)
+        notes.extend(_key_order_note(file, source.name, list(keys)))
     return notes
+
+
+def _key_order_note(file: str, source: str, keys: list[bytes]) -> list[str]:
+    """A note when GnuCOBOL's indexed file (ASCII key order) reads *keys* in
+    another order than a KSDS on z/OS (EBCDIC: letters before digits);
+    GnuCOBOL keeps no collating sequence for an indexed file's keys."""
+    from lucille.mock.runtime.vsam_store import ebcdic_order
+
+    native, mainframe = sorted(keys), sorted(keys, key=ebcdic_order)
+    if native == mainframe:
+        return []
+    at = next(
+        i for i, (a, b) in enumerate(zip(native, mainframe, strict=True)) if a != b
+    )
+    return [
+        f"USE REAL FILE {file} FROM {source}: GnuCOBOL reads an indexed file "
+        f"in ASCII key order, so {native[at].decode('latin-1')!r} comes before "
+        f"{mainframe[at].decode('latin-1')!r}; a KSDS on z/OS reads them the "
+        "other way (EBCDIC order), and [mock.dialect] collating does not "
+        "change an indexed file's order"
+    ]

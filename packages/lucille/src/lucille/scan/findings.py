@@ -97,8 +97,6 @@ _REASONS = {
     "copybook_field": "no scanned program names it or reaches it through a group",
 }
 
-_PROGRAM_LANGUAGES = ("cobol", "pl1", "asm")
-
 #: A stored lint row: [rule, severity, path, line, col, symbol, message].
 LintRow = list[Any]
 
@@ -381,13 +379,13 @@ def _row(file_id: int, kind: str, name: str, line: Any) -> tuple[Any, ...]:
 
 def _unreached_programs(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
     # The same answer `lu metrics --unreachable` gives (an ENTRY statement
-    # is no root, a same-name copy of a reached program counts as reached).
+    # is no root, a same-name copy of a reached program counts as reached),
+    # REXX execs included: an exec nothing runs is as unused as a program.
     reached = reachability.reached_file_ids(con)
-    marks = ", ".join("?" for _ in _PROGRAM_LANGUAGES)
+    marks = ", ".join("?" for _ in reachability.PROGRAM_KINDS)
     found = con.execute(
-        "SELECT f.id, f.name FROM files f"
-        f" WHERE f.kind = 'program' AND f.language IN ({marks}) ORDER BY f.path",
-        _PROGRAM_LANGUAGES,
+        f"SELECT f.id, f.name FROM files f WHERE f.kind IN ({marks}) ORDER BY f.path",
+        reachability.PROGRAM_KINDS,
     )
     return [
         _row(file_id, "program", name, None)

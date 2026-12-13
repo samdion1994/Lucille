@@ -508,6 +508,8 @@ def test_a_file_whose_read_failed_is_read_again(
     """A stat that fails after the read leaves no hash on the failed record,
     so the next incremental scan does not keep the failure (CodeRabbit on
     PR 155)."""
+    from types import SimpleNamespace
+
     from lucille.scan import runner
     from lucille.scan.discover import Source
 
@@ -518,9 +520,11 @@ def test_a_file_whose_read_failed_is_read_again(
         def stat(self, *args: object, **kwargs: object) -> os.stat_result:
             raise PermissionError("locked")
 
+    # no [cobol.limits] size cap: the read is what fails
+    inputs = SimpleNamespace(max_file_bytes=None)
     record = runner.scan_file(
         Source(Flaky(member), "J.jcl", "jcl", "job"),
-        None,  # type: ignore[arg-type]
+        inputs,  # type: ignore[arg-type]
     )
     assert record.parse_status == runner.FAILED
     assert record.sha256 == ""

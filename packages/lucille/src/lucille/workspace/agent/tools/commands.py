@@ -184,6 +184,18 @@ PREFER: dict[str, str] = {
     "mock datasets": "generate_datasets",
 }
 
+
+def _opt_in_group(tool: str) -> str | None:
+    """The tool group of *tool* when ``--tools auto`` never serves it
+    (``data``), else None."""
+    from ..tool_groups import TOOL_GROUPS
+
+    for group in ("data",):
+        if tool in TOOL_GROUPS[group]:
+            return group
+    return None
+
+
 #: The commands ``run_command`` (read-only) runs: each only prints, unless
 #: one of :data:`WRITE_FLAGS` is given. The rest, and those flags, need
 #: ``run_write_command``.
@@ -813,6 +825,13 @@ class CommandTools(MaintenanceTools):
         }
         if path in PREFER:
             answer["prefer_tool"] = PREFER[path]
+            group = _opt_in_group(PREFER[path])
+            if group:
+                answer["prefer_tool_note"] = (
+                    f"{PREFER[path]} is in the {group!r} tool group, which the "
+                    f"default set does not serve: lu mcp --tools auto,{group} "
+                    "offers it"
+                )
         parsed = _json_or_none(out)
         if parsed is not None:
             answer["json"] = parsed

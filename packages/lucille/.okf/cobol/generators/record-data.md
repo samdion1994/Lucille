@@ -1137,6 +1137,12 @@ CodeRabbit round 4 on PR 142 (2026-12-10): A decimal THRU range lists both round
 
 2026-12-13 (PR 152 review, fourth round): Masked phones keep a country code: width `max(10, digits)` within the field.
 
+2026-12-13 (bug hunt 1213): a text field whose name says DATE/TIME/TS gets a value of its own shape (`values._date_time_text`: Db2 timestamp 26/19, ISO date 10, YYYYMMDD 8, YYMMDD 6, HH:MM:SS 8, HHMMSS 6, HHMM 4) instead of a cut ISO date. `--unique` on a field with level 88 values keeps the 88 values and repeats them, with a caveat (`condition_repeats`). Masking: a date of birth keeps its shape (`MM/DD/YYYY`, `MMDDYYYY`, `YYMMDD`, Julian) with stand-in 1900-01-01; a card expiry (`_EXPIRY_TOKENS`) becomes 2099-12-31 so it is never expired; a Luhn-valid card keeps its first digit and a valid check digit (`_card_stand_in`).
+
+CodeRabbit on PR 154 (2026-12-13): `--unique` on a field with level 88 values takes an unused 88 value before repeating one (`values._condition_cells`); a PIC A field gets no date/time hint. A card expiry of 6 digits masks as YYYYMM, 4 digits as MMYY; a Luhn-failing card number stays Luhn-failing when masked.
+
+CodeRabbit round 2 on PR 154 (2026-12-13): `--unique` keeps the counter fallback when a field's level 88 values are all unwritable (LOW-VALUES); `occurrence_count` treats an infinite counter (`Infinity`) like a non-numeric one; masking reads digit dates from ASCII digits only.
+
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): Phone stand-in width ignores leading zeros (X(12) 012125551234 = 9(12) 12125551234).
 
 - 2026-12-13 (PR 155 review): phone stand-ins keep the significant-digit width; a field wider than 10 digits cycle-walks the permutation until the first digit is nonzero, so stand-ins of two widths never meet in one field.

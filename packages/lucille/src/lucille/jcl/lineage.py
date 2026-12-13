@@ -81,6 +81,7 @@ from .proc_loader import (
     ProcedureLoader,
 )
 from .program_profiles.command_uses import command_label, excluded_by
+from .program_profiles.idcams import ON_FAILURE as IDCAMS_ON_FAILURE
 from .system_symbols import KeepSymbolProvider
 from .utils import ProcBasePath, glob_files, proc_base_paths
 
@@ -233,6 +234,25 @@ class JobDependency:
         }
 
 
+#: The commands that remove a dataset and read nothing of it (IDCAMS and
+#: TSO ``DELETE``, IEHPROGM ``SCRATCH`` / ``UNCATLG``), by any word of the
+#: command: ``EXPORT`` (deleting the cluster it copies) and ``REPRO INFILE``
+#: (a DD coded ``(MOD,DELETE)``) read it first.
+_PURE_DELETES = frozenset({"DELETE", "DEL", "SCRATCH", "UNCATLG"})
+
+
+def _only_deletes(use: DatasetUse) -> bool:
+    """*use* deletes the dataset and reads nothing of it: an IDCAMS or TSO
+    ``DELETE``, or the IEFBR14 ``(MOD,DELETE)`` idiom (a DD no command
+    reads)."""
+    if not use.deletes:
+        return False
+    if use.command:
+        words = use.command.replace(IDCAMS_ON_FAILURE, "").upper().split()
+        return bool(_PURE_DELETES & set(words[:2]))
+    return use.disp.upper().startswith("MOD")
+
+
 @dataclass
 class LineageReport:
     """What :func:`build_lineage` found.
@@ -258,23 +278,33 @@ class LineageReport:
 
     @property
     def external_inputs(self) -> list[str]:
-        """Datasets read but written by none of the jobs."""
+        """Datasets read but written by none of the jobs (one only deleted,
+        ``(MOD,DELETE)`` or IDCAMS ``DELETE``, is no input)."""
         written = [k for k, v in self.datasets.items() if v.writers]
         return [
             k
             for k, v in self.datasets.items()
-            if v.readers and not any(_feeds(w, k) for w in written)
+            if any(not _only_deletes(u) for u in v.readers)
+            and not any(_feeds(w, k) for w in written)
         ]
 
     @property
     def final_outputs(self) -> list[str]:
-        """Datasets written but read by none of the jobs."""
-        read = [k for k, v in self.datasets.items() if v.readers]
-        return [
-            k
-            for k, v in self.datasets.items()
-            if v.writers and not any(_feeds(k, r) for r in read)
-        ]
+        """Datasets written but read by no other job: a job's own read-back
+        of what it wrote, or its IEFBR14 pre-delete before making it again,
+        leaves the dataset a final output."""
+        out = []
+        for key, lineage in self.datasets.items():
+            if not lineage.writers:
+                continue
+            if not any(
+                not _reads_own_write(u, lineage)
+                for other, fed in self.datasets.items()
+                if _feeds(key, other)
+                for u in fed.readers
+            ):
+                out.append(key)
+        return out
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -658,7 +688,8 @@ def _record_idcams_uses(
                 command_order=position,
                 command=command,
                 path=(paths or {}).get(index, ()),
-                failure_only=index in (failing or set()),
+                failure_only=index in (failing or set())
+                or command.endswith(IDCAMS_ON_FAILURE),
             )
             # The step's own DISP use of the DD, found by position: several
             # unnamed steps share one name (#218).

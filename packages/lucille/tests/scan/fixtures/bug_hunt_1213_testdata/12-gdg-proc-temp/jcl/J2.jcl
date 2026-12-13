@@ -1,0 +1,19 @@
+//J2      JOB (ACCT),'X',CLASS=A
+//*  step 1 copies MY.IN to a temp file, step 2 reads the temp file
+//S1      EXEC PGM=RDA
+//INDD    DD DSN=MY.IN,DISP=SHR
+//OUTDD   DD DSN=&&TEMP,DISP=(NEW,PASS),SPACE=(TRK,1)
+//S2      EXEC PGM=RDB
+//BDD     DD DSN=&&TEMP,DISP=(OLD,DELETE)
+//S3      EXEC PGM=RDB
+//BDD     DD DSN=MY.GDG.BASE(0),DISP=SHR
+//S4      EXEC PGM=RDB
+//BDD     DD DSN=MY.CAT.ONE,DISP=SHR
+//        DD DSN=MY.CAT.TWO,DISP=SHR
+//S5      EXEC PGM=RDB
+//BDD     DD DUMMY
+//S6      EXEC MYPROC,HLQ=TEST
+//S7      EXEC PGM=RDB
+//BDD     DD *
+000001
+/*

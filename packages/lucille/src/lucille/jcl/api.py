@@ -203,6 +203,7 @@ from .program_profiles._launched import (
     step_launched_programs,
 )
 from .program_profiles.command_uses import command_dataset_uses, command_label
+from .program_profiles.idcams import ON_FAILURE as IDCAMS_ON_FAILURE
 from .program_profiles.idcams import (
     idcams_aix_keys,
     idcams_command_uses,
@@ -419,6 +420,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "launched_programs",
     "idcams_aix_keys",
     "idcams_command_uses",
+    "IDCAMS_ON_FAILURE",
     "idcams_gdg_definitions",
     "idcams_relations",
     "utility_output_dds",

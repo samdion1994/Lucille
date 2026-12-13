@@ -10,6 +10,7 @@ and providing fuzzy matching suggestions for misspelled copybook names.
 import functools
 import os
 import re
+import stat
 import sys
 from collections.abc import Collection, Sequence
 from dataclasses import replace
@@ -437,6 +438,40 @@ _DATA_ENTRY_RE = re.compile(
     r"^[^*\n]{0,7}\s*(?:0?[1-9]|[1-4][0-9]|66|77|88)\s+[A-Z0-9][A-Z0-9-]*[\s.]",
     re.IGNORECASE | re.MULTILINE,
 )
+
+
+_MEMBER_JOB = re.compile(r"^//[A-Z0-9@#$]{1,8}\s+JOB\b", re.M)
+_MEMBER_PROC = re.compile(r"^//[A-Z0-9@#$]{0,8}\s+PROC\b", re.M)
+_MEMBER_PROGRAM_ID = re.compile(r"\bPROGRAM-ID\s*\.?\s*['\"]?[A-Z0-9]", re.I)
+#: A COBOL comment line: ``*`` or ``/`` in column 7 (fixed format), or
+#: a line opening with ``*>`` (free format).
+_MEMBER_COMMENT = re.compile(r"^(?:[^\n]{6}[*/]|\s*\*>).*$", re.M)
+
+
+def sniff_member(path: str) -> str | None:
+    """``program``, ``copybook``, ``jcl`` or ``proc`` for a member saved
+    without a suffix (a PDS download: ``COBOL/PAYCALC``), by its first 64
+    KiB; None for anything else (a README, a Makefile)."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None  # a FIFO or device would block the read
+        with open(path, "rb") as handle:
+            head = handle.read(65536)
+    except OSError:
+        return None
+    if b"\0" in head[:1024]:
+        return None  # binary
+    text = head.decode("latin-1")
+    if _MEMBER_JOB.search(text):
+        return "jcl"
+    if _MEMBER_PROC.search(text) and text.lstrip().startswith("//"):
+        return "proc"
+    code = _MEMBER_COMMENT.sub("", text)  # `* PROGRAM-ID. OLD` names none
+    if _MEMBER_PROGRAM_ID.search(code):
+        return "program"
+    if _DATA_ENTRY_RE.search(code):  # fixed or free format
+        return "copybook"
+    return None
 
 
 def may_be_program(path: str) -> bool:
