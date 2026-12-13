@@ -706,14 +706,24 @@ def _settle_alternates(
     """Check the unique alternate keys again after links (one may fill
     one); a record that goes there may hold a key another file took, so a
     value of the key that went is replaced, in each file holding it through
-    a link, by one that stayed. That may repeat a unique key again: a few
-    rounds, until no record goes."""
+    a link, by one that stayed. That may repeat a unique key again: rounds
+    until no record goes. A round goes on only when a linked value went,
+    which only a record leaving does, so the rounds end; the cap is a
+    guard, noted if it is ever reached."""
     rng = random.Random(seed + 104729)
-    for _ in range(5):
+    for _ in range(_SETTLE_ROUNDS):
         before = _linked_target_values(tables, result.links)
         _distinct_alternates(tables, plan, seed, result)
         if not _repoint_links(tables, result.links, before, rng):
             return
+    result.notes.append(
+        f"unique alternate keys still repeat after {_SETTLE_ROUNDS} rounds of "
+        "re-pointing links; a load into a UNIQUEKEY index may fail"
+    )
+
+
+#: The most rounds :func:`_settle_alternates` takes (each one drops a record).
+_SETTLE_ROUNDS = 10_000
 
 
 def _linked_target_values(

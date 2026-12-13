@@ -256,8 +256,10 @@ class Checkout:
     #: Every dataset name a JCL member codes, and those a step reads.
     datasets: set[str] = field(default_factory=set)
     read_datasets: set[str] = field(default_factory=set)
-    #: JCL symbol -> the values PROC defaults and SET statements give it.
+    #: JCL symbol -> the values SET statements and EXEC overrides give it.
     symbols: dict[str, set[str]] = field(default_factory=dict)
+    #: JCL symbol -> its PROC defaults: in force only where no job sets it.
+    proc_defaults: dict[str, set[str]] = field(default_factory=dict)
     #: Copybook member name -> its path.
     copybooks: dict[str, str] = field(default_factory=dict)
     #: Dot-joined names a program's code spells: its qualified DB2 tables
@@ -284,12 +286,7 @@ class Checkout:
     def _note_datasets(self, statement: str) -> None:
         """Note the datasets one JCL statement (continuations joined) codes,
         and those it reads: DISP is often on the next line of the DD."""
-        symbols = _SYMBOL_STATEMENT.match(statement)
-        if symbols:
-            for name, value in _SYMBOL_VALUE.findall(symbols.group(1)):
-                self.symbols.setdefault(name.upper(), set()).add(
-                    value.strip("'").upper()
-                )
+        self._note_symbols(statement)
         disp = _DISP.search(statement)
         status = disp.group(1).upper() if disp else ""
         reads = disp is None or (
@@ -305,6 +302,26 @@ class Checkout:
                 # a GDG generation (TRANSACT.BKUP(0)) is read under its base
                 # name, as a question spells it
                 self.read_datasets.add(_GENERATION.sub("", dsn))
+
+    def _note_symbols(self, statement: str) -> None:
+        """Note the symbol values a PROC (its defaults), a SET or an EXEC
+        of a PROC (its overrides, ``//S EXEC MYPROC,HLQ=PROD``) gives."""
+        found = _SYMBOL_STATEMENT.match(statement)
+        into = self.symbols
+        if found and found.group(1).upper() == "PROC":
+            into = self.proc_defaults
+        elif found is None:
+            found = _EXEC_PROC.match(statement)
+        if found is None:
+            return
+        for name, value in _SYMBOL_VALUE.findall(found.group(2)):
+            if name.upper() not in _EXEC_KEYWORDS:
+                into.setdefault(name.upper(), set()).add(value.strip("'").upper())
+
+    def symbol_values(self) -> dict[str, set[str]]:
+        """Symbol -> the values a dataset name may take: those jobs give it
+        (SET, EXEC overrides), else its PROC defaults."""
+        return {**self.proc_defaults, **self.symbols}
 
     def _declare(self, text: str) -> None:
         """Note the data item that code line *text* declares, if any."""
@@ -793,7 +810,8 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
             found += _one_ending(word, tables if "_" in word else qualified)
     if not found and not names and _DATA_VERB.search(question):
         # job and CSD datasets only: a bare SQL table name stays ambiguous
-        jobs = {_resolved(d.split("(")[0], checkout.symbols) for d in checkout.datasets}
+        values = checkout.symbol_values()
+        jobs = {_resolved(d.split("(")[0], values) for d in checkout.datasets}
         found += _qualifier_datasets(question, jobs | checkout.csd_datasets())
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
@@ -805,15 +823,28 @@ _VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
 
 
 #: A PROC or SET statement: its operands give symbols their values.
-_SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(?:PROC|SET)\s+(.*)$", re.I | re.S)
-_SYMBOL_VALUE = re.compile(r"([A-Z@#$][A-Z0-9@#$]{0,7})=('[^']*'|[^,\s]+)", re.I)
+_SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(PROC|SET)\s+(.*)$", re.I | re.S)
+#: An EXEC of a PROC: its ``SYM=value`` operands override the defaults.
+_EXEC_PROC = re.compile(
+    r"^//\S*\s+(EXEC)\s+(?!PGM=)(?:PROC=)?[A-Z@#$][A-Z0-9@#$]*\s*,(.*)$",
+    re.I | re.S,
+)
+#: EXEC keywords (``COND.S1=`` too, the dot keeps ``S1`` out): no symbols.
+_EXEC_KEYWORDS = frozenset(
+    "PGM PROC PARM PARMDD COND REGION REGIONX TIME ACCT ADDRSPC DPRTY PERFORM"
+    " RD DYNAMNBR CCSID MEMLIMIT TVSMSG TVSAMCOM RLSTMOUT".split()
+)
+_SYMBOL_VALUE = re.compile(
+    r"(?<![\w.@#$&])([A-Z@#$][A-Z0-9@#$]{0,7})=('[^']*'|[^,\s]+)", re.I
+)
 _SYMBOL_USE = re.compile(r"&([A-Z@#$][A-Z0-9@#$]{0,7})\.?", re.I)
 
 
 def _resolved(name: str, symbols: dict[str, set[str]]) -> str:
-    """*name* with each ``&SYM.`` replaced by the one value the checkout's
-    PROC defaults and SET statements give it (``&HLQ..ACCTDATA`` is
-    ``APP.ACCTDATA``); a symbol with no value, or several, stays."""
+    """*name* with each ``&SYM.`` replaced by the one value *symbols*
+    gives it (:meth:`Checkout.symbol_values`: a PROC default only where
+    no job overrides it; ``&HLQ..ACCTDATA`` is ``APP.ACCTDATA``); a symbol
+    with no value, or several, stays."""
 
     def value(match: re.Match[str]) -> str:
         found = symbols.get(match.group(1).upper(), set())

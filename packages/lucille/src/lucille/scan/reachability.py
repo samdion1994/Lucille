@@ -77,8 +77,7 @@ def reached_file_ids(con: sqlite3.Connection) -> set[int]:
     limit. A program sharing its name with a reached one counts as reached:
     which copy a step loads is not known (bug hunt 1212). The one answer
     ``unreachable`` and the ``unused_code`` table both read."""
-    walked = ", ".join("?" for _ in _WALKED)
-    _program_names(con)
+    _walked_edges(con)
     rows = con.execute(
         "WITH RECURSIVE reached(id) AS ("
         "  SELECT n.file_id FROM flow_nodes n"
@@ -86,29 +85,35 @@ def reached_file_ids(con: sqlite3.Connection) -> set[int]:
         f"  WHERE n.file_id IS NOT NULL AND e.{_ROOT_KINDS}"
         "  UNION SELECT file_id FROM entry_points"
         f"  WHERE {_ROOT_KINDS} AND file_id IS NOT NULL"
-        "  UNION SELECT c.target_file_id FROM connections c"
-        "  JOIN reached r ON c.source_file_id = r.id"
-        f"  WHERE c.type IN ({walked}) AND c.target_file_id IS NOT NULL"
-        # each copy of a reached program's name may be the one loaded: its
-        # own calls are walked too (SQLite 3.34+ takes two recursive terms)
-        "  UNION SELECT g.id FROM reached r JOIN temp._lu_programs f ON f.id = r.id"
-        "  JOIN temp._lu_programs g ON g.name = f.name"
-        ") SELECT id FROM reached",
-        _WALKED,
+        # one recursive term (SQLite before 3.34 takes no second one)
+        "  UNION SELECT e.dst FROM temp._lu_edges e JOIN reached r ON e.src = r.id"
+        ") SELECT id FROM reached"
     ).fetchall()
-    con.execute("DROP TABLE IF EXISTS temp._lu_programs")
+    con.execute("DROP TABLE IF EXISTS temp._lu_edges")
     return {int(row[0]) for row in rows}
 
 
-def _program_names(con: sqlite3.Connection) -> None:
-    """``temp._lu_programs``: each program file's id and upper-case name,
-    indexed by name (the same-name step of :func:`reached_file_ids`)."""
-    con.execute("DROP TABLE IF EXISTS temp._lu_programs")
+def _walked_edges(con: sqlite3.Connection) -> None:
+    """``temp._lu_edges(src, dst)``, indexed by ``src``: the connections a
+    call tree walks, and an edge between every two program files of one
+    name (each copy of a reached program's name may be the one loaded, so
+    its own calls are walked too)."""
+    walked = ", ".join("?" for _ in _WALKED)
+    con.execute("DROP TABLE IF EXISTS temp._lu_edges")
     con.execute(
-        "CREATE TEMP TABLE _lu_programs AS SELECT id, UPPER(name) AS name"
-        " FROM files WHERE kind IN ('program', 'exec')"
+        "CREATE TEMP TABLE _lu_edges AS"
+        " SELECT source_file_id AS src, target_file_id AS dst FROM connections"
+        f" WHERE type IN ({walked}) AND target_file_id IS NOT NULL",
+        _WALKED,
     )
-    con.execute("CREATE INDEX temp._lu_programs_name ON _lu_programs(name)")
+    con.execute(
+        "INSERT INTO temp._lu_edges"
+        " WITH programs(id, name) AS ("
+        "  SELECT id, UPPER(name) FROM files WHERE kind IN ('program', 'exec'))"
+        " SELECT f.id, g.id FROM programs f JOIN programs g"
+        " ON g.name = f.name AND g.id != f.id"
+    )
+    con.execute("CREATE INDEX temp._lu_edges_src ON _lu_edges(src)")
 
 
 def unreachable(con: sqlite3.Connection) -> list[Unreachable]:

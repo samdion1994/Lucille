@@ -98,12 +98,19 @@ def _include_names(statement: str, *, keep_generic: bool = False) -> list[str] |
     excludes = [_mask(n) for n in _filter_names(statement, _RE_EXCLUDE) or ()]
     if names is None or not excludes:
         return names
+    # an EXCLUDE mask is matched against dataset names: a generic INCLUDE
+    # kept here is the mask, its exclusions applied when it is expanded
     return [
         n
         for n in names
-        if (keep_generic or not _generic(n))
-        and not any(_matches(x, n.upper()) for x in excludes)
+        if (keep_generic and _generic(n))
+        or (not _generic(n) and not any(_matches(x, n.upper()) for x in excludes))
     ]
+
+
+def _exclude_masks(statement: str) -> list[list[str]]:
+    """The statement's ``EXCLUDE`` masks (from :func:`_mask`)."""
+    return [_mask(n) for n in _filter_names(statement, _RE_EXCLUDE) or ()]
 
 
 def _generic(name: str) -> bool:

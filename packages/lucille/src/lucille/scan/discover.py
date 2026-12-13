@@ -166,9 +166,6 @@ def _pli_declares(text: str) -> bool:
     return bool(_PLI_DECLARE.match(first)) and ";" in rest
 
 
-_PLI_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-
-
 def _sniff_file(path: Path) -> tuple[str, str] | None:
     try:
         with path.open("rb") as handle:

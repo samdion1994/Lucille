@@ -46,7 +46,7 @@ _END = re.compile(r"^%\s*END\b(?!\s*=)", re.IGNORECASE)
 #: ``%NAME: PROC`` / ``%PROC``: a preprocessor procedure, whose body is
 #: preprocessor code, not program text.
 _PROC_OPEN = re.compile(
-    rf"^%\s*(?:({_NAME})\s*:\s*)+(?:PROC|PROCEDURE)\b"
+    rf"^%\s*(?:({_NAME})\s*:\s*)+(?:PROC|PROCEDURE)\b(?!\s*(?:\([^)]*\))?\s*=)"
     r"|^%\s*(?:PROC|PROCEDURE)\b(?!\s*(?:\([^)]*\))?\s*=)",
     re.IGNORECASE,
 )
@@ -55,6 +55,12 @@ _PROC_OPEN = re.compile(
 _BODY_OPEN = re.compile(
     rf"^%?\s*(?:{_NAME}\s*:\s*)*(?:DO|SELECT|BEGIN)\b(?!\s*=)"
     r"|\b(?:THEN|ELSE)\s+%?\s*(?:DO|BEGIN)\b(?!\s*=)",
+    re.IGNORECASE,
+)
+#: ``NAME: PROC`` inside a preprocessor procedure (the ``%`` optional): a
+#: nested procedure, closed by its own ``END``.
+_BODY_PROC = re.compile(
+    rf"^%?\s*(?:({_NAME})\s*:\s*)+(?:PROC|PROCEDURE)\b(?!\s*(?:\([^)]*\))?\s*=)",
     re.IGNORECASE,
 )
 _BODY_END = re.compile(rf"^%?\s*END\b(?!\s*=)\s*({_NAME})?", re.IGNORECASE)
@@ -218,10 +224,11 @@ class _Preprocessor:
         #: names %DEACTIVATEd: they keep their value (an assignment still
         #: sets it) but are not replaced in the text until %ACTIVATEd
         self.inactive: set[str] = set()
-        #: open groups in the preprocessor procedure being skipped, or None
-        self.proc_depth: int | None = None
-        #: that procedure's label: ``%END LABEL;`` closes it and its groups
-        self.proc_label = ""
+        #: the open groups of the preprocessor procedure being skipped,
+        #: outermost (the procedure) first, each by its label (``""`` for a
+        #: DO, SELECT or BEGIN); None outside one. ``END LABEL;`` closes
+        #: the group so labelled and every group opened inside it.
+        self.proc_groups: list[str] | None = None
 
     @property
     def active(self) -> bool:
@@ -256,7 +263,7 @@ class _Preprocessor:
 
     def statement(self, start: int, end: int) -> None:
         clean = _clean(self.text[start:end])
-        if self.proc_depth is not None or _PROC_OPEN.match(clean):
+        if self.proc_groups is not None or _PROC_OPEN.match(clean):
             self.procedure_body(clean, start, end)
             return
         if not clean.startswith("%"):
@@ -358,25 +365,36 @@ class _Preprocessor:
         """A preprocessor procedure runs at compile time: its statements
         (``DCL``, ``RETURN``, without ``%``) are no program text."""
         self.blank(start, end)
-        if self.proc_depth is None:
+        self.pending_else = None
+        if self.proc_groups is None:
             opened = _PROC_OPEN.match(clean)
-            self.proc_depth = 0
-            self.proc_label = (opened.group(1) or "").upper() if opened else ""
-            self.pending_else = None
+            self.proc_groups = [(opened.group(1) or "").upper() if opened else ""]
             return
         ended = _BODY_END.match(clean)
+        nested = _BODY_PROC.match(clean)
+        # a keyword inside a string (``S = 'THEN DO';``) opens nothing
+        code = _QUOTED.sub("''", clean)
         if ended is not None:
             label = (ended.group(1) or "").upper()
-            self.proc_depth -= 1
-            if self.proc_depth < 0 or (label and label == self.proc_label):
-                self.proc_depth = None  # a labelled END closes its groups too
-        elif _BODY_OPEN.search(clean):
-            self.proc_depth += 1
-        self.pending_else = None
+            groups = self.proc_groups
+            if label and label in groups:
+                del groups[len(groups) - 1 - groups[::-1].index(label) :]
+            else:
+                groups.pop()
+            if not self.proc_groups:
+                self.proc_groups = None
+        elif nested is not None:
+            self.proc_groups.append((nested.group(1) or "").upper())
+        elif _BODY_OPEN.search(code):
+            self.proc_groups.append("")
 
     def activation(self, verb: str, names: str) -> None:
         for name in (n.strip().upper() for n in names.split(",")):
-            if verb.upper().startswith("DEACT"):
+            if not self.certain:
+                # in a branch that may not run: whether the name is replaced
+                # from here is unknown, so it is not replaced
+                self.values.pop(name, None)
+            elif verb.upper().startswith("DEACT"):
                 self.inactive.add(name)
             else:
                 self.inactive.discard(name)

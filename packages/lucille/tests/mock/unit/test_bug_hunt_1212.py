@@ -403,3 +403,44 @@ def test_a_sql_count_matches_whole_table_names_only() -> None:
 
     assert _starts_with_name("DELETE FROM CUST WHERE X = 1", "DELETE FROM CUST")
     assert not _starts_with_name("DELETE FROM CUSTOMER_X", "DELETE FROM CUST")
+
+
+def test_a_host_number_too_big_is_sqlstate_22003_and_a_string_22001() -> None:
+    from lucille.mock.runtime.broker import BrokerRequest
+    from lucille.mock.runtime.db2_sqlite import Db2SqliteBrokerHandler
+
+    db = Db2SqliteEngine()
+    db.load_ddl("CREATE TABLE T (V SMALLINT, C CHAR(2));\n")
+    handler = Db2SqliteBrokerHandler(db)
+    number = handler.handle(
+        BrokerRequest(1, "SQL", "INSERT INTO T (V) VALUES (:N)", {"N": "32768"})
+    )
+    assert number.fields["SQLCODE"] == "-302"
+    assert number.fields["SQLSTATE"] == "22003"
+    text = handler.handle(
+        BrokerRequest(2, "SQL", "INSERT INTO T (C) VALUES (:S)", {"S": "ABC"})
+    )
+    assert text.fields["SQLCODE"] == "-302"
+    assert text.fields["SQLSTATE"] == "22001"
+
+
+def test_a_dli_character_qualification_keeps_raw_identity() -> None:
+    from lucille.mock.runtime.dli_store import _compare
+
+    assert _compare(b"A", b"\xc1", "C") != 0
+    assert _compare(b"A", b"A", "C") == 0
+    assert _compare(b"A", b"1", "C") < 0  # EBCDIC: letters before digits
+
+
+def test_an_aix_unload_orders_like_a_browse() -> None:
+    store = VsamStore()
+    store.define_file(
+        VsamFileSpec(
+            "U",
+            2,
+            VsamKeySpec("PRIMARY", 0, 1),
+            (VsamKeySpec("ALT", 1, 1, duplicates=True),),
+        )
+    )
+    store.stage_records("U", [b"1\xc1", b"2A"])
+    assert store.unload_records("U", key_name="ALT") == [b"2A", b"1\xc1"]

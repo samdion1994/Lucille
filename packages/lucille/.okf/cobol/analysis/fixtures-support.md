@@ -1339,3 +1339,5 @@ CodeRabbit on PR 140, third review (2026-12-09): `IF NOT <88>` reads the conditi
 2026-12-12 (bug hunt 1212): `StatementSite.always_one_row` marks an EXEC SQL SELECT INTO whose list is aggregates only (COUNT, SUM, AVG, MIN, MAX) with no GROUP BY: Db2 answers it with one row even on an empty table.
 
 2026-12-13 (PR 152 review): `_always_one_row` no longer counts a SELECT INTO with HAVING or a window aggregate (`COUNT(*) OVER ()`) as always one row: both may answer +100 on an empty table.
+
+2026-12-13 (PR 152 review, third round): `_always_one_row` looks for GROUP BY / HAVING with SQL literals blanked (`WHERE NOTE = ' HAVING '` is no clause).

@@ -138,4 +138,6 @@ CodeRabbit round 3 on PR 142 (2026-12-10): ADRDSSU EXCLUDE masks are matched by 
 
 2026-12-13 (PR 152 review): ADRDSSU RESTORE's command label carries the statement's excludes (`ADRDSSU RESTORE EXCLUDE(PROD.KEEP)`); `excluded_by(command, name)` reads them back for lineage expansion.
 
+2026-12-13 (PR 152 review, third round): ADRDSSU: an EXCLUDE is matched against dataset names, never against a generic INCLUDE's text (`_include_names(keep_generic=True)` keeps the mask); RENAMEU sources are selected from the generic INCLUDE less the excludes, with the non-backtracking `_mask`/`_matches` both ways (`_selected`, `_exclude_masks`). USS `cp` is found by `_shell_commands` (split at unquoted `;`/`&`/`|`, shlex words), and a STDPARM DD (empty, DUMMY or unread) replaces PARM. `utility_outputs._sysin_known`: a loaded empty member is known-empty.
+
 2026-12-13 (bug hunt 1213): `utility_outputs` adds ICETOOL LIST/DISCARD/WRITE outputs; `program_profiles/idcams` reads IF/THEN/ELSE on LASTCC/MAXCC; `rc_analysis` treats a `TYPRUN=SCAN` job as running no step; `_launched._implicit_exec` reads an implicit exec in an IKJEFT01/1A/1B PARM.

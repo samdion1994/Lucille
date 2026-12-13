@@ -52,3 +52,26 @@ def test_a_nul_before_trailing_blanks_is_reported_lost() -> None:
         field = SimpleNamespace(raw=raw, category=FieldCategory.ALPHANUMERIC)
         _count_lost_bytes(field, False, opts, lost)
         assert lost.get("low-values", 0) == expected
+
+
+def test_check_edits_reads_past_pli_comments_and_form_feeds(tmp_path: Path) -> None:
+    (tmp_path / "PAY.pli").write_text(" PAY: /* entry */ PROC OPTIONS(MAIN);\n END;\n")
+    (tmp_path / "PAYA.asm").write_text("* heading\f         MACRO\nPAYA     CSECT\n")
+    assert _other_language_programs(str(tmp_path)) == {"PAY", "PAYA"}
+
+
+def test_a_having_inside_a_literal_is_no_clause() -> None:
+    from types import SimpleNamespace
+
+    from lucille.cobol.analysis.constraints import _always_one_row
+
+    literal = SimpleNamespace(
+        sql_text="SELECT COUNT(*) INTO :WS-CNT FROM CUST WHERE NOTE = ' HAVING '",
+        select_columns=["COUNT(*)"],
+    )
+    assert _always_one_row(literal)
+    clause = SimpleNamespace(
+        sql_text="SELECT COUNT(*) INTO :WS-CNT FROM CUST HAVING COUNT(*) > 1",
+        select_columns=["COUNT(*)"],
+    )
+    assert not _always_one_row(clause)

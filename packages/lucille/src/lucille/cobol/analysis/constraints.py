@@ -4773,7 +4773,9 @@ _AGGREGATE = re.compile(r"^(?:COUNT|SUM|AVG|MIN|MAX)\s*\(", re.IGNORECASE)
 def _always_one_row(statement: Any) -> bool:
     """A SELECT INTO of aggregates alone with no GROUP BY (Db2 returns one
     row on an empty table, a count of 0)."""
-    text = " ".join(str(getattr(statement, "sql_text", "") or "").upper().split())
+    raw = str(getattr(statement, "sql_text", "") or "")
+    # a literal (``WHERE NOTE = ' HAVING '``) holds no clause
+    text = " ".join(_SQL_LITERAL.sub("''", raw).upper().split())
     columns = getattr(statement, "select_columns", None) or []
     if not text.startswith("SELECT") or " INTO " not in text or not columns:
         return False
@@ -4784,6 +4786,9 @@ def _always_one_row(statement: Any) -> bool:
         for column in columns
     )
 
+
+#: A SQL string literal or delimited identifier, quotes doubled inside.
+_SQL_LITERAL = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
 
 #: ``COUNT(*) OVER (...)``: a window function adds no row to an empty table.
 _WINDOW = re.compile(r"\)\s*OVER\s*\(", re.IGNORECASE)

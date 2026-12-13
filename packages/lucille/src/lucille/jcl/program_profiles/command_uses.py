@@ -21,6 +21,7 @@ a DD (``OUTDD(O)``, ``//DD:NAME``) has that DD's name.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import TYPE_CHECKING
 
@@ -30,6 +31,7 @@ from ._invoked import _normalize_control_text, collect_control_text
 from ._launched import TSO_LAUNCHERS, USS_LAUNCHERS
 from .adrdssu import (
     _RE_EXCLUDE,
+    _exclude_masks,
     _filter_names,
     _include_names,
     _mask,
@@ -55,6 +57,8 @@ COMMAND_PROGRAMS = frozenset({"IDCAMS", "ADRDSSU", "IEHPROGM"}) | _TSO | _USS | 
 
 #: A TSO dataset name operand: quoted (fully qualified) or not.
 _TSO_NAME = r"'[^']+'|[A-Z@#$][A-Z0-9@#$.()+-]*"
+logger = logging.getLogger(__name__)
+
 _RE_TSO_ALLOC = re.compile(r"^\s*ALLOC(?:ATE)?\b(.*)$", re.IGNORECASE)
 _RE_TSO_DA = re.compile(
     r"\b(?:DATASET|DSNAME|DSN|DA)\s*\(\s*((?:"
@@ -90,11 +94,6 @@ _RE_FTP_WORD = re.compile(r"'[^']*'|[^\s']+")
 _RE_QUOTED = re.compile(r"^'([^']+)'$")
 _RE_DD_NAME = re.compile(r"^//DD:([A-Z@#$][A-Z0-9@#$]{0,7})$", re.IGNORECASE)
 
-#: ``cp`` run as a command: first, or after ``SH``, ``;``, ``&`` or ``|``
-#: (``echo cp ...`` only prints).
-_RE_USS_CP = re.compile(
-    r"(?:^|[;&|]|\bSH\b)\s*cp\s+((?:-\S+\s+)*)(\S+)\s+(\S+)", re.IGNORECASE
-)
 _RE_USS_DSN = re.compile(
     r"""^["']?//'([^']+)'["']?$|^["']?//([A-Z@#$][^'"\s]*)["']?$"""
 )
@@ -261,7 +260,15 @@ def adrdssu_uses(step: Step) -> list[Use]:
             uses += [("read", n, "SYSIN", "ADRDSSU COPY") for n in names]
         if verb == "COPY" and deletes:
             uses += [("delete", n, "SYSIN", "ADRDSSU COPY DELETE") for n in names]
-        renamed = [new for old, new in pairs if _selected(old, names)]
+        selected = [
+            n.upper() for n in _include_names(statement, keep_generic=True) or ()
+        ]
+        excludes = _exclude_masks(statement)
+        renamed = [
+            new
+            for old, new in pairs
+            if _selected(old, selected) and not any(_matches(x, old) for x in excludes)
+        ]
         if renamed:
             uses += [("write", n, "SYSIN", f"ADRDSSU {verb} RENAMEU") for n in renamed]
         elif verb == "RESTORE":
@@ -295,20 +302,12 @@ def excluded_by(command: str, name: str) -> bool:
     return any(_matches(m, name.strip().upper()) for m in masks)
 
 
-def _dss_pattern(name: str) -> re.Pattern[str]:
-    """An ADRDSSU name filter as a regex: ``**`` any qualifiers, ``*`` one
-    qualifier or part of one, ``%`` one character."""
-    parts = re.split(r"(\*\*|\*|%)", name)
-    wild = {"**": ".*", "*": "[^.]*", "%": "."}
-    return re.compile("".join(wild.get(p, re.escape(p)) for p in parts) + r"\Z")
-
-
 def _selected(old: str, names: list[str]) -> bool:
     """Whether a ``RENAMEU`` source *old* is among the datasets the
-    statement selects (``INCLUDE`` less ``EXCLUDE``): either may be a
-    filter."""
+    statement selects (``INCLUDE``; either may be a filter), matched with
+    the non-backtracking DFSMSdss mask matcher both ways."""
     return any(
-        _dss_pattern(name).match(old) or _dss_pattern(old).match(name) for name in names
+        _matches(_mask(name), old) or _matches(_mask(old), name) for name in names
     )
 
 
@@ -393,16 +392,55 @@ def uss_copy_uses(step: Step) -> list[Use]:
     from .bpxbatch import _parm_text, _stdparm
 
     text, _ = _stdparm(step)
-    # STDPARM, when there is one, is what runs: PARM is then ignored
-    command = text if text else _parm_text(step)
+    # STDPARM, when there is one, is what runs: PARM is then ignored, even
+    # when STDPARM is empty, DUMMY or a dataset this checkout lacks
+    has_stdparm = step.get_dd("STDPARM") is not None
+    command = (text or "") if has_stdparm else _parm_text(step)
     uses: list[Use] = []
-    for match in _RE_USS_CP.finditer(command):
-        source, target = _uss_dataset(match.group(2)), _uss_dataset(match.group(3))
+    for words in _shell_commands(command):
+        if words[:1] and words[0].upper() == "SH":
+            words = words[1:]
+        if not words or words[0] != "cp":
+            continue
+        operands = [w for w in words[1:] if not w.startswith("-")]
+        if len(operands) != 2:
+            continue
+        source, target = _uss_dataset(operands[0]), _uss_dataset(operands[1])
         if source:
             uses.append(("read", source, "SYSIN", "USS cp"))
         if target:
             uses.append(("write", target, "SYSIN", "USS cp"))
     return uses
+
+
+def _shell_commands(text: str) -> list[list[str]]:
+    """The words of each command in a shell line: split at ``;``, ``&``
+    and ``|`` outside quotes (``echo "x; cp a b"`` only prints), each
+    split into words with the quotes taken off; a command whose quotes
+    do not close is left out."""
+    import shlex
+
+    commands: list[str] = []
+    current: list[str] = []
+    quote = ""
+    for char in text:
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in ";&|":
+            commands.append("".join(current))
+            current = []
+            continue
+        current.append(char)
+    commands.append("".join(current))
+    found: list[list[str]] = []
+    for command in commands:
+        try:
+            found.append(shlex.split(command))
+        except ValueError:
+            logger.debug("unclosed quote in shell command %r", command, exc_info=True)
+    return found
 
 
 #: The first word of a command that is not an IDCAMS command.
