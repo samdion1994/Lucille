@@ -1008,7 +1008,8 @@ TOOLS: tuple[ToolSpec, ...] = (
         risk (or by). With names (program, job, copybook, dataset or
         COPYBOOK.FIELD): each one's size and token cost, complexity, dead
         code, blast radius, what a test must mock, test status, risk,
-        whether nothing uses it, and its lint findings.""",
+        whether nothing uses it, and its lint findings. unreachable=True:
+        every program no entry point reaches.""",
         (
             _arg("names", list[str] | None, "What to show", default=None),
             _arg(
@@ -1018,6 +1019,18 @@ TOOLS: tuple[ToolSpec, ...] = (
                 default=None,
             ),
             _arg("top", int | None, "Programs ranked (default 10)", default=None),
+            _arg(
+                "minimum",
+                int | None,
+                "With by: drop ranked programs whose value is below this",
+                default=None,
+            ),
+            _arg(
+                "unreachable",
+                bool,
+                "Every program no entry point reaches (the overview caps it)",
+                default=False,
+            ),
             _arg(
                 "fields",
                 bool,

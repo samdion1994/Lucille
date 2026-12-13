@@ -447,12 +447,29 @@ def plan_check(
 # -- running ------------------------------------------------------------------
 
 
+#: Programs in another language a COBOL CALL may name (an assembler date
+#: routine): their member names are programs too (bug hunt 1212).
+_OTHER_PROGRAM_EXTENSIONS = (".asm", ".hlasm", ".mlc", ".pli", ".pl1")
+
+
+def _other_language_programs(root: str) -> set[str]:
+    found: set[str] = set()
+    for _folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            stem, suffix = os.path.splitext(name)
+            if suffix.lower() in _OTHER_PROGRAM_EXTENSIONS:
+                found.add(stem.upper())
+    return found
+
+
 def _checker(layout: Layout, debug_lines: bool) -> Any:
     from ...analysis.reference_check import ReferenceChecker
 
     names: set[str] = set()
     for program in layout.programs:
         names.add(Path(program).stem.upper())
+    names |= _other_language_programs(layout.root)
     return ReferenceChecker(
         copybook_paths=layout.copybook_dirs,
         callee_paths=layout.callee_dirs,

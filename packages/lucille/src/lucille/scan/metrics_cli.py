@@ -101,11 +101,14 @@ def _min_value(text: str) -> int:
     return value
 
 
-def open_database(db: str | None, repo: str) -> sqlite3.Connection | str:
-    """A read-only connection to the database (the default one scanned or
-    brought up to date first), or why it cannot be read."""
+def open_database(
+    db: str | None, repo: str, default: Path | None = None
+) -> sqlite3.Connection | str:
+    """A read-only connection to the database (the default one, *default*
+    or the working folder's, scanned or brought up to date first), or why it
+    cannot be read."""
     named = db is not None
-    path = Path(db) if db else scan_cli.default_db()
+    path = Path(db) if db else (default or scan_cli.default_db())
     if named and not path.is_file():
         # a named database is read as it is: a typo must not scan the
         # folder into a new file

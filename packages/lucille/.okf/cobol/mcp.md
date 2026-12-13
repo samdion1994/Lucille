@@ -221,7 +221,7 @@ verdict over the whole file as the parse does, then streams.
 
 Every tool returns `{"surface_version", "answer", "caveats", "truncated",
 "program"?, "next"?}` (`Response.build`). `surface_version` is
-`MCP_SURFACE_VERSION` (2 since `floorplan_map`, 3 since `run_command`, 4 since `run_write_command` and the `scan` group); `tests/mcp/golden_tools_list.json` pins the
+`MCP_SURFACE_VERSION` (2 since `floorplan_map`, 3 since `run_command`, 4 since `run_write_command` and the `scan` group, 5 since `metrics` took `minimum` and `unreachable` (bug hunt 1212)); `tests/mcp/golden_tools_list.json` pins the
 the MCP tools list it stands for (names, read-only hints, input schemas without
 prose; `tools/mcp_surface.py --update` refuses a changed surface under the
 same version, #63). Two passes in `lucille/mcp/cobol.py`'s

@@ -967,6 +967,28 @@ def _mark_external_procs(
                 row.detail = {**(row.detail or {}), "path": outside[0]}
 
 
+def _drop_proc_defaults(files: list[ScannedFile]) -> None:
+    """A PROC a job in the checkout runs keeps no dataset its symbols'
+    defaults name (``PROC HLQ=TEST`` run with ``HLQ=PROD``): the job's own
+    expanded rows say what it touches, and ``TEST.DAILY.OUT`` nothing
+    writes would show in impact, CRUD, metrics and docs (bug hunt 1212). A
+    PROC no job runs keeps them: its defaults are all there is."""
+    run = {
+        row.target_path
+        for record in files
+        if record.language == "jcl" and record.kind == "job"
+        for row in record.connections
+        if row.type == INCLUDES and row.target_path
+    }
+    for record in files:
+        if record.path in run and record.kind == "proc":
+            record.connections = [
+                row
+                for row in record.connections
+                if not (row.detail or {}).get("symbol_default")
+            ]
+
+
 def _mark_abend_calls(files: list[ScannedFile], root: Path) -> None:
     """A CALL of a site abend routine the config names (``abend_programs``)
     that the checkout does not hold is ``system``: the program is the
@@ -1120,6 +1142,7 @@ def scan_repository(
     _mark_external_procs(files, ctx.inputs.procs)
     _mark_abend_calls(files, root)
     asm.link_copy_blocks(files)
+    _drop_proc_defaults(files)
     datasets.resolve_datasets(files)
     detail = _scan_detail(stats, incremental, reason, root)
     if ctx.inputs.wrappers:

@@ -124,3 +124,29 @@ def test_deactivate_and_preprocessor_procedures() -> None:
     assert "CALL TGT;" in after
     assert "RETURN('NEWPGM')" not in out
     assert "CALL AFTERPROC;" in out
+
+
+def test_a_proc_default_symbol_makes_no_dataset_when_a_job_overrides_it(
+    tmp_path: Path,
+) -> None:
+    # floorplan hunt #3: PROC HLQ=TEST run with HLQ=PROD made TEST.DAILY.OUT
+    con = _scan(tmp_path, "09-proc-default-dataset")
+    targets = {r[2] for r in _rows(con)}
+    assert "PROD.DAILY.OUT" in targets
+    assert "TEST.DAILY.OUT" not in targets
+
+
+def test_a_same_name_copy_of_a_run_program_is_not_unreachable(
+    tmp_path: Path,
+) -> None:
+    # floorplan hunt #7: b/PAYCALC was listed though which copy runs is unknown
+    con = _scan(tmp_path, "10-duplicate-names")
+    paths = {u.path for u in reachability.unreachable(con)}
+    assert not any(p.endswith("PAYCALC.cbl") for p in paths)
+    unused = {
+        name
+        for (name,) in con.execute(
+            "SELECT name FROM unused_code WHERE kind = 'program'"
+        )
+    }
+    assert "PAYCALC" not in unused

@@ -827,6 +827,24 @@ def _instream_csd(
                 known.extend(n for n in names if n not in known)
 
 
+def _mark_symbol_defaults(step: Any, rows: list[Connection]) -> None:
+    """Mark the dataset rows of a DD whose name a symbol made (``&HLQ..X``
+    at the PROC's default): a job that runs the PROC usually overrides it,
+    so the scan drops them when one does (``runner._drop_proc_defaults``)."""
+    made = {
+        str(dd.name or "").upper()
+        for dd in getattr(step, "dd_statements", None) or ()
+        if "&" in str(getattr(dd, "coded_dataset_name", "") or "")
+    }
+    if not made:
+        return
+    for row in rows:
+        if row.type in (CREATES_DATASET, DEPENDS_ON_DATASET) and (
+            str(row.detail.get("ddname") or "").upper() in made
+        ):
+            row.detail["symbol_default"] = True
+
+
 def _proc_step_rows(
     step: Any,
     name: str,
@@ -856,6 +874,7 @@ def _proc_step_rows(
         expanded=nested,
         earlier=earlier,
     )
+    _mark_symbol_defaults(step, rows)
     program = symbol_text((step.program or "").upper())
     coded_program = (
         symbol_text((coded.program or "").upper()) if coded is not None else ""

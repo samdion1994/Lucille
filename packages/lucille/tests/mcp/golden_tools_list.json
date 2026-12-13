@@ -531,6 +531,9 @@
             "default": false,
             "type": "boolean"
           },
+          "minimum": {
+            "type": "integer"
+          },
           "names": {
             "items": {
               "type": "string"
@@ -539,6 +542,10 @@
           },
           "top": {
             "type": "integer"
+          },
+          "unreachable": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -781,6 +788,7 @@
     "1": "1065bde4fa02c6e0",
     "2": "ef1ff9a582ed66af",
     "3": "a9e78bd969b1119a",
-    "4": "1ffe13fd29848515"
+    "4": "1ffe13fd29848515",
+    "5": "76fc4cc46c769ad7"
   }
 }

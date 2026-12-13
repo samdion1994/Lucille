@@ -116,6 +116,18 @@ _WHERE_FROM = re.compile(
 )
 #: A question about the steps of a job (``lu jcl analyze JOB --explode``).
 _STEPS = re.compile(r"\bsteps?\b", re.I)
+_WHAT_JOB_DOES = re.compile(
+    r"\bwhat\s+(?:does|do|is)\b|\b(?:describe|explain|summari[sz]e)\b", re.I
+)
+_PROGRAMS = re.compile(r"\bprograms?\b|\bcode\b", re.I)
+#: "which transactions (entry points, jobs) reach X": who runs it.
+_REACHED_BY = re.compile(
+    r"\b(?:transactions?|entry\s+points?|transids?)\b.*\breach", re.I
+)
+#: Verbs that make a bare qualifier (ACCTDATA) a dataset question.
+_DATA_VERB = re.compile(
+    r"\b(?:reads?|writes?|updates?|uses?|opens?|deletes?|creates?|loads?)\b", re.I
+)
 #: A question about who calls a program, and one about the jobs that run it.
 _CALL = re.compile(r"\b(?:call(?:s|ed|ing|ers?)?|xctls?|links?|invok\w+)\b", re.I)
 _CALLED = re.compile(r"\bcallers?\b|\bcalled\b(?!\s+by\b)", re.I)
@@ -447,16 +459,13 @@ def plan(
         for p in checkout.layout.programs
         if Path(p).stem.upper() in words or checkout.rel(p) in question
     ]
-    if programs and _OFFSETS.search(question):
-        return _offsets_plan(names, programs, checkout, config)
-    if programs and _DEAD.search(question):
-        # `analyze dead-code` is retired: `unused FILE --inside` names it
-        return [
-            ["unused", checkout.rel(p), "--inside", "--format", "text"]
-            for p in programs
-        ]
+    early = _program_question_plan(question, names, programs, checkout, config)
+    if early:
+        return early
     fields = [n for n in names if n in checkout.fields]
-    if not fields and _STEPS.search(question):
+    if not fields and (_STEPS.search(question) or _WHAT_JOB_DOES.search(question)):
+        # "what does job POSTTRAN do": its steps, not the lineage of every
+        # job folder
         steps = _job_steps_plan(question, checkout)
         if steps:
             return steps
@@ -507,6 +516,29 @@ def plan(
         *_program_plan(question, programs, checkout),
         *_copybook_plan(words, programs, checkout, config),
     ] or _scan_db_plan(words, checkout.layout.root)
+
+
+def _program_question_plan(
+    question: str,
+    names: list[str],
+    programs: list[str],
+    checkout: Checkout,
+    config: ProjectConfig | None,
+) -> list[list[str]]:
+    """A program's offsets or dead code, or which programs are dead."""
+    if programs and _OFFSETS.search(question):
+        return _offsets_plan(names, programs, checkout, config)
+    if programs and _DEAD.search(question):
+        # `analyze dead-code` is retired: `unused FILE --inside` names it
+        return [
+            ["unused", checkout.rel(p), "--inside", "--format", "text"]
+            for p in programs
+        ]
+    if not programs and _DEAD.search(question) and _PROGRAMS.search(question):
+        # "what programs are dead": the ones no job, transaction or entry
+        # point reaches (bug hunt 1212: it ran nothing)
+        return _metrics_plan(checkout.layout.root, "--unreachable")
+    return []
 
 
 #: Marks a planned command `lucille` runs itself, not `lucille.cobol`.
@@ -573,6 +605,25 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
     it); one scanned from another folder is named with ``--db``, so the
     command reads it as it is instead of bringing it up to date from
     there."""
+    if not words:
+        return []
+    pinned = _scan_db_pin(root)
+    if pinned is None:
+        return []
+    db, pin = pinned
+    found = _scan_db_names(db)
+    if found is None:
+        return []
+    transactions, programs, _scanned = found
+    return [[LU, "call-tree", name, *pin] for name in sorted(words & transactions)] + [
+        [LU, "metrics", name, *pin] for name in sorted(words & programs - transactions)
+    ]
+
+
+def _scan_db_pin(root: str) -> tuple[Path, list[str]] | None:
+    """The scan database under *root* and the flags that read it (``--db``
+    when it was scanned from another folder, or the caller is read-only);
+    None when there is none to read: not a file, or a link out of *root*."""
     # Imported here: lucille.scan takes most of a second to load, and the
     # prompt hook runs ask on every prompt.
     from lucille.core import workdir
@@ -581,21 +632,34 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
     top = Path(root).resolve()
     db = workdir.default_db(root, migrate=not read_only)
     name = db.relative_to(root).as_posix()
-    if not words or db.is_symlink() or not db.is_file():
-        return []
+    if db.is_symlink() or not db.is_file():
+        return None
     if not db.resolve().is_relative_to(top):
-        return []
-    found = _scan_db_names(db)
-    if found is None:
-        return []
-    transactions, programs, scanned = found
+        return None
+    scanned = _scan_db_root(db)
     pin = [] if scanned is None or scanned.is_relative_to(top) else ["--db", name]
     if read_only:
         # started by a read-only tool: read the database as it is
         pin = ["--db", name]
-    return [[LU, "call-tree", name, *pin] for name in sorted(words & transactions)] + [
-        [LU, "metrics", name, *pin] for name in sorted(words & programs - transactions)
-    ]
+    return db, pin
+
+
+def _scan_db_root(db: Path) -> Path | None:
+    try:
+        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            return _last_scan_root(con)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        logger.debug("cannot read the scan database %s", db, exc_info=True)
+        return None
+
+
+def _metrics_plan(root: str, *args: str) -> list[list[str]]:
+    """``lu metrics ARGS`` over the scan database, when there is one."""
+    pinned = _scan_db_pin(root)
+    return [] if pinned is None else [[LU, "metrics", *args, *pinned[1]]]
 
 
 def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
@@ -685,10 +749,33 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
             # ORDER_ITEMS against any table name; ORDERS only against a
             # schema-qualified one (an ordinary word ends no such name)
             found += _one_ending(word, tables if "_" in word else qualified)
+    if not found and not names and _DATA_VERB.search(question):
+        # job and CSD datasets only: a bare SQL table name stays ambiguous
+        jobs = {d.split("(")[0] for d in checkout.datasets}
+        found += _qualifier_datasets(question, jobs | checkout.csd_datasets())
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
         for name in dict.fromkeys(found)
     ]
+
+
+_VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
+
+
+def _qualifier_datasets(question: str, known: set[str]) -> list[str]:
+    """The datasets one of whose qualifiers is a word *question* spells in
+    capitals, at most three; past three, the VSAM clusters among them
+    ("which programs read ACCTDATA": AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS, the
+    store the floorplan calls ACCTDATA.VSAM.KSDS, not its five flat copies;
+    bug hunt 1212: it ran nothing)."""
+    found: list[str] = []
+    for word in dict.fromkeys(re.findall(r"\b[A-Z][A-Z0-9$#@]{3,7}\b", question)):
+        hits = sorted(d for d in known if word in d.split("."))
+        if len(hits) > 3:
+            hits = [d for d in hits if _VSAM_QUALIFIER.search(d)]
+        if 0 < len(hits) <= 3:
+            found += hits
+    return found
 
 
 def _one_ending(name: str, known: set[str]) -> list[str]:
@@ -726,6 +813,14 @@ def _program_plan(
                 and not _CALLED_BY.search(question)
             )
         )
+        reached = (
+            _metrics_plan(checkout.layout.root, name)
+            if _REACHED_BY.search(question)
+            else []
+        )
+        if reached:
+            cmds += reached
+            continue
         if asks_callers:
             argv = ["callers-of", name, "--root", "."]
         elif _JOBS.search(question) and checkout.layout.jcl:

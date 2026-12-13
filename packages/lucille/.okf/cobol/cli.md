@@ -1392,3 +1392,5 @@ CodeRabbit on PR 140, second review (2026-12-09): `lu cobol lint` over several f
 CodeRabbit on PR 140, third review (2026-12-09): Lint marks copybook discovery as automatic (`copybook_discovered`) even when nothing is found up front, so a file a `--glob` selects still finds the cpy folder beside it.
 
 2026-12-09 (bug hunt 1209b): `lu cobol lineage` expands a folder argument with the default suffixes plus `[cobol.project] extensions` (`_cobol_files(paths, extensions)`), the suffixes the scan reads. `program_deps` lists user-defined function calls (FUNCTION-ID, `unit.user_function_calls()`) with the static CALL targets.
+
+2026-12-12 (bug hunt 1212): `check edits` counts the member names of assembler and PL/I sources under the root (`.asm`, `.hlasm`, `.mlc`, `.pli`, `.pl1`; dot-folders skipped) as programs, so `CALL 'COBDATFT'` to `app/asm/COBDATFT.asm` is no `unresolved-call`.

@@ -45,10 +45,18 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "folder",
+        nargs="?",
+        default=None,
+        metavar="FOLDER",
+        help="the checkout to document, as `lu scan FOLDER` takes it: its "
+        "database and pages go under FOLDER/.lucille (default: --repo)",
+    )
+    parser.add_argument(
         "--out",
-        default=DEFAULT_OUT,
+        default=None,
         metavar="DIR",
-        help=f"the folder to write (default: ./{DEFAULT_OUT})",
+        help=f"the folder to write (default: FOLDER/{DEFAULT_OUT}, else ./{DEFAULT_OUT})",
     )
     parser.add_argument(
         "--db",
@@ -171,7 +179,14 @@ def main(argv: Sequence[str], prog: str = "lu docs") -> int:
         args = _parser(prog).parse_args(list(argv))
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
-    con = scan_api.open_metrics_database(args.db, args.repo)
+    default_db = None
+    if args.folder is not None:
+        args.repo = args.folder
+        default_db = Path(args.folder) / scan_api.DEFAULT_DB
+    if args.out is None:
+        base = Path(args.folder) if args.folder is not None else Path()
+        args.out = str(base / DEFAULT_OUT)
+    con = scan_api.open_metrics_database(args.db, args.repo, default_db)
     if isinstance(con, str):
         print(f"{prog}: {con}", file=sys.stderr)
         return 2
