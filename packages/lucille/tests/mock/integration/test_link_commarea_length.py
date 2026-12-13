@@ -97,3 +97,31 @@ def test_link_length_into_a_reference_modified_area_keeps_its_rest(
     out = capsys.readouterr().out
     assert code == 0, out
     assert "1 turn, 1 passed, 0 failed" in out
+
+
+BIG_CALLER = (
+    CALLER.replace("PIC X(10)", "PIC X(40000)")
+    .replace("COMMAREA(WS-AREA)", "COMMAREA(WS-AREA(1:40000))")
+    .replace("SEND TEXT FROM(WS-AREA)", "SEND TEXT FROM(WS-AREA(39991:10))")
+    .replace("MOVE 'ABCDEFGHIJ' TO WS-AREA", "MOVE ALL 'Q' TO WS-AREA")
+)
+BIG_SCENARIO = SCENARIO.replace("XYZDEFGHIJ", "QQQQQQQQQQ")
+
+
+@requires_docker
+def test_link_length_into_a_large_reference_modified_area_keeps_its_tail(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # CodeRabbit on PR 154: an item over 32,767 bytes lost its tail
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "CALLER.cbl").write_text(BIG_CALLER)
+    (tmp_path / "src" / "SUBPGM.cbl").write_text(SUBPGM)
+    (tmp_path / "app.csd").write_text(
+        "DEFINE TRANSACTION(LNK1) GROUP(APP) PROGRAM(CALLER)\n"
+    )
+    scenario = tmp_path / "link.screens"
+    scenario.write_text(BIG_SCENARIO)
+    code = main(["screens", str(scenario)])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "1 turn, 1 passed, 0 failed" in out

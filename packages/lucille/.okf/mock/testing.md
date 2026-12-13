@@ -852,3 +852,5 @@ CodeRabbit on PR 154 (2026-12-13): `tests/mock/integration/test_link_commarea_le
 CodeRabbit round 2 on PR 154 (2026-12-13): `tests/mock/unit/test_bug_hunt_1213.py` covers 25 nested CASTs.
 
 CodeRabbit round 3 on PR 154 (2026-12-13): `tests/mock/integration/test_link_commarea_length.py` also runs LINK into a reference-modified COMMAREA.
+
+CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also links into a 40,000-byte reference-modified COMMAREA.

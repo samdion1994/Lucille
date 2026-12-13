@@ -360,12 +360,12 @@ def _get_lines(
         copy = [f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}(1:UT-CICS-LEN)"]
     else:
         # a reference-modified or subscripted item takes no second
-        # reference modification: its bytes are kept aside, overlaid with
-        # what came back, and moved back whole
+        # reference modification: STRING fills only the bytes it sends and
+        # leaves the rest of the item as it was, whatever its size
         copy = [
-            f"    MOVE {target} TO UT-CICS-KEEP",
-            "    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO UT-CICS-KEEP(1:UT-CICS-LEN)",
-            f"    MOVE UT-CICS-KEEP(1:UT-CICS-MAX) TO {target}",
+            "    STRING UT-CICS-BUF(1:UT-CICS-LEN) DELIMITED BY SIZE",
+            f"        INTO {target}",
+            "    END-STRING",
         ]
     return [
         name,
@@ -583,7 +583,6 @@ def working_storage_lines() -> list[str]:
         f"01  UT-CICS-CHUNK          PIC X({GET_CHUNK}) VALUE SPACES.",
         f"01  UT-CICS-HEX            PIC X({MAX_OPERAND * 2}) VALUE SPACES.",
         f"01  UT-CICS-BUF            PIC X({MAX_OPERAND}) VALUE SPACES.",
-        f"01  UT-CICS-KEEP           PIC X({MAX_OPERAND}) VALUE SPACES.",
         "01  UT-CICS-PTR            USAGE POINTER.",
         f"01  UT-CICS-SETAREA        PIC X({MAX_OPERAND}) BASED.",
     ]
