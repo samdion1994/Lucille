@@ -100,6 +100,25 @@ def _scan_first(db: str, repo: str) -> str | None:
     return None
 
 
+def _checkout_of(path: Path) -> Path | None:
+    """The checkout a database in its ``.lucille`` folder belongs to."""
+    resolved = path.resolve()
+    if resolved.parent.name != ".lucille":
+        return None
+    return resolved.parent.parent
+
+
+def _holds_scanned_files(path: Path, folder: Path) -> bool:
+    """Whether *folder* holds a file the database at *path* scanned (a copy
+    of the checkout, not a folder the database was only put in)."""
+    try:
+        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as con:
+            rows = con.execute("SELECT path FROM files LIMIT 50").fetchall()
+    except sqlite3.Error:
+        return False
+    return any((folder / str(row[0])).is_file() for row in rows)
+
+
 def _scanned_root(path: Path) -> Path | None:
     """The repository the database at *path* was last scanned from, when it
     is still a directory."""
@@ -218,6 +237,28 @@ def _refresh(path: Path) -> None:
     from lucille.scan.runner import scan_repository
 
     root = _scanned_root(path)
+    owner = _checkout_of(path)
+    if (
+        owner is not None
+        and (root is None or root.resolve() != owner)
+        and _holds_scanned_files(path, owner)
+    ):
+        # a checkout copied with its .lucille folder: the database still
+        # names the original, whose files are not this checkout's
+        print(
+            f"note: {path} was scanned from {root or 'another folder'}, not "
+            f"{owner}: scanning {owner} into it again",
+            file=sys.stderr,
+        )
+        try:
+            scan_repository(owner, path, store_results=True)
+        except (OSError, sqlite3.Error) as exc:
+            print(
+                f"warning: {path} could not be scanned again ({exc}); it is "
+                "read as it is",
+                file=sys.stderr,
+            )
+        return
     if root is None:
         print(
             f"warning: {path} could not be brought up to date (the repository "

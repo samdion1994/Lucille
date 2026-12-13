@@ -20,7 +20,12 @@ from lucille.core.lines import split_source_lines
 
 from ..._storage import BINARY_USAGES, PACKED_USAGES
 from ...layout.errors import CopybookLayoutError
-from ...layout.fields import FieldCategory, FieldSpec, is_initial_value
+from ...layout.fields import (
+    FieldCategory,
+    FieldSpec,
+    is_initial_value,
+    present_indexes,
+)
 from .decoding import RecordDecoder, RecordDecodingError
 from .editing import float_mantissa_digits
 from .encoding import (
@@ -125,16 +130,28 @@ class ConversionReport:
         }
 
 
-def _read_csv_rows(text: str) -> list[dict[str, str]]:
+def _read_csv_rows(
+    text: str, errors: list[FieldConversionError] | None = None
+) -> list[dict[str, str]]:
     try:
-        return _csv_rows(text)
+        return _csv_rows(text, errors if errors is not None else [])
     except csv.Error as exc:
         raise ConversionError(f"the CSV cannot be read: {exc}") from exc
 
 
-def _csv_rows(text: str) -> list[dict[str, str]]:
+_EXTRA = "\x00extra"
+_SHORT = "\x00short"
+
+
+def _csv_rows(text: str, errors: list[FieldConversionError]) -> list[dict[str, str]]:
+    """The CSV's rows by header name. A row with more cells than the header
+    (an unquoted comma: ``SMITH, JOHN``) is an error and is not written, so
+    no cell is lost unseen; one with fewer is an error too, its missing
+    fields written as their defaults."""
     # newline="": the csv module reads CR-only, LF and CRLF line ends itself
-    reader = csv.DictReader(io.StringIO(text, newline=""))
+    reader = csv.DictReader(
+        io.StringIO(text, newline=""), restkey=_EXTRA, restval=_SHORT
+    )
     if reader.fieldnames is None:
         return []
     seen: set[str] = set()
@@ -146,10 +163,45 @@ def _csv_rows(text: str) -> list[dict[str, str]]:
                 f"name)"
             )
         seen.add(name.upper())
-    return [
-        {k: (v if v is not None else "") for k, v in row.items() if k is not None}
-        for row in reader
-    ]
+    width = len(reader.fieldnames)
+    rows: list[dict[str, str]] = []
+    for row in reader:
+        extra = row.pop(_EXTRA, None)
+        index = len(rows)
+        if extra:
+            errors.append(
+                FieldConversionError(
+                    record_index=index,
+                    field="(row)",
+                    message=(
+                        f"CSV line {reader.line_num} has {width + len(extra)} "
+                        f"cells and the header names {width}: a value holding "
+                        "a comma must be quoted; record not written"
+                    ),
+                )
+            )
+            continue
+        missing = [k for k, v in row.items() if v is _SHORT]
+        if missing:
+            errors.append(
+                FieldConversionError(
+                    record_index=index,
+                    field="(row)",
+                    message=(
+                        f"CSV line {reader.line_num} has {width - len(missing)} "
+                        f"cells and the header names {width}: "
+                        f"{', '.join(missing)} written as default values"
+                    ),
+                )
+            )
+        rows.append(
+            {
+                k: ("" if v is None or v is _SHORT else v)
+                for k, v in row.items()
+                if k is not None
+            }
+        )
+    return rows
 
 
 def _read_json_rows(text: str) -> list[dict[str, str]]:
@@ -332,8 +384,9 @@ def _count_lost_bytes(
     fld: Any, filler: bool, opts: EncodingOptions, lost: dict[str, int]
 ) -> None:
     """Count a field whose bytes the text output cannot give back: a FILLER
-    that is not spaces (FILLER is no column) or text holding LOW-VALUES
-    (read as blanks, written back as spaces)."""
+    that is not spaces (FILLER is no column) or text ending in LOW-VALUES
+    (read as blanks, written back as spaces; a X'00' inside a value stays a
+    NUL character and comes back as it was)."""
     raw = bytes(getattr(fld, "raw", b"") or b"")
     if not raw:
         return
@@ -343,7 +396,7 @@ def _count_lost_bytes(
         return
     category = getattr(fld, "category", None)
     text = category in (FieldCategory.ALPHANUMERIC, FieldCategory.ALPHABETIC)
-    if text and b"\x00" in raw:
+    if text and raw.endswith(b"\x00"):
         lost["low-values"] = lost.get("low-values", 0) + 1
 
 
@@ -357,8 +410,9 @@ def _lost_caveats(lost: dict[str, int]) -> list[str]:
         )
     if lost.get("low-values"):
         out.append(
-            f"{lost['low-values']} text value(s) hold LOW-VALUES (X'00'), read "
-            f"as blanks: converting the output back to a record writes spaces"
+            f"{lost['low-values']} text value(s) end in LOW-VALUES (X'00'), read "
+            f"as blanks: converting the output back to a record writes spaces "
+            f"there (a X'00' inside a value is kept as a NUL character)"
         )
     return out
 
@@ -697,6 +751,11 @@ def _text_misfit(
     codec = EBCDIC_CODEC if opts.charset is Charset.EBCDIC else "latin-1"
     # padding is dropped on the side the field pads (JUSTIFIED RIGHT: left)
     text = cell.lstrip(" ") if spec.justified else cell.rstrip(" ")
+    if spec.category is FieldCategory.ALPHABETIC and not all(
+        ch.isalpha() or ch == " " for ch in text
+    ):
+        # PIC A holds letters and spaces only: IF ... IS ALPHABETIC fails
+        return "holds a character that is not a letter or a space"
     if not to_record:
         # CSV / JSON output is UTF-8: only the length is the layout's
         room = spec.character_positions if national else spec.storage_size
@@ -771,6 +830,11 @@ def _encode_rows(
                 for name, msg in misfits
             )
             continue
+        if (
+            out_opts.resolved_format(specs, varying=effective_len is not None)
+            is not RecordFormat.FIXED
+        ):
+            errors.extend(_past_counter(specs, cells, idx))
         try:
             chunk = encode_record(
                 specs, cells, out_opts, data_length=effective_len, pad_to=pad_to
@@ -801,6 +865,29 @@ def _encode_rows(
     if sep and chunks:
         return sep.join(chunks) + sep, written
     return b"".join(chunks), written
+
+
+def _past_counter(
+    specs: list[FieldSpec], cells: list[str], idx: int
+) -> list[FieldConversionError]:
+    """A value given to an occurrence past its table's OCCURS DEPENDING ON
+    counter: a variable-length record has no room for it, so it is lost."""
+    if not any(spec.odo_controls for spec in specs):
+        return []
+    present = set(present_indexes(specs, cells))
+    return [
+        FieldConversionError(
+            record_index=idx,
+            field=spec.column,
+            message=(
+                f"value {str(cell).strip()!r} is past the count its table's "
+                f"DEPENDING ON {spec.odo_controls[0].depending_on} holds; it "
+                "was not written"
+            ),
+        )
+        for index, (spec, cell) in enumerate(zip(specs, cells, strict=True))
+        if spec.odo_controls and index not in present and str(cell).strip()
+    ]
 
 
 def _checked_rows(
@@ -889,7 +976,7 @@ def _read_input_rows(
         )
     text = _input_text(raw, caveats)
     if source_format is ConvertFormat.CSV:
-        return _read_csv_rows(text), [], 0
+        return _read_csv_rows(text, errors), [], 0
     if source_format is ConvertFormat.JSON:
         return _read_json_rows(text), [], 0
     return _read_jsonl_rows(text), [], 0
@@ -925,6 +1012,33 @@ def _input_text(raw: bytes, caveats: list[str]) -> str:
     return text
 
 
+def _looks_ebcdic(raw: bytes, opts: EncodingOptions) -> bool:
+    """An input read as ASCII whose text bytes are EBCDIC ones (X'40' for a
+    space, X'C1'.. for letters, X'F0'.. for digits) far more than ASCII
+    ones: `lu testdata`'s output or a z/OS download read without
+    ``--charset ebcdic``."""
+    if opts.charset is Charset.EBCDIC or not raw:
+        return False
+    sample = raw[:65536]
+    ebcdic = sum(1 for b in sample if b in _EBCDIC_TEXT)
+    ascii_ = sum(1 for b in sample if b in _ASCII_TEXT)
+    return ebcdic * 3 > len(sample) and ebcdic > 2 * ascii_
+
+
+_EBCDIC_TEXT = frozenset(
+    [
+        0x40,
+        *range(0xC1, 0xCA),
+        *range(0xD1, 0xDA),
+        *range(0xE2, 0xEA),
+        *range(0xF0, 0xFA),
+    ]
+)
+_ASCII_TEXT = frozenset(
+    [0x20, *range(0x30, 0x3A), *range(0x41, 0x5B), *range(0x61, 0x7B)]
+)
+
+
 def convert_bytes(
     decoder: RecordDecoder,
     raw: bytes,
@@ -953,6 +1067,11 @@ def convert_bytes(
         [] if record_to_record and not mask_pii else None
     )
 
+    if source_format is ConvertFormat.RECORD and _looks_ebcdic(raw, effective_in):
+        caveats.append(
+            "the input looks like EBCDIC (its text bytes are EBCDIC letters, "
+            "digits and spaces) but was read as ASCII: try --charset ebcdic"
+        )
     try:
         rows, data_lengths, trailing = _read_input_rows(
             decoder,

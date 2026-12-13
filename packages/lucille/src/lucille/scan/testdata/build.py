@@ -289,12 +289,33 @@ def _resolve(
             result.notes.append(
                 f"not linked (not one field in both records): {link.why}"
             )
-        elif ends[0][0].kind(ends[0][1]) != ends[1][0].kind(ends[1][1]):
+        elif ends[0][0].kind(ends[0][1]) != ends[1][0].kind(ends[1][1]) and not (
+            _same_digits(ends[0], ends[1])
+        ):
             result.notes.append(f"not linked (PICTURE or USAGE differ): {link.why}")
         else:
             pairs.append(tuple((t.layout.dataset, i) for t, i in ends))
             result.links.append(link)
     return pairs  # type: ignore[return-value]
+
+
+def _same_digits(one: tuple[Table, int], other: tuple[Table, int]) -> bool:
+    """A zoned ``9(n)`` and an ``X(n)`` given digits only (`use_digits`)
+    hold the same bytes for the same value: they may share values."""
+    kinds = []
+    for table, index in (one, other):
+        picture, usage, category, size = table.kind(index)
+        display = str(usage or "DISPLAY").upper() == "DISPLAY"
+        numeric = str(category).upper().startswith("NUMERIC")
+        signed = "S" in str(picture).upper() or "V" in str(picture).upper()
+        if not display or signed:
+            return False
+        kinds.append((numeric, size, numeric or index in table.digit_fields))
+    return (
+        kinds[0][1] == kinds[1][1]
+        and kinds[0][0] != kinds[1][0]
+        and all(digits for _, _, digits in kinds)
+    )
 
 
 def _unique(values: list[str]) -> list[str]:
@@ -547,6 +568,76 @@ def use_digits(table: Table, plan: Plan, seed: int, result: Result) -> None:
         result.digits.append(table.digit_lines[index])
 
 
+def _distinct_alternates(
+    tables: dict[str, Table], plan: Plan, seed: int, result: Result
+) -> None:
+    """Give each unique alternate key (`Plan.unique`) one record per value,
+    as z/OS needs (BLDINDEX into a UNIQUEKEY index, or a WRITE, fails on
+    the first duplicate): a repeated value is replaced by a fresh one the
+    generator makes for that field; a field a link fills keeps its values,
+    so its repeats are left out instead, with a note."""
+    linked = {
+        (column.dataset, column.offset, column.length)
+        for applied in result.links
+        for column in (applied.source, applied.target)
+    }
+    for dataset, spans in sorted(plan.unique.items()):
+        table = tables.get(dataset)
+        for span in sorted(spans):
+            index = table.field_at(Column(dataset, *span)) if table else None
+            if table is None or index is None:
+                continue
+            fresh = (
+                []
+                if (dataset, *span) in linked
+                else _fresh_values(table, index, plan.root, seed)
+            )
+            dropped = _make_distinct(table, index, fresh)
+            if dropped:
+                result.notes.append(
+                    f"{dataset}: {dropped} record(s) left out: "
+                    f"{_field_name(table, index)} is a unique alternate key and "
+                    "no other value was left for them"
+                )
+
+
+def _fresh_values(table: Table, index: int, root: Path, seed: int) -> list[str]:
+    """Values the generator makes for field *index* of *table*'s record,
+    beyond those it holds: a wider pool to replace repeats from."""
+    try:
+        more = generate(
+            table.layout, root, max(4 * len(table.data.rows), 100), seed + 7919
+        )
+    except MockDataError:
+        return []
+    if more.spans != table.spans:
+        return []
+    return _unique(more.values(index))
+
+
+def _make_distinct(table: Table, index: int, fresh: list[str]) -> int:
+    """Each record of *table* a value of field *index* no other has: a
+    repeat takes the next unused value of *fresh*, or is dropped. The
+    number of records dropped."""
+    seen: set[str] = set()
+    pool = iter(fresh)
+    kept = []
+    for row in table.data.rows:
+        value = row[index]
+        while value in seen:
+            value = next(pool, None)
+            if value is None:
+                break
+        if value is None:
+            continue
+        seen.add(value)
+        row[index] = value
+        kept.append(row)
+    dropped = len(table.data.rows) - len(kept)
+    table.data.rows = kept
+    return dropped
+
+
 def _check_digits(tables: dict[str, Table], result: Result) -> None:
     """Take back the claim that a field holds digits where a link then gave
     it values of another field that are not (a key kept to its level 88
@@ -639,11 +730,15 @@ def build(
         # as many values as it has records.
         finish(table, charset=charset)
         tables[layout.dataset] = table
+    # Unique alternate keys get fresh values before links share them, and
+    # are checked again after (a link may fill one: its repeats go).
+    _distinct_alternates(tables, plan, seed, result)
     link(tables, plan.links, seed, result, rows, plan.paths)
     if mask_pii:
         # Only a link that was applied keeps its field from the mask.
         _mask_tables(tables, result.links, result, seed)
     _check_digits(tables, result)
+    _distinct_alternates(tables, plan, seed, result)
     for table in tables.values():
         finish(table, charset=charset)
     result.tables = list(tables.values())

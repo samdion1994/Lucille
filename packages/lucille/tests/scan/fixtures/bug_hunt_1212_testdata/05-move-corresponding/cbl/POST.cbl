@@ -1,0 +1,71 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. POST.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT TXNF ASSIGN TO TXNDD
+              ORGANIZATION IS SEQUENTIAL
+              FILE STATUS IS WS-FS1.
+           SELECT CUSTF ASSIGN TO CUSTDD
+              ORGANIZATION IS INDEXED ACCESS IS RANDOM
+              RECORD KEY IS CUST-ID
+              ALTERNATE RECORD KEY IS CUST-EMAIL
+              FILE STATUS IS WS-FS2.
+           SELECT BRF ASSIGN TO BRDD
+              ORGANIZATION IS INDEXED ACCESS IS RANDOM
+              RECORD KEY IS BR-KEY
+              FILE STATUS IS WS-FS3.
+           SELECT PRODF ASSIGN TO PRODDD
+              ORGANIZATION IS INDEXED ACCESS IS RANDOM
+              RECORD KEY IS PROD-CODE
+              FILE STATUS IS WS-FS4.
+       DATA DIVISION.
+       FILE SECTION.
+       FD TXNF.
+       01 TXN-REC.
+          05 TXN-ID      PIC 9(8).
+          05 TXN-EMAIL   PIC X(30).
+          05 TXN-BRKEY.
+             10 BR-REGION PIC X(2).
+             10 BR-NO     PIC 9(4).
+          05 TXN-PROD    PIC 9(6).
+          05 TXN-AMT     PIC S9(7)V99 COMP-3.
+       FD CUSTF.
+       01 CUST-REC.
+          05 CUST-ID     PIC 9(8).
+          05 CUST-EMAIL  PIC X(30).
+          05 CUST-NAME   PIC X(20).
+       FD BRF.
+       01 BR-REC.
+          05 BR-KEY.
+             10 BR-REGION PIC X(2).
+             10 BR-NO     PIC 9(4).
+          05 BR-NAME     PIC X(20).
+       FD PRODF.
+       01 PROD-REC.
+          05 PROD-CODE   PIC X(6).
+          05 PROD-DESC   PIC X(20).
+       WORKING-STORAGE SECTION.
+       01 WS-FS1 PIC XX.
+       01 WS-FS2 PIC XX.
+       01 WS-FS3 PIC XX.
+       01 WS-FS4 PIC XX.
+       01 WS-EOF PIC X VALUE 'N'.
+       PROCEDURE DIVISION.
+           OPEN INPUT TXNF CUSTF BRF PRODF
+           PERFORM UNTIL WS-EOF = 'Y'
+              READ TXNF AT END MOVE 'Y' TO WS-EOF
+              NOT AT END PERFORM 100-LOOKUP
+              END-READ
+           END-PERFORM
+           CLOSE TXNF CUSTF BRF PRODF
+           GOBACK.
+       100-LOOKUP.
+           MOVE TXN-EMAIL TO CUST-EMAIL
+           READ CUSTF KEY IS CUST-EMAIL
+              INVALID KEY DISPLAY 'NO CUSTOMER'
+           END-READ
+           MOVE CORRESPONDING TXN-BRKEY TO BR-KEY
+           READ BRF INVALID KEY DISPLAY 'NO BRANCH' END-READ
+           MOVE TXN-PROD TO PROD-CODE
+           READ PRODF INVALID KEY DISPLAY 'NO PRODUCT' END-READ.
