@@ -587,7 +587,11 @@ def use_digits(table: Table, plan: Plan, seed: int, result: Result) -> None:
 
 
 def _distinct_alternates(
-    tables: dict[str, Table], plan: Plan, seed: int, result: Result
+    tables: dict[str, Table],
+    plan: Plan,
+    seed: int,
+    result: Result,
+    charset: cobol_api.Charset = cobol_api.Charset.EBCDIC,
 ) -> None:
     """Give each unique alternate key (`Plan.unique`) one record per value,
     as z/OS needs (BLDINDEX into a UNIQUEKEY index, or a WRITE, fails on
@@ -603,24 +607,50 @@ def _distinct_alternates(
         table = tables.get(dataset)
         if table is None:
             continue
-        keys = []
+        keys: list[_Key] = []
         for span in sorted(spans):
             indices = table.fields_in(Column(dataset, *span))
             if not indices:
                 continue
-            # a group key: the last field no link fills takes the new values
-            # and none in the record key: a new value there could repeat a
-            # record key, and `finish` would leave out a record a link uses
-            free = [
+            # a group key: a field no link fills takes the new values, the
+            # last first; none in the record key: a new value there could
+            # repeat a record key, and `finish` would leave out a record a
+            # link uses
+            varies = [
                 i
-                for i in indices
+                for i in reversed(indices)
                 if (dataset, *table.spans[i]) not in linked
                 and not _in_record_key(table, i)
             ]
-            vary = free[-1] if free else None
-            fresh = [] if vary is None else _fresh_values(table, vary, plan.root, seed)
-            keys.append((indices, vary, fresh))
-        _distinct_keys(table, keys, result)
+            fresh = _FreshValues(table, plan.root, seed)
+            keys.append(_Key(indices, varies, fresh, span))
+        _distinct_keys(table, keys, result, charset)
+
+
+class _FreshValues(dict[int, list[str]]):
+    """Field index -> its `_fresh_values`, made the first time a repair
+    needs them (making them may generate a whole table)."""
+
+    def __init__(self, table: Table, root: Path, seed: int) -> None:
+        super().__init__()
+        self._source = (table, root, seed)
+
+    def __missing__(self, index: int) -> list[str]:
+        table, root, seed = self._source
+        values = self[index] = _fresh_values(table, index, root, seed)
+        return values
+
+
+@dataclass
+class _Key:
+    """A unique alternate key of a table: its fields, those that may take
+    a new value (the first tried first) and the values each may take, and
+    where it lies in the record."""
+
+    indices: list[int]
+    varies: list[int]
+    fresh: dict[int, list[str]]
+    span: tuple[int, int]
 
 
 def _in_record_key(table: Table, index: int) -> bool:
@@ -633,32 +663,62 @@ def _in_record_key(table: Table, index: int) -> bool:
 
 
 def _distinct_keys(
-    table: Table, keys: list[tuple[list[int], int | None, list[str]]], result: Result
+    table: Table,
+    keys: list[_Key],
+    result: Result,
+    charset: cobol_api.Charset = cobol_api.Charset.EBCDIC,
 ) -> None:
     """Make each of *table*'s unique keys distinct. Two keys may share a
     field, so a value given to repair one can repeat the other: passes go
     on until one changes nothing; past `_DISTINCT_PASSES`, repeats are left
-    out (leaving a record out never repeats a key)."""
+    out (leaving a record out never repeats a key). Last, two records whose
+    key is the same once encoded (two texts, one byte string) keep one."""
     dropped = [0] * len(keys)
     for round_ in range(_DISTINCT_PASSES + 1):
         changed = False
-        for n, (indices, vary, fresh) in enumerate(keys):
-            last = round_ == _DISTINCT_PASSES
+        last = round_ == _DISTINCT_PASSES
+        for n, key in enumerate(keys):
             gone, touched = _make_distinct(
-                table, indices, None if last else vary, [] if last else fresh
+                table, key.indices, [] if last else key.varies, key.fresh
             )
             dropped[n] += gone
             changed = changed or touched
         if not changed:
             break
-    for n, (indices, _, _) in enumerate(keys):
+    for n, gone in enumerate(_drop_encoded_repeats(table, keys, charset)):
+        dropped[n] += gone
+    for n, key in enumerate(keys):
         if dropped[n]:
-            name = " ".join(str(_field_name(table, i)) for i in indices)
+            name = " ".join(str(_field_name(table, i)) for i in key.indices)
             result.notes.append(
                 f"{table.layout.dataset}: {dropped[n]} record(s) left out: "
                 f"{name} is a unique alternate key and "
                 "no other value was left for them"
             )
+
+
+def _drop_encoded_repeats(
+    table: Table, keys: list[_Key], charset: cobol_api.Charset
+) -> list[int]:
+    """Leave out each record whose bytes at a unique key repeat an earlier
+    record's; the number left out per key."""
+    if not keys or not table.data.rows:
+        return [0] * len(keys)
+    images = _encode(table, charset=charset)
+    seen: list[set[bytes]] = [set() for _ in keys]
+    dropped = [0] * len(keys)
+    kept = []
+    for row, image in zip(table.data.rows, images, strict=False):
+        found = [image[k.span[0] : k.span[0] + k.span[1]] for k in keys]
+        repeat = next((n for n, b in enumerate(found) if b in seen[n]), None)
+        if repeat is not None:
+            dropped[repeat] += 1
+            continue
+        for n, b in enumerate(found):
+            seen[n].add(b)
+        kept.append(row)
+    table.data.rows = kept
+    return dropped
 
 
 #: The passes `_distinct_keys` makes over keys that share fields before it
@@ -667,7 +727,11 @@ _DISTINCT_PASSES = 20
 
 
 def _settle_alternates(
-    tables: dict[str, Table], plan: Plan, seed: int, result: Result
+    tables: dict[str, Table],
+    plan: Plan,
+    seed: int,
+    result: Result,
+    charset: cobol_api.Charset = cobol_api.Charset.EBCDIC,
 ) -> None:
     """Check the unique alternate keys again after links (one may fill
     one); a record that goes there may hold a key another file took, so a
@@ -675,11 +739,15 @@ def _settle_alternates(
     a link, by one that stayed. That may repeat a unique key again: rounds
     until no record goes. A round goes on only when a linked value went,
     which only a record leaving does, so the rounds end; the cap is a
-    guard, noted if it is ever reached."""
+    guard, noted if it is ever reached. A record key a re-pointed link
+    repeats loses its record in the same round (`finish`), so the last
+    `finish` leaves out no record a link still uses."""
     rng = random.Random(seed + 104729)
     for _ in range(_SETTLE_ROUNDS):
         before = _linked_target_values(tables, result.links)
-        _distinct_alternates(tables, plan, seed, result)
+        _distinct_alternates(tables, plan, seed, result, charset)
+        for table in tables.values():
+            finish(table, charset=charset)
         if not _repoint_links(tables, result.links, before, rng):
             return
     result.notes.append(
@@ -780,22 +848,34 @@ def _fresh_values(table: Table, index: int, root: Path, seed: int) -> list[str]:
 
 
 def _make_distinct(
-    table: Table, indices: list[int], vary: int | None, fresh: list[str]
+    table: Table,
+    indices: list[int],
+    varies: list[int],
+    fresh: dict[int, list[str]],
 ) -> tuple[int, bool]:
     """Each record of *table* a value of the key made of fields *indices*
-    no other has: a repeat gives field *vary* the next value of *fresh*
-    not yet used with the key's other fields (``(a,0)`` and ``(b,0)`` may
-    both take ``1``), or is dropped (always, with no *vary*). The number of
-    records dropped, and whether any record changed or went."""
+    no other has: a repeat gives the first field of *varies* that can the
+    next value of its *fresh* not yet used with the key's other fields
+    (``(a,0)`` and ``(b,0)`` may both take ``1``), or is dropped (always,
+    with no *varies*). The number of records dropped, and whether any
+    record changed or went."""
     seen: set[tuple[str, ...]] = set()
-    # per value of the key's other fields, how far into *fresh* it got
-    tried: dict[tuple[str, ...], int] = {}
+    # per field varied and value of the key's other fields, how far into
+    # its fresh values it got
+    tried: dict[tuple[int, tuple[str, ...]], int] = {}
     kept = []
     changed = False
     for row in table.data.rows:
         key: tuple[str, ...] | None = tuple(row[i] for i in indices)
         if key in seen:
-            key = _fresh_key(row, indices, vary, fresh, seen, tried)
+            key = next(
+                (
+                    found
+                    for vary in varies
+                    if (found := _fresh_key(row, indices, vary, fresh, seen, tried))
+                ),
+                None,
+            )
             changed = True
         if key is None:
             continue
@@ -809,23 +889,22 @@ def _make_distinct(
 def _fresh_key(
     row: list[str],
     indices: list[int],
-    vary: int | None,
-    fresh: list[str],
+    vary: int,
+    fresh: dict[int, list[str]],
     seen: set[tuple[str, ...]],
-    tried: dict[tuple[str, ...], int],
+    tried: dict[tuple[int, tuple[str, ...]], int],
 ) -> tuple[str, ...] | None:
-    """*row*'s key with field *vary* set to the first value of *fresh*
+    """*row*'s key with field *vary* set to the first of its *fresh* values
     that makes it unseen (*row* changed), or None."""
-    if vary is None:
-        return None
-    others = tuple(row[i] for i in indices if i != vary)
+    pool = fresh[vary]
+    others = (vary, tuple(row[i] for i in indices if i != vary))
     at = tried.get(others, 0)
-    while at < len(fresh):
-        candidate = tuple(fresh[at] if i == vary else row[i] for i in indices)
+    while at < len(pool):
+        candidate = tuple(pool[at] if i == vary else row[i] for i in indices)
         at += 1
         if candidate not in seen:
             tried[others] = at
-            row[vary] = fresh[at - 1]
+            row[vary] = pool[at - 1]
             return candidate
     tried[others] = at
     return None
@@ -925,13 +1004,13 @@ def build(
         tables[layout.dataset] = table
     # Unique alternate keys get fresh values before links share them, and
     # are checked again after (a link may fill one: its repeats go).
-    _distinct_alternates(tables, plan, seed, result)
+    _distinct_alternates(tables, plan, seed, result, charset)
     link(tables, plan.links, seed, result, rows, plan.paths)
     if mask_pii:
         # Only a link that was applied keeps its field from the mask.
         _mask_tables(tables, result.links, result, seed)
     _check_digits(tables, result)
-    _settle_alternates(tables, plan, seed, result)
+    _settle_alternates(tables, plan, seed, result, charset)
     for table in tables.values():
         finish(table, charset=charset)
     result.tables = list(tables.values())

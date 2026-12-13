@@ -204,45 +204,6 @@ def test_docs_refuses_a_page_linked_out_of_the_default_output(
     assert not target.exists()
 
 
-def test_a_proc_default_one_job_keeps_and_another_overrides_gives_both() -> None:
-    """One job runs MYPROC as it is (HLQ=TEST), another with HLQ=PROD: both
-    TEST.ACCTDATA and PROD.ACCTDATA are names the checkout uses
-    (CodeRabbit on PR 152)."""
-    checkout = agent.Checkout(agent.discover_layout("."))
-    checkout._note_datasets("//MYPROC PROC HLQ=TEST")
-    checkout._note_datasets("//S1 EXEC MYPROC")
-    checkout._note_datasets("//S1 EXEC MYPROC,HLQ=PROD")
-    assert checkout.symbol_values() == {"HLQ": {"TEST", "PROD"}}
-    assert agent._expansions("&HLQ..ACCTDATA", checkout.bindings()) == {
-        "TEST.ACCTDATA",
-        "PROD.ACCTDATA",
-    }
-
-
-def test_symbols_one_exec_sets_together_are_never_mixed() -> None:
-    """Defaults HLQ=TEST,ENV=DEV and one job at HLQ=PROD,ENV=LIVE: the names
-    are the two the runs use, not TEST.LIVE or PROD.DEV (CodeRabbit on
-    PR 155)."""
-    checkout = agent.Checkout(agent.discover_layout("."))
-    checkout._note_datasets("//MYPROC PROC HLQ=TEST,ENV=DEV")
-    checkout._note_datasets("//S1 EXEC MYPROC")
-    checkout._note_datasets("//S2 EXEC MYPROC,HLQ=PROD,ENV=LIVE")
-    assert agent._expansions("&HLQ..&ENV..ACCTDATA", checkout.bindings()) == {
-        "TEST.DEV.ACCTDATA",
-        "PROD.LIVE.ACCTDATA",
-    }
-
-
-def test_an_empty_symbol_value_is_a_known_value() -> None:
-    """``SUFFIX=''`` makes ``APP&SUFFIX..ACCTDATA`` APP.ACCTDATA, not the name
-    as written (CodeRabbit on PR 155)."""
-    checkout = agent.Checkout(agent.discover_layout("."))
-    checkout._note_datasets("//MYPROC PROC SUFFIX=''")
-    assert agent._expansions("APP&SUFFIX..ACCTDATA", checkout.bindings()) == {
-        "APP.ACCTDATA"
-    }
-
-
 def test_docs_refuses_a_default_database_linked_out_of_the_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -260,10 +221,119 @@ def test_docs_refuses_a_default_database_linked_out_of_the_folder(
     assert not (root / ".lucille" / "docs").exists()
 
 
+def _jcl(checkout: agent.Checkout, member: str, text: str) -> None:
+    checkout._member, checkout._proc = member, None
+    for line in text.strip().splitlines():
+        checkout._note_datasets(line.strip())
+
+
+def test_a_proc_default_one_job_keeps_and_another_overrides_gives_both() -> None:
+    """One job runs MYPROC as it is (HLQ=TEST), another with HLQ=PROD: both
+    TEST.ACCTDATA and PROD.ACCTDATA are names the checkout uses
+    (CodeRabbit on PR 152)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(
+        checkout,
+        "procs/MYPROC.proc",
+        """
+        //MYPROC PROC HLQ=TEST
+        //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+        """,
+    )
+    _jcl(checkout, "jcl/A.jcl", "//S1 EXEC MYPROC")
+    _jcl(checkout, "jcl/B.jcl", "//S1 EXEC MYPROC,HLQ=PROD")
+    assert checkout.symbol_values() == {"HLQ": {"TEST", "PROD"}}
+    assert checkout.dataset_names() == {"TEST.ACCTDATA", "PROD.ACCTDATA"}
+
+
+def test_symbols_one_exec_sets_together_are_never_mixed() -> None:
+    """Defaults HLQ=TEST,ENV=DEV and one job at HLQ=PROD,ENV=LIVE: the names
+    are the two the runs use, not TEST.LIVE or PROD.DEV (CodeRabbit on
+    PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(
+        checkout,
+        "procs/MYPROC.proc",
+        """
+        //MYPROC PROC HLQ=TEST,ENV=DEV
+        //DD1 DD DSN=&HLQ..&ENV..ACCTDATA,DISP=SHR
+        """,
+    )
+    _jcl(checkout, "jcl/A.jcl", "//S1 EXEC MYPROC")
+    _jcl(checkout, "jcl/B.jcl", "//S2 EXEC MYPROC,HLQ=PROD,ENV=LIVE")
+    assert checkout.dataset_names() == {"TEST.DEV.ACCTDATA", "PROD.LIVE.ACCTDATA"}
+
+
+def test_an_empty_symbol_value_is_a_known_value() -> None:
+    """``SUFFIX=''`` makes ``APP&SUFFIX..ACCTDATA`` APP.ACCTDATA, not the name
+    as written (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    _jcl(
+        checkout,
+        "procs/MYPROC.proc",
+        """
+        //MYPROC PROC SUFFIX=''
+        //DD1 DD DSN=APP&SUFFIX..ACCTDATA,DISP=SHR
+        """,
+    )
+    assert checkout.dataset_names() == {"APP.ACCTDATA"}
+
+
 def test_a_symbol_value_that_is_a_pattern_gives_no_name() -> None:
     """``HLQ=*`` would make ``*.ACCTDATA``, which dataset-users reads as a
     pattern: no name is planned from it (CodeRabbit on PR 155)."""
     checkout = agent.Checkout(agent.discover_layout("."))
-    checkout._note_datasets("//MYPROC PROC HLQ=TEST")
-    checkout._note_datasets("//S1 EXEC MYPROC,HLQ=*")
-    assert agent._expansions("&HLQ..ACCTDATA", checkout.bindings()) == set()
+    _jcl(
+        checkout,
+        "procs/MYPROC.proc",
+        """
+        //MYPROC PROC HLQ=TEST
+        //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+        """,
+    )
+    _jcl(checkout, "jcl/A.jcl", "//S1 EXEC MYPROC,HLQ=*")
+    assert checkout.dataset_names() == set()
+
+
+def test_anonymous_procs_keep_their_own_defaults() -> None:
+    """``// PROC HLQ=TEST`` in A and ``// PROC HLQ=PROD`` in B: each PROC is
+    known by its member, with its own default (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    for member, hlq in (("procs/A.proc", "TEST"), ("procs/B.proc", "PROD")):
+        _jcl(
+            checkout,
+            member,
+            f"""
+            //  PROC HLQ={hlq}
+            //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+            """,
+        )
+    assert checkout.dataset_names() == {"TEST.ACCTDATA", "PROD.ACCTDATA"}
+
+
+def test_set_values_of_two_jobs_each_name_their_own_dataset() -> None:
+    """Job A sets HLQ=TEST, job B HLQ=PROD: both names, and neither job's
+    value reaches a PROC it does not run (CodeRabbit on PR 155)."""
+    checkout = agent.Checkout(agent.discover_layout("."))
+    for member, hlq in (("jcl/A.jcl", "TEST"), ("jcl/B.jcl", "PROD")):
+        _jcl(
+            checkout,
+            member,
+            f"""
+            // SET HLQ={hlq}
+            //DD1 DD DSN=&HLQ..ACCTDATA,DISP=SHR
+            """,
+        )
+    _jcl(
+        checkout,
+        "procs/OTHER.proc",
+        """
+        //OTHER PROC
+        //DD1 DD DSN=&HLQ..OTHER,DISP=SHR
+        """,
+    )
+    assert checkout.dataset_names() == {
+        "TEST.ACCTDATA",
+        "PROD.ACCTDATA",
+        "&HLQ..OTHER",
+    }

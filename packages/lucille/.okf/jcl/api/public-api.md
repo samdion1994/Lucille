@@ -186,3 +186,5 @@ CodeRabbit round 4 on PR 142 (2026-12-10): A failure-only generation delete adds
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): Lineage: a step creating a scratch dataset again starts a new lifetime (`_runs` splits there), so a DEFINE between two scratch lifetimes stays a lasting write. A SYSIN part with no text (PATH file, unread member) is unknown; IEBCOPY then assumes no SYSUT1 -> SYSUT2 copy. A `cp` with shell redirections keeps its two operands.
 
 - 2026-12-13 (PR 155 review): lineage splits a scratch dataset lifetime into runs only after a step that deletes it, so a NEW in the other IF branch keeps one lifetime.
+
+- 2026-12-13 (PR 155, second review): a scratch lifetime splits only where a delete is followed by a NEW, so a delete in one IF branch leaves the other branch's lifetime open.

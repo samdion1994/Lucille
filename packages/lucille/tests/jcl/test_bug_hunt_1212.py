@@ -452,6 +452,29 @@ def test_a_new_in_the_other_branch_leaves_the_lifetime_open(tmp_path: Path) -> N
     assert ("A.jcl", "B.jcl") not in edges
 
 
+def test_a_delete_in_one_branch_leaves_the_other_open(tmp_path: Path) -> None:
+    """W.X passed before the IF, deleted in THEN, defined then deleted in
+    ELSE: one job-internal lifetime, the DEFINE no lasting write
+    (CodeRabbit on PR 155)."""
+    stream = _stream(
+        tmp_path,
+        {
+            "A.jcl": "//A JOB (A),'A'\n//S0 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,PASS),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n"
+            "// ELSE\n"
+            "//DEF EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n DEFINE NONVSAM (NAME(W.X) VOLUMES(V00001))\n/*\n"
+            "//S2 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n"
+            "// ENDIF\n",
+            "B.jcl": "//B JOB (A),'B'\n//S1 EXEC PGM=READER\n//I DD DSN=W.X,DISP=SHR\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("A.jcl", "B.jcl") not in edges
+
+
 def test_cp_redirections_are_read_as_the_shell_reads_them() -> None:
     """``2>&1`` is no command split, ``>`` glued to an operand ends it, and
     a quoted ``">name"`` is an operand (CodeRabbit on PR 155)."""
@@ -469,3 +492,7 @@ def test_cp_redirections_are_read_as_the_shell_reads_them() -> None:
     assert ("write", "P.OUT", "SYSIN", "USS cp") in glued
     quoted = uses('SH cp ">filename" "//\'P.OUT\'"')
     assert ("write", "P.OUT", "SYSIN", "USS cp") in quoted
+    # an escaped > is part of the name; a > with no target runs nothing
+    escaped = uses("SH cp \\>filename \"//'P.OUT'\"")
+    assert ("write", "P.OUT", "SYSIN", "USS cp") in escaped
+    assert uses("SH cp /u/in \"//'P.OUT'\" >") == []

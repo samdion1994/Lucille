@@ -143,3 +143,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): ADRDSSU EXCLUDE masks are matched by 
 2026-12-13 (PR 152 review, fourth round): `control_roots` keeps a sibling control folder only when it resolves inside the resolved parent of the jobs' folder (for `/work/repo/jcl/J.jcl`, inside `/work/repo`; a linked `ctl` pointing elsewhere is not read).
 
 - 2026-12-13 (PR 155 review): BPXBATCH/cp command reading: a quote-aware scan finds unquoted redirections (fd digits, >>, >&N, &>), and the word after a redirection is never a source or target.
+
+- 2026-12-13 (PR 155, second review): cp redirections: a backslash-escaped `>` stays in its word; a redirection with no target means the command runs nothing (no use).

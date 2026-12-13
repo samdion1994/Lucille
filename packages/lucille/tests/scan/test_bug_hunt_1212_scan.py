@@ -3,6 +3,7 @@ scan database bug hunt (fixtures in ``fixtures/bug_hunt_1212_scan``)."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 from pathlib import Path
@@ -499,3 +500,27 @@ def test_an_unsure_deactivation_outlives_a_later_assignment() -> None:
         "%X = 'NEW';\nCALL X;\n"
     )
     assert "CALL NEW;" in sure
+
+
+def test_a_file_whose_read_failed_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stat that fails after the read leaves no hash on the failed record,
+    so the next incremental scan does not keep the failure (CodeRabbit on
+    PR 155)."""
+    from lucille.scan import runner
+    from lucille.scan.discover import Source
+
+    member = tmp_path / "J.jcl"
+    member.write_text("//J JOB (A),'J'\n//S EXEC PGM=IEFBR14\n")
+
+    class Flaky(type(member)):  # type: ignore[misc]
+        def stat(self, *args: object, **kwargs: object) -> os.stat_result:
+            raise PermissionError("locked")
+
+    record = runner.scan_file(
+        Source(Flaky(member), "J.jcl", "jcl", "job"),
+        None,  # type: ignore[arg-type]
+    )
+    assert record.parse_status == runner.FAILED
+    assert record.sha256 == ""

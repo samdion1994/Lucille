@@ -402,8 +402,9 @@ def uss_copy_uses(step: Step) -> list[Use]:
             words = words[1:]
         if not words or words[0] != "cp":
             continue
-        operands = [w for w in _without_redirections(words[1:]) if w[:1] != "-"]
-        if len(operands) != 2:
+        kept = _without_redirections(words[1:])
+        operands = [w for w in kept or () if w[:1] != "-"]
+        if kept is None or len(operands) != 2:
             continue
         source, target = _uss_dataset(operands[0]), _uss_dataset(operands[1])
         if source:
@@ -420,9 +421,10 @@ _REDIRECT = "\x00redirect"
 _DUPLICATE = "\x00duplicate"
 
 
-def _without_redirections(words: list[str]) -> list[str]:
+def _without_redirections(words: list[str]) -> list[str] | None:
     """*words* without the shell redirections and their targets
-    (``cp a b > /u/log`` copies two operands, not four)."""
+    (``cp a b > /u/log`` copies two operands, not four); None when a
+    redirection has no target (``cp a b >``: the shell runs nothing)."""
     kept: list[str] = []
     skip = False
     for word in words:
@@ -432,7 +434,7 @@ def _without_redirections(words: list[str]) -> list[str]:
             skip = True
         elif word != _DUPLICATE:
             kept.append(word)
-    return kept
+    return None if skip else kept
 
 
 def _redirection(text: str, at: int, current: list[str]) -> tuple[str, int]:
@@ -470,6 +472,11 @@ def _shell_commands(text: str) -> list[list[str]]:
     at = 0
     while at < len(text):
         char = text[at]
+        if char == "\\" and quote != "'" and at + 1 < len(text):
+            # an escaped character (``\>name``) is part of its word
+            current.append(text[at : at + 2])
+            at += 2
+            continue
         if quote:
             quote = "" if char == quote else quote
         elif char in "'\"":

@@ -526,6 +526,11 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     except Exception as exc:  # one bad file must not stop a scan
         record.parse_status = FAILED
         record.error = f"{type(exc).__name__}: {exc}"[:1000]
+        if isinstance(exc, OSError):
+            # a read that failed (a file locked, gone or unreadable now) may
+            # work next time: no hash, so an incremental scan reads it again
+            # rather than keeping this failure while its bytes stay the same
+            record.sha256 = ""
     return record
 
 

@@ -10,6 +10,7 @@ import csv
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -284,8 +285,8 @@ def test_a_record_left_out_for_a_unique_key_takes_no_link_with_it() -> None:
     from lucille.scan.testdata.plan import Column, Link
 
     def table(name: str, key: tuple[int, int], spans, rows) -> Table:
-        layout = SimpleNamespace(dataset=name, key=key)
-        return Table(layout, SimpleNamespace(rows=rows), spans)  # type: ignore[arg-type]
+        layout = SimpleNamespace(dataset=name, key=key, lrecl=0)
+        return Table(layout, _records(rows), spans)  # type: ignore[arg-type]
 
     tables = {
         "T": table(
@@ -331,7 +332,7 @@ def test_a_fresh_unique_value_keeps_to_digits() -> None:
 
     rows = [["1"], ["1"]]
     out = Table(
-        SimpleNamespace(key=None, dataset="D"), SimpleNamespace(rows=rows), [(0, 1)]
+        SimpleNamespace(key=None, dataset="D", lrecl=0), _records(rows), [(0, 1)]
     )  # type: ignore[arg-type]
     out.digit_fields[0] = []
     assert all(v.isdigit() for v in _fresh_values(out, 0, Path("."), 1))
@@ -346,9 +347,9 @@ def test_unique_keys_settle_however_long_the_link_chain() -> None:
     from lucille.scan.testdata.plan import Column, Link
 
     def table(name: str, rows) -> Table:
-        layout = SimpleNamespace(dataset=name, key=(0, 2))
+        layout = SimpleNamespace(dataset=name, key=(0, 2), lrecl=0)
         spans = [(0, 2), (2, 2)] if len(rows[0]) == 2 else [(0, 2)]
-        return Table(layout, SimpleNamespace(rows=rows), spans)  # type: ignore[arg-type]
+        return Table(layout, _records(rows), spans)  # type: ignore[arg-type]
 
     names = [f"D{i}" for i in range(8)]
     tables = {"L": table("L", [["L1"]])}
@@ -378,8 +379,8 @@ def test_a_repointed_key_carries_on_down_a_chain_of_links() -> None:
     from lucille.scan.testdata.plan import Column, Link
 
     def table(name: str, rows) -> Table:
-        layout = SimpleNamespace(dataset=name, key=(0, 2))
-        return Table(layout, SimpleNamespace(rows=rows), [(0, 2)])  # type: ignore[arg-type]
+        layout = SimpleNamespace(dataset=name, key=(0, 2), lrecl=0)
+        return Table(layout, _records(rows), [(0, 2)])  # type: ignore[arg-type]
 
     tables = {
         "A": table("A", [["C2"]]),
@@ -404,8 +405,8 @@ def test_a_group_alternate_key_is_made_unique() -> None:
     from lucille.scan.testdata.build import Result, Table, _distinct_alternates
 
     rows = [["P1", "0", "0"], ["P2", "0", "0"], ["P3", "0", "1"]]
-    layout = SimpleNamespace(dataset="T", key=(0, 2))
-    table = Table(layout, SimpleNamespace(rows=rows), [(0, 2), (2, 1), (3, 1)])  # type: ignore[arg-type]
+    layout = SimpleNamespace(dataset="T", key=(0, 2), lrecl=0)
+    table = Table(layout, _records(rows), [(0, 2), (2, 1), (3, 1)])  # type: ignore[arg-type]
     table.digit_fields[2] = []
     plan = SimpleNamespace(unique={"T": {(2, 2)}}, root=Path("."))
     _distinct_alternates({"T": table}, plan, 1, Result())  # type: ignore[arg-type]
@@ -413,13 +414,25 @@ def test_a_group_alternate_key_is_made_unique() -> None:
     assert len(pairs) == 3 and len(set(pairs)) == 3, pairs
 
 
+def _records(rows: list[list[str]]) -> Any:
+    """Rows standing for a generated table's data: each record is its
+    cells' text, one byte per character."""
+    from types import SimpleNamespace
+
+    data = SimpleNamespace(rows=rows)
+    data.to_records = lambda _options: "".join(
+        "".join(row) for row in data.rows
+    ).encode("latin-1")
+    return data
+
+
 def _keyed_table(rows: list[list[str]], spans: list[tuple[int, int]]):  # noqa: ANN202
     from types import SimpleNamespace
 
     from lucille.scan.testdata.build import Table
 
-    layout = SimpleNamespace(dataset="T", key=(0, 1))
-    return Table(layout, SimpleNamespace(rows=rows), spans)  # type: ignore[arg-type]
+    layout = SimpleNamespace(dataset="T", key=(0, 1), lrecl=0)
+    return Table(layout, _records(rows), spans)  # type: ignore[arg-type]
 
 
 def test_a_fresh_value_serves_each_prefix_of_a_group_key() -> None:
@@ -431,7 +444,7 @@ def test_a_fresh_value_serves_each_prefix_of_a_group_key() -> None:
         [["1", "a", "0"], ["2", "a", "0"], ["3", "b", "0"], ["4", "b", "0"]],
         [(0, 1), (1, 1), (2, 1)],
     )
-    dropped, _ = _make_distinct(table, [1, 2], 2, ["0", "1"])
+    dropped, _ = _make_distinct(table, [1, 2], [2], {2: ["0", "1"]})
     assert dropped == 0
     assert {(r[1], r[2]) for r in table.data.rows} == {
         ("a", "0"),
@@ -484,3 +497,78 @@ def test_a_group_key_repair_never_varies_the_record_key() -> None:
     result.links = [Link(Column("T", 0, 1), Column("L", 0, 1), "A is linked")]
     _distinct_alternates({"T": table}, plan, 1, result)  # type: ignore[arg-type]
     assert [r[1] for r in table.data.rows] == ["1", "2"]
+
+
+def test_another_free_field_repairs_a_group_key_its_last_cannot() -> None:
+    """AB=(0,0) twice, B only ever 0, A free digits: A takes a new value
+    instead of the record going (CodeRabbit on PR 155)."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Result, _distinct_alternates
+
+    rows = [["1", "0", "0"], ["2", "0", "0"]]
+    table = _keyed_table(rows, [(0, 1), (1, 1), (2, 1)])
+    table.digit_fields[1] = []
+    table.digit_fields[2] = ["0"]
+    plan = SimpleNamespace(unique={"T": {(1, 2)}}, root=Path("."))
+    _distinct_alternates({"T": table}, plan, 1, Result())  # type: ignore[arg-type]
+    assert len(table.data.rows) == 2
+    assert len({(r[1], r[2]) for r in table.data.rows}) == 2
+
+
+def test_two_texts_with_one_encoding_are_one_alternate_key() -> None:
+    """Two records whose key texts differ but encode the same (here a
+    trailing blank) keep one: the index sees bytes (CodeRabbit on PR 155)."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Result, _distinct_alternates
+    from lucille.scan.testdata.plan import Column, Link
+
+    rows = [["1", "A "], ["2", "A"]]
+    table = _keyed_table(rows, [(0, 1), (1, 2)])
+    table.data.to_records = lambda _options: b"1A 2A "  # type: ignore[attr-defined]
+    result = Result()
+    result.links = [Link(Column("T", 1, 2), Column("L", 0, 2), "linked")]
+    plan = SimpleNamespace(unique={"T": {(1, 2)}}, root=Path("."))
+    _distinct_alternates({"T": table}, plan, 1, result)  # type: ignore[arg-type]
+    assert [r[0] for r in table.data.rows] == ["1"]
+
+
+def test_a_record_key_a_repointed_link_repeats_keeps_its_links_whole() -> None:
+    """T leaves out P=2 for its unique key A; U's TREF moves from 2 to 1,
+    so U's record key (K,TREF) repeats and a U record goes too: V's link
+    to that record's X is moved before the last `finish` (CodeRabbit on
+    PR 155)."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import (
+        Result,
+        Table,
+        _settle_alternates,
+        finish,
+    )
+    from lucille.scan.testdata.plan import Column, Link
+
+    def table(name: str, key: Any, rows: list[list[str]], spans: Any) -> Table:
+        layout = SimpleNamespace(dataset=name, key=key, lrecl=0)
+        return Table(layout, _records(rows), spans)  # type: ignore[arg-type]
+
+    tables = {
+        "T": table("T", (0, 1), [["1", "a"], ["2", "a"]], [(0, 1), (1, 1)]),
+        "U": table(
+            "U", (0, 2), [["u", "1", "x"], ["u", "2", "y"]], [(0, 1), (1, 1), (2, 1)]
+        ),
+        "V": table("V", None, [["y"]], [(0, 1)]),
+    }
+    result = Result()
+    result.links = [
+        Link(Column("T", 1, 1), Column("L", 0, 1), "A is linked"),
+        Link(Column("U", 1, 1), Column("T", 0, 1), "TREF holds T's key"),
+        Link(Column("V", 0, 1), Column("U", 2, 1), "V holds U's X"),
+    ]
+    plan = SimpleNamespace(unique={"T": {(1, 1)}}, root=Path("."))
+    _settle_alternates(tables, plan, 1, result)  # type: ignore[arg-type]
+    for one in tables.values():
+        finish(one)
+    xs = {row[2] for row in tables["U"].data.rows}
+    assert {row[0] for row in tables["V"].data.rows} <= xs

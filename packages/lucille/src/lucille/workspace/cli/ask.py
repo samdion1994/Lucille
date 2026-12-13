@@ -261,11 +261,21 @@ class Checkout:
     #: JCL symbol -> its PROC defaults: in force where a job runs the PROC
     #: without setting it.
     proc_defaults: dict[str, set[str]] = field(default_factory=dict)
-    #: PROC name ("" for a PROC with no name on its statement) -> its
-    #: defaults, symbol -> value.
+    #: PROC name (a PROC with no name on its statement: its member's) ->
+    #: its defaults, symbol -> value.
     proc_symbols: dict[str, dict[str, str]] = field(default_factory=dict)
-    #: PROC name -> what each EXEC of it sets, symbol -> value, one per EXEC.
-    proc_calls: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    #: PROC name -> each EXEC of it: the member coding it and what it
+    #: sets, symbol -> value.
+    proc_calls: dict[str, list[tuple[str, dict[str, str]]]] = field(
+        default_factory=dict
+    )
+    #: Member -> the values its SET statements give, symbol -> value.
+    job_sets: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: Each dataset name holding a ``&SYM.``: the member coding it, the
+    #: PROC it is in (None outside one) and the name.
+    templates: list[tuple[str, str | None, str]] = field(default_factory=list)
+    _member: str = ""
+    _proc: str | None = None
     #: Copybook member name -> its path.
     copybooks: dict[str, str] = field(default_factory=dict)
     #: Dot-joined names a program's code spells: its qualified DB2 tables
@@ -285,6 +295,7 @@ class Checkout:
                     out.dotted.update(_dotted_names(text.upper()))
                 out._declare(text)
         for path in [*layout.jcl, *layout.procs]:
+            out._member, out._proc = path, None
             for statement in _jcl_statements(_read(path)):
                 out._note_datasets(statement)
         return out
@@ -304,6 +315,8 @@ class Checkout:
         for m in _DSN.finditer(statement):
             dsn = m.group(1).upper()
             self.datasets.add(dsn)
+            if "&" in dsn:
+                self.templates.append((self._member, self._proc, dsn))
             if reads:
                 # a GDG generation (TRANSACT.BKUP(0)) is read under its base
                 # name, as a question spells it
@@ -312,20 +325,30 @@ class Checkout:
     def _note_symbols(self, statement: str) -> None:
         """Note the symbol values a PROC (its defaults), a SET or an EXEC
         of a PROC (its overrides, ``//S EXEC MYPROC,HLQ=PROD``) gives."""
+        if _PEND.match(statement):
+            self._proc = None
+            return
         found = _SYMBOL_STATEMENT.match(statement)
         if found is None:
             self._note_call(statement)
             return
         is_proc = found.group(1).upper() == "PROC"
         into = self.proc_defaults if is_proc else self.symbols
-        label = (
-            statement[2:].split(None, 1)[0].upper() if statement[2:3].strip() else ""
-        )
+        if is_proc:
+            # a PROC with no name on its statement is known by its member's
+            self._proc = (
+                statement[2:].split(None, 1)[0].upper()
+                if statement[2:3].strip()
+                else Path(self._member).stem.upper()
+            )
+            self.proc_symbols.setdefault(self._proc, {})
         for name, value in _SYMBOL_VALUE.findall(found.group(2)):
             text = value.strip("'").upper()
             into.setdefault(name.upper(), set()).add(text)
-            if is_proc:
-                self.proc_symbols.setdefault(label, {})[name.upper()] = text
+            if is_proc and self._proc is not None:
+                self.proc_symbols[self._proc][name.upper()] = text
+            else:
+                self.job_sets.setdefault(self._member, {})[name.upper()] = text
 
     def _note_call(self, statement: str) -> None:
         """Note an EXEC of a PROC: the symbols it sets (its overrides)."""
@@ -338,32 +361,36 @@ class Checkout:
                 text = value.strip("'").upper()
                 self.symbols.setdefault(name.upper(), set()).add(text)
                 sets[name.upper()] = text
-        self.proc_calls.setdefault(found.group(1).upper(), []).append(sets)
+        self.proc_calls.setdefault(found.group(1).upper(), []).append(
+            (self._member, sets)
+        )
 
-    def bindings(self) -> list[dict[str, str]]:
-        """The symbol values one run may use together, one map per EXEC of
-        a PROC (its defaults, then what that EXEC sets) and one per PROC no
-        EXEC here runs, over the SET values that have one value: a job at
-        ``HLQ=PROD,ENV=LIVE`` and one at the defaults are two maps, never
-        mixed."""
-        base = {
-            name: next(iter(found))
-            for name, found in self.symbols.items()
-            if len(found) == 1 and not self._set_by_a_call(name)
-        }
+    def bindings(self, member: str, proc: str | None) -> list[dict[str, str]]:
+        """The symbol values one run may use together for a name *member*
+        codes: outside a PROC, that member's SET values; in PROC *proc*,
+        one map per EXEC of it (the calling member's SET values, the PROC's
+        defaults, what that EXEC sets), or its defaults when nothing here
+        runs it. A job at ``HLQ=PROD,ENV=LIVE`` and one at the defaults are
+        two maps, never mixed, and no job's values reach another's names."""
+        if proc is None:
+            return [self.job_sets.get(member, {})]
+        defaults = self.proc_symbols.get(proc, {})
+        calls = self.proc_calls.get(proc) or [(member, {})]
         found: list[dict[str, str]] = []
-        names = set(self.proc_symbols) | set(self.proc_calls)
-        for proc in sorted(names):
-            defaults = self.proc_symbols.get(proc, {})
-            calls = self.proc_calls.get(proc) if proc else None
-            for sets in calls or [{}]:
-                one = {**base, **defaults, **sets}
-                if one not in found:
-                    found.append(one)
-        return found or [base]
+        for caller, sets in calls:
+            one = {**self.job_sets.get(caller, {}), **defaults, **sets}
+            if one not in found:
+                found.append(one)
+        return found
 
-    def _set_by_a_call(self, name: str) -> bool:
-        return any(name in sets for calls in self.proc_calls.values() for sets in calls)
+    def dataset_names(self) -> set[str]:
+        """Every dataset name the members code, a ``&SYM.`` in one replaced
+        from the values a run of its job or PROC gives (:meth:`bindings`);
+        a symbol nothing gives a value stays as written."""
+        names = {d.split("(")[0] for d in self.datasets if "&" not in d}
+        for member, proc, dsn in self.templates:
+            names |= _expansions(dsn.split("(")[0], self.bindings(member, proc))
+        return names
 
     def _default_in_force(self, symbol: str) -> bool:
         """Whether a PROC default of *symbol* may be what a run uses: some
@@ -372,8 +399,8 @@ class Checkout:
         for proc, defaults in self.proc_symbols.items():
             if symbol not in defaults:
                 continue
-            calls = self.proc_calls.get(proc) if proc else None
-            if not calls or any(symbol not in sets for sets in calls):
+            calls = self.proc_calls.get(proc)
+            if not calls or any(symbol not in sets for _, sets in calls):
                 return True
         return False
 
@@ -847,12 +874,7 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
             found += _one_ending(word, tables if "_" in word else qualified)
     if not found and not names and _DATA_VERB.search(question):
         # job and CSD datasets only: a bare SQL table name stays ambiguous
-        bindings = checkout.bindings()
-        jobs = {
-            name
-            for d in checkout.datasets
-            for name in _expansions(d.split("(")[0], bindings)
-        }
+        jobs = checkout.dataset_names()
         found += _qualifier_datasets(question, jobs | checkout.csd_datasets())
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
@@ -864,6 +886,7 @@ _VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
 
 
 #: A PROC or SET statement: its operands give symbols their values.
+_PEND = re.compile(r"^//\S*\s+PEND\b", re.I)
 _SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(PROC|SET)\s+(.*)$", re.I | re.S)
 #: An EXEC of a PROC: its ``SYM=value`` operands override the defaults.
 _EXEC_PROC = re.compile(

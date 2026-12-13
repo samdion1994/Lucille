@@ -811,9 +811,16 @@ def _internal_steps(
     position -> path)."""
     inside = {events[i].step_index for i in scratch if events[i].step_index >= 0}
     outside = {evt.step_index for i, evt in enumerate(events) if i not in scratch}
-    # a lifetime that ended (deleted at its step) is not joined to the next
-    # one; a NEW in another branch while it is open does not end it
-    after_close = {i + 1 for i in scratch if events[i].disp_normal == "DELETE"}
+    # a lifetime that ended (deleted at its step) is not joined to a NEW
+    # that starts the next one; a NEW in another branch while it is open
+    # does not end it, nor does a delete in one branch end the other's
+    after_close = {
+        i + 1
+        for i in scratch
+        if events[i].disp_normal == "DELETE"
+        and i + 1 in scratch
+        and events[i + 1].disp_status == "NEW"
+    }
     for first, last in _runs(sorted(scratch), after_close):
         start, end = events[first].step_index, events[last].step_index
         if start < 0 or end <= start:
