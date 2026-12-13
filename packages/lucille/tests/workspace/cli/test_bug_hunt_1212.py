@@ -187,3 +187,18 @@ def test_docs_refuses_a_default_output_linked_out_of_the_folder(
     assert not list(outside.iterdir())
     # an explicit --out is the user's choice and is followed
     assert lucille_main(["docs", str(root), "--out", str(outside)]) == 0
+
+
+def test_docs_refuses_a_page_linked_out_of_the_default_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dangling ``index.md`` link in ``.lucille/docs`` must not make
+    ``lu docs`` write outside the folder (CodeRabbit on PR 152)."""
+    root = _scanned(tmp_path, "09-proc-default-dataset")
+    docs = root / ".lucille" / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / "outside.md"
+    (docs / "index.md").symlink_to(target)
+    monkeypatch.chdir(tmp_path)
+    assert lucille_main(["docs", str(root)]) == 2
+    assert not target.exists()

@@ -452,3 +452,35 @@ def test_a_copied_database_that_cannot_be_rescanned_is_not_read(
     refused = map_cli._refresh(copy / ".lucille" / "lucille-connections.db")
     assert refused is not None
     assert "could not be scanned into it" in refused
+
+
+def test_a_labelled_end_closes_a_labelled_do_in_a_preprocessor_procedure() -> None:
+    """``END LOOP;`` closes ``LOOP: DO`` and the unlabelled group inside it,
+    so the procedure's own ``%END;`` ends it (CodeRabbit on PR 152)."""
+    out = apply_preprocessor(
+        "%H: PROC;\nLOOP: DO I = 1 TO 2;\nDO;\nEND LOOP;\n%END;\n"
+        "MAIN: PROC;\nCALL LIVE;\nEND MAIN;\n"
+    )
+    assert "MAIN: PROC" in out and "CALL LIVE" in out
+
+
+def test_same_name_programs_are_joined_through_one_copy() -> None:
+    """Edges between copies of one name grow with the copies, not their
+    square, and every copy is still reached (CodeRabbit on PR 152)."""
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE files (id INTEGER PRIMARY KEY, name TEXT, kind TEXT)")
+    con.execute(
+        "CREATE TABLE connections (source_file_id INT, target_file_id INT, type TEXT)"
+    )
+    con.executemany(
+        "INSERT INTO files VALUES (?, 'DUP', 'program')", [(i,) for i in range(1, 201)]
+    )
+    reachability._walked_edges(con)
+    edges = con.execute("SELECT COUNT(*) FROM temp._lu_edges").fetchone()[0]
+    assert edges == 2 * 199
+    reached = con.execute(
+        "WITH RECURSIVE r(id) AS (SELECT 150 UNION"
+        " SELECT e.dst FROM temp._lu_edges e JOIN r ON e.src = r.id)"
+        " SELECT COUNT(*) FROM r"
+    ).fetchone()[0]
+    assert reached == 200

@@ -394,3 +394,20 @@ def test_a_repointed_key_carries_on_down_a_chain_of_links() -> None:
     _repoint_links(tables, links, before, random.Random(1))
     held_by_b = {row[0] for row in tables["B"].data.rows}
     assert all(row[0] in held_by_b for row in tables["A"].data.rows)
+
+
+def test_a_group_alternate_key_is_made_unique() -> None:
+    """A unique alternate key over a group of two fields: two records with
+    the same pair do not both stay as they are (CodeRabbit on PR 152)."""
+    from types import SimpleNamespace
+
+    from lucille.scan.testdata.build import Result, Table, _distinct_alternates
+
+    rows = [["P1", "0", "0"], ["P2", "0", "0"], ["P3", "0", "1"]]
+    layout = SimpleNamespace(dataset="T", key=(0, 2))
+    table = Table(layout, SimpleNamespace(rows=rows), [(0, 2), (2, 1), (3, 1)])  # type: ignore[arg-type]
+    table.digit_fields[2] = []
+    plan = SimpleNamespace(unique={"T": {(2, 2)}}, root=Path("."))
+    _distinct_alternates({"T": table}, plan, 1, Result())  # type: ignore[arg-type]
+    pairs = [(row[1], row[2]) for row in table.data.rows]
+    assert len(pairs) == 3 and len(set(pairs)) == 3, pairs

@@ -151,3 +151,5 @@ Bug hunt (2026-12-10):
 2026-12-13 (PR 152 review): preprocessor procedures: `%PROC = ...` is an assignment, not a procedure; `THEN DO` / `ELSE DO` open a group; `%END LABEL;` naming the procedure closes it and its groups. `%DEACTIVATE` no longer drops the value: an assignment while inactive still sets it, and `%ACTIVATE` substitutes the current value.
 
 2026-12-13 (PR 152 review, third round): `_preprocess`: the skipped preprocessor procedure keeps a stack of open groups by label (`proc_groups`); a nested `NAME: PROC` pushes its label, `END NAME` closes it and what it holds; a `THEN DO` inside a string opens nothing; `NAME: PROC(...) = v` is an assignment. An `%ACTIVATE`/`%DEACTIVATE` under an unread condition makes the name unknown (no substitution).
+
+2026-12-13 (PR 152 review, fifth round): A skipped preprocessor procedure keeps each open group's labels (`proc_groups` of label sets, `_labels`), so `END LOOP;` closes `LOOP: DO` and the groups inside it.

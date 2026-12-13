@@ -95,6 +95,14 @@ def in_the_way(out: Path, pages: dict[str, str]) -> list[str]:
     ]
 
 
+def leading_out(out: Path, pages: dict[str, str]) -> list[str]:
+    """The paths `lu docs` would write or clean up under *out* that a link
+    leads out of *out* (a linked page, or a linked ``programs`` folder)."""
+    names = sorted({*pages, *pages_module.ROOT_PAGES, "programs", "jobs"})
+    base = out.resolve()
+    return [name for name in names if not (out / name).resolve().is_relative_to(base)]
+
+
 def write(out: Path, pages: dict[str, str]) -> dict[str, int]:
     """Write *pages* under *out* (module doc); how many pages were
     ``written``, left ``unchanged`` and ``removed``."""
@@ -159,6 +167,17 @@ def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     out = Path(args.out)
     if args.out == DEFAULT_OUT:
         workdir.note_old_output(OLD_OUT, out, prog)
+    if getattr(args, "default_out", False):
+        # the default output is in the folder: a link inside it must not
+        # send a page elsewhere (an explicit --out is the user's choice)
+        leaving = leading_out(out, pages)
+        if leaving:
+            print(
+                f"{prog}: {', '.join(leaving[:5])} under {out} leads out of it: "
+                "pass --out",
+                file=sys.stderr,
+            )
+            return 2
     blocked = in_the_way(out, pages)
     if blocked:
         shown = ", ".join(blocked[:5]) + (" ..." if len(blocked) > 5 else "")
@@ -195,6 +214,7 @@ def main(argv: Sequence[str], prog: str = "lu docs") -> int:
     if args.out is None:
         base = Path(args.folder) if args.folder is not None else Path()
         args.out = str(base / DEFAULT_OUT)
+        args.default_out = True
         if not _stays_in(Path(args.out), base):
             # a .lucille folder linked elsewhere would put the pages there
             print(

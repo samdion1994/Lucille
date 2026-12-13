@@ -63,6 +63,8 @@ _BODY_PROC = re.compile(
     rf"^%?\s*(?:({_NAME})\s*:\s*)+(?:PROC|PROCEDURE)\b(?!\s*(?:\([^)]*\))?\s*=)",
     re.IGNORECASE,
 )
+#: The labels in front of a statement (``A: B: DO;``).
+_LEADING_LABELS = re.compile(rf"^%?\s*((?:{_NAME}\s*:\s*)+)", re.IGNORECASE)
 _BODY_END = re.compile(rf"^%?\s*END\b(?!\s*=)\s*({_NAME})?", re.IGNORECASE)
 #: ``%DEACTIVATE A, B;`` / ``%ACTIVATE A;`` (``DEACT`` / ``ACT``).
 _ACTIVATION = re.compile(
@@ -73,6 +75,16 @@ _CONDITION = re.compile(
 )
 _WORD = re.compile(_NAME, re.IGNORECASE)
 _QUOTED = re.compile(r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|/\*.*?\*/)", re.DOTALL)
+
+
+def _labels(statement: str) -> frozenset[str]:
+    """The labels in front of *statement*, upper-cased."""
+    found = _LEADING_LABELS.match(statement)
+    if found is None:
+        return frozenset()
+    return frozenset(
+        name.strip().upper() for name in found.group(1).split(":") if name.strip()
+    )
 
 
 def _scan_string(text: str, start: int) -> int:
@@ -228,7 +240,9 @@ class _Preprocessor:
         #: outermost (the procedure) first, each by its label (``""`` for a
         #: DO, SELECT or BEGIN); None outside one. ``END LABEL;`` closes
         #: the group so labelled and every group opened inside it.
-        self.proc_groups: list[str] | None = None
+        #: The groups open in a skipped preprocessor procedure, each by its
+        #: labels (none for an unlabelled group).
+        self.proc_groups: list[frozenset[str]] | None = None
 
     @property
     def active(self) -> bool:
@@ -367,26 +381,24 @@ class _Preprocessor:
         self.blank(start, end)
         self.pending_else = None
         if self.proc_groups is None:
-            opened = _PROC_OPEN.match(clean)
-            self.proc_groups = [(opened.group(1) or "").upper() if opened else ""]
+            self.proc_groups = [_labels(clean)]
             return
         ended = _BODY_END.match(clean)
-        nested = _BODY_PROC.match(clean)
         # a keyword inside a string (``S = 'THEN DO';``) opens nothing
         code = _QUOTED.sub("''", clean)
         if ended is not None:
             label = (ended.group(1) or "").upper()
             groups = self.proc_groups
-            if label and label in groups:
-                del groups[len(groups) - 1 - groups[::-1].index(label) :]
+            named = [i for i, g in enumerate(groups) if label and label in g]
+            if named:
+                # ``END L;`` closes group L and every group opened inside it
+                del groups[named[-1] :]
             else:
                 groups.pop()
             if not self.proc_groups:
                 self.proc_groups = None
-        elif nested is not None:
-            self.proc_groups.append((nested.group(1) or "").upper())
-        elif _BODY_OPEN.search(code):
-            self.proc_groups.append("")
+        elif _BODY_PROC.match(clean) is not None or _BODY_OPEN.search(code):
+            self.proc_groups.append(_labels(clean))
 
     def activation(self, verb: str, names: str) -> None:
         for name in (n.strip().upper() for n in names.split(",")):

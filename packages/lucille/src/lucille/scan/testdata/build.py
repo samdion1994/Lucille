@@ -95,6 +95,24 @@ class Table:
         except ValueError:
             return None
 
+    def fields_in(self, column: Column) -> list[int] | None:
+        """The fields that make up *column* exactly, in order: one for an
+        elementary field, several for a group key; ``None`` when no run of
+        fields fills it."""
+        exact = self.field_at(column)
+        if exact is not None:
+            return [exact]
+        end = column.offset + column.length
+        inside = [
+            i
+            for i, (offset, length) in enumerate(self.spans)
+            if offset >= column.offset and offset + length <= end and length
+        ]
+        covered = sum(self.spans[i][1] for i in inside)
+        if not inside or self.spans[inside[0]][0] != column.offset:
+            return None
+        return inside if covered == column.length else None
+
     def kind(self, index: int) -> tuple[Any, ...]:
         spec = self.data.fields[index]
         return (spec.picture, spec.usage, spec.category, spec.size)
@@ -584,19 +602,19 @@ def _distinct_alternates(
     for dataset, spans in sorted(plan.unique.items()):
         table = tables.get(dataset)
         for span in sorted(spans):
-            index = table.field_at(Column(dataset, *span)) if table else None
-            if table is None or index is None:
+            indices = table.fields_in(Column(dataset, *span)) if table else None
+            if table is None or not indices:
                 continue
-            fresh = (
-                []
-                if (dataset, *span) in linked
-                else _fresh_values(table, index, plan.root, seed)
-            )
-            dropped = _make_distinct(table, index, fresh)
+            # a group key: the last field no link fills takes the new values
+            free = [i for i in indices if (dataset, *table.spans[i]) not in linked]
+            vary = free[-1] if free else None
+            fresh = [] if vary is None else _fresh_values(table, vary, plan.root, seed)
+            dropped = _make_distinct(table, indices, vary, fresh)
             if dropped:
+                name = " ".join(str(_field_name(table, i)) for i in indices)
                 result.notes.append(
                     f"{dataset}: {dropped} record(s) left out: "
-                    f"{_field_name(table, index)} is a unique alternate key and "
+                    f"{name} is a unique alternate key and "
                     "no other value was left for them"
                 )
 
@@ -714,23 +732,29 @@ def _fresh_values(table: Table, index: int, root: Path, seed: int) -> list[str]:
     return _unique(more.values(index))
 
 
-def _make_distinct(table: Table, index: int, fresh: list[str]) -> int:
-    """Each record of *table* a value of field *index* no other has: a
-    repeat takes the next unused value of *fresh*, or is dropped. The
-    number of records dropped."""
-    seen: set[str] = set()
+def _make_distinct(
+    table: Table, indices: list[int], vary: int | None, fresh: list[str]
+) -> int:
+    """Each record of *table* a value of the key made of fields *indices*
+    no other has: a repeat gives field *vary* the next unused value of
+    *fresh*, or is dropped (always, with no *vary*). The number of records
+    dropped."""
+    seen: set[tuple[str, ...]] = set()
     pool = iter(fresh)
     kept = []
     for row in table.data.rows:
-        value = row[index]
-        while value in seen:
-            value = next(pool, None)
+        key: tuple[str, ...] | None = tuple(row[i] for i in indices)
+        while key in seen:
+            value = next(pool, None) if vary is not None else None
             if value is None:
+                key = None
                 break
-        if value is None:
+            assert vary is not None
+            row[vary] = value
+            key = tuple(row[i] for i in indices)
+        if key is None:
             continue
-        seen.add(value)
-        row[index] = value
+        seen.add(key)
         kept.append(row)
     dropped = len(table.data.rows) - len(kept)
     table.data.rows = kept
