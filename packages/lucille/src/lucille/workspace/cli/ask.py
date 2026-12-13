@@ -580,29 +580,6 @@ def _program_question_plan(
     return []
 
 
-def _program_question_plan(
-    question: str,
-    names: list[str],
-    programs: list[str],
-    checkout: Checkout,
-    config: ProjectConfig | None,
-) -> list[list[str]]:
-    """A program's offsets or dead code, or which programs are dead."""
-    if programs and _OFFSETS.search(question):
-        return _offsets_plan(names, programs, checkout, config)
-    if programs and _DEAD.search(question):
-        # `analyze dead-code` is retired: `unused FILE --inside` names it
-        return [
-            ["unused", checkout.rel(p), "--inside", "--format", "text"]
-            for p in programs
-        ]
-    if not programs and _DEAD.search(question) and _PROGRAMS.search(question):
-        # "what programs are dead": the ones no job, transaction or entry
-        # point reaches (bug hunt 1212: it ran nothing)
-        return _metrics_plan(checkout.layout.root, "--unreachable")
-    return []
-
-
 #: Marks a planned command `lucille` runs itself, not `lucille.cobol`.
 LU = "@lu"
 
