@@ -34,8 +34,8 @@ The order `cli > mcp > (mock | workspace) > scan > cobol > (jcl | pl1 | asm | de
 that other packages reach a language only through `lucille.<lang>` and
 `lucille.<lang>.api` are import-linter contracts in `.importlinter`
 (`lint-imports`, run by the pre-commit hook, CI and
-`tests/test_import_contracts.py`). The imports that predate the contracts
-are listed in its `# baseline` blocks; they may only shrink.
+`tests/test_import_contracts.py`). All historical `# baseline` exemptions have
+been cleared, so every contract holds without exceptions.
 `tests/test_public_imports.py` checks string imports and tests.
 
 ## Keeping the bundles current

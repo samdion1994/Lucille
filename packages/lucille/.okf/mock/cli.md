@@ -74,8 +74,9 @@ lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration
   loaders, `_expand_and_parse` (pre-expanding `DFHVALUE(...)` via
   `expand_dfhvalue_source` before parsing), `_checked_lines` — expanding both
   `DFHRESP(...)` and `DFHVALUE(...)` macros — and the `_Scaffold`
-  dataclass since R5, 2026-11-24; with `_fill_cut_file`, `_main_line_or_bare`,
-  `_refuse_unusable_scaffold`), `fixtures`, `suites`, `run` (`_cmd_run`,
+  dataclass since R5, 2026-11-24; with `_fill_cut_file` (split over
+  `_plan_cut_fill`, `_apply_cut_inserts`, and `_report_fill_outcome`),
+  `_main_line_or_bare`, `_refuse_unusable_scaffold`), `fixtures`, `suites`, `run` (`_cmd_run`,
   `_cmd_run_suite`, which runs `_imply_run_flags` and `_report_checks`,
   then hands a `_SuiteRun` the rest (since R5, 2026-11-24): `stage` calls
   `_stage_real_files`, then `build`, `execute`, and `report`, which calls

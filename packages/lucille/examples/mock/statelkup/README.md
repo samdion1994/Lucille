@@ -27,5 +27,4 @@ The third row (`XX` -> `*Undefined*`) exercises `EVALUATE`'s `WHEN OTHER`
 branch -- proving the three generated cases are genuinely independent,
 not three copies of the same assertion.
 
-See [../../docs/2026-07-20-provider-parameterized-test-cases-design.md](../../../design/mock/2026-07-20-provider-parameterized-test-cases-design.md)
-for the full design.
+See [`.okf/mock/dsl.md`](../../../.okf/mock/dsl.md) for the `PROVIDER` syntax.

@@ -227,8 +227,10 @@ verb token's location first); there is no node factory (removed in R15).
 
 ## STRING and UNSTRING
 
-- Both main loops break (without consuming) on `is_statement_boundary` and the
-  H9 check instead of consuming unknown tokens. `BY` after `DELIMITED` is
+- Both main loops share `_at_clause_loop_end` (period / `END-STRING` /
+  `END-UNSTRING` / `is_statement_boundary` / H9 check without consuming unknown
+  tokens), `_parse_pointer_clause` and `_parse_overflow_clause`, delegating
+  per-verb clauses to `_parse_clause`. `BY` after `DELIMITED` is
   optional (`DELIMITED SIZE`, `DELIMITED "," OR ALL SPACE`); a delimiter is taken
   only when the next token is operand-shaped (`_next_is_delimiter`), so
   `DELIMITED INTO X` leaves INTO for its own clause. Operands and delimiters are

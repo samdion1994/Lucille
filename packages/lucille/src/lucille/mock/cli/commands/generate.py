@@ -45,97 +45,99 @@ def _reindent_snippet(snippet: str, indent_unit: str) -> str:
     return "\n".join(out_lines)
 
 
-def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) -> int:
-    """`lu mock generate --fill CUT_FILE`: insert only the missing MOCK
-    blocks CUT_FILE's own test cases need (from the same UNMOCKED_*
-    analysis `lint` runs), writing back to CUT_FILE in place. Every
-    existing directive, EXPECT, VERIFY, and comment is preserved
-    byte-for-byte -- this is a text insertion at known line numbers, not
-    a re-serialization of the parsed model (which would risk
-    reformatting hand-written directives). An existing MOCK block is
-    never edited even if its body is empty or wrong -- filling in a gap
-    is safe to automate, rewriting authored logic is not.
+def _detect_mock_indent(raw_lines: list[str]) -> str:
+    """Return the indentation used by existing ``MOCK`` directives, else 4 spaces."""
+    for raw in raw_lines:
+        stripped = raw.lstrip(" ")
+        if stripped.upper().startswith("MOCK "):
+            return raw[: len(raw) - len(stripped)]
+    return "    "
 
-    Reuses `checks.run_static_checks`'s own `check_test_case` pass (via
-    its `unmocked_reasons`, design/mock/2026-09-15-actionable-refusals-and-fill-design.md)
-    rather than re-running reachability analysis independently, so
-    `--fill` and `lint` can never disagree about what's missing."""
+
+def _find_case_perform_line(
+    raw_lines: list[str], case_line: int, end_line: int
+) -> int | None:
+    """The case's own PERFORM line: the first PERFORM in its range
+    that is *not* inside a MOCK ... END-MOCK body (a mock body is
+    verbatim COBOL and may itself PERFORM a paragraph; anchoring on
+    that would splice the new block into the middle of another
+    mock's body)."""
     from lucille.mock.dsl.parser import (
         _END_MOCK_RE,
         _MOCK_BARE_RE,
         _MOCK_QUOTED_RE,
         _PERFORM_RE,
     )
-    from lucille.mock.engine.checks import run_static_checks
 
-    if not _check_input_files("lu mock generate", cut_path):
-        return FINDINGS
+    in_mock_body = False
+    for line_no in range(max(case_line, 1), min(end_line, len(raw_lines)) + 1):
+        text = raw_lines[line_no - 1].strip()
+        if in_mock_body:
+            if _END_MOCK_RE.match(text):
+                in_mock_body = False
+            continue
+        if _MOCK_QUOTED_RE.match(text) or _MOCK_BARE_RE.match(text):
+            in_mock_body = True
+            continue
+        if _PERFORM_RE.match(text):
+            return line_no
+    return None
 
-    checked = run_static_checks(source_path, cut_path, args.copybook_path)
-    if checked.suite is None:
-        for problem in checked.problems:
-            if problem.startswith("  "):
-                print(problem)
-            else:
-                print(f"lu mock generate: {problem}")
-        return FINDINGS
 
-    suite = checked.suite
-    # Untranslated newlines: read_text() turns CRLF into LF, which made the
-    # CRLF check below dead and rewrote a CRLF .cut as LF on POSIX; the
-    # write below uses newline="" so Windows does not turn "\r\n" into
-    # "\r\r\n" (or an LF file into CRLF) either.
-    original_text = read_utf8_source(cut_path, keep_newlines=True)
-    newline = "\r\n" if "\r\n" in original_text else "\n"
-    raw_lines = original_text.splitlines()
+def _build_case_fill_blocks(
+    fixable: list[Any],
+    raw_lines: list[str],
+    case_line: int,
+    end_line: int,
+    perform_line_no: int,
+    indent: str,
+) -> tuple[list[str], list[tuple[int, str, int]]]:
+    """Build de-duplicated MOCK blocks to insert before *perform_line_no*."""
+    # One block per distinct directive, not per site: two reachable
+    # READs of the same file produce two UNMOCKED_READ reasons with
+    # the same header, and the parser rejects a duplicate MOCK.
+    seen_headers: set[str] = {
+        _header_line(raw_lines[ln - 1])
+        for ln in range(max(case_line, 1), min(end_line, len(raw_lines)) + 1)
+    }
+    new_lines: list[str] = []
+    blocks: list[tuple[int, str, int]] = []
+    for reason in fixable:
+        assert reason.suggested_fix is not None  # `fixable` was filtered on this
+        snippet = _reindent_snippet(reason.suggested_fix, indent)
+        header = snippet.splitlines()[0].strip()
+        if header in seen_headers:
+            continue
+        seen_headers.add(header)
+        block_lines = snippet.splitlines()
+        new_lines.extend(block_lines)
+        blocks.append((perform_line_no, header, len(block_lines)))
+    return new_lines, blocks
 
-    indent = "    "
-    for raw in raw_lines:
-        stripped = raw.lstrip(" ")
-        if stripped.upper().startswith("MOCK "):
-            indent = raw[: len(raw) - len(stripped)]
-            break
 
+def _plan_cut_fill(
+    suite: Any,
+    checked: Any,
+    raw_lines: list[str],
+    indent: str,
+) -> tuple[
+    dict[int, list[str]],
+    list[tuple[int, str, int]],
+    list[tuple[str, list[str]]],
+    list[str],
+    int,
+]:
+    """Plan per-line insertions, inserted block metadata, unlocated cases, and warnings."""
     case_starts = sorted({case.line for case in suite.test_cases if case.line})
-
-    def _case_end(case_line: int) -> int:
-        later = [ln for ln in case_starts if ln > case_line]
-        return (min(later) - 1) if later else len(raw_lines)
-
-    def _perform_line(case_line: int, end_line: int) -> int | None:
-        """The case's own PERFORM line: the first PERFORM in its range
-        that is *not* inside a MOCK ... END-MOCK body (a mock body is
-        verbatim COBOL and may itself PERFORM a paragraph; anchoring on
-        that would splice the new block into the middle of another
-        mock's body)."""
-        in_mock_body = False
-        for line_no in range(max(case_line, 1), end_line + 1):
-            if line_no > len(raw_lines):
-                break
-            text = raw_lines[line_no - 1].strip()
-            if in_mock_body:
-                if _END_MOCK_RE.match(text):
-                    in_mock_body = False
-                continue
-            if _MOCK_QUOTED_RE.match(text) or _MOCK_BARE_RE.match(text):
-                in_mock_body = True
-                continue
-            if _PERFORM_RE.match(text):
-                return line_no
-        return None
-
-    inserted_headers: list[tuple[int, str]] = []
     per_line_inserts: dict[int, list[str]] = {}
-    filled_cases = 0
-    added_blocks = 0
-    warnings: list[str] = []
-    # (anchor line, header, block length) per inserted block.
     inserted_blocks: list[tuple[int, str, int]] = []
     # Cases whose PERFORM line could not be found, with the headers they
     # needed: a PROVIDER-expanded case's own range (its ROW line) holds
     # no PERFORM, but the block inserted for the shared template covers
     # every row -- so such a case is only a problem when nothing did.
     unlocated: list[tuple[str, list[str]]] = []
+    warnings: list[str] = []
+    filled_cases = 0
 
     for case_index, case in enumerate(suite.test_cases):
         reasons = checked.unmocked_reasons.get(case_index, [])
@@ -145,8 +147,13 @@ def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) 
                 warnings.append(f"TESTCASE {case.name!r}: {r.code}: {r.message}")
         if not fixable:
             continue
-        end_line = _case_end(case.line) if case.line else len(raw_lines)
-        perform_line_no = _perform_line(case.line, end_line) if case.line else None
+        later = [ln for ln in case_starts if case.line and ln > case.line]
+        end_line = (min(later) - 1) if later else len(raw_lines)
+        perform_line_no = (
+            _find_case_perform_line(raw_lines, case.line, end_line)
+            if case.line
+            else None
+        )
         if perform_line_no is None:
             unlocated.append(
                 (
@@ -161,62 +168,59 @@ def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) 
                 )
             )
             continue
-        new_lines: list[str] = []
-        # One block per distinct directive, not per site: two reachable
-        # READs of the same file produce two UNMOCKED_READ reasons with
-        # the same header, and the parser rejects a duplicate MOCK.
-        seen_headers: set[str] = {
-            _header_line(raw_lines[ln - 1])
-            for ln in range(max(case.line, 1), end_line + 1)
-            if ln <= len(raw_lines)
-        }
-        for r in fixable:
-            assert r.suggested_fix is not None  # `fixable` was filtered on this
-            snippet = _reindent_snippet(r.suggested_fix, indent)
-            header = snippet.splitlines()[0].strip()
-            if header in seen_headers:
-                continue
-            seen_headers.add(header)
-            block_lines = snippet.splitlines()
-            new_lines.extend(block_lines)
-            inserted_blocks.append((perform_line_no, header, len(block_lines)))
-            added_blocks += 1
+        new_lines, blocks = _build_case_fill_blocks(
+            fixable, raw_lines, case.line, end_line, perform_line_no, indent
+        )
         if not new_lines:
             continue
         per_line_inserts.setdefault(perform_line_no, []).extend(new_lines)
+        inserted_blocks.extend(blocks)
         filled_cases += 1
 
-    if per_line_inserts:
-        result_lines: list[str] = []
-        # Report each inserted block at the line it lands on in the
-        # written file, not the pre-insertion line it was anchored to.
-        final_line_of: dict[int, int] = {}
-        for line_no, raw in enumerate(raw_lines, start=1):
-            if line_no in per_line_inserts:
-                final_line_of[line_no] = len(result_lines) + 1
-                result_lines.extend(per_line_inserts[line_no])
-            result_lines.append(raw)
-        new_text = newline.join(result_lines)
-        if original_text.endswith(("\n", "\r\n")):
-            new_text += newline
-        cut_path.write_text(new_text, encoding="utf-8", newline="")
-        offset_within_anchor: dict[int, int] = {}
-        for anchor, header, block_len in inserted_blocks:
-            start = final_line_of[anchor] + offset_within_anchor.get(anchor, 0)
-            inserted_headers.append((start, header))
-            offset_within_anchor[anchor] = (
-                offset_within_anchor.get(anchor, 0) + block_len
-            )
+    return per_line_inserts, inserted_blocks, unlocated, warnings, filled_cases
 
-    covered = {header for _, header, _ in inserted_blocks}
-    for case_name, headers in unlocated:
-        if all(header in covered for header in headers):
-            continue
-        warnings.append(
-            f"TESTCASE {case_name!r}: could not locate its PERFORM line "
-            f"to insert a fix before -- skipped"
-        )
 
+def _apply_cut_inserts(
+    cut_path: Path,
+    original_text: str,
+    raw_lines: list[str],
+    newline: str,
+    per_line_inserts: dict[int, list[str]],
+    inserted_blocks: list[tuple[int, str, int]],
+) -> list[tuple[int, str]]:
+    """Write *per_line_inserts* into *cut_path* and return ``(final_line, header)``."""
+    result_lines: list[str] = []
+    # Report each inserted block at the line it lands on in the
+    # written file, not the pre-insertion line it was anchored to.
+    final_line_of: dict[int, int] = {}
+    for line_no, raw in enumerate(raw_lines, start=1):
+        if line_no in per_line_inserts:
+            final_line_of[line_no] = len(result_lines) + 1
+            result_lines.extend(per_line_inserts[line_no])
+        result_lines.append(raw)
+    new_text = newline.join(result_lines)
+    if original_text.endswith(("\n", "\r\n")):
+        new_text += newline
+    cut_path.write_text(new_text, encoding="utf-8", newline="")
+    inserted_headers: list[tuple[int, str]] = []
+    offset_within_anchor: dict[int, int] = {}
+    for anchor, header, block_len in inserted_blocks:
+        start = final_line_of[anchor] + offset_within_anchor.get(anchor, 0)
+        inserted_headers.append((start, header))
+        offset_within_anchor[anchor] = offset_within_anchor.get(anchor, 0) + block_len
+    return inserted_headers
+
+
+def _report_fill_outcome(
+    cut_path: Path,
+    args: argparse.Namespace,
+    checked: Any,
+    inserted_headers: list[tuple[int, str]],
+    warnings: list[str],
+    filled_cases: int,
+    added_blocks: int,
+) -> int:
+    """Print fill summary, warnings, and any unfixable problems; return exit code."""
     print(
         f"lu mock generate --fill: added {added_blocks} mock block(s) "
         f"across {filled_cases} test case(s)"
@@ -251,9 +255,77 @@ def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) 
     ]
     for problem in remaining:
         print(f"lu mock generate: {problem}")
-    if remaining or warnings:
+    return FINDINGS if (remaining or warnings) else OK
+
+
+def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) -> int:
+    """`lu mock generate --fill CUT_FILE`: insert only the missing MOCK
+    blocks CUT_FILE's own test cases need (from the same UNMOCKED_*
+    analysis `lint` runs), writing back to CUT_FILE in place. Every
+    existing directive, EXPECT, VERIFY, and comment is preserved
+    byte-for-byte -- this is a text insertion at known line numbers, not
+    a re-serialization of the parsed model (which would risk
+    reformatting hand-written directives). An existing MOCK block is
+    never edited even if its body is empty or wrong -- filling in a gap
+    is safe to automate, rewriting authored logic is not.
+
+    Reuses `checks.run_static_checks`'s own `check_test_case` pass (via
+    its `unmocked_reasons`) rather than re-running reachability analysis
+    independently, so `--fill` and `lint` can never disagree about what's
+    missing."""
+    from lucille.mock.engine.checks import run_static_checks
+
+    if not _check_input_files("lu mock generate", cut_path):
         return FINDINGS
-    return OK
+
+    checked = run_static_checks(source_path, cut_path, args.copybook_path)
+    if checked.suite is None:
+        for problem in checked.problems:
+            print(
+                problem if problem.startswith("  ") else f"lu mock generate: {problem}"
+            )
+        return FINDINGS
+
+    # Untranslated newlines: read_text() turns CRLF into LF, which made the
+    # CRLF check below dead and rewrote a CRLF .cut as LF on POSIX; the
+    # write below uses newline="" so Windows does not turn "\r\n" into
+    # "\r\r\n" (or an LF file into CRLF) either.
+    original_text = read_utf8_source(cut_path, keep_newlines=True)
+    newline = "\r\n" if "\r\n" in original_text else "\n"
+    raw_lines = original_text.splitlines()
+    indent = _detect_mock_indent(raw_lines)
+
+    per_line_inserts, inserted_blocks, unlocated, warnings, filled_cases = (
+        _plan_cut_fill(checked.suite, checked, raw_lines, indent)
+    )
+    inserted_headers = (
+        _apply_cut_inserts(
+            cut_path,
+            original_text,
+            raw_lines,
+            newline,
+            per_line_inserts,
+            inserted_blocks,
+        )
+        if per_line_inserts
+        else []
+    )
+    covered = {header for _, header, _ in inserted_blocks}
+    for case_name, headers in unlocated:
+        if not all(header in covered for header in headers):
+            warnings.append(
+                f"TESTCASE {case_name!r}: could not locate its PERFORM line "
+                f"to insert a fix before -- skipped"
+            )
+    return _report_fill_outcome(
+        cut_path,
+        args,
+        checked,
+        inserted_headers,
+        warnings,
+        filled_cases,
+        len(inserted_blocks),
+    )
 
 
 def _json_fields(args: argparse.Namespace, **fields: Any) -> None:

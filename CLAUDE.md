@@ -32,9 +32,9 @@ Imports between subpackages point one way, down
 stand alone, `cobol` may read them, `scan` may read those, `mock` and `workspace` may read those
 (not each other), `mcp` and the `cli` controller sit on top. Outside its own package a language is reached
 only through `lucille.<lang>`, `lucille.<lang>.api` (plus `lucille.cobol.ast`,
-`lucille.workspace.agent`, `lucille.mock.agent`). `packages/lucille/.importlinter`
-states these contracts and `lint-imports` checks them; the imports that
-predate them are listed in its `# baseline` blocks, which may only shrink.
+`lucille.workspace.agent`, `lucille.mock.agent`). `packages/lucille/.importlinter` states these contracts and `lint-imports`
+checks them; all legacy baseline exemptions have been removed, so every
+contract holds without exceptions.
 `tests/test_public_imports.py` covers what import-linter cannot see (string
 imports, and tests importing another language's internals), and
 `tests/cobol/contracts/test_cross_language_imports.py` lists the few
@@ -83,7 +83,7 @@ packages/lucille/
   mypy-baseline.txt        known strict-mypy errors (the ratchet's baseline; empty)
   complexity-baseline.txt  functions over McCabe 12 still allowed (the complexity ratchet's baseline)
   silent-except-baseline.txt  catch-all handlers that swallow the error, still allowed (per function)
-  .importlinter            import contracts between subpackages (+ baseline)
+  .importlinter            import contracts between subpackages (all zero-baseline)
   src/lucille/<lang>/        code, one subpackage per language
   tests/<lang>/            tests per language; tests/tools/ tests the shared scripts
   .okf/<lang>/             knowledge bundles

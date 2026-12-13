@@ -80,7 +80,6 @@ src/lucille/cobol/analysis/io_logger.py::IOLogger._collect_file_io_operations 22
 src/lucille/cobol/analysis/io_logger.py::IOLogger._collect_sql_operations 13
 src/lucille/cobol/analysis/io_sequence.py::IOSequenceAnalyzer._process_statement 21
 src/lucille/cobol/analysis/io_sequence.py::IOSequenceAnalyzer._process_statement.<locals>._visit 20
-src/lucille/cobol/analysis/language_env_analyzer.py::_collect_text_fields 34
 src/lucille/cobol/analysis/lineage_graph.py::ImpactResult.to_text 13
 src/lucille/cobol/analysis/lineage_graph.py::LineageGraph._build 17
 src/lucille/cobol/analysis/lineage_graph.py::LineageGraph._join_calls 22
@@ -205,9 +204,6 @@ src/lucille/cobol/parsers/statements/sort_merge_parsers.py::MergeStatementParser
 src/lucille/cobol/parsers/statements/sort_merge_parsers.py::SortStatementParser.parse 29
 src/lucille/cobol/parsers/statements/sort_merge_parsers.py::_parse_keys 14
 src/lucille/cobol/parsers/statements/start_parser.py::StartStatementParser.parse 13
-src/lucille/cobol/parsers/statements/string_unstring_parsers.py::StringStatementParser.parse 30
-src/lucille/cobol/parsers/statements/string_unstring_parsers.py::UnstringStatementParser._parse_into_targets 14
-src/lucille/cobol/parsers/statements/string_unstring_parsers.py::UnstringStatementParser.parse 34
 src/lucille/cobol/parsers/statements/write_parser.py::WriteStatementParser.parse 21
 src/lucille/cobol/parsers/statements/xml_json_parser.py::XmlJsonStatementParser._record_clause_items 13
 src/lucille/cobol/parsers/statements/xml_json_parser.py::XmlJsonStatementParser.parse 14
@@ -240,7 +236,6 @@ src/lucille/mock/cli/commands/collect.py::_cmd_collect 18
 src/lucille/mock/cli/commands/debug.py::_cmd_debug 14
 src/lucille/mock/cli/commands/export.py::_cmd_export 13
 src/lucille/mock/cli/commands/fixtures.py::_cmd_fixtures 16
-src/lucille/mock/cli/commands/generate.py::_fill_cut_file 34
 src/lucille/mock/cli/commands/generate.py::_sibling_subprograms 15
 src/lucille/mock/cli/commands/init.py::_cmd_init 16
 src/lucille/mock/cli/commands/lint.py::_cmd_lint 14

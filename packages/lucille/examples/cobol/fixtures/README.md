@@ -1,8 +1,7 @@
 # fixtures/FIXTUREDEMO — the gen-fixtures worked example
 
 The end-to-end worked example for the `gen-fixtures` program-scoped
-test-data initiative (Phase 9 of
-[`design/cobol/plans/2026-08-02-program-data-generation-implementation.md`](../../../design/cobol/plans/2026-08-02-program-data-generation-implementation.md)):
+test-data initiative (see [`.okf/cobol/generators.md`](../../../.okf/cobol/generators.md)):
 one small program touching all four boundary categories the initiative
 supports, with every boundary resolving cleanly.
 
@@ -14,11 +13,10 @@ supports, with every boundary resolving cleanly.
 | Embedded SQL | `EXEC SQL SELECT CUST_NAME INTO :WS-CUST-NAME ... END-EXEC` | `SQL` |
 | Subprogram call | `CALL "LOGALERT" USING WS-ALERT-STATUS` | `CALL` |
 
-Unlike [`examples/custprog/`](../../../mocky-mock/examples/custprog/) in the
-sibling `mocky-mock` repo (which deliberately demonstrates a known DCLGEN
-`EXEC SQL INCLUDE` gap), every boundary here resolves with zero entries in
-`report.unresolved` / `bundle.unresolved` — this is the clean reference,
-not an edge case.
+Unlike [`examples/mock/custprog/`](../../mock/custprog/) (which deliberately
+demonstrates a known DCLGEN `EXEC SQL INCLUDE` gap), every boundary here
+resolves with zero entries in `report.unresolved` / `bundle.unresolved` — this
+is the clean reference, not an edge case.
 
 ## The golden bundle
 
@@ -29,19 +27,18 @@ generated at a fixed seed:
 from lucille.cobol.generators import ProgramFixtureGenerator
 
 bundle = ProgramFixtureGenerator().generate_with_scenarios_from_file(
-    "examples/fixtures/FIXTUREDEMO.cbl", mode="happy", seed=42,
+    "examples/cobol/fixtures/FIXTUREDEMO.cbl", mode="happy", seed=42,
 )
 bundle.to_json()  # byte-identical to FIXTUREDEMO.bundle.json, always
 ```
 
 Pinned by [`tests/cobol/regression/test_fixturedemo_golden.py`](../../../tests/cobol/regression/test_fixturedemo_golden.py).
 
-## Cross-repo golden
+## `lu mock` golden
 
-The sibling `samdion1994/mocky-mock` repo copies this exact `.cbl` and
-`.bundle.json` pair into its own `examples/cobol/fixtures/` and consumes the
-bundle JSON directly (`mockymock generate FIXTUREDEMO.cbl --fixtures
-FIXTUREDEMO.bundle.json`) to produce `FIXTUREDEMO.cut`, also checked in as
-a golden there. If you change `FIXTUREDEMO.cbl` or bump the seed here,
-re-copy both files and regenerate `.cut` over there in the same change —
-see that repo's own `examples/cobol/fixtures/README.md`.
+[`examples/mock/fixtures/`](../../mock/fixtures/) keeps a matching `.cbl` and
+`.bundle.json` pair and consumes the bundle JSON directly
+(`lu mock generate FIXTUREDEMO.cbl --fixtures FIXTUREDEMO.bundle.json`) to
+produce `FIXTUREDEMO.cut`, also checked in as a golden. If you change
+`FIXTUREDEMO.cbl` or bump the seed here, update the matching copy in
+`examples/mock/fixtures/` and regenerate `.cut` in the same change.
