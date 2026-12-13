@@ -368,3 +368,205 @@ def test_a_ctl_folder_linked_outside_is_no_control_root(tmp_path: Path) -> None:
     stream = _stream(tmp_path / "repo", {}, "**/*.jcl")
     sysin = stream.jobs["jcl/J.jcl"].steps[0].get_dd("SYSIN")
     assert sysin.inline_data is None
+
+
+def test_a_path_sysin_is_unknown_not_empty() -> None:
+    """A SYSIN read from a z/OS UNIX file holds statements that were not
+    read: IEBCOPY's SYSUT2 default is not assumed (CodeRabbit on PR 152)."""
+    from lucille.jcl.program_profiles import get_profile
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    job = parse_jcl(
+        "//J JOB (A),'J'\n//S EXEC PGM=IEBCOPY\n//SYSUT1 DD DSN=P.A,DISP=SHR\n"
+        "//SYSUT2 DD DSN=P.B,DISP=OLD\n//SYSIN DD PATH='/u/cards',PATHOPTS=ORDONLY\n"
+    )
+    step = job.steps[0]
+    assert "SYSUT2" not in utility_output_dds(step)
+    analysis = get_profile("IEBCOPY").analyze(step)
+    assert not analysis.dataset_events
+    empty = parse_jcl(
+        "//J JOB (A),'J'\n//S EXEC PGM=IEBCOPY\n//SYSUT1 DD DSN=P.A,DISP=SHR\n"
+        "//SYSUT2 DD DSN=P.B,DISP=OLD\n//SYSIN DD *\n/*\n"
+    )
+    assert "SYSUT2" in utility_output_dds(empty.steps[0])
+
+
+@pytest.mark.parametrize("disp", ["(NEW,DELETE)", "NEW"])
+def test_two_scratch_lifetimes_side_by_side_are_not_one(
+    tmp_path: Path, disp: str
+) -> None:
+    """A scratch W.X in THEN, then a DEFINE of W.X, and another scratch W.X
+    in ELSE: the DEFINE is a lasting write (CodeRabbit on PR 152); a bare
+    DISP=NEW deletes at step end too (CodeRabbit on PR 155)."""
+    stream = _stream(
+        tmp_path,
+        {
+            "A.jcl": "//A JOB (A),'A'\n//S0 EXEC PGM=IEFBR14\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//SCR1 EXEC PGM=MAKER\n"
+            f"//O DD DSN=W.X,DISP={disp},UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//DEF EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n DEFINE CLUSTER (NAME(W.X) INDEXED KEYS(8 0))\n/*\n"
+            "// ELSE\n"
+            "//SCR2 EXEC PGM=MAKER\n"
+            f"//O DD DSN=W.X,DISP={disp},UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// ENDIF\n",
+            "B.jcl": "//B JOB (A),'B'\n//S1 EXEC PGM=READER\n//I DD DSN=W.X,DISP=SHR\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("A.jcl", "B.jcl") in edges
+
+
+def test_a_cp_with_a_redirection_still_writes() -> None:
+    """``cp a "//'P.OUT'" > /u/log``: the redirection is no operand of cp
+    (CodeRabbit on PR 152)."""
+    for line in (
+        "SH cp /u/in \"//'P.OUT'\" > /u/log",
+        "SH cp /u/in //'P.OUT' 2>/u/err",
+    ):
+        uses = _uses(
+            f"//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n{line}\n/*\n"
+        )
+        assert ("write", "P.OUT", "SYSIN", "USS cp") in uses, line
+
+
+def test_a_new_in_the_other_branch_leaves_the_lifetime_open(tmp_path: Path) -> None:
+    """W.X passed in THEN (with a DEFINE) or in ELSE, deleted after ENDIF:
+    one job-internal lifetime, so the DEFINE is no lasting write
+    (CodeRabbit on PR 155)."""
+    stream = _stream(
+        tmp_path,
+        {
+            "A.jcl": "//A JOB (A),'A'\n//S0 EXEC PGM=IEFBR14\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,PASS),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//DEF EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n DEFINE NONVSAM (NAME(W.X) VOLUMES(V00001))\n/*\n"
+            "// ELSE\n"
+            "//S2 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,PASS),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// ENDIF\n"
+            "//S3 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n",
+            "B.jcl": "//B JOB (A),'B'\n//S1 EXEC PGM=READER\n//I DD DSN=W.X,DISP=SHR\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("A.jcl", "B.jcl") not in edges
+
+
+def test_a_delete_in_one_branch_leaves_the_other_open(tmp_path: Path) -> None:
+    """W.X passed before the IF, deleted in THEN, defined then deleted in
+    ELSE: one job-internal lifetime, the DEFINE no lasting write
+    (CodeRabbit on PR 155)."""
+    stream = _stream(
+        tmp_path,
+        {
+            "A.jcl": "//A JOB (A),'A'\n//S0 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,PASS),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n"
+            "// ELSE\n"
+            "//DEF EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n DEFINE NONVSAM (NAME(W.X) VOLUMES(V00001))\n/*\n"
+            "//S2 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n"
+            "// ENDIF\n",
+            "B.jcl": "//B JOB (A),'B'\n//S1 EXEC PGM=READER\n//I DD DSN=W.X,DISP=SHR\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("A.jcl", "B.jcl") not in edges
+
+
+def test_a_new_allocation_in_one_branch_leaves_the_other_open(
+    tmp_path: Path,
+) -> None:
+    """W.X passed before the IF; THEN deletes it and allocates a new one,
+    ELSE defines then deletes the first: the DEFINE stays inside A's
+    lifetime (CodeRabbit on PR 155)."""
+    stream = _stream(
+        tmp_path,
+        {
+            "A.jcl": "//A JOB (A),'A'\n//S0 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,PASS),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n"
+            "//S2 EXEC PGM=MAKER\n"
+            "//O DD DSN=W.X,DISP=(NEW,DELETE),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "// ELSE\n"
+            "//DEF EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+            "//SYSIN DD *\n DEFINE NONVSAM (NAME(W.X) VOLUMES(V00001))\n/*\n"
+            "//S3 EXEC PGM=IEFBR14\n//D DD DSN=W.X,DISP=(OLD,DELETE)\n"
+            "// ENDIF\n",
+            "B.jcl": "//B JOB (A),'B'\n//S1 EXEC PGM=READER\n//I DD DSN=W.X,DISP=SHR\n",
+        },
+    )
+    edges = {(d.producer, d.consumer) for d in stream.lineage().dependencies}
+    assert ("A.jcl", "B.jcl") not in edges
+
+
+def test_cp_redirections_are_read_as_the_shell_reads_them() -> None:
+    """``2>&1`` is no command split, ``>`` glued to an operand ends it, and
+    a quoted ``">name"`` is an operand (CodeRabbit on PR 155)."""
+
+    def uses(line: str) -> list[tuple[str, str, str, str]]:
+        return _uses(
+            f"//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n{line}\n/*\n"
+        )
+
+    # three operands: /u/dir is the target, P.OUT one of two sources
+    assert not any(
+        u[0] == "write" for u in uses("SH cp /u/in \"//'P.OUT'\" 2>&1 /u/dir")
+    )
+    glued = uses("SH cp /u/in //P.OUT>/u/log 2>/u/err")
+    assert ("write", "P.OUT", "SYSIN", "USS cp") in glued
+    quoted = uses('SH cp ">filename" "//\'P.OUT\'"')
+    assert ("write", "P.OUT", "SYSIN", "USS cp") in quoted
+    # an escaped > is part of the name; a > with no target runs nothing
+    escaped = uses("SH cp \\>filename \"//'P.OUT'\"")
+    assert ("write", "P.OUT", "SYSIN", "USS cp") in escaped
+    assert uses("SH cp /u/in \"//'P.OUT'\" >") == []
+    # >& with no descriptor takes the next word; two operators in a row
+    # and a >& with no word are no command the shell runs
+    assert uses("SH cp /u/in \"//'P.OUT'\" >& /dev/null") == [
+        ("write", "P.OUT", "SYSIN", "USS cp")
+    ]
+    assert uses("SH cp /u/in \"//'P.OUT'\" 2>&") == []
+    assert uses("SH cp /u/in > > \"//'P.OUT'\"") == []
+
+
+def test_cp_descriptors_and_dup_words_are_read_as_the_shell_reads_them() -> None:
+    """``>2>&1`` leaves ``>`` with no target, ``2>&1"x"`` is an ambiguous
+    redirect, ``>&1log`` writes file ``1log`` (CodeRabbit on PR 155)."""
+
+    def uses(line: str) -> list[tuple[str, str, str, str]]:
+        return _uses(
+            f"//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n{line}\n/*\n"
+        )
+
+    write = [("write", "P.OUT", "SYSIN", "USS cp")]
+    assert uses("SH cp /u/in \"//'P.OUT'\" >2>&1") == []
+    assert uses("SH cp /u/in \"//'P.OUT'\" > 2>&1") == []
+    assert uses('SH cp /u/in 2>&1"//P.OUT"') == []
+    assert uses("SH cp /u/in <&name \"//'P.OUT'\"") == []
+    assert uses("SH cp /u/in \"//'P.OUT'\" >&1log") == write
+    assert uses('SH cp /u/in "//\'P.OUT\'" 1>&"log"') == write
+    assert uses("SH cp /u/in \"//'P.OUT'\" 2>&1 >&2-") == write
+    # digits ending a word are no descriptor: name2 stays an operand
+    assert uses("SH cp /u/name2>/u/log \"//'P.OUT'\"") == write
+
+
+def test_cp_descriptor_words_take_escapes_and_need_closed_quotes() -> None:
+    """``2>&\\1`` duplicates as ``2>&1`` does; ``2>&"1`` with no closing
+    quote runs nothing (CodeRabbit on PR 155)."""
+
+    def uses(line: str) -> list[tuple[str, str, str, str]]:
+        return _uses(
+            f"//J JOB (A),'J'\n//S EXEC PGM=BPXBATCH\n//STDPARM DD *\n{line}\n/*\n"
+        )
+
+    write = [("write", "P.OUT", "SYSIN", "USS cp")]
+    assert uses("SH cp /u/in \"//'P.OUT'\" 2>&\\1") == write
+    assert uses('SH cp /u/in "//\'P.OUT\'" 2>&"1"') == write
+    assert uses('SH cp /u/in "//\'P.OUT\'" 2>&"1') == []

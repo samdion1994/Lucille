@@ -242,6 +242,38 @@ def _members(layout: Layout) -> list[str]:
     return [*layout.programs, *copybooks]
 
 
+#: A PROC: the member of the job it is in-stream in (None for a cataloged
+#: PROC) and its name.
+ProcKey = tuple[str | None, str]
+
+
+@dataclass(frozen=True)
+class _ProcCall:
+    """One EXEC of a PROC."""
+
+    #: The member coding it, and the PROC it is in (None in a job).
+    member: str
+    caller: ProcKey | None
+    #: The PROC name it runs.
+    label: str
+    #: The symbols it sets on the EXEC.
+    overrides: dict[str, str]
+    #: The SET values in force where it is coded.
+    sets: dict[str, str]
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """One way a run enters a PROC."""
+
+    #: The values in force around the EXEC (below the PROC's own SETs).
+    outer: dict[str, str]
+    #: Its defaults and the EXEC's overrides (above them).
+    top: dict[str, str]
+    #: What the EXEC sets.
+    overrides: dict[str, str]
+
+
 @dataclass
 class Checkout:
     """What a question can be matched against."""
@@ -258,8 +290,30 @@ class Checkout:
     read_datasets: set[str] = field(default_factory=set)
     #: JCL symbol -> the values SET statements and EXEC overrides give it.
     symbols: dict[str, set[str]] = field(default_factory=dict)
-    #: JCL symbol -> its PROC defaults: in force only where no job sets it.
+    #: JCL symbol -> its PROC defaults: in force where a job runs the PROC
+    #: without setting it.
     proc_defaults: dict[str, set[str]] = field(default_factory=dict)
+    #: PROC (its key, :data:`ProcKey`) -> its defaults, symbol -> value.
+    proc_symbols: dict[ProcKey, dict[str, str]] = field(default_factory=dict)
+    #: Each EXEC of a PROC, in the order coded.
+    proc_calls: list[_ProcCall] = field(default_factory=list)
+    #: Member -> the values its SET statements give so far, symbol -> value
+    #: (while reading; each name and EXEC keeps its own copy).
+    job_sets: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: PROC -> the values SET statements inside it give so far.
+    proc_sets: dict[ProcKey, dict[str, str]] = field(default_factory=dict)
+    #: Each dataset name holding a ``&SYM.``: the member coding it, the
+    #: PROC it is in (None outside one), the name and the SET values in
+    #: force where it is coded (a later SET does not reach it).
+    templates: list[tuple[str, ProcKey | None, str, dict[str, str]]] = field(
+        default_factory=list
+    )
+    _member: str = ""
+    _proc: ProcKey | None = None
+    _in_job: bool = False
+    _entry_cache: dict[ProcKey, list[_Entry]] | None = None
+    #: Whether some PROC had more ways in than :data:`_MAX_ENTRIES`.
+    entries_capped: bool = False
     #: Copybook member name -> its path.
     copybooks: dict[str, str] = field(default_factory=dict)
     #: Dot-joined names a program's code spells: its qualified DB2 tables
@@ -279,6 +333,7 @@ class Checkout:
                     out.dotted.update(_dotted_names(text.upper()))
                 out._declare(text)
         for path in [*layout.jcl, *layout.procs]:
+            out._member, out._proc, out._in_job = path, None, False
             for statement in _jcl_statements(_read(path)):
                 out._note_datasets(statement)
         return out
@@ -298,30 +353,188 @@ class Checkout:
         for m in _DSN.finditer(statement):
             dsn = m.group(1).upper()
             self.datasets.add(dsn)
+            if "&" in dsn:
+                in_force = dict(self._sets_here())
+                self.templates.append((self._member, self._proc, dsn, in_force))
             if reads:
                 # a GDG generation (TRANSACT.BKUP(0)) is read under its base
                 # name, as a question spells it
                 self.read_datasets.add(_GENERATION.sub("", dsn))
 
+    def _sets_here(self) -> dict[str, str]:
+        """The SET values in force where the reader is: the PROC's own
+        SETs inside a PROC, else the member's."""
+        if self._proc is not None:
+            return self.proc_sets.setdefault(self._proc, {})
+        return self.job_sets.setdefault(self._member, {})
+
     def _note_symbols(self, statement: str) -> None:
         """Note the symbol values a PROC (its defaults), a SET or an EXEC
         of a PROC (its overrides, ``//S EXEC MYPROC,HLQ=PROD``) gives."""
+        if _PEND.match(statement):
+            self._proc = None
+            return
+        if _JOB_STATEMENT.match(statement):
+            self._in_job, self._proc = True, None
+            return
         found = _SYMBOL_STATEMENT.match(statement)
-        into = self.symbols
-        if found and found.group(1).upper() == "PROC":
-            into = self.proc_defaults
-        elif found is None:
-            found = _EXEC_PROC.match(statement)
+        if found is None:
+            self._note_call(statement)
+            return
+        is_proc = found.group(1).upper() == "PROC"
+        into = self.proc_defaults if is_proc else self.symbols
+        if is_proc:
+            # a PROC with no name on its statement is known by its member's;
+            # one in a job's member (in-stream) is that member's own
+            label = (
+                statement[2:].split(None, 1)[0].upper()
+                if statement[2:3].strip()
+                else Path(self._member).stem.upper()
+            )
+            self._proc = (self._member if self._in_job else None, label)
+            self.proc_symbols.setdefault(self._proc, {})
+            self._entry_cache = None
+        # a SET inside a PROC goes with the PROC, not its member's jobs
+        target = self.proc_symbols[self._proc] if is_proc and self._proc else None
+        for name, value in _SYMBOL_VALUE.findall(found.group(2) or ""):
+            text = value.strip("'").upper()
+            into.setdefault(name.upper(), set()).add(text)
+            (self._sets_here() if target is None else target)[name.upper()] = text
+
+    def _note_call(self, statement: str) -> None:
+        """Note an EXEC of a PROC: the symbols it sets (its overrides) and
+        the SET values in force where it is coded."""
+        found = _EXEC_PROC.match(statement)
         if found is None:
             return
-        for name, value in _SYMBOL_VALUE.findall(found.group(2)):
+        sets: dict[str, str] = {}
+        for name, value in _SYMBOL_VALUE.findall(found.group(2) or ""):
             if name.upper() not in _EXEC_KEYWORDS:
-                into.setdefault(name.upper(), set()).add(value.strip("'").upper())
+                text = value.strip("'").upper()
+                self.symbols.setdefault(name.upper(), set()).add(text)
+                sets[name.upper()] = text
+        self._entry_cache = None
+        self.proc_calls.append(
+            _ProcCall(
+                self._member,
+                self._proc,
+                found.group(1).upper(),
+                sets,
+                dict(self._sets_here()),
+            )
+        )
+
+    def _resolve(self, origin: str, label: str) -> ProcKey:
+        """The PROC an EXEC of *label* runs in a job of member *origin*:
+        that job's in-stream one first, else the cataloged one."""
+        own = (origin, label)
+        return own if own in self.proc_symbols else (None, label)
+
+    def _entries(self) -> dict[ProcKey, list[_Entry]]:
+        """PROC -> each distinct way a run enters it, walked down from the
+        jobs' EXECs: a PROC run from a PROC takes the values in force at
+        that EXEC (its caller's, the calling PROC's SETs, defaults and
+        overrides) and resolves in-stream PROCs in the job it started in.
+        Each (job, PROC, values) is walked once, so a PROC called from
+        many places costs one pass per distinct context, and a cycle ends;
+        a PROC no job runs walks its own EXECs at its defaults;
+        past :data:`_MAX_ENTRIES` for one PROC the rest are left out
+        (``entries_capped``). Computed once."""
+        if self._entry_cache is not None:
+            return self._entry_cache
+        by_caller: dict[ProcKey | None, list[_ProcCall]] = {}
+        for call in self.proc_calls:
+            by_caller.setdefault(call.caller, []).append(call)
+        found: dict[ProcKey, list[_Entry]] = {}
+        walked: set[tuple[object, ...]] = set()
+        work: list[tuple[str, ProcKey, dict[str, str], dict[str, str]]] = []
+
+        def enter(origin: str, call: _ProcCall, outer: dict[str, str]) -> None:
+            proc = self._resolve(origin, call.label)
+            top = {**self.proc_symbols.get(proc, {}), **call.overrides}
+            key = (origin, proc, *(frozenset(m.items()) for m in (outer, top)))
+            if key in walked:
+                return
+            entries = found.setdefault(proc, [])
+            if len(entries) >= _MAX_ENTRIES:
+                self.entries_capped = True
+                return
+            walked.add(key)
+            entry = _Entry(outer, top, call.overrides)
+            if entry not in entries:
+                entries.append(entry)
+            work.append((origin, proc, outer, top))
+
+        for call in by_caller.get(None, []):
+            enter(call.member, call, call.sets)
+        # a PROC no job here runs still runs its EXECs, at its defaults
+        unreached = [p for p in self.proc_symbols if p in by_caller]
+        while work or unreached:
+            if not work:
+                proc = unreached.pop(0)
+                if proc not in found:
+                    defaults = self.proc_symbols[proc]
+                    work.append((proc[0] or "", proc, {}, defaults))
+                continue
+            origin, proc, outer, top = work.pop()
+            for call in by_caller.get(proc, []):
+                enter(origin, call, {**outer, **call.sets, **top})
+        self._entry_cache = found
+        return found
+
+    def bindings(
+        self, proc: ProcKey | None, in_force: Mapping[str, str]
+    ) -> list[dict[str, str]]:
+        """The symbol values one run may use together for a name coded
+        with SET values *in_force*: outside a PROC, those; in PROC *proc*,
+        one map per way a run enters it (:meth:`_entries`: the caller's
+        values, a calling PROC's SETs included, the PROC's SETs before
+        the name, its defaults, the EXEC's overrides). A job at
+        ``HLQ=PROD,ENV=LIVE`` and one at the defaults are two maps, never
+        mixed, and no job's values reach another's names."""
+        if proc is None:
+            return [dict(in_force)]
+        entries = self._entries().get(proc) or [
+            _Entry({}, self.proc_symbols.get(proc, {}), {})
+        ]
+        found: list[dict[str, str]] = []
+        for entry in entries:
+            one = {**entry.outer, **in_force, **entry.top}
+            if one not in found:
+                found.append(one)
+        return found
+
+    def dataset_names(self) -> set[str]:
+        """Every dataset name the members code, a ``&SYM.`` in one replaced
+        from the values a run of its job or PROC gives (:meth:`bindings`);
+        a symbol nothing gives a value stays as written."""
+        names = {d.split("(")[0] for d in self.datasets if "&" not in d}
+        for _member, proc, dsn, in_force in self.templates:
+            names |= _expansions(dsn.split("(")[0], self.bindings(proc, in_force))
+        return names
+
+    def _default_in_force(self, symbol: str) -> bool:
+        """Whether a PROC default of *symbol* may be what a run uses: some
+        EXEC of a PROC giving it leaves it unset, or no EXEC of that PROC
+        (or of a PROC with no name) was seen."""
+        for proc, defaults in self.proc_symbols.items():
+            if symbol not in defaults:
+                continue
+            entries = self._entries().get(proc)
+            if not entries or any(symbol not in e.overrides for e in entries):
+                return True
+        return False
 
     def symbol_values(self) -> dict[str, set[str]]:
         """Symbol -> the values a dataset name may take: those jobs give it
-        (SET, EXEC overrides), else its PROC defaults."""
-        return {**self.proc_defaults, **self.symbols}
+        (SET, EXEC overrides), and its PROC defaults where a job may run
+        the PROC without setting it (one job overriding ``HLQ`` and another
+        leaving it at ``TEST`` give both)."""
+        values = {name: set(found) for name, found in self.symbols.items()}
+        for name, defaults in self.proc_defaults.items():
+            if name not in values or self._default_in_force(name):
+                values.setdefault(name, set()).update(defaults)
+        return values
 
     def _declare(self, text: str) -> None:
         """Note the data item that code line *text* declares, if any."""
@@ -782,8 +995,7 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
             found += _one_ending(word, tables if "_" in word else qualified)
     if not found and not names and _DATA_VERB.search(question):
         # job and CSD datasets only: a bare SQL table name stays ambiguous
-        values = checkout.symbol_values()
-        jobs = {_resolved(d.split("(")[0], values) for d in checkout.datasets}
+        jobs = checkout.dataset_names()
         found += _qualifier_datasets(question, jobs | checkout.csd_datasets())
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
@@ -794,11 +1006,15 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
 _VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
 
 
+_PEND = re.compile(r"^//\S*\s+PEND\b", re.I)
+_JOB_STATEMENT = re.compile(r"^//\S+\s+JOB\b", re.I)
+#: The most distinct ways into one PROC that `lu ask` follows.
+_MAX_ENTRIES = 256
 #: A PROC or SET statement: its operands give symbols their values.
-_SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(PROC|SET)\s+(.*)$", re.I | re.S)
+_SYMBOL_STATEMENT = re.compile(r"^//\S*\s+(PROC|SET)(?:\s+(.*))?$", re.I | re.S)
 #: An EXEC of a PROC: its ``SYM=value`` operands override the defaults.
 _EXEC_PROC = re.compile(
-    r"^//\S*\s+(EXEC)\s+(?!PGM=)(?:PROC=)?[A-Z@#$][A-Z0-9@#$]*\s*,(.*)$",
+    r"^//\S*\s+EXEC\s+(?!PGM=)(?:PROC=)?([A-Z@#$][A-Z0-9@#$]*)\s*(?:,(.*))?$",
     re.I | re.S,
 )
 #: EXEC keywords (``COND.S1=`` too, the dot keeps ``S1`` out): no symbols.
@@ -823,6 +1039,33 @@ def _resolved(name: str, symbols: dict[str, set[str]]) -> str:
         return next(iter(found)) if len(found) == 1 else match.group(0)
 
     return _SYMBOL_USE.sub(value, name)
+
+
+def _expansions(name: str, bindings: list[dict[str, str]]) -> set[str]:
+    """Each name *name* may stand for: its ``&SYM.`` replaced from each of
+    *bindings* (:meth:`Checkout.bindings`: the values one run uses
+    together), so ``&HLQ..&ENV..X`` gives the names runs use, not every
+    mix. A value may be empty (``SUFFIX=''``); a symbol a map has no value
+    for stays as written. A value that does not make a literal name (``*``,
+    ``%``, a quote) gives no name: ``dataset-users`` would read it as a
+    pattern and answer for other datasets."""
+    if not _SYMBOL_USE.search(name):
+        return {name}
+    out = set()
+    for one in bindings or [{}]:
+
+        def value(match: re.Match[str], one: dict[str, str] = one) -> str:
+            symbol = match.group(1).upper()
+            return one[symbol] if symbol in one else match.group(0)
+
+        expanded = _SYMBOL_USE.sub(value, name)
+        if _LITERAL_NAME.fullmatch(expanded):
+            out.add(expanded)
+    return out
+
+
+#: What a dataset name, or one still holding a ``&SYM.``, may hold.
+_LITERAL_NAME = re.compile(r"[A-Z0-9$#@&.-]+", re.IGNORECASE)
 
 
 #: A word that may be one qualifier of a dataset name: in capitals, 4 to 8.

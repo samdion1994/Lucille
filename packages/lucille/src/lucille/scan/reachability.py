@@ -95,8 +95,8 @@ def reached_file_ids(con: sqlite3.Connection) -> set[int]:
 
 def _walked_edges(con: sqlite3.Connection) -> None:
     """``temp._lu_edges(src, dst)``, indexed by ``src``: the connections a
-    call tree walks, and an edge between every two program files of one
-    name (each copy of a reached program's name may be the one loaded, so
+    call tree walks, and edges joining the program files of one name
+    through one of them (each copy of a reached program's name may be the one loaded, so
     its own calls are walked too)."""
     walked = ", ".join("?" for _ in _WALKED)
     con.execute("DROP TABLE IF EXISTS temp._lu_edges")
@@ -106,12 +106,17 @@ def _walked_edges(con: sqlite3.Connection) -> None:
         f" WHERE type IN ({walked}) AND target_file_id IS NOT NULL",
         _WALKED,
     )
+    # each copy linked both ways to one copy of its name (the lowest id):
+    # every copy is reached from any other, with edges linear in the copies
     con.execute(
         "INSERT INTO temp._lu_edges"
         " WITH programs(id, name) AS ("
-        "  SELECT id, UPPER(name) FROM files WHERE kind IN ('program', 'exec'))"
-        " SELECT f.id, g.id FROM programs f JOIN programs g"
-        " ON g.name = f.name AND g.id != f.id"
+        "  SELECT id, UPPER(name) FROM files WHERE kind IN ('program', 'exec')),"
+        " firsts(id, name) AS (SELECT MIN(id), name FROM programs GROUP BY name)"
+        " SELECT p.id, f.id FROM programs p JOIN firsts f"
+        " ON f.name = p.name AND f.id != p.id"
+        " UNION ALL SELECT f.id, p.id FROM programs p JOIN firsts f"
+        " ON f.name = p.name AND f.id != p.id"
     )
     con.execute("CREATE INDEX temp._lu_edges_src ON _lu_edges(src)")
 

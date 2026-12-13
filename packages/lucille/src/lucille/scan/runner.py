@@ -341,7 +341,10 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 25: 2026-12-12 bug hunt: control cards in library members, IEHPROGM /
 #: TSO / ADRDSSU / FTP / USS command datasets, INTRDR member submissions,
 #: steps an IF never runs.
-EXTRACT_VERSION = 25
+#: 26: PRs 152/155 reviews: PL/I labelled END in a skipped PROC, %ACTIVATE
+#: under an uncertain branch, cp/BPXBATCH redirections, IEBCOPY with
+#: unknown SYSIN.
+EXTRACT_VERSION = 26
 
 
 def _members_tag() -> str:
@@ -523,6 +526,11 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     except Exception as exc:  # one bad file must not stop a scan
         record.parse_status = FAILED
         record.error = f"{type(exc).__name__}: {exc}"[:1000]
+        if isinstance(exc, OSError):
+            # a read that failed (a file locked, gone or unreadable now) may
+            # work next time: no hash, so an incremental scan reads it again
+            # rather than keeping this failure while its bytes stay the same
+            record.sha256 = ""
     return record
 
 

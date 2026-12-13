@@ -132,19 +132,18 @@ _DB2_PUNCHDDN = re.compile(r"\bPUNCHDDN\s*(?:\(\s*)?([A-Z@#$][A-Z0-9@#$]{0,7})",
 
 
 def _sysin_known(step: Any) -> bool:
-    """False when *step*'s SYSIN names a member whose text was not found:
-    its statements are unknown, not absent."""
+    """False when a part of *step*'s SYSIN has no text: a member whose text
+    was not found, or a PATH file: its statements are unknown, not absent."""
     from .program_profiles.base import _concatenation
 
     dd = step.get_dd("SYSIN")
     if dd is None or getattr(dd, "is_dummy", False):
         return True
     # in-stream (DD *) parts are known, empty or not; a member is known once
-    # its text is attached, even an empty member ("" is not None)
+    # its text is attached, even an empty member ("" is not None). A part
+    # with no text, a PATH file or an unread member, is unknown
     return all(
-        getattr(part, "is_dummy", False)
-        or not getattr(part, "dataset_name", None)
-        or part.inline_data is not None
+        getattr(part, "is_dummy", False) or part.inline_data is not None
         for part in _concatenation(step, "SYSIN")
     )
 

@@ -546,3 +546,19 @@ CodeRabbit round 3 on PR 142 (2026-12-10): The 3270 preview draws at most 24x80x
 2026-12-13 (PR 152 review, third round): `lu ask`: `Checkout.proc_defaults` keeps PROC defaults apart from SET and EXEC overrides (`//S EXEC MYPROC,HLQ=PROD`); `symbol_values()` takes a PROC default only where no job sets the symbol. `lu docs FOLDER --db X` no longer moves the folder's old database.
 
 2026-12-13 (PR 152 review, fourth round): `lu docs FOLDER` refuses a default output that resolves outside the folder (a linked `.lucille/docs`); an explicit `--out` is followed. The ask hook keeps a dataset whose qualifier word is in the question (`_QUALIFIER_WORD`).
+
+2026-12-13 (PR 152 review, fifth round): With the default output, `lu docs` also refuses when a page, the root pages or the `programs`/`jobs` folders under it are links leading out (`leading_out`).
+
+2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `lu ask`: a PROC default counts where some EXEC of that PROC leaves the symbol unset (`default_procs`, `proc_calls`), so one job at HLQ=TEST and one at HLQ=PROD give both names (`_expansions`, up to 16). `lu docs FOLDER` refuses a default database that is a link out of the folder.
+
+- 2026-12-13 (PR 155 review): `lu ask` expands &SYM. names per run (Checkout.bindings: PROC defaults plus one EXEC's overrides), never mixing two runs; an empty value counts as known.
+
+- 2026-12-13 (PR 155 review, architecture items): `lu ask` plans no dataset name a symbol value turns into a pattern (`HLQ=*`), as dataset-users would match other datasets.
+
+- 2026-12-13 (PR 155, second review): `lu ask` expands a &SYM. dataset only with its own scope: a job member's SET values, or for a PROC (an unnamed one known by its member) each EXEC of it with the caller's SETs (Checkout.dataset_names / bindings(member, proc)).
+
+- 2026-12-13 (PR 155, third review): `lu ask`: `//P PROC` with no operands is a PROC; SETs inside a PROC go with the PROC (below its defaults and EXEC overrides).
+
+- 2026-12-13 (PR 155, fourth review): `lu ask`: a &SYM. name takes the SET values in force where it is coded (a later SET does not reach it); a PROC run from a PROC takes the caller's SETs at that EXEC; in-stream PROCs are keyed by (member, name) and an EXEC runs its own member's first, else the cataloged one.
+
+- 2026-12-13 (PR 155, fifth review): `lu ask`: ways into each PROC (`Checkout._entries`) are walked down once from the jobs' EXECs, each distinct (job, PROC, values) once, capped at 256 per PROC (`entries_capped`); a nested EXEC resolves in-stream PROCs in the job it started in; a PROC no job runs walks its EXECs at its defaults.

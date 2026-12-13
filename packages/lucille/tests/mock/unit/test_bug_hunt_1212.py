@@ -500,3 +500,28 @@ def test_avg_resolves_its_column_through_the_tables_and_aliases_read() -> None:
     # A1 here is an alias of B1: a decimal average
     out = db.execute_sql("SELECT AVG(A1.V) INTO :X FROM B1 A1", {}).outputs
     assert out["X"] == "1.5"
+
+
+def test_dli_siblings_tied_in_ebcdic_order_are_stored_as_compared() -> None:
+    """X'C1' and ``A`` tie in EBCDIC; insertion breaks the tie on the raw
+    bytes as a qualification does, so ``A`` is stored first (CodeRabbit on
+    PR 152)."""
+    tail = b" " * 31 + b"555-0199    000000000\n"
+    ebcdic = "A9999Z".encode("cp037")  # sorts with the text key A9999Z
+    database = _database(b"ACCOUNT " + ebcdic + tail + b"ACCOUNT A9999Z" + tail)
+    keys = [database.key_of(root) for root in database.roots]
+    assert keys.index(b"A9999Z") < keys.index(ebcdic)
+
+
+def test_avg_keeps_apart_tables_of_one_name_in_two_schemas() -> None:
+    """S1.T(V SMALLINT) and S2.T(V DECIMAL): loading S2.T does not make
+    S1.T's average a decimal one (CodeRabbit on PR 152)."""
+    db = Db2SqliteEngine()
+    db.load_ddl(
+        "CREATE TABLE S1.T (V SMALLINT);\nCREATE TABLE S2.T (V DECIMAL(9,2));\n"
+    )
+    db.seed_rows("S1.T", [{"V": 1}, {"V": 2}])
+    db.seed_rows("S2.T", [{"V": "1.00"}, {"V": "2.00"}])
+    assert db.execute_sql("SELECT AVG(V) INTO :X FROM S1.T", {}).outputs == {"X": "1"}
+    assert db.execute_sql("SELECT AVG(T.V) INTO :X FROM S1.T", {}).outputs == {"X": "1"}
+    assert db.execute_sql("SELECT AVG(V) INTO :X FROM S2.T", {}).outputs["X"] == "1.5"
