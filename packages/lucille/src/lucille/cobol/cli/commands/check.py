@@ -396,9 +396,15 @@ def _kind_of(
     layout: Layout, path: str, old_names: dict[str, set[str]] | None
 ) -> str | None:
     """:meth:`Layout.kind_of`, and ``program`` for a deleted suffix-less
-    member whose baseline text names a PROGRAM-ID (*old_names*)."""
+    member whose baseline text names a PROGRAM-ID (*old_names*), wherever
+    it was (a copybook or procedure folder too)."""
     kind = layout.kind_of(path)
-    if kind is None and (old_names or {}).get(path):
+    if (
+        kind != "program"
+        and not Path(path).suffix
+        and (old_names or {}).get(path)
+        and not os.path.exists(path)
+    ):
         return "program"
     return kind
 
@@ -592,8 +598,9 @@ def run_check(
             p
             for p in [*changed, *deleted]
             if layout.kind_of(p) == "program"
-            # a deleted suffix-less member: its baseline text says (PROGRAM-ID)
-            or (p in deleted and not Path(p).suffix and layout.kind_of(p) is None)
+            # a deleted suffix-less member, in any folder: its baseline text
+            # says (PROGRAM-ID)
+            or (p in deleted and not Path(p).suffix)
         ]
         old = read_tree_files(
             baseline_ref,

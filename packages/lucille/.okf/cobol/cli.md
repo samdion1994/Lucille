@@ -1404,3 +1404,5 @@ CodeRabbit on PR 140, third review (2026-12-09): Lint marks copybook discovery a
 CodeRabbit on PR 154 (2026-12-13): the codebase graph (`commands/codebase._walk_program_files`) also takes a suffix-less file that `sniff_member` calls a program, as `lu check` and lineage do. `Layout.kind_of` calls a suffix-less file the layout found as a program a program anywhere, not only in a copybook folder, so `lu check edits` (and the edit hook) check it and its callers.
 
 CodeRabbit round 2 on PR 154 (2026-12-13): `check edits` treats a deleted suffix-less member as a program when its baseline text names a PROGRAM-ID (`_kind_of` with *old_names*), so its callers are checked.
+
+CodeRabbit round 3 on PR 154 (2026-12-13): a deleted suffix-less member whose baseline text names a PROGRAM-ID is a program wherever it was (a copybook or procedure folder too), so `check edits` checks its callers (`test_deleting_a_suffix_less_program_in_a_copybook_folder_checks_callers`).

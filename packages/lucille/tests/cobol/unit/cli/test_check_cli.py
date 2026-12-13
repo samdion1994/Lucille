@@ -257,6 +257,25 @@ def test_renamed_program_breaks_the_job(
 
 
 @needs_git
+def test_deleting_a_suffix_less_program_in_a_copybook_folder_checks_callers(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # CodeRabbit on PR 154: a deleted cpy/T1 was taken as a copybook, so the
+    # program calling it was never checked
+    (repo / "cpy" / "T1").write_text(SUBPGM.replace("SUBPGM", "T1"))
+    (repo / "src" / "CALLT1.cbl").write_text(
+        PROG1.replace("PROG1", "CALLT1").replace("'SUBPGM'", "'T1'")
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "t1")
+    (repo / "cpy" / "T1").unlink()
+    _exit_code("check", "--format", "json")
+    data = json.loads(capsys.readouterr().out)
+    checked = {p["file"] for p in data["checked"]["programs"]}
+    assert "src/CALLT1.cbl" in checked
+
+
+@needs_git
 def test_new_select_needs_a_dd(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = repo / "src" / "PROG2.cbl"
     path.write_text(PROG2.replace("ASSIGN TO CUSTIN", "ASSIGN TO CUSTIN2"))
