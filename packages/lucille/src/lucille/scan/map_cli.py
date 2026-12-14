@@ -194,6 +194,20 @@ def _auxiliary_up_to_date(
     return auxiliary_stamps(root) == recorded
 
 
+def _same_extractor(detail_json: str | None) -> bool:
+    """Whether the scan recorded in *detail_json* ran this extractor
+    (``extract_version``; a scan from before it was recorded did not)."""
+    from lucille.scan.runner import EXTRACT_VERSION
+
+    try:
+        detail = json.loads(detail_json or "{}")
+    except ValueError:
+        return False
+    return isinstance(detail, dict) and detail.get("extract_version") == (
+        EXTRACT_VERSION
+    )
+
+
 def _up_to_date(path: Path, root: Path) -> bool:
     """Whether the database at *path* already describes *root* as it is:
     written by this lucille, with the same files, test suites, mock artifacts
@@ -218,6 +232,9 @@ def _up_to_date(path: Path, root: Path) -> bool:
         finally:
             con.close()
         if last is None or last[0] != __version__:
+            return False
+        if not _same_extractor(last[1]):
+            # schema and version match, but another extractor wrote it
             return False
         if relations_failed(last[1]):
             # its dataflow relations were not stored: scan again to retry

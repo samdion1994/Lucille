@@ -178,6 +178,7 @@ def test_first_incremental_run_without_a_database(repo: Path, tmp_path: Path) ->
             "rebuild",
             {
                 "deleted": 0,
+                "extract_version": runner.EXTRACT_VERSION,
                 "extracted": len(REPO),
                 "fallback": "no database",
                 "requested": "incremental",

@@ -272,15 +272,21 @@ def _using_outputs(step: Any, prefix: str) -> set[str]:
 _TOOL_FROM = re.compile(r"\bFROM\s*\(([^)]*)\)", re.I)
 
 
+#: A continuation hyphen: a blank (or a closing parenthesis) before it and
+#: a blank or the end after it; what follows it on the line is a remark.
+_TOOL_CONTINUED = re.compile(r"(?:^|(?<=[\s)]))-(?=\s|$)")
+
+
 def _tool_statements(text: str) -> list[str]:
-    """ICETOOL operator statements of *text*, a line ending in ``-``
-    continued on the next."""
+    """ICETOOL operator statements of *text*, a line whose operands end in
+    ``-`` continued on the next (a remark after the hyphen is dropped)."""
     statements: list[str] = []
     current = ""
     for line in text.splitlines():
         body = line.rstrip()
-        if body.endswith("-"):
-            current += " " + body[:-1]
+        hyphen = _TOOL_CONTINUED.search(body)
+        if hyphen is not None:
+            current += " " + body[: hyphen.start()]
             continue
         current += " " + body
         if current.strip():
@@ -307,7 +313,9 @@ def utility_output_sources(step: Any) -> dict[str, list[str]]:
     ``FROM(dd)`` into its ``TO(dd)``, ``LIST``, ``DISCARD``, ``WRITE`` and
     ``USING`` ``OUTFIL`` DDs, not into another operator's. A DD an operator
     with no ``FROM`` also writes is left out (its sources are unknown), as
-    is every DD of another utility: those take all of the step's inputs."""
+    is every DD of another utility: those take all of the step's inputs.
+    Operators run in order: one reading a DD an earlier operator wrote is
+    fed by that operator's inputs as well."""
     from .program_profiles.base import _concatenated_inline_data
 
     program = (getattr(step, "program", None) or "").strip().upper()
@@ -322,9 +330,15 @@ def utility_output_sources(step: Any) -> dict[str, list[str]]:
             for match in _TOOL_FROM.finditer(statement)
             for n in _DDNAME.findall(match.group(1))
         }
+        # an operator reading what an earlier one wrote in this step reads
+        # that one's inputs too (COPY FROM(A) TO(T), then FROM(T) TO(B))
+        fed = set(froms)
+        for dd in froms:
+            fed |= sources.get(dd, set())
+        blind = not froms or bool(froms & unknown)
         for out in _statement_outputs(step, statement):
-            if froms:
-                sources.setdefault(out, set()).update(froms)
-            else:
+            if blind:
                 unknown.add(out)
+            else:
+                sources.setdefault(out, set()).update(fed)
     return {out: sorted(dds) for out, dds in sources.items() if out not in unknown}
