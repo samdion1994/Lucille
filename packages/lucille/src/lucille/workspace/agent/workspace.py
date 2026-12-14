@@ -180,12 +180,18 @@ def _stat_stamp(path: str) -> Stamp:
 
 def _stamp(path: str) -> Stamp:
     """A file's ``(content digest, size)`` (the stamp the COBOL facts cache
-    keeps, so a part kept here is valid there), a directory's ``(mtime_ns,
-    size)``, None for a missing path."""
+    keeps, so a part kept here is valid there), a directory's listing stamp
+    (a digest of the names in it, hidden ones included, and how many), None
+    for a missing path. A directory is stamped by its names, not its mtime:
+    a file replaced under its own name (an editor's or ``sed -i``'s atomic
+    save) moves the mtime of its folder, and every program whose parse
+    stamped that folder as a copybook folder would be read again."""
     try:
         info = os.stat(path)
     except OSError:
         return None
+    if stat_module.S_ISDIR(info.st_mode):
+        return facts_stamp(path, hidden=True)
     if not stat_module.S_ISREG(info.st_mode):
         return (info.st_mtime_ns, info.st_size)
     return facts_stamp(path)
@@ -308,6 +314,21 @@ def _describe_error(
     return _cite_expanded_lines(str(error), source_map, display)
 
 
+def _bundled_members(source_map: dict[int, tuple[str, int]] | None) -> list[str]:
+    """The COPY members `source_map` expanded from a bundled stand-in."""
+    if not source_map:
+        return []
+    from lucille.cobol.api import SYSTEM_COPYBOOK_DIR
+
+    folder = os.path.normcase(str(SYSTEM_COPYBOOK_DIR.resolve())) + os.sep
+    members = {origin[0] for origin in source_map.values()}
+    return sorted(
+        member
+        for member in members
+        if os.path.normcase(os.path.abspath(member)).startswith(folder)
+    )
+
+
 def _member_diagnostics(
     result: Any, source_map: dict[int, tuple[str, int]] | None, program: str
 ) -> dict[str, list[int]]:
@@ -375,8 +396,8 @@ class ParsedProgram:
     source_map: dict[int, tuple[str, int]] | None
     column_offset: Callable[[str, int], int | None]
     caveats: list[Caveat]
-    #: (mtime_ns, size) of every file this parse read, and of every copybook
-    #: directory, for invalidation.
+    #: Stamp (``_stamp``) of every file this parse read, and of every copybook
+    #: directory (its listing), for invalidation.
     stamps: dict[str, Stamp]
     _display: Callable[[str], str] = field(repr=False, default=str)
     #: Analyzer reports already computed for this parse, by (analyzer, unit).
@@ -1024,7 +1045,8 @@ class Workspace:
         is not kept. A symlink re-pointed in place is seen once its
         directory changes."""
         key = (directory, frozenset(suffixes))
-        stamp = _stamp(directory)
+        # its mtime, not its names: the settle check below reads stamp[0]
+        stamp = _stat_stamp(directory)
         held = self._listing.get(key)
         if (
             held is not None
@@ -1125,9 +1147,10 @@ class Workspace:
         return bool(self.config.proc_path) or bool(self.job_members())
 
     def tree_stamps(self) -> dict[str, Stamp]:
-        """The stamp of every directory under the root: a file added to or
-        removed from one changes its mtime, so an index built over the root
-        notices a new program without re-reading every file."""
+        """The stamp of every directory under the root: a file added to,
+        removed from or renamed in one changes its stamp, so an index built
+        over the root notices a new program without re-reading every file
+        (an index stamps each file it read for its content)."""
         stamps = {str(self.root): _stamp(str(self.root))}
         for directory, _names in self._walk():
             stamps[directory] = _stamp(directory)
@@ -1299,6 +1322,36 @@ class Workspace:
                 )
             return parse_cobol(text, filename=filename, **parse_kwargs)
 
+    def _refused_dirs_caveat(
+        self, source_map: dict[int, tuple[str, int]] | None, caveats: list[Caveat]
+    ) -> None:
+        """Name the refused copybook directories when a COPY went unresolved,
+        or was expanded from one of Lucille's bundled stand-ins (the real
+        member may sit in a refused directory, and the stand-in is not it)."""
+        if not self.refused_copybook_dirs:
+            return
+        unresolved = any(c.kind == "unresolved-copybook" for c in caveats)
+        stand_ins = _bundled_members(source_map)
+        if not unresolved and not stand_ins:
+            return
+        refused = "; ".join(
+            f"{entry} ({reason})" for entry, reason in self.refused_copybook_dirs
+        )
+        detail = "copybook directories refused, and not searched: " + refused
+        if stand_ins:
+            detail += "; expanded from Lucille's bundled stand-ins: " + ", ".join(
+                Path(member).name for member in stand_ins
+            )
+        caveats.append(
+            Caveat(
+                "unresolved-copybook",
+                detail,
+                "a member kept there is not expanded, or a bundled stand-in "
+                "is read in its place; name a directory holding only copybooks "
+                "instead",
+            )
+        )
+
     def _collect_parse_caveats(
         self,
         result: Any,
@@ -1317,21 +1370,7 @@ class Workspace:
                         "and undeclared names are unreliable",
                     )
                 )
-        if self.refused_copybook_dirs and any(
-            c.kind == "unresolved-copybook" for c in caveats
-        ):
-            caveats.append(
-                Caveat(
-                    "unresolved-copybook",
-                    "copybook directories refused, and not searched: "
-                    + "; ".join(
-                        f"{entry} ({reason})"
-                        for entry, reason in self.refused_copybook_dirs
-                    ),
-                    "a member kept there is not expanded; name a directory "
-                    "holding only copybooks instead",
-                )
-            )
+        self._refused_dirs_caveat(source_map, caveats)
         degraded_names: dict[str, str] = {}
         for member, member_lines in sorted(
             _member_diagnostics(result, source_map, filename).items()
@@ -1450,7 +1489,7 @@ class Workspace:
         files.update(getattr(result, "expansion_copybooks", None) or [])
         # A member that was missing, or one that would now shadow the one
         # used, is a new directory entry: no file the parse read changes,
-        # but its directory's mtime does. ``COPY X OF LIB`` searches one
+        # but its directory's listing does. ``COPY X OF LIB`` searches one
         # level down, so library subdirectories are stamped too.
         files.update(self._copybook_directories())
         return ParsedProgram(

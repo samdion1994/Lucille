@@ -290,10 +290,10 @@ class ScanFacts:
         rows = self.con.execute(
             "SELECT upper(target_name) FROM connections WHERE type = "
             "'depends_on_dataset' AND source_kind = 'cics_file' AND "
-            "upper(source_name) = ?1 UNION SELECT upper(source_name) FROM "
+            "upper(source_name) = ? UNION SELECT upper(source_name) FROM "
             "connections WHERE type = 'depends_on_dataset' AND source_kind = "
-            "'cics_file' AND upper(target_name) = ?1",
-            (name,),
+            "'cics_file' AND upper(target_name) = ?",
+            (name, name),
         ).fetchall()
         return sorted({r[0] for r in rows} - {name})
 

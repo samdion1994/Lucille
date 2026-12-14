@@ -553,3 +553,97 @@ def test_postgres_metadata_and_helpers() -> None:
     assert "seq = DEFAULT" in raw_ins.log[-1][0]
     upsert_file_results(con_ins, "d2", "ns", "b.cbl", "{}", b"y")
     assert "seq = DEFAULT" not in raw_ins.log[-1][0]
+
+
+def test_redact_db_url_masks_query_passwords_and_keeps_host_lists() -> None:
+    assert (
+        core_db.redact_db_url("postgresql://u@host/db?sslmode=require&password=pw1")
+        == "postgresql://u@host/db?sslmode=require&password=***"
+    )
+    assert (
+        core_db.redact_db_url("postgresql://u:pw@host/db?sslpassword=k#frag")
+        == "postgresql://u:***@host/db?sslpassword=***#frag"
+    )
+    # a libpq host list has no single port: kept as written, password masked
+    assert (
+        core_db.redact_db_url("postgresql://u:pw@host1:5432,host2:5432/db")
+        == "postgresql://u:***@host1:5432,host2:5432/db"
+    )
+
+
+def test_split_db_password_moves_the_secret_out_of_the_url() -> None:
+    assert core_db.split_db_password("postgresql://u:p%40ss@h:5432/db") == (
+        "postgresql://u@h:5432/db",
+        "p@ss",
+    )
+    assert core_db.split_db_password("postgresql://u@h/db?password=x&sslmode=on") == (
+        "postgresql://u@h/db?sslmode=on",
+        "x",
+    )
+    assert core_db.split_db_password("postgresql://h/db") == ("postgresql://h/db", None)
+
+
+class _Raw:
+    def __init__(self) -> None:
+        self.autocommit = True
+        self.sql: list[str] = []
+
+    def cursor(self) -> Any:
+        raw = self
+
+        class _Cur:
+            description = None
+            rowcount = -1
+
+            def execute(self, sql: str, *_a: Any) -> None:
+                raw.sql.append(sql)
+
+        return _Cur()
+
+    def commit(self) -> None:
+        self.sql.append("<commit>")
+
+    def close(self) -> None:
+        pass
+
+
+def test_open_postgres_scrubs_the_password_from_the_driver_error() -> None:
+    secret = "pa%zzword"
+
+    class _Psycopg:
+        @staticmethod
+        def connect(dsn: str, **_kw: Any) -> Any:
+            raise ValueError(f'invalid percent-encoded token: "{secret}"')
+
+    with pytest.raises(core_db.DatabaseError) as caught:
+        core_db.open_postgres(_Psycopg, f"postgresql://u:{secret}@h/db")
+    assert secret not in str(caught.value)
+    assert "u:***@h/db" in str(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+
+
+def test_open_postgres_bounds_lock_waits() -> None:
+    raw = _Raw()
+
+    class _Psycopg:
+        @staticmethod
+        def connect(dsn: str, **_kw: Any) -> Any:
+            return raw
+
+    core_db.open_postgres(_Psycopg, "postgresql://h/db", readonly=True, timeout=2.5)
+    assert raw.sql[0] == "SET lock_timeout = 2500"
+    assert "READ ONLY" in raw.sql[1]
+
+
+def test_read_snapshot_wraps_postgres_reads_in_one_transaction() -> None:
+    raw = _Raw()
+    con = core_db.PostgresConnection(raw)
+    with core_db.read_snapshot(con):
+        con.execute("SELECT 1")
+    assert raw.sql[0].startswith("BEGIN ISOLATION LEVEL REPEATABLE READ")
+    assert raw.sql[-1] == "COMMIT"
+    plain = sqlite3.connect(":memory:")
+    with core_db.read_snapshot(plain):
+        plain.execute("SELECT 1")
+    plain.close()

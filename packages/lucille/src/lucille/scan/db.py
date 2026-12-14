@@ -16,12 +16,12 @@ from typing import Any
 from lucille.core.db import (
     DB_ERRORS,
     POSTGRES_INSTALL_HINT,
-    DatabaseError,
     DbConnection,
     PostgresConnection,
     PostgresUnavailableError,
     has_table,
     is_postgres_url,
+    open_postgres,
     redact_db_url,
 )
 
@@ -44,24 +44,7 @@ def _import_psycopg() -> Any:
 def _connect_postgres(
     dsn: str, *, readonly: bool = False, timeout: float = 30.0
 ) -> PostgresConnection:
-    psycopg = _import_psycopg()
-    clean = dsn.strip()
-    try:
-        raw = psycopg.connect(
-            clean,
-            autocommit=readonly,
-            connect_timeout=max(1, int(timeout)),
-        )
-    except Exception as exc:
-        raise DatabaseError(f"cannot connect to {redact_db_url(clean)}: {exc}") from exc
-    con = PostgresConnection(raw)
-    if readonly:
-        try:
-            con.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
-        except DatabaseError:
-            con.close()
-            raise
-    return con
+    return open_postgres(_import_psycopg(), dsn, readonly=readonly, timeout=timeout)
 
 
 def connect(

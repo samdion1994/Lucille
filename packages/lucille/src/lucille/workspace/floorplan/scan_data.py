@@ -443,15 +443,22 @@ def _entry_points(con: scan_api.DbConnection) -> list[EntryPoint]:
     return list(entries.values())
 
 
-def map_scan_db(out: Path) -> Path:
+def map_scan_db(out: Path) -> Path | str:
     """The scan database the map in *out* was built from: its own
-    ``.cache/scan.db``, else the checkout's database beside the map folder,
+    ``.cache/scan.db``, else the PostgreSQL database the checkout configures
+    (``LUCILLE_DB_URL`` or ``[scan] db``, which a default ``lu floorplan
+    build`` scans into), else the checkout's database beside the map folder,
     ``.lucille/lucille-connections.db`` (``lu floorplan build`` reads that
     one, up to date, when ``lu scan`` wrote it, instead of keeping a second
     database)."""
     own = out / ".cache" / "scan.db"
     if own.is_file():
         return own
+    beside_map = Path(os.path.abspath(out)).parent
+    checkout_root = beside_map.parent if beside_map.name == workdir.DIR else beside_map
+    configured = scan_api.configured_db(checkout_root)
+    if configured is not None and scan_api.is_postgres_url(configured):
+        return configured
     # the map folder's parent as written, links not followed: a linked
     # .lucille must not pick a database outside the checkout
     written = Path(os.path.abspath(out)).parent

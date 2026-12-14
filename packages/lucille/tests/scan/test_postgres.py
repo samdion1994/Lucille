@@ -148,6 +148,17 @@ class _FakePgCursor:
             self._conn.read_only = True
             self._set_canned([])
             return
+        if upper.startswith("SET LOCK_TIMEOUT"):
+            self._conn.lock_timeout = stripped.split("=", 1)[1].strip()
+            self._set_canned([])
+            return
+        if upper.startswith("BEGIN ISOLATION LEVEL REPEATABLE READ") or upper in (
+            "COMMIT",
+        ):
+            # a read snapshot: SQLite reads one file already
+            self._conn.snapshots.append(upper.split()[0])
+            self._set_canned([])
+            return
         if upper == "SELECT CURRENT_SCHEMA()":
             self._set_canned([(self._conn.current_schema,)], ("current_schema",))
             return
@@ -323,6 +334,8 @@ class _FakePgConn:
         self.server = server
         self.autocommit = autocommit
         self.read_only = False
+        self.lock_timeout = ""
+        self.snapshots: list[str] = []
         self.current_schema = "public"
         self.executed: list[str] = []
         self.moved_objects: list[tuple[str, str, str]] = []

@@ -925,11 +925,15 @@ def _scan_db_pin(root: str) -> tuple[Path | str, list[str]] | None:
     from lucille.core.db import configured_db, is_postgres_url
 
     read_only = os.environ.get("LUCILLE_READ_ONLY") == "1"
+    top = Path(root).resolve()
     configured = configured_db(root)
     if configured is not None and is_postgres_url(configured):
-        pin = ["--db", configured] if read_only else []
+        # named (so read as it is) when read-only or scanned from elsewhere:
+        # an unnamed database is brought up to date from its recorded root
+        scanned = _scan_db_root(configured)
+        foreign = scanned is not None and not scanned.is_relative_to(top)
+        pin = ["--db", configured] if read_only or foreign else []
         return configured, pin
-    top = Path(root).resolve()
     db = workdir.default_db(root, migrate=not read_only)
     name = db.relative_to(root).as_posix()
     if db.is_symlink() or not db.is_file():
@@ -945,7 +949,7 @@ def _scan_db_pin(root: str) -> tuple[Path | str, list[str]] | None:
 
 
 def _scan_db_root(db: Path | str) -> Path | None:
-    from lucille.core.db import DB_ERRORS
+    from lucille.core.db import DB_ERRORS, redact_db_url
 
     try:
         con = _open_scan_ro(db)
@@ -954,7 +958,9 @@ def _scan_db_root(db: Path | str) -> Path | None:
         finally:
             con.close()
     except DB_ERRORS:
-        logger.debug("cannot read the scan database %s", db, exc_info=True)
+        logger.debug(
+            "cannot read the scan database %s", redact_db_url(db), exc_info=True
+        )
         return None
 
 
@@ -968,7 +974,7 @@ def _scan_db_names(db: Path | str) -> tuple[set[str], set[str], Path | None] | N
     """The CICS transactions, the non-COBOL programs and members (by every
     name they answer to) and the folder of the last scan of database *db*;
     None when it cannot be read."""
-    from lucille.core.db import DB_ERRORS, table_columns
+    from lucille.core.db import DB_ERRORS, redact_db_url, table_columns
 
     try:
         con = _open_scan_ro(db)
@@ -1000,7 +1006,9 @@ def _scan_db_names(db: Path | str) -> tuple[set[str], set[str], Path | None] | N
         finally:
             con.close()
     except DB_ERRORS:
-        logger.debug("cannot read the scan database %s", db, exc_info=True)
+        logger.debug(
+            "cannot read the scan database %s", redact_db_url(db), exc_info=True
+        )
         return None
     return transactions, programs, row
 
@@ -1240,6 +1248,10 @@ _SHOWN = {
 def shown(argv: Sequence[str]) -> str:
     """*argv* (a lucille.cobol subcommand line, after any leading
     ``--config FILE`` / ``--no-config``) as the user would type it."""
+    from lucille.core.db import redact_db_url
+
+    # a database URL's password is never shown (the command keeps it)
+    argv = [redact_db_url(a) for a in argv]
     if argv[:1] == [LU]:
         return "lu " + shlex.join(argv[1:])
     lead = 2 if argv[:1] == ["--config"] else 1 if argv[:1] == ["--no-config"] else 0

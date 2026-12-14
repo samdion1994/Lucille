@@ -1833,7 +1833,12 @@ All in the `dsl/generator/` package; `ProgramContext` now also carries `looped`,
   (`_at_end_handling` / `_read_exhaustion_lines`); without one (lint),
   `MOVE "10"` into the file's FILE STATUS field or else `UT-MOCK-STATUS`,
   plus the clause's replicable statements. `directive_snippet` takes the
-  program's `file_status_fields` (lint's gate passes them). This is also
+  program's `file_status_fields` (lint's gate passes them). A sequential
+  `READ` (not a random keyed one: `read_form` `KEY...` is left out, its
+  miss is "23") with no `AT END`, no `INVALID KEY`, and no `key_name`, but with a
+  `FILE STATUS` field, also emits `MOVE "10" TO <status>` so loops driven
+  through `FILE STATUS` (such as `USE REAL CALL` subprograms) terminate
+  cleanly instead of overflowing tables. This is also
   what ends a SORT OUTPUT PROCEDURE's `RETURN ... AT END` loop (#262): the
   bundle never lays out RELEASE / RETURN, so they always take the
   placeholder path, and `_warn_on_key_mismatch` no longer calls that a

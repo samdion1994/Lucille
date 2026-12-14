@@ -51,13 +51,14 @@ from lucille.core.db import (
     POSTGRES_INSTALL_HINT,
     DatabaseError,
     DbConnection,
-    PostgresConnection,
     PostgresUnavailableError,
     exec_script,
     is_postgres_url,
-    redact_db_url,
+    open_postgres,
     upsert_file_results,
 )
+
+from ._suffixes import head_names_program_id, head_starts_program
 
 #: Bumped when the entry layout changes.
 CACHE_FORMAT = 1
@@ -95,21 +96,11 @@ def _connect_db(target: Path | str, *, readonly: bool = False) -> DbConnection:
             import psycopg
         except ImportError as exc:
             raise PostgresUnavailableError(POSTGRES_INSTALL_HINT) from exc
-        clean = str(target).strip()
-        try:
-            raw = psycopg.connect(
-                clean,
-                autocommit=readonly,
-                connect_timeout=max(1, int(_DB_TIMEOUT)),
-            )
-        except Exception as exc:
-            raise DatabaseError(
-                f"cannot connect to {redact_db_url(clean)}: {exc}"
-            ) from exc
-        con = PostgresConnection(raw)
-        if readonly:
-            con.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
-        return con
+        # lock waits bounded too: a cache lookup stuck behind a writer is a
+        # DatabaseError, so a miss, within _DB_TIMEOUT
+        return open_postgres(
+            psycopg, str(target), readonly=readonly, timeout=_DB_TIMEOUT
+        )
     path = Path(target)
     if readonly:
         return sqlite3.connect(
@@ -132,34 +123,140 @@ _GENERATED_ENTRY = re.compile(
     r"lucille-connections\.db(?:-journal|-wal|-shm|\.[^.]+\.tmp)?", re.IGNORECASE
 )
 
-#: Listing stamps by ``(directory, its mtime_ns)``: the names in a directory
-#: change only with its mtime, so a validation pass over thousands of
-#: programs sharing one copybook folder lists it once, not once a program.
-_LISTINGS: dict[tuple[str, int], Stamp] = {}
+#: The facts cache's own temporaries: never counted, even where hidden
+#: entries are (:func:`stamp` with *hidden*).
+_OWN_TEMPORARY = re.compile(r"\.lucille-.*\.tmp")
+
+#: Listing stamps by ``(directory, its mtime_ns, hidden)``: the names in a
+#: directory change only with its mtime, so a validation pass over thousands
+#: of programs sharing one copybook folder lists it once, not once a program.
+_LISTINGS: dict[tuple[str, int, bool], Stamp] = {}
 
 
-def _listing_stamp(path: str, mtime_ns: int | None = None) -> Stamp:
-    """A directory's stamp: a digest of the names in it that could be a
-    COPY member (hidden entries and :data:`_GENERATED_ENTRY` left out),
-    and how many there are. A member added, removed or renamed changes it;
-    a database written beside the members does not."""
-    if mtime_ns is not None and (path, mtime_ns) in _LISTINGS:
-        return _LISTINGS[(path, mtime_ns)]
+def _counted(name: str, hidden: bool) -> bool:
+    """Whether the entry *name* is part of a directory's listing stamp."""
+    if _GENERATED_ENTRY.fullmatch(name):
+        return False
+    if name.startswith("."):
+        return hidden and not _OWN_TEMPORARY.fullmatch(name)
+    return True
+
+
+#: Every regular file's role is part of a listing stamp: a ``.cbl`` /
+#: ``.cob`` / ``.cobol`` file with a PROGRAM-ID is a program and never a
+#: COPY member (``path_resolver.is_program_source``), and
+#: ``lucille.workspace`` takes a member with no suffix, or with any
+#: configured program extension (``.cpy`` included), for a program when it
+#: names one. So a copybook replaced by a program under the same name (or
+#: the other way round) changes the stamp.
+_PROGRAM_ID_BYTES = re.compile(rb"\bPROGRAM-ID\b", re.IGNORECASE)
+#: Each role by ``(path, mtime_ns, size, inode)``.
+_ROLES: dict[tuple[str, int, int, int], str] = {}
+_ROLES_LOCK = threading.Lock()
+#: Opening never follows a link (a link's role is its target, recorded as
+#: text) and never waits on a FIFO swapped in after the listing.
+_SNIFF_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+
+
+def _role(path: str) -> str:
+    """What the regular file *path* is to discovery and COPY resolution:
+    ``"r"`` with a raw PROGRAM-ID in its first 64 KiB (the workspace's
+    sniff), ``"p"`` and ``"i"`` for the resolver's two program tests
+    (a PROGRAM-ID in code, an ``IDENTIFICATION DIVISION`` header), ``"-"`` for
+    neither, ``"?"`` when it cannot be read as a regular file; read once
+    per ``(mtime, size, inode)``."""
     try:
-        names = sorted(
-            entry.name
+        fd = os.open(path, _SNIFF_FLAGS)
+    except OSError:
+        return "?"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return "?"
+        key = (path, info.st_mtime_ns, info.st_size, info.st_ino)
+        with _ROLES_LOCK:
+            found = _ROLES.get(key)
+        if found is not None:
+            return found
+        head = os.read(fd, 65536)
+    except OSError:
+        return "?"
+    finally:
+        os.close(fd)
+    role = "r" if _PROGRAM_ID_BYTES.search(head) else ""
+    if head_names_program_id(head):
+        role += "p"  # what ``path_resolver.is_program_source`` skips
+    if head_starts_program(head):
+        role += "i"  # what ``path_resolver._is_program_source`` skips
+    role = role or "-"
+    with _ROLES_LOCK:
+        if len(_ROLES) > 200_000:
+            _ROLES.clear()
+        _ROLES[key] = role
+    return role
+
+
+def _target_identity(path: str) -> bytes:
+    """Who a symbolic link's target is, from its metadata alone (never
+    opened: it may lie outside the workspace): ``(inode, mtime_ns, size)``,
+    so a target replaced under its name (which may turn a skipped program
+    into a COPY member) changes the stamp."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return b"\0dangling"
+    return f"\0@{info.st_ino}:{info.st_mtime_ns}:{info.st_size}".encode("ascii")
+
+
+def _entry_key(entry: os.DirEntry[str]) -> bytes:
+    """One entry of a listing stamp: its name (as the file system's bytes,
+    so a name that is not UTF-8 counts too), its kind (``/`` a directory,
+    ``s`` neither a directory nor a regular file), where a symbolic link
+    points and its target's identity (:func:`_target_identity`; the target
+    is never opened), and the role (:func:`_role`) of a regular file."""
+    key = os.fsencode(entry.name)
+    if entry.is_symlink():
+        key += b"\0->" + os.fsencode(os.readlink(entry.path))
+        return key + _target_identity(entry.path)
+    if entry.is_dir(follow_symlinks=False):
+        return key + b"\0/"
+    if not entry.is_file(follow_symlinks=False):
+        return key + b"\0s"
+    return key + b"\0" + _role(entry.path).encode("ascii")
+
+
+def _listing_stamp(
+    path: str, mtime_ns: int | None = None, *, hidden: bool = False
+) -> Stamp:
+    """A directory's stamp: a digest of the names in it that could be a
+    COPY member (hidden entries, unless *hidden*, and
+    :data:`_GENERATED_ENTRY` left out), each with its kind, link target and
+    program role (:func:`_entry_key`), and how many there are. It changes
+    when a member is added, removed, renamed, re-pointed, or replaced under
+    its name by something of another kind or role (a copybook by a
+    program); it holds when a database is written beside the members or a
+    file is replaced by one of the same kind and role (an editor's or
+    ``sed -i``'s atomic save of an edited program), which moves the
+    directory's mtime alone: that file's own stamp says whether its content
+    changed. A file edited in place (same inode) is read again only once
+    the directory's mtime moves, so its new role may go unseen here, as an
+    mtime stamp would miss it too."""
+    if mtime_ns is not None and (path, mtime_ns, hidden) in _LISTINGS:
+        return _LISTINGS[(path, mtime_ns, hidden)]
+    try:
+        keys = sorted(
+            _entry_key(entry)
             for entry in os.scandir(path)
-            if not entry.name.startswith(".")
-            and not _GENERATED_ENTRY.fullmatch(entry.name)
+            if _counted(entry.name, hidden)
         )
     except OSError:
         return None
-    digest = hashlib.sha256("\0".join(names).encode("utf-8")).digest()
-    result: Stamp = (int.from_bytes(digest[:7], "big"), len(names))
+    digest = hashlib.sha256(b"\0\0".join(keys)).digest()
+    result: Stamp = (int.from_bytes(digest[:7], "big"), len(keys))
     if mtime_ns is not None:
         if len(_LISTINGS) > 4096:
             _LISTINGS.clear()
-        _LISTINGS[(path, mtime_ns)] = result
+        _LISTINGS[(path, mtime_ns, hidden)] = result
     return result
 
 
@@ -194,9 +291,11 @@ def _content_stamp(path: str, info: os.stat_result) -> Stamp:
     return (found, info.st_size)
 
 
-def stamp(path: str) -> Stamp:
+def stamp(path: str, *, hidden: bool = False) -> Stamp:
     """``(content digest, size)`` of the file *path*, or None when it does
-    not exist; for a directory, :func:`_listing_stamp`. A file is stamped by
+    not exist; for a directory, :func:`_listing_stamp` (counting hidden
+    entries too with *hidden*: a hidden ``.X.cbl`` is a program to
+    ``lucille.workspace``, never a COPY member). A file is stamped by
     its content, so one whose mtime alone moved (``git checkout``,
     ``stash``, ``touch``) keeps what was stored for it; its digest is read
     once per mtime."""
@@ -205,7 +304,7 @@ def stamp(path: str) -> Stamp:
     except OSError:
         return None
     if stat.S_ISDIR(info.st_mode):
-        return _listing_stamp(path, info.st_mtime_ns)
+        return _listing_stamp(path, info.st_mtime_ns, hidden=hidden)
     if not stat.S_ISREG(info.st_mode):
         # a FIFO or device is never read (opening a FIFO blocks until a
         # writer comes); its stamp is new each time, so nothing stored holds

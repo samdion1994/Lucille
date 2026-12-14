@@ -298,7 +298,7 @@ arguments, so a worker signature cannot drift from its call site):
 *directory* may be a SQLite database or PostgreSQL URL instead of a folder (`is_database`: a
 `.db` path or `postgresql://` / `postgres://` URL): the entries are then rows of its `file_results` table
 (`RESULTS_TABLE`: digest, namespace, path, stamps, and the JSON value
-zlib-compressed), read through a read-only connection (`_connect_db`, wrapping `psycopg` in `PostgresConnection` for PostgreSQL) and written via `lucille.core.db.upsert_file_results` (`INSERT OR REPLACE` on SQLite, `ON CONFLICT (digest) DO UPDATE` on PostgreSQL). `lu scan` creates that table in the scan database and
+zlib-compressed), read through a read-only connection (`_connect_db`, through `lucille.core.db.open_postgres` for PostgreSQL) and written via `lucille.core.db.upsert_file_results` (`INSERT OR REPLACE` on SQLite, `ON CONFLICT (digest) DO UPDATE` on PostgreSQL). `lu scan` creates that table in the scan database and A PostgreSQL cache connection goes through `lucille.core.db.open_postgres` (`_connect_db` imports `psycopg` itself, allowed in `tests/cobol/contracts/test_local_imports.py` as the optional extra): connection and lock waits are both bounded by `_DB_TIMEOUT` (`SET lock_timeout`), so a lookup stuck behind a writer is a miss, not a hang.
 fills it (`lucille.scan.results`), and the commands' `--cache-dir` defaults
 to that database when the current folder has one (`cli/_common.py`
 `_cache_dir`, also honoring `LUCILLE_DB_URL` / `[scan] db`), so a question after a scan parses nothing. `scan_files` reads
@@ -485,6 +485,27 @@ A facts-cache directory stamp leaves out only the scan's default database (`_GEN
 Second 2026-12-09 install/CLI bug hunt: a file's facts-cache stamp is `(content digest, size)` (blake2b, read once per
 mtime per process), not `(mtime_ns, size)`: a `touch` or `git checkout` keeps every stored
 result. Directories keep their listing stamp. `stamp_holds` compares a stored stamp.
+
+A listing stamp also records each entry's kind (`/` a folder, `s` neither
+a folder nor a regular file), where each symbolic link points and its target's `(inode, mtime_ns, size)`
+(`_target_identity`; the target is never opened), and the role of every regular file (`.cpy` too: a
+configured program extension may be one): a raw PROGRAM-ID (the workspace's
+sniff, which a configured program extension uses too) and the resolver's
+`_suffixes.head_names_program_id` and `head_starts_program` (IDENTIFICATION
+DIVISION in the first 4 KiB) tests (`_entry_key`, `_role`; `_facts_cache`
+is layer 0 and cannot import `path_resolver`), read with `O_NOFOLLOW |
+O_NONBLOCK` once per `(mtime, size, inode)`. Names are the file system's
+bytes (`os.fsencode`). A link re-pointed, a FIFO or file turned into a
+folder or regular file, or a copybook replaced by a program under the same
+name changes it; a program replaced by an edited program does not. A file
+edited in place may change role unseen until the folder's mtime moves, as
+before. `stamp(path, hidden=True)` counts
+hidden entries too (not the cache's `.lucille-*.tmp`): `lucille.workspace`
+stamps every directory that way, because a hidden `.X.cbl` is a program
+there. 2026-12-13: the workspace stamped directories by `(mtime_ns, size)`
+until then, so a program replaced under its own name (`sed -i`, an editor's
+atomic save) in a folder that also holds copybooks made every program's
+change-scope facts stale (h5000: 272 s re-scan, now 47 s; in place 45 s).
 
 CodeRabbit on PR 142 (2026-12-09): `_facts_cache.stamp` never opens a path that is no regular file or directory (a FIFO would block); such a path gets a fresh stamp each time, so no stored stamp holds.
 

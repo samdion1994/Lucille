@@ -14,9 +14,10 @@ import os
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, overload
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote
 
 from lucille.core import workdir
 from lucille.core.config import ConfigError, find_config, read_config
@@ -35,6 +36,7 @@ __all__ = [
     "PostgresCursor",
     "PostgresUnavailableError",
     "configured_db",
+    "db_url_secrets",
     "dialect_of",
     "exec_script",
     "get_schema_version",
@@ -45,7 +47,11 @@ __all__ = [
     "list_relations",
     "list_tables",
     "quote_ident",
+    "open_postgres",
+    "read_snapshot",
     "redact_db_url",
+    "scrub_secrets",
+    "split_db_password",
     "resolve_db",
     "set_schema_version",
     "split_sql_statements",
@@ -111,21 +117,165 @@ def is_postgres_url(target: str | Path | None) -> bool:
     return lower.startswith(_PG_PREFIXES)
 
 
+#: URL query parameters that carry a secret (libpq connection parameters).
+_SECRET_PARAMS = frozenset({"password", "sslpassword"})
+
+
+def _split_authority(rest: str) -> tuple[str, str]:
+    """The authority of a URL after ``scheme://`` and what follows it. The
+    authority ends at the first ``/``, ``?`` or ``#``; a libpq host list
+    (``h1:5432,h2:5432``) stays whole."""
+    end = len(rest)
+    for mark in "/?#":
+        found = rest.find(mark)
+        if found != -1:
+            end = min(end, found)
+    return rest[:end], rest[end:]
+
+
+def _redact_query(tail: str) -> str:
+    path, sep, query = tail.partition("?")
+    if not sep:
+        return tail
+    query, hash_sep, fragment = query.partition("#")
+    items = []
+    for item in query.split("&"):
+        key, eq, _value = item.partition("=")
+        if eq and unquote(key).strip().lower() in _SECRET_PARAMS:
+            item = f"{key}=***"
+        items.append(item)
+    return f"{path}?{'&'.join(items)}{hash_sep}{fragment}"
+
+
 def redact_db_url(target: str | Path) -> str:
-    """Return *target* as a display string with any PostgreSQL password masked."""
+    """Return *target* as a display string with any PostgreSQL password
+    masked: the userinfo's and a ``password`` / ``sslpassword`` query
+    parameter's. Hosts are not parsed, so a libpq host list
+    (``h1:5432,h2:5432``) and IPv6 hosts are kept as written."""
     if not is_postgres_url(target):
         return str(target)
     raw = str(target).strip()
-    parts = urlsplit(raw)
-    if parts.password is None:
-        return raw
-    user = parts.username or ""
-    host = parts.hostname or ""
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
-    port = f":{parts.port}" if parts.port is not None else ""
-    netloc = f"{user}:***@{host}{port}"
-    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    scheme, _, rest = raw.partition("://")
+    authority, tail = _split_authority(rest)
+    if "@" in authority:
+        userinfo, host = authority.rsplit("@", 1)
+        if ":" in userinfo:
+            authority = f"{userinfo.split(':', 1)[0]}:***@{host}"
+    return f"{scheme}://{authority}{_redact_query(tail)}"
+
+
+def split_db_password(target: str) -> tuple[str, str | None]:
+    """*target* (a PostgreSQL URL) without its password, and the password
+    (percent-decoded; None when it has none). libpq reads the password from
+    ``PGPASSWORD`` when the URL has none, so a command line or a file can
+    name the database without the secret."""
+    if not is_postgres_url(target):
+        return target, None
+    raw = target.strip()
+    scheme, _, rest = raw.partition("://")
+    authority, tail = _split_authority(rest)
+    password: str | None = None
+    if "@" in authority:
+        userinfo, host = authority.rsplit("@", 1)
+        if ":" in userinfo:
+            user, secret = userinfo.split(":", 1)
+            password = unquote(secret)
+            authority = f"{user}@{host}" if user else host
+    path, sep, query = tail.partition("?")
+    if sep:
+        query, hash_sep, fragment = query.partition("#")
+        kept = []
+        for item in query.split("&"):
+            key, eq, value = item.partition("=")
+            if eq and unquote(key).strip().lower() == "password":
+                password = unquote(value)
+                continue
+            kept.append(item)
+        tail = path + (f"?{'&'.join(kept)}" if kept else "") + hash_sep + fragment
+    return f"{scheme}://{authority}{tail}", password
+
+
+def db_url_secrets(target: str | Path) -> list[str]:
+    """The secret parts of a PostgreSQL URL (its password, as written and
+    percent-decoded, and the raw userinfo), longest first: what must not
+    appear in a message about it."""
+    if not is_postgres_url(target):
+        return []
+    raw = str(target).strip()
+    _, _, rest = raw.partition("://")
+    authority, tail = _split_authority(rest)
+    found: set[str] = set()
+    if "@" in authority:
+        userinfo = authority.rsplit("@", 1)[0]
+        if ":" in userinfo:
+            found.add(userinfo)
+            found.add(userinfo.split(":", 1)[1])
+    query = tail.partition("?")[2].partition("#")[0]
+    for item in query.split("&"):
+        key, eq, value = item.partition("=")
+        if eq and unquote(key).strip().lower() in _SECRET_PARAMS:
+            found.add(item)
+            found.add(value)
+    for value in list(found):
+        found.add(unquote(value))
+    return sorted((v for v in found if v), key=len, reverse=True)
+
+
+def scrub_secrets(text: str, target: str | Path) -> str:
+    """*text* (a driver's error message about *target*) with *target*'s
+    secrets masked."""
+    for secret in db_url_secrets(target):
+        text = text.replace(secret, "***")
+    return text
+
+
+def open_postgres(
+    psycopg: Any, dsn: str, *, readonly: bool = False, timeout: float = 30.0
+) -> PostgresConnection:
+    """Connect with the *psycopg* module the caller imported (``lucille.core``
+    imports no optional dependency). Connection setup and lock waits are both
+    bounded by *timeout*, as SQLite's busy timeout bounds a reader's wait. A
+    failure is a :class:`DatabaseError` whose message names the URL with its
+    password masked and the driver's reason with the URL's secrets masked; the
+    driver's exception is not chained, since libpq quotes a malformed URL's
+    parts (the password among them) in its text."""
+    clean = dsn.strip()
+    try:
+        raw = psycopg.connect(
+            clean, autocommit=readonly, connect_timeout=max(1, int(timeout))
+        )
+    except Exception as exc:
+        reason = scrub_secrets(str(exc).strip(), clean) or type(exc).__name__
+        raise DatabaseError(
+            f"cannot connect to {redact_db_url(clean)}: {reason}"
+        ) from None
+    con = PostgresConnection(raw)
+    try:
+        con.execute(f"SET lock_timeout = {max(1, int(timeout * 1000))}")
+        if readonly:
+            con.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        else:
+            con.commit()
+    except DatabaseError:
+        con.close()
+        raise
+    return con
+
+
+@contextmanager
+def read_snapshot(con: DbConnection) -> Iterator[None]:
+    """Run the reads inside one snapshot: a PostgreSQL read-only connection
+    (autocommit) reads every table of one scan, never ``files`` from one
+    and ``connections`` from the next. A SQLite reader already reads one
+    file, which a scan replaces whole, so nothing is done there."""
+    if getattr(con, "dialect", SQLITE) != POSTGRES or con.in_transaction:
+        yield
+        return
+    con.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    try:
+        yield
+    finally:
+        con.execute("COMMIT")
 
 
 def configured_db(root: str | Path = ".") -> str | None:

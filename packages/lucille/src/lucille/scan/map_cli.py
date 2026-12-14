@@ -28,6 +28,7 @@ from lucille.core.db import (
     get_schema_version,
     has_table,
     is_postgres_url,
+    read_snapshot,
     redact_db_url,
     resolve_db,
 )
@@ -335,7 +336,9 @@ def _open(db: str | None, repo: str) -> ScanGraph | str:
                     " jobs and CSD transactions are found (scan again)",
                     file=sys.stderr,
                 )
-            return load_graph(con)
+            # one scan's files and connections, not a mix of two
+            with read_snapshot(con):
+                return load_graph(con)
         finally:
             con.close()
     except DB_ERRORS as exc:

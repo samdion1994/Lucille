@@ -78,7 +78,8 @@ after it, in step 6.
 2. **Never edit the program under test.** A wrong-looking result is a
    finding to report, with the expected and the actual value.
 3. **Every assertion says where its value came from.** Put a label comment
-   directly above each group of EXPECT/VERIFY lines:
+   directly above each group of EXPECT/VERIFY lines (or inline on the same
+   line, e.g. `EXPECT WS-NET TO BE 1140.00 *> INTENT: BR-004 ...`):
    - `*> INTENT: BR-004 orders over 1000.00 get 5% off (ORDRPROC.cbl:212)`
      when the value follows from a business rule, a spec, or the developer.
    - `*> CHARACTERIZATION: <why>` when the value is what the program did on
@@ -209,11 +210,30 @@ the program, move that case, assertion unchanged, into
 workflow, "Where a confirmed program bug lives"): the main suite has to be
 green for mutation testing in step 7, and the red suite is the finding.
 
-### 6. Whole program
+### 6. Whole program and closing coverage gaps
 
 The end-to-end pass from the `lucille-mock` skill: PERFORM the entry
-paragraph with every boundary mocked; assert end state and total call
-counts.
+paragraph (or `UT-ORIGINAL-ENTRY` when statements precede the first
+paragraph) with every boundary mocked; assert end state and total call
+counts. When a program touches many boundaries (CICS BMS screens, DB2
+CRUD, MQ/IMS loops), put baseline success mocks in `BEFORE-EACH` so each
+`TESTCASE` only overrides the one or two boundaries it varies, and use
+specific command prefixes (e.g. `MOCK CICS "XCTL PROGRAM ( COADM01C"`)
+when you need to `VERIFY` which of several targets was reached.
+
+Once the planned cases pass, close remaining reachable coverage gaps
+before mutating:
+
+```bash
+lu mock run PROGRAM.cbl --cut PROGRAM.cut --coverage --branch-coverage branch.json
+```
+
+Read the uncovered lines, unentered paragraphs, and untaken `IF`/`EVALUATE`
+arms (including implicit `no WHEN matched` arms on an `EVALUATE` without
+`WHEN OTHER`). Add focused cases for every reachable gap, and leave
+structurally unreachable code (reported as `unreachable` in
+`branch.json`, e.g. an exit paragraph after `GOBACK`) as a finding rather
+than contorting inputs to reach it.
 
 With subprograms, this is where they run for real. Scaffold the
 load-module suite beside the unit suite, one `--real` per subprogram:
@@ -290,8 +310,13 @@ which subprogram rules the module suite asserts, from your own step-3
 list.
 
 Act on what it finds before you hand over, within the mode's limits:
-a surviving mutant is a missing assertion (add it), "no test reaches X" is
-a missing case, a rule without an intent assertion is a gap in step 5.
+a surviving mutant is usually a missing assertion (add it -- e.g. a field
+initialized or cleared on a path you didn't check), though some are
+equivalent mutants (such as `WHEN SQLCODE < 0` mutated to `<= 0` right
+after `WHEN SQLCODE = ZERO`, or a redundant `MOVE` already performed
+earlier) -- report equivalent mutants plainly rather than contorting tests
+to chase them. "No test reaches X" is a missing case, and a rule without
+an intent assertion is a gap in step 5.
 The report's Program analysis section (health grade, call graph coloured
 by test reach, complexity, lint, data flow) says where to look next: an
 untested paragraph with high complexity is the next case to write, and a

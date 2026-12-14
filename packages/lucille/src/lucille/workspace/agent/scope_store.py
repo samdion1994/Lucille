@@ -163,6 +163,8 @@ class ScopeDatabase:
 
     def __init__(self, path: Path | str, key: str) -> None:
         self.path = path
+        #: The database as logs name it: a PostgreSQL URL's password masked.
+        self.shown = core_db.redact_db_url(path)
         self.key = key
 
     def _connect(self, *, write: bool = False) -> core_db.DbConnection:
@@ -250,7 +252,7 @@ class ScopeDatabase:
         try:
             con = self._connect()
         except core_db.DB_ERRORS:
-            log.debug("facts not read from %s", self.path, exc_info=True)
+            log.debug("facts not read from %s", self.shown, exc_info=True)
             return {}
         try:
             rows = con.execute(
@@ -258,7 +260,7 @@ class ScopeDatabase:
                 (self.key,),
             ).fetchall()
         except core_db.DB_ERRORS:
-            log.debug("facts not read from %s", self.path, exc_info=True)
+            log.debug("facts not read from %s", self.shown, exc_info=True)
             return {}
         finally:
             con.close()
@@ -268,7 +270,7 @@ class ScopeDatabase:
                 found[path] = facts_json.decode(_unblob(blob))
             except (zlib.error, KeyError, TypeError, ValueError):
                 log.debug(
-                    "facts of %s not read from %s", path, self.path, exc_info=True
+                    "facts of %s not read from %s", path, self.shown, exc_info=True
                 )
         return found
 
@@ -281,7 +283,7 @@ class ScopeDatabase:
         try:
             con = self._connect()
         except core_db.DB_ERRORS:
-            log.debug("heavy facts not read from %s", self.path, exc_info=True)
+            log.debug("heavy facts not read from %s", self.shown, exc_info=True)
             return found
         try:
             for path in paths:
@@ -303,7 +305,7 @@ class ScopeDatabase:
                 }
                 found[path] = held
         except core_db.DB_ERRORS:
-            log.debug("heavy facts not read from %s", self.path, exc_info=True)
+            log.debug("heavy facts not read from %s", self.shown, exc_info=True)
         finally:
             con.close()
         return found
@@ -428,7 +430,7 @@ class ScopeDatabase:
         try:
             con = self._connect(write=True)
         except core_db.DB_ERRORS:
-            log.debug("scope facts not stored in %s", self.path, exc_info=True)
+            log.debug("scope facts not stored in %s", self.shown, exc_info=True)
             return
         try:
             with con:
@@ -437,7 +439,7 @@ class ScopeDatabase:
                     if statements is not None:
                         self._write_statements(con, file, statements)
         except (sqlite3.Error, core_db.DatabaseError, TypeError, ValueError):
-            log.debug("scope facts not stored in %s", self.path, exc_info=True)
+            log.debug("scope facts not stored in %s", self.shown, exc_info=True)
         finally:
             con.close()
 
