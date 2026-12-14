@@ -150,3 +150,34 @@ def test_a_real_case_variant_beats_an_exact_bundled_stand_in(
     assert Path(PathResolver(config).resolve("CMQMDV")).parent == real
     (real / "cmqmdv.cpy").unlink()
     assert Path(PathResolver(config).resolve("CMQMDV")).parent == bundled
+
+
+def test_the_real_folder_probe_computes_no_suggestions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.cobol.preprocess import path_resolver
+    from lucille.cobol.preprocess.models import CopybookSearchPath
+    from lucille.cobol.preprocess.path_resolver import PathResolver
+
+    bundled = tmp_path / "pkg" / "lucille" / "copybooks"
+    bundled.mkdir(parents=True)
+    (bundled / "CMQMDV.cpy").write_text("           10 STAND-IN PIC X.\n")
+    real = tmp_path / "copy"
+    real.mkdir()
+    (real / "OTHER.cpy").write_text("           10 X PIC X.\n")
+    monkeypatch.setattr(
+        path_resolver,
+        "_BUNDLED_COPYBOOK_ROOT",
+        os.path.normcase(os.path.join(str(tmp_path / "pkg" / "lucille"), "")),
+    )
+    calls: list[str] = []
+    real_suggest = path_resolver.suggest_similar_copybooks
+
+    def counting(name, config):  # type: ignore[no-untyped-def]
+        calls.append(name)
+        return real_suggest(name, config)
+
+    monkeypatch.setattr(path_resolver, "suggest_similar_copybooks", counting)
+    config = CopybookSearchPath(directories=[str(real), str(bundled)])
+    assert Path(PathResolver(config).resolve("CMQMDV")).parent == bundled
+    assert calls == []

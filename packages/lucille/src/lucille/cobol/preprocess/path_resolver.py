@@ -572,6 +572,8 @@ def find_copybook_file(
     search_config: CopybookSearchPath,
     library_qualifier: str | None = None,
     exclude: Collection[str] = (),
+    *,
+    diagnose: bool = True,
 ) -> str:
     """
     Locate a copybook file in the configured search paths.
@@ -586,6 +588,9 @@ def find_copybook_file(
         library_qualifier: Optional library name for subdirectory search
         exclude: Files never taken as the member (see
             :meth:`PathResolver.resolve`); the search goes on past them
+        diagnose: False for a probe whose miss the caller handles: the
+            error then carries no fuzzy suggestions (their cost grows with
+            the size of the copybook folders)
 
     Returns:
         Absolute path to the found copybook file
@@ -678,11 +683,19 @@ def find_copybook_file(
     if folded_hit is not None:
         return folded_hit
 
-    # Copybook not found - get suggestions
+    raise _not_found(member_name, search_config, diagnose=diagnose)
+
+
+def _not_found(
+    member_name: str, search_config: CopybookSearchPath, *, diagnose: bool
+) -> CopybookNotFoundError:
+    """The miss error, with fuzzy suggestions only when *diagnose*."""
+    if not diagnose:
+        return CopybookNotFoundError(member_name, search_config.directories)
     suggestions = suggest_similar_copybooks(member_name, search_config)
-    raise CopybookNotFoundError(
+    return CopybookNotFoundError(
         member_name,
-        search_dirs,
+        search_config.directories,
         suggestions,
         case_variant_exists=_case_variant_exists(member_name, search_config),
     )
@@ -1063,6 +1076,7 @@ class PathResolver:
                     replace(config, directories=real),
                     library_qualifier,
                     exclude,
+                    diagnose=False,
                 )
             except CopybookNotFoundError:
                 pass

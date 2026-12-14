@@ -820,7 +820,9 @@ exponentially on unterminated REPLACING).
   exact-name index hit on a stand-in goes to `_search_filesystem`, which
   searches the real folders first (case variants included) and the bundled
   ones only when no real folder has the member, so a real `cmqmdv.cpy` on a
-  case-sensitive disk beats the bundled `CMQMDV.cpy`. The MQ
+  case-sensitive disk beats the bundled `CMQMDV.cpy`. That real-folder probe calls
+  `find_copybook_file(..., diagnose=False)`, so a miss there costs no fuzzy
+  suggestions; they are computed only when the full search fails too. The MQ
   structure members declare IBM's named group (`10 MQGMO.`, `10 MQMD.`,
   `10 MQOD.`, `10 MQPMO.`, `10 MQTM.`) over level-15 fields, so
   `INITIALIZE MQGMO IN WS-GMO` resolves.
