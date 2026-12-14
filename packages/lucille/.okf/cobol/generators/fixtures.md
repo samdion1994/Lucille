@@ -35,7 +35,11 @@ and (via `_CachedValueFactory` when `unique_fields` is empty) per-boundary
 `ValueFactory` row streams across scenarios during a single
 `generate_with_scenarios` run so large records such as `DFHCOMMAREA`
 (`OCCURS 1 TO 32767`) do not re-seed per-field PRNGs on every branch
-scenario.
+scenario. Each boundary is a session (`start_session`): the n-th call for a
+field stream replays the n-th recorded value only when the calls up to it
+match (same row, equal `FieldSpec`); two CALL sites of one callee whose specs
+differ, or a field asked twice, get a fresh factory replayed to that point,
+so the output equals one fresh factory per boundary (PR 162 review).
 CLI: `gen-fixtures` ([cli.md](../cli.md)); JSON shape:
 [`design/cobol/fixture-bundle-schema.md`](../../../design/cobol/fixture-bundle-schema.md). Start
 with [Program fixtures](#program-fixtures).

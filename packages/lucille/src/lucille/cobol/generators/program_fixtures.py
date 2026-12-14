@@ -355,29 +355,59 @@ def stamp_fixture_origins(
 
 
 class _CachedValueFactory:
-    """Memoizes ``ValueFactory.value_for(spec, row)`` across scenarios of one
-    bundle for a single ``(bundle_seed, category, key)`` stream.
+    """Replays ``ValueFactory.value_for`` across the scenarios of one bundle
+    for a single ``(bundle_seed, category, key)`` stream, instead of
+    re-seeding a fresh factory (one ``random.Random`` per field) for every
+    boundary of every scenario.
 
-    ``ValueFactory`` gives every ``(qualified_name, subscripts)`` its own
-    independent PRNG stream, so generating rows ``0, 1, ...`` once and
-    replaying them for later scenarios produces identical unpinned values
-    without re-seeding ``random.Random`` per field per scenario."""
+    The uncached path gives each boundary a fresh factory, and a field's
+    value then depends only on the calls made for that field's stream
+    (``(qualified_name, subscripts)``) before it in that boundary: the
+    spec asked for and the row. So each boundary is a *session*
+    (:meth:`start_session`), and the n-th call for a stream in a session
+    returns the n-th value recorded for it when the n calls up to it match
+    the recorded ones. A call that differs (two CALL sites of one callee
+    whose specs for the same field carry different VALUEs, one field asked
+    twice) is answered by a fresh factory replayed to that point -- the
+    value the uncached path gives -- which then serves that stream."""
 
-    __slots__ = ("_factory", "_rows")
+    __slots__ = ("_seed", "_options", "_shared", "_own", "_calls", "_session")
 
-    def __init__(self, factory: ValueFactory) -> None:
-        self._factory = factory
-        self._rows: dict[tuple[str, tuple[int, ...]], list[str]] = {}
+    def __init__(self, seed: int, options: DataGeneratorOptions) -> None:
+        self._seed = seed
+        self._options = options
+        self._shared = self._fresh()
+        #: Streams whose recorded calls were rewritten: their own factory.
+        self._own: dict[tuple[str, tuple[int, ...]], ValueFactory] = {}
+        self._calls: dict[
+            tuple[str, tuple[int, ...]], list[tuple[FieldSpec, int, str]]
+        ] = {}
+        self._session: dict[tuple[str, tuple[int, ...]], int] = {}
+
+    def _fresh(self) -> ValueFactory:
+        return ValueFactory(random.Random(self._seed), self._options)
+
+    def start_session(self) -> None:
+        """A new boundary: the next call for each stream is its first."""
+        self._session = {}
 
     def value_for(self, spec: FieldSpec, row: int) -> str:
         key = (spec.qualified_name, tuple(spec.subscripts))
-        values = self._rows.get(key)
-        if values is None:
-            values = []
-            self._rows[key] = values
-        while len(values) <= row:
-            values.append(self._factory.value_for(spec, len(values)))
-        return values[row]
+        nth = self._session.get(key, 0)
+        self._session[key] = nth + 1
+        calls = self._calls.setdefault(key, [])
+        if nth < len(calls):
+            recorded_spec, recorded_row, value = calls[nth]
+            if recorded_row == row and (recorded_spec is spec or recorded_spec == spec):
+                return value
+            del calls[nth:]
+            factory = self._fresh()
+            for earlier_spec, earlier_row, _ in calls:
+                factory.value_for(earlier_spec, earlier_row)
+            self._own[key] = factory
+        value = self._own.get(key, self._shared).value_for(spec, row)
+        calls.append((spec, row, value))
+        return value
 
 
 class ProgramFixtureGenerator:
@@ -422,9 +452,11 @@ class ProgramFixtureGenerator:
             cache_key = (bundle_seed, category, key)
             cached = self._factory_cache.get(cache_key)
             if cached is None:
-                rng = random.Random(_sub_seed(bundle_seed, category, key))
-                cached = _CachedValueFactory(ValueFactory(rng, self.options))
+                cached = _CachedValueFactory(
+                    _sub_seed(bundle_seed, category, key), self.options
+                )
                 self._factory_cache[cache_key] = cached
+            cached.start_session()
             return cached
         rng = random.Random(_sub_seed(bundle_seed, category, key))
         return ValueFactory(rng, self.options)

@@ -810,3 +810,5 @@ spaces) in an `X`/`A` item or a group (`_high_values_in_text`), a field not
 filled yet that a later run may record.
 
 2026-12-10 (bug hunt 1210): `record_rewrite.demote_reach_checks` splits `.cut` lines with `split_source_lines(..., keepends=True)` so mixed CRLF/LF files keep accurate line numbers and preserve each record's original line terminator; `build_recording_report` resolves `condition_names` with `qualified_member`.
+
+2026-12-14 (PR 162 review): `rewrite_cut_text` with labels: when a recorded run is followed by an assertion carrying an inline `*> INTENT:` label, the closing line repeats the label of the first following assertion not labelled inline (`_closing_label_line`), not the inline assertion itself, which used to be duplicated.

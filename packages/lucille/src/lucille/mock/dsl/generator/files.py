@@ -320,11 +320,14 @@ def _end_of_file_placeholder(
         # field (e.g. `IF TRNXFILE-STATUS = '10'`). Leaving the placeholder
         # empty answers "00" forever and can loop into a timeout or table
         # overflow (CardDemo CBSTM03A -> USE REAL CALL CBSTM03B). Skip keyed
-        # reads that carry INVALID KEY or KEY IS.
+        # reads: INVALID KEY, KEY IS, or a plain READ of a random-access
+        # indexed/relative file (`read_form` "KEY"), whose miss is "23", not
+        # end of file. READ NEXT of an indexed file stays eligible.
         if (
             status is None
             or getattr(site.statement, ClauseAttr.INVALID_KEY, None)
             or getattr(site.statement, "key_name", None)
+            or (site.read_form or "").startswith("KEY")
         ):
             return []
         return [f'MOVE "10" TO {status}']

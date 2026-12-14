@@ -812,7 +812,14 @@ exponentially on unterminated REPLACING).
   `CMQTML.cpy` (IBM MQ stand-ins: field names, PICTUREs, and standard
   constants/structures; EBCDIC VALUEs as hex literals for CICS).
   `with_system_copybooks(paths)` appends that folder last (a real copy on
-  the path wins), and leaves an empty path empty.
+  the path wins), and leaves an empty path empty. Under
+  `LUCILLE_COPYBOOK_ORDER=nearest`, `PathResolver._nearness` ranks any hit
+  inside the installed `lucille` package (`_BUNDLED_COPYBOOK_ROOT`) after
+  every real folder, so a `.venv` inside the checkout does not make the
+  stand-in nearer than the repository's own member (PR 162 review). The MQ
+  structure members declare IBM's named group (`10 MQGMO.`, `10 MQMD.`,
+  `10 MQOD.`, `10 MQPMO.`, `10 MQTM.`) over level-15 fields, so
+  `INITIALIZE MQGMO IN WS-GMO` resolves.
 
 ### REPLACING
 

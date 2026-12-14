@@ -1834,7 +1834,8 @@ All in the `dsl/generator/` package; `ProgramContext` now also carries `looped`,
   `MOVE "10"` into the file's FILE STATUS field or else `UT-MOCK-STATUS`,
   plus the clause's replicable statements. `directive_snippet` takes the
   program's `file_status_fields` (lint's gate passes them). A sequential
-  `READ` with no `AT END`, no `INVALID KEY`, and no `key_name`, but with a
+  `READ` (not a random keyed one: `read_form` `KEY...` is left out, its
+  miss is "23") with no `AT END`, no `INVALID KEY`, and no `key_name`, but with a
   `FILE STATUS` field, also emits `MOVE "10" TO <status>` so loops driven
   through `FILE STATUS` (such as `USE REAL CALL` subprograms) terminate
   cleanly instead of overflowing tables. This is also

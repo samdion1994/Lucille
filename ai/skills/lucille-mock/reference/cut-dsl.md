@@ -642,8 +642,9 @@ program actually produced.
 - **`VERIFY ... NEVER` word order.** Write `WAS CALLED NEVER` or
   `WAS PERFORMED NEVER` (not `WAS NEVER CALLED`).
 - **Empty `ROWS` blocks are rejected.** `MOCK ... ROWS` needs at least
-  one `( ... )` row. For an immediate-EOF or single-reply case, use a
-  plain `MOCK READ` / `MOCK CALL` body instead of `ROWS`.
+  one `( ... )` row or a `FROM CSV "<file>"` line that supplies them. For
+  an immediate-EOF or single-reply case, use a plain `MOCK READ` /
+  `MOCK CALL` body instead of `ROWS`.
 - **Use `BEFORE-EACH` for multi-boundary programs.** Put default success
   mocks for every statically reachable CICS/SQL/MQ/DLI/file boundary in
   `BEFORE-EACH`; each `TESTCASE` then only overrides the boundary it
@@ -655,8 +656,9 @@ program actually produced.
   `OCCURS ... DEPENDING ON` or binary subfields (`UNRESOLVED_CAPTURE_TARGET`),
   assert on the program's working-storage fields directly or capture into
   a field declared in the program.
-- **No `OF` qualification in `EXPECT`/`MOVE`.** Use bare field names or
-  reference modification (`FIELD(1:N)`, with `N` within the field's
-  declared `PIC` length) in `EXPECT` and setup `MOVE` lines; `OF`
-  qualification is valid inside `MOCK ... END-MOCK` COBOL bodies.
+- **Qualify a name declared in two records.** A bare name in `EXPECT` or
+  a setup `MOVE` is refused as ambiguous when two records declare it;
+  write `CUST-ID OF CUST-REC` (or `IN`) to pick the one you mean.
+  Reference modification (`FIELD(1:N)`, with `N` within the field's
+  declared `PIC` length) works too.
 

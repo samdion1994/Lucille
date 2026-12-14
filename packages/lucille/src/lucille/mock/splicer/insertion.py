@@ -152,8 +152,12 @@ _NON_PROGRAM_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 
-_RECURSIVE_OR_INITIAL_RE = re.compile(r"\b(RECURSIVE|INITIAL)\b", re.IGNORECASE)
-_INITIAL_RE = re.compile(r"\bINITIAL\b", re.IGNORECASE)
+# A hyphen is part of a COBOL word, so `MY-INITIAL` (a program name) holds
+# no INITIAL clause: `\b` alone would match it and rename the program.
+_RECURSIVE_OR_INITIAL_RE = re.compile(
+    r"(?<![\w-])(RECURSIVE|INITIAL)(?![\w-])", re.IGNORECASE
+)
+_INITIAL_RE = re.compile(r"(?<![\w-])INITIAL(?![\w-])", re.IGNORECASE)
 
 
 def _insert_recursive_clause(match: re.Match[str]) -> str:
@@ -339,13 +343,18 @@ def comment_out_redundant_periods(lines: list[str]) -> list[str]:
     trace line number by -1 or -2 and breaking `--trace`, `--branch-coverage`,
     and `VERIFY BRANCH` attribution. Commenting out the redundant `.` in
     place preserves exact line count and prevents the lexer drift."""
+    # Imported here: sqlca pulls in lucille.cobol modules the start-up
+    # path must not load (tests/mock/unit/test_suffixes.py).
+    from lucille.mock.splicer.sqlca import _comment_start
+
     result = list(lines)
     in_procedure = False
     prev_ended_with_period = False
     for index, line in enumerate(lines):
         if is_fixed_comment_line(line) and not sequence_area(line).strip():
             continue
-        code = line.split("*>", 1)[0].rstrip()
+        comment_at = _comment_start(line)
+        code = (line if comment_at is None else line[:comment_at]).rstrip()
         if not code.strip():
             continue
         if is_procedure_division(lines, index):

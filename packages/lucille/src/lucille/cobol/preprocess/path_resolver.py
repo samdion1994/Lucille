@@ -688,6 +688,15 @@ def find_copybook_file(
     )
 
 
+#: Where lucille's own stand-in copybooks live (cobol's and mock's): ranked
+#: after every real copybook folder in nearest-first order.
+_BUNDLED_COPYBOOK_ROOT = os.path.normcase(
+    os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ""
+    )
+)
+
+
 def _dir_parts(directory: str) -> tuple[str, ...]:
     return tuple(
         p for p in os.path.normcase(directory).replace("\\", "/").split("/") if p
@@ -815,6 +824,11 @@ class PathResolver:
         origin = exclude[0]
         if not isinstance(origin, str) or origin.startswith("<"):
             return (0, 0)
+        if os.path.normcase(os.path.abspath(hit)).startswith(_BUNDLED_COPYBOOK_ROOT):
+            # A stand-in shipped inside lucille (DFHAID, CMQV, ...) is a
+            # fallback: behind every real member, however near the install
+            # (a `.venv` inside the checkout) sits to the program.
+            return (1, 0)
         origin_parts = _dir_parts(os.path.dirname(os.path.abspath(origin)))
         hit_parts = _dir_parts(os.path.dirname(hit))
         depth = 0
