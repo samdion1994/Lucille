@@ -193,7 +193,15 @@ class _LayoutFacts:
     share bytes through a REDEFINES chain, and which are JUSTIFIED. Built
     once per index from the raw `CobolDataItem` trees and cached weakly."""
 
-    __slots__ = ("groups", "leaves", "aliases", "justified", "renames", "shared")
+    __slots__ = (
+        "groups",
+        "leaves",
+        "aliases",
+        "justified",
+        "renames",
+        "shared",
+        "_drop_under_cache",
+    )
 
     def __init__(self) -> None:
         #: UPPERCASED bare group/record name -> qualified paths of every
@@ -201,7 +209,11 @@ class _LayoutFacts:
         self.groups: dict[str, list[str]] = {}
         #: Every elementary leaf, as its qualified name (the env key shape).
         self.leaves: list[str] = []
-        #: Leaf -> the other leaves whose bytes it shares via REDEFINES.
+        #: Leaf -> the shared alias equivalence class of leaves whose bytes
+        #: it shares via REDEFINES / same-record-area (includes the leaf
+        #: itself). All leaves in one class reference the same set object so
+        #: building and invalidating a large BMS-map REDEFINES stays O(N)
+        #: instead of O(N^2).
         self.aliases: dict[str, set[str]] = {}
         #: Leaves declared JUSTIFIED (RIGHT).
         self.justified: set[str] = set()
@@ -213,12 +225,46 @@ class _LayoutFacts:
         #: (a contained program, or any program declaring the same EXTERNAL
         #: name) can write, so every CALL / INVOKE may change them.
         self.shared: set[str] = set()
+        self._drop_under_cache: dict[str, frozenset[str]] = {}
+
+    def link_alias_group(self, members: set[str]) -> None:
+        """Merge *members* and any existing alias classes touching them into
+        one shared equivalence class."""
+        if len(members) < 2:
+            return
+        merged = set(members)
+        seen_ids: set[int] = set()
+        for leaf in members:
+            existing = self.aliases.get(leaf)
+            if existing is not None and id(existing) not in seen_ids:
+                seen_ids.add(id(existing))
+                merged.update(existing)
+        for leaf in merged:
+            self.aliases[leaf] = merged
 
     def leaves_under(self, qpath: str) -> list[str]:
         prefix = qpath + "."
         return [
             leaf for leaf in self.leaves if leaf == qpath or leaf.startswith(prefix)
         ]
+
+    def drop_under_targets(self, qpath: str) -> frozenset[str]:
+        """Every leaf under *qpath* plus every REDEFINES/file-record alias of
+        those leaves, deduplicated and cached per *qpath*."""
+        cached = self._drop_under_cache.get(qpath)
+        if cached is not None:
+            return cached
+        targets: set[str] = set()
+        seen_ids: set[int] = set()
+        for leaf in self.leaves_under(qpath):
+            targets.add(leaf)
+            group = self.aliases.get(leaf)
+            if group is not None and id(group) not in seen_ids:
+                seen_ids.add(id(group))
+                targets.update(group)
+        frozen = frozenset(targets)
+        self._drop_under_cache[qpath] = frozen
+        return frozen
 
 
 _FACTS_CACHE: weakref.WeakKeyDictionary[Any, _LayoutFacts] = weakref.WeakKeyDictionary()
@@ -467,10 +513,7 @@ def _link_redefines(
         qname = ".".join((*path, sibling.name))
         classes.setdefault(find(position), set()).update(facts.leaves_under(qname))
     for members in classes.values():
-        if len(members) < 2:
-            continue
-        for leaf in members:
-            facts.aliases.setdefault(leaf, set()).update(members - {leaf})
+        facts.link_alias_group(members)
 
 
 def _link_file_records(index: ProgramLayoutIndex, facts: _LayoutFacts) -> None:
@@ -503,12 +546,7 @@ def _link_file_records(index: ProgramLayoutIndex, facts: _LayoutFacts) -> None:
         members: set[str] = set()
         for record in records:
             members.update(facts.leaves_under(record.name))
-        for leaf in list(members):
-            members |= facts.aliases.get(leaf, set())
-        if len(members) < 2:
-            continue
-        for leaf in members:
-            facts.aliases.setdefault(leaf, set()).update(members - {leaf})
+        facts.link_alias_group(members)
 
 
 def _group_paths(index: ProgramLayoutIndex, name: str) -> list[str]:
@@ -544,20 +582,38 @@ def _file_record_paths(index: ProgramLayoutIndex, file_name: str | None) -> list
 
 def _drop(qname: str, index: ProgramLayoutIndex, env: dict[str, Decimal | str]) -> None:
     """Forget *qname* -- and every leaf sharing its bytes through REDEFINES."""
+    if not env:
+        return
     env.pop(qname, None)
-    for alias in _facts(index).aliases.get(qname, ()):
-        env.pop(alias, None)
+    aliases = _facts(index).aliases.get(qname)
+    if not aliases:
+        return
+    if len(env) < len(aliases):
+        for key in [k for k in env if k in aliases]:
+            del env[key]
+    else:
+        for alias in aliases:
+            env.pop(alias, None)
 
 
 def _drop_under(
     qpath: str, index: ProgramLayoutIndex, env: dict[str, Decimal | str]
 ) -> None:
     """Forget every leaf under the group/record *qpath* (aliases included)."""
-    for leaf in _facts(index).leaves_under(qpath):
-        _drop(leaf, index, env)
+    if not env:
+        return
+    targets = _facts(index).drop_under_targets(qpath)
     prefix = qpath + "."
-    for key in [k for k in env if k == qpath or k.startswith(prefix)]:
-        env.pop(key, None)
+    if len(env) < len(targets):
+        for key in [
+            k for k in env if k in targets or k == qpath or k.startswith(prefix)
+        ]:
+            del env[key]
+    else:
+        for target in targets:
+            env.pop(target, None)
+        for key in [k for k in env if k == qpath or k.startswith(prefix)]:
+            del env[key]
 
 
 @dataclass

@@ -725,3 +725,6 @@ CodeRabbit on PR 142 (2026-12-09): `pure_sort_keys` holds an SD only when every 
 2026-12-13 (PR 152 review): `_start_range` keeps a fall-through range to its entry paragraph when a paragraph of it has an EXIT PARAGRAPH or EXIT SECTION (what follows may not run).
 
 2026-12-13 (bug hunt 1213): `FETCH ... FROM C2` names a cursor, not a table: the contract finds no table in it (a ROWSET FETCH was refused as "unknown table C2").
+
+2026-12-14 (CardDemo exercise): `analysis/assertion_labels.py` recognizes inline trailing `*> INTENT:` and `*> CHARACTERIZATION:` comments outside quoted literals on `EXPECT`/`VERIFY` lines (`label_scope="inline"`, taking precedence over adjacent, case, and suite labels).
+

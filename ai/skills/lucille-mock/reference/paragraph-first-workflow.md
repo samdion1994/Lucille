@@ -94,8 +94,10 @@ Two things to say out loud after this:
   Name them by paragraph, not as a count: any test case reaching one will
   be refused by `run` until it's resolved.
 
-Never re-run plain `generate` over a `.cut` you've started editing -- it
-overwrites the output path silently. To add mocks to a file in progress:
+Never pass `--force` to re-run `generate` over a `.cut` you've started
+editing -- `generate` refuses to overwrite an existing file without
+`--force`, and forcing it discards your cases. To add mocks to a file in
+progress:
 
 ```bash
 lu mock generate PROGRAM.cbl --fill PROGRAM.cut

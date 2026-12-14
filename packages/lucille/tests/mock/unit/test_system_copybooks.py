@@ -64,3 +64,18 @@ def test_values_mock_suites_already_rely_on_are_kept(field, value) -> None:
     assert f"{field} " in text
     line = next(ln for ln in text.splitlines() if f" {field} " in ln)
     assert f"VALUE {value}." in line
+
+
+def test_ibm_mq_stand_in_copybooks_are_shipped() -> None:
+    expected = system_copybooks.expected_files()
+    for name in (
+        "CMQV.cpy",
+        "CMQODV.cpy",
+        "CMQMDV.cpy",
+        "CMQGMOV.cpy",
+        "CMQPMOV.cpy",
+        "CMQTML.cpy",
+    ):
+        assert name in expected
+    assert "MQRC-NO-MSG-AVAILABLE" in expected["CMQV.cpy"]
+    assert "MQTM-QNAME" in expected["CMQTML.cpy"]

@@ -291,6 +291,49 @@ class TestConfigCannotWidenTheGuard:
         plain = CobolTools(Workspace(root)).lint("BATCHSEQ.cbl")
         assert not any("refused" in c["detail"] for c in plain["caveats"])
 
+    def test_a_bundled_stand_in_still_names_the_refused_directory(
+        self, root: Path, books: Path
+    ) -> None:
+        # The real CMQMDV may sit in the refused directory; the bundled
+        # stand-in that resolved the COPY is not it, so say so.
+        (root / "MQPROG.cbl").write_text(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. MQPROG.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01  WS-MD.\n"
+            "           COPY CMQMDV.\n"
+            "       PROCEDURE DIVISION.\n"
+            "           GOBACK.\n"
+        )
+        _yml(root, "/", books)
+        result = CobolTools(Workspace(root)).lint("MQPROG.cbl")
+        details = [
+            c["detail"] for c in result["caveats"] if c["kind"] == "unresolved-copybook"
+        ]
+        assert any(
+            "refused" in d and "bundled stand-ins" in d and "CMQMDV" in d.upper()
+            for d in details
+        ), result["caveats"]
+
+    def test_a_bundled_stand_in_without_a_refused_directory_is_quiet(
+        self, root: Path, books: Path
+    ) -> None:
+        (root / "MQPROG.cbl").write_text(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. MQPROG.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01  WS-MD.\n"
+            "           COPY CMQMDV.\n"
+            "       PROCEDURE DIVISION.\n"
+            "           GOBACK.\n"
+        )
+        _yml(root, books)
+        result = CobolTools(Workspace(root)).lint("MQPROG.cbl")
+        assert not any(c["kind"] == "unresolved-copybook" for c in result["caveats"])
+        assert not any("refused" in c["detail"] for c in result["caveats"])
+
 
 class TestWorkspaceFiles:
     def test_missing_and_empty(self, root: Path) -> None:

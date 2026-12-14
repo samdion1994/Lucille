@@ -11,7 +11,12 @@ from dataclasses import dataclass, field
 
 from lucille.core.lines import split_source_lines
 from lucille.mock._qualified import qualified_member
-from lucille.mock.analysis.assertion_labels import RECORDED_LABEL, scan_assertion_labels
+from lucille.mock.analysis.assertion_labels import (
+    _LABEL_RE,
+    RECORDED_LABEL,
+    LabelledAssertion,
+    scan_assertion_labels,
+)
 from lucille.mock.dsl.generator.branch_reach import REACH_CHECK_MARK
 from lucille.mock.dsl.pictures import (
     has_p_scaling,
@@ -352,6 +357,32 @@ def demote_reach_checks(cut_text: str, failed_lines: set[int]) -> str | None:
     return "".join(lines)
 
 
+def _closing_label_line(
+    after: int,
+    original_lines: list[str],
+    by_line: dict[int, LabelledAssertion],
+    recorded_lines: set[int],
+) -> int | None:
+    """The label line to repeat below a recorded run so the hand-written
+    assertions from line *after* on keep the label they had: the label of
+    the first of them not labelled by its own trailing `*> INTENT:` comment
+    (an inline label covers that one line only, so copying that line would
+    duplicate the assertion). None (a blank line closes the run) when no
+    such assertion follows in the same block."""
+    for line_no in range(after, len(original_lines) + 1):
+        if line_no in recorded_lines:
+            return None
+        item = by_line.get(line_no)
+        if item is not None:
+            if item.label_scope != "inline":
+                return item.label_line
+            continue
+        text = original_lines[line_no - 1].strip()
+        if not text.startswith("*>") or _LABEL_RE.match(text):
+            return None
+    return None
+
+
 def rewrite_cut_text(
     cut_text: str,
     report: RecordingReport,
@@ -421,11 +452,7 @@ def rewrite_cut_text(
 
     if label:
         original_lines = split_source_lines(cut_text)
-        covering = {
-            a.line: a.label_line
-            for a in scan_assertion_labels(cut_text)
-            if a.label_line is not None
-        }
+        by_line = {a.line: a for a in scan_assertion_labels(cut_text)}
         runs: list[tuple[int, int]] = []
         for line_no in sorted(recorded_lines):
             if runs and runs[-1][1] == line_no - 1:
@@ -437,7 +464,9 @@ def rewrite_cut_text(
             if after <= len(lines) and re.match(
                 r"^\s*(EXPECT|VERIFY)\b", lines[after - 1], re.IGNORECASE
             ):
-                label_line = covering.get(after)
+                label_line = _closing_label_line(
+                    after, original_lines, by_line, recorded_lines
+                )
                 closer = original_lines[label_line - 1] if label_line else ""
                 lines.insert(last, closer)
             above = lines[first - 2].strip() if first >= 2 else ""
