@@ -528,7 +528,9 @@ def scan_one(path: str, options: ScanOptions) -> FileScan:
     own = stamp(path)
     sources: set[str] = set()
     scan = _scan_one(path, options, sources)
-    if scan.error is None:
+    # A failed analyzer is not stored either: a held entry then always
+    # carries every report it was asked for (``store_reports`` counts it).
+    if scan.error is None and not any(u.failed_analyzers for u in scan.units):
         stamps = {path: own, **{s: stamp(s) for s in sources if s != path}}
         stamps.update(directory_stamps(options.copybook_paths))
         cache.put(path, scan.to_dict(), stamps)

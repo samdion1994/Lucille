@@ -348,8 +348,9 @@ cache_settings()` (every field but `cache_dir`, `timeout_seconds` and
 in the expansion source map or `result.expansion_copybooks` (#763: a member
 that only COPYs another is in the second only) and
 `directory_stamps(copybook_paths)`. A hit is
-`FileScan.from_dict()` with `from_cache=True`; a file with an `error` is
-never stored. `summary.cached_file_count` appears only when `cache_dir` is
+`FileScan.from_dict()` with `from_cache=True`; a file with an `error`, or
+with a unit whose `failed_analyzers` is not empty, is never stored (so a
+held entry has every report asked for: `store_reports` counts it as one). `summary.cached_file_count` appears only when `cache_dir` is
 set. Pinned by `tests/cobol/unit/test_facts_cache.py`.
 
 ### Report shape

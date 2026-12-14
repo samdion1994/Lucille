@@ -365,6 +365,30 @@ def test_a_damaged_stored_report_is_computed_again(tmp_path: Path) -> None:
     assert cache.get(paths[0]) is not None
 
 
+def test_store_only_fails_again_when_the_lineage_analyzer_fails(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.cobol import portfolio
+    from lucille.cobol.api import main
+
+    paths = _programs(tmp_path, "PROGA")
+    db = tmp_path / "r.db"
+    argv = ["analyze", "field-impact", "X", str(tmp_path), "--store-only"]
+    argv += ["--cache-dir", str(db), "--workers", "1"]
+
+    def _broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("lineage broke")
+
+    monkeypatch.setattr(portfolio, "_run_analyzer", _broken)
+    for _ in range(2):  # the failed scan is not stored, so it fails again
+        assert main(argv) == 2
+        assert "lineage broke" in capsys.readouterr().err
+    settings = _lineage_options(tmp_path).cache_settings()
+    assert not FactsCache(db, "scan", settings).holds(paths[0])
+
+
 def test_store_only_fails_when_no_program_gives_a_report(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
