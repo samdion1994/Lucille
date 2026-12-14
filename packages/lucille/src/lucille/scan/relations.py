@@ -1589,12 +1589,21 @@ def _has_table(con: DbConnection) -> bool:
 
 
 def _write_relations(con: DbConnection) -> tuple[int, str | None]:
+    pg = is_postgres(con)
+    if pg:
+        # a failed CREATE aborts a PostgreSQL transaction: roll back to here
+        con.execute("SAVEPOINT relation_schema")
     try:
         # SQLite's executescript commits first: only where the table is missing
         if not _has_table(con):
             exec_script(con, SCHEMA)
     except DB_ERRORS as exc:
+        if pg:
+            con.execute("ROLLBACK TO SAVEPOINT relation_schema")
+            con.execute("RELEASE SAVEPOINT relation_schema")
         return 0, f"{type(exc).__name__}: {exc}"[:500]
+    if pg:
+        con.execute("RELEASE SAVEPOINT relation_schema")
     con.execute("SAVEPOINT data_relations")
     try:
         con.execute("DELETE FROM data_relations")

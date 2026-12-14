@@ -30,3 +30,29 @@ def test_readers_see_only_what_the_map_folder_finds(
     # the environment variable is seen from anywhere
     monkeypatch.setenv(DB_URL_ENV, _URL)
     assert cli._readers_see(_URL, elsewhere)
+
+
+def test_failed_read_keeps_the_maps_earlier_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A PostgreSQL database that cannot be read does not take the map's
+    earlier cache with it."""
+    import argparse
+
+    monkeypatch.setenv(DB_URL_ENV, _URL)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    out = repo / ".lucille" / "floorplan"
+    stale = out / cli.CACHE_DB
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"earlier build")
+    monkeypatch.setattr(cli, "_scan", lambda *a, **k: None)
+
+    def unreadable(db: object) -> object:
+        raise scan_data.ScanDataError("cannot read the scan")
+
+    monkeypatch.setattr(cli, "load_scan", unreadable)
+    args = argparse.Namespace(repo=str(repo), out=str(out), db=None, no_progress=True)
+    with pytest.raises(scan_data.ScanDataError):
+        cli._prepare(args, "lu floorplan")
+    assert stale.read_bytes() == b"earlier build"

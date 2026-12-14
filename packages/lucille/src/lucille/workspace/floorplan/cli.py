@@ -347,10 +347,14 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
         # the checkout's own `lu scan` database, brought up to date, is the
         # one the questions read: one database to keep fresh, not two
         _scan(repo, db, prog, not args.no_progress, results=db == checkout_db)
+    data = load_scan(db)
+    if not args.db:
         stale = out / CACHE_DB
+        # only once the new database reads: a failed read keeps the map's
+        # earlier cache, which its readers still use
         if db != stale and stale.is_file():
             stale.unlink()  # a cache of an earlier build: readers take the checkout's
-    return repo, out, load_scan(db)
+    return repo, out, data
 
 
 def _readers_see(configured: str, out: Path) -> bool:

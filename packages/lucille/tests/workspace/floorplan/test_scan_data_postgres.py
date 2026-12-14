@@ -50,6 +50,11 @@ def test_load_scan_without_relations_table_on_postgres(
     finally:
         con.close()
 
+    before = len(server.connections)
     loaded = scan_data.load_scan(_DSN)
     assert loaded.data_relations == []
     assert loaded.files
+    # the read is skipped, not tried and caught: on PostgreSQL a failed
+    # SELECT would end the snapshot
+    sent = [sql for c in server.connections[before:] for sql in c.executed]
+    assert not any("FROM data_relations" in sql for sql in sent)

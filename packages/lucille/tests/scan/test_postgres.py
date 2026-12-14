@@ -376,6 +376,20 @@ class _FakePgConn:
 
     def finalize_swap(self, stage_schema: str) -> None:
         self._active.commit()
+        staged = {
+            str(name)
+            for (name,) in self._active.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+                " AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        moved = {
+            obj
+            for src, obj, dst in self.moved_objects
+            if src == stage_schema and dst != stage_schema
+        }
+        # every staged table and view must be moved before the schema goes
+        assert staged <= moved, f"not moved out of {stage_schema}: {staged - moved}"
         self._active.close()
         stage_file = self.server.schema_path(stage_schema)
         public_file = self.server.schema_path("public")
