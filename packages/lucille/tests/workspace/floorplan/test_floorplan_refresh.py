@@ -768,6 +768,97 @@ def test_the_poll_never_loads_a_graph_that_is_rolled_back(
     assert "LATE" not in (out / "graph.json").read_text()
 
 
+def test_an_engine_switch_waits_for_a_publish_to_commit(
+    server: serve.MapServer, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown = server.graph_sha
+    (repo / "cbl" / "LATE.cbl").write_text(_program("LATE"))
+    real = refresh.os.replace
+    switched: list[str] = []
+
+    def fail_snapshot(src: Any, dst: Any) -> None:
+        if Path(dst).name == Path(saved.LAST_BUILD).name:
+            switch = threading.Thread(
+                target=lambda: (
+                    server.set_engine(server.engine),
+                    switched.append(server.graph_sha),
+                ),
+                daemon=True,
+            )
+            switch.start()
+            switch.join(0.3)
+            # the switch waits while the publish is undecided
+            assert switched == []
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(refresh.os, "replace", fail_snapshot)
+    monkeypatch.setattr(server, "_agent_for", lambda _engine: (object(), "1.0"))
+    assert server.refresher.trigger("manual")["ok"] is True
+    assert server.refresher.wait_idle(60)
+    assert _wait_until(lambda: switched != [], timeout=10)
+    assert switched == [shown]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links")
+def test_a_refresh_never_writes_through_a_linked_lucille_folder(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / "cbl").mkdir(parents=True)
+    (repo / "cbl" / "A.cbl").write_text(_program("A"))
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "floorplan").mkdir(parents=True)
+    (repo / ".lucille").symlink_to(elsewhere, target_is_directory=True)
+    out = repo / ".lucille" / "floorplan"
+    mgr = refresh.RefreshManager(repo, out)
+    try:
+        assert mgr.trigger("manual")["ok"] is True
+        assert mgr.wait_idle(30)
+        entry = mgr.history()[0]
+        assert entry["status"] == "error"
+        assert "is a link" in entry["error"]
+        assert not (elsewhere / "floorplan" / "graph.json").exists()
+    finally:
+        mgr.close()
+
+
+def test_saved_history_is_rebuilt_with_its_own_types(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    (out / refresh.HISTORY_FILE).parent.mkdir(parents=True)
+    (out / refresh.HISTORY_FILE).write_text(
+        json.dumps(
+            {
+                "history": [
+                    {
+                        "id": "<b>",
+                        "trigger": "<img>",
+                        "status": "ok",
+                        "counts": {"added": "<i>x</i>", "deleted": 2, "total": True},
+                        "files": {"added": ["a.cbl", 3], "modified": "x"},
+                        "warnings": ["w", {}],
+                        "extra": "dropped",
+                    },
+                    "not an entry",
+                ]
+            }
+        )
+    )
+    [entry] = refresh._load_history(out)
+    assert entry["id"] == 0
+    assert entry["trigger"] == "manual"
+    assert entry["counts"] == {
+        "added": 0,
+        "modified": 0,
+        "deleted": 2,
+        "total": 0,
+        "files": 0,
+    }
+    assert entry["files"] == {"added": ["a.cbl"], "modified": [], "deleted": []}
+    assert entry["warnings"] == ["w"]
+    assert "extra" not in entry
+
+
 def test_refresh_http_auth_and_endpoints(server: serve.MapServer, repo: Path) -> None:
     # Missing token or bad origin is refused
     assert _call(server, "/api/refresh/status", token=False)[0] == 403
@@ -1048,6 +1139,7 @@ def test_auto_watch_excludes_the_scan_database(tmp_path: Path) -> None:
     assert "cbl/A.cbl" in state and "scan.db" not in state
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux inotify only")
 def test_inotify_reports_a_directory_leaving_and_an_overflow(tmp_path: Path) -> None:
     class FakeLibc:
         def __init__(self) -> None:

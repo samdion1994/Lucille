@@ -575,10 +575,12 @@
 
   function renderHistoryEntry(entry) {
     const counts = entry.counts || {};
-    const added = counts.added || 0;
-    const modified = counts.modified || 0;
-    const deleted = counts.deleted || 0;
-    const total = counts.total || 0;
+    // a whole count or 0: these go into markup unescaped
+    const num = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+    const added = num(counts.added);
+    const modified = num(counts.modified);
+    const deleted = num(counts.deleted);
+    const total = num(counts.total);
     const ok = entry.status === 'ok';
     const trig = entry.trigger === 'auto' ? 'auto' : 'manual';
     const isOpen = openIds.has(entry.id);

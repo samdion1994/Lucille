@@ -242,6 +242,20 @@ def _own_db(out: Path, name: Path) -> Path:
     return db
 
 
+def _refuse_linked_map(repo: Path, out: Path) -> None:
+    """Refuse the checkout's default map folder when it, or the ``.lucille``
+    folder holding it, is a link, as ``lu floorplan build`` does; a folder
+    named with ``--out`` is written as given, as there."""
+    dot = workdir.path(repo)
+    if out != dot / workdir.FLOORPLAN:
+        return
+    for part in (out, dot):
+        if _is_link(part):
+            raise OSError(
+                f"{part} is a link: a refresh does not write the map through it"
+            )
+
+
 #: ``stat.FILE_ATTRIBUTE_REPARSE_POINT`` (Windows only in :mod:`stat`).
 _REPARSE_POINT = 0x400
 
@@ -482,8 +496,49 @@ def _load_history(out: Path) -> list[dict[str, Any]]:
     items = raw.get("history") if isinstance(raw, dict) else None
     if not isinstance(items, list):
         return []
-    cleaned = [entry for entry in items if isinstance(entry, dict)]
+    cleaned = [_clean_entry(entry) for entry in items if isinstance(entry, dict)]
     return cleaned[:MAX_HISTORY]
+
+
+def _count(value: object) -> int:
+    return value if type(value) is int and value >= 0 else 0
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _texts(value: object) -> list[str]:
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+_COUNT_KEYS = ("added", "modified", "deleted", "total", "files")
+_FILE_KINDS = ("added", "modified", "deleted")
+
+
+def _clean_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """A saved history entry rebuilt from the fields and types this module
+    writes: the file can be edited by hand, and the Status view shows it."""
+    counts = entry.get("counts")
+    counts = counts if isinstance(counts, dict) else {}
+    files = entry.get("files")
+    files = files if isinstance(files, dict) else {}
+    return {
+        "id": _count(entry.get("id")),
+        "startedAt": _text(entry.get("startedAt")),
+        "finishedAt": _text(entry.get("finishedAt")),
+        "durationMs": _count(entry.get("durationMs")),
+        "trigger": "auto" if entry.get("trigger") == "auto" else "manual",
+        "status": "ok" if entry.get("status") == "ok" else "error",
+        "error": _text(entry.get("error")),
+        "scanMode": _text(entry.get("scanMode")),
+        "warnings": _texts(entry.get("warnings")),
+        "counts": {key: _count(counts.get(key)) for key in _COUNT_KEYS},
+        "files": {
+            kind: _texts(files.get(kind))[:MAX_FILES_PER_KIND] for kind in _FILE_KINDS
+        },
+        "truncated": entry.get("truncated") is True,
+    }
 
 
 def _save_history(out: Path, history: list[dict[str, Any]]) -> None:
@@ -881,11 +936,12 @@ class RefreshManager:
             self._publish_gate.release()
 
     @contextmanager
-    def map_steady(self) -> Iterator[bool]:
+    def map_steady(self, *, wait: bool = False) -> Iterator[bool]:
         """Yield whether the published map may be read now: False while a
         refresh is publishing it (a failed move rolls back what it moved,
-        so a graph read meanwhile could be one that never commits)."""
-        if not self._publish_gate.acquire(blocking=False):
+        so a graph read meanwhile could be one that never commits). With
+        *wait*, wait for that publish to commit or roll back first."""
+        if not self._publish_gate.acquire(blocking=wait):
             yield False
             return
         try:
@@ -934,6 +990,7 @@ class RefreshManager:
         result: BuildResult | None = None
         error_msg: str | None = None
         try:
+            _refuse_linked_map(self._repo, self._out)
             db_path, store_results = resolve_scan_db(
                 self._repo, self._out, self._explicit_db
             )

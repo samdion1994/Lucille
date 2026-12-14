@@ -310,7 +310,9 @@ class MapServer:
                     "error": f"{title} was not found, so the provider was not changed.",
                 }
             try:
-                self._publish((engine, agent, version))
+                # never a graph that a failing refresh is about to roll back
+                with self.refresher.map_steady(wait=True):
+                    self._publish((engine, agent, version))
             except (QueryError, OSError) as exc:
                 logger.warning("map unreadable: %s stays", self.engine, exc_info=True)
                 return {"ok": False, "code": "map_unreadable", "error": str(exc)}
