@@ -306,13 +306,7 @@ class InotifyBackend:
         self._exclude_roots = exclude_roots
         self._exclude_rels = exclude_rels
         self._libc = _load_libc() if libc is None else libc
-        fd = int(self._libc.inotify_init())
-        if fd < 0:
-            err = ctypes.get_errno()
-            raise OSError(err, os.strerror(err) if err else "inotify_init failed")
-        os.set_blocking(fd, False)
-        os.set_inheritable(fd, False)
-        self._fd: int | None = fd
+        self._fd: int | None = self._open_stream()
         self._wake_r: int | None = None
         self._wake_w: int | None = None
         self._wd_to_path: dict[int, Path] = {}
@@ -325,6 +319,30 @@ class InotifyBackend:
         except BaseException:
             self.close()
             raise
+
+    def _open_stream(self) -> int:
+        fd = int(self._libc.inotify_init())
+        if fd < 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err) if err else "inotify_init failed")
+        os.set_blocking(fd, False)
+        os.set_inheritable(fd, False)
+        return fd
+
+    def _reset_stream(self) -> None:
+        """Start a new event stream with a fresh watch set. After an
+        overflow the old stream's events may predate the tree as it is now
+        (a queued move-out would drop the watch of a directory created in
+        its place), so none of them is applied to the new watches."""
+        fresh = self._open_stream()
+        old, self._fd = self._fd, fresh
+        self._wd_to_path = {}
+        if old is not None:
+            try:
+                os.close(old)
+            except OSError:
+                logger.debug("failed to close watcher fd %s", old, exc_info=True)
+        self._add_tree(self._root)
 
     def _add_watch(self, directory: Path) -> None:
         if self._fd is None:
@@ -372,20 +390,6 @@ class InotifyBackend:
             return None
         return rel
 
-    def _rewatch_all(self) -> None:
-        """Watch every directory now in the checkout again, and drop each
-        watch the walk did not hand back: its directory left (a watch
-        follows a moved directory) or another one took its path. Adding a
-        watch on a directory already watched returns its existing number."""
-        before = self._wd_to_path
-        self._wd_to_path = {}
-        try:
-            self._add_tree(self._root)
-        finally:
-            for wd in before.keys() - self._wd_to_path.keys():
-                if self._fd is not None:
-                    self._libc.inotify_rm_watch(self._fd, wd)
-
     def _retire_tree(self, top: Path) -> None:
         """Drop the watches on *top* and below: it left the checkout, and a
         watch follows a moved directory to wherever it went."""
@@ -398,8 +402,8 @@ class InotifyBackend:
     def _handle_event(self, wd: int, mask: int, name: str) -> list[str]:
         if mask & IN_Q_OVERFLOW:
             # events were lost, a directory's creation or move among them
-            # perhaps: rebuild the watch set before the rescan
-            self._rewatch_all()
+            # perhaps: a new stream and watch set, then a full rescan
+            self._reset_stream()
             return [RECONCILE]
         if mask & IN_IGNORED:
             self._wd_to_path.pop(wd, None)
@@ -454,7 +458,13 @@ class InotifyBackend:
             buf = self._drain_fd()
             changed: list[str] = []
             for wd, mask, _cookie, name in parse_inotify_events(buf):
-                changed.extend(self._handle_event(wd, mask, name))
+                found = self._handle_event(wd, mask, name)
+                if found == [RECONCILE]:
+                    # the stream was replaced: the rest of this batch
+                    # belongs to the old one, and the rescan covers it
+                    changed = [RECONCILE]
+                    break
+                changed.extend(found)
             if changed:
                 emit(changed)
 

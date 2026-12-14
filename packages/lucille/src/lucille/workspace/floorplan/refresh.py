@@ -56,11 +56,17 @@ MAX_FILES_PER_KIND = 500
 #: Default watcher debounce window in seconds.
 DEFAULT_DEBOUNCE = 0.5
 #: Longest :meth:`RefreshManager.close` waits for a map being published.
-_CLOSE_WAIT = 10.0
+CLOSE_WAIT = 10.0
 #: Minimum interval between progress SSE broadcasts during one refresh.
 _PROGRESS_INTERVAL = 0.2
 
 TriggerKind = Literal["manual", "auto"]
+
+
+class RefreshCancelled(Exception):
+    """A refresh stopped before publishing because the server is closing."""
+
+
 RefreshState = Literal["idle", "refreshing", "error"]
 
 
@@ -110,7 +116,7 @@ def _publish(staged: list[tuple[Path, Path]]) -> None:
                 os.replace(tmp, path)
             except BaseException:
                 if kept is not None:
-                    kept.unlink(missing_ok=True)
+                    _remove_quietly(kept)  # the move's error is the one to tell
                 raise
             done.append((path, kept))
     except BaseException:
@@ -343,8 +349,13 @@ def _kept_mode(out: Path, arch: Any) -> str | None:
     chosen = meta.get("modeChosen")
     if isinstance(chosen, bool):
         return current if chosen else None
-    # a map built before ``modeChosen`` was recorded: compare with the
-    # audience it was built for, saved beside its mode
+    # a map built before ``modeChosen`` was recorded. Analyst is also what
+    # such a map opened in with no architecture.json at all (its saved
+    # audience then is only a default), so it never counts as chosen;
+    # another mode does when the audience it was built for implies a
+    # different one
+    if current == MODES[0]:
+        return None
     saved_audience = meta.get("audience")
     if not isinstance(saved_audience, str):
         saved_audience = arch.audience if arch else None
@@ -808,6 +819,8 @@ class RefreshManager:
         now = time.monotonic()
         should_emit = False
         with self._lock:
+            if phase == "publish":
+                self._enter_publish()
             prev_phase = self._progress.get("phase") if self._progress else None
             self._progress = {"phase": phase, "done": done, "total": total}
             if (
@@ -818,6 +831,15 @@ class RefreshManager:
                 should_emit = True
         if should_emit:
             self._emit_status()
+
+    def _enter_publish(self) -> None:
+        """The build is about to publish the map (caller holds the lock).
+        Refused once :meth:`close` has run, which decided under this lock
+        whether a publish was there to wait for; otherwise the sources
+        were read, so a manual request from now on queues one more run."""
+        if self._closed:
+            raise RefreshCancelled("the server is stopping: map not published")
+        self._scanning = False
 
     def _worker(self, initial_trigger: TriggerKind) -> None:
         trigger: TriggerKind | None = initial_trigger
@@ -1014,7 +1036,7 @@ class RefreshManager:
 
         A refresh still scanning is left to the process exit (nothing it
         wrote is published yet); one already publishing the map is given
-        up to :data:`_CLOSE_WAIT` seconds to finish, so a stop does not cut
+        up to :data:`CLOSE_WAIT` seconds to finish, so a stop does not cut
         the page, graph and snapshot apart or lose its history entry."""
         with self._watch_lock:
             with self._lock:
@@ -1029,5 +1051,5 @@ class RefreshManager:
         with self._lock:
             phase = self._progress.get("phase") if self._progress else None
             publishing = self._running and (not self._scanning or phase == "publish")
-        if publishing and not self._idle_event.wait(_CLOSE_WAIT):
+        if publishing and not self._idle_event.wait(CLOSE_WAIT):
             logger.warning("closing while a refresh is still publishing the map")

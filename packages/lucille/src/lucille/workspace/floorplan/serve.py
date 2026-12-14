@@ -79,6 +79,7 @@ from lucille.workspace.floorplan.query import (
     graph_from_bytes,
 )
 from lucille.workspace.floorplan.refresh import (
+    CLOSE_WAIT,
     DEFAULT_DEBOUNCE,
     MAX_HISTORY,
     RefreshManager,
@@ -331,8 +332,8 @@ class MapServer:
         the engine, agent and version to change to) at once. Called with
         :attr:`render_lock` held."""
         file = self.out / "graph.json"
-        mtime = file.stat().st_mtime
         try:
+            mtime = file.stat().st_mtime
             data = file.read_bytes()
         except OSError as exc:
             raise QueryError(f"cannot read {file}: {exc}") from exc
@@ -1335,7 +1336,8 @@ def _watch(server: _Server) -> None:
 
 
 #: Seconds to wait for the server to stop after sending SIGTERM.
-_STOP_TIMEOUT = 5.0
+#: covers a server that waits for a map being published as it stops
+_STOP_TIMEOUT = 5.0 + CLOSE_WAIT
 #: Poll interval while waiting for a signalled server to exit.
 _STOP_POLL = 0.05
 

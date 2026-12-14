@@ -982,13 +982,17 @@ def test_inotify_reports_a_directory_leaving_and_an_overflow(tmp_path: Path) -> 
         def inotify_add_watch(self, _fd: int, _path: bytes, _mask: int) -> int:
             return 1
 
+        def inotify_init(self) -> int:
+            return _pipe_fd()
+
     backend = object.__new__(watcher.InotifyBackend)
     libc = FakeLibc()
     backend._root = tmp_path.resolve()
     backend._exclude_roots = ()
     backend._exclude_rels = ()
     backend._libc = libc
-    backend._fd = 99
+    backend._fd = _pipe_fd()
+    backend._wake_r = backend._wake_w = None
     root = tmp_path.resolve()
     backend._wd_to_path = {1: root, 2: root / "cbl", 3: root / "cbl" / "sub"}
 
@@ -997,6 +1001,14 @@ def test_inotify_reports_a_directory_leaving_and_an_overflow(tmp_path: Path) -> 
     assert sorted(libc.removed) == [2, 3]
     assert backend._wd_to_path == {1: root}
     assert backend._handle_event(-1, watcher.IN_Q_OVERFLOW, "") == [watcher.RECONCILE]
+    backend.close()
+
+
+def _pipe_fd() -> int:
+    """A readable descriptor standing in for an inotify stream."""
+    r, w = os.pipe()
+    os.close(w)
+    return r
 
 
 def test_runtime_fallback_asks_for_one_rescan(
@@ -1349,37 +1361,66 @@ def test_status_looks_the_database_up_again_when_a_refresh_moved_it(
         mgr.close()
 
 
-def test_inotify_overflow_watches_directories_again(tmp_path: Path) -> None:
-    class FakeLibc:
-        """inotify hands back the same number for a directory it watches."""
+class _StreamLibc:
+    """inotify on pipes: each stream numbers its watches from 1."""
 
-        def __init__(self, known: dict[bytes, int]) -> None:
-            self.wds = dict(known)
-            self.removed: list[int] = []
+    def __init__(self) -> None:
+        self.streams: list[int] = []
+        self.wds: dict[int, dict[bytes, int]] = {}
 
-        def inotify_add_watch(self, _fd: int, path: bytes, _mask: int) -> int:
-            return self.wds.setdefault(path, len(self.wds) + 10)
+    def inotify_init(self) -> int:
+        r, w = os.pipe()
+        self.streams.append(w)
+        self.wds[r] = {}
+        return r
 
-        def inotify_rm_watch(self, _fd: int, wd: int) -> int:
-            self.removed.append(wd)
-            return 0
+    def inotify_add_watch(self, fd: int, path: bytes, _mask: int) -> int:
+        seen = self.wds[fd]
+        return seen.setdefault(path, len(seen) + 1)
 
+    def inotify_rm_watch(self, _fd: int, _wd: int) -> int:
+        return 0
+
+
+def _inotify_event(wd: int, mask: int, name: str = "") -> bytes:
+    raw = name.encode() + b"\0" if name else b""
+    raw += b"\0" * (-len(raw) % 16)
+    return struct.pack("iIII", wd, mask, 0, len(raw)) + raw
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux inotify only")
+def test_inotify_overflow_starts_a_fresh_stream(tmp_path: Path) -> None:
     root = tmp_path.resolve()
-    (root / "cbl" / "new").mkdir(parents=True)
-    backend = object.__new__(watcher.InotifyBackend)
-    libc = FakeLibc({os.fsencode(root): 1})
-    backend._root = root
-    backend._exclude_roots = ()
-    backend._exclude_rels = ()
-    backend._libc = libc
-    backend._fd = 99
-    # "old" moved out of the checkout while its event was lost
-    backend._wd_to_path = {1: root, 2: root / "old"}
-    assert backend._handle_event(-1, watcher.IN_Q_OVERFLOW, "") == [watcher.RECONCILE]
-    assert backend._wd_to_path[1] == root
-    assert root / "cbl" / "new" in backend._wd_to_path.values()
-    assert root / "old" not in backend._wd_to_path.values()
-    assert libc.removed == [2]
+    (root / "cbl" / "d").mkdir(parents=True)
+    libc = _StreamLibc()
+    backend = watcher.InotifyBackend(root, (), (), libc=libc)
+    first = backend._fd
+    assert first is not None
+    d_wd = {p: w for w, p in backend._wd_to_path.items()}[root / "cbl"]
+    # the queue overflowed, then "d" moved out and a new "d" took its
+    # place: the move-out after the overflow belongs to the old stream
+    os.write(
+        libc.streams[0],
+        _inotify_event(-1, watcher.IN_Q_OVERFLOW)
+        + _inotify_event(d_wd, watcher.IN_MOVED_FROM | watcher.IN_ISDIR, "d"),
+    )
+    stop = threading.Event()
+    seen: list[list[str]] = []
+
+    def emit(paths: list[str]) -> None:
+        seen.append(paths)
+        stop.set()
+
+    try:
+        backend.run(stop, emit)
+        assert seen == [[watcher.RECONCILE]]
+        assert backend._fd != first
+        # the new "d" keeps its watch in the new stream
+        assert root / "cbl" / "d" in backend._wd_to_path.values()
+    finally:
+        backend.close()
+        for w in libc.streams:
+            os.close(w)
 
 
 def test_outbox_never_blocks_and_keeps_only_the_latest_status() -> None:
@@ -1639,3 +1680,109 @@ def test_a_copied_aside_file_is_never_readable_by_others(
     assert modes == [0o600]
     assert aside.read_text() == "secret"
     assert aside.stat().st_mode & 0o777 == 0o640
+
+
+# ---- fifth CodeRabbit round (PR 163) ----
+
+
+def test_a_failed_move_keeps_its_error_when_its_kept_copy_is_stuck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "a.txt"
+    target.write_text("old")
+    real_unlink = Path.unlink
+
+    def fail(_src: Any, _dst: Any) -> None:
+        raise OSError("disk full")
+
+    def stuck_old(self: Path, missing_ok: bool = False) -> None:
+        if self.suffix == ".old":
+            raise PermissionError("locked")
+        real_unlink(self, missing_ok=missing_ok)
+
+    staged = [(refresh._stage_text(target, "new"), target)]
+    monkeypatch.setattr(refresh.os, "replace", fail)
+    monkeypatch.setattr(Path, "unlink", stuck_old)
+    with pytest.raises(OSError, match="disk full"):
+        refresh._publish(staged)
+
+
+def test_a_legacy_analyst_map_is_never_a_chosen_mode(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    # what a map built with no architecture.json and no --mode saved
+    graph = {"meta": {"mode": "analyst", "audience": "developers"}}
+    (tmp_path / "graph.json").write_text(json.dumps(graph), "utf-8")
+    assert refresh._kept_mode(tmp_path, None) is None
+    assert refresh._kept_mode(tmp_path, SimpleNamespace(audience="developers")) is None
+
+
+def _gated_build(
+    out: Path, gate: threading.Event, reached: threading.Event, wrote: list[int]
+) -> Any:
+    def build(*_a: Any, progress: Any = None, **_k: Any) -> Any:
+        progress("build", 0, 1)
+        reached.set()
+        assert gate.wait(10)
+        progress("publish", 0, 1)
+        wrote.append(1)
+        return _fake_result(out)
+
+    return build
+
+
+def test_a_stop_during_the_build_cancels_the_publish(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    gate, reached, wrote = threading.Event(), threading.Event(), []
+    monkeypatch.setattr(
+        refresh, "build_map_artifacts", _gated_build(out, gate, reached, wrote)
+    )
+    mgr = refresh.RefreshManager(repo, out)
+    assert mgr.trigger("manual")["started"]
+    assert reached.wait(10)
+    mgr.close()  # still building: nothing to wait for
+    gate.set()
+    assert mgr.wait_idle(10)
+    assert wrote == []
+    entry = mgr.history()[0]
+    assert entry["status"] == "error" and "stopping" in entry["error"]
+
+
+def test_a_manual_request_while_publishing_queues_one_more_run(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    publishing, release, builds = threading.Event(), threading.Event(), []
+
+    def build(*_a: Any, progress: Any = None, **_k: Any) -> Any:
+        progress("publish", 0, 1)
+        builds.append(1)
+        if len(builds) == 1:
+            publishing.set()
+            assert release.wait(10)
+        return _fake_result(out)
+
+    monkeypatch.setattr(refresh, "build_map_artifacts", build)
+    mgr = refresh.RefreshManager(repo, out)
+    try:
+        assert mgr.trigger("manual")["started"]
+        assert publishing.wait(10)
+        # the sources were already read: an edit now needs another run
+        assert mgr.trigger("manual")["alreadyRefreshing"]
+        release.set()
+        assert mgr.wait_idle(10)
+        assert len(builds) == 2
+    finally:
+        mgr.close()
+
+
+def test_a_vanished_graph_is_a_query_error(server: serve.MapServer) -> None:
+    (server.out / "graph.json").unlink()
+    with pytest.raises(serve.QueryError):
+        server.load()
+
+
+def test_stop_waits_long_enough_for_a_publishing_server() -> None:
+    assert serve._STOP_TIMEOUT > refresh.CLOSE_WAIT
