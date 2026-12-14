@@ -155,7 +155,7 @@ def resolve_scan_db(
     names a database that is read as it is (``build --db`` does not scan
     either), so a refresh never writes it and scans into the map's own
     ``<out>/.cache/scan.db`` instead, or ``refresh-scan.db`` when the named
-    database is that file.
+    database is that file, and refuses when it is both (through a link).
     """
     if explicit_db is None:
         beside = out.resolve().parent == workdir.path(repo).resolve()
@@ -163,9 +163,24 @@ def resolve_scan_db(
         if shared is not None:
             return shared, True
         return _own_db(out, CACHE_DB), False
-    if explicit_db.resolve() == (out / CACHE_DB).resolve():
-        return _own_db(out, REFRESH_DB), False
-    return _own_db(out, CACHE_DB), False
+    for name in (CACHE_DB, REFRESH_DB):
+        if not _same_file(explicit_db, out / name):
+            return _own_db(out, name), False
+    raise OSError(
+        f"{explicit_db} is the map's own scan database: a refresh does not "
+        "scan into a database --db names"
+    )
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """True when *a* and *b* are one file: the same path once links are
+    followed, or one file under two names (a hard link)."""
+    if a.resolve() == b.resolve():
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def diff_file_snapshots(

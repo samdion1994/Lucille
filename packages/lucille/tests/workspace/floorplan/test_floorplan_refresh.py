@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import json
+import os
 import struct
 import sys
 import threading
@@ -1162,6 +1163,38 @@ def test_a_linked_map_cache_is_not_scanned_into(tmp_path: Path) -> None:
     (out / refresh.CACHE_DB).symlink_to(elsewhere)
     with pytest.raises(OSError, match="is a link"):
         refresh.resolve_scan_db(repo, out, None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links")
+def test_serve_db_reached_through_a_cache_link_is_refused(tmp_path: Path) -> None:
+    repo = tmp_path / "shop"
+    repo.mkdir()
+    out = tmp_path / "map"
+    (out / ".cache").mkdir(parents=True)
+    named = out / refresh.REFRESH_DB
+    named.write_bytes(b"keep")
+    (out / refresh.CACHE_DB).symlink_to(named)
+    for explicit in (out / refresh.CACHE_DB, named):
+        with pytest.raises(OSError, match="--db names"):
+            refresh.resolve_scan_db(repo, out, explicit)
+    assert named.read_bytes() == b"keep"
+
+
+def test_serve_db_hard_linked_to_the_cache_is_not_scanned_into(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "shop"
+    repo.mkdir()
+    out = tmp_path / "map"
+    (out / ".cache").mkdir(parents=True)
+    named = tmp_path / "ask.db"
+    named.write_bytes(b"keep")
+    try:
+        os.link(named, out / refresh.CACHE_DB)
+    except OSError:
+        pytest.skip("no hard links here")
+    db, store = refresh.resolve_scan_db(repo, out, named)
+    assert db == out / refresh.REFRESH_DB and store is False
 
 
 def test_refresh_keeps_the_mode_the_map_was_built_with(repo: Path) -> None:
