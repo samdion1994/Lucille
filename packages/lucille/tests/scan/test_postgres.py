@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -139,6 +140,31 @@ class _FakePgCursor:
         self.rowcount = len(rows)
 
     def execute(self, sql: str, params: Any = None) -> None:
+        conn = self._conn
+        upper = sql.strip().rstrip(";").upper()
+        if conn.in_snapshot and upper.startswith(
+            ("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")
+        ):
+            # inside a read snapshot: savepoints, as on a real server
+            conn.executed.append(sql)
+            if upper.startswith("ROLLBACK TO"):
+                conn.aborted = False
+            elif conn.aborted:
+                raise RuntimeError("current transaction is aborted")
+            self._set_canned([])
+            return
+        if conn.aborted and upper != "COMMIT":
+            # a failed statement ends every later one until a rollback
+            conn.executed.append(sql)
+            raise RuntimeError("current transaction is aborted")
+        try:
+            self._execute(sql, params)
+        except Exception:
+            if conn.in_snapshot:
+                conn.aborted = True
+            raise
+
+    def _execute(self, sql: str, params: Any = None) -> None:
         self._conn.executed.append(sql)
         stripped = sql.strip().rstrip(";")
         upper = stripped.upper()
@@ -162,6 +188,8 @@ class _FakePgCursor:
         ):
             # a read snapshot: SQLite reads one file already
             self._conn.snapshots.append(upper.split()[0])
+            self._conn.in_snapshot = upper != "COMMIT"
+            self._conn.aborted = False
             self._set_canned([])
             return
         if upper == "SELECT CURRENT_SCHEMA()":
@@ -341,6 +369,8 @@ class _FakePgConn:
         self.read_only = False
         self.lock_timeout = ""
         self.snapshots: list[str] = []
+        self.in_snapshot = False
+        self.aborted = False
         self.current_schema = "public"
         self.executed: list[str] = []
         self.moved_objects: list[tuple[str, str, str]] = []
@@ -397,6 +427,17 @@ class _FakePgConn:
         self.current_schema = "public"
         self._staged_from = None
         self._active = self._open_schema_conn("public")
+
+    @property
+    def info(self) -> Any:
+        """libpq's transaction status: INERROR 3, INTRANS 2, IDLE 0."""
+        if self.aborted:
+            status = 3
+        elif self.in_snapshot or not self.autocommit:
+            status = 2
+        else:
+            status = 0
+        return SimpleNamespace(transaction_status=status)
 
     def cursor(self) -> _FakePgCursor:
         return _FakePgCursor(self)

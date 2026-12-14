@@ -42,6 +42,7 @@ __all__ = [
     "get_schema_version",
     "has_table",
     "insert_returning_id",
+    "guarded_read",
     "is_postgres",
     "is_postgres_url",
     "list_relations",
@@ -276,6 +277,26 @@ def read_snapshot(con: DbConnection) -> Iterator[None]:
         yield
     finally:
         con.execute("COMMIT")
+
+
+@contextmanager
+def guarded_read(con: DbConnection, name: str = "guarded_read") -> Iterator[None]:
+    """Run an optional read whose caller catches its database error: inside
+    a PostgreSQL transaction (:func:`read_snapshot`) a failed statement
+    would end every later read, so the read runs in a savepoint that a
+    failure is rolled back to before the error goes on to the caller.
+    Nothing is done on SQLite or outside a transaction."""
+    if getattr(con, "dialect", SQLITE) != POSTGRES or not con.in_transaction:
+        yield
+        return
+    con.execute(f"SAVEPOINT {name}")
+    try:
+        yield
+    except DB_ERRORS:
+        con.execute(f"ROLLBACK TO SAVEPOINT {name}")
+        con.execute(f"RELEASE SAVEPOINT {name}")
+        raise
+    con.execute(f"RELEASE SAVEPOINT {name}")
 
 
 def configured_db(root: str | Path = ".") -> str | None:

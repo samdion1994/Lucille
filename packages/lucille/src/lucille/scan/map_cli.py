@@ -137,6 +137,34 @@ def _incomplete(target: Path | str) -> bool:
     return row is not None and results_failed(row[0])
 
 
+def _rescan_incomplete(db: str) -> str | None:
+    """Scan the repository the PostgreSQL database *db* was last scanned
+    from into it again (its results were left incomplete); why not, on
+    failure. Never the current folder: that would put another repository's
+    scan in its place."""
+    from lucille.scan.runner import scan_repository
+
+    shown = redact_db_url(db)
+    root = _scanned_root(db)
+    if root is None:
+        return (
+            f"{shown} holds a scan whose results are incomplete, and the "
+            "repository it was scanned from is not there: run `lu scan` on "
+            "that repository again"
+        )
+    print(
+        f"{shown} holds incomplete results: scanning {root} into it again",
+        file=sys.stderr,
+    )
+    try:
+        summary = scan_repository(root, db, store_results=True)
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        return f"cannot write {shown}: {exc}"
+    if summary.results and summary.results.get("error"):
+        return f"scan stored incomplete results in {shown}: {summary.results['error']}"
+    return None
+
+
 def _checkout_of(path: Path) -> Path | None:
     """The checkout a database in its ``.lucille`` folder belongs to."""
     resolved = path.resolve()
@@ -363,8 +391,12 @@ def _open(db: str | None, repo: str) -> ScanGraph | str:
         exists = scan_db.db_exists(target)
     except PostgresUnavailableError as exc:
         return str(exc)
-    if not exists or _incomplete(target):
+    if not exists:
         problem = _scan_first(str(target), repo)
+        if problem is not None:
+            return problem
+    elif _incomplete(target):
+        problem = _rescan_incomplete(str(target))
         if problem is not None:
             return problem
     elif not named:

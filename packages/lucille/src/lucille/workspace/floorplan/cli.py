@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -360,9 +359,9 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
 def _readers_see(configured: str, out: Path) -> bool:
     """Whether the map in *out* finds *configured* again: ``map_scan_db``
     looks up the configured database from the map folder's checkout."""
-    beside_map = Path(os.path.abspath(out)).parent
-    root = beside_map.parent if beside_map.name == workdir.DIR else beside_map
-    return scan_api.configured_db(root) == configured
+    from lucille.workspace.floorplan.scan_data import configured_map_db
+
+    return configured_map_db(out) == configured
 
 
 def _default_out(repo: Path, prog: str) -> Path:

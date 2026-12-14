@@ -58,3 +58,34 @@ def test_load_scan_without_relations_table_on_postgres(
     # SELECT would end the snapshot
     sent = [sql for c in server.connections[before:] for sql in c.executed]
     assert not any("FROM data_relations" in sql for sql in sent)
+
+
+def test_load_scan_reads_one_snapshot_past_a_failed_optional_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole load is one PostgreSQL snapshot, and an optional read that
+    fails (here ``program_overview`` is gone) is rolled back to its
+    savepoint, so the reads after it still run."""
+    server = _FakePgServer(tmp_path, deny_create_schema=False)
+    monkeypatch.setitem(sys.modules, "psycopg", server)
+    monkeypatch.delenv(DB_URL_ENV, raising=False)
+    scan_api.scan_repository(_repo(tmp_path), _DSN, store_results=False)
+    con = scan_api.connect_database(_DSN)
+    try:
+        con.execute("DROP VIEW IF EXISTS program_overview")
+        con.execute("DROP TABLE IF EXISTS program_overview")
+        con.commit()
+    finally:
+        con.close()
+
+    before = len(server.connections)
+    loaded = scan_data.load_scan(_DSN)
+    assert loaded.metrics == {}
+    assert any(
+        r.source_name == "PAY.MASTER.IN" and r.target_name == "PAY.MASTER.OUT"
+        for r in loaded.data_relations
+    )
+    reader = server.connections[before:]
+    assert any(c.snapshots[:1] == ["BEGIN"] for c in reader)
+    sent = [sql for c in reader for sql in c.executed]
+    assert "ROLLBACK TO SAVEPOINT floorplan_metrics" in sent

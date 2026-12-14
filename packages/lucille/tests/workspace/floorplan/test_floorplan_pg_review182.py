@@ -56,3 +56,34 @@ def test_failed_read_keeps_the_maps_earlier_cache(
     with pytest.raises(scan_data.ScanDataError):
         cli._prepare(args, "lu floorplan")
     assert stale.read_bytes() == b"earlier build"
+
+
+def test_a_link_to_the_map_folder_finds_the_checkouts_postgres(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """maps/current -> repo/.lucille/floorplan: the configuration is looked
+    up from the checkout the link leads to as well, not only from maps/."""
+    monkeypatch.delenv(DB_URL_ENV, raising=False)
+    repo = tmp_path / "repo"
+    inside = repo / ".lucille" / "floorplan"
+    inside.mkdir(parents=True)
+    (repo / "lucille.toml").write_text(f'[scan]\ndb = "{_URL}"\n', "utf-8")
+    (tmp_path / "maps").mkdir()
+    alias = tmp_path / "maps" / "current"
+    alias.symlink_to(inside, target_is_directory=True)
+    assert scan_data.map_scan_db(alias) == _URL
+    assert cli._readers_see(_URL, alias)
+
+
+def test_a_linked_lucille_folder_finds_no_configured_postgres(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(DB_URL_ENV, raising=False)
+    real = tmp_path / "real"
+    (real / "floorplan").mkdir(parents=True)
+    (real / "lucille.toml").write_text(f'[scan]\ndb = "{_URL}"\n', "utf-8")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".lucille").symlink_to(real, target_is_directory=True)
+    out = repo / ".lucille" / "floorplan"
+    assert scan_data.map_scan_db(out) == out / ".cache" / "scan.db"

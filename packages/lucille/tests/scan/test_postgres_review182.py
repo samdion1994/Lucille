@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -106,9 +107,34 @@ def test_incomplete_fill_is_marked_and_scanned_again(
     assert map_cli._incomplete(_DSN)
     assert not map_cli._up_to_date(_DSN, repo)
 
-    scanned: list[str] = []
+    # run from another folder: the stored repository is scanned again, never
+    # the current one into another repository's database
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    scanned: list[tuple[Path, str]] = []
+
+    def scan(root: Path, db: str, **_kw: Any) -> Any:
+        scanned.append((root, db))
+        return SimpleNamespace(results=None)
+
+    monkeypatch.setattr(runner, "scan_repository", scan)
+    map_cli._open(_DSN, str(elsewhere))
+    assert scanned == [(repo, _DSN)]
+
+
+def test_incomplete_scan_of_a_missing_repository_is_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, repo = _scanned(tmp_path, monkeypatch)
+    results._mark_incomplete(_DSN, None, "copybook-impact: cannot start")
+    moved = tmp_path / "moved"
+    repo.rename(moved)
+    other = tmp_path / "other"
+    other.mkdir()
     monkeypatch.setattr(
-        map_cli, "_scan_first", lambda db, repo: scanned.append(db) or None
+        runner, "scan_repository", lambda *a, **k: pytest.fail("scanned")
     )
-    map_cli._open(_DSN, str(repo))
-    assert scanned == [_DSN]
+    problem = map_cli._open(_DSN, str(other))
+    assert isinstance(problem, str)
+    assert "incomplete" in problem
+    assert "s3cret" not in problem
