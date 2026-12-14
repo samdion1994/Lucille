@@ -325,3 +325,23 @@ def test_folder_stamp_moves_when_a_link_target_is_replaced(shop: Path) -> None:
     _replace(src / "payload.cpy", PAYREC)
     _bump_mtime(src)
     assert _stamp(str(src)) != before
+
+
+def test_tree_stamps_move_when_a_cpy_program_extension_member_becomes_a_program(
+    tmp_path: Path,
+) -> None:
+    # extensions = ["cpy"]: a .cpy member in a copybook folder is a program
+    # once it names a PROGRAM-ID, so the programs index must see the swap.
+    shop = tmp_path / "shop"
+    src = shop / "src"
+    src.mkdir(parents=True)
+    (src / "X.cpy").write_text(RECORD_AS_CBL)
+    workspace = Workspace(
+        shop, ProjectConfig(copybook_path=(str(src),), extensions=("cpy",))
+    )
+    assert (src / "X.cpy").resolve() not in workspace.program_files()
+    held = workspace.tree_stamps()
+    _replace(src / "X.cpy", _program("X"))
+    _bump_mtime(src)
+    assert any(_stamp(path) != stamp for path, stamp in held.items())
+    assert (src / "X.cpy").resolve() in workspace.program_files()

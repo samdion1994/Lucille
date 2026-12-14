@@ -58,7 +58,7 @@ def head_names_program_id(head: bytes) -> bool:
 
 _PROGRAM_START_RE = re.compile(
     r"^.{0,7}?[ \t]*(?:IDENTIFICATION|ID)[ \t]+DIVISION\b",
-    re.IGNORECASE | re.MULTILINE,
+    re.IGNORECASE,
 )
 
 
@@ -66,4 +66,5 @@ def head_starts_program(head: bytes) -> bool:
     """Whether the first 4 KiB of *head* hold an ``IDENTIFICATION DIVISION``
     header: what ``path_resolver`` takes for a program when it prefers a
     member file (a copybook holds data or procedure text)."""
-    return _PROGRAM_START_RE.search(head[:4096].decode("latin-1")) is not None
+    text = head[:4096].decode("latin-1")
+    return any(_PROGRAM_START_RE.match(line) for line in split_source_lines(text))

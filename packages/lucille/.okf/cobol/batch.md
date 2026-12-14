@@ -489,8 +489,8 @@ result. Directories keep their listing stamp. `stamp_holds` compares a stored st
 
 A listing stamp also records each entry's kind (`/` a folder, `s` neither
 a folder nor a regular file), where each symbolic link points and its target's `(inode, mtime_ns, size)`
-(`_target_identity`; the target is never opened), and the role of every other regular file that is no
-copybook by name (not `.cpy`/`.copy`): a raw PROGRAM-ID (the workspace's
+(`_target_identity`; the target is never opened), and the role of every regular file (`.cpy` too: a
+configured program extension may be one): a raw PROGRAM-ID (the workspace's
 sniff, which a configured program extension uses too) and the resolver's
 `_suffixes.head_names_program_id` and `head_starts_program` (IDENTIFICATION
 DIVISION in the first 4 KiB) tests (`_entry_key`, `_role`; `_facts_cache`
