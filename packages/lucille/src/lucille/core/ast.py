@@ -15,7 +15,7 @@ class-name matching and deep ``equals``; pl1's shallow ``equals``.
 from __future__ import annotations
 
 import json
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from collections import deque
 from collections.abc import Iterator
 from typing import Any, Generic, TypeVar, cast
@@ -27,7 +27,7 @@ __all__ = ["ASTNode", "ASTValidator", "SourceLocation", "ValidationResult"]
 NodeT = TypeVar("NodeT", bound="ASTNode[Any]")
 
 
-class ASTNode(ABC, Generic[NodeT]):
+class ASTNode(Generic[NodeT]):
     """A node of a syntax tree: a type name, a location, a parent, children.
 
     ``find_all_by_type`` results are cached per node type; ``add_child`` and
@@ -35,7 +35,23 @@ class ASTNode(ABC, Generic[NodeT]):
     that edits ``children`` directly must call :meth:`_invalidate_type_cache`.
     """
 
+    #: Whether the class lacks its own ``to_dict``, so cannot be made.
+    _abstract = True
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._abstract = getattr(cls.to_dict, "__isabstractmethod__", False)
+
     def __init__(self, node_type: str, location: SourceLocation):
+        # Not an ``abc.ABC``: an isinstance() against an ABC subclass runs
+        # Python code, and the analyzers make millions of them against node
+        # classes (about a tenth of a scan's time). The abstract method is
+        # enforced here instead.
+        if self._abstract:
+            raise TypeError(
+                f"Can't instantiate abstract class {type(self).__name__} "
+                "without an implementation for abstract method 'to_dict'"
+            )
         self.node_type = node_type
         self.location = location
         self.parent: NodeT | None = None

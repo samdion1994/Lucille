@@ -313,9 +313,15 @@ def write_database(
     try:
         con = sqlite3.connect(tmp)
         try:
+            # A temporary file, renamed into place only once complete and
+            # synced: an interrupted write leaves the old database, so the
+            # new one needs no journal on disk and no sync per transaction.
+            con.execute("PRAGMA journal_mode = MEMORY")
+            con.execute("PRAGMA synchronous = OFF")
             rows = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
             counts = _fill(con, run, files, history or [], rows)
             results.carry(con, db_path)
+            results.create_deferred_indexes(con)
             # derived after the carried field flows, which corroborate edges
             rel_count, rel_error = relations.write_relations(con)
             con.commit()
@@ -323,11 +329,18 @@ def write_database(
             counts["relations_error"] = rel_error
         finally:
             con.close()
+        _sync(tmp)
         os.replace(tmp, db_path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
     return counts
+
+
+def _sync(path: Path) -> None:
+    """Flush *path* to disk, so the file renamed into place is complete."""
+    with open(path, "rb+") as handle:
+        os.fsync(handle.fileno())
 
 
 def _fill(
@@ -338,7 +351,8 @@ def _fill(
     copy_members: dict[str, list[str]],
 ) -> dict[str, Any]:
     con.executescript(SCHEMA)
-    con.executescript(results.SCHEMA)
+    # the results tables' big indexes come once their rows are carried over
+    con.executescript(results.SCHEMA_FIRST)
     con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     con.executemany(
         "INSERT INTO scans (repo_root, mode, started_at, finished_at,"

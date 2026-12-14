@@ -43,7 +43,9 @@ import functools
 import json
 import logging
 import os
+import queue
 import sqlite3
+import threading
 import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -410,17 +412,20 @@ class ScopeDatabase:
     def write(
         self,
         entries: list[tuple[Any, list[tuple[str, list[Any]]] | None, list[Any] | None]],
-    ) -> None:
+    ) -> bool:
         """Store each (file facts, its scope rows, its statements) of
         *entries*; scope rows None marks a file ``change_scope`` parses on
         demand, statements None a file with none stored. Best-effort: a
-        failed write costs the next question a parse."""
+        failed write costs the next question a parse. Whether they were
+        stored."""
         try:
             con = self._connect(write=True)
         except sqlite3.Error:
             log.debug("scope facts not stored in %s", self.path, exc_info=True)
-            return
+            return False
         try:
+            # Rebuilt from the facts if lost: a sync per batch is all it needs.
+            con.execute("PRAGMA synchronous = NORMAL")
             with con:
                 for facts, rows, statements in entries:
                     file = self._write_file(con, facts, rows, statements is not None)
@@ -428,8 +433,10 @@ class ScopeDatabase:
                         self._write_statements(con, file, statements)
         except (sqlite3.Error, TypeError, ValueError):
             log.debug("scope facts not stored in %s", self.path, exc_info=True)
+            return False
         finally:
             con.close()
+        return True
 
     def _write_file(
         self,
@@ -586,18 +593,108 @@ def synced(
         # the checkout's database as it is: the facts store answers instead
         return None
     if missing:
+        # Each file's rows are written as soon as its facts are computed,
+        # beside the workers still computing the rest, not all at the end.
+        streamed = _Streamed(workspace, database)
+        store.on_computed = (threading.get_ident(), streamed.computed)
+        try:
+            computed = store.facts([Path(p) for p in paths if p in missing], heavy=True)
+        except BaseException:
+            # stopped (Ctrl+C) or failed: what is committed stays, the
+            # queued rest is dropped rather than written before giving up
+            streamed.close(discard=True)
+            raise
+        finally:
+            store.on_computed = None
+        streamed.close()
         entries = []
-        for facts in store.facts([Path(p) for p in paths if p in missing], heavy=True):
-            if facts.transient:
+        for facts in computed:
+            if facts.transient or facts.path in streamed.written:
                 continue
             usable = facts.scope is not None and facts.failed is None
             rows = store.scope_rows(Path(facts.path)) if usable else None
             statements = list(facts.statements) if facts.failed is None else None
             entries.append((facts, rows, statements))
-        database.write(entries)
-        _keep_graph_parts(workspace, database, [facts for facts, _, _ in entries])
+        if entries:
+            database.write(entries)
+            _keep_graph_parts(workspace, database, [facts for facts, _, _ in entries])
         held, _ = database.files(paths)
     return database, held, paths
+
+
+#: Files whose rows :class:`_Streamed` writes in one transaction.
+_STREAM_BATCH = 64
+
+
+class _Streamed:
+    """Writes the scope rows and call-graph part of each file the facts
+    store computes, on a thread of its own, in batches, while the workers
+    compute the next files: the database writes no longer wait for the
+    last file and then run alone. :attr:`written` holds the files whose
+    rows it stored; :func:`synced` writes the rest itself."""
+
+    def __init__(self, workspace: Any, database: ScopeDatabase) -> None:
+        self.workspace = workspace
+        self.database = database
+        self.written: set[str] = set()
+        self._queue: queue.SimpleQueue[Any] = queue.SimpleQueue()
+        self._discard = threading.Event()
+        self._thread = threading.Thread(
+            target=self._run, name="lucille-scope-writer", daemon=True
+        )
+        self._thread.start()
+
+    def computed(self, facts: Any) -> None:
+        """The facts store's listener: one file's facts, just computed.
+        Only facts whose rows are all in memory are taken (their scope
+        rows read from nowhere else)."""
+        if facts.failed is None and (
+            not facts.heavy or (facts.scope is not None and facts.scope_rows is None)
+        ):
+            return
+        self._queue.put(facts)
+
+    def close(self, *, discard: bool = False) -> None:
+        """Write what is queued, then stop; with *discard*, stop after the
+        batch being written and drop the rest."""
+        if discard:
+            self._discard.set()
+        self._queue.put(None)
+        self._thread.join()
+
+    def _run(self) -> None:
+        done = False
+        while not done:
+            batch = [self._queue.get()]
+            while len(batch) < _STREAM_BATCH:
+                try:
+                    batch.append(self._queue.get_nowait())
+                except queue.Empty:
+                    break
+            done = None in batch
+            kept = [facts for facts in batch if facts is not None]
+            if kept and not self._discard.is_set():
+                self._write(kept)
+
+    def _write(self, batch: list[Any]) -> None:
+        entries = []
+        for facts in batch:
+            usable = facts.scope is not None and facts.failed is None
+            rows = facts.scope_rows if usable else None
+            statements = list(facts.statements) if facts.failed is None else None
+            entries.append((facts, rows, statements))
+        try:
+            if not self.database.write(entries):
+                self._discard.set()
+                return
+            _keep_graph_parts(self.workspace, self.database, batch)
+        except Exception:  # noqa: BLE001 -- synced writes these files itself
+            log.debug("scope rows not streamed", exc_info=True)
+            # e.g. a database another writer keeps locked: no more batches,
+            # each waiting its own timeout; synced tries the rest once
+            self._discard.set()
+            return
+        self.written.update(facts.path for facts in batch)
 
 
 def read_only(workspace: Any) -> bool:
@@ -639,20 +736,24 @@ def _keep_graph_parts(
         return
     if not at_root or not _parses_as_graph_command(workspace.config):
         return
-    from lucille.cobol.api import CodebaseGraphBuilder
+    from lucille.cobol.api import CodebaseGraphBuilder, batched_cache_writes
 
     builder = CodebaseGraphBuilder(copybook_paths=list(workspace.config.copybook_path))
-    for facts in entries:
-        part = facts.graph_part
-        if part is None or facts.failed is not None:
-            continue
-        try:
-            spelled = str(Path(facts.path).relative_to(root))
-        except ValueError:
-            continue
-        builder.keep(
-            str(database.path), part, spelled=spelled, own=facts.stamps.get(facts.path)
-        )
+    with batched_cache_writes():
+        for facts in entries:
+            part = facts.graph_part
+            if part is None or facts.failed is not None:
+                continue
+            try:
+                spelled = str(Path(facts.path).relative_to(root))
+            except ValueError:
+                continue
+            builder.keep(
+                str(database.path),
+                part,
+                spelled=spelled,
+                own=facts.stamps.get(facts.path),
+            )
 
 
 def _has_facts_db(

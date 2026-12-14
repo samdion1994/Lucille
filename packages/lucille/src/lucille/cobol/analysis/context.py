@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..layout.program import ProgramLayoutIndex
 from ..models.program import CobolProgram
 from ._procedures import ProcedureIndex
 from .dead_code import DeadCodeAnalyzer, DeadCodeReport
@@ -69,6 +70,7 @@ class ProgramContext:
         self._procedures_built = False
         self._dynamic_calls: DynamicCallAnalyzer | None = None
         self._dead_code: DeadCodeReport | None = None
+        self._layout: ProgramLayoutIndex | None = None
         self._units: dict[int, ProgramContext] = {}
 
     @classmethod
@@ -136,6 +138,21 @@ class ProgramContext:
             analyzer.analyze(self.ast)
             self._dynamic_calls = analyzer
         return self._dynamic_calls
+
+    @property
+    def layout(self) -> ProgramLayoutIndex:
+        """The unit's record layouts and files
+        (:class:`~lucille.cobol.layout.program.ProgramLayoutIndex`)."""
+        if self._layout is None:
+            self._layout = ProgramLayoutIndex.build(self.ast)
+        return self._layout
+
+    @property
+    def standalone(self) -> bool:
+        """Whether the unit neither contains nor is contained in another
+        program: the value tracker then touches only its own statements,
+        so one run of it serves every reader whatever ran in between."""
+        return self.ast.parent is None and not self.ast.contained_programs
 
     @property
     def dead_code(self) -> DeadCodeReport:

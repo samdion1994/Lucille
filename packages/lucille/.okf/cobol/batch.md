@@ -307,6 +307,27 @@ the held results in the calling process first (`_held_scans`) and starts
 workers only for the files without one: a run where nothing changed starts
 no worker.
 
+Connections to a database store are opened once per thread and process
+inside `reusing_connections()` (one for reads, one for writes, reopened when
+the file's inode changes because the scan replaced it; a forked child opens
+its own) and closed when the outermost block ends; outside one, every read
+and write opens and closes its own, as before. `cli/entry.py` holds it for a
+whole `lu cobol` run, and `portfolio._warm_scan_worker` for a worker's life
+(`reuse_connections_for_process`). `_may_hold()` refuses on Windows, where an
+open connection stops `os.replace` of the database, unless
+`LUCILLE_SCAN_FILL` (`FILL_ENV`) is `1`, as in the scan's own fill.
+`batched_writes()` commits every 256 rows and at its end instead of once a
+row; writes use `synchronous = NORMAL`. A batch commit that fails (a
+reader held the lock past the timeout) rolls back, so the held writer never
+keeps the database locked; one that cannot roll back is closed and dropped.
+`FactsCache.holds(path)` checks the stamps of a stored row and that its
+value still decompresses, without decoding the JSON: `portfolio.store_reports(paths,
+options)` (behind `field-impact --store-only`, which the scan's fill runs)
+computes and keeps the lineage reports of only the files it says no to, and
+returns how many were held and the scans of the rest (failures included).
+The command exits 2 when nothing was held and no file gave a report, as a
+full run does.
+
 `FactsCache(directory, namespace, settings)` keeps one JSON value per file
 under `directory/namespace/xx/<sha256>.json`, next to the `(mtime_ns, size)`
 stamp of every file and directory it was computed from (None = the path did

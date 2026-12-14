@@ -272,6 +272,11 @@ by `tests/cobol/contracts/test_public_api_snapshot.py`, so adding or removing a
 name is a deliberate, reviewed API change. lu mock imports nothing else
 from cobol.
 
+`lucille.scan` and `lucille.workspace` reach the facts cache's connection
+handling through `api`: `SCAN_FILL_ENV` (the variable the scan's fill sets
+for its children), `reusing_cache_connections` and `batched_cache_writes`
+([batch.md](batch.md), incremental cache).
+
 ## Generators Surface (lucille.mock)
 
 `lu mock generate --with-data` and `lu mock fixtures` call the

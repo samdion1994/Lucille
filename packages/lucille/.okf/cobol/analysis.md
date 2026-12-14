@@ -53,7 +53,15 @@ a reader must not mutate a report it got from a context (the `xref` CLI appends
 caveats to its own report, which it builds bare); and a context assumes its AST
 no longer changes. `BusinessRuleExtractor` and `FieldFlowAnalyzer` keep their
 own `XrefAnalyzer` instance: they call its name-resolution helpers, which read
-and write the instance's state, so a shared report would not do.
+and write the instance's state, so a shared report would not do. Given a
+context, `FieldFlowAnalyzer.analyze` still keeps its own instance but takes
+the undefined names from `ctx.xref`, the dynamic CALL targets from
+`ctx.dynamic_calls` (only when `ctx.standalone`: a unit with no parent and no
+contained programs, since the value tracker otherwise sees other units' data),
+and the record layout from `ctx.layout` (`ProgramLayoutIndex.build`, once).
+`LintAnalyzer`'s unused check, `ProgramSignatureExtractor` in lineage and the
+workspace facts (`_field_flow`, `_file_facts`) read the same context, so the
+scan's lineage and lint run each of these once per unit.
 
 **Imports.** Modules here import at module level. The only function-local
 imports left are the lazy facade in `analysis/__init__.py` (a `_LAZY` map

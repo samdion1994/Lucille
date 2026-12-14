@@ -765,9 +765,9 @@ def add_parse_errors(report: LintReport, errors: list[Any]) -> LintReport:
     return report
 
 
-def _using_parameter_names(ast: CobolProgram) -> set[str]:
+def _using_parameter_names(ast: CobolProgram | ProgramContext) -> set[str]:
     """Upper-cased names of every PROCEDURE DIVISION / ENTRY ``USING``
-    operand of *ast*."""
+    operand of *ast* (or of a context's unit, sharing its cross-reference)."""
 
     signature = ProgramSignatureExtractor().analyze(ast)
     return {
@@ -1505,7 +1505,7 @@ class LintAnalyzer:
         collectors: dict[str, Callable[[], list[LintFinding]]] = {
             "dead-code": lambda: self._dead_code(ctx),
             "unused-variables": lambda: self._unused_variables(
-                ast, copybook_item_names
+                ast, copybook_item_names, ctx
             ),
             "move-type-check": lambda: self._move_type_check(ast, report),
             "io-sequence": lambda: self._io_sequence(ast),
@@ -1619,14 +1619,21 @@ class LintAnalyzer:
         return findings
 
     def _unused_variables(
-        self, ast: CobolProgram, copybook_item_names: set[str] | None
+        self,
+        ast: CobolProgram,
+        copybook_item_names: set[str] | None,
+        ctx: ProgramContext | None = None,
     ) -> list[LintFinding]:
 
         result = UnusedVariableAnalyzer().analyze(
             ast, copybook_item_names=copybook_item_names
         )
         findings: list[LintFinding] = []
-        using = _using_parameter_names(ast) if result.unused_items else set()
+        using = (
+            _using_parameter_names(ctx if ctx is not None else ast)
+            if result.unused_items
+            else set()
+        )
         for item in result.unused_items:
             message = (
                 f"{item.section} item {item.name} (level {item.level:02d}) "

@@ -40,6 +40,11 @@ widen = FieldWideningAnalyzer(graph).analyze("CUST-ID", "9(9)", program="PROG1")
 widen.findings   # WideningFinding: kind/severity/program/field/message/line/...
 ```
 
+`analyze` also takes a `ProgramContext` (`ctx.unit(program)`): the report is
+the same, and the cross-reference, value tracker and layout index it reads
+come from the context, so a caller that lints the same unit pays for them
+once ([analysis.md](../analysis.md), shared facts).
+
 ## Layer 1: one program
 
 **Layer 1 -- one program (`FieldFlowAnalyzer`).** A may-flow,

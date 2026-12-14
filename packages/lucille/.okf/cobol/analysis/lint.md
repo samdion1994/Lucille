@@ -77,7 +77,7 @@ group `ACCTFILE-STATUS` -- its bytes are used, only its name is not; 58% of
 CardDemo's unused warnings), or when it is a LINKAGE item named in a
 PROCEDURE DIVISION / ENTRY `USING` (`_using_parameter_names`; the message
 says "received in the USING list but never used in the code": it holds its
-place in the caller's argument list, sweep O4). The `_SEVERITY_*` tables and `_unused_variables`
+place in the caller's argument list, sweep O4). `_unused_variables` gets the run's `ProgramContext`, so the USING parameter names come from the signature built on the shared xref. The `_SEVERITY_*` tables and `_unused_variables`
 / `_dead_code` in the module are the whole of that policy.
 
 **`LintFinding.symbol`** is the *name* the finding is about (paragraph, data
