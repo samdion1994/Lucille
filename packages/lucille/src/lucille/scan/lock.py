@@ -134,37 +134,67 @@ def _remove_leftovers(db: Path) -> None:
 #: unlocks the parent's.
 _FDS: set[int] = set()
 
-#: Held from opening a lock file until its descriptor is in :data:`_FDS`, and
-#: by every fork: a thread forking while another opens the lock file cannot
-#: hand the child a descriptor :func:`_close_in_child` does not know about.
-_OPENING = threading.Lock()
+#: Lock files being opened right now, by path: a fork between ``os.open``
+#: and the descriptor reaching :data:`_FDS` cannot hand the child a copy
+#: :func:`_close_in_child` misses (it finds such a copy by the file's
+#: identity). No lock is taken around a fork, so nothing there can swallow a
+#: Ctrl+C or block a forking thread.
+_OPENING: list[str] = []
 
 
 def _open(db: Path) -> int:
-    with _OPENING:
-        fd = os.open(lock_path(db), os.O_RDWR | os.O_CREAT, 0o666)
+    path = str(lock_path(db))
+    _OPENING.append(path)
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
         _FDS.add(fd)
         return fd
+    finally:
+        _OPENING.remove(path)
 
 
 def _close_in_child() -> None:
-    global _OPENING
-    _OPENING = threading.Lock()  # the parent's copy stays held in the child
-    for fd in list(_FDS):
+    for fd in list(_FDS) + _untracked(_OPENING):
         try:
             os.close(fd)
         except OSError:
             log.debug("lock descriptor %s already closed", fd, exc_info=True)
     _FDS.clear()
+    _OPENING.clear()
     _HELD.clear()
 
 
+def _untracked(paths: list[str]) -> list[int]:
+    """The open descriptors (``/dev/fd``) of the files at *paths* that are
+    not in :data:`_FDS`: those a fork caught part way through :func:`_open`."""
+    files = set()
+    for path in paths:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue  # not created yet: nothing of it was inherited
+        files.add((st.st_dev, st.st_ino))
+    if not files:
+        return []
+    try:
+        names = os.listdir("/dev/fd")
+    except OSError:
+        log.debug("cannot list /dev/fd", exc_info=True)
+        return []
+    found = []
+    for name in names:
+        try:
+            fd = int(name)
+            st = os.fstat(fd)
+        except (ValueError, OSError):
+            continue
+        if fd not in _FDS and (st.st_dev, st.st_ino) in files:
+            found.append(fd)
+    return found
+
+
 if hasattr(os, "register_at_fork"):
-    os.register_at_fork(
-        before=lambda: _OPENING.acquire(),
-        after_in_parent=lambda: _OPENING.release(),
-        after_in_child=_close_in_child,
-    )
+    os.register_at_fork(after_in_child=_close_in_child)
 
 
 @contextmanager

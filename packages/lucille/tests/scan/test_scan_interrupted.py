@@ -355,3 +355,28 @@ def _alive(pid: int) -> bool:
             return False
         return True
     return state != "Z"
+
+
+@pytest.mark.skipif(not os.path.isdir("/dev/fd"), reason="no /dev/fd")
+def test_a_child_forked_while_the_lock_file_opens_closes_that_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fork between ``os.open`` and ``_FDS`` still finds the copy, by the
+    lock file's identity, and closes it."""
+    db = tmp_path / "x.db"
+    path = str(lock.lock_path(db))
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    other = os.open(tmp_path / "other", os.O_RDWR | os.O_CREAT, 0o666)
+    monkeypatch.setattr(lock, "_OPENING", [path])
+    monkeypatch.setattr(lock, "_FDS", set())
+    monkeypatch.setattr(lock, "_HELD", set())
+    try:
+        lock._close_in_child()  # what the child runs after the fork
+        with pytest.raises(OSError):
+            os.fstat(fd)
+        os.fstat(other)  # any other file stays open
+        assert lock._OPENING == []
+    finally:
+        os.close(other)
+        with contextlib.suppress(OSError):
+            os.close(fd)
