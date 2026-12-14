@@ -317,6 +317,52 @@ def test_inotify_watcher_live_and_new_subdir(tmp_path: Path) -> None:
         w.stop()
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux inotify only")
+def test_inotify_never_watches_through_a_swapped_in_link(tmp_path: Path) -> None:
+    root, outside = tmp_path / "repo", tmp_path / "outside"
+    root.mkdir()
+    (outside / "deep").mkdir(parents=True)
+    backend = watcher.InotifyBackend(root, (), ())
+    try:
+        # a directory announced as new, then replaced by a link before
+        # its watch is placed
+        (root / "new").symlink_to(outside, target_is_directory=True)
+        assert backend._add_tree(root / "new") == []
+        watched = set(backend._wd_to_path.values())
+        assert watched == {root}
+    finally:
+        backend.close()
+
+
+def test_a_rollback_leaves_another_builds_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page, graph = tmp_path / "index.html", tmp_path / "graph.json"
+    page.write_text("old page")
+    graph.write_text("old graph")
+    staged = [
+        (refresh._stage_text(page, "new page"), page),
+        (refresh._stage_text(graph, "new graph"), graph),
+    ]
+    real = refresh.os.replace
+
+    def other_build_then_fail(src: Any, dst: Any) -> None:
+        if Path(dst) == graph:
+            # another build published the page after this refresh did
+            other = tmp_path / "other.tmp"
+            other.write_text("other page")
+            real(other, page)
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(refresh.os, "replace", other_build_then_fail)
+    with pytest.raises(OSError, match="disk full"):
+        refresh._publish(staged)
+    assert page.read_text() == "other page"
+    assert graph.read_text() == "old graph"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["graph.json", "index.html"]
+
+
 def test_inotify_limit_falls_back_to_polling(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -688,6 +734,38 @@ def server(repo: Path) -> Iterator[serve.MapServer]:
     state.close()
     http.shutdown()
     http.server_close()
+
+
+def test_the_poll_never_loads_a_graph_that_is_rolled_back(
+    server: serve.MapServer, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    shown = server.graph_sha
+    (repo / "cbl" / "LATE.cbl").write_text(_program("LATE"))
+    real = refresh.os.replace
+    polled: list[bool] = []
+
+    def fail_snapshot(src: Any, dst: Any) -> None:
+        if Path(dst).name == Path(saved.LAST_BUILD).name:
+            # graph.json is already the new one: the poll runs now
+            poll = threading.Thread(
+                target=lambda: polled.append(server.reload_if_changed())
+            )
+            poll.start()
+            poll.join(10)
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(refresh.os, "replace", fail_snapshot)
+    assert server.refresher.trigger("manual")["ok"] is True
+    assert server.refresher.wait_idle(60)
+    assert server.refresher.status()["lastError"]
+    assert polled == [False]
+    # rolled back: the served graph is the one shown all along
+    assert server.graph_sha == shown
+    assert server.reload_if_changed() is False
+    assert server.graph_sha == shown
+    assert "LATE" not in (out / "graph.json").read_text()
 
 
 def test_refresh_http_auth_and_endpoints(server: serve.MapServer, repo: Path) -> None:

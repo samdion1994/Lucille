@@ -56,6 +56,8 @@ IN_MOVE_SELF = 0x00000800
 IN_Q_OVERFLOW = 0x00004000
 IN_IGNORED = 0x00008000
 IN_ISDIR = 0x40000000
+IN_ONLYDIR = 0x01000000
+IN_DONT_FOLLOW = 0x02000000
 INOTIFY_WATCH_MASK = (
     IN_CLOSE_WRITE
     | IN_MODIFY
@@ -344,22 +346,25 @@ class InotifyBackend:
                 logger.debug("failed to close watcher fd %s", old, exc_info=True)
         self._add_tree(self._root)
 
-    def _add_watch(self, directory: Path) -> None:
+    def _add_watch(self, directory: Path) -> bool:
+        """Watch *directory*; False when it is gone or is no directory. Below
+        the root a link is never followed: one swapped in for a directory
+        after it was listed is refused, not watched where it points."""
         if self._fd is None:
-            return
-        wd = int(
-            self._libc.inotify_add_watch(
-                self._fd, os.fsencode(directory), INOTIFY_WATCH_MASK
-            )
-        )
+            return False
+        mask = INOTIFY_WATCH_MASK
+        if directory != self._root:
+            mask |= IN_ONLYDIR | IN_DONT_FOLLOW
+        wd = int(self._libc.inotify_add_watch(self._fd, os.fsencode(directory), mask))
         if wd < 0:
             err = ctypes.get_errno()
             if err in (errno.ENOSPC, errno.EMFILE):
                 raise WatcherLimitError(err, os.strerror(err))
             if err in (errno.ENOENT, errno.ENOTDIR, errno.EACCES):
-                return
+                return False
             raise OSError(err, os.strerror(err) if err else "inotify_add_watch failed")
         self._wd_to_path[wd] = directory
+        return True
 
     def _add_tree(self, top: Path) -> list[str]:
         discovered: list[str] = []
@@ -368,7 +373,10 @@ class InotifyBackend:
             if base != self._root and _is_under(base, self._exclude_roots):
                 dirs[:] = []
                 continue
-            self._add_watch(base)
+            if not self._add_watch(base):
+                # gone, or a link: list nothing it may point to
+                dirs[:] = []
+                continue
             dirs[:] = [
                 d
                 for d in dirs

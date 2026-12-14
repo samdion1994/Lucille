@@ -18,7 +18,8 @@ import sqlite3
 import stat
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -106,28 +107,45 @@ def _publish(staged: list[tuple[Path, Path]]) -> None:
     The files replaced so far are kept aside (``_keep_aside``); when a later
     move fails they are put back first (a file that did not exist is
     removed again), then the temporaries are deleted, a failure there only
-    logged, and the move's error is raised.
+    logged, and the move's error is raised. A path that no longer names the
+    file this publish moved there (another build published meanwhile) is
+    left as it is.
     """
-    done: list[tuple[Path, Path | None]] = []
+    done: list[_Moved] = []
     try:
         for tmp, path in staged:
             kept = _keep_aside(path)
             try:
                 os.replace(tmp, path)
+                moved = _identity(path)
             except BaseException:
                 if kept is not None:
                     _remove_quietly(kept)  # the move's error is the one to tell
                 raise
-            done.append((path, kept))
+            done.append((path, kept, moved))
     except BaseException:
         _roll_back(done)
         for tmp, _ in staged:
             _remove_quietly(tmp)
         raise
     # published: a copy left aside is only clutter, never a failed refresh
-    for _, kept in done:
+    for _, kept, _ in done:
         if kept is not None:
             _remove_quietly(kept)
+
+
+#: a published path, the copy of what it replaced, and what was moved there
+_Moved = tuple[Path, Path | None, tuple[int, int] | None]
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """*path*'s ``(device, inode)``, or None when it cannot be read."""
+    try:
+        st = os.stat(path, follow_symlinks=False)
+    except OSError:
+        logger.debug("cannot stat %s", path, exc_info=True)
+        return None
+    return st.st_dev, st.st_ino
 
 
 def _remove_quietly(path: Path) -> None:
@@ -164,8 +182,14 @@ def _copy_private(src: Path, dst: Path) -> None:
         raise
 
 
-def _roll_back(done: list[tuple[Path, Path | None]]) -> None:
-    for path, kept in reversed(done):
+def _roll_back(done: list[_Moved]) -> None:
+    for path, kept, moved in reversed(done):
+        if moved is None or _identity(path) != moved:
+            # not ours any more: another build's publication stands
+            logger.warning("not restoring %s: it was replaced meanwhile", path)
+            if kept is not None:
+                _remove_quietly(kept)
+            continue
         try:
             if kept is None:
                 path.unlink(missing_ok=True)
@@ -590,6 +614,11 @@ class RefreshManager:
         #: shutdown never races a start.
         self._watch_lock = threading.Lock()
         self._idle_event = threading.Event()
+        # held by the worker from the publish phase until the build
+        # returns: the server's poll never loads a graph that a failed
+        # publish is about to roll back (taken before _lock, never inside)
+        self._publish_gate = threading.Lock()
+        self._gate_held = False
         self._idle_event.set()
         self._closed = False
         #: A worker owns the scan database and the map folder.
@@ -818,6 +847,10 @@ class RefreshManager:
     def _on_progress(self, phase: str, done: int, total: int) -> None:
         now = time.monotonic()
         should_emit = False
+        if phase == "publish" and not self._gate_held:
+            # only the worker thread runs this and reads the flag
+            self._publish_gate.acquire()
+            self._gate_held = True
         with self._lock:
             if phase == "publish":
                 self._enter_publish()
@@ -840,6 +873,25 @@ class RefreshManager:
         if self._closed:
             raise RefreshCancelled("the server is stopping: map not published")
         self._scanning = False
+
+    def _release_gate(self) -> None:
+        """The publish committed or was rolled back: the poll may load."""
+        if self._gate_held:
+            self._gate_held = False
+            self._publish_gate.release()
+
+    @contextmanager
+    def map_steady(self) -> Iterator[bool]:
+        """Yield whether the published map may be read now: False while a
+        refresh is publishing it (a failed move rolls back what it moved,
+        so a graph read meanwhile could be one that never commits)."""
+        if not self._publish_gate.acquire(blocking=False):
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            self._publish_gate.release()
 
     def _worker(self, initial_trigger: TriggerKind) -> None:
         trigger: TriggerKind | None = initial_trigger
@@ -887,15 +939,18 @@ class RefreshManager:
             )
             with self._lock:
                 self._generation += 1
-            result = build_map_artifacts(
-                self._repo,
-                self._out,
-                db_path,
-                store_results=store_results,
-                lint=self._lint,
-                mode=self._mode,
-                progress=self._on_progress,
-            )
+            try:
+                result = build_map_artifacts(
+                    self._repo,
+                    self._out,
+                    db_path,
+                    store_results=store_results,
+                    lint=self._lint,
+                    mode=self._mode,
+                    progress=self._on_progress,
+                )
+            finally:
+                self._release_gate()
             if self._explicit_db is not None:
                 result.warnings.append(
                     f"serve --db {self._explicit_db} is read as it is: this "

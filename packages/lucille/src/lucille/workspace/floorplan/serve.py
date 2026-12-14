@@ -383,6 +383,14 @@ class MapServer:
         self.cancel(everything=True)
 
     def reload_if_changed(self) -> bool:
+        with self.refresher.map_steady() as steady:
+            # a refresh publishing the map loads it itself once committed
+            if not steady or not self._load_if_changed():
+                return False
+        self.broadcast("reload", {})
+        return True
+
+    def _load_if_changed(self) -> bool:
         try:
             mtime = (self.out / "graph.json").stat().st_mtime
         except OSError:
@@ -394,7 +402,6 @@ class MapServer:
             self.load()
         except QueryError:
             return False
-        self.broadcast("reload", {})
         return True
 
     def broadcast(self, event: str, data: dict[str, Any]) -> None:
