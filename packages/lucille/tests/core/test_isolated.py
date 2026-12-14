@@ -148,3 +148,14 @@ def test_a_worker_leaves_ctrl_c_to_its_parent() -> None:
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+    # a parent's own handler (lu mock's, which kills the worker's binaries)
+    kept = (
+        "import signal\n"
+        "from lucille.core import isolated\n"
+        "def own(*_):\n    pass\n"
+        "signal.signal(signal.SIGTERM, own)\n"
+        "isolated._leave_signals_to_parent()\n"
+        "assert signal.getsignal(signal.SIGTERM) is own\n"
+    )
+    done = subprocess.run([sys.executable, "-c", kept], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

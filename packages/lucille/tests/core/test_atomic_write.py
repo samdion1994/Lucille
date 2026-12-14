@@ -72,3 +72,28 @@ def test_a_symbolic_link_is_followed(tmp_path: Path) -> None:
     atomic_write.write_text(link, "new", newline="")
     assert link.is_symlink()
     assert real.read_text(encoding="utf-8") == "new"
+
+
+def test_a_name_at_the_file_system_limit_can_be_replaced(tmp_path: Path) -> None:
+    """The temporary's name does not grow with the target's."""
+    limit = os.pathconf(tmp_path, "PC_NAME_MAX") if hasattr(os, "pathconf") else 255
+    target = tmp_path / ("x" * min(limit, 255))
+    try:
+        target.write_text("old", encoding="utf-8")
+    except OSError:
+        pytest.skip("no name that long here")
+    atomic_write.write_text(target, "new", newline="")
+    assert target.read_text(encoding="utf-8") == "new"
+
+
+@pytest.mark.skipif(not hasattr(os, "setxattr"), reason="no extended attributes")
+def test_extended_attributes_are_kept(tmp_path: Path) -> None:
+    """What ``shutil.copystat`` carries (a POSIX ACL is an extended attribute)."""
+    target = tmp_path / "CLAUDE.md"
+    target.write_text("old", encoding="utf-8")
+    try:
+        os.setxattr(target, "user.lucille", b"kept")
+    except OSError:
+        pytest.skip("this file system takes no user extended attributes")
+    atomic_write.write_text(target, "new", newline="")
+    assert os.getxattr(target, "user.lucille") == b"kept"

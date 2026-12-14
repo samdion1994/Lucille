@@ -118,10 +118,15 @@ _CHILD = textwrap.dedent(
 @posix_only
 @pytest.mark.parametrize(
     ("signum", "code", "line"),
+    # SIGHUP does not exist on Windows: looked up only where it does
     [
-        (signal.SIGTERM, 143, "lu test: stopped (SIGTERM)"),
-        (signal.SIGHUP, 129, "lu test: stopped (SIGHUP)"),
-        (signal.SIGINT, 130, "lu test: interrupted"),
+        (getattr(signal, name), code, line)
+        for name, code, line in (
+            ("SIGTERM", 143, "lu test: stopped (SIGTERM)"),
+            ("SIGHUP", 129, "lu test: stopped (SIGHUP)"),
+            ("SIGINT", 130, "lu test: interrupted"),
+        )
+        if hasattr(signal, name)
     ],
 )
 def test_a_signalled_command_runs_its_clean_up(

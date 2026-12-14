@@ -29,6 +29,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -41,9 +42,10 @@ log = logging.getLogger(__name__)
 #: How often a waiting scan tries the lock again.
 _POLL_SECONDS = 0.2
 
-#: The databases this process holds the lock of (a nested scan of the same
-#: database in this process goes ahead instead of waiting for itself).
-_HELD: set[str] = set()
+#: The databases whose lock a thread of this process holds, with that thread
+#: (a nested scan of the same database in that thread goes ahead instead of
+#: waiting for itself; another thread waits like another process).
+_HELD: set[tuple[str, int]] = set()
 
 #: errno values that mean "another process holds it" (msvcrt reports EACCES
 #: or EDEADLOCK, flock EWOULDBLOCK / EAGAIN).
@@ -129,7 +131,7 @@ def _remove_leftovers(db: Path) -> None:
 def held(db: Path, say: Callable[[str], None] = _say) -> Iterator[None]:
     """Hold the scan lock of *db* (waiting for another scan of it to end,
     telling *say* once) and remove what dead scans left beside it."""
-    key = os.path.normcase(str(db))
+    key = (os.path.normcase(str(db)), threading.get_ident())
     if key in _HELD:
         yield
         return

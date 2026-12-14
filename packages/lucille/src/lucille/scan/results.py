@@ -628,10 +628,14 @@ class _Fill:
         self.env = env
         self.error: str | None = None
         self.deadline = time.monotonic() + FILL_TIMEOUT
+        #: every command started and not yet waited for
+        self.running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
 
     def start(
         self, commands: list[list[str]]
     ) -> list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]]:
+        """Start *commands*; each is added to :attr:`running` as soon as it
+        runs (so a stop part way through still finds it) and returned."""
         running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
         for command in commands:
             err_file = tempfile.TemporaryFile()
@@ -648,6 +652,7 @@ class _Fill:
                 err_file.close()
                 self.error = f"{' '.join(command[4:7])}: {exc}"
                 continue
+            self.running.append((command, process, err_file))
             running.append((command, process, err_file))
         return running
 
@@ -727,19 +732,20 @@ def fill(root: Path, db: Path, run_id: str | None = None) -> dict[str, Any]:
     nearest = copybooks and not _configured_folders(root)
     env = {**os.environ, "LUCILLE_COPYBOOK_ORDER": "nearest"} if nearest else None
     run = _Fill(root, env)
-    running = run.start(first)
     try:
-        if running:
-            run.wait(*running[-1])
-            running.pop()
-        running += run.start(then)
-        while running:
-            run.wait(*running[0])
-            running.pop(0)
+        started = run.start(first)
+        if started:
+            run.wait(*started[-1])
+            run.running.remove(started[-1])
+        run.start(then)
+        while run.running:
+            run.wait(*run.running[0])
+            run.running.pop(0)
     except BaseException:
-        # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``): the commands
-        # must not go on writing into the database after the scan is gone.
-        _stop_all(running)
+        # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``), even part
+        # way through starting them: the commands must not go on writing
+        # into the database after the scan is gone.
+        _stop_all(run.running)
         raise
     error = run.error
     try:

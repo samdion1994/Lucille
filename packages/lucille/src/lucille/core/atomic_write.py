@@ -8,16 +8,21 @@ the new, never part of either. It is for files lucille rewrites that a person
 owns or edits (``CLAUDE.md``, ``lucille.toml``, a test suite, a baseline);
 files lucille can regenerate do not need it.
 
-A symbolic link is followed (the file it names is replaced, the link stays)
-and the file keeps its permission bits. A temporary left by a process killed
-before the rename is named ``.<name>.<random>.tmp``.
+The temporary's data is synced to disk before the rename, and the folder
+after it, so a power cut leaves the old file or the new one too. A symbolic
+link is followed (the file it names is replaced, the link stays) and the file
+keeps its permission bits, flags and extended attributes (``shutil.copystat``:
+a POSIX ACL is one). Owner and group are the writer's, as for any new file. A
+temporary left by a process killed before the rename is named
+``.lucille-<random>.tmp``.
 """
 
 from __future__ import annotations
 
 import os
 import secrets
-import stat
+import shutil
+import sys
 from pathlib import Path
 
 __all__ = ["write_bytes", "write_text"]
@@ -26,23 +31,48 @@ __all__ = ["write_bytes", "write_text"]
 def write_bytes(path: Path | str, data: bytes) -> None:
     """Replace *path*'s content with *data* in one rename."""
     target = Path(os.path.realpath(path))
-    try:
-        mode: int | None = stat.S_IMODE(target.stat().st_mode)
-    except FileNotFoundError:
-        mode = None
-    temporary = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
+    existed = target.exists()
+    # A short name of its own: one built from the target's could pass the
+    # file system's name limit where the target's does not.
+    temporary = target.with_name(f".lucille-{secrets.token_hex(6)}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     # a new file gets what a plain open() would give it (0o666 less the umask)
-    handle = os.open(temporary, flags, 0o600 if mode is not None else 0o666)
+    handle = os.open(temporary, flags, 0o600 if existed else 0o666)
     try:
         with os.fdopen(handle, "wb") as out:
             out.write(data)
-        if mode is not None:
-            os.chmod(temporary, mode)
+            out.flush()
+            os.fsync(out.fileno())
+        if existed:
+            _keep_attributes(target, temporary)
         os.replace(temporary, target)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+    _sync_folder(target.parent)
+
+
+def _keep_attributes(old: Path, new: Path) -> None:
+    """Give *new* what *old* had besides its bytes: permission bits, flags and
+    extended attributes (a POSIX ACL is one), then today's times."""
+    shutil.copystat(old, new)
+    os.utime(new)
+
+
+def _sync_folder(folder: Path) -> None:
+    """Make the rename itself durable (POSIX; Windows cannot open a folder)."""
+    if sys.platform == "win32":
+        return
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass  # some file systems refuse a folder fsync; the rename stands
+    finally:
+        os.close(fd)
 
 
 def write_text(

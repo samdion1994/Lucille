@@ -877,7 +877,9 @@ the real command line (`main(argv=None)`) installs
 `install_termination_handler()`, so SIGTERM / SIGHUP kills their trees and
 exits 128+signal (`lucille.core.interrupt.Stopped`). Ctrl+C never reaches
 those sessions either: `_run` and `_run_capped` kill the child's tree on
-`KeyboardInterrupt` / `SystemExit` before re-raising, and `run_command_line`
+`KeyboardInterrupt` / `SystemExit` before re-raising (`_run_capped` through
+`_abandon`, shared with its timeout: readers still blocked by a surviving
+grandchild get their pipes left to them, so the context exit cannot hang), and `run_command_line`
 (with `prepare_process`) kills every child in `_ACTIVE` on Ctrl+C, since
 the worker threads of parallel suites and `mutate --jobs` never see it
 (2026-12-14; before, a looping test binary kept running after Ctrl+C, on

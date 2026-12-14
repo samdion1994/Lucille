@@ -84,12 +84,11 @@ def test_a_second_scan_waits_for_the_first(tmp_path: Path) -> None:
             release.wait(10)
             order.append("first out")
 
-    # A thread stands in for another process: the lock is per open file, and
-    # the second holder opens its own (``_HELD`` is skipped by the key).
+    # Another thread waits as another process would: the OS lock is per open
+    # file, and only the holding thread may nest.
     holder = threading.Thread(target=first)
     holder.start()
     assert first_in.wait(10)
-    lock._HELD.discard(os.path.normcase(str(db)))  # as another process sees it
 
     def second() -> None:
         with lock.held(db, say=said.append):
@@ -161,7 +160,15 @@ _SCAN = textwrap.dedent(
 
 
 @posix_only
-@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+@pytest.mark.parametrize(
+    "signum",
+    # SIGHUP does not exist on Windows: looked up only where it does
+    [
+        getattr(signal, name)
+        for name in ("SIGTERM", "SIGHUP", "SIGINT")
+        if hasattr(signal, name)
+    ],
+)
 def test_a_stopped_scan_leaves_the_old_database_and_no_temporary(
     tmp_path: Path, signum: int
 ) -> None:
