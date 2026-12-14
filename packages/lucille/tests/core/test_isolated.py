@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -129,3 +131,31 @@ class TestIterIsolated:
         assert first[1] == first[0] ** 2
         results.close()
         assert set(multiprocessing.active_children()) <= before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_worker_leaves_ctrl_c_to_its_parent() -> None:
+    """Ctrl+C reaches the whole process group: a worker ignores it (the
+    parent terminates it) instead of printing its own traceback, and gets
+    SIGTERM's default back so terminate() ends it at once."""
+    code = (
+        "import signal\n"
+        "from lucille.core import interrupt, isolated\n"
+        "interrupt.install()\n"
+        "isolated._leave_signals_to_parent()\n"
+        "assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN\n"
+        "assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    # a parent's own handler (lu mock's, which kills the worker's binaries)
+    kept = (
+        "import signal\n"
+        "from lucille.core import isolated\n"
+        "def own(*_):\n    pass\n"
+        "signal.signal(signal.SIGTERM, own)\n"
+        "isolated._leave_signals_to_parent()\n"
+        "assert signal.getsignal(signal.SIGTERM) is own\n"
+    )
+    done = subprocess.run([sys.executable, "-c", kept], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

@@ -35,6 +35,7 @@ import logging
 import math
 import multiprocessing
 import os
+import signal
 import time
 from collections import deque
 from collections.abc import Callable, Generator, Sequence
@@ -141,6 +142,22 @@ def timeout_reason(timeout_seconds: float) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _leave_signals_to_parent() -> None:
+    """Ignore Ctrl+C; give SIGTERM its default action back when the parent
+    left the plain ``lucille.core.interrupt`` handler. A handler of the
+    parent's own stays: ``lu mock``'s kills the test binaries this worker
+    started (``mutate --jobs``), which run in their own session and which
+    the parent cannot see."""
+    from lucille.core import interrupt
+
+    try:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        if signal.getsignal(signal.SIGTERM) is interrupt._stop:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    except (OSError, ValueError):  # pragma: no cover - not the main thread
+        logger.debug("worker signals left as they were", exc_info=True)
+
+
 def _worker_main(
     conn: Connection,
     func: Callable[..., Any],
@@ -155,7 +172,14 @@ def _worker_main(
     Each task message is just the argument tuple. Every message back is a
     tuple: ``("ready",)``, ``("ok", value)`` or ``("error", "<ExcType>:
     <msg>")``.
+
+    Ctrl+C is the parent's to handle: it reaches the whole process group,
+    and a worker of its own would only print a traceback before the parent
+    terminates it (``lucille.core.interrupt``). SIGTERM gets its default
+    action back, so ``terminate()`` ends a worker at once (a parent's own SIGTERM handler,
+    such as ``lu mock``'s, is kept).
     """
+    _leave_signals_to_parent()
     if warmup is not None:
         try:
             warmup(*warmup_args)

@@ -2,8 +2,8 @@
 
 import sys
 
-from lucille.core import closed_stdout
+from lucille.core import closed_stdout, interrupt
 from lucille.mock.cli.main import main
 
 if __name__ == "__main__":
-    sys.exit(closed_stdout.guard(main))
+    sys.exit(interrupt.guard(lambda: closed_stdout.guard(main), "lu mock"))

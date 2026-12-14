@@ -36,7 +36,7 @@ lu mock setup --check    -> cli.doctor -> runtime.status.probe() + cobol-parser/
 lu cobol analyze   -> sys.argv monkeypatch -> lucille.cobol.cli.parse.main() (no Docker, pure pass-through)
 lu mock export    -> engine.checks (static) -> splicer -> engine.mainframe_export (no Docker)
 lu mock skills    -> skills_cmd (install: no Docker, no parsing -- a copytree)
-                       project.ai_mode (mode: reads/writes the config file's ai_mode key)
+                       project.ai_mode (mode: reads/writes the config file's ai_mode key, replaced whole via lucille.core.atomic_write)
 lu mock report    -> report.test_report.build_report (parse + lucille.cobol analyzers + engine.checks; --execute/--mutate re-invoke run/mutate as subprocesses) -> report.html_report
 lu mock journal   -> report.journal.append_entry only  (no Docker, no parsing)
 lu mock clean     -> report.artifacts (removes .lucille/ reports and saved results: in a .lucille/ only
@@ -709,7 +709,7 @@ implicit" and "neither flag" means `--per-paragraph`.
 of the flags below: inserts only the `MOCK ... END-MOCK` blocks `CUT_FILE`'s
 own test cases are missing (per `checks.run_static_checks`'s
 `unmocked_reasons`, keyed by the case's index in `suite.test_cases` since
-duplicate TESTCASE names are legal), writing back to `CUT_FILE` in place.
+duplicate TESTCASE names are legal), writing back to `CUT_FILE` in place (replaced whole through `lucille.core.atomic_write`, so a killed run never cuts a hand-written suite short).
 One block per distinct header per case (two reachable READs of one file
 are one `MOCK READ`, never a duplicate the parser rejects); the anchor
 PERFORM is the case's own, skipping any PERFORM inside a `MOCK ... END-MOCK`
