@@ -8,8 +8,12 @@ the new, never part of either. It is for files lucille rewrites that a person
 owns or edits (``CLAUDE.md``, ``lucille.toml``, a test suite, a baseline);
 files lucille can regenerate do not need it.
 
-The temporary's data is synced to disk before the rename, and the folder
-after it, so a power cut leaves the old file or the new one too. A symbolic
+The temporary's data is synced to disk before the rename, and on POSIX the
+folder after it, so a power cut also leaves the old file or the new one. That
+last part holds only where the folder can be synced: Windows has no folder
+sync, and a file system that refuses one (``EINVAL``, ``ENOTSUP`` and the
+like) is left at that, so there a power cut just after the rename may bring
+back the old file (never an empty or partial one). A symbolic
 link is followed (the file it names is replaced, the link stays) and the file
 keeps its permission bits, flags and extended attributes (``shutil.copystat``:
 a POSIX ACL is one). Owner and group are the writer's, as for any new file. A
