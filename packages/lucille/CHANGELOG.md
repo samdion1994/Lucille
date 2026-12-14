@@ -4,6 +4,35 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.5.0](https://github.com/samdion1994/Lucille/compare/v2.4.0...v2.5.0) (2026-12-14)
+
+
+### Features
+
+* **floorplan:** allow refreshing and auto-watching from UI ([#163](https://github.com/samdion1994/Lucille/issues/163)) ([1956825](https://github.com/samdion1994/Lucille/commit/1956825943ddbe2a3b4ac1e279b617435173ebba))
+* **floorplan:** improve CRUD matrix layout, step grouping, dataset types, IDCAMS parsing, and DISP/CRUD hazard highlighting ([#164](https://github.com/samdion1994/Lucille/issues/164)) ([7555b48](https://github.com/samdion1994/Lucille/commit/7555b4892cc71d64ce2487bd0e4269010f03ceb1))
+* **scan,floorplan:** add dataset & database dataflow relations and Data Lineage UI ([#165](https://github.com/samdion1994/Lucille/issues/165)) ([485ec60](https://github.com/samdion1994/Lucille/commit/485ec603256a60117bbc43225fc026b5e2ede817))
+* **scan:** PostgreSQL scan database, merged with main and data lineage (replaces [#166](https://github.com/samdion1994/Lucille/issues/166)) ([#182](https://github.com/samdion1994/Lucille/issues/182)) ([5508c1a](https://github.com/samdion1994/Lucille/commit/5508c1a642f82ee5f3f290896bbec3987af0d328))
+
+
+### Bug Fixes
+
+* **cobol:** folder stamps take every regular file's role, .cpy included ([#161](https://github.com/samdion1994/Lucille/issues/161)) ([66ba081](https://github.com/samdion1994/Lucille/commit/66ba081ac069f3f3ddf9d3f414c25d0e692b1bb5))
+* **cobol:** never cache a scan whose analyzer failed ([#183](https://github.com/samdion1994/Lucille/issues/183)) ([e2a0802](https://github.com/samdion1994/Lucille/commit/e2a0802e293382383edb9cdaf72916f9b7fd1283))
+* CodeRabbit's last review of the bug hunt 1212 fixes ([#152](https://github.com/samdion1994/Lucille/issues/152)) ([#155](https://github.com/samdion1994/Lucille/issues/155)) ([0dfc2cd](https://github.com/samdion1994/Lucille/commit/0dfc2cd9a1d76bf1fe758ffaf06e7605b4783096))
+* findings of the 2026-12-13 bug hunts ([#154](https://github.com/samdion1994/Lucille/issues/154)) ([672e551](https://github.com/samdion1994/Lucille/commit/672e5516b3ed7b7cb5514d7697f884020262a5f0))
+* **floorplan,cobol,mock:** CodeRabbit findings on refresh, watcher, CRLF sniffing and REPLACE periods ([#180](https://github.com/samdion1994/Lucille/issues/180)) ([30daed1](https://github.com/samdion1994/Lucille/commit/30daed13b7a142f39e87805c7a37285c51b5536b))
+* **mock,cobol:** resolve CardDemo coverage, MQ, IS INITIAL, trace-drift, and perf gaps ([#162](https://github.com/samdion1994/Lucille/issues/162)) ([8f71b96](https://github.com/samdion1994/Lucille/commit/8f71b96ddc5dd476b0af16a30bbd3a9093318054))
+* resolve the 48 findings of the 2026-12-12 bug hunts ([#152](https://github.com/samdion1994/Lucille/issues/152)) ([1d93b1f](https://github.com/samdion1994/Lucille/commit/1d93b1f4579194412f1ea1dd35a15a19a3755375))
+* stop cleanly on Ctrl+C, SIGTERM and SIGHUP; one scan per database ([#179](https://github.com/samdion1994/Lucille/issues/179)) ([c844342](https://github.com/samdion1994/Lucille/commit/c8443424bcf3b12c5a4879249512361158b0a271))
+
+
+### Performance Improvements
+
+* **scan:** cut lu scan time by 40-84% on full and incremental scans ([#150](https://github.com/samdion1994/Lucille/issues/150)) ([bb9b7fa](https://github.com/samdion1994/Lucille/commit/bb9b7fa67c827e1d8e5c2ce469fd2df1cbcb3cf0))
+* **scan:** halve a clean scan of 5,000 programs and remove SQLite bottlenecks ([#181](https://github.com/samdion1994/Lucille/issues/181)) ([f5060c3](https://github.com/samdion1994/Lucille/commit/f5060c374dabd4981cfe967a8d6b9f21b1d22f91))
+* **workspace:** stamp folders by their names, not their mtime ([#156](https://github.com/samdion1994/Lucille/issues/156)) ([d48cd9f](https://github.com/samdion1994/Lucille/commit/d48cd9f06fdb7127612a953d27f295b59eddfe2f))
+
 ## [2.4.0](https://github.com/samdion1994/Lucille/compare/v2.3.1...v2.4.0) (2026-12-11)
 
 
