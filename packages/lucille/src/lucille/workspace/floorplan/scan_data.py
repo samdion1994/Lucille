@@ -479,8 +479,10 @@ def _rules(con: scan_api.DbConnection) -> dict[str, dict[str, Any]]:
     return out
 
 
-#: The entry point kinds the map draws flows for.
-ENTRY_KINDS = ("batch_job", "cics_transaction")
+#: The entry point kinds the map reads: the batch jobs and CICS transactions
+#: it draws flows for, and the IMS transactions and MQ listeners of the
+#: Transactions menu (``screens.build_screens``).
+ENTRY_KINDS = ("batch_job", "cics_transaction", "ims_transaction", "mq_listener")
 
 
 def _list(text: str | None) -> list[str]:

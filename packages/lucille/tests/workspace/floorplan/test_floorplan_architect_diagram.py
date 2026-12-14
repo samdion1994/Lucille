@@ -184,7 +184,9 @@ def test_vsam_tables_and_groups() -> None:
 
 
 def test_ims_and_mq_programs_get_their_own_lane_and_queues() -> None:
-    files = (_file(6, "c/MPP.cbl", "program"), _file(7, "c/MQL.cbl", "program"))
+    # MPP reads and answers messages on its I/O PCB (the scan's ``ims`` trait).
+    mpp = ScanFile(6, "c/MPP.cbl", "cobol", "program", "MPP", "ok", traits={"ims": {}})
+    files = (mpp, _file(7, "c/MQL.cbl", "program"))
     links = [
         _link(6, "calls", "CBLTDLI", "program", resolution="system"),
         _link(7, "calls", "MQGET", "program", system_type="MQ", mq_api="MQGET"),
@@ -192,7 +194,7 @@ def test_ims_and_mq_programs_get_their_own_lane_and_queues() -> None:
     ]
     scan = _scan(*files, links=links)
     assert online_evidence(scan)["c/MQL.cbl"] == {"mq", "mq_get", "mq_put"}
-    assert online_evidence(scan)["c/MPP.cbl"] == {"ims"}
+    assert online_evidence(scan)["c/MPP.cbl"] == {"ims", "ims_online", "ims:MPP"}
     d = build_diagram(_graph(), scan, _users())
     nodes, edges = _nodes(d), _edges(d)
     assert [lane["id"] for lane in d["lanes"]] == ["cics", "ims", "batch"]
@@ -202,6 +204,55 @@ def test_ims_and_mq_programs_get_their_own_lane_and_queues() -> None:
     assert edges[("queue:mq-in:ims", "f:c/MQL.cbl", "messages")]["label"] == "MQGET"
     assert edges[("f:c/MQL.cbl", "queue:mq-out:ims", "messages")]["label"] == "MQPUT"
     assert nodes["queue:mq-out:ims"]["col"] == 3
+
+
+def test_dli_calls_alone_do_not_make_an_ims_transaction() -> None:
+    """A DL/I batch program (ENTRY 'DLITCBL') and one that only reads a
+    database stay out of the IMS lane: batch programs make DL/I calls too."""
+    dli = ScanFile(
+        6,
+        "c/DLIB.cbl",
+        "cobol",
+        "program",
+        "DLIB",
+        "ok",
+        traits={"entries": ["DLITCBL"]},
+    )
+    files = (dli, _file(7, "c/DBREAD.cbl", "program"))
+    links = [
+        _link(6, "calls", "CBLTDLI", "program", resolution="system"),
+        _link(7, "calls", "CBLTDLI", "program", resolution="system"),
+    ]
+    scan = _scan(*files, links=links)
+    assert online_evidence(scan)["c/DLIB.cbl"] == {"ims", "ims_batch", "ims:DLI"}
+    d = build_diagram(_graph(), scan, _users())
+    nodes = _nodes(d)
+    assert "ims" not in [lane["id"] for lane in d["lanes"]]
+    assert nodes["f:c/DLIB.cbl"]["tag"] == "IMS DLI, no job here"
+    assert nodes["f:c/DBREAD.cbl"]["tag"] == "No job here"
+    assert "queue:ims" not in nodes
+
+
+def test_a_job_s_bmp_is_batch_even_when_it_reads_messages() -> None:
+    bmp = ScanFile(6, "c/BMP.cbl", "cobol", "program", "BMP", "ok", traits={"ims": {}})
+    links = [
+        _link(6, "calls", "CBLTDLI", "program", resolution="system"),
+        _link(
+            5,
+            "executes",
+            "BMP",
+            "program",
+            6,
+            source_kind="job",
+            source_name="JOB",
+            region="BMP",
+        ),
+    ]
+    scan = _scan(bmp, links=links)
+    assert {"ims_batch", "ims:BMP"} <= online_evidence(scan)["c/BMP.cbl"]
+    d = build_diagram(_graph(), scan, _users())
+    assert "ims" not in [lane["id"] for lane in d["lanes"]]
+    assert "f:c/BMP.cbl" not in _nodes(d)  # drawn as its job
 
 
 def test_a_program_a_job_runs_stays_batch_whatever_it_calls() -> None:

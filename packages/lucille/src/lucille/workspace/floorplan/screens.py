@@ -359,6 +359,30 @@ _TAG_ORDER = ("CICS", "BMS", "IMS", "MFS", "MQ")
 _MQ_CALLS = ("MQGET", "MQPUT", "MQOPEN", "MQCONN")
 
 
+def _entry_programs(scan: ScanData) -> dict[int, str]:
+    """Per entry point id, the path of the program it starts: its own file,
+    or, for a transaction a definition member holds (an IMS system
+    definition), the program of that name; none when it is not in the
+    repository."""
+    by_id = {f.id: f for f in scan.files}
+    by_name: dict[str, str] = {}
+    for f in scan.files:
+        if f.kind == "program":
+            by_name.setdefault(f.name.upper(), f.path)
+    out: dict[int, str] = {}
+    for ep in scan.entry_points:
+        own = by_id.get(ep.file_id)
+        if own is not None and own.kind == "program":
+            out[ep.id] = own.path
+            continue
+        found = next(
+            (by_name[n.upper()] for n in ep.programs if n.upper() in by_name), ""
+        )
+        if found:
+            out[ep.id] = found
+    return out
+
+
 def _program_tags(
     scan: ScanData, sends: dict[str, list[str]], cics_programs: set[str]
 ) -> dict[str, set[str]]:
@@ -375,9 +399,10 @@ def _program_tags(
         "ims_transaction": "IMS",
         "mq_listener": "MQ",
     }
+    started_by = _entry_programs(scan)
     for ep in scan.entry_points:
         tag = ep_tags.get(ep.kind)
-        path = by_id.get(ep.file_id, "")
+        path = started_by.get(ep.id, "")
         if tag and path:
             tags[path].add(tag)
     for link in scan.links:
@@ -566,16 +591,16 @@ def _add_entry_transactions(
 ) -> None:
     """Include IMS transaction and MQ listener entry points (API/message
     programs without a BMS screen) in the Transactions menu."""
-    by_id = {f.id: f.path for f in scan.files}
     kinds = {
         "ims_transaction": ("ims", "IMS", "IMS"),
         "mq_listener": ("mq", "MQ", "MQ"),
     }
+    started_by = _entry_programs(scan)
     for ep in scan.entry_points:
         spec = kinds.get(ep.kind)
         if spec is None:
             continue
-        program = by_id.get(ep.file_id, "")
+        program = started_by.get(ep.id, "")
         if not program or program not in programs or program in started:
             continue
         started.add(program)

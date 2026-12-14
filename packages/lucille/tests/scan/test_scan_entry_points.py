@@ -1110,7 +1110,13 @@ def test_opening_code_marks_transactions_and_entries(tmp_path: Path) -> None:
     assert found[(CICS_PROGRAM, "SCREEN")].detail["startup"] == ["eibcalen"]
     assert (CICS_PROGRAM, "SUBR") not in found  # its test is not in the opening
     entry = found[("program_entry", "LOADER")]
-    assert entry.detail == {"entry": "DLITCBL", "dli_batch": True}
+    assert entry.detail == {
+        "entry": "DLITCBL",
+        "dli_batch": True,
+        "ims_region": "DLI",
+        "ims_region_basis": "code",
+        "ims_evidence": ["ENTRY 'DLITCBL'"],
+    }
 
 
 def test_the_opening_ends_at_the_second_paragraph() -> None:

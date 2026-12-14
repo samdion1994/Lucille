@@ -37,6 +37,7 @@ from lucille.scan.call_tree import MAX_DEPTH, CallTree, Node, build_tree
 from lucille.scan.cli import DEFAULT_DB
 from lucille.scan.entry_points import (
     BATCH_JOB,
+    IMS_ONLINE_REGIONS,
     KINDS,
     EntryPoint,
     ScanGraph,
@@ -428,9 +429,24 @@ def _filtered(graph: ScanGraph, kinds: Sequence[str] | None) -> list[EntryPoint]
     return [e for e in found if not kinds or e.kind in kinds]
 
 
+def _ims_note(entry: EntryPoint) -> str:
+    """``  [IMS MPP, online: sysgen]`` for an IMS entry point, the regions of
+    a job's IMS steps (``  [IMS BMP: LOANPMT]``), else empty."""
+    region = entry.detail.get("ims_region")
+    if region:
+        side = "online" if region in IMS_ONLINE_REGIONS else "batch"
+        return f"  [IMS {region}, {side}: {entry.detail.get('ims_region_basis')}]"
+    steps = entry.detail.get("ims_steps") or []
+    if steps:
+        named = ", ".join(f"{s['region']} {s['program']}" for s in steps)
+        return f"  [IMS batch: {named}]"
+    return ""
+
+
 def _entry_line(entry: EntryPoint) -> str:
     programs = ", ".join(entry.programs)
-    return f"{entry.kind:<17} {entry.name:<10} {programs}  ({entry.path})"
+    line = f"{entry.kind:<17} {entry.name:<10} {programs}  ({entry.path})"
+    return line + _ims_note(entry)
 
 
 def entry_points_main(argv: Sequence[str], prog: str = "lu entry-points") -> int:

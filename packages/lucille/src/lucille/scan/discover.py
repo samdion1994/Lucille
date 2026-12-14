@@ -11,6 +11,7 @@ from lucille.cobol import api as cobol_api
 from lucille.core.discovery import iter_sources
 from lucille.core.lines import split_source_lines
 from lucille.core.source_io import decode_source
+from lucille.defs import api as defs_api
 
 #: JCL members: jobs and PROCs alike (the content decides which).
 JCL_SUFFIXES = (".jcl", ".jc", ".job", ".proc", ".prc")
@@ -24,7 +25,7 @@ ASM_COPYBOOK_SUFFIXES = (".mac", ".macro")
 #: COBOL copybooks beyond the parser's own suffixes: DCLGEN output.
 COBOL_COPYBOOK_SUFFIXES = (".dcl", ".dclgen", ".cblcpy")
 #: Definition members (CSD, BMS, DDL, DBD, PSB): the content decides which.
-DEFS_SUFFIXES = (".csd", ".bms", ".ddl", ".sql", ".dbd", ".psb")
+DEFS_SUFFIXES = (".csd", ".bms", ".ddl", ".sql", ".dbd", ".psb", ".gen")
 #: REXX execs.
 REXX_SUFFIXES = (".rexx", ".rex")
 
@@ -148,6 +149,8 @@ def sniff(text: str) -> tuple[str, str] | None:
         return "rexx", "exec"
     if _COBOL_HEADER.search(text):
         return "cobol", "program"
+    if defs_api.looks_like_ims_system_definition(text):
+        return "defs", "definition"  # an IMS system definition's APPLCTNs
     if _asm_statements(text)[:1] == ["MACRO"]:
         return "asm", "copybook"
     if _ASM_SECTION.search(text):

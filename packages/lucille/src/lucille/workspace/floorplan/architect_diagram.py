@@ -24,6 +24,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from lucille.scan import api as scan_api
 from lucille.workspace.floorplan.datasets import cics_datasets
 from lucille.workspace.floorplan.scan_data import ScanData, ScanLink
 
@@ -67,12 +68,49 @@ _JOB_KINDS = ("job", "proc")
 _DD_TYPES = frozenset({"depends_on_dataset", "creates_dataset"})
 
 
+def ims_regions(scan: ScanData) -> dict[str, str]:
+    """Per program path, the IMS region type that runs it (``MPP``, ``IFP``,
+    ``BMP``, ``DLI``, ``DBB``; ``lucille.scan`` ``ims_regions``): from its
+    job's ``DFSRRC00`` step, the IMS system definition, then its code."""
+    files = {
+        f.id: scan_api.FileRow(f.id, f.path, f.language, f.kind, f.name, f.traits)
+        for f in scan.files
+    }
+    rows = [
+        scan_api.ConnectionRow(
+            link.source_id,
+            link.source_name,
+            link.source_kind,
+            link.type,
+            link.target_name,
+            link.target_kind,
+            link.target_id,
+            link.resolution,
+            link.line,
+            link.detail,
+        )
+        for link in scan.links
+        if link.type == "executes" and link.detail.get("region")
+    ]
+    found = scan_api.ims_regions(scan_api.ScanGraph(files, rows))
+    return {files[i].path: r.region for i, r in found.items() if i in files}
+
+
 def online_evidence(scan: ScanData) -> dict[str, set[str]]:
     """Per program path, what its links say about where it runs: ``cics``
     (an ``EXEC CICS`` command or CICS file), ``ims`` (a DL/I call),
-    ``mq_get`` / ``mq_put`` (MQGET, MQPUT) and ``mq`` (any MQ call)."""
+    ``mq_get`` / ``mq_put`` (MQGET, MQPUT) and ``mq`` (any MQ call); and, for
+    an IMS program, ``ims_online`` (an MPP or IFP serves transactions) or
+    ``ims_batch`` (a BMP or DL/I batch program) with ``ims:<region>``. A
+    DL/I call alone says nothing about the region: batch programs make them
+    too."""
     paths = {f.id: f.path for f in scan.files if f.kind == "program"}
     out: dict[str, set[str]] = defaultdict(set)
+    programs = set(paths.values())
+    for program, region in ims_regions(scan).items():
+        if program in programs:
+            online = region in scan_api.IMS_ONLINE_REGIONS
+            out[program] |= {"ims_online" if online else "ims_batch", f"ims:{region}"}
     for link in scan.links:
         path = paths.get(link.source_id)
         if path is None:
@@ -280,7 +318,9 @@ def _lanes(
     ims = {
         p
         for p in programs
-        if ev.get(p, set()) & {"ims", "mq"} and p not in batch_run and p not in cics
+        if ev.get(p, set()) & {"ims_online", "mq"}
+        and p not in batch_run
+        and p not in cics
     }
     roots = {"cics": cics, "ims": ims, "batch": batch_run}
     lane_of: dict[str, str] = {}
@@ -327,6 +367,15 @@ def _jobs(facts: _Facts) -> list[str]:
     ]
 
 
+def _loose_tag(evidence: set[str]) -> str:
+    """``No job here``, naming an IMS batch program's region (``IMS BMP, no
+    job here``)."""
+    region = next((e[4:] for e in sorted(evidence) if e.startswith("ims:")), "")
+    if region and "ims_batch" in evidence:
+        return f"IMS {region}, no job here"
+    return "No job here"
+
+
 def _program_nodes(
     d: _Diagram,
     graph_files: dict[str, dict[str, Any]],
@@ -344,7 +393,7 @@ def _program_nodes(
             "program",
             facts.names[p],
             sub=_describe(f.get("d", "")),
-            tag="No job here",
+            tag=_loose_tag(facts.evidence.get(p, set())),
             loc=f.get("loc"),
             ref="f:" + p,
         )
@@ -355,8 +404,8 @@ def _program_nodes(
         ev = facts.evidence.get(p, set())
         if lane == "cics":
             tag = "CICS program"
-        elif "ims" in ev and p in roots["ims"]:
-            tag = "IMS MPP"
+        elif "ims_online" in ev and p in roots["ims"]:
+            tag = "IMS IFP" if "ims:IFP" in ev else "IMS MPP"
         elif "mq" in ev:
             tag = "MQ program"
         else:
@@ -489,7 +538,7 @@ def _queue_nodes(
             if node not in d.nodes:
                 continue
             lane = d.nodes[node]["lane"]
-            if "ims" in ev and p in roots["ims"]:
+            if "ims_online" in ev and p in roots["ims"]:
                 d.node(
                     "queue:ims",
                     lane,
