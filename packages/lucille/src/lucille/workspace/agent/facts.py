@@ -132,7 +132,7 @@ class FileFacts:
 
     path: str
     display: str
-    #: (mtime_ns, size) of every file and directory the parse read.
+    #: Stamp (``workspace._stamp``) of every file and directory the parse read.
     stamps: dict[str, Stamp] = field(default_factory=dict)
     #: Why the file produced no program at all (then only graph_part is set).
     failed: str | None = None
