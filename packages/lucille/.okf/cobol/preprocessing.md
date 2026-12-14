@@ -1438,3 +1438,5 @@ CodeRabbit on PR 142 (2026-12-09): `option_card_defines` reads only the option c
 2026-12-13 (bug hunt 1213): `path_resolver.sniff_member(path)` tells what a suffix-less member is (job, proc, program, copybook) from its first lines.
 
 CodeRabbit on PR 154 (2026-12-13): `path_resolver.sniff_member` returns None for anything but a regular file (a FIFO would block), skips comment lines before looking for PROGRAM-ID, and finds copybook data entries in free format too (`_DATA_ENTRY_RE`).
+
+PR 156 (2026-12-13): the program-source classifier's test (a PROGRAM-ID in code, not in a comment record, after `*>` or in a literal) is `_suffixes.head_names_program_id(head)`, and `_is_program_source`'s (an IDENTIFICATION DIVISION header in the first 4 KiB) is `_suffixes.head_starts_program(head)`; `is_program_source` and the facts cache's folder stamps (`_facts_cache._role`) both call it, so a folder stamp changes exactly when the resolver would start or stop skipping a `.cbl` member.
