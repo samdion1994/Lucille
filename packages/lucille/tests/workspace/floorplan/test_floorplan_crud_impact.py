@@ -148,9 +148,10 @@ def test_the_matrix_letters_follow_the_access() -> None:
         ("ONL", "SCH.T1"): "C",  # INSERT; the DB2 catalog left out
         ("JOB", "P.ACCT.KSDS"): "CD",  # IDCAMS DELETE, DEFINE, REPRO load
         ("JOB", "P.ACCT.FLAT"): "R",  # the REPRO source
+        ("JOB", "P.LIB(CARD)"): "R",  # PDS member preserved (issue #157)
         ("IMSP", "SEGA"): "CR",
     }
-    # the job's S1 DD is POST's work; STEPLIB and a library member are not data
+    # the job's S1 DD is POST's work; STEPLIB is excluded, P.LIB(CARD) is kept
     kinds = {m["name"]: m["kind"] for m in crud["members"]}
     assert kinds == {
         "IMSP": "program",
@@ -471,10 +472,15 @@ def test_disp_table_covers_program_and_utility_steps_from_scan() -> None:
         ("ONL", "SCH.T1"): "C",
         ("JOB", "P.ACCT.KSDS"): "CD",
         ("JOB", "P.ACCT.FLAT"): "R",
+        ("JOB", "P.LIB(CARD)"): "R",
         ("IMSP", "SEGA"): "CR",
     }
     disp = _disp_table(crud)
-    assert set(disp) == {("JOB", "P.ACCT.KSDS"), ("JOB", "P.ACCT.FLAT")}
+    assert set(disp) == {
+        ("JOB", "P.ACCT.KSDS"),
+        ("JOB", "P.ACCT.FLAT"),
+        ("JOB", "P.LIB(CARD)"),
+    }
     assert disp[("JOB", "P.ACCT.KSDS")] == [
         ["S1", "ACCT", "SHR", "SHR,KEEP,KEEP", 10],
         ["S2", "", "IDCAMS DELETE", "", 10],
@@ -484,8 +490,11 @@ def test_disp_table_covers_program_and_utility_steps_from_scan() -> None:
     assert disp[("JOB", "P.ACCT.FLAT")] == [
         ["S2", "FLAT", "SHR", "SHR,KEEP,KEEP", 10],
     ]
-    # STEPLIB and P.LIB(CARD) are excluded
-    assert all(store not in ("SYS1.LOADLIB", "P.LIB(CARD)") for _, store in disp)
+    assert disp[("JOB", "P.LIB(CARD)")] == [
+        ["S2", "CARDS", "SHR", "SHR,KEEP,KEEP", 10],
+    ]
+    # STEPLIB is still excluded
+    assert all(store != "SYS1.LOADLIB" for _, store in disp)
 
 
 def test_program_step_only_dataset_gets_empty_letters_and_disp() -> None:
@@ -689,3 +698,544 @@ def test_the_page_renders_job_disp_chips() -> None:
     assert "Jobs: the DISP their DDs code (hover for the steps)" in source
     assert "no DISP coded: the JCL default" in source
     assert "zl-disp-default" in source
+
+
+# -- Issue #157: grouped step rows, dataset types, members, IDCAMS, risks ----
+
+
+def test_steps_group_job_step_program_disp_crud_and_risk() -> None:
+    crud = build_crud({"links": [], "nodes": []}, _scan())
+    stores = dict(enumerate(crud["stores"]))
+    members = dict(enumerate(crud["members"]))
+
+    # JOB has two steps in order: S1 (POST) and S2 (IDCAMS)
+    job_steps = [st for st in crud["steps"] if members[st["member"]]["name"] == "JOB"]
+    assert [(st["step"], st["program"], st["program_ref"]) for st in job_steps] == [
+        ("S1", "POST", "f:c/POST.cbl"),
+        ("S2", "IDCAMS", ""),
+    ]
+
+    # S1 (POST) updates P.ACCT.KSDS with DISP=SHR -> RED risk
+    s1_by_dsn = {stores[c["store"]]["name"]: c for c in job_steps[0]["cells"]}
+    assert s1_by_dsn["P.ACCT.KSDS"]["disp"] == "SHR"
+    assert s1_by_dsn["P.ACCT.KSDS"]["letters"] == "RU"
+    assert s1_by_dsn["P.ACCT.KSDS"]["risk"] == "red"
+    assert any("DISP=SHR" in r for r in s1_by_dsn["P.ACCT.KSDS"]["reasons"])
+
+    # S2 (IDCAMS) loads P.ACCT.KSDS with DISP=SHR (REPRO OUTFILE) -> RED;
+    # reads P.ACCT.FLAT and P.LIB(CARD) with DISP=SHR -> safe
+    s2_by_dsn = {stores[c["store"]]["name"]: c for c in job_steps[1]["cells"]}
+    assert s2_by_dsn["P.ACCT.KSDS"]["disp"] == "SHR"
+    assert s2_by_dsn["P.ACCT.KSDS"]["letters"] == "CD"
+    assert s2_by_dsn["P.ACCT.KSDS"]["risk"] == "red"
+    assert s2_by_dsn["P.ACCT.FLAT"]["disp"] == "SHR"
+    assert s2_by_dsn["P.ACCT.FLAT"]["letters"] == "R"
+    assert s2_by_dsn["P.ACCT.FLAT"]["risk"] == ""
+    assert s2_by_dsn["P.LIB(CARD)"]["disp"] == "SHR"
+    assert s2_by_dsn["P.LIB(CARD)"]["letters"] == "R"
+    assert s2_by_dsn["P.LIB(CARD)"]["risk"] == ""
+
+
+def test_store_dataset_types_and_pds_pdse_members() -> None:
+    files = [
+        _file(1, "j/TYPES.jcl", "job"),
+        _file(2, "c/VSAMP.cbl", "program"),
+    ]
+    links = [
+        _link(1, "executes", "IEFBR14", "program", {"step": "S1"}, resolution="system"),
+        _link(1, "executes", "IEBCOPY", "program", {"step": "S2"}, resolution="system"),
+        _link(1, "executes", "IDCAMS", "program", {"step": "S3"}, resolution="system"),
+        _link(1, "executes", "VSAMP", "program", {"step": "S4"}, to=2),
+        # PDSE via DSNTYPE=LIBRARY and a specific member of that PDSE
+        _link(
+            1,
+            "creates_dataset",
+            "A.MYLIB",
+            "dataset",
+            {
+                "step": "S1",
+                "ddname": "D1",
+                "disp": "(NEW,CATLG,DELETE)",
+                "dsntype": "LIBRARY,2",
+            },
+        ),
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.MYLIB(MEM1)",
+            "dataset",
+            {"step": "S1", "ddname": "D2", "disp": "SHR"},
+        ),
+        # PDS via SPACE directory blocks and a specific member of a PDS
+        _link(
+            1,
+            "creates_dataset",
+            "A.OLDPDS",
+            "dataset",
+            {
+                "step": "S1",
+                "ddname": "D3",
+                "disp": "(NEW,CATLG,DELETE)",
+                "dir_blocks": 25,
+            },
+        ),
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.OTHER(M2)",
+            "dataset",
+            {"step": "S1", "ddname": "D4", "disp": "SHR"},
+        ),
+        # Sequential via DSORG=PS
+        _link(
+            1,
+            "creates_dataset",
+            "A.FLATOUT",
+            "dataset",
+            {
+                "step": "S1",
+                "ddname": "D5",
+                "disp": "(NEW,CATLG,DELETE)",
+                "dsorg": "PS",
+            },
+        ),
+        # VSAM via RECORG=KS and via AMP=
+        _link(
+            1,
+            "creates_dataset",
+            "A.VSAM1",
+            "dataset",
+            {
+                "step": "S1",
+                "ddname": "D6",
+                "disp": "(NEW,CATLG,DELETE)",
+                "recorg": "KS",
+            },
+        ),
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.VSAM2",
+            "dataset",
+            {"step": "S1", "ddname": "D7", "disp": "SHR", "amp": True},
+        ),
+        # PDS via IEBCOPY utility
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.COPYLIB1",
+            "dataset",
+            {"step": "S2", "ddname": "SYSUT1", "disp": "SHR"},
+        ),
+        # VSAM via IDCAMS DEFINE CLUSTER
+        _link(
+            1,
+            "names_dataset",
+            "A.CLUST",
+            "dataset",
+            {"step": "S3", "command": "IDCAMS DEFINE CLUSTER", "use": "define"},
+        ),
+        # VSAM via COBOL file_io_manifest ORGANIZATION IS INDEXED
+        _link(
+            2,
+            "file_io_manifest",
+            "VSAMP",
+            "program",
+            {
+                "files": {
+                    "IDXF": {
+                        "definition": {"organization": "INDEXED"},
+                        "operations": [{"verb": "READ"}],
+                    },
+                    "SEQF": {
+                        "definition": {"organization": "SEQUENTIAL"},
+                        "operations": [{"verb": "WRITE"}],
+                    },
+                }
+            },
+        ),
+        _link(
+            2,
+            "COBOL_DATASET_READS",
+            "A.COBOLIDX",
+            "dataset",
+            {
+                "cobol_file_name": "IDXF",
+                "jcl_file": "j/TYPES.jcl",
+                "step": "S4",
+                "dd_name": "IDXDD",
+            },
+        ),
+        _link(
+            2,
+            "COBOL_DATASET_WRITES",
+            "A.COBOLSEQ",
+            "dataset",
+            {
+                "cobol_file_name": "SEQF",
+                "jcl_file": "j/TYPES.jcl",
+                "step": "S4",
+                "dd_name": "SEQDD",
+            },
+        ),
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.COBOLIDX",
+            "dataset",
+            {"step": "S4", "ddname": "IDXDD", "disp": "SHR"},
+        ),
+        _link(
+            1,
+            "creates_dataset",
+            "A.COBOLSEQ",
+            "dataset",
+            {"step": "S4", "ddname": "SEQDD", "disp": "(NEW,CATLG,DELETE)"},
+        ),
+        # Unknown dataset type stays empty
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.MYSTERY",
+            "dataset",
+            {"step": "S1", "ddname": "D8", "disp": "SHR"},
+        ),
+        # Unresolved symbolic member and temporary still excluded
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.MYLIB(&MEM)",
+            "dataset",
+            {"step": "S1", "ddname": "D9", "disp": "SHR"},
+        ),
+        _link(
+            1,
+            "creates_dataset",
+            "&&WORK",
+            "dataset",
+            {"step": "S1", "ddname": "D10", "disp": "(NEW,PASS)"},
+        ),
+    ]
+    crud = build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    by_name = {s["name"]: s for s in crud["stores"]}
+    assert by_name["A.MYLIB"]["dataset_type"] == "PDSE/Library"
+    assert by_name["A.MYLIB(MEM1)"]["dataset_type"] == "PDSE member"
+    assert by_name["A.MYLIB(MEM1)"]["member"] == "MEM1"
+    assert by_name["A.OLDPDS"]["dataset_type"] == "PDS"
+    assert by_name["A.OTHER(M2)"]["dataset_type"] == "PDS member"
+    assert by_name["A.OTHER(M2)"]["member"] == "M2"
+    assert by_name["A.FLATOUT"]["dataset_type"] == "Sequential/PS"
+    assert by_name["A.VSAM1"]["dataset_type"] == "VSAM"
+    assert by_name["A.VSAM2"]["dataset_type"] == "VSAM"
+    assert by_name["A.COPYLIB1"]["dataset_type"] == "PDS"
+    assert by_name["A.CLUST"]["dataset_type"] == "VSAM"
+    assert by_name["A.COBOLIDX"]["dataset_type"] == "VSAM"
+    assert by_name["A.COBOLSEQ"]["dataset_type"] == "Sequential/PS"
+    assert by_name["A.MYSTERY"]["dataset_type"] == ""
+    assert "A.MYLIB(&MEM)" not in by_name
+    assert "&&WORK" not in by_name
+
+
+def test_assess_disp_crud_risk_covers_red_yellow_and_safe_combinations() -> None:
+    from lucille.workspace.floorplan.crud import assess_disp_crud_risk
+
+    # RED: C, U, or D with DISP=SHR
+    for letters in ("C", "U", "D", "RU", "CD"):
+        level, reasons = assess_disp_crud_risk("SHR", "SHR", "KEEP", "KEEP", letters)
+        assert level == "red", letters
+        assert reasons
+
+    # RED: DISP=(SHR,DELETE)
+    level, _ = assess_disp_crud_risk("SHR,DELETE", "SHR", "DELETE", "DELETE", "R")
+    assert level == "red"
+
+    # RED: reading a DISP=NEW dataset with no write
+    level, _ = assess_disp_crud_risk("NEW,CATLG,DELETE", "NEW", "CATLG", "DELETE", "R")
+    assert level == "red"
+
+    # RED: updating a DISP=NEW dataset without creating records
+    level, _ = assess_disp_crud_risk("NEW,CATLG,DELETE", "NEW", "CATLG", "DELETE", "U")
+    assert level == "red"
+
+    # RED: DISP=MOD writing to a PDS/PDSE member (SB14-0C / S013-14)
+    level, _ = assess_disp_crud_risk(
+        "MOD", "MOD", "KEEP", "KEEP", "C", dataset_type="PDS member"
+    )
+    assert level == "red"
+    level, _ = assess_disp_crud_risk(
+        "MOD", "MOD", "KEEP", "KEEP", "U", dataset_type="PDSE member"
+    )
+    assert level == "red"
+
+    # YELLOW: R-only with DISP=OLD or DISP=MOD
+    level, _ = assess_disp_crud_risk("OLD", "OLD", "KEEP", "KEEP", "R")
+    assert level == "yellow"
+    level, _ = assess_disp_crud_risk("MOD", "MOD", "KEEP", "KEEP", "R")
+    assert level == "yellow"
+
+    # YELLOW: DISP=MOD on VSAM (acts as OLD)
+    level, _ = assess_disp_crud_risk(
+        "MOD", "MOD", "KEEP", "KEEP", "C", dataset_type="VSAM"
+    )
+    assert level == "yellow"
+
+    # YELLOW: DISP=MOD with in-place update U
+    level, _ = assess_disp_crud_risk(
+        "MOD", "MOD", "KEEP", "KEEP", "RU", dataset_type="Sequential/PS"
+    )
+    assert level == "yellow"
+
+    # YELLOW: omitted DISP defaulting to (NEW,DELETE,DELETE) when writing
+    level, _ = assess_disp_crud_risk("", "NEW", "DELETE", "DELETE", "CD")
+    assert level == "yellow"
+
+    # YELLOW: DISP=(NEW,CATLG) -> abnormal defaults to CATLG (NOT CATLGD 2)
+    level, _ = assess_disp_crud_risk("NEW,CATLG", "NEW", "CATLG", "CATLG", "C")
+    assert level == "yellow"
+
+    # SAFE: standard IBM z/OS idioms
+    assert assess_disp_crud_risk("SHR", "SHR", "KEEP", "KEEP", "R") == ("", [])
+    assert assess_disp_crud_risk("OLD", "OLD", "KEEP", "KEEP", "RU") == ("", [])
+    assert assess_disp_crud_risk("OLD", "OLD", "KEEP", "KEEP", "C") == ("", [])
+    assert assess_disp_crud_risk("NEW,CATLG,DELETE", "NEW", "CATLG", "DELETE", "C") == (
+        "",
+        [],
+    )
+    assert assess_disp_crud_risk("MOD,DELETE", "MOD", "DELETE", "DELETE", "D") == (
+        "",
+        [],
+    )
+    assert assess_disp_crud_risk(
+        "MOD", "MOD", "KEEP", "KEEP", "C", dataset_type="Sequential/PS"
+    ) == ("", [])
+
+
+def test_end_to_end_scan_idcams_types_members_and_risks(tmp_path: Path) -> None:
+    from lucille.scan.api import scan_repository
+    from lucille.workspace.floorplan.graph import build_graph
+    from lucille.workspace.floorplan.scan_data import load_scan
+
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "jcl" / "DAILY.jcl").write_text(
+        "//DAILY    JOB 1\n"
+        "//S1       EXEC PGM=IDCAMS\n"
+        "//INDD     DD DSN=APP.INPUT.FLAT,DISP=OLD\n"
+        "//OUTDD    DD DSN=APP.MASTER.KSDS,DISP=SHR\n"
+        "//SYSIN    DD *\n"
+        "  DELETE APP.OLD.KSDS PURGE\n"
+        "  DEFINE CLUSTER (NAME(APP.MASTER.KSDS) INDEXED KEYS(8 0))\n"
+        "  REPRO INFILE(INDD) OUTFILE(OUTDD)\n"
+        "  ALTER APP.TUNED.KSDS FREESPACE(10 10)\n"
+        "  LISTCAT ENTRIES(APP.AUDIT.KSDS)\n"
+        "/*\n"
+        "//S2       EXEC PGM=IEBGENER\n"
+        "//SYSUT1   DD DSN=APP.PARMS.LIB(CFG01),DISP=SHR\n"
+        "//SYSUT2   DD DSN=APP.OUT.PDSE,DISP=(NEW,CATLG,DELETE),\n"
+        "//            DSNTYPE=LIBRARY,SPACE=(TRK,(5,5))\n"
+        "//SYSIN    DD DUMMY\n"
+        "//SYSPRINT DD SYSOUT=*\n",
+        encoding="utf-8",
+    )
+    db = tmp_path / "scan.db"
+    scan_repository(tmp_path, db)
+    graph = build_graph(load_scan(db), tmp_path)
+    crud = graph["crud"]
+    stores = dict(enumerate(crud["stores"]))
+    by_name = {s["name"]: s for s in crud["stores"]}
+
+    # Dataset types detected from JCL DD + IDCAMS DEFINE CLUSTER + member syntax
+    assert by_name["APP.MASTER.KSDS"]["dataset_type"] == "VSAM"
+    assert by_name["APP.OUT.PDSE"]["dataset_type"] == "PDSE/Library"
+    assert by_name["APP.PARMS.LIB(CFG01)"]["dataset_type"] == "PDS member"
+    assert by_name["APP.PARMS.LIB(CFG01)"]["member"] == "CFG01"
+    assert by_name["APP.INPUT.FLAT"]["dataset_type"] == "Sequential/PS"
+
+    # IDCAMS treated as a program step with SYSIN parsed
+    daily_steps = [
+        st for st in crud["steps"] if crud["members"][st["member"]]["name"] == "DAILY"
+    ]
+    assert [(st["step"], st["program"]) for st in daily_steps] == [
+        ("S1", "IDCAMS"),
+        ("S2", "IEBGENER"),
+    ]
+    s1 = {stores[c["store"]]["name"]: c for c in daily_steps[0]["cells"]}
+    assert s1["APP.OLD.KSDS"]["letters"] == "D"
+    assert s1["APP.OLD.KSDS"]["risk"] == ""  # SYSIN-only, no DD DISP conflict
+    assert s1["APP.TUNED.KSDS"]["letters"] == "U"  # ALTER in-place update
+    assert s1["APP.AUDIT.KSDS"]["letters"] == "R"  # LISTCAT ENTRIES
+    assert s1["APP.INPUT.FLAT"]["disp"] == "OLD"
+    assert s1["APP.INPUT.FLAT"]["letters"] == "R"
+    assert s1["APP.INPUT.FLAT"]["risk"] == "yellow"  # R-only with DISP=OLD
+    assert s1["APP.MASTER.KSDS"]["disp"] == "SHR"
+    assert s1["APP.MASTER.KSDS"]["letters"] == "C"
+    assert s1["APP.MASTER.KSDS"]["risk"] == "red"  # REPRO OUTFILE with DISP=SHR
+
+    s2 = {stores[c["store"]]["name"]: c for c in daily_steps[1]["cells"]}
+    assert s2["APP.PARMS.LIB(CFG01)"]["disp"] == "SHR"
+    assert s2["APP.PARMS.LIB(CFG01)"]["letters"] == "R"
+    assert s2["APP.PARMS.LIB(CFG01)"]["risk"] == ""
+    assert s2["APP.OUT.PDSE"]["letters"] == "C"
+    assert s2["APP.OUT.PDSE"]["risk"] == ""
+
+
+def test_crud_ui_renders_swappable_axes_horizontal_headers_and_risks() -> None:
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        return
+    graph: dict[str, Any] = {
+        "files": [
+            {"p": "c/POST.cbl", "name": "POST", "kind": "program"},
+            {"p": "c/ONL.cbl", "name": "ONL", "kind": "program"},
+            {"p": "j/JOB.jcl", "name": "JOB", "kind": "job"},
+            {"p": "c/IMSP.cbl", "name": "IMSP", "kind": "program"},
+        ],
+        "links": [],
+        "nodes": [],
+        "routes": [],
+    }
+    graph["crud"] = build_crud(graph, _scan())
+    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
+        "utf-8"
+    )
+    # Horizontal headers: no vertical-rl writing mode in the stylesheet
+    assert "writing-mode: vertical-rl" not in source
+    script = (
+        "globalThis.location = { hash: '' };\n"
+        "globalThis.document = { createElement: () => ({}), head: { appendChild() {} } };\n"
+        f"const fp = {{ graph: {json.dumps(graph)}, h: (s) => String(s), "
+        "hk: (s) => String(s), exists: () => true };\n"
+        "globalThis.window = { Floorplan: new Proxy(fp, "
+        "{ get: (t, k) => (k in t ? t[k] : () => {}) }) };\n"
+        + source
+        + """
+const listeners = [];
+const makeEl = () => ({
+  innerHTML: '',
+  textContent: '',
+  hidden: false,
+  dataset: {},
+  addEventListener(ev, fn) { listeners.push({ el: this, ev, fn }); },
+  querySelectorAll() { return []; },
+});
+const wrap = makeEl();
+const empty = makeEl();
+const count = makeEl();
+const axisBtns = [
+  { dataset: { axis: 'job' }, addEventListener(ev, fn) { this.fn = fn; } },
+  { dataset: { axis: 'dataset' }, addEventListener(ev, fn) { this.fn = fn; } },
+];
+const main = {
+  innerHTML: '',
+  querySelector(sel) {
+    if (sel === '#zl-crud-wrap') return wrap;
+    if (sel === '#zl-crud-empty') return empty;
+    if (sel === '#zl-crud-count') return count;
+    return makeEl();
+  },
+  querySelectorAll(sel) {
+    if (sel === '[data-axis]') return axisBtns;
+    return [];
+  },
+};
+const api = { searchBoxHtml: () => '', bindSearchBox: () => {}, setView: () => {} };
+window.ZL_EXTRA_VIEWS.crud(main, api);
+const jobHtml = wrap.innerHTML;
+axisBtns[1].fn();
+const dsHtml = wrap.innerHTML;
+process.stdout.write(JSON.stringify({ jobHtml, dsHtml, count: count.textContent }));
+"""
+    )
+    done = subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=True
+    )
+    out = json.loads(done.stdout)
+    # Job-focused: fused rowspan="2" for JOB, step+program rows, combined SHR+R+U, red risk, member name, types
+    assert 'rowspan="2"' in out["jobHtml"]
+    assert "POST" in out["jobHtml"]
+    assert "IDCAMS" in out["jobHtml"]
+    assert "P.LIB(CARD)" in out["jobHtml"]
+    assert "PDS member" in out["jobHtml"]
+    assert "VSAM" in out["jobHtml"]
+    assert "zl-crud-risk-red" in out["jobHtml"]
+    assert ">SHR<" in out["jobHtml"]
+    # Dataset-focused: fused colspan="2" for JOB, Dataset / Store + Type columns
+    assert 'colspan="2"' in out["dsHtml"]
+    assert "Dataset / Store" in out["dsHtml"]
+    assert ">Type<" in out["dsHtml"]
+    assert "P.LIB(CARD)" in out["dsHtml"]
+    assert "PDS member" in out["dsHtml"]
+    assert "zl-crud-risk-red" in out["dsHtml"]
+
+
+def test_launcher_step_includes_program_db2_tables_and_type_priorities() -> None:
+    files = [_file(1, "j/DB2JOB.jcl", "job"), _file(2, "c/DB2P.cbl", "program")]
+    links = [
+        _link(
+            1, "executes", "IKJEFT01", "program", {"step": "S1"}, resolution="system"
+        ),
+        _link(
+            1,
+            "executes",
+            "DB2P",
+            "program",
+            {"step": "S1", "via": "IKJEFT01 RUN"},
+            to=2,
+        ),
+        _link(
+            1,
+            "creates_dataset",
+            "A.UPGRADED",
+            "dataset",
+            {
+                "step": "S1",
+                "ddname": "D1",
+                "disp": "(NEW,CATLG,DELETE)",
+                "dsntype": "PDS",
+            },
+        ),
+        _link(
+            1,
+            "creates_dataset",
+            "A.UPGRADED",
+            "dataset",
+            {
+                "step": "S1",
+                "ddname": "D2",
+                "disp": "(NEW,CATLG,DELETE)",
+                "dsntype": "LIBRARY",
+            },
+        ),
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.DSORGVS",
+            "dataset",
+            {"step": "S1", "ddname": "D3", "disp": "SHR", "dsorg": "VS"},
+        ),
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.MY.PDSE",
+            "dataset",
+            {"step": "S1", "ddname": "D4", "disp": "SHR"},
+        ),
+        _link(2, "writes_table", "SCH.ORDERS", "table", {"statement_type": "UPDATE"}),
+    ]
+    crud = build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    by_name = {s["name"]: s for s in crud["stores"]}
+    assert by_name["A.UPGRADED"]["dataset_type"] == "PDSE/Library"
+    assert by_name["A.DSORGVS"]["dataset_type"] == "VSAM"
+    assert by_name["A.MY.PDSE"]["dataset_type"] == "PDSE/Library"
+
+    assert len(crud["steps"]) == 1
+    st = crud["steps"][0]
+    assert st["step"] == "S1"
+    assert st["program"] == "DB2P"
+    assert st["program_ref"] == "f:c/DB2P.cbl"
+    stores = dict(enumerate(crud["stores"]))
+    cell_by_store = {stores[c["store"]]["name"]: c for c in st["cells"]}
+    assert cell_by_store["SCH.ORDERS"]["letters"] == "U"
+    assert cell_by_store["SCH.ORDERS"]["risk"] == ""

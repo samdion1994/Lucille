@@ -148,8 +148,12 @@ _RE_COPYING_COMMAND = re.compile(
     re.IGNORECASE,
 )
 _COPYING_FULL = {"BIX": "BLDINDEX", "EXP": "EXPORT", "IMP": "IMPORT"}
-#: ``PRINT`` and ``VERIFY``: commands that read the dataset they name.
-_RE_PRINT_OR_VERIFY = re.compile(r"^\s*(PRINT|VERIFY)\b", re.IGNORECASE)
+#: ``PRINT`` and ``VERIFY`` (``VFY``): commands that read the dataset they name.
+_RE_PRINT_OR_VERIFY = re.compile(r"^\s*(PRINT|VERIFY|VFY)\b", re.IGNORECASE)
+_RE_LISTCAT_CMD = re.compile(r"^\s*(?:LISTCAT|LISTC)\b", re.IGNORECASE)
+_RE_LISTCAT_ENTRIES = re.compile(
+    r"\b(?:ENTRIES|ENT)\s*\(\s*([^)]+)\s*\)", re.IGNORECASE
+)
 _RE_READ_OPERAND = re.compile(
     r"\b(INFILE|IFILE|INDATASET|IDS|FILE|DATASET|DS)\s*\(\s*(" + _ENTRY_NAME + r")",
     re.IGNORECASE,
@@ -433,11 +437,61 @@ def _line_uses(step: Step, line: str) -> list[tuple[str, str, str, str]]:
     return uses
 
 
+def _print_or_verify_uses(
+    step: Step, verb: str, tail: str
+) -> list[tuple[str, str, str, str]]:
+    """Uses of ``PRINT`` / ``VERIFY`` (``VFY``) on DDs or dataset names."""
+    full_verb = "VERIFY" if verb == "VFY" else verb
+    uses = _print_outfile_uses(step, tail, full_verb)
+    for match in _RE_READ_OPERAND.finditer(tail):
+        keyword = match.group(1).upper()
+        operand = _strip_quotes(match.group(2))
+        full = _READ_OPERAND_FULL.get(keyword, keyword)
+        if keyword in ("INDATASET", "IDS", "DATASET", "DS"):
+            uses.append(("read", operand, "SYSIN", f"{full_verb} {full}"))
+            continue
+        dd = step.get_dd(operand.upper())
+        if dd is not None and isinstance(dd.dataset_name, str) and dd.dataset_name:
+            uses.append(
+                (
+                    "read",
+                    dd.dataset_name,
+                    dd.name or operand.upper(),
+                    f"{full_verb} {full}",
+                )
+            )
+    return uses
+
+
+def _alter_or_listcat_uses(line: str) -> list[tuple[str, str, str, str]]:
+    """Uses of ``ALTER`` (rename or attribute update) and ``LISTCAT ENTRIES``."""
+    alter = _RE_ALTER.match(line)
+    if alter:
+        entry = _strip_quotes(alter.group(1))
+        newname = _RE_NEWNAME.search(line)
+        if newname:
+            return [
+                ("delete", entry, "SYSIN", "ALTER"),
+                ("write", _strip_quotes(newname.group(1)), "SYSIN", "ALTER NEWNAME"),
+            ]
+        return [("update", entry, "SYSIN", "ALTER")]
+    if _RE_LISTCAT_CMD.match(line):
+        entries = _RE_LISTCAT_ENTRIES.search(line)
+        if entries:
+            return [
+                ("read", _strip_quotes(name), "SYSIN", "LISTCAT")
+                for name in _RE_ENTRY_NAME.findall(entries.group(1))
+            ]
+    return []
+
+
 def _other_command_uses(step: Step, line: str) -> list[tuple[str, str, str, str]]:
-    """The uses of a ``BLDINDEX``, ``EXPORT``, ``IMPORT`` or ``ALTER ...
-    NEWNAME`` command: ``EXPORT X`` reads X (and, unless ``TEMPORARY``,
-    deletes it), ``ALTER X NEWNAME(Y)`` deletes X and writes Y; their
-    ``INFILE`` / ``OUTFILE`` / dataset operands read and write as REPRO's."""
+    """The uses of a ``BLDINDEX``, ``EXPORT``, ``IMPORT``, ``PRINT``,
+    ``VERIFY``, ``ALTER`` or ``LISTCAT ENTRIES`` command: ``EXPORT X`` reads X
+    (and, unless ``TEMPORARY``, deletes it), ``ALTER X NEWNAME(Y)`` deletes X
+    and writes Y, ``ALTER X ...`` updates X, ``LISTCAT ENTRIES(X)`` reads X;
+    their ``INFILE`` / ``OUTFILE`` / dataset operands read and write as
+    REPRO's."""
     copying = _RE_COPYING_COMMAND.match(line)
     if copying:
         verb = copying.group(1).upper()
@@ -456,36 +510,10 @@ def _other_command_uses(step: Step, line: str) -> list[tuple[str, str, str, str]
         return uses
     printing = _RE_PRINT_OR_VERIFY.match(line)
     if printing:
-        # PRINT INFILE(dd) / INDATASET(x) and VERIFY FILE(dd) / DATASET(x)
-        # read the dataset, as REPRO's input does
-        verb = printing.group(1).upper()
-        uses = _print_outfile_uses(step, line[printing.end() :], verb)
-        for match in _RE_READ_OPERAND.finditer(line[printing.end() :]):
-            keyword = match.group(1).upper()
-            operand = _strip_quotes(match.group(2))
-            full = _READ_OPERAND_FULL.get(keyword, keyword)
-            if keyword in ("INDATASET", "IDS", "DATASET", "DS"):
-                uses.append(("read", operand, "SYSIN", f"{verb} {full}"))
-                continue
-            dd = step.get_dd(operand.upper())
-            if dd is not None and isinstance(dd.dataset_name, str) and dd.dataset_name:
-                uses.append(
-                    (
-                        "read",
-                        dd.dataset_name,
-                        dd.name or operand.upper(),
-                        f"{verb} {full}",
-                    )
-                )
-        return uses
-    alter = _RE_ALTER.match(line)
-    newname = _RE_NEWNAME.search(line)
-    if alter and newname:
-        return [
-            ("delete", _strip_quotes(alter.group(1)), "SYSIN", "ALTER"),
-            ("write", _strip_quotes(newname.group(1)), "SYSIN", "ALTER NEWNAME"),
-        ]
-    return []
+        return _print_or_verify_uses(
+            step, printing.group(1).upper(), line[printing.end() :]
+        )
+    return _alter_or_listcat_uses(line)
 
 
 def _delete_names(match: re.Match[str]) -> list[str]:

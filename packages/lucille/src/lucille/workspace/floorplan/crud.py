@@ -23,9 +23,10 @@ From the scan's connection rows, one letter per kind of access:
   ``(NEW,DELETE)`` is C and D; an abnormal-end DELETE is not counted), a DD a
   utility loads (``written_by``, such as IDCAMS ``REPRO OUTFILE``) C,
   any other DD R; IDCAMS control cards: ``DEFINE`` C, ``DELETE`` D,
-  ``REPRO`` source R and target C. Library and control DDs (STEPLIB, SYSIN,
-  ...), ``&&`` temporaries and library members (``LIB(MEMBER)``) are left
-  out.
+  ``ALTER`` (in-place) U, ``REPRO`` source R and target C, ``PRINT`` /
+  ``VERIFY`` / ``LISTCAT`` R. Library and control DDs (STEPLIB, SYSIN,
+  ...) and ``&&`` temporaries are left out; PDS/PDSE member names
+  (``LIB(MEMBER)``) are preserved.
 
 Beside ``cells``, ``graph.crud["disp"]`` carries every job/PROC DD cross
 reference ``[member index, store index, uses]`` where each use is
@@ -36,7 +37,16 @@ utility steps (program-step-only pairs get an empty ``letters`` string in
 ``""`` when omitted, while ``effective`` holds ``effective_disposition``'s
 ``status,normal,abnormal``). IDCAMS ``names_dataset`` control cards carry their
 command (e.g. ``IDCAMS DELETE``) with empty ``ddname`` and ``effective``; the
-same library/control DD, temporary, library-member, GDG and CSD filters apply.
+same library/control DD, temporary, GDG and CSD filters apply.
+
+``graph.crud["steps"]`` carries the per-step grouped view of every job/PROC:
+each step names the program called (application program or utility such as
+IDCAMS), the dataset DISP and combined CRUD letters on that step, and any
+IBM z/OS DISP/CRUD risk highlight (``"red"`` or ``"yellow"`` with reasons).
+Each dataset entry in ``graph.crud["stores"]`` also carries its inferred
+``dataset_type`` (``PDS``, ``PDSE/Library``, ``Sequential/PS``, ``VSAM``,
+``PDS member``, ``PDSE member``, or ``""`` when unknown) and ``member`` when
+a specific PDS/PDSE member name is coded.
 
 A store's ``ref`` is its card on the map (from the ``data`` links' names, a
 dataset and a table of the same name each keeping its own), else empty. A
@@ -47,6 +57,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -82,21 +93,49 @@ _LITERALS = re.compile(r"'[^']*'")
 _MODIFYING = re.compile(r"\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE)\b")
 _DLI_CATEGORY = {"read": "R", "write": "C", "update": "U", "delete": "D"}
 _DLI = {"ISRT": "C", "REPL": "U", "DLET": "D"}
-_IDCAMS = {"define": "C", "delete": "D", "read": "R", "write": "C"}
+_IDCAMS = {"define": "C", "delete": "D", "read": "R", "write": "C", "update": "U"}
 _SKIP_DDS = _CONTROL_DDS | _LIBRARY_DDS
+#: A cataloged dataset with an explicit PDS/PDSE member name: ``LIB(MEM1)``.
+_MEMBER_DSN = re.compile(r"^([^()]+)\(([A-Z@#$][A-Z0-9@#$]{0,7})\)$")
+#: Qualifiers used only as a low-priority fallback when no structural type hint exists.
+_VSAM_QUALIFIERS = frozenset({"VSAM", "KSDS", "ESDS", "RRDS", "LDS", "AIX"})
+_PDS_QUALIFIERS = frozenset(
+    {"PDS", "PROCLIB", "COPYLIB", "JCLLIB", "PARMLIB", "MACLIB", "LOADLIB", "SRCLIB"}
+)
+_SEQ_QUALIFIERS = frozenset({"FLAT", "SEQ", "PS"})
+_VSAM_IDCAMS_CMDS = (
+    "DEFINE CLUSTER",
+    "DEFINE AIX",
+    "DEFINE PATH",
+    "BLDINDEX",
+    "VERIFY",
+)
+_LAUNCHERS = frozenset({"IKJEFT01", "IKJEFT1A", "IKJEFT1B", "DFSRRC00", "BPXBATCH"})
 
 
 def _dataset(name: str) -> str | None:
-    """A dataset name without its GDG generation; None for a temporary
-    (``&&``), a blank name or a library member (``LIB(MEMBER)``: a load
-    module, a control card or a compile listing, no application data)."""
+    """A dataset name without its GDG generation; preserves PDS/PDSE member
+    names (``LIB(MEMBER)``). Returns None for a temporary (``&&``), unresolved
+    symbol, blank name, or malformed parenthesised expression."""
     clean = name.strip().upper()
     ref = gdg_reference(clean)
     if ref is not None:
         clean = ref.base
-    if not clean or clean.startswith("&") or clean.endswith(")"):
+    if not clean or clean.startswith("&"):
         return None
+    if "(" in clean or ")" in clean:
+        match = _MEMBER_DSN.match(clean)
+        if match is None or "&" in match.group(1):
+            return None
+        base = match.group(1).strip()
+        return f"{base}({match.group(2)})" if base else None
     return clean
+
+
+def _split_member(dsn: str) -> tuple[str, str]:
+    """Return ``(base_dsn, member_name)``; ``member_name`` is ``""`` when none."""
+    match = _MEMBER_DSN.match(dsn)
+    return (match.group(1), match.group(2)) if match else (dsn, "")
 
 
 def _sql_letter(link: ScanLink) -> str:
@@ -130,6 +169,26 @@ def _dli_letter(link: ScanLink) -> str:
     return _DLI_CATEGORY.get(str(link.detail.get("dli_function_category")), "R")
 
 
+def _dd_letter_parts(
+    status: str | None,
+    normal: str | None,
+    written_by: str,
+    link_type: str,
+) -> str:
+    """CRUD letters of a utility step's DD from its disposition and role."""
+    letters = ""
+    if not written_by and (status, normal) == ("MOD", "DELETE"):
+        # (MOD,DELETE): the clean-up idiom, allocate if missing to delete it
+        return "D"
+    if written_by:
+        letters = "C"
+    elif link_type == "creates_dataset":
+        letters = "U" if status == "MOD" else "C"
+    if normal == "DELETE":  # deleted at step end (not only on failure)
+        letters += "D"
+    return letters or "R"
+
+
 def _dd_letter(link: ScanLink) -> str:
     """A utility step's DD: what its DISP (or the utility) does to it."""
     raw = str(link.detail.get("disp") or "").strip()
@@ -139,20 +198,12 @@ def _dd_letter(link: ScanLink) -> str:
         )
     else:
         disp = parse_disposition(raw)
-    letters = ""
-    if not link.detail.get("written_by") and (disp.status, disp.normal) == (
-        "MOD",
-        "DELETE",
-    ):
-        # (MOD,DELETE): the clean-up idiom, allocate if missing to delete it
-        return "D"
-    if link.detail.get("written_by"):
-        letters = "C"
-    elif link.type == "creates_dataset":
-        letters = "U" if disp.status == "MOD" else "C"
-    if disp.normal == "DELETE":  # deleted at step end (not only on failure)
-        letters += "D"
-    return letters or "R"
+    return _dd_letter_parts(
+        disp.status,
+        disp.normal,
+        str(link.detail.get("written_by") or ""),
+        link.type,
+    )
 
 
 _Use = tuple[str, str, str, str, int | None]
@@ -285,6 +336,18 @@ def _utility_steps(scan: ScanData, kinds: dict[int, str]) -> set[tuple[int, str]
     return steps - own
 
 
+def _cobol_dataset_letters(
+    link: ScanLink, fd_modes: dict[tuple[int, str], set[str]]
+) -> str:
+    fd = str(link.detail.get("cobol_file_name") or "").upper()
+    modes = fd_modes.get((link.source_id, fd), set())
+    held = {c for m in modes for c in _mode_letters(m)}
+    letters = "".join(c for c in LETTERS if c in held)
+    if not letters:
+        letters = "R" if link.type == "COBOL_DATASET_READS" else "C"
+    return letters
+
+
 def _program_access(
     link: ScanLink,
     cics: dict[str, str],
@@ -306,13 +369,7 @@ def _program_access(
         name = _dataset(link.target_name)
         if name is None:
             return None
-        fd = str(link.detail.get("cobol_file_name") or "").upper()
-        modes = fd_modes.get((link.source_id, fd), set())
-        held = {c for m in modes for c in _mode_letters(m)}
-        letters = "".join(c for c in LETTERS if c in held)
-        if not letters:
-            letters = "R" if link.type == "COBOL_DATASET_READS" else "C"
-        return (name, "dataset"), letters
+        return (name, "dataset"), _cobol_dataset_letters(link, fd_modes)
     return None
 
 
@@ -369,6 +426,622 @@ def _job_disp(link: ScanLink) -> tuple[tuple[str, str], _Use] | None:
     effective = ",".join(effective_disposition(raw))
     return store, (step, dd, coded, effective, link.line)
 
+
+# ---------- dataset type inference ----------
+
+
+def _record_type(
+    scores: dict[str, tuple[int, str]], base: str, priority: int, ds_type: str
+) -> None:
+    cur = scores.get(base)
+    if cur is None or priority > cur[0]:
+        scores[base] = (priority, ds_type)
+    elif priority == cur[0] and ds_type == "PDSE/Library" and cur[1] == "PDS":
+        scores[base] = (priority, ds_type)
+
+
+def _dd_link_type(detail: dict[str, Any]) -> tuple[int, str] | None:
+    dsntype = str(detail.get("dsntype") or "").upper()
+    if dsntype.startswith("LIBRARY"):
+        return (4, "PDSE/Library")
+    if dsntype == "PDS":
+        return (4, "PDS")
+    recorg = str(detail.get("recorg") or "").upper()
+    if recorg in ("KS", "ES", "RR", "LS") or detail.get("amp"):
+        return (4, "VSAM")
+    dsorg = str(detail.get("dsorg") or "").upper()
+    if dsorg in ("VS", "VSAM"):
+        return (4, "VSAM")
+    if dsorg in ("PO", "POU") or int(detail.get("dir_blocks") or 0) > 0:
+        return (4, "PDS")
+    if dsorg in ("PS", "PSU") or dsntype in ("BASIC", "LARGE", "EXTREQ", "EXTPREF"):
+        return (4, "Sequential/PS")
+    if detail.get("definition") == "CSD":
+        return (3, "VSAM")
+    if detail.get("gdg") or detail.get("gdg_base"):
+        return (3, "Sequential/PS")
+    return None
+
+
+def _idcams_link_type(detail: dict[str, Any]) -> tuple[int, str] | None:
+    cmd = str(detail.get("command") or "").upper()
+    if detail.get("relate") or any(k in cmd for k in _VSAM_IDCAMS_CMDS):
+        return (4, "VSAM")
+    if detail.get("gdg") or "DEFINE GDG" in cmd or "IEHPROGM BLDG" in cmd:
+        return (3, "Sequential/PS")
+    return None
+
+
+def _cobol_fd_orgs(links: list[ScanLink]) -> dict[tuple[int, str], tuple[int, str]]:
+    """(program id, FD name) -> (priority, dataset_type) from COBOL SELECT."""
+    orgs: dict[tuple[int, str], tuple[int, str]] = {}
+    for link in links:
+        if link.type != "file_io_manifest":
+            continue
+        files = link.detail.get("files")
+        if not isinstance(files, dict):
+            continue
+        for fd, entry in files.items():
+            defn = entry.get("definition") if isinstance(entry, dict) else None
+            if not isinstance(defn, dict):
+                continue
+            org = str(defn.get("organization") or "").upper()
+            assign = str(defn.get("assignment_type") or "").upper()
+            key = (link.source_id, str(fd).upper())
+            if org in ("INDEXED", "RELATIVE") or assign == "AS":
+                orgs[key] = (3, "VSAM")
+            elif org in ("SEQUENTIAL", "LINE SEQUENTIAL"):
+                orgs[key] = (2, "Sequential/PS")
+    return orgs
+
+
+def _name_fallback_type(base: str) -> str:
+    parts = [p for p in base.upper().split(".") if p]
+    if any(p in _VSAM_QUALIFIERS for p in parts):
+        return "VSAM"
+    if "PDSE" in parts:
+        return "PDSE/Library"
+    if any(p in _PDS_QUALIFIERS for p in parts):
+        return "PDS"
+    if any(p in _SEQ_QUALIFIERS for p in parts):
+        return "Sequential/PS"
+    return ""
+
+
+def _iebcopy_steps(scan: ScanData) -> set[tuple[int, str]]:
+    return {
+        (link.source_id, str(link.detail.get("step") or ""))
+        for link in scan.links
+        if link.type == "executes" and link.target_name.upper() == "IEBCOPY"
+    }
+
+
+def _infer_dataset_types(scan: ScanData) -> dict[str, str]:
+    """Base dataset name -> inferred dataset type from structural scan evidence."""
+    scores: dict[str, tuple[int, str]] = {}
+    fd_orgs = _cobol_fd_orgs(scan.links)
+    iebcopy = _iebcopy_steps(scan)
+    for link in scan.links:
+        if link.target_kind != "dataset":
+            continue
+        name = _dataset(link.target_name)
+        if name is None:
+            continue
+        base, member = _split_member(name)
+        if member:
+            _record_type(scores, base, 2, "PDS")
+        if gdg_reference(link.target_name) is not None:
+            _record_type(scores, base, 3, "Sequential/PS")
+        if link.type == "names_dataset":
+            hint = _idcams_link_type(link.detail)
+        elif link.type in ("COBOL_DATASET_READS", "COBOL_DATASET_WRITES"):
+            fd = str(link.detail.get("cobol_file_name") or "").upper()
+            hint = fd_orgs.get((link.source_id, fd))
+        else:
+            hint = _dd_link_type(link.detail)
+            if (
+                hint is None
+                and (
+                    link.source_id,
+                    str(link.detail.get("step") or ""),
+                )
+                in iebcopy
+            ):
+                hint = (3, "PDS")
+        if hint is not None:
+            _record_type(scores, base, hint[0], hint[1])
+    return {base: ds_type for base, (_, ds_type) in scores.items()}
+
+
+def _resolve_store_type(name: str, kind: str, inferred: dict[str, str]) -> str:
+    """Dataset type string for a store (``""`` for tables / IMS segments)."""
+    if kind != "dataset":
+        return ""
+    base, member = _split_member(name)
+    base_type = inferred.get(base) or _name_fallback_type(base)
+    if member:
+        return "PDSE member" if base_type == "PDSE/Library" else "PDS member"
+    return base_type
+
+
+# ---------- IBM z/OS DISP + CRUD risk assessment ----------
+
+
+def _assess_shr_risk(normal: str, letters: str) -> list[str]:
+    if normal == "DELETE":
+        return [
+            "DISP=(SHR,DELETE) deletes the dataset under a shared ENQ; "
+            "use DISP=(OLD,DELETE) or (MOD,DELETE)"
+        ]
+    acts = ",".join(c for c in "CUD" if c in letters)
+    if acts:
+        return [
+            f"Dangerous combination: {acts} with DISP=SHR risks concurrent "
+            "write corruption or lost updates without exclusive ENQ"
+        ]
+    return []
+
+
+def _assess_new_risk(
+    coded: str, normal: str, abnormal: str, letters: str
+) -> tuple[list[str], list[str]]:
+    has_c = "C" in letters
+    has_r = "R" in letters
+    has_u = "U" in letters
+    has_d = "D" in letters
+    red: list[str] = []
+    yellow: list[str] = []
+    if has_r and not has_c and not has_u:
+        red.append(
+            "Reading (R) a DISP=NEW dataset with no write in this step "
+            "reads an empty newly allocated dataset"
+        )
+    elif (has_u or (has_d and normal != "DELETE")) and not has_c:
+        red.append(
+            "Updating or deleting records in a DISP=NEW dataset before "
+            "writing to it fails on an empty dataset"
+        )
+    else:
+        if not coded and has_c:
+            yellow.append(
+                "No DISP coded: z/OS defaults to (NEW,DELETE,DELETE), "
+                "deleting written data at step end"
+            )
+        if normal == "CATLG" and abnormal == "CATLG" and has_c:
+            yellow.append(
+                "Abnormal DISP defaults to CATLG (NEW,CATLG,CATLG): an "
+                "ABEND leaves a partial dataset cataloged (NOT CATLGD 2 on "
+                "restart); code DISP=(NEW,CATLG,DELETE)"
+            )
+    return red, yellow
+
+
+def _assess_mod_risk(
+    normal: str, letters: str, dataset_type: str
+) -> tuple[list[str], list[str]]:
+    red: list[str] = []
+    yellow: list[str] = []
+    is_member = dataset_type in ("PDS member", "PDSE member")
+    if is_member and ("C" in letters or "U" in letters):
+        red.append(
+            "DISP=MOD on a PDS/PDSE member cannot append to a member and "
+            "can fail with ABEND SB14-0C / S013-14"
+        )
+    if letters == "R" and normal != "DELETE":
+        yellow.append(
+            "Read-only (R) with DISP=MOD holds an exclusive ENQ and "
+            "allocates if missing; prefer DISP=SHR"
+        )
+    elif dataset_type == "VSAM" and letters and letters != "D":
+        yellow.append(
+            "For VSAM datasets, DISP=MOD is treated as DISP=OLD (does not "
+            "append); prefer DISP=OLD or DISP=SHR"
+        )
+    elif "U" in letters and normal != "DELETE":
+        yellow.append(
+            "In-place update (U) with DISP=MOD: MOD is intended for "
+            "sequential append (and risks duplicate records on restart); "
+            "prefer DISP=OLD"
+        )
+    return red, yellow
+
+
+def assess_disp_crud_risk(
+    coded: str,
+    status: str,
+    normal: str,
+    abnormal: str,
+    letters: str,
+    dataset_type: str = "",
+) -> tuple[str, list[str]]:
+    """Evaluate IBM z/OS JCL DISP + CRUD hazards for one DD use.
+
+    Returns ``(level, reasons)`` where *level* is ``"red"``, ``"yellow"``,
+    or ``""`` (no known issue).
+    """
+    red: list[str] = []
+    yellow: list[str] = []
+    if status == "SHR":
+        red = _assess_shr_risk(normal, letters)
+    elif status == "NEW":
+        red, yellow = _assess_new_risk(coded, normal, abnormal, letters)
+    elif status == "MOD":
+        red, yellow = _assess_mod_risk(normal, letters, dataset_type)
+    elif status == "OLD" and letters == "R" and normal != "DELETE":
+        yellow.append(
+            "Read-only (R) with DISP=OLD holds an exclusive ENQ, "
+            "blocking concurrent readers; prefer DISP=SHR"
+        )
+    if red:
+        return "red", red + yellow
+    if yellow:
+        return "yellow", yellow
+    return "", []
+
+
+# ---------- step-level grouped data ----------
+
+
+@dataclass
+class _StepInfo:
+    name: str
+    program: str = ""
+    program_ref: str = ""
+    program_ids: list[int] = field(default_factory=list)
+    order: tuple[int, int] = (0, 0)
+
+
+@dataclass(frozen=True)
+class _DdEntry:
+    ddname: str
+    coded: str
+    effective: str
+    status: str
+    normal: str
+    abnormal: str
+    disp_defaulted: bool
+    written_by: str
+    link_type: str
+    line: int | None
+
+
+@dataclass(frozen=True)
+class _CmdEntry:
+    command: str
+    use: str
+    is_gdg: bool
+    line: int | None
+
+
+@dataclass
+class _StepStoreUses:
+    dds: list[_DdEntry] = field(default_factory=list)
+    cmds: list[_CmdEntry] = field(default_factory=list)
+
+
+@dataclass
+class _ProgCrudIndex:
+    by_step_dd: dict[tuple[str, str, str, str], set[str]]
+    by_step_store: dict[tuple[str, str, str], set[str]]
+    by_prog_store: dict[tuple[int, str], set[str]]
+    by_prog_other: dict[int, dict[tuple[str, str], set[str]]]
+
+
+def _index_program_crud(
+    scan: ScanData,
+    by_id: dict[int, ScanFile],
+    cics: dict[str, str],
+    fd_modes: dict[tuple[int, str], set[str]],
+) -> _ProgCrudIndex:
+    """Map program dataset accesses to the exact job/step/DD when scan recorded
+    them, plus program-level fallbacks and non-dataset stores."""
+    by_step_dd: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
+    by_step_store: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    by_prog_store: dict[tuple[int, str], set[str]] = defaultdict(set)
+    by_prog_other: dict[int, dict[tuple[str, str], set[str]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
+    for link in scan.links:
+        src = by_id.get(link.source_id)
+        if src is None or src.kind != "program":
+            continue
+        found = _program_access(link, cics, fd_modes)
+        if found is None:
+            continue
+        store, letters = found
+        if store[1] != "dataset":
+            by_prog_other[link.source_id][store].update(letters)
+            continue
+        by_prog_store[(link.source_id, store[0])].update(letters)
+        jcl_file = str(link.detail.get("jcl_file") or "")
+        step = str(link.detail.get("step") or "")
+        dd = str(link.detail.get("dd_name") or "").upper()
+        if jcl_file and step:
+            by_step_store[(jcl_file, step, store[0])].update(letters)
+            if dd:
+                by_step_dd[(jcl_file, step, dd, store[0])].update(letters)
+    return _ProgCrudIndex(by_step_dd, by_step_store, by_prog_store, by_prog_other)
+
+
+def _record_step_exec(
+    steps: dict[tuple[int, str], _StepInfo],
+    link: ScanLink,
+    by_id: dict[int, ScanFile],
+    seq: int,
+) -> None:
+    step_name = str(link.detail.get("step") or "")
+    if not step_name:
+        return
+    key = (link.source_id, step_name)
+    info = steps.get(key)
+    if info is None:
+        info = _StepInfo(name=step_name, order=(link.line or 10**9, seq))
+        steps[key] = info
+    prog = link.target_name.strip().upper()
+    target = by_id.get(link.target_id) if link.target_id is not None else None
+    is_own = target is not None and target.kind == "program"
+    if is_own and link.target_id is not None and link.target_id not in info.program_ids:
+        info.program_ids.append(link.target_id)
+    # Prefer the resolved / launched application program over a launcher wrapper
+    if (
+        not info.program
+        or (info.program in _LAUNCHERS and prog not in _LAUNCHERS)
+        or (is_own and not info.program_ref)
+    ):
+        info.program = prog
+        if is_own and target is not None:
+            info.program_ref = "f:" + target.path
+
+
+def _collect_job_steps(
+    scan: ScanData, by_id: dict[int, ScanFile]
+) -> tuple[
+    dict[tuple[int, str], _StepInfo],
+    dict[tuple[int, str], dict[tuple[str, str], _StepStoreUses]],
+]:
+    steps: dict[tuple[int, str], _StepInfo] = {}
+    uses: dict[tuple[int, str], dict[tuple[str, str], _StepStoreUses]] = defaultdict(
+        lambda: defaultdict(_StepStoreUses)
+    )
+    for seq, link in enumerate(scan.links):
+        src = by_id.get(link.source_id)
+        if src is None or src.kind not in ("job", "proc"):
+            continue
+        if link.type == "executes":
+            _record_step_exec(steps, link, by_id, seq)
+            continue
+        store = _job_store(link)
+        if store is None:
+            continue
+        step_name = str(link.detail.get("step") or "")
+        key = (link.source_id, step_name)
+        if key not in steps:
+            proc_fallback = str(link.detail.get("proc") or "").upper()
+            steps[key] = _StepInfo(
+                name=step_name,
+                program=proc_fallback,
+                order=(link.line or 10**9, seq),
+            )
+        bucket = uses[key][store]
+        if link.type == "names_dataset":
+            cmd = str(link.detail.get("command") or "").strip().upper()
+            use_kind = str(link.detail.get("use") or "read").strip().lower()
+            if not cmd:
+                cmd = f"IDCAMS {use_kind.upper()}"
+            bucket.cmds.append(
+                _CmdEntry(cmd, use_kind, bool(link.detail.get("gdg")), link.line)
+            )
+        else:
+            raw = link.detail.get("disp")
+            coded = _disp_text(raw)
+            eff = effective_disposition(
+                raw, temporary=bool(link.detail.get("temporary"))
+            )
+            bucket.dds.append(
+                _DdEntry(
+                    ddname=str(link.detail.get("ddname") or "").upper(),
+                    coded=coded,
+                    effective=",".join(eff),
+                    status=eff.status,
+                    normal=eff.normal,
+                    abnormal=eff.abnormal,
+                    disp_defaulted=bool(link.detail.get("disp_defaulted")),
+                    written_by=str(link.detail.get("written_by") or ""),
+                    link_type=link.type,
+                    line=link.line,
+                )
+            )
+    return steps, uses
+
+
+def _step_dataset_letters(
+    job_path: str,
+    info: _StepInfo,
+    store_name: str,
+    bucket: _StepStoreUses,
+    prog_crud: _ProgCrudIndex,
+) -> str:
+    found: set[str] = set()
+    for cmd in bucket.cmds:
+        if not cmd.is_gdg:
+            found.update(_IDCAMS.get(cmd.use, "R"))
+    if info.program_ids:
+        prog_letters: set[str] = set()
+        for dd in bucket.dds:
+            prog_letters.update(
+                prog_crud.by_step_dd.get(
+                    (job_path, info.name, dd.ddname, store_name), ()
+                )
+            )
+        if not prog_letters:
+            prog_letters.update(
+                prog_crud.by_step_store.get((job_path, info.name, store_name), ())
+            )
+        if not prog_letters:
+            for pid in info.program_ids:
+                prog_letters.update(prog_crud.by_prog_store.get((pid, store_name), ()))
+        found.update(prog_letters)
+        for dd in bucket.dds:
+            if dd.normal == "DELETE":
+                found.add("D")
+            if not prog_letters and (
+                dd.written_by
+                or (dd.status == "NEW" and dd.link_type == "creates_dataset")
+            ):
+                found.add("C")
+    else:
+        for dd in bucket.dds:
+            has_disp = bool(dd.coded or dd.disp_defaulted)
+            status = dd.status if has_disp else parse_disposition(dd.coded).status
+            normal = dd.normal if has_disp else parse_disposition(dd.coded).normal
+            found.update(_dd_letter_parts(status, normal, dd.written_by, dd.link_type))
+    return "".join(c for c in LETTERS if c in found)
+
+
+def _step_cell_disps(
+    bucket: _StepStoreUses,
+) -> tuple[str, bool, list[dict[str, Any]]]:
+    """Primary DISP text, whether any DISP was defaulted, and deduplicated detail rows."""
+    seen_dd: set[tuple[str, str, int | None]] = set()
+    disps: list[dict[str, Any]] = []
+    primary_parts: list[str] = []
+    disp_default = False
+    for dd in sorted(bucket.dds, key=lambda d: (d.line or 0, d.ddname)):
+        sig = (dd.ddname, dd.coded, dd.line)
+        if sig in seen_dd:
+            continue
+        seen_dd.add(sig)
+        disps.append(
+            {
+                "dd": dd.ddname,
+                "coded": dd.coded,
+                "effective": dd.effective,
+                "line": dd.line,
+            }
+        )
+        label = dd.coded or dd.effective
+        if not dd.coded:
+            disp_default = True
+        if label and label not in primary_parts:
+            primary_parts.append(label)
+    seen_cmd: set[tuple[str, int | None]] = set()
+    for cmd in sorted(bucket.cmds, key=lambda c: (c.line or 0, c.command)):
+        csig = (cmd.command, cmd.line)
+        if csig in seen_cmd:
+            continue
+        seen_cmd.add(csig)
+        disps.append(
+            {"dd": "", "coded": cmd.command, "effective": "", "line": cmd.line}
+        )
+    return " / ".join(primary_parts), disp_default, disps
+
+
+def _step_cell_risk(
+    bucket: _StepStoreUses, letters: str, dataset_type: str
+) -> tuple[str, list[str]]:
+    level = ""
+    reasons: list[str] = []
+    for dd in bucket.dds:
+        dd_level, dd_reasons = assess_disp_crud_risk(
+            dd.coded,
+            dd.status,
+            dd.normal,
+            dd.abnormal,
+            letters,
+            dataset_type,
+        )
+        if dd_level == "red":
+            level = "red"
+        elif dd_level == "yellow" and level != "red":
+            level = "yellow"
+        for r in dd_reasons:
+            if r not in reasons:
+                reasons.append(r)
+    return level, reasons
+
+
+def _build_steps(
+    scan: ScanData,
+    by_id: dict[int, ScanFile],
+    m_index: dict[str, int],
+    s_index: dict[tuple[str, str], int],
+    store_types: dict[tuple[str, str], str],
+    prog_crud: _ProgCrudIndex,
+) -> list[dict[str, Any]]:
+    steps, uses = _collect_job_steps(scan, by_id)
+    by_job: dict[int, list[_StepInfo]] = defaultdict(list)
+    for (job_id, _), info in steps.items():
+        by_job[job_id].append(info)
+    out: list[dict[str, Any]] = []
+    ordered_jobs = sorted(
+        (jid for jid in by_job if by_id[jid].path in m_index),
+        key=lambda jid: m_index[by_id[jid].path],
+    )
+    for job_id in ordered_jobs:
+        job_file = by_id[job_id]
+        member_idx = m_index[job_file.path]
+        for info in sorted(by_job[job_id], key=lambda s: s.order):
+            store_map = uses.get((job_id, info.name), {})
+            cells: list[dict[str, Any]] = []
+            seen_stores: set[tuple[str, str]] = set()
+            for store in sorted(store_map, key=lambda s: s_index.get(s, 10**9)):
+                if store not in s_index:
+                    continue
+                seen_stores.add(store)
+                bucket = store_map[store]
+                letters = _step_dataset_letters(
+                    job_file.path, info, store[0], bucket, prog_crud
+                )
+                primary_disp, disp_default, disps = _step_cell_disps(bucket)
+                risk, reasons = _step_cell_risk(
+                    bucket, letters, store_types.get(store, "")
+                )
+                cells.append(
+                    {
+                        "store": s_index[store],
+                        "disp": primary_disp,
+                        "disp_default": disp_default,
+                        "disps": disps,
+                        "letters": letters,
+                        "risk": risk,
+                        "reasons": reasons,
+                    }
+                )
+            for pid in info.program_ids:
+                for store, other_letters in sorted(
+                    prog_crud.by_prog_other.get(pid, {}).items(),
+                    key=lambda kv: s_index.get(kv[0], 10**9),
+                ):
+                    if store in seen_stores or store not in s_index:
+                        continue
+                    seen_stores.add(store)
+                    cells.append(
+                        {
+                            "store": s_index[store],
+                            "disp": "",
+                            "disp_default": False,
+                            "disps": [],
+                            "letters": "".join(
+                                c for c in LETTERS if c in other_letters
+                            ),
+                            "risk": "",
+                            "reasons": [],
+                        }
+                    )
+            if cells:
+                out.append(
+                    {
+                        "member": member_idx,
+                        "step": info.name,
+                        "program": info.program,
+                        "program_ref": info.program_ref,
+                        "cells": cells,
+                    }
+                )
+    return out
+
+
+# ---------- map card references and matrix assembly ----------
 
 #: The store kind a card holds: by outside part, or by the defining member.
 _PART_KINDS = {
@@ -431,11 +1104,12 @@ def _add_job(
 
 
 def build_crud(graph: dict[str, Any], scan: ScanData) -> dict[str, Any]:
-    """``graph.crud``: ``stores`` (``ref``, ``name``, ``kind``), ``members``
-    (``ref``, ``name``, ``kind``: program or job), ``cells``
-    (``[member index, store index, letters, lines]``), and ``disp``
-    (``[member index, store index, [[step, ddname, coded, effective, line]]]``
-    for job/PROC rows), stores and members in name order."""
+    """``graph.crud``: ``stores`` (``ref``, ``name``, ``kind``, ``dataset_type``
+    and optional ``member``), ``members`` (``ref``, ``name``, ``kind``:
+    program, job or proc), ``cells`` (``[member index, store index, letters,
+    lines]``), ``disp`` (``[member index, store index, [[step, ddname, coded,
+    effective, line]]]`` for job/PROC rows), and ``steps`` (grouped per-step
+    program, DISP, CRUD, and risk entries), stores and members in name order."""
     by_id: dict[int, ScanFile] = {f.id: f for f in scan.files}
     kinds = {f.id: f.kind for f in scan.files}
     cics = cics_datasets(scan, _dataset)
@@ -452,7 +1126,9 @@ def build_crud(graph: dict[str, Any], scan: ScanData) -> dict[str, Any]:
                 matrix.add(source.path, found[0], found[1], link.line)
         elif source.kind in ("job", "proc"):
             _add_job(matrix, link, source.path, utility)
-    return _shape(graph, by_id, matrix)
+    inferred_types = _infer_dataset_types(scan)
+    prog_crud = _index_program_crud(scan, by_id, cics, fd_modes)
+    return _shape(graph, scan, by_id, matrix, inferred_types, prog_crud)
 
 
 def _dedupe_uses(entries: list[_Use]) -> list[list[Any]]:
@@ -468,8 +1144,34 @@ def _dedupe_uses(entries: list[_Use]) -> list[list[Any]]:
     return out
 
 
+def _store_entry(
+    name: str,
+    kind: str,
+    refs: dict[tuple[str, str], str],
+    dataset_type: str,
+) -> dict[str, Any]:
+    base, member = _split_member(name) if kind == "dataset" else (name, "")
+    ref = refs.get((name, kind)) or refs.get((name, ""), "")
+    if not ref and member:
+        ref = refs.get((base, kind)) or refs.get((base, ""), "")
+    entry: dict[str, Any] = {
+        "ref": ref,
+        "name": name,
+        "kind": kind,
+        "dataset_type": dataset_type,
+    }
+    if member:
+        entry["member"] = member
+    return entry
+
+
 def _shape(
-    graph: dict[str, Any], by_id: dict[int, ScanFile], matrix: _Matrix
+    graph: dict[str, Any],
+    scan: ScanData,
+    by_id: dict[int, ScanFile],
+    matrix: _Matrix,
+    inferred_types: dict[str, str],
+    prog_crud: _ProgCrudIndex,
 ) -> dict[str, Any]:
     files = {f.path: f for f in by_id.values()}
     refs = _store_refs(graph)
@@ -479,6 +1181,10 @@ def _shape(
     )
     s_index = {s: i for i, s in enumerate(stores)}
     m_index = {m: i for i, m in enumerate(members)}
+    store_types = {
+        (name, kind): _resolve_store_type(name, kind, inferred_types)
+        for name, kind in stores
+    }
     cells = [
         [
             m_index[m],
@@ -496,13 +1202,10 @@ def _shape(
             matrix.uses.items(), key=lambda kv: (m_index[kv[0][0]], s_index[kv[0][1]])
         )
     ]
+    steps = _build_steps(scan, by_id, m_index, s_index, store_types, prog_crud)
     return {
         "stores": [
-            {
-                "ref": refs.get((name, kind)) or refs.get((name, ""), ""),
-                "name": name,
-                "kind": kind,
-            }
+            _store_entry(name, kind, refs, store_types[(name, kind)])
             for name, kind in stores
         ],
         "members": [
@@ -517,6 +1220,7 @@ def _shape(
         ],
         "cells": cells,
         "disp": disp,
+        "steps": steps,
     }
 
 
