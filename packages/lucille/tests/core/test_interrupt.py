@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -147,3 +148,40 @@ def test_a_signalled_command_runs_its_clean_up(
     assert child.returncode == code
     assert err.strip() == line
     assert marker.read_text() == "cleaned up"
+
+
+@pytest.mark.skipif(not hasattr(signal, "raise_signal"), reason="no raise_signal")
+def test_deferred_holds_a_signal_until_the_block_ends() -> None:
+    """A signal inside the block is acted on as the block ends, so a step
+    such as starting a child and recording it is never cut in two."""
+
+    class Got(Exception):
+        pass
+
+    def handler(_signum: int, _frame: object) -> None:
+        raise Got
+
+    previous = signal.signal(signal.SIGTERM, handler)
+    finished = False
+    try:
+        with pytest.raises(Got):
+            with interrupt.deferred():
+                signal.raise_signal(signal.SIGTERM)
+                finished = True
+        assert finished
+        assert signal.getsignal(signal.SIGTERM) is handler
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def test_deferred_off_the_main_thread_holds_nothing() -> None:
+    ran: list[bool] = []
+
+    def body() -> None:
+        with interrupt.deferred():
+            ran.append(True)
+
+    worker = threading.Thread(target=body)
+    worker.start()
+    worker.join(10)
+    assert ran == [True]

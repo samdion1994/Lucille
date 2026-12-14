@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from lucille.cobol.api import RESULTS_TABLE
+from lucille.core import interrupt
 from lucille.scan import relations
 
 log = logging.getLogger(__name__)
@@ -640,24 +641,31 @@ class _Fill:
         for command in commands:
             err_file = tempfile.TemporaryFile()
             try:
-                process = subprocess.Popen(  # noqa: S603 -- our own interpreter and module
-                    command,
-                    cwd=self.root,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=err_file,
-                    env=self.env,
-                    # its own group, so a stop that has to kill reaches the
-                    # command's parser workers too (_kill_group)
-                    start_new_session=sys.platform != "win32",
-                )
+                with interrupt.deferred():  # started means tracked
+                    process = self._start(command, err_file)
             except OSError as exc:
                 err_file.close()
                 self.error = f"{' '.join(command[4:7])}: {exc}"
                 continue
-            self.running.append((command, process, err_file))
             running.append((command, process, err_file))
         return running
+
+    def _start(
+        self, command: list[str], err_file: IO[bytes]
+    ) -> subprocess.Popen[bytes]:
+        process = subprocess.Popen(  # noqa: S603 -- our own interpreter and module
+            command,
+            cwd=self.root,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=err_file,
+            env=self.env,
+            # its own group, so a stop that has to kill reaches the
+            # command's parser workers too (_kill_group)
+            start_new_session=sys.platform != "win32",
+        )
+        self.running.append((command, process, err_file))
+        return process
 
     def wait(
         self,
@@ -707,11 +715,14 @@ def _stop_all(
 ) -> None:
     """Stop each fill command still running and close its stderr file:
     SIGTERM first, which the command turns into a clean exit that stops its
-    own parser workers (``lucille.core.interrupt``), then SIGKILL after
-    :data:`_STOP_GRACE` seconds (Windows has no SIGTERM: terminate kills)."""
+    own parser workers (``lucille.core.interrupt``), then SIGKILL to its
+    group after :data:`_STOP_GRACE` seconds. Windows has no SIGTERM: the
+    command's process tree is killed at once (:func:`_kill_group`)."""
     for _, process, _ in running:
         try:
-            if process.poll() is None:
+            if process.poll() is None and sys.platform == "win32":
+                _kill_group(process)  # terminate would kill the command alone
+            elif process.poll() is None:
                 process.terminate()
         except OSError:
             log.debug("fill command %s not stopped", process.pid, exc_info=True)
@@ -731,10 +742,25 @@ def _stop_all(
 
 
 def _kill_group(process: subprocess.Popen[bytes]) -> None:
-    """Kill a fill command and, on POSIX, every process of its group (its
-    parser workers). Windows kills the command alone; its workers end when
-    their pipe to it closes."""
-    if sys.platform != "win32":
+    """Kill a fill command with its parser workers: on POSIX its process
+    group (the command starts a session of its own), on Windows its process
+    tree (``taskkill /T``; a worker busy on a task would not notice its
+    command was gone). The command alone is killed when that fails."""
+    if sys.platform == "win32":
+        try:
+            done = subprocess.run(  # noqa: S603, S607 -- a Windows system tool
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=_STOP_GRACE,
+                check=False,
+            )
+            if done.returncode == 0:
+                return
+            log.debug("taskkill of %s: %r", process.pid, done.stderr)
+        except (OSError, subprocess.TimeoutExpired):
+            log.debug("fill tree %s not killed", process.pid, exc_info=True)
+    else:
         import signal
 
         try:

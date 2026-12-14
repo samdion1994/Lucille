@@ -29,10 +29,11 @@ from __future__ import annotations
 import signal
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import TypeVar
 
-__all__ = ["INTERRUPTED", "Stopped", "guard", "install"]
+__all__ = ["INTERRUPTED", "Stopped", "deferred", "guard", "install"]
 
 #: The exit code after Ctrl+C: 128 + SIGINT.
 INTERRUPTED = 130
@@ -80,6 +81,35 @@ def install() -> None:
             signal.signal(signum, _stop)
         except (OSError, ValueError):  # pragma: no cover - platform refusal
             continue
+
+
+@contextmanager
+def deferred() -> Iterator[None]:
+    """Hold Ctrl+C and :func:`install`'s signals until the block ends, then
+    act on them as they would have: for a step that must not be cut in two,
+    such as starting a child process and recording it for clean-up. Off the
+    main thread (where Python runs no handler) it holds nothing."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    caught: list[int] = []
+    saved = {}
+    for signum in (signal.SIGINT, *_catchable()):
+        try:
+            previous = signal.getsignal(signum)
+            if previous is signal.SIG_IGN or previous is None:
+                continue  # ignored, or a handler Python did not install
+            signal.signal(signum, lambda got, _frame: caught.append(got))
+        except (OSError, ValueError):  # pragma: no cover - platform refusal
+            continue
+        saved[signum] = previous
+    try:
+        yield
+    finally:
+        for signum, previous in saved.items():
+            signal.signal(signum, previous)
+        for signum in dict.fromkeys(caught):
+            signal.raise_signal(signum)
 
 
 def guard(call: Callable[[], _T], prog: str = "lu") -> _T | int:

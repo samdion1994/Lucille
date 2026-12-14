@@ -176,25 +176,77 @@ def _untracked(paths: list[str]) -> list[int]:
         files.add((st.st_dev, st.st_ino))
     if not files:
         return []
-    try:
-        names = os.listdir("/dev/fd")
-    except OSError:
-        log.debug("cannot list /dev/fd", exc_info=True)
-        return []
     found = []
-    for name in names:
+    for fd in _open_descriptors():
         try:
-            fd = int(name)
             st = os.fstat(fd)
-        except (ValueError, OSError):
+        except OSError:
             continue
         if fd not in _FDS and (st.st_dev, st.st_ino) in files:
             found.append(fd)
     return found
 
 
+#: Descriptors tried where ``/dev/fd`` cannot be listed (at most).
+_MAX_DESCRIPTORS = 65536
+
+
+def _open_descriptors() -> list[int]:
+    """This process's descriptors: ``/dev/fd``, else every number up to the
+    descriptor limit (capped at :data:`_MAX_DESCRIPTORS`), which
+    :func:`_untracked` then checks one by one."""
+    try:
+        return [int(name) for name in os.listdir("/dev/fd") if name.isdigit()]
+    except OSError:
+        log.debug("cannot list /dev/fd", exc_info=True)
+    try:
+        limit = os.sysconf("SC_OPEN_MAX")
+    except (AttributeError, ValueError, OSError):
+        limit = -1
+    if limit <= 0:
+        limit = 1024
+    return list(range(min(limit, _MAX_DESCRIPTORS)))
+
+
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_close_in_child)
+
+
+def _acquire(db: Path, say: Callable[[str], None]) -> tuple[int, bool | None]:
+    """Open and lock *db*'s lock file, waiting while another process holds
+    it (telling *say* once). A lock file renamed over or deleted while this
+    one waited is opened again: a lock on a file no longer at that name
+    would not keep out a scan that opens the new one. Returns the
+    descriptor and :func:`_try_lock`'s answer (True or None)."""
+    told = False
+    while True:
+        fd = _open(db)
+        try:
+            state = _try_lock(fd)
+            while state is False:
+                if not told:
+                    say(f"lu scan: waiting for another scan of {db} to finish")
+                    told = True
+                time.sleep(_POLL_SECONDS)
+                state = _try_lock(fd)
+            if state is None or _still_named(fd, lock_path(db)):
+                return fd, state
+            _unlock(fd)
+        except BaseException:
+            _FDS.discard(fd)
+            os.close(fd)
+            raise
+        _FDS.discard(fd)
+        os.close(fd)
+
+
+def _still_named(fd: int, path: Path) -> bool:
+    """True when *path* still names the file open at *fd*."""
+    try:
+        here, there = os.fstat(fd), os.stat(path)
+    except OSError:
+        return False
+    return (here.st_dev, here.st_ino) == (there.st_dev, there.st_ino)
 
 
 @contextmanager
@@ -205,20 +257,20 @@ def held(db: Path, say: Callable[[str], None] = _say) -> Iterator[None]:
     if key in _HELD:
         yield
         return
+    if db.name.endswith(".lock"):
+        # it would be written over another database's lock file, and a scan
+        # of that database could then run beside one still holding the old
+        raise OSError(
+            errno.EINVAL, "a scan database's name cannot end in .lock", str(db)
+        )
     db.parent.mkdir(parents=True, exist_ok=True)
     try:
-        fd = _open(db)
+        fd, state = _acquire(db, say)
     except OSError:
         log.debug("no scan lock for %s", db, exc_info=True)
         yield
         return
     try:
-        state = _try_lock(fd)
-        if state is False:
-            say(f"lu scan: waiting for another scan of {db} to finish")
-            while state is False:
-                time.sleep(_POLL_SECONDS)
-                state = _try_lock(fd)
         if state is None:
             yield
             return

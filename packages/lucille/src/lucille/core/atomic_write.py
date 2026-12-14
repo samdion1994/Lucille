@@ -16,9 +16,13 @@ like) is left at that, so there a power cut just after the rename may bring
 back the old file (never an empty or partial one). A file
 the writer may not write is refused (``PermissionError``) as an in-place
 write would be, though the folder would let it be renamed over. A symbolic
-link is followed (the file it names is replaced, the link stays) and the file
-keeps its permission bits, flags and extended attributes (``shutil.copystat``:
-a POSIX ACL is one). Owner and group are the writer's, as for any new file. A
+link is followed (the file it names is replaced, the link stays). The file
+keeps who may read and write it: permission bits, flags and extended
+attributes (``shutil.copystat``: a POSIX ACL is one), owner and group, copied
+again if its owner changes them meanwhile; on Windows ``ReplaceFileW`` keeps
+its DACL and owner. Where that cannot be done (another user's file, an ACL
+that will not copy) the file is written in place instead, as
+``Path.write_bytes`` would, giving up only the all-or-nothing part. A
 temporary left by a process killed before the rename is named
 ``.lucille-<random>.tmp``.
 """
@@ -26,17 +30,23 @@ temporary left by a process killed before the rename is named
 from __future__ import annotations
 
 import errno
+import logging
 import os
 import secrets
 import shutil
+import stat
 import sys
 from pathlib import Path
 
 __all__ = ["write_bytes", "write_text"]
 
+log = logging.getLogger(__name__)
+
 
 def write_bytes(path: Path | str, data: bytes) -> None:
-    """Replace *path*'s content with *data* in one rename."""
+    """Replace *path*'s content with *data* in one rename (or, where the
+    replacement could not get the old file's owner, group or ACL, write it
+    in place as ``Path.write_bytes`` would)."""
     target = Path(os.path.realpath(path))
     existed = target.exists()
     if existed and not os.access(target, os.W_OK):
@@ -53,22 +63,110 @@ def write_bytes(path: Path | str, data: bytes) -> None:
         with os.fdopen(handle, "wb") as out:
             out.write(data)
             out.flush()
-            if existed:
-                _keep_attributes(target, temporary)
+            kept = not existed or _keep_access(target, temporary, out.fileno())
             # data and the attributes just copied, both before the rename
             os.fsync(out.fileno())
-        os.replace(temporary, target)
+        if kept:
+            _replace(temporary, target)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+    if not kept:
+        temporary.unlink(missing_ok=True)
+        _write_in_place(target, data)
+        return
     _sync_folder(target.parent)
 
 
-def _keep_attributes(old: Path, new: Path) -> None:
-    """Give *new* what *old* had besides its bytes: permission bits, flags and
-    extended attributes (a POSIX ACL is one), then today's times."""
-    shutil.copystat(old, new)
-    os.utime(new)
+#: Tries at copying the old file's attributes while its owner changes them.
+_COPY_TRIES = 3
+
+
+def _keep_access(old: Path, new: Path, fd: int) -> bool:
+    """Give *new* (open at *fd*) what *old* has besides its bytes: mode,
+    flags and extended attributes (``shutil.copystat``), owner and group,
+    then today's times. Copied again when *old* changed meanwhile (its
+    ctime moved). False when *new* would not grant the same access: owner
+    or group cannot be set, or the POSIX ACL did not come across."""
+    for _ in range(_COPY_TRIES):
+        seen = os.stat(old)
+        shutil.copystat(old, new)
+        if not _keep_owner(fd, seen) or not _same_acl(old, new):
+            return False
+        os.utime(new)
+        if os.stat(old).st_ctime_ns == seen.st_ctime_ns:
+            return True
+    return False
+
+
+def _keep_owner(fd: int, seen: os.stat_result) -> bool:
+    """Give the file at *fd* *seen*'s owner and group (POSIX), and its mode
+    again (a chown clears set-user-ID and set-group-ID). False when that is
+    not allowed."""
+    if sys.platform == "win32":
+        return True
+    mine = os.fstat(fd)
+    if (mine.st_uid, mine.st_gid) == (seen.st_uid, seen.st_gid):
+        return True
+    try:
+        os.fchown(fd, seen.st_uid, seen.st_gid)
+        os.fchmod(fd, stat.S_IMODE(seen.st_mode))
+    except OSError:
+        log.debug("cannot give the replacement %s's owner", fd, exc_info=True)
+        return False
+    return True
+
+
+#: The extended attribute holding a file's POSIX access ACL (Linux).
+_ACL = "system.posix_acl_access"
+
+
+def _same_acl(old: Path, new: Path) -> bool:
+    """True when *new* has *old*'s POSIX access ACL (or neither has one, or
+    the platform has none)."""
+    if not hasattr(os, "getxattr"):
+        return True
+    return _acl(old) == _acl(new)
+
+
+def _acl(path: Path) -> bytes | None:
+    try:
+        return os.getxattr(path, _ACL)
+    except OSError:
+        return None  # none set, or no ACLs here
+
+
+def _write_in_place(target: Path, data: bytes) -> None:
+    """Overwrite *target*'s own bytes: it keeps every attribute, but a
+    command stopped part way leaves it part written, as before
+    :func:`write_bytes` existed."""
+    log.debug("%s written in place to keep its access", target)
+    with open(target, "r+b") as out:
+        out.write(data)
+        out.truncate()
+        out.flush()
+        os.fsync(out.fileno())
+
+
+#: ``ReplaceFileW`` error: the replaced file is gone and the replacement was
+#: not renamed (no backup asked): renaming it is all that is left.
+_UNABLE_TO_MOVE_REPLACEMENT = 1176
+
+
+def _replace(temporary: Path, target: Path) -> None:
+    """Rename *temporary* over *target*. On Windows an existing *target* is
+    replaced with ``ReplaceFileW``, which keeps its DACL, owner and other
+    attributes (``os.replace`` would give the new file the folder's)."""
+    if sys.platform == "win32" and target.exists():
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        if kernel32.ReplaceFileW(str(target), str(temporary), None, 0, None, None):
+            return
+        code = ctypes.get_last_error()
+        if code != _UNABLE_TO_MOVE_REPLACEMENT:
+            raise ctypes.WinError(code)
+    os.replace(temporary, target)
 
 
 #: Why a folder cannot be opened or synced where that is no failure: no

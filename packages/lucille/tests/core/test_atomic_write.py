@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import shutil
 import stat
+import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -136,3 +140,97 @@ def test_a_file_the_writer_may_not_write_is_refused(tmp_path: Path) -> None:
         atomic_write.write_text(target, "new")
     assert target.read_text(encoding="utf-8") == "old"
     assert [p.name for p in tmp_path.iterdir()] == ["lucille.toml"]
+
+
+def test_a_file_whose_access_cannot_be_kept_is_written_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner, group or ACL that will not come across: the old inode is
+    written instead, so who may read it does not change."""
+    target = tmp_path / "CLAUDE.md"
+    target.write_bytes(b"a much longer old content")
+    inode = target.stat().st_ino
+    monkeypatch.setattr(atomic_write, "_keep_access", lambda *_args: False)
+    atomic_write.write_bytes(target, b"new")
+    assert target.read_bytes() == b"new"
+    assert target.stat().st_ino == inode
+    assert [p.name for p in tmp_path.iterdir()] == ["CLAUDE.md"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() != 0, reason="needs chown rights"
+)
+def test_owner_and_group_are_kept(tmp_path: Path) -> None:
+    target = tmp_path / "lucille.toml"
+    target.write_text("old", encoding="utf-8")
+    os.chown(target, 65534, 65534)
+    target.chmod(0o640)
+    atomic_write.write_text(target, "new")
+    st = target.stat()
+    assert (st.st_uid, st.st_gid) == (65534, 65534)
+    assert stat.S_IMODE(st.st_mode) == 0o640
+    assert target.read_text(encoding="utf-8") == "new"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="owners are POSIX here")
+def test_an_owner_the_writer_may_not_give_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another user's file: the chown is refused, so write_bytes falls back to
+    writing in place (test above)."""
+
+    def refuse(*_args: object) -> None:
+        raise PermissionError(errno.EPERM, "not yours")
+
+    monkeypatch.setattr(atomic_write.os, "fchown", refuse)
+    fd = os.open(tmp_path / "t", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        mine = os.fstat(fd)
+        theirs = types.SimpleNamespace(
+            st_uid=mine.st_uid + 1, st_gid=mine.st_gid, st_mode=mine.st_mode
+        )
+        assert not atomic_write._keep_owner(fd, theirs)  # type: ignore[arg-type]
+        assert atomic_write._keep_owner(fd, mine)  # nothing to change
+    finally:
+        os.close(fd)
+
+
+def test_attributes_changed_while_copied_are_copied_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner's chmod during the copy is not lost: the copy runs again."""
+    if sys.platform == "win32":
+        pytest.skip("POSIX modes")
+    target = tmp_path / "x"
+    target.write_text("old", encoding="utf-8")
+    target.chmod(0o644)
+    copy = atomic_write.shutil.copystat
+    calls: list[int] = []
+
+    def copy_then_owner_tightens(old: Path, new: Path) -> None:
+        copy(old, new)
+        calls.append(1)
+        if len(calls) == 1:
+            Path(old).chmod(0o600)  # the owner, just after the copy
+
+    monkeypatch.setattr(atomic_write.shutil, "copystat", copy_then_owner_tightens)
+    atomic_write.write_text(target, "new")
+    assert len(calls) == 2
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(
+    not shutil.which("setfacl") or not hasattr(os, "getxattr"),
+    reason="needs setfacl",
+)
+def test_a_posix_acl_is_kept(tmp_path: Path) -> None:
+    target = tmp_path / "x"
+    target.write_text("old", encoding="utf-8")
+    done = subprocess.run(
+        ["setfacl", "-m", "u:65534:r--", str(target)], capture_output=True, check=False
+    )
+    if done.returncode != 0:
+        pytest.skip("no ACLs on this file system")
+    before = os.getxattr(target, "system.posix_acl_access")
+    atomic_write.write_text(target, "new")
+    assert os.getxattr(target, "system.posix_acl_access") == before

@@ -5,6 +5,7 @@ store the results (``lucille.scan.results.fill``)."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import signal
 import subprocess
@@ -380,3 +381,98 @@ def test_a_child_forked_while_the_lock_file_opens_closes_that_copy(
         os.close(other)
         with contextlib.suppress(OSError):
             os.close(fd)
+
+
+def test_a_child_finds_its_copy_without_dev_fd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where ``/dev/fd`` cannot be listed, every descriptor number up to the
+    limit is checked instead."""
+    db = tmp_path / "x.db"
+    path = str(lock.lock_path(db))
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    listdir = os.listdir
+
+    def no_dev_fd(where: object = ".") -> list[str]:
+        if str(where) == "/dev/fd":
+            raise OSError(errno.ENOENT, "no /dev/fd")
+        return listdir(where)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(lock.os, "listdir", no_dev_fd)
+    monkeypatch.setattr(lock, "_FDS", set())
+    try:
+        assert fd in lock._untracked([path])
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a held file cannot be replaced")
+def test_a_waiting_scan_follows_a_replaced_lock_file(tmp_path: Path) -> None:
+    """The lock file renamed over while a scan waits: the scan locks the file
+    now at that name, not the old one nobody will look at again."""
+    import fcntl
+
+    db = tmp_path / "x.db"
+    path = lock.lock_path(db)
+    blocker = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    fcntl.flock(blocker, fcntl.LOCK_EX)
+    waiting, inside = threading.Event(), threading.Event()
+    got: list[int] = []
+
+    def scan() -> None:
+        with lock.held(db, say=lambda _text: waiting.set()):
+            got.extend(os.fstat(fd).st_ino for fd in lock._FDS)
+            inside.set()
+
+    worker = threading.Thread(target=scan, daemon=True)
+    worker.start()
+    assert waiting.wait(10)
+    replacement = tmp_path / "new.lock"
+    replacement.write_text("", encoding="utf-8")
+    os.replace(replacement, path)
+    os.close(blocker)  # the old file's lock goes; the scan must reopen
+    assert inside.wait(10)
+    worker.join(10)
+    assert got == [path.stat().st_ino]
+
+
+def test_a_database_named_like_a_lock_file_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(OSError, match=r"cannot end in \.lock"):
+        with lock.held(tmp_path / "x.db.lock"):
+            pass
+
+
+def test_stop_all_kills_the_process_tree_on_windows(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Windows has no SIGTERM: the fill command's tree goes at once, with
+    ``taskkill /T``, so a parser worker busy on a task goes too."""
+    seen: list[list[str]] = []
+
+    def taskkill(
+        args: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        seen.append(args)
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    class Command:
+        pid = 4242
+        killed = False
+
+        def poll(self) -> int | None:
+            return None if not seen else 1
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 1
+
+        def kill(self) -> None:
+            self.killed = True
+
+    monkeypatch.setattr(results.sys, "platform", "win32")
+    monkeypatch.setattr(results.subprocess, "run", taskkill)
+    command = Command()
+    err = (tmp_path / "err").open("w+b")
+    results._stop_all([(["x"], command, err)])  # type: ignore[list-item]
+    assert seen == [["taskkill", "/F", "/T", "/PID", "4242"]]
+    assert not command.killed
+    assert err.closed
