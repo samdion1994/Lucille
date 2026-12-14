@@ -443,7 +443,9 @@ class _Context:
 
     def owner_of(self, file_id: int) -> str:
         """The program file's name, or its path when another program file
-        has the same name (store names must not join two programs)."""
+        has the same name (store names must not join two programs). A path
+        owner always holds a ``/`` (``./PAYROLL`` for a root file), which no
+        program name does, so it never spells another program's name."""
         if self._names is None:
             self._names = defaultdict(int)
             for each in self.files.values():
@@ -453,7 +455,9 @@ class _Context:
         if info is None:
             return str(file_id)
         name = info.name.strip().upper()
-        return name if name and self._names.get(name, 0) == 1 else info.path
+        if name and self._names.get(name, 0) == 1:
+            return name
+        return info.path if "/" in info.path else f"./{info.path}"
 
     def dataset_kind(self, dsn: str) -> str:
         return STORE_VSAM if dsn in self.vsam_dsns else STORE_DATASET

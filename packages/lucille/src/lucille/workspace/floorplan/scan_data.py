@@ -328,8 +328,25 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
     )
 
 
+def _relations_failed(con: sqlite3.Connection) -> bool:
+    """Whether the last scan recorded that it could not store its relations
+    (``relations_error`` in ``scans.detail_json``): the rows left are an
+    older scan's and may predate the field flows beside them."""
+    try:
+        row = con.execute(
+            "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        detail = json.loads(row[0]) if row and row[0] else {}
+    except (sqlite3.Error, ValueError):
+        return False
+    return isinstance(detail, dict) and bool(detail.get("relations_error"))
+
+
 def _data_relations(con: sqlite3.Connection) -> list[ScanDataRelation]:
-    """``data_relations`` rows (schema 12; ``[]`` when absent)."""
+    """``data_relations`` rows (schema 12; ``[]`` when absent, or when the
+    last scan failed to store them, so lineage derives from the links)."""
+    if _relations_failed(con):
+        return []
     try:
         rows = con.execute(
             "SELECT source_name, source_kind, target_name, target_kind,"
