@@ -31,9 +31,15 @@ from lucille.scan.db import connect as connect_database
 from lucille.scan.db import db_exists
 from lucille.scan.discover import Source, discover
 from lucille.scan.entry_points import (
+    IMS_BATCH_REGIONS,
+    IMS_ONLINE_REGIONS,
+    ConnectionRow,
     EntryPoint,
+    FileRow,
+    ImsRegion,
     ScanGraph,
     find_entry_points,
+    ims_regions,
     load_graph,
 )
 from lucille.scan.map_cli import call_tree_main, entry_points_main
@@ -114,7 +120,12 @@ __all__ = [
     "DatabaseError",
     "DataRelation",
     "DbConnection",
+    "ConnectionRow",
     "EntryPoint",
+    "FileRow",
+    "IMS_BATCH_REGIONS",
+    "IMS_ONLINE_REGIONS",
+    "ImsRegion",
     "LineageNode",
     "MockDataError",
     "Node",
@@ -146,6 +157,7 @@ __all__ = [
     "entry_points_reaching",
     "find_entry_points",
     "find_suites",
+    "ims_regions",
     "finish_testdata",
     "generate_testdata_table",
     "get_schema_version",

@@ -11,6 +11,9 @@ the rows ``lu scan`` writes rather than from parser output:
   A TSO step whose commands are in a dataset (``SYSTSIN DD DSN=``) counts
   its TSO program, since what it runs cannot be read.
 - ``cics_transaction``: a CSD ``TRANSACTION(t) PROGRAM(p)``.
+- ``ims_transaction`` (defined): an IMS system definition's ``TRANSACT
+  CODE=t`` under the ``APPLCTN`` of its program; the identifier is the
+  transaction code and the defining file the system definition.
 - ``cics_program``, ``ims_transaction``, ``mq_listener``: a COBOL program
   with the ``cics`` trait (it issues EXEC CICS commands), the ``ims`` trait
   (it converses on its I/O PCB) or the ``mq`` trait (it consumes a queue;
@@ -30,6 +33,16 @@ the rows ``lu scan`` writes rather than from parser output:
   opening paragraph, named by its program (``detail.entry`` the ENTRY name:
   every DL/I batch program has ``DLITCBL``); ``detail.dli_batch`` for the
   ``DLITCBL`` / ``DLITPLI`` entry IMS gives a DL/I batch program.
+
+Batch or online, for IMS (:func:`ims_regions`): every IMS entry point says
+which region type runs its program, in ``detail["ims_region"]`` (``MPP`` or
+``IFP`` serve transactions; ``BMP``, ``DLI`` and ``DBB`` are batch), with
+``ims_region_basis`` the strongest signal found and ``ims_evidence`` every
+one: ``jcl`` (a ``DFSRRC00`` step's ``PARM='DLI|DBB|BMP,program,...'``),
+``sysgen`` (the ``APPLCTN`` macro's ``PGMTYPE`` and ``FPATH``), then
+``code`` (an ``ENTRY 'DLITCBL'`` is DL/I batch; messages read and answered on
+the I/O PCB an MPP, which a BMP that reads messages also does). A job lists
+the IMS programs its steps run, with their regions, in ``ims_steps``.
 """
 
 from __future__ import annotations
@@ -60,6 +73,14 @@ KINDS = (
 )
 #: ENTRY names IMS gives a DL/I batch program (COBOL, PL/I).
 DLI_ENTRIES = frozenset({"DLITCBL", "DLITPLI"})
+#: IMS region types that serve transactions (message processing, fast path).
+IMS_ONLINE_REGIONS = frozenset({"MPP", "IFP"})
+#: IMS region types that run batch work (batch message processing, DL/I batch).
+IMS_BATCH_REGIONS = frozenset({"BMP", "DLI", "DBB"})
+#: The bases of an IMS region verdict, strongest first.
+_IMS_BASES = ("jcl", "sysgen", "code")
+#: Source kinds of the rows an IMS system definition (``imsgen``) writes.
+_IMSGEN_SOURCES = ("ims_transaction", "ims_application")
 #: The program-trait entry points: trait key, kind.
 _TRAIT_KINDS = (("cics", CICS_PROGRAM), ("ims", IMS_TRANSACTION), ("mq", MQ_LISTENER))
 
@@ -139,6 +160,72 @@ def load_graph(con: DbConnection) -> ScanGraph:
 
 
 @dataclass
+class ImsRegion:
+    """Which IMS region type runs a program: *region* (``MPP``, ``IFP``,
+    ``BMP``, ``DLI``, ``DBB``), from the strongest *basis* found (``jcl``,
+    ``sysgen``, ``code``); *evidence* lists every signal, strongest first."""
+
+    region: str
+    basis: str
+    evidence: list[str] = field(default_factory=list)
+
+    @property
+    def online(self) -> bool:
+        """It serves transactions (MPP, IFP) rather than running as batch."""
+        return self.region in IMS_ONLINE_REGIONS
+
+    def to_detail(self) -> dict[str, Any]:
+        return {
+            "ims_region": self.region,
+            "ims_region_basis": self.basis,
+            "ims_evidence": list(self.evidence),
+        }
+
+
+def _ims_signals(graph: ScanGraph) -> Iterator[tuple[int, str, str, str]]:
+    """``(program file id, region, basis, evidence)`` for every IMS signal."""
+    for row in graph.rows:
+        target = row.target_file_id
+        if row.type != EXECUTES or target is None:
+            continue
+        region = str(row.detail.get("region") or "").upper()
+        if row.source_kind == "job" and region in IMS_BATCH_REGIONS:
+            via = str(row.detail.get("via") or "DFSRRC00 PARM").split()[0]
+            yield target, region, "jcl", f"job {row.source_name}: {via} PARM={region}"
+        elif row.source_kind in _IMSGEN_SOURCES and region:
+            path = graph.files[row.source_file_id].path
+            if row.source_kind == "ims_transaction":
+                what = f"TRANSACT CODE={row.source_name}"
+            else:
+                what = "APPLCTN"
+            pgmtype = "BATCH" if region == "BMP" else "TP"
+            yield target, region, "sysgen", f"{path}: {what} (PGMTYPE={pgmtype})"
+    for f in graph.files.values():
+        if "ims" in f.traits:
+            yield f.id, "MPP", "code", "reads and answers messages on its I/O PCB"
+        for name in f.traits.get("entries", ()):
+            if name in DLI_ENTRIES:
+                yield f.id, "DLI", "code", f"ENTRY '{name}'"
+
+
+def ims_regions(graph: ScanGraph) -> dict[int, ImsRegion]:
+    """Per program file id, the IMS region type that runs it, for the
+    programs any signal names (see the module notes)."""
+    found: dict[int, list[tuple[int, str, str, str]]] = {}
+    for file_id, region, basis, evidence in _ims_signals(graph):
+        signal = (_IMS_BASES.index(basis), region, basis, evidence)
+        signals = found.setdefault(file_id, [])
+        if signal not in signals:
+            signals.append(signal)
+    out: dict[int, ImsRegion] = {}
+    for file_id, signals in found.items():
+        signals.sort(key=lambda s: s[0])  # stable: first seen within a basis
+        _, region, basis, _ = signals[0]
+        out[file_id] = ImsRegion(region, basis, _unique(s[3] for s in signals))
+    return out
+
+
+@dataclass
 class EntryPoint:
     """One way into the code: a batch job or an online transaction.
 
@@ -196,6 +283,22 @@ def _unique(names: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def _ims_steps(rows: list[ConnectionRow]) -> list[dict[str, str]]:
+    """The IMS programs a job's region-controller steps run, each with its
+    region type (``BMP``, ``DLI``, ``DBB``) and step."""
+    out: list[dict[str, str]] = []
+    for r in rows:
+        region = str(r.detail.get("region") or "").upper()
+        if r.type != EXECUTES or region not in IMS_BATCH_REGIONS:
+            continue
+        step = {"program": r.target_name, "region": region}
+        if r.detail.get("step"):
+            step["step"] = str(r.detail["step"])
+        if step not in out:
+            out.append(step)
+    return out
+
+
 def _jobs(graph: ScanGraph) -> Iterator[EntryPoint]:
     for f in graph.files.values():
         if f.language != "jcl" or f.kind != "job":
@@ -217,6 +320,9 @@ def _jobs(graph: ScanGraph) -> Iterator[EntryPoint]:
             if not programs and not unread and not utilities:
                 continue  # it executes no program (no step, or only a PROC)
             detail["utilities"] = _unique(r.target_name for r in system)
+            ims = _ims_steps(rows)
+            if ims:
+                detail["ims_steps"] = ims
             yield EntryPoint(
                 BATCH_JOB, job, f.id, f.path, programs or unread or utilities, detail
             )
@@ -246,6 +352,31 @@ def _transactions(graph: ScanGraph) -> Iterator[EntryPoint]:
                 [row.target_name],
                 detail,
             )
+
+
+def _ims_transactions(
+    graph: ScanGraph, regions: dict[int, ImsRegion]
+) -> Iterator[EntryPoint]:
+    """The transaction codes IMS system definitions give programs."""
+    seen: set[tuple[int, str, str]] = set()
+    for row in graph.rows:
+        if row.type != EXECUTES or row.source_kind != "ims_transaction":
+            continue
+        key = (row.source_file_id, row.source_name, row.target_name)
+        if key in seen:
+            continue
+        seen.add(key)
+        f = graph.files[row.source_file_id]
+        region = str(row.detail.get("region") or "MPP").upper()
+        found = regions.get(row.target_file_id) if row.target_file_id else None
+        if found is not None:
+            detail = found.to_detail()
+        else:  # the program is not in the repository: the definition says
+            detail = ImsRegion(region, "sysgen", [f"{f.path}: TRANSACT"]).to_detail()
+        detail["defined_region"] = region
+        yield EntryPoint(
+            IMS_TRANSACTION, row.source_name, f.id, f.path, [row.target_name], detail
+        )
 
 
 def _runs(row: ConnectionRow) -> bool:
@@ -299,6 +430,10 @@ def _program_roots(graph: ScanGraph) -> list[FileRow]:
     for f in graph.files.values():
         if f.kind == "job" or f.kind == "csd":
             reach.add(f.id)
+    for row in graph.rows:  # an IMS system definition's transaction codes
+        if row.source_kind == "ims_transaction" and _runs(row):
+            assert row.target_file_id is not None
+            reach.add(row.target_file_id)
     traited = sorted(
         (f for f in graph.files.values() if _kind_traits(f)), key=lambda f: f.path
     )
@@ -322,23 +457,28 @@ def _kind_traits(f: FileRow) -> list[tuple[str, str]]:
     return [(key, kind) for key, kind in _TRAIT_KINDS if key in f.traits]
 
 
-def _program_entry(f: FileRow) -> EntryPoint:
+def _program_entry(f: FileRow, regions: dict[int, ImsRegion]) -> EntryPoint:
     """*f*'s entry point, of its first trait's kind (cics, then ims, then
-    mq); its other traits go in ``detail["also"]``."""
+    mq); its other traits go in ``detail["also"]``, and an IMS program's
+    region type in ``detail["ims_region"]``."""
     found = _kind_traits(f)
     (key, kind), others = found[0], found[1:]
     detail = dict(f.traits[key])
     if others:
         detail["also"] = {k: f.traits[k] for k, _ in others}
+    if "ims" in f.traits and f.id in regions:
+        detail.update(regions[f.id].to_detail())
     return EntryPoint(kind, f.name, f.id, f.path, [f.name], detail)
 
 
-def _program_entries(graph: ScanGraph) -> Iterator[EntryPoint]:
+def _program_entries(
+    graph: ScanGraph, regions: dict[int, ImsRegion]
+) -> Iterator[EntryPoint]:
     """One entry point per root program, then one per CICS program whose
     opening code is a transaction's (``cics.startup``) that no CSD
     transaction runs, then one per ``ENTRY 'name'`` in an opening."""
     roots = _program_roots(graph)
-    yield from (_program_entry(f) for f in roots)
+    yield from (_program_entry(f, regions) for f in roots)
     taken = {f.id for f in roots} | {
         r.target_file_id
         for r in graph.rows
@@ -346,7 +486,7 @@ def _program_entries(graph: ScanGraph) -> Iterator[EntryPoint]:
     }
     for f in sorted(graph.files.values(), key=lambda f: f.path):
         if f.id not in taken and f.traits.get("cics", {}).get("startup"):
-            yield _program_entry(f)
+            yield _program_entry(f, regions)
     # An IMS program a job runs (DFSRRC00 PARM='DLI,PGM') is the job's: its
     # ENTRY 'DLITCBL' is how IMS calls it, not a second way in.
     run_by_job = {
@@ -361,10 +501,18 @@ def _program_entries(graph: ScanGraph) -> Iterator[EntryPoint]:
                 if f.id in run_by_job:
                     continue
                 detail["dli_batch"] = True
+                if f.id in regions:
+                    detail.update(regions[f.id].to_detail())
             yield EntryPoint(PROGRAM_ENTRY, f.name, f.id, f.path, [f.name], detail)
 
 
 def find_entry_points(graph: ScanGraph) -> list[EntryPoint]:
     """Every entry point of *graph*, by kind then name then path."""
-    found = [*_jobs(graph), *_transactions(graph), *_program_entries(graph)]
+    regions = ims_regions(graph)
+    found = [
+        *_jobs(graph),
+        *_transactions(graph),
+        *_ims_transactions(graph, regions),
+        *_program_entries(graph, regions),
+    ]
     return sorted(found, key=lambda e: (KINDS.index(e.kind), e.name, e.path))

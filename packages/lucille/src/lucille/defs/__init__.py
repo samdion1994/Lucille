@@ -54,7 +54,13 @@ from .ims import (
     parse_dbd,
     parse_psb,
 )
-from .ims_gen import ImsTransactionDefinition, parse_ims_transactions
+from .ims_gen import (
+    ImsApplicationDefinition,
+    ImsTransactionDefinition,
+    looks_like_ims_system_definition,
+    parse_ims_applications,
+    parse_ims_transactions,
+)
 from .mfs import MfsDefinitions, MfsField, MfsFormat, MfsMessage, MfsPage, parse_mfs
 from .mfs_messages import (
     MfsDeviceField,
@@ -219,6 +225,7 @@ __all__ = [
     "ImsFinding",
     "ImsLinks",
     "ImsSegment",
+    "ImsApplicationDefinition",
     "ImsTransactionDefinition",
     "MfsDefinitions",
     "MfsDeviceField",
@@ -245,6 +252,8 @@ __all__ = [
     "parse_dbd",
     "parse_ddl",
     "parse_definitions",
+    "looks_like_ims_system_definition",
+    "parse_ims_applications",
     "parse_ims_transactions",
     "parse_mfs",
     "parse_mfs_messages",

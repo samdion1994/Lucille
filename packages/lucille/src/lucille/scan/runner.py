@@ -381,7 +381,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: PROCs, ``<step>.COND`` for a step COND= may bypass), PROC steps' rows in
 #: execution order, ICETOOL ``written_from`` through in-step operators and
 #: past continuation remarks; ``scans.detail_json`` records the version.
-EXTRACT_VERSION = 29
+#: 30: IMS system definitions (``APPLCTN``) are file kind ``imsgen``, with
+#: their ``ims_transaction`` / ``ims_application`` rows.
+EXTRACT_VERSION = 30
 
 
 def _members_tag() -> str:

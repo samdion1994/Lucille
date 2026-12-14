@@ -15,7 +15,13 @@ lucille stores them as rows:
   ``uses_ims_segment`` to each sensitive segment (0.9);
 - DBD: ``accesses_database`` from the DBD to each other DBD it names: a
   logical DBD's or index pointer segment's ``SOURCE=``, a logical parent,
-  an ``LCHILD`` target (0.9, ``relationship`` in the detail).
+  an ``LCHILD`` target (0.9, ``relationship`` in the detail);
+- IMS system definition (``APPLCTN`` / ``TRANSACT`` macros, file kind
+  ``imsgen``): ``executes`` from each transaction code to the program its
+  ``APPLCTN`` names (0.95, source kind ``ims_transaction``), and from an
+  ``APPLCTN`` with no transaction code to its program (0.9, source kind
+  ``ims_application``); ``region`` in the detail is the IMS region type
+  ``PGMTYPE`` / ``FPATH`` give (``MPP``, ``IFP``, ``BMP``).
 
 Each member also records what it defines (tables, views, segments, DBDs,
 PSBs, CICS files, transactions, mapsets), so the connections that name those
@@ -41,6 +47,8 @@ from lucille.scan.model import (
 
 #: File kinds of definition members, by ``detect_definition_kind``.
 KINDS = {"CSD": "csd", "BMS": "bms", "DDL": "ddl", "DBD": "dbd", "PSB": "psb"}
+#: The file kind of an IMS system definition (``APPLCTN`` macros).
+IMSGEN = "imsgen"
 
 
 @dataclass
@@ -65,7 +73,9 @@ class DefsExtract:
 def detect(text: str) -> str | None:
     """The file kind of a definition member, or None."""
     found = defs_api.detect_definition_kind(text)
-    return KINDS.get(found) if found else None
+    if found:
+        return KINDS.get(found)
+    return IMSGEN if defs_api.looks_like_ims_system_definition(text) else None
 
 
 def _csd(report: Any, out: DefsExtract) -> None:
@@ -264,18 +274,52 @@ def _bms(report: Any, out: DefsExtract) -> None:
             out.define("map", bms_map.name)
 
 
-_READERS = {
+def _imsgen(report: Any, out: DefsExtract) -> None:
+    for app in report:
+        base = {"definition": "IMSGEN", "region": app.region}
+        out.define("ims_application", app.program)
+        for code in app.transactions:
+            out.define("ims_transaction", code)
+            out.connections.append(
+                Connection(
+                    code,
+                    "ims_transaction",
+                    EXECUTES,
+                    app.program,
+                    "program",
+                    0.95,
+                    app.line,
+                    dict(base),
+                )
+            )
+        if not app.transactions:
+            out.connections.append(
+                Connection(
+                    app.program,
+                    "ims_application",
+                    EXECUTES,
+                    app.program,
+                    "program",
+                    0.9,
+                    app.line,
+                    dict(base),
+                )
+            )
+
+
+_READERS: dict[str, tuple[Any, Any]] = {
     "csd": (defs_api.parse_csd, _csd),
     "ddl": (defs_api.parse_ddl, _ddl),
     "psb": (defs_api.parse_psb, _psb),
     "dbd": (defs_api.parse_dbd, _dbd),
     "bms": (defs_api.parse_bms, _bms),
+    IMSGEN: (defs_api.parse_ims_applications, _imsgen),
 }
 
 
 def extract_definitions(text: str, kind: str, stem: str) -> DefsExtract:
     """Parse the *kind* member in *text* (``csd``, ``ddl``, ``psb``, ``dbd``,
-    ``bms``) and list what it defines and connects."""
+    ``bms``, ``imsgen``) and list what it defines and connects."""
     out = DefsExtract(kind, stem, [stem])
     parse, read = _READERS[kind]
     report = parse(text)

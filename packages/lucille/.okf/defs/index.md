@@ -88,7 +88,7 @@ PSB (`analysis/ims_psb_check.py`); see
 | `ims_psb.py` | `parse_psb`, `PsbDefinitions`, `ProgramSpecificationBlock`, `ProgramCommunicationBlock`, `SensitiveSegment`, `SensitiveField`, `VirtualField` |
 | `ims_acb.py` | `parse_acb`, `AcbDefinitions`, `AcbStatement` |
 | `ims_link.py` | `link_ims`, `ImsLinks`, `ImsFinding` |
-| `ims_gen.py` | `parse_ims_transactions`, `ImsTransactionDefinition` (IMS system definition APPLCTN / TRANSACT) |
+| `ims_gen.py` | `parse_ims_transactions`, `ImsTransactionDefinition`, `parse_ims_applications`, `ImsApplicationDefinition`, `looks_like_ims_system_definition` (IMS system definition APPLCTN / TRANSACT) |
 | `mfs_messages.py` | `parse_mfs_messages`, `MfsMessageDefinitions`, `MfsDeviceFormat`, `MfsDeviceField`, `MfsMessageLayout`, `MfsSegment`, `MfsMessageField` |
 
 ## Detection
@@ -255,6 +255,13 @@ IMS screens, 2026-12-07); folding them into one is open.
 `parse_ims_transactions(source)` (`ims_gen.py`) reads an IMS system
 definition's `APPLCTN PSB=` (or `GPSB=`) and the `TRANSACT CODE=` macros
 after it, with `SPA=(size,...)`: what `lu mock screens` schedules.
+`parse_ims_applications(source)` reads the same macros per `APPLCTN` that
+names a program, with the IMS region type that runs it: `PGMTYPE=TP` (the
+default) is `MPP`, or `IFP` with `FPATH=YES`; `PGMTYPE=BATCH` is `BMP`, its
+`TRANSACT` codes (if any) read by a transaction-oriented BMP. A DL/I batch
+program (`DLI` / `DBB`) has no `APPLCTN`. `looks_like_ims_system_definition`
+(an `APPLCTN` macro call, a `*` / `.*` comment record not counted) is how `lu scan` tells such a member; it is no
+`detect_definition_kind` kind, so `lu defs` does not read it.
 
 ## DDL
 

@@ -4,15 +4,36 @@ Reads the ``APPLCTN`` and ``TRANSACT`` macros of an IMS system definition.
 Each ``TRANSACT`` belongs to the ``APPLCTN`` before it; that macro's ``PSB=``
 (or ``GPSB=``) names the program, as it does for a message processing
 program. ``SPA=(size,...)`` marks a conversational transaction.
+
+The ``APPLCTN`` also says which IMS region runs the program
+(:func:`parse_ims_applications`): ``PGMTYPE=TP`` (the default) a message
+processing program (``MPP``), or a fast path program (``IFP``) with
+``FPATH=YES``; ``PGMTYPE=BATCH`` a batch message processing program
+(``BMP``), whose ``TRANSACT`` codes, when it has some, a transaction-oriented
+BMP reads. A DL/I batch program (region ``DLI`` / ``DBB``) has no
+``APPLCTN``: only its JCL says so.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 
-from ._asm import flatten, read_statements
+from ._asm import AsmStatement, flatten, read_statements
 
-__all__ = ["ImsTransactionDefinition", "parse_ims_transactions"]
+__all__ = [
+    "ImsApplicationDefinition",
+    "ImsTransactionDefinition",
+    "looks_like_ims_system_definition",
+    "parse_ims_applications",
+    "parse_ims_transactions",
+]
+
+#: An ``APPLCTN`` macro call: an optional name field, then the operation; a
+#: comment record (``*`` or ``.*`` in column 1) is none.
+_APPLCTN = re.compile(
+    r"^(?![*]|\.\*)(?:\S+)?[ \t]+APPLCTN\b", re.IGNORECASE | re.MULTILINE
+)
 
 
 @dataclass(frozen=True)
@@ -42,4 +63,76 @@ def parse_ims_transactions(source: str) -> list[ImsTransactionDefinition]:
                         str(code).upper(), program, size, stmt.line
                     )
                 )
+    return found
+
+
+@dataclass(frozen=True)
+class ImsApplicationDefinition:
+    """One ``APPLCTN`` macro: the program (its PSB), the IMS region type
+    that runs it (``MPP``, ``IFP`` or ``BMP``), as ``PGMTYPE`` and ``FPATH``
+    give it, and the transaction codes of the ``TRANSACT`` macros after it."""
+
+    program: str
+    region: str
+    pgmtype: str
+    line: int
+    transactions: tuple[str, ...] = field(default=())
+
+
+def looks_like_ims_system_definition(source: str) -> bool:
+    """Whether *source* holds an ``APPLCTN`` macro call (an IMS stage 1
+    system definition, or the part of one that defines applications)."""
+    return bool(_APPLCTN.search(source[:200_000]))
+
+
+def _first(value: object) -> str:
+    """The first word of an operand (``(TP,1)`` -> ``TP``), upper-cased."""
+    words = flatten(value) if isinstance(value, str | list) else []
+    return str(words[0]).strip().upper() if words else ""
+
+
+def _application(stmt: AsmStatement) -> ImsApplicationDefinition | None:
+    psb = stmt.text("PSB") or stmt.text("GPSB")
+    if not psb:
+        return None
+    pgmtype = _first(stmt.keyword("PGMTYPE")) or "TP"
+    if pgmtype == "BATCH":
+        region = "BMP"
+    elif _first(stmt.keyword("FPATH")) == "YES":
+        region = "IFP"
+    else:
+        region = "MPP"
+    return ImsApplicationDefinition(
+        psb.split(",")[0].upper(), region, pgmtype, stmt.line
+    )
+
+
+def parse_ims_applications(source: str) -> list[ImsApplicationDefinition]:
+    """Every ``APPLCTN`` that names a program (``PSB=`` / ``GPSB=``), in
+    order, with its region type and its ``TRANSACT`` codes."""
+    found: list[ImsApplicationDefinition] = []
+    current: ImsApplicationDefinition | None = None
+    codes: list[str] = []
+
+    def close() -> None:
+        if current is not None:
+            found.append(
+                ImsApplicationDefinition(
+                    current.program,
+                    current.region,
+                    current.pgmtype,
+                    current.line,
+                    tuple(codes),
+                )
+            )
+
+    for stmt in read_statements(source):
+        if stmt.operation == "APPLCTN":
+            close()
+            current, codes = _application(stmt), []
+        elif stmt.operation == "TRANSACT" and current is not None:
+            for code in flatten(stmt.keyword("CODE") or []):
+                if str(code).upper() not in codes:
+                    codes.append(str(code).upper())
+    close()
     return found

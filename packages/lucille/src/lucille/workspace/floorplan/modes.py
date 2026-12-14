@@ -160,9 +160,10 @@ def _closure(start: set[str], calls: dict[str, set[str]]) -> set[str]:
 
 def _sides(graph: dict[str, Any], scan: ScanData) -> tuple[set[str], set[str]]:
     """The member paths on the online side (transactions, their programs,
-    programs with CICS, DL/I or MQ calls that no job step runs, and what
-    those call) and on the batch side (jobs, PROCs, the programs they run
-    and what those call). A program both use is on both."""
+    programs with CICS or MQ calls or an IMS MPP / IFP region that no job
+    step runs, and what those call) and on the batch side (jobs, PROCs, the
+    programs they run, IMS BMP and DL/I batch programs, and what those
+    call). A program both use is on both."""
     paths = {f.id: f.path for f in scan.files}
     kinds = {f.path: f.kind for f in scan.files}
     calls: dict[str, set[str]] = defaultdict(set)
@@ -191,14 +192,17 @@ def _sides(graph: dict[str, Any], scan: ScanData) -> tuple[set[str], set[str]]:
         and kinds.get(f["p"]) == "program"
         and f["p"] not in batch_run
     }
+    evidence = online_evidence(scan)
     online_start |= {
         p
-        for p, found in online_evidence(scan).items()
-        if found & {"cics", "ims", "mq"} and p not in run
+        for p, found in evidence.items()
+        if found & {"cics", "ims_online", "mq"} and p not in run
     }
     online = _closure(online_start, calls)
     jobs = {p for p, k in kinds.items() if k in ("job", "proc")}
-    batch = jobs | batch_run
+    # a BMP or DL/I batch program no scanned job runs is batch all the same
+    ims_batch = {p for p, found in evidence.items() if "ims_batch" in found}
+    batch = jobs | batch_run | _closure(ims_batch, calls)
     return online, batch
 
 

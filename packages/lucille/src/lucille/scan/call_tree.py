@@ -331,6 +331,18 @@ def build_tree(graph: ScanGraph, entry: EntryPoint, depth: int = MAX_DEPTH) -> C
         root = Node(entry.name, "transaction", None, f.path, file_id=f.id)
         if depth > 0:
             root.children = walk.children(rows, 0)
+    elif f.kind == "imsgen":  # an IMS system definition's transaction code
+        rows = [
+            r
+            for r in graph.out(f.id)
+            if r.source_kind == "ims_transaction"
+            and r.source_name == entry.name
+            and r.type == EXECUTES
+            and r.target_name in entry.programs
+        ]
+        root = Node(entry.name, "transaction", None, f.path, file_id=f.id)
+        if depth > 0:
+            root.children = walk.children(rows, 0)
     else:
         root = walk.file_node(f.id, None, 0)
     return CallTree(entry, root)
