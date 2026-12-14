@@ -429,8 +429,8 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   an added or removed program is noticed without re-reading every file.
   `_stamp` stamps a directory by its listing (`facts_stamp(path,
   hidden=True)`: the names in it, hidden ones too, each one's kind, where
-  each link points and whether a `.cbl` or suffix-less member is a
-  program), not its mtime, so a file replaced under its own name stales only
+  each link points and whether each regular file, `.cpy` too, is a
+  program: a configured program extension may be `.cpy`; PR 161), not its mtime, so a file replaced under its own name stales only
   its own stamp, not every program that stamped its folder; a member that
   becomes a program (or a folder) still changes it.
 - **stdout.** Over stdio stdout is the protocol; tools run library code
