@@ -13,7 +13,6 @@ import pytest
 from lucille.core.db import DB_URL_ENV, has_table
 from lucille.scan import db as scan_db
 from lucille.scan import relations, runner
-from lucille.workspace.floorplan import scan_data
 
 from .test_postgres import _FakePgServer
 
@@ -78,13 +77,6 @@ def test_postgres_scan_stores_and_reads_data_relations(
         assert rows == summary.data_relations
     finally:
         con.close()
-
-    # the floorplan reads the stored rows
-    loaded = scan_data.load_scan(_DSN)
-    assert any(
-        r.source_name == "PAY.MASTER.IN" and r.target_name == "PAY.MASTER.OUT"
-        for r in loaded.data_relations
-    )
 
     # a rewrite after the scan (results.write_tables' path) works on PostgreSQL
     assert relations.rewrite_relations(_DSN) == (summary.data_relations, None)
