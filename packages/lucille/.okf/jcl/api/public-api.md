@@ -196,3 +196,5 @@ CodeRabbit on PR 154 (2026-12-13): lineage counts a use as delete-only when one 
 - 2026-12-13 (PR 155, third review): a scratch lifetime ends after a delete that runs whenever its first event does (`_lifetimes`), so a delete or a new allocation in one IF branch leaves the other open.
 
 - 2026-12-13 (PR 155, follow-up): `_lifetimes` ends a run at any step-end delete (`_closes_scratch`: a bare DISP=NEW too).
+
+2026-12-14 (CodeRabbit on PR 165): `utility_output_sources(step)` (`utility_outputs.py`): output DD -> the input DDs that feed it, for ICETOOL / SYNCTOOL operators (`FROM(dd)` into that operator's `TO`, `LIST`, `DISCARD`, `WRITE` and `USING` `OUTFIL` DDs; a DD an operator with no `FROM` also writes is left out); `{}` for other programs.

@@ -58,6 +58,7 @@ from lucille.workspace.floorplan.health import (
     build_health,
     supplied_copies_only,
 )
+from lucille.workspace.floorplan.lineage import build_lineage
 from lucille.workspace.floorplan.modes import build_architect, build_code, default_mode
 from lucille.workspace.floorplan.nesting import Box, cap_boxes
 from lucille.workspace.floorplan.online import screen_titles
@@ -1126,6 +1127,7 @@ def build_graph(
     _add_measures(graph["code"], complexity, scan.metrics)
     graph["architect"] = build_architect(graph, scan)
     graph["crud"] = build_crud(graph, scan)
+    graph["lineage"] = build_lineage(graph, scan)
     return graph
 
 
