@@ -55,7 +55,9 @@ def _alive(pid: int) -> bool:
     # a zombie is gone for our purpose; so is one reaped since the kill above
     try:
         state = Path(f"/proc/{pid}/stat").read_text().split()[2]
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # gone between the kill and the read (the read itself can fail with
+        # ESRCH when the process is reaped while /proc is read)
         return False
     return state != "Z"
 
