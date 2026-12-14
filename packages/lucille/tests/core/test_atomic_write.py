@@ -97,3 +97,28 @@ def test_extended_attributes_are_kept(tmp_path: Path) -> None:
         pytest.skip("this file system takes no user extended attributes")
     atomic_write.write_text(target, "new", newline="")
     assert os.getxattr(target, "user.lucille") == b"kept"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no folder fsync on Windows")
+def test_a_folder_sync_failure_is_reported_but_one_not_supported_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    target = tmp_path / "a.txt"
+    real_fsync = os.fsync
+
+    def failing(code: int) -> object:
+        def fsync(fd: int) -> None:
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(code, os.strerror(code))
+            real_fsync(fd)
+
+        return fsync
+
+    monkeypatch.setattr(os, "fsync", failing(errno.EINVAL))
+    atomic_write.write_text(target, "one", newline="")
+    monkeypatch.setattr(os, "fsync", failing(errno.EIO))
+    with pytest.raises(OSError, match=os.strerror(errno.EIO)):
+        atomic_write.write_text(target, "two", newline="")
+    assert target.read_text(encoding="utf-8") == "two"  # in place, not durable

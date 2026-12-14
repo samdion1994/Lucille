@@ -702,15 +702,33 @@ def _has_cobol_programs(db: Path) -> bool:
 def _stop_all(
     running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]],
 ) -> None:
-    """Kill each fill command still running and close its stderr file."""
-    for _, process, err_file in running:
+    """Stop each fill command still running and close its stderr file:
+    SIGTERM first, which the command turns into a clean exit that stops its
+    own parser workers (``lucille.core.interrupt``), then SIGKILL after
+    :data:`_STOP_GRACE` seconds (Windows has no SIGTERM: terminate kills)."""
+    for _, process, _ in running:
         try:
             if process.poll() is None:
-                process.kill()
+                process.terminate()
+        except OSError:
+            log.debug("fill command %s not stopped", process.pid, exc_info=True)
+    deadline = time.monotonic() + _STOP_GRACE
+    for _, process, err_file in running:
+        try:
+            process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            try:
                 process.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
+            except subprocess.TimeoutExpired:
+                log.debug("fill command %s not stopped", process.pid, exc_info=True)
+        except OSError:
             log.debug("fill command %s not stopped", process.pid, exc_info=True)
         err_file.close()
+
+
+#: Seconds a stopped fill command gets to stop its workers before SIGKILL.
+_STOP_GRACE = 5.0
 
 
 def fill(root: Path, db: Path, run_id: str | None = None) -> dict[str, Any]:

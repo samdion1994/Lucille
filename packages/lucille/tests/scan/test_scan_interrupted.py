@@ -4,6 +4,7 @@ store the results (``lucille.scan.results.fill``)."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -193,3 +194,40 @@ def test_a_stopped_scan_leaves_the_old_database_and_no_temporary(
     assert child.returncode == 128 + signum
     assert lock.leftovers(db) == []
     assert db.read_bytes() == before
+
+
+_FORKING_HOLDER = textwrap.dedent(
+    """
+    import os, signal, sys, time
+    from pathlib import Path
+    from lucille.scan import lock
+
+    with lock.held(Path(sys.argv[1])):
+        if os.fork() == 0:  # a scan worker, still busy when the parent dies
+            time.sleep(30)
+            os._exit(0)
+        Path(sys.argv[2]).write_text("")
+        os.kill(os.getpid(), signal.SIGKILL)
+    """
+)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+def test_a_killed_scan_frees_the_lock_though_its_worker_runs(tmp_path: Path) -> None:
+    """A worker forked while the lock is held closes its copy of the lock
+    file, so SIGKILL of the parent frees the lock at once."""
+    db = tmp_path / "x.db"
+    ready = tmp_path / "ready"
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _FORKING_HOLDER, str(db), str(ready)],
+        start_new_session=True,
+    )
+    try:
+        holder.wait(timeout=30)
+        assert ready.exists()
+        assert holder.returncode == -signal.SIGKILL
+        with lock.held(db, say=pytest.fail):
+            pass
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(holder.pid, signal.SIGKILL)  # the sleeping worker

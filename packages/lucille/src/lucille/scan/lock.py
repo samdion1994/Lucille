@@ -127,6 +127,28 @@ def _remove_leftovers(db: Path) -> None:
             log.debug("removed %s, left by an earlier scan", path)
 
 
+#: The descriptors of the lock files this process holds. A forked child (a
+#: scan worker under the fork start method) gets copies that share the lock:
+#: they are closed in the child, so a parent killed with SIGKILL frees the
+#: lock at once instead of when its last worker ends. Closing a copy never
+#: unlocks the parent's.
+_FDS: set[int] = set()
+
+
+def _close_in_child() -> None:
+    for fd in list(_FDS):
+        try:
+            os.close(fd)
+        except OSError:
+            log.debug("lock descriptor %s already closed", fd, exc_info=True)
+    _FDS.clear()
+    _HELD.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_close_in_child)
+
+
 @contextmanager
 def held(db: Path, say: Callable[[str], None] = _say) -> Iterator[None]:
     """Hold the scan lock of *db* (waiting for another scan of it to end,
@@ -153,6 +175,7 @@ def held(db: Path, say: Callable[[str], None] = _say) -> Iterator[None]:
             yield
             return
         _HELD.add(key)
+        _FDS.add(fd)
         try:
             _remove_leftovers(db)
             yield
@@ -160,4 +183,5 @@ def held(db: Path, say: Callable[[str], None] = _say) -> Iterator[None]:
             _HELD.discard(key)
             _unlock(fd)
     finally:
+        _FDS.discard(fd)
         os.close(fd)

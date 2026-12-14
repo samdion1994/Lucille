@@ -19,6 +19,7 @@ temporary left by a process killed before the rename is named
 
 from __future__ import annotations
 
+import errno
 import os
 import secrets
 import shutil
@@ -42,9 +43,10 @@ def write_bytes(path: Path | str, data: bytes) -> None:
         with os.fdopen(handle, "wb") as out:
             out.write(data)
             out.flush()
+            if existed:
+                _keep_attributes(target, temporary)
+            # data and the attributes just copied, both before the rename
             os.fsync(out.fileno())
-        if existed:
-            _keep_attributes(target, temporary)
         os.replace(temporary, target)
     except BaseException:
         temporary.unlink(missing_ok=True)
@@ -59,18 +61,35 @@ def _keep_attributes(old: Path, new: Path) -> None:
     os.utime(new)
 
 
+#: Why a folder cannot be opened or synced where that is no failure: no
+#: right to open it read-only, or a file system without folder fsync.
+_NO_FOLDER_SYNC = {
+    errno.EACCES,
+    errno.EPERM,
+    errno.EINVAL,
+    errno.EISDIR,
+    getattr(errno, "ENOTSUP", errno.EINVAL),
+    getattr(errno, "EOPNOTSUPP", errno.EINVAL),
+}
+
+
 def _sync_folder(folder: Path) -> None:
-    """Make the rename itself durable (POSIX; Windows cannot open a folder)."""
+    """Make the rename itself durable (POSIX; Windows cannot open a folder).
+    A file system that cannot is left at that; any other error (``EIO``)
+    propagates: the new content is in place, but may not survive a crash."""
     if sys.platform == "win32":
         return
     try:
         fd = os.open(folder, os.O_RDONLY)
-    except OSError:
-        return
+    except OSError as exc:
+        if exc.errno in _NO_FOLDER_SYNC:
+            return
+        raise
     try:
         os.fsync(fd)
-    except OSError:
-        pass  # some file systems refuse a folder fsync; the rename stands
+    except OSError as exc:
+        if exc.errno not in _NO_FOLDER_SYNC:
+            raise
     finally:
         os.close(fd)
 
