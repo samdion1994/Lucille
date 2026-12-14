@@ -62,9 +62,19 @@ _PROGRAM_START_RE = re.compile(
 )
 
 
+#: How far :func:`head_starts_program` looks: characters once line ends are
+#: one ``\n`` each, as a text-mode read counted them.
+PROGRAM_HEAD_CHARS = 4096
+#: Bytes a caller reads for that window: CRLF line ends take two bytes.
+PROGRAM_HEAD_BYTES = 2 * PROGRAM_HEAD_CHARS
+
+
 def head_starts_program(head: bytes) -> bool:
-    """Whether the first 4 KiB of *head* hold an ``IDENTIFICATION DIVISION``
-    header: what ``path_resolver`` takes for a program when it prefers a
-    member file (a copybook holds data or procedure text)."""
-    text = head[:4096].decode("latin-1")
+    """Whether the first :data:`PROGRAM_HEAD_CHARS` characters of *head*,
+    line ends counted as one, hold an ``IDENTIFICATION DIVISION`` header:
+    what ``path_resolver`` takes for a program when it prefers a member
+    file (a copybook holds data or procedure text). A file with CRLF line
+    ends sees as far as one with LF (read :data:`PROGRAM_HEAD_BYTES`)."""
+    text = head.decode("latin-1").replace("\r\n", "\n").replace("\r", "\n")
+    text = text[:PROGRAM_HEAD_CHARS]
     return any(_PROGRAM_START_RE.match(line) for line in split_source_lines(text))

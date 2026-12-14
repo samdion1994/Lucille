@@ -353,7 +353,14 @@
 
   // ---------- Client State ----------
   let statusData = null;
+  // A refresh or toggle command's error stays until the next command; a
+  // failed status load is kept apart and clears once a valid snapshot
+  // arrives (a live event or a later load).
   let uiError = null;
+  let statusError = null;
+  // Snapshots applied so far: a status GET that fails after a newer
+  // snapshot arrived is not shown as an error.
+  let applied = 0;
   let toggling = false;
   let requesting = false;
   let activeMain = null;
@@ -470,6 +477,8 @@
       lastRevision = next.revision;
     }
     statusData = next;
+    applied += 1;
+    statusError = null;
     if (!seededOpen && Array.isArray(next.history) && next.history.length) {
       seededOpen = true;
       const first = next.history[0];
@@ -485,12 +494,14 @@
 
   async function loadStatus() {
     if (!SERVER) return;
+    const seen = applied;
     try {
       const data = await apiFetch('/api/refresh/status');
-      uiError = null;
       applyStatus(data);
     } catch (err) {
-      uiError = err.message || 'Could not load refresh status';
+      // a newer snapshot came while this GET ran: the view is current
+      if (applied !== seen) return;
+      statusError = err.message || 'Could not load refresh status';
       if (activeMain && activeMain.querySelector('#zl-status-root')) {
         paint(activeMain, activeApi);
       }
@@ -715,6 +726,7 @@
         </header>
 
         ${uiError ? `<div class="zl-st-alert err" role="alert"><span>${h(uiError)}</span></div>` : ''}
+        ${statusError ? `<div class="zl-st-alert err" role="alert"><span>${h(statusError)}</span></div>` : ''}
         ${st?.lastError ? `<div class="zl-st-alert err" role="alert"><span><strong>Last refresh failed:</strong> ${h(st.lastError)}</span></div>` : ''}
         ${watcher.error ? `<div class="zl-st-alert warn" role="status"><span><strong>Watcher note:</strong> ${h(watcher.error)}</span></div>` : ''}
 
