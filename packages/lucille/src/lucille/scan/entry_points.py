@@ -35,11 +35,11 @@ the rows ``lu scan`` writes rather than from parser output:
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from lucille.core.db import DbConnection, table_columns
 from lucille.jcl import api as jcl_api
 from lucille.scan.model import CALLS, EXECUTES, READS_FILE, RESOLVED, SYSTEM
 
@@ -116,10 +116,10 @@ def _json(text: str | None) -> Any:
         return {}
 
 
-def load_graph(con: sqlite3.Connection) -> ScanGraph:
+def load_graph(con: DbConnection) -> ScanGraph:
     """Read a scan database (schema version 3 or later; an older one has no
     ``traits_json`` and is read without traits)."""
-    columns = {r[1] for r in con.execute("PRAGMA table_info(files)")}
+    columns = set(table_columns(con, "files"))
     traits = "traits_json" if "traits_json" in columns else "'{}'"
     files = {
         r[0]: FileRow(r[0], r[1], r[2], r[3], r[4], _json(r[5]))

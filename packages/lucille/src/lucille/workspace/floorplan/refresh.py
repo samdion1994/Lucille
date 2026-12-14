@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from lucille.core import workdir
+from lucille.core.db import redact_db_url
 from lucille.scan import api as scan_api
 from lucille.workspace.floorplan import saved
 from lucille.workspace.floorplan.architecture import (
@@ -347,7 +348,7 @@ def _is_link(path: Path) -> bool:
 
 
 def resolve_scan_db(
-    repo: Path, out: Path, explicit_db: Path | None, *, migrate: bool = True
+    repo: Path, out: Path, explicit_db: Path | str | None, *, migrate: bool = True
 ) -> tuple[Path, bool]:
     """Return ``(db_path, store_results)``: where a refresh scans to.
 
@@ -356,7 +357,10 @@ def resolve_scan_db(
     either), so a refresh never writes it and scans into the map's own
     ``<out>/.cache/scan.db`` instead, or ``refresh-scan.db`` when the named
     database is that file, and refuses when it is both (through a link).
+    A PostgreSQL URL is never a file under *out*.
     """
+    if isinstance(explicit_db, str):
+        return _own_db(out, CACHE_DB), False
     if explicit_db is None:
         beside = out.resolve().parent == workdir.path(repo).resolve()
         shared = checkout_db(repo, migrate=migrate) if beside else None
@@ -726,7 +730,7 @@ class RefreshManager:
         repo: Path,
         out: Path,
         *,
-        explicit_db: Path | None = None,
+        explicit_db: Path | str | None = None,
         on_rebuilt: Callable[[], None] | None = None,
         on_status_change: Callable[[dict[str, Any]], None] | None = None,
         debounce: float = DEFAULT_DEBOUNCE,
@@ -824,6 +828,15 @@ class RefreshManager:
             return None, str(exc) or type(exc).__name__
         return str(db_path.resolve()), None
 
+    def _shown_db(self) -> str | None:
+        """The ``serve --db`` database as status and warnings show it: a
+        resolved path, or a PostgreSQL URL without its password."""
+        if self._explicit_db is None:
+            return None
+        if isinstance(self._explicit_db, str):
+            return redact_db_url(self._explicit_db)
+        return str(self._explicit_db.resolve())
+
     def status(self) -> dict[str, Any]:
         """The current state. The database is looked up outside the lock;
         when a refresh moved it meanwhile the lookup is repeated, so a newer
@@ -860,11 +873,7 @@ class RefreshManager:
             "out": str(self._out.resolve()),
             "db": db_path,
             "dbError": db_error,
-            "readsDb": (
-                str(self._explicit_db.resolve())
-                if self._explicit_db is not None
-                else None
-            ),
+            "readsDb": self._shown_db(),
             "fileCount": self._file_count,
             "lastRefreshAt": self._last_refresh_at,
             "lastBuildAt": last_build_at,
@@ -1103,9 +1112,9 @@ class RefreshManager:
                 self._release_gate()
             if self._explicit_db is not None:
                 result.warnings.append(
-                    f"serve --db {self._explicit_db} is read as it is: this "
+                    f"serve --db {self._shown_db()} is read as it is: this "
                     f"refresh scanned into {db_path} and Ask still reads "
-                    f"{self._explicit_db}"
+                    f"{self._shown_db()}"
                 )
         except Exception as exc:
             logger.warning("floorplan refresh failed", exc_info=True)

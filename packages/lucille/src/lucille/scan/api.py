@@ -6,8 +6,29 @@ package itself; every other module is internal.
 
 from __future__ import annotations
 
+from lucille.core.db import (
+    DB_ERRORS,
+    DatabaseError,
+    DbConnection,
+    PostgresUnavailableError,
+    configured_db,
+    get_schema_version,
+    guarded_read,
+    has_table,
+    insert_returning_id,
+    is_postgres,
+    is_postgres_url,
+    list_relations,
+    list_tables,
+    read_snapshot,
+    redact_db_url,
+    resolve_db,
+    table_columns,
+)
 from lucille.scan.call_tree import CallTree, Node, build_tree
 from lucille.scan.cli import DEFAULT_DB, default_db, main
+from lucille.scan.db import connect as connect_database
+from lucille.scan.db import db_exists
 from lucille.scan.discover import Source, discover
 from lucille.scan.entry_points import (
     EntryPoint,
@@ -74,6 +95,7 @@ from lucille.scan.testdata.plan import load as load_testdata_plan
 
 __all__ = [
     "CONNECTION_TYPES",
+    "DB_ERRORS",
     "DEFAULT_DB",
     "default_db",
     "RESOLUTIONS",
@@ -89,11 +111,14 @@ __all__ = [
     "TESTDATA_PRODUCT_ROWS",
     "CallTree",
     "Connection",
+    "DatabaseError",
     "DataRelation",
+    "DbConnection",
     "EntryPoint",
     "LineageNode",
     "MockDataError",
     "Node",
+    "PostgresUnavailableError",
     "ProgressLine",
     "RelationConn",
     "RelationFile",
@@ -112,6 +137,9 @@ __all__ = [
     "build_testdata",
     "build_tree",
     "call_tree_main",
+    "configured_db",
+    "connect_database",
+    "db_exists",
     "derive_relations",
     "discover",
     "entry_points_main",
@@ -120,9 +148,16 @@ __all__ = [
     "find_suites",
     "finish_testdata",
     "generate_testdata_table",
+    "get_schema_version",
+    "has_table",
+    "insert_returning_id",
+    "is_postgres",
+    "is_postgres_url",
     "lineage_from_relations",
     "link_testdata",
+    "list_relations",
     "list_stores",
+    "list_tables",
     "load_graph",
     "load_relations",
     "load_testdata_plan",
@@ -132,8 +167,13 @@ __all__ = [
     "open_metrics_database",
     "program_records",
     "query_lineage",
+    "read_snapshot",
+    "guarded_read",
+    "redact_db_url",
+    "resolve_db",
     "segment_stores",
     "scan_repository",
     "stale_files",
+    "table_columns",
     "testdata_dataset_name",
 ]

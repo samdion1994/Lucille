@@ -32,14 +32,22 @@ from __future__ import annotations
 import json
 import logging
 import re
-import sqlite3
 from collections import defaultdict, deque
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from lucille.core.db import (
+    DB_ERRORS,
+    DbConnection,
+    exec_script,
+    has_table,
+    is_postgres,
+    table_columns,
+)
 from lucille.jcl import api as jcl_api
+from lucille.scan import db as scan_db
 from lucille.scan.model import (
     CALLS,
     COBOL_DATASET_READS,
@@ -345,11 +353,11 @@ def _has_vsam_word(dsn: str) -> bool:
 
 
 def _load_snapshot(
-    con: sqlite3.Connection,
+    con: DbConnection,
 ) -> tuple[
     dict[int, RelationFile], list[RelationConn], dict[int, set[tuple[str, str]]]
 ]:
-    cols = {row[1] for row in con.execute("PRAGMA table_info(files)")}
+    cols = set(table_columns(con, "files"))
     defines_col = "defines_json" if "defines_json" in cols else "NULL"
     traits_col = "traits_json" if "traits_json" in cols else "NULL"
     files: dict[int, RelationFile] = {}
@@ -398,13 +406,10 @@ def _load_snapshot(
 
 
 def _load_field_flow_pairs(
-    con: sqlite3.Connection,
+    con: DbConnection,
 ) -> dict[int, set[tuple[str, str]]]:
     """Optional field-flow store/FD pairs per file_id if ``field_flows`` exists."""
-    exists = con.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'field_flows'"
-    ).fetchone()
-    if exists is None:
+    if not has_table(con, "field_flows"):
         return {}
     pairs: dict[int, set[tuple[str, str]]] = defaultdict(set)
     for file_id, src, dst in con.execute(
@@ -1519,7 +1524,7 @@ def derive_relations(
     return _dedupe_relations([*batch_rels, *prog_rels, *ddl_rels])
 
 
-def write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
+def write_relations(con: DbConnection) -> tuple[int, str | None]:
     """Derive and store ``data_relations`` from the ``files``, ``connections``
     and ``field_flows`` already in *con*, replacing any rows stored before
     (a second call after the field flows are filled corroborates more
@@ -1535,14 +1540,20 @@ def write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
 RELATIONS_ERROR = "relations_error"
 
 
-def _record_outcome(con: sqlite3.Connection, error: str | None) -> None:
+def _record_outcome(con: DbConnection, error: str | None) -> None:
+    """Best effort, inside a savepoint: on PostgreSQL a failed statement
+    aborts the whole transaction, so a failed update is rolled back to the
+    savepoint and the scan's own rows still commit."""
+    con.execute("SAVEPOINT relation_outcome")
     try:
         _set_outcome(con, error)
-    except sqlite3.Error:
+    except DB_ERRORS:
         log.debug("relation outcome not recorded", exc_info=True)
+        con.execute("ROLLBACK TO SAVEPOINT relation_outcome")
+    con.execute("RELEASE SAVEPOINT relation_outcome")
 
 
-def _set_outcome(con: sqlite3.Connection, error: str | None) -> None:
+def _set_outcome(con: DbConnection, error: str | None) -> None:
     """Record *error* (or clear the one recorded) in the last ``scans`` row."""
     row = con.execute(
         "SELECT id, detail_json FROM scans ORDER BY id DESC LIMIT 1"
@@ -1573,23 +1584,26 @@ def relations_failed(detail_json: str | None) -> bool:
     return bool(_parse_json_dict(detail_json).get(RELATIONS_ERROR))
 
 
-def _has_table(con: sqlite3.Connection) -> bool:
-    return (
-        con.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table'"
-            " AND name = 'data_relations'"
-        ).fetchone()
-        is not None
-    )
+def _has_table(con: DbConnection) -> bool:
+    return has_table(con, "data_relations")
 
 
-def _write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
+def _write_relations(con: DbConnection) -> tuple[int, str | None]:
+    pg = is_postgres(con)
+    if pg:
+        # a failed CREATE aborts a PostgreSQL transaction: roll back to here
+        con.execute("SAVEPOINT relation_schema")
     try:
-        # executescript commits first: only where the table is missing
+        # SQLite's executescript commits first: only where the table is missing
         if not _has_table(con):
-            con.executescript(SCHEMA)
-    except sqlite3.Error as exc:
+            exec_script(con, SCHEMA)
+    except DB_ERRORS as exc:
+        if pg:
+            con.execute("ROLLBACK TO SAVEPOINT relation_schema")
+            con.execute("RELEASE SAVEPOINT relation_schema")
         return 0, f"{type(exc).__name__}: {exc}"[:500]
+    if pg:
+        con.execute("RELEASE SAVEPOINT relation_schema")
     con.execute("SAVEPOINT data_relations")
     try:
         con.execute("DELETE FROM data_relations")
@@ -1628,7 +1642,7 @@ def _write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
 
 
 def rewrite_relations(
-    db_path: Path, *, run_id: str | None = None
+    db_path: Path | str, *, run_id: str | None = None
 ) -> tuple[int, str | None] | None:
     """:func:`write_relations` on the database at *db_path*, for a caller
     that changed what they are derived from after the scan (the scan's own
@@ -1639,25 +1653,32 @@ def rewrite_relations(
     database whose last scan is another run's is left alone: None.
     Returns ``(row_count, error)``."""
     try:
-        con = sqlite3.connect(db_path, timeout=30.0)
-    except sqlite3.Error as exc:
+        con = scan_db.connect(db_path, timeout=30.0)
+    except DB_ERRORS as exc:
         return 0, f"{type(exc).__name__}: {exc}"[:500]
     try:
-        con.execute("BEGIN IMMEDIATE")
+        _begin_write(con)
         if run_id is not None and not scanned_by(con, run_id):
             con.rollback()
             return None
         _set_outcome(con, REWRITE_PENDING)
         con.commit()
-        con.execute("BEGIN IMMEDIATE")
+        _begin_write(con)
         count, error = _write_relations(con)
         _set_outcome(con, error)
         con.commit()
-    except sqlite3.Error as exc:
+    except DB_ERRORS as exc:
         return 0, f"{type(exc).__name__}: {exc}"[:500]
     finally:
         con.close()
     return count, error
+
+
+def _begin_write(con: DbConnection) -> None:
+    """Start a write transaction: SQLite's takes the write lock at once
+    (``BEGIN IMMEDIATE``); psycopg opens one with the next statement."""
+    if not is_postgres(con):
+        con.execute("BEGIN IMMEDIATE")
 
 
 #: The key of ``scans.detail_json`` that names the scan run (a fresh token
@@ -1666,7 +1687,7 @@ def rewrite_relations(
 RUN_ID = "run_id"
 
 
-def scanned_by(con: sqlite3.Connection, run_id: str) -> bool:
+def scanned_by(con: DbConnection, run_id: str) -> bool:
     """Whether the last scan stored in *con* is the run *run_id*."""
     row = con.execute(
         "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
@@ -1674,12 +1695,9 @@ def scanned_by(con: sqlite3.Connection, run_id: str) -> bool:
     return row is not None and _parse_json_dict(row[0]).get(RUN_ID) == run_id
 
 
-def load_relations(con: sqlite3.Connection) -> list[DataRelation]:
+def load_relations(con: DbConnection) -> list[DataRelation]:
     """Read all stored ``data_relations`` rows from *con* (``[]`` when absent)."""
-    exists = con.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'data_relations'"
-    ).fetchone()
-    if exists is None:
+    if not _has_table(con):
         return []
     return [
         DataRelation(
@@ -1704,12 +1722,9 @@ def load_relations(con: sqlite3.Connection) -> list[DataRelation]:
     ]
 
 
-def list_stores(con: sqlite3.Connection) -> list[tuple[str, str]]:
+def list_stores(con: DbConnection) -> list[tuple[str, str]]:
     """Every distinct ``(name, kind)`` participating in ``data_relations``."""
-    exists = con.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'data_relations'"
-    ).fetchone()
-    if exists is None:
+    if not _has_table(con):
         return []
     rows = con.execute(
         "SELECT DISTINCT source_name, source_kind FROM data_relations"
@@ -1903,7 +1918,7 @@ def lineage_from_relations(
 
 
 def query_lineage(
-    con: sqlite3.Connection,
+    con: DbConnection,
     store_name: str,
     *,
     store_kind: str | None = None,

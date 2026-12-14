@@ -49,6 +49,16 @@ from pathlib import Path
 from typing import Any
 
 from lucille.core.build_fingerprint import build_fingerprint
+from lucille.core.db import (
+    POSTGRES_INSTALL_HINT,
+    DatabaseError,
+    DbConnection,
+    PostgresUnavailableError,
+    exec_script,
+    is_postgres_url,
+    open_postgres,
+    upsert_file_results,
+)
 
 from ._suffixes import head_names_program_id, head_starts_program
 
@@ -247,9 +257,30 @@ def _connection(database: Path, *, write: bool) -> Iterator[sqlite3.Connection]:
 
 
 def is_database(directory: str | Path) -> bool:
-    """Whether *directory* names a SQLite database file, not a folder."""
+    """Whether *directory* names a SQLite database file or PostgreSQL URL."""
+    if is_postgres_url(directory):
+        return True
     path = Path(directory)
     return path.suffix == ".db" and not path.is_dir()
+
+
+def _connect_db(target: Path | str, *, readonly: bool = False) -> DbConnection:
+    if is_postgres_url(target):
+        try:
+            import psycopg
+        except ImportError as exc:
+            raise PostgresUnavailableError(POSTGRES_INSTALL_HINT) from exc
+        # lock waits bounded too: a cache lookup stuck behind a writer is a
+        # DatabaseError, so a miss, within _DB_TIMEOUT
+        return open_postgres(
+            psycopg, str(target), readonly=readonly, timeout=_DB_TIMEOUT
+        )
+    path = Path(target)
+    if readonly:
+        return sqlite3.connect(
+            path.resolve().as_uri() + "?mode=ro", uri=True, timeout=_DB_TIMEOUT
+        )
+    return sqlite3.connect(path, timeout=_DB_TIMEOUT)
 
 
 #: Entries of a directory that lucille itself writes there: the scan's
@@ -490,7 +521,12 @@ class FactsCache:
     """
 
     def __init__(self, directory: str | Path, namespace: str, settings: Any) -> None:
-        self.database = Path(directory) if is_database(directory) else None
+        if is_postgres_url(directory):
+            self.database: Path | str | None = str(directory).strip()
+        elif is_database(directory):
+            self.database = Path(directory)
+        else:
+            self.database = None
         self.namespace = namespace
         self.directory = Path(directory) / namespace
         # The running code's fingerprint, not __version__, which stays put
@@ -513,16 +549,26 @@ class FactsCache:
         digest = self._digest(path)
         return self.directory / digest[:2] / f"{digest}.json"
 
+    def _rows(self, path: str) -> list[Any]:
+        """The stored (stamps, facts) rows of *path*: none or one."""
+        assert self.database is not None
+        query = "SELECT stamps, facts FROM file_results WHERE digest = ?"
+        if isinstance(self.database, str):
+            # PostgreSQL: a connection of its own, never held
+            con = _connect_db(self.database, readonly=True)
+            try:
+                return list(con.execute(query, (self._digest(path),)).fetchall())
+            finally:
+                con.close()
+        with _connection(self.database, write=False) as lite:
+            # fetchall: a statement left unfinished would hold its read lock
+            return lite.execute(query, (self._digest(path),)).fetchall()
+
     def _row(self, path: str) -> dict[str, Any]:
         """The entry of *path* in the database; raises as a missing file
         would when there is none."""
         assert self.database is not None
-        with _connection(self.database, write=False) as con:
-            # fetchall: a statement left unfinished would hold its read lock
-            rows = con.execute(
-                "SELECT stamps, facts FROM file_results WHERE digest = ?",
-                (self._digest(path),),
-            ).fetchall()
+        rows = self._rows(path)
         if not rows:
             raise KeyError(path)
         row = rows[0]
@@ -531,6 +577,23 @@ class FactsCache:
 
     def _write_row(self, path: str, entry: dict[str, Any]) -> None:
         assert self.database is not None
+        if isinstance(self.database, str):
+            # PostgreSQL: a connection of its own, never held or batched
+            con = _connect_db(self.database, readonly=False)
+            try:
+                with con:
+                    exec_script(con, RESULTS_TABLE)
+                    upsert_file_results(
+                        con,
+                        self._digest(path),
+                        self.namespace,
+                        entry["path"],
+                        json.dumps(entry["stamps"]),
+                        zlib.compress(json.dumps(entry["facts"]).encode("utf-8"), 6),
+                    )
+            finally:
+                con.close()
+            return
         row = (
             self._digest(path),
             self.namespace,
@@ -553,11 +616,7 @@ class FactsCache:
         would return, without decoding the facts themselves)."""
         try:
             if self.database is not None:
-                with _connection(self.database, write=False) as con:
-                    rows = con.execute(
-                        "SELECT stamps, facts FROM file_results WHERE digest = ?",
-                        (self._digest(path),),
-                    ).fetchall()
+                rows = self._rows(path)
                 if not rows:
                     return False
                 stamps = json.loads(rows[0][0])
@@ -574,6 +633,7 @@ class FactsCache:
             TypeError,
             AttributeError,
             sqlite3.Error,
+            DatabaseError,
             zlib.error,
         ):
             return False
@@ -589,7 +649,15 @@ class FactsCache:
                     entry = json.load(handle)
             stamps = entry["stamps"]
             facts = entry["facts"]
-        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, zlib.error):
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            sqlite3.Error,
+            DatabaseError,
+            zlib.error,
+        ):
             self.misses += 1
             return None
         for name, held in stamps.items():
@@ -614,7 +682,7 @@ class FactsCache:
         if self.database is not None:
             try:
                 self._write_row(path, entry)
-            except (OSError, TypeError, ValueError, sqlite3.Error):
+            except (OSError, TypeError, ValueError, sqlite3.Error, DatabaseError):
                 pass
             return
         try:

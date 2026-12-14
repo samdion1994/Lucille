@@ -34,12 +34,12 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from lucille.core.db import DB_ERRORS, DbConnection, table_columns
 from lucille.jcl import api as jcl_api
 from lucille.scan.discover import decode
 
@@ -448,10 +448,10 @@ def dataset_name(name: str) -> str | None:
     return clean if _DSN.match(clean) else None
 
 
-def _rows(con: sqlite3.Connection, sql: str, args: Iterable[Any] = ()) -> list[Any]:
+def _rows(con: DbConnection, sql: str, args: Iterable[Any] = ()) -> list[Any]:
     try:
         return con.execute(sql, tuple(args)).fetchall()
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         # A scan whose flows could not be stored has no such table.
         return []
 
@@ -464,7 +464,7 @@ def _detail(raw: str | None) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _load_programs(con: sqlite3.Connection) -> dict[int, _Program]:
+def _load_programs(con: DbConnection) -> dict[int, _Program]:
     programs: dict[int, _Program] = {}
     paths = dict(_rows(con, "SELECT id, path FROM files"))
     for file_id, name, target, raw, kind in _rows(
@@ -495,7 +495,7 @@ def _load_programs(con: sqlite3.Connection) -> dict[int, _Program]:
     return programs
 
 
-def _relations(con: sqlite3.Connection) -> dict[str, str]:
+def _relations(con: DbConnection) -> dict[str, str]:
     """Alternate index or path -> what it stands over, as the scan recorded
     it from an IDCAMS ``DEFINE AIX ... RELATE(base)`` or ``DEFINE PATH ...
     PATHENTRY(aix)`` (the ``relate`` of a ``names_dataset`` row)."""
@@ -522,7 +522,7 @@ def _base(dataset: str, relations: dict[str, str]) -> str:
     return dataset
 
 
-def _cics_datasets(con: sqlite3.Connection) -> dict[str, tuple[set[str], bool]]:
+def _cics_datasets(con: DbConnection) -> dict[str, tuple[set[str], bool]]:
     """CICS file -> the datasets whose records it reads (``DSNAME`` in the
     CSD, an alternate index path taken to its base cluster), and whether it
     reads them by an alternate key."""
@@ -542,7 +542,7 @@ def _cics_datasets(con: sqlite3.Connection) -> dict[str, tuple[set[str], bool]]:
 
 
 def _load_cics(
-    con: sqlite3.Connection,
+    con: DbConnection,
     programs: dict[int, _Program],
     paths: dict[int, str],
 ) -> None:
@@ -609,20 +609,24 @@ def _resolve_cics(program: _Program) -> None:
 _DIGITS = re.compile(r"^S?(?:9|9\(\d+\))+(?:V(?:9|9\(\d+\))+)?$")
 
 
-def _load_items(con: sqlite3.Connection, program: _Program) -> None:
-    try:
-        rows = con.execute(
-            "SELECT qualified_name, name, record, offset, length, is_group, usage, "
+def _load_items(con: DbConnection, program: _Program) -> None:
+    cols = set(table_columns(con, "data_items"))
+    if not cols:
+        return
+    if "picture" in cols:
+        rows = _rows(
+            con,
+            'SELECT qualified_name, name, record, "offset", length, is_group, usage, '
             "picture FROM data_items WHERE file_id = ?",
             (program.file_id,),
-        ).fetchall()
-    except sqlite3.OperationalError:
+        )
+    else:
         # A scan from before ``data_items.picture``: no item is known numeric.
         rows = [
             (*row, "", "")
             for row in _rows(
                 con,
-                "SELECT qualified_name, name, record, offset, length, is_group "
+                'SELECT qualified_name, name, record, "offset", length, is_group '
                 "FROM data_items WHERE file_id = ?",
                 (program.file_id,),
             )
@@ -643,7 +647,7 @@ def _load_items(con: sqlite3.Connection, program: _Program) -> None:
             )
 
 
-def _load_files(con: sqlite3.Connection, program: _Program) -> None:
+def _load_files(con: DbConnection, program: _Program) -> None:
     for (raw,) in _rows(
         con,
         "SELECT detail_json FROM connections "
@@ -666,7 +670,7 @@ def _files_by_dd(program: _Program) -> dict[str, str]:
     return by_dd
 
 
-def _load_flows(con: sqlite3.Connection, program: _Program) -> None:
+def _load_flows(con: DbConnection, program: _Program) -> None:
     by_dd = _files_by_dd(program)
     flows = _rows(
         con,
@@ -739,7 +743,7 @@ _CHANGES = frozenset(
 )
 
 
-def _include_books(con: sqlite3.Connection) -> dict[int, list[str]]:
+def _include_books(con: DbConnection) -> dict[int, list[str]]:
     """Per program file, the paths of the copybooks it copies, nested ones
     included."""
     paths = dict(_rows(con, "SELECT id, path FROM files"))
@@ -763,7 +767,7 @@ def _include_books(con: sqlite3.Connection) -> dict[int, list[str]]:
     return out
 
 
-def _include_dirs(con: sqlite3.Connection) -> dict[int, list[str]]:
+def _include_dirs(con: DbConnection) -> dict[int, list[str]]:
     """Per program file, the folders of the copybooks it copies, nested ones
     included."""
     return {
@@ -772,7 +776,7 @@ def _include_dirs(con: sqlite3.Connection) -> dict[int, list[str]]:
     }
 
 
-def _users(con: sqlite3.Connection) -> dict[str, tuple[list[str], list[str]]]:
+def _users(con: DbConnection) -> dict[str, tuple[list[str], list[str]]]:
     """Per dataset, the programs that read it and the ones that write it."""
     out: dict[str, tuple[list[str], list[str]]] = {}
     for kind, name, target in _rows(
@@ -790,7 +794,7 @@ def _users(con: sqlite3.Connection) -> dict[str, tuple[list[str], list[str]]]:
     return out
 
 
-def _gdg_bases(con: sqlite3.Connection) -> set[str]:
+def _gdg_bases(con: DbConnection) -> set[str]:
     """The datasets programs read or write by GDG generation."""
     out: set[str] = set()
     for (name,) in _rows(
@@ -804,7 +808,7 @@ def _gdg_bases(con: sqlite3.Connection) -> set[str]:
     return out
 
 
-def _writing_steps(con: sqlite3.Connection) -> dict[str, list[str]]:
+def _writing_steps(con: DbConnection) -> dict[str, list[str]]:
     """Per dataset, the job steps running a utility that write it, as
     ``job JOB (PROGRAM)``."""
     out: dict[str, list[str]] = {}
@@ -869,9 +873,7 @@ def _unique_keys(programs: dict[int, _Program], dataset: str) -> set[tuple[int, 
     return found
 
 
-def _layouts(
-    con: sqlite3.Connection, programs: dict[int, _Program], plan: Plan
-) -> None:
+def _layouts(con: DbConnection, programs: dict[int, _Program], plan: Plan) -> None:
     dirs = _include_dirs(con)
     steps = _writing_steps(con)
     gdgs = _gdg_bases(con)
@@ -1418,7 +1420,7 @@ def _step_code(
     return ""
 
 
-def _repro_pairs(con: sqlite3.Connection, root: Path) -> Iterator[tuple[str, str, str]]:
+def _repro_pairs(con: DbConnection, root: Path) -> Iterator[tuple[str, str, str]]:
     """``(job, flat dataset, loaded dataset)`` for each REPRO a job's IDCAMS
     step runs between two of its DDs."""
     touches: dict[tuple[int, str, str], dict[str, str]] = {}
@@ -1451,7 +1453,7 @@ def _repro_pairs(con: sqlite3.Connection, root: Path) -> Iterator[tuple[str, str
                 yield job, source, target
 
 
-def _loads(con: sqlite3.Connection, plan: Plan) -> None:
+def _loads(con: DbConnection, plan: Plan) -> None:
     by_name = {layout.dataset: layout for layout in plan.layouts}
     # A flat dataset a step of the checkout writes is made there, not
     # uploaded. One a step only updates (read and written in place) must be
@@ -1477,12 +1479,12 @@ def _loads(con: sqlite3.Connection, plan: Plan) -> None:
         layout.writers = [w for w in layout.writers if w != loader]
 
 
-def repo_root(con: sqlite3.Connection) -> Path:
+def repo_root(con: DbConnection) -> Path:
     rows = _rows(con, "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1")
     return Path(rows[0][0]) if rows and rows[0][0] else Path()
 
 
-def load(con: sqlite3.Connection, root: Path | None = None) -> Plan:
+def load(con: DbConnection, root: Path | None = None) -> Plan:
     """The plan for the scan in *con*; *root* is the repository (default:
     the one the scan recorded)."""
     plan = Plan(root=root or repo_root(con))
@@ -1503,7 +1505,7 @@ def load(con: sqlite3.Connection, root: Path | None = None) -> Plan:
     return plan
 
 
-def unique_indexes(con: sqlite3.Connection) -> list[tuple[str, tuple[int, int]]]:
+def unique_indexes(con: DbConnection) -> list[tuple[str, tuple[int, int]]]:
     """``(base cluster, (offset, length))`` of each alternate index an
     IDCAMS ``DEFINE AIX ... UNIQUEKEY`` defines with ``KEYS``."""
     relations = _relations(con)
@@ -1522,7 +1524,7 @@ def unique_indexes(con: sqlite3.Connection) -> list[tuple[str, tuple[int, int]]]
     return found
 
 
-def alternate_paths(con: sqlite3.Connection) -> list[AlternatePath]:
+def alternate_paths(con: DbConnection) -> list[AlternatePath]:
     """Each path the scan saw defined over an alternate index whose
     ``DEFINE AIX`` gives its keys (``names_dataset`` rows: the PATH's
     ``relate`` is the AIX, the AIX's is the base cluster), by path name."""

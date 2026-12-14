@@ -38,7 +38,6 @@ import secrets
 import select
 import signal
 import socket
-import sqlite3
 import subprocess
 import sys
 import threading
@@ -54,6 +53,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeGuard
 from urllib.parse import parse_qs, urlsplit
 
+from lucille.core.db import DB_ERRORS
 from lucille.workspace.floorplan import datasets, mocks, saved
 from lucille.workspace.floorplan.agents import (
     ENGINES,
@@ -61,7 +61,6 @@ from lucille.workspace.floorplan.agents import (
     Agent,
     Ask,
     Reader,
-    cli_env,
     fail_code,
     find_cli,
     make_agent,
@@ -170,7 +169,7 @@ class MapServer:
         cli: list[str] | None,
         model: str | None = None,
         engine: str = "claude",
-        db: Path | None = None,
+        db: Path | str | None = None,
         cache: bool = True,
         given: dict[str, str | None] | None = None,
         auto_refresh: bool = False,
@@ -186,13 +185,13 @@ class MapServer:
             # the startup command counts as given: a switch back finds it
             self.given[engine] = _program(cli)
         #: The scan database answers are checked against.
-        self.db = db or map_scan_db(out)
+        self.db: Path | str = db or map_scan_db(out)
         #: Whether ``--db`` named it (else it follows the map's database).
         self._db_explicit = db is not None
         #: ``--db`` as given, what each agent is made with; None (no
         #: ``--db``) lets an agent's ``floorplan query`` follow the map's
         #: database (``map_scan_db``), even after a rebuild moves it.
-        self._db_given = db
+        self._db_given: Path | str | None = db
         #: Saved answers (None: every question is asked).
         self.cache = AnswerCache(out) if cache else None
         #: The scan's names, read once per database (its mtime).
@@ -576,7 +575,7 @@ class MapServer:
         if scan:
             try:
                 facts = prompt_block(scan, question, ids)[1]
-            except sqlite3.Error:
+            except DB_ERRORS:
                 facts = ""
         if flow:
             instructions = flow_instructions(graph, agent.query(), facts)
@@ -696,7 +695,7 @@ class MapServer:
                 return send(event, data)
             try:
                 data = review(data, GraphQuery(graph), scan)
-            except sqlite3.Error:
+            except DB_ERRORS:
                 data = review(data, GraphQuery(graph), None)
             sent = send(event, data)
             if key:
@@ -725,16 +724,20 @@ class MapServer:
         appeared beside the checkout's, is followed."""
         if not self._db_explicit:
             self.db = map_scan_db(self.out)
-        try:
-            stamp = self.db.stat().st_mtime_ns
-        except OSError:
-            return None
-        names = self._names[1] if self._names[0] == stamp else None
+        if isinstance(self.db, Path):
+            try:
+                stamp = self.db.stat().st_mtime_ns
+            except OSError:
+                return None
+            names = self._names[1] if self._names[0] == stamp else None
+        else:
+            stamp = 0
+            names = None
         scan = ScanFacts.open(self.db, names)
         if scan is not None and names is None:
             try:
                 self._names = (stamp, scan.names())
-            except sqlite3.Error:
+            except DB_ERRORS:
                 scan.close()
                 return None
         return scan
@@ -750,7 +753,7 @@ class MapServer:
             child = subprocess.Popen(
                 agent.args(ask),
                 cwd=self.repo,
-                env=cli_env(),
+                env=agent.env(),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

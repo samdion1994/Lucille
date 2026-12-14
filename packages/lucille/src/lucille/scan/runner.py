@@ -13,6 +13,7 @@ library, for an assembler program the ``$HLASM_MACLIB_PATH`` library.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
@@ -30,6 +31,7 @@ from lucille import __version__
 from lucille.asm import DirectoryMacroLibrary
 from lucille.core import workdir
 from lucille.core.config import ConfigError
+from lucille.core.db import is_postgres_url, redact_db_url
 from lucille.core.isolated import iter_isolated, oversize_reason
 from lucille.core.wrappers import Wrapper, load_wrappers
 from lucille.jcl import api as jcl_api
@@ -1332,10 +1334,13 @@ def scan_repository(
     analysis results are stored too (``lucille.scan.results``), so the
     questions asked afterwards parse nothing.
     """
-    db = Path(db_path).resolve()
-    # One scan of a database at a time; a killed scan's temporaries go
-    # (``lucille.scan.lock``).
-    with lock.held(db):
+    pg = is_postgres_url(db_path)
+    db: Path | str = str(db_path).strip() if pg else Path(db_path).resolve()
+    # One scan of a database file at a time; a killed scan's temporaries go
+    # (``lucille.scan.lock``). A PostgreSQL write is one transaction that
+    # replaces the tables whole, with no temporary files and no lock file.
+    held = contextlib.nullcontext() if isinstance(db, str) else lock.held(db)
+    with held:
         return _scan_repository(
             repo,
             db,
@@ -1349,7 +1354,7 @@ def scan_repository(
 
 def _scan_repository(
     repo: str | Path,
-    db: Path,
+    db: Path | str,
     *,
     incremental: bool,
     jobs: int | None,
@@ -1360,7 +1365,7 @@ def _scan_repository(
     """:func:`scan_repository`'s work, with the scan lock of *db* held."""
     report = progress or _quiet
     root = Path(repo).resolve()
-    if db.parent.name == workdir.DIR:
+    if isinstance(db, Path) and db.parent.name == workdir.DIR:
         # the default .lucille/ database: the folder and its .gitignore (which
         # lu mock, writing its reports there first, does not make)
         workdir.ensure_dir(db.parent.parent)
@@ -1419,7 +1424,10 @@ def _scan_repository(
         members_tag=_members_tag(),
     )
     report(WRITE, 1, 1)
-    summary = ScanSummary(root, db, time.monotonic() - started, files, mode, detail)
+    display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db
+    summary = ScanSummary(
+        root, display_db, time.monotonic() - started, files, mode, detail
+    )
     summary.entry_points = flows["entry_points"]
     summary.flows_error = flows["error"]
     summary.metrics = flows["metrics"]

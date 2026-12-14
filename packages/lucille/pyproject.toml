@@ -32,6 +32,8 @@ dependencies = []
 mcp = ["mcp>=1.10,<2"]
 # Timing and memory metrics for `--profile`.
 profiling = ["psutil>=5.9"]
+# PostgreSQL scan database backend.
+postgres = ["psycopg[binary]>=3.1"]
 
 [project.scripts]
 lu = "lucille.cli:run"
@@ -180,7 +182,7 @@ warn_unreachable = true
 files = ["src/lucille"]
 
 [[tool.mypy.overrides]]
-module = ["psutil", "psutil.*", "jsonschema", "jsonschema.*"]
+module = ["psutil", "psutil.*", "jsonschema", "jsonschema.*", "psycopg", "psycopg.*"]
 ignore_missing_imports = true
 
 [tool.lucille.coverage-floors]

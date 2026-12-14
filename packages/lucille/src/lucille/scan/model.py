@@ -196,7 +196,7 @@ class ScanSummary:
     """What a scan found, for the closing report."""
 
     repo_root: Path
-    db_path: Path
+    db_path: Path | str
     seconds: float
     files: list[ScannedFile]
     mode: str = "rebuild"

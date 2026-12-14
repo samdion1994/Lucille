@@ -506,6 +506,25 @@ def test_inotify_watch_limit_raises(tmp_path: Path) -> None:
 # ---- refresh engine tests ----
 
 
+def test_postgres_serve_db_is_read_as_it_is(repo: Path) -> None:
+    """``serve --db postgresql://...`` (PR 166): a refresh scans into the
+    map's own cache, and status and warnings never show the password."""
+    out = repo / ".lucille" / "floorplan"
+    url = "postgresql://scan:s3cret@db.example/lucille"
+    assert refresh.resolve_scan_db(repo, out, url) == (
+        out / refresh.CACHE_DB,
+        False,
+    )
+    mgr = refresh.RefreshManager(repo, out, explicit_db=url)
+    try:
+        shown = mgr.status()["readsDb"]
+    finally:
+        mgr.close()
+    assert shown is not None
+    assert "s3cret" not in shown
+    assert "db.example/lucille" in shown
+
+
 def test_resolve_scan_db_and_write_atomic_and_previous_snapshot(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

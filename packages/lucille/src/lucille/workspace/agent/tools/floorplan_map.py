@@ -63,9 +63,11 @@ class MapTools(BaseTools):
             from lucille.workspace.floorplan.scan_data import map_scan_db
 
             # the map's scan database, links resolved, must be under the root
-            # resolved once: the path checked is the path opened
-            db = map_scan_db(file.parent).resolve()
-            if not self.workspace.under_root(db):
+            # resolved once: the path checked is the path opened; a
+            # PostgreSQL database the checkout configures is not a path
+            found = map_scan_db(file.parent)
+            db = found.resolve() if isinstance(found, Path) else found
+            if isinstance(db, Path) and not self.workspace.under_root(db):
                 raise ToolError(
                     f"the map's scan database {db} is outside the root: "
                     "rebuild the map with lu floorplan build on the root"

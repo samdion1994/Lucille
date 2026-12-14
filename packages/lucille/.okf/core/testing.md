@@ -46,7 +46,10 @@ unknown severity or notification level (raises), a filesystem-root base,
 file-level locations only with `file_locations=True`, and `SarifRule`
 descriptions next to plain strings;
 `Severity.parse` on str-valued Enum members; `fail_on="NEVER"`; a file named
-two ways in `iter_sources`; a reused `ProfilerContext`; and the 2026-12-10
+two ways in `iter_sources`; a reused `ProfilerContext`; `test_db.py`
+(PostgreSQL URL detection and password redaction, `LUCILLE_DB_URL` / `[scan] db` Also query-parameter and host-list redaction, `split_db_password`, `open_postgres` scrubbing a malformed password from the driver error and setting `lock_timeout`, and `read_snapshot`.
+resolution, `DbRow`, SQL/DDL translation, `PostgresConnection` / `PostgresCursor`
+error wrapping and metadata helpers); and the 2026-12-10
 bug-hunt regression suite in `test_bug_hunt_1210_core.py`.
 
 ```bash

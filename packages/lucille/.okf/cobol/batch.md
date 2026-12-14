@@ -295,14 +295,13 @@ arguments, so a worker signature cannot drift from its call site):
 
 ### Incremental cache (`_facts_cache.py`)
 
-*directory* may be a SQLite database instead of a folder (`is_database`: a
-`.db` path): the entries are then rows of its `file_results` table
+*directory* may be a SQLite database or PostgreSQL URL instead of a folder (`is_database`: a
+`.db` path or `postgresql://` / `postgres://` URL): the entries are then rows of its `file_results` table
 (`RESULTS_TABLE`: digest, namespace, path, stamps, and the JSON value
-zlib-compressed), read through a read-only connection and written with
-`INSERT OR REPLACE`. `lu scan` creates that table in the scan database and
+zlib-compressed), read through a read-only connection (`_connect_db`, through `lucille.core.db.open_postgres` for PostgreSQL) and written via `lucille.core.db.upsert_file_results` (`INSERT OR REPLACE` on SQLite, `ON CONFLICT (digest) DO UPDATE` on PostgreSQL). `lu scan` creates that table in the scan database and A PostgreSQL cache connection goes through `lucille.core.db.open_postgres` (`_connect_db` imports `psycopg` itself, allowed in `tests/cobol/contracts/test_local_imports.py` as the optional extra): connection and lock waits are both bounded by `_DB_TIMEOUT` (`SET lock_timeout`), so a lookup stuck behind a writer is a miss, not a hang.
 fills it (`lucille.scan.results`), and the commands' `--cache-dir` defaults
 to that database when the current folder has one (`cli/_common.py`
-`_cache_dir`), so a question after a scan parses nothing. `scan_files` reads
+`_cache_dir`, also honoring `LUCILLE_DB_URL` / `[scan] db`), so a question after a scan parses nothing. `scan_files` reads
 the held results in the calling process first (`_held_scans`) and starts
 workers only for the files without one: a run where nothing changed starts
 no worker.
@@ -326,7 +325,7 @@ options)` (behind `field-impact --store-only`, which the scan's fill runs)
 computes and keeps the lineage reports of only the files it says no to, and
 returns how many were held and the scans of the rest (failures included).
 The command exits 2 when nothing was held and no file gave a report, as a
-full run does.
+full run does. A PostgreSQL cache (`self.database` a URL string) is never held or batched: each read and write opens its own connection through `_connect_db` (`FactsCache._rows`, `_write_row`).
 
 `FactsCache(directory, namespace, settings)` keeps one JSON value per file
 under `directory/namespace/xx/<sha256>.json`, next to the `(mtime_ns, size)`

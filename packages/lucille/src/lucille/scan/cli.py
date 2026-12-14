@@ -10,6 +10,12 @@ from collections import Counter
 from pathlib import Path
 
 from lucille.core import workdir
+from lucille.core.db import (
+    DB_URL_ENV,
+    DatabaseError,
+    redact_db_url,
+    resolve_db,
+)
 from lucille.scan.entry_points import KINDS as ENTRY_KINDS
 from lucille.scan.model import RESOLUTIONS, ScanSummary
 from lucille.scan.nearest import TIE
@@ -33,8 +39,8 @@ def _parser(prog: str) -> argparse.ArgumentParser:
             "Scan a repository's COBOL, copybooks, JCL, PL/I, assembler, REXX "
             "and definition members (CSD, BMS, DDL, DBD, PSB) and write the "
             "connections between them (calls, includes, executes, datasets, "
-            "tables, files, IMS segments) to a SQLite database, rebuilt from "
-            "scratch unless --incremental."
+            "tables, files, IMS segments) to a SQLite or PostgreSQL database, "
+            "rebuilt from scratch unless --incremental."
         ),
     )
     parser.add_argument(
@@ -46,8 +52,12 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     parser.add_argument(
         "--db",
         default=None,
-        metavar="FILE",
-        help=f"the database to write (default: ./{DEFAULT_DB}); replaced if it exists",
+        metavar="FILE|URL",
+        help=(
+            f"the SQLite file or PostgreSQL URL (postgresql://...) to write "
+            f"(default: ${DB_URL_ENV}, [scan].db in lucille.toml, or "
+            f"./{DEFAULT_DB}); replaced if it exists"
+        ),
     )
     parser.add_argument(
         "--incremental",
@@ -187,7 +197,7 @@ def format_summary(summary: ScanSummary) -> str:
         lines.extend(f"  {f.path}: {f.error}" for f in failed[:10])
         if len(failed) > 10:
             lines.append(f"  ... and {len(failed) - 10} more (files.parse_status)")
-    lines.append(f"database: {summary.db_path}")
+    lines.append(f"database: {redact_db_url(summary.db_path)}")
     return "\n".join(lines)
 
 
@@ -204,21 +214,23 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     if not repo.is_dir():
         print(f"{prog}: error: {repo} is not a directory", file=sys.stderr)
         return 2
-    if args.db is None:
-        args.db = str(default_db())
+    db_arg = str(resolve_db(args.db, repo, default_dir="."))
     line = None if args.no_progress else ProgressLine(prog=prog)
     try:
         summary = scan_repository(
             repo,
-            args.db,
+            db_arg,
             incremental=args.incremental,
             jobs=args.jobs,
             sniff_extensionless=not args.suffix_only,
             progress=line,
             store_results=not args.no_results,
         )
-    except (OSError, sqlite3.Error) as exc:
-        print(f"{prog}: error: cannot write {args.db}: {exc}", file=sys.stderr)
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        print(
+            f"{prog}: error: cannot write {redact_db_url(db_arg)}: {exc}",
+            file=sys.stderr,
+        )
         return 2
     finally:
         if line is not None:

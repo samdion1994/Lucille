@@ -24,9 +24,15 @@ database needs neither lucille nor a second pass:
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections import Counter
 
+from lucille.core.db import (
+    DB_ERRORS,
+    DbConnection,
+    exec_script,
+    insert_returning_id,
+    is_postgres,
+)
 from lucille.scan.call_tree import CallTree, Node, build_tree, category
 from lucille.scan.entry_points import find_entry_points, load_graph
 
@@ -94,14 +100,24 @@ def _tree_rows(
     return rows
 
 
-def write_flows(con: sqlite3.Connection) -> tuple[Counter[str], str | None]:
+def write_flows(con: DbConnection) -> tuple[Counter[str], str | None]:
     """Find, walk and store every entry point of the files and connections
     already in *con*: the number stored of each kind, and why none could be
     (None when they were). A failure stores no flow and costs nothing else
     of the scan."""
+    if is_postgres(con):
+        con.execute("SAVEPOINT flows")
+        try:
+            exec_script(con, SCHEMA)
+            counts = _store(con)
+        except Exception as exc:  # the files and connections are kept
+            _undo(con)
+            return Counter(), f"{type(exc).__name__}: {exc}"[:500]
+        con.execute("RELEASE SAVEPOINT flows")
+        return counts, None
     try:
-        con.executescript(SCHEMA)
-    except sqlite3.Error as exc:  # the files and connections are committed
+        exec_script(con, SCHEMA)
+    except DB_ERRORS as exc:  # the files and connections are committed
         return Counter(), f"{type(exc).__name__}: {exc}"[:500]
     con.execute("SAVEPOINT flows")
     try:
@@ -113,9 +129,9 @@ def write_flows(con: sqlite3.Connection) -> tuple[Counter[str], str | None]:
     return counts, None
 
 
-def _undo(con: sqlite3.Connection) -> None:
+def _undo(con: DbConnection) -> None:
     """Drop what the flows wrote. The files and connections were committed
-    before the savepoint (``executescript`` commits), so an error SQLite
+    before the savepoint (``executescript`` commits on SQLite), so an error
     answered by rolling back the transaction itself (a full disk) has
     already dropped the savepoint and nothing else."""
     if not con.in_transaction:
@@ -123,16 +139,17 @@ def _undo(con: sqlite3.Connection) -> None:
     try:
         con.execute("ROLLBACK TO SAVEPOINT flows")
         con.execute("RELEASE SAVEPOINT flows")
-    except sqlite3.Error:
+    except DB_ERRORS:
         con.rollback()
 
 
-def _store(con: sqlite3.Connection) -> Counter[str]:
+def _store(con: DbConnection) -> Counter[str]:
     graph = load_graph(con)
     counts: Counter[str] = Counter()
     next_id = 1
     for entry in find_entry_points(graph):
-        cur = con.execute(
+        entry_id = insert_returning_id(
+            con,
             "INSERT INTO entry_points (kind, name, file_id, programs_json,"
             " detail_json) VALUES (?, ?, ?, ?, ?)",
             (
@@ -143,8 +160,7 @@ def _store(con: sqlite3.Connection) -> Counter[str]:
                 json.dumps(entry.detail, sort_keys=True),
             ),
         )
-        assert cur.lastrowid is not None
-        rows = _tree_rows(cur.lastrowid, build_tree(graph, entry), next_id)
+        rows = _tree_rows(entry_id, build_tree(graph, entry), next_id)
         con.executemany(
             "INSERT INTO flow_nodes (id, entry_point_id, parent_id, depth, name,"
             " kind, via, file_id, resolution, seen, category, detail_json)"

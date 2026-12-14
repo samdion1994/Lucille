@@ -39,16 +39,90 @@ import logging
 import os
 import sqlite3
 import tempfile
+import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core.db import (
+    DB_ERRORS,
+    SCHEMA_META_TABLE,
+    DatabaseError,
+    DbConnection,
+    PostgresUnavailableError,
+    exec_script,
+    get_schema_version,
+    has_table,
+    insert_returning_id,
+    is_postgres_url,
+    list_tables,
+    quote_ident,
+    set_schema_version,
+)
+from lucille.scan import db as scan_db
 from lucille.scan import flows, metrics, relations, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 
+logger = logging.getLogger(__name__)
+
 SCHEMA_VERSION = 12
 
-log = logging.getLogger(__name__)
+#: Lucille-owned views dropped/swapped during atomic PostgreSQL replacement.
+_LUCILLE_VIEWS: tuple[str, ...] = (
+    "connections_all",
+    "entry_point_members",
+    "program_overview",
+)
+
+#: Lucille-owned tables dropped/swapped during atomic PostgreSQL replacement.
+_LUCILLE_TABLES: tuple[str, ...] = (
+    SCHEMA_META_TABLE,
+    "data_relations",
+    "scans",
+    "files",
+    "connections",
+    "copy_members",
+    "business_rules",
+    "program_metrics",
+    "entry_points",
+    "flow_nodes",
+    "file_metrics",
+    "program_code",
+    "field_metrics",
+    "dataset_metrics",
+    "dataset_touches",
+    "mock_needs",
+    "test_status",
+    "risk",
+    "summaries",
+    "lint_findings",
+    "unused_code",
+    "file_results",
+    "data_items",
+    "field_flows",
+    "scope_files",
+    "program_dd_uses",
+    "statements",
+    "statement_operands",
+    "scope_names",
+    "field_declarations",
+    "field_references",
+)
+
+#: Previous tables snapshotted to temp tables when in-schema PG fallback runs.
+_CARRY_SNAPSHOT_TABLES: tuple[str, ...] = (
+    "files",
+    "file_results",
+    "data_items",
+    "field_flows",
+    "scope_files",
+    "program_dd_uses",
+    "scope_names",
+    "field_declarations",
+    "field_references",
+    "statements",
+    "statement_operands",
+)
 
 _COLUMNS = (
     "source_file_id, source_name, source_kind, type, target_name, target_kind,"
@@ -214,7 +288,7 @@ def load_extract(stored: StoredFile) -> ScannedFile | None:
 
 
 def load_previous(
-    db_path: Path,
+    db_path: Path | str,
 ) -> tuple[dict[str, StoredFile], list[tuple[Any, ...]], str | None]:
     """The files and scan history of the database at *db_path*, and why it
     cannot be used (None when it can): missing, another schema version, or
@@ -222,14 +296,15 @@ def load_previous(
     are scanned again) but keeps its history, when its ``scans`` table can
     be read: a lucille that changes the schema does not lose the earlier
     scans."""
-    if not db_path.is_file():
+    pg = is_postgres_url(db_path)
+    if not pg and not Path(db_path).is_file():
         return {}, [], "no database"
     try:
-        # as_uri() percent-encodes the path: a raw '#', '?' or '%' would be
-        # read as URI syntax and open another file, or none.
-        con = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
+        con = scan_db.connect(db_path, readonly=True)
         try:
-            version = con.execute("PRAGMA user_version").fetchone()[0]
+            if pg and not has_table(con, "files"):
+                return {}, [], "no database"
+            version = get_schema_version(con)
             if version != SCHEMA_VERSION:
                 reason = f"schema version {version}, not {SCHEMA_VERSION}"
                 return {}, _history(con), reason
@@ -245,12 +320,14 @@ def load_previous(
             ).fetchall()
         finally:
             con.close()
-    except sqlite3.Error as exc:
+    except PostgresUnavailableError:
+        raise
+    except DB_ERRORS as exc:
         return {}, [], f"unreadable: {exc}"
     return files, history, None
 
 
-def _history(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+def _history(con: DbConnection) -> list[tuple[Any, ...]]:
     """The ``scans`` rows of a database of another schema version, ``[]``
     when they cannot be read as this one stores them."""
     try:
@@ -258,25 +335,29 @@ def _history(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
             "SELECT repo_root, mode, started_at, finished_at, lucille_version,"
             " detail_json FROM scans ORDER BY id"
         ).fetchall()
-    except sqlite3.Error:
-        log.debug("scan history of another schema version not read", exc_info=True)
+    except DB_ERRORS:
+        logger.debug("scan history of another schema version not read", exc_info=True)
         return []
 
 
-def load_copy_members(db_path: Path, tag: str = "") -> dict[str, list[str]]:
+def load_copy_members(db_path: Path | str, tag: str = "") -> dict[str, list[str]]:
     """The ``copy_members`` table of the database at *db_path*: the members
     a copybook of each content (sha256) names, for the rows written under
     *tag* (the lucille that read them). Empty when there is none (a database
     written before the table was added, or unreadable)."""
     prefix = f"{tag}:"
     try:
-        con = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
+        con = scan_db.connect(db_path, readonly=True)
         try:
+            if not has_table(con, "copy_members"):
+                return {}
             rows = con.execute("SELECT sha256, members_json FROM copy_members")
             found = {sha: json.loads(names) for sha, names in rows}
         finally:
             con.close()
-    except (sqlite3.Error, ValueError):
+    except PostgresUnavailableError:
+        raise
+    except (sqlite3.Error, DatabaseError, ValueError):
         return {}
     return {
         key[len(prefix) :]: [str(n) for n in names]
@@ -286,7 +367,7 @@ def load_copy_members(db_path: Path, tag: str = "") -> dict[str, list[str]]:
 
 
 def write_database(
-    db_path: Path,
+    db_path: Path | str,
     run: ScanRun,
     files: list[ScannedFile],
     history: list[tuple[Any, ...]] | None = None,
@@ -303,6 +384,19 @@ def write_database(
     (``lucille.scan.metrics``): ``metrics``, the rows stored per table, and
     ``metrics_error``, and the dataflow relations (``lucille.scan.relations``):
     ``data_relations``, the rows stored, and ``relations_error``."""
+    tagged = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
+    if is_postgres_url(db_path):
+        return _write_postgres(str(db_path), run, files, history or [], tagged)
+    return _write_sqlite(Path(db_path), run, files, history or [], tagged)
+
+
+def _write_sqlite(
+    db_path: Path,
+    run: ScanRun,
+    files: list[ScannedFile],
+    history: list[tuple[Any, ...]],
+    copy_members: dict[str, list[str]],
+) -> dict[str, Any]:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique name per scan: two scans of the same database never share it.
     handle, name = tempfile.mkstemp(
@@ -318,15 +412,11 @@ def write_database(
             # new one needs no journal on disk and no sync per transaction.
             con.execute("PRAGMA journal_mode = MEMORY")
             con.execute("PRAGMA synchronous = OFF")
-            rows = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
-            counts = _fill(con, run, files, history or [], rows)
+            counts = _fill(con, run, files, history, copy_members)
             results.carry(con, db_path)
             results.create_deferred_indexes(con)
-            # derived after the carried field flows, which corroborate edges
-            rel_count, rel_error = relations.write_relations(con)
+            _add_relations(con, counts)
             con.commit()
-            counts["data_relations"] = rel_count
-            counts["relations_error"] = rel_error
         finally:
             con.close()
         _sync(tmp)
@@ -343,17 +433,138 @@ def _sync(path: Path) -> None:
         os.fsync(handle.fileno())
 
 
-def _fill(
-    con: sqlite3.Connection,
+def _drop_lucille_objects(con: DbConnection, schema: str) -> None:
+    qschema = quote_ident(schema)
+    for view in _LUCILLE_VIEWS:
+        con.execute(f"DROP VIEW IF EXISTS {qschema}.{quote_ident(view)} CASCADE")
+    for table in _LUCILLE_TABLES:
+        con.execute(f"DROP TABLE IF EXISTS {qschema}.{quote_ident(table)} CASCADE")
+
+
+def _swap_staging_to_target(
+    con: DbConnection, stage_schema: str, target_schema: str
+) -> None:
+    _drop_lucille_objects(con, target_schema)
+    qstage = quote_ident(stage_schema)
+    qtarget = quote_ident(target_schema)
+    rows = con.execute(
+        "SELECT table_name, table_type FROM information_schema.tables"
+        " WHERE table_schema = ? AND table_type IN ('BASE TABLE', 'VIEW')",
+        (stage_schema,),
+    ).fetchall()
+    tables = [str(name) for name, kind in rows if kind == "BASE TABLE"]
+    views = [str(name) for name, kind in rows if kind == "VIEW"]
+    for table in tables:
+        con.execute(f"ALTER TABLE {qstage}.{quote_ident(table)} SET SCHEMA {qtarget}")
+    for view in views:
+        con.execute(f"ALTER VIEW {qstage}.{quote_ident(view)} SET SCHEMA {qtarget}")
+    con.execute(f"DROP SCHEMA {qstage}")
+
+
+def _try_create_stage_schema(con: DbConnection, stage_schema: str) -> bool:
+    con.execute("SAVEPOINT create_stage")
+    try:
+        con.execute(f"CREATE SCHEMA {quote_ident(stage_schema)}")
+        con.execute("RELEASE SAVEPOINT create_stage")
+        return True
+    except DatabaseError:
+        con.execute("ROLLBACK TO SAVEPOINT create_stage")
+        con.execute("RELEASE SAVEPOINT create_stage")
+        logger.debug(
+            "could not create staging schema %s; using in-schema transaction",
+            stage_schema,
+            exc_info=True,
+        )
+        return False
+
+
+def _snapshot_prev_tables(con: DbConnection, target_schema: str, prefix: str) -> bool:
+    existing = list_tables(con, schema=target_schema)
+    if "files" not in existing:
+        return False
+    qtarget = quote_ident(target_schema)
+    for table in _CARRY_SNAPSHOT_TABLES:
+        if table not in existing:
+            continue
+        temp_name = quote_ident(f"{prefix}{table}")
+        con.execute(f"DROP TABLE IF EXISTS {temp_name}")
+        con.execute(
+            f"CREATE TEMP TABLE {temp_name} ON COMMIT DROP AS"  # noqa: S608
+            f" SELECT * FROM {qtarget}.{quote_ident(table)}"
+        )
+    return True
+
+
+def _write_postgres(
+    dsn: str,
     run: ScanRun,
     files: list[ScannedFile],
     history: list[tuple[Any, ...]],
     copy_members: dict[str, list[str]],
 ) -> dict[str, Any]:
-    con.executescript(SCHEMA)
+    """Atomically replace Lucille's scan tables on PostgreSQL.
+
+    Uses a staging schema populated inside the transaction and swapped into the
+    target schema right before ``COMMIT`` so concurrent readers see either the
+    complete old scan or the complete new scan. Falls back to an in-schema
+    transactional replacement when the database role lacks ``CREATE SCHEMA``
+    privileges.
+    """
+    con = scan_db.connect(dsn, readonly=False)
+    try:
+        row = con.execute("SELECT current_schema()").fetchone()
+        target_schema = str(row[0]) if row and row[0] else "public"
+        stage_schema = f"_lucille_stage_{uuid.uuid4().hex[:12]}"
+        if _try_create_stage_schema(con, stage_schema):
+            con.execute(f"SET LOCAL search_path TO {quote_ident(stage_schema)}")
+            counts = _fill(con, run, files, history, copy_members, commit=False)
+            if has_table(con, "files", schema=target_schema):
+                results.carry_postgres(con, target_schema)
+            results.create_deferred_indexes(con)
+            _add_relations(con, counts)
+            _swap_staging_to_target(con, stage_schema, target_schema)
+        else:
+            prefix = f"_lu_prev_{uuid.uuid4().hex[:8]}_"
+            had_prev = _snapshot_prev_tables(con, target_schema, prefix)
+            _drop_lucille_objects(con, target_schema)
+            counts = _fill(con, run, files, history, copy_members, commit=False)
+            if had_prev:
+                results.carry_postgres(con, "pg_temp", table_prefix=prefix)
+            results.create_deferred_indexes(con)
+            _add_relations(con, counts)
+        con.commit()
+    except BaseException:
+        try:
+            con.rollback()
+        except DB_ERRORS:
+            logger.debug("rollback after failed postgres write", exc_info=True)
+        raise
+    finally:
+        con.close()
+    return counts
+
+
+def _add_relations(con: DbConnection, counts: dict[str, Any]) -> None:
+    """Derive ``data_relations`` after the carried field flows, which
+    corroborate edges, and add their outcome to *counts*."""
+    rel_count, rel_error = relations.write_relations(con)
+    counts["data_relations"] = rel_count
+    counts["relations_error"] = rel_error
+
+
+def _fill(
+    con: DbConnection,
+    run: ScanRun,
+    files: list[ScannedFile],
+    history: list[tuple[Any, ...]],
+    copy_members: dict[str, list[str]],
+    *,
+    commit: bool = True,
+) -> dict[str, Any]:
+    exec_script(con, SCHEMA)
     # the results tables' big indexes come once their rows are carried over
-    con.executescript(results.SCHEMA_FIRST)
-    con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    exec_script(con, results.SCHEMA_FIRST)
+    set_schema_version(con, SCHEMA_VERSION)
     con.executemany(
         "INSERT INTO scans (repo_root, mode, started_at, finished_at,"
         " lucille_version, detail_json) VALUES (?, ?, ?, ?, ?, ?)",
@@ -371,7 +582,8 @@ def _fill(
     stored, metrics_error = metrics.write_metrics(
         con, files, root, reached=error is None
     )
-    con.commit()
+    if commit:
+        con.commit()
     return {
         "entry_points": dict(counts),
         "error": error,
@@ -391,11 +603,12 @@ def _run_row(run: ScanRun) -> tuple[Any, ...]:
     )
 
 
-def _insert_files(con: sqlite3.Connection, files: list[ScannedFile]) -> dict[str, int]:
+def _insert_files(con: DbConnection, files: list[ScannedFile]) -> dict[str, int]:
     ids: dict[str, int] = {}
     for f in files:
         context = json.loads(f.extract).get("context", "") if f.extract else ""
-        cur = con.execute(
+        ids[f.path] = insert_returning_id(
+            con,
             "INSERT INTO files (path, language, kind, name, sha256, mtime,"
             " parse_status, error, names_json, defines_json, context, extract_json,"
             " traits_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -415,18 +628,16 @@ def _insert_files(con: sqlite3.Connection, files: list[ScannedFile]) -> dict[str
                 json.dumps(f.traits, sort_keys=True),
             ),
         )
-        assert cur.lastrowid is not None
-        ids[f.path] = cur.lastrowid
     return ids
 
 
 def _insert_rules(
-    con: sqlite3.Connection, files: list[ScannedFile], ids: dict[str, int]
+    con: DbConnection, files: list[ScannedFile], ids: dict[str, int]
 ) -> None:
     """``business_rules`` (one row per rule, in the order ``lucille.scan.rules``
     lists them) and ``program_metrics`` (one row per program it read)."""
     rules: list[tuple[Any, ...]] = []
-    metrics: list[tuple[Any, ...]] = []
+    metrics_rows: list[tuple[Any, ...]] = []
     for f in files:
         if not f.rules:
             continue
@@ -436,7 +647,7 @@ def _insert_rules(
             rules.append((file_id, seq, kind, text, source, line, paragraph, copybook))
         counts = f.rules.get("counts", {})
         cx = f.rules.get("complexity", {})
-        metrics.append(
+        metrics_rows.append(
             (
                 file_id,
                 counts.get("validation", 0),
@@ -457,12 +668,12 @@ def _insert_rules(
         "INSERT INTO program_metrics (file_id, validations, calculations,"
         " decisions, max_complexity, total_complexity, paragraphs,"
         " worst_paragraph) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        metrics,
+        metrics_rows,
     )
 
 
 def _insert_connections(
-    con: sqlite3.Connection, files: list[ScannedFile], ids: dict[str, int]
+    con: DbConnection, files: list[ScannedFile], ids: dict[str, int]
 ) -> None:
     rows = [
         (

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -187,7 +186,7 @@ def _same_step(one: Link, other: Link) -> bool:
     return one.line == other.line and one.detail.get("step") == other.detail.get("step")
 
 
-def _rows(con: sqlite3.Connection, sql: str) -> list[dict[str, Any]]:
+def _rows(con: scan_api.DbConnection, sql: str) -> list[dict[str, Any]]:
     cursor = con.execute(sql)
     names = [column[0] for column in cursor.description]
     return [dict(zip(names, row, strict=True)) for row in cursor]
@@ -216,7 +215,7 @@ def _assign_pages(members: dict[int, Member]) -> None:
         member.page = f"{folder}/{stem}.md"
 
 
-def _load_members(con: sqlite3.Connection, book: Book) -> None:
+def _load_members(con: scan_api.DbConnection, book: Book) -> None:
     for row in _rows(
         con,
         "SELECT id, path, language, kind, name, sha256, parse_status, error"
@@ -235,7 +234,7 @@ def _load_members(con: sqlite3.Connection, book: Book) -> None:
     _assign_pages(book.members)
 
 
-def _load_links(con: sqlite3.Connection, book: Book) -> None:
+def _load_links(con: scan_api.DbConnection, book: Book) -> None:
     for row in _rows(
         con,
         "SELECT source_file_id, source_name, source_kind, type, target_name, target_kind,"
@@ -263,7 +262,7 @@ def _load_links(con: sqlite3.Connection, book: Book) -> None:
             book.into[link.target_id].append(link)
 
 
-def _load_stored(con: sqlite3.Connection, book: Book) -> None:
+def _load_stored(con: scan_api.DbConnection, book: Book) -> None:
     for row in _rows(con, "SELECT file_id, text FROM summaries"):
         book.summaries[row["file_id"]] = row["text"]
     for row in _rows(
@@ -280,7 +279,7 @@ def _load_stored(con: sqlite3.Connection, book: Book) -> None:
         book.tests[row["file_id"]] = row
 
 
-def _load_entry_points(con: sqlite3.Connection, book: Book) -> None:
+def _load_entry_points(con: scan_api.DbConnection, book: Book) -> None:
     by_id = {}
     for row in _rows(
         con,
@@ -304,7 +303,7 @@ def _load_entry_points(con: sqlite3.Connection, book: Book) -> None:
         )
 
 
-def load(con: sqlite3.Connection) -> Book:
+def load(con: scan_api.DbConnection) -> Book:
     """The :class:`Book` of the database behind *con*."""
     book = Book()
     _load_members(con, book)

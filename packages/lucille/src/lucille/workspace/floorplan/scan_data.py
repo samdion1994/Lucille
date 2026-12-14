@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from lucille.core import workdir
 from lucille.jcl.api import effective_disposition
+from lucille.scan import api as scan_api
 
-#: The scan schemas this reader understands (``PRAGMA user_version``): 3
+#: The scan schemas this reader understands (``PRAGMA user_version`` on SQLite,
+#: ``schema_meta`` on PostgreSQL): 3
 #: added the ``entry_points`` and ``flow_nodes`` tables, read when present
 #: (a scan whose flows could not be stored has neither); 4 added
 #: ``business_rules`` and ``program_metrics``; 5 added the metrics of
@@ -238,35 +239,38 @@ def _detail(text: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def load_scan(db_path: Path) -> ScanData:
+def load_scan(db_path: Path | str) -> ScanData:
     """The scan stored in *db_path*; raises :class:`ScanDataError` when it
     cannot be read."""
-    if not db_path.is_file():
-        raise ScanDataError(f"{db_path} does not exist")
+    shown = scan_api.redact_db_url(db_path)
+    if not scan_api.is_postgres_url(db_path) and not Path(db_path).is_file():
+        raise ScanDataError(f"{shown} does not exist")
     try:
-        con = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
+        con = scan_api.connect_database(db_path, readonly=True)
         try:
-            return _read(con, db_path)
+            # one scan's tables: a PostgreSQL scan landing meanwhile is not mixed in
+            with scan_api.read_snapshot(con):
+                return _read(con, shown)
         finally:
             con.close()
-    except sqlite3.Error as exc:
-        raise ScanDataError(f"{db_path} is unreadable: {exc}") from exc
+    except scan_api.DB_ERRORS as exc:
+        raise ScanDataError(f"{shown} is unreadable: {exc}") from exc
 
 
-def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
-    version = con.execute("PRAGMA user_version").fetchone()[0]
+def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
+    version = scan_api.get_schema_version(con)
     if version not in SCHEMA_VERSIONS:
         raise ScanDataError(
-            f"{db_path} has scan schema version {version}, not "
+            f"{db_label} has scan schema version {version}, not "
             f"{' or '.join(map(str, SCHEMA_VERSIONS))}; scan again with this lucille"
         )
     run = con.execute(
         "SELECT repo_root, finished_at FROM scans ORDER BY id DESC LIMIT 1"
     ).fetchone()
-    columns = {row[1] for row in con.execute("PRAGMA table_info(files)")}
+    columns = set(scan_api.table_columns(con, "files"))
     defines_col = "defines_json" if "defines_json" in columns else "NULL"
     traits_col = "traits_json" if "traits_json" in columns else "NULL"
-    conn_cols = {row[1] for row in con.execute("PRAGMA table_info(connections)")}
+    conn_cols = set(scan_api.table_columns(con, "connections"))
     derived_col = "derived" if "derived" in conn_cols else "0"
     files = [
         ScanFile(
@@ -328,32 +332,37 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
     )
 
 
-def _relations_failed(con: sqlite3.Connection) -> bool:
+def _relations_failed(con: scan_api.DbConnection) -> bool:
     """Whether the last scan recorded that it could not store its relations
     (``relations_error`` in ``scans.detail_json``): the rows left are an
     older scan's and may predate the field flows beside them."""
     try:
-        row = con.execute(
-            "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
-        ).fetchone()
+        with scan_api.guarded_read(con, "floorplan_scan_detail"):
+            row = con.execute(
+                "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
+            ).fetchone()
         detail = json.loads(row[0]) if row and row[0] else {}
-    except (sqlite3.Error, ValueError):
+    except scan_api.DB_ERRORS:
+        return False
+    except ValueError:
         return False
     return isinstance(detail, dict) and bool(detail.get("relations_error"))
 
 
-def _data_relations(con: sqlite3.Connection) -> list[ScanDataRelation]:
+def _data_relations(con: scan_api.DbConnection) -> list[ScanDataRelation]:
     """``data_relations`` rows (schema 12; ``[]`` when absent, or when the
     last scan failed to store them, so lineage derives from the links)."""
-    if _relations_failed(con):
+    # checked first: on PostgreSQL a failed SELECT ends the read snapshot
+    if _relations_failed(con) or not scan_api.has_table(con, "data_relations"):
         return []
     try:
-        rows = con.execute(
-            "SELECT source_name, source_kind, target_name, target_kind,"
-            " program, program_file_id, job, job_file_id, step, via,"
-            " confidence, detail_json FROM data_relations ORDER BY id"
-        ).fetchall()
-    except sqlite3.Error:
+        with scan_api.guarded_read(con, "floorplan_relations"):
+            rows = con.execute(
+                "SELECT source_name, source_kind, target_name, target_kind,"
+                " program, program_file_id, job, job_file_id, step, via,"
+                " confidence, detail_json FROM data_relations ORDER BY id"
+            ).fetchall()
+    except scan_api.DB_ERRORS:
         return []
     return [
         ScanDataRelation(
@@ -375,7 +384,7 @@ def _data_relations(con: sqlite3.Connection) -> list[ScanDataRelation]:
 
 
 def _findings(
-    con: sqlite3.Connection,
+    con: scan_api.DbConnection,
 ) -> tuple[
     list[tuple[int, str, str, str, str, int | None]] | None,
     list[tuple[int, str, str, int | None, str]],
@@ -385,42 +394,44 @@ def _findings(
     failed and left them empty, which ``file_metrics`` empty beside stored
     files tells)."""
     try:
-        (failed,) = con.execute(
-            "SELECT EXISTS (SELECT 1 FROM files)"
-            " AND NOT EXISTS (SELECT 1 FROM file_metrics)"
-        ).fetchone()
-        if failed:
-            return None, []
-        lint = [
-            (row[0], row[1], row[2], row[3], row[4], row[5])
-            for row in con.execute(
-                "SELECT file_id, rule, severity, message, path, line"
-                " FROM lint_findings ORDER BY id"
-            )
-        ]
-        unused = [
-            (row[0], row[1], row[2], row[3], row[4])
-            for row in con.execute(
-                "SELECT file_id, kind, name, line, reason FROM unused_code ORDER BY id"
-            )
-        ]
-    except sqlite3.Error:
+        with scan_api.guarded_read(con, "floorplan_findings"):
+            (failed,) = con.execute(
+                "SELECT EXISTS (SELECT 1 FROM files)"
+                " AND NOT EXISTS (SELECT 1 FROM file_metrics)"
+            ).fetchone()
+            if failed:
+                return None, []
+            lint = [
+                (row[0], row[1], row[2], row[3], row[4], row[5])
+                for row in con.execute(
+                    "SELECT file_id, rule, severity, message, path, line"
+                    " FROM lint_findings ORDER BY id"
+                )
+            ]
+            unused = [
+                (row[0], row[1], row[2], row[3], row[4])
+                for row in con.execute(
+                    "SELECT file_id, kind, name, line, reason FROM unused_code ORDER BY id"
+                )
+            ]
+    except scan_api.DB_ERRORS:
         return None, []
     return lint, unused
 
 
-def _metrics(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+def _metrics(con: scan_api.DbConnection) -> dict[str, dict[str, Any]]:
     """The scan's stored metrics, per program path ({} when the scan could
     not store them)."""
     try:
-        rows = con.execute(
-            "SELECT o.path, o.risk, o.risk_level, COALESCE(r.reasons_json, '[]'),"
-            " o.blast_programs, o.blast_jobs, o.blast_entry_points,"
-            " o.blast_datasets, o.dead_paragraphs, o.unused_fields, o.tokens,"
-            " o.test_result FROM program_overview o"
-            " LEFT JOIN risk r ON r.file_id = o.file_id"
-        ).fetchall()
-    except sqlite3.Error:
+        with scan_api.guarded_read(con, "floorplan_metrics"):
+            rows = con.execute(
+                "SELECT o.path, o.risk, o.risk_level, COALESCE(r.reasons_json, '[]'),"
+                " o.blast_programs, o.blast_jobs, o.blast_entry_points,"
+                " o.blast_datasets, o.dead_paragraphs, o.unused_fields, o.tokens,"
+                " o.test_result FROM program_overview o"
+                " LEFT JOIN risk r ON r.file_id = o.file_id"
+            ).fetchall()
+    except scan_api.DB_ERRORS:
         return {}
     return {
         row[0]: {
@@ -440,7 +451,7 @@ def _metrics(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     }
 
 
-def _rules(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+def _rules(con: scan_api.DbConnection) -> dict[str, dict[str, Any]]:
     """``business_rules`` and ``program_metrics``, per program path."""
     out: dict[str, dict[str, Any]] = {}
     for path, *m in con.execute(
@@ -480,15 +491,9 @@ def _list(text: str | None) -> list[str]:
     return [str(v) for v in value] if isinstance(value, list) else []
 
 
-def _entry_points(con: sqlite3.Connection) -> list[EntryPoint]:
-    tables = {
-        row[0]
-        for row in con.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
-            " AND name IN ('entry_points', 'flow_nodes')"
-        )
-    }
-    if len(tables) < 2:
+def _entry_points(con: scan_api.DbConnection) -> list[EntryPoint]:
+    tables = scan_api.list_tables(con)
+    if not {"entry_points", "flow_nodes"} <= tables:
         return []
     kinds = ", ".join(f"'{k}'" for k in ENTRY_KINDS)
     entries = {
@@ -525,25 +530,22 @@ def _entry_points(con: sqlite3.Connection) -> list[EntryPoint]:
     return list(entries.values())
 
 
-def map_scan_db(out: Path) -> Path:
+def map_scan_db(out: Path) -> Path | str:
     """The scan database the map in *out* was built from: its own
-    ``.cache/scan.db``, else the checkout's database beside the map folder,
-    ``.lucille/lucille-connections.db`` (``lu floorplan build`` reads that
-    one, up to date, when ``lu scan`` wrote it, instead of keeping a second
-    database)."""
+    ``.cache/scan.db``, else the PostgreSQL database the checkout configures
+    (``LUCILLE_DB_URL`` or ``[scan] db``, which a default ``lu floorplan
+    build`` scans into: :func:`configured_map_db`), else the checkout's
+    database beside the map folder, ``.lucille/lucille-connections.db``
+    (``lu floorplan build`` reads that one, up to date, when ``lu scan``
+    wrote it, instead of keeping a second database)."""
     own = out / ".cache" / "scan.db"
     if own.is_file():
         return own
-    # the map folder's parent as written, links not followed: a linked
-    # .lucille must not pick a database outside the checkout
-    written = Path(os.path.abspath(out)).parent
-    if written.name == workdir.DIR and written.is_symlink():
-        return own
-    # then the map's real place: a link to the map folder (maps/current ->
-    # .lucille/floorplan) still finds the checkout it belongs to
-    beside = out.resolve().parent
-    root = beside.parent if beside.name == workdir.DIR else beside
-    if workdir.path(root).is_symlink():
+    configured = configured_map_db(out)
+    if configured is not None:
+        return configured
+    root = _map_checkout(out)
+    if root is None:
         return own
     # the checkout's database in either layout: a map moved into .lucille/
     # before its root database was, or a map still at the root whose
@@ -553,3 +555,36 @@ def map_scan_db(out: Path) -> Path:
     if checkout.is_file() and not checkout.is_symlink():
         return checkout
     return own
+
+
+def _map_checkout(out: Path) -> Path | None:
+    """The checkout the map folder *out* belongs to, found through a link to
+    the map folder (maps/current -> .lucille/floorplan); None when its
+    ``.lucille`` is a link, which must not pick a database outside it."""
+    # the map folder's parent as written, links not followed
+    written = Path(os.path.abspath(out)).parent
+    if written.name == workdir.DIR and written.is_symlink():
+        return None
+    # then the map's real place
+    beside = out.resolve().parent
+    root = beside.parent if beside.name == workdir.DIR else beside
+    if workdir.path(root).is_symlink():
+        return None
+    return root
+
+
+def configured_map_db(out: Path) -> str | None:
+    """The PostgreSQL database the checkout of the map folder *out*
+    configures: looked up from the folder as written, then from the
+    checkout a link to the map folder leads to (:func:`_map_checkout`)."""
+    beside_map = Path(os.path.abspath(out)).parent
+    written_root = beside_map.parent if beside_map.name == workdir.DIR else beside_map
+    roots = [written_root]
+    resolved = _map_checkout(out)
+    if resolved is not None and resolved != written_root:
+        roots.append(resolved)
+    for root in roots:
+        configured = scan_api.configured_db(root)
+        if configured is not None and scan_api.is_postgres_url(configured):
+            return configured
+    return None

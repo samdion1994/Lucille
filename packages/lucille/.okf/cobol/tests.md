@@ -702,6 +702,8 @@ CodeRabbit round 6 on PR 154 (2026-12-13): `test_check_cli.py` covers a PROGRAM-
 
 - 2026-12-13 (PR 155 review): tests/cobol/unit/test_bug_hunt_1212.py: a PROCEDURE in a PL/I string, phone stand-ins of two widths.
 
+- 2026-12-14 (issue #158): `tests/cobol/unit/test_facts_cache.py` (`test_postgres_url_facts_cache`) covers `is_database` on PostgreSQL URLs, graceful misses without `psycopg`, and put/get round-trips against `file_results`. `tests/cobol/contracts/test_local_imports.py` allows `_facts_cache.py::_connect_db`'s lazy `psycopg` import (the optional extra).
+
 - 2026-12-14 (PR 162 review): tests/cobol/unit/test_pr162_review.py: the scenario value cache equals one fresh factory per boundary (two CALL sites of one callee), and nearest order keeps bundled stand-ins last.
 
 - 2026-12-14 (PR 162 review, round 2): tests/cobol/unit/test_pr162_review.py: a real case-variant member (`cmqmdv.cpy`) beats an exact-name bundled stand-in.
