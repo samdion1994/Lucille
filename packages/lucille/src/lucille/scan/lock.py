@@ -187,13 +187,9 @@ def _untracked(paths: list[str]) -> list[int]:
     return found
 
 
-#: Descriptors tried where ``/dev/fd`` cannot be listed (at most).
-_MAX_DESCRIPTORS = 65536
-
-
 def _open_descriptors() -> list[int]:
-    """This process's descriptors: ``/dev/fd``, else every number up to the
-    descriptor limit (capped at :data:`_MAX_DESCRIPTORS`), which
+    """This process's descriptors: ``/dev/fd``, else every number below the
+    descriptor limit (``open`` never returns one at or above it), which
     :func:`_untracked` then checks one by one."""
     try:
         return [int(name) for name in os.listdir("/dev/fd") if name.isdigit()]
@@ -205,7 +201,7 @@ def _open_descriptors() -> list[int]:
         limit = -1
     if limit <= 0:
         limit = 1024
-    return list(range(min(limit, _MAX_DESCRIPTORS)))
+    return list(range(limit))
 
 
 if hasattr(os, "register_at_fork"):

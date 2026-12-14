@@ -390,7 +390,14 @@ def test_a_child_finds_its_copy_without_dev_fd(
     limit is checked instead."""
     db = tmp_path / "x.db"
     path = str(lock.lock_path(db))
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    opened = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    high = os.sysconf("SC_OPEN_MAX") - 1  # the highest descriptor open() can give
+    try:
+        fd = os.dup2(opened, high)
+    except OSError:
+        fd = opened
+    else:
+        os.close(opened)
     listdir = os.listdir
 
     def no_dev_fd(where: object = ".") -> list[str]:
@@ -476,3 +483,43 @@ def test_stop_all_kills_the_process_tree_on_windows(
     assert seen == [["taskkill", "/F", "/T", "/PID", "4242"]]
     assert not command.killed
     assert err.closed
+
+
+_BUSY_FILL = textwrap.dedent(
+    """
+    import subprocess, sys, time
+    from pathlib import Path
+
+    worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    Path(sys.argv[1]).write_text(str(worker.pid))
+    time.sleep(60)
+    """
+)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows process tree")
+def test_stop_all_kills_a_busy_worker_on_windows(tmp_path: Path) -> None:
+    pid_file = tmp_path / "worker.pid"
+    err = (tmp_path / "err").open("w+b")
+    command = subprocess.Popen([sys.executable, "-c", _BUSY_FILL, str(pid_file)])
+    deadline = time.monotonic() + 30
+    while not pid_file.exists() or not pid_file.read_text():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    worker = int(pid_file.read_text())
+    results._stop_all([(["x"], command, err)])
+    assert command.poll() is not None
+    deadline = time.monotonic() + 10
+    while _windows_alive(worker):
+        assert time.monotonic() < deadline, "the fill worker survived"
+        time.sleep(0.1)
+
+
+def _windows_alive(pid: int) -> bool:
+    listed = subprocess.run(
+        ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return str(pid) in listed.stdout
