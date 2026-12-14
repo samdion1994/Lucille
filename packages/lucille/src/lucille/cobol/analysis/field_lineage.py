@@ -107,6 +107,7 @@ from ._files import (
 from ._names import callee_names, split_qualified_name
 from ._sql_flow import analyze_sql
 from .caveats import caveats_text, input_caveats, merge_caveats
+from .context import ProgramContext
 from .program_signature import ProgramSignatureExtractor
 from .unused_variables import inherited_data_records
 from .value_tracker import DynamicCallAnalyzer
@@ -789,19 +790,42 @@ class FieldFlowAnalyzer:
 
     # -- entry point -------------------------------------------------------
 
-    def analyze(self, ast: CobolProgram) -> FieldFlowReport:
+    def _prepare(self, ast: CobolProgram, context: ProgramContext | None) -> list[str]:
+        """Declarations and dynamic CALL targets for *ast*; the names used
+        but not declared.
+
+        xref's own pass decides what is *undeclared* (reserved words,
+        special registers, intrinsic functions and level-88 / index names
+        are not), so the caveat lists only real gaps. The value tracker
+        fills CallStatement.possible_values: which programs a dynamic CALL
+        can reach, from the MOVEs and VALUE clauses of its identifier. A
+        unit with nested programs runs it afresh: another unit's run may
+        have filled the calls they share with that unit's own values.
+        """
+        if context is None:
+            undefined = self._xref.analyze(ast).undefined
+        else:
+            undefined = context.xref.undefined
+            # what the operand lookups read: the declarations alone
+            self._xref._collect_definitions(ast)
+        if context is not None and context.standalone:
+            _ = context.dynamic_calls
+        else:
+            DynamicCallAnalyzer().analyze(ast)
+        return undefined
+
+    def analyze(self, ast: CobolProgram | ProgramContext) -> FieldFlowReport:
+        """The field flows of *ast* (one program unit), or of a
+        :class:`~.context.ProgramContext`'s unit, whose cross-reference,
+        value tracker run and layout index are then shared, not rebuilt."""
+        context = ast if isinstance(ast, ProgramContext) else None
+        ast = ast.ast if isinstance(ast, ProgramContext) else ast
         self._reset()
         self._program_id = (ast.program_name or "").upper()
-        # xref's own pass decides what is *undeclared* (reserved words,
-        # special registers, intrinsic functions and level-88 / index names
-        # are not), so the caveat below lists only real gaps.
-        undefined = self._xref.analyze(ast).undefined
-        # Fills CallStatement.possible_values: which programs a dynamic CALL
-        # can reach, from the MOVEs and VALUE clauses of its identifier.
-        DynamicCallAnalyzer().analyze(ast)
+        undefined = self._prepare(ast, context)
         self._index_items(ast)
         self._index_renames(ast)
-        self._index_files(ast)
+        self._index_files(ast, context)
         self._index_reports(ast)
         inner = _contained_node_ids(ast)
         statements = [
@@ -817,7 +841,7 @@ class FieldFlowAnalyzer:
             ):
                 self._visit_sql(stmt, _Context(None, False, stmt.location))
         self._redefines_edges()
-        self._linkage_edges(ast)
+        self._linkage_edges(ast, context)
         visited: set[int] = set()
         proc = ast.procedure_division
         if proc is not None:
@@ -1331,7 +1355,9 @@ class FieldFlowAnalyzer:
 
     # -- files -------------------------------------------------------------
 
-    def _index_files(self, ast: CobolProgram) -> None:
+    def _index_files(
+        self, ast: CobolProgram, context: ProgramContext | None = None
+    ) -> None:
         inner = _contained_node_ids(ast)
         for group in same_record_area_groups(ast):
             for member in group:
@@ -1352,7 +1378,9 @@ class FieldFlowAnalyzer:
                     keys.append(alternate["key"])
             self._record_keys[file_name] = [str(k) for k in keys]
         try:
-            index = ProgramLayoutIndex.build(ast)
+            index = (
+                context.layout if context is not None else ProgramLayoutIndex.build(ast)
+            )
         except Exception as exc:  # pragma: no cover - defensive
             self._caveat(f"file/record index could not be built: {exc}")
             return
@@ -1729,9 +1757,13 @@ class FieldFlowAnalyzer:
                     self._edge(na, nb, "redefines", _NO_CONTEXT, "REDEFINES", exact)
                     self._edge(nb, na, "redefines", _NO_CONTEXT, "REDEFINES", exact)
 
-    def _linkage_edges(self, ast: CobolProgram) -> None:
+    def _linkage_edges(
+        self, ast: CobolProgram, context: ProgramContext | None = None
+    ) -> None:
 
-        signature = ProgramSignatureExtractor().analyze(ast)
+        signature = ProgramSignatureExtractor().analyze(
+            context if context is not None else ast
+        )
         for entry in signature.entry_points:
             name = (entry.name or self._program_id).upper().strip("'\"")
             # The USING line itself, so a linkage step cites it, not line 1.

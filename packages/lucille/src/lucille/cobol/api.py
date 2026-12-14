@@ -18,7 +18,10 @@ if TYPE_CHECKING:
     # Imported lazily (``__getattr__`` below): importing this module must stay
     # cheap, because lucille mock's hook paths need only a preprocess or layout
     # name and the analyzers, generators and JCL parser cost ~0.1 s more.
+    from ._facts_cache import FILL_ENV as SCAN_FILL_ENV
     from ._facts_cache import RESULTS_TABLE
+    from ._facts_cache import batched_writes as batched_cache_writes
+    from ._facts_cache import reusing_connections as reusing_cache_connections
     from ._facts_cache import stamp as facts_stamp
     from ._facts_cache import stamp_holds as facts_stamp_holds
     from ._source_text.columns import (
@@ -394,6 +397,9 @@ _LAZY: dict[str, str] = {
     "repro_commands": ".analysis.lineage_jcl:_repro_commands",
     "source_column_offsets": ".analysis.lint",
     "RESULTS_TABLE": "._facts_cache",
+    "SCAN_FILL_ENV": "._facts_cache:FILL_ENV",
+    "reusing_cache_connections": "._facts_cache:reusing_connections",
+    "batched_cache_writes": "._facts_cache:batched_writes",
     "facts_stamp": "._facts_cache:stamp",
     "facts_stamp_holds": "._facts_cache:stamp_holds",
     "stamp_body_origins": ".portfolio:_stamp_body_origins",
@@ -612,6 +618,9 @@ __all__ = [
     "repro_commands",
     "source_column_offsets",
     "RESULTS_TABLE",
+    "SCAN_FILL_ENV",
+    "reusing_cache_connections",
+    "batched_cache_writes",
     "stamp_body_origins",
     "stamp_report_origins",
     "using_site_abend_programs",

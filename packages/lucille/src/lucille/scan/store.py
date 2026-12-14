@@ -407,17 +407,30 @@ def _write_sqlite(
     try:
         con = sqlite3.connect(tmp)
         try:
+            # A temporary file, renamed into place only once complete and
+            # synced: an interrupted write leaves the old database, so the
+            # new one needs no journal on disk and no sync per transaction.
+            con.execute("PRAGMA journal_mode = MEMORY")
+            con.execute("PRAGMA synchronous = OFF")
             counts = _fill(con, run, files, history, copy_members)
             results.carry(con, db_path)
+            results.create_deferred_indexes(con)
             _add_relations(con, counts)
             con.commit()
         finally:
             con.close()
+        _sync(tmp)
         os.replace(tmp, db_path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
     return counts
+
+
+def _sync(path: Path) -> None:
+    """Flush *path* to disk, so the file renamed into place is complete."""
+    with open(path, "rb+") as handle:
+        os.fsync(handle.fileno())
 
 
 def _drop_lucille_objects(con: DbConnection, schema: str) -> None:
@@ -507,6 +520,7 @@ def _write_postgres(
             counts = _fill(con, run, files, history, copy_members, commit=False)
             if has_table(con, "files", schema=target_schema):
                 results.carry_postgres(con, target_schema)
+            results.create_deferred_indexes(con)
             _add_relations(con, counts)
             _swap_staging_to_target(con, stage_schema, target_schema)
         else:
@@ -516,6 +530,7 @@ def _write_postgres(
             counts = _fill(con, run, files, history, copy_members, commit=False)
             if had_prev:
                 results.carry_postgres(con, "pg_temp", table_prefix=prefix)
+            results.create_deferred_indexes(con)
             _add_relations(con, counts)
         con.commit()
     except BaseException:
@@ -547,7 +562,8 @@ def _fill(
     commit: bool = True,
 ) -> dict[str, Any]:
     exec_script(con, SCHEMA)
-    exec_script(con, results.SCHEMA)
+    # the results tables' big indexes come once their rows are carried over
+    exec_script(con, results.SCHEMA_FIRST)
     set_schema_version(con, SCHEMA_VERSION)
     con.executemany(
         "INSERT INTO scans (repo_root, mode, started_at, finished_at,"

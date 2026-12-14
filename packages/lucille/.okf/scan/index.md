@@ -569,6 +569,39 @@ instead of 108 (an empty per-user store both times). What is left is the
 facts pass itself and `reach --all-paths`, which still works out field
 flows the facts pass also has.
 
+Speed on 5,000 programs (2026-12-14, the h5000 haystack, 4 cores): a clean
+scan went from 868 s to about 500 s with the database unchanged, row for
+row. What did it, and what must stay true:
+
+* `reach` runs in the fill with `--store-only` (hidden): it stores each
+  program's lineage report (`portfolio.store_reports`, only the files
+  `FactsCache.holds` has no current row for) and builds no lineage graph
+  and no answer, which the fill threw away.
+* `change-scope` writes each file's scope rows and call-graph part while
+  its workers still run (`scope_store._Streamed`, a writer thread fed by
+  `FactsStore.on_computed`), not all at the end; only facts the listener
+  missed are written afterwards.
+* One `ProgramContext` per program unit feeds field lineage, lint's unused
+  check and the layout index (`ProgramContext.layout`), so the value
+  tracker, cross-reference and layout run once, not three times.
+* SQLite: `FactsCache` keeps one read and one write connection per
+  database per thread inside `reusing_connections()` (the `lu cobol` entry
+  point holds it), reopens a database whose inode changed, and commits
+  every 256 rows inside `batched_writes()`. Not on Windows (a held
+  connection would stop `os.replace` of the database) unless
+  `LUCILLE_SCAN_FILL=1`, which the fill sets for its children, whose
+  database is not replaced while they run. Writes use `synchronous =
+  NORMAL`; `write_database` builds the temporary database with
+  `journal_mode = MEMORY`, `synchronous = OFF`, creates the results
+  indexes after the rows are carried (`results.DEFERRED_INDEXES`) and
+  fsyncs it before the replace. `write_tables` drops the `data_items` and
+  `field_flows` indexes for a bulk insert (over 50 files) and always builds
+  them again. WAL was left out: a stale `-wal` beside a replaced database
+  is a corruption risk.
+* `core.ast.ASTNode` is no longer an `ABC`: `isinstance` on AST nodes cost
+  about a tenth of the analysis time. A class whose `to_dict` is still
+  abstract refuses to be built (`TypeError`), as before.
+
 Not stored yet: the JCL index (parsed again by the first JCL question of a
 user, 1 s on 380 jobs) and `reach` without `--all-paths`: the
 `lucille.workspace` tools keep those in their own per-user store.
@@ -945,4 +978,5 @@ SQLite (`sqlite3`, zero core dependencies) remains the default scan database. Po
 * **CodeRabbit on PR 182**: `lu metrics` (and `lu testdata`, `lu docs` through `open_metrics_database`) read inside one `read_snapshot` (exported by `lucille.scan.api`), so a PostgreSQL scan landing between two SELECTs cannot pair one file's id with another's metrics; `relations._record_outcome` runs in `SAVEPOINT relation_outcome` and rolls back to it when the update fails (a failed statement aborts a PostgreSQL transaction); the fill's commands get a PostgreSQL URL without its password and the password as `PGPASSWORD` (`results._commands`, `fill`), never on a command line; a fill that fails records `results_error` in the last `scans.detail_json` (`results._mark_incomplete`, `RESULTS_ERROR`, `results_failed`), which `map_cli._up_to_date` and, for a PostgreSQL database `_scan_first` keeps, `map_cli._incomplete` treat as a reason to scan again. `_write_relations` creates `data_relations` inside `SAVEPOINT relation_schema` on PostgreSQL, so a failed CREATE leaves the scan's rows committable. The fake psycopg (`tests/scan/test_postgres.py`) refuses `PRAGMA` and `sqlite_master`, as a real server does, and its swap checks that every staged table and view was moved out of the staging schema. Pinned by `tests/scan/test_postgres_review182.py`.
 * **Scan lock (merge of PR 179)**: `runner.scan_repository` takes `lucille.scan.lock.held` only for a database file; a PostgreSQL URL needs no lock file, since its write is one transaction that replaces the tables whole (two concurrent PostgreSQL scans are not serialised: the later commit wins).
 * **Dataflow relations on PostgreSQL (merge of PR 165 into PR 166)**: `relations.py` takes any `DbConnection`: `table_columns` / `has_table` replace `PRAGMA table_info` and `sqlite_master`, `exec_script` creates `data_relations` (`id` becomes an identity column), errors are `DB_ERRORS`, and `rewrite_relations` / `results.write_tables` open the database through `scan.db.connect` and take SQLite's write lock (`BEGIN IMMEDIATE`, `_begin_write`) only on SQLite. Both `_write_sqlite` and `_write_postgres` derive the relations after the carried field flows (`store._add_relations`; in the staging schema before the swap, or in the in-schema fallback), and `data_relations` is among `_LUCILLE_TABLES`. Pinned by `tests/scan/test_postgres_relations.py` (both write modes: stored rows, `query_lineage`, an incremental rescan that replaces them, and `rewrite_relations` on a URL; the floorplan side is `tests/workspace/floorplan/test_scan_data_postgres.py`, kept out of the scan tests by `tests/test_public_imports.py`).
+* **Faster scans (merge of PR 181)**: `_fill` creates the results tables with `results.SCHEMA_FIRST` on both backends, and `results.create_deferred_indexes` builds the rest after the carry-over (in the staging schema before the swap, or in the in-schema fallback; it commits only on SQLite, leaving PostgreSQL's one transaction to `_write_postgres`). `write_tables` sets `PRAGMA synchronous` and `BEGIN IMMEDIATE` only on SQLite; its bulk path (`_insert_table_rows_indexed`) drops and rebuilds the `data_items` / `field_flows` indexes inside the transaction on either backend, rebuilding them after a failure only on SQLite (a failed PostgreSQL transaction takes no more statements and its rollback restores them), and `_insert_table_rows` orders by `_results_order_col`. The fill's commands get `SCAN_FILL_ENV` plus `PGPASSWORD` for a PostgreSQL URL. Pinned by `tests/scan/test_postgres_merge181.py`.
 * **Dialect parity**: schema version lives in `schema_meta` (`user_version`) on PostgreSQL; `data_items` quotes `"offset"`; `reachability.reached_file_ids` uses a pure read-only `WITH RECURSIVE ... AS MATERIALIZED` CTE (`_reached_file_ids_postgres`) on PostgreSQL; `file_results` adds an identity `seq` column on PostgreSQL for recency ordering. Pinned by `tests/core/test_db.py` and `tests/scan/test_postgres.py` (offline SQLite-backed parity for both write modes plus optional live test gated on `LUCILLE_TEST_PG_URL`).

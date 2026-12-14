@@ -39,7 +39,7 @@ import zlib
 from pathlib import Path
 from typing import IO, Any
 
-from lucille.cobol.api import RESULTS_TABLE
+from lucille.cobol.api import RESULTS_TABLE, SCAN_FILL_ENV
 from lucille.core import interrupt
 from lucille.core.db import (
     DB_ERRORS,
@@ -191,6 +191,50 @@ CREATE INDEX ix_field_flows_target ON field_flows(target_field);
 CREATE INDEX ix_field_flows_file ON field_flows(file_id);
 """
 )
+
+
+def _statements(script: str) -> list[str]:
+    return [part.strip() for part in script.split(";") if part.strip()]
+
+
+#: The results tables' indexes a fresh database builds only once the rows
+#: carried over from the previous one are in (an index built over the rows
+#: in one go is several times faster than one kept up row by row). The
+#: index of ``file_results`` is not among them: the carry-over looks rows up
+#: through it.
+DEFERRED_INDEXES = tuple(
+    part
+    for part in _statements(SCHEMA)
+    if part.upper().startswith("CREATE INDEX") and "ix_file_results_path" not in part
+)
+
+#: :data:`SCHEMA` without :data:`DEFERRED_INDEXES`.
+SCHEMA_FIRST = ";\n".join(
+    part for part in _statements(SCHEMA) if part not in DEFERRED_INDEXES
+)
+
+
+def create_deferred_indexes(con: DbConnection) -> None:
+    """Build :data:`DEFERRED_INDEXES` (a database written with
+    :data:`SCHEMA_FIRST`, once its carried rows are in). On PostgreSQL the
+    scan's one transaction stays open: the caller commits."""
+    for statement in DEFERRED_INDEXES:
+        con.execute(statement)
+    if not is_postgres(con):
+        con.commit()
+
+
+#: The indexes :func:`write_tables` drops while it inserts, and builds again.
+_TABLE_INDEXES = tuple(
+    part
+    for part in DEFERRED_INDEXES
+    if " ON data_items(" in part or " ON field_flows(" in part
+)
+
+
+def _index_name(statement: str) -> str:
+    return statement.split()[2]
+
 
 _ITEM_COLUMNS = (
     'program, qualified_name, name, level, is_group, record, "offset", length, usage,'
@@ -594,12 +638,12 @@ def write_tables(
     con = scan_db.connect(db, timeout=30.0)
     try:
         if not is_postgres(con):
+            # The tables are rebuilt from the stored results if lost.
+            con.execute("PRAGMA synchronous = NORMAL")
             con.execute("BEGIN IMMEDIATE")
         if run_id is not None and not relations.scanned_by(con, run_id):
             con.rollback()
             return {"superseded": True}
-        order_col = _results_order_col(con)
-        added = 0
         done = {
             row[0] for row in con.execute("SELECT DISTINCT file_id FROM data_items")
         }
@@ -609,30 +653,8 @@ def write_tables(
         programs = con.execute(
             "SELECT id, path FROM files WHERE language = 'cobol'"
         ).fetchall()
-        for file_id, rel in programs:
-            if file_id in done:
-                continue
-            row = con.execute(
-                "SELECT stamps, facts FROM file_results WHERE path = ? AND namespace = 'scan'"
-                f" ORDER BY {order_col} DESC LIMIT 1",  # noqa: S608
-                (str(root / rel),),
-            ).fetchone()
-            if row is None or not _stamps_current(row[0], root):
-                continue
-            for report in _lineage_reports(_stored(row[1])):
-                items = _item_rows(file_id, report)
-                flows = _flow_rows(file_id, report, rel)
-                con.executemany(
-                    f"INSERT INTO data_items (file_id, {_ITEM_COLUMNS})"  # noqa: S608
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    items,
-                )
-                con.executemany(
-                    f"INSERT INTO field_flows (file_id, {_FLOW_COLUMNS})"  # noqa: S608
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    flows,
-                )
-                added += len(flows)
+        todo = [(file_id, rel) for file_id, rel in programs if file_id not in done]
+        added = _insert_table_rows_indexed(con, todo, root)
         counts: dict[str, Any] = {
             table: con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]  # noqa: S608
             for table in ("data_items", "field_flows")
@@ -645,6 +667,68 @@ def write_tables(
     finally:
         con.close()
     return counts
+
+
+#: Above this many programs to add, :func:`write_tables` rebuilds the two
+#: tables' indexes instead of keeping them up.
+_BULK_FILES = 50
+
+
+def _insert_table_rows_indexed(
+    con: DbConnection, todo: list[tuple[int, str]], root: Path
+) -> int:
+    """:func:`_insert_table_rows`; many rows go in at once, so the indexes
+    are built again after them rather than kept up row by row."""
+    if len(todo) > _BULK_FILES:
+        for statement in _TABLE_INDEXES:
+            con.execute(f"DROP INDEX IF EXISTS {_index_name(statement)}")
+    try:
+        added = _insert_table_rows(con, todo, root)
+    except BaseException:
+        # PostgreSQL's failed transaction takes no more statements, and its
+        # rollback restores the dropped indexes anyway
+        if not is_postgres(con):
+            _build_table_indexes(con)
+        raise
+    _build_table_indexes(con)
+    return added
+
+
+def _build_table_indexes(con: DbConnection) -> None:
+    # also when an earlier write was stopped before it built them
+    for statement in _TABLE_INDEXES:
+        con.execute(statement.replace("INDEX", "INDEX IF NOT EXISTS", 1))
+
+
+def _insert_table_rows(
+    con: DbConnection, todo: list[tuple[int, str]], root: Path
+) -> int:
+    """The ``data_items`` and ``field_flows`` rows of each (file id, path)
+    of *todo* that has a current stored result; the field flows added."""
+    order_col = _results_order_col(con)
+    added = 0
+    for file_id, rel in todo:
+        rows = con.execute(
+            "SELECT stamps, facts FROM file_results WHERE path = ? AND namespace = 'scan'"
+            f" ORDER BY {order_col} DESC LIMIT 1",  # noqa: S608
+            (str(root / rel),),
+        ).fetchall()
+        if not rows or not _stamps_current(rows[0][0], root):
+            continue
+        for report in _lineage_reports(_stored(rows[0][1])):
+            con.executemany(
+                f"INSERT INTO data_items (file_id, {_ITEM_COLUMNS})"  # noqa: S608
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                _item_rows(file_id, report),
+            )
+            flows = _flow_rows(file_id, report, rel)
+            con.executemany(
+                f"INSERT INTO field_flows (file_id, {_FLOW_COLUMNS})"  # noqa: S608
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                flows,
+            )
+            added += len(flows)
+    return added
 
 
 def _copybook_args(db: Path | str, root: Path) -> list[str]:
@@ -721,7 +805,7 @@ def _commands(
     cache = ["--cache-dir", cache_target, *(copybooks or [])]
     return (
         [
-            [*cobol, "reach", "--all-paths", FILL_FIELD, ".", *cache],
+            [*cobol, "reach", "--all-paths", FILL_FIELD, ".", "--store-only", *cache],
             [*cobol, "change-scope", FILL_FIELD, "--root", ".", *cache],
         ],
         [[*cobol, "copybook-impact", FILL_FIELD, ".", *cache]],
@@ -920,11 +1004,14 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
     # folder's namesake. A configured copybook_path keeps its own order: a
     # folder found besides it must not change which member supplies fields.
     nearest = copybooks and not _configured_folders(root)
-    extra: dict[str, str] = {"LUCILLE_COPYBOOK_ORDER": "nearest"} if nearest else {}
+    # The commands may keep the database open while they run: this scan
+    # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
+    env = {**os.environ, SCAN_FILL_ENV: "1"}
+    if nearest:
+        env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
     password = split_db_password(str(db))[1] if is_postgres_url(db) else None
     if password is not None:
-        extra["PGPASSWORD"] = password
-    env = {**os.environ, **extra} if extra else None
+        env["PGPASSWORD"] = password
     run = _Fill(root, env)
     try:
         started = run.start(first)

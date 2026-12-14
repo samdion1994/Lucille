@@ -149,15 +149,18 @@ def main(
         from .commands.deps import run_deps
 
         return _exit_code(lambda: run_deps(rest, verb_prog))
+    from .._facts_cache import reusing_connections
     from .parse import _build_parser, _slots, run
 
     slots = _slots(commands)
     command = verbs.command_argv(verb, rest, partial(_build_parser, commands=slots))
-    return _exit_code(
-        lambda: run(
-            command,
-            {command[0]: verb_prog},
-            slots,
-            stored_graph_parts=stored_graph_parts,
+    # one command's reads and writes of a database cache share a connection
+    with reusing_connections():
+        return _exit_code(
+            lambda: run(
+                command,
+                {command[0]: verb_prog},
+                slots,
+                stored_graph_parts=stored_graph_parts,
+            )
         )
-    )
