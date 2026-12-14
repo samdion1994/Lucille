@@ -354,6 +354,62 @@ def stamp_fixture_origins(
                 fixture.origin = source_map.get(line)
 
 
+class _CachedValueFactory:
+    """Replays ``ValueFactory.value_for`` across the scenarios of one bundle
+    for a single ``(bundle_seed, category, key)`` stream, instead of
+    re-seeding a fresh factory (one ``random.Random`` per field) for every
+    boundary of every scenario.
+
+    The uncached path gives each boundary a fresh factory, and a field's
+    value then depends only on the calls made for that field's stream
+    (``(qualified_name, subscripts)``) before it in that boundary: the
+    spec asked for and the row. So each boundary is a *session*
+    (:meth:`start_session`), and the n-th call for a stream in a session
+    returns the n-th value recorded for it when the n calls up to it match
+    the recorded ones. A call that differs (two CALL sites of one callee
+    whose specs for the same field carry different VALUEs, one field asked
+    twice) is answered by a fresh factory replayed to that point -- the
+    value the uncached path gives -- which then serves that stream."""
+
+    __slots__ = ("_seed", "_options", "_shared", "_own", "_calls", "_session")
+
+    def __init__(self, seed: int, options: DataGeneratorOptions) -> None:
+        self._seed = seed
+        self._options = options
+        self._shared = self._fresh()
+        #: Streams whose recorded calls were rewritten: their own factory.
+        self._own: dict[tuple[str, tuple[int, ...]], ValueFactory] = {}
+        self._calls: dict[
+            tuple[str, tuple[int, ...]], list[tuple[FieldSpec, int, str]]
+        ] = {}
+        self._session: dict[tuple[str, tuple[int, ...]], int] = {}
+
+    def _fresh(self) -> ValueFactory:
+        return ValueFactory(random.Random(self._seed), self._options)
+
+    def start_session(self) -> None:
+        """A new boundary: the next call for each stream is its first."""
+        self._session = {}
+
+    def value_for(self, spec: FieldSpec, row: int) -> str:
+        key = (spec.qualified_name, tuple(spec.subscripts))
+        nth = self._session.get(key, 0)
+        self._session[key] = nth + 1
+        calls = self._calls.setdefault(key, [])
+        if nth < len(calls):
+            recorded_spec, recorded_row, value = calls[nth]
+            if recorded_row == row and (recorded_spec is spec or recorded_spec == spec):
+                return value
+            del calls[nth:]
+            factory = self._fresh()
+            for earlier_spec, earlier_row, _ in calls:
+                factory.value_for(earlier_spec, earlier_row)
+            self._own[key] = factory
+        value = self._own.get(key, self._shared).value_for(spec, row)
+        calls.append((spec, row, value))
+        return value
+
+
 class ProgramFixtureGenerator:
     """Generates a :class:`FixtureBundle` for one program.
 
@@ -385,6 +441,25 @@ class ProgramFixtureGenerator:
         )
         self.entry_parameters = entry_parameters
         self._field_cache: dict[tuple[int, str], list[FieldSpec]] | None = None
+        self._factory_cache: dict[tuple[int, str, str], _CachedValueFactory] | None = (
+            None
+        )
+
+    def _factory_for(
+        self, bundle_seed: int, category: str, key: str
+    ) -> ValueFactory | _CachedValueFactory:
+        if self._factory_cache is not None and not self.options.unique_fields:
+            cache_key = (bundle_seed, category, key)
+            cached = self._factory_cache.get(cache_key)
+            if cached is None:
+                cached = _CachedValueFactory(
+                    _sub_seed(bundle_seed, category, key), self.options
+                )
+                self._factory_cache[cache_key] = cached
+            cached.start_session()
+            return cached
+        rng = random.Random(_sub_seed(bundle_seed, category, key))
+        return ValueFactory(rng, self.options)
 
     def generate(
         self,
@@ -518,8 +593,11 @@ class ProgramFixtureGenerator:
 
         bundle_seed = seed if seed is not None else random.randrange(2**31)
         own_cache = self._field_cache is None
+        own_factory_cache = self._factory_cache is None
         if own_cache:
             self._field_cache = {}
+        if own_factory_cache:
+            self._factory_cache = {}
         try:
             return self._generate_with_scenarios_body(
                 ctx, ast, index, report, mode=mode, bundle_seed=bundle_seed
@@ -527,6 +605,8 @@ class ProgramFixtureGenerator:
         finally:
             if own_cache:
                 self._field_cache = None
+            if own_factory_cache:
+                self._factory_cache = None
 
     def _generate_with_scenarios_body(
         self,
@@ -747,8 +827,7 @@ class ProgramFixtureGenerator:
         override: PlannedScenario | None = None,
     ) -> tuple[BoundaryFixture | None, list[Expectation], list[str]]:
         ref = boundary.ref
-        rng = random.Random(_sub_seed(bundle_seed, ref.category, ref.key))
-        factory = ValueFactory(rng, self.options)
+        factory = self._factory_for(bundle_seed, ref.category, ref.key)
         unresolved = list(boundary.unresolved)
 
         if ref.category in ("CALL", "DYNCALL"):
@@ -880,7 +959,7 @@ class ProgramFixtureGenerator:
     @staticmethod
     def _value_for(
         spec: FieldSpec,
-        factory: ValueFactory,
+        factory: ValueFactory | _CachedValueFactory,
         row: int,
         override: PlannedScenario | None,
         *,
@@ -911,7 +990,7 @@ class ProgramFixtureGenerator:
     @staticmethod
     def _pinned_or_generated(
         spec: FieldSpec,
-        factory: ValueFactory,
+        factory: ValueFactory | _CachedValueFactory,
         row: int,
         override: PlannedScenario | None,
         default: str | None,
@@ -945,7 +1024,7 @@ class ProgramFixtureGenerator:
         self,
         boundary: Boundary,
         index: ProgramLayoutIndex,
-        factory: ValueFactory,
+        factory: ValueFactory | _CachedValueFactory,
         layouts: dict[str, list[FieldSpec]],
         *,
         override: PlannedScenario | None = None,
@@ -1445,8 +1524,7 @@ class ProgramFixtureGenerator:
             line=procedure.location.line if procedure is not None else None,
         )
         if columns:
-            rng = random.Random(_sub_seed(bundle_seed, "ENTRY", program))
-            factory = ValueFactory(rng, self.options)
+            factory = self._factory_for(bundle_seed, "ENTRY", program)
             row = {
                 spec.column: self._value_for(spec, factory, 0, override)
                 for spec in columns

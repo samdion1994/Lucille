@@ -454,7 +454,7 @@ def test_sql_host_variables_ignores_colons_inside_quoted_literals() -> None:
         (
             ["       PROGRAM-ID. MYPROG", "           IS INITIAL."],
             "       PROGRAM-ID. MYPROG",
-            "           IS INITIAL.",
+            "           IS RECURSIVE.",
         ),
     ],
 )
@@ -1042,24 +1042,44 @@ def test_line_framed_outrec_fits_to_out_length_and_preserves_absent_out_length()
 
 
 @pytest.mark.parametrize(
-    "lines",
+    ("lines", "expected"),
     [
-        ["       PROGRAM-ID.", "           MYPROG", "           IS INITIAL."],
-        ["       PROGRAM-ID.", "           MYPROG", "           IS RECURSIVE."],
-        [
-            "       PROGRAM-ID.",
-            "           MYPROG",
-            "           IS",
-            "           INITIAL PROGRAM.",
-        ],
-        ["       PROGRAM-ID. MYPROG", "           IS", "           INITIAL."],
-        ["       PROGRAM-ID. MYPROG", "           IS", "           RECURSIVE."],
+        (
+            ["       PROGRAM-ID.", "           MYPROG", "           IS INITIAL."],
+            ["       PROGRAM-ID.", "           MYPROG", "           IS RECURSIVE."],
+        ),
+        (
+            ["       PROGRAM-ID.", "           MYPROG", "           IS RECURSIVE."],
+            ["       PROGRAM-ID.", "           MYPROG", "           IS RECURSIVE."],
+        ),
+        (
+            [
+                "       PROGRAM-ID.",
+                "           MYPROG",
+                "           IS",
+                "           INITIAL PROGRAM.",
+            ],
+            [
+                "       PROGRAM-ID.",
+                "           MYPROG",
+                "           IS",
+                "           RECURSIVE PROGRAM.",
+            ],
+        ),
+        (
+            ["       PROGRAM-ID. MYPROG", "           IS", "           INITIAL."],
+            ["       PROGRAM-ID. MYPROG", "           IS", "           RECURSIVE."],
+        ),
+        (
+            ["       PROGRAM-ID. MYPROG", "           IS", "           RECURSIVE."],
+            ["       PROGRAM-ID. MYPROG", "           IS", "           RECURSIVE."],
+        ),
     ],
 )
-def test_mark_recursive_leaves_split_initial_or_recursive_declarations_unchanged(
-    lines: list[str],
+def test_mark_recursive_rewrites_split_initial_and_keeps_recursive_unchanged(
+    lines: list[str], expected: list[str]
 ) -> None:
-    assert mark_recursive(lines) == lines
+    assert mark_recursive(lines) == expected
 
 
 def test_mark_recursive_stops_scanning_at_next_header() -> None:

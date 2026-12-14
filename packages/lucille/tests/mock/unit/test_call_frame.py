@@ -74,9 +74,33 @@ def test_mark_recursive_marks_the_first_program_id_once():
     assert mark_recursive(marked) == marked
 
 
-def test_mark_recursive_leaves_an_initial_program_alone():
+def test_mark_recursive_rewrites_initial_to_recursive():
     lines = ["       PROGRAM-ID. DEEP IS INITIAL."]
-    assert mark_recursive(lines) == lines
+    assert mark_recursive(lines) == ["       PROGRAM-ID. DEEP IS RECURSIVE."]
+
+
+def test_comment_out_redundant_periods_neutralizes_stray_period_in_procedure():
+    from lucille.mock.splicer.insertion import comment_out_redundant_periods
+
+    lines = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. MQPROG.",
+        "       PROCEDURE DIVISION.",
+        "       1000-CONTROL.",
+        "           PERFORM 8000-TERMINATION.",
+        "",
+        "           .",
+        "       2300-OPEN.",
+        "           MOVE 1 TO WS-A",
+        "           .",
+        "           END-EVALUATE.",
+        "           .",
+    ]
+    out = comment_out_redundant_periods(lines)
+    assert len(out) == len(lines)
+    assert out[6] == "      *> redundant ."
+    assert out[9] == "           ."  # terminates MOVE 1 TO WS-A -- NOT redundant
+    assert out[11] == "      *> redundant ."
 
 
 def test_a_custom_currency_picture_resets_as_numeric_edited():

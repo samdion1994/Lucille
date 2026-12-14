@@ -75,7 +75,13 @@ from lucille.workspace.floorplan.query import (
     QueryError,
     ask_instructions,
     flow_instructions,
-    load_graph,
+    graph_from_bytes,
+)
+from lucille.workspace.floorplan.refresh import (
+    CLOSE_WAIT,
+    DEFAULT_DEBOUNCE,
+    MAX_HISTORY,
+    RefreshManager,
 )
 from lucille.workspace.floorplan.scan_data import map_scan_db
 from lucille.workspace.floorplan.scan_facts import (
@@ -104,6 +110,8 @@ _LIMITS = {
     "/api/mockdata": 5_000,
     "/api/mock/dependencies": 5_000,
     "/api/mock/generate": 20_000,
+    "/api/refresh": 1_000,
+    "/api/refresh/auto": 1_000,
     # a dismissal carries its issue's whole file_counts map (up to 20,000
     # files, `_clean_file_counts`): about 135 KB for 2,000 files
     "/api/dismissed": 4_000_000,
@@ -164,6 +172,9 @@ class MapServer:
         db: Path | str | None = None,
         cache: bool = True,
         given: dict[str, str | None] | None = None,
+        auto_refresh: bool = False,
+        refresh_debounce: float = DEFAULT_DEBOUNCE,
+        watcher_backend: str | None = None,
     ) -> None:
         self.repo, self.out = repo, out
         self.engine, self.model = engine, model
@@ -212,7 +223,18 @@ class MapServer:
         #: Member paths and ``TRAN <id>`` -> map ids, for the scan facts.
         self.ids: dict[str, str] = {}
         self.mtime = 0.0
+        self.refresher = RefreshManager(
+            repo,
+            out,
+            explicit_db=db,
+            on_rebuilt=self._on_refreshed,
+            on_status_change=self._on_refresh_status,
+            debounce=refresh_debounce,
+            watcher_backend=watcher_backend,
+        )
         self.load()
+        if auto_refresh:
+            self.refresher.set_auto_refresh(True)
 
     def _cli(self, name: str) -> list[str] | None:
         """The command for engine *name*: the one given at startup, else
@@ -271,7 +293,9 @@ class MapServer:
                 "code": "bad_engine",
                 "error": f"Unknown engine: {engine}",
             }
-        with self.render_lock:
+        # the publish gate before render_lock, the order the poll takes them
+        # in (gate, then load()): never a graph a failing refresh rolls back
+        with self.refresher.map_steady(wait=True), self.render_lock:
             try:
                 agent, version = self._agent_for(engine)
             except OSError as exc:
@@ -309,14 +333,23 @@ class MapServer:
         the engine, agent and version to change to) at once. Called with
         :attr:`render_lock` held."""
         file = self.out / "graph.json"
-        graph = load_graph(file)
+        try:
+            mtime = file.stat().st_mtime
+            data = file.read_bytes()
+        except OSError as exc:
+            raise QueryError(f"cannot read {file}: {exc}") from exc
+        # one read: the sha names exactly the graph this page shows
+        graph = graph_from_bytes(data, file)
         meta = dict(graph.get("meta") or {})
         meta.pop("exported", None)
         meta["agent"] = switch[0] if switch else self.engine
-        graph_sha = hashlib.sha256(file.read_bytes()).hexdigest()
+        graph_sha = hashlib.sha256(data).hexdigest()
         ids = map_ids(graph)
-        page = render_page({**graph, "meta": meta}, self.settings(switch))
-        mtime = file.stat().st_mtime
+        # the page knows which graph it shows: a tab whose event stream
+        # reconnects reloads when the map moved on meanwhile
+        page = render_page(
+            {**graph, "meta": meta}, {**self.settings(switch), "graphSha": graph_sha}
+        )
         with self.lock:
             if switch:
                 self.engine, self.agent, self.version = switch
@@ -325,8 +358,40 @@ class MapServer:
             self.ids = ids
             self.page = page
             self.mtime = mtime
+        self.refresher.set_file_count(len(graph.get("files") or []))
+
+    def _on_refreshed(self) -> None:
+        self.load()
+        self.broadcast("reload", {})
+
+    def _on_refresh_status(self, status: dict[str, Any]) -> None:
+        self.broadcast("refresh", status)
+
+    def refresh_status(self) -> dict[str, Any]:
+        return self.refresher.status()
+
+    def refresh_history(self) -> dict[str, Any]:
+        return {"history": self.refresher.history(), "limit": MAX_HISTORY}
+
+    def trigger_refresh(self) -> dict[str, Any]:
+        return self.refresher.trigger("manual")
+
+    def set_auto_refresh(self, enabled: bool) -> dict[str, Any]:
+        return self.refresher.set_auto_refresh(enabled)
+
+    def close(self) -> None:
+        self.refresher.close()
+        self.cancel(everything=True)
 
     def reload_if_changed(self) -> bool:
+        with self.refresher.map_steady() as steady:
+            # a refresh publishing the map loads it itself once committed
+            if not steady or not self._load_if_changed():
+                return False
+        self.broadcast("reload", {})
+        return True
+
+    def _load_if_changed(self) -> bool:
         try:
             mtime = (self.out / "graph.json").stat().st_mtime
         except OSError:
@@ -338,13 +403,20 @@ class MapServer:
             self.load()
         except QueryError:
             return False
-        self.broadcast("reload", {})
         return True
 
     def broadcast(self, event: str, data: dict[str, Any]) -> None:
+        """Queue *event* for every open tab. Each tab's own thread writes it
+        (:meth:`Handler.events`), so a slow tab holds up neither the caller
+        (a refresh worker) nor the other tabs, and its write time is
+        bounded."""
         message = f"event: {event}\ndata: {json.dumps(data)}\n\n"
         with self.lock:
-            self.tabs = [send for send in self.tabs if send(message)]
+            tabs = list(self.tabs)
+        gone = [send for send in tabs if not send(message)]
+        if gone:
+            with self.lock:
+                self.tabs = [send for send in self.tabs if send not in gone]
 
     # ---- saved files ----
 
@@ -850,6 +922,63 @@ def _clean_flows(flows: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _revision(message: str) -> int | None:
+    """The ``revision`` of a ``refresh`` status message, if it has one."""
+    _, _, data = message.partition("\ndata: ")
+    try:
+        value = json.loads(data)
+    except ValueError:
+        return None
+    revision = value.get("revision") if isinstance(value, dict) else None
+    return revision if isinstance(revision, int) else None
+
+
+class _Outbox:
+    """One event-stream tab's pending messages. :meth:`put` never blocks on
+    the network (the tab's own thread writes), and a new ``refresh`` status
+    replaces one not yet sent, so a slow tab gets the latest, not a backlog."""
+
+    _REFRESH = "event: refresh\n"
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._messages: list[str] = []
+        self._open = True
+        self._newest = -1
+
+    def put(self, message: str) -> bool:
+        with self._cond:
+            if not self._open:
+                return False
+            if message.startswith(self._REFRESH):
+                # status emitters race: keep the newest revision, not the
+                # last to arrive (an older one is dropped, never sent)
+                revision = _revision(message)
+                if revision is not None:
+                    if revision < self._newest:
+                        return True
+                    self._newest = revision
+                self._messages = [
+                    m for m in self._messages if not m.startswith(self._REFRESH)
+                ]
+            self._messages.append(message)
+            self._cond.notify()
+            return True
+
+    def take(self, timeout: float) -> str:
+        with self._cond:
+            if not self._messages:
+                self._cond.wait(timeout)
+            batch = "".join(self._messages)
+            self._messages.clear()
+            return batch
+
+    def close(self) -> None:
+        with self._cond:
+            self._open = False
+            self._messages.clear()
+
+
 class Handler(BaseHTTPRequestHandler):
     """One request to the map server (``server.map`` is the shared state)."""
 
@@ -987,28 +1116,42 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
+        # a tab that stops reading is dropped, not waited on forever
+        self.connection.settimeout(_TAB_WRITE_TIMEOUT)
         if not self._write("retry: 1000\n\n"):
             return
-        alive = threading.Event()
-        alive.set()
-
-        def send(message: str) -> bool:
-            ok = self._write(message)
-            if not ok:
-                alive.clear()
-            return ok
-
+        outbox = _Outbox()
         m = self.server.map
         with m.lock:
-            m.tabs.append(send)
-        ticks = 0
-        while alive.is_set() and not self.server.stopping.wait(1):
-            ticks += 1
-            if ticks % 15 == 0 and not send(": keep-alive\n\n"):
-                break
-        with m.lock:
-            if send in m.tabs:
-                m.tabs.remove(send)
+            m.tabs.append(outbox.put)
+            sha = m.graph_sha
+        # a tab that reconnects missed what changed meanwhile: the map it
+        # shows may be older (it reloads when the sha differs) and so may
+        # its refresh status
+        outbox.put(f"event: graph\ndata: {json.dumps({'sha': sha})}\n\n")
+        outbox.put(f"event: refresh\ndata: {json.dumps(m.refresh_status())}\n\n")
+        try:
+            self._pump(outbox)
+        finally:
+            outbox.close()
+            with m.lock:
+                if outbox.put in m.tabs:
+                    m.tabs.remove(outbox.put)
+
+    def _pump(self, outbox: _Outbox) -> None:
+        """Write what is broadcast to this tab, on this tab's own thread, so
+        a tab that stops reading holds up nobody else."""
+        quiet_since = time.monotonic()
+        while not self.server.stopping.is_set():
+            batch = outbox.take(1.0)
+            if batch:
+                if not self._write(batch):
+                    return
+                quiet_since = time.monotonic()
+            elif time.monotonic() - quiet_since >= 15:
+                if not self._write(": keep-alive\n\n"):
+                    return
+                quiet_since = time.monotonic()
 
     def status(self) -> None:
         m = self.server.map
@@ -1099,6 +1242,35 @@ class Handler(BaseHTTPRequestHandler):
             status = 409
         self._json(result, status=status)
 
+    def refresh_status(self) -> None:
+        self._json(self.server.map.refresh_status())
+
+    def refresh_history(self) -> None:
+        self._json(self.server.map.refresh_history())
+
+    def refresh_trigger(self) -> None:
+        body = self._body(_LIMITS["/api/refresh"])
+        if body is None:
+            return
+        result = self.server.map.trigger_refresh()
+        status = 202 if result.get("ok") else 503
+        self._json(result, status=status)
+
+    def refresh_auto(self) -> None:
+        body = self._body(_LIMITS["/api/refresh/auto"])
+        if body is None:
+            return
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            self._json({"ok": False, "error": "enabled must be a boolean"}, status=400)
+            return
+        result = self.server.map.set_auto_refresh(enabled)
+        status = 200 if result.get("ok") else 503
+        self._json(result, status=status)
+
+
+#: Seconds a write to one tab's event stream may take before it is dropped.
+_TAB_WRITE_TIMEOUT = 10.0
 
 _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("GET", "/api/events"): Handler.events,
@@ -1117,6 +1289,10 @@ _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("POST", "/api/mockdata"): Handler.mockdata,
     ("POST", "/api/mock/dependencies"): Handler.mock_dependencies,
     ("POST", "/api/mock/generate"): Handler.mock_generate,
+    ("GET", "/api/refresh/status"): Handler.refresh_status,
+    ("GET", "/api/refresh/history"): Handler.refresh_history,
+    ("POST", "/api/refresh"): Handler.refresh_trigger,
+    ("POST", "/api/refresh/auto"): Handler.refresh_auto,
 }
 
 
@@ -1172,7 +1348,8 @@ def _watch(server: _Server) -> None:
 
 
 #: Seconds to wait for the server to stop after sending SIGTERM.
-_STOP_TIMEOUT = 5.0
+#: covers a server that waits for a map being published as it stops
+_STOP_TIMEOUT = 5.0 + CLOSE_WAIT
 #: Poll interval while waiting for a signalled server to exit.
 _STOP_POLL = 0.05
 
@@ -1408,7 +1585,7 @@ def serve(
         pass
     finally:
         server.stopping.set()
-        state.cancel(everything=True)
+        state.close()
         server.server_close()
         current = saved.read_json(state.out / STATE)
         if isinstance(current, dict) and current.get("pid") == os.getpid():

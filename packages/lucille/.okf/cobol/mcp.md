@@ -288,8 +288,10 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   removed from the config itself (`dataclasses.replace`), so the parse and
   `CodebaseGraphBuilder` never search them, and listed as `(entry, reason)`
   in `refused_copybook_dirs`. `_parse()` adds an `unresolved-copybook`
-  caveat naming them only when the parse has an unexpanded COPY (no new
-  caveat kind); `lu mcp` (`lucille.mcp.api`) prints one stderr warning per
+  caveat naming them only when the parse has an unexpanded COPY, or a COPY
+  expanded from a bundled stand-in in `SYSTEM_COPYBOOK_DIR` (the real member
+  may sit in a refused directory; `_bundled_members` reads the source map,
+  and the caveat names the stand-ins) (no new caveat kind); `lu mcp` (`lucille.mcp.api`) prints one stderr warning per
   refused directory.
   The same rules apply to every config source (found, `--config`, built in
   code).
@@ -342,11 +344,15 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   `source_column_offsets()` ([analysis/lint.md](analysis/lint.md)) to a
   known column.
 - **Cache.** LRU keyed by resolved path (`--cache-size`, default 32). An
-  entry is reused only while the `(mtime_ns, size)` of the program, of
-  every copybook its source map names, **and of every copybook directory
-  and its immediate subdirectories** is unchanged. The directories are what
-  catch a member that was missing and has since been added: the parse read
-  no file of it.
+  entry is reused only while the stamp of the program and of every
+  copybook its source map names (`(content digest, size)`), **and of every
+  copybook directory and its immediate subdirectories** (its listing: names,
+  kinds, link targets with their target's inode, and program roles,
+  `_facts_cache._entry_key`) is
+  unchanged. The directories are what catch a member that was missing and
+  has since been added, or a skipped `.cbl` program that became a record:
+  the parse read no file of it. A file replaced under its name by one of
+  the same kind and role leaves the directory's stamp as it was.
 - **Threads.** `Workspace` is not thread-safe (cache, `redirect_stdout`).
   `lucille/mcp/cobol.py` runs each tool through `anyio.to_thread.run_sync(...,
   abandon_on_cancel=True)` holding `Workspace.lock`, so the event loop stays
@@ -423,6 +429,12 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   the stamps its build returned, and rebuilds when any changed; `_use_config`
   drops them all. `tree_stamps()` stamps every directory under the root, so
   an added or removed program is noticed without re-reading every file.
+  `_stamp` stamps a directory by its listing (`facts_stamp(path,
+  hidden=True)`: the names in it, hidden ones too, each one's kind, where
+  each link points and whether each regular file, `.cpy` too, is a
+  program: a configured program extension may be `.cpy`; PR 161), not its mtime, so a file replaced under its own name stales only
+  its own stamp, not every program that stamped its folder; a member that
+  becomes a program (or a folder) still changes it.
 - **stdout.** Over stdio stdout is the protocol; tools run library code
   under `stdout_to_stderr()`, and the server logs at WARNING.
 - **End of input.** `run_stdio` serves through `_serve_stdio`, not
@@ -533,8 +545,8 @@ earlier versions (`facts-<sha>.pickle` and its shard folder) is removed on
 first load (`_drop_legacy`). Re-validation is cheap: `FileFacts.current()`
 takes a memoized stamp function so a copybook shared by N programs is
 stat-ed once per check, and `Workspace.program_files()` keeps each
-directory's resolved listing while the directory's stamp holds
-(`_resolved_in`; not kept while it is younger than `_SETTLED_NS`, dropped once the directory is no longer walked), so an
+directory's resolved listing while the directory's `(mtime_ns, size)` holds
+(`_resolved_in`, `_stat_stamp`; not kept while it is younger than `_SETTLED_NS`, dropped once the directory is no longer walked), so an
 unchanged tree costs a `stat` per directory, not a `resolve()` per file. So a
 restart loads the core in about a second and pays for lineage only on the
 first `where_from`. `load_extra(name)` / `save_extra(name, value)` keep
