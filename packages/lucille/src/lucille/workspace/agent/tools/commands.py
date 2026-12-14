@@ -940,7 +940,7 @@ class CommandTools(MaintenanceTools):
 
         configured = configured_db(self.workspace.root)
         if configured is not None and is_postgres_url(configured):
-            return []
+            return self._foreign_postgres_db(configured, response)
         # an older version's database at the root is named where it is:
         # this lookup moves nothing
         path = workdir.default_db(self.workspace.root, migrate=False)
@@ -984,6 +984,44 @@ class CommandTools(MaintenanceTools):
             "run_write_command ['scan', '.'] rescans this root",
         )
         return ["--db", name]
+
+    def _foreign_postgres_db(self, url: str, response: Response) -> list[str]:
+        """``--db URL`` when the configured PostgreSQL database records a
+        last scan from outside the root (so it is read as it is, never
+        refreshed from there); empty when it was scanned from here."""
+        from lucille.core.db import DB_ERRORS, redact_db_url
+        from lucille.scan.api import connect_database
+
+        shown = redact_db_url(url)
+        try:
+            con = connect_database(url, readonly=True)
+            try:
+                row = con.execute(
+                    "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+            finally:
+                con.close()
+        except DB_ERRORS as exc:
+            response.caveat(
+                "incomplete-analysis",
+                f"{shown} could not be read ({exc}); it is read as it is",
+            )
+            return ["--db", url]
+        if row is None or not row[0]:
+            return []
+        try:
+            scanned = Path(row[0]).resolve()
+        except (OSError, RuntimeError):
+            scanned = Path(row[0])
+        if scanned.is_relative_to(self.workspace.root):
+            return []
+        response.caveat(
+            "incomplete-analysis",
+            f"{shown} was scanned from {row[0]}, outside this root, so it "
+            "is read as it is, not brought up to date",
+            "run_write_command ['scan', '.'] rescans this root",
+        )
+        return ["--db", url]
 
     def entry_points(
         self,

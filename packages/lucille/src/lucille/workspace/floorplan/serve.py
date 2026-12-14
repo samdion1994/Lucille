@@ -61,7 +61,6 @@ from lucille.workspace.floorplan.agents import (
     Agent,
     Ask,
     Reader,
-    cli_env,
     fail_code,
     find_cli,
     make_agent,
@@ -682,7 +681,7 @@ class MapServer:
             child = subprocess.Popen(
                 agent.args(ask),
                 cwd=self.repo,
-                env=cli_env(),
+                env=agent.env(),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

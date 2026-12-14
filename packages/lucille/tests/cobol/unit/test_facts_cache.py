@@ -298,7 +298,7 @@ def test_postgres_url_facts_cache(tmp_path: Path, monkeypatch) -> None:
             self.rowcount = -1
 
         def execute(self, sql: str, params=None) -> None:
-            if sql.strip().upper().startswith("SET SESSION"):
+            if sql.strip().upper().startswith("SET "):
                 self._cur = self._inner.execute("SELECT 1 WHERE 0")
                 return
             if "information_schema.columns" in sql:

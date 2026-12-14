@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core.db import split_db_password
 from lucille.core.paths import find_executable
 
 ENGINES = ("claude", "copilot")
@@ -410,8 +411,25 @@ class Agent:
         return done.stdout.strip() or None
 
     def query(self) -> str:
-        """The shell command the agent queries the map with."""
-        return query_command(self.repo, self.out, self.db)
+        """The shell command the agent queries the map with: a PostgreSQL
+        URL without its password, which reaches the agent's process as
+        ``PGPASSWORD`` (:meth:`env`) and never its instructions."""
+        return query_command(self.repo, self.out, self._db_shown())
+
+    def _db_shown(self) -> Path | str | None:
+        if isinstance(self.db, str):
+            return split_db_password(self.db)[0]
+        return self.db
+
+    def env(self) -> dict[str, str]:
+        """The CLI's environment (:func:`cli_env`), with the scan database's
+        password as ``PGPASSWORD`` when its URL holds one."""
+        env = cli_env()
+        if isinstance(self.db, str):
+            password = split_db_password(self.db)[1]
+            if password is not None:
+                env["PGPASSWORD"] = password
+        return env
 
     def args(self, ask: Ask) -> list[str]:
         raise NotImplementedError
@@ -609,7 +627,8 @@ class CopilotAgent(Agent):
         elif isinstance(self.db, Path):
             db = str(self.db.resolve())
         else:
-            db = self.db
+            # no password in a file others may read: it comes as PGPASSWORD
+            db = split_db_password(self.db)[0]
         if os.name == "nt":
             exe = " ".join(_quote_batch_arg(part) for part in lucille)
             scan = f"--db {_quote_batch_arg(db)} " if db else ""

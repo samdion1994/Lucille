@@ -51,11 +51,10 @@ from lucille.core.db import (
     POSTGRES_INSTALL_HINT,
     DatabaseError,
     DbConnection,
-    PostgresConnection,
     PostgresUnavailableError,
     exec_script,
     is_postgres_url,
-    redact_db_url,
+    open_postgres,
     upsert_file_results,
 )
 
@@ -95,21 +94,11 @@ def _connect_db(target: Path | str, *, readonly: bool = False) -> DbConnection:
             import psycopg
         except ImportError as exc:
             raise PostgresUnavailableError(POSTGRES_INSTALL_HINT) from exc
-        clean = str(target).strip()
-        try:
-            raw = psycopg.connect(
-                clean,
-                autocommit=readonly,
-                connect_timeout=max(1, int(_DB_TIMEOUT)),
-            )
-        except Exception as exc:
-            raise DatabaseError(
-                f"cannot connect to {redact_db_url(clean)}: {exc}"
-            ) from exc
-        con = PostgresConnection(raw)
-        if readonly:
-            con.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
-        return con
+        # lock waits bounded too: a cache lookup stuck behind a writer is a
+        # DatabaseError, so a miss, within _DB_TIMEOUT
+        return open_postgres(
+            psycopg, str(target), readonly=readonly, timeout=_DB_TIMEOUT
+        )
     path = Path(target)
     if readonly:
         return sqlite3.connect(
