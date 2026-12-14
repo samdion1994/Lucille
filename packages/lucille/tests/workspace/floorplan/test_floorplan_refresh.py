@@ -414,21 +414,6 @@ def test_load_kernel32_and_inotify_error_paths(
     with pytest.raises(OSError):
         watcher.InotifyBackend(tmp_path, (), (), libc=BadInitLibc())
 
-    class LimitAddLibc:
-        def inotify_init(self) -> int:
-            import os
-
-            r, w = os.pipe()
-            os.close(w)
-            return r
-
-        def inotify_add_watch(self, _fd: int, _path: bytes, _mask: int) -> int:
-            ctypes.set_errno(errno.ENOSPC)
-            return -1
-
-    with pytest.raises(watcher.WatcherLimitError):
-        watcher.InotifyBackend(tmp_path, (), (), libc=LimitAddLibc())
-
     # Debouncer logs callback exceptions without crashing
     seen: list[list[str]] = []
 
@@ -447,6 +432,26 @@ def test_load_kernel32_and_inotify_error_paths(
         deb.stop()
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux inotify only")
+def test_inotify_watch_limit_raises(tmp_path: Path) -> None:
+    # a pipe stands in for the inotify descriptor: os.set_blocking on a pipe
+    # is POSIX-only (Windows Python 3.11 has none)
+    class LimitAddLibc:
+        def inotify_init(self) -> int:
+            import os
+
+            r, w = os.pipe()
+            os.close(w)
+            return r
+
+        def inotify_add_watch(self, _fd: int, _path: bytes, _mask: int) -> int:
+            ctypes.set_errno(errno.ENOSPC)
+            return -1
+
+    with pytest.raises(watcher.WatcherLimitError):
+        watcher.InotifyBackend(tmp_path, (), (), libc=LimitAddLibc())
+
+
 # ---- refresh engine tests ----
 
 
@@ -455,7 +460,11 @@ def test_resolve_scan_db_and_write_atomic_and_previous_snapshot(
 ) -> None:
     out = repo / ".lucille" / "floorplan"
     explicit = tmp_path / "custom.db"
-    assert refresh.resolve_scan_db(repo, out, explicit) == (explicit, False)
+    # serve --db is read as it is: a refresh scans into the map's own cache
+    assert refresh.resolve_scan_db(repo, out, explicit) == (
+        out / refresh.CACHE_DB,
+        False,
+    )
     assert refresh.resolve_scan_db(repo, out, None) == (out / refresh.CACHE_DB, False)
 
     # Checkout DB reused when present for the same repo
@@ -463,6 +472,8 @@ def test_resolve_scan_db_and_write_atomic_and_previous_snapshot(
     checkout = repo / ".lucille" / "lucille-connections.db"
     (out / refresh.CACHE_DB).replace(checkout)
     assert refresh.resolve_scan_db(repo, out, None) == (checkout, True)
+    # ... but never when --db names another database
+    assert refresh.resolve_scan_db(repo, out, checkout)[0] == out / refresh.CACHE_DB
 
     # _previous_snapshot falls back to scan.db when last-build.json is missing
     (out / saved.LAST_BUILD).unlink()
@@ -608,7 +619,7 @@ def test_refresh_manager_history_cap_persistence_and_dedup(
         assert mgr.history()[0]["trigger"] == "auto"
 
         # Empty fs change list is ignored
-        mgr._on_fs_change([])
+        mgr._on_fs_change(mgr._watch_token, [])
     finally:
         mgr.close()
 
@@ -778,3 +789,316 @@ def test_rendered_page_includes_status_refresh_ui_and_csp(repo: Path) -> None:
     assert "zl-autorefresh-toggle" in rendered
     assert "zl-refresh" in rendered
     assert "Content-Security-Policy" in rendered
+
+
+# ---- review fixes (PR 163) ----
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_write_atomic_text_keeps_the_artifacts_mode(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    target = tmp_path / "graph.json"
+    target.write_text("old")
+    os.chmod(target, 0o600)
+    refresh.write_atomic_text(target, "new")
+    assert target.read_text() == "new"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+def test_failed_page_write_leaves_the_served_graph(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    before = (out / "graph.json").read_text("utf-8")
+    snapshot = (out / saved.LAST_BUILD).read_text("utf-8")
+    (repo / "cbl" / "LATE.cbl").write_text(_program("LATE"))
+    real = refresh.os.replace
+
+    def fail_page(src: Any, dst: Any) -> None:
+        if Path(dst).name == "index.html":
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(refresh.os, "replace", fail_page)
+    db, store = refresh.resolve_scan_db(repo, out, None)
+    with pytest.raises(OSError, match="disk full"):
+        refresh.build_map_artifacts(repo, out, db, store_results=store)
+    # nothing a reader sees moved, and no temporary file is left
+    assert (out / "graph.json").read_text("utf-8") == before
+    assert (out / saved.LAST_BUILD).read_text("utf-8") == snapshot
+    assert not list(out.glob(".*.tmp"))
+    assert not list((out / ".cache").glob(".*.tmp"))
+
+
+def test_status_does_not_move_a_legacy_database(repo: Path) -> None:
+    out = repo / ".lucille" / "floorplan"
+    legacy = repo / "lucille-connections.db"
+    legacy.write_bytes(b"")
+    mgr = refresh.RefreshManager(repo, out)
+    try:
+        st = mgr.status()
+        assert legacy.is_file()
+        assert not (repo / ".lucille" / "lucille-connections.db").exists()
+        assert isinstance(st["revision"], int)
+        assert mgr.status()["revision"] > st["revision"]
+    finally:
+        mgr.close()
+
+
+def test_database_lookup_error_is_recorded_and_frees_the_slot(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    calls = 0
+
+    def broken(*_a: Any, **_kw: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        raise OSError("stranded sidecar")
+
+    monkeypatch.setattr(refresh, "resolve_scan_db", broken)
+    mgr = refresh.RefreshManager(repo, out)
+    try:
+        assert mgr.trigger("manual")["started"]
+        assert mgr.wait_idle(timeout=10.0)
+        st = mgr.status()
+        assert st["state"] == "error"
+        assert "stranded sidecar" in st["lastError"]
+        assert st["dbError"] == "stranded sidecar"
+        assert st["history"][0]["status"] == "error"
+        # the slot was released: the next request starts a new run
+        assert mgr.trigger("manual")["started"]
+        assert mgr.wait_idle(timeout=10.0)
+    finally:
+        mgr.close()
+
+
+def test_one_worker_owns_the_map_until_it_has_published(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    running = 0
+    overlap = False
+    builds = 0
+    publishing = threading.Event()
+    release = threading.Event()
+
+    def fake_build(*_a: Any, **_kw: Any) -> refresh.BuildResult:
+        nonlocal running, overlap, builds
+        running += 1
+        overlap = overlap or running > 1
+        builds += 1
+        running -= 1
+        return refresh.BuildResult(
+            graph={},
+            page_path=out / "index.html",
+            warnings=[],
+            scan_mode="incremental",
+            file_count=1,
+            added=[],
+            modified=[],
+            deleted=[],
+        )
+
+    def on_rebuilt() -> None:
+        if builds == 1:
+            publishing.set()
+            release.wait(timeout=5.0)
+
+    monkeypatch.setattr(refresh, "build_map_artifacts", fake_build)
+    mgr = refresh.RefreshManager(repo, out, on_rebuilt=on_rebuilt)
+    try:
+        assert mgr.trigger("manual")["started"]
+        assert publishing.wait(timeout=5.0)
+        # the scan is over but the map is not yet published: a request now is
+        # queued on the same worker, not run beside it
+        late = mgr.trigger("manual")
+        assert late["alreadyRefreshing"] and not late["started"]
+        assert not mgr.wait_idle(timeout=0.1)
+        release.set()
+        assert mgr.wait_idle(timeout=10.0)
+        assert builds == 2 and not overlap
+        assert [h["trigger"] for h in mgr.history()] == ["manual", "manual"]
+    finally:
+        mgr.close()
+
+
+def test_a_stopped_watchers_late_callback_is_dropped(repo: Path) -> None:
+    out = repo / ".lucille" / "floorplan"
+    mgr = refresh.RefreshManager(repo, out, watcher_backend="polling")
+    try:
+        mgr.set_auto_refresh(True)
+        old_token = mgr._watch_token
+        mgr.set_auto_refresh(False)
+        mgr.set_auto_refresh(True)
+        assert mgr._watch_token is not old_token
+        mgr._on_fs_change(old_token, ["cbl/ORDMAIN.cbl"])
+        assert mgr.status()["state"] == "idle"
+        assert mgr.history() == []
+    finally:
+        mgr.close()
+    assert mgr.status()["watcher"]["active"] is False
+
+
+def test_auto_watch_excludes_the_scan_database(tmp_path: Path) -> None:
+    repo = tmp_path / "shop"
+    (repo / "cbl").mkdir(parents=True)
+    out = tmp_path / "map"
+    mgr = refresh.RefreshManager(repo, out)
+    try:
+        excludes = mgr._watch_excludes()
+    finally:
+        mgr.close()
+    db = (out / refresh.CACHE_DB).resolve()
+    assert db in [p.resolve() for p in excludes]
+    assert Path(f"{db}-wal") in [p.resolve() for p in excludes]
+
+    # a polling snapshot leaves an excluded file out
+    (repo / "scan.db").write_text("x")
+    (repo / "cbl" / "A.cbl").write_text("x")
+    roots, _ = watcher._normalize_excludes(repo, (repo / "scan.db",))
+    state = watcher.scan_tree_state(repo, roots)
+    assert "cbl/A.cbl" in state and "scan.db" not in state
+
+
+def test_inotify_reports_a_directory_leaving_and_an_overflow(tmp_path: Path) -> None:
+    class FakeLibc:
+        def __init__(self) -> None:
+            self.removed: list[int] = []
+
+        def inotify_rm_watch(self, _fd: int, wd: int) -> int:
+            self.removed.append(wd)
+            return 0
+
+    backend = object.__new__(watcher.InotifyBackend)
+    libc = FakeLibc()
+    backend._root = tmp_path.resolve()
+    backend._exclude_roots = ()
+    backend._exclude_rels = ()
+    backend._libc = libc
+    backend._fd = 99
+    root = tmp_path.resolve()
+    backend._wd_to_path = {1: root, 2: root / "cbl", 3: root / "cbl" / "sub"}
+
+    moved = backend._handle_event(1, watcher.IN_MOVED_FROM | watcher.IN_ISDIR, "cbl")
+    assert moved == ["cbl"]
+    assert sorted(libc.removed) == [2, 3]
+    assert backend._wd_to_path == {1: root}
+    assert backend._handle_event(-1, watcher.IN_Q_OVERFLOW, "") == [watcher.RECONCILE]
+
+
+def test_runtime_fallback_asks_for_one_rescan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FailingBackend:
+        name = "inotify"
+
+        def run(self, _stop: Any, _emit: Any) -> None:
+            raise OSError("ENOSPC")
+
+        def wake(self) -> None:
+            return
+
+        def close(self) -> None:
+            return
+
+    monkeypatch.setattr(
+        watcher, "_build_backend", lambda *_a, **_kw: (FailingBackend(), None)
+    )
+    batches: list[list[str]] = []
+    w = watcher.RepoWatcher(tmp_path, batches.append, debounce=0.02, poll_interval=0.05)
+    w.start()
+    try:
+        assert _wait_until(lambda: [watcher.RECONCILE] in batches, timeout=3.0)
+    finally:
+        w.stop()
+
+
+class _PendingKernel32:
+    """A fake kernel32 whose reads finish only when told to."""
+
+    def __init__(self, script: list[str]) -> None:
+        self.script = script
+        self.reads = 0
+        self.cancelled = 0
+        self.waited_for_cancel = False
+        self.transferred = 0
+        self.events = 0
+
+    def CreateFileW(self, *_args: Any) -> int:
+        return 101
+
+    def CreateEventW(self, *_args: Any) -> int:
+        self.events += 1
+        return 200 + self.events
+
+    def ResetEvent(self, _ev: Any) -> int:
+        return 1
+
+    def SetEvent(self, _ev: Any) -> int:
+        return 1
+
+    def CloseHandle(self, _h: int) -> int:
+        return 1
+
+    def ReadDirectoryChangesW(self, *_args: Any) -> int:
+        self.reads += 1
+        return 1
+
+    def CancelIoEx(self, *_args: Any) -> int:
+        self.cancelled += 1
+        return 1
+
+    def WaitForMultipleObjects(self, *_args: Any) -> int:
+        step = self.script.pop(0) if self.script else "stop"
+        if step == "timeout":
+            return watcher.WAIT_TIMEOUT
+        if step == "overflow":
+            self.transferred = 0
+            return watcher.WAIT_OBJECT_0 + 1
+        return watcher.WAIT_OBJECT_0
+
+    def GetOverlappedResult(
+        self, _h: Any, _ov: Any, transferred: Any, wait: int
+    ) -> int:
+        if wait:
+            self.waited_for_cancel = True
+        ctypes.cast(
+            transferred, ctypes.POINTER(ctypes.c_uint32)
+        ).contents.value = self.transferred
+        return 1
+
+
+def test_windows_read_survives_timeouts_and_overflow_asks_for_rescan(
+    tmp_path: Path,
+) -> None:
+    k32 = _PendingKernel32(["timeout", "timeout", "overflow", "timeout", "stop"])
+    backend = watcher.WindowsBackend(tmp_path, (), kernel32=k32)
+    emitted: list[list[str]] = []
+    backend.run(threading.Event(), emitted.append)
+    backend.close()
+    # one read across the first two timeouts, a second after the overflow
+    assert k32.reads == 2
+    assert emitted == [[watcher.RECONCILE]]
+    # stopping cancels the pending read and waits for it to complete
+    assert k32.cancelled == 1 and k32.waited_for_cancel
+
+
+def test_event_stream_sends_the_refresh_status_on_connect(
+    server: serve.MapServer,
+) -> None:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{server.port}/api/events?token={server.token}"
+    )
+    with urllib.request.urlopen(req, timeout=10) as res:
+        seen = b""
+        while b"event: refresh" not in seen or not seen.endswith(b"\n\n"):
+            chunk = res.read1(4096)
+            if not chunk:
+                break
+            seen += chunk
+    assert b"event: refresh" in seen
+    assert b'"revision"' in seen

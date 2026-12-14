@@ -357,6 +357,9 @@
   let toggling = false;
   let activeMain = null;
   let activeApi = null;
+  // The newest status revision applied: an older snapshot (a slow GET that
+  // finishes after a newer event) is dropped.
+  let lastRevision = -1;
   const openIds = new Set();
   let seededOpen = false;
 
@@ -443,16 +446,27 @@
     } else if (statusData.state === 'error') {
       dot.classList.add('error');
       dot.title = 'Last refresh failed';
-    } else if (statusData.autoRefresh) {
+    } else if (statusData.autoRefresh && statusData.watcher?.active) {
       dot.classList.add('watching');
       dot.title = `Auto-refresh active (${statusData.watcher?.backend || 'watcher'})`;
+    } else if (statusData.autoRefresh) {
+      dot.classList.add('error');
+      dot.title = 'Auto-refresh is on but the watcher stopped';
     } else {
       dot.title = '';
     }
   }
 
+  function onStatusView() {
+    return Boolean(activeMain && activeMain.querySelector('#zl-status-root'));
+  }
+
   function applyStatus(next) {
     if (!next || typeof next !== 'object') return;
+    if (typeof next.revision === 'number') {
+      if (next.revision <= lastRevision) return;
+      lastRevision = next.revision;
+    }
     statusData = next;
     if (!seededOpen && Array.isArray(next.history) && next.history.length) {
       seededOpen = true;
@@ -489,7 +503,9 @@
       if (res.status) applyStatus(res.status);
     } catch (err) {
       uiError = err.message || 'Refresh request failed';
-      if (activeMain) paint(activeMain, activeApi);
+      // the user may have moved to another view meanwhile: keep the error
+      // for when they come back
+      if (onStatusView()) paint(activeMain, activeApi);
     }
   }
 
@@ -497,7 +513,7 @@
     if (!SERVER || toggling) return;
     toggling = true;
     uiError = null;
-    if (activeMain) paint(activeMain, activeApi);
+    if (onStatusView()) paint(activeMain, activeApi);
     try {
       const res = await apiFetch('/api/refresh/auto', {
         method: 'POST',
@@ -618,16 +634,48 @@
       </div>`;
   }
 
+  // Which control has the keyboard focus inside *main*, as a selector that
+  // finds the same control after a repaint.
+  function focusKey(main) {
+    const el = document.activeElement;
+    if (!el || !main.contains(el)) return null;
+    if (el.id) return `#${CSS.escape(el.id)}`;
+    const det = el.closest('details[data-hist-id]');
+    const inEntry = det ? `details[data-hist-id="${CSS.escape(det.dataset.histId)}"] ` : '';
+    if (el.dataset?.openFile !== undefined) {
+      return `${inEntry}[data-open-file="${CSS.escape(el.dataset.openFile)}"]`;
+    }
+    if (det && el.tagName === 'SUMMARY') {
+      return `details[data-hist-id="${CSS.escape(det.dataset.histId)}"] > summary`;
+    }
+    return null;
+  }
+
   function paint(main, api) {
     if (!SERVER) {
       paintStatic(main);
       return;
     }
+    const focused = focusKey(main);
+    paintLive(main, api);
+    if (focused) {
+      const again = main.querySelector(focused);
+      if (again) again.focus({ preventScroll: true });
+    }
+  }
+
+  function paintLive(main, api) {
     const st = statusData;
     const state = st ? st.state : 'idle';
     const busy = state === 'refreshing';
     const autoOn = Boolean(st?.autoRefresh);
     const watcher = st?.watcher || {};
+    // the switch shows the setting; the labels show whether files are
+    // actually being watched
+    const watching = autoOn && Boolean(watcher.active);
+    const watchLabel = watching ? 'Watching' : autoOn ? 'Stopped' : 'Off';
+    const watchPill = watching ? 'ok' : autoOn ? 'err' : 'muted';
+    const activeLabel = watching ? 'Active' : autoOn ? 'Not watching' : 'Disabled';
     const backend = watcher.backend || watcher.available || 'polling';
     const history = Array.isArray(st?.history) ? st.history : [];
     const lastTime = st?.lastRefreshAt || st?.lastBuildAt || null;
@@ -680,7 +728,7 @@
           <div class="zl-st-kpi">
             <div class="zl-st-kpi-label">Auto-Refresh</div>
             <div class="zl-st-kpi-val">
-              <span class="zl-st-pill ${autoOn ? 'ok' : 'muted'}">${autoOn ? 'Watching' : 'Off'}</span>
+              <span class="zl-st-pill ${watchPill}">${watchLabel}</span>
             </div>
             <div class="zl-st-kpi-sub">Backend: ${h(backend)}</div>
           </div>
@@ -699,7 +747,7 @@
                 Uses native OS watching (<code class="zl-mono">inotify</code> on Linux, <code class="zl-mono">ReadDirectoryChangesW</code> on Windows) with automatic polling fallback and debouncing for rapid save bursts.
               </div>
               <div class="zl-st-opt-meta">
-                <span class="zl-st-pill ${autoOn ? 'ok' : 'muted'}">${autoOn ? 'Active' : 'Disabled'}</span>
+                <span class="zl-st-pill ${watchPill}">${activeLabel}</span>
                 <span class="zl-st-pill muted">Debounce: ${h(String(watcher.debounceMs || 500))} ms</span>
               </div>
             </div>
@@ -719,7 +767,7 @@
             <dt>Map folder</dt>
             <dd>${h(st?.out || '—')}</dd>
             <dt>Scan database</dt>
-            <dd>${h(st?.db || '—')}</dd>
+            <dd>${h(st?.db || st?.dbError || '—')}</dd>
           </dl>
         </section>
 

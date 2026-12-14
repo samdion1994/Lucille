@@ -53,6 +53,7 @@ IN_CREATE = 0x00000100
 IN_DELETE = 0x00000200
 IN_DELETE_SELF = 0x00000400
 IN_MOVE_SELF = 0x00000800
+IN_Q_OVERFLOW = 0x00004000
 IN_IGNORED = 0x00008000
 IN_ISDIR = 0x40000000
 INOTIFY_WATCH_MASK = (
@@ -80,6 +81,10 @@ WAIT_TIMEOUT = 0x00000102
 ERROR_IO_PENDING = 997
 WIN_NOTIFY_FILTER = 0x01 | 0x02 | 0x08 | 0x10 | 0x40
 _WIN_NOTIFY_HEADER = struct.Struct("<III")
+
+#: Emitted in place of paths when the watcher may have missed changes (an
+#: event queue overflow, or a fall back to polling): the refresh rescans.
+RECONCILE = "*"
 
 
 class WatcherLimitError(OSError):
@@ -367,7 +372,18 @@ class InotifyBackend:
             return None
         return rel
 
+    def _retire_tree(self, top: Path) -> None:
+        """Drop the watches on *top* and below: it left the checkout, and a
+        watch follows a moved directory to wherever it went."""
+        for wd, path in list(self._wd_to_path.items()):
+            if path == top or top in path.parents:
+                del self._wd_to_path[wd]
+                if self._fd is not None:
+                    self._libc.inotify_rm_watch(self._fd, wd)
+
     def _handle_event(self, wd: int, mask: int, name: str) -> list[str]:
+        if mask & IN_Q_OVERFLOW:
+            return [RECONCILE]
         if mask & IN_IGNORED:
             self._wd_to_path.pop(wd, None)
             return []
@@ -382,6 +398,11 @@ class InotifyBackend:
                 name, target, self._exclude_roots
             ):
                 return self._add_tree(target)
+            if mask & (IN_DELETE | IN_MOVED_FROM):
+                # the members below went with it; no event names them
+                self._retire_tree(target)
+                rel = self._rel_if_watched(target)
+                return [rel] if rel else []
             return []
         rel = self._rel_if_watched(target)
         return [rel] if rel else []
@@ -451,7 +472,7 @@ class _Overlapped(ctypes.Structure):
 
 def _load_kernel32() -> Any:
     windows_ctypes: Any = ctypes
-    k32 = windows_ctypes.WinDLL("kernel32", use_errno=True)
+    k32 = windows_ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateFileW.argtypes = [
         ctypes.c_wchar_p,
         ctypes.c_uint32,
@@ -539,7 +560,7 @@ class WindowsBackend:
             self.close()
             raise OSError("CreateEventW failed for Windows directory watcher")
 
-    def _read_once(self, buf: Any, ov: _Overlapped) -> int | None:
+    def _issue_read(self, buf: Any, ov: _Overlapped) -> None:
         self._k32.ResetEvent(self._io_event)
         ov.Internal = 0
         ov.InternalHigh = 0
@@ -561,44 +582,69 @@ class WindowsBackend:
             err = int(get_last_error()) if callable(get_last_error) else 0
             if err != ERROR_IO_PENDING:
                 raise OSError(err, "ReadDirectoryChangesW failed")
+
+    def _wait(self) -> int:
+        """Wait up to a second for the stop event or the pending read."""
         handles = (ctypes.c_void_p * 2)(self._stop_event, self._io_event)
-        res = int(self._k32.WaitForMultipleObjects(2, handles, 0, 1000))
-        if res == WAIT_TIMEOUT:
-            self._k32.CancelIoEx(self._handle, ctypes.byref(ov))
-            return 0
-        if res != WAIT_OBJECT_0 + 1:
-            return None
+        return int(self._k32.WaitForMultipleObjects(2, handles, 0, 1000))
+
+    def _completed(self, ov: _Overlapped) -> int:
+        """The bytes the finished read returned (0: the change list did not
+        fit, so changes were lost)."""
         transferred = ctypes.c_uint32(0)
         if not self._k32.GetOverlappedResult(
             self._handle, ctypes.byref(ov), ctypes.byref(transferred), 0
         ):
-            return 0
+            get_last_error: Any = getattr(ctypes, "get_last_error", None)
+            err = int(get_last_error()) if callable(get_last_error) else 0
+            raise OSError(err, "ReadDirectoryChangesW read failed")
         return int(transferred.value)
+
+    def _cancel(self, ov: _Overlapped) -> None:
+        """Cancel the pending read and wait until it has completed: until
+        then the kernel still owns *ov* and the buffer."""
+        self._k32.CancelIoEx(self._handle, ctypes.byref(ov))
+        transferred = ctypes.c_uint32(0)
+        self._k32.GetOverlappedResult(
+            self._handle, ctypes.byref(ov), ctypes.byref(transferred), 1
+        )
 
     def run(
         self, stop_event: threading.Event, emit: Callable[[list[str]], None]
     ) -> None:
         buf = ctypes.create_string_buffer(65536)
         ov = _Overlapped()
-        while not stop_event.is_set() and self._handle:
-            count = self._read_once(buf, ov)
-            if count is None:
-                return
-            if count <= 0:
-                continue
-            changed = [
-                rel
-                for _action, rel in parse_win32_notify_buffer(buf.raw, count)
-                if not should_ignore_rel(rel, self._exclude_rels)
-            ]
-            if changed:
-                emit(changed)
+        pending = False
+        try:
+            while not stop_event.is_set() and self._handle:
+                if not pending:
+                    self._issue_read(buf, ov)
+                    pending = True
+                res = self._wait()
+                if res == WAIT_TIMEOUT:
+                    # the read stays pending, with its buffer, across timeouts
+                    continue
+                if res != WAIT_OBJECT_0 + 1:
+                    return
+                pending = False
+                count = self._completed(ov)
+                if count <= 0:
+                    emit([RECONCILE])
+                    continue
+                changed = [
+                    rel
+                    for _action, rel in parse_win32_notify_buffer(buf.raw, count)
+                    if not should_ignore_rel(rel, self._exclude_rels)
+                ]
+                if changed:
+                    emit(changed)
+        finally:
+            if pending and self._handle:
+                self._cancel(ov)
 
     def wake(self) -> None:
         if self._stop_event:
             self._k32.SetEvent(self._stop_event)
-        if self._handle:
-            self._k32.CancelIoEx(self._handle, None)
 
     def close(self) -> None:
         for attr in ("_handle", "_io_event", "_stop_event"):
@@ -624,6 +670,8 @@ def scan_tree_state(
             if should_ignore_file(name):
                 continue
             full = base / name
+            if _is_under(full, exclude_roots):
+                continue
             try:
                 st = full.stat()
             except OSError:
@@ -820,6 +868,9 @@ class RepoWatcher:
             self._backend = poll
             self._active_name = poll.name
             self._error = f"watcher fell back to polling ({reason})"
+        # what changed while the native watcher failed is already in the
+        # polling baseline: rescan once so it is not missed
+        debouncer.push([RECONCILE])
         try:
             poll.run(stop_event, debouncer.push)
         finally:

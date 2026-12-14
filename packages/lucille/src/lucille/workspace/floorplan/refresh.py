@@ -14,6 +14,7 @@ import logging
 import os
 import secrets
 import sqlite3
+import stat
 import threading
 import time
 from collections.abc import Callable
@@ -61,16 +62,48 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def write_atomic_text(path: Path, text: str) -> None:
-    """Write *text* to *path* via a sibling temporary file and atomic replace."""
+def _stage_text(path: Path, text: str) -> Path:
+    """Write *text* to a new sibling temporary file of *path* and return it.
+
+    The file is created owner-only and then given *path*'s current mode, so
+    replacing an artifact never widens who can read it; a new artifact gets
+    the usual mode (``0o666`` less the umask), as ``Path.write_text`` would.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / f".{path.name}.{secrets.token_hex(6)}.tmp"
     try:
-        tmp.write_text(text, "utf-8")
-        os.replace(tmp, path)
+        mode: int | None = stat.S_IMODE(path.stat().st_mode)
+    except OSError:
+        mode = None
+    tmp = path.parent / f".{path.name}.{secrets.token_hex(6)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(tmp, flags, 0o600 if mode is not None else 0o666)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+    return tmp
+
+
+def _publish(staged: list[tuple[Path, Path]]) -> None:
+    """Move each staged ``(tmp, path)`` into place, in order. On a failure the
+    temporaries not yet moved are removed and the error is raised."""
+    for index, (tmp, path) in enumerate(staged):
+        try:
+            os.replace(tmp, path)
+        except BaseException:
+            for left, _ in staged[index:]:
+                left.unlink(missing_ok=True)
+            raise
+
+
+def write_atomic_text(path: Path, text: str) -> None:
+    """Write *text* to *path* via a sibling temporary file and atomic replace,
+    keeping *path*'s permissions when it exists."""
+    _publish([(_stage_text(path, text), path)])
 
 
 def _scanned_root(db: Path) -> str | None:
@@ -87,9 +120,11 @@ def _scanned_root(db: Path) -> str | None:
     return str(row[0]) if row and row[0] else None
 
 
-def checkout_db(repo: Path) -> Path | None:
-    """The checkout's ``.lucille/lucille-connections.db`` when present for *repo*."""
-    db = workdir.default_db(repo)
+def checkout_db(repo: Path, *, migrate: bool = True) -> Path | None:
+    """The checkout's ``.lucille/lucille-connections.db`` when present for *repo*
+    (*migrate* False: an older root-level database is only looked at, never
+    moved)."""
+    db = workdir.default_db(repo, migrate=migrate)
     if db.is_symlink() or not db.is_file():
         return None
     root = _scanned_root(db)
@@ -99,15 +134,20 @@ def checkout_db(repo: Path) -> Path | None:
 
 
 def resolve_scan_db(
-    repo: Path, out: Path, explicit_db: Path | None
+    repo: Path, out: Path, explicit_db: Path | None, *, migrate: bool = True
 ) -> tuple[Path, bool]:
-    """Return ``(db_path, store_results)`` matching ``lu floorplan build``."""
-    if explicit_db is not None:
-        return explicit_db, False
-    beside = out.resolve().parent == workdir.path(repo).resolve()
-    shared = checkout_db(repo) if beside else None
-    if shared is not None:
-        return shared, True
+    """Return ``(db_path, store_results)``: where a refresh scans to.
+
+    Matches ``lu floorplan build`` except for *explicit_db*: ``serve --db``
+    names a database that is read as it is (``build --db`` does not scan
+    either), so a refresh never writes it and scans into the map's own
+    ``<out>/.cache/scan.db`` instead.
+    """
+    if explicit_db is None:
+        beside = out.resolve().parent == workdir.path(repo).resolve()
+        shared = checkout_db(repo, migrate=migrate) if beside else None
+        if shared is not None:
+            return shared, True
     return out / CACHE_DB, False
 
 
@@ -137,17 +177,39 @@ def _previous_snapshot(out: Path, db: Path) -> dict[str, str]:
     return {}
 
 
-def _write_map(out: Path, graph: dict[str, Any]) -> Path:
+def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
+    """Write the page, the build snapshot and ``graph.json`` as one step.
+
+    All three are staged first; nothing a reader sees changes unless every
+    one was written. ``graph.json`` is moved into place last: the server
+    reloads the map when it changes, so a failed step before it leaves the
+    last good map served.
+    """
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
     if not ignore.exists() and not ignore.is_symlink():
         ignore.write_text(f"{workdir.FLOORPLAN_MARK}\n*\n", "utf-8")
-    write_atomic_text(
-        out / "graph.json",
-        json.dumps(graph, ensure_ascii=False, separators=(",", ":")),
-    )
     page = out / "index.html"
-    write_atomic_text(page, render_page(graph))
+    snapshot = out / saved.LAST_BUILD
+    graph_json = out / "graph.json"
+    texts = [
+        (page, render_page(graph)),
+        (
+            snapshot,
+            json.dumps({"at": _now(), "files": files}, indent=2, ensure_ascii=False)
+            + "\n",
+        ),
+        (graph_json, json.dumps(graph, ensure_ascii=False, separators=(",", ":"))),
+    ]
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for path, text in texts:
+            staged.append((_stage_text(path, text), path))
+    except BaseException:
+        for tmp, _ in staged:
+            tmp.unlink(missing_ok=True)
+        raise
+    _publish(staged)
     return page
 
 
@@ -216,8 +278,7 @@ def build_map_artifacts(
             f"({', '.join(stale[:5])}{more}); lu floorplan describe lists them "
             "for review"
         )
-    page_path = _write_map(out, graph)
-    saved.save_snapshot(out, now)
+    page_path = _write_map(out, graph, now)
     changes = diff_file_snapshots(before, now)
     if progress is not None:
         progress("build", 1, 1)
@@ -325,8 +386,20 @@ def _make_entry(
     }
 
 
+def _db_excludes(db: Path) -> tuple[Path, ...]:
+    """*db* and its SQLite sidecars: a scan rewrites them on every run."""
+    return (db, *(Path(f"{db}{suffix}") for suffix in ("-journal", "-wal", "-shm")))
+
+
 class RefreshManager:
-    """Thread-safe coordinator for manual and auto-watched map refreshes."""
+    """Thread-safe coordinator for manual and auto-watched map refreshes.
+
+    One worker at a time owns the scan database and the map folder: it takes
+    the slot in :meth:`trigger` and gives it up only after the map is
+    published, the history saved, and no queued run is left to take
+    (:meth:`_finish_or_take`), so :meth:`wait_idle` returns only when no
+    refresh remains.
+    """
 
     def __init__(
         self,
@@ -354,16 +427,27 @@ class RefreshManager:
         self._lint = lint
         self._mode = mode
         self._lock = threading.Lock()
+        #: Held while a watcher is made, started or stopped, so a disable or
+        #: shutdown never races a start.
+        self._watch_lock = threading.Lock()
         self._idle_event = threading.Event()
         self._idle_event.set()
         self._closed = False
+        #: A worker owns the scan database and the map folder.
+        self._running = False
+        #: The running worker has not finished reading the checkout yet: a
+        #: manual request now is served by that run.
+        self._scanning = False
         self._state: RefreshState = "idle"
         self._current_trigger: TriggerKind | None = None
         self._current_started_at: str | None = None
         self._progress: dict[str, Any] | None = None
         self._last_progress_emit: float = 0.0
         self._last_error: str | None = None
-        self._rerun_auto = False
+        #: The run queued while the worker was busy, taken before it stops.
+        self._rerun: TriggerKind | None = None
+        #: Numbers each status snapshot, so a page drops an older one.
+        self._revision = 0
         self._file_count = file_count
         self._history: list[dict[str, Any]] = _load_history(out)
         self._next_id = self._initial_next_id()
@@ -374,6 +458,9 @@ class RefreshManager:
         )
         self._auto_refresh = False
         self._watcher: RepoWatcher | None = None
+        #: Identifies the current watcher: a stopped one's late callbacks
+        #: carry another token and are dropped.
+        self._watch_token: object | None = None
 
     def _initial_next_id(self) -> int:
         highest = 0
@@ -396,8 +483,21 @@ class RefreshManager:
         with self._lock:
             return copy.deepcopy(self._history)
 
+    def _status_db(self) -> tuple[str | None, str | None]:
+        """The scan database a refresh would use, looked up without moving
+        anything (a status read must not migrate a database)."""
+        try:
+            db_path, _ = resolve_scan_db(
+                self._repo, self._out, self._explicit_db, migrate=False
+            )
+        except OSError as exc:
+            logger.debug("could not resolve the scan database", exc_info=True)
+            return None, str(exc) or type(exc).__name__
+        return str(db_path.resolve()), None
+
     def status(self) -> dict[str, Any]:
-        db_path, _ = resolve_scan_db(self._repo, self._out, self._explicit_db)
+        db_path, db_error = self._status_db()
+        last_build_at = _last_build_at(self._out)
         with self._lock:
             watcher = self._watcher
             available = self._watcher_backend or detect_available_backend()
@@ -408,14 +508,22 @@ class RefreshManager:
                 "debounceMs": int(round(self._debounce * 1000)),
                 "error": watcher.error if watcher is not None else None,
             }
+            self._revision += 1
             return {
+                "revision": self._revision,
                 "state": self._state,
                 "repo": str(self._repo.resolve()),
                 "out": str(self._out.resolve()),
-                "db": str(db_path.resolve()),
+                "db": db_path,
+                "dbError": db_error,
+                "readsDb": (
+                    str(self._explicit_db.resolve())
+                    if self._explicit_db is not None
+                    else None
+                ),
                 "fileCount": self._file_count,
                 "lastRefreshAt": self._last_refresh_at,
-                "lastBuildAt": _last_build_at(self._out),
+                "lastBuildAt": last_build_at,
                 "currentTrigger": self._current_trigger,
                 "currentStartedAt": self._current_started_at,
                 "progress": dict(self._progress) if self._progress else None,
@@ -433,8 +541,23 @@ class RefreshManager:
         except Exception:
             logger.debug("refresh status broadcast failed", exc_info=True)
 
+    def _begin(self, trigger: TriggerKind) -> None:
+        """Mark a run as started (the caller holds :attr:`_lock`)."""
+        self._state = "refreshing"
+        self._scanning = True
+        self._current_trigger = trigger
+        self._current_started_at = _now()
+        self._progress = {"phase": "discover", "done": 0, "total": 0}
+        self._last_progress_emit = 0.0
+
     def trigger(self, trigger: TriggerKind = "manual") -> dict[str, Any]:
-        """Start a refresh if idle, or deduplicate if one is already running."""
+        """Start a refresh if idle, or deduplicate if one is already running.
+
+        A manual request while a scan runs is folded into it. An auto
+        request then, or any request once the scan is over and the worker
+        is publishing, queues one more run, which the same worker takes.
+        The status broadcast happens on the worker, never on the caller.
+        """
         with self._lock:
             if self._closed:
                 return {
@@ -443,36 +566,27 @@ class RefreshManager:
                     "alreadyRefreshing": False,
                     "error": "server is shutting down",
                 }
-            if self._state == "refreshing":
-                if trigger == "auto":
-                    self._rerun_auto = True
+            if self._running:
+                if trigger == "auto" or not self._scanning:
+                    if self._rerun != "manual":
+                        self._rerun = trigger
                 already = True
             else:
-                self._state = "refreshing"
-                self._current_trigger = trigger
-                self._current_started_at = _now()
-                self._progress = {"phase": "discover", "done": 0, "total": 0}
-                self._last_progress_emit = 0.0
+                self._running = True
                 self._idle_event.clear()
+                self._begin(trigger)
                 already = False
-        if already:
-            return {
-                "ok": True,
-                "started": False,
-                "alreadyRefreshing": True,
-                "status": self.status(),
-            }
-        self._emit_status()
-        threading.Thread(
-            target=self._worker,
-            args=(trigger,),
-            name="lucille-floorplan-refresh",
-            daemon=True,
-        ).start()
+        if not already:
+            threading.Thread(
+                target=self._worker,
+                args=(trigger,),
+                name="lucille-floorplan-refresh",
+                daemon=True,
+            ).start()
         return {
             "ok": True,
-            "started": True,
-            "alreadyRefreshing": False,
+            "started": not already,
+            "alreadyRefreshing": already,
             "status": self.status(),
         }
 
@@ -493,35 +607,48 @@ class RefreshManager:
 
     def _worker(self, initial_trigger: TriggerKind) -> None:
         trigger: TriggerKind | None = initial_trigger
+        released = False
         try:
+            self._emit_status()
             while trigger is not None:
                 self._run_once(trigger)
-                trigger = self._take_pending()
+                trigger = self._finish_or_take()
+                released = trigger is None
+                self._emit_status()
         finally:
-            self._idle_event.set()
+            if not released:
+                # only reached when a run raised past its own handler
+                with self._lock:
+                    self._running = False
+                    self._scanning = False
+                    self._rerun = None
+                    if self._state == "refreshing":
+                        self._state = "error"
+                        self._last_error = self._last_error or "refresh stopped"
+                    self._idle_event.set()
 
-    def _take_pending(self) -> TriggerKind | None:
+    def _finish_or_take(self) -> TriggerKind | None:
+        """Under one lock: hand the worker its queued run, or give up the
+        slot and signal idle."""
         with self._lock:
-            if self._closed or not self._rerun_auto:
+            pending = self._rerun
+            self._rerun = None
+            if self._closed or pending is None:
+                self._running = False
+                self._idle_event.set()
                 return None
-            self._rerun_auto = False
-            self._state = "refreshing"
-            self._current_trigger = "auto"
-            self._current_started_at = _now()
-            self._progress = {"phase": "discover", "done": 0, "total": 0}
-            self._last_progress_emit = 0.0
-        self._emit_status()
-        return "auto"
+            self._begin(pending)
+            return pending
 
     def _run_once(self, trigger: TriggerKind) -> None:
         started_at = _now()
         t0 = time.monotonic()
-        db_path, store_results = resolve_scan_db(
-            self._repo, self._out, self._explicit_db
-        )
         result: BuildResult | None = None
         error_msg: str | None = None
         try:
+            db_path, store_results = resolve_scan_db(
+                self._repo, self._out, self._explicit_db
+            )
             result = build_map_artifacts(
                 self._repo,
                 self._out,
@@ -531,20 +658,32 @@ class RefreshManager:
                 mode=self._mode,
                 progress=self._on_progress,
             )
+            if self._explicit_db is not None:
+                result.warnings.append(
+                    f"serve --db {self._explicit_db} is read as it is: this "
+                    f"refresh scanned into {db_path} and Ask still reads "
+                    f"{self._explicit_db}"
+                )
         except Exception as exc:
             logger.warning("floorplan refresh failed", exc_info=True)
             error_msg = str(exc) or type(exc).__name__
+        with self._lock:
+            self._scanning = False
+        if result is not None and self._on_rebuilt is not None:
+            try:
+                self._on_rebuilt()
+            except Exception as exc:
+                logger.warning("post-refresh publish failed", exc_info=True)
+                error_msg = (
+                    "the map was rebuilt but could not be loaded: "
+                    f"{str(exc) or type(exc).__name__}"
+                )
+                result = None
         finished_at = _now()
         duration_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
         self._record_outcome(
             started_at, finished_at, duration_ms, trigger, result, error_msg
         )
-        if result is not None and self._on_rebuilt is not None:
-            try:
-                self._on_rebuilt()
-            except Exception:
-                logger.warning("post-refresh publish failed", exc_info=True)
-        self._emit_status()
 
     def _record_outcome(
         self,
@@ -581,50 +720,73 @@ class RefreshManager:
                 self._state = "error"
                 self._last_error = error_msg or "refresh failed"
             snapshot = list(self._history)
+        # still the slot's owner: no other worker writes the history now
         _save_history(self._out, snapshot)
 
-    def _on_fs_change(self, changed_paths: list[str]) -> None:
+    def _on_fs_change(self, token: object, changed_paths: list[str]) -> None:
         if not changed_paths:
             return
         with self._lock:
-            if not self._auto_refresh or self._closed:
+            if not self._auto_refresh or self._closed or token is not self._watch_token:
                 return
         self.trigger("auto")
 
+    def _watch_excludes(self) -> tuple[Path, ...]:
+        excludes: list[Path] = [self._out, workdir.path(self._repo)]
+        db, _ = self._status_db()
+        if db is not None:
+            excludes.extend(_db_excludes(Path(db)))
+        return tuple(excludes)
+
+    def _new_watcher(self) -> tuple[RepoWatcher, object]:
+        token = object()
+
+        def on_change(paths: list[str]) -> None:
+            self._on_fs_change(token, paths)
+
+        watcher = RepoWatcher(
+            self._repo,
+            on_change,
+            exclude=self._watch_excludes(),
+            debounce=self._debounce,
+            poll_interval=self._poll_interval,
+            backend=self._watcher_backend,
+        )
+        return watcher, token
+
     def set_auto_refresh(self, enabled: bool) -> dict[str, Any]:
         """Enable or disable the native OS file watcher."""
-        to_stop: RepoWatcher | None = None
-        to_start: RepoWatcher | None = None
-        with self._lock:
-            if self._closed:
-                return {
-                    "ok": False,
-                    "enabled": False,
-                    "error": "server is shutting down",
-                }
+        with self._watch_lock:
+            with self._lock:
+                if self._closed:
+                    return {
+                        "ok": False,
+                        "enabled": False,
+                        "error": "server is shutting down",
+                    }
+                current = self._watcher
             if enabled:
-                self._auto_refresh = True
-                if self._watcher is None or not self._watcher.is_running:
-                    excludes = (self._out, workdir.path(self._repo))
-                    watcher = RepoWatcher(
-                        self._repo,
-                        self._on_fs_change,
-                        exclude=excludes,
-                        debounce=self._debounce,
-                        poll_interval=self._poll_interval,
-                        backend=self._watcher_backend,
-                    )
-                    self._watcher = watcher
-                    to_start = watcher
+                if current is None or not current.is_running:
+                    watcher, token = self._new_watcher()
+                    with self._lock:
+                        self._watcher = watcher
+                        self._watch_token = token
+                        self._auto_refresh = True
+                    if current is not None:
+                        current.stop()
+                    watcher.start()
+                else:
+                    with self._lock:
+                        self._auto_refresh = True
             else:
-                self._auto_refresh = False
-                self._rerun_auto = False
-                to_stop = self._watcher
-                self._watcher = None
-        if to_start is not None:
-            to_start.start()
-        if to_stop is not None:
-            to_stop.stop()
+                with self._lock:
+                    self._auto_refresh = False
+                    if self._rerun == "auto":
+                        self._rerun = None
+                    self._watcher = None
+                    self._watch_token = None
+                if current is not None:
+                    current.stop()
         self._emit_status()
         return {"ok": True, "enabled": self.auto_refresh, "status": self.status()}
 
@@ -634,11 +796,13 @@ class RefreshManager:
 
     def close(self) -> None:
         """Stop auto-refresh watcher and prevent new refreshes during shutdown."""
-        with self._lock:
-            self._closed = True
-            self._auto_refresh = False
-            self._rerun_auto = False
-            watcher = self._watcher
-            self._watcher = None
-        if watcher is not None:
-            watcher.stop()
+        with self._watch_lock:
+            with self._lock:
+                self._closed = True
+                self._auto_refresh = False
+                self._rerun = None
+                watcher = self._watcher
+                self._watcher = None
+                self._watch_token = None
+            if watcher is not None:
+                watcher.stop()

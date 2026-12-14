@@ -388,9 +388,16 @@ class MapServer:
         return True
 
     def broadcast(self, event: str, data: dict[str, Any]) -> None:
+        """Send *event* to every open tab. The writes happen outside
+        :attr:`lock` (a slow tab must not stop others loading the map), and
+        each tab bounds its own write time (:meth:`Handler.events`)."""
         message = f"event: {event}\ndata: {json.dumps(data)}\n\n"
         with self.lock:
-            self.tabs = [send for send in self.tabs if send(message)]
+            tabs = list(self.tabs)
+        gone = [send for send in tabs if not send(message)]
+        if gone:
+            with self.lock:
+                self.tabs = [send for send in self.tabs if send not in gone]
 
     # ---- saved files ----
 
@@ -1029,13 +1036,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
+        # a tab that stops reading is dropped, not waited on forever
+        self.connection.settimeout(_TAB_WRITE_TIMEOUT)
         if not self._write("retry: 1000\n\n"):
             return
         alive = threading.Event()
         alive.set()
+        #: broadcasts come from several threads: one message at a time
+        writing = threading.Lock()
 
         def send(message: str) -> bool:
-            ok = self._write(message)
+            with writing:
+                ok = alive.is_set() and self._write(message)
             if not ok:
                 alive.clear()
             return ok
@@ -1043,6 +1055,8 @@ class Handler(BaseHTTPRequestHandler):
         m = self.server.map
         with m.lock:
             m.tabs.append(send)
+        # a tab that reconnects missed what changed meanwhile: send it now
+        send(f"event: refresh\ndata: {json.dumps(m.refresh_status())}\n\n")
         ticks = 0
         while alive.is_set() and not self.server.stopping.wait(1):
             ticks += 1
@@ -1167,6 +1181,9 @@ class Handler(BaseHTTPRequestHandler):
         status = 200 if result.get("ok") else 503
         self._json(result, status=status)
 
+
+#: Seconds a write to one tab's event stream may take before it is dropped.
+_TAB_WRITE_TIMEOUT = 10.0
 
 _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("GET", "/api/events"): Handler.events,
