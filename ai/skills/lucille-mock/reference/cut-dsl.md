@@ -360,8 +360,9 @@ item to a numeric one does (signs, `CR`/`DB`, `*` and currency symbols
 removed), so every comparison phrase works on it too.
 
 Subscripts (`FIELD(1, 2)` or `FIELD(1:5)` reference modification) are
-supported for both the data-name and the `MOVE` target above; qualified
-names (`FIELD OF RECORD`) are not.
+supported for both the data-name and the `MOVE` target above, and so are
+qualified names (`FIELD OF RECORD`, or `IN`): qualify a name two records
+declare, since the bare name is refused as ambiguous.
 
 ## `VERIFY [<category>] <key> WAS CALLED|PERFORMED <expectation>`
 
@@ -629,3 +630,36 @@ TESTCASE "computes total"
 Run `lu mock run ... --record-expectations` to turn every such stub into
 a real `EXPECT <name> TO BE <value>` line, filled in with the value the
 program actually produced.
+
+## Common pitfalls and real-world patterns
+
+- **Paragraphless entry code (`UT-ORIGINAL-ENTRY`).** When a program has
+  statements in `PROCEDURE DIVISION` before its first paragraph (or no
+  paragraphs at all), `PERFORM UT-ORIGINAL-ENTRY` runs that top-level
+  entry code cleanly.
+- **`MOCK ACCEPT` takes the target variable, not `FROM SYSIN`.** Write
+  `MOCK ACCEPT PARM-VALUE`, matching the receiving data-name in
+  `ACCEPT PARM-VALUE FROM SYSIN`.
+- **`VERIFY ... NEVER` word order.** Write `WAS CALLED NEVER` or
+  `WAS PERFORMED NEVER` (not `WAS NEVER CALLED`).
+- **Empty `ROWS` blocks are rejected.** `MOCK ... ROWS` needs at least
+  one `( ... )` row or a `FROM CSV "<file>"` line that supplies them. For
+  an immediate-EOF or single-reply case, use a plain `MOCK READ` /
+  `MOCK CALL` body instead of `ROWS`.
+- **Use `BEFORE-EACH` for multi-boundary programs.** Put default success
+  mocks for every statically reachable CICS/SQL/MQ/DLI/file boundary in
+  `BEFORE-EACH`; each `TESTCASE` then only overrides the boundary it
+  varies. Use specific CICS prefixes (`MOCK CICS "XCTL PROGRAM ( COADM01C"`)
+  when a program has multiple `XCTL` targets you want to `VERIFY`
+  separately.
+- **`CAPTURE ARG` targets.** Synthesized `UT-CAP-...` targets work for
+  elementary items and `DISPLAY`-only groups; if a `CALL` argument holds
+  `OCCURS ... DEPENDING ON` or binary subfields (`UNRESOLVED_CAPTURE_TARGET`),
+  assert on the program's working-storage fields directly or capture into
+  a field declared in the program.
+- **Qualify a name declared in two records.** A bare name in `EXPECT` or
+  a setup `MOVE` is refused as ambiguous when two records declare it;
+  write `CUST-ID OF CUST-REC` (or `IN`) to pick the one you mean.
+  Reference modification (`FIELD(1:N)`, with `N` within the field's
+  declared `PIC` length) works too.
+

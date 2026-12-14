@@ -918,6 +918,13 @@ result.known   # dict[qualified_name, str]: the value each field held at
                # when the entry paragraph returns
 ```
 
+`_LayoutFacts` stores REDEFINES and same-record-area aliases as shared
+equivalence-class sets (`link_alias_group`) and caches deduplicated
+`drop_under_targets(qpath)` frozensets; `_drop` and `_drop_under` return
+immediately on an empty `env` and iterate the smaller of `env` and the
+target set, keeping large BMS-map REDEFINES invalidation $O(\min(|\text{env}|, N))$
+instead of $O(N^2)$.
+
 **`known` is the value at the observation point** (see #246), **and it
 must still hold when the entry paragraph returns**. `_WalkState.observed`
 records the env value at every `DISPLAY`/`WRITE` site; a field is reported

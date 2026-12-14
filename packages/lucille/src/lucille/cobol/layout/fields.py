@@ -442,7 +442,13 @@ class FieldSpec:
     @property
     def qualified_name(self) -> str:
         """Dotted path from the record root, e.g. ``CUST-REC.ADDRESS.CITY``."""
-        return ".".join(self.path)
+        cached_path = self.__dict__.get("_qname_path")
+        if cached_path is self.path:
+            return self.__dict__["_qname_value"]  # type: ignore[no-any-return]
+        value = ".".join(self.path)
+        self.__dict__["_qname_path"] = self.path
+        self.__dict__["_qname_value"] = value
+        return value
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the field spec (used by the CLI's ``--describe`` output)."""

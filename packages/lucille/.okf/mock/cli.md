@@ -403,7 +403,8 @@ cause). A `CopybookNotFoundError` raised by `expand_copybooks` (in
 `engine/checks.py`'s shared `run_static_checks`, and in `_cmd_generate`/
 `_cmd_fixtures`'s own separate `expand_copybooks` calls) gets one
 appended continuation line from `discovery.copybook_not_found_hint()`
-naming both remedies (`--copybook-path`, the config file). See
+naming both remedies (`--copybook-path`, and `[cobol.project]` / `[mock]`
+in `lucille.toml` or `[tool.lucille.mock]`). See
 the 2026-09-15 copybook-discovery-defaults design note (removed); the upstream
 half (lucille cobol's `suggest_similar_copybooks` no longer suggesting a
 non-copybook file) is `Landparty/cobol-parser`'s own change.

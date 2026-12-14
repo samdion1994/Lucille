@@ -25,26 +25,10 @@ _CRUD_KIND_MAP = {
 _VSAM_WORDS = frozenset({"VSAM", "KSDS", "ESDS", "RRDS", "LDS", "AIX"})
 
 
-def _relations_for_scan(scan: ScanData) -> list[scan_api.DataRelation]:
-    """Use stored ``data_relations`` when present; derive from links otherwise."""
-    if scan.data_relations:
-        return [
-            scan_api.DataRelation(
-                source_name=r.source_name,
-                source_kind=r.source_kind,
-                target_name=r.target_name,
-                target_kind=r.target_kind,
-                program=r.program,
-                program_file_id=r.program_file_id,
-                job=r.job,
-                job_file_id=r.job_file_id,
-                step=r.step,
-                via=r.via,
-                confidence=r.confidence,
-                detail=dict(r.detail),
-            )
-            for r in scan.data_relations
-        ]
+def _snapshot(
+    scan: ScanData,
+) -> tuple[dict[int, scan_api.RelationFile], list[scan_api.RelationConn]]:
+    """The scan's files and links as the relation derivation reads them."""
     files = {
         f.id: scan_api.RelationFile(
             id=f.id,
@@ -76,7 +60,30 @@ def _relations_for_scan(scan: ScanData) -> list[scan_api.DataRelation]:
         )
         for link in scan.links
     ]
-    return scan_api.derive_relations(files, conns)
+    return files, conns
+
+
+def _relations_for_scan(scan: ScanData) -> list[scan_api.DataRelation]:
+    """Use stored ``data_relations`` when present; derive from links otherwise."""
+    if scan.data_relations:
+        return [
+            scan_api.DataRelation(
+                source_name=r.source_name,
+                source_kind=r.source_kind,
+                target_name=r.target_name,
+                target_kind=r.target_kind,
+                program=r.program,
+                program_file_id=r.program_file_id,
+                job=r.job,
+                job_file_id=r.job_file_id,
+                step=r.step,
+                via=r.via,
+                confidence=r.confidence,
+                detail=dict(r.detail),
+            )
+            for r in scan.data_relations
+        ]
+    return scan_api.derive_relations(*_snapshot(scan))
 
 
 def _store_refs(graph: dict[str, Any]) -> dict[tuple[str, str], str]:
@@ -168,13 +175,23 @@ def _add_crud_stores(
     graph: dict[str, Any],
     stores: set[tuple[str, str]],
     vsam_names: set[str],
+    segments: set[str] | None = None,
 ) -> None:
+    """The CRUD matrix's stores. With *segments* (the IMS segment stores the
+    scan's DL/I calls use, named as the relations name them) those replace
+    the CRUD's IMS entries, which key a segment by its bare name whatever
+    DBD the call named: a bare ``SEG`` beside ``DB1.SEG`` is then a real
+    unresolved use, never an alias of the qualified one."""
+    if segments is not None:
+        stores.update((name, scan_api.STORE_IMS_SEGMENT) for name in segments)
     for entry in (graph.get("crud") or {}).get("stores") or []:
         name = str(entry.get("name") or "").upper()
         raw_kind = str(entry.get("kind") or "")
         if not name:
             continue
         kind = _CRUD_KIND_MAP.get(raw_kind, raw_kind)
+        if kind == scan_api.STORE_IMS_SEGMENT and segments is not None:
+            continue
         if kind == scan_api.STORE_DATASET:
             if (name, scan_api.STORE_VSAM) in stores:
                 continue
@@ -187,12 +204,14 @@ def _add_crud_stores(
 def _collect_stores(
     graph: dict[str, Any],
     relations: list[scan_api.DataRelation],
+    segments: set[str] | None = None,
 ) -> tuple[list[tuple[str, str]], dict[str, str], dict[str, list[str]]]:
     """Every ``(name, kind)`` store: all stores participating in *relations*,
-    plus standalone stores from ``graph.crud`` and ``graph.datasets``."""
+    plus standalone stores from ``graph.crud`` and ``graph.datasets`` (IMS
+    segments from *segments* when the scan has links)."""
     stores, vsam_names, dbd_by_seg, cics_by_ds = _stores_from_relations(relations)
     _add_dataset_stores(graph, stores, vsam_names, cics_by_ds)
-    _add_crud_stores(graph, stores, vsam_names)
+    _add_crud_stores(graph, stores, vsam_names, segments)
     return sorted(stores), dbd_by_seg, cics_by_ds
 
 
@@ -209,7 +228,8 @@ def build_lineage(graph: dict[str, Any], scan: ScanData) -> dict[str, Any]:
     relations = _relations_for_scan(scan)
     by_id = {f.id: f for f in scan.files}
     refs = _store_refs(graph)
-    stores, dbd_by_seg, cics_by_ds = _collect_stores(graph, relations)
+    segments = scan_api.segment_stores(*_snapshot(scan)) if scan.links else None
+    stores, dbd_by_seg, cics_by_ds = _collect_stores(graph, relations, segments)
     index = {key: i for i, key in enumerate(stores)}
     # distinct neighbouring stores, not relations: two programs copying A to
     # B give B one predecessor

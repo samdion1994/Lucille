@@ -426,6 +426,7 @@ class _Context:
     ) -> None:
         self.files = files
         self.conns = conns
+        self._names: dict[str, int] | None = None
         self.field_pairs = field_pairs
         self.cics_to_dsn = _build_cics_map(conns)
         self.vsam_dsns = _build_vsam_set(conns, self.cics_to_dsn)
@@ -439,6 +440,20 @@ class _Context:
         self.cobol_sorts = _build_cobol_sorts(conns)
         self.prog_io = _build_program_non_jcl_io(self)
         self.step_cobol_io = _build_step_cobol_io(self)
+
+    def owner_of(self, file_id: int) -> str:
+        """The program file's name, or its path when another program file
+        has the same name (store names must not join two programs)."""
+        if self._names is None:
+            self._names = defaultdict(int)
+            for each in self.files.values():
+                if each.kind in _PROGRAM_KINDS:
+                    self._names[each.name.strip().upper()] += 1
+        info = self.files.get(file_id)
+        if info is None:
+            return str(file_id)
+        name = info.name.strip().upper()
+        return name if name and self._names.get(name, 0) == 1 else info.path
 
     def dataset_kind(self, dsn: str) -> str:
         return STORE_VSAM if dsn in self.vsam_dsns else STORE_DATASET
@@ -739,7 +754,8 @@ def _build_program_segment_dbds(
 def _segment_store(ctx: _Context, c: RelationConn) -> _StoreRef:
     """The IMS segment *c* uses. A segment name more than one DBD defines is
     stored as ``DBD.SEGMENT`` when the call names its DBD or the program's
-    PSB leaves one, and as ``SEGMENT@PROGRAM`` when neither does: an
+    PSB leaves one, and as ``SEGMENT@PROGRAM`` when neither does (the
+    program's path in place of its name when two files share the name): an
     unresolved use is the program's own vertex, never joined with another
     program's on the segment name alone."""
     seg = c.target_name.strip().upper()
@@ -750,9 +766,7 @@ def _segment_store(ctx: _Context, c: RelationConn) -> _StoreRef:
             explicit = next(iter(dbds)) if len(dbds) == 1 else ""
         if explicit:
             return _StoreRef(f"{explicit}.{seg}", STORE_IMS_SEGMENT, dbd=explicit)
-        info = ctx.files.get(c.source_file_id)
-        owner = (info.name if info else "").strip().upper() or str(c.source_file_id)
-        return _StoreRef(f"{seg}@{owner}", STORE_IMS_SEGMENT)
+        return _StoreRef(f"{seg}@{ctx.owner_of(c.source_file_id)}", STORE_IMS_SEGMENT)
     return _StoreRef(
         seg, STORE_IMS_SEGMENT, dbd=explicit or ctx.segment_dbd.get(seg, "")
     )
@@ -1467,6 +1481,27 @@ def _dedupe_relations(relations: list[DataRelation]) -> list[DataRelation]:
     )
 
 
+def segment_stores(
+    files: dict[int, RelationFile], conns: list[RelationConn]
+) -> set[str]:
+    """The IMS segment store names the programs' DL/I calls use, as
+    :func:`derive_relations` names them (``SEG``, ``DBD.SEG`` for a segment
+    two DBDs define, ``SEG@PROGRAM`` for one no DBD resolves), whether or
+    not a relation runs through them."""
+    ctx = _Context(files, conns, {})
+    found: set[str] = set()
+    for c in conns:
+        info = files.get(c.source_file_id)
+        if (
+            c.type == USES_IMS_SEGMENT
+            and c.target_kind == "ims_segment"
+            and info is not None
+            and info.kind in _PROGRAM_KINDS
+        ):
+            found.add(_segment_store(ctx, c).name)
+    return found
+
+
 def derive_relations(
     files: dict[int, RelationFile],
     conns: list[RelationConn],
@@ -1589,30 +1624,28 @@ def _write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
 
 
 def rewrite_relations(
-    db_path: Path, *, scan_started: str | None = None
+    db_path: Path, *, run_id: str | None = None
 ) -> tuple[int, str | None] | None:
-    """:func:`write_relations` on the database at *db_path*: after the
-    scan's field flows are filled, so the stored edges carry their
-    corroboration. A pending mark (:data:`REWRITE_PENDING`) is committed
-    first and cleared in the transaction that replaces the rows, so a
-    rewrite that cannot commit (a reader holding a lock) leaves the scan
-    marked failed and refresh scans again. With *scan_started* (the
-    ``started_at`` of the scan that wrote the database) a database whose
-    last scan is another's (a later scan replaced the file) is left alone:
-    None. Returns ``(row_count, error)``."""
+    """:func:`write_relations` on the database at *db_path*, for a caller
+    that changed what they are derived from after the scan (the scan's own
+    field flows go in with their relations: ``results.write_tables``). A
+    pending mark (:data:`REWRITE_PENDING`) is committed first and cleared in
+    the transaction that replaces the rows, so a rewrite that cannot commit
+    leaves the scan marked failed and refresh scans again. With *run_id* a
+    database whose last scan is another run's is left alone: None.
+    Returns ``(row_count, error)``."""
     try:
         con = sqlite3.connect(db_path, timeout=30.0)
     except sqlite3.Error as exc:
         return 0, f"{type(exc).__name__}: {exc}"[:500]
     try:
-        if not _owned(con, scan_started):
+        con.execute("BEGIN IMMEDIATE")
+        if run_id is not None and not scanned_by(con, run_id):
+            con.rollback()
             return None
         _set_outcome(con, REWRITE_PENDING)
         con.commit()
         con.execute("BEGIN IMMEDIATE")
-        if not _owned(con, scan_started):
-            con.rollback()
-            return None
         count, error = _write_relations(con)
         _set_outcome(con, error)
         con.commit()
@@ -1623,14 +1656,18 @@ def rewrite_relations(
     return count, error
 
 
-def _owned(con: sqlite3.Connection, scan_started: str | None) -> bool:
-    """Whether the last scan stored in *con* started at *scan_started*."""
-    if scan_started is None:
-        return True
+#: The key of ``scans.detail_json`` that names the scan run (a fresh token
+#: per run): what a step after the database is published checks, so it never
+#: writes into a later scan's database.
+RUN_ID = "run_id"
+
+
+def scanned_by(con: sqlite3.Connection, run_id: str) -> bool:
+    """Whether the last scan stored in *con* is the run *run_id*."""
     row = con.execute(
-        "SELECT started_at FROM scans ORDER BY id DESC LIMIT 1"
+        "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
     ).fetchone()
-    return row is not None and row[0] == scan_started
+    return row is not None and _parse_json_dict(row[0]).get(RUN_ID) == run_id
 
 
 def load_relations(con: sqlite3.Connection) -> list[DataRelation]:
@@ -1684,22 +1721,36 @@ def _resolve_store_key(
     store_name: str,
     store_kind: str | None,
 ) -> tuple[str, str]:
+    """The (name, kind) key *store_name* asks for. Names match without
+    regard to case, so an unresolved ``SEG@app1/W.cbl`` store keeps its
+    path's case when asked for as typed or in capitals; a store spelled
+    exactly as asked wins over one differing only by case."""
     wanted = jcl_api.dataset_key(store_name.strip().upper())
     raw = store_name.strip().upper()
-    if store_kind:
-        return raw if store_kind not in (
-            STORE_DATASET,
-            STORE_VSAM,
-        ) else wanted, store_kind
     stores: set[tuple[str, str]] = set()
     for r in relations:
         stores.add((r.source_name, r.source_kind))
         stores.add((r.target_name, r.target_kind))
+    typed = store_name.strip()
+    if store_kind:
+        name = wanted if store_kind in (STORE_DATASET, STORE_VSAM) else raw
+        same = _case_hits(stores, typed, name, store_kind)
+        return same[0] if same else (name, store_kind)
     for candidate in (raw, wanted):
-        hits = sorted(s for s in stores if s[0] == candidate)
+        hits = _case_hits(stores, typed, candidate, None)
         if hits:
             return hits[0]
     return wanted, STORE_DATASET
+
+
+def _case_hits(
+    stores: set[tuple[str, str]], typed: str, upper: str, kind: str | None
+) -> list[tuple[str, str]]:
+    """Stores named *upper* in any case (of *kind*, when given), the one
+    spelled exactly as *typed* first: ``SEG@app/W.cbl`` and ``SEG@APP/W.cbl``
+    are two program files on a case-sensitive file system."""
+    hits = sorted(s for s in stores if s[0].upper() == upper and kind in (None, s[1]))
+    return sorted(hits, key=lambda s: s[0] != typed)
 
 
 def _components(

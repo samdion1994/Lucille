@@ -47,6 +47,7 @@ from lucille.scan.relations import (
     list_stores,
     load_relations,
     query_lineage,
+    segment_stores,
 )
 from lucille.scan.runner import scan_repository
 from lucille.scan.testdata.build import CODE_PAGE as TESTDATA_CODE_PAGE
@@ -131,6 +132,7 @@ __all__ = [
     "open_metrics_database",
     "program_records",
     "query_lineage",
+    "segment_stores",
     "scan_repository",
     "stale_files",
     "testdata_dataset_name",

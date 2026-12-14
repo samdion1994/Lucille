@@ -400,24 +400,30 @@ def test_a_rewrite_that_cannot_commit_leaves_the_scan_marked(
     assert map_cli._up_to_date(db, repo)
 
 
+def _run_id(db: Path) -> str:
+    with closing(sqlite3.connect(db)) as con:
+        raw = con.execute(
+            "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
+        ).fetchone()[0]
+    return str(json.loads(raw)[relations.RUN_ID])
+
+
 def test_a_rewrite_leaves_a_database_another_scan_owns_by_now(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _repo, db = _scan_once(tmp_path)
-    with closing(sqlite3.connect(db)) as con:
-        started = con.execute(
-            "SELECT started_at FROM scans ORDER BY id DESC LIMIT 1"
-        ).fetchone()[0]
+    run_id = _run_id(db)
 
     def never(_con: sqlite3.Connection) -> tuple[int, str | None]:
         raise AssertionError("rewrote another scan's database")
 
     monkeypatch.setattr(relations, "_write_relations", never)
-    assert relations.rewrite_relations(db, scan_started="not this scan") is None
+    # another run, even one that started in the same second
+    assert relations.rewrite_relations(db, run_id="another run") is None
     with closing(sqlite3.connect(db)) as con:
         detail = con.execute(
             "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
         ).fetchone()[0]
     assert not relations.relations_failed(detail)
     monkeypatch.undo()
-    assert relations.rewrite_relations(db, scan_started=started) == (1, None)
+    assert relations.rewrite_relations(db, run_id=run_id) == (1, None)
