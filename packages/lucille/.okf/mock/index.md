@@ -233,3 +233,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): An SD two SORTs share is made real on
 2026-12-12 (bug hunt 1212): a USE REAL SQL SEED row the DDL refuses is refused at check time (`REAL_SQL_SEED_REFUSED`) with the row, the table and Db2's SQLCODE, not a traceback.
 
 2026-12-14 (PR 162 review): the MQ stand-ins `CMQGMOV`, `CMQMDV`, `CMQODV` and `CMQPMOV` now declare their named level-10 group over level-15 fields, as IBM's members do; regenerated here.
+
+2026-12-14: `mock.agent` starts child commands through `core.selfexec.module_command` (works in the standalone binary).

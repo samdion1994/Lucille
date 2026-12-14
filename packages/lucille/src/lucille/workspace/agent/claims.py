@@ -791,7 +791,7 @@ def _dataset(want_write: bool) -> Callable[[CobolTools, dict[str, Any]], _Verdic
             return (
                 NOT_CHECKABLE,
                 f"no JCL step running {program} names {dataset}, and no CICS "
-                f"file or SQL table of {program} is {dataset}; an IMS segment, "
+                f"file, SQL table or IMS segment of {program} is {dataset}; "
                 "a dataset named at run time (dynamic allocation) or a "
                 "program not run by the JCL here is not checked",
                 [],
@@ -881,7 +881,11 @@ def _online_evidence(
     changes: list[str] = []
     reads: list[str] = []
     kinds: list[str] = []
-    for key, what in (("cics_programs", "CICS file"), ("sql_programs", "SQL")):
+    for key, what in (
+        ("cics_programs", "CICS file"),
+        ("sql_programs", "SQL"),
+        ("ims_programs", "DL/I"),
+    ):
         block = answer.get(key) or {}
         changed = {
             _norm(p): list(v)
@@ -905,6 +909,8 @@ def _online_evidence(
 #: reads: a CICS READ (UPDATE too) or browse, a SQL SELECT / FETCH / OPEN.
 _READ_COMMANDS = frozenset(
     {"READ", "READNEXT", "READPREV", "STARTBR", "RESETBR", "SELECT", "FETCH", "OPEN"}
+    # DL/I get calls (dataset_users' ims_programs)
+    | {"GU", "GN", "GNP", "GHU", "GHN", "GHNP"}
 )
 
 

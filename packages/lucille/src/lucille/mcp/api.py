@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from lucille.core import selfexec
 from lucille.workspace import agent
 
 PROG = "lu mcp"
@@ -275,13 +276,25 @@ def _check_root(root: str) -> None:
         )
 
 
-def _serve(args: argparse.Namespace) -> None:
+def _load_run_stdio() -> Any:
+    """The MCP server's entry point, or a usage error naming what is missing."""
     try:
         from lucille.mcp.cobol import run_stdio
     except ImportError as exc:
+        if selfexec.frozen():
+            raise _UsageError(
+                "the standalone lu binary has no MCP server: install Lucille "
+                "with its [mcp] extra (uv tool install 'lucille[mcp] @ ...', "
+                "see the README) to run `lu mcp`"
+            ) from exc
         raise _UsageError(
             f"the MCP server needs lucille's [mcp] extra ({exc})"
         ) from exc
+    return run_stdio
+
+
+def _serve(args: argparse.Namespace) -> None:
+    run_stdio = _load_run_stdio()
     if args.timeout < 1:
         raise _UsageError("--timeout must be 1 or more")
     mock_timeout = None if args.no_mock else args.timeout

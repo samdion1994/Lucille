@@ -317,7 +317,10 @@ def _statement_outputs(step: Any, statement: str) -> set[str]:
 
 def utility_output_sources(step: Any) -> dict[str, list[str]]:
     """Output DD -> the input DDs that feed it, for the utilities whose
-    operators pair them: each ICETOOL / SYNCTOOL operator copies its
+    statements pair them: an IDCAMS ``REPRO`` copies its own source into its
+    own ``OUTFILE`` (a ``#REPROn`` key stands for an ``INDATASET`` source,
+    :func:`idcams_repro_links`), an IEBCOPY ``COPY OUTDD=`` takes the
+    ``INDD=`` DDs of its own group, and each ICETOOL / SYNCTOOL operator copies its
     ``FROM(dd)`` into its ``TO(dd)``, ``LIST``, ``DISCARD``, ``WRITE`` and
     ``USING`` ``OUTFIL`` DDs, not into another operator's. A DD an operator
     with no ``FROM`` also writes is left out (its sources are unknown), as
@@ -327,6 +330,13 @@ def utility_output_sources(step: Any) -> dict[str, list[str]]:
     from .program_profiles.base import _concatenated_inline_data
 
     program = (getattr(step, "program", None) or "").strip().upper()
+    if program == "IDCAMS":
+        return idcams_repro_links(step)[0]
+    if program == "IEBCOPY":
+        return _iebcopy_sources(step)
+    unloads = _db2_unload_sources(step)
+    if unloads:
+        return unloads
     if program not in TOOL_PROGRAMS:
         return {}
     text = _blank_literals_and_comments(_concatenated_inline_data(step, "TOOLIN") or "")
@@ -350,3 +360,90 @@ def utility_output_sources(step: Any) -> dict[str, list[str]]:
             else:
                 sources.setdefault(out, set()).update(fed)
     return {out: sorted(dds) for out, dds in sources.items() if out not in unknown}
+
+
+#: IEBCOPY ``INDD=dd`` / ``I=dd`` / ``INDD=(dd,(dd,R),...)``.
+_IEBCOPY_IN = re.compile(
+    r"\b(?:INDD|I)\s*=\s*(\((?:[^()]|\([^()]*\))*\)|[A-Z@#$][A-Z0-9@#$]{0,7})", re.I
+)
+_IEBCOPY_OPTION = frozenset({"R"})
+
+
+def _iebcopy_sources(step: Any) -> dict[str, list[str]]:
+    """Output DD -> its input DDs for IEBCOPY: a ``COPY OUTDD=`` statement
+    starts a copy group, and the ``INDD=`` on it and on the statements after
+    it (up to the next ``COPY``) are what the group copies. An ``OUTDD``
+    with no ``INDD`` is left out (its sources are unknown)."""
+    from .program_profiles.base import _concatenated_inline_data
+
+    text = _blank_literals_and_comments(_concatenated_inline_data(step, "SYSIN") or "")
+    sources: dict[str, set[str]] = {}
+    group: set[str] = set()
+    for line in text.splitlines():
+        body = line[:71] if len(line) > 71 else line
+        outs = {
+            n.upper()
+            for match in _IEBCOPY_OUT.finditer(body)
+            for n in _DDNAME.findall(match.group(1))
+        }
+        if outs:
+            group = outs
+            for out in outs:
+                sources.setdefault(out, set())
+        ins = {
+            n.upper()
+            for match in _IEBCOPY_IN.finditer(body)
+            for n in _DDNAME.findall(match.group(1))
+            if n.upper() not in _IEBCOPY_OPTION
+        }
+        for out in group:
+            sources[out].update(ins)
+    unknown = {out for out, dds in sources.items() if not dds}
+    return {out: sorted(dds) for out, dds in sources.items() if out not in unknown}
+
+
+def idcams_repro_links(
+    step: Any,
+) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]]]:
+    """How an IDCAMS *step*'s ``REPRO`` commands pair their sources and
+    targets: ``(dd_sources, dataset_sources, dataset_keys)``.
+
+    *dd_sources*: an ``OUTFILE`` DD -> what feeds it, the ``INFILE`` DD of its
+    own REPRO or a ``#REPROn`` key for an ``INDATASET`` source (n counts the
+    step's REPROs from 1). *dataset_sources*: the same for an ``OUTDATASET``
+    name. *dataset_keys*: an ``INDATASET`` name -> the ``#REPROn`` keys of
+    the REPROs that read it. A target whose REPRO names no source is left
+    out (every input of the step may feed it)."""
+    from .program_profiles.idcams import idcams_repro_pairs
+
+    dd_sources: dict[str, set[str]] = {}
+    dsn_sources: dict[str, set[str]] = {}
+    dsn_keys: dict[str, set[str]] = {}
+    for index, (srcs, tgts) in enumerate(idcams_repro_pairs(step), start=1):
+        key = f"#REPRO{index}"
+        if not srcs:
+            continue
+        feeds = {name if kind == "dd" else key for kind, name in srcs}
+        for kind, name in srcs:
+            if kind == "dsn":
+                dsn_keys.setdefault(name, set()).add(key)
+        for kind, name in tgts:
+            into = dd_sources if kind == "dd" else dsn_sources
+            into.setdefault(name, set()).update(feeds)
+    return (
+        {k: sorted(v) for k, v in dd_sources.items()},
+        {k: sorted(v) for k, v in dsn_sources.items()},
+        {k: sorted(v) for k, v in dsn_keys.items()},
+    )
+
+
+def _db2_unload_sources(step: Any) -> dict[str, list[str]]:
+    """A DB2 unload's output DD -> ``#TABLE:name`` keys of the tables
+    unloaded into it (``DSNUTILB UNLOAD``, a ``DSNTIAUL`` SELECT)."""
+    from .db2_tables import db2_step_tables
+
+    sources: dict[str, set[str]] = {}
+    for use in db2_step_tables(step):
+        if use.access == "read" and use.dd:
+            sources.setdefault(use.dd, set()).add(f"#TABLE:{use.table}")
+    return {dd: sorted(keys) for dd, keys in sources.items()}

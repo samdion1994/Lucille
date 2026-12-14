@@ -131,6 +131,18 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+#: Meta keys a rebuild changes even when nothing in the map did.
+_BUILD_TIMES = ("generatedAt", "exported", "scanAt")
+
+
+def content_sha(graph: dict[str, Any]) -> str:
+    """A digest of *graph* without its build and scan times: equal for two
+    builds of the same checkout."""
+    meta = {k: v for k, v in (graph.get("meta") or {}).items() if k not in _BUILD_TIMES}
+    text = json.dumps({**graph, "meta": meta}, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def _program(command: list[str]) -> str | None:
     """The file *command* runs, as :func:`find_cli` takes it back (a program,
     or a ``.py`` file run with this Python); None for any other shape."""
@@ -220,6 +232,8 @@ class MapServer:
         self.graph: dict[str, Any] = {}
         #: graph.json's sha256: a saved answer is for one build of the map.
         self.graph_sha = ""
+        #: :func:`content_sha` of the graph the tabs show
+        self.content_sha = ""
         #: Member paths and ``TRAN <id>`` -> map ids, for the scan facts.
         self.ids: dict[str, str] = {}
         self.mtime = 0.0
@@ -355,14 +369,20 @@ class MapServer:
                 self.engine, self.agent, self.version = switch
             self.graph = graph
             self.graph_sha = graph_sha
+            self.content_sha = content_sha(graph)
             self.ids = ids
             self.page = page
             self.mtime = mtime
         self.refresher.set_file_count(len(graph.get("files") or []))
 
     def _on_refreshed(self) -> None:
+        before = self.content_sha
         self.load()
-        self.broadcast("reload", {})
+        # a refresh that found nothing new (a README touched) rewrites the
+        # map with only new times: reloading every tab would lose its place
+        # (the CRUD search, the store picked in Lineage)
+        if self.content_sha != before:
+            self.broadcast("reload", {})
 
     def _on_refresh_status(self, status: dict[str, Any]) -> None:
         self.broadcast("refresh", status)
@@ -384,10 +404,13 @@ class MapServer:
         self.cancel(everything=True)
 
     def reload_if_changed(self) -> bool:
+        before = self.content_sha
         with self.refresher.map_steady() as steady:
             # a refresh publishing the map loads it itself once committed
             if not steady or not self._load_if_changed():
                 return False
+        if self.content_sha == before:
+            return False
         self.broadcast("reload", {})
         return True
 
@@ -1323,6 +1346,14 @@ class _Server(ThreadingHTTPServer):
         self.map = state
         self.stopping = threading.Event()
         state.port = self.server_address[1]
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A browser that drops a page load (a reload, a closed tab) breaks
+        the pipe mid-answer: nothing went wrong here, so no traceback."""
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            logger.debug("client %s went away", client_address, exc_info=True)
+            return
+        super().handle_error(request, client_address)
 
     def shutdown_request(self, request: socket.socket | tuple[bytes, Any]) -> None:
         # Closing a socket with input still unread resets the connection, and

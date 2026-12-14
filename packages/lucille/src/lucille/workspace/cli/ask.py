@@ -60,6 +60,7 @@ from lucille.core import atomic_write, state
 from lucille.core.config import find_config
 from lucille.core.exit_codes import USAGE
 from lucille.core.hook_budget import HookBudget, budget_seconds
+from lucille.core.selfexec import module_command
 from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
 
@@ -321,6 +322,7 @@ class Checkout:
     #: (``SCHEMA.TABLE``), among other things.
     dotted: set[str] = field(default_factory=set)
     _csd: set[str] | None = None
+    _data_files: tuple[set[str], set[str]] | None = None
 
     @classmethod
     def scan(cls, layout: Layout) -> Checkout:
@@ -568,6 +570,28 @@ class Checkout:
                         text = _read(path).upper()
                         self._csd.update(_CSD_DSNAME.findall(text))
         return self._csd
+
+    def data_files(self) -> tuple[set[str], set[str]]:
+        """The DB2 tables the checkout's SQL control members and DDL name
+        (``SCHEMA.TABLE``: a table only job SQL uses), and the IMS segments
+        its DBDs define; read on first use."""
+        if self._data_files is None:
+            tables: set[str] = set()
+            segments: set[str] = set()
+            for folder, dirs, names in os.walk(self.layout.root):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for name in names:
+                    suffix = os.path.splitext(name)[1].lower()
+                    path = os.path.join(folder, name)
+                    if suffix not in _DATA_SUFFIXES or not _plain_file(path):
+                        continue
+                    text = _read(path).upper()
+                    if suffix == ".dbd":
+                        segments.update(_SEGM_NAME.findall(text))
+                    else:
+                        tables.update(_dotted_names(text))
+            self._data_files = (tables, segments)
+        return self._data_files
 
     def rel(self, path: str) -> str:
         # "/" on every OS: these go into commands and lucille.toml.
@@ -1041,7 +1065,7 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
     known = {d.split("(")[0] for d in checkout.datasets} | checkout.dotted
     names = dict.fromkeys(_dotted_names(question.upper()))
     if any(name not in known for name in names):
-        known |= checkout.csd_datasets()
+        known |= checkout.csd_datasets() | checkout.data_files()[0]
     found = [n for n in names if n in known]
     # The floorplan shows a dataset without its high-level qualifiers
     # (ACCTDATA.VSAM.KSDS for AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS), and SQL
@@ -1056,12 +1080,16 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
         # SCHEMA.TABLE and LOCATION.SCHEMA.TABLE (with or without an
         # underscore), so that a second table of the same name makes the
         # short name ambiguous
-        qualified = {d for d in checkout.dotted if d.count(".") in (1, 2)}
-        tables = qualified | {d for d in checkout.dotted if "_" in d}
+        job_tables, segments = checkout.data_files()
+        dotted = checkout.dotted | job_tables
+        qualified = {d for d in dotted if d.count(".") in (1, 2)}
+        tables = qualified | {d for d in dotted if "_" in d}
         for word in sorted(words):
             # ORDER_ITEMS against any table name; ORDERS only against a
             # schema-qualified one (an ordinary word ends no such name)
             found += _one_ending(word, tables if "_" in word else qualified)
+            if word in segments:  # an IMS segment a DBD defines
+                found.append(word)
     if not found and not names and _DATA_VERB.search(question):
         # job and CSD datasets only: a bare SQL table name stays ambiguous
         jobs = checkout.dataset_names()
@@ -1071,6 +1099,12 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
         for name in dict.fromkeys(found)
     ]
 
+
+#: The files :meth:`Checkout.data_files` reads: SQL control members, DDL,
+#: and IMS DBDs.
+_DATA_SUFFIXES = frozenset({".ctl", ".sql", ".ddl", ".dbd"})
+#: ``SEGM NAME=PAUTSUM0`` in a DBD.
+_SEGM_NAME = re.compile(r"\bSEGM\s+NAME=([A-Z0-9@#$]+)")
 
 _VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
 
@@ -1303,7 +1337,7 @@ def run_command(
     try:
         done = subprocess.run(
             # -P: the cwd is the analysed tree; never import Python planted there (#150).
-            [sys.executable, "-P", "-m", *command],
+            [*module_command(command[0]), *command[1:]],
             cwd=root,
             capture_output=True,
             text=True,
@@ -1485,7 +1519,7 @@ def _jcl_lineage(
             continue
         try:
             done = subprocess.run(
-                [sys.executable, "-P", "-m", "lucille.jcl", *argv, "--json"],
+                [*module_command("lucille.jcl"), *argv, "--json"],
                 cwd=root,
                 capture_output=True,
                 text=True,

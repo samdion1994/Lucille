@@ -5,12 +5,15 @@ touch a table."""
 from __future__ import annotations
 
 import difflib
+import json
+import logging
 import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from lucille.cobol.api import JobStep
+from lucille.core.db import DB_ERRORS
 from lucille.core.lines import split_source_lines
 from lucille.jcl.api import TSO_LAUNCHERS, launched_programs
 
@@ -30,6 +33,8 @@ from .jcl_common import (
     _utility_uses,
 )
 from .jcl_index import JclFile, _Locator, jcl_index
+
+logger = logging.getLogger(__name__)
 
 
 def _filter_regex(pattern: str) -> re.Pattern[str]:
@@ -349,6 +354,68 @@ def _utility_datasets(step: JobStep, use: str) -> list[str]:
 #: Marks a changing SQL statement's evidence line that also reads the
 #: table (``check_claims`` takes it as a read).
 READS_TOO = " (reads it too)"
+
+
+#: DL/I calls that change a segment.
+_DLI_CHANGES = frozenset({"ISRT", "REPL", "DLET"})
+
+
+def _ims_programs(workspace: Workspace, segment: str) -> dict[str, Any] | None:
+    """The programs whose DL/I calls name IMS segment *segment*, as the scan
+    database recorded them (``uses_ims_segment``): those that change it
+    (ISRT, REPL, DLET) and those that only read it (GU, GN, GNP...), each
+    call with its line; None when no scan database or no program does."""
+    from ..scope_store import read_scan
+
+    con = read_scan(workspace)
+    if con is None:
+        return None
+    try:
+        rows = con.execute(
+            "SELECT c.source_name, c.line, c.detail_json, f.path"
+            " FROM connections c JOIN files f ON f.id = c.source_file_id"
+            " WHERE c.type = 'uses_ims_segment' AND upper(c.target_name) = ?"
+            # a PSB's SENSEG row is a definition, not a program's call
+            " AND f.kind = 'program'"
+            " ORDER BY f.path, c.line",
+            (segment,),
+        ).fetchall()
+    except DB_ERRORS:  # a database from before the table, or not Lucille's
+        logger.debug("IMS segment users not read", exc_info=True)
+        return None
+    finally:
+        con.close()
+    changed: dict[str, list[str]] = {}
+    read: dict[str, list[str]] = {}
+    for program, line, raw, path in rows:
+        code = _dli_code(raw)
+        bucket = changed if code in _DLI_CHANGES else read
+        said = f"{code or 'DL/I'} at {path}:{line}"
+        held = bucket.setdefault(str(program), [])
+        if said not in held:
+            held.append(said)
+    if not changed and not read:
+        return None
+    only_read = {k: v for k, v in read.items() if k not in changed}
+    return {
+        "change_it": {"count": len(changed), "programs": dict(sorted(changed.items()))},
+        "only_read_it": {
+            "count": len(only_read),
+            "programs": dict(sorted(only_read.items())),
+        },
+    }
+
+
+def _dli_code(raw: Any) -> str:
+    try:
+        detail = json.loads(raw or "{}")
+    except ValueError:
+        return ""
+    return (
+        str(detail.get("dli_function_code") or "").upper()
+        if isinstance(detail, dict)
+        else ""
+    )
 
 
 def _sql_programs(workspace: Workspace, table: str) -> dict[str, Any] | None:
@@ -762,7 +829,10 @@ def dataset_users(
     cics = _cics_programs(workspace, matches, response)
     if cics:
         answer["cics_programs"] = cics
-    if not found and not sql and not cics:
+    ims = None if any(c in wanted for c in "*%") else _ims_programs(workspace, wanted)
+    if ims:
+        answer["ims_programs"] = ims
+    if not found and not sql and not cics and not ims:
         _explain_empty(answer, wanted, dd_datasets, all_datasets, index)
     elif any(row.get("temporary") for row in found):
         answer["temporary_note"] = (

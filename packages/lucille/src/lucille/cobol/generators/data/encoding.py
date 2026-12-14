@@ -382,10 +382,21 @@ def _encode_text(
     # Latin-1 for ASCII, as decode reads it (``_decode_text``): plain
     # "ascii" turned every accented letter of a VALUE ('CAFÉ', 'Montréal')
     # into '?', so the record image no longer held the CSV's text.
-    codec = EBCDIC_CODEC if opts.charset is Charset.EBCDIC else "latin-1"
-    return _place_bytes(
-        text.encode(codec, errors="replace"), size, opts, justified=justified
-    )
+    if opts.charset is Charset.EBCDIC:
+        raw = text.translate(_EBCDIC_HIGH_VALUE).encode(EBCDIC_CODEC, errors="replace")
+    else:
+        raw = text.translate(_ASCII_HIGH_VALUE).encode("latin-1", errors="replace")
+    return _place_bytes(raw, size, opts, justified=justified)
+
+
+#: HIGH-VALUES is X'FF' in both charsets, but each reads it as another
+#: character: EBCDIC X'FF' is U+009F, ASCII (latin-1) X'FF' is U+00FF.
+#: Each is written back as X'FF' in the other charset too, so a trailer
+#: record keyed HIGH-VALUES stays one across a conversion. (The cost: an
+#: EBCDIC X'DF' 'ÿ' is written back as X'FF', an ASCII C1 control X'9F'
+#: as X'FF'; neither is seen in real records.)
+_EBCDIC_HIGH_VALUE = {0x00FF: 0x009F}
+_ASCII_HIGH_VALUE = {0x009F: 0x00FF}
 
 
 def _place_bytes(

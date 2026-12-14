@@ -218,11 +218,14 @@ def _read_json_rows(text: str) -> list[dict[str, str]]:
         raise ConversionError(f"Invalid JSON input: {exc}") from exc
     if isinstance(parsed, dict) and isinstance(parsed.get("records"), list):
         items = parsed["records"]
+    elif isinstance(parsed, dict) and isinstance(parsed.get("rows"), list):
+        items = parsed["rows"]  # generate data --format json
     elif isinstance(parsed, list):
         items = parsed
     else:
         raise ConversionError(
-            "JSON input must be a list of objects or an object with a 'records' list"
+            "JSON input must be a list of objects or an object with a "
+            "'records' (or 'rows') list"
         )
     rows: list[dict[str, str]] = []
     for idx, entry in enumerate(items):
@@ -444,7 +447,7 @@ def _lookup_cell(
 ) -> str:
     if spec.column in row:
         return row[spec.column]
-    for candidate in (spec.column, spec.name, spec.qualified_name):
+    for candidate in (spec.column, spec.name, spec.qualified_name, _path_column(spec)):
         key = candidate.upper()
         if key in upper_map:
             return upper_map[key]
@@ -480,6 +483,13 @@ def _canonicalize_rows(
     return out
 
 
+def _path_column(spec: FieldSpec) -> str:
+    """*spec*'s column as ``generate data --header-style path`` names it:
+    the qualified name with the occurrence (``O-REC.O-TAB.O-CODE(1)``)."""
+    suffix = spec.column[len(spec.name) :] if spec.column.startswith(spec.name) else ""
+    return f"{spec.qualified_name}{suffix}"
+
+
 def _column_targets(specs: list[FieldSpec]) -> dict[str, tuple[str, bool]]:
     """Input column (upper case) -> (the field column it fills, whether it
     is that column's own name). An alias (a field's short or qualified
@@ -487,7 +497,7 @@ def _column_targets(specs: list[FieldSpec]) -> dict[str, tuple[str, bool]]:
     exact = {spec.column.upper(): spec.column for spec in specs}
     aliases: dict[str, set[str]] = {}
     for spec in specs:
-        for name in (spec.name, spec.qualified_name):
+        for name in (spec.name, spec.qualified_name, _path_column(spec)):
             aliases.setdefault(name.upper(), set()).add(spec.column)
     out = {
         name: (next(iter(columns)), False)
@@ -534,7 +544,13 @@ def _unknown_columns(
     known: set[str] = set()
     for spec in specs:
         known.update(
-            name.upper() for name in (spec.column, spec.name, spec.qualified_name)
+            name.upper()
+            for name in (
+                spec.column,
+                spec.name,
+                spec.qualified_name,
+                _path_column(spec),
+            )
         )
     found: dict[str, int] = {}
     for idx, row in enumerate(rows):
@@ -983,13 +999,38 @@ def _checked_rows(
             for name, msg in misfits
         )
         if not misfits:
-            kept.append(row)
+            kept.append(_normalised_row(row, specs, cells))
     return kept
+
+
+def _normalised_row(
+    row: dict[str, str], specs: list[FieldSpec], cells: list[str]
+) -> dict[str, str]:
+    """*row* with each number written as the field holds it (``+12`` is
+    ``12``, `` 3.5 `` in a 9V99 is ``3.50``), as a CSV decoded from a
+    record shows it; text is left as typed."""
+    out = dict(row)
+    for spec, cell in zip(specs, cells, strict=True):
+        if spec.category is not FieldCategory.NUMERIC or not isinstance(cell, str):
+            continue
+        text = cell.strip()
+        if not text:
+            continue
+        places = Decimal(1).scaleb(-spec.decimal_digits)
+        try:
+            number = Decimal(text).quantize(places, context=Context(prec=64))
+        except InvalidOperation:
+            continue  # not a number: a misfit, already reported
+        out[spec.column] = str(number)
+    return out
 
 
 def _serialize_csv(columns: list[str], rows: list[dict[str, str]]) -> bytes:
     buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=columns, extrasaction="ignore")
+    # LF, as generate data and decode write it (csv's default is CRLF)
+    writer = csv.DictWriter(
+        buf, fieldnames=columns, extrasaction="ignore", lineterminator="\n"
+    )
     writer.writeheader()
     for row in rows:
         writer.writerow({col: row.get(col, "") for col in columns})

@@ -8,7 +8,8 @@ program. ``SPA=(size,...)`` marks a conversational transaction.
 The ``APPLCTN`` also says which IMS region runs the program
 (:func:`parse_ims_applications`): ``PGMTYPE=TP`` (the default) a message
 processing program (``MPP``), or a fast path program (``IFP``) with
-``FPATH=YES``; ``PGMTYPE=BATCH`` a batch message processing program
+``FPATH=YES`` or ``FPATH=<size>`` (the size of its expedited message
+handler buffer, which makes it Fast Path exclusive too); ``PGMTYPE=BATCH`` a batch message processing program
 (``BMP``), whose ``TRANSACT`` codes, when it has some, a transaction-oriented
 BMP reads. A DL/I batch program (region ``DLI`` / ``DBB``) has no
 ``APPLCTN``: only its JCL says so.
@@ -31,9 +32,17 @@ __all__ = [
 
 #: An ``APPLCTN`` macro call: an optional name field, then the operation; a
 #: comment record (``*`` or ``.*`` in column 1) is none.
+#: An APPLCTN macro call naming a program: ``PSB=name`` or ``GPSB=name``
+#: on its line or one of the two continuation lines after it. Not a
+#: comment (``*``, ``.*``, nor a COBOL ``000200*`` one: no PSB= follows),
+#: not the macro's own prototype (``&LABEL APPLCTN &PSB=,...``).
 _APPLCTN = re.compile(
-    r"^(?![*]|\.\*)(?:\S+)?[ \t]+APPLCTN\b", re.IGNORECASE | re.MULTILINE
+    r"^(?![*]|\.\*)(?:[^\s&]\S*)?[ \t]+APPLCTN[ \t]+"
+    r"(?:[^\n]*\n){0,2}?[^\n]*?\bG?PSB=[A-Z0-9$#@]",
+    re.IGNORECASE | re.MULTILINE,
 )
+#: A macro definition (``MACRO`` ... ``MEND``): a macro library member.
+_MACRO_HEADER = re.compile(r"^[ \t]+MACRO[ \t]*$", re.IGNORECASE | re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -66,6 +75,13 @@ def parse_ims_transactions(source: str) -> list[ImsTransactionDefinition]:
     return found
 
 
+def _fast_path(value: str | None) -> bool:
+    """``FPATH=YES``, or ``FPATH=<size>``: an EMH buffer size also makes the
+    program Fast Path exclusive."""
+    text = (value or "").strip().upper()
+    return text == "YES" or text.isdigit() and int(text) > 0
+
+
 @dataclass(frozen=True)
 class ImsApplicationDefinition:
     """One ``APPLCTN`` macro: the program (its PSB), the IMS region type
@@ -82,7 +98,8 @@ class ImsApplicationDefinition:
 def looks_like_ims_system_definition(source: str) -> bool:
     """Whether *source* holds an ``APPLCTN`` macro call (an IMS stage 1
     system definition, or the part of one that defines applications)."""
-    return bool(_APPLCTN.search(source[:200_000]))
+    head = source[:200_000]
+    return bool(_APPLCTN.search(head)) and not _MACRO_HEADER.search(head)
 
 
 def _first(value: object) -> str:
@@ -98,7 +115,7 @@ def _application(stmt: AsmStatement) -> ImsApplicationDefinition | None:
     pgmtype = _first(stmt.keyword("PGMTYPE")) or "TP"
     if pgmtype == "BATCH":
         region = "BMP"
-    elif _first(stmt.keyword("FPATH")) == "YES":
+    elif _fast_path(_first(stmt.keyword("FPATH"))):
         region = "IFP"
     else:
         region = "MPP"

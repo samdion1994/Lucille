@@ -113,15 +113,67 @@ def _unqualified_on(calls: Sequence[Any], codes: frozenset[str]) -> set[str]:
 
 
 def _ims_trait(ast: Any, calls: Sequence[Any]) -> dict[str, Any] | None:
-    talks = _unqualified_on(calls, _MESSAGE_READS) & _unqualified_on(
-        calls, _MESSAGE_WRITES
-    )
-    if not talks:
-        return None
-    for pcb in _io_pcbs(ast):
-        if pcb in talks:
-            return {"io_pcb": pcb, "receives_messages": True}
+    """A message processing program: it reads a message (an unqualified GU /
+    GN) on its I/O PCB and answers on it, or sends through an alternate PCB
+    (``CHNG``), or the PCB it gets a message from (GU) is named as an I/O
+    PCB (a program that answers nothing); or, through the AIB interface, it reads on an AIB
+    whose ``AIBRSNM1`` is ``'IOPCB'``."""
+    reads = _unqualified_on(calls, _MESSAGE_READS)
+    if reads:
+        writes = _unqualified_on(calls, _MESSAGE_WRITES)
+        alternate = _changes_destination(calls)
+        for pcb in _io_pcbs(ast):
+            if pcb not in reads:
+                continue
+            if pcb in writes:
+                return {"io_pcb": pcb, "receives_messages": True}
+            if alternate:
+                return {
+                    "io_pcb": pcb,
+                    "receives_messages": True,
+                    "replies_on": "alt_pcb",
+                }
+            if _IO_PCB_NAME.search(pcb) and pcb in _unqualified_on(
+                calls, frozenset({"GU"})
+            ):
+                return {"io_pcb": pcb, "receives_messages": True, "replies_on": "none"}
+    aib = _aib_io_pcb_read(ast, calls)
+    if aib:
+        return {"io_pcb": "IOPCB", "aib": aib, "receives_messages": True}
     return None
+
+
+#: A PCB parameter named as the I/O PCB (``IO-PCB``, ``IOPCB``, ``TP-PCB``,
+#: ``LTERM-PCB``).
+_IO_PCB_NAME = re.compile(r"(?:^|-)(?:IO|I-O|TP|LTERM)-?PCB(?:$|-)")
+
+
+def _changes_destination(calls: Sequence[Any]) -> bool:
+    """A ``CHNG`` call: only a modifiable alternate PCB takes one, which
+    only a message processing program has."""
+    return any(
+        "CHNG" in str(call.function_code or "").upper().split("/") for call in calls
+    )
+
+
+def _aib_io_pcb_read(ast: Any, calls: Sequence[Any]) -> str:
+    """The AIB an unqualified GU / GN goes through by ``AIBTDLI`` when the
+    program holds ``AIBRSNM1 VALUE 'IOPCB'``; ``""`` otherwise."""
+    aibs = {
+        str(call.pcb_name).upper()
+        for call in calls
+        if str(getattr(call, "interface", "")).upper() == "AIBTDLI"
+        and set(str(call.function_code or "").upper().split("/")) & _MESSAGE_READS
+        and call.pcb_name
+        and not call.ssa_names
+    }
+    if not aibs:
+        return ""
+    for item in ast.find_all_by_type("DataItem"):
+        value = str(getattr(item, "value_clause", "") or "").strip().strip("'\"")
+        if value.strip().upper() == "IOPCB":
+            return sorted(aibs)[0]
+    return ""
 
 
 def _mq_trait(rows: Iterable[Connection]) -> dict[str, Any] | None:

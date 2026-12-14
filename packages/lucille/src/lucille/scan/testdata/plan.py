@@ -214,6 +214,42 @@ class _Program:
     #: Record -> ``(COBOL file, offset, length)`` of each ``WRITE ... FROM``
     #: an item of it (at that offset in the record) that writes the file.
     written_from: dict[str, set[tuple[str, int, int]]] = field(default_factory=dict)
+    #: Table elements MOVEd by subscript (``MOVE WT-C(WS-I) TO C-ID``, an
+    #: inexact flow): each occurrence holds values of where they go.
+    subscripted: set[str] = field(default_factory=set)
+    #: ``PROCEDURE DIVISION USING`` parameter number -> its items.
+    params: dict[int, set[str]] = field(default_factory=dict)
+    #: (called program, argument number) -> the items of that argument of
+    #: a CALL (``CALL 'CUSTIO' USING WS-IO``).
+    args: dict[tuple[str, int], set[str]] = field(default_factory=dict)
+
+    def occurrences(self, qualified: str) -> list[int]:
+        """The offsets of each occurrence of *qualified* when it sits in
+        an OCCURS table (itself or a group above it), else just its own.
+        The scan keeps no OCCURS count: it is the room the table takes up
+        to the next item after it (or its parent's end), over its length."""
+        item = self.items[qualified]
+        parts = qualified.split(".")
+        for depth in range(len(parts), 1, -1):
+            node = ".".join(parts[:depth])
+            table = self.items.get(node)
+            parent = self.items.get(".".join(parts[: depth - 1]))
+            if table is None or parent is None or table.length <= 0:
+                continue
+            end = parent.offset + parent.length
+            prefix = ".".join(parts[: depth - 1]) + "."
+            for name, other in self.items.items():
+                if (
+                    name.startswith(prefix)
+                    and "." not in name[len(prefix) :]
+                    and other.record == table.record
+                    and other.offset > table.offset
+                ):
+                    end = min(end, other.offset)
+            count = (end - table.offset) // table.length
+            if count > 1:
+                return [item.offset + k * table.length for k in range(count)]
+        return [item.offset]
 
     def together(self, fd: str, dataset: str, other_fd: str, other: str) -> bool:
         """Whether one execution binds *fd* to *dataset* and *other_fd* to
@@ -683,6 +719,8 @@ def _load_flows(con: DbConnection, program: _Program) -> None:
         bound = by_dd.get(str(name).upper())
         if "file" in (source_kind, target_kind) and bound and item in program.items:
             program.fd_records.setdefault(bound, set()).add(program.items[item].record)
+    for source_kind, source, target_kind, target, statement, *_ in flows:
+        _load_call(program, source_kind, source, target_kind, target, statement)
     for _, source, _, target, statement, paragraph, exact in flows:
         if statement == "REDEFINES":
             program.redefined.add(source)
@@ -694,9 +732,44 @@ def _load_flows(con: DbConnection, program: _Program) -> None:
                 program.used.update(
                     (program.items[source].record, program.items[target].record)
                 )
+            if not exact and _subscripted(program, source, statement):
+                program.subscripted.add(source)
+                exact = True
             _load_move(
                 program, source, target, statement, (paragraph or "") if exact else None
             )
+
+
+def _call_slot(name: str) -> tuple[str, int] | None:
+    """``CUSTIO#1`` -> ``("CUSTIO", 1)``: a program and an argument number."""
+    program, _, number = str(name).rpartition("#")
+    return (program.upper(), int(number)) if program and number.isdigit() else None
+
+
+def _load_call(
+    program: _Program,
+    source_kind: str,
+    source: str,
+    target_kind: str,
+    target: str,
+    statement: str,
+) -> None:
+    """Note a CALL argument's items, or a USING parameter's."""
+    if statement == "CALL" and source_kind == "item" and target_kind == "call":
+        slot = _call_slot(target)
+        if slot is not None and source in program.items:
+            program.args.setdefault(slot, set()).add(source)
+    elif statement == "PROCEDURE DIVISION USING" and source_kind == "linkage":
+        slot = _call_slot(source)
+        if slot is not None and target in program.items:
+            program.params.setdefault(slot[1], set()).add(target)
+
+
+def _subscripted(program: _Program, source: str, statement: str) -> bool:
+    """An inexact MOVE from a table element: the scan marks a subscripted
+    MOVE inexact (which occurrence is not known), and any occurrence's
+    value is what reaches the target."""
+    return statement == "MOVE" and len(program.occurrences(source)) > 1
 
 
 def _load_move(
@@ -719,13 +792,29 @@ def _load_move(
                 program.written_from.setdefault(moved.record, set()).add(
                     (fd, moved.offset, moved.length)
                 )
-    elif statement in ("MOVE", "MOVE CORRESPONDING"):
+    elif statement in _CARRIES:
         program.onward.setdefault(source, set()).add(target)
         if paragraph is not None:
             program.moves.setdefault(target, []).append((source, paragraph))
     elif statement in _CHANGES:
         program.changed.setdefault(target, statement)
 
+
+#: Statements that carry a field's value unchanged into another: a MOVE,
+#: and a SORT or MERGE handing records through its work file (USING into
+#: the SD record, GIVING out of it, RELEASE FROM and RETURN INTO).
+_CARRIES = frozenset(
+    {
+        "MOVE",
+        "MOVE CORRESPONDING",
+        "SORT USING",
+        "SORT GIVING",
+        "MERGE USING",
+        "MERGE GIVING",
+        "RELEASE FROM",
+        "RETURN INTO",
+    }
+)
 
 #: Statements that change a field's value in place.
 _CHANGES = frozenset(
@@ -779,16 +868,19 @@ def _include_dirs(con: DbConnection) -> dict[int, list[str]]:
 def _users(con: DbConnection) -> dict[str, tuple[list[str], list[str]]]:
     """Per dataset, the programs that read it and the ones that write it."""
     out: dict[str, tuple[list[str], list[str]]] = {}
-    for kind, name, target in _rows(
+    for kind, name, target, raw in _rows(
         con,
-        "SELECT type, source_name, target_name FROM connections "
+        "SELECT type, source_name, target_name, detail_json FROM connections "
         "WHERE type IN (?, ?) ORDER BY source_name",
         (_READS, _WRITES),
     ):
         dataset = dataset_name(target)
         if dataset is None:
             continue
-        users = out.setdefault(dataset, ([], []))[kind == _WRITES]
+        # a dataset the step creates (DISP=NEW) holds nothing to read
+        # before the program writes it: an output, not an input to make
+        created = _detail(raw).get("dd_category") == "creates_dataset"
+        users = out.setdefault(dataset, ([], []))[kind == _WRITES or created]
         if name not in users:
             users.append(name)
     return out
@@ -1005,17 +1097,127 @@ def _program_links(program: _Program) -> Iterator[Link]:
                     f"{program.name} moves {source.name} to {target.name}, "
                     f"the key of {fd}{where}"
                 )
+                offsets = (
+                    program.occurrences(source_name)
+                    if source_name in program.subscripted
+                    else [source.offset]
+                )
                 for held in program.file_of(source.record):
                     for one in sorted(program.datasets[held]):
                         for other in sorted(datasets):
                             if not program.together(held, one, fd, other):
                                 continue
-                            yield Link(
-                                Column(one, source.offset, source.length),
-                                Column(other, target.offset, target.length),
-                                why,
-                                changed,
-                            )
+                            for offset in offsets:
+                                yield Link(
+                                    Column(one, offset, source.length),
+                                    Column(other, target.offset, target.length),
+                                    why,
+                                    changed,
+                                )
+
+
+def _reached_from(program: _Program, target: str, hops: int = MAX_HOPS) -> set[str]:
+    """Every item whose value reaches *target* through MOVEs, *target*
+    itself included."""
+    found, todo = {target}, [target]
+    for _ in range(hops):
+        todo = [
+            source
+            for name in todo
+            for source, _ in program.moves.get(name, ())
+            if source not in found
+        ]
+        found.update(todo)
+    return found
+
+
+def _argument_base(program: _Program, items: set[str]) -> _Item | None:
+    """The item a CALL argument names: the group all its items are in."""
+    names = [name.split(".") for name in items]
+    common: list[str] = []
+    for parts in zip(*names, strict=False):
+        if len(set(parts)) != 1:
+            break
+        common.append(parts[0])
+    return program.items.get(".".join(common)) if common else None
+
+
+def _passed_in(
+    callee: _Program, linkage: str, callers: list[_Program]
+) -> Iterator[tuple[_Program, str]]:
+    """The caller items over the bytes of the parameter item *linkage*: a
+    CALL USING passes the argument by reference, so a field at offset N of
+    the parameter is the field at offset N of the argument."""
+    item = callee.items[linkage]
+    for number, names in callee.params.items():
+        param = _argument_base(callee, names)
+        if param is None or item.record != param.record:
+            continue
+        relative = item.offset - param.offset
+        for caller in callers:
+            arg_items = caller.args.get((callee.name.upper(), number))
+            arg = _argument_base(caller, arg_items) if arg_items else None
+            if arg is None:
+                continue
+            for name, other in caller.items.items():
+                if (
+                    other.record == arg.record
+                    and other.offset == arg.offset + relative
+                    and other.length == item.length
+                    and not other.is_group
+                ):
+                    yield caller, name
+
+
+def _call_links(programs: dict[int, _Program]) -> Iterator[Link]:
+    """A key the program reads by a value its caller passed in (an I/O
+    module: ``MOVE LK-KEY TO CUST-ID``, ``READ CUSTF``): the caller's field
+    moved into that argument holds values of the key."""
+    calling = [p for p in programs.values() if p.args]
+    for callee in sorted(programs.values(), key=lambda p: (p.name, p.path)):
+        if not callee.params:
+            continue
+        callers = [
+            p for p in calling if any(n == callee.name.upper() for n, _ in p.args)
+        ]
+        for fd, datasets in sorted(callee.datasets.items()):
+            for qualified, target in _key_fields(callee, fd):
+                for linkage in sorted(_reached_from(callee, qualified)):
+                    for caller, arg in _passed_in(callee, linkage, callers):
+                        yield from _caller_links(
+                            caller, arg, callee, fd, datasets, target
+                        )
+
+
+def _caller_links(
+    caller: _Program,
+    arg: str,
+    callee: _Program,
+    fd: str,
+    datasets: set[str],
+    target: _Item,
+) -> Iterator[Link]:
+    for source_name, paragraph, changed in _moved_from(caller, arg):
+        source = caller.items[source_name]
+        where = f" in {paragraph}" if paragraph else ""
+        why = (
+            f"{caller.name} moves {source.name} to {caller.items[arg].name}{where}, "
+            f"passed to {callee.name}, which moves it to {target.name}, "
+            f"the key of {fd}"
+        )
+        for held in caller.file_of(source.record):
+            for one in sorted(caller.datasets[held]):
+                mine = caller.runs.get(held, {}).get(one, set())
+                for other in sorted(datasets):
+                    theirs = callee.runs.get(fd, {}).get(other, set())
+                    if mine and theirs and not mine & theirs:
+                        continue
+                    yield Link(
+                        Column(one, source.offset, source.length),
+                        Column(other, target.offset, target.length),
+                        why,
+                        changed,
+                    )
 
 
 def _held_columns(
@@ -1096,6 +1298,7 @@ def _links(programs: dict[int, _Program], plan: Plan) -> None:
     found: list[Link] = []
     for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
         found += [*_program_links(program), *_cics_links(program, keys)]
+    found += list(_call_links(programs))
     # An unchanged link wins over a changed one for the same pair, whichever
     # program gave it (the sort is stable, so program order stays).
     for link in sorted(found, key=lambda one: bool(one.changed)):

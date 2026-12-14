@@ -115,6 +115,8 @@ def _pg_ddl_to_sqlite(sql: str) -> str:
         r"\bGENERATED\s+BY\s+DEFAULT\s+AS\s+IDENTITY\b", "", sql, flags=re.IGNORECASE
     )
     out = re.sub(r"\bDOUBLE\s+PRECISION\b", "REAL", out, flags=re.IGNORECASE)
+    # SQLite's INTEGER is 64-bit already, and only it makes ``id`` the rowid
+    out = re.sub(r"\bBIGINT\b", "INTEGER", out, flags=re.IGNORECASE)
     out = re.sub(r"\bBYTEA\b", "BLOB", out, flags=re.IGNORECASE)
     out = re.sub(r"\bIS\s+NOT\s+DISTINCT\s+FROM\b", "IS", out, flags=re.IGNORECASE)
     out = re.sub(r",\s*seq\s*=\s*DEFAULT\b", "", out, flags=re.IGNORECASE)

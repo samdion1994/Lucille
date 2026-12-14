@@ -971,3 +971,60 @@ def failure_only_steps(job: Job) -> list[Step]:
 
     walk(job.steps, False)
     return found
+
+
+_ABEND_TERM = re.compile(
+    r"^(?:(?:[\w#@$]+\.){0,2}ABEND(?:\s*=\s*TRUE)?"
+    r"|(?:[\w#@$]+\.){0,2}ABENDCC\s*(?:=|EQ)\s*[SU]?\w+)$"
+)
+_NO_ABEND_TERM = re.compile(
+    r"^(?:(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.){0,2}ABEND"
+    r"|(?:[\w#@$]+\.){0,2}ABEND\s*=\s*FALSE)$"
+)
+
+
+def _abend_kind(condition: str) -> str:
+    """``"abend"`` when *condition* holds only after an abend, ``"clean"``
+    when it holds whenever nothing abended, else ``""``."""
+    found = _condition_terms(condition)
+    if found is None or not found[0]:
+        return ""
+    terms, join = found
+    abend = [bool(_ABEND_TERM.match(t)) for t in terms]
+    clean = [bool(_NO_ABEND_TERM.match(t)) for t in terms]
+    if (join == "and" and any(abend)) or all(abend):
+        return "abend"
+    if (join == "or" and any(clean)) or all(clean):
+        return "clean"
+    return ""
+
+
+def abend_only_steps(job: Job) -> list[Step]:
+    """The steps of *job* that run only after an abend: ``COND=ONLY``, the
+    THEN of ``IF ABEND`` / ``IF S1.ABEND`` / ``IF ABENDCC=...``, the ELSE of
+    ``IF \u00acABEND``. A narrower :func:`failure_only_steps`: a step under
+    ``IF (S1.RC > 4)`` may run on a run that ended with a warning, one of
+    these is recovery (a restore from backup), no part of a normal run."""
+    found: list[Step] = []
+
+    def walk(items: Sequence[object], abended: bool) -> None:
+        for item in items:
+            if isinstance(item, ConditionalBlock):
+                kind = _abend_kind(item.condition or "")
+                walk(item.then_steps, abended or kind == "abend")
+                walk(item.else_steps, abended or kind == "clean")
+            elif isinstance(item, Step) and (abended or _cond_only(item)):
+                found.append(item)
+
+    walk(job.steps, False)
+    return found
+
+
+def _cond_only(step: Step) -> bool:
+    cond = step.parameters.get("COND")
+    if cond is None:
+        return False
+    from ._semantic_checks import cond_tests
+
+    _, flags = cond_tests(cond)
+    return any(str(flag).upper() == "ONLY" for flag in flags)

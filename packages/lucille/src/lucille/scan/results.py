@@ -54,6 +54,7 @@ from lucille.core.db import (
     sync_identity,
     table_columns,
 )
+from lucille.core.selfexec import module_command
 from lucille.scan import db as scan_db
 from lucille.scan import relations
 
@@ -795,7 +796,7 @@ def _commands(
     ones has ended. ``change-scope`` is that last one: it keeps each
     program's call-graph part as it goes, so ``copybook-impact`` after it
     parses only the programs whose part it could not keep."""
-    cobol = [sys.executable, "-P", "-m", "lucille", "cobol", "analyze"]
+    cobol = [*module_command("lucille"), "cobol", "analyze"]
     # a PostgreSQL password never goes on a command line, which other
     # local users can read: the commands get it as PGPASSWORD (fill)
     cache_target = (
@@ -1041,9 +1042,22 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
     except BaseException:
         _mark_incomplete(db, run_id, _STOPPED)
         raise
+    if counts.pop("superseded", False):
+        # another scan of the same database finished in the meantime: its
+        # results are the stored ones, so this scan says it stored none
+        # (no mark: the scan row is the other run's)
+        return {"error": error or _SUPERSEDED}
     if error:
         _mark_incomplete(db, run_id, error)
     return {**counts, "error": error}
+
+
+#: What a scan reports when another scan replaced the database before its
+#: results were stored.
+_SUPERSEDED = (
+    "results not stored: another scan of the same database finished while "
+    "this one ran (its results are the ones stored)"
+)
 
 
 #: The key of ``scans.detail_json`` that says why the scan's stored results

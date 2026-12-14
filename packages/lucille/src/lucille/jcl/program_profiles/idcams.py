@@ -574,6 +574,29 @@ def _repro_uses(step: Step, command: str) -> list[tuple[str, str, str, str]]:
     return uses
 
 
+def idcams_repro_pairs(
+    step: Step,
+) -> list[tuple[list[tuple[str, str]], list[tuple[str, str]]]]:
+    """Each ``REPRO`` of an IDCAMS *step*, in order: its sources and its
+    targets, each ``("dd", DDNAME)`` (``INFILE`` / ``OUTFILE``) or
+    ``("dsn", DATASET)`` (``INDATASET`` / ``OUTDATASET``). A REPRO copies
+    its own source into its own target, never another REPRO's: lineage pairs
+    them with this."""
+    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
+    pairs: list[tuple[list[tuple[str, str]], list[tuple[str, str]]]] = []
+    for line, _ in _branch_lines(text.splitlines()):
+        if not _RE_REPRO.match(line):
+            continue
+        sources: list[tuple[str, str]] = []
+        targets: list[tuple[str, str]] = []
+        for match in _RE_REPRO_OPERAND.finditer(line):
+            role, kind = _REPRO_OPERANDS[match.group(1).upper()]
+            name = _strip_quotes(match.group(2)).upper()
+            (sources if role == "read" else targets).append((kind, name))
+        pairs.append((sources, targets))
+    return pairs
+
+
 def _repro_notes(step: Step, text: str) -> list[str]:
     """One note per ``REPRO`` command of *text*: ``IDCAMS REPRO SRC -> DST``.
 

@@ -445,3 +445,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): a digit date shape needs ASCII digits
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): A phone's leading zeros are padding: the stand-in width counts significant digits, so one number in an X and a 9 field gets one stand-in.
 
 - 2026-12-13 (PR 155 review): phone stand-ins keep the significant-digit width; a field wider than 10 digits cycle-walks the permutation until the first digit is nonzero, so stand-ins of two widths never meet in one field.
+
+2026-12-14 (bug hunt 1214): `convert` reads `generate data`'s own JSON (`{"rows": [...]}`) and its `--header-style path` CSV (`_path_column`: qualified name plus occurrence); its CSV ends lines with `\n` like generate data; csv to csv normalises numbers to the field's scale (`_normalised_row`: `+` and spaces dropped). Masking classifies a field through its group (`masking.classify_spec` uses `pii.classify_in_group`), a split DOB or expiry part gets its stand-in part (`_date_part_stand_in`), and a masked text card number stays where the number stood (left-aligned).

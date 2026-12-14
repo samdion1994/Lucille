@@ -203,10 +203,18 @@ _TIME_RE = re.compile(r"^(\d{2})[.:](\d{2})[.:](\d{2})$")
 
 
 def _parse(value: Any) -> tuple[str, _dt.datetime] | None:
-    """(kind, value) of a DB2 date, timestamp or time in its ISO text."""
+    """(kind, value) of a DB2 date, timestamp or time: its ISO text, a USA
+    (``MM/DD/YYYY``) or EUR (``DD.MM.YYYY``) date, a USA (``01:45 PM``) or
+    JIS (``13:45:00``) time, as Db2 takes each wherever one is expected."""
     if value is None:
         return None
     text = str(value).strip()
+    try:
+        other = _other_shape(text)
+    except ValueError:
+        return None
+    if other is not None:
+        return other
     if m := _DATE_RE.match(text):
         return "date", _dt.datetime(int(m[1]), int(m[2]), int(m[3]))
     if m := _TS_RE.match(text):
@@ -222,6 +230,37 @@ def _parse(value: Any) -> tuple[str, _dt.datetime] | None:
 _USA_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _EUR_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
 _USA_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$", re.I)
+
+
+def _other_shape(text: str) -> tuple[str, _dt.datetime] | None:
+    """A USA / EUR date or a USA time; ValueError for one out of range."""
+    if m := _USA_DATE_RE.match(text):
+        return "date", _dt.datetime(int(m[3]), int(m[1]), int(m[2]))
+    if m := _EUR_DATE_RE.match(text):
+        return "date", _dt.datetime(int(m[3]), int(m[2]), int(m[1]))
+    if m := _USA_TIME_RE.match(text):
+        hour, minute, second = int(m[1]), int(m[2]), int(m[3] or 0)
+        if not 1 <= hour <= 12:
+            raise ValueError(text)
+        hour = hour % 12 + (12 if m[4].upper() == "PM" else 0)
+        return "time", _dt.datetime(2000, 1, 1, hour, minute, second)
+    return None
+
+
+def to_iso(kind: str, value: Any) -> Any:
+    """*value* as Db2 stores a *kind* (``date``, ``time``, ``timestamp``)
+    given in any of the formats Db2 takes (USA, EUR, JIS): its ISO text
+    (``2025-06-15``, ``13.45.00``). Anything else comes back as it is, for
+    the -181 check to refuse."""
+    if not isinstance(value, str):
+        return value
+    try:
+        parsed = _parse(value)
+    except ValueError:
+        return value
+    if parsed is None or parsed[0] != kind:
+        return value
+    return _render(kind, parsed[1])
 
 
 def _valid(kind: str, value: Any) -> int:
@@ -378,6 +417,90 @@ def take_range_error() -> bool:
     was = _RANGE_ERROR[0]
     _RANGE_ERROR[0] = False
     return was
+
+
+def decimal_text(value: Any, precision: Any = 15, scale: Any = 0) -> str | None:
+    """DECIMAL(x, p, s) as a select-list item hands it to a host variable:
+    its text keeps the scale (``4.00``), which a text host variable shows."""
+    number = decimal(value, precision, scale)
+    if number is None:
+        return None
+    scale_i = int(scale)
+    return format(Decimal(str(number)).quantize(Decimal(1).scaleb(-scale_i)), "f")
+
+
+def midnight_seconds(value: Any) -> int | None:
+    """MIDNIGHT_SECONDS(time or timestamp): seconds since midnight."""
+    parsed = _parse(value)
+    if parsed is None or parsed[0] == "date":
+        return None
+    moment = parsed[1]
+    return moment.hour * 3600 + moment.minute * 60 + moment.second
+
+
+def _split_top(text: str) -> list[tuple[int, int]]:
+    """Spans of *text* between its top-level commas (quotes and parentheses
+    honoured)."""
+    spans: list[tuple[int, int]] = []
+    depth, start, quote = 0, 0, False
+    for i, char in enumerate(text):
+        if char == "'":
+            quote = not quote
+        elif quote:
+            continue
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            spans.append((start, i))
+            start = i + 1
+    spans.append((start, len(text)))
+    return spans
+
+
+_SELECT_HEAD = re.compile(r"^\s*SELECT\s+(?:DISTINCT\s+|ALL\s+)?", re.I)
+_DECIMAL_ITEM = re.compile(r"^(\s*)(?:DECIMAL|DEC)(\s*\(.*\))(\s*)$", re.I | re.S)
+
+
+def _top_level_from(sql: str, start: int) -> int:
+    depth, quote = 0, False
+    for match in re.finditer(r"'|\(|\)|\bFROM\b", sql[start:], re.I):
+        token = match.group(0)
+        if token == "'":
+            quote = not quote
+        elif quote:
+            continue
+        elif token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif depth == 0:
+            return start + match.start()
+    return len(sql)
+
+
+def text_decimal_items(sql: str) -> str:
+    """*sql* (a translated SELECT) with each select-list item that is a
+    whole ``DECIMAL(x, p, s)`` call computed by :func:`decimal_text`: its
+    value goes straight to a host variable, which shows the scale."""
+    head = _SELECT_HEAD.match(sql)
+    if head is None:
+        return sql
+    end = _top_level_from(sql, head.end())
+    items = sql[head.end() : end]
+    out, last = [], 0
+    for begin, stop in _split_top(items):
+        found = _DECIMAL_ITEM.match(items[begin:stop])
+        if found is None or len(_split_top(found.group(2).strip()[1:-1])) != 3:
+            continue
+        out.append(items[last:begin])
+        out.append(f"{found.group(1)}__LU_DECIMAL_TEXT{found.group(2)}{found.group(3)}")
+        last = stop
+    if not out:
+        return sql
+    out.append(items[last:])
+    return sql[: head.end()] + "".join(out) + sql[end:]
 
 
 def decimal(value: Any, precision: Any = 15, scale: Any = 0) -> int | float | None:
@@ -558,7 +681,15 @@ def register_date_functions(conn: sqlite3.Connection) -> None:
     for name in ("DECIMAL", "DEC"):
         conn.create_function(name, 2, decimal, deterministic=True)
         conn.create_function(name, 3, decimal, deterministic=True)
+    conn.create_function("__LU_DECIMAL_TEXT", 3, decimal_text, deterministic=True)
+    conn.create_function("MIDNIGHT_SECONDS", 1, midnight_seconds, deterministic=True)
     for kind in ("date", "time", "timestamp"):
+        conn.create_function(
+            f"__LU_ISO_{kind.upper()}",
+            1,
+            lambda value, kind=kind: to_iso(kind, value),
+            deterministic=True,
+        )
         conn.create_function(
             f"__LU_VALID_{kind.upper()}",
             1,

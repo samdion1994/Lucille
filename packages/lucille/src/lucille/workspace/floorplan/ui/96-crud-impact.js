@@ -77,7 +77,12 @@
     if (storeIndex.has(s.ref)) shared.add(s.ref);
     else storeIndex.set(s.ref, i);
   });
-  for (const ref of shared) storeIndex.delete(ref);
+  // the stores of a card several share (the segments of one DBD): impact.py's stores_of_card
+  const cardStores = new Map();
+  for (const ref of shared) {
+    storeIndex.delete(ref);
+    cardStores.set(ref, crud.stores.map((s, i) => (s.ref === ref ? i : -1)).filter((i) => i >= 0));
+  }
   const MEMBER_KINDS = ['program', 'copybook', 'bms', 'job', 'proc'];
   const COPIED_KINDS = ['copybook', 'bms'];
   // what a map id or picker target stands for: an f: member id, or a store's index
@@ -145,7 +150,20 @@
     if (typeof key === 'number') store = key;
     else path = key.slice(2);
     let changed, changedMembers;
-    if (path !== null) {
+    const several = path !== null && !MEMBER_KINDS.includes(kindOf(path)) ? cardStores.get('f:' + path) : null;
+    if (several) {
+      head = { ref: 'f:' + path, name: nameOf(path), kind: kindOf(path) };
+      const w = new Set(), r = new Set();
+      for (const s of several) {
+        for (const p of writers.get(s) || []) w.add(p);
+        for (const p of readers.get(s) || []) r.add(p);
+      }
+      groups.writers_store = [...w].map((p) => item('f:' + p));
+      groups.readers_store = [...r].filter((p) => !w.has(p)).map((p) => item('f:' + p));
+      changed = new Set([...w, ...r].filter((p) => kindOf(p) === 'program'));
+      changedMembers = new Set([...w, ...r].filter((p) => ['job', 'proc'].includes(kindOf(p))));
+      path = null;
+    } else if (path !== null) {
       const k = kindOf(path);
       if (COPIED_KINDS.includes(k)) {
         const copied = closure(new Set([path]), includers);

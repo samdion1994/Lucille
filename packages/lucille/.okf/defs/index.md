@@ -470,3 +470,5 @@ aligns and pads what RECEIVE MAP returns with it.
 - `bms.py`: an unnamed `DFHMSD` or `DFHMDI` clears current mapset/map state so following statements are warned out of place rather than adopted by the previous block.
 - `ims_psb.py`: `SENFLD` / `VIRFLD` inside a `SENSEG` without `NAME=` warns `without NAME=`.
 - `mfs.py` and `mfs_messages.py`: both resolve explicit `DEV SIZE=(rows,cols)` first, numeric 3270 models 1–5 (`TYPE=(3270,n)`), and IBM's recommended symbolic `3270-An` mapping (`A1=12×80`, `A2=24×80`, `A3=32×80`, `A4=43×80`, `A5=12×40`, `A6=6×40`, `A7=27×132`, `A8=62×160`; unknown symbolic suffixes fall back to `24×80`).
+
+2026-12-14 (bug hunt 1214): `looks_like_ims_system_definition` needs an `APPLCTN` with `PSB=`/`GPSB=` on its line or two continuations and no `&` label, and skips macro definitions (`MACRO` ... `MEND`), so a copybook comment or an SDFSMAC copy is not `imsgen`. `_fast_path` takes `FPATH=YES` or a size. Tests: `tests/defs/test_bug_hunt_1214_defs.py`.

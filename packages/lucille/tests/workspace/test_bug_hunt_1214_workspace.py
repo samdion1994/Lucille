@@ -1,0 +1,175 @@
+"""Regression tests for the 2026-12-14 bug hunt's floorplan, docs, ask,
+MCP tool and CLI findings (fixture: ``fixtures/bug_hunt_1214/shop``, a
+self-made IMS + DB2 checkout: a DBD with two segments, a PSB, a DL/I
+unload program and a job whose DSNTEP4 step runs SQL from a control
+member)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lucille.cli import main as lu
+from lucille.core.db import DB_URL_ENV
+from lucille.workspace.agent import CobolTools, ProjectConfig, Workspace
+from lucille.workspace.floorplan import serve
+from lucille.workspace.floorplan.crud import crud_of
+from lucille.workspace.floorplan.impact import impact_of
+
+SHOP = Path(__file__).parent / "fixtures" / "bug_hunt_1214" / "shop"
+
+
+def _run(argv: list[str]) -> int:
+    try:
+        return lu(argv)
+    except SystemExit as exc:
+        return int(exc.code or 0)
+
+
+@pytest.fixture(scope="module")
+def shop(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("bh1214") / "shop"
+    shutil.copytree(SHOP, root)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.delenv(DB_URL_ENV, raising=False)
+        mp.chdir(root)
+        assert _run(["scan", ".", "--no-progress"]) == 0
+        assert _run(["floorplan", "build", ".", "--no-progress"]) == 0
+        assert _run(["docs", "."]) == 0
+    return root
+
+
+def _graph(root: Path) -> dict[str, Any]:
+    text = (root / ".lucille" / "floorplan" / "graph.json").read_text("utf-8")
+    graph: dict[str, Any] = json.loads(text)
+    return graph
+
+
+def test_crud_lists_tables_of_job_step_sql(shop: Path) -> None:
+    column = crud_of(_graph(shop), "SHOP.ORDER_STATUS")
+    assert "error" not in column, column
+    assert "ORDJOB" in json.dumps(column)
+
+
+def test_impact_of_a_dbd_with_several_segments_names_its_users(shop: Path) -> None:
+    result = impact_of(_graph(shop), "ims/ORDDBD.dbd")
+    names = {i["name"] for g in result.get("groups", []) for i in g["items"]}
+    assert "ORDUNL" in names, result
+    assert "ORDJOB" in names, result
+
+
+def test_docs_draw_a_dli_read_as_a_read(shop: Path) -> None:
+    text = "\n".join(
+        p.read_text("utf-8") for p in (shop / ".lucille" / "docs").rglob("*.md")
+    )
+    assert "| `ORDHDR` | IMS segment | reads |" in text
+
+
+@pytest.mark.parametrize("name", ["ORDHDR", "SHOP.ORDER_STATUS"])
+def test_ask_routes_segments_and_job_only_tables(
+    shop: Path, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.cobol.api import discover_layout
+    from lucille.workspace.cli.ask import Checkout, _dataset_plan
+
+    monkeypatch.delenv(DB_URL_ENV, raising=False)
+    checkout = Checkout.scan(discover_layout(str(shop)))
+    plan = _dataset_plan(f"who uses {name}?", checkout)
+    assert any(name in step for step in plan), plan
+
+
+def test_dataset_users_and_claims_cover_ims_segments(
+    shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(DB_URL_ENV, raising=False)
+    tools = CobolTools(Workspace(shop, ProjectConfig()))
+    answer = tools.dataset_users("ORDHDR")["answer"]
+    ims = answer["ims_programs"]
+    assert ims["only_read_it"]["programs"].keys() == {"ORDUNL"}  # not the PSB
+    result = tools.check_claims(
+        [{"kind": "reads_dataset", "subject": "ORDUNL", "object": "ORDHDR"}]
+    )
+    (verdict,) = result["answer"]["results"]
+    assert verdict["verdict"] == "confirmed", verdict
+
+
+def test_scan_lock_file_is_git_ignored(shop: Path, tmp_path: Path) -> None:
+    from lucille.core import workdir
+
+    ignore = (shop / ".lucille" / ".gitignore").read_text("utf-8")
+    assert "lucille-connections.db.lock" in ignore
+    # an older lucille's .gitignore gets the line added
+    old = tmp_path / ".gitignore"
+    old.write_text(workdir._GITIGNORE.replace(workdir._LOCK_LINE + "\n", ""), "utf-8")
+    workdir._add_lock_line(old)
+    assert old.read_text("utf-8").count(workdir._LOCK_LINE) == 1
+    workdir._add_lock_line(old)
+    assert old.read_text("utf-8").count(workdir._LOCK_LINE) == 1
+
+
+def test_a_rebuild_that_changed_nothing_has_the_same_content_sha() -> None:
+    graph = {"meta": {"generatedAt": "1", "scanAt": "2", "repo": "r"}, "nodes": [1]}
+    again = {"meta": {"generatedAt": "3", "scanAt": "4", "repo": "r"}, "nodes": [1]}
+    changed = {"meta": {"generatedAt": "3", "repo": "r"}, "nodes": [2]}
+    assert serve.content_sha(graph) == serve.content_sha(again)
+    assert serve.content_sha(graph) != serve.content_sha(changed)
+
+
+def test_a_dropped_page_load_prints_no_traceback(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    server = serve._Server.__new__(serve._Server)
+    try:
+        raise BrokenPipeError(32, "Broken pipe")
+    except BrokenPipeError:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_serve_help_names_the_scan_database(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _run(["floorplan", "serve", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "lucille-connections.db" in out
+    assert "default: <out>/.cache/scan.db" not in out
+
+
+def test_a_child_lucille_runs_through_the_binary_when_frozen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.core import selfexec
+
+    assert selfexec.module_command("lucille.jcl")[-2:] == ["-m", "lucille.jcl"]
+    monkeypatch.setattr(selfexec, "frozen", lambda: True)
+    assert selfexec.module_command("lucille.jcl") == [
+        sys.executable,
+        selfexec.RUN_MODULE,
+        "lucille.jcl",
+    ]
+    # what the binary does when started that way, here through lucille.cli
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from lucille.cli import run; sys.argv[0] = 'lu'; run()",
+            selfexec.RUN_MODULE,
+            "lucille.jcl",
+            "--version",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip()
+    with pytest.raises(SystemExit, match="runs a lucille module"):
+        selfexec.run_module_if_asked(["lu", selfexec.RUN_MODULE, "os"])
+    selfexec.run_module_if_asked(["lu", "scan"])  # not asked: returns

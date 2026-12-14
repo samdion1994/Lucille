@@ -1146,3 +1146,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `--unique` keeps the counter fallback
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): Phone stand-in width ignores leading zeros (X(12) 012125551234 = 9(12) 12125551234).
 
 - 2026-12-13 (PR 155 review): phone stand-ins keep the significant-digit width; a field wider than 10 digits cycle-walks the permutation until the first digit is nonzero, so stand-ins of two widths never meet in one field.
+
+2026-12-14 (bug hunt 1214): HIGH-VALUES stays X'FF' across code pages: text encoded to cp037 maps U+009F/ÿ handling through `_EBCDIC_HIGH_VALUE`/`_ASCII_HIGH_VALUE`. The value generator fills split date/time parts (`_date_part`, `_PART_RANGES`: YEAR, MM, DD, HH... under a DATE/TIME group or named so), honours a named order (MMDDYY, DDMMYYYY, Julian YYDDD, MMYY expiry: `_date_format`) for digits and text. `schema` uses `pii.classify_in_group`.

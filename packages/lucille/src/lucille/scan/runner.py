@@ -383,7 +383,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: past continuation remarks; ``scans.detail_json`` records the version.
 #: 30: IMS system definitions (``APPLCTN``) are file kind ``imsgen``, with
 #: their ``ims_transaction`` / ``ims_application`` rows.
-EXTRACT_VERSION = 30
+#: 31: 2026-12-14 bug hunts: IDCAMS REPRO and IEBCOPY COPY pair their own
+#: sources and targets (``written_from``, ``repro_keys``).
+EXTRACT_VERSION = 31
 
 
 def _members_tag() -> str:
@@ -1093,6 +1095,10 @@ def _mark_external_procs(
                 row.detail = {**(row.detail or {}), "path": outside[0]}
 
 
+#: The placeholder program IBM's IMS PROCs default MBR= to.
+_NO_MEMBER = "TEMPNAME"
+
+
 def _drop_proc_defaults(files: list[ScannedFile]) -> None:
     """A PROC jobs in the checkout run keeps no dataset its symbols'
     defaults name that none of those jobs touches (``PROC HLQ=TEST`` run
@@ -1112,6 +1118,14 @@ def _drop_proc_defaults(files: list[ScannedFile]) -> None:
             if row.type == INCLUDES and row.target_path:
                 touched.setdefault(row.target_path, set()).update(names)
     for record in files:
+        if record.kind == "proc":
+            # MBR=TEMPNAME: IBM's IMS PROCs name no program by default (the
+            # job's MBR= does); it is no program of the checkout
+            record.connections = [
+                row
+                for row in record.connections
+                if not (row.type == EXECUTES and row.target_name == _NO_MEMBER)
+            ]
         if record.kind != "proc" or record.path not in touched:
             continue
         kept = touched[record.path]
@@ -1371,6 +1385,8 @@ def _scan_repository(
         # the default .lucille/ database: the folder and its .gitignore (which
         # lu mock, writing its reports there first, does not make)
         workdir.ensure_dir(db.parent.parent)
+    if isinstance(db, str) and is_postgres_url(db):
+        store.check_postgres_target(db)  # before the scan, not after it
     started = time.monotonic()
     started_at = _now()
     report(DISCOVER, 0, 1)

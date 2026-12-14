@@ -116,6 +116,8 @@ def idcams_named_rows(
         for name, command in over
         if command.endswith(" PATH")
     ]
+    # which REPRO feeds which: a REPRO copies its own source only
+    _, repro_sources, repro_keys = jcl_api.idcams_repro_links(step)
     rows = []
     seen: set[tuple[str, str]] = set()
     for role, dsn, dd, verb in uses:
@@ -133,6 +135,10 @@ def idcams_named_rows(
         detail = _idcams_detail(base, name, command, use, over, keys, gdgs)
         if failure_only:
             detail["failure_only"] = True
+        if command == "IDCAMS REPRO OUTDATASET" and name in repro_sources:
+            detail["written_from"] = repro_sources[name]
+        elif command == "IDCAMS REPRO INDATASET" and name in repro_keys:
+            detail["repro_keys"] = repro_keys[name]
         rows.append(
             Connection(
                 source,

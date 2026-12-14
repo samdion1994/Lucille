@@ -17,7 +17,7 @@ from dataclasses import replace
 from typing import Any
 
 from ..._storage import PACKED_USAGES
-from ...analysis.pii import PiiCategory, classify_field
+from ...analysis.pii import PiiCategory, classify_in_group
 from ...layout.fields import FieldCategory, FieldSpec, LiteralCell
 
 
@@ -27,10 +27,18 @@ def classify_fields(fields: Sequence[FieldSpec]) -> dict[int, PiiCategory]:
     for idx, spec in enumerate(fields):
         if spec.is_filler:
             continue
-        hit = classify_field(spec.name, picture=spec.picture, size=spec.size)
+        hit = classify_spec(spec)
         if hit is not None:
             result[idx] = hit[0]
     return result
+
+
+def classify_spec(spec: FieldSpec) -> tuple[PiiCategory, str, str] | None:
+    """*spec* classified by its own name, or as part of the nearest group
+    above it that names PII (an SSN, date, phone or name split into parts)."""
+    return classify_in_group(
+        spec.name, spec.path[:-1], picture=spec.picture, size=spec.size
+    )
 
 
 #: Card numbers often key a file or join two: each one gets a stand-in of
@@ -248,11 +256,47 @@ def _date_stand_in(spec: FieldSpec, value: str) -> str | None:
     return "".join(stand_in.get(kind, text) for kind, text in shape)
 
 
+_DATE_PART_TOKENS = {
+    "Y": frozenset({"YYYY", "CCYY", "YEAR", "YR", "YY"}),
+    "M": frozenset({"MM", "MONTH", "MO", "MON"}),
+    "D": frozenset({"DD", "DAY"}),
+}
+
+
+def _date_part_stand_in(spec: FieldSpec) -> str | None:
+    """The stand-in of one part of a split birth date or expiry
+    (``DOB-YYYY``, ``DOB-MM``, ``EXP-YY``): 1900-01-01 or 2099-12-31 cut
+    to the part, so the parts still make a valid date. None for a field
+    named for no part, or one the part does not fit."""
+    tokens = set(re.split(r"[-_]", spec.name.upper()))
+    expiry = bool(tokens & _EXPIRY_TOKENS) or any(
+        set(re.split(r"[-_]", group.upper())) & _EXPIRY_TOKENS
+        for group in spec.path[:-1]
+    )
+    width = spec.integer_digits if spec.category is FieldCategory.NUMERIC else spec.size
+    if spec.category is FieldCategory.NUMERIC and spec.decimal_digits:
+        return None
+    kinds = [kind for kind, names in _DATE_PART_TOKENS.items() if tokens & names]
+    if len(kinds) != 1:  # DOB-DD-MM-YYYY names the whole date
+        return None
+    for kind in kinds:
+        if kind == "Y":
+            year = "2099" if expiry else "1900"
+            text = year if width >= 4 else year[-width:]
+        else:
+            text = {"M": ("01", "12"), "D": ("01", "31")}[kind][expiry]
+        return text.zfill(width) if len(text) <= width else None
+    return None
+
+
 def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
     """Return a format-preserving masked replacement for *value*."""
     if not value and spec.category not in (FieldCategory.NUMERIC, FieldCategory.FLOAT):
         return ""
     if category is PiiCategory.DOB and value.strip():
+        part = _date_part_stand_in(spec)
+        if part is not None:
+            return part
         dated = _date_stand_in(spec, value)
         if dated is not None:
             return dated
@@ -435,7 +479,11 @@ def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
         shaped = _in_shape(plain, card[-len(_digits_of(plain)) :])
         return shaped.ljust(spec.size)[: spec.size]
     width = min(spec.size, 16)
-    return "*" * (spec.size - width) + card[-width:]
+    # where the number stood: X(20) holding a 16-digit card left-aligned
+    # keeps it left-aligned, so CARD-NUM(1:16) is still the whole number
+    start = max(value.find(plain), 0) if plain else 0
+    start = min(start, spec.size - width)
+    return (" " * start + card[-width:]).ljust(spec.size)
 
 
 def mask_rows(
@@ -497,9 +545,7 @@ def classify_view_fields(
         for pf in other.fields:
             if pf.spec.is_filler or pf.length <= 0:
                 continue
-            hit = classify_field(
-                pf.spec.name, picture=pf.spec.picture, size=pf.spec.size
-            )
+            hit = classify_spec(pf.spec)
             if hit is not None:
                 sensitive_spans.append((pf.offset, pf.offset + pf.length, hit[0]))
     if not sensitive_spans:

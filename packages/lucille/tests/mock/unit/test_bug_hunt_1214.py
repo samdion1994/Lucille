@@ -1,0 +1,271 @@
+"""Regression tests for the 2026-12-14 `lu mock` bug hunt: child processes
+stopped so they clean up, atomic .cut rewrites, USE REAL SQL date formats
+and INTEGER overflow, swept sandboxes, MIDNIGHT_SECONDS and DECIMAL text."""
+
+from __future__ import annotations
+
+import argparse
+import inspect
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+from lucille.mock.runtime import sandbox
+from lucille.mock.runtime.db2_sqlite import Db2SqliteEngine
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+
+#: A stand-in for a child `lu mock run`: on SIGTERM it "cleans up" (writes
+#: a mark) and exits 143, as lu mock's own termination handler does.
+_CHILD = textwrap.dedent(
+    """
+    import signal, sys, time
+    from pathlib import Path
+    mark = Path(sys.argv[1])
+    def stop(signum, frame):
+        mark.write_text("cleaned")
+        sys.exit(143)
+    signal.signal(signal.SIGTERM, stop)
+    Path(sys.argv[2]).write_text("started")
+    time.sleep(120)
+    """
+)
+
+_PARENT = textwrap.dedent(
+    """
+    import sys
+    from pathlib import Path
+    from lucille.core import interrupt
+    which, child, mark, started = sys.argv[1:5]
+    argv = [sys.executable, "-c", Path(child).read_text(), mark, started]
+
+    def command():
+        if which == "run_child":
+            from lucille.mock.runtime._proc import run_child
+            run_child(argv, timeout=600)
+        else:
+            from lucille.mock.runner.jobs import _run_step_timed
+            _run_step_timed(argv[:3], argv[3:], Path("."), 600)
+        return 0
+
+    sys.exit(interrupt.guard(command, "lu mock"))
+    """
+)
+
+
+def _wait_for(path: Path, seconds: float = 20) -> None:
+    deadline = time.monotonic() + seconds
+    while not path.exists():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"{path} never appeared")
+        time.sleep(0.05)
+
+
+@posix_only
+@pytest.mark.parametrize("which", ["run_child", "runner_step"])
+def test_a_stopped_parent_stops_its_child_lu_mock_so_it_cleans_up(
+    tmp_path: Path, which: str
+) -> None:
+    child = tmp_path / "child.py"
+    child.write_text(_CHILD)
+    mark, started = tmp_path / "cleaned", tmp_path / "started"
+    parent = subprocess.Popen(
+        [sys.executable, "-c", _PARENT, which, str(child), str(mark), str(started)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        _wait_for(started)
+        began = time.monotonic()
+        parent.send_signal(signal.SIGTERM)
+        parent.wait(timeout=30)
+        assert time.monotonic() - began < 8  # not the child's whole run
+        assert parent.returncode == 143
+        assert mark.read_text() == "cleaned"
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+
+
+@posix_only
+def test_run_child_on_timeout_lets_the_child_clean_up(tmp_path: Path) -> None:
+    from lucille.mock.runtime._proc import run_child
+
+    child = tmp_path / "child.py"
+    child.write_text(_CHILD)
+    mark, started = tmp_path / "cleaned", tmp_path / "started"
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_child(
+            [sys.executable, "-c", child.read_text(), str(mark), str(started)],
+            timeout=3,
+        )
+    assert mark.read_text() == "cleaned"
+
+
+def test_runner_exits_130_on_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
+    import lucille.mock.runner as runner_pkg
+    from lucille.mock.cli.commands.runner import _cmd_runner
+
+    def interrupted(*_args: object, **_kwargs: object) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner_pkg, "serve", interrupted)
+    monkeypatch.setenv("RUNNER_TOKEN", "x")
+    args = argparse.Namespace(
+        log_level="error",
+        log_format="text",
+        log_file=None,
+        url="http://localhost:1",
+        token_env="RUNNER_TOKEN",
+        work_dir=None,
+        name="t",
+        once=True,
+        poll_interval=1.0,
+        suite_timeout=1.0,
+        keep=False,
+    )
+    assert _cmd_runner(args) == 130
+
+
+def test_cut_rewrites_are_atomic() -> None:
+    from lucille.mock.cli.commands import run
+    from lucille.mock.jobstream import carve
+    from lucille.mock.jobstream import runner as jobstream_runner
+
+    for module in (run, carve, jobstream_runner):
+        source = inspect.getsource(module)
+        assert "atomic_write.write_text(" in source, module.__name__
+    assert "cut_path.write_text(" not in inspect.getsource(run)
+
+
+def _engine() -> Db2SqliteEngine:
+    engine = Db2SqliteEngine(current_date="2026-01-15")
+    engine.load_ddl(
+        "CREATE TABLE T (ID CHAR(4) NOT NULL, CNT INTEGER, SM SMALLINT,"
+        " BIG BIGINT, D DATE, TM TIME, TXT CHAR(10), PRIMARY KEY(ID));"
+    )
+    engine.seed_rows(
+        "T",
+        [
+            {
+                "ID": "0001",
+                "CNT": 2147483,
+                "SM": 32767,
+                "BIG": 3000000000,
+                "D": "2025-01-31",
+                "TM": "13.45.00",
+                "TXT": "01/31/2025",
+            }
+        ],
+    )
+    return engine
+
+
+@pytest.mark.parametrize(
+    "value", ["2025-01-31", "01/31/2025", "31.01.2025"], ids=["iso", "usa", "eur"]
+)
+def test_real_sql_compares_a_date_given_in_any_db2_format(value: str) -> None:
+    result = _engine().execute_sql(
+        "SELECT ID INTO :X FROM T WHERE D = :H", {"H": value}
+    )
+    assert (result.sqlcode, result.outputs) == (0, {"X": "0001"})
+
+
+@pytest.mark.parametrize("value", ["01:45 PM", "13:45:00", "13.45.00"])
+def test_real_sql_compares_a_time_given_in_any_db2_format(value: str) -> None:
+    result = _engine().execute_sql(
+        "SELECT ID INTO :X FROM T WHERE TM = :H", {"H": value}
+    )
+    assert result.sqlcode == 0
+
+
+def test_real_sql_stores_a_usa_date_as_iso() -> None:
+    engine = _engine()
+    assert (
+        engine.execute_sql(
+            "UPDATE T SET D = :H WHERE ID = '0001'", {"H": "06/15/2025"}
+        ).sqlcode
+        == 0
+    )
+    result = engine.execute_sql(
+        "SELECT COUNT(*) INTO :N FROM T WHERE D >= '2025-01-01' AND D < '2026-01-01'"
+    )
+    assert result.outputs == {"N": "1"}
+    assert engine.execute_sql("SELECT D INTO :X FROM T").outputs == {"X": "2025-06-15"}
+    # a character column keeps the text it was given
+    assert engine.execute_sql(
+        "SELECT ID INTO :X FROM T WHERE TXT = :H", {"H": "01/31/2025"}
+    ).outputs == {"X": "0001"}
+    assert engine.execute_sql(
+        "SELECT DATE(:H) INTO :X FROM T", {"H": "01/31/2025"}
+    ).outputs == {"X": "2025-01-31"}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT CNT * 10000 INTO :X FROM T",
+        "SELECT 2147483647 + 1 INTO :X FROM T",
+        "SELECT SUM(CNT) * 10000 INTO :X FROM T",
+        "UPDATE T SET CNT = CNT * 10000",
+    ],
+)
+def test_real_sql_integer_overflow_is_802(sql: str) -> None:
+    assert _engine().execute_sql(sql).sqlcode == -802
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SM * SM INTO :X FROM T",  # INTEGER, fits
+        "SELECT BIG * 2 INTO :X FROM T",  # BIGINT
+        "SELECT CNT * :H INTO :X FROM T",  # a host variable: type unknown
+    ],
+)
+def test_real_sql_arithmetic_that_fits_its_type_is_kept(sql: str) -> None:
+    assert _engine().execute_sql(sql, {"H": 3000}).sqlcode == 0
+
+
+def test_real_sql_midnight_seconds_and_decimal_text() -> None:
+    engine = _engine()
+    assert engine.execute_sql("SELECT MIDNIGHT_SECONDS(TM) INTO :X FROM T").outputs == {
+        "X": "49500"
+    }
+    engine.execute_sql("UPDATE T SET CNT = 4")
+    assert engine.execute_sql("SELECT DECIMAL(CNT, 5, 2) INTO :X FROM T").outputs == {
+        "X": "4.00"
+    }
+    assert (
+        engine.execute_sql(
+            "SELECT ID INTO :X FROM T WHERE DECIMAL(CNT, 5, 2) > 3"
+        ).sqlcode
+        == 0
+    )
+
+
+@posix_only
+def test_a_dead_runs_sandbox_is_swept_and_a_kept_one_is_not(tmp_path: Path) -> None:
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    orphan = tmp_path / "lucille-mock-orphan"
+    orphan.mkdir()
+    (orphan / sandbox.OWNER_MARK).write_text(str(dead.pid))
+    kept = tmp_path / "lucille-mock-kept"
+    kept.mkdir()
+    (kept / sandbox.OWNER_MARK).write_text(str(dead.pid))
+    (kept / sandbox.KEPT_MARK).write_text("x")
+    unmarked = tmp_path / "lucille-mock-old"
+    unmarked.mkdir()
+    live = tmp_path / "lucille-mock-live"
+    live.mkdir()
+    (live / sandbox.OWNER_MARK).write_text(str(os.getpid()))
+    with sandbox.sandbox_dir(tmp_path) as path:
+        assert (path / sandbox.OWNER_MARK).read_text() == str(os.getpid())
+    assert not orphan.exists()
+    assert kept.exists() and unmarked.exists() and live.exists()

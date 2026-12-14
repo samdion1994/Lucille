@@ -260,11 +260,36 @@ def exact_truncate(value: Any, places: Any = 0) -> int | float | None:
     return _result(int(cut)) if isinstance(number, int) else _result(cut)
 
 
+#: The large-integer (INTEGER) forms of the four operators: Db2 types an
+#: operation on two SMALLINT / INTEGER values as INTEGER, and a result past
+#: its range is an overflow, SQLCODE -802 (SQLite's 64-bit one is not).
+INTEGER_FORMS = {name: f"{name}32" for name in (ADD, SUB, MUL, DIV)}
+_INT32_MIN, _INT32_MAX = -(2**31), 2**31 - 1
+
+
+def integer_binary(name: str) -> Callable[[Any, Any], int | float | None]:
+    """`exact_binary`, with an INTEGER result's overflow an error (-802)."""
+    compute = exact_binary(name)
+
+    def checked(left: Any, right: Any) -> int | float | None:
+        value = compute(left, right)
+        if isinstance(value, int) and not _INT32_MIN <= value <= _INT32_MAX:
+            _DIVIDE_ERROR[0] = True
+            # not OverflowError: SQLite reports that as "string or blob too big"
+            raise ValueError("arithmetic overflow: an INTEGER result")
+        return value
+
+    return checked
+
+
 def register_exact_arithmetic(conn: sqlite3.Connection) -> None:
     """Register what :func:`rewrite_arithmetic` calls, exact `ROUND`, and
     exact `SUM` and `AVG` over SQLite's own."""
     for name in (ADD, SUB, MUL, DIV):
         conn.create_function(name, 2, exact_binary(name), deterministic=True)
+        conn.create_function(
+            INTEGER_FORMS[name], 2, integer_binary(name), deterministic=True
+        )
     conn.create_function("ROUND", 1, exact_round, deterministic=True)
     conn.create_function("ROUND", 2, exact_round, deterministic=True)
     for name in ("TRUNCATE", "TRUNC"):
@@ -514,3 +539,124 @@ def rewrite_arithmetic(sql: str) -> str:
         return _Rewriter(tokens, pairs).render(0, len(tokens)) + trailing
     except RecursionError:
         return sql  # nested too deep to follow: SQLite's to accept or refuse
+
+
+_QUOTE_RE = re.compile(r"'(?:[^']|'')*'")
+_INTEGER_AGGREGATES = frozenset({"SUM", "MIN", "MAX", "ABS"})
+
+
+class _IntegerTyper:
+    """Finds the operator calls of rewritten SQL whose operands are both
+    of an integer type Db2 computes as INTEGER: a SMALLINT / INTEGER column,
+    an integer constant that fits 32 bits, SUM / MIN / MAX of one, or such
+    an operation itself."""
+
+    def __init__(
+        self, tokens: list[_Token], pairs: dict[int, int], columns: frozenset[str]
+    ) -> None:
+        self.tokens = tokens
+        self.pairs = pairs
+        self.columns = columns
+        self.renamed: set[int] = set()
+        self.memo: dict[tuple[int, int], bool] = {}
+
+    def typed(self, start: int, stop: int) -> bool:
+        key = (start, stop)
+        if key not in self.memo:
+            self.memo[key] = self._typed(start, stop)
+        return self.memo[key]
+
+    def _typed(self, start: int, stop: int) -> bool:
+        tokens = self.tokens
+        while start < stop and tokens[start].is_op("+", "-"):
+            start += 1
+        if start >= stop:
+            return False
+        first = tokens[start]
+        if stop - start == 1:
+            if first.kind == "num":
+                return _WHOLE_RE.fullmatch(first.text) is not None and (
+                    _INT32_MIN <= int(first.text) <= _INT32_MAX
+                )
+            return (
+                first.kind == "name" and first.text.strip('"').upper() in self.columns
+            )
+        if first.is_op("(") and self.pairs.get(start) == stop - 1:
+            return self.typed(start + 1, stop - 1)
+        if first.kind == "name" and tokens[start + 1].is_op("("):
+            if self.pairs.get(start + 1) != stop - 1:
+                return False
+            return self.call(start)
+        if all(t.kind == "name" or t.is_op(".") for t in tokens[start:stop]):
+            return tokens[stop - 1].text.strip('"').upper() in self.columns
+        return False
+
+    def call(self, index: int) -> bool:
+        name = self.tokens[index].text.upper()
+        close = self.pairs[index + 1]
+        args = self._arguments(index + 2, close)
+        if name in INTEGER_FORMS:
+            typed = len(args) == 2 and all(self.typed(a, b) for a, b in args)
+            if typed:
+                self.renamed.add(index)
+            return typed
+        if name in _INTEGER_AGGREGATES:
+            return len(args) == 1 and self.typed(*args[0])
+        return False
+
+    def _arguments(self, start: int, stop: int) -> list[tuple[int, int]]:
+        args: list[tuple[int, int]] = []
+        begin = index = start
+        while index < stop:
+            token = self.tokens[index]
+            if token.is_op("("):
+                index = self.pairs[index]
+            elif token.is_op(","):
+                args.append((begin, index))
+                begin = index + 1
+            index += 1
+        args.append((begin, stop))
+        return args
+
+
+def mark_integer_arithmetic(sql: str, columns: frozenset[str]) -> str:
+    """*sql*, rewritten by :func:`rewrite_arithmetic`, with each operation
+    on two INTEGER-typed values (*columns*: the SMALLINT / INTEGER column
+    names) calling its :data:`INTEGER_FORMS` function, so its overflow is
+    SQLCODE -802 as in Db2."""
+    if "__LU_" not in sql:
+        return sql
+    quoted: list[str] = []
+
+    def hide(match: re.Match[str]) -> str:
+        quoted.append(match.group(0))
+        return f"__LU_Q{len(quoted) - 1}__"
+
+    masked = _QUOTE_RE.sub(hide, sql)
+    read = _tokenize(masked)
+    if read is None:
+        return sql
+    tokens, trailing = read
+    pairs = _match_parentheses(tokens)
+    if pairs is None:
+        return sql
+    typer = _IntegerTyper(tokens, pairs, columns)
+    try:
+        for index, token in enumerate(tokens):
+            if (
+                token.kind == "name"
+                and token.text.upper() in INTEGER_FORMS
+                and index + 1 < len(tokens)
+                and tokens[index + 1].is_op("(")
+            ):
+                typer.call(index)
+    except (RecursionError, KeyError, IndexError):
+        return sql
+    if not typer.renamed:
+        return sql
+    out = "".join(
+        t.lead + INTEGER_FORMS[t.text.upper()] if i in typer.renamed else t.raw
+        for i, t in enumerate(tokens)
+    )
+    out += trailing
+    return re.sub(r"__LU_Q(\d+)__", lambda m: quoted[int(m.group(1))], out)

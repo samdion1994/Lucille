@@ -1451,3 +1451,5 @@ CodeRabbit on PR 154 (2026-12-13): a rollback ends a REQID browse of the file (`
 CodeRabbit round 2 on PR 154 (2026-12-13): the DECIMAL cast rewrite resumes past a non-decimal CAST it already rewrote inside, so nested casts take linear time instead of 2**n.
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): AVG integer types are keyed by SQLite table name only (S1.T and S2.T stay apart). DL/I insertion orders character keys by `(ebcdic_order, raw)`, as qualifications compare.
+
+2026-12-14 (bug hunt 1214): `runtime._proc` (`run_child`, `stop_child`) stops a child on a stop or time limit with a signal it can clean up on, so a stopped `lu mock` leaves no test program running; real SQL compares DATE and TIME given in any DB2 format (USA, EUR, ISO, JIS) and stores a USA date as ISO, integer overflow is SQLCODE -802, DECIMAL arithmetic keeps its scale (`5.00`), midnight seconds and decimal text fixed (`db2_functions`, `db2_sqlite`, `db2_exact`); `sandbox` sweeps a dead run's sandbox and keeps a live one's; `binary_cache` writes atomically.
