@@ -76,6 +76,15 @@ def test_two_programs_with_one_name_keep_their_unresolved_segments_apart() -> No
     }
     down = lineage_from_relations(rels, "APP.SRC", max_depth=10)
     assert [n.name for n in down.successors] == ["CUSTSEG@app1/W.cbl"]
+    # the path keeps its case: asked for as stored, in capitals, or by kind
+    for name, kind in (
+        ("CUSTSEG@app1/W.cbl", None),
+        ("custseg@APP1/W.CBL", None),
+        ("CUSTSEG@app1/W.cbl", "ims_segment"),
+    ):
+        up = lineage_from_relations(rels, name, store_kind=kind, max_depth=10)
+        assert up.store == ("CUSTSEG@app1/W.cbl", "ims_segment")
+        assert [n.name for n in up.predecessors] == ["APP.SRC"]
     # PR 165's unique program names keep the short form
     assert "CUSTSEG@PW" in segment_stores(
         _files(),
@@ -158,6 +167,30 @@ def test_field_flows_and_their_relations_commit_together(
             " WHERE source_name = 'APP.SRC' AND target_name = 'APP.DST'"
         ).fetchall()
     assert rows and rows[0][0] == 0.9 and "field_evidence" in rows[0][1]
+
+
+def test_a_failed_relation_derive_publishes_no_field_flows(
+    scanned: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # anything that stops the one transaction before its commit (here the
+    # derive; a reader blocking the commit raises the same way) leaves the
+    # flows and the relations as they were
+    repo, db = scanned
+    _fake_results(monkeypatch, repo, db)
+    with closing(sqlite3.connect(db)) as con:
+        before = con.execute("SELECT * FROM data_relations ORDER BY 1").fetchall()
+
+    def blocked(con: sqlite3.Connection) -> tuple[int, str | None]:
+        con.execute("DELETE FROM data_relations")
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(relations, "write_relations", blocked)
+    with pytest.raises(sqlite3.OperationalError):
+        results.write_tables(db, repo, run_id=_run_id(db))
+    with closing(sqlite3.connect(db)) as con:
+        assert con.execute("SELECT count(*) FROM field_flows").fetchone()[0] == 0
+        after = con.execute("SELECT * FROM data_relations ORDER BY 1").fetchall()
+    assert after == before and before
 
 
 def test_a_late_fill_leaves_a_later_scans_database_alone(

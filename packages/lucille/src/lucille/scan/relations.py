@@ -1721,19 +1721,21 @@ def _resolve_store_key(
     store_name: str,
     store_kind: str | None,
 ) -> tuple[str, str]:
+    """The (name, kind) key *store_name* asks for. Names match without
+    regard to case, so an unresolved ``SEG@app1/W.cbl`` store keeps its
+    path's case when asked for as typed or in capitals."""
     wanted = jcl_api.dataset_key(store_name.strip().upper())
     raw = store_name.strip().upper()
-    if store_kind:
-        return raw if store_kind not in (
-            STORE_DATASET,
-            STORE_VSAM,
-        ) else wanted, store_kind
     stores: set[tuple[str, str]] = set()
     for r in relations:
         stores.add((r.source_name, r.source_kind))
         stores.add((r.target_name, r.target_kind))
+    if store_kind:
+        name = wanted if store_kind in (STORE_DATASET, STORE_VSAM) else raw
+        same = sorted(s for s in stores if s[1] == store_kind and s[0].upper() == name)
+        return same[0] if same else (name, store_kind)
     for candidate in (raw, wanted):
-        hits = sorted(s for s in stores if s[0] == candidate)
+        hits = sorted(s for s in stores if s[0].upper() == candidate)
         if hits:
             return hits[0]
     return wanted, STORE_DATASET
