@@ -378,7 +378,7 @@
   document.head.appendChild(style);
 
   // ---------- shell views ----------
-  const crudState = { query: '', kind: 'all', rows: 'all', axis: 'job', risk: 'all', procs: 'hide', widths: {} };
+  const crudState = { query: '', kind: 'all', rows: 'all', axis: 'job', risk: 'all', procs: 'hide', widths: {}, rowPage: 1, colPage: 1 };
 
   // the pinned columns of each orientation, in order, with their default
   // widths; a dragged header's width replaces its default (crudState.widths)
@@ -436,7 +436,9 @@
     document.addEventListener('mouseup', up);
   }
   const impactState = { target: '' };
+  // one page of the matrix: at most this many columns and rows are drawn
   const MAX_COLS = 80;
+  const ROWS_PER_PAGE = 100;
 
   function storeTypeLabel(store) {
     if (!store) return '';
@@ -603,7 +605,9 @@
     return { jobSteps, progRows };
   }
 
-  const STEP_DATA = allStepRows();
+  // built the first time the matrix is drawn, not when the map loads
+  let stepData = null;
+  const STEP_DATA = () => stepData || (stepData = allStepRows());
 
   function riskMatches(risk) {
     if (crudState.risk === 'all') return true;
@@ -611,7 +615,20 @@
     return risk === 'red' || risk === 'yellow';
   }
 
+  // the filtered matrix, kept while the filters stay the same: moving
+  // between pages draws again without filtering again
+  let modelKey = null;
+  let modelCache = null;
   function filteredModel() {
+    const key = JSON.stringify([crudState.query.trim().toUpperCase(), crudState.kind, crudState.rows, crudState.risk, crudState.procs]);
+    if (key !== modelKey) {
+      modelCache = buildModel();
+      modelKey = key;
+    }
+    return modelCache;
+  }
+
+  function buildModel() {
     const q = crudState.query.trim().toUpperCase();
     const storeOk = (s) => crudState.kind === 'all' || crud.stores[s].kind === crudState.kind;
     const includeJobs = crudState.rows === 'all' || crudState.rows === 'job';
@@ -665,16 +682,16 @@
       // a PROC shows in the PROC column of the jobs that call it; on rows
       // of its own only when asked
       if (mem.kind === 'proc' && crudState.procs !== 'show') return;
-      if (['job', 'proc'].includes(mem.kind) && includeJobs && STEP_DATA.jobSteps.has(m)) {
-        addGroup(m, STEP_DATA.jobSteps.get(m), null);
+      if (['job', 'proc'].includes(mem.kind) && includeJobs && STEP_DATA().jobSteps.has(m)) {
+        addGroup(m, STEP_DATA().jobSteps.get(m), null);
       }
     });
     // In "all" mode, a program's cell a kept job step row already shows is
     // left out; one the filter hid under its job stays on the program's row.
     crud.members.forEach((mem, m) => {
-      if (mem.kind === 'program' && includeProgs && STEP_DATA.progRows.has(m)) {
+      if (mem.kind === 'program' && includeProgs && STEP_DATA().progRows.has(m)) {
         const covered = crudState.rows === 'all' ? (shownUnderJobs.get(mem.ref) || new Set()) : new Set();
-        addGroup(m, STEP_DATA.progRows.get(m), covered);
+        addGroup(m, STEP_DATA().progRows.get(m), covered);
       }
     });
     groups.sort((a, b) => a.member - b.member);
@@ -840,19 +857,38 @@
     return spans;
   }
 
-  function renderJobFocusedTable(groups, stores) {
-    const shown = stores.slice(0, MAX_COLS);
+  // the [group, row] pairs of a page, grouped again by member; a step cut
+  // by the page break shows its PROC, Step and Program cells on both pages
+  function regroup(pairs) {
+    const out = [];
+    for (const [g, r] of pairs) {
+      const last = out[out.length - 1];
+      if (last && last.member === g.member) last.rows.push(r);
+      else out.push({ ...g, rows: [r] });
+    }
+    return out;
+  }
+
+  function renderJobFocusedTable(groups, stores, api) {
+    const cols = api.pageOf(stores.length, crudState.colPage, MAX_COLS);
+    crudState.colPage = cols.page;
+    const shown = stores.slice(cols.start, cols.end);
     const visible = new Set(shown);
     const heads = headers(shown);
-    const shownGroups = [];
+    const flat = [];
+    let memberTotal = 0;
     let stepTotal = 0;
     for (const g of groups) {
       const rows = g.rows.filter((r) => [...r.cells.keys()].some((s) => visible.has(s)));
       if (rows.length) {
-        shownGroups.push({ ...g, rows });
+        memberTotal += 1;
         stepTotal += new Set(rows.map((r) => r.stepKey)).size;
+        for (const r of rows) flat.push([g, r]);
       }
     }
+    const pg = api.pageOf(flat.length, crudState.rowPage, ROWS_PER_PAGE);
+    crudState.rowPage = pg.page;
+    const shownGroups = regroup(flat.slice(pg.start, pg.end));
     const colHead = shown.map((s) => {
       const st = crud.stores[s];
       const t = storeTypeLabel(st);
@@ -882,32 +918,35 @@
     }).join('');
     const corner = (key, label) => `<th class="zl-crud-corner zl-crud-pin-${key}" scope="col">${label}${grip(key)}</th>`;
     return {
-      empty: !shownGroups.length,
-      countText: `${shownGroups.length} ${shownGroups.length === 1 ? 'member' : 'members'} · ${stepTotal} ${stepTotal === 1 ? 'step' : 'steps'} · ${stores.length} stores${stores.length > MAX_COLS ? ` (first ${MAX_COLS} stores shown; filter to see the rest)` : ''}`,
+      empty: !flat.length,
+      countText: `${memberTotal} ${memberTotal === 1 ? 'member' : 'members'} · ${stepTotal} ${stepTotal === 1 ? 'step' : 'steps'} · ${stores.length} stores${cols.pages > 1 ? ` (stores ${cols.start + 1}–${cols.end} in this view)` : ''}`,
+      colPager: api.pagerHtml('zl-crud-cols', cols, stores.length, 'stores (columns)'),
+      rowPager: api.pagerHtml('zl-crud-rows', pg, flat.length, 'rows'),
       html: `<table class="zl-crud-table"><thead><tr>${corner('job', 'Job / Member')}${corner('proc', 'PROC')}${corner('step', 'Step')}${corner('prog', 'Program')}${corner('dd', 'DD')}${colHead}</tr><tr><th class="zl-crud-subhdr zl-crud-pin-job" colspan="5" scope="row">Dataset type</th>${typeHead}</tr></thead><tbody>${body}</tbody></table>`,
     };
   }
 
-  function renderDatasetFocusedTable(groups, stores) {
-    const shownGroups = [];
-    const shownCols = [];
-    let totalCols = 0;
-    for (const g of groups) {
-      totalCols += g.rows.length;
-      if (shownCols.length >= MAX_COLS) continue;
-      const take = g.rows.slice(0, MAX_COLS - shownCols.length);
-      if (take.length) {
-        shownGroups.push({ ...g, rows: take });
-        for (const r of take) shownCols.push({ group: g, row: r });
-      }
-    }
-    const visibleStores = stores.filter((s) => shownCols.some((c) => c.row.cells.has(s)));
+  function renderDatasetFocusedTable(groups, stores, api) {
+    const allCols = [];
+    for (const g of groups) for (const r of g.rows) allCols.push([g, r]);
+    const totalCols = allCols.length;
+    const cols = api.pageOf(totalCols, crudState.colPage, MAX_COLS);
+    crudState.colPage = cols.page;
+    const pageCols = allCols.slice(cols.start, cols.end);
+    const shownGroups = regroup(pageCols);
+    const shownCols = pageCols.map(([group, row]) => ({ group, row }));
+    const used = new Set();
+    for (const { row } of shownCols) for (const s of row.cells.keys()) used.add(s);
+    const visibleStores = stores.filter((s) => used.has(s));
+    const pg = api.pageOf(visibleStores.length, crudState.rowPage, ROWS_PER_PAGE);
+    crudState.rowPage = pg.page;
+    const pageStores = visibleStores.slice(pg.start, pg.end);
     const groupHead = shownGroups.map((g) => {
       const kindTag = g.kind === 'proc' ? 'PROC' : (g.kind === 'job' ? 'job' : '');
       return `<th class="zl-crud-group-col" colspan="${g.rows.length}" scope="colgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button></th>`;
     }).join('');
     const stepHead = shownCols.map(({ row }, i) => `<th class="zl-crud-col zl-crud-step-col" scope="col" data-col="r${i}"><span class="zl-crud-step-tag">${h(stepLabel(row) || '—')}</span>${procTagHtml(row)}${progHtml(row)}${row.dd ? `<span class="zl-crud-step-tag">DD ${h(row.dd)}</span>` : ''}${grip(`c:r${i}`)}</th>`).join('');
-    const body = visibleStores.map((s) => {
+    const body = pageStores.map((s) => {
       const st = crud.stores[s];
       const t = storeTypeLabel(st);
       const tip = `${st.name} (${t || st.kind}): click for the impact of a change`;
@@ -916,7 +955,9 @@
     }).join('');
     return {
       empty: !visibleStores.length,
-      countText: `${visibleStores.length} stores · ${shownGroups.length} ${shownGroups.length === 1 ? 'member' : 'members'} · ${totalCols} ${totalCols === 1 ? 'step' : 'steps'}${totalCols > MAX_COLS ? ` (first ${MAX_COLS} steps shown; filter to see the rest)` : ''}`,
+      countText: `${stores.length} stores · ${groups.length} ${groups.length === 1 ? 'member' : 'members'} · ${totalCols} ${totalCols === 1 ? 'step' : 'steps'}${cols.pages > 1 ? ` (steps ${cols.start + 1}–${cols.end} in this view)` : ''}`,
+      colPager: api.pagerHtml('zl-crud-cols', cols, totalCols, 'steps (columns)'),
+      rowPager: api.pagerHtml('zl-crud-rows', pg, visibleStores.length, 'stores (rows)'),
       html: `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner zl-crud-pin-ds" rowspan="2" scope="col">Dataset / Store${grip('ds')}</th><th class="zl-crud-corner zl-crud-pin-type" rowspan="2" scope="col">Type${grip('type')}</th>${groupHead}</tr><tr>${stepHead}</tr></thead><tbody>${body}</tbody></table>`,
     };
   }
@@ -949,17 +990,25 @@
           <button type="button" class="zl-action-btn" id="zl-crud-csv" style="margin-left:auto">Download CSV</button>
         </div>
         <div class="zl-crud-legend">${Object.entries(LETTERS).map(([k, v]) => `<span>${letterChips(k)} ${v}</span>`).join('')}<span><span class="zl-disp">DISP</span> Jobs: the DISP their DDs code (hover for the steps)</span><span><span class="zl-crud-risk-dot zl-crud-risk-dot-red"></span>Red: C/U/D with SHR (not VSAM or a library member), R on NEW, MOD on PDS member</span><span><span class="zl-crud-risk-dot zl-crud-risk-dot-yellow"></span>Yellow: C/U/D with SHR on VSAM (SHAREOPTIONS) or a library member, R-only with OLD/MOD, MOD on VSAM, NEW,CATLG w/o abend DELETE</span><span id="zl-crud-count"></span></div>
+        <div id="zl-crud-colpager"></div>
         <div class="zl-crud-wrap" id="zl-crud-wrap"></div>
+        <div id="zl-crud-rowpager"></div>
         <div class="zl-empty" id="zl-crud-empty" hidden>Nothing matches the filter.</div>
       </div>`;
     const wrap = main.querySelector('#zl-crud-wrap');
     function draw() {
       const { groups, stores, redCount, yellowCount } = filteredModel();
       const rendered = crudState.axis === 'dataset'
-        ? renderDatasetFocusedTable(groups, stores)
-        : renderJobFocusedTable(groups, stores);
+        ? renderDatasetFocusedTable(groups, stores, api)
+        : renderJobFocusedTable(groups, stores, api);
       main.querySelector('#zl-crud-empty').hidden = !rendered.empty;
       wrap.hidden = rendered.empty;
+      const colPager = main.querySelector('#zl-crud-colpager');
+      const rowPager = main.querySelector('#zl-crud-rowpager');
+      colPager.innerHTML = rendered.empty ? '' : rendered.colPager;
+      rowPager.innerHTML = rendered.empty ? '' : rendered.rowPager;
+      api.bindPager(colPager, 'zl-crud-cols', (n) => { crudState.colPage = n; crudState.rowPage = 1; draw(); });
+      api.bindPager(rowPager, 'zl-crud-rows', (n) => { crudState.rowPage = n; draw(); wrap.scrollTop = 0; });
       const riskSummary = (redCount || yellowCount) ? ` · ${redCount} red · ${yellowCount} yellow` : '';
       main.querySelector('#zl-crud-count').textContent = rendered.countText + riskSummary;
       wrap.innerHTML = rendered.html;
@@ -972,12 +1021,13 @@
       wrap.querySelectorAll('[data-store]').forEach((el) => el.addEventListener('click', () => { impactState.target = +el.dataset.store; api.setView('impact'); }));
       wrap.querySelectorAll('[data-prog]').forEach((el) => el.addEventListener('click', () => { impactState.target = el.dataset.prog; api.setView('impact'); }));
     }
-    api.bindSearchBox('zl-crud-search', (val) => { crudState.query = val; draw(); });
-    main.querySelectorAll('[data-axis]').forEach((b) => b.addEventListener('click', () => { crudState.axis = b.dataset.axis; renderCrud(main, api); }));
-    main.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { crudState.kind = b.dataset.kind; renderCrud(main, api); }));
-    main.querySelectorAll('[data-rows]').forEach((b) => b.addEventListener('click', () => { crudState.rows = b.dataset.rows; renderCrud(main, api); }));
-    main.querySelectorAll('[data-risk]').forEach((b) => b.addEventListener('click', () => { crudState.risk = b.dataset.risk; renderCrud(main, api); }));
-    main.querySelectorAll('[data-procs]').forEach((b) => b.addEventListener('click', () => { crudState.procs = b.dataset.procs; renderCrud(main, api); }));
+    const firstPage = () => { crudState.rowPage = 1; crudState.colPage = 1; };
+    api.bindSearchBox('zl-crud-search', (val) => { crudState.query = val; firstPage(); draw(); }, 200);
+    main.querySelectorAll('[data-axis]').forEach((b) => b.addEventListener('click', () => { crudState.axis = b.dataset.axis; firstPage(); renderCrud(main, api); }));
+    main.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { crudState.kind = b.dataset.kind; firstPage(); renderCrud(main, api); }));
+    main.querySelectorAll('[data-rows]').forEach((b) => b.addEventListener('click', () => { crudState.rows = b.dataset.rows; firstPage(); renderCrud(main, api); }));
+    main.querySelectorAll('[data-risk]').forEach((b) => b.addEventListener('click', () => { crudState.risk = b.dataset.risk; firstPage(); renderCrud(main, api); }));
+    main.querySelectorAll('[data-procs]').forEach((b) => b.addEventListener('click', () => { crudState.procs = b.dataset.procs; firstPage(); renderCrud(main, api); }));
     main.querySelector('#zl-crud-csv').addEventListener('click', csv);
     draw();
   }

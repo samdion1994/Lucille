@@ -1142,7 +1142,7 @@ const main = {
     return [];
   },
 };
-const api = { searchBoxHtml: () => '', bindSearchBox: () => {}, setView: () => {} };
+const api = { pageOf: (total, page, size) => ({ page: 1, pages: Math.max(1, Math.ceil(total / size)), start: 0, end: Math.min(total, size) }), pagerHtml: () => '', bindPager: () => {}, searchBoxHtml: () => '', bindSearchBox: () => {}, setView: () => {} };
 window.ZL_EXTRA_VIEWS.crud(main, api);
 const jobHtml = wrap.innerHTML;
 axisBtns[1].fn();
@@ -1485,7 +1485,7 @@ const wrap = makeEl();
 const main = { innerHTML: '', querySelector(sel) { return sel === '#zl-crud-wrap' ? wrap : makeEl(); },
   querySelectorAll() { return []; } };
 let search = null;
-const api = { searchBoxHtml: () => '', bindSearchBox: (id, fn) => { search = fn; }, setView: () => {} };
+const api = { pageOf: (total, page, size) => ({ page: 1, pages: Math.max(1, Math.ceil(total / size)), start: 0, end: Math.min(total, size) }), pagerHtml: () => '', bindPager: () => {}, searchBoxHtml: () => '', bindSearchBox: (id, fn) => { search = fn; }, setView: () => {} };
 window.ZL_EXTRA_VIEWS.crud(main, api);
 if (QUERY) search(QUERY);
 process.stdout.write(wrap.innerHTML);

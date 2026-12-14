@@ -1748,7 +1748,33 @@ html.zl-side-collapsed .zl-map-arrow {
     </div>`;
   }
 
-  function bindSearchBox(id, onChange) {
+  // One page of a long list (CRUD matrix, Data Lineage): which slice to draw.
+  function pageOf(total, page, size) {
+    const pages = Math.max(1, Math.ceil(total / size));
+    const p = Math.min(Math.max(1, Math.floor(page) || 1), pages);
+    return { page: p, pages, start: (p - 1) * size, end: Math.min(total, p * size) };
+  }
+
+  // The bar that moves through those pages; nothing when one page holds all.
+  function pagerHtml(id, pg, total, noun) {
+    if (pg.pages <= 1) return '';
+    const btn = (to, label, aria, off) => `<button type="button" data-page-to="${to}" aria-label="${hk(aria)}" ${off ? 'disabled' : ''}>${label}</button>`;
+    return `<div class="zl-pager" id="${hk(id)}">
+      <span>${(pg.start + 1).toLocaleString()}–${pg.end.toLocaleString()} of ${total.toLocaleString()} ${h(noun)}</span>
+      <div class="zl-pager-btns">
+        ${btn(1, '«', 'First page', pg.page === 1)}${btn(pg.page - 1, '← Prev', 'Previous page', pg.page === 1)}
+        <span>Page ${pg.page.toLocaleString()} of ${pg.pages.toLocaleString()}</span>
+        ${btn(pg.page + 1, 'Next →', 'Next page', pg.page === pg.pages)}${btn(pg.pages, '»', 'Last page', pg.page === pg.pages)}
+      </div>
+    </div>`;
+  }
+
+  function bindPager(root, id, onPage) {
+    root.querySelectorAll(`#${id} [data-page-to]`).forEach((b) => b.addEventListener('click', () => onPage(+b.dataset.pageTo)));
+  }
+
+  // *delay* (ms) waits for a pause in typing before filtering a long list
+  function bindSearchBox(id, onChange, delay = 0) {
     const input = document.getElementById(id);
     const kbd = document.getElementById(id + '-kbd');
     const clearBtn = document.getElementById(id + '-clear');
@@ -1758,12 +1784,16 @@ html.zl-side-collapsed .zl-map-arrow {
       if (kbd) kbd.hidden = hasVal;
       if (clearBtn) clearBtn.hidden = !hasVal;
     };
+    let timer = null;
     input.addEventListener('input', () => {
       syncChrome();
-      onChange(input.value);
+      clearTimeout(timer);
+      if (delay > 0) timer = setTimeout(() => onChange(input.value), delay);
+      else onChange(input.value);
     });
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
+        clearTimeout(timer);
         input.value = '';
         syncChrome();
         onChange('');
@@ -4434,7 +4464,7 @@ html.zl-side-collapsed .zl-map-arrow {
     else if (view === 'mock') renderMock();
     else if (window.ZL_EXTRA_VIEWS?.[view]) {
       // the CRUD matrix and impact views (96-crud-impact.js)
-      window.ZL_EXTRA_VIEWS[view](main, { setView, openInMap, searchBoxHtml, bindSearchBox });
+      window.ZL_EXTRA_VIEWS[view](main, { setView, openInMap, searchBoxHtml, bindSearchBox, pageOf, pagerHtml, bindPager });
     }
   }
   window.ZL_SHOW_VIEW = (view) => setView(view);

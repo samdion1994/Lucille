@@ -209,8 +209,22 @@
     return { centerIdx, up, down, cycles };
   }
 
+  // ---------- Paging ----------
+  // a page of a table, and the most stores one column of the diagram draws
+  const ROWS_PER_PAGE = 50;
+  const MAX_PER_COLUMN = 30;
+  // the most programs or jobs listed as chips above the diagram
+  const MAX_CHIPS = 40;
+  // the most stores the picker offers at once (the ones the text matches)
+  const MAX_PICKER_OPTIONS = 100;
+
   // ---------- View state ----------
   const state = {
+    browsePage: 1,
+    browseKey: '',
+    upPage: 1,
+    downPage: 1,
+    pageKey: '',
     selected: null, // store index or null (browse mode)
     query: '',
     kindFilter: 'all',
@@ -254,9 +268,16 @@
   function buildSvgDiagram(res) {
     const { centerIdx, up, down } = res;
     const cols = new Map(); // signedCol -> storeIdx[]
+    const placed = new Set();
+    const more = new Map(); // signedCol -> stores the diagram leaves out
     const place = (col, idx) => {
       if (!cols.has(col)) cols.set(col, []);
-      if (!cols.get(col).includes(idx)) cols.get(col).push(idx);
+      const key = `${col}:${idx}`;
+      if (placed.has(key)) return;
+      placed.add(key);
+      // a long column is cut: the tables below page through every store
+      if (cols.get(col).length >= MAX_PER_COLUMN) more.set(col, (more.get(col) || 0) + 1);
+      else cols.get(col).push(idx);
     };
     for (const n of up.nodes) place(-n.depth, n.idx);
     place(0, centerIdx);
@@ -270,7 +291,7 @@
     const PAD_X = 28;
     const PAD_Y = 34;
 
-    const maxRows = Math.max(1, ...colKeys.map((k) => cols.get(k).length));
+    const maxRows = Math.max(1, ...colKeys.map((k) => cols.get(k).length + (more.has(k) ? 1 : 0)));
     const totalW = PAD_X * 2 + colKeys.length * NODE_W + Math.max(0, colKeys.length - 1) * COL_GAP;
     const totalH = PAD_Y * 2 + maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP + 20;
 
@@ -305,6 +326,12 @@
       const x = PAD_X + ci * (NODE_W + COL_GAP) + NODE_W / 2;
       const label = col === 0 ? 'SELECTED STORE' : (col < 0 ? `UPSTREAM (${Math.abs(col)} hop${Math.abs(col) > 1 ? 's' : ''})` : `DOWNSTREAM (${col} hop${col > 1 ? 's' : ''})`);
       return `<text x="${x}" y="20" text-anchor="middle" fill="var(--text-4, #838ba7)" font-size="10" font-weight="600" letter-spacing="0.06em">${h(label)}</text>`;
+    }).join('');
+    const moreSvg = colKeys.filter((col) => more.has(col)).map((col) => {
+      const list = cols.get(col);
+      const last = pos.get(list[list.length - 1]);
+      const n = more.get(col);
+      return `<text x="${last.x + NODE_W / 2}" y="${last.y + NODE_H + ROW_GAP + 14}" text-anchor="middle" fill="var(--text-3, #a5adce)" font-size="11">+${n.toLocaleString()} more ${n === 1 ? 'store' : 'stores'}: see the table below</text>`;
     }).join('');
 
     // Edges SVG
@@ -369,6 +396,7 @@
     const ht = Math.round(totalH * state.zoom);
     return {
       grouped,
+      hidden: [...more.values()].reduce((a, b) => a + b, 0),
       svg: `<svg class="zl-lin-svg" width="${w}" height="${ht}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <marker id="zl-lin-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -381,11 +409,12 @@
         ${headersSvg}
         ${edgesSvg}
         ${nodesSvg}
+        ${moreSvg}
       </svg>`,
     };
   }
 
-  function renderEdgeTable(title, items, emptyText) {
+  function renderEdgeTable(title, items, emptyText, api, pagerId, page) {
     if (!items.length) {
       return `<section class="zl-lin-sec"><h3>${h(title)} <span class="zl-cell-muted" style="font-weight:400">(0)</span></h3><div class="zl-lin-note">${h(emptyText)}</div></section>`;
     }
@@ -394,7 +423,8 @@
       || stores[a.edge.s].name.localeCompare(stores[b.edge.s].name)
       || stores[a.edge.t].name.localeCompare(stores[b.edge.t].name)
     );
-    const rows = sorted.map(({ edge: e, hop }) => {
+    const pg = api.pageOf(sorted.length, page, ROWS_PER_PAGE);
+    const rows = sorted.slice(pg.start, pg.end).map(({ edge: e, hop }) => {
       const src = stores[e.s];
       const dst = stores[e.t];
       const progCell = e.p
@@ -426,6 +456,7 @@
           <tbody>${rows}</tbody>
         </table>
       </div>
+      ${api.pagerHtml(pagerId, pg, sorted.length, 'relations')}
     </section>`;
   }
 
@@ -487,6 +518,19 @@
     return idx >= 0 ? idx : findStoreIndexByName(text);
   }
 
+  // The picker's options: the stores whose name holds *query*, most connected
+  // first, at most MAX_PICKER_OPTIONS of them (a list of every store slows
+  // the page down on a large map).
+  function pickerOptions(query) {
+    const q = String(query || '').trim().toLowerCase();
+    const hits = [];
+    for (let i = 0; i < stores.length; i += 1) {
+      if (!q || pickerValue(i).toLowerCase().includes(q)) hits.push(i);
+    }
+    hits.sort((a, b) => (((stores[b].in || 0) + (stores[b].out || 0)) - ((stores[a].in || 0) + (stores[a].out || 0))) || stores[a].name.localeCompare(stores[b].name));
+    return hits.slice(0, MAX_PICKER_OPTIONS).map((i) => `<option value="${hk(pickerValue(i))}">${h(kindMeta(stores[i].kind).label)} (${stores[i].in || 0} in, ${stores[i].out || 0} out)</option>`).join('');
+  }
+
   // ---------- Main Renderer ----------
   function renderLineage(main, api) {
     const counts = {
@@ -507,7 +551,7 @@
       ...(counts.cics ? [['cics', `CICS (${counts.cics})`]] : []),
     ].map(([k, lbl]) => `<button type="button" class="zl-filter-pill ${state.kindFilter === k ? 'active' : ''}" data-lin-kind="${k}">${h(lbl)}</button>`).join('');
 
-    const datalistOpts = stores.map((s, i) => `<option value="${hk(pickerValue(i))}">${h(kindMeta(s.kind).label)} (${s.in || 0} in, ${s.out || 0} out)</option>`).join('');
+    const datalistOpts = pickerOptions(state.selected === null ? state.query : '');
 
     main.innerHTML = `
       <div class="zl-page">
@@ -548,7 +592,7 @@
     }
 
     if (state.selected === null) {
-      renderBrowse(body, redraw);
+      renderBrowse(body, api, redraw);
     } else {
       renderFocused(body, api, redraw);
     }
@@ -578,13 +622,19 @@
         redraw();
       }
     };
+    // typing waits for a pause before it filters the list and the picker
+    let typing = null;
     input.addEventListener('input', (ev) => {
       state.query = input.value;
+      clearTimeout(typing);
       if (ev.inputType === 'insertReplacementText' || ev.inputType === undefined) {
         commit();  // an option picked from the datalist
-      } else if (state.selected === null) {
-        renderBrowse(body, redraw);
+        return;
       }
+      typing = setTimeout(() => {
+        main.querySelector('#zl-lin-datalist').innerHTML = pickerOptions(input.value);
+        if (state.selected === null) renderBrowse(body, api, redraw);
+      }, 150);
     });
     input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') commit(); });
     input.addEventListener('change', commit);
@@ -607,7 +657,7 @@
     });
   }
 
-  function renderBrowse(body, redraw) {
+  function renderBrowse(body, api, redraw) {
     if (!stores.length) {
       body.innerHTML = `<div class="zl-empty">No datasets, VSAM files, DB2 tables or IMS segments were found in this scan.</div>`;
       return;
@@ -623,9 +673,16 @@
       body.innerHTML = `<div class="zl-empty">No stores match your filter.</div>`;
       return;
     }
-    const shown = list.slice(0, 250);
+    const browseKey = `${q}|${state.kindFilter}`;
+    if (state.browseKey !== browseKey) {
+      state.browseKey = browseKey;
+      state.browsePage = 1;
+    }
+    const pg = api.pageOf(list.length, state.browsePage, ROWS_PER_PAGE);
+    state.browsePage = pg.page;
+    const shown = list.slice(pg.start, pg.end);
     body.innerHTML = `
-      <div class="zl-lin-note">Select any store below to trace its upstream predecessors, downstream successors, and mediating programs &amp; jobs. Showing ${shown.length} of ${list.length} stores (${edges.length} dataflow relations total).</div>
+      <div class="zl-lin-note">Select any store below to trace its upstream predecessors, downstream successors, and mediating programs &amp; jobs. ${list.length.toLocaleString()} stores (${edges.length.toLocaleString()} dataflow relations total).</div>
       <div class="zl-lin-tbl-wrap">
         <table class="zl-lin-tbl">
           <thead><tr><th>Store</th><th>Type</th><th>Predecessors</th><th>Successors</th><th>Details</th></tr></thead>
@@ -640,7 +697,13 @@
               </tr>`).join('')}
           </tbody>
         </table>
-      </div>`;
+      </div>
+      ${api.pagerHtml('zl-lin-browse-pager', pg, list.length, 'stores')}`;
+    api.bindPager(body, 'zl-lin-browse-pager', (n) => {
+      state.browsePage = n;
+      renderBrowse(body, api, redraw);
+      body.scrollIntoView({ block: 'start' });
+    });
     body.querySelectorAll('[data-pick-store]').forEach((el) => {
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -650,10 +713,20 @@
     });
   }
 
+  // the last walk, kept while the store, direction and hops stay the same
+  // (moving between pages of its tables walks nothing again)
+  let walked = { key: '', res: null };
   function renderFocused(body, api, redraw) {
     const center = stores[state.selected];
-    const res = computeLineage(state.selected, state.direction, state.maxDepth);
-    const { grouped, svg } = buildSvgDiagram(res);
+    const viewKey = `${state.selected}|${state.direction}|${state.maxDepth}`;
+    if (walked.key !== viewKey) walked = { key: viewKey, res: computeLineage(state.selected, state.direction, state.maxDepth) };
+    if (state.pageKey !== viewKey) {
+      state.pageKey = viewKey;
+      state.upPage = 1;
+      state.downPage = 1;
+    }
+    const res = walked.res;
+    const { grouped, svg, hidden } = buildSvgDiagram(res);
     const allEdges = [...res.up.edges, ...res.down.edges].map((x) => x.edge);
 
     // Distinct mediating programs and jobs
@@ -687,18 +760,20 @@
       </div>`;
     })();
 
+    const chipList = (map) => {
+      const list = [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+      const chips = list.slice(0, MAX_CHIPS).map(([name, ref]) =>
+        ref && SC.exists(ref)
+          ? `<button type="button" class="zl-lin-chip" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
+          : `<span class="zl-lin-chip inert">${h(name)}</span>`
+      ).join('');
+      const rest = list.length - MAX_CHIPS;
+      return rest > 0 ? `${chips}<span class="zl-cell-muted" style="font-size:12px">+${rest.toLocaleString()} more in the tables below</span>` : chips;
+    };
     const chipsHtml = (progMap.size || jobMap.size) ? `
       <div class="zl-lin-chips">
-        ${progMap.size ? `<span class="zl-cell-muted" style="font-size:12px">Programs:</span>${[...progMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, ref]) =>
-          ref && SC.exists(ref)
-            ? `<button type="button" class="zl-lin-chip" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
-            : `<span class="zl-lin-chip inert">${h(name)}</span>`
-        ).join('')}` : ''}
-        ${jobMap.size ? `<span class="zl-cell-muted" style="font-size:12px;margin-left:8px">Jobs:</span>${[...jobMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, ref]) =>
-          ref && SC.exists(ref)
-            ? `<button type="button" class="zl-lin-chip" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
-            : `<span class="zl-lin-chip inert">${h(name)}</span>`
-        ).join('')}` : ''}
+        ${progMap.size ? `<span class="zl-cell-muted" style="font-size:12px">Programs:</span>${chipList(progMap)}` : ''}
+        ${jobMap.size ? `<span class="zl-cell-muted" style="font-size:12px;margin-left:8px">Jobs:</span>${chipList(jobMap)}` : ''}
       </div>` : '';
 
     body.innerHTML = `
@@ -722,7 +797,7 @@
       ${chipsHtml}
       <div class="zl-lin-canvas-card">
         <div class="zl-lin-canvas-bar">
-          <span>Click any predecessor or successor card to re-center · Click any arrow to inspect mediating steps</span>
+          <span>Click any predecessor or successor card to re-center · Click any arrow to inspect mediating steps${hidden ? ` · ${hidden.toLocaleString()} ${hidden === 1 ? 'store' : 'stores'} left out of the diagram (at most ${MAX_PER_COLUMN} per column)` : ''}</span>
           <div class="zl-lin-zoom">
             <button type="button" id="zl-lin-zout" title="Zoom out">−</button>
             <span>${Math.round(state.zoom * 100)}%</span>
@@ -733,10 +808,18 @@
         <div class="zl-lin-scroll">${svg}</div>
         ${edgeDetailHtml}
       </div>
-      ${state.direction !== 'downstream' ? renderEdgeTable('Predecessors (Upstream Inputs)', res.up.edges, `No upstream input datasets or databases feed ${center.name}.`) : ''}
-      ${state.direction !== 'upstream' ? renderEdgeTable('Successors (Downstream Outputs)', res.down.edges, `No downstream datasets or databases are created from ${center.name}.`) : ''}
+      ${state.direction !== 'downstream' ? renderEdgeTable('Predecessors (Upstream Inputs)', res.up.edges, `No upstream input datasets or databases feed ${center.name}.`, api, 'zl-lin-up-pager', state.upPage) : ''}
+      ${state.direction !== 'upstream' ? renderEdgeTable('Successors (Downstream Outputs)', res.down.edges, `No downstream datasets or databases are created from ${center.name}.`, api, 'zl-lin-down-pager', state.downPage) : ''}
     `;
 
+    // Bind the table pagers: the redraw keeps the table in view
+    const pageTo = (id, set) => api.bindPager(body, id, (n) => {
+      set(n);
+      redraw();
+      document.getElementById(id)?.closest('section')?.scrollIntoView({ block: 'start' });
+    });
+    pageTo('zl-lin-up-pager', (n) => { state.upPage = n; });
+    pageTo('zl-lin-down-pager', (n) => { state.downPage = n; });
     // Bind SVG nodes (re-center)
     body.querySelectorAll('[data-node-idx]').forEach((el) => {
       el.addEventListener('click', () => {
