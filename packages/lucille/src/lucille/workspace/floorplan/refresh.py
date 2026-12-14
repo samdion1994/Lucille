@@ -55,6 +55,8 @@ MAX_HISTORY = 5
 MAX_FILES_PER_KIND = 500
 #: Default watcher debounce window in seconds.
 DEFAULT_DEBOUNCE = 0.5
+#: Longest :meth:`RefreshManager.close` waits for a map being published.
+_CLOSE_WAIT = 10.0
 #: Minimum interval between progress SSE broadcasts during one refresh.
 _PROGRESS_INTERVAL = 0.2
 
@@ -138,8 +140,22 @@ def _keep_aside(path: Path) -> Path | None:
     try:
         os.link(path, aside)
     except OSError:
-        shutil.copy2(path, aside)
+        _copy_private(path, aside)
     return aside
+
+
+def _copy_private(src: Path, dst: Path) -> None:
+    """Copy *src* to a new *dst* that is owner-only while its bytes are
+    written, then given *src*'s mode and times; a partial copy is removed."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(dst, flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as out, src.open("rb") as inp:
+            shutil.copyfileobj(inp, out)
+        shutil.copystat(src, dst)
+    except BaseException:
+        dst.unlink(missing_ok=True)
+        raise
 
 
 def _roll_back(done: list[tuple[Path, Path | None]]) -> None:
@@ -408,6 +424,8 @@ def build_map_artifacts(
             f"({', '.join(stale[:5])}{more}); lu floorplan describe lists them "
             "for review"
         )
+    if progress is not None:
+        progress("publish", 0, 1)
     page_path = _write_map(out, graph, now)
     changes = diff_file_snapshots(before, now)
     if progress is not None:
@@ -871,12 +889,13 @@ class RefreshManager:
             try:
                 self._on_rebuilt()
             except Exception as exc:
+                # the map is already published (the server's poll still
+                # picks it up): keep the run and its file changes, warn
                 logger.warning("post-refresh publish failed", exc_info=True)
-                error_msg = (
-                    "the map was rebuilt but could not be loaded: "
+                result.warnings.append(
+                    "the map was rebuilt but the server could not load it yet: "
                     f"{str(exc) or type(exc).__name__}"
                 )
-                result = None
         finished_at = _now()
         duration_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
         self._record_outcome(
@@ -991,7 +1010,12 @@ class RefreshManager:
         return self._idle_event.wait(timeout=timeout)
 
     def close(self) -> None:
-        """Stop auto-refresh watcher and prevent new refreshes during shutdown."""
+        """Stop auto-refresh watcher and prevent new refreshes during shutdown.
+
+        A refresh still scanning is left to the process exit (nothing it
+        wrote is published yet); one already publishing the map is given
+        up to :data:`_CLOSE_WAIT` seconds to finish, so a stop does not cut
+        the page, graph and snapshot apart or lose its history entry."""
         with self._watch_lock:
             with self._lock:
                 self._closed = True
@@ -1002,3 +1026,8 @@ class RefreshManager:
                 self._watch_token = None
             if watcher is not None:
                 watcher.stop()
+        with self._lock:
+            phase = self._progress.get("phase") if self._progress else None
+            publishing = self._running and (not self._scanning or phase == "publish")
+        if publishing and not self._idle_event.wait(_CLOSE_WAIT):
+            logger.warning("closing while a refresh is still publishing the map")

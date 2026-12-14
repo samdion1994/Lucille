@@ -1550,3 +1550,92 @@ def test_outbox_keeps_the_newest_status_revision() -> None:
     assert box.put("event: reload\ndata: {}\n\n")
     assert box.take(0.01) == "event: reload\ndata: {}\n\n"
     box.close()
+
+
+def _fake_result(out: Path) -> refresh.BuildResult:
+    return refresh.BuildResult(
+        graph={},
+        page_path=out / "index.html",
+        warnings=[],
+        scan_mode="incremental",
+        file_count=1,
+        added=["cbl/NEW.cbl"],
+        modified=[],
+        deleted=[],
+    )
+
+
+def test_a_server_that_cannot_load_the_map_keeps_the_run(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    monkeypatch.setattr(
+        refresh, "build_map_artifacts", lambda *_a, **_k: _fake_result(out)
+    )
+
+    def broken() -> None:
+        raise RuntimeError("bad page")
+
+    mgr = refresh.RefreshManager(repo, out, on_rebuilt=broken)
+    try:
+        assert mgr.trigger("manual")["started"]
+        assert mgr.wait_idle(10)
+        entry = mgr.history()[0]
+        # the map is published: the run, and its file changes, stand
+        assert entry["status"] == "ok"
+        assert entry["files"]["added"] == ["cbl/NEW.cbl"]
+        assert any("bad page" in w for w in entry["warnings"])
+    finally:
+        mgr.close()
+
+
+def test_close_waits_for_a_map_being_published(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    publishing, release = threading.Event(), threading.Event()
+
+    def fake_build(*_a: Any, progress: Any = None, **_k: Any) -> Any:
+        progress("publish", 0, 1)
+        publishing.set()
+        assert release.wait(10)
+        return _fake_result(out)
+
+    monkeypatch.setattr(refresh, "build_map_artifacts", fake_build)
+    mgr = refresh.RefreshManager(repo, out)
+    assert mgr.trigger("manual")["started"]
+    assert publishing.wait(10)
+    closer = threading.Thread(target=mgr.close, daemon=True)
+    closer.start()
+    closer.join(0.3)
+    assert closer.is_alive()
+    release.set()
+    closer.join(10)
+    assert not closer.is_alive()
+    assert mgr.history()[0]["status"] == "ok"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_a_copied_aside_file_is_never_readable_by_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "graph.json"
+    src.write_text("secret")
+    src.chmod(0o640)
+    modes: list[int] = []
+    real_copy = refresh.shutil.copyfileobj
+
+    def no_link(*_a: Any) -> None:
+        raise OSError("no hard links here")
+
+    def watch_copy(inp: Any, out: Any) -> None:
+        modes.append(os.fstat(out.fileno()).st_mode & 0o777)
+        real_copy(inp, out)
+
+    monkeypatch.setattr(refresh.os, "link", no_link)
+    monkeypatch.setattr(refresh.shutil, "copyfileobj", watch_copy)
+    aside = refresh._keep_aside(src)
+    assert aside is not None
+    assert modes == [0o600]
+    assert aside.read_text() == "secret"
+    assert aside.stat().st_mode & 0o777 == 0o640

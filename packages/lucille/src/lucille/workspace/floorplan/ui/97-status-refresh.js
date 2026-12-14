@@ -429,6 +429,7 @@
       resolve: 'Resolving links',
       write: 'Writing scan DB',
       build: 'Rebuilding map',
+      publish: 'Publishing map',
     };
     const label = labels[progress.phase] || progress.phase;
     if (progress.total > 0) {
