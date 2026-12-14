@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from lucille.cobol.api import RESULTS_TABLE, SCAN_FILL_ENV
+from lucille.core import interrupt
 from lucille.scan import relations
 
 log = logging.getLogger(__name__)
@@ -695,28 +696,43 @@ class _Fill:
         self.env = env
         self.error: str | None = None
         self.deadline = time.monotonic() + FILL_TIMEOUT
+        #: every command started and not yet waited for
+        self.running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
 
     def start(
         self, commands: list[list[str]]
     ) -> list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]]:
+        """Start *commands*; each is added to :attr:`running` as soon as it
+        runs (so a stop part way through still finds it) and returned."""
         running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
         for command in commands:
             err_file = tempfile.TemporaryFile()
             try:
-                process = subprocess.Popen(  # noqa: S603 -- our own interpreter and module
-                    command,
-                    cwd=self.root,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=err_file,
-                    env=self.env,
-                )
+                with interrupt.deferred():  # started means tracked
+                    process = self._start(command, err_file)
             except OSError as exc:
                 err_file.close()
                 self.error = f"{' '.join(command[4:7])}: {exc}"
                 continue
             running.append((command, process, err_file))
         return running
+
+    def _start(
+        self, command: list[str], err_file: IO[bytes]
+    ) -> subprocess.Popen[bytes]:
+        process = subprocess.Popen(  # noqa: S603 -- our own interpreter and module
+            command,
+            cwd=self.root,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=err_file,
+            env=self.env,
+            # its own group, so a stop that has to kill reaches the
+            # command's parser workers too (_kill_group)
+            start_new_session=sys.platform != "win32",
+        )
+        self.running.append((command, process, err_file))
+        return process
 
     def wait(
         self,
@@ -761,6 +777,71 @@ def _has_cobol_programs(db: Path) -> bool:
     return row is not None
 
 
+def _stop_all(
+    running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]],
+) -> None:
+    """Stop each fill command still running and close its stderr file:
+    SIGTERM first, which the command turns into a clean exit that stops its
+    own parser workers (``lucille.core.interrupt``), then SIGKILL to its
+    group after :data:`_STOP_GRACE` seconds. Windows has no SIGTERM: the
+    command's process tree is killed at once (:func:`_kill_group`)."""
+    for _, process, _ in running:
+        try:
+            if process.poll() is None and sys.platform == "win32":
+                _kill_group(process)  # terminate would kill the command alone
+            elif process.poll() is None:
+                process.terminate()
+        except OSError:
+            log.debug("fill command %s not stopped", process.pid, exc_info=True)
+    deadline = time.monotonic() + _STOP_GRACE
+    for _, process, err_file in running:
+        try:
+            process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            _kill_group(process)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                log.debug("fill command %s not stopped", process.pid, exc_info=True)
+        except OSError:
+            log.debug("fill command %s not stopped", process.pid, exc_info=True)
+        err_file.close()
+
+
+def _kill_group(process: subprocess.Popen[bytes]) -> None:
+    """Kill a fill command with its parser workers: on POSIX its process
+    group (the command starts a session of its own), on Windows its process
+    tree (``taskkill /T``; a worker busy on a task would not notice its
+    command was gone). The command alone is killed when that fails."""
+    if sys.platform == "win32":
+        try:
+            done = subprocess.run(  # noqa: S603, S607 -- a Windows system tool
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=_STOP_GRACE,
+                check=False,
+            )
+            if done.returncode == 0:
+                return
+            log.debug("taskkill of %s: %r", process.pid, done.stderr)
+        except (OSError, subprocess.TimeoutExpired):
+            log.debug("fill tree %s not killed", process.pid, exc_info=True)
+    else:
+        import signal
+
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+        except OSError:
+            log.debug("fill group %s not killed", process.pid, exc_info=True)
+    process.kill()
+
+
+#: Seconds a stopped fill command gets to stop its workers before SIGKILL.
+_STOP_GRACE = 5.0
+
+
 def fill(root: Path, db: Path, run_id: str | None = None) -> dict[str, Any]:
     """Store every COBOL program's results in the database at *db* (scanned
     from *root*): run the commands of :func:`_commands` with the database as
@@ -784,12 +865,21 @@ def fill(root: Path, db: Path, run_id: str | None = None) -> dict[str, Any]:
     if nearest:
         env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
     run = _Fill(root, env)
-    running = run.start(first)
-    if running:
-        run.wait(*running.pop())
-    running += run.start(then)
-    for command, process, err_file in running:
-        run.wait(command, process, err_file)
+    try:
+        started = run.start(first)
+        if started:
+            run.wait(*started[-1])
+            run.running.remove(started[-1])
+        run.start(then)
+        while run.running:
+            run.wait(*run.running[0])
+            run.running.pop(0)
+    except BaseException:
+        # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``), even part
+        # way through starting them: the commands must not go on writing
+        # into the database after the scan is gone.
+        _stop_all(run.running)
+        raise
     error = run.error
     try:
         counts: dict[str, Any] = dict(write_tables(db, root, run_id=run_id))

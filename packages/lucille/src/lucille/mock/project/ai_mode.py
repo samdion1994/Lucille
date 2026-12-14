@@ -35,6 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from lucille.core import atomic_write
+
 if TYPE_CHECKING:  # pragma: no cover - typing only, see module docstring
     from lucille.mock.project.config import MockConfig
 
@@ -303,7 +305,7 @@ def _rewrite_config(path: Path, mode: str) -> None:
                 lines.append("\n")
             lines += ["[mock]\n", _assignment_line(mode)]
     try:
-        path.write_text("".join(lines), encoding="utf-8")
+        atomic_write.write_text(path, "".join(lines))
     except OSError as exc:
         raise ModeError(f"could not write {path}: {exc}") from exc
 
@@ -340,7 +342,7 @@ def write_mode(
         _rewrite_config(target, mode)
         return target
     try:
-        target.write_text("[mock]\n" + _assignment_line(mode), encoding="utf-8")
+        atomic_write.write_text(target, "[mock]\n" + _assignment_line(mode))
     except OSError as exc:
         raise ModeError(f"could not write {target}: {exc}") from exc
     return target

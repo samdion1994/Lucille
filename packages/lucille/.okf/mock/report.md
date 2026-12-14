@@ -184,7 +184,8 @@ each real program under `inputs` (`sha256_file` reads a file the way
 lone CR hashed as LF, so a Windows checkout and a Linux one record the
 same inputs and a shared baseline does not report every input changed; a
 BOM-less LF file keeps its raw-bytes hash; 2026-11-20). `write_baseline`
-writes the JSON with LF line endings on every OS. Lines of the program's
+writes the JSON with LF line endings on every OS, through
+`lucille.core.atomic_write` (a killed run never leaves a cut-short baseline). Lines of the program's
 own stdout seen while a case is open (not a marker, not a pending raw value) go to
 `TestResult.output`, at most `results.MAX_CASE_OUTPUT_LINES` (2000) of
 them: the rest are counted and hashed into one closing `(lu mock: N more
