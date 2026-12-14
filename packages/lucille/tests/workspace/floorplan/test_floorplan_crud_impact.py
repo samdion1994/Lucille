@@ -1239,3 +1239,298 @@ def test_launcher_step_includes_program_db2_tables_and_type_priorities() -> None
     cell_by_store = {stores[c["store"]]["name"]: c for c in st["cells"]}
     assert cell_by_store["SCH.ORDERS"]["letters"] == "U"
     assert cell_by_store["SCH.ORDERS"]["risk"] == ""
+
+
+def _step_cells(crud: dict[str, Any], st: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    stores = crud["stores"]
+    return {stores[c["store"]]["name"]: c for c in st["cells"]}
+
+
+def test_an_unexpanded_proc_override_without_disp_is_not_defaulted_to_new() -> None:
+    files = [_file(1, "j/J.jcl", "job"), _file(2, "c/RD.cbl", "program")]
+    links = [
+        _link(1, "executes", "RD", "program", {"step": "S1"}, to=2),
+        _link(
+            1,
+            "depends_on_dataset",
+            "P.IN",
+            "dataset",
+            {"step": "S1", "ddname": "IN", "disp": "", "disp_inherited": True},
+        ),
+        _link(2, "COBOL_DATASET_READS", "P.IN", "dataset"),
+    ]
+    crud = build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    [st] = crud["steps"]
+    cell = _step_cells(crud, st)["P.IN"]
+    assert cell["risk"] == ""
+    assert cell["reasons"] == []
+    assert cell["disp_default"] is False
+    assert cell["disps"][0]["effective"] == ""
+    assert cell["disps"][0]["inherited"] is True
+
+
+def _two_dd_scan(job_name: str = "") -> list[ScanLink]:
+    """RW reads P.X through IN (SHR) and writes it through OUT (OLD)."""
+    where = {"jcl_file": "j/J.jcl", "job": job_name, "step": "S1"}
+    return [
+        ScanLink(
+            1, job_name, "executes", "RW", "program", 2, "external", 5, {"step": "S1"}
+        ),
+        ScanLink(
+            1,
+            job_name,
+            "depends_on_dataset",
+            "P.X",
+            "dataset",
+            None,
+            "external",
+            6,
+            {"step": "S1", "ddname": "IN", "disp": "SHR"},
+        ),
+        ScanLink(
+            1,
+            job_name,
+            "depends_on_dataset",
+            "P.X",
+            "dataset",
+            None,
+            "external",
+            7,
+            {"step": "S1", "ddname": "OUT", "disp": "OLD"},
+        ),
+        _link(2, "reads_file", "IN-FILE", "file", {"operations": ["INPUT"]}),
+        _link(2, "writes_file", "OUT-FILE", "file", {"operations": ["OUTPUT"]}),
+        _link(
+            2,
+            "COBOL_DATASET_READS",
+            "P.X",
+            "dataset",
+            {"cobol_file_name": "IN-FILE", "dd_name": "IN", **where},
+        ),
+        _link(
+            2,
+            "COBOL_DATASET_WRITES",
+            "P.X",
+            "dataset",
+            {"cobol_file_name": "OUT-FILE", "dd_name": "OUT", **where},
+        ),
+    ]
+
+
+def test_each_dd_is_checked_with_its_own_letters() -> None:
+    files = [_file(1, "j/J.jcl", "job"), _file(2, "c/RW.cbl", "program")]
+    crud = build_crud(
+        {"links": [], "nodes": []}, ScanData("/r", "t", files, _two_dd_scan())
+    )
+    [st] = crud["steps"]
+    cell = _step_cells(crud, st)["P.X"]
+    assert cell["letters"] == "CR"
+    assert cell["risk"] == ""  # the SHR DD only reads
+
+
+def test_a_job_that_only_reaches_tables_keeps_its_steps() -> None:
+    files = [_file(1, "j/TJOB.jcl", "job"), _file(2, "c/TP.cbl", "program")]
+    links = [
+        _link(1, "executes", "TP", "program", {"step": "S1"}, to=2),
+        _link(2, "writes_table", "SCH.T", "table", {"statement_type": "UPDATE"}),
+    ]
+    crud = build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    names = [m["name"] for m in crud["members"]]
+    assert "TJOB" in names
+    [st] = crud["steps"]
+    assert crud["members"][st["member"]]["name"] == "TJOB"
+    assert _step_cells(crud, st)["SCH.T"]["letters"] == "U"
+
+
+def test_table_letters_combine_across_the_programs_a_step_runs() -> None:
+    files = [
+        _file(1, "j/J.jcl", "job"),
+        _file(2, "c/A.cbl", "program"),
+        _file(3, "c/B.cbl", "program"),
+    ]
+    links = [
+        _link(1, "executes", "A", "program", {"step": "S1"}, to=2),
+        _link(1, "executes", "B", "program", {"step": "S1"}, to=3),
+        _link(2, "reads_table", "SCH.T", "table", {"statement_type": "SELECT"}),
+        _link(3, "writes_table", "SCH.T", "table", {"statement_type": "UPDATE"}),
+    ]
+    crud = build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    [st] = crud["steps"]
+    assert _step_cells(crud, st)["SCH.T"]["letters"] == "RU"
+
+
+def test_a_dataset_the_program_names_itself_is_on_its_step() -> None:
+    files = [_file(1, "j/J.jcl", "job"), _file(2, "c/LIT.cbl", "program")]
+    links = [
+        _link(1, "executes", "LIT", "program", {"step": "S1"}, to=2),
+        _link(
+            1,
+            "depends_on_dataset",
+            "P.OTHER",
+            "dataset",
+            {"step": "S1", "ddname": "OTHER", "disp": "SHR"},
+        ),
+        _link(2, "reads_file", "LIT-FILE", "file", {"operations": ["INPUT"]}),
+        _link(
+            2,
+            "COBOL_DATASET_READS",
+            "PROD.LIT.DATA",
+            "dataset",
+            {"cobol_file_name": "LIT-FILE", "resolution_method": "literal_dsn"},
+        ),
+    ]
+    crud = build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    [st] = crud["steps"]
+    cell = _step_cells(crud, st)["PROD.LIT.DATA"]
+    assert cell["letters"] == "R"
+    assert cell["disp"] == ""
+
+
+def test_steps_of_two_jobs_in_one_deck_stay_apart() -> None:
+    files = [
+        _file(1, "j/DECK.jcl", "job"),
+        _file(2, "c/P1.cbl", "program"),
+        _file(3, "c/P2.cbl", "program"),
+    ]
+    links = [
+        ScanLink(
+            1, "JOB1", "executes", "P1", "program", 2, "external", 2, {"step": "S1"}
+        ),
+        ScanLink(
+            1,
+            "JOB1",
+            "depends_on_dataset",
+            "A.IN",
+            "dataset",
+            None,
+            "external",
+            3,
+            {"step": "S1", "ddname": "IN", "disp": "SHR"},
+        ),
+        ScanLink(
+            1, "JOB2", "executes", "P2", "program", 3, "external", 8, {"step": "S1"}
+        ),
+        ScanLink(
+            1,
+            "JOB2",
+            "depends_on_dataset",
+            "B.IN",
+            "dataset",
+            None,
+            "external",
+            9,
+            {"step": "S1", "ddname": "IN", "disp": "SHR"},
+        ),
+    ]
+    crud = build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    by_job = {st["job"]: st for st in crud["steps"]}
+    assert set(by_job) == {"JOB1", "JOB2"}
+    assert by_job["JOB1"]["program"] == "P1"
+    assert set(_step_cells(crud, by_job["JOB1"])) == {"A.IN"}
+    assert by_job["JOB2"]["program"] == "P2"
+    assert set(_step_cells(crud, by_job["JOB2"])) == {"B.IN"}
+
+
+def test_an_expanded_proc_step_keeps_the_proc_name_apart_from_the_program() -> None:
+    files = [_file(1, "j/J.jcl", "job"), _file(2, "c/PG.cbl", "program")]
+    links = [
+        _link(
+            1, "executes", "PG", "program", {"step": "CALL.S1", "proc": "PROC1"}, to=2
+        ),
+        _link(
+            1,
+            "depends_on_dataset",
+            "A.IN",
+            "dataset",
+            {"step": "CALL.S1", "proc": "PROC1", "ddname": "IN", "disp": "SHR"},
+        ),
+    ]
+    crud = build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    [st] = crud["steps"]
+    assert st["proc"] == "PROC1"
+    assert st["program"] == "PG"
+
+
+def _render_crud_ui(graph: dict[str, Any], query: str = "") -> str | None:
+    """The job-focused CRUD table the page draws for *graph*, after typing
+    *query* in its search box (None without node)."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        return None
+    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
+        "utf-8"
+    )
+    script = (
+        "globalThis.location = { hash: '' };\n"
+        "globalThis.document = { createElement: () => ({}), head: { appendChild() {} } };\n"
+        f"const fp = {{ graph: {json.dumps(graph)}, h: (s) => String(s), "
+        "hk: (s) => String(s), exists: () => true };\n"
+        "globalThis.window = { Floorplan: new Proxy(fp, "
+        "{ get: (t, k) => (k in t ? t[k] : () => {}) }) };\n"
+        + source
+        + """
+const makeEl = () => ({ innerHTML: '', textContent: '', hidden: false, dataset: {},
+  addEventListener() {}, querySelectorAll() { return []; } });
+const wrap = makeEl();
+const main = { innerHTML: '', querySelector(sel) { return sel === '#zl-crud-wrap' ? wrap : makeEl(); },
+  querySelectorAll() { return []; } };
+let search = null;
+const api = { searchBoxHtml: () => '', bindSearchBox: (id, fn) => { search = fn; }, setView: () => {} };
+window.ZL_EXTRA_VIEWS.crud(main, api);
+if (QUERY) search(QUERY);
+process.stdout.write(wrap.innerHTML);
+""".replace("QUERY", json.dumps(query))
+    )
+    done = subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=True
+    )
+    return done.stdout
+
+
+def test_a_program_cell_stays_when_search_hides_the_job_row_showing_it() -> None:
+    files = [_file(1, "j/J.jcl", "job"), _file(2, "c/READER.cbl", "program")]
+    files[1] = ScanFile(2, "c/READER.cbl", "cobol", "program", "PAYREAD", "ok")
+    links = [
+        _link(1, "executes", "READER", "program", {"step": "S1"}, to=2),
+        _link(
+            1,
+            "depends_on_dataset",
+            "P.IN",
+            "dataset",
+            {"step": "S1", "ddname": "IN", "disp": "SHR"},
+        ),
+        _link(2, "COBOL_DATASET_READS", "P.IN", "dataset"),
+    ]
+    graph: dict[str, Any] = {"files": [], "links": [], "nodes": [], "routes": []}
+    graph["crud"] = build_crud(graph, ScanData("/r", "t", files, links))
+    html = _render_crud_ui(graph, "PAYREAD")
+    if html is None:
+        return
+    assert "PAYREAD" in html
+    assert "zl-crud-cell" in html  # the program's own row and cell
+    full = _render_crud_ui(graph)
+    assert full is not None and full.count('data-prog="f:c/READER.cbl"') == 1
+
+
+def test_an_old_graph_does_not_give_each_step_the_job_s_letters() -> None:
+    graph: dict[str, Any] = {
+        "files": [],
+        "links": [],
+        "nodes": [],
+        "routes": [],
+        "crud": {
+            "stores": [{"ref": "", "name": "P.KSDS", "kind": "dataset"}],
+            "members": [{"ref": "f:j/J.jcl", "name": "J", "kind": "job"}],
+            "cells": [[0, 0, "CD", [3, 7]]],
+            "disp": [[0, 0, [["DEL", "", "", "", 3], ["DEF", "", "", "", 7]]]],
+        },
+    }
+    html = _render_crud_ui(graph)
+    if html is None:
+        return
+    assert "zl-crud-C" not in html
+    assert "zl-crud-D" not in html
+    assert "CRUD of the whole job" in html

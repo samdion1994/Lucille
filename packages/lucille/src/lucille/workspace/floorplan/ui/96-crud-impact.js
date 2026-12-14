@@ -416,23 +416,26 @@
   // for older graphs lacking crud.steps).
   function allStepRows() {
     const jobSteps = new Map();
-    const coveredProgStores = new Map();
     if (Array.isArray(crud.steps) && crud.steps.length) {
       for (const st of crud.steps) {
         const m = st.member;
         const cellMap = new Map();
-        for (const c of st.cells || []) {
-          cellMap.set(c.store, c);
-          if (st.program_ref) push(coveredProgStores, st.program_ref, c.store);
-        }
+        for (const c of st.cells || []) cellMap.set(c.store, c);
         if (!jobSteps.has(m)) jobSteps.set(m, []);
         jobSteps.get(m).push({
           member: m,
+          job: st.job || '',
           step: st.step || '',
+          proc: st.proc || '',
           program: st.program || '',
           program_ref: st.program_ref || '',
           cells: cellMap,
         });
+      }
+      // a deck of several jobs names the job beside each step
+      for (const rows of jobSteps.values()) {
+        const jobs = new Set(rows.map((r) => r.job));
+        if (jobs.size > 1) for (const r of rows) r.jobTag = r.job;
       }
     } else {
       // Fallback for older graph.json without crud.steps
@@ -464,9 +467,20 @@
             });
           }
         }
+        // crud.cells holds the job's letters, not each step's: where more
+        // than one step uses a store, which step did what is not known
+        const stepsOf = new Map();
+        for (const cellMap of byStep.values()) {
+          for (const s of cellMap.keys()) stepsOf.set(s, (stepsOf.get(s) || 0) + 1);
+        }
         const list = [];
         for (const [stepName, cellMap] of byStep) {
-          list.push({ member: m, step: stepName, program: '', program_ref: '', cells: cellMap });
+          for (const [s, cell] of cellMap) {
+            if (stepsOf.get(s) > 1 && cell.letters) {
+              cellMap.set(s, { ...cell, job_letters: cell.letters, letters: '' });
+            }
+          }
+          list.push({ member: m, job: '', step: stepName, proc: '', program: '', program_ref: '', cells: cellMap });
         }
         if (list.length) jobSteps.set(m, list);
       });
@@ -483,11 +497,11 @@
       }
       if (cellMap.size) {
         progRows.set(m, [{
-          member: m, step: '', program: mem.name, program_ref: mem.ref, cells: cellMap,
+          member: m, job: '', step: '', proc: '', program: mem.name, program_ref: mem.ref, cells: cellMap,
         }]);
       }
     });
-    return { jobSteps, progRows, coveredProgStores };
+    return { jobSteps, progRows };
   }
 
   const STEP_DATA = allStepRows();
@@ -509,14 +523,17 @@
     let redCount = 0;
     let yellowCount = 0;
 
-    const addGroup = (m, rawRows, skipCovered) => {
+    // program_ref -> stores a kept job step row already shows for it
+    const shownUnderJobs = new Map();
+    const addGroup = (m, rawRows, covered) => {
       const mem = crud.members[m];
-      const covered = skipCovered ? (STEP_DATA.coveredProgStores.get(mem.ref) || new Set()) : null;
       const keptRows = [];
       for (const r of rawRows) {
         const rowMatch = !q
           || mem.name.toUpperCase().includes(q)
           || r.step.toUpperCase().includes(q)
+          || (r.job || '').toUpperCase().includes(q)
+          || (r.proc || '').toUpperCase().includes(q)
           || r.program.toUpperCase().includes(q);
         const keptCells = new Map();
         for (const [s, cell] of r.cells) {
@@ -532,7 +549,10 @@
           keptCells.set(s, cell);
         }
         if (keptCells.size) {
-          for (const s of keptCells.keys()) storeUsage.set(s, (storeUsage.get(s) || 0) + 1);
+          for (const s of keptCells.keys()) {
+            storeUsage.set(s, (storeUsage.get(s) || 0) + 1);
+            if (!covered && r.program_ref) push(shownUnderJobs, r.program_ref, s);
+          }
           keptRows.push({ ...r, cells: keptCells });
         }
       }
@@ -542,16 +562,19 @@
     };
 
     crud.members.forEach((mem, m) => {
-      if (['job', 'proc'].includes(mem.kind)) {
-        if (includeJobs && STEP_DATA.jobSteps.has(m)) addGroup(m, STEP_DATA.jobSteps.get(m), false);
-      } else if (mem.kind === 'program') {
-        if (includeProgs && STEP_DATA.progRows.has(m)) {
-          // In "all" mode, avoid duplicating dataset cells already shown under a job step;
-          // standalone/online programs and uncovered stores still show up cleanly.
-          addGroup(m, STEP_DATA.progRows.get(m), crudState.rows === 'all');
-        }
+      if (['job', 'proc'].includes(mem.kind) && includeJobs && STEP_DATA.jobSteps.has(m)) {
+        addGroup(m, STEP_DATA.jobSteps.get(m), null);
       }
     });
+    // In "all" mode, a program's cell a kept job step row already shows is
+    // left out; one the filter hid under its job stays on the program's row.
+    crud.members.forEach((mem, m) => {
+      if (mem.kind === 'program' && includeProgs && STEP_DATA.progRows.has(m)) {
+        const covered = crudState.rows === 'all' ? (shownUnderJobs.get(mem.ref) || new Set()) : new Set();
+        addGroup(m, STEP_DATA.progRows.get(m), covered);
+      }
+    });
+    groups.sort((a, b) => a.member - b.member);
 
     const stores = [...storeUsage.keys()].sort(
       (a, b) => (storeUsage.get(b) - storeUsage.get(a)) || crud.stores[a].name.localeCompare(crud.stores[b].name)
@@ -572,25 +595,38 @@
     return parts.join(', ');
   }
 
+  // the step as the matrix shows it: JOB.STEP in a deck of several jobs
+  function stepLabel(row) {
+    return row.jobTag && row.step ? `${row.jobTag}.${row.step}` : row.step;
+  }
+
+  function procTagHtml(row) {
+    return row.proc ? `<span class="zl-crud-kind-tag" title="PROC ${SC.hk(row.proc)}">${h(row.proc)}</span>` : '';
+  }
+
   function cellTooltip(group, row, store, cell) {
     const typeTxt = storeTypeLabel(store);
+    const via = row.proc ? ` [PROC ${row.proc}]` : '';
     const who = row.step
-      ? `${group.name}.${row.step}${row.program ? ` (${row.program})` : ''}`
+      ? `${group.name}.${stepLabel(row)}${via}${row.program ? ` (${row.program})` : ''}`
       : group.name;
     const head = `${who} → ${store.name}${typeTxt ? ` [${typeTxt}]` : ''}`;
     const lines = [head];
     if ((cell.disps || []).length) {
       const ddText = cell.disps.map((d) => {
         const loc = d.dd ? `${d.dd}${d.line ? ` (line ${d.line})` : ''}` : (d.line ? `line ${d.line}` : '');
-        const val = d.coded
-          ? (d.effective && d.effective !== d.coded ? `${d.coded} (effective ${d.effective})` : d.coded)
-          : `${d.effective} (no DISP coded: the JCL default)`;
+        let val;
+        if (d.coded) val = d.effective && d.effective !== d.coded ? `${d.coded} (effective ${d.effective})` : d.coded;
+        else if (d.inherited) val = 'no DISP coded: taken from the PROC DD (not expanded)';
+        else val = `${d.effective} (no DISP coded: the JCL default)`;
         return loc ? `${loc}: ${val}` : val;
       }).join('; ');
       lines.push(`DISP: ${ddText}`);
     }
     if (cell.letters) {
       lines.push(`CRUD: ${[...cell.letters].map((x) => `${x} (${LETTERS[x]})`).join(', ')}`);
+    } else if (cell.job_letters) {
+      lines.push(`CRUD of the whole job (this map is older and does not say which step did what): ${[...cell.job_letters].join(', ')}`);
     } else if (cell.lines && cell.lines.length) {
       lines.push(`Lines: ${cell.lines.join(', ')}`);
     }
@@ -642,7 +678,9 @@
       const cols = [];
       for (const g of groups) {
         for (const r of g.rows) {
-          const colLabel = r.step ? `${g.name} / ${r.step} (${r.program || '?'})` : g.name;
+          const colLabel = r.step
+            ? `${g.name} / ${stepLabel(r)}${r.proc ? ` [PROC ${r.proc}]` : ''} (${r.program || '?'})`
+            : g.name;
           cols.push({ label: colLabel, cells: r.cells });
         }
       }
@@ -657,7 +695,7 @@
       }
     } else {
       lines.push([
-        'job_or_member', 'kind', 'step', 'program',
+        'job_or_member', 'kind', 'step', 'proc', 'program',
         ...stores.map((s) => {
           const st = crud.stores[s];
           const t = storeTypeLabel(st);
@@ -667,7 +705,7 @@
       for (const g of groups) {
         for (const r of g.rows) {
           lines.push([
-            g.name, g.kind, r.step, r.program,
+            g.name, g.kind, stepLabel(r), r.proc || '', r.program,
             ...stores.map((s) => {
               const cell = r.cells.get(s);
               const txt = cellPlainText(cell);
@@ -713,7 +751,7 @@
         ? `<th class="zl-crud-job-cell zl-crud-pin-job" rowspan="${g.rows.length}" scope="rowgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button></th>`
         : '';
       const cells = shown.map((s) => renderCellTd(g, r, s, r.cells.get(s))).join('');
-      return `<tr${groupCls}>${jobTd}<th class="zl-crud-step-cell zl-crud-pin-step" scope="row" title="${SC.hk(r.step || '—')}">${h(r.step || '—')}</th><th class="zl-crud-prog-cell zl-crud-pin-prog">${progHtml(r)}</th>${cells}</tr>`;
+      return `<tr${groupCls}>${jobTd}<th class="zl-crud-step-cell zl-crud-pin-step" scope="row" title="${SC.hk(stepLabel(r) || '—')}">${h(stepLabel(r) || '—')}${procTagHtml(r)}</th><th class="zl-crud-prog-cell zl-crud-pin-prog">${progHtml(r)}</th>${cells}</tr>`;
     }).join('')).join('');
     return {
       empty: !shownGroups.length,
@@ -740,7 +778,7 @@
       const kindTag = g.kind === 'proc' ? 'PROC' : (g.kind === 'job' ? 'job' : '');
       return `<th class="zl-crud-group-col" colspan="${g.rows.length}" scope="colgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button></th>`;
     }).join('');
-    const stepHead = shownCols.map(({ row }) => `<th class="zl-crud-col zl-crud-step-col" scope="col"><span class="zl-crud-step-tag">${h(row.step || '—')}</span>${progHtml(row)}</th>`).join('');
+    const stepHead = shownCols.map(({ row }) => `<th class="zl-crud-col zl-crud-step-col" scope="col"><span class="zl-crud-step-tag">${h(stepLabel(row) || '—')}</span>${procTagHtml(row)}${progHtml(row)}</th>`).join('');
     const body = visibleStores.map((s) => {
       const st = crud.stores[s];
       const t = storeTypeLabel(st);

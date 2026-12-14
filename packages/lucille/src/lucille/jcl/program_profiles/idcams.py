@@ -151,9 +151,7 @@ _COPYING_FULL = {"BIX": "BLDINDEX", "EXP": "EXPORT", "IMP": "IMPORT"}
 #: ``PRINT`` and ``VERIFY`` (``VFY``): commands that read the dataset they name.
 _RE_PRINT_OR_VERIFY = re.compile(r"^\s*(PRINT|VERIFY|VFY)\b", re.IGNORECASE)
 _RE_LISTCAT_CMD = re.compile(r"^\s*(?:LISTCAT|LISTC)\b", re.IGNORECASE)
-_RE_LISTCAT_ENTRIES = re.compile(
-    r"\b(?:ENTRIES|ENT)\s*\(\s*([^)]+)\s*\)", re.IGNORECASE
-)
+_RE_LISTCAT_ENTRIES = re.compile(r"\b(?:ENTRIES|ENT)\s*\(([^)]+)\)", re.IGNORECASE)
 _RE_READ_OPERAND = re.compile(
     r"\b(INFILE|IFILE|INDATASET|IDS|FILE|DATASET|DS)\s*\(\s*(" + _ENTRY_NAME + r")",
     re.IGNORECASE,

@@ -685,6 +685,8 @@ def assess_disp_crud_risk(
 @dataclass
 class _StepInfo:
     name: str
+    job: str = ""
+    proc: str = ""
     program: str = ""
     program_ref: str = ""
     program_ids: list[int] = field(default_factory=list)
@@ -700,6 +702,7 @@ class _DdEntry:
     normal: str
     abnormal: str
     disp_defaulted: bool
+    disp_inherited: bool
     written_by: str
     link_type: str
     line: int | None
@@ -719,12 +722,18 @@ class _StepStoreUses:
     cmds: list[_CmdEntry] = field(default_factory=list)
 
 
+#: A job step as the program index knows it: (JCL file, job name, step).
+_StepKey = tuple[str, str, str]
+
+
 @dataclass
 class _ProgCrudIndex:
-    by_step_dd: dict[tuple[str, str, str, str], set[str]]
-    by_step_store: dict[tuple[str, str, str], set[str]]
+    by_step_dd: dict[tuple[str, str, str, str, str], set[str]]
+    by_step_store: dict[tuple[str, str, str, str], set[str]]
     by_prog_store: dict[tuple[int, str], set[str]]
     by_prog_other: dict[int, dict[tuple[str, str], set[str]]]
+    #: Datasets a program names itself (a literal ASSIGN), with no JCL DD.
+    by_prog_unbound: dict[int, dict[str, set[str]]]
 
 
 def _index_program_crud(
@@ -735,10 +744,13 @@ def _index_program_crud(
 ) -> _ProgCrudIndex:
     """Map program dataset accesses to the exact job/step/DD when scan recorded
     them, plus program-level fallbacks and non-dataset stores."""
-    by_step_dd: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
-    by_step_store: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    by_step_dd: dict[tuple[str, str, str, str, str], set[str]] = defaultdict(set)
+    by_step_store: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     by_prog_store: dict[tuple[int, str], set[str]] = defaultdict(set)
     by_prog_other: dict[int, dict[tuple[str, str], set[str]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
+    by_prog_unbound: dict[int, dict[str, set[str]]] = defaultdict(
         lambda: defaultdict(set)
     )
     for link in scan.links:
@@ -754,29 +766,46 @@ def _index_program_crud(
             continue
         by_prog_store[(link.source_id, store[0])].update(letters)
         jcl_file = str(link.detail.get("jcl_file") or "")
+        job = str(link.detail.get("job") or "").upper()
         step = str(link.detail.get("step") or "")
         dd = str(link.detail.get("dd_name") or "").upper()
         if jcl_file and step:
-            by_step_store[(jcl_file, step, store[0])].update(letters)
+            by_step_store[(jcl_file, job, step, store[0])].update(letters)
             if dd:
-                by_step_dd[(jcl_file, step, dd, store[0])].update(letters)
-    return _ProgCrudIndex(by_step_dd, by_step_store, by_prog_store, by_prog_other)
+                by_step_dd[(jcl_file, job, step, dd, store[0])].update(letters)
+        elif not jcl_file:
+            by_prog_unbound[link.source_id][store[0]].update(letters)
+    return _ProgCrudIndex(
+        by_step_dd, by_step_store, by_prog_store, by_prog_other, by_prog_unbound
+    )
+
+
+def _step_key(link: ScanLink) -> tuple[int, str, str]:
+    """A step of a job file: the file, the JOB it belongs to (a multi-job
+    deck can repeat a step name in each job) and the step name."""
+    return (
+        link.source_id,
+        link.source_name.strip().upper(),
+        str(link.detail.get("step") or ""),
+    )
 
 
 def _record_step_exec(
-    steps: dict[tuple[int, str], _StepInfo],
+    steps: dict[tuple[int, str, str], _StepInfo],
     link: ScanLink,
     by_id: dict[int, ScanFile],
     seq: int,
 ) -> None:
-    step_name = str(link.detail.get("step") or "")
+    key = _step_key(link)
+    step_name = key[2]
     if not step_name:
         return
-    key = (link.source_id, step_name)
     info = steps.get(key)
     if info is None:
-        info = _StepInfo(name=step_name, order=(link.line or 10**9, seq))
+        info = _StepInfo(name=step_name, job=key[1], order=(link.line or 10**9, seq))
         steps[key] = info
+    if not info.proc:
+        info.proc = str(link.detail.get("proc") or "").upper()
     prog = link.target_name.strip().upper()
     target = by_id.get(link.target_id) if link.target_id is not None else None
     is_own = target is not None and target.kind == "program"
@@ -796,12 +825,12 @@ def _record_step_exec(
 def _collect_job_steps(
     scan: ScanData, by_id: dict[int, ScanFile]
 ) -> tuple[
-    dict[tuple[int, str], _StepInfo],
-    dict[tuple[int, str], dict[tuple[str, str], _StepStoreUses]],
+    dict[tuple[int, str, str], _StepInfo],
+    dict[tuple[int, str, str], dict[tuple[str, str], _StepStoreUses]],
 ]:
-    steps: dict[tuple[int, str], _StepInfo] = {}
-    uses: dict[tuple[int, str], dict[tuple[str, str], _StepStoreUses]] = defaultdict(
-        lambda: defaultdict(_StepStoreUses)
+    steps: dict[tuple[int, str, str], _StepInfo] = {}
+    uses: dict[tuple[int, str, str], dict[tuple[str, str], _StepStoreUses]] = (
+        defaultdict(lambda: defaultdict(_StepStoreUses))
     )
     for seq, link in enumerate(scan.links):
         src = by_id.get(link.source_id)
@@ -813,15 +842,18 @@ def _collect_job_steps(
         store = _job_store(link)
         if store is None:
             continue
-        step_name = str(link.detail.get("step") or "")
-        key = (link.source_id, step_name)
+        key = _step_key(link)
+        proc = str(link.detail.get("proc") or "").upper()
         if key not in steps:
-            proc_fallback = str(link.detail.get("proc") or "").upper()
             steps[key] = _StepInfo(
-                name=step_name,
-                program=proc_fallback,
+                name=key[2],
+                job=key[1],
+                proc=proc,
+                program=proc,
                 order=(link.line or 10**9, seq),
             )
+        elif proc and not steps[key].proc:
+            steps[key].proc = proc
         bucket = uses[key][store]
         if link.type == "names_dataset":
             cmd = str(link.detail.get("command") or "").strip().upper()
@@ -832,26 +864,101 @@ def _collect_job_steps(
                 _CmdEntry(cmd, use_kind, bool(link.detail.get("gdg")), link.line)
             )
         else:
-            raw = link.detail.get("disp")
-            coded = _disp_text(raw)
-            eff = effective_disposition(
-                raw, temporary=bool(link.detail.get("temporary"))
-            )
-            bucket.dds.append(
-                _DdEntry(
-                    ddname=str(link.detail.get("ddname") or "").upper(),
-                    coded=coded,
-                    effective=",".join(eff),
-                    status=eff.status,
-                    normal=eff.normal,
-                    abnormal=eff.abnormal,
-                    disp_defaulted=bool(link.detail.get("disp_defaulted")),
-                    written_by=str(link.detail.get("written_by") or ""),
-                    link_type=link.type,
-                    line=link.line,
-                )
-            )
+            bucket.dds.append(_dd_entry(link))
     return steps, uses
+
+
+def _dd_entry(link: ScanLink) -> _DdEntry:
+    """One DD's DISP. An override of an unexpanded PROC's DD that codes no
+    DISP takes the PROC DD's, which the scan did not see: its effective DISP
+    stays unknown (no NEW default, no NEW-status hazards)."""
+    raw = link.detail.get("disp")
+    coded = _disp_text(raw)
+    inherited = not coded and bool(link.detail.get("disp_inherited"))
+    if inherited:
+        effective, status, normal, abnormal = "", "", "", ""
+    else:
+        eff = effective_disposition(raw, temporary=bool(link.detail.get("temporary")))
+        effective = ",".join(eff)
+        status, normal, abnormal = eff.status, eff.normal, eff.abnormal
+    return _DdEntry(
+        ddname=str(link.detail.get("ddname") or "").upper(),
+        coded=coded,
+        effective=effective,
+        status=status,
+        normal=normal,
+        abnormal=abnormal,
+        disp_defaulted=bool(link.detail.get("disp_defaulted")),
+        disp_inherited=inherited,
+        written_by=str(link.detail.get("written_by") or ""),
+        link_type=link.type,
+        line=link.line,
+    )
+
+
+def _dd_program_letters(
+    job_path: str,
+    info: _StepInfo,
+    store_name: str,
+    dd: _DdEntry,
+    prog_crud: _ProgCrudIndex,
+) -> set[str]:
+    return set(
+        prog_crud.by_step_dd.get(
+            (job_path, info.job, info.name, dd.ddname, store_name), ()
+        )
+    )
+
+
+def _step_program_letters(
+    job_path: str,
+    info: _StepInfo,
+    store_name: str,
+    bucket: _StepStoreUses,
+    prog_crud: _ProgCrudIndex,
+) -> set[str]:
+    found: set[str] = set()
+    for dd in bucket.dds:
+        found |= _dd_program_letters(job_path, info, store_name, dd, prog_crud)
+    if not found:
+        found.update(
+            prog_crud.by_step_store.get((job_path, info.job, info.name, store_name), ())
+        )
+    if not found:
+        for pid in info.program_ids:
+            found.update(prog_crud.by_prog_store.get((pid, store_name), ()))
+    return found
+
+
+def _dd_disp_letters(
+    dd: _DdEntry, *, has_program: bool, prog_letters: set[str]
+) -> set[str]:
+    """What one DD's DISP (and utility role) adds to its step's letters."""
+    if has_program:
+        found: set[str] = set()
+        if dd.normal == "DELETE":
+            found.add("D")
+        if not prog_letters and (
+            dd.written_by or (dd.status == "NEW" and dd.link_type == "creates_dataset")
+        ):
+            found.add("C")
+        return found
+    has_disp = bool(dd.coded or dd.disp_defaulted or dd.disp_inherited)
+    status = dd.status if has_disp else parse_disposition(dd.coded).status
+    normal = dd.normal if has_disp else parse_disposition(dd.coded).normal
+    return set(_dd_letter_parts(status, normal, dd.written_by, dd.link_type))
+
+
+def _command_letters(bucket: _StepStoreUses) -> set[str]:
+    found: set[str] = set()
+    for cmd in bucket.cmds:
+        if not cmd.is_gdg:
+            found.update(_IDCAMS.get(cmd.use, "R"))
+    return found
+
+
+def _ordered(letters: set[str]) -> str:
+    return "".join(c for c in LETTERS if c in letters)
 
 
 def _step_dataset_letters(
@@ -861,41 +968,42 @@ def _step_dataset_letters(
     bucket: _StepStoreUses,
     prog_crud: _ProgCrudIndex,
 ) -> str:
-    found: set[str] = set()
-    for cmd in bucket.cmds:
-        if not cmd.is_gdg:
-            found.update(_IDCAMS.get(cmd.use, "R"))
+    found = _command_letters(bucket)
+    has_program = bool(info.program_ids)
+    prog_letters: set[str] = set()
+    if has_program:
+        prog_letters = _step_program_letters(
+            job_path, info, store_name, bucket, prog_crud
+        )
+        found |= prog_letters
+    for dd in bucket.dds:
+        found |= _dd_disp_letters(
+            dd, has_program=has_program, prog_letters=prog_letters
+        )
+    return _ordered(found)
+
+
+def _dd_own_letters(
+    job_path: str,
+    info: _StepInfo,
+    store_name: str,
+    bucket: _StepStoreUses,
+    dd: _DdEntry,
+    prog_crud: _ProgCrudIndex,
+    combined: str,
+) -> str:
+    """The letters one DD of the step stands for, for its DISP check: two
+    DDs (an input FD and an output FD) can bind the same dataset with
+    different DISPs. Falls back to the step's combined letters where the
+    scan did not tie the program's access to this DD."""
     if info.program_ids:
-        prog_letters: set[str] = set()
-        for dd in bucket.dds:
-            prog_letters.update(
-                prog_crud.by_step_dd.get(
-                    (job_path, info.name, dd.ddname, store_name), ()
-                )
-            )
-        if not prog_letters:
-            prog_letters.update(
-                prog_crud.by_step_store.get((job_path, info.name, store_name), ())
-            )
-        if not prog_letters:
-            for pid in info.program_ids:
-                prog_letters.update(prog_crud.by_prog_store.get((pid, store_name), ()))
-        found.update(prog_letters)
-        for dd in bucket.dds:
-            if dd.normal == "DELETE":
-                found.add("D")
-            if not prog_letters and (
-                dd.written_by
-                or (dd.status == "NEW" and dd.link_type == "creates_dataset")
-            ):
-                found.add("C")
-    else:
-        for dd in bucket.dds:
-            has_disp = bool(dd.coded or dd.disp_defaulted)
-            status = dd.status if has_disp else parse_disposition(dd.coded).status
-            normal = dd.normal if has_disp else parse_disposition(dd.coded).normal
-            found.update(_dd_letter_parts(status, normal, dd.written_by, dd.link_type))
-    return "".join(c for c in LETTERS if c in found)
+        own = _dd_program_letters(job_path, info, store_name, dd, prog_crud)
+        if not own:
+            return combined
+        return _ordered(own | _dd_disp_letters(dd, has_program=True, prog_letters=own))
+    if bucket.cmds:
+        return combined
+    return _ordered(_dd_disp_letters(dd, has_program=False, prog_letters=set()))
 
 
 def _step_cell_disps(
@@ -911,16 +1019,17 @@ def _step_cell_disps(
         if sig in seen_dd:
             continue
         seen_dd.add(sig)
-        disps.append(
-            {
-                "dd": dd.ddname,
-                "coded": dd.coded,
-                "effective": dd.effective,
-                "line": dd.line,
-            }
-        )
+        row: dict[str, Any] = {
+            "dd": dd.ddname,
+            "coded": dd.coded,
+            "effective": dd.effective,
+            "line": dd.line,
+        }
+        if dd.disp_inherited:
+            row["inherited"] = True
+        disps.append(row)
         label = dd.coded or dd.effective
-        if not dd.coded:
+        if not dd.coded and not dd.disp_inherited:
             disp_default = True
         if label and label not in primary_parts:
             primary_parts.append(label)
@@ -937,11 +1046,15 @@ def _step_cell_disps(
 
 
 def _step_cell_risk(
-    bucket: _StepStoreUses, letters: str, dataset_type: str
+    dd_letters: list[tuple[_DdEntry, str]], dataset_type: str
 ) -> tuple[str, list[str]]:
+    """The worst DISP hazard of the step's DDs, each checked with its own
+    letters; a DD whose DISP comes from an unexpanded PROC is not checked."""
     level = ""
     reasons: list[str] = []
-    for dd in bucket.dds:
+    for dd, letters in dd_letters:
+        if dd.disp_inherited:
+            continue
         dd_level, dd_reasons = assess_disp_crud_risk(
             dd.coded,
             dd.status,
@@ -960,84 +1073,110 @@ def _step_cell_risk(
     return level, reasons
 
 
-def _build_steps(
-    scan: ScanData,
-    by_id: dict[int, ScanFile],
-    m_index: dict[str, int],
+def _plain_cell(store_idx: int, letters: set[str]) -> dict[str, Any]:
+    """A step cell with no DD behind it: a table, a segment, or a dataset
+    the program names itself."""
+    return {
+        "store": store_idx,
+        "disp": "",
+        "disp_default": False,
+        "disps": [],
+        "letters": _ordered(letters),
+        "risk": "",
+        "reasons": [],
+    }
+
+
+def _step_dd_cells(
+    job_path: str,
+    info: _StepInfo,
+    store_map: dict[tuple[str, str], _StepStoreUses],
     s_index: dict[tuple[str, str], int],
     store_types: dict[tuple[str, str], str],
     prog_crud: _ProgCrudIndex,
 ) -> list[dict[str, Any]]:
+    cells: list[dict[str, Any]] = []
+    for store in sorted(store_map, key=lambda s: s_index.get(s, 10**9)):
+        if store not in s_index:
+            continue
+        bucket = store_map[store]
+        letters = _step_dataset_letters(job_path, info, store[0], bucket, prog_crud)
+        primary_disp, disp_default, disps = _step_cell_disps(bucket)
+        per_dd = [
+            (
+                dd,
+                _dd_own_letters(
+                    job_path, info, store[0], bucket, dd, prog_crud, letters
+                ),
+            )
+            for dd in bucket.dds
+        ]
+        risk, reasons = _step_cell_risk(per_dd, store_types.get(store, ""))
+        cells.append(
+            {
+                "store": s_index[store],
+                "disp": primary_disp,
+                "disp_default": disp_default,
+                "disps": disps,
+                "letters": letters,
+                "risk": risk,
+                "reasons": reasons,
+            }
+        )
+    return cells
+
+
+def _step_program_cells(
+    info: _StepInfo,
+    seen: set[tuple[str, str]],
+    s_index: dict[tuple[str, str], int],
+    prog_crud: _ProgCrudIndex,
+) -> list[dict[str, Any]]:
+    """Tables, segments and DD-less datasets of every program the step runs,
+    their letters combined across those programs."""
+    extra: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for pid in info.program_ids:
+        for store, letters in prog_crud.by_prog_other.get(pid, {}).items():
+            extra[store] |= letters
+        for name, letters in prog_crud.by_prog_unbound.get(pid, {}).items():
+            extra[(name, "dataset")] |= letters
+    return [
+        _plain_cell(s_index[store], extra[store])
+        for store in sorted(extra, key=lambda s: s_index.get(s, 10**9))
+        if store not in seen and store in s_index
+    ]
+
+
+def _build_steps(
+    scan: ScanData,
+    by_id: dict[int, ScanFile],
+    s_index: dict[tuple[str, str], int],
+    store_types: dict[tuple[str, str], str],
+    prog_crud: _ProgCrudIndex,
+) -> list[tuple[str, dict[str, Any]]]:
+    """``(job or PROC path, step entry)`` per step with cells, in source
+    order; the caller adds the ``member`` index."""
     steps, uses = _collect_job_steps(scan, by_id)
-    by_job: dict[int, list[_StepInfo]] = defaultdict(list)
-    for (job_id, _), info in steps.items():
-        by_job[job_id].append(info)
-    out: list[dict[str, Any]] = []
-    ordered_jobs = sorted(
-        (jid for jid in by_job if by_id[jid].path in m_index),
-        key=lambda jid: m_index[by_id[jid].path],
-    )
-    for job_id in ordered_jobs:
-        job_file = by_id[job_id]
-        member_idx = m_index[job_file.path]
-        for info in sorted(by_job[job_id], key=lambda s: s.order):
-            store_map = uses.get((job_id, info.name), {})
-            cells: list[dict[str, Any]] = []
-            seen_stores: set[tuple[str, str]] = set()
-            for store in sorted(store_map, key=lambda s: s_index.get(s, 10**9)):
-                if store not in s_index:
-                    continue
-                seen_stores.add(store)
-                bucket = store_map[store]
-                letters = _step_dataset_letters(
-                    job_file.path, info, store[0], bucket, prog_crud
-                )
-                primary_disp, disp_default, disps = _step_cell_disps(bucket)
-                risk, reasons = _step_cell_risk(
-                    bucket, letters, store_types.get(store, "")
-                )
-                cells.append(
-                    {
-                        "store": s_index[store],
-                        "disp": primary_disp,
-                        "disp_default": disp_default,
-                        "disps": disps,
-                        "letters": letters,
-                        "risk": risk,
-                        "reasons": reasons,
-                    }
-                )
-            for pid in info.program_ids:
-                for store, other_letters in sorted(
-                    prog_crud.by_prog_other.get(pid, {}).items(),
-                    key=lambda kv: s_index.get(kv[0], 10**9),
-                ):
-                    if store in seen_stores or store not in s_index:
-                        continue
-                    seen_stores.add(store)
-                    cells.append(
-                        {
-                            "store": s_index[store],
-                            "disp": "",
-                            "disp_default": False,
-                            "disps": [],
-                            "letters": "".join(
-                                c for c in LETTERS if c in other_letters
-                            ),
-                            "risk": "",
-                            "reasons": [],
-                        }
-                    )
-            if cells:
-                out.append(
-                    {
-                        "member": member_idx,
-                        "step": info.name,
-                        "program": info.program,
-                        "program_ref": info.program_ref,
-                        "cells": cells,
-                    }
-                )
+    out: list[tuple[str, dict[str, Any]]] = []
+    for key in sorted(steps, key=lambda k: (by_id[k[0]].path, steps[k].order)):
+        info = steps[key]
+        job_path = by_id[key[0]].path
+        store_map = uses.get(key, {})
+        cells = _step_dd_cells(
+            job_path, info, store_map, s_index, store_types, prog_crud
+        )
+        seen = {store for store in store_map if store in s_index}
+        cells.extend(_step_program_cells(info, seen, s_index, prog_crud))
+        if cells:
+            entry: dict[str, Any] = {
+                "job": info.job,
+                "step": info.name,
+                "proc": info.proc,
+                "program": info.program,
+                "program_ref": info.program_ref,
+                "cells": cells,
+            }
+            out.append((job_path, entry))
     return out
 
 
@@ -1176,15 +1315,23 @@ def _shape(
     files = {f.path: f for f in by_id.values()}
     refs = _store_refs(graph)
     stores = sorted({store for _, store in matrix.cells})
-    members = sorted(
-        {m for m, _ in matrix.cells}, key=lambda p: (_member_name(files[p]), p)
-    )
     s_index = {s: i for i, s in enumerate(stores)}
-    m_index = {m: i for i, m in enumerate(members)}
     store_types = {
         (name, kind): _resolve_store_type(name, kind, inferred_types)
         for name, kind in stores
     }
+    job_steps = _build_steps(scan, by_id, s_index, store_types, prog_crud)
+    # A job whose steps only reach tables or segments (through the programs
+    # they run) has no cell of its own, but its steps still belong to it.
+    members = sorted(
+        {m for m, _ in matrix.cells} | {path for path, _ in job_steps},
+        key=lambda p: (_member_name(files[p]), p),
+    )
+    m_index = {m: i for i, m in enumerate(members)}
+    steps = sorted(
+        ({"member": m_index[path], **entry} for path, entry in job_steps),
+        key=lambda e: e["member"],
+    )
     cells = [
         [
             m_index[m],
@@ -1202,7 +1349,6 @@ def _shape(
             matrix.uses.items(), key=lambda kv: (m_index[kv[0][0]], s_index[kv[0][1]])
         )
     ]
-    steps = _build_steps(scan, by_id, m_index, s_index, store_types, prog_crud)
     return {
         "stores": [
             _store_entry(name, kind, refs, store_types[(name, kind)])
