@@ -348,7 +348,20 @@ html.zl-side-collapsed .zl-side-brand {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.zl-beta {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 999px;
+  color: var(--frappe-peach);
+  border: 1px solid currentColor;
+}
 html.zl-side-collapsed .zl-side-brand-text,
+html.zl-side-collapsed .zl-beta,
 html.zl-side-collapsed .zl-nav-label {
   display: none;
 }
@@ -1627,6 +1640,7 @@ html.zl-side-collapsed .zl-map-arrow {
       <button type="button" class="zl-side-brand" id="zl-home-btn" title="${h(projectName)} — Home">
         ${logoSrc ? `<img src="${logoSrc}" alt="Lucille logo">` : ''}
         <span class="zl-side-brand-text">Lucille</span>
+        <span class="zl-beta" title="Lucille is in beta: expect rough edges and changes">Beta</span>
       </button>
       <nav class="zl-nav" aria-label="Primary Navigation">
         <button type="button" class="zl-nav-item" data-view="metrics" title="Metrics">

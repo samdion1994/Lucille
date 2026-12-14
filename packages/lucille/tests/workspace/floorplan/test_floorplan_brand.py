@@ -42,3 +42,12 @@ def test_floorplan_keeps_its_logo_on_the_credit() -> None:
     # floorplan's logo is white and inverted on the light theme; Lucille's is not
     assert ':root[data-theme="light"] #madewith .mark { filter: invert(1); }' in html
     assert ':root[data-theme="light"] .mark {' not in html
+
+
+def test_sidebar_brand_says_beta() -> None:
+    html = page.render_page(GRAPH)
+    assert '<span class="zl-side-brand-text">Lucille</span>' in html
+    assert '<span class="zl-beta" title="' in html
+    assert ">Beta</span>" in html
+    # hidden with the name when the sidebar is collapsed
+    assert "html.zl-side-collapsed .zl-beta," in html
