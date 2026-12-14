@@ -317,10 +317,16 @@ whole `lu cobol` run, and `portfolio._warm_scan_worker` for a worker's life
 open connection stops `os.replace` of the database, unless
 `LUCILLE_SCAN_FILL` (`FILL_ENV`) is `1`, as in the scan's own fill.
 `batched_writes()` commits every 256 rows and at its end instead of once a
-row; writes use `synchronous = NORMAL`. `FactsCache.holds(path)` checks the
-stamps of a stored row without decoding it: `portfolio.store_reports(paths,
+row; writes use `synchronous = NORMAL`. A batch commit that fails (a
+reader held the lock past the timeout) rolls back, so the held writer never
+keeps the database locked; one that cannot roll back is closed and dropped.
+`FactsCache.holds(path)` checks the stamps of a stored row and that its
+value still decompresses, without decoding the JSON: `portfolio.store_reports(paths,
 options)` (behind `field-impact --store-only`, which the scan's fill runs)
-computes and keeps the lineage reports of only the files it says no to.
+computes and keeps the lineage reports of only the files it says no to, and
+returns how many were held and the scans of the rest (failures included).
+The command exits 1 when nothing was held and no file gave a report, as a
+full run does.
 
 `FactsCache(directory, namespace, settings)` keeps one JSON value per file
 under `directory/namespace/xx/<sha256>.json`, next to the `(mtime_ns, size)`

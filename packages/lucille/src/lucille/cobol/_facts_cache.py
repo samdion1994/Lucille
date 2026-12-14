@@ -158,14 +158,24 @@ def batched_writes() -> Iterator[None]:
 
 def _commit_held() -> None:
     _HELD.pending = 0
-    for (_path, write), (con, _identity) in _held().items():
-        if write:
+    held = _held()
+    for key, (con, _identity) in list(held.items()):
+        if not key[1]:
+            continue
+        try:
+            con.commit()
+        except sqlite3.Error:
+            logging.getLogger(__name__).debug("cache rows not committed", exc_info=True)
+            # an open write transaction would keep the database locked
             try:
-                con.commit()
+                con.rollback()
             except sqlite3.Error:
                 logging.getLogger(__name__).debug(
-                    "cache rows not committed", exc_info=True
+                    "cache rows not rolled back", exc_info=True
                 )
+                with contextlib.suppress(sqlite3.Error):
+                    con.close()
+                del held[key]
 
 
 def reuse_connections_for_process() -> None:
@@ -537,17 +547,19 @@ class FactsCache:
 
     def holds(self, path: str) -> bool:
         """Whether a current entry for *path* is stored (what :meth:`get`
-        would return, without reading the facts themselves back)."""
+        would return, without decoding the facts themselves)."""
         try:
             if self.database is not None:
                 with _connection(self.database, write=False) as con:
                     rows = con.execute(
-                        "SELECT stamps FROM file_results WHERE digest = ?",
+                        "SELECT stamps, facts FROM file_results WHERE digest = ?",
                         (self._digest(path),),
                     ).fetchall()
                 if not rows:
                     return False
                 stamps = json.loads(rows[0][0])
+                # a damaged value is a miss, as get() would find
+                zlib.decompress(rows[0][1])
             else:
                 with open(self._entry(path), encoding="utf-8") as handle:
                     stamps = json.load(handle)["stamps"]
@@ -559,6 +571,7 @@ class FactsCache:
             TypeError,
             AttributeError,
             sqlite3.Error,
+            zlib.error,
         ):
             return False
 

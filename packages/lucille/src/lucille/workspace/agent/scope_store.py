@@ -599,9 +599,14 @@ def synced(
         store.on_computed = (threading.get_ident(), streamed.computed)
         try:
             computed = store.facts([Path(p) for p in paths if p in missing], heavy=True)
+        except BaseException:
+            # stopped (Ctrl+C) or failed: what is committed stays, the
+            # queued rest is dropped rather than written before giving up
+            streamed.close(discard=True)
+            raise
         finally:
             store.on_computed = None
-            streamed.close()
+        streamed.close()
         entries = []
         for facts in computed:
             if facts.transient or facts.path in streamed.written:
@@ -633,6 +638,7 @@ class _Streamed:
         self.database = database
         self.written: set[str] = set()
         self._queue: queue.SimpleQueue[Any] = queue.SimpleQueue()
+        self._discard = threading.Event()
         self._thread = threading.Thread(
             target=self._run, name="lucille-scope-writer", daemon=True
         )
@@ -648,8 +654,11 @@ class _Streamed:
             return
         self._queue.put(facts)
 
-    def close(self) -> None:
-        """Write what is queued, then stop."""
+    def close(self, *, discard: bool = False) -> None:
+        """Write what is queued, then stop; with *discard*, stop after the
+        batch being written and drop the rest."""
+        if discard:
+            self._discard.set()
         self._queue.put(None)
         self._thread.join()
 
@@ -664,7 +673,7 @@ class _Streamed:
                     break
             done = None in batch
             kept = [facts for facts in batch if facts is not None]
-            if kept:
+            if kept and not self._discard.is_set():
                 self._write(kept)
 
     def _write(self, batch: list[Any]) -> None:

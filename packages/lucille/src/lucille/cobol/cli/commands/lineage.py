@@ -300,13 +300,21 @@ def _lineage_options(args: argparse.Namespace) -> Any:
 def _store_lineage_reports(args: argparse.Namespace, targets: list[str]) -> None:
     """``--store-only``: store the lineage report of every program under
     *targets* that has no current one in the cache; read none back."""
+    from ...analysis.lineage_graph import reports_from_scan
     from ...portfolio import store_reports
 
     options = _lineage_options(args)
     if not options.cache_dir:
         _fail("--store-only needs a cache (--cache-dir)")
     files = _cobol_files(targets, getattr(args, "extensions", None))
-    store_reports(files, options, workers=args.workers)
+    held, scan = store_reports(files, options, workers=args.workers)
+    reports, problems = reports_from_scan(scan)
+    if held or reports:
+        return
+    # nothing stored and nothing held: fail as a full run would
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    _fail("no COBOL program under the given paths produced a lineage report")
 
 
 def _lineage_reports(

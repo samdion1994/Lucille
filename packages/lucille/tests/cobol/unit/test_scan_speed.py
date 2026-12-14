@@ -200,6 +200,9 @@ def test_the_first_held_write_creates_the_database(
     assert FactsCache(db, "ns", ("settings",)).get(path) == {"n": 1}
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows cannot replace a database held open"
+)
 def test_a_replaced_database_is_opened_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -285,3 +288,105 @@ def test_a_forked_child_does_not_use_its_parents_connections(
 
 
 # -- change-scope's rows, written as they are computed --------------------
+
+
+def test_a_failed_batch_commit_rolls_back_and_frees_the_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cache_mod, "_may_hold", lambda: True)
+    monkeypatch.setattr(cache_mod, "_DB_TIMEOUT", 0.1)
+    db = _database(tmp_path)
+    cache = FactsCache(db, "ns", ("settings",))
+    reader = sqlite3.connect(db, isolation_level=None)
+    with reusing_connections():
+        with batched_writes():
+            path, stamps = _stamped(tmp_path, "HELD.cbl")
+            cache.put(path, {"n": 1}, stamps)
+            # a reader in a transaction keeps the commit from taking the lock
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM file_results").fetchall()
+        reader.execute("COMMIT")
+        # the held writer rolled back: the database is free again
+        other = sqlite3.connect(db, timeout=0.1)
+        other.execute("DELETE FROM file_results")
+        other.commit()
+        other.close()
+    reader.close()
+
+
+# -- store-only lineage reports ----------------------------------------------
+
+
+def _programs(tmp_path: Path, *names: str) -> list[str]:
+    paths = []
+    for name in names:
+        path = tmp_path / f"{name}.cbl"
+        path.write_text(PROGRAM.replace("SPEEDY", name))
+        paths.append(str(path))
+    return paths
+
+
+def _lineage_options(tmp_path: Path) -> Any:
+    from lucille.cobol.portfolio import ScanOptions
+
+    return ScanOptions(analyzers=("lineage",), cache_dir=str(tmp_path / "r.db"))
+
+
+def test_store_reports_keeps_each_report_once_and_reports_failures(
+    tmp_path: Path,
+) -> None:
+    from lucille.cobol.portfolio import store_reports
+
+    paths = _programs(tmp_path, "PROGA", "PROGB")
+    options = _lineage_options(tmp_path)
+    held, scan = store_reports([*paths, str(tmp_path / "GONE.cbl")], options, 1)
+    assert held == 0
+    assert [f.error is None for f in scan.files] == [True, True, False]
+    cache = FactsCache(options.cache_dir, "scan", options.cache_settings())
+    assert all(cache.holds(p) for p in paths)
+    held, scan = store_reports(paths, options, 1)
+    assert (held, scan.files) == (2, [])
+
+
+def test_a_damaged_stored_report_is_computed_again(tmp_path: Path) -> None:
+    from lucille.cobol.portfolio import store_reports
+
+    paths = _programs(tmp_path, "PROGA")
+    options = _lineage_options(tmp_path)
+    store_reports(paths, options, 1)
+    con = sqlite3.connect(options.cache_dir)
+    con.execute("UPDATE file_results SET facts = x'00'")
+    con.commit()
+    con.close()
+    cache = FactsCache(options.cache_dir, "scan", options.cache_settings())
+    assert not cache.holds(paths[0])
+    held, scan = store_reports(paths, options, 1)
+    assert held == 0 and len(scan.files) == 1
+    assert cache.get(paths[0]) is not None
+
+
+def test_store_only_fails_when_no_program_gives_a_report(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.cobol import portfolio
+    from lucille.cobol.api import main
+
+    paths = _programs(tmp_path, "PROGA")
+    db = tmp_path / "r.db"
+    argv = ["analyze", "field-impact", "X", str(tmp_path), "--store-only"]
+    argv += ["--cache-dir", str(db), "--workers", "1"]
+    real = portfolio.scan_one
+    monkeypatch.setattr(
+        portfolio,
+        "scan_one",
+        lambda path, _options: portfolio.FileScan(path=path, error="unreadable"),
+    )
+    assert main(argv) != 0
+    assert "unreadable" in capsys.readouterr().err
+    monkeypatch.setattr(portfolio, "scan_one", real)
+    assert main(argv) == 0
+    assert FactsCache(db, "scan", _lineage_options(tmp_path).cache_settings()).holds(
+        paths[0]
+    )

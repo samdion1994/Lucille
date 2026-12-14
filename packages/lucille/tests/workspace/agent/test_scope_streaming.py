@@ -32,3 +32,40 @@ def test_a_failing_listener_never_fails_the_compute() -> None:
 
     store.on_computed = (threading.get_ident(), boom)
     store._announce(FileFacts(path="a", display="a"))
+
+
+def test_a_discarded_writer_drops_what_is_queued() -> None:
+    from lucille.workspace.agent import scope_store
+    from lucille.workspace.agent.facts import FileFacts
+
+    written: list[str] = []
+
+    class _Database:
+        def write(self, entries: list[Any]) -> bool:
+            written.extend(facts.path for facts, _rows, _statements in entries)
+            return True
+
+    streamed = scope_store._Streamed(None, _Database())  # type: ignore[arg-type]
+    streamed._discard.set()  # as close(discard=True) does, before the rows come
+    for name in ("a", "b"):
+        streamed.computed(FileFacts(path=name, display=name, failed="x"))
+    streamed.close(discard=True)
+    assert written == [] and not streamed.written
+
+
+def test_a_closed_writer_writes_what_is_queued() -> None:
+    from lucille.workspace.agent import scope_store
+    from lucille.workspace.agent.facts import FileFacts
+
+    written: list[str] = []
+
+    class _Database:
+        def write(self, entries: list[Any]) -> bool:
+            written.extend(facts.path for facts, _rows, _statements in entries)
+            return False  # nothing kept, so no graph part either
+
+    streamed = scope_store._Streamed(None, _Database())  # type: ignore[arg-type]
+    for name in ("a", "b"):
+        streamed.computed(FileFacts(path=name, display=name, failed="x"))
+    streamed.close()
+    assert sorted(written) == ["a", "b"]
