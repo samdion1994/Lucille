@@ -63,6 +63,37 @@ def test_a_comment_marker_inside_a_literal_hides_no_period():
     assert comment_out_redundant_periods(lines) == lines
 
 
+@pytest.mark.parametrize(
+    "directive",
+    [
+        ["           REPLACE ==X== BY ==Y==."],
+        ["           REPLACE ==X==", "               BY ==Y==."],
+        ["           COPY STUFF."],
+    ],
+)
+def test_a_directive_period_is_not_a_sentence_end(directive):
+    lines = [
+        "       PROCEDURE DIVISION.",
+        "       MAIN-PARA.",
+        "           IF WS-A = 1 DISPLAY 'IN'",
+        *directive,
+        "           .",
+        "           DISPLAY 'OUT'.",
+    ]
+    assert comment_out_redundant_periods(lines) == lines
+
+
+def test_a_redundant_period_after_a_directive_still_goes():
+    lines = [
+        "       PROCEDURE DIVISION.",
+        "       MAIN-PARA.",
+        "           DISPLAY 'IN'.",
+        "           REPLACE OFF.",
+        "           .",
+    ]
+    assert comment_out_redundant_periods(lines)[4] == "      *> redundant ."
+
+
 _KEYED = """\
        IDENTIFICATION DIVISION.
        PROGRAM-ID. KEYRD.

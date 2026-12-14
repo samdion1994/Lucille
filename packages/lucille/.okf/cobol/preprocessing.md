@@ -816,7 +816,11 @@ exponentially on unterminated REPLACING).
   `LUCILLE_COPYBOOK_ORDER=nearest`, `PathResolver._nearness` ranks any hit
   inside the installed `lucille` package (`_BUNDLED_COPYBOOK_ROOT`) after
   every real folder, so a `.venv` inside the checkout does not make the
-  stand-in nearer than the repository's own member (PR 162 review). The MQ
+  stand-in nearer than the repository's own member (PR 162 review). An
+  exact-name index hit on a stand-in goes to `_search_filesystem`, which
+  searches the real folders first (case variants included) and the bundled
+  ones only when no real folder has the member, so a real `cmqmdv.cpy` on a
+  case-sensitive disk beats the bundled `CMQMDV.cpy`. The MQ
   structure members declare IBM's named group (`10 MQGMO.`, `10 MQMD.`,
   `10 MQOD.`, `10 MQPMO.`, `10 MQTM.`) over level-15 fields, so
   `INITIALIZE MQGMO IN WS-GMO` resolves.

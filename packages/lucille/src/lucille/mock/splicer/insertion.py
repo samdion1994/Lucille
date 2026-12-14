@@ -354,6 +354,9 @@ _NON_PROC_SECTION_RE = re.compile(
 )
 
 
+_DIRECTIVE_RE = re.compile(r"^\s*(?:REPLACE|COPY)(?![\w-])", re.IGNORECASE)
+
+
 def comment_out_redundant_periods(lines: list[str]) -> list[str]:
     """`lines` with redundant standalone `.` lines in PROCEDURE DIVISION
     turned into `*>` comments, line for line.
@@ -371,6 +374,7 @@ def comment_out_redundant_periods(lines: list[str]) -> list[str]:
 
     result = list(lines)
     in_procedure = False
+    in_directive = False
     prev_ended_with_period = False
     for index, line in enumerate(lines):
         if is_fixed_comment_line(line) and not sequence_area(line).strip():
@@ -386,6 +390,11 @@ def comment_out_redundant_periods(lines: list[str]) -> list[str]:
         if _NON_PROC_SECTION_RE.match(code):
             in_procedure = False
             prev_ended_with_period = False
+            continue
+        if in_directive or _DIRECTIVE_RE.match(code):
+            # A REPLACE/COPY directive's period ends the directive, not a
+            # sentence: the `.` after it may be the only sentence end.
+            in_directive = not code.endswith(".")
             continue
         if in_procedure and code.strip() == "." and prev_ended_with_period:
             result[index] = "      *> redundant ."

@@ -860,3 +860,5 @@ CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also l
 2026-12-14 (CardDemo exercise): added unit regressions in `test_call_frame.py` and `test_mock_audit_fixes.py` (`mark_recursive` rewriting `IS INITIAL` to `IS RECURSIVE` and `comment_out_redundant_periods`), `test_assertion_labels.py` (inline trailing `*> INTENT:` / `*> CHARACTERIZATION:` labels and precedence), `test_branch_coverage.py` (`UT-ORIGINAL-ENTRY` hit attribution), `test_system_copybooks.py` (six IBM MQ stand-in copybooks), and `test_generator_at_end_lifting.py` (`FILE STATUS`-only `READ` EOF placeholder).
 
 2026-12-14 (PR 162 review): `tests/mock/unit/test_pr162_review.py` covers INITIAL inside a program name (hyphenated or quoted), a `*>` in a literal before a period, a random keyed READ's placeholder, recording before an inline-labelled assertion, and the MQ stand-ins' named groups.
+
+2026-12-14 (PR 162 review, round 2): `test_pr162_review.py` also covers a REPLACE/COPY directive before a standalone period.

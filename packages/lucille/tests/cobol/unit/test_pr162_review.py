@@ -125,3 +125,28 @@ def test_nearest_order_keeps_bundled_stand_ins_last(
     resolver = PathResolver(CopybookSearchPath(directories=[str(shared), str(install)]))
     found = resolver.resolve("cmqmdv", exclude=[str(program)])
     assert Path(found).parent == shared
+
+
+def test_a_real_case_variant_beats_an_exact_bundled_stand_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.cobol.preprocess import path_resolver
+    from lucille.cobol.preprocess.models import CopybookSearchPath
+    from lucille.cobol.preprocess.path_resolver import PathResolver
+
+    bundled = tmp_path / "pkg" / "lucille" / "copybooks"
+    bundled.mkdir(parents=True)
+    (bundled / "CMQMDV.cpy").write_text("           10 STAND-IN PIC X.\n")
+    real = tmp_path / "copy"
+    real.mkdir()
+    (real / "cmqmdv.cpy").write_text("           10 REAL PIC X.\n")
+    monkeypatch.delenv("LUCILLE_COPYBOOK_ORDER", raising=False)
+    monkeypatch.setattr(
+        path_resolver,
+        "_BUNDLED_COPYBOOK_ROOT",
+        os.path.normcase(os.path.join(str(tmp_path / "pkg" / "lucille"), "")),
+    )
+    config = CopybookSearchPath(directories=[str(real), str(bundled)])
+    assert Path(PathResolver(config).resolve("CMQMDV")).parent == real
+    (real / "cmqmdv.cpy").unlink()
+    assert Path(PathResolver(config).resolve("CMQMDV")).parent == bundled

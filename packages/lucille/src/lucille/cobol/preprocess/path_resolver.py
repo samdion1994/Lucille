@@ -697,6 +697,13 @@ _BUNDLED_COPYBOOK_ROOT = os.path.normcase(
 )
 
 
+def _is_bundled(path: str) -> bool:
+    """Whether *path* (a file or folder) is inside the installed lucille
+    package, where its stand-in copybooks live."""
+    full = os.path.normcase(os.path.join(os.path.abspath(path), ""))
+    return full.startswith(_BUNDLED_COPYBOOK_ROOT)
+
+
 def _dir_parts(directory: str) -> tuple[str, ...]:
     return tuple(
         p for p in os.path.normcase(directory).replace("\\", "/").split("/") if p
@@ -824,7 +831,7 @@ class PathResolver:
         origin = exclude[0]
         if not isinstance(origin, str) or origin.startswith("<"):
             return (0, 0)
-        if os.path.normcase(os.path.abspath(hit)).startswith(_BUNDLED_COPYBOOK_ROOT):
+        if _is_bundled(hit):
             # A stand-in shipped inside lucille (DFHAID, CMQV, ...) is a
             # fallback: behind every real member, however near the install
             # (a `.venv` inside the checkout) sits to the program.
@@ -1020,6 +1027,11 @@ class PathResolver:
                     )
                     if best is None or ranked < best:
                         best = ranked
+            if best is not None and _is_bundled(best[-1]):
+                # A stand-in hit by exact name: a real member that only a
+                # case variant matches (`cmqmdv.cpy` on a case-sensitive
+                # disk) still wins over it.
+                return self._search_filesystem(member_name, library_qualifier, exclude)
             if best is not None:
                 result = best[-1]
                 self._validate_indexed_result(result)
@@ -1032,9 +1044,29 @@ class PathResolver:
 
         # Tier 3: Full filesystem search (handles library qualifiers and edge
         # cases), in the nearest-first order too when that is asked for
-        return find_copybook_file(
-            member_name, self._ordered_config(exclude), library_qualifier, exclude
-        )
+        return self._search_filesystem(member_name, library_qualifier, exclude)
+
+    def _search_filesystem(
+        self,
+        member_name: str,
+        library_qualifier: str | None,
+        exclude: Collection[str],
+    ) -> str:
+        """Tier 3 over the real folders first, case variants included, and
+        lucille's bundled stand-ins only when no real folder has the member."""
+        config = self._ordered_config(exclude)
+        real = [d for d in config.directories if not _is_bundled(d)]
+        if real and len(real) != len(config.directories):
+            try:
+                return find_copybook_file(
+                    member_name,
+                    replace(config, directories=real),
+                    library_qualifier,
+                    exclude,
+                )
+            except CopybookNotFoundError:
+                pass
+        return find_copybook_file(member_name, config, library_qualifier, exclude)
 
     def _ordered_config(self, exclude: Collection[str]) -> CopybookSearchPath:
         """The search configuration with its directories nearest the program
