@@ -24,7 +24,7 @@ from .._source_text.normalize import (
     CopybookSizeExceededError,
     PathTraversalError,
 )
-from .._suffixes import head_names_program_id
+from .._suffixes import head_names_program_id, head_starts_program
 from . import _fs_memo
 from .models import CopybookSearchPath
 
@@ -403,21 +403,15 @@ def _excluded_keys(exclude: Collection[str]) -> set[str]:
     return {_path_key(p) for p in exclude if p and not p.startswith("<")}
 
 
-_PROGRAM_START_RE = re.compile(
-    r"^.{0,7}?[ \t]*(?:IDENTIFICATION|ID)[ \t]+DIVISION\b",
-    re.IGNORECASE | re.MULTILINE,
-)
-
-
 def _is_program_source(path: str) -> bool:
     """Whether *path* holds a program: an ``IDENTIFICATION DIVISION`` header
     in its first lines (a copybook holds data or procedure text)."""
     try:
-        with open(path, encoding="latin-1") as handle:
+        with open(path, "rb") as handle:
             head = handle.read(4096)
     except OSError:
         return False
-    return _PROGRAM_START_RE.search(head) is not None
+    return head_starts_program(head)
 
 
 _PROGRAM_ID_RE = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)

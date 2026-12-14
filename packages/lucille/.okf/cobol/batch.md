@@ -488,11 +488,12 @@ mtime per process), not `(mtime_ns, size)`: a `touch` or `git checkout` keeps ev
 result. Directories keep their listing stamp. `stamp_holds` compares a stored stamp.
 
 A listing stamp also records each entry's kind (`/` a folder, `s` neither
-a folder nor a regular file), where each symbolic link points (its target
-is never opened), and the role of every other regular file that is no
+a folder nor a regular file), where each symbolic link points and its target's `(inode, mtime_ns, size)`
+(`_target_identity`; the target is never opened), and the role of every other regular file that is no
 copybook by name (not `.cpy`/`.copy`): a raw PROGRAM-ID (the workspace's
 sniff, which a configured program extension uses too) and the resolver's
-`_suffixes.head_names_program_id` test (`_entry_key`, `_role`; `_facts_cache`
+`_suffixes.head_names_program_id` and `head_starts_program` (IDENTIFICATION
+DIVISION in the first 4 KiB) tests (`_entry_key`, `_role`; `_facts_cache`
 is layer 0 and cannot import `path_resolver`), read with `O_NOFOLLOW |
 O_NONBLOCK` once per `(mtime, size, inode)`. Names are the file system's
 bytes (`os.fsencode`). A link re-pointed, a FIFO or file turned into a

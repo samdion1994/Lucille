@@ -299,3 +299,29 @@ def test_folder_stamp_never_opens_a_fifo(shop: Path) -> None:
     src = shop / "src"
     os.mkfifo(src / "PIPE.cbl")
     assert _stamp(str(src)) is not None
+
+
+def test_folder_stamp_moves_when_a_division_header_member_becomes_a_record(
+    shop: Path,
+) -> None:
+    # The resolver's other program test: an IDENTIFICATION DIVISION header
+    # with no PROGRAM-ID in the first 4 KiB.
+    src = shop / "src"
+    (src / "XREC.cbl").write_text("       IDENTIFICATION DIVISION.\n")
+    before = _stamp(str(src))
+    _replace(src / "XREC.cbl", RECORD_AS_CBL)
+    _bump_mtime(src)
+    assert _stamp(str(src)) != before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges")
+def test_folder_stamp_moves_when_a_link_target_is_replaced(shop: Path) -> None:
+    # The link text stays; the target, replaced under its name, may turn a
+    # skipped program into a COPY member. Its metadata is read, never it.
+    src = shop / "src"
+    (src / "payload.cpy").write_text(_program("XREC"))
+    (src / "XREC.cbl").symlink_to("payload.cpy")
+    before = _stamp(str(src))
+    _replace(src / "payload.cpy", PAYREC)
+    _bump_mtime(src)
+    assert _stamp(str(src)) != before

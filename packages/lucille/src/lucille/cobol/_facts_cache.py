@@ -48,7 +48,7 @@ from typing import Any
 
 from lucille.core.build_fingerprint import build_fingerprint
 
-from ._suffixes import head_names_program_id
+from ._suffixes import head_names_program_id, head_starts_program
 
 #: Bumped when the entry layout changes.
 CACHE_FORMAT = 1
@@ -132,7 +132,8 @@ _SNIFF_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBL
 def _role(path: str) -> str:
     """What the regular file *path* is to discovery and COPY resolution:
     ``"r"`` with a raw PROGRAM-ID in its first 64 KiB (the workspace's
-    sniff), ``"p"`` when the resolver takes it for a program, ``"-"`` for
+    sniff), ``"p"`` and ``"i"`` for the resolver's two program tests
+    (a PROGRAM-ID in code, an ``IDENTIFICATION DIVISION`` header), ``"-"`` for
     neither, ``"?"`` when it cannot be read as a regular file; read once
     per ``(mtime, size, inode)``."""
     try:
@@ -156,6 +157,8 @@ def _role(path: str) -> str:
     role = "r" if _PROGRAM_ID_BYTES.search(head) else ""
     if head_names_program_id(head):
         role += "p"  # what ``path_resolver.is_program_source`` skips
+    if head_starts_program(head):
+        role += "i"  # what ``path_resolver._is_program_source`` skips
     role = role or "-"
     with _ROLES_LOCK:
         if len(_ROLES) > 200_000:
@@ -164,16 +167,29 @@ def _role(path: str) -> str:
     return role
 
 
+def _target_identity(path: str) -> bytes:
+    """Who a symbolic link's target is, from its metadata alone (never
+    opened: it may lie outside the workspace): ``(inode, mtime_ns, size)``,
+    so a target replaced under its name (which may turn a skipped program
+    into a COPY member) changes the stamp."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return b"\0dangling"
+    return f"\0@{info.st_ino}:{info.st_mtime_ns}:{info.st_size}".encode("ascii")
+
+
 def _entry_key(entry: os.DirEntry[str]) -> bytes:
     """One entry of a listing stamp: its name (as the file system's bytes,
     so a name that is not UTF-8 counts too), its kind (``/`` a directory,
     ``s`` neither a directory nor a regular file), where a symbolic link
-    points, and the role (:func:`_role`) of a regular file that is no
-    copybook by name (:data:`_ROLELESS_SUFFIXES`). A link's target is never
-    opened: its role is not part of the stamp."""
+    points and its target's identity (:func:`_target_identity`; the target
+    is never opened), and the role (:func:`_role`) of a regular file that
+    is no copybook by name (:data:`_ROLELESS_SUFFIXES`)."""
     key = os.fsencode(entry.name)
     if entry.is_symlink():
-        return key + b"\0->" + os.fsencode(os.readlink(entry.path))
+        key += b"\0->" + os.fsencode(os.readlink(entry.path))
+        return key + _target_identity(entry.path)
     if entry.is_dir(follow_symlinks=False):
         return key + b"\0/"
     if not entry.is_file(follow_symlinks=False):

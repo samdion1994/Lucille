@@ -345,7 +345,8 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   entry is reused only while the stamp of the program and of every
   copybook its source map names (`(content digest, size)`), **and of every
   copybook directory and its immediate subdirectories** (its listing: names,
-  kinds, link targets and program roles, `_facts_cache._entry_key`) is
+  kinds, link targets with their target's inode, and program roles,
+  `_facts_cache._entry_key`) is
   unchanged. The directories are what catch a member that was missing and
   has since been added, or a skipped `.cbl` program that became a record:
   the parse read no file of it. A file replaced under its name by one of
