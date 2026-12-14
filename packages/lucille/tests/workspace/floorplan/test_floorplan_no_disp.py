@@ -222,7 +222,7 @@ def test_floorplan_no_disp_fixture_end_to_end(tmp_path: Path) -> None:
     }
     assert cells[("NODISP", "PROD.PAY.BARE")] == "CD"
     assert cells[("NODISP", "PROD.PAY.ALLOC")] == "CD"
-    assert cells[("NODISP", "PROD.PAY.HIST")] == "CD"
+    assert cells[("NODISP", "PROD.PAY.HIST(+1)")] == "CD"
     assert cells[("NODISP", "PROD.PAY.CODEDNEW")] == "CD"
     assert cells[("NODISP", "PROD.PAY.COPY")] == "CD"
     assert cells[("NODISP", "PROD.PAY.KEPT")] == "C"

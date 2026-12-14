@@ -21,6 +21,16 @@ BINDER_PROGRAMS = frozenset({"IEWL", "HEWL", "IEWBLINK", "HEWLH096", "IEWLF440"}
 COMPILER_PROGRAMS = frozenset(
     {"IGYCRCTL", "IKFCBL00", "IEL1CL", "IBMZPLI", "ASMA90", "IEV90", "CCNDRVR"}
 )
+#: DB2's precompilers write the DBRM member to DBRMLIB and the modified
+#: source to SYSCIN, whatever their DISP (DBRMLIB is coded SHR as a rule).
+PRECOMPILER_PROGRAMS = frozenset({"DSNHPC", "DSNHPSM"})
+#: The DDs these programs always write.
+_FIXED_OUTPUTS: dict[str, frozenset[str]] = {
+    **{p: frozenset({"SYSUT2"}) for p in COPY_PROGRAMS},
+    **{p: frozenset({"SYSLMOD"}) for p in BINDER_PROGRAMS},
+    **{p: frozenset({"SYSLIN", "SYSPUNCH"}) for p in COMPILER_PROGRAMS},
+    **{p: frozenset({"DBRMLIB", "SYSCIN"}) for p in PRECOMPILER_PROGRAMS},
+}
 
 #: IEBCOPY ``COPY OUTDD=dd`` (``O=dd``), ``COPYMOD`` too.
 _IEBCOPY_OUT = re.compile(r"\b(?:OUTDD|O)\s*=\s*\(?\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
@@ -82,7 +92,8 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     FNAMES=`` DDs, IEBGENER's and IEBUPDTE's ``SYSUT2``, IEBCOPY's
     ``OUTDD=`` (``SYSUT2`` with no control statements), a DB2 ``UNLOAD``'s
     ``SYSREC`` / ``PUNCHDDN``, ICETOOL's and SYNCTOOL's ``TO()``, ADRDSSU's
-    ``OUTDDNAME()``, the binder's SYSLMOD, a compiler's SYSLIN / SYSPUNCH,
+    ``OUTDDNAME()``, the binder's SYSLMOD, a compiler's SYSLIN / SYSPUNCH, DB2's
+    precompiler's DBRMLIB / SYSCIN,
     the DD an IDCAMS ``REPRO OUTFILE(dd)`` names. Empty for a program that is none of these."""
     from .program_profiles.command_uses import command_dataset_uses
     from .program_profiles.idcams import idcams_command_uses
@@ -94,12 +105,9 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     if program in SORT_PROGRAMS:
         outputs = sort_output_ddnames(step)
         return {n: program for n in names if n and n in outputs}
-    if program in COPY_PROGRAMS:
-        return {n: program for n in names if n == "SYSUT2"}
-    if program in BINDER_PROGRAMS:
-        return {n: program for n in names if n == "SYSLMOD"}
-    if program in COMPILER_PROGRAMS:
-        return {n: program for n in names if n in ("SYSLIN", "SYSPUNCH")}
+    fixed = _FIXED_OUTPUTS.get(program)
+    if fixed is not None:
+        return {n: program for n in names if n in fixed}
     if program == "IEBCOPY":
         outputs = _named_dds(step, "SYSIN", (_IEBCOPY_OUT,))
         if not outputs and _sysin_known(step) and not _has_statements(step, "SYSIN"):
