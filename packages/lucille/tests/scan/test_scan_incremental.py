@@ -173,11 +173,15 @@ def test_first_incremental_run_without_a_database(repo: Path, tmp_path: Path) ->
     api.scan_repository(repo, full)
     assert dump(path) == dump(full)
     assert summary.mode == "rebuild"
-    assert scans(path) == [
+    stored = scans(path)
+    # a fresh token per run (``relations.RUN_ID``)
+    assert len(stored[0][1].pop("run_id")) == 32
+    assert stored == [
         (
             "rebuild",
             {
                 "deleted": 0,
+                "extract_version": runner.EXTRACT_VERSION,
                 "extracted": len(REPO),
                 "fallback": "no database",
                 "requested": "incremental",

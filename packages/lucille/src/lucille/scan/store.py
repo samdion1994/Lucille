@@ -12,7 +12,7 @@ results of ``lucille.scan.results``: each COBOL program's analysis results,
 its data items and its field flows; 9 added ``data_items.picture``; 10
 added ``lint_findings`` and ``unused_code``, ``lucille.scan.findings``; 11
 added ``dataset_touches.generation`` and ``dataset_metrics.gdg`` /
-``gdg_limit``). Each file keeps its extraction
+``gdg_limit``; 12 added ``data_relations``, ``lucille.scan.relations``). Each file keeps its extraction
 before resolution (``extract_json``) and the fingerprint of the files that
 extraction read (``context``), which an incremental scan reuses. Rows a
 whole-scan pass derives are marked ``derived``. Inverse connections are never
@@ -60,12 +60,12 @@ from lucille.core.db import (
     set_schema_version,
 )
 from lucille.scan import db as scan_db
-from lucille.scan import flows, metrics, results
+from lucille.scan import flows, metrics, relations, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 #: Lucille-owned views dropped/swapped during atomic PostgreSQL replacement.
 _LUCILLE_VIEWS: tuple[str, ...] = (
@@ -77,6 +77,7 @@ _LUCILLE_VIEWS: tuple[str, ...] = (
 #: Lucille-owned tables dropped/swapped during atomic PostgreSQL replacement.
 _LUCILLE_TABLES: tuple[str, ...] = (
     SCHEMA_META_TABLE,
+    "data_relations",
     "scans",
     "files",
     "connections",
@@ -291,7 +292,10 @@ def load_previous(
 ) -> tuple[dict[str, StoredFile], list[tuple[Any, ...]], str | None]:
     """The files and scan history of the database at *db_path*, and why it
     cannot be used (None when it can): missing, another schema version, or
-    unreadable."""
+    unreadable. A database of another schema version gives no files (they
+    are scanned again) but keeps its history, when its ``scans`` table can
+    be read: a lucille that changes the schema does not lose the earlier
+    scans."""
     pg = is_postgres_url(db_path)
     if not pg and not Path(db_path).is_file():
         return {}, [], "no database"
@@ -302,7 +306,8 @@ def load_previous(
                 return {}, [], "no database"
             version = get_schema_version(con)
             if version != SCHEMA_VERSION:
-                return {}, [], f"schema version {version}, not {SCHEMA_VERSION}"
+                reason = f"schema version {version}, not {SCHEMA_VERSION}"
+                return {}, _history(con), reason
             files = {
                 row[0]: StoredFile(*row)
                 for row in con.execute(
@@ -320,6 +325,19 @@ def load_previous(
     except DB_ERRORS as exc:
         return {}, [], f"unreadable: {exc}"
     return files, history, None
+
+
+def _history(con: DbConnection) -> list[tuple[Any, ...]]:
+    """The ``scans`` rows of a database of another schema version, ``[]``
+    when they cannot be read as this one stores them."""
+    try:
+        return con.execute(
+            "SELECT repo_root, mode, started_at, finished_at, lucille_version,"
+            " detail_json FROM scans ORDER BY id"
+        ).fetchall()
+    except DB_ERRORS:
+        logger.debug("scan history of another schema version not read", exc_info=True)
+        return []
 
 
 def load_copy_members(db_path: Path | str, tag: str = "") -> dict[str, list[str]]:
@@ -364,7 +382,8 @@ def write_database(
     the number stored by kind (``lucille.scan.flows``), ``error``, why none
     could be (None when they were), and the same for the metrics
     (``lucille.scan.metrics``): ``metrics``, the rows stored per table, and
-    ``metrics_error``."""
+    ``metrics_error``, and the dataflow relations (``lucille.scan.relations``):
+    ``data_relations``, the rows stored, and ``relations_error``."""
     tagged = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
     if is_postgres_url(db_path):
         return _write_postgres(str(db_path), run, files, history or [], tagged)
@@ -390,6 +409,8 @@ def _write_sqlite(
         try:
             counts = _fill(con, run, files, history, copy_members)
             results.carry(con, db_path)
+            _add_relations(con, counts)
+            con.commit()
         finally:
             con.close()
         os.replace(tmp, db_path)
@@ -486,6 +507,7 @@ def _write_postgres(
             counts = _fill(con, run, files, history, copy_members, commit=False)
             if has_table(con, "files", schema=target_schema):
                 results.carry_postgres(con, target_schema)
+            _add_relations(con, counts)
             _swap_staging_to_target(con, stage_schema, target_schema)
         else:
             prefix = f"_lu_prev_{uuid.uuid4().hex[:8]}_"
@@ -494,6 +516,7 @@ def _write_postgres(
             counts = _fill(con, run, files, history, copy_members, commit=False)
             if had_prev:
                 results.carry_postgres(con, "pg_temp", table_prefix=prefix)
+            _add_relations(con, counts)
         con.commit()
     except BaseException:
         try:
@@ -504,6 +527,14 @@ def _write_postgres(
     finally:
         con.close()
     return counts
+
+
+def _add_relations(con: DbConnection, counts: dict[str, Any]) -> None:
+    """Derive ``data_relations`` after the carried field flows, which
+    corroborate edges, and add their outcome to *counts*."""
+    rel_count, rel_error = relations.write_relations(con)
+    counts["data_relations"] = rel_count
+    counts["relations_error"] = rel_error
 
 
 def _fill(

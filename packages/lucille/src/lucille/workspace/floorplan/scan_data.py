@@ -20,8 +20,8 @@ from lucille.scan import api as scan_api
 #: ``lucille.scan.metrics`` (``program_overview``, ``risk``), read when present;
 #: 10 added ``lint_findings`` and ``unused_code`` (``lucille.scan.findings``);
 #: 11 added ``dataset_touches.generation`` and ``dataset_metrics.gdg`` /
-#: ``gdg_limit``.
-SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+#: ``gdg_limit``; 12 added ``data_relations`` (``lucille.scan.relations``).
+SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
 
 
 class ScanDataError(Exception):
@@ -42,6 +42,9 @@ class ScanFile:
     sha256: str = ""
     #: What the member defines, by kind (``ims_segment``, ``table``, ...).
     defines: dict[str, list[str]] = field(default_factory=dict)
+    #: How a program is started (``cics``, ``ims``, ``mq``; ``traits_json``,
+    #: ``{}`` when the scan has no such column).
+    traits: dict[str, Any] = field(default_factory=dict)
 
 
 def _defines(raw: str | None) -> dict[str, list[str]]:
@@ -73,6 +76,8 @@ class ScanLink:
     #: What the source names (``transaction`` for a CICS transaction defined
     #: in a CSD member or in a job's in-stream DFHCSDUP input, ...).
     source_kind: str = ""
+    #: Whether the row was derived by a whole-scan pass (e.g. COBOL-to-dataset).
+    derived: bool = False
 
 
 def access_type(link: ScanLink) -> str:
@@ -173,6 +178,24 @@ class EntryPoint:
     detail: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class ScanDataRelation:
+    """One row of ``data_relations`` (scan schema 12)."""
+
+    source_name: str
+    source_kind: str
+    target_name: str
+    target_kind: str
+    program: str = ""
+    program_file_id: int | None = None
+    job: str = ""
+    job_file_id: int | None = None
+    step: str = ""
+    via: str = ""
+    confidence: float = 0.8
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
 @dataclass
 class ScanData:
     """The files and connections of one scan."""
@@ -204,6 +227,8 @@ class ScanData:
     #: What nothing uses (schema 10; empty before): ``(file id, kind, name,
     #: line, reason)`` per ``unused_code`` row.
     unused: list[tuple[int, str, str, int | None, str]] = field(default_factory=list)
+    #: Derived dataflow relations (schema 12; empty before).
+    data_relations: list[ScanDataRelation] = field(default_factory=list)
 
 
 def _detail(text: str) -> dict[str, Any]:
@@ -242,6 +267,9 @@ def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
     ).fetchone()
     columns = set(scan_api.table_columns(con, "files"))
     defines_col = "defines_json" if "defines_json" in columns else "NULL"
+    traits_col = "traits_json" if "traits_json" in columns else "NULL"
+    conn_cols = {row[1] for row in con.execute("PRAGMA table_info(connections)")}
+    derived_col = "derived" if "derived" in conn_cols else "0"
     files = [
         ScanFile(
             row[0],
@@ -253,10 +281,11 @@ def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
             row[6] or "",
             row[7] or "",
             _defines(row[8]),
+            _detail(row[9]) if row[9] else {},
         )
         for row in con.execute(
             "SELECT id, path, language, kind, name, parse_status, error, sha256,"
-            f" {defines_col} FROM files ORDER BY path"
+            f" {defines_col}, {traits_col} FROM files ORDER BY path"
         )
     ]
     links = [
@@ -271,10 +300,11 @@ def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
             row[7],
             _detail(row[8]),
             row[9] or "",
+            bool(row[10]),
         )
         for row in con.execute(
             "SELECT source_file_id, source_name, type, target_name, target_kind,"
-            " target_file_id, resolution, line, detail_json, source_kind"
+            f" target_file_id, resolution, line, detail_json, source_kind, {derived_col}"
             " FROM connections"
             " ORDER BY id"
         )
@@ -284,6 +314,7 @@ def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
     rules = _rules(con) if version >= 4 else {}
     metrics = _metrics(con) if version >= 5 else {}
     lint, unused = _findings(con) if version >= 10 else (None, [])
+    rels = _data_relations(con) if version >= 12 else []
     return ScanData(
         repo_root,
         scanned_at,
@@ -295,7 +326,57 @@ def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
         metrics,
         lint,
         unused,
+        rels,
     )
+
+
+def _relations_failed(con: scan_api.DbConnection) -> bool:
+    """Whether the last scan recorded that it could not store its relations
+    (``relations_error`` in ``scans.detail_json``): the rows left are an
+    older scan's and may predate the field flows beside them."""
+    try:
+        row = con.execute(
+            "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        detail = json.loads(row[0]) if row and row[0] else {}
+    except scan_api.DB_ERRORS:
+        return False
+    except ValueError:
+        return False
+    return isinstance(detail, dict) and bool(detail.get("relations_error"))
+
+
+def _data_relations(con: scan_api.DbConnection) -> list[ScanDataRelation]:
+    """``data_relations`` rows (schema 12; ``[]`` when absent, or when the
+    last scan failed to store them, so lineage derives from the links)."""
+    # checked first: on PostgreSQL a failed SELECT ends the read snapshot
+    if _relations_failed(con) or not scan_api.has_table(con, "data_relations"):
+        return []
+    try:
+        rows = con.execute(
+            "SELECT source_name, source_kind, target_name, target_kind,"
+            " program, program_file_id, job, job_file_id, step, via,"
+            " confidence, detail_json FROM data_relations ORDER BY id"
+        ).fetchall()
+    except scan_api.DB_ERRORS:
+        return []
+    return [
+        ScanDataRelation(
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4] or "",
+            row[5],
+            row[6] or "",
+            row[7],
+            row[8] or "",
+            row[9] or "",
+            float(row[10]),
+            _detail(row[11]),
+        )
+        for row in rows
+    ]
 
 
 def _findings(

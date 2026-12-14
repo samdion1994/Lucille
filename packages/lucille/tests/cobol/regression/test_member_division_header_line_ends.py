@@ -34,3 +34,28 @@ def test_copy_skips_a_division_header_member(tmp_path: Path, end: str) -> None:
     resolver = PathResolver(CopybookSearchPath([str(first), str(second)]))
     found = resolver.resolve("XREC")
     assert Path(found).parent.name == "second"
+
+
+def _late_header(end: str, comments: int) -> bytes:
+    return (end.join(["      *"] * comments + [LINES[1]]) + end).encode()
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_crlf_ends_see_as_far_as_lf_ends(end: str) -> None:
+    # 470 comment lines: 3,760 characters once line ends are one each, but
+    # 4,230 bytes with CRLF (past a 4 KiB raw read)
+    assert head_starts_program(_late_header(end, 470))
+    # the window stays 4,096 characters, whatever the line ends
+    assert not head_starts_program(_late_header(end, 520))
+
+
+def test_copy_skips_a_crlf_member_whose_header_is_past_4_kib_bytes(
+    tmp_path: Path,
+) -> None:
+    early, later = tmp_path / "EARLY", tmp_path / "LATER"
+    early.mkdir()
+    later.mkdir()
+    (early / "XREC.cbl").write_bytes(_late_header("\r\n", 470))
+    (later / "XREC.cpy").write_text("       01 X-REC PIC X.\n")
+    resolver = PathResolver(CopybookSearchPath([str(early), str(later)]))
+    assert Path(resolver.resolve("XREC")).parent.name == "LATER"

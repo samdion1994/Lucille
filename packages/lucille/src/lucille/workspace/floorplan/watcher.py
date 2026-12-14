@@ -28,18 +28,11 @@ from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
-#: Directory names skipped when watching a repository.
-IGNORED_DIRS: frozenset[str] = frozenset(
-    {
-        "__pycache__",
-        "node_modules",
-        "venv",
-        "env",
-        "dist",
-        "build",
-        "target",
-    }
-)
+#: Directory names skipped when watching a repository. Source discovery
+#: (``lucille.core.discovery``) skips only hidden directories, so a folder
+#: named ``build`` or ``dist`` may hold scanned sources and is watched;
+#: ``__pycache__`` holds only ``.pyc`` files, which no scan reads.
+IGNORED_DIRS: frozenset[str] = frozenset({"__pycache__"})
 _IGNORED_NAMES: frozenset[str] = frozenset({".DS_Store", "Thumbs.db", "4913"})
 _IGNORED_SUFFIXES: tuple[str, ...] = ("~", ".swp", ".swo", ".swx", ".tmp", ".bak")
 
@@ -367,21 +360,24 @@ class InotifyBackend:
         return True
 
     def _add_tree(self, top: Path) -> list[str]:
+        """Watch *top* and the directories below it. Each directory is
+        watched before it is listed, so a file created in it meanwhile is
+        either listed or reported by its watch, never lost between the two."""
         discovered: list[str] = []
-        for current, dirs, files in os.walk(top):
-            base = Path(current)
+        pending = [top]
+        while pending:
+            base = pending.pop()
             if base != self._root and _is_under(base, self._exclude_roots):
-                dirs[:] = []
                 continue
             if not self._add_watch(base):
                 # gone, or a link: list nothing it may point to
-                dirs[:] = []
                 continue
-            dirs[:] = [
-                d
-                for d in dirs
+            subdirs, files = _list_dir(base)
+            pending.extend(
+                base / d
+                for d in subdirs
                 if not should_ignore_dir(d, base / d, self._exclude_roots)
-            ]
+            )
             if top != self._root:
                 for fname in files:
                     rel = self._rel_if_watched(base / fname)
@@ -459,8 +455,12 @@ class InotifyBackend:
                 watch_fds.append(self._wake_r)
             try:
                 readable, _, _ = select.select(watch_fds, [], [], 1.0)
-            except (OSError, ValueError):
-                return
+            except (OSError, ValueError) as exc:
+                if stop_event.is_set() or self._fd is None:
+                    return  # closed by stop(): an orderly end
+                # a failed wait (EBADF, a descriptor past FD_SETSIZE):
+                # the watcher falls back to polling and rescans
+                raise OSError(f"inotify wait failed: {exc}") from exc
             if self._fd not in readable:
                 continue
             buf = self._drain_fd()
@@ -659,8 +659,12 @@ class WindowsBackend:
                 if res == WAIT_TIMEOUT:
                     # the read stays pending, with its buffer, across timeouts
                     continue
+                if res == WAIT_OBJECT_0:
+                    return  # the stop event: an orderly end
                 if res != WAIT_OBJECT_0 + 1:
-                    return
+                    # WAIT_FAILED, an abandoned handle: the watcher falls
+                    # back to polling and rescans
+                    raise OSError(f"ReadDirectoryChangesW wait returned {res:#x}")
                 pending = False
                 count = self._completed(ov)
                 if count <= 0:
@@ -689,11 +693,36 @@ class WindowsBackend:
                 self._k32.CloseHandle(handle)
 
 
+#: A polled file's signature: modification time, size, inode and change
+#: time, so a same-size replacement that keeps the modification time (a
+#: copy with ``-p``, a rename over the file) still counts as a change.
+FileSignature = tuple[int, int, int, int]
+
+
+def _list_dir(directory: Path) -> tuple[list[str], list[str]]:
+    """The subdirectory and file names in *directory* (``[]`` when it cannot
+    be listed). A link to a directory counts as a directory, as in
+    ``os.walk``; the watch refuses to follow it."""
+    subdirs: list[str] = []
+    files: list[str] = []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                try:
+                    is_dir = entry.is_dir()
+                except OSError:
+                    is_dir = False
+                (subdirs if is_dir else files).append(entry.name)
+    except OSError:
+        logger.debug("cannot list %s", directory, exc_info=True)
+    return subdirs, files
+
+
 def scan_tree_state(
     root: Path, exclude_roots: tuple[Path, ...]
-) -> dict[str, tuple[int, int]]:
-    """Snapshot ``{rel_posix: (mtime_ns, size)}`` of all watched files under *root*."""
-    state: dict[str, tuple[int, int]] = {}
+) -> dict[str, FileSignature]:
+    """Snapshot ``{rel_posix: FileSignature}`` of all watched files under *root*."""
+    state: dict[str, FileSignature] = {}
     resolved = root.resolve()
     for current, dirs, files in os.walk(resolved):
         base = Path(current)
@@ -712,12 +741,12 @@ def scan_tree_state(
             except OSError:
                 continue
             rel = full.relative_to(resolved).as_posix()
-            state[rel] = (st.st_mtime_ns, st.st_size)
+            state[rel] = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     return state
 
 
 def diff_tree_state(
-    before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]]
+    before: dict[str, FileSignature], after: dict[str, FileSignature]
 ) -> list[str]:
     """Return sorted relative paths added, modified, or deleted between snapshots."""
     changed = [p for p, sig in after.items() if before.get(p) != sig]
@@ -858,21 +887,29 @@ class RepoWatcher:
                 self._exclude_rels,
                 self._poll_interval,
             )
+            debouncer: _Debouncer | None = None
+            try:
+                debouncer = _Debouncer(
+                    self._on_change, debounce=self._debounce, max_wait=self._max_wait
+                )
+                thread = threading.Thread(
+                    target=self._run_loop,
+                    args=(backend, debouncer, self._stop_event),
+                    name=f"lucille-watch-{backend.name}",
+                    daemon=True,
+                )
+                thread.start()
+            except BaseException:
+                # nothing half started stays behind: a later start() retries
+                backend.close()
+                if debouncer is not None:
+                    debouncer.stop()
+                raise
             self._backend = backend
             self._active_name = backend.name
             self._error = note
-            debouncer = _Debouncer(
-                self._on_change, debounce=self._debounce, max_wait=self._max_wait
-            )
             self._debouncer = debouncer
-            thread = threading.Thread(
-                target=self._run_loop,
-                args=(backend, debouncer, self._stop_event),
-                name=f"lucille-watch-{backend.name}",
-                daemon=True,
-            )
             self._thread = thread
-            thread.start()
 
     def _run_loop(
         self,

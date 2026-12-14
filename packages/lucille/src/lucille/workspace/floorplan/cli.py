@@ -142,6 +142,8 @@ def _query_verb(verbs: Any) -> None:
             "copies, calls, runs or starts it, the data it changes and who "
             "reads that next); crud ID (the CRUD matrix's row for a member or "
             "column for a store, with lines); "
+            "lineage STORE (upstream predecessors, downstream successors, and "
+            "mediating programs and jobs for a dataset, VSAM, DB2 table or IMS segment); "
             "facts NAME... (what the scan database says about a program, job, "
             "transaction, file, dataset or table: who writes, reads, uses, "
             "calls, copies or runs it and what it does, with member and line). "
@@ -152,7 +154,16 @@ def _query_verb(verbs: Any) -> None:
     query.add_argument("map", help="the map folder (holding graph.json) or graph.json")
     query.add_argument(
         "command",
-        choices=("overview", "find", "show", "path", "impact", "crud", "facts"),
+        choices=(
+            "overview",
+            "find",
+            "show",
+            "path",
+            "impact",
+            "crud",
+            "lineage",
+            "facts",
+        ),
     )
     query.add_argument("args", nargs="*", help="words, an id, or two ids")
     query.add_argument(
@@ -421,8 +432,12 @@ def _build(args: argparse.Namespace, prog: str) -> str:
             f"({', '.join(stale[:5])}{more}); lu floorplan describe lists them "
             "for review"
         )
-    page = _write(out, graph)
-    saved.save_snapshot(out, now)
+    from lucille.workspace.floorplan.refresh import map_lock
+
+    # the page, graph and snapshot as one step against a serve refresh
+    with map_lock(out):
+        page = _write(out, graph)
+        saved.save_snapshot(out, now)
     return _report(graph, page, warnings)
 
 

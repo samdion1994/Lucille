@@ -228,6 +228,14 @@ before mutating:
 lu mock run PROGRAM.cbl --cut PROGRAM.cut --coverage --branch-coverage branch.json
 ```
 
+Where `--coverage` fails (no gcov, or a GnuCOBOL 3.1 tree) the run stops
+before the branch report is written; branch coverage needs no gcov
+(`-ftraceall` and the trace), so there run it alone:
+
+```bash
+lu mock run PROGRAM.cbl --cut PROGRAM.cut --branch-coverage branch.json
+```
+
 Read the uncovered lines, unentered paragraphs, and untaken `IF`/`EVALUATE`
 arms (including implicit `no WHEN matched` arms on an `EVALUATE` without
 `WHEN OTHER`). Add focused cases for every reachable gap, and leave

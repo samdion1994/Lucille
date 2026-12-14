@@ -21,6 +21,16 @@ BINDER_PROGRAMS = frozenset({"IEWL", "HEWL", "IEWBLINK", "HEWLH096", "IEWLF440"}
 COMPILER_PROGRAMS = frozenset(
     {"IGYCRCTL", "IKFCBL00", "IEL1CL", "IBMZPLI", "ASMA90", "IEV90", "CCNDRVR"}
 )
+#: DB2's precompilers write the DBRM member to DBRMLIB and the modified
+#: source to SYSCIN, whatever their DISP (DBRMLIB is coded SHR as a rule).
+PRECOMPILER_PROGRAMS = frozenset({"DSNHPC", "DSNHPSM"})
+#: The DDs these programs always write.
+_FIXED_OUTPUTS: dict[str, frozenset[str]] = {
+    **{p: frozenset({"SYSUT2"}) for p in COPY_PROGRAMS},
+    **{p: frozenset({"SYSLMOD"}) for p in BINDER_PROGRAMS},
+    **{p: frozenset({"SYSLIN", "SYSPUNCH"}) for p in COMPILER_PROGRAMS},
+    **{p: frozenset({"DBRMLIB", "SYSCIN"}) for p in PRECOMPILER_PROGRAMS},
+}
 
 #: IEBCOPY ``COPY OUTDD=dd`` (``O=dd``), ``COPYMOD`` too.
 _IEBCOPY_OUT = re.compile(r"\b(?:OUTDD|O)\s*=\s*\(?\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
@@ -82,7 +92,8 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     FNAMES=`` DDs, IEBGENER's and IEBUPDTE's ``SYSUT2``, IEBCOPY's
     ``OUTDD=`` (``SYSUT2`` with no control statements), a DB2 ``UNLOAD``'s
     ``SYSREC`` / ``PUNCHDDN``, ICETOOL's and SYNCTOOL's ``TO()``, ADRDSSU's
-    ``OUTDDNAME()``, the binder's SYSLMOD, a compiler's SYSLIN / SYSPUNCH,
+    ``OUTDDNAME()``, the binder's SYSLMOD, a compiler's SYSLIN / SYSPUNCH, DB2's
+    precompiler's DBRMLIB / SYSCIN,
     the DD an IDCAMS ``REPRO OUTFILE(dd)`` names. Empty for a program that is none of these."""
     from .program_profiles.command_uses import command_dataset_uses
     from .program_profiles.idcams import idcams_command_uses
@@ -94,12 +105,9 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     if program in SORT_PROGRAMS:
         outputs = sort_output_ddnames(step)
         return {n: program for n in names if n and n in outputs}
-    if program in COPY_PROGRAMS:
-        return {n: program for n in names if n == "SYSUT2"}
-    if program in BINDER_PROGRAMS:
-        return {n: program for n in names if n == "SYSLMOD"}
-    if program in COMPILER_PROGRAMS:
-        return {n: program for n in names if n in ("SYSLIN", "SYSPUNCH")}
+    fixed = _FIXED_OUTPUTS.get(program)
+    if fixed is not None:
+        return {n: program for n in names if n in fixed}
     if program == "IEBCOPY":
         outputs = _named_dds(step, "SYSIN", (_IEBCOPY_OUT,))
         if not outputs and _sysin_known(step) and not _has_statements(step, "SYSIN"):
@@ -248,12 +256,97 @@ def _tool_using_outputs(step: Any) -> set[str]:
     tool = _blank_literals_and_comments(_concatenated_inline_data(step, "TOOLIN") or "")
     found: set[str] = set()
     for prefix in {m.group(1).upper() for m in _TOOL_USING.finditer(tool)}:
-        text = _outfil_operands(_concatenated_inline_data(step, f"{prefix}CNTL") or "")
-        for match in _OUTFIL_FNAMES.finditer(text):
-            found.update(n.upper() for n in _DDNAME.findall(match.group(1)))
-        for match in _OUTFIL_FILES.finditer(text):
-            found.update(
-                f"SORTOF{n.upper()}"
-                for n in re.findall(r"[A-Z0-9@#$]{1,2}", match.group(1), re.I)
-            )
+        found |= _using_outputs(step, prefix)
     return found
+
+
+def _using_outputs(step: Any, prefix: str) -> set[str]:
+    """The DDs the ``OUTFIL`` statements of DD ``<prefix>CNTL`` write."""
+    from .program_profiles.base import _concatenated_inline_data
+
+    text = _outfil_operands(_concatenated_inline_data(step, f"{prefix}CNTL") or "")
+    found: set[str] = set()
+    for match in _OUTFIL_FNAMES.finditer(text):
+        found.update(n.upper() for n in _DDNAME.findall(match.group(1)))
+    for match in _OUTFIL_FILES.finditer(text):
+        found.update(
+            f"SORTOF{n.upper()}"
+            for n in re.findall(r"[A-Z0-9@#$]{1,2}", match.group(1), re.I)
+        )
+    return found
+
+
+#: ICETOOL / SYNCTOOL ``FROM(dd[,dd...])``: the operator's input DDs.
+_TOOL_FROM = re.compile(r"\bFROM\s*\(([^)]*)\)", re.I)
+
+
+#: A continuation hyphen: a blank (or a closing parenthesis) before it and
+#: a blank or the end after it; what follows it on the line is a remark.
+_TOOL_CONTINUED = re.compile(r"(?:^|(?<=[\s)]))-(?=\s|$)")
+
+
+def _tool_statements(text: str) -> list[str]:
+    """ICETOOL operator statements of *text*, a line whose operands end in
+    ``-`` continued on the next (a remark after the hyphen is dropped)."""
+    statements: list[str] = []
+    current = ""
+    for line in text.splitlines():
+        body = line.rstrip()
+        hyphen = _TOOL_CONTINUED.search(body)
+        if hyphen is not None:
+            current += " " + body[: hyphen.start()]
+            continue
+        current += " " + body
+        if current.strip():
+            statements.append(current)
+        current = ""
+    if current.strip():
+        statements.append(current)
+    return statements
+
+
+def _statement_outputs(step: Any, statement: str) -> set[str]:
+    outputs: set[str] = set()
+    for pattern in (_TOOL_TO, _TOOL_OTHER_OUT):
+        for match in pattern.finditer(statement):
+            outputs.update(n.upper() for n in _DDNAME.findall(match.group(1)))
+    for match in _TOOL_USING.finditer(statement):
+        outputs |= _using_outputs(step, match.group(1).upper())
+    return outputs
+
+
+def utility_output_sources(step: Any) -> dict[str, list[str]]:
+    """Output DD -> the input DDs that feed it, for the utilities whose
+    operators pair them: each ICETOOL / SYNCTOOL operator copies its
+    ``FROM(dd)`` into its ``TO(dd)``, ``LIST``, ``DISCARD``, ``WRITE`` and
+    ``USING`` ``OUTFIL`` DDs, not into another operator's. A DD an operator
+    with no ``FROM`` also writes is left out (its sources are unknown), as
+    is every DD of another utility: those take all of the step's inputs.
+    Operators run in order: one reading a DD an earlier operator wrote is
+    fed by that operator's inputs as well."""
+    from .program_profiles.base import _concatenated_inline_data
+
+    program = (getattr(step, "program", None) or "").strip().upper()
+    if program not in TOOL_PROGRAMS:
+        return {}
+    text = _blank_literals_and_comments(_concatenated_inline_data(step, "TOOLIN") or "")
+    sources: dict[str, set[str]] = {}
+    unknown: set[str] = set()
+    for statement in _tool_statements(text):
+        froms = {
+            n.upper()
+            for match in _TOOL_FROM.finditer(statement)
+            for n in _DDNAME.findall(match.group(1))
+        }
+        # an operator reading what an earlier one wrote in this step reads
+        # that one's inputs too (COPY FROM(A) TO(T), then FROM(T) TO(B))
+        fed = set(froms)
+        for dd in froms:
+            fed |= sources.get(dd, set())
+        blind = not froms or bool(froms & unknown)
+        for out in _statement_outputs(step, statement):
+            if blind:
+                unknown.add(out)
+            else:
+                sources.setdefault(out, set()).update(fed)
+    return {out: sorted(dds) for out, dds in sources.items() if out not in unknown}

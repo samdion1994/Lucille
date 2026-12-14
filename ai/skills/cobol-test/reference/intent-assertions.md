@@ -23,9 +23,9 @@ TESTCASE "2000-CALC-DISCOUNT gives 5% over 1000.00"
 ```
 
 - A label directly above an assertion covers every EXPECT/VERIFY after it
-  until the first blank line, the next label, the next TESTCASE, or any
-  other directive. Plain comment lines in between (like the arithmetic
-  above) do not end it.
+  until the first blank line, the next label line, the next TESTCASE, or
+  any other directive. Plain comment lines in between (like the arithmetic
+  above) and inline labels on assertion lines do not end it.
 - An **inline** trailing label on the assertion line itself (`EXPECT
   WS-NET-AMOUNT TO BE 1140.00 *> INTENT: BR-004 ...`) labels that single
   assertion and takes precedence over a label above it or at the top of

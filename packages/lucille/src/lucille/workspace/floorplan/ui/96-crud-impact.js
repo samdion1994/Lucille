@@ -1,7 +1,8 @@
 // lucille: the CRUD matrix and the impact of a change.
 //
 // graph.crud (crud.py) says which program or job creates, reads, updates or
-// deletes which dataset, DB2 table or IMS segment. This file:
+// deletes which dataset, DB2 table or IMS segment, plus per-step grouped
+// job/program/DISP/CRUD/risk details and dataset types. This file:
 //   - adds "Data it touches" (CRUD letters for programs, DISP for jobs) and "If this changes" (what a change
 //     reaches, with "Show on map") to a member's or store's panel on the map;
 //   - gives the Stitch shell two views, window.ZL_EXTRA_VIEWS.crud and .impact,
@@ -47,11 +48,19 @@
   }
   const changes = new Map(), writers = new Map(), readers = new Map();
   const rowsOf = new Map(), colsOf = new Map();
+  // the generations of one GDG are one data set for who writes and reads it
+  // next (impact.py's siblings)
+  const gdgGroups = new Map();
+  crud.stores.forEach((st, i) => { if (st.gdg_base) gdgGroups.set(st.gdg_base, [...(gdgGroups.get(st.gdg_base) || []), i]); });
+  const siblingsOf = (s) => (crud.stores[s].gdg_base ? gdgGroups.get(crud.stores[s].gdg_base) : [s]);
   for (const cell of crud.cells) {
     const [m, s, letters] = cell;
     const path = crud.members[m].ref.slice(2);
-    if (/[CUD]/.test(letters)) { push(changes, path, s); push(writers, s, path); }
-    if (letters.includes('R')) push(readers, s, path);
+    if (/[CUD]/.test(letters)) push(changes, path, s);
+    for (const t of siblingsOf(s)) {
+      if (/[CUD]/.test(letters)) push(writers, t, path);
+      if (letters.includes('R')) push(readers, t, path);
+    }
     if (!rowsOf.has(m)) rowsOf.set(m, []);
     rowsOf.get(m).push(cell);
     if (!colsOf.has(s)) colsOf.set(s, []);
@@ -295,27 +304,65 @@
   // ---------- styles ----------
   const style = document.createElement('style');
   style.textContent = `
-.zl-crud-l { display:inline-block; min-width:16px; text-align:center; font: 600 11px/16px var(--mono, monospace); border-radius:4px; margin-left:2px; color: var(--frappe-crust, #232634); }
+.zl-crud-l { display:inline-block; min-width:16px; text-align:center; font: 600 11px/16px var(--mono, monospace); border-radius:4px; color: var(--frappe-crust, #232634); }
 .zl-crud-C { background: var(--frappe-green, #a6d189); }
 .zl-crud-R { background: var(--frappe-blue, #8caaee); }
 .zl-crud-U { background: var(--frappe-yellow, #e5c890); }
 .zl-crud-D { background: var(--frappe-red, #e78284); }
-.zl-disp { display:inline-block; padding:0 4px; font: 600 11px/16px var(--mono, monospace); border-radius:4px; margin-left:2px; border:1px solid var(--frappe-overlay0, #737994); color: var(--frappe-text, #c6d0f5); background: var(--frappe-surface0, #414559); white-space:nowrap; }
+.zl-crud-sep { color: var(--frappe-subtext0, #a5adce); margin: 0 2px; font: 500 11px var(--mono, monospace); }
+.zl-disp { display:inline-block; padding:0 4px; font: 600 11px/16px var(--mono, monospace); border-radius:4px; border:1px solid var(--frappe-overlay0, #737994); color: var(--frappe-text, #c6d0f5); background: var(--frappe-surface0, #414559); white-space:nowrap; }
 .zl-disp-default { border-style:dashed; color: var(--frappe-subtext0, #a5adce); }
+.zl-disp-cmd { border-style:dotted; color: var(--frappe-lavender, #babbf1); background: rgba(186, 187, 241, 0.12); border-color: rgba(186, 187, 241, 0.45); }
 .zl-disp-more { display:inline-block; padding:0 4px; font: 600 11px/16px var(--mono, monospace); color: var(--frappe-subtext0, #a5adce); margin-left:2px; white-space:nowrap; }
 .zl-crud-btn { all: unset; cursor: pointer; }
 .zl-crud-btn:focus-visible { outline: 2px solid var(--frappe-blue, #8caaee); outline-offset: 2px; border-radius: 3px; }
 .zl-crud-chips { margin-left:auto; white-space:nowrap; }
-.zl-crud-wrap { overflow:auto; max-height: calc(100vh - 260px); border:1px solid var(--hair, #414559); border-radius:10px; }
+.zl-crud-chips .zl-crud-l, .zl-crud-chips .zl-disp { margin-left:2px; }
+.zl-crud-wrap { overflow:auto; max-height: calc(100vh - 280px); border:1px solid var(--hair, #414559); border-radius:10px; }
 .zl-crud-table { border-collapse:separate; border-spacing:0; font-size:12px; }
-.zl-crud-table th, .zl-crud-table td { border-bottom:1px solid var(--hair, #414559); border-right:1px solid var(--hair, #414559); padding:4px 6px; }
-.zl-crud-table thead th { position:sticky; top:0; background: var(--frappe-mantle, #292c3c); z-index:2; vertical-align:bottom; }
-.zl-crud-table thead th.zl-crud-col { writing-mode: vertical-rl; transform: rotate(180deg); white-space:nowrap; max-height:180px; font-weight:500; cursor:pointer; color: var(--frappe-subtext1, #b5bfe2); }
+.zl-crud-table th, .zl-crud-table td { border-bottom:1px solid var(--hair, #414559); border-right:1px solid var(--hair, #414559); padding:5px 8px; box-sizing:border-box; }
+.zl-crud-table thead { position:sticky; top:0; z-index:4; }
+.zl-crud-table thead th { background: var(--frappe-mantle, #292c3c); vertical-align:bottom; text-align:left; font-weight:600; color: var(--frappe-subtext1, #b5bfe2); }
+.zl-crud-table thead th.zl-crud-col { white-space:normal; word-break:break-word; overflow-wrap:anywhere; min-width:118px; max-width:200px; line-height:1.3; font: 600 11.5px/1.3 var(--mono, monospace); cursor:pointer; }
 .zl-crud-table thead th.zl-crud-col:hover { color: var(--frappe-text, #c6d0f5); }
-.zl-crud-table tbody th { position:sticky; left:0; background: var(--frappe-mantle, #292c3c); text-align:left; white-space:nowrap; font: 500 12px var(--mono, monospace); cursor:pointer; z-index:1; }
+.zl-crud-table thead th.zl-crud-group-col { text-align:center; background: var(--frappe-crust, #232634); color: var(--frappe-text, #c6d0f5); font: 600 12px var(--mono, monospace); border-bottom:1px solid var(--frappe-surface1, #51576d); white-space:nowrap; }
+.zl-crud-table thead th.zl-crud-step-col { min-width:110px; max-width:160px; font-weight:500; vertical-align:top; }
+.zl-crud-table thead th.zl-crud-type-hdr { font: 500 10.5px/1.2 var(--sans, sans-serif); padding:3px 8px; background: var(--frappe-crust, #232634); color: var(--frappe-subtext0, #a5adce); vertical-align:middle; }
+.zl-crud-table thead th.zl-crud-subhdr { font: 500 11px var(--sans, sans-serif); background: var(--frappe-crust, #232634); color: var(--frappe-subtext0, #a5adce); padding:3px 8px; }
+.zl-crud-table thead th.zl-crud-corner { z-index:6; background: var(--frappe-mantle, #292c3c); color: var(--frappe-text, #c6d0f5); }
+.zl-crud-table tbody th { background: var(--frappe-mantle, #292c3c); text-align:left; font: 500 12px var(--mono, monospace); z-index:1; }
 .zl-crud-table tbody th:hover { color: var(--frappe-blue, #8caaee); }
-.zl-crud-table thead th.zl-crud-corner { left:0; z-index:3; text-align:left; }
-.zl-crud-table td { text-align:center; white-space:nowrap; min-width:22px; }
+.zl-crud-table tbody th.zl-crud-job-cell { vertical-align:top; background: var(--frappe-crust, #232634); font-weight:600; border-top:2px solid var(--frappe-surface1, #51576d); }
+.zl-crud-table tbody tr.zl-crud-group-start td, .zl-crud-table tbody tr.zl-crud-group-start th { border-top:2px solid var(--frappe-surface1, #51576d); }
+.zl-crud-table tbody th.zl-crud-step-cell { color: var(--frappe-subtext1, #b5bfe2); font-weight:500; }
+.zl-crud-table tbody th.zl-crud-prog-cell { color: var(--frappe-text, #c6d0f5); font-weight:500; }
+.zl-crud-table tbody th.zl-crud-ds-cell { white-space:normal; word-break:break-word; overflow-wrap:anywhere; font-weight:600; }
+.zl-crud-table tbody td.zl-crud-type-cell { background: var(--frappe-mantle, #292c3c); text-align:left; white-space:nowrap; z-index:1; }
+.zl-crud-pin-job, .zl-crud-pin-proc, .zl-crud-pin-step, .zl-crud-pin-prog, .zl-crud-pin-dd { position:sticky; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.zl-crud-pin-ds, .zl-crud-pin-type { position:sticky; overflow:hidden; }
+.zl-crud-table thead .zl-crud-pin-job, .zl-crud-table thead .zl-crud-pin-proc, .zl-crud-table thead .zl-crud-pin-step, .zl-crud-table thead .zl-crud-pin-prog, .zl-crud-table thead .zl-crud-pin-dd, .zl-crud-table thead .zl-crud-pin-ds, .zl-crud-table thead .zl-crud-pin-type { z-index:6; }
+.zl-crud-table thead th:not([class*="zl-crud-pin-"]) { position:relative; }
+.zl-col-grip { position:absolute; top:0; right:-3px; width:7px; height:100%; cursor:col-resize; z-index:7; }
+.zl-col-grip:hover { background: rgba(140, 170, 238, 0.35); }
+.zl-crud-table tbody th.zl-crud-dd-cell { color: var(--frappe-subtext0, #a5adce); font-weight:500; }
+.zl-crud-table td.zl-crud-cell { text-align:center; white-space:nowrap; min-width:44px; }
+.zl-crud-cell-inner { display:inline-flex; align-items:center; justify-content:center; gap:0; flex-wrap:nowrap; }
+.zl-crud-risk-red { background: rgba(231, 130, 132, 0.24) !important; box-shadow: inset 0 0 0 1px rgba(231, 130, 132, 0.72); }
+.zl-crud-risk-yellow { background: rgba(229, 200, 144, 0.22) !important; box-shadow: inset 0 0 0 1px rgba(229, 200, 144, 0.68); }
+.zl-crud-risk-dot { display:inline-block; width:10px; height:10px; border-radius:3px; vertical-align:middle; margin-right:4px; }
+.zl-crud-risk-dot-red { background: rgba(231, 130, 132, 0.45); border:1px solid #e78284; }
+.zl-crud-risk-dot-yellow { background: rgba(229, 200, 144, 0.45); border:1px solid #e5c890; }
+.zl-crud-type-pill { display:inline-block; padding:1px 6px; border-radius:4px; font: 600 10.5px/1.3 var(--sans, sans-serif); white-space:nowrap; border:1px solid transparent; }
+.zl-type-vsam { background: rgba(186, 187, 241, 0.16); color: var(--frappe-lavender, #babbf1); border-color: rgba(186, 187, 241, 0.35); }
+.zl-type-pdse { background: rgba(129, 200, 190, 0.16); color: var(--frappe-teal, #81c8be); border-color: rgba(129, 200, 190, 0.35); }
+.zl-type-pds { background: rgba(140, 170, 238, 0.16); color: var(--frappe-blue, #8caaee); border-color: rgba(140, 170, 238, 0.35); }
+.zl-type-seq { background: rgba(165, 173, 206, 0.14); color: var(--frappe-subtext1, #b5bfe2); border-color: rgba(165, 173, 206, 0.3); }
+.zl-type-db2 { background: rgba(166, 209, 137, 0.16); color: var(--frappe-green, #a6d189); border-color: rgba(166, 209, 137, 0.35); }
+.zl-type-ims { background: rgba(239, 159, 118, 0.16); color: var(--frappe-peach, #ef9f76); border-color: rgba(239, 159, 118, 0.35); }
+.zl-crud-step-tag { display:block; font: 500 10.5px var(--mono, monospace); color: var(--frappe-subtext0, #a5adce); }
+.zl-crud-prog-util { color: var(--frappe-subtext0, #a5adce); font-style:italic; }
+.zl-crud-kind-tag { font: 500 10px var(--sans, sans-serif); color: var(--frappe-subtext0, #a5adce); margin-left:4px; }
+.zl-crud-axis-group { display:inline-flex; align-items:center; gap:4px; padding:2px; border-radius:8px; background: var(--frappe-crust, #232634); border:1px solid var(--hair, #414559); }
 .zl-crud-legend { display:flex; gap:14px; align-items:center; font-size:12px; color: var(--frappe-subtext0, #a5adce); margin: 8px 0 12px; flex-wrap:wrap; }
 .zl-impact-groups { display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:16px; margin-top:16px; }
 .zl-impact-group { background: rgba(41, 44, 60, 0.72); border:1px solid var(--hair, #414559); border-radius:10px; padding:16px; }
@@ -331,9 +378,86 @@
   document.head.appendChild(style);
 
   // ---------- shell views ----------
-  const crudState = { query: '', kind: 'all', rows: 'all' };
+  const crudState = { query: '', kind: 'all', rows: 'all', axis: 'job', risk: 'all', procs: 'hide', widths: {} };
+
+  // the pinned columns of each orientation, in order, with their default
+  // widths; a dragged header's width replaces its default (crudState.widths)
+  const PINS = {
+    job: [['job', 130], ['proc', 90], ['step', 96], ['prog', 112], ['dd', 84]],
+    dataset: [['ds', 260], ['type', 124]],
+  };
+
+  function widthCss() {
+    const rules = [];
+    for (const pins of Object.values(PINS)) {
+      let left = 0;
+      for (const [key, dflt] of pins) {
+        const w = crudState.widths[key] || dflt;
+        rules.push(`.zl-crud-pin-${key} { left:${left}px; width:${w}px; min-width:${w}px; max-width:${w}px; }`);
+        left += w;
+      }
+    }
+    for (const [key, w] of Object.entries(crudState.widths)) {
+      if (key.startsWith('c:')) {
+        const sel = `.zl-crud-table th[data-col="${key.slice(2)}"]`;
+        rules.push(`${sel} { width:${w}px; min-width:${w}px; max-width:${w}px; }`);
+      }
+    }
+    return rules.join('\n');
+  }
+
+  function applyWidths() {
+    let el = document.getElementById ? document.getElementById('zl-crud-widths') : null;
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'zl-crud-widths';
+      document.head.appendChild(el);
+    }
+    el.textContent = widthCss();
+  }
+
+  const grip = (key) => `<span class="zl-col-grip" data-grip="${key}" title="Drag to resize"></span>`;
+
+  // drag a header's right edge: its column (pinned or not) takes the width
+  function startResize(ev, key, th) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const startX = ev.clientX;
+    const startW = th.getBoundingClientRect().width;
+    const move = (e) => {
+      crudState.widths[key] = Math.max(40, Math.round(startW + e.clientX - startX));
+      applyWidths();
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  }
   const impactState = { target: '' };
   const MAX_COLS = 80;
+
+  function storeTypeLabel(store) {
+    if (!store) return '';
+    if (store.dataset_type) return store.dataset_type;
+    if (store.kind === 'table') return 'DB2 Table';
+    if (store.kind === 'ims_segment') return 'IMS Segment';
+    return '';
+  }
+
+  function typeBadgeHtml(store) {
+    const label = storeTypeLabel(store);
+    if (!label) return '<span class="zl-cell-muted">—</span>';
+    let cls = 'zl-type-seq';
+    if (label === 'VSAM') cls = 'zl-type-vsam';
+    else if (label.startsWith('PDSE')) cls = 'zl-type-pdse';
+    else if (label.startsWith('PDS')) cls = 'zl-type-pds';
+    else if (label === 'DB2 Table') cls = 'zl-type-db2';
+    else if (label === 'IMS Segment') cls = 'zl-type-ims';
+    return `<span class="zl-crud-type-pill ${cls}">${h(label)}</span>`;
+  }
+
   // column headers: a dataset keeps its last three name parts, more where two
   // shown columns would otherwise read the same
   function headers(stores) {
@@ -353,43 +477,347 @@
     return new Map(stores.map((s, i) => [s, label(i)]));
   }
 
-  function filtered() {
-    const q = crudState.query.trim().toUpperCase();
-    const storeOk = (s) => crudState.kind === 'all' || crud.stores[s].kind === crudState.kind;
-    // the Jobs filter keeps PROCs too: both are JCL that runs the programs
-    const memberOk = (m) => crudState.rows === 'all' || crud.members[m].kind === crudState.rows
-      || (crudState.rows === 'job' && crud.members[m].kind === 'proc');
-    const cells = crud.cells.filter(([m, s]) => storeOk(s) && memberOk(m)
-      && (!q || crud.members[m].name.toUpperCase().includes(q) || crud.stores[s].name.toUpperCase().includes(q)));
-    const members = [...new Set(cells.map((c) => c[0]))].sort((a, b) => a - b);
-    const used = new Map();
-    for (const [, s] of cells) used.set(s, (used.get(s) || 0) + 1);
-    const stores = [...used.keys()].sort((a, b) => (used.get(b) - used.get(a)) || crud.stores[a].name.localeCompare(crud.stores[b].name));
-    return { cells, members, stores };
-  }
-
-  function csvCell(m, s, letters) {
-    if (['job', 'proc'].includes(crud.members[m]?.kind)) {
-      const uses = dispAt.get(m + ',' + s) || [];
-      if (uses.length) {
-        const seen = [];
-        for (const u of uses) {
-          const text = u[2] || u[3];
-          if (text && !seen.includes(text)) seen.push(text);
-        }
-        return seen.join('; ');
+  // A step's cells as one row per DD (in line order), then a row for what
+  // no DD names (tables, segments, control-card commands, literal datasets).
+  // A map from before per-DD entries keeps one row per step.
+  function ddRows(cells) {
+    const rows = new Map();
+    const other = new Map();
+    const row = (dd) => { if (!rows.has(dd)) rows.set(dd, new Map()); return rows.get(dd); };
+    const order = [];
+    for (const c of cells) for (const d of c.dds || []) order.push([d.line || 0, d.dd]);
+    order.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
+    for (const [, dd] of order) row(dd);
+    for (const c of cells) {
+      if (!Array.isArray(c.dds)) { other.set(c.store, c); continue; }
+      for (const d of c.dds) {
+        row(d.dd).set(c.store, {
+          store: c.store,
+          disp: d.disp || '',
+          disp_default: !!d.disp_default,
+          disps: [{ dd: d.dd, coded: d.coded || '', effective: d.effective || '', line: d.line, inherited: d.inherited }],
+          letters: d.letters || '',
+          risk: d.risk || '',
+          reasons: d.reasons || [],
+        });
+      }
+      const cmds = (c.disps || []).filter((x) => !x.dd);
+      if (!c.dds.length) other.set(c.store, c);
+      else if (cmds.length) {
+        other.set(c.store, { ...c, disp: '', disp_default: false, disps: cmds, letters: c.cmd_letters || '', risk: '', reasons: [] });
       }
     }
-    return letters;
+    const out = [...rows.entries()];
+    if (other.size || !out.length) out.push(['', other]);
+    return out;
+  }
+
+  // Build normalized step-grouped entries from crud.steps (or fallback from crud.cells / crud.disp
+  // for older graphs lacking crud.steps).
+  function allStepRows() {
+    const jobSteps = new Map();
+    if (Array.isArray(crud.steps) && crud.steps.length) {
+      crud.steps.forEach((st, i) => {
+        const m = st.member;
+        if (!jobSteps.has(m)) jobSteps.set(m, []);
+        const base = {
+          member: m,
+          stepKey: i,
+          job: st.job || '',
+          step: st.step || '',
+          proc: st.proc || '',
+          program: st.program || '',
+          program_ref: st.program_ref || '',
+        };
+        for (const [dd, cellMap] of ddRows(st.cells || [])) jobSteps.get(m).push({ ...base, dd, cells: cellMap });
+      });
+      // a deck of several jobs names the job beside each step
+      for (const rows of jobSteps.values()) {
+        const jobs = new Set(rows.map((r) => r.job));
+        if (jobs.size > 1) for (const r of rows) r.jobTag = r.job;
+      }
+    } else {
+      // Fallback for older graph.json without crud.steps
+      crud.members.forEach((mem, m) => {
+        if (!['job', 'proc'].includes(mem.kind)) return;
+        const byStep = new Map();
+        for (const [, s, letters, lines] of rowsOf.get(m) || []) {
+          const uses = dispAt.get(m + ',' + s) || [];
+          if (uses.length) {
+            for (const u of uses) {
+              const stepName = u[0] || '';
+              if (!byStep.has(stepName)) byStep.set(stepName, new Map());
+              const cellMap = byStep.get(stepName);
+              const existing = cellMap.get(s) || {
+                store: s, disp: '', disp_default: false, disps: [], letters: letters || '', risk: '', reasons: [],
+              };
+              const text = u[2] || u[3] || '';
+              if (!u[2] && u[3]) existing.disp_default = true;
+              if (text && !existing.disp.split(' / ').includes(text)) {
+                existing.disp = existing.disp ? `${existing.disp} / ${text}` : text;
+              }
+              existing.disps.push({ dd: u[1], coded: u[2], effective: u[3], line: u[4] });
+              cellMap.set(s, existing);
+            }
+          } else {
+            if (!byStep.has('')) byStep.set('', new Map());
+            byStep.get('').set(s, {
+              store: s, disp: '', disp_default: false, disps: [], letters: letters || '', risk: '', reasons: [], lines,
+            });
+          }
+        }
+        // crud.cells holds the job's letters, not each step's: where more
+        // than one step uses a store, which step did what is not known
+        const stepsOf = new Map();
+        for (const cellMap of byStep.values()) {
+          for (const s of cellMap.keys()) stepsOf.set(s, (stepsOf.get(s) || 0) + 1);
+        }
+        const list = [];
+        for (const [stepName, cellMap] of byStep) {
+          for (const [s, cell] of cellMap) {
+            if (stepsOf.get(s) > 1 && cell.letters) {
+              cellMap.set(s, { ...cell, job_letters: cell.letters, letters: '' });
+            }
+          }
+          list.push({ member: m, stepKey: `${m}:${stepName}`, job: '', step: stepName, proc: '', dd: '', program: '', program_ref: '', cells: cellMap });
+        }
+        if (list.length) jobSteps.set(m, list);
+      });
+    }
+
+    const progRows = new Map();
+    crud.members.forEach((mem, m) => {
+      if (mem.kind !== 'program') return;
+      const cellMap = new Map();
+      for (const [, s, letters, lines] of rowsOf.get(m) || []) {
+        cellMap.set(s, {
+          store: s, disp: '', disp_default: false, disps: [], letters: letters || '', risk: '', reasons: [], lines,
+        });
+      }
+      if (cellMap.size) {
+        progRows.set(m, [{
+          member: m, stepKey: `p${m}`, job: '', step: '', proc: '', dd: '', program: mem.name, program_ref: mem.ref, cells: cellMap,
+        }]);
+      }
+    });
+    return { jobSteps, progRows };
+  }
+
+  const STEP_DATA = allStepRows();
+
+  function riskMatches(risk) {
+    if (crudState.risk === 'all') return true;
+    if (crudState.risk === 'red') return risk === 'red';
+    return risk === 'red' || risk === 'yellow';
+  }
+
+  function filteredModel() {
+    const q = crudState.query.trim().toUpperCase();
+    const storeOk = (s) => crudState.kind === 'all' || crud.stores[s].kind === crudState.kind;
+    const includeJobs = crudState.rows === 'all' || crudState.rows === 'job';
+    const includeProgs = crudState.rows === 'all' || crudState.rows === 'program';
+
+    const groups = [];
+    const storeUsage = new Map();
+    let redCount = 0;
+    let yellowCount = 0;
+
+    // program_ref -> stores a kept job step row already shows for it
+    const shownUnderJobs = new Map();
+    const addGroup = (m, rawRows, covered) => {
+      const mem = crud.members[m];
+      const keptRows = [];
+      for (const r of rawRows) {
+        const rowMatch = !q
+          || mem.name.toUpperCase().includes(q)
+          || r.step.toUpperCase().includes(q)
+          || (r.job || '').toUpperCase().includes(q)
+          || (r.proc || '').toUpperCase().includes(q)
+          || (r.dd || '').toUpperCase().includes(q)
+          || r.program.toUpperCase().includes(q);
+        const keptCells = new Map();
+        for (const [s, cell] of r.cells) {
+          if (!storeOk(s)) continue;
+          if (covered && covered.has(s)) continue;
+          const st = crud.stores[s];
+          const typeTxt = storeTypeLabel(st).toUpperCase();
+          const storeMatch = !q || st.name.toUpperCase().includes(q) || typeTxt.includes(q);
+          if (!rowMatch && !storeMatch) continue;
+          if (cell.risk === 'red') redCount += 1;
+          else if (cell.risk === 'yellow') yellowCount += 1;
+          if (!riskMatches(cell.risk)) continue;
+          keptCells.set(s, cell);
+        }
+        if (keptCells.size) {
+          for (const s of keptCells.keys()) {
+            storeUsage.set(s, (storeUsage.get(s) || 0) + 1);
+            if (!covered && r.program_ref) push(shownUnderJobs, r.program_ref, s);
+          }
+          keptRows.push({ ...r, cells: keptCells });
+        }
+      }
+      if (keptRows.length) {
+        groups.push({ member: m, name: mem.name, kind: mem.kind, ref: mem.ref, rows: keptRows });
+      }
+    };
+
+    crud.members.forEach((mem, m) => {
+      // a PROC shows in the PROC column of the jobs that call it; on rows
+      // of its own only when asked
+      if (mem.kind === 'proc' && crudState.procs !== 'show') return;
+      if (['job', 'proc'].includes(mem.kind) && includeJobs && STEP_DATA.jobSteps.has(m)) {
+        addGroup(m, STEP_DATA.jobSteps.get(m), null);
+      }
+    });
+    // In "all" mode, a program's cell a kept job step row already shows is
+    // left out; one the filter hid under its job stays on the program's row.
+    crud.members.forEach((mem, m) => {
+      if (mem.kind === 'program' && includeProgs && STEP_DATA.progRows.has(m)) {
+        const covered = crudState.rows === 'all' ? (shownUnderJobs.get(mem.ref) || new Set()) : new Set();
+        addGroup(m, STEP_DATA.progRows.get(m), covered);
+      }
+    });
+    groups.sort((a, b) => a.member - b.member);
+
+    const stores = [...storeUsage.keys()].sort(
+      (a, b) => (storeUsage.get(b) - storeUsage.get(a)) || crud.stores[a].name.localeCompare(crud.stores[b].name)
+    );
+    return { groups, stores, redCount, yellowCount };
+  }
+
+  function cellPlainText(cell) {
+    if (!cell) return '';
+    const parts = [];
+    if (cell.disp) {
+      parts.push(cell.disp);
+    } else if ((cell.disps || []).length) {
+      const cmds = [...new Set(cell.disps.map((d) => d.coded).filter(Boolean))];
+      if (cmds.length) parts.push(cmds.join('; '));
+    }
+    if (cell.letters) parts.push([...cell.letters].join(', '));
+    return parts.join(', ');
+  }
+
+  // the step as the matrix shows it: JOB.STEP in a deck of several jobs
+  function stepLabel(row) {
+    return row.jobTag && row.step ? `${row.jobTag}.${row.step}` : row.step;
+  }
+
+  function procTagHtml(row) {
+    return row.proc ? `<span class="zl-crud-kind-tag" title="PROC ${SC.hk(row.proc)}">${h(row.proc)}</span>` : '';
+  }
+
+  function cellTooltip(group, row, store, cell) {
+    const typeTxt = storeTypeLabel(store);
+    const via = row.proc ? ` [PROC ${row.proc}]` : '';
+    const who = row.step
+      ? `${group.name}.${stepLabel(row)}${via}${row.program ? ` (${row.program})` : ''}`
+      : group.name;
+    const head = `${who} → ${store.name}${typeTxt ? ` [${typeTxt}]` : ''}`;
+    const lines = [head];
+    if ((cell.disps || []).length) {
+      const ddText = cell.disps.map((d) => {
+        const loc = d.dd ? `${d.dd}${d.line ? ` (line ${d.line})` : ''}` : (d.line ? `line ${d.line}` : '');
+        let val;
+        if (d.coded) val = d.effective && d.effective !== d.coded ? `${d.coded} (effective ${d.effective})` : d.coded;
+        else if (d.inherited) val = 'no DISP coded: taken from the PROC DD (not expanded)';
+        else val = `${d.effective} (no DISP coded: the JCL default)`;
+        return loc ? `${loc}: ${val}` : val;
+      }).join('; ');
+      lines.push(`DISP: ${ddText}`);
+    }
+    if (cell.letters) {
+      lines.push(`CRUD: ${[...cell.letters].map((x) => `${x} (${LETTERS[x]})`).join(', ')}`);
+    } else if (cell.job_letters) {
+      lines.push(`CRUD of the whole job (this map is older and does not say which step did what): ${[...cell.job_letters].join(', ')}`);
+    } else if (cell.lines && cell.lines.length) {
+      lines.push(`Lines: ${cell.lines.join(', ')}`);
+    }
+    for (const reason of cell.reasons || []) {
+      lines.push(`${cell.risk === 'red' ? '⛔' : '⚠'} ${reason}`);
+    }
+    return lines.join('\n');
+  }
+
+  function cellInnerHtml(cell) {
+    const pieces = [];
+    if (cell.disp) {
+      const cls = cell.disp_default ? 'zl-disp zl-disp-default' : 'zl-disp';
+      pieces.push(`<span class="${cls}">${h(cell.disp)}</span>`);
+    } else if ((cell.disps || []).length) {
+      const firstCmd = (cell.disps.find((d) => d.coded) || {}).coded || 'SYSIN';
+      const label = cell.letters ? 'SYSIN' : firstCmd.replace(/^IDCAMS\s+/, '');
+      pieces.push(`<span class="zl-disp zl-disp-cmd">${h(label)}</span>`);
+    }
+    for (const ch of cell.letters || '') {
+      pieces.push(`<span class="zl-crud-l zl-crud-${ch}">${ch}</span>`);
+    }
+    if (!pieces.length) return '';
+    return `<span class="zl-crud-cell-inner">${pieces.join('<span class="zl-crud-sep">,</span>')}</span>`;
+  }
+
+  function renderCellTd(group, row, storeIdx, cell) {
+    if (!cell) return '<td class="zl-crud-cell"></td>';
+    const store = crud.stores[storeIdx];
+    const riskCls = cell.risk === 'red' ? ' zl-crud-risk-red' : (cell.risk === 'yellow' ? ' zl-crud-risk-yellow' : '');
+    const title = cellTooltip(group, row, store, cell);
+    return `<td class="zl-crud-cell${riskCls}" title="${SC.hk(title)}">${cellInnerHtml(cell)}</td>`;
+  }
+
+  function progHtml(row) {
+    if (!row.program) return '<span class="zl-cell-muted">—</span>';
+    if (row.program_ref) {
+      return `<button type="button" class="zl-crud-btn" data-prog="${SC.hk(row.program_ref)}" title="${SC.hk(row.program_ref.slice(2))}: click for the impact of a change">${h(row.program)}</button>`;
+    }
+    return `<span class="zl-crud-prog-util" title="Utility / external program">${h(row.program)}</span>`;
   }
 
   function csv() {
-    const { cells, members, stores } = filtered();
-    const at = new Map(cells.map(([m, s, l]) => [m + ',' + s, csvCell(m, s, l)]));
+    const { groups, stores } = filteredModel();
     // quoted, and a label a spreadsheet would read as a formula kept as text
     const q = (x) => `"${String(x).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
-    const lines = [['member', 'kind', ...stores.map((s) => crud.stores[s].name)].map(q).join(',')];
-    for (const m of members) lines.push([crud.members[m].name, crud.members[m].kind, ...stores.map((s) => at.get(m + ',' + s) || '')].map(q).join(','));
+    const lines = [];
+    if (crudState.axis === 'dataset') {
+      const cols = [];
+      for (const g of groups) {
+        for (const r of g.rows) {
+          const colLabel = r.step
+            ? `${g.name} / ${stepLabel(r)}${r.proc ? ` [PROC ${r.proc}]` : ''} (${r.program || '?'})${r.dd ? ` ${r.dd}` : ''}`
+            : g.name;
+          cols.push({ label: colLabel, cells: r.cells });
+        }
+      }
+      lines.push(['store', 'kind', 'dataset_type', ...cols.map((c) => c.label)].map(q).join(','));
+      for (const s of stores) {
+        const st = crud.stores[s];
+        lines.push([st.name, st.kind, storeTypeLabel(st), ...cols.map((c) => {
+          const cell = c.cells.get(s);
+          const txt = cellPlainText(cell);
+          return cell?.risk ? `${txt} [${cell.risk.toUpperCase()}]` : txt;
+        })].map(q).join(','));
+      }
+    } else {
+      lines.push([
+        'job_or_member', 'kind', 'proc', 'step', 'program', 'dd',
+        ...stores.map((s) => {
+          const st = crud.stores[s];
+          const t = storeTypeLabel(st);
+          return t ? `${st.name} [${t}]` : st.name;
+        }),
+      ].map(q).join(','));
+      for (const g of groups) {
+        for (const r of g.rows) {
+          lines.push([
+            g.name, g.kind, r.proc || '', stepLabel(r), r.program, r.dd || '',
+            ...stores.map((s) => {
+              const cell = r.cells.get(s);
+              const txt = cellPlainText(cell);
+              return cell?.risk ? `${txt} [${cell.risk.toUpperCase()}]` : txt;
+            }),
+          ].map(q).join(','));
+        }
+      }
+    }
     const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -397,6 +825,100 @@
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+
+  // how many rows from each row on belong to the same step (its PROC, Step
+  // and Program cells span them)
+  function stepRuns(rows) {
+    const spans = rows.map(() => 0);
+    for (let i = 0; i < rows.length;) {
+      let j = i + 1;
+      while (j < rows.length && rows[j].stepKey === rows[i].stepKey) j += 1;
+      spans[i] = j - i;
+      i = j;
+    }
+    return spans;
+  }
+
+  function renderJobFocusedTable(groups, stores) {
+    const shown = stores.slice(0, MAX_COLS);
+    const visible = new Set(shown);
+    const heads = headers(shown);
+    const shownGroups = [];
+    let stepTotal = 0;
+    for (const g of groups) {
+      const rows = g.rows.filter((r) => [...r.cells.keys()].some((s) => visible.has(s)));
+      if (rows.length) {
+        shownGroups.push({ ...g, rows });
+        stepTotal += new Set(rows.map((r) => r.stepKey)).size;
+      }
+    }
+    const colHead = shown.map((s) => {
+      const st = crud.stores[s];
+      const t = storeTypeLabel(st);
+      const tip = `${st.name} (${t || st.kind}): click for the impact of a change`;
+      return `<th class="zl-crud-col" scope="col" data-col="${s}"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(tip)}">${h(heads.get(s))}</button>${grip(`c:${s}`)}</th>`;
+    }).join('');
+    const typeHead = shown.map((s) => `<th class="zl-crud-type-hdr">${typeBadgeHtml(crud.stores[s])}</th>`).join('');
+    const body = shownGroups.map((g) => {
+      const spans = stepRuns(g.rows);
+      return g.rows.map((r, idx) => {
+        const groupCls = idx === 0 ? ' class="zl-crud-group-start"' : '';
+        const kindTag = g.kind === 'proc' ? 'PROC' : (g.kind === 'job' ? 'job' : '');
+        const jobTd = idx === 0
+          ? `<th class="zl-crud-job-cell zl-crud-pin-job" rowspan="${g.rows.length}" scope="rowgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button></th>`
+          : '';
+        const span = spans[idx];
+        const rs = span > 1 ? ` rowspan="${span}"` : '';
+        const stepTds = span
+          ? `<th class="zl-crud-step-cell zl-crud-pin-proc"${rs} title="${SC.hk(r.proc ? `PROC ${r.proc}` : 'no PROC')}">${r.proc ? h(r.proc) : '<span class="zl-cell-muted">—</span>'}</th>`
+            + `<th class="zl-crud-step-cell zl-crud-pin-step" scope="row"${rs} title="${SC.hk(stepLabel(r) || '—')}">${h(stepLabel(r) || '—')}</th>`
+            + `<th class="zl-crud-prog-cell zl-crud-pin-prog"${rs}>${progHtml(r)}</th>`
+          : '';
+        const ddTd = `<th class="zl-crud-dd-cell zl-crud-pin-dd" title="${SC.hk(r.dd ? `DD ${r.dd}` : 'no DD: tables, segments, control cards')}">${r.dd ? h(r.dd) : '<span class="zl-cell-muted">—</span>'}</th>`;
+        const cells = shown.map((s) => renderCellTd(g, r, s, r.cells.get(s))).join('');
+        return `<tr${groupCls}>${jobTd}${stepTds}${ddTd}${cells}</tr>`;
+      }).join('');
+    }).join('');
+    const corner = (key, label) => `<th class="zl-crud-corner zl-crud-pin-${key}" scope="col">${label}${grip(key)}</th>`;
+    return {
+      empty: !shownGroups.length,
+      countText: `${shownGroups.length} ${shownGroups.length === 1 ? 'member' : 'members'} · ${stepTotal} ${stepTotal === 1 ? 'step' : 'steps'} · ${stores.length} stores${stores.length > MAX_COLS ? ` (first ${MAX_COLS} stores shown; filter to see the rest)` : ''}`,
+      html: `<table class="zl-crud-table"><thead><tr>${corner('job', 'Job / Member')}${corner('proc', 'PROC')}${corner('step', 'Step')}${corner('prog', 'Program')}${corner('dd', 'DD')}${colHead}</tr><tr><th class="zl-crud-subhdr zl-crud-pin-job" colspan="5" scope="row">Dataset type</th>${typeHead}</tr></thead><tbody>${body}</tbody></table>`,
+    };
+  }
+
+  function renderDatasetFocusedTable(groups, stores) {
+    const shownGroups = [];
+    const shownCols = [];
+    let totalCols = 0;
+    for (const g of groups) {
+      totalCols += g.rows.length;
+      if (shownCols.length >= MAX_COLS) continue;
+      const take = g.rows.slice(0, MAX_COLS - shownCols.length);
+      if (take.length) {
+        shownGroups.push({ ...g, rows: take });
+        for (const r of take) shownCols.push({ group: g, row: r });
+      }
+    }
+    const visibleStores = stores.filter((s) => shownCols.some((c) => c.row.cells.has(s)));
+    const groupHead = shownGroups.map((g) => {
+      const kindTag = g.kind === 'proc' ? 'PROC' : (g.kind === 'job' ? 'job' : '');
+      return `<th class="zl-crud-group-col" colspan="${g.rows.length}" scope="colgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button></th>`;
+    }).join('');
+    const stepHead = shownCols.map(({ row }, i) => `<th class="zl-crud-col zl-crud-step-col" scope="col" data-col="r${i}"><span class="zl-crud-step-tag">${h(stepLabel(row) || '—')}</span>${procTagHtml(row)}${progHtml(row)}${row.dd ? `<span class="zl-crud-step-tag">DD ${h(row.dd)}</span>` : ''}${grip(`c:r${i}`)}</th>`).join('');
+    const body = visibleStores.map((s) => {
+      const st = crud.stores[s];
+      const t = storeTypeLabel(st);
+      const tip = `${st.name} (${t || st.kind}): click for the impact of a change`;
+      const cells = shownCols.map(({ group, row }) => renderCellTd(group, row, s, row.cells.get(s))).join('');
+      return `<tr><th class="zl-crud-ds-cell zl-crud-pin-ds" scope="row"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(tip)}">${h(st.name)}</button></th><td class="zl-crud-type-cell zl-crud-pin-type">${typeBadgeHtml(st)}</td>${cells}</tr>`;
+    }).join('');
+    return {
+      empty: !visibleStores.length,
+      countText: `${visibleStores.length} stores · ${shownGroups.length} ${shownGroups.length === 1 ? 'member' : 'members'} · ${totalCols} ${totalCols === 1 ? 'step' : 'steps'}${totalCols > MAX_COLS ? ` (first ${MAX_COLS} steps shown; filter to see the rest)` : ''}`,
+      html: `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner zl-crud-pin-ds" rowspan="2" scope="col">Dataset / Store${grip('ds')}</th><th class="zl-crud-corner zl-crud-pin-type" rowspan="2" scope="col">Type${grip('type')}</th>${groupHead}</tr><tr>${stepHead}</tr></thead><tbody>${body}</tbody></table>`,
+    };
   }
 
   function renderCrud(main, api) {
@@ -408,48 +930,54 @@
         <header class="zl-page-hdr">
           <div>
             <h1>CRUD matrix</h1>
-            <p>Which program creates, reads, updates or deletes which dataset, table or IMS segment, and the DISP each job's DDs give a dataset</p>
+            <p>Which job step, program or utility creates, reads, updates or deletes which dataset, table or IMS segment, alongside JCL DISP and hazard checks</p>
           </div>
-          ${api.searchBoxHtml('zl-crud-search', 'Filter by program, job or store...', crudState.query)}
+          ${api.searchBoxHtml('zl-crud-search', 'Filter by job, step, program, dataset or type...', crudState.query)}
         </header>
         <div class="zl-filter-bar">
+          <div class="zl-crud-axis-group" role="group" aria-label="Matrix orientation">
+            ${pill('axis', 'job', 'Job-focused')}${pill('axis', 'dataset', 'Dataset-focused')}
+          </div>
+          <span style="width:10px"></span>
           ${pill('kind', 'all', `All stores (${kinds.all})`)}${pill('kind', 'dataset', `Datasets (${kinds.dataset})`)}${pill('kind', 'table', `DB2 tables (${kinds.table})`)}${pill('kind', 'ims_segment', `IMS segments (${kinds.ims_segment})`)}
-          <span style="width:16px"></span>
-          ${pill('rows', 'all', 'Programs and jobs')}${pill('rows', 'program', 'Programs')}${pill('rows', 'job', 'Jobs and PROCs')}
+          <span style="width:10px"></span>
+          ${pill('rows', 'all', 'Jobs and programs')}${pill('rows', 'job', 'Jobs and PROCs')}${pill('rows', 'program', 'Programs')}
+          <span style="width:10px"></span>
+          ${pill('risk', 'all', 'All cells')}${pill('risk', 'warn', 'Warnings')}${pill('risk', 'red', 'Dangers')}
+          <span style="width:10px"></span>
+          ${pill('procs', 'hide', 'PROCs in their jobs')}${pill('procs', 'show', 'PROCs on rows of their own too')}
           <button type="button" class="zl-action-btn" id="zl-crud-csv" style="margin-left:auto">Download CSV</button>
         </div>
-        <div class="zl-crud-legend">${Object.entries(LETTERS).map(([k, v]) => `<span>${letterChips(k)} ${v}</span>`).join('')}<span><span class="zl-disp">DISP</span> Jobs: the DISP their DDs code (hover for the steps)</span><span id="zl-crud-count"></span></div>
+        <div class="zl-crud-legend">${Object.entries(LETTERS).map(([k, v]) => `<span>${letterChips(k)} ${v}</span>`).join('')}<span><span class="zl-disp">DISP</span> Jobs: the DISP their DDs code (hover for the steps)</span><span><span class="zl-crud-risk-dot zl-crud-risk-dot-red"></span>Red: C/U/D with SHR (not VSAM or a library member), R on NEW, MOD on PDS member</span><span><span class="zl-crud-risk-dot zl-crud-risk-dot-yellow"></span>Yellow: C/U/D with SHR on VSAM (SHAREOPTIONS) or a library member, R-only with OLD/MOD, MOD on VSAM, NEW,CATLG w/o abend DELETE</span><span id="zl-crud-count"></span></div>
         <div class="zl-crud-wrap" id="zl-crud-wrap"></div>
         <div class="zl-empty" id="zl-crud-empty" hidden>Nothing matches the filter.</div>
       </div>`;
     const wrap = main.querySelector('#zl-crud-wrap');
     function draw() {
-      const { cells, stores } = filtered();
-      const shown = stores.slice(0, MAX_COLS);
-      const visible = new Set(shown);
-      const heads = headers(shown);
-      // a member whose stores are all past the shown columns gets no empty row
-      const members = [...new Set(cells.filter((c) => visible.has(c[1])).map((c) => c[0]))].sort((a, b) => a - b);
-      const at = new Map(cells.map(([m, s, l, lines]) => [m + ',' + s, [l, lines]]));
-      main.querySelector('#zl-crud-empty').hidden = members.length > 0;
-      wrap.hidden = !members.length;
-      main.querySelector('#zl-crud-count').textContent = `${members.length} ${members.length === 1 ? 'member' : 'members'} · ${stores.length} stores${stores.length > MAX_COLS ? ` (the ${MAX_COLS} most used shown; filter to see the rest)` : ''}`;
-      wrap.innerHTML = `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner">Member</th>${shown.map((s) => `<th class="zl-crud-col" scope="col"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(crud.stores[s].name)} (${SC.hk(crud.stores[s].kind)}): click for the impact of a change">${h(heads.get(s))}</button></th>`).join('')}</tr></thead>
-        <tbody>${members.map((m) => `<tr><th scope="row"><button type="button" class="zl-crud-btn" data-member="${m}" title="${SC.hk(crud.members[m].ref.slice(2))}: click for the impact of a change">${h(crud.members[m].name)}${['job', 'proc'].includes(crud.members[m].kind) ? ` <span class="zl-cell-muted" style="font-size:10px">${crud.members[m].kind === 'proc' ? 'PROC' : 'job'}</span>` : ''}</button></th>${shown.map((s) => {
-          const c = at.get(m + ',' + s);
-          if (!c) return '<td></td>';
-          const uses = crud.members[m].kind === 'job' ? (dispAt.get(m + ',' + s) || []) : [];
-          const detail = uses.length
-            ? dispSummary(uses)
-            : `${[...c[0]].map((x) => LETTERS[x]).join(', ')}${c[1].length ? ` (lines ${c[1].join(', ')})` : ''}`;
-          return `<td title="${SC.hk(`${crud.members[m].name} → ${crud.stores[s].name}: ${detail}`)}">${chipsFor(m, s, c[0], 2)}</td>`;
-        }).join('')}</tr>`).join('')}</tbody></table>`;
+      const { groups, stores, redCount, yellowCount } = filteredModel();
+      const rendered = crudState.axis === 'dataset'
+        ? renderDatasetFocusedTable(groups, stores)
+        : renderJobFocusedTable(groups, stores);
+      main.querySelector('#zl-crud-empty').hidden = !rendered.empty;
+      wrap.hidden = rendered.empty;
+      const riskSummary = (redCount || yellowCount) ? ` · ${redCount} red · ${yellowCount} yellow` : '';
+      main.querySelector('#zl-crud-count').textContent = rendered.countText + riskSummary;
+      wrap.innerHTML = rendered.html;
+      applyWidths();
+      wrap.querySelectorAll('[data-grip]').forEach((el) => {
+        el.addEventListener('mousedown', (ev) => startResize(ev, el.dataset.grip, el.parentElement));
+        el.addEventListener('click', (ev) => ev.stopPropagation());
+      });
       wrap.querySelectorAll('[data-member]').forEach((el) => el.addEventListener('click', () => { impactState.target = crud.members[+el.dataset.member].ref; api.setView('impact'); }));
       wrap.querySelectorAll('[data-store]').forEach((el) => el.addEventListener('click', () => { impactState.target = +el.dataset.store; api.setView('impact'); }));
+      wrap.querySelectorAll('[data-prog]').forEach((el) => el.addEventListener('click', () => { impactState.target = el.dataset.prog; api.setView('impact'); }));
     }
     api.bindSearchBox('zl-crud-search', (val) => { crudState.query = val; draw(); });
+    main.querySelectorAll('[data-axis]').forEach((b) => b.addEventListener('click', () => { crudState.axis = b.dataset.axis; renderCrud(main, api); }));
     main.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { crudState.kind = b.dataset.kind; renderCrud(main, api); }));
     main.querySelectorAll('[data-rows]').forEach((b) => b.addEventListener('click', () => { crudState.rows = b.dataset.rows; renderCrud(main, api); }));
+    main.querySelectorAll('[data-risk]').forEach((b) => b.addEventListener('click', () => { crudState.risk = b.dataset.risk; renderCrud(main, api); }));
+    main.querySelectorAll('[data-procs]').forEach((b) => b.addEventListener('click', () => { crudState.procs = b.dataset.procs; renderCrud(main, api); }));
     main.querySelector('#zl-crud-csv').addEventListener('click', csv);
     draw();
   }

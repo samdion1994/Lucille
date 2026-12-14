@@ -52,6 +52,7 @@ from lucille.core.db import (
     table_columns,
 )
 from lucille.scan import db as scan_db
+from lucille.scan import relations
 
 log = logging.getLogger(__name__)
 
@@ -578,12 +579,25 @@ def _results_order_col(con: DbConnection) -> str:
     return "rowid"
 
 
-def write_tables(db: Path | str, root: Path) -> dict[str, int]:
+def write_tables(
+    db: Path | str, root: Path, run_id: str | None = None
+) -> dict[str, Any]:
     """Fill ``data_items`` and ``field_flows`` for the COBOL programs that
-    have a current stored result and no rows yet; the rows each table then holds."""
+    have a current stored result and no rows yet; the rows each table then
+    holds. New field flows corroborate dataflow edges, so the relations are
+    derived again in the same transaction (``data_relations``,
+    ``relations_error``): a reader never sees the flows without them. With
+    *run_id*, a database whose last scan is another run's (a later scan
+    replaced the file) is left alone: ``{"superseded": True}``."""
     con = scan_db.connect(db, timeout=30.0)
     try:
+        if not is_postgres(con):
+            con.execute("BEGIN IMMEDIATE")
+        if run_id is not None and not relations.scanned_by(con, run_id):
+            con.rollback()
+            return {"superseded": True}
         order_col = _results_order_col(con)
+        added = 0
         done = {
             row[0] for row in con.execute("SELECT DISTINCT file_id FROM data_items")
         }
@@ -616,11 +630,16 @@ def write_tables(db: Path | str, root: Path) -> dict[str, int]:
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     flows,
                 )
-        con.commit()
-        counts = {
+                added += len(flows)
+        counts: dict[str, Any] = {
             table: con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]  # noqa: S608
             for table in ("data_items", "field_flows")
         }
+        if added:
+            rel_count, rel_error = relations.write_relations(con)
+            counts["data_relations"] = rel_count
+            counts["relations_error"] = rel_error
+        con.commit()
     finally:
         con.close()
     return counts
@@ -796,11 +815,13 @@ def _has_cobol_programs(db: Path | str) -> bool:
     return row is not None
 
 
-def fill(root: Path, db: Path | str) -> dict[str, Any]:
+def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any]:
     """Store every COBOL program's results in the database at *db* (scanned
     from *root*): run the commands of :func:`_commands` with the database as
-    their cache, then write the plain tables. Returns the rows per table and
-    ``error``, why a command could not run (None when all did)."""
+    their cache, then write the plain tables (with *run_id*, only while the
+    database is still that scan's: :func:`write_tables`). Returns the rows
+    per table and ``error``, why a command could not run (None when all
+    did)."""
     if not _has_cobol_programs(db):
         # Nothing to store: the commands would only report "no COBOL program".
         return {"data_items": 0, "field_flows": 0, "error": None}
@@ -821,7 +842,7 @@ def fill(root: Path, db: Path | str) -> dict[str, Any]:
         run.wait(command, process, err_file)
     error = run.error
     try:
-        counts: dict[str, Any] = dict(write_tables(db, root))
+        counts: dict[str, Any] = dict(write_tables(db, root, run_id=run_id))
     except (sqlite3.Error, DatabaseError, ValueError) as exc:
         counts = {}
         error = error or f"results not stored: {exc}"

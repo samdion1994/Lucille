@@ -18,6 +18,7 @@ import logging
 import os
 import pickle
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -42,6 +43,7 @@ from lucille.scan import (
     measures,
     mock_results,
     pl1,
+    relations,
     results,
     rexx,
     store,
@@ -371,7 +373,13 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: unknown SYSIN.
 #: 27: 2026-12-13 bug hunt: steps and DDs of INCLUDE members, and the rest of
 #: that hunt's scan fixes.
-EXTRACT_VERSION = 27
+#: 28: PR 165 review: job DD rows carry their IF/THEN/ELSE ``branch``, an
+#: ICETOOL output DD its operator's ``written_from`` DDs.
+#: 29: PR 165 second review: ``branch`` from the expanded job (IFs inside
+#: PROCs, ``<step>.COND`` for a step COND= may bypass), PROC steps' rows in
+#: execution order, ICETOOL ``written_from`` through in-step operators and
+#: past continuation remarks; ``scans.detail_json`` records the version.
+EXTRACT_VERSION = 29
 
 
 def _members_tag() -> str:
@@ -1271,6 +1279,11 @@ def _scan_detail(
     detail: dict[str, Any] = {
         **stats,
         "requested": INCREMENTAL if incremental else FULL,
+        # what refresh compares: a database another extractor wrote, even
+        # at this schema and lucille version, is scanned again
+        "extract_version": EXTRACT_VERSION,
+        # this run, for the steps after the database is published
+        relations.RUN_ID: uuid.uuid4().hex,
     }
     if incremental and reason is not None:
         detail["fallback"] = reason
@@ -1390,8 +1403,14 @@ def scan_repository(
     summary.flows_error = flows["error"]
     summary.metrics = flows["metrics"]
     summary.metrics_error = flows["metrics_error"]
+    summary.data_relations = flows.get("data_relations", 0)
+    summary.relations_error = flows.get("relations_error")
     if store_results:
         report(RESULTS, 0, 1)
-        summary.results = results.fill(root, db)
+        summary.results = results.fill(root, db, run_id=detail[relations.RUN_ID])
+        if "data_relations" in summary.results:
+            # derived again with the new field flows, in their transaction
+            summary.data_relations = summary.results.pop("data_relations")
+            summary.relations_error = summary.results.pop("relations_error")
         report(RESULTS, 1, 1)
     return summary

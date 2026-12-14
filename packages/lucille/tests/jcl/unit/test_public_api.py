@@ -187,6 +187,7 @@ EXPECTED = {
     "idcams_gdg_definitions",
     "idcams_relations",
     "utility_output_dds",
+    "utility_output_sources",
     "iehprogm_gdg_indexes",
     "dataset_key",
     "GdgReference",

@@ -1268,6 +1268,24 @@ class Handler(BaseHTTPRequestHandler):
         status = 200 if result.get("ok") else 503
         self._json(result, status=status)
 
+    def lineage(self) -> None:
+        from lucille.workspace.floorplan.lineage import lineage_of
+
+        params = parse_qs(urlsplit(self.path).query)
+        # the published graph, the one the served page's store indexes
+        # refer to (graph.json may be mid-rebuild or already reordered)
+        with self.server.map.lock:
+            graph = self.server.map.graph
+        store = (params.get("store") or [""])[0].strip()
+        if not store:
+            self._json(graph.get("lineage") or {"stores": [], "edges": []})
+            return
+        direction = (params.get("direction") or ["both"])[0].strip().lower()
+        raw_depth = (params.get("depth") or ["10"])[0].strip()
+        depth = int(raw_depth) if raw_depth.isdigit() else 10
+        result = lineage_of(graph, store, direction=direction, max_depth=min(depth, 20))
+        self._json(result, status=404 if "error" in result else 200)
+
 
 #: Seconds a write to one tab's event stream may take before it is dropped.
 _TAB_WRITE_TIMEOUT = 10.0
@@ -1276,6 +1294,7 @@ _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("GET", "/api/events"): Handler.events,
     ("GET", "/api/status"): Handler.status,
     ("GET", "/api/health"): Handler.health,
+    ("GET", "/api/lineage"): Handler.lineage,
     ("GET", "/api/flows"): Handler.flows,
     ("POST", "/api/flows"): Handler.flows,
     ("DELETE", "/api/flows"): Handler.flows,

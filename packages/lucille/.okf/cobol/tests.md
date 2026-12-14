@@ -708,3 +708,5 @@ CodeRabbit round 6 on PR 154 (2026-12-13): `test_check_cli.py` covers a PROGRAM-
 - 2026-12-14 (PR 162 review, round 2): tests/cobol/unit/test_pr162_review.py: a real case-variant member (`cmqmdv.cpy`) beats an exact-name bundled stand-in.
 
 - 2026-12-14 (PR 162 review, round 3): tests/cobol/unit/test_pr162_review.py: the real-folder probe before a bundled stand-in computes no fuzzy suggestions.
+
+- 2026-12-14 (CodeRabbit): tests/cobol/regression/test_member_division_header_line_ends.py: a CRLF member's header past 4 KiB of bytes but within 4,096 characters is found, and COPY skips that member for a later copybook.

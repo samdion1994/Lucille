@@ -369,6 +369,19 @@ _NON_PROC_SECTION_RE = re.compile(
 
 
 _DIRECTIVE_RE = re.compile(r"^\s*(?:REPLACE|COPY)(?![\w-])", re.IGNORECASE)
+_REPLACE_RE = re.compile(r"^\s*REPLACE(?![\w-])\s*(OFF\b)?", re.IGNORECASE)
+
+
+def _replacing_after(code: str, active: bool) -> bool:
+    """Whether a REPLACE rule is in effect after the directive starting on
+    *code*: a REPLACE turns one on, ``REPLACE OFF`` (and ``LAST OFF``) ends
+    it, a COPY leaves it as it was."""
+    match = _REPLACE_RE.match(code)
+    if match is None:
+        return active
+    return match.group(1) is None and not re.search(
+        r"\bLAST\s+OFF\b", code, re.IGNORECASE
+    )
 
 
 def comment_out_redundant_periods(lines: list[str]) -> list[str]:
@@ -381,7 +394,11 @@ def comment_out_redundant_periods(lines: list[str]) -> list[str]:
     counter across the gap — shifting every subsequent `-ftraceall`
     trace line number by -1 or -2 and breaking `--trace`, `--branch-coverage`,
     and `VERIFY BRANCH` attribution. Commenting out the redundant `.` in
-    place preserves exact line count and prevents the lexer drift."""
+    place preserves exact line count and prevents the lexer drift.
+
+    While a REPLACE rule is in effect every standalone `.` is kept: its
+    pseudo-text may take the period that ended the sentence before, so the
+    raw text cannot say the `.` is redundant (`REPLACE OFF.` ends that)."""
     # Imported here: sqlca pulls in lucille.cobol modules the start-up
     # path must not load (tests/mock/unit/test_suffixes.py).
     from lucille.mock.splicer.sqlca import _comment_start
@@ -389,6 +406,7 @@ def comment_out_redundant_periods(lines: list[str]) -> list[str]:
     result = list(lines)
     in_procedure = False
     in_directive = False
+    replacing = False
     prev_ended_with_period = False
     for index, line in enumerate(lines):
         if is_fixed_comment_line(line) and not sequence_area(line).strip():
@@ -408,9 +426,16 @@ def comment_out_redundant_periods(lines: list[str]) -> list[str]:
         if in_directive or _DIRECTIVE_RE.match(code):
             # A REPLACE/COPY directive's period ends the directive, not a
             # sentence: the `.` after it may be the only sentence end.
+            if not in_directive:
+                replacing = _replacing_after(code, replacing)
             in_directive = not code.endswith(".")
             continue
-        if in_procedure and code.strip() == "." and prev_ended_with_period:
+        if (
+            in_procedure
+            and code.strip() == "."
+            and prev_ended_with_period
+            and not replacing
+        ):
             result[index] = "      *> redundant ."
             continue
         prev_ended_with_period = code.endswith(".")

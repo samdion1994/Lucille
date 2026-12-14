@@ -862,3 +862,5 @@ CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also l
 2026-12-14 (PR 162 review): `tests/mock/unit/test_pr162_review.py` covers INITIAL inside a program name (hyphenated or quoted), a `*>` in a literal before a period, a random keyed READ's placeholder, recording before an inline-labelled assertion, and the MQ stand-ins' named groups.
 
 2026-12-14 (PR 162 review, round 2): `test_pr162_review.py` also covers a REPLACE/COPY directive before a standalone period. Round 3: a quoted PROGRAM-ID name holding `*>` (`"A*>B" IS INITIAL`).
+
+2026-12-14 (CodeRabbit): `test_pr162_review.py` covers a standalone period kept while a REPLACE rule is in effect, and removed again after `REPLACE OFF`.

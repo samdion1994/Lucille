@@ -24,7 +24,11 @@ from .._source_text.normalize import (
     CopybookSizeExceededError,
     PathTraversalError,
 )
-from .._suffixes import head_names_program_id, head_starts_program
+from .._suffixes import (
+    PROGRAM_HEAD_BYTES,
+    head_names_program_id,
+    head_starts_program,
+)
 from . import _fs_memo
 from .models import CopybookSearchPath
 
@@ -408,7 +412,7 @@ def _is_program_source(path: str) -> bool:
     in its first lines (a copybook holds data or procedure text)."""
     try:
         with open(path, "rb") as handle:
-            head = handle.read(4096)
+            head = handle.read(PROGRAM_HEAD_BYTES)
     except OSError:
         return False
     return head_starts_program(head)
