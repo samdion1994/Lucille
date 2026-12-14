@@ -191,9 +191,31 @@ def _rewrite_code_part(line: str, pattern: re.Pattern[str]) -> str | None:
     return f"{rewritten}{sep}{comment}"
 
 
+def _blank_literals(code: str) -> str:
+    """`code` with every quoted literal (quotes included) blanked, column
+    for column, so a quoted program name (`PROGRAM-ID. "INITIAL" IS
+    RECURSIVE.`) holds no clause keyword."""
+    out: list[str] = []
+    quote: str | None = None
+    for char in code:
+        if quote is None and char in "'\"":
+            quote = char
+            out.append(" ")
+        elif quote is not None:
+            if char == quote:
+                quote = None
+            out.append(" ")
+        else:
+            out.append(char)
+    return "".join(out)
+
+
 def _replace_initial_with_recursive(line: str) -> str:
     code, sep, comment = line.partition("*>")
-    rewritten = _INITIAL_RE.sub("RECURSIVE", code, count=1)
+    match = _INITIAL_RE.search(_blank_literals(code))
+    if match is None:
+        return line
+    rewritten = f"{code[: match.start()]}RECURSIVE{code[match.end() :]}"
     return f"{rewritten}{sep}{comment}"
 
 
@@ -203,7 +225,7 @@ def _find_recursive_or_initial(
     """Locate `RECURSIVE` or `INITIAL` inside the PROGRAM-ID declaration
     starting on `start`, before its terminating period or the next
     division/section/identification header."""
-    if match := _RECURSIVE_OR_INITIAL_RE.search(first_code):
+    if match := _RECURSIVE_OR_INITIAL_RE.search(_blank_literals(first_code)):
         return start, match.group(1).upper()
     if first_code.rstrip().endswith("."):
         return None
@@ -215,7 +237,7 @@ def _find_recursive_or_initial(
             continue
         if _NON_PROGRAM_NAME_RE.search(code):
             return None
-        if match := _RECURSIVE_OR_INITIAL_RE.search(code):
+        if match := _RECURSIVE_OR_INITIAL_RE.search(_blank_literals(code)):
             return offset, match.group(1).upper()
         if code.rstrip().endswith("."):
             return None

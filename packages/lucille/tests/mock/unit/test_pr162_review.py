@@ -35,6 +35,14 @@ pytestmark = pytest.mark.unit
             "       PROGRAM-ID. MY-INITIAL IS RECURSIVE.",
         ),
         (
+            '       PROGRAM-ID. "INITIAL" IS RECURSIVE.',
+            '       PROGRAM-ID. "INITIAL" IS RECURSIVE.',
+        ),
+        (
+            "       PROGRAM-ID. 'INITIAL' IS INITIAL.",
+            "       PROGRAM-ID. 'INITIAL' IS RECURSIVE.",
+        ),
+        (
             "       PROGRAM-ID. INITIAL-LOAD.",
             "       PROGRAM-ID. INITIAL-LOAD IS RECURSIVE.",
         ),
