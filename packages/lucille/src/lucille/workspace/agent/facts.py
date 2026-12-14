@@ -341,7 +341,7 @@ def _lineage_facts(
         name = unit.program_name or "<unnamed>"
         try:
             report = parsed.report(
-                "lineage", unit, functools.partial(_field_flow, unit)
+                "lineage", unit, functools.partial(_field_flow, parsed.context(unit))
             )
             report = apply_source_map(report, parsed.source_map)
         except Exception as exc:  # noqa: BLE001
@@ -555,6 +555,11 @@ class FactsStore:
         self._busy.set()
         #: Seconds the last compute took, and how many files it parsed.
         self.last_compute: tuple[float, int] = (0.0, 0)
+        #: (thread, callback) told each file's facts as soon as they are
+        #: computed on that thread (not those read from the cache), so a
+        #: caller can store them while the rest are still being computed
+        #: (:func:`.scope_store.synced`); None when nobody listens.
+        self.on_computed: tuple[int, Callable[[FileFacts], None]] | None = None
         #: Cache writes that failed (logged; surfaced by :meth:`status`).
         self.save_failures = 0
         #: Whether this store already kept the per-user caches in bounds.
@@ -1065,6 +1070,7 @@ class FactsStore:
                     facts = compute_facts(self.workspace, Path(path), builder)
                 self._facts[path] = facts
                 self._dirty.add(path)
+                self._announce(facts)
                 done += 1
         self.last_compute = (time.monotonic() - started, total)
         log.info("computed facts of %d file(s) in %.1fs", total, self.last_compute[0])
@@ -1074,6 +1080,22 @@ class FactsStore:
         self._dirty.add(facts.path)
         if not facts.transient:
             self._retried.discard(facts.path)
+        self._announce(facts)
+
+    def _announce(self, facts: FileFacts) -> None:
+        """Tell :attr:`on_computed` about *facts* (never a transient
+        failure, which is not the file's own), when it listens on this
+        thread."""
+        listener = self.on_computed
+        if listener is None or facts.transient:
+            return
+        thread, callback = listener
+        if thread != threading.get_ident():
+            return
+        try:
+            callback(facts)
+        except Exception:  # noqa: BLE001 -- a listener never fails the compute
+            log.debug("listener failed on %s", facts.display, exc_info=True)
 
     def _retry_alone(self, paths: list[str]) -> None:
         """Run *paths*, whose worker died (or could not send its result

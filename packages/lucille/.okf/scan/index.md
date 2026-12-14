@@ -568,6 +568,39 @@ instead of 108 (an empty per-user store both times). What is left is the
 facts pass itself and `reach --all-paths`, which still works out field
 flows the facts pass also has.
 
+Speed on 5,000 programs (2026-12-14, the h5000 haystack, 4 cores): a clean
+scan went from 868 s to about 500 s with the database unchanged, row for
+row. What did it, and what must stay true:
+
+* `reach` runs in the fill with `--store-only` (hidden): it stores each
+  program's lineage report (`portfolio.store_reports`, only the files
+  `FactsCache.holds` has no current row for) and builds no lineage graph
+  and no answer, which the fill threw away.
+* `change-scope` writes each file's scope rows and call-graph part while
+  its workers still run (`scope_store._Streamed`, a writer thread fed by
+  `FactsStore.on_computed`), not all at the end; only facts the listener
+  missed are written afterwards.
+* One `ProgramContext` per program unit feeds field lineage, lint's unused
+  check and the layout index (`ProgramContext.layout`), so the value
+  tracker, cross-reference and layout run once, not three times.
+* SQLite: `FactsCache` keeps one read and one write connection per
+  database per thread inside `reusing_connections()` (the `lu cobol` entry
+  point holds it), reopens a database whose inode changed, and commits
+  every 256 rows inside `batched_writes()`. Not on Windows (a held
+  connection would stop `os.replace` of the database) unless
+  `LUCILLE_SCAN_FILL=1`, which the fill sets for its children, whose
+  database is not replaced while they run. Writes use `synchronous =
+  NORMAL`; `write_database` builds the temporary database with
+  `journal_mode = MEMORY`, `synchronous = OFF`, creates the results
+  indexes after the rows are carried (`results.DEFERRED_INDEXES`) and
+  fsyncs it before the replace. `write_tables` drops the `data_items` and
+  `field_flows` indexes for a bulk insert (over 50 files) and always builds
+  them again. WAL was left out: a stale `-wal` beside a replaced database
+  is a corruption risk.
+* `core.ast.ASTNode` is no longer an `ABC`: `isinstance` on AST nodes cost
+  about a tenth of the analysis time. A class whose `to_dict` is still
+  abstract refuses to be built (`TypeError`), as before.
+
 Not stored yet: the JCL index (parsed again by the first JCL question of a
 user, 1 s on 380 jobs) and `reach` without `--all-paths`: the
 `lucille.workspace` tools keep those in their own per-user store.

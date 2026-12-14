@@ -79,7 +79,9 @@ def slice_field(
     _carry_parse_caveats(parsed, response)
     unit = parsed.unit(program, response)
     program_info = parsed.program_info(unit)
-    report = parsed.report("lineage", unit, functools.partial(_field_flow, unit))
+    report = parsed.report(
+        "lineage", unit, functools.partial(_field_flow, parsed.context(unit))
+    )
     graph = LineageGraph([report])
     program_id = (report.program_id or "").upper()
     wanted = " ".join(field_name.upper().replace(" IN ", " OF ").split())

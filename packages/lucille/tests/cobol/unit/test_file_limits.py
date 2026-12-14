@@ -501,11 +501,18 @@ class TestWorkerSideInProcess:
         kind, text = parent.recv()
         assert kind == "error" and text.startswith("result could not be sent back")
 
-    def test_warmups_and_worker_state(self, tmp_path: Path) -> None:
-        from lucille.cobol import batch
+    def test_warmups_and_worker_state(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+
+        from lucille.cobol import _facts_cache, batch
         from lucille.cobol.plugins.options import DialectType, ErrorRecoveryMode
         from lucille.cobol.portfolio import _warm_scan_worker
 
+        # a scan worker holds its cache connections for its life: not this
+        # test process's
+        monkeypatch.setattr(_facts_cache, "_HELD", threading.local())
         batch._warm_parser(
             ErrorRecoveryMode.COLLECT_ALL, DialectType.IBM_ENTERPRISE, False, True
         )

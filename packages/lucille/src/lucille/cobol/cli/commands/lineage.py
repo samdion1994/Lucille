@@ -242,6 +242,10 @@ def _build_field_impact_parser(subparsers: Subparsers) -> None:
     _add_output_arg(p)
     _add_source_format_args(p)
     _add_define_args(p)
+    # What ``lu scan`` runs to fill its database: each program's report is
+    # stored in --cache-dir and no question is answered (no graph is built,
+    # no stored report is read back).
+    p.add_argument("--store-only", action="store_true", help=argparse.SUPPRESS)
     # ``[cobol.project] extensions`` fills it: the program suffixes a folder
     # argument expands to (the scan reads the same ones).
     p.set_defaults(func=_cmd_field_impact, extensions=None)
@@ -276,6 +280,35 @@ def _add_binding_args(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _lineage_options(args: argparse.Namespace) -> Any:
+    """The ``ScanOptions`` every lineage report of this run is made under."""
+    from ...portfolio import ScanOptions
+
+    source_format = _source_format_kwargs(args)
+    return ScanOptions(
+        analyzers=("lineage",),
+        copybook_paths=tuple(args.copybook_path or []),
+        free_form=bool(source_format["free_form"]),
+        preprocess_fixed=source_format["preprocess_fixed"],
+        debug_lines=bool(source_format.get("debug_lines", False)),
+        defined_symbols=_defined_symbol_pairs(args),
+        abend_programs=tuple(getattr(args, "abend_programs", None) or ()),
+        cache_dir=_cache_dir(args),
+    )
+
+
+def _store_lineage_reports(args: argparse.Namespace, targets: list[str]) -> None:
+    """``--store-only``: store the lineage report of every program under
+    *targets* that has no current one in the cache; read none back."""
+    from ...portfolio import store_reports
+
+    options = _lineage_options(args)
+    if not options.cache_dir:
+        _fail("--store-only needs a cache (--cache-dir)")
+    files = _cobol_files(targets, getattr(args, "extensions", None))
+    store_reports(files, options, workers=args.workers)
+
+
 def _lineage_reports(
     args: argparse.Namespace, targets: list[str]
 ) -> tuple[list[dict[str, Any]], list[str], str | None]:
@@ -283,24 +316,10 @@ def _lineage_reports(
     produced none) and the unresolved-copybook caveat (``None`` when every
     COPY expanded); exits when there is no report at all."""
     from ...analysis.lineage_graph import reports_from_scan
-    from ...portfolio import ScanOptions, scan_files
+    from ...portfolio import scan_files
 
     files = _cobol_files(targets, getattr(args, "extensions", None))
-    source_format = _source_format_kwargs(args)
-    scan = scan_files(
-        files,
-        ScanOptions(
-            analyzers=("lineage",),
-            copybook_paths=tuple(args.copybook_path or []),
-            free_form=bool(source_format["free_form"]),
-            preprocess_fixed=source_format["preprocess_fixed"],
-            debug_lines=bool(source_format.get("debug_lines", False)),
-            defined_symbols=_defined_symbol_pairs(args),
-            abend_programs=tuple(getattr(args, "abend_programs", None) or ()),
-            cache_dir=_cache_dir(args),
-        ),
-        workers=args.workers,
-    )
+    scan = scan_files(files, _lineage_options(args), workers=args.workers)
     reports, problems = reports_from_scan(scan)
     # Statements a parse dropped hide flows no lineage report can see.
     args._scan_parse_caveats = [
@@ -469,6 +488,13 @@ def _load_bindings(
     return bindings, passthroughs, problems, caveats
 
 
+def _check_field_impact_limits(args: argparse.Namespace) -> None:
+    if args.workers is not None and args.workers < 1:
+        _fail("--workers must be >= 1")
+    if args.depth is not None and args.depth < 0:
+        _fail("--depth must be >= 0")
+
+
 def _cmd_field_impact(args: argparse.Namespace) -> None:
     from ...analysis.lineage_graph import LineageGraph
 
@@ -479,11 +505,11 @@ def _cmd_field_impact(args: argparse.Namespace) -> None:
     field_name = None if starts else targets.pop(0)
     if not targets:
         _fail("no COBOL sources given")
-    if args.workers is not None and args.workers < 1:
-        _fail("--workers must be >= 1")
-    if args.depth is not None and args.depth < 0:
-        _fail("--depth must be >= 0")
+    _check_field_impact_limits(args)
 
+    if getattr(args, "store_only", False):
+        _store_lineage_reports(args, targets)
+        return
     reports, problems, copybook_caveat = _lineage_reports(args, targets)
     bindings, passthroughs, jcl_problems, jcl_caveats = _load_bindings(args)
     graph = LineageGraph(reports, bindings, passthroughs, join_caveats=jcl_caveats)

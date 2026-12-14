@@ -32,9 +32,11 @@ to the next, so a question after a scan parses nothing.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import itertools
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -42,7 +44,7 @@ import stat
 import tempfile
 import threading
 import zlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -68,8 +70,170 @@ CREATE TABLE IF NOT EXISTS file_results (
 )
 """
 
+_INSERT_ROW = (
+    "INSERT OR REPLACE INTO file_results"
+    " (digest, namespace, path, stamps, facts) VALUES (?, ?, ?, ?, ?)"
+)
+
 #: Seconds a reader or writer waits for another process's write.
 _DB_TIMEOUT = 30.0
+
+#: The connections a database-backed cache reuses, per thread, while
+#: :func:`reusing_connections` is in force: opening one costs about 50
+#: times the lookup it serves (the schema is read again each time), and a
+#: write's own connection paid for a full sync on every row. Outside that
+#: scope each read and write opens and closes its own connection, so a
+#: long-lived process (the MCP server) never holds the database open, which
+#: on Windows would stop a scan replacing it.
+_HELD = threading.local()
+
+
+def _held() -> dict[tuple[str, bool], tuple[sqlite3.Connection, tuple[int, int]]]:
+    """This thread's reused connections, by (database, write); fresh in a
+    forked child, which must not use its parent's."""
+    pid = os.getpid()
+    if getattr(_HELD, "pid", None) != pid:
+        _HELD.pid = pid
+        _HELD.depth = 0
+        _HELD.connections = {}
+    held: dict[tuple[str, bool], tuple[sqlite3.Connection, tuple[int, int]]] = (
+        _HELD.connections
+    )
+    return held
+
+
+#: Set by ``lu scan`` for the commands it runs to fill the database: the
+#: scan holds the database meanwhile, so no other scan replaces it.
+FILL_ENV = "LUCILLE_SCAN_FILL"
+
+
+def _may_hold() -> bool:
+    """Whether a connection may stay open across operations: everywhere but
+    Windows, where an open database cannot be replaced, so a question held
+    open there would make a scan finishing meanwhile fail; there only in a
+    scan's own fill."""
+    return os.name != "nt" or os.environ.get(FILL_ENV) == "1"
+
+
+@contextlib.contextmanager
+def reusing_connections(*, force: bool = False) -> Iterator[None]:
+    """Reuse one read and one write connection per database for the length
+    of the block (nested blocks share them); closed when the outermost one
+    ends. A database replaced on disk meanwhile (a new scan) is opened
+    again, never read through the old file. A no-op where connections may
+    not be held (:func:`_may_hold`), unless *force* (a short block)."""
+    if not (force or _may_hold()):
+        yield
+        return
+    _held()
+    _HELD.depth += 1
+    try:
+        yield
+    finally:
+        _HELD.depth -= 1
+        if _HELD.depth == 0:
+            close_connections()
+
+
+#: Rows a batch of writes (:func:`batched_writes`) commits at a time: few
+#: enough that another process's write never waits long for the lock.
+_BATCH_ROWS = 256
+
+
+@contextlib.contextmanager
+def batched_writes() -> Iterator[None]:
+    """Write a database cache's rows in transactions of a few hundred rows
+    for the length of the block (one commit per row cost more than the
+    row), on the reused connections of :func:`reusing_connections`. What
+    the block wrote is committed when it ends, whatever ends it."""
+    with reusing_connections(force=True):
+        _HELD.batching = getattr(_HELD, "batching", 0) + 1
+        try:
+            yield
+        finally:
+            _HELD.batching -= 1
+            if not _HELD.batching:
+                _commit_held()
+
+
+def _commit_held() -> None:
+    _HELD.pending = 0
+    for (_path, write), (con, _identity) in _held().items():
+        if write:
+            try:
+                con.commit()
+            except sqlite3.Error:
+                logging.getLogger(__name__).debug(
+                    "cache rows not committed", exc_info=True
+                )
+
+
+def reuse_connections_for_process() -> None:
+    """Reuse connections until this process ends: for a worker process,
+    whose whole life is one batch of files (where connections may be held:
+    :func:`_may_hold`)."""
+    if not _may_hold():
+        return
+    _held()
+    _HELD.depth += 1
+
+
+def close_connections() -> None:
+    """Close this thread's reused connections."""
+    held = _held()
+    for con, _identity in held.values():
+        with contextlib.suppress(sqlite3.Error):
+            con.close()
+    held.clear()
+
+
+def _identity(path: str) -> tuple[int, int]:
+    info = os.stat(path)
+    return (info.st_dev, info.st_ino)
+
+
+def _open(database: Path, write: bool) -> sqlite3.Connection:
+    if write:
+        con = sqlite3.connect(database, timeout=_DB_TIMEOUT)
+        # A cache row lost to a power cut is computed again; a sync per row
+        # was most of a write's cost.
+        con.execute("PRAGMA synchronous = NORMAL")
+        con.execute(RESULTS_TABLE)
+        con.commit()
+        return con
+    return sqlite3.connect(
+        database.resolve().as_uri() + "?mode=ro", uri=True, timeout=_DB_TIMEOUT
+    )
+
+
+@contextlib.contextmanager
+def _connection(database: Path, *, write: bool) -> Iterator[sqlite3.Connection]:
+    """A connection to *database*: the reused one while
+    :func:`reusing_connections` is in force (opened again when the file on
+    disk is another one now), else one of its own, closed after the block."""
+    if not getattr(_HELD, "depth", 0) or getattr(_HELD, "pid", None) != os.getpid():
+        con = _open(database, write)
+        try:
+            yield con
+        finally:
+            con.close()
+        return
+    path = os.path.abspath(database)
+    if write and not os.path.exists(path):
+        # the first write creates the database, as an unheld one would
+        _open(database, write).close()
+    identity = _identity(path)  # a missing database raises, as connect would
+    held = _held()
+    key = (path, write)
+    found = held.get(key)
+    if found is not None and found[1] != identity:
+        with contextlib.suppress(sqlite3.Error):
+            found[0].close()
+        found = None
+    if found is None:
+        found = (_open(database, write), identity)
+        held[key] = found
+    yield found[0]
 
 
 def is_database(directory: str | Path) -> bool:
@@ -340,40 +504,63 @@ class FactsCache:
         """The entry of *path* in the database; raises as a missing file
         would when there is none."""
         assert self.database is not None
-        con = sqlite3.connect(
-            self.database.resolve().as_uri() + "?mode=ro", uri=True, timeout=_DB_TIMEOUT
-        )
-        try:
-            row = con.execute(
+        with _connection(self.database, write=False) as con:
+            # fetchall: a statement left unfinished would hold its read lock
+            rows = con.execute(
                 "SELECT stamps, facts FROM file_results WHERE digest = ?",
                 (self._digest(path),),
-            ).fetchone()
-        finally:
-            con.close()
-        if row is None:
+            ).fetchall()
+        if not rows:
             raise KeyError(path)
+        row = rows[0]
         facts = json.loads(zlib.decompress(row[1]).decode("utf-8"))
         return {"stamps": json.loads(row[0]), "facts": facts}
 
     def _write_row(self, path: str, entry: dict[str, Any]) -> None:
         assert self.database is not None
-        con = sqlite3.connect(self.database, timeout=_DB_TIMEOUT)
-        try:
+        row = (
+            self._digest(path),
+            self.namespace,
+            entry["path"],
+            json.dumps(entry["stamps"]),
+            zlib.compress(json.dumps(entry["facts"]).encode("utf-8"), 6),
+        )
+        with _connection(self.database, write=True) as con:
+            if getattr(_HELD, "batching", 0) and _HELD.pid == os.getpid():
+                con.execute(_INSERT_ROW, row)
+                _HELD.pending = getattr(_HELD, "pending", 0) + 1
+                if _HELD.pending >= _BATCH_ROWS:
+                    _commit_held()
+                return
             with con:
-                con.execute(RESULTS_TABLE)
-                con.execute(
-                    "INSERT OR REPLACE INTO file_results"
-                    " (digest, namespace, path, stamps, facts) VALUES (?, ?, ?, ?, ?)",
-                    (
-                        self._digest(path),
-                        self.namespace,
-                        entry["path"],
-                        json.dumps(entry["stamps"]),
-                        zlib.compress(json.dumps(entry["facts"]).encode("utf-8"), 6),
-                    ),
-                )
-        finally:
-            con.close()
+                con.execute(_INSERT_ROW, row)
+
+    def holds(self, path: str) -> bool:
+        """Whether a current entry for *path* is stored (what :meth:`get`
+        would return, without reading the facts themselves back)."""
+        try:
+            if self.database is not None:
+                with _connection(self.database, write=False) as con:
+                    rows = con.execute(
+                        "SELECT stamps FROM file_results WHERE digest = ?",
+                        (self._digest(path),),
+                    ).fetchall()
+                if not rows:
+                    return False
+                stamps = json.loads(rows[0][0])
+            else:
+                with open(self._entry(path), encoding="utf-8") as handle:
+                    stamps = json.load(handle)["stamps"]
+            return all(stamp_holds(name, held) for name, held in stamps.items())
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            sqlite3.Error,
+        ):
+            return False
 
     def get(self, path: str) -> Any | None:
         """The facts stored for *path*, or None when there are none or any
