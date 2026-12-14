@@ -632,7 +632,10 @@
         return;
       }
       typing = setTimeout(() => {
-        main.querySelector('#zl-lin-datalist').innerHTML = pickerOptions(input.value);
+        // the view was drawn again (cleared, a store picked, another view)
+        if (!input.isConnected) return;
+        const list = main.querySelector('#zl-lin-datalist');
+        if (list) list.innerHTML = pickerOptions(input.value);
         if (state.selected === null) renderBrowse(body, api, redraw);
       }, 150);
     });

@@ -1788,7 +1788,8 @@ html.zl-side-collapsed .zl-map-arrow {
     input.addEventListener('input', () => {
       syncChrome();
       clearTimeout(timer);
-      if (delay > 0) timer = setTimeout(() => onChange(input.value), delay);
+      // a view drawn again while the timer waits has a new box: this one is done
+      if (delay > 0) timer = setTimeout(() => { if (input.isConnected) onChange(input.value); }, delay);
       else onChange(input.value);
     });
     if (clearBtn) {
