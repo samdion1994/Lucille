@@ -487,15 +487,19 @@ Second 2026-12-09 install/CLI bug hunt: a file's facts-cache stamp is `(content 
 mtime per process), not `(mtime_ns, size)`: a `touch` or `git checkout` keeps every stored
 result. Directories keep their listing stamp. `stamp_holds` compares a stored stamp.
 
-A listing stamp also records each entry's kind (`/` for a folder), where
-each symbolic link points, and the role of a `.cbl`/`.cob`/`.cobol` or
-suffix-less file (`_entry_key`, `_role`: a raw PROGRAM-ID, and
-the resolver's `_suffixes.head_names_program_id` test for a suffixed one
-(`_facts_cache` is layer 0 and cannot import `path_resolver`), read once per
-`(mtime, size, inode)`), as the file system's bytes (`os.fsencode`, so a
-name that is not UTF-8 counts). A link re-pointed, a file turned into a
-folder, or a copybook replaced by a program under the same name changes it;
-a program replaced by an edited program does not. `stamp(path, hidden=True)` counts
+A listing stamp also records each entry's kind (`/` a folder, `s` neither
+a folder nor a regular file), where each symbolic link points (its target
+is never opened), and the role of every other regular file that is no
+copybook by name (not `.cpy`/`.copy`): a raw PROGRAM-ID (the workspace's
+sniff, which a configured program extension uses too) and the resolver's
+`_suffixes.head_names_program_id` test (`_entry_key`, `_role`; `_facts_cache`
+is layer 0 and cannot import `path_resolver`), read with `O_NOFOLLOW |
+O_NONBLOCK` once per `(mtime, size, inode)`. Names are the file system's
+bytes (`os.fsencode`). A link re-pointed, a FIFO or file turned into a
+folder or regular file, or a copybook replaced by a program under the same
+name changes it; a program replaced by an edited program does not. A file
+edited in place may change role unseen until the folder's mtime moves, as
+before. `stamp(path, hidden=True)` counts
 hidden entries too (not the cache's `.lucille-*.tmp`): `lucille.workspace`
 stamps every directory that way, because a hidden `.X.cbl` is a program
 there. 2026-12-13: the workspace stamped directories by `(mtime_ns, size)`

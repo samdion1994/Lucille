@@ -264,3 +264,38 @@ def test_parse_goes_stale_when_a_skipped_cbl_namesake_becomes_a_copybook(
     _replace(shop / "first" / "XREC.cbl", PAYREC)
     _bump_mtime(shop / "first")
     assert any(_stamp(name) != held for name, held in parsed.stamps.items())
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_folder_stamp_moves_when_a_fifo_becomes_a_copybook(shop: Path) -> None:
+    # A FIFO is skipped by COPY resolution; a regular copybook in its place
+    # may now win over a namesake in a later folder.
+    src = shop / "src"
+    os.mkfifo(src / "XREC.cpy")
+    before = _stamp(str(src))
+    before_copy = facts_stamp(str(src))
+    (src / "XREC.cpy").unlink()
+    (src / "XREC.cpy").write_text(PAYREC)
+    _bump_mtime(src)
+    assert _stamp(str(src)) != before
+    assert facts_stamp(str(src)) != before_copy
+
+
+def test_folder_stamp_moves_when_a_custom_suffix_member_becomes_a_program(
+    shop: Path,
+) -> None:
+    # extensions = ["pco"]: the workspace sniffs X.pco in a copybook folder.
+    src = shop / "src"
+    (src / "X.pco").write_text(RECORD_AS_CBL)
+    before = _stamp(str(src))
+    _replace(src / "X.pco", _program("X"))
+    _bump_mtime(src)
+    assert _stamp(str(src)) != before
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_folder_stamp_never_opens_a_fifo(shop: Path) -> None:
+    # A FIFO with no writer would block an open without O_NONBLOCK.
+    src = shop / "src"
+    os.mkfifo(src / "PIPE.cbl")
+    assert _stamp(str(src)) is not None

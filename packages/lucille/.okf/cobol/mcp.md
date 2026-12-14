@@ -342,11 +342,14 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   `source_column_offsets()` ([analysis/lint.md](analysis/lint.md)) to a
   known column.
 - **Cache.** LRU keyed by resolved path (`--cache-size`, default 32). An
-  entry is reused only while the `(mtime_ns, size)` of the program, of
-  every copybook its source map names, **and of every copybook directory
-  and its immediate subdirectories** is unchanged. The directories are what
-  catch a member that was missing and has since been added: the parse read
-  no file of it.
+  entry is reused only while the stamp of the program and of every
+  copybook its source map names (`(content digest, size)`), **and of every
+  copybook directory and its immediate subdirectories** (its listing: names,
+  kinds, link targets and program roles, `_facts_cache._entry_key`) is
+  unchanged. The directories are what catch a member that was missing and
+  has since been added, or a skipped `.cbl` program that became a record:
+  the parse read no file of it. A file replaced under its name by one of
+  the same kind and role leaves the directory's stamp as it was.
 - **Threads.** `Workspace` is not thread-safe (cache, `redirect_stdout`).
   `lucille/mcp/cobol.py` runs each tool through `anyio.to_thread.run_sync(...,
   abandon_on_cancel=True)` holding `Workspace.lock`, so the event loop stays

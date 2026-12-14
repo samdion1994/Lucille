@@ -111,56 +111,76 @@ def _counted(name: str, hidden: bool) -> bool:
     return True
 
 
-#: Suffixes of the entries whose content decides what they are: a
-#: ``.cbl`` / ``.cob`` / ``.cobol`` file with a PROGRAM-ID is a program and
-#: never a COPY member (``path_resolver.is_program_source``), and a member
-#: saved with no suffix is a program to ``lucille.workspace`` when it names
-#: one. A listing stamp records that role, so a copybook replaced by a
-#: program under the same name (or the other way round) changes it.
-_ROLE_SUFFIXES = frozenset({"", ".cbl", ".cob", ".cobol"})
+#: Suffixes of the entries whose content never makes them a program: a
+#: copybook member is one by name. Every other regular file's role is part
+#: of a listing stamp: a ``.cbl`` / ``.cob`` / ``.cobol`` file with a
+#: PROGRAM-ID is a program and never a COPY member
+#: (``path_resolver.is_program_source``), and ``lucille.workspace`` takes a
+#: member with no suffix, or with a configured program extension, for a
+#: program when it names one. So a copybook replaced by a program under the
+#: same name (or the other way round) changes the stamp.
+_ROLELESS_SUFFIXES = frozenset({".cpy", ".copy"})
 _PROGRAM_ID_BYTES = re.compile(rb"\bPROGRAM-ID\b", re.IGNORECASE)
 #: Each role by ``(path, mtime_ns, size, inode)``.
 _ROLES: dict[tuple[str, int, int, int], str] = {}
+_ROLES_LOCK = threading.Lock()
+#: Opening never follows a link (a link's role is its target, recorded as
+#: text) and never waits on a FIFO swapped in after the listing.
+_SNIFF_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
 
-def _role(path: str, suffix: str) -> str:
+def _role(path: str) -> str:
     """What the regular file *path* is to discovery and COPY resolution:
     ``"r"`` with a raw PROGRAM-ID in its first 64 KiB (the workspace's
     sniff), ``"p"`` when the resolver takes it for a program, ``"-"`` for
-    neither; read once per ``(mtime, size, inode)``."""
+    neither, ``"?"`` when it cannot be read as a regular file; read once
+    per ``(mtime, size, inode)``."""
     try:
-        info = os.stat(path)
-        key = (path, info.st_mtime_ns, info.st_size, info.st_ino)
-        if key in _ROLES:
-            return _ROLES[key]
-        with open(path, "rb") as handle:
-            head = handle.read(65536)
+        fd = os.open(path, _SNIFF_FLAGS)
     except OSError:
         return "?"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return "?"
+        key = (path, info.st_mtime_ns, info.st_size, info.st_ino)
+        with _ROLES_LOCK:
+            found = _ROLES.get(key)
+        if found is not None:
+            return found
+        head = os.read(fd, 65536)
+    except OSError:
+        return "?"
+    finally:
+        os.close(fd)
     role = "r" if _PROGRAM_ID_BYTES.search(head) else ""
-    if suffix and head_names_program_id(head):
+    if head_names_program_id(head):
         role += "p"  # what ``path_resolver.is_program_source`` skips
     role = role or "-"
-    if len(_ROLES) > 200_000:
-        _ROLES.clear()
-    _ROLES[key] = role
+    with _ROLES_LOCK:
+        if len(_ROLES) > 200_000:
+            _ROLES.clear()
+        _ROLES[key] = role
     return role
 
 
 def _entry_key(entry: os.DirEntry[str]) -> bytes:
     """One entry of a listing stamp: its name (as the file system's bytes,
-    so a name that is not UTF-8 counts too), ``/`` for a directory, where a
-    symbolic link points, and the role of a file whose content decides
-    whether it is a program (:data:`_ROLE_SUFFIXES`)."""
+    so a name that is not UTF-8 counts too), its kind (``/`` a directory,
+    ``s`` neither a directory nor a regular file), where a symbolic link
+    points, and the role (:func:`_role`) of a regular file that is no
+    copybook by name (:data:`_ROLELESS_SUFFIXES`). A link's target is never
+    opened: its role is not part of the stamp."""
     key = os.fsencode(entry.name)
     if entry.is_symlink():
-        key += b"\0->" + os.fsencode(os.readlink(entry.path))
-    if entry.is_dir():
+        return key + b"\0->" + os.fsencode(os.readlink(entry.path))
+    if entry.is_dir(follow_symlinks=False):
         return key + b"\0/"
-    suffix = os.path.splitext(entry.name)[1].lower()
-    if suffix in _ROLE_SUFFIXES and entry.is_file():
-        key += b"\0" + _role(entry.path, suffix).encode("ascii")
-    return key
+    if not entry.is_file(follow_symlinks=False):
+        return key + b"\0s"
+    if os.path.splitext(entry.name)[1].lower() in _ROLELESS_SUFFIXES:
+        return key
+    return key + b"\0" + _role(entry.path).encode("ascii")
 
 
 def _listing_stamp(
@@ -168,14 +188,17 @@ def _listing_stamp(
 ) -> Stamp:
     """A directory's stamp: a digest of the names in it that could be a
     COPY member (hidden entries, unless *hidden*, and
-    :data:`_GENERATED_ENTRY` left out), with each one's kind, where each
-    symbolic link points and whether a ``.cbl`` or suffix-less member is a
-    program (:func:`_entry_key`), and how many there are. A member added,
-    removed, renamed, re-pointed, turned into a folder or into a program
-    changes it; a database written beside the members does not, and neither
-    does a file replaced under its own name (an editor's or ``sed -i``'s
-    atomic save) that stays what it was, which moves the directory's mtime
-    alone: that file's own stamp says whether its content changed."""
+    :data:`_GENERATED_ENTRY` left out), each with its kind, link target and
+    program role (:func:`_entry_key`), and how many there are. It changes
+    when a member is added, removed, renamed, re-pointed, or replaced under
+    its name by something of another kind or role (a copybook by a
+    program); it holds when a database is written beside the members or a
+    file is replaced by one of the same kind and role (an editor's or
+    ``sed -i``'s atomic save of an edited program), which moves the
+    directory's mtime alone: that file's own stamp says whether its content
+    changed. A file edited in place (same inode) is read again only once
+    the directory's mtime moves, so its new role may go unseen here, as an
+    mtime stamp would miss it too."""
     if mtime_ns is not None and (path, mtime_ns, hidden) in _LISTINGS:
         return _LISTINGS[(path, mtime_ns, hidden)]
     try:
