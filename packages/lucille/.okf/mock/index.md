@@ -218,6 +218,8 @@ a sequential file declared `RECORD VARYING` / `RECORD CONTAINS m TO n`
 its FROM data and snapshots go through GnuCOBOL's record headers
 ([splicer](splicer.md)).
 
+2026-12-14 (CardDemo exercise): `src/lucille/mock/copybooks/system/` now also ships regenerated ASCII stand-ins for IBM MQ (`CMQV.cpy`, `CMQODV.cpy`, `CMQMDV.cpy`, `CMQGMOV.cpy`, `CMQPMOV.cpy`, `CMQTML.cpy`), generated from `lucille.cobol`'s `preprocess/system_copybooks/` via `python -m lucille.mock.project.system_copybooks`.
+
 `engine.checks` (`_rebind_address_of`) passes `cics_sets=out.uses_cics_session`
 to `rebindable_sites`, so a pointer an EXEC CICS `SET(...)` fills can be
 re-addressed through ([analysis](analysis.md)).

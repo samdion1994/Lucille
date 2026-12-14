@@ -629,3 +629,34 @@ TESTCASE "computes total"
 Run `lu mock run ... --record-expectations` to turn every such stub into
 a real `EXPECT <name> TO BE <value>` line, filled in with the value the
 program actually produced.
+
+## Common pitfalls and real-world patterns
+
+- **Paragraphless entry code (`UT-ORIGINAL-ENTRY`).** When a program has
+  statements in `PROCEDURE DIVISION` before its first paragraph (or no
+  paragraphs at all), `PERFORM UT-ORIGINAL-ENTRY` runs that top-level
+  entry code cleanly.
+- **`MOCK ACCEPT` takes the target variable, not `FROM SYSIN`.** Write
+  `MOCK ACCEPT PARM-VALUE`, matching the receiving data-name in
+  `ACCEPT PARM-VALUE FROM SYSIN`.
+- **`VERIFY ... NEVER` word order.** Write `WAS CALLED NEVER` or
+  `WAS PERFORMED NEVER` (not `WAS NEVER CALLED`).
+- **Empty `ROWS` blocks are rejected.** `MOCK ... ROWS` needs at least
+  one `( ... )` row. For an immediate-EOF or single-reply case, use a
+  plain `MOCK READ` / `MOCK CALL` body instead of `ROWS`.
+- **Use `BEFORE-EACH` for multi-boundary programs.** Put default success
+  mocks for every statically reachable CICS/SQL/MQ/DLI/file boundary in
+  `BEFORE-EACH`; each `TESTCASE` then only overrides the boundary it
+  varies. Use specific CICS prefixes (`MOCK CICS "XCTL PROGRAM ( COADM01C"`)
+  when a program has multiple `XCTL` targets you want to `VERIFY`
+  separately.
+- **`CAPTURE ARG` targets.** Synthesized `UT-CAP-...` targets work for
+  elementary items and `DISPLAY`-only groups; if a `CALL` argument holds
+  `OCCURS ... DEPENDING ON` or binary subfields (`UNRESOLVED_CAPTURE_TARGET`),
+  assert on the program's working-storage fields directly or capture into
+  a field declared in the program.
+- **No `OF` qualification in `EXPECT`/`MOVE`.** Use bare field names or
+  reference modification (`FIELD(1:N)`, with `N` within the field's
+  declared `PIC` length) in `EXPECT` and setup `MOVE` lines; `OF`
+  qualification is valid inside `MOCK ... END-MOCK` COBOL bodies.
+

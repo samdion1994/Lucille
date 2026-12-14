@@ -2153,3 +2153,6 @@ CodeRabbit round 3 on PR 142 (2026-12-10): Every STRING building a broker reques
 CodeRabbit on PR 154 (2026-12-13): LINK `COMMAREA LENGTH(n)` writes back with a reference modification `target(1:UT-CICS-LEN)` when the target has none of its own, so bytes past n keep the caller's values.
 
 CodeRabbit round 3 on PR 154 (2026-12-13): the LINK COMMAREA copy-back into a reference-modified or subscripted item (`COMMAREA(WS-AREA(2:8)) LENGTH(3)`) is a `STRING ... DELIMITED BY SIZE INTO` the item, which fills only the bytes that came back and leaves the rest as it was at any size (an item over 32,767 bytes too); a plain item still takes `(1:UT-CICS-LEN)`.
+
+2026-12-14 (CardDemo exercise): `splicer/insertion.py::mark_recursive` rewrites `PROGRAM-ID ... INITIAL` to `RECURSIVE` for call-frame drivers (GnuCOBOL aborts with `attempt to CANCEL active program` when an `IS INITIAL` program returns from `CALL "LUCILLE-RUN-CASE"`, and `UT-RESET-WORKING-STORAGE` already resets state per case); `comment_out_redundant_periods` turns redundant standalone `.` lines in `PROCEDURE DIVISION` into `*>` comments in place so GnuCOBOL 3.2's `ignoring redundant .` warning does not shift subsequent `-ftraceall` line numbers.
+

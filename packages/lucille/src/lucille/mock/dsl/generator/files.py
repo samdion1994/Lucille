@@ -304,8 +304,9 @@ def _end_of_file_placeholder(
     cannot lift the clause from."""
     if site.category not in (MockCategory.READ, MockCategory.RETURN):
         return []
-    if not getattr(site.statement, ClauseAttr.AT_END, None) or not site.keys:
+    if not site.keys:
         return []
+    has_at_end = bool(getattr(site.statement, ClauseAttr.AT_END, None))
     key = site.keys[0]
     if file_status_fields is None and context is not None and context.program:
         file_status_fields = analyze_file_status_fields(cast(Any, context.program))
@@ -314,6 +315,19 @@ def _end_of_file_placeholder(
         if site.category is MockCategory.READ
         else None
     )
+    if not has_at_end:
+        # A READ without AT END still drives EOF loops through its FILE STATUS
+        # field (e.g. `IF TRNXFILE-STATUS = '10'`). Leaving the placeholder
+        # empty answers "00" forever and can loop into a timeout or table
+        # overflow (CardDemo CBSTM03A -> USE REAL CALL CBSTM03B). Skip keyed
+        # reads that carry INVALID KEY or KEY IS.
+        if (
+            status is None
+            or getattr(site.statement, ClauseAttr.INVALID_KEY, None)
+            or getattr(site.statement, "key_name", None)
+        ):
+            return []
+        return [f'MOVE "10" TO {status}']
     if context is not None:
         fixture = BoundaryFixture(
             category=site.category.value,

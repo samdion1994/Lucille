@@ -83,9 +83,9 @@ class LabelledAssertion:
     note: str = ""
     label_line: int | None = None
     rule_ids: list[str] = field(default_factory=list)
-    #: "adjacent" (the label sits directly above), "case" (the case's
-    #: label from the top of the TESTCASE) or "suite" (the BEFORE-EACH
-    #: label); None when unlabelled.
+    #: "inline" (trailing comment on the assertion line), "adjacent" (the
+    #: label sits directly above), "case" (the case's label from the top of
+    #: the TESTCASE) or "suite" (the BEFORE-EACH label); None when unlabelled.
     label_scope: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -118,6 +118,71 @@ class OrphanLabel:
             "note": self.note,
             "case": self.case_name,
         }
+
+
+def _extract_inline_label(line: str) -> tuple[str, str] | None:
+    """Return ``(label, note)`` for a trailing ``*> INTENT: ...`` or
+    ``*> CHARACTERIZATION: ...`` comment outside quoted literals on *line*,
+    or ``None`` when no inline label is present."""
+    quote: str | None = None
+    i = 0
+    length = len(line)
+    while i < length:
+        ch = line[i]
+        if quote is not None:
+            if ch == quote:
+                if i + 1 < length and line[i + 1] == quote:
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            continue
+        if ch == "*" and i + 1 < length and line[i + 1] == ">":
+            matched = _LABEL_RE.match(line[i:])
+            if matched is None:
+                return None
+            kind = matched.group("kind").upper()
+            return (
+                INTENT if kind == "INTENT" else CHARACTERIZATION,
+                matched.group("note").strip(),
+            )
+        i += 1
+    return None
+
+
+def _attach_label(
+    item: LabelledAssertion,
+    stripped: str,
+    line_no: int,
+    labels: list[OrphanLabel],
+    label: int | None,
+    case_label: int | None,
+    covered: set[int],
+) -> None:
+    """Attach the covering label to *item*: inline trailing comment wins
+    over an adjacent label above, which wins over the TESTCASE-level label."""
+    inline = _extract_inline_label(stripped)
+    if inline is not None:
+        item.label, item.note = inline
+        item.label_line = line_no
+        item.label_scope = "inline"
+        item.rule_ids = sorted(
+            {match.upper() for match in _RULE_ID_RE.findall(item.note)}
+        )
+        return
+    source = label if label is not None else case_label
+    if source is not None:
+        found = labels[source]
+        item.label, item.note, item.label_line = found.label, found.note, found.line
+        item.label_scope = "adjacent" if source == label else "case"
+        item.rule_ids = sorted(
+            {match.upper() for match in _RULE_ID_RE.findall(item.note)}
+        )
+        covered.add(found.line)
 
 
 def scan_assertion_labels(cut_text: str) -> list[LabelledAssertion]:
@@ -231,15 +296,7 @@ def scan_label_placement(
             kind=assertion.group("kind").lower(),
             text=stripped,
         )
-        source = label if label is not None else case_label
-        if source is not None:
-            found = labels[source]
-            item.label, item.note, item.label_line = found.label, found.note, found.line
-            item.label_scope = "adjacent" if source == label else "case"
-            item.rule_ids = sorted(
-                {match.upper() for match in _RULE_ID_RE.findall(item.note)}
-            )
-            covered.add(found.line)
+        _attach_label(item, stripped, line_no, labels, label, case_label, covered)
         results.append(item)
     if suite_label is not None:
         found = labels[suite_label]

@@ -432,8 +432,8 @@ def copybook_not_found_hint(exc: BaseException | None = None) -> str:
     # there fixes every tool at once -- see `config.py`'s module docstring.
     hint = (
         "    Pass its location with --copybook-path <dir> (repeatable), or "
-        "set copybook_path under project: in lucille.toml (shared with "
-        "lu cobol) or in lucille.toml / [tool.lucille.mock]."
+        "set copybook_path under [cobol.project] in lucille.toml (shared with "
+        "lu cobol) or under [mock] in lucille.toml / [tool.lucille.mock]."
     )
     if exc is not None and not hasattr(exc, "copybook_name"):
         exc = exc.__cause__

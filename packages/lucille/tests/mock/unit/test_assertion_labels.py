@@ -236,3 +236,24 @@ def test_assertions_after_a_hook_are_not_given_to_the_previous_case():
     cut = SUITE_LABEL.replace("    PERFORM CLEANUP\n", "    EXPECT WS-Z TO BE 0\n")
     items, _ = scan_label_placement(cut)
     assert [a.case_name for a in items] == ["plain", "own label", "own label"]
+
+
+def test_inline_intent_and_characterization_labels_and_precedence():
+    cut = (
+        'TESTSUITE "S"\n'
+        'TESTCASE "inline labels"\n'
+        "    PERFORM P\n"
+        "    *> CHARACTERIZATION: fallback adjacent label\n"
+        "    EXPECT WS-A TO BE 1 *> INTENT: BR-001 overrides adjacent\n"
+        "    EXPECT WS-B TO BE 2\n"
+        '    EXPECT WS-MSG TO BE "*> INTENT: BR-999 inside literal"\n'
+        '    VERIFY CALL "SUB" WAS CALLED ONCE *> CHARACTERIZATION: observed call\n'
+    )
+    items, orphans = scan_label_placement(cut)
+    assert [(a.label, a.label_scope, a.rule_ids) for a in items] == [
+        (INTENT, "inline", ["BR-001"]),
+        (CHARACTERIZATION, "adjacent", []),
+        (CHARACTERIZATION, "adjacent", []),
+        (CHARACTERIZATION, "inline", []),
+    ]
+    assert orphans == []

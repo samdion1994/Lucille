@@ -806,12 +806,13 @@ exponentially on unterminated REPLACING).
   call-check) and every CLI subcommand that parses through `_do_parse`
   (unless `--strict-copybooks`); all but the MCP workspace also append the
   IBM stand-ins below.
-* **IBM-supplied CICS copybooks** (`preprocess/_system_copybooks.py`):
-  `system_copybooks/` ships `DFHAID.cpy` and `DFHBMSCA.cpy` (IBM's field
-  names and PICTUREs, EBCDIC VALUEs as hex literals; package data in
-  `pyproject.toml` and `MANIFEST.in`). `with_system_copybooks(paths)`
-  appends that folder last (a real copy on the path wins), and leaves an
-  empty path empty. Only `lint` uses it so far.
+* **IBM-supplied CICS and MQ copybooks** (`preprocess/_system_copybooks.py`):
+  `system_copybooks/` ships `DFHAID.cpy` and `DFHBMSCA.cpy` (CICS) plus
+  `CMQV.cpy`, `CMQODV.cpy`, `CMQMDV.cpy`, `CMQGMOV.cpy`, `CMQPMOV.cpy`, and
+  `CMQTML.cpy` (IBM MQ stand-ins: field names, PICTUREs, and standard
+  constants/structures; EBCDIC VALUEs as hex literals for CICS).
+  `with_system_copybooks(paths)` appends that folder last (a real copy on
+  the path wins), and leaves an empty path empty.
 
 ### REPLACING
 

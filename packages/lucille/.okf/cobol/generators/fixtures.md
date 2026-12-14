@@ -31,7 +31,11 @@ for bare COBOL names, category-aware quoting, and `*> STUB EXPECT` fallback on
 ambiguous/unresolved refs) via `gen-fixtures --emit-test` or `--format cut`
 (CLI `commands/data.py` passes `--output` to `emit_cut_suite`).
 `ProgramFixtureGenerator` caches resolved/flattened `_fields_for_name` lists
-across scenarios during a single `generate` / `generate_with_scenarios` run.
+and (via `_CachedValueFactory` when `unique_fields` is empty) per-boundary
+`ValueFactory` row streams across scenarios during a single
+`generate_with_scenarios` run so large records such as `DFHCOMMAREA`
+(`OCCURS 1 TO 32767`) do not re-seed per-field PRNGs on every branch
+scenario.
 CLI: `gen-fixtures` ([cli.md](../cli.md)); JSON shape:
 [`design/cobol/fixture-bundle-schema.md`](../../../design/cobol/fixture-bundle-schema.md). Start
 with [Program fixtures](#program-fixtures).
