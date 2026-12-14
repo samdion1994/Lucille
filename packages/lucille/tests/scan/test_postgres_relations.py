@@ -66,9 +66,7 @@ def test_postgres_scan_stores_and_reads_data_relations(
         )
         assert not relations.relations_failed(json.dumps(detail))
         down = relations.query_lineage(con, "PAY.MASTER.IN")
-        assert any(
-            e.target_name == "PAY.MASTER.OUT" for e in down.downstream_edges
-        )
+        assert any(e.target_name == "PAY.MASTER.OUT" for e in down.downstream_edges)
     finally:
         con.close()
 
