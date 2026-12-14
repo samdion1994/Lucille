@@ -685,10 +685,14 @@ class _Streamed:
             entries.append((facts, rows, statements))
         try:
             if not self.database.write(entries):
+                self._discard.set()
                 return
             _keep_graph_parts(self.workspace, self.database, batch)
         except Exception:  # noqa: BLE001 -- synced writes these files itself
             log.debug("scope rows not streamed", exc_info=True)
+            # e.g. a database another writer keeps locked: no more batches,
+            # each waiting its own timeout; synced tries the rest once
+            self._discard.set()
             return
         self.written.update(facts.path for facts in batch)
 

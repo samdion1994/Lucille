@@ -69,3 +69,25 @@ def test_a_closed_writer_writes_what_is_queued() -> None:
         streamed.computed(FileFacts(path=name, display=name, failed="x"))
     streamed.close()
     assert sorted(written) == ["a", "b"]
+
+
+def test_a_failed_write_stops_the_streaming() -> None:
+    import sqlite3
+
+    from lucille.workspace.agent import scope_store
+    from lucille.workspace.agent.facts import FileFacts
+
+    tries: list[int] = []
+
+    class _Locked:
+        def write(self, entries: list[Any]) -> bool:
+            tries.append(len(entries))
+            raise sqlite3.OperationalError("database is locked")
+
+    streamed = scope_store._Streamed(None, _Locked())  # type: ignore[arg-type]
+    streamed.computed(FileFacts(path="a", display="a", failed="x"))
+    streamed._thread.join(0.5)  # let the first batch fail
+    for name in ("b", "c"):
+        streamed.computed(FileFacts(path=name, display=name, failed="x"))
+    streamed.close()
+    assert len(tries) == 1 and not streamed.written
