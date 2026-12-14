@@ -843,7 +843,7 @@ class _Fill:
         self.env = env
         self.error: str | None = None
         self.deadline = time.monotonic() + FILL_TIMEOUT
-        #: when each command started, by process id (``lu scan -v``)
+        #: when each command started, by its process object (``lu scan -v``)
         self.started: dict[int, float] = {}
         #: every command started and not yet waited for
         self.running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
@@ -881,7 +881,7 @@ class _Fill:
             start_new_session=sys.platform != "win32",
         )
         self.running.append((command, process, err_file))
-        self.started[process.pid] = time.monotonic()
+        self.started[id(process)] = time.monotonic()
         log.debug("results: started %s", " ".join(command[4:7]))
         return process
 
@@ -907,7 +907,7 @@ class _Fill:
         log.info(
             "  results: %s: done within %.2fs (exit %s)",
             " ".join(command[4:7]),
-            time.monotonic() - self.started.get(process.pid, time.monotonic()),
+            time.monotonic() - self.started.get(id(process), time.monotonic()),
             rc,
         )
         if not _is_expected_fill_exit(command, rc, stderr_text):
