@@ -1020,3 +1020,18 @@ class TestBPXBATCHStdparm:
         src = "//J JOB 1\n//S2 EXEC PGM=BPXBATCH\n//STDPARM DD *\n/*\n"
         result = analyze_job(jp.parse_jcl(src))[0]
         assert "STDPARM" in result.summary
+
+
+def test_listcat_entries_without_a_closing_paren_is_fast() -> None:
+    """A malformed long SYSIN record must not backtrack for seconds."""
+    import time
+
+    from lucille.jcl.program_profiles.idcams import _alter_or_listcat_uses
+
+    started = time.perf_counter()
+    assert _alter_or_listcat_uses("LISTCAT ENTRIES(" + " " * 4096 + "APP.DATA") == []
+    assert time.perf_counter() - started < 0.5
+    assert _alter_or_listcat_uses("LISTCAT ENTRIES( A.B  C.D )") == [
+        ("read", "A.B", "SYSIN", "LISTCAT"),
+        ("read", "C.D", "SYSIN", "LISTCAT"),
+    ]

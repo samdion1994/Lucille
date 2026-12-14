@@ -123,7 +123,7 @@ Line counts as of 2026-10-29 (`wc -l`).
 | `checks.py` | 444 | Multi-file lint / validate (`lint_paths`, `validate_paths`, renderers) and the `lu jcl lint` console script |
 | `lint/` (6 files) | 896 | `LintRule`, built-in rules, runner, SARIF, TOML config, `//* jcl-lint:` suppressions |
 | `plugins/` (1 file) | 90 | `ParserConfig`, `ValidationLevel`, `SUPPORTED_DIALECTS` |
-| `program_profiles/` (27 files) | 2654 | Known-program profiles (SORT, ICETOOL, IDCAMS, IEBGENER, DFSRRC00, …) and registry |
+| `program_profiles/` (27 files) | 2654 | Known-program profiles (SORT, ICETOOL, IDCAMS, IEBGENER, DFSRRC00, …) and registry (tests: `tests/jcl/unit/test_program_profiles_catalogue.py`) |
 
 # Common Task → File Map
 
