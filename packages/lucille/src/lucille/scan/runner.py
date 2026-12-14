@@ -81,7 +81,7 @@ from lucille.scan.progress import (
     ProgressFn,
 )
 from lucille.scan.resolve import resolve
-from lucille.scan.timing import log_slowest, timed
+from lucille.scan.timing import UNTIMED, log_slowest, timed
 
 logger = logging.getLogger(__name__)
 
@@ -675,6 +675,7 @@ def _failed(source: Source, reason: str) -> ScannedFile:
     )
     record.parse_status = FAILED
     record.error = reason[:1000]
+    record.seconds = UNTIMED
     return record
 
 

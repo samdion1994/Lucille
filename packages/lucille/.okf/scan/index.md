@@ -36,6 +36,11 @@ records (the parsers' too; a worker's own records reach stderr only where
 it is forked, so add `--jobs 1` on Windows and macOS). Each line is
 `lu scan: <seconds since start> <LEVEL> <logger>: <message>`; a line on a
 terminal first clears the progress line. With no flag nothing is set up.
+A file whose worker died or ran out of time is named `not timed` with why
+(`ScannedFile.seconds` = `timing.UNTIMED`). `--log-file` refuses (exit 2)
+the scan database or its `-journal`/`-wal`/`-shm`/`.lock` side files (also
+through a link) and an existing source member under the repository
+(`discover.is_source`): opening the log empties it before the scan starts.
 
 While it runs, the command shows how far it has got on stderr
 (`lu scan:  45% extracting (340/745 files)`), so a long scan does not

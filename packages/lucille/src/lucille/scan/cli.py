@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sqlite3
 import sys
 from collections import Counter
@@ -16,10 +17,12 @@ from lucille.core import workdir
 from lucille.core.db import (
     DB_URL_ENV,
     DatabaseError,
+    is_postgres_url,
     redact_db_url,
     resolve_db,
 )
 from lucille.scan import timing
+from lucille.scan.discover import is_source
 from lucille.scan.entry_points import KINDS as ENTRY_KINDS
 from lucille.scan.model import RESOLUTIONS, ScanSummary
 from lucille.scan.nearest import TIE
@@ -236,6 +239,37 @@ def format_summary(summary: ScanSummary) -> str:
     return "\n".join(lines)
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether *a* and *b* are one file: the same path once resolved, or
+    one file reached through a link (symbolic or hard)."""
+    try:
+        if a.resolve() == b.resolve():
+            return True
+        return a.exists() and b.exists() and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
+    """Why *log_file* must not be written (opening it empties it before the
+    scan starts): it is the database (or one of its side files), or a
+    source member under *repo*; None when it may be."""
+    if not is_postgres_url(db):
+        base = Path(db)
+        for side in ("", "-journal", "-wal", "-shm", ".lock"):
+            if _same_file(log_file, base.with_name(base.name + side)):
+                return "it is the scan database"
+    if not log_file.is_file():
+        return None
+    try:
+        inside = log_file.resolve().is_relative_to(repo.resolve())
+    except OSError:
+        inside = False
+    if inside and is_source(log_file):
+        return "it is a source member the scan reads"
+    return None
+
+
 def _start_logging(
     args: argparse.Namespace, prog: str, line: ProgressLine | None
 ) -> Callable[[], None]:
@@ -269,6 +303,15 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
         return 2
     db_arg = str(resolve_db(args.db, repo, default_dir="."))
     line = None if args.no_progress else ProgressLine(prog=prog)
+    if args.log_file is not None:
+        problem = _log_file_problem(args.log_file, db_arg, repo)
+        if problem:
+            print(
+                f"{prog}: error: --log-file {args.log_file}: {problem}; "
+                "name another file",
+                file=sys.stderr,
+            )
+            return 2
     try:
         unlog = _start_logging(args, prog, line)
     except OSError as exc:

@@ -190,7 +190,8 @@ class ScannedFile:
     #: ``program_code``.
     measures: dict[str, Any] = field(default_factory=dict)
     #: Seconds its extraction took (``lucille.scan.timing``, ``lu scan -v``);
-    #: 0 for a file an incremental scan reused. Not stored.
+    #: 0 for a file an incremental scan reused, -1 (``timing.UNTIMED``) for
+    #: one whose worker died or ran out of time. Not stored.
     seconds: float = field(default=0.0, compare=False, repr=False)
 
 

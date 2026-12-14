@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from lucille.scan import timing
+from lucille.scan import runner, timing
 from lucille.scan.cli import main
+from lucille.scan.discover import Source
 from lucille.scan.model import ScannedFile
 from lucille.scan.progress import EXTRACT, ProgressLine
 from tests.scan.test_scan_incremental import REPO
@@ -194,3 +196,62 @@ def test_progress_clear_is_harmless_off_a_terminal() -> None:
     line(EXTRACT, 1, 10)
     line.clear()
     assert stream.getvalue() == "lu scan:  16% extracting (1/10 files)\n"
+
+
+def test_a_failed_worker_attempt_is_named_not_timed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    lost = runner._failed(
+        Source(Path("/x/LOST.cbl"), "LOST.cbl", "cobol", "program"),
+        "still running after 5 s",
+    )
+    done = ScannedFile("A.cbl", "cobol", "program", "A", "", 0.0)
+    done.seconds = 0.2
+    with caplog.at_level(logging.INFO, logger="lucille.scan"):
+        timing.log_slowest([lost, done])
+    lines = [r.getMessage() for r in caplog.records]
+    assert lines[0] == "  not timed: LOST.cbl (cobol): still running after 5 s"
+    assert lines[1].startswith("extraction: 1 files, 0.20s")
+
+
+@pytest.mark.parametrize("side", ["", "-journal"])
+def test_the_log_file_cannot_be_the_database(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], side: str
+) -> None:
+    assert _scan(repo, tmp_path) == 0
+    before = (tmp_path / "s.db").read_bytes()
+    capsys.readouterr()
+    log = tmp_path / f"s.db{side}"
+    assert _scan(repo, tmp_path, "--incremental", "--log-file", str(log)) == 2
+    assert "it is the scan database" in capsys.readouterr().err
+    assert (tmp_path / "s.db").read_bytes() == before
+
+
+def test_the_log_file_cannot_be_a_link_to_the_database(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _scan(repo, tmp_path) == 0
+    link = tmp_path / "alias.log"
+    try:
+        os.link(tmp_path / "s.db", link)
+    except OSError:
+        pytest.skip("no hard links here")
+    assert _scan(repo, tmp_path, "--log-file", str(link)) == 2
+    assert "it is the scan database" in capsys.readouterr().err
+
+
+def test_the_log_file_cannot_be_a_source_member(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    member = next(p for p in repo.rglob("*") if p.is_file() and p.suffix)
+    before = member.read_bytes()
+    assert _scan(repo, tmp_path, "--log-file", str(member)) == 2
+    assert "a source member" in capsys.readouterr().err
+    assert member.read_bytes() == before
+
+
+def test_a_log_file_in_the_checkout_is_fine(repo: Path, tmp_path: Path) -> None:
+    log = repo / "scan.log"
+    log.write_text("old run\n", encoding="utf-8")
+    assert _scan(repo, tmp_path, "--log-file", str(log)) == 0
+    assert "writing the database: " in log.read_text("utf-8")

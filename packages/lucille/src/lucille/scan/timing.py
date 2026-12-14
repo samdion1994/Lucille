@@ -33,6 +33,10 @@ logger = logging.getLogger("lucille.scan")
 #: The slowest files ``-v`` names after extraction.
 SLOWEST = 10
 
+#: ``ScannedFile.seconds`` of a file whose worker died or ran out of time:
+#: what the attempt took is not known.
+UNTIMED = -1.0
+
 _FORMAT = "%(prog)s: %(elapsed)7.2fs %(levelname)-5s %(name)s: %(message)s"
 
 
@@ -56,9 +60,13 @@ def timed(log: logging.Logger, label: str, level: int = logging.INFO) -> Iterato
 def log_slowest(files: Iterable[ScannedFile], limit: int = SLOWEST) -> None:
     """Every extracted file's time at DEBUG, slowest first, and the *limit*
     slowest at INFO with their share of the extraction time. A file reused
-    by an incremental scan took no time and is left out."""
+    by an incremental scan took no time and is left out; one whose worker
+    died or ran out of time (:data:`UNTIMED`) is named at INFO with why."""
     if not logger.isEnabledFor(logging.INFO):
         return
+    files = list(files)
+    for f in sorted((f for f in files if f.seconds < 0), key=lambda f: f.path):
+        logger.info("  not timed: %s (%s): %s", f.path, f.language, f.error)
     timed_files = sorted(
         (f for f in files if f.seconds > 0), key=lambda f: (-f.seconds, f.path)
     )
