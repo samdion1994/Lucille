@@ -2709,17 +2709,20 @@ html.zl-side-collapsed .zl-map-arrow {
 
   // The Data Lineage store kind of a Resources item, so two stores with one
   // name (a dataset and a DB2 table) open the lineage of the one clicked.
+  // Every IMS item is a segment store: an outside ext.ims card (badge
+  // 'IMS DB') comes from a uses_ims_segment link, and lineage keeps no
+  // database-level IMS stores.
   function lineageKind(item) {
     if (item.dataset) return 'dataset';
     if (item.type === 'DB2') return 'db2_table';
-    if (item.type === 'IMS') return item.badge === 'IMS DB' ? 'ims_db' : 'ims_segment';
+    if (item.type === 'IMS') return 'ims_segment';
     return 'dataset';
   }
 
   // The Data Lineage store name of a Resources item: an IMS segment with
   // its database (DB1.SEG), so a segment two DBDs define opens the one shown.
   function lineageName(item) {
-    const db = item.type === 'IMS' && item.badge !== 'IMS DB' ? item.devres?.schema?.database : '';
+    const db = item.type === 'IMS' ? item.devres?.schema?.database : '';
     return db ? `${db}.${item.name}` : item.name;
   }
 
