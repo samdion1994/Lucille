@@ -50,8 +50,17 @@ def load_graph(path: Path) -> dict[str, Any]:
     """The graph in *path* (a ``graph.json`` or the map folder holding it)."""
     file = path / "graph.json" if path.is_dir() else path
     try:
-        graph = json.loads(file.read_text("utf-8-sig"))
-    except (OSError, ValueError) as exc:
+        data = file.read_bytes()
+    except OSError as exc:
+        raise QueryError(f"cannot read {file}: {exc}") from exc
+    return graph_from_bytes(data, file)
+
+
+def graph_from_bytes(data: bytes, file: Path) -> dict[str, Any]:
+    """The graph in *data*, the bytes read from *file* (named in errors)."""
+    try:
+        graph = json.loads(data.decode("utf-8-sig"))
+    except ValueError as exc:
         raise QueryError(f"cannot read {file}: {exc}") from exc
     if not isinstance(graph, dict) or "nodes" not in graph or "files" not in graph:
         raise QueryError(f"{file} is not a floorplan graph")
