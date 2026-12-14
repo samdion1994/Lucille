@@ -122,3 +122,17 @@ def test_a_folder_sync_failure_is_reported_but_one_not_supported_is_not(
     with pytest.raises(OSError, match=os.strerror(errno.EIO)):
         atomic_write.write_text(target, "two", newline="")
     assert target.read_text(encoding="utf-8") == "two"  # in place, not durable
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="needs POSIX modes and a writer the modes apply to",
+)
+def test_a_file_the_writer_may_not_write_is_refused(tmp_path: Path) -> None:
+    target = tmp_path / "lucille.toml"
+    target.write_text("old", encoding="utf-8")
+    target.chmod(0o444)
+    with pytest.raises(PermissionError):
+        atomic_write.write_text(target, "new")
+    assert target.read_text(encoding="utf-8") == "old"
+    assert [p.name for p in tmp_path.iterdir()] == ["lucille.toml"]

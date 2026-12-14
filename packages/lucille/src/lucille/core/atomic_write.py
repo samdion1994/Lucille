@@ -13,7 +13,9 @@ folder after it, so a power cut also leaves the old file or the new one. That
 last part holds only where the folder can be synced: Windows has no folder
 sync, and a file system that refuses one (``EINVAL``, ``ENOTSUP`` and the
 like) is left at that, so there a power cut just after the rename may bring
-back the old file (never an empty or partial one). A symbolic
+back the old file (never an empty or partial one). A file
+the writer may not write is refused (``PermissionError``) as an in-place
+write would be, though the folder would let it be renamed over. A symbolic
 link is followed (the file it names is replaced, the link stays) and the file
 keeps its permission bits, flags and extended attributes (``shutil.copystat``:
 a POSIX ACL is one). Owner and group are the writer's, as for any new file. A
@@ -37,6 +39,10 @@ def write_bytes(path: Path | str, data: bytes) -> None:
     """Replace *path*'s content with *data* in one rename."""
     target = Path(os.path.realpath(path))
     existed = target.exists()
+    if existed and not os.access(target, os.W_OK):
+        # a rename needs only the folder's write right: keep the file's own
+        # refusal, as an in-place write would
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(target))
     # A short name of its own: one built from the target's could pass the
     # file system's name limit where the target's does not.
     temporary = target.with_name(f".lucille-{secrets.token_hex(6)}.tmp")

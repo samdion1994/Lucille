@@ -647,6 +647,9 @@ class _Fill:
                     stdout=subprocess.DEVNULL,
                     stderr=err_file,
                     env=self.env,
+                    # its own group, so a stop that has to kill reaches the
+                    # command's parser workers too (_kill_group)
+                    start_new_session=sys.platform != "win32",
                 )
             except OSError as exc:
                 err_file.close()
@@ -717,7 +720,7 @@ def _stop_all(
         try:
             process.wait(timeout=max(0.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
-            process.kill()
+            _kill_group(process)
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -725,6 +728,21 @@ def _stop_all(
         except OSError:
             log.debug("fill command %s not stopped", process.pid, exc_info=True)
         err_file.close()
+
+
+def _kill_group(process: subprocess.Popen[bytes]) -> None:
+    """Kill a fill command and, on POSIX, every process of its group (its
+    parser workers). Windows kills the command alone; its workers end when
+    their pipe to it closes."""
+    if sys.platform != "win32":
+        import signal
+
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+        except OSError:
+            log.debug("fill group %s not killed", process.pid, exc_info=True)
+    process.kill()
 
 
 #: Seconds a stopped fill command gets to stop its workers before SIGKILL.

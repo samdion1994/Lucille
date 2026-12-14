@@ -134,8 +134,22 @@ def _remove_leftovers(db: Path) -> None:
 #: unlocks the parent's.
 _FDS: set[int] = set()
 
+#: Held from opening a lock file until its descriptor is in :data:`_FDS`, and
+#: by every fork: a thread forking while another opens the lock file cannot
+#: hand the child a descriptor :func:`_close_in_child` does not know about.
+_OPENING = threading.Lock()
+
+
+def _open(db: Path) -> int:
+    with _OPENING:
+        fd = os.open(lock_path(db), os.O_RDWR | os.O_CREAT, 0o666)
+        _FDS.add(fd)
+        return fd
+
 
 def _close_in_child() -> None:
+    global _OPENING
+    _OPENING = threading.Lock()  # the parent's copy stays held in the child
     for fd in list(_FDS):
         try:
             os.close(fd)
@@ -146,7 +160,11 @@ def _close_in_child() -> None:
 
 
 if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_close_in_child)
+    os.register_at_fork(
+        before=lambda: _OPENING.acquire(),
+        after_in_parent=lambda: _OPENING.release(),
+        after_in_child=_close_in_child,
+    )
 
 
 @contextmanager
@@ -159,7 +177,7 @@ def held(db: Path, say: Callable[[str], None] = _say) -> Iterator[None]:
         return
     db.parent.mkdir(parents=True, exist_ok=True)
     try:
-        fd = os.open(lock_path(db), os.O_RDWR | os.O_CREAT, 0o666)
+        fd = _open(db)
     except OSError:
         log.debug("no scan lock for %s", db, exc_info=True)
         yield
@@ -175,7 +193,6 @@ def held(db: Path, say: Callable[[str], None] = _say) -> Iterator[None]:
             yield
             return
         _HELD.add(key)
-        _FDS.add(fd)
         try:
             _remove_leftovers(db)
             yield

@@ -203,9 +203,13 @@ _FORKING_HOLDER = textwrap.dedent(
     from lucille.scan import lock
 
     with lock.held(Path(sys.argv[1])):
+        forked = Path(sys.argv[2] + ".child")
         if os.fork() == 0:  # a scan worker, still busy when the parent dies
+            forked.write_text("")  # the fork hooks have run by now
             time.sleep(30)
             os._exit(0)
+        while not forked.exists():
+            time.sleep(0.01)
         Path(sys.argv[2]).write_text("")
         os.kill(os.getpid(), signal.SIGKILL)
     """
@@ -231,3 +235,123 @@ def test_a_killed_scan_frees_the_lock_though_its_worker_runs(tmp_path: Path) -> 
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(holder.pid, signal.SIGKILL)  # the sleeping worker
+
+
+_FORK_WHILE_WAITING = textwrap.dedent(
+    """
+    import os, signal, sys, threading, time
+    from pathlib import Path
+    from lucille.scan import lock
+
+    db, out = Path(sys.argv[1]), Path(sys.argv[2])
+    waiting, acquired = threading.Event(), threading.Event()
+
+    def scan():
+        with lock.held(db, say=lambda _text: waiting.set()):
+            acquired.set()
+            time.sleep(60)
+
+    threading.Thread(target=scan, daemon=True).start()
+    waiting.wait(30)
+    if os.fork() == 0:  # a worker forked while the scan waits for its lock
+        (out / "child").write_text("")
+        time.sleep(30)
+        os._exit(0)
+    while not (out / "child").exists():
+        time.sleep(0.01)
+    (out / "forked").write_text("")
+    acquired.wait(30)
+    os.kill(os.getpid(), signal.SIGKILL)
+    """
+)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+def test_a_worker_forked_while_the_scan_waits_does_not_keep_the_lock(
+    tmp_path: Path,
+) -> None:
+    """The lock file is opened before the lock is taken: a fork in that
+    window still closes the child's copy, so the lock dies with the scan."""
+    import fcntl
+
+    db = tmp_path / "x.db"
+    blocker = os.open(lock.lock_path(db), os.O_RDWR | os.O_CREAT, 0o666)
+    fcntl.flock(blocker, fcntl.LOCK_EX)
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _FORK_WHILE_WAITING, str(db), str(tmp_path)],
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not (tmp_path / "forked").exists():
+            assert holder.poll() is None, "the holder ended early"
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        os.close(blocker)  # let the waiting scan take the lock
+        holder.wait(timeout=30)
+        assert holder.returncode == -signal.SIGKILL
+        with lock.held(db, say=pytest.fail):
+            pass
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(blocker)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(holder.pid, signal.SIGKILL)
+
+
+_STUBBORN_FILL = textwrap.dedent(
+    """
+    import signal, subprocess, sys, time
+    from pathlib import Path
+
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    worker = subprocess.Popen(
+        [sys.executable, "-c",
+         "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+         " time.sleep(60)"]
+    )
+    Path(sys.argv[1]).write_text(str(worker.pid))
+    time.sleep(60)
+    """
+)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups are POSIX")
+def test_stop_all_kills_a_stubborn_fill_command_with_its_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(results, "_STOP_GRACE", 0.5)
+    pid_file = tmp_path / "worker.pid"
+    err = (tmp_path / "err").open("w+b")
+    command = subprocess.Popen(
+        [sys.executable, "-c", _STUBBORN_FILL, str(pid_file)],
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + 30
+    while not pid_file.exists() or not pid_file.read_text():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    worker = int(pid_file.read_text())
+    try:
+        results._stop_all([(["x"], command, err)])
+        assert command.poll() is not None
+        deadline = time.monotonic() + 10
+        while _alive(worker):
+            assert time.monotonic() < deadline, "the fill worker survived"
+            time.sleep(0.05)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(command.pid, signal.SIGKILL)
+
+
+def _alive(pid: int) -> bool:
+    """True while *pid* runs (a zombie, reaped by init later, counts as gone)."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0]
+    except OSError:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+    return state != "Z"
