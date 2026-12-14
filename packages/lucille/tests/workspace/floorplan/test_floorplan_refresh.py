@@ -1302,7 +1302,8 @@ def test_a_worker_that_cannot_start_gives_the_slot_back(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     out = repo / ".lucille" / "floorplan"
-    mgr = refresh.RefreshManager(repo, out)
+    told: list[dict[str, Any]] = []
+    mgr = refresh.RefreshManager(repo, out, on_status_change=told.append)
     real = threading.Thread.start
 
     def no_threads(self: threading.Thread) -> None:
@@ -1315,6 +1316,8 @@ def test_a_worker_that_cannot_start_gives_the_slot_back(
         first = mgr.trigger("manual")
         assert first["ok"] is False and "try again" in first["error"]
         assert mgr.wait_idle(timeout=0.1)
+        # open tabs hear of it too (an auto request has no response)
+        assert told and told[-1]["state"] == "error"
         monkeypatch.setattr(threading.Thread, "start", real)
         assert mgr.trigger("manual")["started"] is True
         assert mgr.wait_idle(timeout=15.0)
@@ -1348,24 +1351,35 @@ def test_status_looks_the_database_up_again_when_a_refresh_moved_it(
 
 def test_inotify_overflow_watches_directories_again(tmp_path: Path) -> None:
     class FakeLibc:
-        def __init__(self) -> None:
-            self.added: list[bytes] = []
+        """inotify hands back the same number for a directory it watches."""
+
+        def __init__(self, known: dict[bytes, int]) -> None:
+            self.wds = dict(known)
+            self.removed: list[int] = []
 
         def inotify_add_watch(self, _fd: int, path: bytes, _mask: int) -> int:
-            self.added.append(path)
-            return len(self.added) + 10
+            return self.wds.setdefault(path, len(self.wds) + 10)
 
-    (tmp_path / "cbl" / "new").mkdir(parents=True)
+        def inotify_rm_watch(self, _fd: int, wd: int) -> int:
+            self.removed.append(wd)
+            return 0
+
+    root = tmp_path.resolve()
+    (root / "cbl" / "new").mkdir(parents=True)
     backend = object.__new__(watcher.InotifyBackend)
-    libc = FakeLibc()
-    backend._root = tmp_path.resolve()
+    libc = FakeLibc({os.fsencode(root): 1})
+    backend._root = root
     backend._exclude_roots = ()
     backend._exclude_rels = ()
     backend._libc = libc
     backend._fd = 99
-    backend._wd_to_path = {1: tmp_path.resolve()}
+    # "old" moved out of the checkout while its event was lost
+    backend._wd_to_path = {1: root, 2: root / "old"}
     assert backend._handle_event(-1, watcher.IN_Q_OVERFLOW, "") == [watcher.RECONCILE]
-    assert (tmp_path / "cbl" / "new").resolve() in backend._wd_to_path.values()
+    assert backend._wd_to_path[1] == root
+    assert root / "cbl" / "new" in backend._wd_to_path.values()
+    assert root / "old" not in backend._wd_to_path.values()
+    assert libc.removed == [2]
 
 
 def test_outbox_never_blocks_and_keeps_only_the_latest_status() -> None:
@@ -1408,3 +1422,131 @@ def test_a_connecting_tab_learns_which_graph_is_current(
             seen += chunk
     assert b"event: graph" in seen
     assert server.graph_sha.encode() in seen
+
+
+# ---- fourth CodeRabbit round (PR 163) ----
+
+
+def test_publish_rolls_back_before_cleanup_and_keeps_the_move_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = tmp_path / "a.txt", tmp_path / "b.txt"
+    first.write_text("old a")
+    second.write_text("old b")
+    staged = [
+        (refresh._stage_text(first, "new a"), first),
+        (refresh._stage_text(second, "new b"), second),
+    ]
+    real_replace, real_unlink = refresh.os.replace, Path.unlink
+
+    def fail_second(src: Any, dst: Any) -> None:
+        if Path(dst) == second:
+            raise OSError("disk full")
+        real_replace(src, dst)
+
+    def stuck_tmp(self: Path, missing_ok: bool = False) -> None:
+        if self.suffix == ".tmp":
+            raise PermissionError("locked")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(refresh.os, "replace", fail_second)
+    monkeypatch.setattr(Path, "unlink", stuck_tmp)
+    with pytest.raises(OSError, match="disk full"):
+        refresh._publish(staged)
+    assert first.read_text() == "old a" and second.read_text() == "old b"
+
+
+def test_a_published_map_is_not_failed_by_a_stuck_old_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "a.txt"
+    target.write_text("old")
+    real_unlink = Path.unlink
+
+    def stuck_old(self: Path, missing_ok: bool = False) -> None:
+        if self.suffix == ".old":
+            raise PermissionError("locked")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stuck_old)
+    refresh._publish([(refresh._stage_text(target, "new"), target)])
+    assert target.read_text() == "new"
+
+
+def test_the_snapshot_moves_after_the_graph(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    order: list[str] = []
+    real = refresh.os.replace
+
+    def record(src: Any, dst: Any) -> None:
+        if Path(dst).parent in (out, out / ".cache") and Path(dst).suffix != ".db":
+            order.append(Path(dst).name)
+        real(src, dst)
+
+    monkeypatch.setattr(refresh.os, "replace", record)
+    db, store = refresh.resolve_scan_db(repo, out, None)
+    refresh.build_map_artifacts(repo, out, db, store_results=store)
+    # a process stopped between moves leaves the baseline behind its graph
+    assert order == ["index.html", "graph.json", saved.LAST_BUILD.name]
+
+
+def test_a_reparse_point_counts_as_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "junction"
+    folder.mkdir()
+    real = refresh.os.lstat
+
+    class _Attrs:
+        st_file_attributes = 0x400
+        st_mode = 0o040755  # a directory, not a symlink to is_symlink()
+
+    def lstat(path: Any) -> Any:
+        return _Attrs() if Path(path) == folder else real(path)
+
+    monkeypatch.setattr(refresh.os, "lstat", lstat)
+    assert refresh._is_link(folder)
+    assert not refresh._is_link(tmp_path)
+    out = tmp_path / "map"
+    out.mkdir()
+    monkeypatch.setattr(
+        refresh.os,
+        "lstat",
+        lambda p: _Attrs() if Path(p) == out / ".cache" else real(p),
+    )
+    (out / ".cache").mkdir()
+    with pytest.raises(OSError, match="is a link"):
+        refresh.resolve_scan_db(tmp_path, out, tmp_path / "ask.db")
+
+
+def test_a_legacy_mode_is_read_against_its_saved_audience(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    out = tmp_path
+    graph = {"meta": {"mode": "analyst", "audience": "everyone"}}
+    (out / "graph.json").write_text(json.dumps(graph), "utf-8")
+    # built for everyone, audience now developers: follow the audience
+    assert refresh._kept_mode(out, SimpleNamespace(audience="developers")) is None
+    graph["meta"]["mode"] = "architect"
+    (out / "graph.json").write_text(json.dumps(graph), "utf-8")
+    assert refresh._kept_mode(out, SimpleNamespace(audience="developers")) == (
+        "architect"
+    )
+
+
+def test_outbox_keeps_the_newest_status_revision() -> None:
+    box = serve._Outbox()
+
+    def status(rev: int) -> str:
+        return f"event: refresh\ndata: {json.dumps({'revision': rev})}\n\n"
+
+    assert box.put(status(5))
+    assert box.put(status(3))  # an emitter that lost the race: dropped
+    assert box.take(0.01) == status(5)
+    assert box.put(status(4))  # older than one already sent
+    assert box.put("event: reload\ndata: {}\n\n")
+    assert box.take(0.01) == "event: reload\ndata: {}\n\n"
+    box.close()

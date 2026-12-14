@@ -355,6 +355,7 @@
   let statusData = null;
   let uiError = null;
   let toggling = false;
+  let requesting = false;
   let activeMain = null;
   let activeApi = null;
   // The newest status revision applied: an older snapshot (a slow GET that
@@ -496,7 +497,10 @@
   }
 
   async function triggerRefresh() {
-    if (!SERVER) return;
+    // set before the first await: a second press before any status arrives
+    // must not send a second request
+    if (!SERVER || requesting) return;
+    requesting = true;
     uiError = null;
     try {
       const res = await apiFetch('/api/refresh', { method: 'POST', body: {} });
@@ -506,6 +510,8 @@
       // the user may have moved to another view meanwhile: keep the error
       // for when they come back
       if (onStatusView()) paint(activeMain, activeApi);
+    } finally {
+      requesting = false;
     }
   }
 

@@ -96,9 +96,9 @@ def _publish(staged: list[tuple[Path, Path]]) -> None:
     """Move each staged ``(tmp, path)`` into place, in order, as one step.
 
     The files replaced so far are kept aside (``_keep_aside``); when a later
-    move fails they are put back, a file that did not exist is removed
-    again, the temporaries not yet moved are deleted and the error is
-    raised, so a reader of the last path never sees the others half-moved.
+    move fails they are put back first (a file that did not exist is
+    removed again), then the temporaries are deleted, a failure there only
+    logged, and the move's error is raised.
     """
     done: list[tuple[Path, Path | None]] = []
     try:
@@ -112,13 +112,21 @@ def _publish(staged: list[tuple[Path, Path]]) -> None:
                 raise
             done.append((path, kept))
     except BaseException:
-        for tmp, _ in staged:
-            tmp.unlink(missing_ok=True)
         _roll_back(done)
+        for tmp, _ in staged:
+            _remove_quietly(tmp)
         raise
+    # published: a copy left aside is only clutter, never a failed refresh
     for _, kept in done:
         if kept is not None:
-            kept.unlink(missing_ok=True)
+            _remove_quietly(kept)
+
+
+def _remove_quietly(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("could not remove %s", path, exc_info=True)
 
 
 def _keep_aside(path: Path) -> Path | None:
@@ -183,9 +191,25 @@ def _own_db(out: Path, name: Path) -> Path:
     refresh must not write wherever a link points."""
     db = out / name
     for part in (db, db.parent):
-        if part.is_symlink():
+        if _is_link(part):
             raise OSError(f"{part} is a link: a refresh does not scan into it")
     return db
+
+
+#: ``stat.FILE_ATTRIBUTE_REPARSE_POINT`` (Windows only in :mod:`stat`).
+_REPARSE_POINT = 0x400
+
+
+def _is_link(path: Path) -> bool:
+    """True for a symbolic link, and on Windows for any reparse point (a
+    directory junction is not a symlink to ``Path.is_symlink`` on 3.11)."""
+    if path.is_symlink():
+        return True
+    try:
+        attrs = getattr(os.lstat(path), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return bool(attrs & _REPARSE_POINT)
 
 
 def resolve_scan_db(
@@ -254,11 +278,12 @@ def _previous_snapshot(out: Path, db: Path) -> dict[str, str]:
 def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
     """Write the page, the build snapshot and ``graph.json`` as one step.
 
-    All three are staged first, then moved into place with ``graph.json``
-    last (the server reloads the map when it changes): when any move fails,
-    the ones already made are undone (``_publish``), so the served map, the
-    page and the snapshot the next refresh compares against stay one
-    generation.
+    All three are staged first, then moved into place: the page,
+    ``graph.json`` (the server reloads the map when it changes), then the
+    snapshot the next refresh compares against. When a move fails, the ones
+    already made are undone (``_publish``). A process stopped between moves
+    leaves the snapshot behind its graph, never ahead, so the next refresh
+    reports those files again rather than missing them.
     """
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
@@ -269,12 +294,12 @@ def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
     graph_json = out / "graph.json"
     texts = [
         (page, render_page(graph)),
+        (graph_json, json.dumps(graph, ensure_ascii=False, separators=(",", ":"))),
         (
             snapshot,
             json.dumps({"at": _now(), "files": files}, indent=2, ensure_ascii=False)
             + "\n",
         ),
-        (graph_json, json.dumps(graph, ensure_ascii=False, separators=(",", ":"))),
     ]
     staged: list[tuple[Path, Path]] = []
     try:
@@ -292,7 +317,7 @@ def _kept_mode(out: Path, arch: Any) -> str | None:
     """The mode the map was built with when ``build --mode`` chose it
     (``meta.modeChosen``); a mode the audience gave is left to follow the
     audience. An older graph without the flag keeps its mode when it is not
-    the one the current audience implies."""
+    the one its saved ``meta.audience`` implies."""
     raw = saved.read_json(out / "graph.json")
     meta = raw.get("meta") if isinstance(raw, dict) else None
     current = meta.get("mode") if isinstance(meta, dict) else None
@@ -302,8 +327,12 @@ def _kept_mode(out: Path, arch: Any) -> str | None:
     chosen = meta.get("modeChosen")
     if isinstance(chosen, bool):
         return current if chosen else None
-    # a map built before ``modeChosen`` was recorded
-    implied = default_mode(None, arch.audience if arch else None)
+    # a map built before ``modeChosen`` was recorded: compare with the
+    # audience it was built for, saved beside its mode
+    saved_audience = meta.get("audience")
+    if not isinstance(saved_audience, str):
+        saved_audience = arch.audience if arch else None
+    implied = default_mode(None, saved_audience)
     return current if current != implied else None
 
 
@@ -752,6 +781,8 @@ class RefreshManager:
                 self._current_started_at = None
                 self._progress = None
                 self._idle_event.set()
+            # an auto request has no response to carry this: tell the tabs
+            self._emit_status()
             return False
         return True
 

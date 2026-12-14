@@ -76,7 +76,7 @@ from lucille.workspace.floorplan.query import (
     QueryError,
     ask_instructions,
     flow_instructions,
-    load_graph,
+    graph_from_bytes,
 )
 from lucille.workspace.floorplan.refresh import (
     DEFAULT_DEBOUNCE,
@@ -331,18 +331,23 @@ class MapServer:
         the engine, agent and version to change to) at once. Called with
         :attr:`render_lock` held."""
         file = self.out / "graph.json"
-        graph = load_graph(file)
+        mtime = file.stat().st_mtime
+        try:
+            data = file.read_bytes()
+        except OSError as exc:
+            raise QueryError(f"cannot read {file}: {exc}") from exc
+        # one read: the sha names exactly the graph this page shows
+        graph = graph_from_bytes(data, file)
         meta = dict(graph.get("meta") or {})
         meta.pop("exported", None)
         meta["agent"] = switch[0] if switch else self.engine
-        graph_sha = hashlib.sha256(file.read_bytes()).hexdigest()
+        graph_sha = hashlib.sha256(data).hexdigest()
         ids = map_ids(graph)
         # the page knows which graph it shows: a tab whose event stream
         # reconnects reloads when the map moved on meanwhile
         page = render_page(
             {**graph, "meta": meta}, {**self.settings(switch), "graphSha": graph_sha}
         )
-        mtime = file.stat().st_mtime
         with self.lock:
             if switch:
                 self.engine, self.agent, self.version = switch
@@ -904,6 +909,17 @@ def _clean_flows(flows: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _revision(message: str) -> int | None:
+    """The ``revision`` of a ``refresh`` status message, if it has one."""
+    _, _, data = message.partition("\ndata: ")
+    try:
+        value = json.loads(data)
+    except ValueError:
+        return None
+    revision = value.get("revision") if isinstance(value, dict) else None
+    return revision if isinstance(revision, int) else None
+
+
 class _Outbox:
     """One event-stream tab's pending messages. :meth:`put` never blocks on
     the network (the tab's own thread writes), and a new ``refresh`` status
@@ -915,12 +931,20 @@ class _Outbox:
         self._cond = threading.Condition()
         self._messages: list[str] = []
         self._open = True
+        self._newest = -1
 
     def put(self, message: str) -> bool:
         with self._cond:
             if not self._open:
                 return False
             if message.startswith(self._REFRESH):
+                # status emitters race: keep the newest revision, not the
+                # last to arrive (an older one is dropped, never sent)
+                revision = _revision(message)
+                if revision is not None:
+                    if revision < self._newest:
+                        return True
+                    self._newest = revision
                 self._messages = [
                     m for m in self._messages if not m.startswith(self._REFRESH)
                 ]

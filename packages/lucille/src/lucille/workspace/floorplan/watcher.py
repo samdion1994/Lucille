@@ -372,6 +372,20 @@ class InotifyBackend:
             return None
         return rel
 
+    def _rewatch_all(self) -> None:
+        """Watch every directory now in the checkout again, and drop each
+        watch the walk did not hand back: its directory left (a watch
+        follows a moved directory) or another one took its path. Adding a
+        watch on a directory already watched returns its existing number."""
+        before = self._wd_to_path
+        self._wd_to_path = {}
+        try:
+            self._add_tree(self._root)
+        finally:
+            for wd in before.keys() - self._wd_to_path.keys():
+                if self._fd is not None:
+                    self._libc.inotify_rm_watch(self._fd, wd)
+
     def _retire_tree(self, top: Path) -> None:
         """Drop the watches on *top* and below: it left the checkout, and a
         watch follows a moved directory to wherever it went."""
@@ -383,10 +397,9 @@ class InotifyBackend:
 
     def _handle_event(self, wd: int, mask: int, name: str) -> list[str]:
         if mask & IN_Q_OVERFLOW:
-            # events were lost, a directory's creation among them perhaps:
-            # watch every directory again (a known one keeps its watch)
-            # before the rescan, so later edits inside it are seen
-            self._add_tree(self._root)
+            # events were lost, a directory's creation or move among them
+            # perhaps: rebuild the watch set before the rescan
+            self._rewatch_all()
             return [RECONCILE]
         if mask & IN_IGNORED:
             self._wd_to_path.pop(wd, None)
