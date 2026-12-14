@@ -360,8 +360,9 @@ item to a numeric one does (signs, `CR`/`DB`, `*` and currency symbols
 removed), so every comparison phrase works on it too.
 
 Subscripts (`FIELD(1, 2)` or `FIELD(1:5)` reference modification) are
-supported for both the data-name and the `MOVE` target above; qualified
-names (`FIELD OF RECORD`) are not.
+supported for both the data-name and the `MOVE` target above, and so are
+qualified names (`FIELD OF RECORD`, or `IN`): qualify a name two records
+declare, since the bare name is refused as ambiguous.
 
 ## `VERIFY [<category>] <key> WAS CALLED|PERFORMED <expectation>`
 
