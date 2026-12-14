@@ -325,7 +325,7 @@ value still decompresses, without decoding the JSON: `portfolio.store_reports(pa
 options)` (behind `field-impact --store-only`, which the scan's fill runs)
 computes and keeps the lineage reports of only the files it says no to, and
 returns how many were held and the scans of the rest (failures included).
-The command exits 1 when nothing was held and no file gave a report, as a
+The command exits 2 when nothing was held and no file gave a report, as a
 full run does.
 
 `FactsCache(directory, namespace, settings)` keeps one JSON value per file

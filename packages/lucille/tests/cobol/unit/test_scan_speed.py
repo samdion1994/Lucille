@@ -383,7 +383,7 @@ def test_store_only_fails_when_no_program_gives_a_report(
         "scan_one",
         lambda path, _options: portfolio.FileScan(path=path, error="unreadable"),
     )
-    assert main(argv) != 0
+    assert main(argv) == 2  # USAGE, as a full run with no report
     assert "unreadable" in capsys.readouterr().err
     monkeypatch.setattr(portfolio, "scan_one", real)
     assert main(argv) == 0
