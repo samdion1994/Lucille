@@ -5,6 +5,8 @@ from __future__ import annotations
 import threading
 from typing import Any
 
+import pytest
+
 
 def test_the_facts_store_tells_its_listener_on_its_own_thread_only() -> None:
     from lucille.workspace.agent.facts import FactsStore, FileFacts
@@ -53,16 +55,20 @@ def test_a_discarded_writer_drops_what_is_queued() -> None:
     assert written == [] and not streamed.written
 
 
-def test_a_closed_writer_writes_what_is_queued() -> None:
+def test_a_closed_writer_writes_what_is_queued(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from lucille.workspace.agent import scope_store
     from lucille.workspace.agent.facts import FileFacts
 
     written: list[str] = []
+    # A kept batch keeps its graph parts; there is no workspace to read here.
+    monkeypatch.setattr(scope_store, "_keep_graph_parts", lambda *a, **k: None)
 
     class _Database:
         def write(self, entries: list[Any]) -> bool:
             written.extend(facts.path for facts, _rows, _statements in entries)
-            return False  # nothing kept, so no graph part either
+            return True
 
     streamed = scope_store._Streamed(None, _Database())  # type: ignore[arg-type]
     for name in ("a", "b"):
