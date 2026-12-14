@@ -1096,6 +1096,44 @@ def test_windows_read_survives_timeouts_and_overflow_asks_for_rescan(
     assert k32.cancelled == 1 and k32.waited_for_cancel
 
 
+class _SlowCancelKernel32(_PendingKernel32):
+    """Cancelling the read completes only when the test says so."""
+
+    def __init__(self, script: list[str]) -> None:
+        super().__init__(script)
+        self.cancel_waiting = threading.Event()
+        self.cancel_done = threading.Event()
+
+    def GetOverlappedResult(
+        self, _h: Any, _ov: Any, transferred: Any, wait: int
+    ) -> int:
+        if wait:
+            self.cancel_waiting.set()
+            assert self.cancel_done.wait(10)
+        return super().GetOverlappedResult(_h, _ov, transferred, wait)
+
+
+def test_windows_run_waits_until_the_cancelled_read_completes(
+    tmp_path: Path,
+) -> None:
+    k32 = _SlowCancelKernel32(["timeout", "stop"])
+    backend = watcher.WindowsBackend(tmp_path, (), kernel32=k32)
+    runner = threading.Thread(
+        target=backend.run, args=(threading.Event(), lambda _p: None), daemon=True
+    )
+    runner.start()
+    assert k32.cancel_waiting.wait(10)
+    # the kernel may still write into the read's buffer: run() must not
+    # return (and let the buffer go) before the cancel has completed
+    runner.join(0.3)
+    assert runner.is_alive()
+    k32.cancel_done.set()
+    runner.join(10)
+    assert not runner.is_alive()
+    assert k32.cancelled == 1
+    backend.close()
+
+
 def test_event_stream_sends_the_refresh_status_on_connect(
     server: serve.MapServer,
 ) -> None:
