@@ -23,6 +23,11 @@ _CHILD = textwrap.dedent(
     from lucille.core import interrupt
     from lucille.mock.runtime import _proc
 
+    # A parent that ignores SIGINT (a pytest-xdist worker) passes that on:
+    # put back the Ctrl+C handler a terminal gives Python.
+    import signal
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
     _proc.install_termination_handler()
     runner = sys.argv[1]
     cmd = [sys.executable, "-c",

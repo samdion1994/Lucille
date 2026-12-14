@@ -235,3 +235,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `tests/jcl/test_bug_hunt_1212.py` che
 - 2026-12-13 (PR 155, fifth review): tests/jcl/test_bug_hunt_1212.py: escaped and unclosed descriptor words.
 
 - 2026-12-13 (PR 155, follow-up): tests/jcl/test_bug_hunt_1212.py: side-by-side lifetimes with a bare DISP=NEW.
+
+- 2026-12-14 (CodeRabbit on PR 165): tests/jcl/unit/test_public_api.py pins `utility_output_sources`.

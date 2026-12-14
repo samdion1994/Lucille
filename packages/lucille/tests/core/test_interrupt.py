@@ -92,9 +92,13 @@ def test_install_off_the_main_thread_does_nothing() -> None:
 
 _CHILD = textwrap.dedent(
     """
-    import sys, time
+    import signal, sys, time
     from pathlib import Path
     from lucille.core import interrupt
+
+    # A parent that ignores SIGINT (a pytest-xdist worker) passes that on, and
+    # Python then installs no Ctrl+C handler: put it back as a terminal has it.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
 
     marker = Path(sys.argv[1])
 

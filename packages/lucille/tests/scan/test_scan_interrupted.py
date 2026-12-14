@@ -140,6 +140,11 @@ _SCAN = textwrap.dedent(
     from lucille.scan import store
     from lucille.scan.runner import scan_repository
 
+    # A parent that ignores SIGINT (a pytest-xdist worker) passes that on:
+    # put back the Ctrl+C handler a terminal gives Python.
+    import signal
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
     real = store._fill
 
     def slow_fill(*args, **kwargs):

@@ -89,7 +89,7 @@ def test_fill_records_nonzero_exit_code(
             return 1  # change-scope normal not-found exit with empty stderr
 
     monkeypatch.setattr(results.subprocess, "Popen", FailingProcess)
-    monkeypatch.setattr(results, "write_tables", lambda db, root: {})
+    monkeypatch.setattr(results, "write_tables", lambda db, root, **_: {})
     out = results.fill(tmp_path, tmp_path / "x.db")
     assert out["error"] is not None
     assert "copybook-impact" in out["error"]
@@ -118,7 +118,7 @@ def test_fill_accepts_expected_probe_exit_codes(
             return 0
 
     monkeypatch.setattr(results.subprocess, "Popen", NormalProbeProcess)
-    monkeypatch.setattr(results, "write_tables", lambda db, root: {})
+    monkeypatch.setattr(results, "write_tables", lambda db, root, **_: {})
     out = results.fill(tmp_path, tmp_path / "x.db")
     assert out == {"error": None}
 
