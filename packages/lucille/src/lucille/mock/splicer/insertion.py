@@ -177,14 +177,14 @@ def _next_code_line(lines: list[str], start: int) -> tuple[int, str] | None:
         line = lines[after]
         if is_fixed_comment_line(line) and not sequence_area(line).strip():
             continue
-        following = line.split("*>", 1)[0]
+        following = _code_part(line)
         if following.strip():
             return after, following
     return None
 
 
 def _rewrite_code_part(line: str, pattern: re.Pattern[str]) -> str | None:
-    code, sep, comment = line.partition("*>")
+    code, sep, comment = _split_comment(line)
     if not pattern.search(code):
         return None
     rewritten = pattern.sub(_insert_recursive_clause, code, count=1)
@@ -210,8 +210,22 @@ def _blank_literals(code: str) -> str:
     return "".join(out)
 
 
+def _split_comment(line: str) -> tuple[str, str, str]:
+    """`line` split at its first `*>` inline comment marker outside a quoted
+    literal, like `str.partition`: a quoted name such as `"A*>B"` holds no
+    comment."""
+    at = _blank_literals(line).find("*>")
+    if at < 0:
+        return line, "", ""
+    return line[:at], "*>", line[at + 2 :]
+
+
+def _code_part(line: str) -> str:
+    return _split_comment(line)[0]
+
+
 def _replace_initial_with_recursive(line: str) -> str:
-    code, sep, comment = line.partition("*>")
+    code, sep, comment = _split_comment(line)
     match = _INITIAL_RE.search(_blank_literals(code))
     if match is None:
         return line
@@ -230,7 +244,7 @@ def _find_recursive_or_initial(
     if first_code.rstrip().endswith("."):
         return None
     for offset, line in enumerate(lines[start + 1 :], start=start + 1):
-        code = line.split("*>", 1)[0]
+        code = _code_part(line)
         if not code.strip() or (
             is_fixed_comment_line(line) and not sequence_area(line).strip()
         ):
@@ -276,7 +290,7 @@ def mark_recursive(lines: list[str]) -> list[str]:
     for index, line in enumerate(lines):
         if is_fixed_comment_line(line) and not sequence_area(line).strip():
             continue
-        code = line.split("*>", 1)[0]
+        code = _code_part(line)
         if "PROGRAM-ID" not in code.upper():
             continue
         if _PROGRAM_ID_HEADER_RE.match(code):

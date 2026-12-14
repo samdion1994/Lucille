@@ -46,6 +46,18 @@ pytestmark = pytest.mark.unit
             "       PROGRAM-ID. INITIAL-LOAD.",
             "       PROGRAM-ID. INITIAL-LOAD IS RECURSIVE.",
         ),
+        (
+            '       PROGRAM-ID. "A*>B" IS INITIAL.',
+            '       PROGRAM-ID. "A*>B" IS RECURSIVE.',
+        ),
+        (
+            "       PROGRAM-ID. 'A*>B'.",
+            "       PROGRAM-ID. 'A*>B' IS RECURSIVE.",
+        ),
+        (
+            '       PROGRAM-ID. "A*>B" IS INITIAL. *> was INITIAL',
+            '       PROGRAM-ID. "A*>B" IS RECURSIVE. *> was INITIAL',
+        ),
     ],
 )
 def test_initial_inside_a_program_name_is_not_the_clause(line, expected):
