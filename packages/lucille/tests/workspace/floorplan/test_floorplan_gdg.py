@@ -230,9 +230,10 @@ def test_define_gdg_is_not_a_crud_writer() -> None:
     }
     assert disp[("DEFGDG", "PROD.SALES.HIST")] == ["IDCAMS DEFINE GDG"]
     assert disp[("IEHGDG", "PROD.AUDIT.LOG")] == ["IEHPROGM BLDG"]
-    assert ("READABS", "PROD.SALES.HIST.G0001V00") not in cells
-    assert cells[("READABS", "PROD.SALES.HIST")] == "R"
-    assert cells[("WRITEGEN", "PROD.SALES.HIST")] == "C"
+    # each generation keeps its name, as a library member does
+    assert cells[("READABS", "PROD.SALES.HIST.G0001V00")] == "R"
+    assert cells[("WRITEGEN", "PROD.SALES.HIST(+1)")] == "C"
+    assert ("WRITEGEN", "PROD.SALES.HIST") not in cells
 
 
 def test_floorplan_gdg_end_to_end_from_scan(tmp_path: Path) -> None:

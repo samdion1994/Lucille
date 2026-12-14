@@ -114,13 +114,18 @@ _LAUNCHERS = frozenset({"IKJEFT01", "IKJEFT1A", "IKJEFT1B", "DFSRRC00", "BPXBATC
 
 
 def _dataset(name: str) -> str | None:
-    """A dataset name without its GDG generation; preserves PDS/PDSE member
-    names (``LIB(MEMBER)``). Returns None for a temporary (``&&``), unresolved
+    """A dataset name as coded, its GDG generation kept (``BASE(+1)``,
+    ``BASE(0)``, ``BASE.G0001V00``) as a PDS/PDSE member name is
+    (``LIB(MEMBER)``). Returns None for a temporary (``&&``), unresolved
     symbol, blank name, or malformed parenthesised expression."""
     clean = name.strip().upper()
     ref = gdg_reference(clean)
     if ref is not None:
-        clean = ref.base
+        if not ref.base or ref.base.startswith("&"):
+            return None
+        if ref.generation.startswith("G"):
+            return f"{ref.base}.{ref.generation}"
+        return f"{ref.base}({ref.generation})"
     if not clean or clean.startswith("&"):
         return None
     if "(" in clean or ")" in clean:
@@ -136,6 +141,19 @@ def _split_member(dsn: str) -> tuple[str, str]:
     """Return ``(base_dsn, member_name)``; ``member_name`` is ``""`` when none."""
     match = _MEMBER_DSN.match(dsn)
     return (match.group(1), match.group(2)) if match else (dsn, "")
+
+
+def _split_generation(dsn: str) -> tuple[str, str]:
+    """Return ``(gdg_base, generation)``; ``generation`` is ``""`` for a name
+    that codes none."""
+    ref = gdg_reference(dsn)
+    return (ref.base, ref.generation) if ref is not None else (dsn, "")
+
+
+def _base_name(dsn: str) -> str:
+    """The dataset a name stands in: a member's library, a generation's GDG."""
+    gdg_base, generation = _split_generation(dsn)
+    return gdg_base if generation else _split_member(dsn)[0]
 
 
 def _sql_letter(link: ScanLink) -> str:
@@ -528,10 +546,12 @@ def _infer_dataset_types(scan: ScanData) -> dict[str, str]:
         if name is None:
             continue
         base, member = _split_member(name)
+        gdg_base, generation = _split_generation(name)
+        if generation:
+            base = gdg_base
+            _record_type(scores, base, 3, "Sequential/PS")
         if member:
             _record_type(scores, base, 2, "PDS")
-        if gdg_reference(link.target_name) is not None:
-            _record_type(scores, base, 3, "Sequential/PS")
         if link.type == "names_dataset":
             hint = _idcams_link_type(link.detail)
         elif link.type in ("COBOL_DATASET_READS", "COBOL_DATASET_WRITES"):
@@ -558,6 +578,9 @@ def _resolve_store_type(name: str, kind: str, inferred: dict[str, str]) -> str:
     if kind != "dataset":
         return ""
     base, member = _split_member(name)
+    gdg_base, generation = _split_generation(name)
+    if generation:
+        base, member = gdg_base, ""
     base_type = inferred.get(base) or _name_fallback_type(base)
     if member:
         return "PDSE member" if base_type == "PDSE/Library" else "PDS member"
@@ -567,19 +590,34 @@ def _resolve_store_type(name: str, kind: str, inferred: dict[str, str]) -> str:
 # ---------- IBM z/OS DISP + CRUD risk assessment ----------
 
 
-def _assess_shr_risk(normal: str, letters: str) -> list[str]:
+def _assess_shr_risk(
+    normal: str, letters: str, dataset_type: str = ""
+) -> tuple[list[str], list[str]]:
     if normal == "DELETE":
         return [
             "DISP=(SHR,DELETE) deletes the dataset under a shared ENQ; "
             "use DISP=(OLD,DELETE) or (MOD,DELETE)"
-        ]
+        ], []
     acts = ",".join(c for c in "CUD" if c in letters)
-    if acts:
-        return [
-            f"Dangerous combination: {acts} with DISP=SHR risks concurrent "
-            "write corruption or lost updates without exclusive ENQ"
+    if not acts:
+        return [], []
+    if dataset_type == "VSAM":
+        # VSAM serializes by the cluster's SHAREOPTIONS, not by the ENQ
+        return [], [
+            f"{acts} with DISP=SHR on a VSAM cluster: safe only if the "
+            "cluster's SHAREOPTIONS allow it (check the DEFINE CLUSTER)"
         ]
-    return []
+    if dataset_type in ("PDS member", "PDSE member"):
+        # how compilers, the binder and DB2's precompiler write their member
+        return [], [
+            f"{acts} on a library member with DISP=SHR: the usual way a "
+            "compiler, the binder or a precompiler writes its member, but "
+            "a concurrent update of the same member is not prevented"
+        ]
+    return [
+        f"Dangerous combination: {acts} with DISP=SHR risks concurrent "
+        "write corruption or lost updates without exclusive ENQ"
+    ], []
 
 
 def _assess_new_risk(
@@ -662,7 +700,7 @@ def assess_disp_crud_risk(
     red: list[str] = []
     yellow: list[str] = []
     if status == "SHR":
-        red = _assess_shr_risk(normal, letters)
+        red, yellow = _assess_shr_risk(normal, letters, dataset_type)
     elif status == "NEW":
         red, yellow = _assess_new_risk(coded, normal, abnormal, letters)
     elif status == "MOD":
@@ -1119,11 +1157,44 @@ def _step_dd_cells(
                 "disp_default": disp_default,
                 "disps": disps,
                 "letters": letters,
+                "cmd_letters": _ordered(_command_letters(bucket)),
                 "risk": risk,
                 "reasons": reasons,
+                "dds": _per_dd_entries(per_dd, store_types.get(store, "")),
             }
         )
     return cells
+
+
+def _per_dd_entries(
+    per_dd: list[tuple[_DdEntry, str]], dataset_type: str
+) -> list[dict[str, Any]]:
+    """One entry per DD of the cell (first line kept where a DD repeats):
+    its DISP, its own letters and its own hazards, for a row per DD."""
+    out: dict[str, dict[str, Any]] = {}
+    for dd, letters in sorted(per_dd, key=lambda p: (p[0].line or 0, p[0].ddname)):
+        level, reasons = _step_cell_risk([(dd, letters)], dataset_type)
+        entry = out.get(dd.ddname)
+        if entry is None:
+            out[dd.ddname] = {
+                "dd": dd.ddname,
+                "disp": dd.coded or dd.effective,
+                "coded": dd.coded,
+                "effective": dd.effective,
+                "disp_default": not dd.coded and not dd.disp_inherited,
+                "inherited": dd.disp_inherited,
+                "letters": letters,
+                "risk": level,
+                "reasons": reasons,
+                "line": dd.line,
+            }
+            continue
+        # a concatenation naming the dataset twice under one DD
+        entry["letters"] = _ordered(set(entry["letters"]) | set(letters))
+        if level == "red" or (level == "yellow" and not entry["risk"]):
+            entry["risk"] = level
+        entry["reasons"] += [r for r in reasons if r not in entry["reasons"]]
+    return list(out.values())
 
 
 def _step_program_cells(
@@ -1290,8 +1361,11 @@ def _store_entry(
     dataset_type: str,
 ) -> dict[str, Any]:
     base, member = _split_member(name) if kind == "dataset" else (name, "")
+    gdg_base, generation = _split_generation(name) if kind == "dataset" else (name, "")
+    if generation:
+        base, member = gdg_base, ""
     ref = refs.get((name, kind)) or refs.get((name, ""), "")
-    if not ref and member:
+    if not ref and (member or generation):
         ref = refs.get((base, kind)) or refs.get((base, ""), "")
     entry: dict[str, Any] = {
         "ref": ref,
@@ -1301,6 +1375,10 @@ def _store_entry(
     }
     if member:
         entry["member"] = member
+    if generation:
+        # one GDG: impact walks every generation's writers and readers
+        entry["gdg_base"] = gdg_base
+        entry["generation"] = generation
     return entry
 
 
@@ -1440,6 +1518,27 @@ def crud_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
                 if si == s
             ],
         }
+    if not rows and not cols:
+        # a GDG by its base: every generation's column, each entry naming its
+        # generation's store
+        gens = [i for i, st in enumerate(stores) if st.get("gdg_base") == upper]
+        if gens:
+            return {
+                "store": {
+                    "ref": stores[gens[0]]["ref"],
+                    "name": upper,
+                    "kind": "dataset",
+                    "generations": [stores[i]["name"] for i in gens],
+                },
+                "members": [
+                    {
+                        **_entry(members[mi], letters, lines, disp.get((mi, si))),
+                        "store": stores[si]["name"],
+                    }
+                    for mi, si, letters, lines in crud.get("cells", [])
+                    if si in gens
+                ],
+            }
     if len(rows) > 1 or len(cols) > 1:
         named = [
             f"{x['ref']} ({x.get('kind', '')})".replace(" ()", "")
