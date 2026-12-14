@@ -800,6 +800,33 @@ def test_an_engine_switch_waits_for_a_publish_to_commit(
     assert switched == [shown]
 
 
+def test_an_engine_switch_and_the_poll_never_deadlock(
+    server: serve.MapServer, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = repo / ".lucille" / "floorplan" / "graph.json"
+    polled: list[bool] = []
+
+    def agent_for(_engine: str) -> tuple[object, str]:
+        # the switch is under way: the map changes and the poll runs now
+        st = graph.stat()
+        os.utime(graph, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+        poll = threading.Thread(
+            target=lambda: polled.append(server.reload_if_changed()), daemon=True
+        )
+        poll.start()
+        poll.join(0.5)
+        return object(), "1.0"
+
+    monkeypatch.setattr(server, "_agent_for", agent_for)
+    switch = threading.Thread(
+        target=lambda: server.set_engine(server.engine), daemon=True
+    )
+    switch.start()
+    switch.join(10)
+    assert not switch.is_alive()
+    assert _wait_until(lambda: polled != [], timeout=10)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="symbolic links")
 def test_a_refresh_never_writes_through_a_linked_lucille_folder(
     tmp_path: Path,

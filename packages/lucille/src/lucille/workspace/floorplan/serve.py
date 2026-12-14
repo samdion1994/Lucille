@@ -294,7 +294,9 @@ class MapServer:
                 "code": "bad_engine",
                 "error": f"Unknown engine: {engine}",
             }
-        with self.render_lock:
+        # the publish gate before render_lock, the order the poll takes them
+        # in (gate, then load()): never a graph a failing refresh rolls back
+        with self.refresher.map_steady(wait=True), self.render_lock:
             try:
                 agent, version = self._agent_for(engine)
             except OSError as exc:
@@ -310,9 +312,7 @@ class MapServer:
                     "error": f"{title} was not found, so the provider was not changed.",
                 }
             try:
-                # never a graph that a failing refresh is about to roll back
-                with self.refresher.map_steady(wait=True):
-                    self._publish((engine, agent, version))
+                self._publish((engine, agent, version))
             except (QueryError, OSError) as exc:
                 logger.warning("map unreadable: %s stays", self.engine, exc_info=True)
                 return {"ok": False, "code": "map_unreadable", "error": str(exc)}
