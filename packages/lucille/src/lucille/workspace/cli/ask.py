@@ -56,7 +56,7 @@ from lucille.cobol.api import (
     load_project_config,
     sequence_area,
 )
-from lucille.core import state
+from lucille.core import atomic_write, state
 from lucille.core.config import find_config
 from lucille.core.exit_codes import USAGE
 from lucille.core.hook_budget import HookBudget, budget_seconds
@@ -1955,7 +1955,8 @@ def _write(path: Path, root: Path, text: str) -> None:
     parent = path.parent.resolve()
     if parent.is_relative_to(root.resolve()):
         parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    # a person's CLAUDE.md or settings.json: never left cut short
+    atomic_write.write_text(path, text)
 
 
 def _hook_writes(root: str) -> list[tuple[str, str]]:

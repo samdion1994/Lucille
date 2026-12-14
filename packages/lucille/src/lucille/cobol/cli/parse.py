@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 
-from ...core import closed_stdout
+from ...core import closed_stdout, interrupt
 from ..config import ConfigError, ProjectConfig, load_project_config
 from . import _format, _help, _project_config, verbs
 from ._common import _fail
@@ -342,8 +342,11 @@ def _reject_mistyped_command(word: str) -> None:
 
 
 def main() -> None:
-    """``python -m lucille.cobol``: cobol's own command names, from ``sys.argv``."""
-    run(sys.argv[1:])
+    """``python -m lucille.cobol``: cobol's own command names, from ``sys.argv``
+    (Ctrl+C and SIGTERM end it cleanly: ``lucille.core.interrupt``)."""
+    code = interrupt.guard(lambda: run(sys.argv[1:]))
+    if code is not None:
+        sys.exit(code)
 
 
 #: The positional dests that name the files a command reads; the nearest

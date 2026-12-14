@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from lucille.core import atomic_write
 from lucille.core.exit_codes import FINDINGS, OK, USAGE
 from lucille.core.lines import split_source_lines
 from lucille.mock._lines import SourceEncodingError, read_utf8_source
@@ -201,7 +202,7 @@ def _apply_cut_inserts(
     new_text = newline.join(result_lines)
     if original_text.endswith(("\n", "\r\n")):
         new_text += newline
-    cut_path.write_text(new_text, encoding="utf-8", newline="")
+    atomic_write.write_text(cut_path, new_text, newline="")
     inserted_headers: list[tuple[int, str]] = []
     offset_within_anchor: dict[int, int] = {}
     for anchor, header, block_len in inserted_blocks:

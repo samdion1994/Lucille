@@ -111,7 +111,8 @@ def _connect_db(target: Path | str, *, readonly: bool = False) -> DbConnection:
 
 #: Entries of a directory that lucille itself writes there: the scan's
 #: default database (``lucille-connections.db``), the files SQLite keeps
-#: beside it and the scan's ``lucille-connections.db.<random>.tmp`` while it
+#: beside it, the scan's lock file (``lucille-connections.db.lock``) and its
+#: ``lucille-connections.db.<random>.tmp`` (with SQLite's journal) while it
 #: writes. A directory's stamp leaves them out, so writing the database into
 #: the checkout root (where copybooks may sit) does not make every stored
 #: result stale. Only that exact name is left out: the resolver probes an
@@ -120,7 +121,9 @@ def _connect_db(target: Path | str, *, readonly: bool = False) -> DbConnection:
 #: another name with ``--db`` costs cache hits, never a stale result. The
 #: facts cache's own temporaries are hidden (``.lucille-*.tmp``).
 _GENERATED_ENTRY = re.compile(
-    r"lucille-connections\.db(?:-journal|-wal|-shm|\.[^.]+\.tmp)?", re.IGNORECASE
+    r"lucille-connections\.db"
+    r"(?:-journal|-wal|-shm|\.lock|\.[^.]+\.tmp(?:-journal|-wal|-shm)?)?",
+    re.IGNORECASE,
 )
 
 #: The facts cache's own temporaries: never counted, even where hidden

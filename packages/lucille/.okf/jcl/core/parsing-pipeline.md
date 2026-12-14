@@ -90,6 +90,8 @@ Input (string / file / IO)
 
 # Quick Start
 
+`python -m lucille.jcl` runs the CLI under `lucille.core.interrupt.guard` (outside `closed_stdout.guard`): Ctrl+C exits 130 and SIGTERM 143 with one line instead of a traceback.
+
 ```python
 import lucille.jcl
 

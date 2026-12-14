@@ -14,6 +14,11 @@ Two-tier split under `tests/mock/`:
 | Unit | `tests/mock/unit/` | DSL parser/generator, splicer, orchestrator, naming, refusal rules, SQLCA, sandbox, source maps, reporting -- all in-process, no compiler | No |
 | Integration | `tests/mock/integration/` | Full pipeline: parse -> splice -> compile with real GnuCOBOL (in Docker) -> run -> assert exit code | Yes (skipped otherwise) |
 
+`tests/mock/unit/test_proc_interrupted.py` (no compiler, POSIX): SIGINT
+and SIGTERM to a process running `_run` or `_run_capped` kill the child it
+started in its own session, and the process exits 128 + the signal (the process puts Python's Ctrl+C
+handler back first: under pytest-xdist it inherits an ignored SIGINT).
+
 `tests/mock/unit/test_app_reach.py` (no compiler): which jobs a change
 reaches (a program, a copybook, a job, a change no job names, a change
 to the run itself, whole-word names, PROGRAM-ID as a name, every writer

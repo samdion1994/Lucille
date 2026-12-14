@@ -448,6 +448,9 @@ and the `bench` case in `tests/cli/test_e2e_commands.py`.
   an unqualified DB2 table and a job name (answered with its lineage, one
   lineage over every job folder); it quotes the PICTUREs it shows and sends
   dead-code questions to `unused`. Read-only runs set `LUCILLE_READ_ONLY`.
+* `lu init` writes CLAUDE.md / AGENTS.md, `lucille.toml` and the settings
+  through `lucille.core.atomic_write` (`_write`): a person's file holds its
+  old content or the new, never a cut-short one, when init is killed.
   A dataset answered from JCL lineage carries lineage's DISP-only note.
 * `lu init --file` refuses a path outside the checkout.
 * Floorplan: without `--db`, build refreshes the checkout's own

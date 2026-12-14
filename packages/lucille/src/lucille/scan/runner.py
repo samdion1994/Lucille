@@ -13,6 +13,7 @@ library, for an assembler program the ``$HLASM_MACLIB_PATH`` library.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
@@ -40,6 +41,7 @@ from lucille.scan import (
     datasets,
     defs,
     jcl,
+    lock,
     measures,
     mock_results,
     pl1,
@@ -1332,10 +1334,37 @@ def scan_repository(
     analysis results are stored too (``lucille.scan.results``), so the
     questions asked afterwards parse nothing.
     """
-    report = progress or _quiet
-    root = Path(repo).resolve()
     pg = is_postgres_url(db_path)
     db: Path | str = str(db_path).strip() if pg else Path(db_path).resolve()
+    # One scan of a database file at a time; a killed scan's temporaries go
+    # (``lucille.scan.lock``). A PostgreSQL write is one transaction that
+    # replaces the tables whole, with no temporary files and no lock file.
+    held = contextlib.nullcontext() if isinstance(db, str) else lock.held(db)
+    with held:
+        return _scan_repository(
+            repo,
+            db,
+            incremental=incremental,
+            jobs=jobs,
+            sniff_extensionless=sniff_extensionless,
+            progress=progress,
+            store_results=store_results,
+        )
+
+
+def _scan_repository(
+    repo: str | Path,
+    db: Path | str,
+    *,
+    incremental: bool,
+    jobs: int | None,
+    sniff_extensionless: bool,
+    progress: ProgressFn | None,
+    store_results: bool,
+) -> ScanSummary:
+    """:func:`scan_repository`'s work, with the scan lock of *db* held."""
+    report = progress or _quiet
+    root = Path(repo).resolve()
     if isinstance(db, Path) and db.parent.name == workdir.DIR:
         # the default .lucille/ database: the folder and its .gitignore (which
         # lu mock, writing its reports there first, does not make)
@@ -1395,7 +1424,7 @@ def scan_repository(
         members_tag=_members_tag(),
     )
     report(WRITE, 1, 1)
-    display_db: Path | str = redact_db_url(db) if pg else db
+    display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db
     summary = ScanSummary(
         root, display_db, time.monotonic() - started, files, mode, detail
     )
