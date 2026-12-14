@@ -611,9 +611,10 @@ class FactsCache:
             with con:
                 con.execute(_INSERT_ROW, row)
 
-    def holds(self, path: str) -> bool:
+    def holds(self, path: str, *, without: str | None = None) -> bool:
         """Whether a current entry for *path* is stored (what :meth:`get`
-        would return, without decoding the facts themselves)."""
+        would return, without decoding the facts themselves), and, with
+        *without*, whether that text is absent from the stored facts' JSON."""
         try:
             if self.database is not None:
                 rows = self._rows(path)
@@ -621,10 +622,15 @@ class FactsCache:
                     return False
                 stamps = json.loads(rows[0][0])
                 # a damaged value is a miss, as get() would find
-                zlib.decompress(rows[0][1])
+                facts = zlib.decompress(rows[0][1])
+                if without is not None and without.encode("utf-8") in facts:
+                    return False
             else:
                 with open(self._entry(path), encoding="utf-8") as handle:
-                    stamps = json.load(handle)["stamps"]
+                    entry = json.load(handle)
+                stamps = entry["stamps"]
+                if without is not None and without in json.dumps(entry["facts"]):
+                    return False
             return all(stamp_holds(name, held) for name, held in stamps.items())
         except (
             OSError,

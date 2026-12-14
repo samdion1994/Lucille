@@ -319,11 +319,14 @@ open connection stops `os.replace` of the database, unless
 row; writes use `synchronous = NORMAL`. A batch commit that fails (a
 reader held the lock past the timeout) rolls back, so the held writer never
 keeps the database locked; one that cannot roll back is closed and dropped.
-`FactsCache.holds(path)` checks the stamps of a stored row and that its
-value still decompresses, without decoding the JSON: `portfolio.store_reports(paths,
+`FactsCache.holds(path, without=None)` checks the stamps of a stored row and that its
+value still decompresses, without decoding the JSON (with `without`, that
+text must be absent from the stored JSON): `portfolio.store_reports(paths,
 options)` (behind `field-impact --store-only`, which the scan's fill runs)
 computes and keeps the lineage reports of only the files it says no to, and
 returns how many were held and the scans of the rest (failures included).
+It asks `without='"failed_analyzers"'`, so a stored scan where an analyzer
+failed is read back each run and its failure is seen again.
 The command exits 2 when nothing was held and no file gave a report, as a
 full run does. A PostgreSQL cache (`self.database` a URL string) is never held or batched: each read and write opens its own connection through `_connect_db` (`FactsCache._rows`, `_write_row`).
 
@@ -348,7 +351,8 @@ in the expansion source map or `result.expansion_copybooks` (#763: a member
 that only COPYs another is in the second only) and
 `directory_stamps(copybook_paths)`. A hit is
 `FileScan.from_dict()` with `from_cache=True`; a file with an `error` is
-never stored. `summary.cached_file_count` appears only when `cache_dir` is
+never stored (a scan where an analyzer failed is, so its other reports
+reach the scan database). `summary.cached_file_count` appears only when `cache_dir` is
 set. Pinned by `tests/cobol/unit/test_facts_cache.py`.
 
 ### Report shape
