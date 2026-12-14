@@ -19,8 +19,8 @@ from lucille.jcl.api import effective_disposition
 #: ``lucille.scan.metrics`` (``program_overview``, ``risk``), read when present;
 #: 10 added ``lint_findings`` and ``unused_code`` (``lucille.scan.findings``);
 #: 11 added ``dataset_touches.generation`` and ``dataset_metrics.gdg`` /
-#: ``gdg_limit``.
-SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+#: ``gdg_limit``; 12 added ``data_relations`` (``lucille.scan.relations``).
+SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
 
 
 class ScanDataError(Exception):
@@ -72,6 +72,8 @@ class ScanLink:
     #: What the source names (``transaction`` for a CICS transaction defined
     #: in a CSD member or in a job's in-stream DFHCSDUP input, ...).
     source_kind: str = ""
+    #: Whether the row was derived by a whole-scan pass (e.g. COBOL-to-dataset).
+    derived: bool = False
 
 
 def access_type(link: ScanLink) -> str:
@@ -172,6 +174,24 @@ class EntryPoint:
     detail: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class ScanDataRelation:
+    """One row of ``data_relations`` (scan schema 12)."""
+
+    source_name: str
+    source_kind: str
+    target_name: str
+    target_kind: str
+    program: str = ""
+    program_file_id: int | None = None
+    job: str = ""
+    job_file_id: int | None = None
+    step: str = ""
+    via: str = ""
+    confidence: float = 0.8
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
 @dataclass
 class ScanData:
     """The files and connections of one scan."""
@@ -203,6 +223,8 @@ class ScanData:
     #: What nothing uses (schema 10; empty before): ``(file id, kind, name,
     #: line, reason)`` per ``unused_code`` row.
     unused: list[tuple[int, str, str, int | None, str]] = field(default_factory=list)
+    #: Derived dataflow relations (schema 12; empty before).
+    data_relations: list[ScanDataRelation] = field(default_factory=list)
 
 
 def _detail(text: str) -> dict[str, Any]:
@@ -240,6 +262,8 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
     ).fetchone()
     columns = {row[1] for row in con.execute("PRAGMA table_info(files)")}
     defines_col = "defines_json" if "defines_json" in columns else "NULL"
+    conn_cols = {row[1] for row in con.execute("PRAGMA table_info(connections)")}
+    derived_col = "derived" if "derived" in conn_cols else "0"
     files = [
         ScanFile(
             row[0],
@@ -269,10 +293,11 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
             row[7],
             _detail(row[8]),
             row[9] or "",
+            bool(row[10]),
         )
         for row in con.execute(
             "SELECT source_file_id, source_name, type, target_name, target_kind,"
-            " target_file_id, resolution, line, detail_json, source_kind"
+            f" target_file_id, resolution, line, detail_json, source_kind, {derived_col}"
             " FROM connections"
             " ORDER BY id"
         )
@@ -282,6 +307,7 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
     rules = _rules(con) if version >= 4 else {}
     metrics = _metrics(con) if version >= 5 else {}
     lint, unused = _findings(con) if version >= 10 else (None, [])
+    rels = _data_relations(con) if version >= 12 else []
     return ScanData(
         repo_root,
         scanned_at,
@@ -293,7 +319,37 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
         metrics,
         lint,
         unused,
+        rels,
     )
+
+
+def _data_relations(con: sqlite3.Connection) -> list[ScanDataRelation]:
+    """``data_relations`` rows (schema 12; ``[]`` when absent)."""
+    try:
+        rows = con.execute(
+            "SELECT source_name, source_kind, target_name, target_kind,"
+            " program, program_file_id, job, job_file_id, step, via,"
+            " confidence, detail_json FROM data_relations ORDER BY id"
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    return [
+        ScanDataRelation(
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4] or "",
+            row[5],
+            row[6] or "",
+            row[7],
+            row[8] or "",
+            row[9] or "",
+            float(row[10]),
+            _detail(row[11]),
+        )
+        for row in rows
+    ]
 
 
 def _findings(

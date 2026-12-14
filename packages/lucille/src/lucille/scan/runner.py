@@ -1385,6 +1385,8 @@ def scan_repository(
     summary.flows_error = flows["error"]
     summary.metrics = flows["metrics"]
     summary.metrics_error = flows["metrics_error"]
+    summary.data_relations = flows.get("data_relations", 0)
+    summary.relations_error = flows.get("relations_error")
     if store_results:
         report(RESULTS, 0, 1)
         summary.results = results.fill(root, db)

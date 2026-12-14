@@ -12,7 +12,7 @@ results of ``lucille.scan.results``: each COBOL program's analysis results,
 its data items and its field flows; 9 added ``data_items.picture``; 10
 added ``lint_findings`` and ``unused_code``, ``lucille.scan.findings``; 11
 added ``dataset_touches.generation`` and ``dataset_metrics.gdg`` /
-``gdg_limit``). Each file keeps its extraction
+``gdg_limit``; 12 added ``data_relations``, ``lucille.scan.relations``). Each file keeps its extraction
 before resolution (``extract_json``) and the fingerprint of the files that
 extraction read (``context``), which an incremental scan reuses. Rows a
 whole-scan pass derives are marked ``derived``. Inverse connections are never
@@ -42,10 +42,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lucille.scan import flows, metrics, results
+from lucille.scan import flows, metrics, relations, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 _COLUMNS = (
     "source_file_id, source_name, source_kind, type, target_name, target_kind,"
@@ -331,12 +331,15 @@ def _fill(
     stored, metrics_error = metrics.write_metrics(
         con, files, root, reached=error is None
     )
+    rel_count, rel_error = relations.write_relations(con)
     con.commit()
     return {
         "entry_points": dict(counts),
         "error": error,
         "metrics": stored,
         "metrics_error": metrics_error,
+        "data_relations": rel_count,
+        "relations_error": rel_error,
     }
 
 

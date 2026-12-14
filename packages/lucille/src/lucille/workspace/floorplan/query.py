@@ -590,9 +590,14 @@ class GraphQuery:
             from lucille.workspace.floorplan.crud import crud_of
 
             return _found(crud_of(self.g, self._member_name(" ".join(args))))
+        if command == "lineage" and args:
+            from lucille.workspace.floorplan.lineage import lineage_of
+
+            return _found(lineage_of(self.g, " ".join(args)))
         raise QueryError(
             'commands: overview | find "<words>" [--kind module|file|endpoint|symbol|external] '
             "| show <id> | path <fromId> <toId> | impact <id or name> | crud <id or name>"
+            " | lineage <store>"
         )
 
 

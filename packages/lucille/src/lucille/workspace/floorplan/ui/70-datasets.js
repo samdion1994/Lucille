@@ -181,7 +181,9 @@
       ? gdgUsers(d.uses)
       : [...d.writers.map((p) => fileRow(p, 'writes')), ...d.readers.filter((p) => !d.writers.includes(p)).map((p) => fileRow(p, 'reads'))];
     const usersSec = users.length ? `<div class="sec"><h3>Used by <span class="c">${users.length}</span></h3><div class="list">${users.slice(0, 20).join('')}</div></div>` : '';
-    const html = head + (l ? sourceSec(l) + layoutSec(l) + mockSec(l) : '') + usersSec;
+    const lin = window.ZL_LINEAGE_SUMMARY?.(d.name);
+    const lineageSec = lin ? `<div class="sec"><h3>Data lineage</h3><p class="pd">${lin.inCount} upstream input${lin.inCount === 1 ? '' : 's'} · ${lin.outCount} downstream output${lin.outCount === 1 ? '' : 's'}.</p><div class="actions"><button class="btn soft" data-ds-lineage="${hk(d.name)}">Explore lineage →</button></div></div>` : '';
+    const html = head + lineageSec + (l ? sourceSec(l) + layoutSec(l) + mockSec(l) : '') + usersSec;
     SC.showPanel(html, bind);
   }
 
@@ -237,6 +239,7 @@
     on('[data-ds-dl]', download);
     on('[data-ds-copy]', (b) => SC.copy(b.previousElementSibling.textContent).then((ok) => { if (ok) b.textContent = 'Copied'; }));
     on('[data-ds]', (b) => showDataset(byName.get(b.dataset.ds)));
+    on('[data-ds-lineage]', (b) => window.ZL_OPEN_LINEAGE?.(b.dataset.dsLineage));
   }
 
   // ---------- header menu ----------

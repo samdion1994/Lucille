@@ -209,6 +209,10 @@ class ScanSummary:
     metrics: dict[str, int] = field(default_factory=dict)
     #: Why no metric could be stored (None when they were).
     metrics_error: str | None = None
+    #: The dataflow relation rows stored (``lucille.scan.relations``).
+    data_relations: int = 0
+    #: Why no data relations could be stored (None when they were).
+    relations_error: str | None = None
     #: What ``lucille.scan.results.fill`` stored: the rows per table and
     #: ``error``; empty when the scan was not asked to store results.
     results: dict[str, Any] = field(default_factory=dict)

@@ -1,0 +1,702 @@
+// lucille: Data Lineage view (graph.lineage, from lucille.workspace.floorplan.lineage).
+//
+// Lets the user pick any dataset, VSAM file, DB2 table or IMS segment/database and
+// inspect its multi-hop predecessors (upstream inputs) and successors (downstream
+// outputs) both as an interactive SVG flow diagram and as structured tables, with
+// the mediating programs, jobs, steps and evidence clickable throughout.
+(() => {
+  const SC = window.Floorplan;
+  if (!SC) return;
+  const G = SC.graph || {};
+  const { h, hk } = SC;
+  const data = G.lineage || { stores: [], edges: [] };
+  const stores = Array.isArray(data.stores) ? data.stores : [];
+  const edges = Array.isArray(data.edges) ? data.edges : [];
+
+  const KIND_META = {
+    dataset: { label: 'Dataset', short: 'DS', group: 'dataset', color: '#8caaee', bg: 'rgba(140, 170, 238, .16)' },
+    vsam: { label: 'VSAM', short: 'VSAM', group: 'vsam', color: '#babbf1', bg: 'rgba(186, 187, 241, .18)' },
+    db2_table: { label: 'DB2', short: 'DB2', group: 'db2', color: '#e5c890', bg: 'rgba(229, 200, 144, .18)' },
+    ims_segment: { label: 'IMS', short: 'IMS', group: 'ims', color: '#a6d189', bg: 'rgba(166, 209, 137, .16)' },
+    ims_db: { label: 'IMS DB', short: 'IMS', group: 'ims', color: '#a6d189', bg: 'rgba(166, 209, 137, .16)' },
+    cics_file: { label: 'CICS', short: 'CICS', group: 'cics', color: '#81c8be', bg: 'rgba(129, 200, 190, .18)' },
+  };
+  const VIA_LABELS = {
+    batch_program: 'Batch program',
+    jcl_utility: 'JCL utility',
+    program: 'Program / Online',
+    cobol_sort: 'COBOL SORT',
+    ddl_view: 'DB2 DDL view',
+    idcams_aix: 'IDCAMS AIX',
+  };
+  const kindMeta = (k) => KIND_META[k] || KIND_META.dataset;
+
+  // ---------- Adjacency index ----------
+  const outEdges = new Map(); // storeIdx -> edge[]
+  const inEdges = new Map(); // storeIdx -> edge[]
+  for (const e of edges) {
+    if (!outEdges.has(e.s)) outEdges.set(e.s, []);
+    outEdges.get(e.s).push(e);
+    if (!inEdges.has(e.t)) inEdges.set(e.t, []);
+    inEdges.get(e.t).push(e);
+  }
+
+  // ---------- Styles ----------
+  const style = document.createElement('style');
+  style.textContent = `
+.zl-lin-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.zl-lin-pick { position: relative; flex: 1 1 320px; min-width: 240px; }
+.zl-lin-pick input { width: 100%; height: 38px; border-radius: 10px; border: 1px solid rgba(var(--ink), .14); background: var(--surface, rgba(var(--ink), .05)); color: var(--text); padding: 0 34px 0 12px; font-family: var(--mono); font-size: 13px; outline: none; }
+.zl-lin-pick input:focus { border-color: var(--accent, #8caaee); }
+.zl-lin-pick .zl-lin-clear { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--text-3); cursor: pointer; font-size: 16px; line-height: 1; padding: 4px; }
+.zl-lin-seg { display: inline-flex; background: rgba(var(--ink), .06); border-radius: 9px; padding: 2px; gap: 2px; }
+.zl-lin-seg button { border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
+.zl-lin-seg button.active { background: var(--accent, #8caaee); color: var(--on-text, #232634); font-weight: 600; }
+.zl-lin-select { height: 34px; border-radius: 9px; border: 1px solid rgba(var(--ink), .12); background: var(--surface, rgba(var(--ink), .05)); color: var(--text); font: inherit; font-size: 12px; padding: 0 10px; cursor: pointer; }
+.zl-lin-tag { display: inline-flex; align-items: center; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+.zl-lin-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 12px; color: var(--text-3); }
+.zl-lin-trail button { border: 0; background: rgba(var(--ink), .07); color: var(--text-2); border-radius: 6px; padding: 3px 8px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
+.zl-lin-trail button:hover { background: rgba(var(--ink), .14); color: var(--text); }
+.zl-lin-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--surface, rgba(var(--ink), .05)); border: 1px solid rgba(var(--ink), .1); margin-bottom: 14px; }
+.zl-lin-hero-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.zl-lin-hero-title h2 { margin: 0; font-family: var(--mono); font-size: 16px; word-break: break-all; }
+.zl-lin-stats { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.zl-lin-stat { font-size: 12px; padding: 4px 10px; border-radius: 8px; background: rgba(var(--ink), .06); color: var(--text-2); }
+.zl-lin-stat b { color: var(--text); }
+.zl-lin-cycle { font-size: 11.5px; padding: 4px 10px; border-radius: 8px; background: rgba(229, 200, 144, .18); color: #e5c890; }
+.zl-lin-canvas-card { border-radius: 12px; border: 1px solid rgba(var(--ink), .1); background: var(--surface, rgba(var(--ink), .04)); margin-bottom: 16px; overflow: hidden; }
+.zl-lin-canvas-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; border-bottom: 1px solid rgba(var(--ink), .08); font-size: 12px; color: var(--text-3); }
+.zl-lin-zoom { display: flex; align-items: center; gap: 4px; }
+.zl-lin-zoom button { border: 1px solid rgba(var(--ink), .14); background: rgba(var(--ink), .04); color: var(--text-2); border-radius: 6px; padding: 2px 8px; font: inherit; font-size: 11.5px; cursor: pointer; }
+.zl-lin-zoom button:hover { background: rgba(var(--ink), .1); color: var(--text); }
+.zl-lin-scroll { overflow: auto; max-height: 460px; padding: 14px; }
+.zl-lin-svg { display: block; margin: 0 auto; user-select: none; }
+.zl-lin-node { cursor: pointer; }
+.zl-lin-node rect.card { transition: stroke .15s, fill .15s; }
+.zl-lin-node:hover rect.card { stroke: var(--accent, #8caaee); stroke-width: 2; }
+.zl-lin-edge-g { cursor: pointer; }
+.zl-lin-edge-g path.wire { fill: none; stroke: rgba(140, 170, 238, .48); stroke-width: 1.8; transition: stroke .15s, stroke-width .15s; }
+.zl-lin-edge-g.up path.wire { stroke: rgba(166, 209, 137, .55); }
+.zl-lin-edge-g.down path.wire { stroke: rgba(140, 170, 238, .55); }
+.zl-lin-edge-g.selected path.wire, .zl-lin-edge-g:hover path.wire { stroke: #ef9f76; stroke-width: 2.8; }
+.zl-lin-edge-g rect.pill { fill: var(--bg, #303446); stroke: rgba(var(--ink), .16); stroke-width: 1; }
+.zl-lin-edge-g.selected rect.pill, .zl-lin-edge-g:hover rect.pill { stroke: #ef9f76; }
+.zl-lin-edge-detail { padding: 12px 16px; border-top: 1px solid rgba(var(--ink), .08); background: rgba(var(--ink), .03); font-size: 12.5px; }
+.zl-lin-edge-detail h4 { margin: 0 0 8px; font-size: 12.5px; font-family: var(--mono); color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.zl-lin-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; align-items: center; }
+.zl-lin-chip { border: 1px solid rgba(var(--ink), .12); background: rgba(var(--ink), .05); color: var(--text-2); border-radius: 8px; padding: 4px 9px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.zl-lin-chip:hover { border-color: var(--accent, #8caaee); color: var(--text); }
+.zl-lin-chip.inert { cursor: default; opacity: .82; }
+.zl-lin-chip.inert:hover { border-color: rgba(var(--ink), .12); color: var(--text-2); }
+.zl-lin-sec { margin-bottom: 20px; }
+.zl-lin-sec h3 { margin: 0 0 8px; font-size: 13.5px; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.zl-lin-tbl-wrap { overflow: auto; border-radius: 10px; border: 1px solid rgba(var(--ink), .09); background: var(--surface, rgba(var(--ink), .03)); }
+.zl-lin-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+.zl-lin-tbl th { text-align: left; font-weight: 600; color: var(--text-3); padding: 8px 10px; border-bottom: 1px solid rgba(var(--ink), .1); white-space: nowrap; }
+.zl-lin-tbl td { padding: 7px 10px; border-bottom: 1px solid rgba(var(--ink), .06); color: var(--text-2); vertical-align: top; }
+.zl-lin-tbl tr:last-child td { border-bottom: 0; }
+.zl-lin-tbl tr:hover td { background: rgba(var(--ink), .03); }
+.zl-lin-link { border: 0; background: none; padding: 0; color: var(--accent, #8caaee); font-family: var(--mono); font-size: 12px; cursor: pointer; text-align: left; }
+.zl-lin-link:hover { text-decoration: underline; }
+.zl-lin-hop { display: inline-block; min-width: 24px; text-align: center; font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(var(--ink), .08); color: var(--text-2); }
+.zl-lin-ev { font-size: 11px; color: var(--text-3); margin-top: 2px; font-family: var(--mono); }
+.zl-lin-note { color: var(--text-3); font-size: 12.5px; padding: 14px 2px; }
+`;
+  document.head.appendChild(style);
+
+  // ---------- Lineage traversal (matches relations.py BFS) ----------
+  function bfsDirection(startIdx, adj, upstream, maxDepth) {
+    const depths = new Map([[startIdx, 0]]);
+    const queue = [startIdx];
+    const seenEdges = new Set();
+    const collectedEdges = [];
+    const cycles = [];
+    while (queue.length) {
+      const cur = queue.shift();
+      const d = depths.get(cur);
+      if (d >= maxDepth) continue;
+      for (const e of adj.get(cur) || []) {
+        const nxt = upstream ? e.s : e.t;
+        if (!seenEdges.has(e)) {
+          seenEdges.add(e);
+          collectedEdges.push({ edge: e, hop: d + 1 });
+        }
+        if (depths.has(nxt)) {
+          if (nxt === startIdx || depths.get(nxt) <= d) {
+            cycles.push([stores[e.s].name, stores[e.t].name]);
+          }
+          continue;
+        }
+        depths.set(nxt, d + 1);
+        queue.push(nxt);
+      }
+    }
+    const nodes = [];
+    for (const [idx, depth] of depths) {
+      if (depth > 0) nodes.push({ idx, depth });
+    }
+    nodes.sort((a, b) => a.depth - b.depth || stores[a.idx].name.localeCompare(stores[b.idx].name));
+    return { nodes, edges: collectedEdges, cycles };
+  }
+
+  function computeLineage(centerIdx, direction, maxDepth) {
+    const showUp = direction !== 'downstream';
+    const showDown = direction !== 'upstream';
+    const up = showUp ? bfsDirection(centerIdx, inEdges, true, maxDepth) : { nodes: [], edges: [], cycles: [] };
+    const down = showDown ? bfsDirection(centerIdx, outEdges, false, maxDepth) : { nodes: [], edges: [], cycles: [] };
+    const cycles = [...up.cycles, ...down.cycles];
+    return { centerIdx, up, down, cycles };
+  }
+
+  // ---------- View state ----------
+  const state = {
+    selected: null, // store index or null (browse mode)
+    query: '',
+    kindFilter: 'all',
+    direction: 'both', // 'both' | 'upstream' | 'downstream'
+    maxDepth: 3,
+    zoom: 1,
+    history: [], // previous store indices visited
+    selectedPair: null, // "s->t" key for edge detail panel
+  };
+
+  function kindBadge(kind) {
+    const m = kindMeta(kind);
+    return `<span class="zl-lin-tag" style="background:${m.bg};color:${m.color}">${h(m.label)}</span>`;
+  }
+
+  function evidenceText(e) {
+    const d = e.d || {};
+    const parts = [];
+    if (d.source_dd || d.target_dd) parts.push(`DD ${d.source_dd || '?'} → ${d.target_dd || '?'}`);
+    if (d.source_fd || d.target_fd) parts.push(`FD ${d.source_fd || '?'} → ${d.target_fd || '?'}`);
+    if (d.via_temp) parts.push(`via ${d.via_temp}${d.origin_step ? ` (from ${d.origin_step})` : ''}`);
+    if (d.written_by) parts.push(d.written_by);
+    if (d.source_cics_file) parts.push(`CICS ${d.source_cics_file}`);
+    if (d.target_cics_file) parts.push(`CICS ${d.target_cics_file}`);
+    if (d.transactions?.length) parts.push(`TRAN ${d.transactions.join(', ')}`);
+    if (d.field_evidence) parts.push('field flow');
+    return parts.join(' · ');
+  }
+
+  function pairLabel(list) {
+    const first = list[0];
+    const base = [first.p, first.j].filter(Boolean).join(' · ') || VIA_LABELS[first.v] || first.v;
+    return list.length > 1 ? `${base} +${list.length - 1}` : base;
+  }
+
+  function trunc(text, maxLen) {
+    return text.length > maxLen ? text.slice(0, maxLen - 1) + '…' : text;
+  }
+
+  // ---------- SVG Layered Flow Diagram ----------
+  function buildSvgDiagram(res) {
+    const { centerIdx, up, down } = res;
+    const cols = new Map(); // signedCol -> storeIdx[]
+    const place = (col, idx) => {
+      if (!cols.has(col)) cols.set(col, []);
+      if (!cols.get(col).includes(idx)) cols.get(col).push(idx);
+    };
+    for (const n of up.nodes) place(-n.depth, n.idx);
+    place(0, centerIdx);
+    for (const n of down.nodes) place(n.depth, n.idx);
+
+    const colKeys = [...cols.keys()].sort((a, b) => a - b);
+    const NODE_W = 216;
+    const NODE_H = 56;
+    const COL_GAP = 148;
+    const ROW_GAP = 22;
+    const PAD_X = 28;
+    const PAD_Y = 34;
+
+    const maxRows = Math.max(1, ...colKeys.map((k) => cols.get(k).length));
+    const totalW = PAD_X * 2 + colKeys.length * NODE_W + Math.max(0, colKeys.length - 1) * COL_GAP;
+    const totalH = PAD_Y * 2 + maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP + 20;
+
+    // Assign (x, y) per node
+    const pos = new Map();
+    colKeys.forEach((col, ci) => {
+      const list = cols.get(col);
+      const colH = list.length * NODE_H + Math.max(0, list.length - 1) * ROW_GAP;
+      const startY = PAD_Y + 18 + Math.max(0, (totalH - PAD_Y * 2 - 18 - colH) / 2);
+      const x = PAD_X + ci * (NODE_W + COL_GAP);
+      list.forEach((idx, ri) => {
+        pos.set(idx, { x, y: startY + ri * (NODE_H + ROW_GAP), col });
+      });
+    });
+
+    // Group visible edges by (s -> t) pair
+    const grouped = new Map();
+    const addGrouped = (items, side) => {
+      for (const { edge } of items) {
+        if (!pos.has(edge.s) || !pos.has(edge.t)) continue;
+        const key = `${edge.s}->${edge.t}`;
+        if (!grouped.has(key)) grouped.set(key, { s: edge.s, t: edge.t, side, list: [] });
+        const g = grouped.get(key);
+        if (!g.list.includes(edge)) g.list.push(edge);
+      }
+    };
+    addGrouped(up.edges, 'up');
+    addGrouped(down.edges, 'down');
+
+    // Column headers
+    const headersSvg = colKeys.map((col, ci) => {
+      const x = PAD_X + ci * (NODE_W + COL_GAP) + NODE_W / 2;
+      const label = col === 0 ? 'SELECTED STORE' : (col < 0 ? `UPSTREAM (${Math.abs(col)} hop${Math.abs(col) > 1 ? 's' : ''})` : `DOWNSTREAM (${col} hop${col > 1 ? 's' : ''})`);
+      return `<text x="${x}" y="20" text-anchor="middle" fill="var(--text-4, #838ba7)" font-size="10" font-weight="600" letter-spacing="0.06em">${h(label)}</text>`;
+    }).join('');
+
+    // Edges SVG
+    const edgesSvg = [...grouped.entries()].map(([key, g]) => {
+      const a = pos.get(g.s);
+      const b = pos.get(g.t);
+      const backward = a.x >= b.x;
+      let pathD, lx, ly;
+      if (!backward) {
+        const x1 = a.x + NODE_W;
+        const y1 = a.y + NODE_H / 2;
+        const x2 = b.x - 4;
+        const y2 = b.y + NODE_H / 2;
+        const dx = Math.max(40, (x2 - x1) * 0.45);
+        pathD = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2;
+        ly = (y1 + y2) / 2;
+      } else {
+        // Cycle / same-column edge curves softly above
+        const x1 = a.x + NODE_W / 2;
+        const y1 = a.y;
+        const x2 = b.x + NODE_W / 2;
+        const y2 = b.y;
+        const arcY = Math.min(y1, y2) - 28;
+        pathD = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2 - 3}`;
+        lx = (x1 + x2) / 2;
+        ly = arcY + 6;
+      }
+      const lbl = trunc(pairLabel(g.list), 22);
+      const pillW = Math.max(54, lbl.length * 6.5 + 14);
+      const isSel = state.selectedPair === key;
+      const tip = g.list.map((e) => `${stores[e.s].name} → ${stores[e.t].name} via ${e.p || e.v}${e.j ? ` (${e.j}${e.st ? '.' + e.st : ''})` : ''}`).join('\n');
+      return `<g class="zl-lin-edge-g ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}">
+        <title>${h(tip)}</title>
+        <path class="wire" d="${pathD}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>
+        <rect class="pill" x="${lx - pillW / 2}" y="${ly - 10}" width="${pillW}" height="19" rx="9"/>
+        <text x="${lx}" y="${ly + 3}" text-anchor="middle" fill="var(--text-2, #b5bfe2)" font-family="var(--mono)" font-size="10">${h(lbl)}</text>
+      </g>`;
+    }).join('');
+
+    // Nodes SVG
+    const nodesSvg = [...pos.entries()].map(([idx, p]) => {
+      const s = stores[idx];
+      const m = kindMeta(s.kind);
+      const isCenter = idx === centerIdx;
+      const stroke = isCenter ? m.color : 'rgba(198,208,245,0.18)';
+      const strokeW = isCenter ? 2.4 : 1.1;
+      const fill = isCenter ? 'var(--bg, #303446)' : 'var(--surface, #292c3c)';
+      const sub = s.dbd ? `DBD ${s.dbd}` : (s.cics_files?.length ? `CICS ${s.cics_files[0]}` : `${s.in || 0} in · ${s.out || 0} out`);
+      return `<g class="zl-lin-node" data-node-idx="${idx}" transform="translate(${p.x},${p.y})">
+        <title>${h(s.name)} (${h(m.label)})${isCenter ? ' — selected store' : ' — click to center lineage here'}</title>
+        <rect class="card" width="${NODE_W}" height="${NODE_H}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"/>
+        <rect x="0" y="0" width="5" height="${NODE_H}" rx="2.5" fill="${m.color}"/>
+        <rect x="14" y="9" width="${Math.max(32, m.short.length * 7 + 12)}" height="16" rx="8" fill="${m.bg}"/>
+        <text x="${14 + Math.max(32, m.short.length * 7 + 12) / 2}" y="20.5" text-anchor="middle" fill="${m.color}" font-size="9.5" font-weight="700">${h(m.short)}</text>
+        <text x="${NODE_W - 10}" y="20.5" text-anchor="end" fill="var(--text-4, #838ba7)" font-size="10">${h(trunc(sub, 20))}</text>
+        <text x="14" y="42" fill="var(--text, #c6d0f5)" font-family="var(--mono)" font-size="12" font-weight="${isCenter ? '700' : '500'}">${h(trunc(s.name, 25))}</text>
+      </g>`;
+    }).join('');
+
+    const w = Math.round(totalW * state.zoom);
+    const ht = Math.round(totalH * state.zoom);
+    return {
+      grouped,
+      svg: `<svg class="zl-lin-svg" width="${w}" height="${ht}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="zl-lin-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="rgba(140, 170, 238, .75)"/>
+          </marker>
+          <marker id="zl-lin-arrow-sel" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef9f76"/>
+          </marker>
+        </defs>
+        ${headersSvg}
+        ${edgesSvg}
+        ${nodesSvg}
+      </svg>`,
+    };
+  }
+
+  function renderEdgeTable(title, items, emptyText) {
+    if (!items.length) {
+      return `<section class="zl-lin-sec"><h3>${h(title)} <span class="zl-cell-muted" style="font-weight:400">(0)</span></h3><div class="zl-lin-note">${h(emptyText)}</div></section>`;
+    }
+    const sorted = items.slice().sort((a, b) =>
+      a.hop - b.hop
+      || stores[a.edge.s].name.localeCompare(stores[b.edge.s].name)
+      || stores[a.edge.t].name.localeCompare(stores[b.edge.t].name)
+    );
+    const rows = sorted.map(({ edge: e, hop }) => {
+      const src = stores[e.s];
+      const dst = stores[e.t];
+      const progCell = e.p
+        ? (e.pf && SC.exists(e.pf)
+          ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}" title="Open ${hk(e.p)} on map">${h(e.p)}</button>`
+          : `<span class="zl-mono">${h(e.p)}</span>`)
+        : '<span class="zl-cell-muted">—</span>';
+      const jobText = e.j ? `${e.j}${e.st ? '.' + e.st : ''}` : '';
+      const jobCell = jobText
+        ? (e.jf && SC.exists(e.jf)
+          ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}" title="Open job ${hk(e.j)} on map">${h(jobText)}</button>`
+          : `<span class="zl-mono">${h(jobText)}</span>`)
+        : '<span class="zl-cell-muted">—</span>';
+      const ev = evidenceText(e);
+      return `<tr>
+        <td><span class="zl-lin-hop">${hop}</span></td>
+        <td><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${kindBadge(src.kind)}<button type="button" class="zl-lin-link" data-center-idx="${e.s}" title="Center lineage on ${hk(src.name)}">${h(src.name)}</button></div></td>
+        <td><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${kindBadge(dst.kind)}<button type="button" class="zl-lin-link" data-center-idx="${e.t}" title="Center lineage on ${hk(dst.name)}">${h(dst.name)}</button></div></td>
+        <td>${progCell}</td>
+        <td>${jobCell}</td>
+        <td><div>${h(VIA_LABELS[e.v] || e.v)}</div>${ev ? `<div class="zl-lin-ev">${h(ev)}</div>` : ''}</td>
+      </tr>`;
+    }).join('');
+    return `<section class="zl-lin-sec">
+      <h3>${h(title)} <span class="zl-cell-muted" style="font-weight:400">(${items.length})</span></h3>
+      <div class="zl-lin-tbl-wrap">
+        <table class="zl-lin-tbl">
+          <thead><tr><th>Hop</th><th>Source</th><th>Target</th><th>Program</th><th>Job / Step</th><th>How / Evidence</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </section>`;
+  }
+
+  function selectStore(idx, pushHistory = true) {
+    if (pushHistory && state.selected !== null && state.selected !== idx) {
+      state.history.push(state.selected);
+      if (state.history.length > 12) state.history.shift();
+    }
+    state.selected = idx;
+    state.selectedPair = null;
+    state.query = idx !== null ? stores[idx].name : '';
+  }
+
+  function findStoreIndexByName(name, kind) {
+    const upper = String(name || '').trim().toUpperCase();
+    if (!upper) return null;
+    if (kind) {
+      const exact = stores.findIndex((s) => s.name.toUpperCase() === upper && s.kind === kind);
+      if (exact >= 0) return exact;
+    }
+    const idx = stores.findIndex((s) => s.name.toUpperCase() === upper);
+    return idx >= 0 ? idx : null;
+  }
+
+  // ---------- Main Renderer ----------
+  function renderLineage(main, api) {
+    const counts = {
+      all: stores.length,
+      dataset: stores.filter((s) => kindMeta(s.kind).group === 'dataset').length,
+      vsam: stores.filter((s) => kindMeta(s.kind).group === 'vsam').length,
+      db2: stores.filter((s) => kindMeta(s.kind).group === 'db2').length,
+      ims: stores.filter((s) => kindMeta(s.kind).group === 'ims').length,
+      cics: stores.filter((s) => kindMeta(s.kind).group === 'cics').length,
+    };
+
+    const filterPills = [
+      ['all', `All (${counts.all})`],
+      ['dataset', `Datasets (${counts.dataset})`],
+      ['vsam', `VSAM (${counts.vsam})`],
+      ['db2', `DB2 (${counts.db2})`],
+      ['ims', `IMS (${counts.ims})`],
+      ...(counts.cics ? [['cics', `CICS (${counts.cics})`]] : []),
+    ].map(([k, lbl]) => `<button type="button" class="zl-filter-pill ${state.kindFilter === k ? 'active' : ''}" data-lin-kind="${k}">${h(lbl)}</button>`).join('');
+
+    const datalistOpts = stores.map((s) => `<option value="${hk(s.name)}">${h(kindMeta(s.kind).label)} (${s.in || 0} in, ${s.out || 0} out)</option>`).join('');
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Data Lineage</h1>
+            <p>Trace upstream inputs and downstream outputs across datasets, VSAMs, DB2 tables and IMS databases, with mediating programs and jobs</p>
+          </div>
+          ${state.selected !== null ? `<button type="button" class="zl-back-btn" id="zl-lin-browse">← All stores (${stores.length})</button>` : ''}
+        </header>
+        <div class="zl-lin-controls">
+          <div class="zl-lin-pick">
+            <input id="zl-lin-input" type="text" list="zl-lin-datalist" placeholder="Choose or search a dataset, VSAM, DB2 table or IMS segment…" value="${hk(state.query)}" autocomplete="off" aria-label="Choose a data store">
+            <datalist id="zl-lin-datalist">${datalistOpts}</datalist>
+            ${state.query ? '<button type="button" class="zl-lin-clear" id="zl-lin-clear" title="Clear" aria-label="Clear">×</button>' : ''}
+          </div>
+          <div class="zl-lin-seg" role="group" aria-label="Direction">
+            <button type="button" class="${state.direction === 'both' ? 'active' : ''}" data-lin-dir="both">Both</button>
+            <button type="button" class="${state.direction === 'upstream' ? 'active' : ''}" data-lin-dir="upstream">Predecessors</button>
+            <button type="button" class="${state.direction === 'downstream' ? 'active' : ''}" data-lin-dir="downstream">Successors</button>
+          </div>
+          <select id="zl-lin-depth" class="zl-lin-select" aria-label="Maximum hops">
+            <option value="1" ${state.maxDepth === 1 ? 'selected' : ''}>1 hop</option>
+            <option value="2" ${state.maxDepth === 2 ? 'selected' : ''}>2 hops</option>
+            <option value="3" ${state.maxDepth === 3 ? 'selected' : ''}>3 hops</option>
+            <option value="10" ${state.maxDepth >= 10 ? 'selected' : ''}>All hops</option>
+          </select>
+        </div>
+        ${state.selected === null ? `<div class="zl-filter-bar">${filterPills}</div>` : ''}
+        <div id="zl-lin-body"></div>
+      </div>`;
+
+    const body = main.querySelector('#zl-lin-body');
+    const input = main.querySelector('#zl-lin-input');
+
+    function redraw() {
+      renderLineage(main, api);
+    }
+
+    if (state.selected === null) {
+      renderBrowse(body, redraw);
+    } else {
+      renderFocused(body, api, redraw);
+    }
+
+    // Bind top controls
+    main.querySelector('#zl-lin-browse')?.addEventListener('click', () => {
+      state.selected = null;
+      state.selectedPair = null;
+      state.query = '';
+      redraw();
+    });
+    main.querySelector('#zl-lin-clear')?.addEventListener('click', () => {
+      state.selected = null;
+      state.selectedPair = null;
+      state.query = '';
+      redraw();
+      main.querySelector('#zl-lin-input')?.focus();
+    });
+    input.addEventListener('input', () => {
+      state.query = input.value;
+      const exact = findStoreIndexByName(input.value);
+      if (exact !== null && state.selected !== exact) {
+        selectStore(exact);
+        redraw();
+      } else if (state.selected === null) {
+        renderBrowse(body, redraw);
+      }
+    });
+    input.addEventListener('change', () => {
+      const exact = findStoreIndexByName(input.value);
+      if (exact !== null) {
+        selectStore(exact);
+        redraw();
+      }
+    });
+    main.querySelectorAll('[data-lin-kind]').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.kindFilter = b.dataset.linKind;
+        redraw();
+      });
+    });
+    main.querySelectorAll('[data-lin-dir]').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.direction = b.dataset.linDir;
+        redraw();
+      });
+    });
+    main.querySelector('#zl-lin-depth').addEventListener('change', (ev) => {
+      state.maxDepth = Math.max(1, parseInt(ev.target.value, 10) || 3);
+      redraw();
+    });
+  }
+
+  function renderBrowse(body, redraw) {
+    if (!stores.length) {
+      body.innerHTML = `<div class="zl-empty">No datasets, VSAM files, DB2 tables or IMS segments were found in this scan.</div>`;
+      return;
+    }
+    const q = state.query.trim().toLowerCase();
+    const list = stores
+      .map((s, idx) => ({ s, idx }))
+      .filter(({ s }) => (state.kindFilter === 'all' || kindMeta(s.kind).group === state.kindFilter)
+        && (!q || s.name.toLowerCase().includes(q) || (s.dbd && s.dbd.toLowerCase().includes(q))))
+      .sort((a, b) => ((b.s.in + b.s.out) - (a.s.in + a.s.out)) || a.s.name.localeCompare(b.s.name));
+
+    if (!list.length) {
+      body.innerHTML = `<div class="zl-empty">No stores match your filter.</div>`;
+      return;
+    }
+    const shown = list.slice(0, 250);
+    body.innerHTML = `
+      <div class="zl-lin-note">Select any store below to trace its upstream predecessors, downstream successors, and mediating programs &amp; jobs. Showing ${shown.length} of ${list.length} stores (${edges.length} dataflow relations total).</div>
+      <div class="zl-lin-tbl-wrap">
+        <table class="zl-lin-tbl">
+          <thead><tr><th>Store</th><th>Type</th><th>Predecessors</th><th>Successors</th><th>Details</th></tr></thead>
+          <tbody>
+            ${shown.map(({ s, idx }) => `
+              <tr style="cursor:pointer" data-pick-store="${idx}">
+                <td><button type="button" class="zl-lin-link" data-pick-store="${idx}">${h(s.name)}</button></td>
+                <td>${kindBadge(s.kind)}</td>
+                <td class="zl-mono">${s.in || 0}</td>
+                <td class="zl-mono">${s.out || 0}</td>
+                <td class="zl-mono zl-cell-muted">${h([s.dbd ? 'DBD ' + s.dbd : '', s.cics_files?.length ? 'CICS ' + s.cics_files.join(', ') : ''].filter(Boolean).join(' · ') || '—')}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+    body.querySelectorAll('[data-pick-store]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        selectStore(+el.dataset.pickStore);
+        redraw();
+      });
+    });
+  }
+
+  function renderFocused(body, api, redraw) {
+    const center = stores[state.selected];
+    const res = computeLineage(state.selected, state.direction, state.maxDepth);
+    const { grouped, svg } = buildSvgDiagram(res);
+    const allEdges = [...res.up.edges, ...res.down.edges].map((x) => x.edge);
+
+    // Distinct mediating programs and jobs
+    const progMap = new Map();
+    const jobMap = new Map();
+    for (const e of allEdges) {
+      if (e.p && !progMap.has(e.p)) progMap.set(e.p, e.pf || '');
+      if (e.j && !jobMap.has(e.j)) jobMap.set(e.j, e.jf || '');
+    }
+
+    const trailHtml = state.history.length
+      ? `<div class="zl-lin-trail"><span>Path:</span>${state.history.map((idx, i) => `<button type="button" data-trail-i="${i}">${h(stores[idx].name)}</button><span>→</span>`).join('')}<span class="zl-mono" style="color:var(--text)">${h(center.name)}</span></div>`
+      : '';
+
+    const edgeDetailHtml = (() => {
+      if (!state.selectedPair || !grouped.has(state.selectedPair)) return '';
+      const g = grouped.get(state.selectedPair);
+      const src = stores[g.s];
+      const dst = stores[g.t];
+      return `<div class="zl-lin-edge-detail">
+        <h4><span>${h(src.name)} → ${h(dst.name)} (${g.list.length} ${g.list.length === 1 ? 'link' : 'links'})</span><button type="button" class="zl-lin-link" id="zl-lin-edge-close">Close</button></h4>
+        <div class="zl-lin-tbl-wrap"><table class="zl-lin-tbl">
+          <thead><tr><th>Program</th><th>Job / Step</th><th>Via</th><th>Evidence</th></tr></thead>
+          <tbody>${g.list.map((e) => `<tr>
+            <td>${e.pf && SC.exists(e.pf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}">${h(e.p)}</button>` : `<span class="zl-mono">${h(e.p || '—')}</span>`}</td>
+            <td>${e.jf && SC.exists(e.jf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}">${h(e.j + (e.st ? '.' + e.st : ''))}</button>` : `<span class="zl-mono">${h(e.j ? e.j + (e.st ? '.' + e.st : '') : '—')}</span>`}</td>
+            <td>${h(VIA_LABELS[e.v] || e.v)}</td>
+            <td class="zl-mono">${h(evidenceText(e) || '—')}</td>
+          </tr>`).join('')}</tbody>
+        </table></div>
+      </div>`;
+    })();
+
+    const chipsHtml = (progMap.size || jobMap.size) ? `
+      <div class="zl-lin-chips">
+        ${progMap.size ? `<span class="zl-cell-muted" style="font-size:12px">Programs:</span>${[...progMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, ref]) =>
+          ref && SC.exists(ref)
+            ? `<button type="button" class="zl-lin-chip" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
+            : `<span class="zl-lin-chip inert">${h(name)}</span>`
+        ).join('')}` : ''}
+        ${jobMap.size ? `<span class="zl-cell-muted" style="font-size:12px;margin-left:8px">Jobs:</span>${[...jobMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, ref]) =>
+          ref && SC.exists(ref)
+            ? `<button type="button" class="zl-lin-chip" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
+            : `<span class="zl-lin-chip inert">${h(name)}</span>`
+        ).join('')}` : ''}
+      </div>` : '';
+
+    body.innerHTML = `
+      ${trailHtml}
+      <div class="zl-lin-hero">
+        <div class="zl-lin-hero-title">
+          ${kindBadge(center.kind)}
+          <h2>${h(center.name)}</h2>
+          ${center.dbd ? `<span class="zl-lin-stat">DBD <b>${h(center.dbd)}</b></span>` : ''}
+          ${center.cics_files?.length ? `<span class="zl-lin-stat">CICS <b>${h(center.cics_files.join(', '))}</b></span>` : ''}
+        </div>
+        <div class="zl-lin-stats">
+          <span class="zl-lin-stat"><b>${res.up.nodes.length}</b> predecessor${res.up.nodes.length === 1 ? '' : 's'}</span>
+          <span class="zl-lin-stat"><b>${res.down.nodes.length}</b> successor${res.down.nodes.length === 1 ? '' : 's'}</span>
+          <span class="zl-lin-stat"><b>${progMap.size}</b> program${progMap.size === 1 ? '' : 's'}</span>
+          <span class="zl-lin-stat"><b>${jobMap.size}</b> job${jobMap.size === 1 ? '' : 's'}</span>
+          ${res.cycles.length ? `<span class="zl-lin-cycle" title="Cycle detected and guarded during traversal">Cycle (${res.cycles.length})</span>` : ''}
+          ${center.ref && SC.exists(center.ref) ? `<button type="button" class="zl-back-btn" id="zl-lin-open-map">Show on map →</button>` : ''}
+        </div>
+      </div>
+      ${chipsHtml}
+      <div class="zl-lin-canvas-card">
+        <div class="zl-lin-canvas-bar">
+          <span>Click any predecessor or successor card to re-center · Click any arrow to inspect mediating steps</span>
+          <div class="zl-lin-zoom">
+            <button type="button" id="zl-lin-zout" title="Zoom out">−</button>
+            <span>${Math.round(state.zoom * 100)}%</span>
+            <button type="button" id="zl-lin-zin" title="Zoom in">+</button>
+            <button type="button" id="zl-lin-zfit" title="Reset zoom">100%</button>
+          </div>
+        </div>
+        <div class="zl-lin-scroll">${svg}</div>
+        ${edgeDetailHtml}
+      </div>
+      ${state.direction !== 'downstream' ? renderEdgeTable('Predecessors (Upstream Inputs)', res.up.edges, `No upstream input datasets or databases feed ${center.name}.`) : ''}
+      ${state.direction !== 'upstream' ? renderEdgeTable('Successors (Downstream Outputs)', res.down.edges, `No downstream datasets or databases are created from ${center.name}.`) : ''}
+    `;
+
+    // Bind SVG nodes (re-center)
+    body.querySelectorAll('[data-node-idx]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const idx = +el.dataset.nodeIdx;
+        if (idx !== state.selected) {
+          selectStore(idx);
+          redraw();
+        }
+      });
+    });
+    // Bind SVG edges (inspect pair)
+    body.querySelectorAll('[data-edge-pair]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const pair = el.dataset.edgePair;
+        state.selectedPair = state.selectedPair === pair ? null : pair;
+        redraw();
+      });
+    });
+    body.querySelector('#zl-lin-edge-close')?.addEventListener('click', () => {
+      state.selectedPair = null;
+      redraw();
+    });
+    // Bind breadcrumb trail
+    body.querySelectorAll('[data-trail-i]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const pos = +el.dataset.trailI;
+        const target = state.history[pos];
+        state.history = state.history.slice(0, pos);
+        selectStore(target, false);
+        redraw();
+      });
+    });
+    // Bind table store links & map links
+    body.querySelectorAll('[data-center-idx]').forEach((el) => {
+      el.addEventListener('click', () => {
+        selectStore(+el.dataset.centerIdx);
+        redraw();
+      });
+    });
+    body.querySelectorAll('[data-open-ref]').forEach((el) => {
+      el.addEventListener('click', () => api.openInMap(el.dataset.openRef));
+    });
+    body.querySelector('#zl-lin-open-map')?.addEventListener('click', () => api.openInMap(center.ref));
+    // Bind zoom controls
+    body.querySelector('#zl-lin-zout')?.addEventListener('click', () => { state.zoom = Math.max(0.5, +(state.zoom - 0.15).toFixed(2)); redraw(); });
+    body.querySelector('#zl-lin-zin')?.addEventListener('click', () => { state.zoom = Math.min(1.8, +(state.zoom + 0.15).toFixed(2)); redraw(); });
+    body.querySelector('#zl-lin-zfit')?.addEventListener('click', () => { state.zoom = 1; redraw(); });
+  }
+
+  // ---------- Registration & cross-view helpers ----------
+  window.ZL_EXTRA_VIEWS = Object.assign(window.ZL_EXTRA_VIEWS || {}, { lineage: renderLineage });
+  window.ZL_OPEN_LINEAGE = (storeName, storeKind) => {
+    const idx = findStoreIndexByName(storeName, storeKind);
+    if (idx !== null) selectStore(idx, false);
+    else { state.selected = null; state.query = String(storeName || ''); }
+    window.ZL_SHOW_VIEW?.('lineage');
+  };
+  window.ZL_LINEAGE_SUMMARY = (storeName) => {
+    const idx = findStoreIndexByName(storeName);
+    if (idx === null) return null;
+    const s = stores[idx];
+    return { idx, name: s.name, kind: s.kind, inCount: s.in || 0, outCount: s.out || 0 };
+  };
+
+  if (location.hash === '#view=lineage') window.ZL_SHOW_VIEW?.('lineage');
+})();
