@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import sqlite3
 import stat
 import threading
@@ -92,15 +93,56 @@ def _stage_text(path: Path, text: str) -> Path:
 
 
 def _publish(staged: list[tuple[Path, Path]]) -> None:
-    """Move each staged ``(tmp, path)`` into place, in order. On a failure the
-    temporaries not yet moved are removed and the error is raised."""
-    for index, (tmp, path) in enumerate(staged):
+    """Move each staged ``(tmp, path)`` into place, in order, as one step.
+
+    The files replaced so far are kept aside (``_keep_aside``); when a later
+    move fails they are put back, a file that did not exist is removed
+    again, the temporaries not yet moved are deleted and the error is
+    raised, so a reader of the last path never sees the others half-moved.
+    """
+    done: list[tuple[Path, Path | None]] = []
+    try:
+        for tmp, path in staged:
+            kept = _keep_aside(path)
+            try:
+                os.replace(tmp, path)
+            except BaseException:
+                if kept is not None:
+                    kept.unlink(missing_ok=True)
+                raise
+            done.append((path, kept))
+    except BaseException:
+        for tmp, _ in staged:
+            tmp.unlink(missing_ok=True)
+        _roll_back(done)
+        raise
+    for _, kept in done:
+        if kept is not None:
+            kept.unlink(missing_ok=True)
+
+
+def _keep_aside(path: Path) -> Path | None:
+    """A second name for *path*'s current content (a hard link, else a
+    copy), or None when *path* does not exist yet."""
+    if not path.is_file():
+        return None
+    aside = path.parent / f".{path.name}.{secrets.token_hex(6)}.old"
+    try:
+        os.link(path, aside)
+    except OSError:
+        shutil.copy2(path, aside)
+    return aside
+
+
+def _roll_back(done: list[tuple[Path, Path | None]]) -> None:
+    for path, kept in reversed(done):
         try:
-            os.replace(tmp, path)
-        except BaseException:
-            for left, _ in staged[index:]:
-                left.unlink(missing_ok=True)
-            raise
+            if kept is None:
+                path.unlink(missing_ok=True)
+            else:
+                os.replace(kept, path)
+        except OSError:
+            logger.warning("could not restore %s", path, exc_info=True)
 
 
 def write_atomic_text(path: Path, text: str) -> None:
@@ -212,11 +254,11 @@ def _previous_snapshot(out: Path, db: Path) -> dict[str, str]:
 def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
     """Write the page, the build snapshot and ``graph.json`` as one step.
 
-    All three are staged first; nothing a reader sees changes unless every
-    one was written. The page goes first, then ``graph.json`` (the server
-    reloads the map when it changes, so a failed page leaves the last good
-    map served), then the snapshot the next refresh compares against: it
-    moves only once the map it describes is published.
+    All three are staged first, then moved into place with ``graph.json``
+    last (the server reloads the map when it changes): when any move fails,
+    the ones already made are undone (``_publish``), so the served map, the
+    page and the snapshot the next refresh compares against stay one
+    generation.
     """
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
@@ -227,12 +269,12 @@ def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
     graph_json = out / "graph.json"
     texts = [
         (page, render_page(graph)),
-        (graph_json, json.dumps(graph, ensure_ascii=False, separators=(",", ":"))),
         (
             snapshot,
             json.dumps({"at": _now(), "files": files}, indent=2, ensure_ascii=False)
             + "\n",
         ),
+        (graph_json, json.dumps(graph, ensure_ascii=False, separators=(",", ":"))),
     ]
     staged: list[tuple[Path, Path]] = []
     try:
@@ -247,14 +289,20 @@ def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
 
 
 def _kept_mode(out: Path, arch: Any) -> str | None:
-    """The mode the map was built with when ``build --mode`` chose it: the
-    current graph's mode when it is not the one the audience implies (a mode
-    the audience gave is left to follow the audience)."""
+    """The mode the map was built with when ``build --mode`` chose it
+    (``meta.modeChosen``); a mode the audience gave is left to follow the
+    audience. An older graph without the flag keeps its mode when it is not
+    the one the current audience implies."""
     raw = saved.read_json(out / "graph.json")
     meta = raw.get("meta") if isinstance(raw, dict) else None
     current = meta.get("mode") if isinstance(meta, dict) else None
     if not isinstance(current, str) or current not in MODES:
         return None
+    assert isinstance(meta, dict)
+    chosen = meta.get("modeChosen")
+    if isinstance(chosen, bool):
+        return current if chosen else None
+    # a map built before ``modeChosen`` was recorded
     implied = default_mode(None, arch.audience if arch else None)
     return current if current != implied else None
 

@@ -1112,6 +1112,9 @@ def build_graph(
             scan, base, builder.by_id, _dataset, notes, gdg=gdg
         )
     graph["meta"]["mode"] = default_mode(mode, arch.audience if arch else None)
+    # whether ``build --mode`` chose it, so a refresh keeps it (and a mode
+    # the audience implied follows a later audience change)
+    graph["meta"]["modeChosen"] = default_mode(mode) == mode
     graph["code"] = build_code(scan)
     graph["devres"] = _devres(scan, base)
     graph["rules"], complexity = build_rules(scan)

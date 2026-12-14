@@ -1209,6 +1209,57 @@ def test_refresh_keeps_the_mode_the_map_was_built_with(repo: Path) -> None:
     assert res.graph["meta"]["mode"] == "analyst"
 
 
+def test_an_audience_mode_follows_an_audience_change(repo: Path) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    # as if built while architecture.json said audience "developers"; the
+    # audience is now gone, so the map should open in Analyst again
+    graph_json = out / "graph.json"
+    graph = json.loads(graph_json.read_text("utf-8"))
+    graph["meta"].update(mode="developer", modeChosen=False)
+    graph_json.write_text(json.dumps(graph), "utf-8")
+    db, store = refresh.resolve_scan_db(repo, out, None)
+    res = refresh.build_map_artifacts(repo, out, db, store_results=store)
+    assert res.graph["meta"]["mode"] == "analyst"
+    assert res.graph["meta"]["modeChosen"] is False
+
+
+@pytest.mark.parametrize("failing", [saved.LAST_BUILD.name, "graph.json"])
+def test_a_failed_publish_rolls_the_whole_map_back(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    before = {
+        p: p.read_bytes()
+        for p in (out / "index.html", out / "graph.json", out / saved.LAST_BUILD)
+    }
+    (repo / "cbl" / "LATE.cbl").write_text(_program("LATE"))
+    real = refresh.os.replace
+
+    def fail_one(src: Any, dst: Any) -> None:
+        if Path(dst).name == failing:
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(refresh.os, "replace", fail_one)
+    mgr = refresh.RefreshManager(repo, out)
+    assert mgr.trigger("manual")["ok"] is True
+    assert mgr.wait_idle(60)
+    assert mgr.status()["lastError"]
+    # page, served graph and baseline are all the last good generation
+    for path, data in before.items():
+        assert path.read_bytes() == data, path.name
+    assert not [p for p in out.rglob(".*") if p.suffix in (".tmp", ".old")]
+    monkeypatch.setattr(refresh.os, "replace", real)
+    assert mgr.trigger("manual")["ok"] is True
+    assert mgr.wait_idle(60)
+    entry = mgr.status()["history"][0]
+    assert entry["status"] == "ok"
+    assert "cbl/LATE.cbl" in entry["files"]["added"]
+    mgr.close()
+
+
 def test_a_worker_that_cannot_start_gives_the_slot_back(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
