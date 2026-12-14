@@ -260,7 +260,7 @@ names a program, with the IMS region type that runs it: `PGMTYPE=TP` (the
 default) is `MPP`, or `IFP` with `FPATH=YES`; `PGMTYPE=BATCH` is `BMP`, its
 `TRANSACT` codes (if any) read by a transaction-oriented BMP. A DL/I batch
 program (`DLI` / `DBB`) has no `APPLCTN`. `looks_like_ims_system_definition`
-(an `APPLCTN` macro call) is how `lu scan` tells such a member; it is no
+(an `APPLCTN` macro call, a `*` / `.*` comment record not counted) is how `lu scan` tells such a member; it is no
 `detect_definition_kind` kind, so `lu defs` does not read it.
 
 ## DDL

@@ -362,20 +362,30 @@ _MQ_CALLS = ("MQGET", "MQPUT", "MQOPEN", "MQCONN")
 def _entry_programs(scan: ScanData) -> dict[int, str]:
     """Per entry point id, the path of the program it starts: its own file,
     or, for a transaction a definition member holds (an IMS system
-    definition), the program of that name; none when it is not in the
-    repository."""
+    definition), the program its resolved row reaches, else the program of
+    that name; none when it is not in the repository."""
     by_id = {f.id: f for f in scan.files}
     by_name: dict[str, str] = {}
     for f in scan.files:
         if f.kind == "program":
             by_name.setdefault(f.name.upper(), f.path)
+    resolved: dict[tuple[int, str], str] = {}
+    for link in scan.links:
+        target = by_id.get(link.target_id) if link.target_id else None
+        if (
+            link.type == "executes"
+            and link.source_kind == "ims_transaction"
+            and target is not None
+            and target.kind == "program"
+        ):
+            resolved.setdefault((link.source_id, link.source_name.upper()), target.path)
     out: dict[int, str] = {}
     for ep in scan.entry_points:
         own = by_id.get(ep.file_id)
         if own is not None and own.kind == "program":
             out[ep.id] = own.path
             continue
-        found = next(
+        found = resolved.get((ep.file_id, ep.name.upper())) or next(
             (by_name[n.upper()] for n in ep.programs if n.upper() in by_name), ""
         )
         if found:
@@ -596,13 +606,26 @@ def _add_entry_transactions(
         "mq_listener": ("mq", "MQ", "MQ"),
     }
     started_by = _entry_programs(scan)
+    paths = {f.id: f.path for f in scan.files}
+    # an IMS system definition gives one program several transaction codes,
+    # each its own menu entry: those programs, and the codes shown
+    coded: set[str] = set()
+    codes: set[str] = set()
     for ep in scan.entry_points:
         spec = kinds.get(ep.kind)
         if spec is None:
             continue
         program = started_by.get(ep.id, "")
-        if not program or program not in programs or program in started:
+        if not program or program not in programs:
             continue
+        defined = paths.get(ep.file_id) != program  # a code, not the program
+        if program in started and not (defined and program in coded):
+            continue
+        if defined:
+            if ep.name in codes:
+                continue
+            codes.add(ep.name)
+            coded.add(program)
         started.add(program)
         fw, prefix, tag = spec
         add(

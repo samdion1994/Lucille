@@ -299,7 +299,7 @@ A COBOL program's context also ends with the fingerprint of the wrapper
 programs `lucille.toml` declares, when there are any (`_Context.wrappers_tag`):
 declaring, changing or removing one extracts every program again.
 
-Every context starts with `runner.EXTRACT_VERSION` (24 since `reads` and the
+Every context starts with `runner.EXTRACT_VERSION` (30 since an IMS system definition is file kind `imsgen`, so an incremental scan re-reads `.asm` members that hold one; 24 when `reads` and the
 copybook member lists mark the members a COPY ... REPLACING names; 23 when a
 COBOL program's `reads` began to mark its library-qualified members; 14 when COBOL programs and JCL
 files keep their lint findings and every dead paragraph and unused field; 13 when a

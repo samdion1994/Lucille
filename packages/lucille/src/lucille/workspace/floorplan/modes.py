@@ -202,7 +202,7 @@ def _sides(graph: dict[str, Any], scan: ScanData) -> tuple[set[str], set[str]]:
     jobs = {p for p, k in kinds.items() if k in ("job", "proc")}
     # a BMP or DL/I batch program no scanned job runs is batch all the same
     ims_batch = {p for p, found in evidence.items() if "ims_batch" in found}
-    batch = jobs | batch_run | _closure(ims_batch - online, calls)
+    batch = jobs | batch_run | _closure(ims_batch, calls)
     return online, batch
 
 

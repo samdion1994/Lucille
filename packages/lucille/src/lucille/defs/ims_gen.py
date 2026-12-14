@@ -29,8 +29,11 @@ __all__ = [
     "parse_ims_transactions",
 ]
 
-#: An ``APPLCTN`` macro call: an optional name field, then the operation.
-_APPLCTN = re.compile(r"^(?:\S+)?\s+APPLCTN\b", re.IGNORECASE | re.MULTILINE)
+#: An ``APPLCTN`` macro call: an optional name field, then the operation; a
+#: comment record (``*`` or ``.*`` in column 1) is none.
+_APPLCTN = re.compile(
+    r"^(?![*]|\.\*)(?:\S+)?[ \t]+APPLCTN\b", re.IGNORECASE | re.MULTILINE
+)
 
 
 @dataclass(frozen=True)

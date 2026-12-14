@@ -5,6 +5,8 @@ system definition holds reach the Transactions menu."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from lucille.scan import api as scan_api
@@ -42,10 +44,12 @@ def _program(name: str, body: str) -> str:
 FILES = {
     "ims/APPS.gen": (
         "         APPLCTN PSB=ACCTINQ,PGMTYPE=TP\n"
-        "         TRANSACT CODE=INQ1\n"
+        "*        APPLCTN PSB=OLDPGM,PGMTYPE=TP\n"
+        "         TRANSACT CODE=(INQ1,INQ2)\n"
         "         APPLCTN PSB=QBMP,PGMTYPE=BATCH\n"
     ),
-    "src/ACCTINQ.cbl": _program("ACCTINQ", _MESSAGES),
+    # PROGRAM-ID MAIN: the scan resolves PSB=ACCTINQ by the member name.
+    "src/ACCTINQ.cbl": _program("MAIN", _MESSAGES),
     "src/QBMP.cbl": _program("QBMP", _MESSAGES),
     "src/DLIENT.cbl": _program(
         "DLIENT",
@@ -91,7 +95,7 @@ def test_only_mpp_programs_are_on_the_online_side(scan: ScanData) -> None:
 def test_a_defined_transaction_reaches_the_transactions_menu(scan: ScanData) -> None:
     by_id = {ep.id: ep for ep in scan.entry_points}
     started = {by_id[i].name: path for i, path in _entry_programs(scan).items()}
-    assert started["INQ1"] == "src/ACCTINQ.cbl"
+    assert started["INQ1"] == started["INQ2"] == "src/ACCTINQ.cbl"
     kinds = {ep.kind for ep in scan.entry_points}
     assert "ims_transaction" in kinds
 
@@ -101,3 +105,34 @@ def test_the_system_definition_is_a_card_of_its_own() -> None:
 
     assert _PART_OF_KIND["imsgen"] == "online"
     assert _KIND_WORD["imsgen"] == "IMS system definition"
+
+
+def test_each_transaction_code_is_its_own_menu_entry(scan: ScanData) -> None:
+    from lucille.workspace.floorplan.screens import _add_entry_transactions
+
+    added: list[str] = []
+    programs = {f.path for f in scan.files if f.kind == "program"}
+    _add_entry_transactions(
+        scan, programs, set(), {}, {}, lambda sid, *a, **k: added.append(sid)
+    )
+    assert {"screen:ims:INQ1", "screen:ims:INQ2"} <= set(added)
+
+
+def test_a_bmp_an_mpp_calls_is_on_both_sides(tmp_path: Path) -> None:
+    files = {
+        "ims/APPS.gen": (
+            "         APPLCTN PSB=TOP,PGMTYPE=TP\n"
+            "         TRANSACT CODE=TOP1\n"
+            "         APPLCTN PSB=SUBBMP,PGMTYPE=BATCH\n"
+        ),
+        "src/TOP.cbl": _program("TOP", _MESSAGES + "           CALL 'SUBBMP'.\n"),
+        "src/SUBBMP.cbl": _program("SUBBMP", _DATABASE),
+    }
+    for rel, text in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    scan_api.scan_repository(tmp_path, tmp_path / "scan.db", jobs=1)
+    online, batch = _sides({"files": [], "routes": []}, load_scan(tmp_path / "scan.db"))
+    assert "src/SUBBMP.cbl" in online
+    assert "src/SUBBMP.cbl" in batch
