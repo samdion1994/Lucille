@@ -16,6 +16,7 @@ import secrets
 import shutil
 import sqlite3
 import stat
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -199,6 +200,76 @@ def _roll_back(done: list[_Moved]) -> None:
             logger.warning("could not restore %s", path, exc_info=True)
 
 
+#: The lock file every writer of a map folder holds while it publishes
+#: (and, on failure, rolls back): ``serve``'s refresh and ``lu floorplan
+#: build`` alike, so neither replaces or undoes the other's page midway.
+MAP_LOCK = ".publish.lock"
+
+
+@contextmanager
+def map_lock(out: Path) -> Iterator[None]:
+    """Hold *out*'s publish lock (:data:`MAP_LOCK`), waiting for another
+    process or thread that holds it. An advisory OS lock (``flock``, or
+    ``msvcrt.locking`` on Windows): a writer that dies lets it go."""
+    held: set[Path] = getattr(_HELD, "maps", set())
+    key = out.resolve()
+    if key in held:
+        # this thread holds it already (a second OS lock on a new
+        # descriptor would wait for the first one forever)
+        yield
+        return
+    out.mkdir(parents=True, exist_ok=True)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(out / MAP_LOCK, flags, 0o600)
+    try:
+        with _THREAD_MAP_LOCK:
+            _lock_fd(fd)
+            _HELD.maps = held | {key}
+            try:
+                yield
+            finally:
+                _HELD.maps = held
+                _unlock_fd(fd)
+    finally:
+        os.close(fd)
+
+
+#: ``flock`` locks one open file per process; threads of one server take
+#: this first, so two refreshes in one process wait for each other too.
+_THREAD_MAP_LOCK = threading.Lock()
+#: The map folders this thread holds the lock of.
+_HELD = threading.local()
+
+
+def _lock_fd(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        while True:
+            os.lseek(fd, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                return
+            except OSError:
+                time.sleep(0.1)  # LK_LOCK gave up after ten tries; go on waiting
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+
+def _unlock_fd(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 def write_atomic_text(path: Path, text: str) -> None:
     """Write *text* to *path* via a sibling temporary file and atomic replace,
     keeping *path*'s permissions when it exists."""
@@ -245,11 +316,14 @@ def _own_db(out: Path, name: Path) -> Path:
 def _refuse_linked_map(repo: Path, out: Path) -> None:
     """Refuse the checkout's default map folder when it, or the ``.lucille``
     folder holding it, is a link, as ``lu floorplan build`` does; a folder
-    named with ``--out`` is written as given, as there."""
+    named with ``--out`` is written as given, as there. The map's ``.cache``
+    folder (snapshot, history, its own scan database) is refused as a link
+    whatever the folder, and whichever database the refresh scans into."""
     dot = workdir.path(repo)
-    if out != dot / workdir.FLOORPLAN:
-        return
-    for part in (out, dot):
+    parts = [out / ".cache"]
+    if out == dot / workdir.FLOORPLAN:
+        parts += [out, dot]
+    for part in parts:
         if _is_link(part):
             raise OSError(
                 f"{part} is a link: a refresh does not write the map through it"
@@ -369,7 +443,8 @@ def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
         for tmp, _ in staged:
             tmp.unlink(missing_ok=True)
         raise
-    _publish(staged)
+    with map_lock(out):
+        _publish(staged)
     return page
 
 
@@ -437,15 +512,6 @@ def build_map_artifacts(
         progress=progress,
         store_results=store_results,
     )
-    stale_cache = out / CACHE_DB
-    # only a refresh into the checkout's database makes the map's own copy
-    # stale; never remove it otherwise (``serve --db`` may name it)
-    if (
-        store_results
-        and db.resolve() != stale_cache.resolve()
-        and stale_cache.is_file()
-    ):
-        stale_cache.unlink(missing_ok=True)
     if progress is not None:
         progress("build", 0, 1)
     scan = load_scan(db)
@@ -476,6 +542,7 @@ def build_map_artifacts(
     if progress is not None:
         progress("publish", 0, 1)
     page_path = _write_map(out, graph, now)
+    _drop_stale_cache(out, db, store_results)
     changes = diff_file_snapshots(before, now)
     if progress is not None:
         progress("build", 1, 1)
@@ -489,6 +556,21 @@ def build_map_artifacts(
         modified=changes["modified"],
         deleted=changes["deleted"],
     )
+
+
+def _drop_stale_cache(out: Path, db: Path, store_results: bool) -> None:
+    """Remove the map's own scan copy once a refresh into the checkout's
+    database has published its graph. Only then: until the new graph is in
+    place, Ask keeps reading the copy that matches the map it shows (a
+    refresh that fails to validate or publish leaves both as they were).
+    Never removed otherwise (``serve --db`` may name it)."""
+    stale_cache = out / CACHE_DB
+    if (
+        store_results
+        and db.resolve() != stale_cache.resolve()
+        and stale_cache.is_file()
+    ):
+        stale_cache.unlink(missing_ok=True)
 
 
 def _load_history(out: Path) -> list[dict[str, Any]]:
@@ -817,9 +899,12 @@ class RefreshManager:
     ) -> dict[str, Any]:
         """Start a refresh if idle, or deduplicate if one is already running.
 
-        A manual request while a scan runs is folded into it. An auto
-        request then, or any request once the scan is over and the worker
-        is publishing, queues one more run, which the same worker takes.
+        Any request while a run is going queues one more run (at most
+        one), which the same worker takes: no point in a scan reliably
+        precedes reading every source (discovery itself reads some), so a
+        request that came after an edit must not be folded into a run
+        that may already have read the old text. A queued manual run is
+        not replaced by an auto one.
         An auto request carries its watcher's *token* and is admitted only
         while that watcher is current and auto-refresh is on, in the same
         locked decision. The status broadcast happens on the worker, never
@@ -830,9 +915,8 @@ class RefreshManager:
             if refused is not None:
                 return refused
             if self._running:
-                if trigger == "auto" or not self._scanning:
-                    if self._rerun != "manual":
-                        self._rerun = trigger
+                if self._rerun != "manual":
+                    self._rerun = trigger
                 already = True
             else:
                 self._running = True
@@ -991,6 +1075,15 @@ class RefreshManager:
         error_msg: str | None = None
         try:
             _refuse_linked_map(self._repo, self._out)
+        except OSError as exc:
+            # nothing may be written through the link, history included:
+            # the failure stays in memory and reaches the tabs only
+            logger.warning("floorplan refresh refused: %s", exc)
+            self._record_outcome(
+                started_at, _now(), 0, trigger, None, str(exc), persist=False
+            )
+            return
+        try:
             db_path, store_results = resolve_scan_db(
                 self._repo, self._out, self._explicit_db
             )
@@ -1044,8 +1137,11 @@ class RefreshManager:
         trigger: TriggerKind,
         result: BuildResult | None,
         error_msg: str | None,
+        *,
+        persist: bool = True,
     ) -> None:
         with self._lock:
+            self._scanning = False
             entry_id = self._next_id
             self._next_id += 1
             self._generation += 1
@@ -1072,8 +1168,9 @@ class RefreshManager:
                 self._state = "error"
                 self._last_error = error_msg or "refresh failed"
             snapshot = list(self._history)
-        # still the slot's owner: no other worker writes the history now
-        _save_history(self._out, snapshot)
+        if persist:
+            # still the slot's owner: no other worker writes the history now
+            _save_history(self._out, snapshot)
 
     def _on_fs_change(self, token: object, changed_paths: list[str]) -> None:
         if changed_paths:
@@ -1116,14 +1213,14 @@ class RefreshManager:
                 current = self._watcher
             if enabled:
                 if current is None or not current.is_running:
-                    watcher, token = self._new_watcher()
-                    with self._lock:
-                        self._watcher = watcher
-                        self._watch_token = token
-                        self._auto_refresh = True
-                    if current is not None:
-                        current.stop()
-                    watcher.start()
+                    error = self._start_watcher(current)
+                    if error is not None:
+                        self._emit_status()
+                        return {
+                            "ok": False,
+                            "enabled": self.auto_refresh,
+                            "error": error,
+                        }
                 else:
                     with self._lock:
                         self._auto_refresh = True
@@ -1138,6 +1235,34 @@ class RefreshManager:
                     current.stop()
         self._emit_status()
         return {"ok": True, "enabled": self.auto_refresh, "status": self.status()}
+
+    def _start_watcher(self, current: RepoWatcher | None) -> str | None:
+        """Replace the stopped watcher *current* with a started one (the
+        caller holds :attr:`_watch_lock`); on a failed start, put the
+        setting back, keep no watcher and say why, so the user can retry.
+        ``RepoWatcher.start`` releases what it had started."""
+        watcher, token = self._new_watcher()
+        with self._lock:
+            was_on = self._auto_refresh
+            self._watcher = watcher
+            self._watch_token = token
+            self._auto_refresh = True
+        try:
+            if current is not None:
+                current.stop()
+            watcher.start()
+        except Exception as exc:
+            logger.warning("could not start the file watcher", exc_info=True)
+            with self._lock:
+                if self._watch_token is token:
+                    self._watcher = None
+                    self._watch_token = None
+                    self._auto_refresh = was_on and not self._closed
+            return (
+                "could not start the file watcher: "
+                f"{str(exc) or type(exc).__name__}; try again"
+            )
+        return None
 
     def wait_idle(self, timeout: float = 30.0) -> bool:
         """Block until any in-progress refresh completes."""

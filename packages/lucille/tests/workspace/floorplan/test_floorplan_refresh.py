@@ -270,10 +270,14 @@ def test_polling_watcher_detects_changes_and_ignores_hidden(tmp_path: Path) -> N
         time.sleep(0.2)
         assert batches == []
 
-        # Burst of two real files coalesces into one debounced batch
+        # Both real files are reported (in one batch or two, as the poll
+        # falls), and nothing else is
         (src / "A.cbl").write_text("A")
         (src / "B.cbl").write_text("B")
-        assert _wait_until(lambda: bool(batches), timeout=3.0)
+        wanted = {"cbl/A.cbl", "cbl/B.cbl"}
+        assert _wait_until(
+            lambda: wanted <= {p for b in batches for p in b}, timeout=3.0
+        )
         flat = sorted({p for b in batches for p in b})
         assert flat == ["cbl/A.cbl", "cbl/B.cbl"]
     finally:
@@ -668,7 +672,8 @@ def test_refresh_manager_history_cap_persistence_and_dedup(
         gate.set()
         assert mgr.wait_idle(timeout=10.0)
         assert step == 8
-        assert mgr.history()[0]["trigger"] == "auto"
+        # the queued manual run (the second click) is not replaced by autos
+        assert mgr.history()[0]["trigger"] == "manual"
 
         # Empty fs change list is ignored
         mgr._on_fs_change(mgr._watch_token, [])

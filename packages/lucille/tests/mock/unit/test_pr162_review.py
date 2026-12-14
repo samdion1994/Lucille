@@ -95,6 +95,26 @@ def test_a_directive_period_is_not_a_sentence_end(directive):
     assert comment_out_redundant_periods(lines) == lines
 
 
+def test_a_period_after_an_active_replace_is_kept():
+    # the rule takes the period that ended the sentence: the standalone one
+    # then closes the IF, so it is not redundant
+    lines = [
+        "       PROCEDURE DIVISION.",
+        "       MAIN-PARA.",
+        "           REPLACE ==DISPLAY 'IN'.==",
+        "               BY ==IF WS-A = 1 DISPLAY 'IN'==.",
+        "           DISPLAY 'IN'.",
+        "           .",
+        "           REPLACE OFF.",
+        "           DISPLAY 'OUT'.",
+        "           .",
+    ]
+    result = comment_out_redundant_periods(lines)
+    assert result[5] == "           ."
+    # after REPLACE OFF an ordinary redundant period still goes
+    assert result[8] == "      *> redundant ."
+
+
 def test_a_redundant_period_after_a_directive_still_goes():
     lines = [
         "       PROCEDURE DIVISION.",
