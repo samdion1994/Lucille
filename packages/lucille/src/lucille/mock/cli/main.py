@@ -162,7 +162,18 @@ def run_command_line(
         None if config_file is None else Path(config_file).resolve(),
         disabled=getattr(args, "no_config", False),
     ):
-        return _run_parsed(args)
+        if not prepare_process:
+            return _run_parsed(args)
+        try:
+            return _run_parsed(args)
+        except KeyboardInterrupt:
+            # Ctrl+C lands in the main thread only: the compilers and test
+            # binaries that worker threads (parallel suites, `mutate --jobs`)
+            # started run in their own sessions and would outlive lu mock.
+            from lucille.mock.runtime._proc import kill_active_children
+
+            kill_active_children()
+            raise
 
 
 def _run_parsed(args: argparse.Namespace) -> int:

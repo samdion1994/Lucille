@@ -35,6 +35,7 @@ import logging
 import math
 import multiprocessing
 import os
+import signal
 import time
 from collections import deque
 from collections.abc import Callable, Generator, Sequence
@@ -141,6 +142,14 @@ def timeout_reason(timeout_seconds: float) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _leave_signals_to_parent() -> None:
+    try:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    except (OSError, ValueError):  # pragma: no cover - not the main thread
+        logger.debug("worker signals left as they were", exc_info=True)
+
+
 def _worker_main(
     conn: Connection,
     func: Callable[..., Any],
@@ -155,7 +164,13 @@ def _worker_main(
     Each task message is just the argument tuple. Every message back is a
     tuple: ``("ready",)``, ``("ok", value)`` or ``("error", "<ExcType>:
     <msg>")``.
+
+    Ctrl+C is the parent's to handle: it reaches the whole process group,
+    and a worker of its own would only print a traceback before the parent
+    terminates it (``lucille.core.interrupt``). SIGTERM gets its default
+    action back, so ``terminate()`` ends a worker at once.
     """
+    _leave_signals_to_parent()
     if warmup is not None:
         try:
             warmup(*warmup_args)

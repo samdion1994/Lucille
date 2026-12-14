@@ -1,6 +1,7 @@
 """design/mock/2026-09-15-actionable-refusals-and-fill-design.md: suggested_fix
 on lint/run's UNMOCKED_* output, and `generate --fill`."""
 
+from lucille.core import atomic_write
 from lucille.mock.cli.main import main
 
 _PROGRAM = (
@@ -384,13 +385,15 @@ def test_fill_writes_without_newline_translation(tmp_path, monkeypatch):
         b'TESTSUITE "S"\r\nTESTCASE "t"\r\n    PERFORM 1000-LOOKUP-CUSTOMER\r\n'
     )
     calls: list[dict] = []
-    real_write_text = Path.write_text
+    real_write_text = atomic_write.write_text
 
-    def spy(self, data, *args, **kwargs):
-        if self == cut:
+    def spy(path, data, *args, **kwargs):
+        if Path(path) == cut:
             calls.append(kwargs)
-        return real_write_text(self, data, *args, **kwargs)
+        return real_write_text(path, data, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "write_text", spy)
+    # the suite is replaced whole (a killed run never cuts it short)
+    monkeypatch.setattr(atomic_write, "write_text", spy)
     assert main(["generate", str(tmp_path / "CUSTINQ.cbl"), "--fill", str(cut)]) == 0
     assert calls and all(call.get("newline") == "" for call in calls)
+    assert cut.read_bytes().count(b"\n") == cut.read_bytes().count(b"\r\n")

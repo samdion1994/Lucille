@@ -31,7 +31,7 @@ table (every flag and default), then [Exit codes](#exit-codes) and
 All entry points reach `lucille.cobol.cli.parse.main`: the `lu cobol`
 console script (`[project.scripts]` → `lucille.cobol.cli:main`, which
 `cli/__init__.py` re-exports), `python -m lucille.cobol` (`__main__.py`), and
-`python -m lucille.cobol.cli.parse` (a `__main__` guard). `python -m
+`python -m lucille.cobol.cli.parse` (a `__main__` guard). `python -m lucille.cobol` (`parse.main`) runs under `lucille.core.interrupt.guard`: Ctrl+C exits 130 and SIGTERM 143 with one line, after the clean-ups. `python -m
 lucille.cobol.cli.coverage` is a **separate** program (see
 [IO coverage tools](#io-coverage-tools-srclucillecobolclicoveragepy)).
 

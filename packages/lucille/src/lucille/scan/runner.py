@@ -38,6 +38,7 @@ from lucille.scan import (
     datasets,
     defs,
     jcl,
+    lock,
     measures,
     mock_results,
     pl1,
@@ -1318,9 +1319,34 @@ def scan_repository(
     analysis results are stored too (``lucille.scan.results``), so the
     questions asked afterwards parse nothing.
     """
+    db = Path(db_path).resolve()
+    # One scan of a database at a time; a killed scan's temporaries go
+    # (``lucille.scan.lock``).
+    with lock.held(db):
+        return _scan_repository(
+            repo,
+            db,
+            incremental=incremental,
+            jobs=jobs,
+            sniff_extensionless=sniff_extensionless,
+            progress=progress,
+            store_results=store_results,
+        )
+
+
+def _scan_repository(
+    repo: str | Path,
+    db: Path,
+    *,
+    incremental: bool,
+    jobs: int | None,
+    sniff_extensionless: bool,
+    progress: ProgressFn | None,
+    store_results: bool,
+) -> ScanSummary:
+    """:func:`scan_repository`'s work, with the scan lock of *db* held."""
     report = progress or _quiet
     root = Path(repo).resolve()
-    db = Path(db_path).resolve()
     if db.parent.name == workdir.DIR:
         # the default .lucille/ database: the folder and its .gitignore (which
         # lu mock, writing its reports there first, does not make)

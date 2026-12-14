@@ -875,7 +875,14 @@ The native toolchain runs cobc and the test binary in their own sessions
 never reaches them. `native_toolchain._ACTIVE` tracks the running children;
 the real command line (`main(argv=None)`) installs
 `install_termination_handler()`, so SIGTERM / SIGHUP kills their trees and
-exits 128+signal. The oracle runner (`runner/jobs.py` `_stop`) stops a
+exits 128+signal (`lucille.core.interrupt.Stopped`). Ctrl+C never reaches
+those sessions either: `_run` and `_run_capped` kill the child's tree on
+`KeyboardInterrupt` / `SystemExit` before re-raising, and `run_command_line`
+(with `prepare_process`) kills every child in `_ACTIVE` on Ctrl+C, since
+the worker threads of parallel suites and `mutate --jobs` never see it
+(2026-12-14; before, a looping test binary kept running after Ctrl+C, on
+Windows too, where `CREATE_NEW_PROCESS_GROUP` keeps Ctrl+C from the
+child). The oracle runner (`runner/jobs.py` `_stop`) stops a
 timed-out suite with SIGTERM to its process group, waits
 `TERMINATE_GRACE_SECONDS`, then SIGKILL. Before this, a timed-out HUGE01
 suite left cobc and gcc running for 20 minutes with 9 GB of memory.

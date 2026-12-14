@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from lucille.core.interrupt import Stopped
 from lucille.core.paths import windows_system_program
 
 #: Seconds `kill_tree` gives `taskkill /T` before killing the process alone.
@@ -298,6 +299,10 @@ def _run_capped(
                 )
                 expired.not_kept = stdout.dropped  # type: ignore[attr-defined]
                 raise expired from None
+            except (KeyboardInterrupt, SystemExit):
+                # as in `_run`: the binary's own session never sees Ctrl+C
+                kill_tree(proc)
+                raise
         finally:
             _ACTIVE.discard(proc)
         return proc.returncode, stdout.result(), bytes(stderr), stdout.dropped
@@ -349,6 +354,11 @@ def _run(
             raise subprocess.TimeoutExpired(
                 cmd, timeout, output=stdout, stderr=stderr
             ) from None
+        except (KeyboardInterrupt, SystemExit):
+            # Ctrl+C reaches only lu's own process group: the child runs in
+            # its own session, so it would keep running after lu is gone.
+            kill_tree(proc)
+            raise
         finally:
             _ACTIVE.discard(proc)
         return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
@@ -379,7 +389,7 @@ def install_termination_handler() -> None:
 
     def terminate(signum: int, _frame: object) -> None:
         kill_active_children()
-        raise SystemExit(128 + signum)
+        raise Stopped(signum)
 
     for signum in (signal.SIGTERM, signal.SIGHUP):
         try:

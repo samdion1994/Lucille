@@ -678,6 +678,20 @@ def _has_cobol_programs(db: Path) -> bool:
     return row is not None
 
 
+def _stop_all(
+    running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]],
+) -> None:
+    """Kill each fill command still running and close its stderr file."""
+    for _, process, err_file in running:
+        try:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            log.debug("fill command %s not stopped", process.pid, exc_info=True)
+        err_file.close()
+
+
 def fill(root: Path, db: Path) -> dict[str, Any]:
     """Store every COBOL program's results in the database at *db* (scanned
     from *root*): run the commands of :func:`_commands` with the database as
@@ -696,11 +710,19 @@ def fill(root: Path, db: Path) -> dict[str, Any]:
     env = {**os.environ, "LUCILLE_COPYBOOK_ORDER": "nearest"} if nearest else None
     run = _Fill(root, env)
     running = run.start(first)
-    if running:
-        run.wait(*running.pop())
-    running += run.start(then)
-    for command, process, err_file in running:
-        run.wait(command, process, err_file)
+    try:
+        if running:
+            run.wait(*running[-1])
+            running.pop()
+        running += run.start(then)
+        while running:
+            run.wait(*running[0])
+            running.pop(0)
+    except BaseException:
+        # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``): the commands
+        # must not go on writing into the database after the scan is gone.
+        _stop_all(running)
+        raise
     error = run.error
     try:
         counts: dict[str, Any] = dict(write_tables(db, root))

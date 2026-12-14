@@ -1,0 +1,183 @@
+"""An interrupted scan leaves nothing behind and two scans of one database
+take turns (``lucille.scan.lock``); a stopped scan stops the commands that
+store the results (``lucille.scan.results.fill``)."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from lucille.scan import lock, results
+from lucille.scan.runner import scan_repository
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+
+PROGRAM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. HELLO.
+       PROCEDURE DIVISION.
+           CALL 'OTHER'.
+           GOBACK.
+"""
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "HELLO.cbl").write_text(PROGRAM, encoding="utf-8")
+    return repo
+
+
+def test_leftovers_match_only_the_scans_own_temporaries(tmp_path: Path) -> None:
+    db = tmp_path / "lucille-connections.db"
+    names = [
+        "lucille-connections.db.a1B2_c3d.tmp",
+        "lucille-connections.db.a1B2_c3d.tmp-journal",
+        "lucille-connections.db.zzzzzzzz.tmp-wal",
+        # not the scan's: kept
+        "lucille-connections.db",
+        "lucille-connections.db-wal",
+        "lucille-connections.db.lock",
+        "lucille-connections.db.short.tmp",
+        "other.db.a1B2_c3d.tmp",
+        "notes.tmp",
+    ]
+    for name in names:
+        (tmp_path / name).write_text("", encoding="utf-8")
+    assert [p.name for p in lock.leftovers(db)] == sorted(names[:3])
+    assert lock.leftovers(tmp_path / "missing" / "x.db") == []
+
+
+def test_a_scan_removes_what_a_killed_scan_left(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    db = tmp_path / "out" / "lucille-connections.db"
+    db.parent.mkdir()
+    dead = [
+        db.parent / (db.name + ".k1lled00.tmp"),
+        db.parent / (db.name + ".k1lled00.tmp-journal"),
+    ]
+    for path in dead:
+        path.write_bytes(b"\0" * 64)
+    scan_repository(repo, db, jobs=1)
+    assert sorted(p.name for p in db.parent.iterdir()) == [db.name, db.name + ".lock"]
+
+
+def test_a_second_scan_waits_for_the_first(tmp_path: Path) -> None:
+    db = tmp_path / "lucille-connections.db"
+    said: list[str] = []
+    order: list[str] = []
+    first_in = threading.Event()
+    release = threading.Event()
+
+    def first() -> None:
+        with lock.held(db):
+            order.append("first in")
+            first_in.set()
+            release.wait(10)
+            order.append("first out")
+
+    # A thread stands in for another process: the lock is per open file, and
+    # the second holder opens its own (``_HELD`` is skipped by the key).
+    holder = threading.Thread(target=first)
+    holder.start()
+    assert first_in.wait(10)
+    lock._HELD.discard(os.path.normcase(str(db)))  # as another process sees it
+
+    def second() -> None:
+        with lock.held(db, say=said.append):
+            order.append("second in")
+
+    waiter = threading.Thread(target=second)
+    waiter.start()
+    time.sleep(0.5)
+    assert order == ["first in"]
+    release.set()
+    holder.join(10)
+    waiter.join(10)
+    assert order == ["first in", "first out", "second in"]
+    assert said == [f"lu scan: waiting for another scan of {db} to finish"]
+
+
+def test_a_nested_scan_of_the_same_database_does_not_wait(tmp_path: Path) -> None:
+    db = tmp_path / "x.db"
+    with lock.held(db), lock.held(db, say=pytest.fail):
+        pass
+
+
+def test_no_lock_possible_runs_unlocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "x.db"
+    leftover = tmp_path / "x.db.abcdefgh.tmp"
+    leftover.write_text("", encoding="utf-8")
+    monkeypatch.setattr(lock, "_try_lock", lambda _fd: None)
+    with lock.held(db, say=pytest.fail):
+        pass
+    assert leftover.exists()  # another scan may be writing it
+
+
+def test_stop_all_kills_the_fill_commands(tmp_path: Path) -> None:
+    err = (tmp_path / "err").open("w+b")
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    results._stop_all([(["x"], sleeper, err)])
+    assert sleeper.poll() is not None
+    assert err.closed
+
+
+_SCAN = textwrap.dedent(
+    """
+    import sys
+    from pathlib import Path
+    from lucille.core import interrupt
+    from lucille.scan import store
+    from lucille.scan.runner import scan_repository
+
+    real = store._fill
+
+    def slow_fill(*args, **kwargs):
+        counts = real(*args, **kwargs)
+        Path(sys.argv[3]).write_text("")
+        import time
+        time.sleep(60)
+        return counts
+
+    store._fill = slow_fill
+    sys.exit(interrupt.guard(lambda: scan_repository(sys.argv[1], sys.argv[2], jobs=1) and 0))
+    """
+)
+
+
+@posix_only
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_a_stopped_scan_leaves_the_old_database_and_no_temporary(
+    tmp_path: Path, signum: int
+) -> None:
+    repo = _repo(tmp_path)
+    db = tmp_path / "out" / "lucille-connections.db"
+    scan_repository(repo, db, jobs=1)
+    before = db.read_bytes()
+    writing = tmp_path / "writing"
+    child = subprocess.Popen(
+        [sys.executable, "-c", _SCAN, str(repo), str(db), str(writing)],
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    deadline = time.monotonic() + 60
+    while not writing.exists():
+        assert child.poll() is None, child.communicate()[1]
+        assert time.monotonic() < deadline, "the scan never reached its write"
+        time.sleep(0.05)
+    assert lock.leftovers(db)  # the new database is being written
+    os.kill(child.pid, signum)
+    child.communicate(timeout=30)
+    assert child.returncode == 128 + signum
+    assert lock.leftovers(db) == []
+    assert db.read_bytes() == before
