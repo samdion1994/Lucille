@@ -159,3 +159,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): two EXPORTs in a row give two notes (
 - 2026-12-13 (PR 155, fourth review): cp: digits right after an operator are a descriptor (`>2>&1` leaves `>` without a target: no command); after `>&` a number or `-` duplicates, another word is the file for `>&`/`1>&` (`>&1log`) and refused otherwise (`2>&1"x"`, `<&name`).
 
 - 2026-12-13 (PR 155, fifth review): cp: a word after `>&` takes the shell's escapes (`2>&\1` duplicates); an unclosed quote there means no command.
+
+2026-12-14 (CodeRabbit on PR 165): `utility_outputs.utility_output_sources` pairs each ICETOOL operator's outputs with its `FROM` DDs (statements continued with a trailing `-`), so the scan's dataflow relations keep independent COPY operators apart.

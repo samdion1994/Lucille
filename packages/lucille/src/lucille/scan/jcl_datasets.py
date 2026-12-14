@@ -306,10 +306,14 @@ def dataset_connections(
     overrides the DD's own line (for expanded PROC steps)."""
     rows = []
     written = utility_output_dds(step)
+    # an ICETOOL operator's outputs and the FROM DDs that feed them
+    sources = jcl_api.utility_output_sources(step) if written else {}
     inherited = _disp_inherited(step)
     base_step = str(base.get("step") or "")
     for dd, eff_step, ddname, dsn in dd_labels(step, base_step):
         detail = _dd_detail(dd, base, eff_step, ddname, dsn, written, inherited)
+        if "written_by" in detail and ddname.upper() in sources:
+            detail["written_from"] = sources[ddname.upper()]
         kind = (
             CREATES_DATASET
             if not (inherited and not dd.disposition) and _is_output(dd.disposition)

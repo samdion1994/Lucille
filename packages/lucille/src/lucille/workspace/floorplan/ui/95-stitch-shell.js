@@ -2687,7 +2687,7 @@ html.zl-side-collapsed .zl-map-arrow {
       `;
 
       document.getElementById('zl-res-back').addEventListener('click', renderResources);
-      document.getElementById('zl-res-lineage')?.addEventListener('click', () => window.ZL_OPEN_LINEAGE?.(item.name));
+      document.getElementById('zl-res-lineage')?.addEventListener('click', () => window.ZL_OPEN_LINEAGE?.(item.name, lineageKind(item)));
       document.getElementById('zl-res-map')?.addEventListener('click', () => openInMap(item.id));
       main.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { layoutIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; draw(); }));
       main.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { recIdx = +b.dataset.ridx; viewIdx = 0; draw(); }));
@@ -2700,6 +2700,15 @@ html.zl-side-collapsed .zl-map-arrow {
     }
     draw();
 
+  }
+
+  // The Data Lineage store kind of a Resources item, so two stores with one
+  // name (a dataset and a DB2 table) open the lineage of the one clicked.
+  function lineageKind(item) {
+    if (item.dataset) return 'dataset';
+    if (item.type === 'DB2') return 'db2_table';
+    if (item.type === 'IMS') return item.badge === 'IMS DB' ? 'ims_db' : 'ims_segment';
+    return 'dataset';
   }
 
   // The resources the Resources view lists (datasets, DB2 tables and IMS
@@ -2866,7 +2875,7 @@ html.zl-side-collapsed .zl-map-arrow {
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           const it = slice[+btn.dataset.resLineage];
-          if (it) window.ZL_OPEN_LINEAGE?.(it.name);
+          if (it) window.ZL_OPEN_LINEAGE?.(it.name, lineageKind(it));
         });
       });
       body.querySelectorAll('[data-res-data]').forEach((btn) => {

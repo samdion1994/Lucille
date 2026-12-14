@@ -41,6 +41,7 @@ from lucille.scan import (
     measures,
     mock_results,
     pl1,
+    relations,
     results,
     rexx,
     store,
@@ -370,7 +371,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: unknown SYSIN.
 #: 27: 2026-12-13 bug hunt: steps and DDs of INCLUDE members, and the rest of
 #: that hunt's scan fixes.
-EXTRACT_VERSION = 27
+#: 28: PR 165 review: job DD rows carry their IF/THEN/ELSE ``branch``, an
+#: ICETOOL output DD its operator's ``written_from`` DDs.
+EXTRACT_VERSION = 28
 
 
 def _members_tag() -> str:
@@ -1390,5 +1393,10 @@ def scan_repository(
     if store_results:
         report(RESULTS, 0, 1)
         summary.results = results.fill(root, db)
+        if summary.results.get("field_flows"):
+            # the new field flows corroborate edges stored before them
+            rel_count, rel_error = relations.rewrite_relations(db)
+            summary.data_relations = rel_count
+            summary.relations_error = rel_error
         report(RESULTS, 1, 1)
     return summary

@@ -35,6 +35,7 @@ when complete, so an interrupted scan leaves the old database (or none).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import tempfile
@@ -46,6 +47,8 @@ from lucille.scan import flows, metrics, relations, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 
 SCHEMA_VERSION = 12
+
+log = logging.getLogger(__name__)
 
 _COLUMNS = (
     "source_file_id, source_name, source_kind, type, target_name, target_kind,"
@@ -215,7 +218,10 @@ def load_previous(
 ) -> tuple[dict[str, StoredFile], list[tuple[Any, ...]], str | None]:
     """The files and scan history of the database at *db_path*, and why it
     cannot be used (None when it can): missing, another schema version, or
-    unreadable."""
+    unreadable. A database of another schema version gives no files (they
+    are scanned again) but keeps its history, when its ``scans`` table can
+    be read: a lucille that changes the schema does not lose the earlier
+    scans."""
     if not db_path.is_file():
         return {}, [], "no database"
     try:
@@ -225,7 +231,8 @@ def load_previous(
         try:
             version = con.execute("PRAGMA user_version").fetchone()[0]
             if version != SCHEMA_VERSION:
-                return {}, [], f"schema version {version}, not {SCHEMA_VERSION}"
+                reason = f"schema version {version}, not {SCHEMA_VERSION}"
+                return {}, _history(con), reason
             files = {
                 row[0]: StoredFile(*row)
                 for row in con.execute(
@@ -241,6 +248,19 @@ def load_previous(
     except sqlite3.Error as exc:
         return {}, [], f"unreadable: {exc}"
     return files, history, None
+
+
+def _history(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+    """The ``scans`` rows of a database of another schema version, ``[]``
+    when they cannot be read as this one stores them."""
+    try:
+        return con.execute(
+            "SELECT repo_root, mode, started_at, finished_at, lucille_version,"
+            " detail_json FROM scans ORDER BY id"
+        ).fetchall()
+    except sqlite3.Error:
+        log.debug("scan history of another schema version not read", exc_info=True)
+        return []
 
 
 def load_copy_members(db_path: Path, tag: str = "") -> dict[str, list[str]]:
@@ -281,7 +301,8 @@ def write_database(
     the number stored by kind (``lucille.scan.flows``), ``error``, why none
     could be (None when they were), and the same for the metrics
     (``lucille.scan.metrics``): ``metrics``, the rows stored per table, and
-    ``metrics_error``."""
+    ``metrics_error``, and the dataflow relations (``lucille.scan.relations``):
+    ``data_relations``, the rows stored, and ``relations_error``."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique name per scan: two scans of the same database never share it.
     handle, name = tempfile.mkstemp(
@@ -295,6 +316,11 @@ def write_database(
             rows = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
             counts = _fill(con, run, files, history or [], rows)
             results.carry(con, db_path)
+            # derived after the carried field flows, which corroborate edges
+            rel_count, rel_error = relations.write_relations(con)
+            con.commit()
+            counts["data_relations"] = rel_count
+            counts["relations_error"] = rel_error
         finally:
             con.close()
         os.replace(tmp, db_path)
@@ -331,15 +357,12 @@ def _fill(
     stored, metrics_error = metrics.write_metrics(
         con, files, root, reached=error is None
     )
-    rel_count, rel_error = relations.write_relations(con)
     con.commit()
     return {
         "entry_points": dict(counts),
         "error": error,
         "metrics": stored,
         "metrics_error": metrics_error,
-        "data_relations": rel_count,
-        "relations_error": rel_error,
     }
 
 

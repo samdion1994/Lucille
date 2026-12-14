@@ -30,11 +30,13 @@ predecessors (upstream) and successors (downstream) with cycle protection.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from collections import defaultdict, deque
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from lucille.jcl import api as jcl_api
@@ -57,6 +59,8 @@ from lucille.scan.model import (
     WRITES_FILE,
     WRITES_TABLE,
 )
+
+log = logging.getLogger(__name__)
 
 #: Canonical store kinds stored in ``data_relations.source_kind`` / ``target_kind``.
 STORE_DATASET = "dataset"
@@ -88,7 +92,7 @@ MAX_STEP_EDGES = 200
 MAX_TEMP_ORIGINS = 40
 
 SCHEMA = """
-CREATE TABLE data_relations (
+CREATE TABLE IF NOT EXISTS data_relations (
     id INTEGER PRIMARY KEY,
     source_name TEXT NOT NULL,
     source_kind TEXT NOT NULL,
@@ -103,10 +107,13 @@ CREATE TABLE data_relations (
     confidence REAL NOT NULL DEFAULT 0.8,
     detail_json TEXT NOT NULL DEFAULT '{}'
 );
-CREATE INDEX ix_data_relations_source ON data_relations(source_name, source_kind);
-CREATE INDEX ix_data_relations_target ON data_relations(target_name, target_kind);
-CREATE INDEX ix_data_relations_program ON data_relations(program_file_id);
-CREATE INDEX ix_data_relations_job ON data_relations(job_file_id);
+CREATE INDEX IF NOT EXISTS ix_data_relations_source
+    ON data_relations(source_name, source_kind);
+CREATE INDEX IF NOT EXISTS ix_data_relations_target
+    ON data_relations(target_name, target_kind);
+CREATE INDEX IF NOT EXISTS ix_data_relations_program
+    ON data_relations(program_file_id);
+CREATE INDEX IF NOT EXISTS ix_data_relations_job ON data_relations(job_file_id);
 """
 
 _SKIP_DDS = frozenset(
@@ -260,6 +267,21 @@ class _StoreRef:
     origin_step: str = ""
     origin_program: str = ""
     written_by: str = ""
+    #: The DDs that feed this output, when its utility pairs them (an
+    #: ICETOOL operator's ``FROM``); empty: every input of the step.
+    written_from: tuple[str, ...] = ()
+    #: The DD of the current step an input arrived through (a temporary
+    #: dataset's DD for the origins it carries).
+    step_dd: str = ""
+
+    @property
+    def in_dd(self) -> str:
+        return self.step_dd or self.dd
+
+
+#: The IF/THEN/ELSE branches a step runs in (``("IF1.THEN",)``); ``()``
+#: outside any IF.
+_Branch = tuple[str, ...]
 
 
 def _parse_json_dict(raw: str | None) -> dict[str, Any]:
@@ -408,7 +430,8 @@ class _Context:
         self.cics_to_dsn = _build_cics_map(conns)
         self.vsam_dsns = _build_vsam_set(conns, self.cics_to_dsn)
         self.table_canon = _build_table_canonical(files)
-        self.segment_dbd = _build_segment_dbd(files, conns)
+        self.segment_dbd, self.shared_segments = _build_segment_dbd(files, conns)
+        self.prog_dd_dirs = _build_program_dd_directions(files, conns)
         self.calls = _build_call_graph(files, conns)
         self.transactions = _build_transactions(conns)
         self.run_procs = _build_run_procs(files, conns)
@@ -524,17 +547,44 @@ def _build_table_canonical(files: dict[int, RelationFile]) -> dict[str, str]:
 
 def _build_segment_dbd(
     files: dict[int, RelationFile], conns: list[RelationConn]
-) -> dict[str, str]:
-    out: dict[str, str] = {}
+) -> tuple[dict[str, str], set[str]]:
+    """``(segment -> its only DBD, segments more than one DBD defines)``.
+
+    A segment name two DBDs define gets no default DBD: a call that names
+    no DBD stays unresolved rather than joining the first DBD's segment."""
+    dbds_of: dict[str, set[str]] = defaultdict(set)
     for info in files.values():
         dbds = info.defines.get("dbd", ())
         if len(dbds) == 1:
             dbd = dbds[0].upper()
             for seg in info.defines.get("ims_segment", ()):
-                out.setdefault(seg.upper(), dbd)
+                dbds_of[seg.upper()].add(dbd)
     for c in conns:
         if c.type == USES_IMS_SEGMENT and c.detail.get("dbd"):
-            out.setdefault(c.target_name.upper(), str(c.detail["dbd"]).upper())
+            dbds_of[c.target_name.strip().upper()].add(str(c.detail["dbd"]).upper())
+    unique = {seg: next(iter(d)) for seg, d in dbds_of.items() if len(d) == 1}
+    shared = {seg for seg, d in dbds_of.items() if len(d) > 1}
+    return unique, shared
+
+
+def _build_program_dd_directions(
+    files: dict[int, RelationFile], conns: list[RelationConn]
+) -> dict[int, dict[str, set[str]]]:
+    """program file -> DD name -> ``{"read", "write"}``: how the program
+    opens each file it reads or writes through a DD (a temporary DD has no
+    dataset row to bind it, so its direction comes from here)."""
+    out: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for c in conns:
+        if c.type not in (READS_FILE, WRITES_FILE) or c.target_kind != "file":
+            continue
+        info = files.get(c.source_file_id)
+        dd = str(c.detail.get("ddname") or "").strip().upper()
+        if info is None or info.kind not in _PROGRAM_KINDS or not dd:
+            continue
+        out[c.source_file_id][dd].add("read" if c.type == READS_FILE else "write")
+        ops = {str(op).upper() for op in c.detail.get("operations") or ()}
+        if c.type == WRITES_FILE and ops and ops <= {"EXTEND"}:
+            out[c.source_file_id][dd].add("extend")
     return out
 
 
@@ -649,6 +699,21 @@ def _cics_store(ctx: _Context, target_name: str) -> _StoreRef:
     return _StoreRef(cics_name, STORE_CICS_FILE, cics_file=cics_name)
 
 
+def _segment_store(ctx: _Context, c: RelationConn) -> _StoreRef:
+    """The IMS segment *c* uses. A segment name more than one DBD defines is
+    stored as ``DBD.SEGMENT`` when the call names its DBD, and as the bare
+    name (no DBD) when it does not, so two databases never share a vertex."""
+    seg = c.target_name.strip().upper()
+    explicit = str(c.detail.get("dbd") or "").strip().upper()
+    if seg in ctx.shared_segments:
+        if explicit:
+            return _StoreRef(f"{explicit}.{seg}", STORE_IMS_SEGMENT, dbd=explicit)
+        return _StoreRef(seg, STORE_IMS_SEGMENT)
+    return _StoreRef(
+        seg, STORE_IMS_SEGMENT, dbd=explicit or ctx.segment_dbd.get(seg, "")
+    )
+
+
 def _program_conn_io(
     ctx: _Context, c: RelationConn
 ) -> tuple[list[_StoreRef], list[_StoreRef]]:
@@ -662,9 +727,7 @@ def _program_conn_io(
             return [], [_StoreRef(ctx.canonical_table(c.target_name), STORE_DB2)]
         return [], []
     if c.type == USES_IMS_SEGMENT and c.target_kind == "ims_segment":
-        seg = c.target_name.strip().upper()
-        dbd = str(c.detail.get("dbd") or ctx.segment_dbd.get(seg, "")).upper()
-        ref = _StoreRef(seg, STORE_IMS_SEGMENT, dbd=dbd)
+        ref = _segment_store(ctx, c)
         reads, writes = _dli_directions(c.detail)
         return ([ref] if reads else []), ([ref] if writes else [])
     if c.target_kind == "cics_file" and c.type in (READS_FILE, WRITES_FILE):
@@ -745,6 +808,7 @@ class _StepSpec:
     program_file_id: int | None = None
     prog_rank: int = 99
     dd_conns: list[RelationConn] = field(default_factory=list)
+    branch: _Branch = ()
 
 
 def _collect_job_steps(
@@ -778,6 +842,9 @@ def _collect_job_steps(
 
 
 def _record_step_conn(ctx: _Context, spec: _StepSpec, c: RelationConn) -> None:
+    branch = str(c.detail.get("branch") or "")
+    if branch and not spec.branch:
+        spec.branch = tuple(branch.split("/"))
     if c.type == EXECUTES:
         rank = 0 if c.resolution != SYSTEM else (1 if "via" in c.detail else 2)
         if c.target_file_id is not None:
@@ -801,58 +868,100 @@ def _record_step_conn(ctx: _Context, spec: _StepSpec, c: RelationConn) -> None:
         spec.dd_conns.append(c)
 
 
+@dataclass(frozen=True)
+class _TempDD:
+    """A step's DD for an intra-job temporary dataset."""
+
+    key: str
+    dd: str
+    written_from: tuple[str, ...] = ()
+    #: Written at its end (``OPEN EXTEND``, ``DISP=MOD``): what it held stays.
+    append: bool = False
+
+
+_Classified = tuple[str, "_StoreRef | _TempDD"]
+
+
 def _classify_step_dd(
     ctx: _Context,
     c: RelationConn,
     bound_dds: set[str],
-    has_app_prog: bool,
-) -> tuple[str, _StoreRef | str] | None:
-    """Classify one JCL step connection into ``(role, store_or_temp_key)`` where
-    *role* is ``in``, ``out``, ``temp_in``, ``temp_out``, or ``None``."""
+    prog_dirs: dict[str, set[str]] | None,
+) -> list[_Classified]:
+    """Classify one JCL step connection into ``(role, store_or_temp)`` pairs
+    where *role* is ``in``, ``out``, ``temp_in`` or ``temp_out``. *prog_dirs*
+    (DD -> directions) is how the step's programs open their files, None
+    for a utility step."""
     if c.type in (READS_TABLE, WRITES_TABLE) and c.resolution != SYSTEM:
         if c.type == READS_TABLE:
-            return "in", _StoreRef(ctx.canonical_table(c.target_name), STORE_DB2)
+            return [("in", _StoreRef(ctx.canonical_table(c.target_name), STORE_DB2))]
         if _sql_is_write_output(c.detail):
-            return "out", _StoreRef(ctx.canonical_table(c.target_name), STORE_DB2)
-        return None
+            return [("out", _StoreRef(ctx.canonical_table(c.target_name), STORE_DB2))]
+        return []
     if c.target_kind != "dataset":
-        return None
+        return []
     if c.type == NAMES_DATASET:
-        return _classify_named_dataset(ctx, c)
-    return _classify_jcl_dd(ctx, c, bound_dds, has_app_prog)
+        named = _classify_named_dataset(ctx, c)
+        return [named] if named else []
+    return _classify_jcl_dd(ctx, c, bound_dds, prog_dirs)
 
 
 def _classify_jcl_dd(
     ctx: _Context,
     c: RelationConn,
     bound_dds: set[str],
-    has_app_prog: bool,
-) -> tuple[str, _StoreRef | str] | None:
+    prog_dirs: dict[str, set[str]] | None,
+) -> list[_Classified]:
     dd = str(c.detail.get("ddname") or "").upper()
     if (
         _is_skip_dd(dd)
-        or (has_app_prog and dd in bound_dds)
+        or (prog_dirs is not None and dd in bound_dds)
         or _is_delete_only_dd(c.detail)
     ):
-        return None
-    is_write = _dd_is_write(c)
+        return []
+    written_from = tuple(str(x).upper() for x in c.detail.get("written_from") or ())
     if _is_temp_dsn(c.target_name, c.detail) or c.detail.get("scratch"):
-        if _is_new_delete_only(c.detail) and not c.detail.get("scratch"):
-            return None
-        key = c.target_name.strip().upper()
-        return (
-            (("temp_out" if is_write else "temp_in"), key)
-            if key and key != "NULLFILE"
-            else None
-        )
+        return _classify_temp_dd(c, dd, prog_dirs, written_from)
     if _is_new_delete_only(c.detail):
-        return None
+        return []
     dsn = _clean_dataset(c.target_name)
     if not dsn:
-        return None
+        return []
     written_by = str(c.detail.get("written_by") or "")
-    ref = _StoreRef(dsn, ctx.dataset_kind(dsn), dd=dd, written_by=written_by)
-    return ("out" if is_write else "in"), ref
+    ref = _StoreRef(
+        dsn,
+        ctx.dataset_kind(dsn),
+        dd=dd,
+        written_by=written_by,
+        written_from=written_from,
+    )
+    return [("out" if _dd_is_write(c) else "in", ref)]
+
+
+def _classify_temp_dd(
+    c: RelationConn,
+    dd: str,
+    prog_dirs: dict[str, set[str]] | None,
+    written_from: tuple[str, ...],
+) -> list[_Classified]:
+    """A temporary DD's roles: how the step's programs open it when they
+    do (an existing ``&&WORK`` opened OUTPUT is written whatever its DISP),
+    its disposition otherwise."""
+    if _is_new_delete_only(c.detail) and not c.detail.get("scratch"):
+        return []
+    key = c.target_name.strip().upper()
+    if not key or key == "NULLFILE":
+        return []
+    dirs = (prog_dirs or {}).get(dd) if dd else None
+    if dirs:
+        temp = _TempDD(key, dd, written_from, append="extend" in dirs)
+        roles = (["temp_in"] if "read" in dirs else []) + (
+            ["temp_out"] if "write" in dirs else []
+        )
+        return [(role, temp) for role in roles]
+    mod = jcl_api.parse_disposition(c.detail.get("disp")).status == "MOD"
+    temp = _TempDD(key, dd, written_from, append=mod)
+    return [("temp_out" if _dd_is_write(c) else "temp_in", temp)]
 
 
 def _classify_named_dataset(
@@ -959,14 +1068,39 @@ def _edge_detail(
 
 
 def _dedupe_refs(refs: list[_StoreRef]) -> list[_StoreRef]:
-    seen: set[tuple[str, str, str, str, str]] = set()
+    seen: set[tuple[str, str, str, str, str, str]] = set()
     out: list[_StoreRef] = []
     for ref in refs:
-        key = (ref.name, ref.kind, ref.dd, ref.fd, ref.via_temp)
+        key = (ref.name, ref.kind, ref.dd, ref.fd, ref.via_temp, ref.step_dd)
         if key not in seen:
             seen.add(key)
             out.append(ref)
     return out
+
+
+@dataclass
+class _StepIO:
+    ins: list[_StoreRef] = field(default_factory=list)
+    outs: list[_StoreRef] = field(default_factory=list)
+    temp_ins: list[_TempDD] = field(default_factory=list)
+    temp_outs: list[_TempDD] = field(default_factory=list)
+    reachable: set[int] = field(default_factory=set)
+
+    def add(self, role: str, val: _StoreRef | _TempDD) -> None:
+        if isinstance(val, _StoreRef):
+            (self.ins if role == "in" else self.outs).append(val)
+        elif role == "temp_in":
+            self.temp_ins.append(val)
+        else:
+            self.temp_outs.append(val)
+
+
+def _step_prog_dirs(ctx: _Context, reachable: set[int]) -> dict[str, set[str]]:
+    dirs: dict[str, set[str]] = defaultdict(set)
+    for pid in reachable:
+        for dd, found in ctx.prog_dd_dirs.get(pid, {}).items():
+            dirs[dd] |= found
+    return dirs
 
 
 def _gather_step_io(
@@ -974,7 +1108,7 @@ def _gather_step_io(
     jcl_path: str,
     job_name: str,
     step: _StepSpec,
-) -> tuple[list[_StoreRef], list[_StoreRef], list[str], list[str], set[int]]:
+) -> _StepIO:
     cob_in, cob_out, bound_dds = ctx.step_cobol_io.get(
         (jcl_path, job_name, step.name), ([], [], set())
     )
@@ -982,30 +1116,27 @@ def _gather_step_io(
         cob_in, cob_out, bound_dds = ctx.step_cobol_io.get(
             (jcl_path, "", step.name), ([], [], set())
         )
-    ins: list[_StoreRef] = list(cob_in)
-    outs: list[_StoreRef] = list(cob_out)
-    temp_ins: list[str] = []
-    temp_outs: list[str] = []
     has_app = bool(step.app_prog_ids)
+    io = _StepIO(list(cob_in), list(cob_out))
+    io.reachable = ctx.callees_of(step.app_prog_ids) if has_app else set()
+    prog_dirs = _step_prog_dirs(ctx, io.reachable) if has_app else None
     for c in step.dd_conns:
-        classified = _classify_step_dd(ctx, c, bound_dds, has_app)
-        if classified is None:
-            continue
-        role, val = classified
-        if role == "in" and isinstance(val, _StoreRef):
-            ins.append(val)
-        elif role == "out" and isinstance(val, _StoreRef):
-            outs.append(val)
-        elif role == "temp_in" and isinstance(val, str):
-            temp_ins.append(val)
-        elif role == "temp_out" and isinstance(val, str):
-            temp_outs.append(val)
-    reachable = ctx.callees_of(step.app_prog_ids) if has_app else set()
-    for pid in sorted(reachable):
+        for role, val in _classify_step_dd(ctx, c, bound_dds, prog_dirs):
+            io.add(role, val)
+    for pid in sorted(io.reachable):
         p_in, p_out = ctx.prog_io.get(pid, ([], []))
-        ins.extend(p_in)
-        outs.extend(p_out)
-    return _dedupe_refs(ins), _dedupe_refs(outs), temp_ins, temp_outs, reachable
+        io.ins.extend(p_in)
+        io.outs.extend(p_out)
+    io.ins, io.outs = _dedupe_refs(io.ins), _dedupe_refs(io.outs)
+    return io
+
+
+def _feeds(src: _StoreRef, dst: _StoreRef) -> bool:
+    """Whether *src* can feed *dst* in one step: not the same store, and
+    one of *dst*'s paired input DDs when its utility pairs them."""
+    if (src.name, src.kind) == (dst.name, dst.kind):
+        return False
+    return not dst.written_from or src.in_dd in dst.written_from
 
 
 def _emit_step_relations(
@@ -1014,17 +1145,17 @@ def _emit_step_relations(
     job_name: str,
     step: _StepSpec,
     ins: list[_StoreRef],
-    outs: list[_StoreRef],
-    reachable: set[int],
+    io: _StepIO,
     emitted_batch: set[tuple[str, str, str, str, int]],
 ) -> list[DataRelation]:
+    outs, reachable = io.outs, io.reachable
     if not ins or not outs:
         return []
     relations: list[DataRelation] = []
     has_app = bool(step.app_prog_ids)
     for src in ins:
         for dst in outs:
-            if (src.name, src.kind) == (dst.name, dst.kind):
+            if not _feeds(src, dst):
                 continue
             if len(relations) >= MAX_STEP_EDGES:
                 return relations
@@ -1058,13 +1189,40 @@ def _emit_step_relations(
     return relations
 
 
+#: temporary dataset -> its possible origins, each with the IF/THEN/ELSE
+#: branches of the step that wrote it there.
+_TempOrigins = dict[str, list[tuple[_StoreRef, _Branch]]]
+
+
+def _expand_temp_ins(temp_origins: _TempOrigins, io: _StepIO) -> list[_StoreRef]:
+    expanded = list(io.ins)
+    for temp in io.temp_ins:
+        for ref, _ in temp_origins.get(temp.key, ()):
+            expanded.append(replace(ref, step_dd=temp.dd))
+    return _dedupe_refs(expanded)
+
+
+def _is_prefix(short: _Branch, long: _Branch) -> bool:
+    return long[: len(short)] == short
+
+
 def _forward_temp_origins(
-    temp_origins: dict[str, list[_StoreRef]],
-    temp_outs: list[str],
+    temp_origins: _TempOrigins,
+    temp_outs: list[_TempDD],
     expanded_ins: list[_StoreRef],
     step: _StepSpec,
 ) -> None:
-    for tkey in temp_outs:
+    """Record what *step* writes into each temporary dataset. It replaces
+    the origins written on its own path (by a step that runs whenever it
+    does or in a branch nested under it); origins from another branch (THEN
+    vs ELSE, or a branch that may not have run) stay beside it, and so does
+    everything when the step appends (``OPEN EXTEND``, ``DISP=MOD``)."""
+    for temp in temp_outs:
+        feeding = [
+            ref
+            for ref in expanded_ins
+            if not temp.written_from or ref.in_dd in temp.written_from
+        ]
         forwarded = [
             _StoreRef(
                 ref.name,
@@ -1073,13 +1231,26 @@ def _forward_temp_origins(
                 fd=ref.fd,
                 cics_file=ref.cics_file,
                 dbd=ref.dbd,
-                via_temp=tkey,
+                via_temp=temp.key,
                 origin_step=ref.origin_step or step.name,
                 origin_program=ref.origin_program or step.program,
             )
-            for ref in expanded_ins[:MAX_TEMP_ORIGINS]
+            for ref in feeding
         ]
-        temp_origins[tkey] = _dedupe_refs(forwarded)
+        kept = [
+            (ref, branch)
+            for ref, branch in temp_origins.get(temp.key, ())
+            if temp.append or not _is_prefix(step.branch, branch)
+        ]
+        merged = kept + [(ref, step.branch) for ref in _dedupe_refs(forwarded)]
+        seen: set[tuple[str, str, str, str, str, str]] = set()
+        unique: list[tuple[_StoreRef, _Branch]] = []
+        for ref, branch in merged:
+            key = (ref.name, ref.kind, ref.dd, ref.fd, ref.via_temp, ref.step_dd)
+            if key not in seen:
+                seen.add(key)
+                unique.append((ref, branch))
+        temp_origins[temp.key] = unique[:MAX_TEMP_ORIGINS]
 
 
 def _derive_batch_relations(
@@ -1090,30 +1261,18 @@ def _derive_batch_relations(
     batch_progs: set[int] = set()
     for (job_file_id, job_name), steps in _collect_job_steps(ctx).items():
         jcl_path = ctx.files[job_file_id].path
-        temp_origins: dict[str, list[_StoreRef]] = {}
+        temp_origins: _TempOrigins = {}
         for step in steps:
             relations.extend(_aix_relations(ctx, job_file_id, job_name, step))
             if step.program in _SKIP_UTILITIES and not step.app_prog_ids:
                 continue
-            ins, outs, temp_ins, temp_outs, reachable = _gather_step_io(
-                ctx, jcl_path, job_name, step
-            )
-            batch_progs.update(reachable)
-            expanded_ins = list(ins)
-            for tkey in temp_ins:
-                expanded_ins.extend(temp_origins.get(tkey, ()))
-            expanded_ins = _dedupe_refs(expanded_ins)
-            _forward_temp_origins(temp_origins, temp_outs, expanded_ins, step)
+            io = _gather_step_io(ctx, jcl_path, job_name, step)
+            batch_progs.update(io.reachable)
+            expanded_ins = _expand_temp_ins(temp_origins, io)
+            _forward_temp_origins(temp_origins, io.temp_outs, expanded_ins, step)
             relations.extend(
                 _emit_step_relations(
-                    ctx,
-                    job_file_id,
-                    job_name,
-                    step,
-                    expanded_ins,
-                    outs,
-                    reachable,
-                    emitted_batch,
+                    ctx, job_file_id, job_name, step, expanded_ins, io, emitted_batch
                 )
             )
     return relations, emitted_batch, batch_progs
@@ -1218,19 +1377,31 @@ def _derive_ddl_relations(ctx: _Context) -> list[DataRelation]:
     return out
 
 
+def relation_key(
+    rel: DataRelation,
+) -> tuple[str, str, str, str, str, int, str, int, str, str]:
+    """What makes two relations the same edge: the stores, who mediates it
+    (program, job and step, with the files they come from: two job files may
+    name the same job) and how."""
+    return (
+        rel.source_name,
+        rel.source_kind,
+        rel.target_name,
+        rel.target_kind,
+        rel.program,
+        -1 if rel.program_file_id is None else rel.program_file_id,
+        rel.job,
+        -1 if rel.job_file_id is None else rel.job_file_id,
+        rel.step,
+        rel.via,
+    )
+
+
 def _dedupe_relations(relations: list[DataRelation]) -> list[DataRelation]:
-    kept: dict[tuple[str, str, str, str, str, str, str, str], DataRelation] = {}
+    kept: dict[tuple[str, str, str, str, str, int, str, int, str, str], DataRelation]
+    kept = {}
     for rel in relations:
-        key = (
-            rel.source_name,
-            rel.source_kind,
-            rel.target_name,
-            rel.target_kind,
-            rel.program,
-            rel.job,
-            rel.step,
-            rel.via,
-        )
+        key = relation_key(rel)
         prev = kept.get(key)
         if prev is None or rel.confidence > prev.confidence:
             kept[key] = rel
@@ -1245,6 +1416,8 @@ def _dedupe_relations(relations: list[DataRelation]) -> list[DataRelation]:
             r.step,
             r.program,
             r.via,
+            -1 if r.job_file_id is None else r.job_file_id,
+            -1 if r.program_file_id is None else r.program_file_id,
         ),
     )
 
@@ -1263,14 +1436,57 @@ def derive_relations(
 
 
 def write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
-    """Derive and store ``data_relations`` from the ``files`` and
-    ``connections`` already in *con*. Returns ``(row_count, error)``."""
+    """Derive and store ``data_relations`` from the ``files``, ``connections``
+    and ``field_flows`` already in *con*, replacing any rows stored before
+    (a second call after the field flows are filled corroborates more
+    edges). The outcome is recorded in the last ``scans`` row
+    (:func:`relations_failed`), so a refresh retries a failed write.
+    Returns ``(row_count, error)``."""
+    count, error = _write_relations(con)
+    _record_outcome(con, error)
+    return count, error
+
+
+#: The key of ``scans.detail_json`` that holds why no relation was stored.
+RELATIONS_ERROR = "relations_error"
+
+
+def _record_outcome(con: sqlite3.Connection, error: str | None) -> None:
+    try:
+        row = con.execute(
+            "SELECT id, detail_json FROM scans ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return
+        detail = _parse_json_dict(row[1])
+        if error:
+            detail[RELATIONS_ERROR] = error
+        elif RELATIONS_ERROR not in detail:
+            return
+        else:
+            del detail[RELATIONS_ERROR]
+        con.execute(
+            "UPDATE scans SET detail_json = ? WHERE id = ?",
+            (json.dumps(detail, sort_keys=True), row[0]),
+        )
+    except sqlite3.Error:
+        log.debug("relation outcome not recorded", exc_info=True)
+
+
+def relations_failed(detail_json: str | None) -> bool:
+    """Whether the scan whose ``scans.detail_json`` is *detail_json* could
+    not store its dataflow relations."""
+    return bool(_parse_json_dict(detail_json).get(RELATIONS_ERROR))
+
+
+def _write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
     try:
         con.executescript(SCHEMA)
     except sqlite3.Error as exc:
         return 0, f"{type(exc).__name__}: {exc}"[:500]
     con.execute("SAVEPOINT data_relations")
     try:
+        con.execute("DELETE FROM data_relations")
         files, conns, field_pairs = _load_snapshot(con)
         rels = derive_relations(files, conns, field_pairs)
         con.executemany(
@@ -1303,6 +1519,24 @@ def write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
         return 0, f"{type(exc).__name__}: {exc}"[:500]
     con.execute("RELEASE SAVEPOINT data_relations")
     return len(rels), None
+
+
+def rewrite_relations(db_path: Path) -> tuple[int, str | None]:
+    """:func:`write_relations` on the database at *db_path*: after the
+    scan's field flows are filled, so the stored edges carry their
+    corroboration. Returns ``(row_count, error)``."""
+    try:
+        con = sqlite3.connect(db_path, timeout=30.0)
+    except sqlite3.Error as exc:
+        return 0, f"{type(exc).__name__}: {exc}"[:500]
+    try:
+        count, error = write_relations(con)
+        con.commit()
+    except sqlite3.Error as exc:
+        return 0, f"{type(exc).__name__}: {exc}"[:500]
+    finally:
+        con.close()
+    return count, error
 
 
 def load_relations(con: sqlite3.Connection) -> list[DataRelation]:
@@ -1374,6 +1608,61 @@ def _resolve_store_key(
     return wanted, STORE_DATASET
 
 
+def _components(
+    edges: Iterable[tuple[tuple[str, str], tuple[str, str]]],
+) -> dict[tuple[str, str], int]:
+    """Strongly connected component of each node of the directed *edges*
+    (Tarjan, iterative): two nodes share one when each reaches the other."""
+    adj: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    for a, b in edges:
+        adj[a].append(b)
+        adj.setdefault(b, [])
+    index: dict[tuple[str, str], int] = {}
+    low: dict[tuple[str, str], int] = {}
+    comp: dict[tuple[str, str], int] = {}
+    stack: list[tuple[str, str]] = []
+    on_stack: set[tuple[str, str]] = set()
+    for root in adj:
+        if root in index:
+            continue
+        work = [(root, 0)]
+        while work:
+            node, i = work.pop()
+            if i == 0:
+                index[node] = low[node] = len(index)
+                stack.append(node)
+                on_stack.add(node)
+            if i < len(adj[node]):
+                work.append((node, i + 1))
+                nxt = adj[node][i]
+                if nxt not in index:
+                    work.append((nxt, 0))
+                elif nxt in on_stack:
+                    low[node] = min(low[node], index[nxt])
+                continue
+            if low[node] == index[node]:
+                _pop_component(node, index[node], stack, on_stack, comp)
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node])
+    return comp
+
+
+def _pop_component(
+    node: tuple[str, str],
+    comp_id: int,
+    stack: list[tuple[str, str]],
+    on_stack: set[tuple[str, str]],
+    comp: dict[tuple[str, str], int],
+) -> None:
+    while True:
+        member = stack.pop()
+        on_stack.discard(member)
+        comp[member] = comp_id
+        if member == node:
+            return
+
+
 def _bfs_direction(
     start: tuple[str, str],
     adj: dict[tuple[str, str], list[DataRelation]],
@@ -1381,11 +1670,16 @@ def _bfs_direction(
     upstream: bool,
     max_depth: int,
 ) -> tuple[list[LineageNode], list[DataRelation], list[tuple[str, str]]]:
+    """Stores reached from *start* within *max_depth* hops, the edges walked
+    and the cycles among them. A store reached twice is expanded once (that
+    ends the walk); an edge back to a visited store is a cycle only when
+    the two stores reach each other (a DAG that branches and joins again,
+    ``A->B``, ``A->C``, ``C->B``, has none)."""
     depths: dict[tuple[str, str], int] = {start: 0}
     queue: deque[tuple[str, str]] = deque([start])
     edges: list[DataRelation] = []
     seen_edges: set[int] = set()
-    cycles: list[tuple[str, str]] = []
+    revisits: list[DataRelation] = []
     while queue:
         cur = queue.popleft()
         cur_depth = depths[cur]
@@ -1402,13 +1696,20 @@ def _bfs_direction(
                 seen_edges.add(edge_id)
                 edges.append(rel)
             if nxt in depths:
-                pair = (rel.source_name, rel.target_name)
-                if nxt == start or depths[nxt] <= cur_depth:
-                    if pair not in cycles:
-                        cycles.append(pair)
+                revisits.append(rel)
                 continue
             depths[nxt] = cur_depth + 1
             queue.append(nxt)
+    comp = _components(
+        ((r.source_name, r.source_kind), (r.target_name, r.target_kind)) for r in edges
+    )
+    cycles: list[tuple[str, str]] = []
+    for rel in revisits:
+        src = (rel.source_name, rel.source_kind)
+        dst = (rel.target_name, rel.target_kind)
+        pair = (rel.source_name, rel.target_name)
+        if (src == dst or comp.get(src) == comp.get(dst)) and pair not in cycles:
+            cycles.append(pair)
     nodes = [
         LineageNode(name=name, kind=kind, depth=depth)
         for (name, kind), depth in sorted(

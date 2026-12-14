@@ -41,6 +41,9 @@ class ScanFile:
     sha256: str = ""
     #: What the member defines, by kind (``ims_segment``, ``table``, ...).
     defines: dict[str, list[str]] = field(default_factory=dict)
+    #: How a program is started (``cics``, ``ims``, ``mq``; ``traits_json``,
+    #: ``{}`` when the scan has no such column).
+    traits: dict[str, Any] = field(default_factory=dict)
 
 
 def _defines(raw: str | None) -> dict[str, list[str]]:
@@ -262,6 +265,7 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
     ).fetchone()
     columns = {row[1] for row in con.execute("PRAGMA table_info(files)")}
     defines_col = "defines_json" if "defines_json" in columns else "NULL"
+    traits_col = "traits_json" if "traits_json" in columns else "NULL"
     conn_cols = {row[1] for row in con.execute("PRAGMA table_info(connections)")}
     derived_col = "derived" if "derived" in conn_cols else "0"
     files = [
@@ -275,10 +279,11 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
             row[6] or "",
             row[7] or "",
             _defines(row[8]),
+            _detail(row[9]) if row[9] else {},
         )
         for row in con.execute(
             "SELECT id, path, language, kind, name, parse_status, error, sha256,"
-            f" {defines_col} FROM files ORDER BY path"
+            f" {defines_col}, {traits_col} FROM files ORDER BY path"
         )
     ]
     links = [

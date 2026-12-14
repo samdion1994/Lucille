@@ -199,6 +199,29 @@ def _unique_step_names(steps: Sequence[Any]) -> None:
         seen.add(name)
 
 
+def _branch_paths(steps: Sequence[Any]) -> dict[str, str]:
+    """Step name -> the IF/THEN/ELSE branches it runs in (``IF1.THEN``,
+    ``IF1.ELSE/IF2.THEN``, numbered in source order); a step outside any IF
+    is left out. Lineage merges what two branches write to one temporary
+    dataset instead of letting the later branch replace the earlier."""
+    paths: dict[str, str] = {}
+    count = 0
+
+    def walk(items: Sequence[Any], path: tuple[str, ...]) -> None:
+        nonlocal count
+        for item in items:
+            if hasattr(item, "then_steps"):
+                count += 1
+                block = f"IF{count}"
+                walk(item.then_steps, (*path, f"{block}.THEN"))
+                walk(item.else_steps, (*path, f"{block}.ELSE"))
+            elif path and item.name:
+                paths[str(item.name).upper()] = "/".join(path)
+
+    walk(steps, ())
+    return paths
+
+
 class _ScanLoader(jcl_api.ChainedProcLoader):
     """Finds PROCs in-stream, then among the scanned members, then among the
     bundled IBM ones; records where each came from (``origins``). A PROC
@@ -490,9 +513,11 @@ def _expanded_rows(
     source_kind: str,
     calls: Mapping[str, tuple[str, int | None]],
     origins: Mapping[str, str],
+    branches: Mapping[str, str] | None = None,
 ) -> list[Connection]:
     """Rows for the steps expanded out of PROCs, credited to the EXEC PROC
-    step (its line, ``via`` where the PROC came from)."""
+    step (its line, ``via`` where the PROC came from; ``branch``, the
+    IF/THEN/ELSE branches of the EXEC PROC step, from *branches*)."""
     rows: list[Connection] = []
     earlier: list[Any] = []
     for step in steps:
@@ -504,6 +529,9 @@ def _expanded_rows(
                 "proc": proc,
                 "via": f"via_{origins.get(proc, 'missing')}_proc",
             }
+            branch = (branches or {}).get(top.upper())
+            if branch:
+                base["branch"] = branch
             rows.extend(
                 step_connections(
                     step,
@@ -775,6 +803,7 @@ def _extract_one_job(
     earlier: list[Any] = []
     # a step no return code can run (``COND=(0,LE)``) touches no dataset
     never = {id(s) for s in jcl_api.always_bypassed_steps(job)}
+    branches = _branch_paths(job.steps)
     for step in jcl_api.iter_execution_steps(job.steps):
         line = step.line_number or None
         if id(step) in never:
@@ -785,11 +814,15 @@ def _extract_one_job(
             calls[step.name or ""] = (step.procedure.upper(), line)
         else:
             before = _steps_before(step, expanded, earlier)
+            branch = branches.get((step.name or "").upper())
+            base = {"branch": branch} if branch else {}
             out.connections.extend(
-                step_connections(step, name, "job", 0.95, line, {}, earlier=before)
+                step_connections(step, name, "job", 0.95, line, base, earlier=before)
             )
         earlier.append(step)
-    out.connections.extend(_expanded_rows(expanded, name, "job", calls, loader.origins))
+    out.connections.extend(
+        _expanded_rows(expanded, name, "job", calls, loader.origins, branches)
+    )
     out.connections.extend(
         _unexpanded_overrides(job, name, loader.origins, failure is not None)
     )
