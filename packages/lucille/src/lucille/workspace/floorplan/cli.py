@@ -417,8 +417,12 @@ def _build(args: argparse.Namespace, prog: str) -> str:
             f"({', '.join(stale[:5])}{more}); lu floorplan describe lists them "
             "for review"
         )
-    page = _write(out, graph)
-    saved.save_snapshot(out, now)
+    from lucille.workspace.floorplan.refresh import map_lock
+
+    # the page, graph and snapshot as one step against a serve refresh
+    with map_lock(out):
+        page = _write(out, graph)
+        saved.save_snapshot(out, now)
     return _report(graph, page, warnings)
 
 
