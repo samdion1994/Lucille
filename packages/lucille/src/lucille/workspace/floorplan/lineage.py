@@ -114,7 +114,8 @@ def _ref_for(refs: dict[tuple[str, str], str], name: str, kind: str) -> str:
     found = refs.get((name, kind)) or refs.get((name, ""), "")
     if not found and kind == scan_api.STORE_IMS_SEGMENT:
         # DBD.SEGMENT (a shared segment's DBD known), SEGMENT@PROGRAM (not)
-        seg = name.rsplit(".", 1)[-1].split("@", 1)[0]
+        # the owner first: a path owner (SEG@app1/W.cbl) holds dots too
+        seg = name.split("@", 1)[0].rsplit(".", 1)[-1]
         if seg != name:
             found = refs.get((seg, kind)) or refs.get((seg, ""), "")
     return found
@@ -305,6 +306,8 @@ def _find_segment(stores: list[dict[str, Any]], upper: str) -> list[int]:
         for i, s in enumerate(stores)
         if s.get("kind") == scan_api.STORE_IMS_SEGMENT
     ]
+    if "@" in upper:
+        return []  # SEG@OWNER: an unresolved use, never another spelling
     if "." in upper:
         dbd, seg = upper.rsplit(".", 1)
         return [i for i, name, own in segs if name == seg and own in (dbd, "")]
