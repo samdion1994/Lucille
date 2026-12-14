@@ -17,7 +17,6 @@ from dataclasses import replace
 from difflib import get_close_matches
 from pathlib import Path
 
-from lucille.core.lines import split_source_lines
 from lucille.core.paths import is_within_directory
 
 from .._source_text.normalize import (
@@ -25,6 +24,7 @@ from .._source_text.normalize import (
     CopybookSizeExceededError,
     PathTraversalError,
 )
+from .._suffixes import head_names_program_id, head_starts_program
 from . import _fs_memo
 from .models import CopybookSearchPath
 
@@ -403,21 +403,15 @@ def _excluded_keys(exclude: Collection[str]) -> set[str]:
     return {_path_key(p) for p in exclude if p and not p.startswith("<")}
 
 
-_PROGRAM_START_RE = re.compile(
-    r"^.{0,7}?[ \t]*(?:IDENTIFICATION|ID)[ \t]+DIVISION\b",
-    re.IGNORECASE | re.MULTILINE,
-)
-
-
 def _is_program_source(path: str) -> bool:
     """Whether *path* holds a program: an ``IDENTIFICATION DIVISION`` header
     in its first lines (a copybook holds data or procedure text)."""
     try:
-        with open(path, encoding="latin-1") as handle:
+        with open(path, "rb") as handle:
             head = handle.read(4096)
     except OSError:
         return False
-    return _PROGRAM_START_RE.search(head) is not None
+    return head_starts_program(head)
 
 
 _PROGRAM_ID_RE = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)
@@ -513,7 +507,6 @@ _PARAGRAPH_RE = re.compile(
 
 _PROGRAM_ID_RE = re.compile(r"(?<![\w-])PROGRAM-ID(?![\w-])", re.IGNORECASE)
 _PROGRAM_SUFFIXES = (".cbl", ".cob", ".cobol")
-_LITERAL_RE = re.compile(r"'[^']*'?|\"[^\"]*\"?")
 
 
 @functools.lru_cache(maxsize=4096)
@@ -523,18 +516,7 @@ def _program_source_cached(path: str, mtime_ns: int) -> bool:
             head = handle.read(65536)
     except OSError:
         return False
-    text = head.decode("latin-1")
-    # source records: a form feed does not end one (str.splitlines broke a
-    # comment record in two and read its tail as code)
-    for line in split_source_lines(text):
-        # A comment line (``*`` or ``/`` in column 7) says nothing.
-        if len(line) > 6 and line[6] in "*/":
-            continue
-        # nor does 'PROGRAM-ID' in a literal
-        code = _LITERAL_RE.sub("''", line.split("*>", 1)[0])
-        if _PROGRAM_ID_RE.search(code):
-            return True
-    return False
+    return head_names_program_id(head)
 
 
 def is_program_source(path: str) -> bool:
