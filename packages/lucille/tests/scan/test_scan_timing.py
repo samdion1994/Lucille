@@ -1,0 +1,196 @@
+"""``lu scan -v`` / ``--debug`` / ``--log-file``: where a scan's time goes
+(issue 191)."""
+
+from __future__ import annotations
+
+import io
+import logging
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from lucille.scan import timing
+from lucille.scan.cli import main
+from lucille.scan.model import ScannedFile
+from lucille.scan.progress import EXTRACT, ProgressLine
+from tests.scan.test_scan_incremental import REPO
+from tests.scan.test_scan_progress import _Tty
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    for rel, text in REPO.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    return root
+
+
+@pytest.fixture(autouse=True)
+def _levels() -> Iterator[None]:
+    """The lucille loggers' levels as they were, whatever a test leaves."""
+    names = ("lucille", "lucille.scan")
+    before = {n: logging.getLogger(n).level for n in names}
+    yield
+    for name, level in before.items():
+        logging.getLogger(name).setLevel(level)
+
+
+def _scan(repo: Path, tmp_path: Path, *flags: str) -> int:
+    return main(
+        [str(repo), "--db", str(tmp_path / "s.db"), "--no-progress", "--no-results"]
+        + list(flags)
+    )
+
+
+def test_level_for_the_flags() -> None:
+    assert timing.level_for(0, False) is None
+    assert timing.level_for(1, False) == logging.INFO
+    assert timing.level_for(2, False) == logging.DEBUG
+    assert timing.level_for(0, True) == logging.DEBUG
+
+
+def test_no_flag_logs_nothing(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _scan(repo, tmp_path) == 0
+    assert "lucille.scan" not in capsys.readouterr().err
+
+
+def test_verbose_logs_each_phase_with_its_seconds(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _scan(repo, tmp_path, "-v", "--jobs", "1") == 0
+    err = capsys.readouterr().err
+    for step in (
+        "finding files: ",
+        "reading files (copybooks, PROCs, JCL kinds): ",
+        "extracting (rebuild, up to 1 workers): ",
+        "extracted ",
+        "  slow: ",
+        "resolving names: ",
+        "  files, connections and rules: ",
+        "  entry points and flows: ",
+        "  metrics: ",
+        "  data relations: ",
+        "writing the database: ",
+    ):
+        assert step in err, step
+    assert "INFO  lucille.scan.runner: finding files: " in err
+    assert "DEBUG" not in err
+    # the parsers' own INFO lines (one per file) stay out of -v
+    assert "lucille.cobol" not in err
+    # the handler is gone once the scan ends
+    assert not any(
+        isinstance(h, timing._ClearingHandler)
+        for h in logging.getLogger("lucille").handlers
+    )
+
+
+def test_debug_logs_every_file(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _scan(repo, tmp_path, "--debug", "--jobs", "1") == 0
+    err = capsys.readouterr().err
+    assert "  file: " in err
+    assert "finding files: started" in err
+    assert "lucille.cobol" in err  # the parsers' records too, at --debug
+
+
+def test_incremental_reuse_takes_no_extraction_time(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _scan(repo, tmp_path) == 0
+    capsys.readouterr()
+    assert _scan(repo, tmp_path, "-vv", "--incremental", "--jobs", "1") == 0
+    err = capsys.readouterr().err
+    assert "extracting (incremental" in err
+    assert "extracted 0, reused " in err
+    assert "  file: " not in err  # nothing was extracted
+
+
+def test_log_file_takes_the_log_off_stderr(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = tmp_path / "scan.log"
+    assert _scan(repo, tmp_path, "--log-file", str(log)) == 0
+    assert "lucille.scan" not in capsys.readouterr().err
+    text = log.read_text("utf-8")
+    assert "writing the database: " in text
+    assert "DEBUG" not in text  # alone, it logs as -v
+
+
+def test_a_log_file_that_cannot_be_written_is_an_error(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "missing" / "scan.log"
+    assert _scan(repo, tmp_path, "-v", "--log-file", str(bad)) == 2
+    assert "cannot write" in capsys.readouterr().err
+
+
+def test_slowest_files_first_and_reused_ones_left_out(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def record(path: str, seconds: float) -> ScannedFile:
+        f = ScannedFile(path, "cobol", "program", path, "", 0.0)
+        f.seconds = seconds
+        return f
+
+    files = [record("A.cbl", 0.1), record("B.cbl", 0.3), record("C.cbl", 0.0)]
+    with caplog.at_level(logging.INFO, logger="lucille.scan"):
+        timing.log_slowest(files, limit=1)
+    lines = [r.getMessage() for r in caplog.records]
+    assert lines[0] == "extraction: 2 files, 0.40s of work (summed over workers)"
+    assert lines[1].startswith("  slow: 0.300s 75.0% B.cbl")
+    assert len(lines) == 2
+
+
+def test_slowest_says_nothing_with_nothing_timed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="lucille.scan"):
+        timing.log_slowest([ScannedFile("A.cbl", "cobol", "program", "A", "", 0.0)])
+        timing.log_slowest([])
+    assert not caplog.records
+
+
+def test_timed_logs_a_failure_and_reraises(caplog: pytest.LogCaptureFixture) -> None:
+    log = logging.getLogger("lucille.scan.test")
+    with caplog.at_level(logging.INFO, logger="lucille.scan"):
+        with pytest.raises(ValueError), timing.timed(log, "step"):
+            raise ValueError("boom")
+    assert caplog.records[-1].getMessage().startswith("step: failed after ")
+
+
+def test_timed_is_silent_below_its_level(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="lucille.scan"):
+        with timing.timed(logging.getLogger("lucille.scan.test"), "step"):
+            pass
+    assert not caplog.records
+
+
+def test_a_log_line_clears_the_progress_line_first() -> None:
+    stream = _Tty()
+    line = ProgressLine(stream)
+    line(EXTRACT, 1, 10)
+    remove = timing.configure(logging.INFO, clear=line.clear, stream=stream)
+    try:
+        logging.getLogger("lucille.scan.runner").info("a step: 1.00s")
+    finally:
+        remove()
+    out = stream.getvalue()
+    # the percentage, then blanks over it, then the log line from column 0
+    assert "\r" + " " * len("lu scan:  16% extracting (1/10 files)") + "\r" in out
+    assert out.rstrip().endswith("INFO  lucille.scan.runner: a step: 1.00s")
+    line(EXTRACT, 2, 10)  # drawn again at once after a clear
+    assert stream.getvalue().endswith("extracting (2/10 files)")
+
+
+def test_progress_clear_is_harmless_off_a_terminal() -> None:
+    stream = io.StringIO()
+    line = ProgressLine(stream)
+    line(EXTRACT, 1, 10)
+    line.clear()
+    assert stream.getvalue() == "lu scan:  16% extracting (1/10 files)\n"

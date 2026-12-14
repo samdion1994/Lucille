@@ -62,6 +62,7 @@ from lucille.core.db import (
 from lucille.scan import db as scan_db
 from lucille.scan import flows, metrics, relations, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
+from lucille.scan.timing import timed
 
 logger = logging.getLogger(__name__)
 
@@ -413,13 +414,16 @@ def _write_sqlite(
             con.execute("PRAGMA journal_mode = MEMORY")
             con.execute("PRAGMA synchronous = OFF")
             counts = _fill(con, run, files, history, copy_members)
-            results.carry(con, db_path)
-            results.create_deferred_indexes(con)
+            with timed(logger, "  carrying stored results"):
+                results.carry(con, db_path)
+            with timed(logger, "  creating deferred indexes"):
+                results.create_deferred_indexes(con)
             _add_relations(con, counts)
             con.commit()
         finally:
             con.close()
-        _sync(tmp)
+        with timed(logger, "  syncing the file to disk"):
+            _sync(tmp)
         os.replace(tmp, db_path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -547,7 +551,8 @@ def _write_postgres(
 def _add_relations(con: DbConnection, counts: dict[str, Any]) -> None:
     """Derive ``data_relations`` after the carried field flows, which
     corroborate edges, and add their outcome to *counts*."""
-    rel_count, rel_error = relations.write_relations(con)
+    with timed(logger, "  data relations"):
+        rel_count, rel_error = relations.write_relations(con)
     counts["data_relations"] = rel_count
     counts["relations_error"] = rel_error
 
@@ -570,18 +575,21 @@ def _fill(
         " lucille_version, detail_json) VALUES (?, ?, ?, ?, ?, ?)",
         [*history, _run_row(run)],
     )
-    ids = _insert_files(con, files)
-    _insert_connections(con, files, ids)
-    _insert_rules(con, files, ids)
-    con.executemany(
-        "INSERT INTO copy_members (sha256, members_json) VALUES (?, ?)",
-        sorted((sha, json.dumps(names)) for sha, names in copy_members.items()),
-    )
-    counts, error = flows.write_flows(con)
+    with timed(logger, "  files, connections and rules"):
+        ids = _insert_files(con, files)
+        _insert_connections(con, files, ids)
+        _insert_rules(con, files, ids)
+        con.executemany(
+            "INSERT INTO copy_members (sha256, members_json) VALUES (?, ?)",
+            sorted((sha, json.dumps(names)) for sha, names in copy_members.items()),
+        )
+    with timed(logger, "  entry points and flows"):
+        counts, error = flows.write_flows(con)
     root = Path(run.repo_root) if run.repo_root else None
-    stored, metrics_error = metrics.write_metrics(
-        con, files, root, reached=error is None
-    )
+    with timed(logger, "  metrics"):
+        stored, metrics_error = metrics.write_metrics(
+            con, files, root, reached=error is None
+        )
     if commit:
         con.commit()
     return {

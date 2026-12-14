@@ -3533,18 +3533,24 @@ html.zl-side-collapsed .zl-map-arrow {
         NEUTRAL: '#e2e8f0',
       };
 
-      function fieldText(f) {
+      // An IMS MFS input field shows its DFLD name, as an output field does,
+      // so the preview tells which field is which (issue 185); a BMS input
+      // field stays blank, as the terminal shows it.
+      function fieldName(f) {
+        const name = f.n || 'OUT';
+        const len = Math.max(1, f.l || name.length);
+        return name.length <= len ? name : name.slice(0, len);
+      }
+
+      function fieldText(f, kind) {
         if (f.i !== undefined && f.i !== null) return String(f.i);
+        if (f.k === 'input' && kind === 'mfs' && f.n) return fieldName(f);
         if (f.k === 'input') {
           const isDrk = (f.a || []).includes('DRK');
           const len = Math.max(1, f.l || 1);
           return isDrk ? '*'.repeat(Math.min(len, 8)) : '';
         }
-        if (f.k === 'output') {
-          const name = f.n || 'OUT';
-          const len = Math.max(1, f.l || name.length);
-          return name.length <= len ? name : name.slice(0, len);
-        }
+        if (f.k === 'output') return fieldName(f);
         return '';
       }
 
@@ -3595,7 +3601,7 @@ html.zl-side-collapsed .zl-map-arrow {
           const isBrt = attrs.includes('BRT');
           const isDrk = attrs.includes('DRK');
           const isIc = attrs.includes('IC');
-          const txt = fieldText(f);
+          const txt = fieldText(f, m.kind);
           const len = Math.max(1, f.l || txt.length || 1);
           const r = Math.max(1, (f.r || 1) + ol - 1);
           const c = Math.max(1, (f.c || 1) + oc - 1);

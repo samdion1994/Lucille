@@ -1,12 +1,15 @@
 """``lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only]
-[--no-progress]``: the scanner's command line."""
+[--no-progress] [-v|-vv|--debug] [--log-file FILE]``: the scanner's command
+line."""
 
 from __future__ import annotations
 
 import argparse
+import logging
 import sqlite3
 import sys
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 from lucille.core import workdir
@@ -16,6 +19,7 @@ from lucille.core.db import (
     redact_db_url,
     resolve_db,
 )
+from lucille.scan import timing
 from lucille.scan.entry_points import KINDS as ENTRY_KINDS
 from lucille.scan.model import RESOLUTIONS, ScanSummary
 from lucille.scan.nearest import TIE
@@ -104,7 +108,38 @@ def _parser(prog: str) -> argparse.ArgumentParser:
             "16; 1 extracts in the scanning process)"
         ),
     )
+    _add_logging(parser)
     return parser
+
+
+def _add_logging(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="count",
+        default=0,
+        help=(
+            "log on stderr where the time goes: each phase and database step "
+            "with its seconds, and the slowest files to extract; -vv logs "
+            "every file's time and every debug message too (as --debug); "
+            "add --jobs 1 to see the parsers' own messages on every system"
+        ),
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="log everything, as -vv",
+    )
+    parser.add_argument(
+        "--log-file",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help=(
+            "write the -v/--debug log to FILE instead of stderr (warnings "
+            "still go to stderr); alone, it logs as -v"
+        ),
+    )
 
 
 def _positive(value: str) -> int:
@@ -201,6 +236,24 @@ def format_summary(summary: ScanSummary) -> str:
     return "\n".join(lines)
 
 
+def _start_logging(
+    args: argparse.Namespace, prog: str, line: ProgressLine | None
+) -> Callable[[], None]:
+    """Set up the ``-v``/``--debug`` log (``lucille.scan.timing``); returns
+    what takes it away. Nothing is set up without those flags."""
+    level = timing.level_for(args.verbose, args.debug)
+    if level is None and args.log_file is not None:
+        level = logging.INFO
+    if level is None:
+        return lambda: None
+    return timing.configure(
+        level,
+        prog=prog,
+        log_file=args.log_file,
+        clear=line.clear if line is not None else lambda: None,
+    )
+
+
 def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     """Run ``lu scan``; 0 when the database was written, 1 when it was
     written but ``lucille.toml`` could not be read (its settings ignored,
@@ -216,6 +269,11 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
         return 2
     db_arg = str(resolve_db(args.db, repo, default_dir="."))
     line = None if args.no_progress else ProgressLine(prog=prog)
+    try:
+        unlog = _start_logging(args, prog, line)
+    except OSError as exc:
+        print(f"{prog}: error: cannot write {args.log_file}: {exc}", file=sys.stderr)
+        return 2
     try:
         summary = scan_repository(
             repo,
@@ -235,6 +293,7 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     finally:
         if line is not None:
             line.close()
+        unlog()
     print(format_summary(summary))
     if summary.detail.get("config_error"):
         print(
