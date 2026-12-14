@@ -105,12 +105,65 @@
   document.head.appendChild(style);
 
   // ---------- Lineage traversal (matches relations.py BFS) ----------
+  // Strongly connected component of each store of the walked edges (Tarjan,
+  // iterative): two stores share one when each reaches the other.
+  function components(edgeList) {
+    const adj = new Map();
+    for (const e of edgeList) {
+      if (!adj.has(e.s)) adj.set(e.s, []);
+      if (!adj.has(e.t)) adj.set(e.t, []);
+      adj.get(e.s).push(e.t);
+    }
+    const index = new Map();
+    const low = new Map();
+    const comp = new Map();
+    const stack = [];
+    const onStack = new Set();
+    for (const root of adj.keys()) {
+      if (index.has(root)) continue;
+      const work = [[root, 0]];
+      while (work.length) {
+        const [node, i] = work.pop();
+        if (i === 0) {
+          index.set(node, index.size);
+          low.set(node, index.get(node));
+          stack.push(node);
+          onStack.add(node);
+        }
+        const next = adj.get(node);
+        if (i < next.length) {
+          work.push([node, i + 1]);
+          const nxt = next[i];
+          if (!index.has(nxt)) work.push([nxt, 0]);
+          else if (onStack.has(nxt)) low.set(node, Math.min(low.get(node), index.get(nxt)));
+          continue;
+        }
+        if (low.get(node) === index.get(node)) {
+          for (;;) {
+            const member = stack.pop();
+            onStack.delete(member);
+            comp.set(member, index.get(node));
+            if (member === node) break;
+          }
+        }
+        if (work.length) {
+          const parent = work[work.length - 1][0];
+          low.set(parent, Math.min(low.get(parent), low.get(node)));
+        }
+      }
+    }
+    return comp;
+  }
+
+  // A store reached twice is expanded once (that ends the walk); an edge back
+  // to a visited store is a cycle only when the two stores reach each other,
+  // so a DAG that branches and joins again (A->B, A->C, C->B) shows none.
   function bfsDirection(startIdx, adj, upstream, maxDepth) {
     const depths = new Map([[startIdx, 0]]);
     const queue = [startIdx];
     const seenEdges = new Set();
     const collectedEdges = [];
-    const cycles = [];
+    const revisits = [];
     while (queue.length) {
       const cur = queue.shift();
       const d = depths.get(cur);
@@ -122,13 +175,21 @@
           collectedEdges.push({ edge: e, hop: d + 1 });
         }
         if (depths.has(nxt)) {
-          if (nxt === startIdx || depths.get(nxt) <= d) {
-            cycles.push([stores[e.s].name, stores[e.t].name]);
-          }
+          revisits.push(e);
           continue;
         }
         depths.set(nxt, d + 1);
         queue.push(nxt);
+      }
+    }
+    const comp = components(collectedEdges.map((x) => x.edge));
+    const cycles = [];
+    const seenPairs = new Set();
+    for (const e of revisits) {
+      const key = `${e.s}->${e.t}`;
+      if ((e.s === e.t || comp.get(e.s) === comp.get(e.t)) && !seenPairs.has(key)) {
+        seenPairs.add(key);
+        cycles.push([stores[e.s].name, stores[e.t].name]);
       }
     }
     const nodes = [];
@@ -375,18 +436,46 @@
     }
     state.selected = idx;
     state.selectedPair = null;
-    state.query = idx !== null ? stores[idx].name : '';
+    state.query = idx !== null ? pickerValue(idx) : '';
   }
 
+  // Store lookup by name. With a kind (a Resources card, a dataset panel)
+  // only a store of that kind answers ('dataset' takes a VSAM too); with no
+  // kind a bare name answers only when one store has it. A segment that more
+  // than one DBD defines is stored as DBD.SEGMENT.
+  const KIND_FAMILY = { dataset: ['dataset', 'vsam'], vsam: ['vsam', 'dataset'] };
   function findStoreIndexByName(name, kind) {
     const upper = String(name || '').trim().toUpperCase();
     if (!upper) return null;
-    if (kind) {
-      const exact = stores.findIndex((s) => s.name.toUpperCase() === upper && s.kind === kind);
-      if (exact >= 0) return exact;
+    const kinds = kind ? (KIND_FAMILY[kind] || [kind]) : null;
+    const fits = (s) => !kinds || kinds.includes(s.kind);
+    let hits = [];
+    stores.forEach((s, i) => { if (s.name.toUpperCase() === upper && fits(s)) hits.push(i); });
+    if (!hits.length && (!kind || kind === 'ims_segment')) {
+      stores.forEach((s, i) => { if (s.kind === 'ims_segment' && s.name.toUpperCase().endsWith('.' + upper)) hits.push(i); });
     }
-    const idx = stores.findIndex((s) => s.name.toUpperCase() === upper);
-    return idx >= 0 ? idx : null;
+    if (kinds && hits.length > 1) {
+      for (const k of kinds) {
+        const same = hits.filter((i) => stores[i].kind === k);
+        if (same.length) { hits = same; break; }
+      }
+    }
+    return hits.length === 1 ? hits[0] : null;
+  }
+
+  // The picker's text for a store: its name, with its kind when another
+  // store has the same name (the datalist options must differ).
+  const nameCount = new Map();
+  for (const s of stores) nameCount.set(s.name.toUpperCase(), (nameCount.get(s.name.toUpperCase()) || 0) + 1);
+  function pickerValue(idx) {
+    const s = stores[idx];
+    return nameCount.get(s.name.toUpperCase()) > 1 ? `${s.name} [${kindMeta(s.kind).label}]` : s.name;
+  }
+  function findStoreIndexByPick(value) {
+    const text = String(value || '').trim();
+    if (!text) return null;
+    const idx = stores.findIndex((_, i) => pickerValue(i) === text);
+    return idx >= 0 ? idx : findStoreIndexByName(text);
   }
 
   // ---------- Main Renderer ----------
@@ -409,7 +498,7 @@
       ...(counts.cics ? [['cics', `CICS (${counts.cics})`]] : []),
     ].map(([k, lbl]) => `<button type="button" class="zl-filter-pill ${state.kindFilter === k ? 'active' : ''}" data-lin-kind="${k}">${h(lbl)}</button>`).join('');
 
-    const datalistOpts = stores.map((s) => `<option value="${hk(s.name)}">${h(kindMeta(s.kind).label)} (${s.in || 0} in, ${s.out || 0} out)</option>`).join('');
+    const datalistOpts = stores.map((s, i) => `<option value="${hk(pickerValue(i))}">${h(kindMeta(s.kind).label)} (${s.in || 0} in, ${s.out || 0} out)</option>`).join('');
 
     main.innerHTML = `
       <div class="zl-page">
@@ -435,7 +524,7 @@
             <option value="1" ${state.maxDepth === 1 ? 'selected' : ''}>1 hop</option>
             <option value="2" ${state.maxDepth === 2 ? 'selected' : ''}>2 hops</option>
             <option value="3" ${state.maxDepth === 3 ? 'selected' : ''}>3 hops</option>
-            <option value="10" ${state.maxDepth >= 10 ? 'selected' : ''}>All hops</option>
+            <option value="all" ${state.maxDepth === Infinity ? 'selected' : ''}>All hops</option>
           </select>
         </div>
         ${state.selected === null ? `<div class="zl-filter-bar">${filterPills}</div>` : ''}
@@ -469,23 +558,27 @@
       redraw();
       main.querySelector('#zl-lin-input')?.focus();
     });
-    input.addEventListener('input', () => {
-      state.query = input.value;
-      const exact = findStoreIndexByName(input.value);
+    // Typing only filters: a name that matches while the user is still
+    // typing (APP.DATA on the way to APP.DATA.HISTORY) is not opened, as the
+    // redraw would take the focus. A datalist pick, Enter or leaving the
+    // field (change) opens it.
+    const commit = () => {
+      const exact = findStoreIndexByPick(input.value);
       if (exact !== null && state.selected !== exact) {
         selectStore(exact);
         redraw();
+      }
+    };
+    input.addEventListener('input', (ev) => {
+      state.query = input.value;
+      if (ev.inputType === 'insertReplacementText' || ev.inputType === undefined) {
+        commit();  // an option picked from the datalist
       } else if (state.selected === null) {
         renderBrowse(body, redraw);
       }
     });
-    input.addEventListener('change', () => {
-      const exact = findStoreIndexByName(input.value);
-      if (exact !== null) {
-        selectStore(exact);
-        redraw();
-      }
-    });
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') commit(); });
+    input.addEventListener('change', commit);
     main.querySelectorAll('[data-lin-kind]').forEach((b) => {
       b.addEventListener('click', () => {
         state.kindFilter = b.dataset.linKind;
@@ -499,7 +592,8 @@
       });
     });
     main.querySelector('#zl-lin-depth').addEventListener('change', (ev) => {
-      state.maxDepth = Math.max(1, parseInt(ev.target.value, 10) || 3);
+      // "All hops" has no limit: the visited stores end the walk
+      state.maxDepth = ev.target.value === 'all' ? Infinity : Math.max(1, parseInt(ev.target.value, 10) || 3);
       redraw();
     });
   }
@@ -691,8 +785,8 @@
     else { state.selected = null; state.query = String(storeName || ''); }
     window.ZL_SHOW_VIEW?.('lineage');
   };
-  window.ZL_LINEAGE_SUMMARY = (storeName) => {
-    const idx = findStoreIndexByName(storeName);
+  window.ZL_LINEAGE_SUMMARY = (storeName, storeKind) => {
+    const idx = findStoreIndexByName(storeName, storeKind);
     if (idx === null) return null;
     const s = stores[idx];
     return { idx, name: s.name, kind: s.kind, inCount: s.in || 0, outCount: s.out || 0 };

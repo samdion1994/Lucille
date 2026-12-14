@@ -1100,7 +1100,10 @@ class Handler(BaseHTTPRequestHandler):
         from lucille.workspace.floorplan.lineage import lineage_of
 
         params = parse_qs(urlsplit(self.path).query)
-        graph = load_graph(self.server.map.out)
+        # the published graph, the one the served page's store indexes
+        # refer to (graph.json may be mid-rebuild or already reordered)
+        with self.server.map.lock:
+            graph = self.server.map.graph
         store = (params.get("store") or [""])[0].strip()
         if not store:
             self._json(graph.get("lineage") or {"stores": [], "edges": []})

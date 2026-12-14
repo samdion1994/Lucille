@@ -202,6 +202,7 @@ def _up_to_date(path: Path, root: Path) -> bool:
     from lucille import __version__
     from lucille.scan import store
     from lucille.scan.discover import discover
+    from lucille.scan.relations import relations_failed
     from lucille.scan.runner import configured_extensions
 
     try:
@@ -217,6 +218,9 @@ def _up_to_date(path: Path, root: Path) -> bool:
         finally:
             con.close()
         if last is None or last[0] != __version__:
+            return False
+        if relations_failed(last[1]):
+            # its dataflow relations were not stored: scan again to retry
             return False
         recorded_aux = _stored_auxiliary(last[1])
         if recorded_aux is None:

@@ -54,6 +54,7 @@ def _relations_for_scan(scan: ScanData) -> list[scan_api.DataRelation]:
             name=f.name,
             error=f.error,
             defines=f.defines,
+            traits=f.traits,
         )
         for f in scan.files
     }
@@ -103,7 +104,11 @@ def _ref_for(refs: dict[tuple[str, str], str], name: str, kind: str) -> str:
             or refs.get((name, scan_api.STORE_DATASET))
             or refs.get((name, ""), "")
         )
-    return refs.get((name, kind)) or refs.get((name, ""), "")
+    found = refs.get((name, kind)) or refs.get((name, ""), "")
+    if not found and kind == scan_api.STORE_IMS_SEGMENT and "." in name:
+        seg = name.rsplit(".", 1)[1]
+        found = refs.get((seg, kind)) or refs.get((seg, ""), "")
+    return found
 
 
 def _is_vsam_name(name: str) -> bool:
@@ -162,12 +167,19 @@ def _add_crud_stores(
     stores: set[tuple[str, str]],
     vsam_names: set[str],
 ) -> None:
+    qualified = {
+        name.rsplit(".", 1)[1]
+        for name, kind in stores
+        if kind == scan_api.STORE_IMS_SEGMENT and "." in name
+    }
     for entry in (graph.get("crud") or {}).get("stores") or []:
         name = str(entry.get("name") or "").upper()
         raw_kind = str(entry.get("kind") or "")
         if not name:
             continue
         kind = _CRUD_KIND_MAP.get(raw_kind, raw_kind)
+        if kind == scan_api.STORE_IMS_SEGMENT and name in qualified:
+            continue  # already there as DBD.SEGMENT
         if kind == scan_api.STORE_DATASET:
             if (name, scan_api.STORE_VSAM) in stores:
                 continue
@@ -204,16 +216,18 @@ def build_lineage(graph: dict[str, Any], scan: ScanData) -> dict[str, Any]:
     refs = _store_refs(graph)
     stores, dbd_by_seg, cics_by_ds = _collect_stores(graph, relations)
     index = {key: i for i, key in enumerate(stores)}
-    in_counts: dict[int, int] = defaultdict(int)
-    out_counts: dict[int, int] = defaultdict(int)
+    # distinct neighbouring stores, not relations: two programs copying A to
+    # B give B one predecessor
+    preds: dict[int, set[int]] = defaultdict(set)
+    succs: dict[int, set[int]] = defaultdict(set)
     edges: list[dict[str, Any]] = []
     for r in relations:
         s_idx = index.get((r.source_name, r.source_kind))
         t_idx = index.get((r.target_name, r.target_kind))
         if s_idx is None or t_idx is None:
             continue
-        out_counts[s_idx] += 1
-        in_counts[t_idx] += 1
+        succs[s_idx].add(t_idx)
+        preds[t_idx].add(s_idx)
         edge: dict[str, Any] = {
             "s": s_idx,
             "t": t_idx,
@@ -234,8 +248,8 @@ def build_lineage(graph: dict[str, Any], scan: ScanData) -> dict[str, Any]:
             "name": name,
             "kind": kind,
             "ref": _ref_for(refs, name, kind),
-            "in": in_counts.get(i, 0),
-            "out": out_counts.get(i, 0),
+            "in": len(preds.get(i, ())),
+            "out": len(succs.get(i, ())),
         }
         if kind == scan_api.STORE_IMS_SEGMENT and name in dbd_by_seg:
             row["dbd"] = dbd_by_seg[name]
@@ -259,6 +273,14 @@ def _find_store_index(stores: list[dict[str, Any]], item: str) -> int | list[int
         for i, s in enumerate(stores)
         if str(s["name"]).upper() in (upper, clean) or str(s.get("ref", "")) == wanted
     ]
+    if not exact:
+        # a segment more than one DBD defines is stored as DBD.SEGMENT
+        exact = [
+            i
+            for i, s in enumerate(stores)
+            if s.get("kind") == scan_api.STORE_IMS_SEGMENT
+            and str(s["name"]).upper().endswith("." + upper)
+        ]
     if len(exact) == 1:
         return exact[0]
     return exact
@@ -266,19 +288,10 @@ def _find_store_index(stores: list[dict[str, Any]], item: str) -> int | list[int
 
 def _edge_dict(
     rel: scan_api.DataRelation,
-    edge_meta: dict[tuple[str, str, str, str, str, str, str, str], tuple[str, str]],
+    edge_meta: dict[int, tuple[str, str]],
 ) -> dict[str, Any]:
-    key = (
-        rel.source_name,
-        rel.source_kind,
-        rel.target_name,
-        rel.target_kind,
-        rel.program,
-        rel.job,
-        rel.step,
-        rel.via,
-    )
-    pf, jf = edge_meta.get(key, ("", ""))
+    # by the relation itself: two job files may name the same job and step
+    pf, jf = edge_meta.get(id(rel), ("", ""))
     out: dict[str, Any] = {
         "source": rel.source_name,
         "source_kind": rel.source_kind,
@@ -322,7 +335,7 @@ def lineage_of(
         return {"error": f"no store named {item!r} in data lineage"}
     center = stores[found]
     rels: list[scan_api.DataRelation] = []
-    edge_meta: dict[tuple[str, str, str, str, str, str, str, str], tuple[str, str]] = {}
+    edge_meta: dict[int, tuple[str, str]] = {}
     for e in raw_edges:
         src, dst = stores[e["s"]], stores[e["t"]]
         rel = scan_api.DataRelation(
@@ -338,18 +351,7 @@ def lineage_of(
             detail=dict(e.get("d") or {}),
         )
         rels.append(rel)
-        edge_meta[
-            (
-                rel.source_name,
-                rel.source_kind,
-                rel.target_name,
-                rel.target_kind,
-                rel.program,
-                rel.job,
-                rel.step,
-                rel.via,
-            )
-        ] = (str(e.get("pf") or ""), str(e.get("jf") or ""))
+        edge_meta[id(rel)] = (str(e.get("pf") or ""), str(e.get("jf") or ""))
 
     res = scan_api.lineage_from_relations(
         rels,
