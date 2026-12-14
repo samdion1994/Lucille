@@ -66,7 +66,7 @@ tests/
   test_readme_examples.py      # every README command / Python API example, run as written (slow)
   test_bug_hunt_1210_analysis.py  # 2026-12-10 COBOL analysis & generator bug-hunt regression tests
   unit/                        # 304 files: individual components (204 directly in unit/)
-    test_scan_speed.py               # the speed changes keep results: lineage from a shared ProgramContext equals a bare one, each fact built once; the facts cache's held, reopened and batched connections (a failed batch commit rolls back); `store_reports` and `--store-only` failures, a damaged stored report computed again
+    test_scan_speed.py               # the speed changes keep results: lineage from a shared ProgramContext equals a bare one, each fact built once; the facts cache's held, reopened and batched connections (a failed batch commit rolls back); `store_reports` and `--store-only` failures (a failed lineage analyzer is never stored, so a re-run fails again), a damaged stored report computed again
     test_parser_fuzz.py              # seeded random procedure divisions: both error-recovery modes return, errors point at a line of the input (or just past its end), a COLLECT_ALL AST serializes to JSON
     test_copybook_data_generator.py  # copybook -> CSV: flattening, categories, value constraints, options, dataset surface, TestFloatValueClauses (#551)
     test_program_layout_index.py     # ProgramLayoutIndex: FD/record resolution, FD-vs-SD tagging, FileFacts, name resolution, qualified level-88 names (resolve/condition_values/gen-fixtures arms, #272), record_named(), multi-program units, from_file errors (see generators.md)
