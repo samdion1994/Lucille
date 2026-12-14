@@ -86,13 +86,26 @@ class _Index:
         self.changes: dict[str, set[int]] = defaultdict(set)  # member -> stores
         self.writers: dict[int, set[str]] = defaultdict(set)
         self.readers: dict[int, set[str]] = defaultdict(set)
-        for m, s, letters, *_ in crud.get("cells", []):
+        self._index_cells(crud.get("cells", []))
+
+    def _index_cells(self, cells: list[list[Any]]) -> None:
+        # the generations of one GDG are one data set for who writes and
+        # who reads it next: a job writing BASE(+1) feeds one reading BASE(0)
+        same: dict[str, list[int]] = defaultdict(list)
+        for i, store in enumerate(self.stores):
+            if store.get("gdg_base"):
+                same[str(store["gdg_base"])].append(i)
+        siblings = {i: group for group in same.values() for i in group}
+        for m, s, letters, *_ in cells:
             path = self.members[m]["ref"][2:]
-            if set(letters) & set("CUD"):
+            writes = bool(set(letters) & set("CUD"))
+            if writes:
                 self.changes[path].add(s)
-                self.writers[s].add(path)
-            if "R" in letters:
-                self.readers[s].add(path)
+            for t in siblings.get(s, [s]):
+                if writes:
+                    self.writers[t].add(path)
+                if "R" in letters:
+                    self.readers[t].add(path)
 
     def kind(self, path: str) -> str:
         return str(self.files.get(path, {}).get("kind", ""))

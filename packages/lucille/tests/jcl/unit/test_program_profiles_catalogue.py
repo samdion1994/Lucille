@@ -1035,3 +1035,17 @@ def test_listcat_entries_without_a_closing_paren_is_fast() -> None:
         ("read", "A.B", "SYSIN", "LISTCAT"),
         ("read", "C.D", "SYSIN", "LISTCAT"),
     ]
+
+
+def test_db2_precompiler_writes_dbrmlib_and_syscin_whatever_their_disp() -> None:
+    from lucille.jcl.api import parse_jcl
+    from lucille.jcl.utility_outputs import utility_output_dds
+
+    job = parse_jcl(
+        "//C JOB 1\n//PC EXEC PGM=DSNHPC,PARM='HOST(IBMCOB)'\n"
+        "//DBRMLIB DD DSN=APP.DBRMLIB(PROG1),DISP=SHR\n"
+        "//SYSCIN DD DSN=&&DSNHOUT,DISP=(MOD,PASS)\n"
+        "//SYSIN DD DSN=APP.SRC(PROG1),DISP=SHR\n"
+    )
+    (step,) = job.steps
+    assert utility_output_dds(step) == {"DBRMLIB": "DSNHPC", "SYSCIN": "DSNHPC"}

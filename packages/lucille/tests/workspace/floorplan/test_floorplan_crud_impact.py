@@ -143,7 +143,7 @@ def test_the_matrix_letters_follow_the_access() -> None:
     crud = build_crud({"links": [], "nodes": []}, _scan())
     assert _cells(crud) == {
         ("POST", "P.ACCT.KSDS"): "RU",  # OPEN I-O
-        ("POST", "P.TRAN"): "C",  # OPEN OUTPUT, the GDG generation dropped
+        ("POST", "P.TRAN(+1)"): "C",  # OPEN OUTPUT, the GDG generation kept
         ("ONL", "P.ACCT.KSDS"): "RU",  # READ, REWRITE through the CSD's file
         ("ONL", "SCH.T1"): "C",  # INSERT; the DB2 catalog left out
         ("JOB", "P.ACCT.KSDS"): "CD",  # IDCAMS DELETE, DEFINE, REPRO load
@@ -189,7 +189,7 @@ def test_crud_of_gives_a_row_or_a_column() -> None:
     row = crud_of(graph, "POST")
     assert [(s["name"], s["access"]) for s in row["stores"]] == [
         ("P.ACCT.KSDS", "RU"),
-        ("P.TRAN", "C"),
+        ("P.TRAN(+1)", "C"),
     ]
     col = crud_of(graph, "p.acct.ksds")
     assert {m["name"]: m["access"] for m in col["members"]} == {
@@ -467,7 +467,7 @@ def test_disp_table_covers_program_and_utility_steps_from_scan() -> None:
     crud = build_crud({"links": [], "nodes": []}, _scan())
     assert _cells(crud) == {
         ("POST", "P.ACCT.KSDS"): "RU",
-        ("POST", "P.TRAN"): "C",
+        ("POST", "P.TRAN(+1)"): "C",
         ("ONL", "P.ACCT.KSDS"): "RU",
         ("ONL", "SCH.T1"): "C",
         ("JOB", "P.ACCT.KSDS"): "CD",
@@ -715,19 +715,20 @@ def test_steps_group_job_step_program_disp_crud_and_risk() -> None:
         ("S2", "IDCAMS", ""),
     ]
 
-    # S1 (POST) updates P.ACCT.KSDS with DISP=SHR -> RED risk
+    # S1 (POST) updates VSAM P.ACCT.KSDS with DISP=SHR -> yellow (SHAREOPTIONS)
     s1_by_dsn = {stores[c["store"]]["name"]: c for c in job_steps[0]["cells"]}
     assert s1_by_dsn["P.ACCT.KSDS"]["disp"] == "SHR"
     assert s1_by_dsn["P.ACCT.KSDS"]["letters"] == "RU"
-    assert s1_by_dsn["P.ACCT.KSDS"]["risk"] == "red"
+    assert s1_by_dsn["P.ACCT.KSDS"]["risk"] == "yellow"
     assert any("DISP=SHR" in r for r in s1_by_dsn["P.ACCT.KSDS"]["reasons"])
 
-    # S2 (IDCAMS) loads P.ACCT.KSDS with DISP=SHR (REPRO OUTFILE) -> RED;
-    # reads P.ACCT.FLAT and P.LIB(CARD) with DISP=SHR -> safe
+    # S2 (IDCAMS) loads VSAM P.ACCT.KSDS with DISP=SHR (REPRO OUTFILE) ->
+    # yellow (SHAREOPTIONS decide); reads P.ACCT.FLAT and P.LIB(CARD) with
+    # DISP=SHR -> safe
     s2_by_dsn = {stores[c["store"]]["name"]: c for c in job_steps[1]["cells"]}
     assert s2_by_dsn["P.ACCT.KSDS"]["disp"] == "SHR"
     assert s2_by_dsn["P.ACCT.KSDS"]["letters"] == "CD"
-    assert s2_by_dsn["P.ACCT.KSDS"]["risk"] == "red"
+    assert s2_by_dsn["P.ACCT.KSDS"]["risk"] == "yellow"
     assert s2_by_dsn["P.ACCT.FLAT"]["disp"] == "SHR"
     assert s2_by_dsn["P.ACCT.FLAT"]["letters"] == "R"
     assert s2_by_dsn["P.ACCT.FLAT"]["risk"] == ""
@@ -1068,7 +1069,8 @@ def test_end_to_end_scan_idcams_types_members_and_risks(tmp_path: Path) -> None:
     assert s1["APP.INPUT.FLAT"]["risk"] == "yellow"  # R-only with DISP=OLD
     assert s1["APP.MASTER.KSDS"]["disp"] == "SHR"
     assert s1["APP.MASTER.KSDS"]["letters"] == "C"
-    assert s1["APP.MASTER.KSDS"]["risk"] == "red"  # REPRO OUTFILE with DISP=SHR
+    # REPRO OUTFILE into a VSAM cluster with DISP=SHR: SHAREOPTIONS decide
+    assert s1["APP.MASTER.KSDS"]["risk"] == "yellow"
 
     s2 = {stores[c["store"]]["name"]: c for c in daily_steps[1]["cells"]}
     assert s2["APP.PARMS.LIB(CFG01)"]["disp"] == "SHR"
@@ -1159,15 +1161,20 @@ process.stdout.write(JSON.stringify({ jobHtml, dsHtml, count: count.textContent 
     assert "P.LIB(CARD)" in out["jobHtml"]
     assert "PDS member" in out["jobHtml"]
     assert "VSAM" in out["jobHtml"]
-    assert "zl-crud-risk-red" in out["jobHtml"]
+    assert "zl-crud-risk-yellow" in out["jobHtml"]
     assert ">SHR<" in out["jobHtml"]
     # Dataset-focused: fused colspan="2" for JOB, Dataset / Store + Type columns
-    assert 'colspan="2"' in out["dsHtml"]
+    assert 'colspan="' in out["dsHtml"]
+    # PROC and DD columns between the job and the stores; every header resizes
+    assert ">PROC<" in out["jobHtml"]
+    assert ">DD<" in out["jobHtml"]
+    assert 'data-grip="dd"' in out["jobHtml"]
+    assert 'data-grip="ds"' in out["dsHtml"]
     assert "Dataset / Store" in out["dsHtml"]
     assert ">Type<" in out["dsHtml"]
     assert "P.LIB(CARD)" in out["dsHtml"]
     assert "PDS member" in out["dsHtml"]
-    assert "zl-crud-risk-red" in out["dsHtml"]
+    assert "zl-crud-risk-yellow" in out["dsHtml"]
 
 
 def test_launcher_step_includes_program_db2_tables_and_type_priorities() -> None:
@@ -1534,3 +1541,133 @@ def test_an_old_graph_does_not_give_each_step_the_job_s_letters() -> None:
     assert "zl-crud-C" not in html
     assert "zl-crud-D" not in html
     assert "CRUD of the whole job" in html
+
+
+def test_shr_writes_on_vsam_and_library_members_are_warnings_not_dangers() -> None:
+    from lucille.workspace.floorplan.crud import assess_disp_crud_risk
+
+    level, reasons = assess_disp_crud_risk("SHR", "SHR", "KEEP", "KEEP", "U", "VSAM")
+    assert level == "yellow"
+    assert "SHAREOPTIONS" in reasons[0]
+    level, _ = assess_disp_crud_risk("SHR", "SHR", "KEEP", "KEEP", "C", "PDS member")
+    assert level == "yellow"
+    level, _ = assess_disp_crud_risk("SHR", "SHR", "KEEP", "KEEP", "U", "Sequential/PS")
+    assert level == "red"
+
+
+def test_a_precompile_step_creates_its_dbrm_member() -> None:
+    files = [_file(1, "j/COMP.jcl", "job")]
+    links = [
+        _link(1, "executes", "DSNHPC", "program", {"step": "PC"}, resolution="system"),
+        _link(
+            1,
+            "depends_on_dataset",
+            "APP.DBRMLIB(PROG1)",
+            "dataset",
+            {
+                "step": "PC",
+                "ddname": "DBRMLIB",
+                "disp": "SHR",
+                "written_by": "DSNHPC",
+            },
+        ),
+    ]
+    crud = build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    [st] = crud["steps"]
+    cell = _step_cells(crud, st)["APP.DBRMLIB(PROG1)"]
+    assert cell["letters"] == "C"
+    assert cell["risk"] == "yellow"
+
+
+def _gdg_scan() -> ScanData:
+    files = [_file(1, "j/WRITE.jcl", "job"), _file(2, "j/READ.jcl", "job")]
+    links = [
+        _link(1, "executes", "SORT", "program", {"step": "S1"}, resolution="system"),
+        _link(
+            1,
+            "creates_dataset",
+            "P.HIST(+1)",
+            "dataset",
+            {"step": "S1", "ddname": "SORTOUT", "disp": "(NEW,CATLG,DELETE)"},
+        ),
+        _link(2, "executes", "SORT", "program", {"step": "S1"}, resolution="system"),
+        _link(
+            2,
+            "depends_on_dataset",
+            "P.HIST(0)",
+            "dataset",
+            {"step": "S1", "ddname": "SORTIN", "disp": "SHR"},
+        ),
+    ]
+    return ScanData("/r", "t", files, links)
+
+
+def test_gdg_generations_keep_their_names_and_stay_one_dataset_for_impact() -> None:
+    graph: dict[str, Any] = {
+        "files": [
+            {"p": "j/WRITE.jcl", "name": "WRITE", "kind": "job"},
+            {"p": "j/READ.jcl", "name": "READ", "kind": "job"},
+        ],
+        "links": [],
+        "nodes": [],
+    }
+    graph["crud"] = crud = build_crud(graph, _gdg_scan())
+    by_name = {s["name"]: s for s in crud["stores"]}
+    assert set(by_name) == {"P.HIST(+1)", "P.HIST(0)"}
+    assert by_name["P.HIST(+1)"]["gdg_base"] == "P.HIST"
+    assert by_name["P.HIST(+1)"]["generation"] == "+1"
+    # the job writing the next generation feeds the one reading the current
+    impact = _names(impact_of(graph, "WRITE"))
+    assert impact["read_next"] == ["READ"]
+    # asked by its base, the GDG answers for every generation
+    found = crud_of(graph, "P.HIST")
+    assert found["store"]["generations"] == ["P.HIST(+1)", "P.HIST(0)"]
+    assert {(m["name"], m["store"]) for m in found["members"]} == {
+        ("WRITE", "P.HIST(+1)"),
+        ("READ", "P.HIST(0)"),
+    }
+
+
+def test_each_dd_of_a_step_cell_keeps_its_own_disp_letters_and_risk() -> None:
+    files = [_file(1, "j/J.jcl", "job"), _file(2, "c/RW.cbl", "program")]
+    crud = build_crud(
+        {"links": [], "nodes": []}, ScanData("/r", "t", files, _two_dd_scan())
+    )
+    [st] = crud["steps"]
+    dds = {d["dd"]: d for d in _step_cells(crud, st)["P.X"]["dds"]}
+    assert (dds["IN"]["disp"], dds["IN"]["letters"], dds["IN"]["risk"]) == (
+        "SHR",
+        "R",
+        "",
+    )
+    assert (dds["OUT"]["disp"], dds["OUT"]["letters"]) == ("OLD", "C")
+
+
+def test_the_matrix_shows_a_row_per_dd_and_procs_inside_their_jobs() -> None:
+    files = [
+        _file(1, "j/J.jcl", "job"),
+        _file(2, "c/RW.cbl", "program"),
+        _file(3, "p/MYPROC.prc", "proc"),
+    ]
+    links = [
+        *_two_dd_scan(),
+        _link(
+            3,
+            "depends_on_dataset",
+            "P.PROCDS",
+            "dataset",
+            {"step": "PS1", "ddname": "IN", "disp": "SHR"},
+        ),
+        _link(3, "executes", "IEBGENER", "program", {"step": "PS1"}),
+    ]
+    graph: dict[str, Any] = {"files": [], "links": [], "nodes": [], "routes": []}
+    graph["crud"] = build_crud(graph, ScanData("/r", "t", files, links))
+    html = _render_crud_ui(graph)
+    if html is None:
+        return
+    # one row for IN, one for OUT; the step's PROC, Step and Program cells
+    # span both
+    assert ">IN<" in html and ">OUT<" in html
+    assert 'zl-crud-pin-step" scope="row" rowspan="2"' in html
+    # a PROC's own rows only when asked
+    assert "MYPROC" not in html
