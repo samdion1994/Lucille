@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from lucille.core.interrupt import Stopped
 from lucille.core.paths import windows_system_program
 
 #: Seconds `kill_tree` gives `taskkill /T` before killing the process alone.
@@ -283,24 +284,33 @@ def _run_capped(
                         proc.returncode, stdout.result(), bytes(stderr), stdout.dropped
                     )
             except subprocess.TimeoutExpired:
-                kill_tree(proc)
-                proc.wait()
-                for reader in readers:
-                    reader.join(timeout=5)
-                if any(reader.is_alive() for reader in readers):
-                    # The child survived kill_tree (on Windows taskkill /T
-                    # cannot reach it once the binary is gone). Closing a
-                    # pipe a reader is blocked on would wait for that child,
-                    # so leave both to the daemon readers.
-                    proc.stdout = proc.stderr = None
+                _abandon(proc, readers)
                 expired = subprocess.TimeoutExpired(
                     cmd, timeout, output=stdout.result(), stderr=bytes(stderr)
                 )
                 expired.not_kept = stdout.dropped  # type: ignore[attr-defined]
                 raise expired from None
+            except (KeyboardInterrupt, SystemExit):
+                # as in `_run`: the binary's own session never sees Ctrl+C
+                _abandon(proc, readers)
+                raise
         finally:
             _ACTIVE.discard(proc)
         return proc.returncode, stdout.result(), bytes(stderr), stdout.dropped
+
+
+def _abandon(proc: subprocess.Popen[Any], readers: list[threading.Thread]) -> None:
+    """Kill *proc*'s tree and give its readers a few seconds to drain. A
+    reader still blocked means a child survived kill_tree (on Windows
+    taskkill /T cannot reach it once the binary is gone): closing the pipe
+    it reads would wait for that child, so both pipes are left to the daemon
+    readers and the `Popen` context exit does not close them."""
+    kill_tree(proc)
+    proc.wait()
+    for reader in readers:
+        reader.join(timeout=5)
+    if any(reader.is_alive() for reader in readers):
+        proc.stdout = proc.stderr = None
 
 
 def _not_kept_note(dropped: int) -> str:
@@ -349,6 +359,11 @@ def _run(
             raise subprocess.TimeoutExpired(
                 cmd, timeout, output=stdout, stderr=stderr
             ) from None
+        except (KeyboardInterrupt, SystemExit):
+            # Ctrl+C reaches only lu's own process group: the child runs in
+            # its own session, so it would keep running after lu is gone.
+            kill_tree(proc)
+            raise
         finally:
             _ACTIVE.discard(proc)
         return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
@@ -379,7 +394,7 @@ def install_termination_handler() -> None:
 
     def terminate(signum: int, _frame: object) -> None:
         kill_active_children()
-        raise SystemExit(128 + signum)
+        raise Stopped(signum)
 
     for signum in (signal.SIGTERM, signal.SIGHUP):
         try:

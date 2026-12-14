@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from lucille.core import atomic_write
 from lucille.core.output import render
 from lucille.mock.report.results import BehaviourEvent, TestResult, TestSuiteResult
 from lucille.mock.splicer.behaviour import V2_EVENT_PREFIXES, V3_EVENT_PREFIXES
@@ -94,11 +95,7 @@ def build_baseline(
 
 def write_baseline(path: Path, document: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        render(document),
-        encoding="utf-8",
-        newline="\n",
-    )
+    atomic_write.write_text(path, render(document), newline="\n")
 
 
 def load_baseline(path: Path) -> dict[str, Any]:

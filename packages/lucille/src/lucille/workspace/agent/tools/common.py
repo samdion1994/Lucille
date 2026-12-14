@@ -186,10 +186,9 @@ def _crud(parsed: ParsedProgram, unit: CobolProgram) -> Any:
 
 def _file_facts(parsed: ParsedProgram, unit: CobolProgram) -> dict[str, Any]:
     """Every FD/SD's facts (organization, keys, records), by upper-cased name."""
-    from lucille.cobol.api import ProgramLayoutIndex
 
     def build() -> dict[str, Any]:
-        index = ProgramLayoutIndex.build(unit)
+        index = parsed.context(unit).layout
         facts: dict[str, Any] = {}
         for name in index.file_names():
             fact = index.file_facts(name)

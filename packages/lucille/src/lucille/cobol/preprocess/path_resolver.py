@@ -24,7 +24,11 @@ from .._source_text.normalize import (
     CopybookSizeExceededError,
     PathTraversalError,
 )
-from .._suffixes import head_names_program_id, head_starts_program
+from .._suffixes import (
+    PROGRAM_HEAD_BYTES,
+    head_names_program_id,
+    head_starts_program,
+)
 from . import _fs_memo
 from .models import CopybookSearchPath
 
@@ -408,7 +412,7 @@ def _is_program_source(path: str) -> bool:
     in its first lines (a copybook holds data or procedure text)."""
     try:
         with open(path, "rb") as handle:
-            head = handle.read(4096)
+            head = handle.read(PROGRAM_HEAD_BYTES)
     except OSError:
         return False
     return head_starts_program(head)
@@ -572,6 +576,8 @@ def find_copybook_file(
     search_config: CopybookSearchPath,
     library_qualifier: str | None = None,
     exclude: Collection[str] = (),
+    *,
+    diagnose: bool = True,
 ) -> str:
     """
     Locate a copybook file in the configured search paths.
@@ -586,6 +592,9 @@ def find_copybook_file(
         library_qualifier: Optional library name for subdirectory search
         exclude: Files never taken as the member (see
             :meth:`PathResolver.resolve`); the search goes on past them
+        diagnose: False for a probe whose miss the caller handles: the
+            error then carries no fuzzy suggestions (their cost grows with
+            the size of the copybook folders)
 
     Returns:
         Absolute path to the found copybook file
@@ -678,14 +687,38 @@ def find_copybook_file(
     if folded_hit is not None:
         return folded_hit
 
-    # Copybook not found - get suggestions
+    raise _not_found(member_name, search_config, diagnose=diagnose)
+
+
+def _not_found(
+    member_name: str, search_config: CopybookSearchPath, *, diagnose: bool
+) -> CopybookNotFoundError:
+    """The miss error, with fuzzy suggestions only when *diagnose*."""
+    if not diagnose:
+        return CopybookNotFoundError(member_name, search_config.directories)
     suggestions = suggest_similar_copybooks(member_name, search_config)
-    raise CopybookNotFoundError(
+    return CopybookNotFoundError(
         member_name,
-        search_dirs,
+        search_config.directories,
         suggestions,
         case_variant_exists=_case_variant_exists(member_name, search_config),
     )
+
+
+#: Where lucille's own stand-in copybooks live (cobol's and mock's): ranked
+#: after every real copybook folder in nearest-first order.
+_BUNDLED_COPYBOOK_ROOT = os.path.normcase(
+    os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ""
+    )
+)
+
+
+def _is_bundled(path: str) -> bool:
+    """Whether *path* (a file or folder) is inside the installed lucille
+    package, where its stand-in copybooks live."""
+    full = os.path.normcase(os.path.join(os.path.abspath(path), ""))
+    return full.startswith(_BUNDLED_COPYBOOK_ROOT)
 
 
 def _dir_parts(directory: str) -> tuple[str, ...]:
@@ -815,6 +848,11 @@ class PathResolver:
         origin = exclude[0]
         if not isinstance(origin, str) or origin.startswith("<"):
             return (0, 0)
+        if _is_bundled(hit):
+            # A stand-in shipped inside lucille (DFHAID, CMQV, ...) is a
+            # fallback: behind every real member, however near the install
+            # (a `.venv` inside the checkout) sits to the program.
+            return (1, 0)
         origin_parts = _dir_parts(os.path.dirname(os.path.abspath(origin)))
         hit_parts = _dir_parts(os.path.dirname(hit))
         depth = 0
@@ -1006,6 +1044,11 @@ class PathResolver:
                     )
                     if best is None or ranked < best:
                         best = ranked
+            if best is not None and _is_bundled(best[-1]):
+                # A stand-in hit by exact name: a real member that only a
+                # case variant matches (`cmqmdv.cpy` on a case-sensitive
+                # disk) still wins over it.
+                return self._search_filesystem(member_name, library_qualifier, exclude)
             if best is not None:
                 result = best[-1]
                 self._validate_indexed_result(result)
@@ -1018,9 +1061,30 @@ class PathResolver:
 
         # Tier 3: Full filesystem search (handles library qualifiers and edge
         # cases), in the nearest-first order too when that is asked for
-        return find_copybook_file(
-            member_name, self._ordered_config(exclude), library_qualifier, exclude
-        )
+        return self._search_filesystem(member_name, library_qualifier, exclude)
+
+    def _search_filesystem(
+        self,
+        member_name: str,
+        library_qualifier: str | None,
+        exclude: Collection[str],
+    ) -> str:
+        """Tier 3 over the real folders first, case variants included, and
+        lucille's bundled stand-ins only when no real folder has the member."""
+        config = self._ordered_config(exclude)
+        real = [d for d in config.directories if not _is_bundled(d)]
+        if real and len(real) != len(config.directories):
+            try:
+                return find_copybook_file(
+                    member_name,
+                    replace(config, directories=real),
+                    library_qualifier,
+                    exclude,
+                    diagnose=False,
+                )
+            except CopybookNotFoundError:
+                pass
+        return find_copybook_file(member_name, config, library_qualifier, exclude)
 
     def _ordered_config(self, exclude: Collection[str]) -> CopybookSearchPath:
         """The search configuration with its directories nearest the program

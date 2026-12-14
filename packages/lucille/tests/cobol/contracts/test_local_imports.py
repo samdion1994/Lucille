@@ -62,6 +62,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("preprocess/copy_statement_parser.py", "_cobol_reserved_words"): (
         "the lexer imports the preprocess package"
     ),
+    ("_facts_cache.py", "_connect_db"): (
+        "psycopg is the optional lucille[postgres] extra: imported only when "
+        "a PostgreSQL cache is opened"
+    ),
 }
 
 

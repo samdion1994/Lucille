@@ -862,8 +862,11 @@ def _warm_scan_worker(options: ScanOptions) -> None:
     """A per-file-timeout worker's warm-up: parse a tiny program and run
     the requested analyzers on it, so their lazy imports and first-use
     set-up are not charged to the first real file's deadline."""
+    from ._facts_cache import reuse_connections_for_process
     from .batch import _WARMUP_PROGRAM
 
+    # the worker reads and writes the cache for every file it is handed
+    reuse_connections_for_process()
     result = _parse(_WARMUP_PROGRAM, "<warm-up>", options)
     if result.ast is None:
         return
@@ -952,6 +955,52 @@ def scan_files(
     else:
         files = [held[p] for p in path_list]
     return ScanReport(options=opts, files=files)
+
+
+# The key ``UnitScan.to_dict`` writes only when an analyzer failed.
+_FAILED_KEY = '"failed_analyzers"'
+
+
+def store_reports(
+    paths: Iterable[str | Path],
+    options: ScanOptions,
+    workers: int | None = None,
+) -> tuple[int, ScanReport]:
+    """Store in :attr:`ScanOptions.cache_dir` the report of every file of
+    *paths* that has no current one there, as :func:`scan_files` would,
+    without reading the current ones back (their stamps are checked, and
+    that the stored value still decompresses): what ``lu scan`` runs to fill
+    its database. Returns how many files the cache already held complete and
+    the scans of the others, failures included (a file error is never
+    stored; a stored scan where an analyzer failed comes back here)."""
+    from ._facts_cache import FactsCache
+    from ._file_limits import run_with_timeouts, validate_limits
+
+    if not options.cache_dir:
+        raise ValueError("store_reports needs ScanOptions.cache_dir")
+    validate_limits(options.timeout_seconds, options.max_file_bytes)
+    cache = FactsCache(options.cache_dir, "scan", options.cache_settings())
+    unique = list(dict.fromkeys(str(p) for p in paths))
+    # An entry where an analyzer failed is not counted as held: it is read
+    # back below, so the reports it has and its failures are both seen.
+    todo = [p for p in unique if not cache.holds(p, without=_FAILED_KEY)]
+    held = len(unique) - len(todo)
+    if not todo:
+        return held, ScanReport(options=options)
+    resolved_workers = workers if workers is not None else (os.cpu_count() or 1)
+    if options.timeout_seconds is None and resolved_workers == 1:
+        fresh = [scan_one(path, options) for path in todo]
+    else:
+        fresh = run_with_timeouts(
+            scan_one,
+            [(p, options) for p in todo],
+            timeout_seconds=options.timeout_seconds,
+            workers=resolved_workers,
+            failure=_scan_limit_failure(todo),
+            warmup=_warm_scan_worker,
+            warmup_args=(options,),
+        )
+    return held, ScanReport(options=options, files=fresh)
 
 
 # ---------------------------------------------------------------------------

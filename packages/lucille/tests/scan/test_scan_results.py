@@ -168,7 +168,7 @@ def test_the_call_graph_command_runs_after_the_facts_are_stored(
             return 0
 
     monkeypatch.setattr(results.subprocess, "Popen", Process)
-    monkeypatch.setattr(results, "write_tables", lambda db, root: {})
+    monkeypatch.setattr(results, "write_tables", lambda db, root, **_: {})
     assert results.fill(tmp_path, tmp_path / "x.db") == {"error": None}
     assert events.index("end change-scope") < events.index("start copybook-impact")
     assert events.index("start reach") < events.index("start change-scope")
@@ -192,7 +192,7 @@ def test_a_command_that_cannot_start_is_told_and_the_rest_run(
             return 0
 
     monkeypatch.setattr(results.subprocess, "Popen", Process)
-    monkeypatch.setattr(results, "write_tables", lambda db, root: {})
+    monkeypatch.setattr(results, "write_tables", lambda db, root, **_: {})
     told = results.fill(tmp_path, tmp_path / "x.db")
     assert told["error"] == "cobol analyze change-scope: no such interpreter"
     assert started == ["reach", "copybook-impact"]

@@ -935,33 +935,36 @@ def _keeps_results(database: str) -> bool:
     """Whether the scan database at *database* has the ``file_results``
     table (one from before it is left as it is)."""
     import sqlite3
-    from pathlib import Path
+
+    from lucille.cobol._facts_cache import _connect_db
+    from lucille.core.db import DatabaseError, has_table
 
     try:
-        con = sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True)
+        con = _connect_db(database, readonly=True)
         try:
-            row = con.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table'"
-                " AND name = 'file_results'"
-            ).fetchone()
+            return has_table(con, "file_results")
         finally:
             con.close()
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error, DatabaseError):
         return False
-    return row is not None
 
 
 def _cache_dir(args: argparse.Namespace) -> str | None:
     """Where the command keeps per-file results: ``--cache-dir``, else the
-    scan database of the current folder, else the per-user cache; None with
-    ``--no-disk-cache``."""
+    scan database of the current folder (or configured PostgreSQL URL), else
+    the per-user cache; None with ``--no-disk-cache``."""
     if getattr(args, "no_disk_cache", False):
         return None
     chosen = getattr(args, "cache_dir", None)
     if chosen:
         return str(chosen)
     from lucille.core import state, workdir
+    from lucille.core.db import configured_db, is_postgres_url
 
+    configured = configured_db(".")
+    if configured is not None and is_postgres_url(configured):
+        if _keeps_results(configured):
+            return configured
     database = str(workdir.default_db("."))
     if os.path.isfile(database) and _keeps_results(database):
         return os.path.abspath(database)

@@ -196,7 +196,7 @@ class ScanSummary:
     """What a scan found, for the closing report."""
 
     repo_root: Path
-    db_path: Path
+    db_path: Path | str
     seconds: float
     files: list[ScannedFile]
     mode: str = "rebuild"
@@ -212,6 +212,10 @@ class ScanSummary:
     #: What ``lucille.scan.results.fill`` stored: the rows per table and
     #: ``error``; empty when the scan was not asked to store results.
     results: dict[str, Any] = field(default_factory=dict)
+    #: The dataflow relation rows stored (``lucille.scan.relations``).
+    data_relations: int = 0
+    #: Why no data relations could be stored (None when they were).
+    relations_error: str | None = None
 
     @property
     def files_by_kind(self) -> Counter[str]:

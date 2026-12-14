@@ -894,11 +894,17 @@ class CommandTools(MaintenanceTools):
         brought up to date when it is not). What the command warns on
         stderr (a database it could not bring up to date, an old schema)
         becomes an ``incomplete-analysis`` caveat in *response*."""
+        from lucille.core.db import is_postgres_url
+
         if db is not None:
             argv = [*argv, "--db", db]
         argv = [*argv, "--format", "json"]
         self._check_args(argv)
-        if db is not None and not (self.workspace.root / db).is_file():
+        if (
+            db is not None
+            and not is_postgres_url(db)
+            and not (self.workspace.root / db).is_file()
+        ):
             # The CLI would create and scan it: not for a read-only tool.
             raise ToolError(
                 f"no scan database at {db!r}: run_write_command "
@@ -930,7 +936,11 @@ class CommandTools(MaintenanceTools):
         bringing it up to date from that folder, which this server must not
         read. Empty when the database is missing or was scanned from here."""
         from lucille.core import workdir
+        from lucille.core.db import configured_db, is_postgres_url
 
+        configured = configured_db(self.workspace.root)
+        if configured is not None and is_postgres_url(configured):
+            return self._foreign_postgres_db(configured, response)
         # an older version's database at the root is named where it is:
         # this lookup moves nothing
         path = workdir.default_db(self.workspace.root, migrate=False)
@@ -974,6 +984,44 @@ class CommandTools(MaintenanceTools):
             "run_write_command ['scan', '.'] rescans this root",
         )
         return ["--db", name]
+
+    def _foreign_postgres_db(self, url: str, response: Response) -> list[str]:
+        """``--db URL`` when the configured PostgreSQL database records a
+        last scan from outside the root (so it is read as it is, never
+        refreshed from there); empty when it was scanned from here."""
+        from lucille.core.db import DB_ERRORS, redact_db_url
+        from lucille.scan.api import connect_database
+
+        shown = redact_db_url(url)
+        try:
+            con = connect_database(url, readonly=True)
+            try:
+                row = con.execute(
+                    "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+            finally:
+                con.close()
+        except DB_ERRORS as exc:
+            response.caveat(
+                "incomplete-analysis",
+                f"{shown} could not be read ({exc}); it is read as it is",
+            )
+            return ["--db", url]
+        if row is None or not row[0]:
+            return []
+        try:
+            scanned = Path(row[0]).resolve()
+        except (OSError, RuntimeError):
+            scanned = Path(row[0])
+        if scanned.is_relative_to(self.workspace.root):
+            return []
+        response.caveat(
+            "incomplete-analysis",
+            f"{shown} was scanned from {row[0]}, outside this root, so it "
+            "is read as it is, not brought up to date",
+            "run_write_command ['scan', '.'] rescans this root",
+        )
+        return ["--db", url]
 
     def entry_points(
         self,

@@ -14,6 +14,11 @@ Two-tier split under `tests/mock/`:
 | Unit | `tests/mock/unit/` | DSL parser/generator, splicer, orchestrator, naming, refusal rules, SQLCA, sandbox, source maps, reporting -- all in-process, no compiler | No |
 | Integration | `tests/mock/integration/` | Full pipeline: parse -> splice -> compile with real GnuCOBOL (in Docker) -> run -> assert exit code | Yes (skipped otherwise) |
 
+`tests/mock/unit/test_proc_interrupted.py` (no compiler, POSIX): SIGINT
+and SIGTERM to a process running `_run` or `_run_capped` kill the child it
+started in its own session, and the process exits 128 + the signal (the process puts Python's Ctrl+C
+handler back first: under pytest-xdist it inherits an ignored SIGINT). A child that is a zombie, or already reaped when its `/proc/<pid>/stat` is read, counts as gone (`_alive`).
+
 `tests/mock/unit/test_app_reach.py` (no compiler): which jobs a change
 reaches (a program, a copybook, a job, a change no job names, a change
 to the run itself, whole-word names, PROGRAM-ID as a name, every writer
@@ -856,3 +861,11 @@ CodeRabbit round 3 on PR 154 (2026-12-13): `tests/mock/integration/test_link_com
 CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also links into a 40,000-byte reference-modified COMMAREA.
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers AVG across two schemas and DL/I siblings tied in EBCDIC order.
+
+2026-12-14 (CardDemo exercise): added unit regressions in `test_call_frame.py` and `test_mock_audit_fixes.py` (`mark_recursive` rewriting `IS INITIAL` to `IS RECURSIVE` and `comment_out_redundant_periods`), `test_assertion_labels.py` (inline trailing `*> INTENT:` / `*> CHARACTERIZATION:` labels and precedence), `test_branch_coverage.py` (`UT-ORIGINAL-ENTRY` hit attribution), `test_system_copybooks.py` (six IBM MQ stand-in copybooks), and `test_generator_at_end_lifting.py` (`FILE STATUS`-only `READ` EOF placeholder).
+
+2026-12-14 (PR 162 review): `tests/mock/unit/test_pr162_review.py` covers INITIAL inside a program name (hyphenated or quoted), a `*>` in a literal before a period, a random keyed READ's placeholder, recording before an inline-labelled assertion, and the MQ stand-ins' named groups.
+
+2026-12-14 (PR 162 review, round 2): `test_pr162_review.py` also covers a REPLACE/COPY directive before a standalone period. Round 3: a quoted PROGRAM-ID name holding `*>` (`"A*>B" IS INITIAL`).
+
+2026-12-14 (CodeRabbit): `test_pr162_review.py` covers a standalone period kept while a REPLACE rule is in effect, and removed again after `REPLACE OFF`.

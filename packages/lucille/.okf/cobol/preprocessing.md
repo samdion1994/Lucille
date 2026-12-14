@@ -806,12 +806,26 @@ exponentially on unterminated REPLACING).
   call-check) and every CLI subcommand that parses through `_do_parse`
   (unless `--strict-copybooks`); all but the MCP workspace also append the
   IBM stand-ins below.
-* **IBM-supplied CICS copybooks** (`preprocess/_system_copybooks.py`):
-  `system_copybooks/` ships `DFHAID.cpy` and `DFHBMSCA.cpy` (IBM's field
-  names and PICTUREs, EBCDIC VALUEs as hex literals; package data in
-  `pyproject.toml` and `MANIFEST.in`). `with_system_copybooks(paths)`
-  appends that folder last (a real copy on the path wins), and leaves an
-  empty path empty. Only `lint` uses it so far.
+* **IBM-supplied CICS and MQ copybooks** (`preprocess/_system_copybooks.py`):
+  `system_copybooks/` ships `DFHAID.cpy` and `DFHBMSCA.cpy` (CICS) plus
+  `CMQV.cpy`, `CMQODV.cpy`, `CMQMDV.cpy`, `CMQGMOV.cpy`, `CMQPMOV.cpy`, and
+  `CMQTML.cpy` (IBM MQ stand-ins: field names, PICTUREs, and standard
+  constants/structures; EBCDIC VALUEs as hex literals for CICS).
+  `with_system_copybooks(paths)` appends that folder last (a real copy on
+  the path wins), and leaves an empty path empty. Under
+  `LUCILLE_COPYBOOK_ORDER=nearest`, `PathResolver._nearness` ranks any hit
+  inside the installed `lucille` package (`_BUNDLED_COPYBOOK_ROOT`) after
+  every real folder, so a `.venv` inside the checkout does not make the
+  stand-in nearer than the repository's own member (PR 162 review). An
+  exact-name index hit on a stand-in goes to `_search_filesystem`, which
+  searches the real folders first (case variants included) and the bundled
+  ones only when no real folder has the member, so a real `cmqmdv.cpy` on a
+  case-sensitive disk beats the bundled `CMQMDV.cpy`. That real-folder probe calls
+  `find_copybook_file(..., diagnose=False)`, so a miss there costs no fuzzy
+  suggestions; they are computed only when the full search fails too. The MQ
+  structure members declare IBM's named group (`10 MQGMO.`, `10 MQMD.`,
+  `10 MQOD.`, `10 MQPMO.`, `10 MQTM.`) over level-15 fields, so
+  `INITIALIZE MQGMO IN WS-GMO` resolves.
 
 ### REPLACING
 
@@ -1439,4 +1453,4 @@ CodeRabbit on PR 142 (2026-12-09): `option_card_defines` reads only the option c
 
 CodeRabbit on PR 154 (2026-12-13): `path_resolver.sniff_member` returns None for anything but a regular file (a FIFO would block), skips comment lines before looking for PROGRAM-ID, and finds copybook data entries in free format too (`_DATA_ENTRY_RE`).
 
-PR 156 (2026-12-13): the program-source classifier's test (a PROGRAM-ID in code, not in a comment record, after `*>` or in a literal) is `_suffixes.head_names_program_id(head)`, and `_is_program_source`'s (an IDENTIFICATION DIVISION header in the first 4 KiB) is `_suffixes.head_starts_program(head)`; `is_program_source` and the facts cache's folder stamps (`_facts_cache._role`) both call it, so a folder stamp changes exactly when the resolver would start or stop skipping a `.cbl` member. PR 161: `head_starts_program` checks each record from `split_source_lines` (LF, CRLF or CR-only), as the text-mode read before it did; a regex over the raw bytes missed a header after a CR-only comment line.
+PR 156 (2026-12-13): the program-source classifier's test (a PROGRAM-ID in code, not in a comment record, after `*>` or in a literal) is `_suffixes.head_names_program_id(head)`, and `_is_program_source`'s (an IDENTIFICATION DIVISION header in the first 4 KiB) is `_suffixes.head_starts_program(head)`; `is_program_source` and the facts cache's folder stamps (`_facts_cache._role`) both call it, so a folder stamp changes exactly when the resolver would start or stop skipping a `.cbl` member. PR 161: `head_starts_program` checks each record from `split_source_lines` (LF, CRLF or CR-only), as the text-mode read before it did; a regex over the raw bytes missed a header after a CR-only comment line. 2026-12-14: the window is `PROGRAM_HEAD_CHARS` (4,096) characters once line ends are one `\n` each, as the text-mode read counted, and `_is_program_source` reads `PROGRAM_HEAD_BYTES` (8 KiB), so a CRLF member's header 4,230 bytes in is still found.

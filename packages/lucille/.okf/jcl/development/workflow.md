@@ -123,7 +123,7 @@ Line counts as of 2026-10-29 (`wc -l`).
 | `checks.py` | 444 | Multi-file lint / validate (`lint_paths`, `validate_paths`, renderers) and the `lu jcl lint` console script |
 | `lint/` (6 files) | 896 | `LintRule`, built-in rules, runner, SARIF, TOML config, `//* jcl-lint:` suppressions |
 | `plugins/` (1 file) | 90 | `ParserConfig`, `ValidationLevel`, `SUPPORTED_DIALECTS` |
-| `program_profiles/` (27 files) | 2654 | Known-program profiles (SORT, ICETOOL, IDCAMS, IEBGENER, DFSRRC00, …) and registry |
+| `program_profiles/` (27 files) | 2654 | Known-program profiles (SORT, ICETOOL, IDCAMS, IEBGENER, DFSRRC00, …) and registry (tests: `tests/jcl/unit/test_program_profiles_catalogue.py`, the DB2 precompiler's outputs included) |
 
 # Common Task → File Map
 
@@ -235,3 +235,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `tests/jcl/test_bug_hunt_1212.py` che
 - 2026-12-13 (PR 155, fifth review): tests/jcl/test_bug_hunt_1212.py: escaped and unclosed descriptor words.
 
 - 2026-12-13 (PR 155, follow-up): tests/jcl/test_bug_hunt_1212.py: side-by-side lifetimes with a bare DISP=NEW.
+
+- 2026-12-14 (CodeRabbit on PR 165): tests/jcl/unit/test_public_api.py pins `utility_output_sources`.

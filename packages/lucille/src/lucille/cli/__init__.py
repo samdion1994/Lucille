@@ -15,7 +15,7 @@ import sys
 from collections.abc import Sequence
 
 from lucille import __version__
-from lucille.core import closed_stdout
+from lucille.core import closed_stdout, interrupt
 
 #: Each language command and its one-line description, in help order.
 GROUPS: dict[str, str] = {
@@ -330,5 +330,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run() -> None:
-    """Console-script wrapper: exit with :func:`main`'s code."""
-    sys.exit(closed_stdout.guard(main))
+    """Console-script wrapper: exit with :func:`main`'s code (130 after
+    Ctrl+C, 128 + the signal after SIGTERM or SIGHUP: ``lucille.core.interrupt``)."""
+    sys.exit(interrupt.guard(lambda: closed_stdout.guard(main)))

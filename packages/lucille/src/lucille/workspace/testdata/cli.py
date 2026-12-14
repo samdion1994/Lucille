@@ -29,7 +29,6 @@ import argparse
 import hashlib
 import json
 import re
-import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -506,7 +505,7 @@ def _text(rep: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
+def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int:
     out = Path(args.out)
     if args.out == DEFAULT_OUT:
         workdir.note_old_output(
@@ -571,8 +570,10 @@ def main(argv: Sequence[str], prog: str = "lu testdata") -> int:
         print(f"{prog}: {con}", file=sys.stderr)
         return 2
     try:
-        return _run(con, args, prog)
-    except sqlite3.Error as exc:
+        # one snapshot: on PostgreSQL each SELECT would see the latest scan
+        with scan_api.read_snapshot(con):
+            return _run(con, args, prog)
+    except scan_api.DB_ERRORS as exc:
         print(f"{prog}: cannot read the database: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:

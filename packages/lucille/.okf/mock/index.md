@@ -69,7 +69,7 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 
 ## Entry Point
 
-* [CLI](cli.md) — the subcommands (`setup` / `init` / `generate` / `fixtures` / `run` / `debug` / `lint` / `mutate` / `collect` / `explain` / `dashboard` / `doctor` / `export` / `analyze` / `skills` / `report` / `journal` / `clean` / `runner` / `job` / `app` / `carve`), how argument resolution and the project config file work, and how each subcommand orchestrates the modules above. Also the home of the `debug` DAP adapter (`src/lucille/mock/debug/`), `mutate` (`src/lucille/mock/mutation/`), and `export` (`engine/mainframe_export.py`) write-ups. `_state.binaries_cache_dir()` locates the compiled GnuCOBOL binary cache (`<state>/cache/binaries`).
+* [CLI](cli.md) — the subcommands (`setup` / `init` / `generate` / `fixtures` / `run` / `debug` / `lint` / `mutate` / `collect` / `explain` / `dashboard` / `doctor` / `export` / `analyze` / `skills` / `report` / `journal` / `clean` / `runner` / `job` / `app` / `carve`), how argument resolution and the project config file work, and how each subcommand orchestrates the modules above. Also the home of the `debug` DAP adapter (`src/lucille/mock/debug/`), `mutate` (`src/lucille/mock/mutation/`), and `export` (`engine/mainframe_export.py`) write-ups. `_state.binaries_cache_dir()` locates the compiled GnuCOBOL binary cache (`<state>/cache/binaries`). `python -m lucille.mock` runs under `lucille.core.interrupt.guard`: Ctrl+C exits 130 with `lu mock: interrupted`, SIGTERM 143.
 * [Dashboard](dashboard.md) — `lu mock dashboard` (loopback static page) and `lu mock setup --check` (terminal-native), plus the read-only `runtime.status` Docker health probe both sit on
 
 ## Integration & Testing
@@ -218,6 +218,8 @@ a sequential file declared `RECORD VARYING` / `RECORD CONTAINS m TO n`
 its FROM data and snapshots go through GnuCOBOL's record headers
 ([splicer](splicer.md)).
 
+2026-12-14 (CardDemo exercise): `src/lucille/mock/copybooks/system/` now also ships regenerated ASCII stand-ins for IBM MQ (`CMQV.cpy`, `CMQODV.cpy`, `CMQMDV.cpy`, `CMQGMOV.cpy`, `CMQPMOV.cpy`, `CMQTML.cpy`), generated from `lucille.cobol`'s `preprocess/system_copybooks/` via `python -m lucille.mock.project.system_copybooks`.
+
 `engine.checks` (`_rebind_address_of`) passes `cics_sets=out.uses_cics_session`
 to `rebindable_sites`, so a pointer an EXEC CICS `SET(...)` fills can be
 re-addressed through ([analysis](analysis.md)).
@@ -229,3 +231,5 @@ CodeRabbit round 3 on PR 142 (2026-12-10): An SD two SORTs share is made real on
 2026-12-10 (bug hunt 1210): `engine/csv_rows.py` checks level-88 condition-name membership via `qualified_member` (matching `pictures.condition_names`, `splicer/driver.py`, and `report/record_rewrite.py`) so a level-88 sharing its leaf name with a non-88 data item resolves by qualification.
 
 2026-12-12 (bug hunt 1212): a USE REAL SQL SEED row the DDL refuses is refused at check time (`REAL_SQL_SEED_REFUSED`) with the row, the table and Db2's SQLCODE, not a traceback.
+
+2026-12-14 (PR 162 review): the MQ stand-ins `CMQGMOV`, `CMQMDV`, `CMQODV` and `CMQPMOV` now declare their named level-10 group over level-15 fields, as IBM's members do; regenerated here.

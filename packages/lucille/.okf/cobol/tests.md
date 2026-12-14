@@ -66,6 +66,7 @@ tests/
   test_readme_examples.py      # every README command / Python API example, run as written (slow)
   test_bug_hunt_1210_analysis.py  # 2026-12-10 COBOL analysis & generator bug-hunt regression tests
   unit/                        # 304 files: individual components (204 directly in unit/)
+    test_scan_speed.py               # the speed changes keep results: lineage from a shared ProgramContext equals a bare one, each fact built once; the facts cache's held, reopened and batched connections (a failed batch commit rolls back); `store_reports` and `--store-only` failures (a scan with a failed lineage analyzer is stored for its other reports but not counted as held, so a re-run fails again), a damaged stored report computed again
     test_parser_fuzz.py              # seeded random procedure divisions: both error-recovery modes return, errors point at a line of the input (or just past its end), a COLLECT_ALL AST serializes to JSON
     test_copybook_data_generator.py  # copybook -> CSV: flattening, categories, value constraints, options, dataset surface, TestFloatValueClauses (#551)
     test_program_layout_index.py     # ProgramLayoutIndex: FD/record resolution, FD-vs-SD tagging, FileFacts, name resolution, qualified level-88 names (resolve/condition_values/gen-fixtures arms, #272), record_named(), multi-program units, from_file errors (see generators.md)
@@ -700,3 +701,13 @@ CodeRabbit round 6 on PR 154 (2026-12-13): `test_check_cli.py` covers a PROGRAM-
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers a quoted comment opener and a phone in an X and a 9 field.
 
 - 2026-12-13 (PR 155 review): tests/cobol/unit/test_bug_hunt_1212.py: a PROCEDURE in a PL/I string, phone stand-ins of two widths.
+
+- 2026-12-14 (issue #158): `tests/cobol/unit/test_facts_cache.py` (`test_postgres_url_facts_cache`) covers `is_database` on PostgreSQL URLs, graceful misses without `psycopg`, and put/get round-trips against `file_results`. `tests/cobol/contracts/test_local_imports.py` allows `_facts_cache.py::_connect_db`'s lazy `psycopg` import (the optional extra).
+
+- 2026-12-14 (PR 162 review): tests/cobol/unit/test_pr162_review.py: the scenario value cache equals one fresh factory per boundary (two CALL sites of one callee), and nearest order keeps bundled stand-ins last.
+
+- 2026-12-14 (PR 162 review, round 2): tests/cobol/unit/test_pr162_review.py: a real case-variant member (`cmqmdv.cpy`) beats an exact-name bundled stand-in.
+
+- 2026-12-14 (PR 162 review, round 3): tests/cobol/unit/test_pr162_review.py: the real-folder probe before a bundled stand-in computes no fuzzy suggestions.
+
+- 2026-12-14 (CodeRabbit): tests/cobol/regression/test_member_division_header_line_ends.py: a CRLF member's header past 4 KiB of bytes but within 4,096 characters is found, and COPY skips that member for a later copybook.

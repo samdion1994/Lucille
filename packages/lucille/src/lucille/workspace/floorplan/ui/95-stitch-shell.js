@@ -29,6 +29,8 @@
     sort: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>',
     map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>',
     code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+    lineage: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 6h4a3 3 0 0 1 3 3v3h2"/><path d="M7.5 18h4a3 3 0 0 0 3-3v-3"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>',
   };
 
   // ---------- Styles: Catppuccin Frappé theme + Stitch Shell ----------
@@ -1643,6 +1645,10 @@ html.zl-side-collapsed .zl-map-arrow {
           <span class="zl-nav-ico">${ICONS.folder_open}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">Resources</span><span class="zl-nav-sub">IMS, DB2, DATA</span></span>
         </button>
+        <button type="button" class="zl-nav-item" data-view="lineage" title="Data Lineage">
+          <span class="zl-nav-ico">${ICONS.lineage}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Data Lineage</span><span class="zl-nav-sub">Dataset &amp; DB flow</span></span>
+        </button>
         <button type="button" class="zl-nav-item" data-view="crud" title="CRUD matrix">
           <span class="zl-nav-ico">${ICONS.domain}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">CRUD matrix</span><span class="zl-nav-sub">Who changes which data</span></span>
@@ -1662,6 +1668,10 @@ html.zl-side-collapsed .zl-map-arrow {
         <button type="button" class="zl-nav-item" data-view="batch" title="Batch">
           <span class="zl-nav-ico">${ICONS.layers}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">Batch</span><span class="zl-nav-sub">JCL flows</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="status" title="Status &amp; Options">
+          <span class="zl-nav-ico">${ICONS.refresh}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Status &amp; Options <span class="zl-status-dot" id="zl-side-status-dot" aria-hidden="true"></span></span><span class="zl-nav-sub">Refresh &amp; auto-watch</span></span>
         </button>
       </nav>
     </div>
@@ -2662,7 +2672,10 @@ html.zl-side-collapsed .zl-map-arrow {
         <div class="zl-page">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px;">
             <button type="button" class="zl-back-btn" id="zl-res-back">← Back to Resources</button>
-            ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-back-btn" id="zl-res-map">Open in map →</button>` : ''}
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button type="button" class="zl-back-btn" id="zl-res-lineage">Data lineage →</button>
+              ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-back-btn" id="zl-res-map">Open in map →</button>` : ''}
+            </div>
           </div>
           <header class="zl-page-hdr">
             <div>
@@ -2679,6 +2692,7 @@ html.zl-side-collapsed .zl-map-arrow {
       `;
 
       document.getElementById('zl-res-back').addEventListener('click', renderResources);
+      document.getElementById('zl-res-lineage')?.addEventListener('click', () => window.ZL_OPEN_LINEAGE?.(lineageName(item), lineageKind(item)));
       document.getElementById('zl-res-map')?.addEventListener('click', () => openInMap(item.id));
       main.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { layoutIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; draw(); }));
       main.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { recIdx = +b.dataset.ridx; viewIdx = 0; draw(); }));
@@ -2691,6 +2705,25 @@ html.zl-side-collapsed .zl-map-arrow {
     }
     draw();
 
+  }
+
+  // The Data Lineage store kind of a Resources item, so two stores with one
+  // name (a dataset and a DB2 table) open the lineage of the one clicked.
+  // Every IMS item is a segment store: an outside ext.ims card (badge
+  // 'IMS DB') comes from a uses_ims_segment link, and lineage keeps no
+  // database-level IMS stores.
+  function lineageKind(item) {
+    if (item.dataset) return 'dataset';
+    if (item.type === 'DB2') return 'db2_table';
+    if (item.type === 'IMS') return 'ims_segment';
+    return 'dataset';
+  }
+
+  // The Data Lineage store name of a Resources item: an IMS segment with
+  // its database (DB1.SEG), so a segment two DBDs define opens the one shown.
+  function lineageName(item) {
+    const db = item.type === 'IMS' ? item.devres?.schema?.database : '';
+    return db ? `${db}.${item.name}` : item.name;
   }
 
   // The resources the Resources view lists (datasets, DB2 tables and IMS
@@ -2838,6 +2871,7 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-col-2 zl-right">
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" data-res-inspect="${i}" title="Inspect fields &amp; usage" aria-label="Inspect fields &amp; usage">${ICONS.search}</button>
+              <button type="button" class="zl-icon-btn" data-res-lineage="${i}" title="View data lineage" aria-label="View data lineage">${ICONS.lineage}</button>
               <button type="button" class="zl-icon-btn" ${hasLayout ? '' : 'disabled'} data-res-data="${i}" title="${hk(flaskTip)}" aria-label="${hk(flaskTip)}">${ICONS.flask}</button>
             </div>
           </div>
@@ -2850,6 +2884,13 @@ html.zl-side-collapsed .zl-map-arrow {
           ev.stopPropagation();
           const it = slice[+btn.dataset.resInspect];
           if (it) renderResourceDetail(it);
+        });
+      });
+      body.querySelectorAll('[data-res-lineage]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const it = slice[+btn.dataset.resLineage];
+          if (it) window.ZL_OPEN_LINEAGE?.(lineageName(it), lineageKind(it));
         });
       });
       body.querySelectorAll('[data-res-data]').forEach((btn) => {
@@ -4329,7 +4370,7 @@ html.zl-side-collapsed .zl-map-arrow {
   }
 
   // ---------- View Switching & URL Hash Sync ----------
-  const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'crud', 'impact', 'transaction', 'screens', 'batch', 'mock', 'map']);
+  const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'lineage', 'crud', 'impact', 'transaction', 'screens', 'batch', 'status', 'mock', 'map']);
   let currentView = 'home';
 
   function parseViewHash() {

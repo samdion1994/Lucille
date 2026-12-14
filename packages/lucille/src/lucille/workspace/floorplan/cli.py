@@ -142,6 +142,8 @@ def _query_verb(verbs: Any) -> None:
             "copies, calls, runs or starts it, the data it changes and who "
             "reads that next); crud ID (the CRUD matrix's row for a member or "
             "column for a store, with lines); "
+            "lineage STORE (upstream predecessors, downstream successors, and "
+            "mediating programs and jobs for a dataset, VSAM, DB2 table or IMS segment); "
             "facts NAME... (what the scan database says about a program, job, "
             "transaction, file, dataset or table: who writes, reads, uses, "
             "calls, copies or runs it and what it does, with member and line). "
@@ -152,7 +154,16 @@ def _query_verb(verbs: Any) -> None:
     query.add_argument("map", help="the map folder (holding graph.json) or graph.json")
     query.add_argument(
         "command",
-        choices=("overview", "find", "show", "path", "impact", "crud", "facts"),
+        choices=(
+            "overview",
+            "find",
+            "show",
+            "path",
+            "impact",
+            "crud",
+            "lineage",
+            "facts",
+        ),
     )
     query.add_argument("args", nargs="*", help="words, an id, or two ids")
     query.add_argument(
@@ -221,6 +232,11 @@ def _serve_verb(verbs: Any) -> None:
         "--copilot", metavar="PATH", help="the GitHub Copilot CLI to run"
     )
     serve.add_argument(
+        "--auto-refresh",
+        action="store_true",
+        help="watch the repository for file changes and rebuild the map automatically",
+    )
+    serve.add_argument(
         "--no-open", action="store_true", help="do not open the map in a browser"
     )
     serve.add_argument(
@@ -229,9 +245,10 @@ def _serve_verb(verbs: Any) -> None:
 
 
 def _scan(
-    repo: Path, db: Path, prog: str, progress: bool, *, results: bool = False
+    repo: Path, db: Path | str, prog: str, progress: bool, *, results: bool = False
 ) -> None:
-    db.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(db, Path):
+        db.parent.mkdir(parents=True, exist_ok=True)
     line = scan_api.ProgressLine(prog=prog) if progress else None
     try:
         scan_api.scan_repository(
@@ -243,15 +260,18 @@ def _scan(
 
 
 def _write(out: Path, graph: dict[str, Any]) -> Path:
+    from lucille.workspace.floorplan.refresh import write_atomic_text
+
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
     if not ignore.exists() and not ignore.is_symlink():
         ignore.write_text(f"{workdir.FLOORPLAN_MARK}\n*\n", "utf-8")
-    (out / "graph.json").write_text(
-        json.dumps(graph, ensure_ascii=False, separators=(",", ":")), "utf-8"
+    write_atomic_text(
+        out / "graph.json",
+        json.dumps(graph, ensure_ascii=False, separators=(",", ":")),
     )
     page = out / "index.html"
-    page.write_text(render_page(graph), "utf-8")
+    write_atomic_text(page, render_page(graph))
     return page
 
 
@@ -301,16 +321,47 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     beside = out.resolve().parent == workdir.path(repo).resolve()
     # a named --db is read as it is: the default one is not looked up (nor
     # moved, which could move the very file named)
-    checkout_db = _checkout_db(repo) if beside and not args.db else None
-    db = Path(args.db) if args.db else checkout_db or out / CACHE_DB
+    configured = scan_api.configured_db(repo) if not args.db else None
+    if configured and not _readers_see(configured, out):
+        # readers find the database from the map folder (`map_scan_db`):
+        # a PostgreSQL database they would not find is not scanned into,
+        # and this map keeps its own cache as before
+        configured = None
+    checkout_db = (
+        _checkout_db(repo)
+        if beside
+        and not args.db
+        and not (configured and scan_api.is_postgres_url(configured))
+        else None
+    )
+    if args.db:
+        db: Path | str = (
+            str(args.db).strip() if scan_api.is_postgres_url(args.db) else Path(args.db)
+        )
+    elif configured and scan_api.is_postgres_url(configured):
+        db = configured
+    else:
+        db = checkout_db or out / CACHE_DB
     if not args.db:
         # the checkout's own `lu scan` database, brought up to date, is the
         # one the questions read: one database to keep fresh, not two
         _scan(repo, db, prog, not args.no_progress, results=db == checkout_db)
+    data = load_scan(db)
+    if not args.db:
         stale = out / CACHE_DB
+        # only once the new database reads: a failed read keeps the map's
+        # earlier cache, which its readers still use
         if db != stale and stale.is_file():
             stale.unlink()  # a cache of an earlier build: readers take the checkout's
-    return repo, out, load_scan(db)
+    return repo, out, data
+
+
+def _readers_see(configured: str, out: Path) -> bool:
+    """Whether the map in *out* finds *configured* again: ``map_scan_db``
+    looks up the configured database from the map folder's checkout."""
+    from lucille.workspace.floorplan.scan_data import configured_map_db
+
+    return configured_map_db(out) == configured
 
 
 def _default_out(repo: Path, prog: str) -> Path:
@@ -357,18 +408,18 @@ def _checkout_db(repo: Path) -> Path | None:
     return db
 
 
-def _scanned_root(db: Path) -> str | None:
+def _scanned_root(db: Path | str) -> str | None:
     """The root the last scan stored in *db* read (None: none recorded or
     unreadable, which the scan then rewrites)."""
     try:
-        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        con = scan_api.connect_database(db, readonly=True)
         try:
             row = con.execute(
                 "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
             ).fetchone()
         finally:
             con.close()
-    except sqlite3.Error:
+    except scan_api.DB_ERRORS:
         return None
     return str(row[0]) if row and row[0] else None
 
@@ -398,8 +449,12 @@ def _build(args: argparse.Namespace, prog: str) -> str:
             f"({', '.join(stale[:5])}{more}); lu floorplan describe lists them "
             "for review"
         )
-    page = _write(out, graph)
-    saved.save_snapshot(out, now)
+    from lucille.workspace.floorplan.refresh import map_lock
+
+    # the page, graph and snapshot as one step against a serve refresh
+    with map_lock(out):
+        page = _write(out, graph)
+        saved.save_snapshot(out, now)
     return _report(graph, page, warnings)
 
 
@@ -445,8 +500,13 @@ def query_facts(
     if not names:
         raise QueryError("facts needs one or more names")
     folder = where if where.is_dir() else where.parent
+    db_target: Path | str
+    if db:
+        db_target = str(db).strip() if scan_api.is_postgres_url(db) else Path(db)
+    else:
+        db_target = map_scan_db(folder)
     try:
-        scan = ScanFacts(Path(db) if db else map_scan_db(folder))
+        scan = ScanFacts(db_target)
     except ScanError as exc:
         raise QueryError(str(exc)) from exc
     try:
@@ -494,7 +554,13 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
             f"stop it first with lu floorplan serve {repo} --stop"
         )
     engine, cli = agents.pick_engine(args.engine, args.claude, args.copilot, repo)
-    db = Path(args.db) if args.db else None
+    db: Path | str | None
+    if args.db:
+        db = (
+            str(args.db).strip() if scan_api.is_postgres_url(args.db) else Path(args.db)
+        )
+    else:
+        db = None
     state = serve.MapServer(
         repo,
         out,
@@ -504,6 +570,7 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
         db=db,
         cache=not args.no_cache,
         given={"claude": args.claude, "copilot": args.copilot},
+        auto_refresh=args.auto_refresh,
     )
     label = agents.LABELS[engine]
 
@@ -517,6 +584,9 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
             "for the other one)",
             flush=True,
         )
+        if state.refresher.auto_refresh:
+            backend = state.refresh_status()["watcher"]["backend"]
+            print(f"auto-refresh: on ({backend})", flush=True)
 
     serve.serve(state, args.port, not args.no_open, ready)
     return "stopped"
@@ -548,7 +618,7 @@ def main(argv: list[str] | None = None, prog: str = "lu floorplan") -> int:
     except ArchitectureError as exc:
         print(f"{verb_prog}: error: invalid map files:\n{exc}", file=sys.stderr)
         return 2
-    except (ScanDataError, OSError, sqlite3.Error) as exc:
+    except (ScanDataError, OSError, sqlite3.Error, scan_api.DatabaseError) as exc:
         print(f"{verb_prog}: error: {exc}", file=sys.stderr)
         return 2
     return 0

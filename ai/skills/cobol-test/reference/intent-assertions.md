@@ -22,16 +22,21 @@ TESTCASE "2000-CALC-DISCOUNT gives 5% over 1000.00"
     EXPECT WS-AUDIT-COUNT TO BE 1
 ```
 
-- A label covers every EXPECT/VERIFY after it until the first blank line,
-  the next label, the next TESTCASE, or any other directive. Plain comment
-  lines in between (like the arithmetic above) do not end it.
+- A label directly above an assertion covers every EXPECT/VERIFY after it
+  until the first blank line, the next label line, the next TESTCASE, or
+  any other directive. Plain comment lines in between (like the arithmetic
+  above) and inline labels on assertion lines do not end it.
+- An **inline** trailing label on the assertion line itself (`EXPECT
+  WS-NET-AMOUNT TO BE 1140.00 *> INTENT: BR-004 ...`) labels that single
+  assertion and takes precedence over a label above it or at the top of
+  the case.
 - A label at the top of a test case (directly above its TESTCASE line, or
   before its MOCK blocks and setup) is the case's label: it covers every
-  assertion in the case that has no label directly above it. Blank lines
+  assertion in the case that has no inline or adjacent label. Blank lines
   between the label and the TESTCASE line are fine. Use it when one label
-  is true of the whole case; label groups individually when they differ.
+  is true of the whole case; label assertions individually when they differ.
 - A label inside BEFORE-EACH is the suite's label: it covers every
-  assertion that neither a label of its own nor its case's label covers.
+  assertion that no inline, adjacent, or case label covers.
 - A label that covers no assertion (one after the last assertion, a second
   label at the top of a case) is a lint warning,
   `ORPHAN_ASSERTION_LABEL`, and the report names its line.

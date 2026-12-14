@@ -20,8 +20,21 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from lucille.core.db import (
+    DB_ERRORS,
+    DatabaseError,
+    DbConnection,
+    PostgresUnavailableError,
+    get_schema_version,
+    has_table,
+    is_postgres_url,
+    read_snapshot,
+    redact_db_url,
+    resolve_db,
+)
+from lucille.scan import db as scan_db
 from lucille.scan.call_tree import MAX_DEPTH, CallTree, Node, build_tree
-from lucille.scan.cli import DEFAULT_DB, default_db
+from lucille.scan.cli import DEFAULT_DB
 from lucille.scan.entry_points import (
     BATCH_JOB,
     KINDS,
@@ -42,8 +55,9 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--db",
         default=None,
-        metavar="FILE",
-        help="the database `lu scan` wrote; one named here is read as it is "
+        metavar="FILE|URL",
+        help="the database `lu scan` wrote (SQLite file or postgresql:// URL); "
+        "one named here is read as it is "
         f"(scanned from --repo first when it does not exist). Default: "
         f"./{DEFAULT_DB}, scanned from --repo when missing and otherwise "
         "first brought up to date with the files that changed",
@@ -80,23 +94,74 @@ def _scan_first(db: str, repo: str) -> str | None:
     """Scan *repo* into *db*, which does not exist yet; why not, on failure."""
     from lucille.scan.runner import scan_repository
 
+    shown = redact_db_url(db)
     if not Path(repo).is_dir():
-        return f"no database at {db}, and --repo {repo} is not a directory"
-    print(f"no database at {db}: scanning {repo} into it first", file=sys.stderr)
+        return f"no database at {shown}, and --repo {repo} is not a directory"
+    print(f"no database at {shown}: scanning {repo} into it first", file=sys.stderr)
     try:
         summary = scan_repository(Path(repo), db, store_results=True)
-    except (OSError, sqlite3.Error) as exc:
-        return f"cannot write {db}: {exc}"
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        return f"cannot write {shown}: {exc}"
     if summary.results and summary.results.get("error"):
         error = summary.results["error"]
+        if not is_postgres_url(db):
+            try:
+                Path(db).unlink(missing_ok=True)
+            except OSError as exc:
+                return (
+                    f"scan stored incomplete results in {shown}: {error} "
+                    f"(could not remove {shown}: {exc})"
+                )
+        return f"scan stored incomplete results in {shown}: {error}"
+    return None
+
+
+def _incomplete(target: Path | str) -> bool:
+    """Whether the PostgreSQL database *target* holds a scan whose results
+    a failed fill left incomplete (:func:`_scan_first` keeps it, where a
+    SQLite file is removed): scanned again, not read as it is."""
+    from lucille.scan.results import results_failed
+
+    if not is_postgres_url(target):
+        return False
+    try:
+        con = scan_db.connect(target, readonly=True)
         try:
-            Path(db).unlink(missing_ok=True)
-        except OSError as exc:
-            return (
-                f"scan stored incomplete results in {db}: {error} "
-                f"(could not remove {db}: {exc})"
-            )
-        return f"scan stored incomplete results in {db}: {error}"
+            row = con.execute(
+                "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            con.close()
+    except DB_ERRORS:
+        return False  # unreadable: the read that follows says why
+    return row is not None and results_failed(row[0])
+
+
+def _rescan_incomplete(db: str) -> str | None:
+    """Scan the repository the PostgreSQL database *db* was last scanned
+    from into it again (its results were left incomplete); why not, on
+    failure. Never the current folder: that would put another repository's
+    scan in its place."""
+    from lucille.scan.runner import scan_repository
+
+    shown = redact_db_url(db)
+    root = _scanned_root(db)
+    if root is None:
+        return (
+            f"{shown} holds a scan whose results are incomplete, and the "
+            "repository it was scanned from is not there: run `lu scan` on "
+            "that repository again"
+        )
+    print(
+        f"{shown} holds incomplete results: scanning {root} into it again",
+        file=sys.stderr,
+    )
+    try:
+        summary = scan_repository(root, db, store_results=True)
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        return f"cannot write {shown}: {exc}"
+    if summary.results and summary.results.get("error"):
+        return f"scan stored incomplete results in {shown}: {summary.results['error']}"
     return None
 
 
@@ -108,43 +173,48 @@ def _checkout_of(path: Path) -> Path | None:
     return resolved.parent.parent
 
 
-def _holds_scanned_files(path: Path, folder: Path) -> bool:
+def _holds_scanned_files(path: Path | str, folder: Path) -> bool:
     """Whether *folder* is a copy of the checkout the database at *path*
     scanned, not a folder the database was only put in: most of the files
     it read (a sample of up to 50) are in *folder*. Content is not
     compared: a copy is usually copied to be edited."""
     try:
-        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as con:
+        con = scan_db.connect(path, readonly=True)
+        try:
             rows = con.execute("SELECT path FROM files LIMIT 50").fetchall()
-    except sqlite3.Error:
+        finally:
+            con.close()
+    except DB_ERRORS:
         return False
     found = sum((folder / str(row[0])).is_file() for row in rows)
     return bool(rows) and 2 * found > len(rows)
 
 
-def _scanned_root(path: Path) -> Path | None:
+def _scanned_root(path: Path | str) -> Path | None:
     """The repository the database at *path* was last scanned from, when it
     is still a directory."""
     try:
-        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        con = scan_db.connect(path, readonly=True)
         try:
             row = con.execute(
                 "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
             ).fetchone()
         finally:
             con.close()
-    except sqlite3.Error:
+    except DB_ERRORS:
         return None
     if row is None or not row[0] or not Path(row[0]).is_dir():
         return None
     return Path(row[0])
 
 
-def _stored_suites(con: sqlite3.Connection) -> set[str]:
+def _stored_suites(con: DbConnection) -> set[str]:
     """Relative paths of ``.cut`` suites recorded in ``test_status``."""
+    if not has_table(con, "test_status"):
+        return set()
     try:
         rows = con.execute("SELECT suites_json FROM test_status").fetchall()
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         return set()
     suites: set[str] = set()
     for (raw,) in rows:
@@ -194,7 +264,21 @@ def _auxiliary_up_to_date(
     return auxiliary_stamps(root) == recorded
 
 
-def _up_to_date(path: Path, root: Path) -> bool:
+def _same_extractor(detail_json: str | None) -> bool:
+    """Whether the scan recorded in *detail_json* ran this extractor
+    (``extract_version``; a scan from before it was recorded did not)."""
+    from lucille.scan.runner import EXTRACT_VERSION
+
+    try:
+        detail = json.loads(detail_json or "{}")
+    except ValueError:
+        return False
+    return isinstance(detail, dict) and detail.get("extract_version") == (
+        EXTRACT_VERSION
+    )
+
+
+def _up_to_date(path: Path | str, root: Path) -> bool:
     """Whether the database at *path* already describes *root* as it is:
     written by this lucille, with the same files, test suites, mock artifacts
     and config at the same modification times. Then there is nothing to scan
@@ -202,12 +286,14 @@ def _up_to_date(path: Path, root: Path) -> bool:
     from lucille import __version__
     from lucille.scan import store
     from lucille.scan.discover import discover
+    from lucille.scan.relations import relations_failed
+    from lucille.scan.results import results_failed
     from lucille.scan.runner import configured_extensions
 
     try:
-        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        con = scan_db.connect(path, readonly=True)
         try:
-            if con.execute("PRAGMA user_version").fetchone()[0] != store.SCHEMA_VERSION:
+            if get_schema_version(con) != store.SCHEMA_VERSION:
                 return False
             last = con.execute(
                 "SELECT lucille_version, detail_json FROM scans ORDER BY id DESC LIMIT 1"
@@ -217,6 +303,15 @@ def _up_to_date(path: Path, root: Path) -> bool:
         finally:
             con.close()
         if last is None or last[0] != __version__:
+            return False
+        if not _same_extractor(last[1]):
+            # schema and version match, but another extractor wrote it
+            return False
+        if relations_failed(last[1]):
+            # its dataflow relations were not stored: scan again to retry
+            return False
+        if results_failed(last[1]):
+            # a fill command failed: its stored results are incomplete
             return False
         recorded_aux = _stored_auxiliary(last[1])
         if recorded_aux is None:
@@ -228,11 +323,11 @@ def _up_to_date(path: Path, root: Path) -> bool:
         if found != stored:
             return False
         return _auxiliary_up_to_date(root, recorded_aux, stored_suites)
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error, DatabaseError):
         return False
 
 
-def _refresh(path: Path) -> str | None:
+def _refresh(path: Path | str) -> str | None:
     """Bring the default database up to date with its repository: an
     incremental scan, which reads only the files that changed. A database
     that cannot be refreshed is read as it is, with a warning: an answer
@@ -241,8 +336,9 @@ def _refresh(path: Path) -> str | None:
     read: why is returned."""
     from lucille.scan.runner import scan_repository
 
+    shown = redact_db_url(path)
     root = _scanned_root(path)
-    owner = _checkout_of(path)
+    owner = _checkout_of(path) if isinstance(path, Path) else None
     if (
         owner is not None
         and (root is None or root.resolve() != owner)
@@ -251,22 +347,22 @@ def _refresh(path: Path) -> str | None:
         # a checkout copied with its .lucille folder: the database still
         # names the original, whose files are not this checkout's
         print(
-            f"note: {path} was scanned from {root or 'another folder'}, not "
+            f"note: {shown} was scanned from {root or 'another folder'}, not "
             f"{owner}: scanning {owner} into it again",
             file=sys.stderr,
         )
         try:
             scan_repository(owner, path, store_results=True)
-        except (OSError, sqlite3.Error) as exc:
+        except (OSError, sqlite3.Error, DatabaseError) as exc:
             # read as it is, it would answer for the original checkout
             return (
-                f"{path} holds the scan of {root or 'another folder'}, and "
+                f"{shown} holds the scan of {root or 'another folder'}, and "
                 f"{owner} could not be scanned into it ({exc})"
             )
         return None
     if root is None:
         print(
-            f"warning: {path} could not be brought up to date (the repository "
+            f"warning: {shown} could not be brought up to date (the repository "
             "it was scanned from is not there); it is read as it is",
             file=sys.stderr,
         )
@@ -275,9 +371,9 @@ def _refresh(path: Path) -> str | None:
         return None
     try:
         scan_repository(root, path, incremental=True, store_results=True)
-    except (OSError, sqlite3.Error) as exc:
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
         print(
-            f"warning: {path} could not be brought up to date ({exc}); it is "
+            f"warning: {shown} could not be brought up to date ({exc}); it is "
             "read as it is",
             file=sys.stderr,
         )
@@ -289,32 +385,42 @@ def _open(db: str | None, repo: str) -> ScanGraph | str:
     *db* named, the default one: scanned from *repo* first when there is
     none, else brought up to date with the files that changed since."""
     named = db is not None
-    db = db or str(default_db())
-    path = Path(db)
-    if not path.is_file():
-        problem = _scan_first(db, repo)
+    target = resolve_db(db, repo, default_dir=".")
+    shown = redact_db_url(target)
+    try:
+        exists = scan_db.db_exists(target)
+    except PostgresUnavailableError as exc:
+        return str(exc)
+    if not exists:
+        problem = _scan_first(str(target), repo)
+        if problem is not None:
+            return problem
+    elif _incomplete(target):
+        problem = _rescan_incomplete(str(target))
         if problem is not None:
             return problem
     elif not named:
-        refused = _refresh(path)
+        refused = _refresh(target)
         if refused is not None:
             return refused
     try:
-        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        con = scan_db.connect(target, readonly=True)
         try:
-            version = con.execute("PRAGMA user_version").fetchone()[0]
+            version = get_schema_version(con)
             if version < TRAITS_VERSION:
                 print(
-                    f"warning: {db} is a schema version {version} database: it"
+                    f"warning: {shown} is a schema version {version} database: it"
                     " records no CICS, IMS or MQ program traits, so only batch"
                     " jobs and CSD transactions are found (scan again)",
                     file=sys.stderr,
                 )
-            return load_graph(con)
+            # one scan's files and connections, not a mix of two
+            with read_snapshot(con):
+                return load_graph(con)
         finally:
             con.close()
-    except sqlite3.Error as exc:
-        return f"cannot read {db}: {exc}"
+    except DB_ERRORS as exc:
+        return f"cannot read {shown}: {exc}"
 
 
 def _filtered(graph: ScanGraph, kinds: Sequence[str] | None) -> list[EntryPoint]:

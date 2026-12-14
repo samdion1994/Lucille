@@ -22,6 +22,8 @@ OKF_MAP: list[tuple[str, list[str]]] = [
     ("src/lucille/core/profiling.py", [".okf/core/modules.md"]),
     ("src/lucille/core/output/", [".okf/core/output.md"]),
     ("src/lucille/core/closed_stdout.py", [".okf/core/modules.md"]),
+    ("src/lucille/core/interrupt.py", [".okf/core/modules.md"]),
+    ("src/lucille/core/atomic_write.py", [".okf/core/modules.md"]),
     ("src/lucille/core/cli_flags.py", [".okf/core/cli-flags.md"]),
     ("src/lucille/core/frontend.py", [".okf/core/modules.md"]),
     ("src/lucille/core/isolated.py", [".okf/core/modules.md"]),
@@ -31,6 +33,7 @@ OKF_MAP: list[tuple[str, list[str]]] = [
     ("src/lucille/core/source_io.py", [".okf/core/modules.md"]),
     ("src/lucille/core/lazy.py", [".okf/core/modules.md"]),
     ("src/lucille/core/build_fingerprint.py", [".okf/core/modules.md"]),
+    ("src/lucille/core/db.py", [".okf/core/modules.md"]),
     ("src/lucille/core/_legacy_yaml.py", [".okf/core/config.md"]),
     ("tests/core/", [".okf/core/testing.md"]),
 ]

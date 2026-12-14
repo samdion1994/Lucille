@@ -33,12 +33,15 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lucille.cobol.ast import CobolProgram
 
 from .envelope import Caveat
 from .workspace import ParsedProgram, Stamp, Workspace
+
+if TYPE_CHECKING:
+    from lucille.cobol.api import ProgramContext
 
 
 @dataclass
@@ -540,7 +543,10 @@ def _build_health(workspace: Workspace) -> tuple[HealthIndex, dict[str, Stamp]]:
     return index, stamps
 
 
-def _field_flow(unit: CobolProgram) -> Any:
+def _field_flow(unit: CobolProgram | ProgramContext) -> Any:
+    """The unit's field lineage report; given the parse's shared
+    ``ProgramContext`` of the unit, its cross-reference, value tracker run
+    and layout index are reused (``ParsedProgram.context``)."""
     from lucille.cobol.api import FieldFlowAnalyzer
 
     return FieldFlowAnalyzer().analyze(unit)

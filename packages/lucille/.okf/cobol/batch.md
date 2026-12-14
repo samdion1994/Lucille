@@ -295,17 +295,40 @@ arguments, so a worker signature cannot drift from its call site):
 
 ### Incremental cache (`_facts_cache.py`)
 
-*directory* may be a SQLite database instead of a folder (`is_database`: a
-`.db` path): the entries are then rows of its `file_results` table
+*directory* may be a SQLite database or PostgreSQL URL instead of a folder (`is_database`: a
+`.db` path or `postgresql://` / `postgres://` URL): the entries are then rows of its `file_results` table
 (`RESULTS_TABLE`: digest, namespace, path, stamps, and the JSON value
-zlib-compressed), read through a read-only connection and written with
-`INSERT OR REPLACE`. `lu scan` creates that table in the scan database and
+zlib-compressed), read through a read-only connection (`_connect_db`, through `lucille.core.db.open_postgres` for PostgreSQL) and written via `lucille.core.db.upsert_file_results` (`INSERT OR REPLACE` on SQLite, `ON CONFLICT (digest) DO UPDATE` on PostgreSQL). `lu scan` creates that table in the scan database and A PostgreSQL cache connection goes through `lucille.core.db.open_postgres` (`_connect_db` imports `psycopg` itself, allowed in `tests/cobol/contracts/test_local_imports.py` as the optional extra): connection and lock waits are both bounded by `_DB_TIMEOUT` (`SET lock_timeout`), so a lookup stuck behind a writer is a miss, not a hang.
 fills it (`lucille.scan.results`), and the commands' `--cache-dir` defaults
 to that database when the current folder has one (`cli/_common.py`
-`_cache_dir`), so a question after a scan parses nothing. `scan_files` reads
+`_cache_dir`, also honoring `LUCILLE_DB_URL` / `[scan] db`), so a question after a scan parses nothing. `scan_files` reads
 the held results in the calling process first (`_held_scans`) and starts
 workers only for the files without one: a run where nothing changed starts
 no worker.
+
+Connections to a database store are opened once per thread and process
+inside `reusing_connections()` (one for reads, one for writes, reopened when
+the file's inode changes because the scan replaced it; a forked child opens
+its own) and closed when the outermost block ends; outside one, every read
+and write opens and closes its own, as before. `cli/entry.py` holds it for a
+whole `lu cobol` run, and `portfolio._warm_scan_worker` for a worker's life
+(`reuse_connections_for_process`). `_may_hold()` refuses on Windows, where an
+open connection stops `os.replace` of the database, unless
+`LUCILLE_SCAN_FILL` (`FILL_ENV`) is `1`, as in the scan's own fill.
+`batched_writes()` commits every 256 rows and at its end instead of once a
+row; writes use `synchronous = NORMAL`. A batch commit that fails (a
+reader held the lock past the timeout) rolls back, so the held writer never
+keeps the database locked; one that cannot roll back is closed and dropped.
+`FactsCache.holds(path, without=None)` checks the stamps of a stored row and that its
+value still decompresses, without decoding the JSON (with `without`, that
+text must be absent from the stored JSON): `portfolio.store_reports(paths,
+options)` (behind `field-impact --store-only`, which the scan's fill runs)
+computes and keeps the lineage reports of only the files it says no to, and
+returns how many were held and the scans of the rest (failures included).
+It asks `without='"failed_analyzers"'`, so a stored scan where an analyzer
+failed is read back each run and its failure is seen again.
+The command exits 2 when nothing was held and no file gave a report, as a
+full run does. A PostgreSQL cache (`self.database` a URL string) is never held or batched: each read and write opens its own connection through `_connect_db` (`FactsCache._rows`, `_write_row`).
 
 `FactsCache(directory, namespace, settings)` keeps one JSON value per file
 under `directory/namespace/xx/<sha256>.json`, next to the `(mtime_ns, size)`
@@ -328,7 +351,8 @@ in the expansion source map or `result.expansion_copybooks` (#763: a member
 that only COPYs another is in the second only) and
 `directory_stamps(copybook_paths)`. A hit is
 `FileScan.from_dict()` with `from_cache=True`; a file with an `error` is
-never stored. `summary.cached_file_count` appears only when `cache_dir` is
+never stored (a scan where an analyzer failed is, so its other reports
+reach the scan database). `summary.cached_file_count` appears only when `cache_dir` is
 set. Pinned by `tests/cobol/unit/test_facts_cache.py`.
 
 ### Report shape
@@ -481,7 +505,7 @@ a checkout whose copybooks sit in its root (`--copybook-path=.`) no longer
 looks changed after every scan, while a new member there still does. Cached
 results pickled under Python 3.13 (`pathlib._local` paths) load again.
 
-A facts-cache directory stamp leaves out only the scan's default database (`_GENERATED_ENTRY`: `lucille-connections.db`, its `-journal`/`-wal`/`-shm` and its `<db>.<random>.tmp`; the cache's own temporaries are hidden `.lucille-*.tmp`); any other name, `COPY "R.db"`, `COPY "R.tmp"` or `COPY "tmp1.tmp"` included, can be a member and counts. A database named otherwise with `--db` costs cache hits, never a stale result. The default database now sits in the checkout's hidden `.lucille/` (`lucille.core.workdir`), which a stamp skips like every hidden entry; the name is still left out for a database an older version or `--db` put in a copybook folder.
+A facts-cache directory stamp leaves out only the scan's default database (`_GENERATED_ENTRY`: `lucille-connections.db`, its `-journal`/`-wal`/`-shm`, its lock file `.lock` and its `<db>.<random>.tmp` with that file's own `-journal`/`-wal`/`-shm`; the cache's own temporaries are hidden `.lucille-*.tmp`); any other name, `COPY "R.db"`, `COPY "R.tmp"` or `COPY "tmp1.tmp"` included, can be a member and counts. A database named otherwise with `--db` costs cache hits, never a stale result. The default database now sits in the checkout's hidden `.lucille/` (`lucille.core.workdir`), which a stamp skips like every hidden entry; the name is still left out for a database an older version or `--db` put in a copybook folder.
 
 Second 2026-12-09 install/CLI bug hunt: a file's facts-cache stamp is `(content digest, size)` (blake2b, read once per
 mtime per process), not `(mtime_ns, size)`: a `touch` or `git checkout` keeps every stored

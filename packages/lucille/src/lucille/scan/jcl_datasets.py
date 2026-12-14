@@ -261,6 +261,34 @@ def dd_labels(step: Any, step_name: str) -> list[tuple[Any, str, str, str]]:
     return out
 
 
+def _dd_type_hints(dd: Any) -> dict[str, Any]:
+    """Structural dataset-type hints coded on *dd* (DSORG, DSNTYPE, RECORG,
+    AMP, SPACE directory blocks)."""
+    hints: dict[str, Any] = {}
+    dcb = getattr(dd, "dcb", None)
+    dsorg = getattr(dcb, "dsorg", None) if dcb is not None else None
+    if dsorg:
+        hints["dsorg"] = str(dsorg).strip().upper()
+    dsntype = getattr(dd, "dsntype", None)
+    if dsntype:
+        if isinstance(dsntype, (list, tuple)):
+            hints["dsntype"] = ",".join(str(p).strip().upper() for p in dsntype if p)
+        else:
+            hints["dsntype"] = str(dsntype).strip("() ").upper()
+    params = getattr(dd, "parameters", None) or {}
+    if isinstance(params, dict):
+        recorg = params.get("RECORG")
+        if recorg:
+            hints["recorg"] = str(recorg).strip().upper()
+        if "AMP" in params:
+            hints["amp"] = True
+    space = getattr(dd, "space", None)
+    directory = getattr(space, "directory", None) if space is not None else None
+    if isinstance(directory, int) and directory > 0:
+        hints["dir_blocks"] = directory
+    return hints
+
+
 def _dd_detail(
     dd: Any,
     base: dict[str, Any],
@@ -290,6 +318,7 @@ def _dd_detail(
         detail["coded_dataset_name"] = dd.coded_dataset_name
     if ddname.upper() in written:
         detail["written_by"] = written[ddname.upper()]
+    detail.update(_dd_type_hints(dd))
     return detail
 
 
@@ -306,10 +335,14 @@ def dataset_connections(
     overrides the DD's own line (for expanded PROC steps)."""
     rows = []
     written = utility_output_dds(step)
+    # an ICETOOL operator's outputs and the FROM DDs that feed them
+    sources = jcl_api.utility_output_sources(step) if written else {}
     inherited = _disp_inherited(step)
     base_step = str(base.get("step") or "")
     for dd, eff_step, ddname, dsn in dd_labels(step, base_step):
         detail = _dd_detail(dd, base, eff_step, ddname, dsn, written, inherited)
+        if "written_by" in detail and ddname.upper() in sources:
+            detail["written_from"] = sources[ddname.upper()]
         kind = (
             CREATES_DATASET
             if not (inherited and not dd.disposition) and _is_output(dd.disposition)

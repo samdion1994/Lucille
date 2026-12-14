@@ -40,6 +40,7 @@ def insert_driver_with_origins(
     edit can fix. Knowing the exact inserted range is what keeps that
     attribution a fact rather than a guess."""
     lines = comment_out_comment_entries(lines)
+    lines = comment_out_redundant_periods(lines)
     if getattr(artifact, "call_frame", False):
         lines = mark_recursive(lines)
     result: list[str] = []
@@ -151,7 +152,12 @@ _NON_PROGRAM_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 
-_RECURSIVE_OR_INITIAL_RE = re.compile(r"\b(RECURSIVE|INITIAL)\b", re.IGNORECASE)
+# A hyphen is part of a COBOL word, so `MY-INITIAL` (a program name) holds
+# no INITIAL clause: `\b` alone would match it and rename the program.
+_RECURSIVE_OR_INITIAL_RE = re.compile(
+    r"(?<![\w-])(RECURSIVE|INITIAL)(?![\w-])", re.IGNORECASE
+)
+_INITIAL_RE = re.compile(r"(?<![\w-])INITIAL(?![\w-])", re.IGNORECASE)
 
 
 def _insert_recursive_clause(match: re.Match[str]) -> str:
@@ -171,78 +177,131 @@ def _next_code_line(lines: list[str], start: int) -> tuple[int, str] | None:
         line = lines[after]
         if is_fixed_comment_line(line) and not sequence_area(line).strip():
             continue
-        following = line.split("*>", 1)[0]
+        following = _code_part(line)
         if following.strip():
             return after, following
     return None
 
 
 def _rewrite_code_part(line: str, pattern: re.Pattern[str]) -> str | None:
-    code, sep, comment = line.partition("*>")
+    code, sep, comment = _split_comment(line)
     if not pattern.search(code):
         return None
     rewritten = pattern.sub(_insert_recursive_clause, code, count=1)
     return f"{rewritten}{sep}{comment}"
 
 
-def _declaration_has_recursive_or_initial(
+def _blank_literals(code: str) -> str:
+    """`code` with every quoted literal (quotes included) blanked, column
+    for column, so a quoted program name (`PROGRAM-ID. "INITIAL" IS
+    RECURSIVE.`) holds no clause keyword."""
+    out: list[str] = []
+    quote: str | None = None
+    for char in code:
+        if quote is None and char in "'\"":
+            quote = char
+            out.append(" ")
+        elif quote is not None:
+            if char == quote:
+                quote = None
+            out.append(" ")
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _split_comment(line: str) -> tuple[str, str, str]:
+    """`line` split at its first `*>` inline comment marker outside a quoted
+    literal, like `str.partition`: a quoted name such as `"A*>B"` holds no
+    comment."""
+    at = _blank_literals(line).find("*>")
+    if at < 0:
+        return line, "", ""
+    return line[:at], "*>", line[at + 2 :]
+
+
+def _code_part(line: str) -> str:
+    return _split_comment(line)[0]
+
+
+def _replace_initial_with_recursive(line: str) -> str:
+    code, sep, comment = _split_comment(line)
+    match = _INITIAL_RE.search(_blank_literals(code))
+    if match is None:
+        return line
+    rewritten = f"{code[: match.start()]}RECURSIVE{code[match.end() :]}"
+    return f"{rewritten}{sep}{comment}"
+
+
+def _find_recursive_or_initial(
     lines: list[str], start: int, first_code: str
-) -> bool:
-    """Whether the PROGRAM-ID declaration starting on `start` contains
-    `RECURSIVE` or `INITIAL` before its terminating period or the next
+) -> tuple[int, str] | None:
+    """Locate `RECURSIVE` or `INITIAL` inside the PROGRAM-ID declaration
+    starting on `start`, before its terminating period or the next
     division/section/identification header."""
-    if _RECURSIVE_OR_INITIAL_RE.search(first_code):
-        return True
+    if match := _RECURSIVE_OR_INITIAL_RE.search(_blank_literals(first_code)):
+        return start, match.group(1).upper()
     if first_code.rstrip().endswith("."):
-        return False
-    for line in lines[start + 1 :]:
-        code = line.split("*>", 1)[0]
+        return None
+    for offset, line in enumerate(lines[start + 1 :], start=start + 1):
+        code = _code_part(line)
         if not code.strip() or (
             is_fixed_comment_line(line) and not sequence_area(line).strip()
         ):
             continue
         if _NON_PROGRAM_NAME_RE.search(code):
-            return False
-        if _RECURSIVE_OR_INITIAL_RE.search(code):
-            return True
+            return None
+        if match := _RECURSIVE_OR_INITIAL_RE.search(_blank_literals(code)):
+            return offset, match.group(1).upper()
         if code.rstrip().endswith("."):
-            return False
-    return False
+            return None
+    return None
+
+
+def _apply_recursive_clause(
+    result: list[str],
+    lines: list[str],
+    start: int,
+    code: str,
+    pattern: re.Pattern[str],
+) -> list[str]:
+    existing = _find_recursive_or_initial(lines, start, code)
+    if existing is not None:
+        idx, keyword = existing
+        if keyword == "INITIAL":
+            result[idx] = _replace_initial_with_recursive(result[idx])
+        return result
+    rewritten = _rewrite_code_part(lines[start], pattern)
+    if rewritten is not None:
+        result[start] = rewritten
+    return result
 
 
 def mark_recursive(lines: list[str]) -> list[str]:
     """`lines` with the first PROGRAM-ID marked `IS RECURSIVE`: a
     call-frame driver CALLs the program's own entry for every case
     (`driver.call_frame_lines`), and a program that is not RECURSIVE may
-    not be CALLed while it runs. An INITIAL or already RECURSIVE program
-    is left as it is."""
+    not be CALLed while it runs. An already-RECURSIVE program is left as
+    it is; an `INITIAL` clause is rewritten to `RECURSIVE` because
+    GnuCOBOL aborts with `attempt to CANCEL active program` when an
+    `IS INITIAL` program returns from a nested CALL to its own ENTRY
+    (and `UT-RESET-WORKING-STORAGE` already resets state per case)."""
     result = list(lines)
     for index, line in enumerate(lines):
         if is_fixed_comment_line(line) and not sequence_area(line).strip():
             continue
-        code = line.split("*>", 1)[0]
+        code = _code_part(line)
         if "PROGRAM-ID" not in code.upper():
             continue
         if _PROGRAM_ID_HEADER_RE.match(code):
             # `PROGRAM-ID.` with the name on a line of its own (NIST IC222A).
             nxt = _next_code_line(lines, index + 1)
-            if nxt is None:
+            if nxt is None or _NON_PROGRAM_NAME_RE.search(nxt[1]):
                 return result
-            after, following = nxt
-            if _NON_PROGRAM_NAME_RE.search(
-                following
-            ) or _declaration_has_recursive_or_initial(lines, after, following):
-                return result
-            rewritten = _rewrite_code_part(lines[after], _PROGRAM_ID_NAME_LINE_RE)
-            if rewritten is not None:
-                result[after] = rewritten
-            return result
-        if _declaration_has_recursive_or_initial(lines, index, code):
-            return result
-        rewritten = _rewrite_code_part(line, _PROGRAM_ID_RE)
-        if rewritten is not None:
-            result[index] = rewritten
-        return result
+            return _apply_recursive_clause(
+                result, lines, nxt[0], nxt[1], _PROGRAM_ID_NAME_LINE_RE
+            )
+        return _apply_recursive_clause(result, lines, index, code, _PROGRAM_ID_RE)
     return result
 
 
@@ -300,6 +359,86 @@ def comment_out_comment_entries(lines: list[str]) -> list[str]:
         match = _COMMENT_ENTRY_RE.match(code)
         if match is not None:
             header_indent = len(match.group(1))
+    return result
+
+
+_NON_PROC_SECTION_RE = re.compile(
+    r"^\s*(?:(?:IDENTIFICATION|ID|ENVIRONMENT|DATA)\s+DIVISION|END\s+PROGRAM)\b",
+    re.IGNORECASE,
+)
+
+
+_DIRECTIVE_RE = re.compile(r"^\s*(?:REPLACE|COPY)(?![\w-])", re.IGNORECASE)
+_REPLACE_RE = re.compile(r"^\s*REPLACE(?![\w-])\s*(OFF\b)?", re.IGNORECASE)
+
+
+def _replacing_after(code: str, active: bool) -> bool:
+    """Whether a REPLACE rule is in effect after the directive starting on
+    *code*: a REPLACE turns one on, ``REPLACE OFF`` (and ``LAST OFF``) ends
+    it, a COPY leaves it as it was."""
+    match = _REPLACE_RE.match(code)
+    if match is None:
+        return active
+    return match.group(1) is None and not re.search(
+        r"\bLAST\s+OFF\b", code, re.IGNORECASE
+    )
+
+
+def comment_out_redundant_periods(lines: list[str]) -> list[str]:
+    """`lines` with redundant standalone `.` lines in PROCEDURE DIVISION
+    turned into `*>` comments, line for line.
+
+    GnuCOBOL 3.2 emits `warning: ignoring redundant .` when a standalone
+    `.` follows a sentence that already ended with `.` (common in IBM
+    Enterprise COBOL), and its lexer forgets to advance the source line
+    counter across the gap — shifting every subsequent `-ftraceall`
+    trace line number by -1 or -2 and breaking `--trace`, `--branch-coverage`,
+    and `VERIFY BRANCH` attribution. Commenting out the redundant `.` in
+    place preserves exact line count and prevents the lexer drift.
+
+    While a REPLACE rule is in effect every standalone `.` is kept: its
+    pseudo-text may take the period that ended the sentence before, so the
+    raw text cannot say the `.` is redundant (`REPLACE OFF.` ends that)."""
+    # Imported here: sqlca pulls in lucille.cobol modules the start-up
+    # path must not load (tests/mock/unit/test_suffixes.py).
+    from lucille.mock.splicer.sqlca import _comment_start
+
+    result = list(lines)
+    in_procedure = False
+    in_directive = False
+    replacing = False
+    prev_ended_with_period = False
+    for index, line in enumerate(lines):
+        if is_fixed_comment_line(line) and not sequence_area(line).strip():
+            continue
+        comment_at = _comment_start(line)
+        code = (line if comment_at is None else line[:comment_at]).rstrip()
+        if not code.strip():
+            continue
+        if is_procedure_division(lines, index):
+            in_procedure = True
+            prev_ended_with_period = code.endswith(".")
+            continue
+        if _NON_PROC_SECTION_RE.match(code):
+            in_procedure = False
+            prev_ended_with_period = False
+            continue
+        if in_directive or _DIRECTIVE_RE.match(code):
+            # A REPLACE/COPY directive's period ends the directive, not a
+            # sentence: the `.` after it may be the only sentence end.
+            if not in_directive:
+                replacing = _replacing_after(code, replacing)
+            in_directive = not code.endswith(".")
+            continue
+        if (
+            in_procedure
+            and code.strip() == "."
+            and prev_ended_with_period
+            and not replacing
+        ):
+            result[index] = "      *> redundant ."
+            continue
+        prev_ended_with_period = code.endswith(".")
     return result
 
 

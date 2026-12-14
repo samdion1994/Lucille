@@ -54,13 +54,20 @@ stores none of them and costs nothing else of the scan.
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core.db import (
+    DB_ERRORS,
+    DbConnection,
+    exec_script,
+    has_table,
+    is_postgres,
+    table_columns,
+)
 from lucille.jcl import api as jcl_api
 from lucille.scan import findings, mock_results, summaries
 from lucille.scan.measures import NAMES_KEPT
@@ -297,7 +304,7 @@ def _hands_control(detail_json: str) -> bool:
         return False
 
 
-def load_graph(con: sqlite3.Connection) -> Graph:
+def load_graph(con: DbConnection) -> Graph:
     """The files and the dependency rows of the database in *con*."""
     files = {
         row[0]: (row[1], row[2], row[3], row[4])
@@ -371,19 +378,21 @@ def _job_writes(touches: list[tuple[Any, ...]]) -> dict[int, set[str]]:
     return out
 
 
-def entry_points_reaching(con: sqlite3.Connection) -> dict[int, set[int]]:
+def entry_points_reaching(con: DbConnection) -> dict[int, set[int]]:
     """Per file id, the ids of the entry points whose flow reaches it
     without an ``EXEC CICS XCTL`` on the way: control passes there and never
     comes back, so the entry point does not run the file (as
     ``_hands_control`` keeps an XCTL out of the blast radius). A menu
     XCTLing to every screen would otherwise give every screen every
     transaction. The root of a flow counts; ``{}`` without stored flows."""
+    if not has_table(con, "flow_nodes"):
+        return {}
     try:
         rows = con.execute(
             "SELECT id, entry_point_id, parent_id, file_id, detail_json"
             " FROM flow_nodes ORDER BY id"
         ).fetchall()
-    except sqlite3.Error:  # the flows were not stored (``flows.write_flows``)
+    except DB_ERRORS:  # the flows were not stored (``flows.write_flows``)
         return {}
     # The stored flow is a tree whose repeats are childless "seen" nodes, so
     # a subtree first met under an XCTL hides that a LINK reaches it too.
@@ -420,12 +429,12 @@ def _reached(starts: set[int], edges: Mapping[int, set[int]]) -> set[int]:
     return seen
 
 
-def _entry_points_reaching(con: sqlite3.Connection) -> dict[int, int]:
+def _entry_points_reaching(con: DbConnection) -> dict[int, int]:
     return {f: len(found) for f, found in entry_points_reaching(con).items()}
 
 
 def _file_rows(
-    con: sqlite3.Connection,
+    con: DbConnection,
     graph: Graph,
     measures: dict[int, dict[str, Any]],
     touches: list[tuple[Any, ...]] | None = None,
@@ -536,7 +545,7 @@ def _bits(value: int, graph: Graph) -> list[tuple[int, int]]:
 
 
 def _step_programs(
-    con: sqlite3.Connection,
+    con: DbConnection,
 ) -> tuple[dict[tuple[int, str, str], str], dict[tuple[int, str], dict[str, int]]]:
     """(job file, job, step) -> the program that step runs, and each job's steps
     numbered from 1 in the order the job runs them (steps naming no dataset
@@ -631,7 +640,7 @@ def _defines_gdg(command: str) -> bool:
 
 
 def _program_opens(
-    con: sqlite3.Connection,
+    con: DbConnection,
 ) -> dict[tuple[str, str, str, str], set[str]]:
     """``(job path, job, step, DD)`` -> how the COBOL program the step runs
     opens the file behind the DD (``read``, ``write``)."""
@@ -656,7 +665,7 @@ def _is_dataset(name: str) -> bool:
     return bool(name) and not name.startswith("&&") and name != "NULLFILE"
 
 
-def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+def _touch_rows(con: DbConnection) -> list[tuple[Any, ...]]:
     """Each job step's use of a dataset, in the order the job runs them:
     ``seq`` numbers a job's steps from 1 by their first line."""
     programs, order = _step_programs(con)
@@ -699,7 +708,7 @@ def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
     return rows
 
 
-def _gdg_datasets(con: sqlite3.Connection) -> tuple[set[str], dict[str, int | None]]:
+def _gdg_datasets(con: DbConnection) -> tuple[set[str], dict[str, int | None]]:
     """Every GDG base name seen in the scan (defined by IDCAMS/IEHPROGM or
     referenced with a relative/absolute generation) and its ``LIMIT``/``ENTRIES``.
     When two definitions of the same GDG disagree, the first by ``(path, line)``
@@ -733,7 +742,7 @@ def _gdg_datasets(con: sqlite3.Connection) -> tuple[set[str], dict[str, int | No
 
 
 def _dataset_rows(
-    con: sqlite3.Connection, touches: list[tuple[Any, ...]]
+    con: DbConnection, touches: list[tuple[Any, ...]]
 ) -> list[tuple[Any, ...]]:
     readers: dict[str, set[int]] = defaultdict(set)
     writers: dict[str, set[int]] = defaultdict(set)
@@ -779,7 +788,7 @@ def _need(kind: str, target_kind: str, detail: dict[str, Any]) -> str | None:
     return "sql" if target_kind in _SQL_KINDS else None
 
 
-def _mock_rows(con: sqlite3.Connection, graph: Graph) -> list[tuple[Any, ...]]:
+def _mock_rows(con: DbConnection, graph: Graph) -> list[tuple[Any, ...]]:
     """What each program's test stands in for: one row per kind and name,
     ``uses`` the statements (or rows) naming it. The CICS commands that
     name no program or file (SEND, RECEIVE, RETURN...) come from the
@@ -812,13 +821,12 @@ def _mock_rows(con: sqlite3.Connection, graph: Graph) -> list[tuple[Any, ...]]:
     ]
 
 
-def _insert(con: sqlite3.Connection, table: str, rows: list[tuple[Any, ...]]) -> None:
+def _insert(con: DbConnection, table: str, rows: list[tuple[Any, ...]]) -> None:
     """Insert *rows* into *table*: its columns in order, a generated ``id``
     left out."""
     if not rows:
         return
-    info = con.execute(f"PRAGMA table_info({table})").fetchall()
-    columns = [row[1] for row in info if row[1] != "id"]
+    columns = [col for col in table_columns(con, table) if col != "id"]
     marks = ", ".join("?" for _ in columns)
     con.executemany(
         f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({marks})", rows
@@ -826,7 +834,7 @@ def _insert(con: sqlite3.Connection, table: str, rows: list[tuple[Any, ...]]) ->
 
 
 def _store(
-    con: sqlite3.Connection,
+    con: DbConnection,
     files: list[ScannedFile],
     repo_root: Path | None,
     reached: bool = True,
@@ -859,7 +867,7 @@ def _store(
 
 
 def write_metrics(
-    con: sqlite3.Connection,
+    con: DbConnection,
     files: list[ScannedFile],
     repo_root: Path | None,
     *,
@@ -871,9 +879,21 @@ def write_metrics(
     (None when they were). *repo_root* is where the test suites are looked
     for (None: no test status); *reached* says the flows were stored, so
     the programs no entry point reaches can be told."""
+    if is_postgres(con):
+        con.execute("SAVEPOINT metrics")
+        try:
+            exec_script(con, findings.SCHEMA + SCHEMA)
+            counts = _store(con, files, repo_root, reached)
+        except Exception as exc:  # the files, connections and flows are kept
+            if con.in_transaction:
+                con.execute("ROLLBACK TO SAVEPOINT metrics")
+                con.execute("RELEASE SAVEPOINT metrics")
+            return {}, f"{type(exc).__name__}: {exc}"[:500]
+        con.execute("RELEASE SAVEPOINT metrics")
+        return counts, None
     try:
-        con.executescript(findings.SCHEMA + SCHEMA)
-    except sqlite3.Error as exc:  # everything before is committed
+        exec_script(con, findings.SCHEMA + SCHEMA)
+    except DB_ERRORS as exc:  # everything before is committed
         return {}, f"{type(exc).__name__}: {exc}"[:500]
     con.execute("SAVEPOINT metrics")
     try:

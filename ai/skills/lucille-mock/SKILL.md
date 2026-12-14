@@ -243,12 +243,24 @@ silently.
 ### 4. Prove the suite is worth something
 
 ```bash
-lu mock run PROGRAM.cbl --cut PROGRAM.cut --coverage    # which lines the suite actually reaches
+lu mock run PROGRAM.cbl --cut PROGRAM.cut --coverage --branch-coverage branch.json
 lu mock mutate PROGRAM.cbl --cut PROGRAM.cut            # which changes it would actually catch
 ```
 
-A surviving mutant is a missing assertion -- report it as such ("nothing
-fails if the discount rate is never applied"), and offer to fix it.
+`--coverage` measures original `.cbl` line coverage (gcov) and
+`--branch-coverage` prints every unentered paragraph and every measurable
+untaken `IF`/`EVALUATE` arm (including implicit `no WHEN matched` arms on
+an `EVALUATE` with no `WHEN OTHER`, and excluding structurally
+`unreachable` code). A branch the trace cannot tell apart (THEN and ELSE,
+or two WHEN bodies, starting on one line) is marked `notMeasurable` and
+appears only in `branch.json`, not on the console. Where `--coverage`
+fails (no gcov, or a GnuCOBOL 3.1 tree) the run stops before the branch
+report; drop it there:
+`lu mock run PROGRAM.cbl --cut PROGRAM.cut --branch-coverage branch.json`. Close reachable branch gaps first, then run `mutate`: a surviving
+mutant is either a missing assertion ("nothing fails if the discount rate
+is never applied") or an equivalent mutant (e.g. a redundant branch guard
+or duplicate `MOVE`) -- report which one it is and add the assertion for
+every real gap.
 
 To hand the result over, `lu mock report PROGRAM.cbl --cut PROGRAM.cut
 --execute --mutate` runs both and writes one HTML page of every step,

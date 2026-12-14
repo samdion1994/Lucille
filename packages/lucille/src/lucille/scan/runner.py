@@ -13,11 +13,13 @@ library, for an assembler program the ``$HLASM_MACLIB_PATH`` library.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
 import pickle
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -29,6 +31,7 @@ from lucille import __version__
 from lucille.asm import DirectoryMacroLibrary
 from lucille.core import workdir
 from lucille.core.config import ConfigError
+from lucille.core.db import is_postgres_url, redact_db_url
 from lucille.core.isolated import iter_isolated, oversize_reason
 from lucille.core.wrappers import Wrapper, load_wrappers
 from lucille.jcl import api as jcl_api
@@ -38,9 +41,11 @@ from lucille.scan import (
     datasets,
     defs,
     jcl,
+    lock,
     measures,
     mock_results,
     pl1,
+    relations,
     results,
     rexx,
     store,
@@ -370,7 +375,13 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: unknown SYSIN.
 #: 27: 2026-12-13 bug hunt: steps and DDs of INCLUDE members, and the rest of
 #: that hunt's scan fixes.
-EXTRACT_VERSION = 27
+#: 28: PR 165 review: job DD rows carry their IF/THEN/ELSE ``branch``, an
+#: ICETOOL output DD its operator's ``written_from`` DDs.
+#: 29: PR 165 second review: ``branch`` from the expanded job (IFs inside
+#: PROCs, ``<step>.COND`` for a step COND= may bypass), PROC steps' rows in
+#: execution order, ICETOOL ``written_from`` through in-step operators and
+#: past continuation remarks; ``scans.detail_json`` records the version.
+EXTRACT_VERSION = 29
 
 
 def _members_tag() -> str:
@@ -1270,6 +1281,11 @@ def _scan_detail(
     detail: dict[str, Any] = {
         **stats,
         "requested": INCREMENTAL if incremental else FULL,
+        # what refresh compares: a database another extractor wrote, even
+        # at this schema and lucille version, is scanned again
+        "extract_version": EXTRACT_VERSION,
+        # this run, for the steps after the database is published
+        relations.RUN_ID: uuid.uuid4().hex,
     }
     if incremental and reason is not None:
         detail["fallback"] = reason
@@ -1318,10 +1334,38 @@ def scan_repository(
     analysis results are stored too (``lucille.scan.results``), so the
     questions asked afterwards parse nothing.
     """
+    pg = is_postgres_url(db_path)
+    db: Path | str = str(db_path).strip() if pg else Path(db_path).resolve()
+    # One scan of a database file at a time; a killed scan's temporaries go
+    # (``lucille.scan.lock``). A PostgreSQL write is one transaction that
+    # replaces the tables whole, with no temporary files and no lock file.
+    held = contextlib.nullcontext() if isinstance(db, str) else lock.held(db)
+    with held:
+        return _scan_repository(
+            repo,
+            db,
+            incremental=incremental,
+            jobs=jobs,
+            sniff_extensionless=sniff_extensionless,
+            progress=progress,
+            store_results=store_results,
+        )
+
+
+def _scan_repository(
+    repo: str | Path,
+    db: Path | str,
+    *,
+    incremental: bool,
+    jobs: int | None,
+    sniff_extensionless: bool,
+    progress: ProgressFn | None,
+    store_results: bool,
+) -> ScanSummary:
+    """:func:`scan_repository`'s work, with the scan lock of *db* held."""
     report = progress or _quiet
     root = Path(repo).resolve()
-    db = Path(db_path).resolve()
-    if db.parent.name == workdir.DIR:
+    if isinstance(db, Path) and db.parent.name == workdir.DIR:
         # the default .lucille/ database: the folder and its .gitignore (which
         # lu mock, writing its reports there first, does not make)
         workdir.ensure_dir(db.parent.parent)
@@ -1380,13 +1424,22 @@ def scan_repository(
         members_tag=_members_tag(),
     )
     report(WRITE, 1, 1)
-    summary = ScanSummary(root, db, time.monotonic() - started, files, mode, detail)
+    display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db
+    summary = ScanSummary(
+        root, display_db, time.monotonic() - started, files, mode, detail
+    )
     summary.entry_points = flows["entry_points"]
     summary.flows_error = flows["error"]
     summary.metrics = flows["metrics"]
     summary.metrics_error = flows["metrics_error"]
+    summary.data_relations = flows.get("data_relations", 0)
+    summary.relations_error = flows.get("relations_error")
     if store_results:
         report(RESULTS, 0, 1)
-        summary.results = results.fill(root, db)
+        summary.results = results.fill(root, db, run_id=detail[relations.RUN_ID])
+        if "data_relations" in summary.results:
+            # derived again with the new field flows, in their transaction
+            summary.data_relations = summary.results.pop("data_relations")
+            summary.relations_error = summary.results.pop("relations_error")
         report(RESULTS, 1, 1)
     return summary

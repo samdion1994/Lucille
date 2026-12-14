@@ -26,14 +26,25 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from lucille.core.db import (
+    DB_ERRORS,
+    DbConnection,
+    PostgresUnavailableError,
+    configured_db,
+    is_postgres_url,
+    list_relations,
+    read_snapshot,
+    redact_db_url,
+    table_columns,
+)
 from lucille.jcl import api as jcl_api
 from lucille.scan import cli as scan_cli
+from lucille.scan import db as scan_db
 from lucille.scan import findings, map_cli, reachability
 from lucille.scan.metrics import TABLES
 
@@ -67,7 +78,7 @@ _ENTRY_KIND_LABEL = {
 }
 
 
-def _rows(con: sqlite3.Connection, sql: str, *args: object) -> list[dict[str, Any]]:
+def _rows(con: DbConnection, sql: str, *args: object) -> list[dict[str, Any]]:
     cursor = con.execute(sql, args)
     names = [column[0] for column in cursor.description]
     return [dict(zip(names, row, strict=True)) for row in cursor]
@@ -101,47 +112,63 @@ def _min_value(text: str) -> int:
     return value
 
 
+def _resolve_metrics_target(
+    db: str | None, repo: str, default: Path | None
+) -> Path | str:
+    if db is not None:
+        return str(db).strip() if is_postgres_url(db) else Path(db)
+    configured = configured_db(repo)
+    if configured is not None:
+        return configured if is_postgres_url(configured) else Path(configured)
+    return default or scan_cli.default_db()
+
+
 def open_database(
     db: str | None, repo: str, default: Path | None = None
-) -> sqlite3.Connection | str:
+) -> DbConnection | str:
     """A read-only connection to the database (the default one, *default*
     or the working folder's, scanned or brought up to date first), or why it
     cannot be read."""
     named = db is not None
-    path = Path(db) if db else (default or scan_cli.default_db())
-    if named and not path.is_file():
+    target = _resolve_metrics_target(db, repo, default)
+    shown = redact_db_url(target)
+    try:
+        exists = scan_db.db_exists(target)
+    except PostgresUnavailableError as exc:
+        return str(exc)
+    if named and not exists:
         # a named database is read as it is: a typo must not scan the
         # folder into a new file
         return (
-            f"no database at {path}: run `lu scan --db {path}` first, or leave "
+            f"no database at {shown}: run `lu scan --db {shown}` first, or leave "
             "--db off to use (and scan) the default one"
         )
-    if not path.is_file():
-        problem = map_cli._scan_first(str(path), repo)
+    if not exists:
+        problem = map_cli._scan_first(str(target), repo)
         if problem is not None:
             return problem
     elif not named:
-        refused = map_cli._refresh(path)
+        refused = map_cli._refresh(target)
         if refused is not None:
             return refused
-    con: sqlite3.Connection | None = None
+    con: DbConnection | None = None
     try:
-        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
-        found = {row[0] for row in con.execute("SELECT name FROM sqlite_master")}
-    except sqlite3.Error as exc:
+        con = scan_db.connect(target, readonly=True)
+        found = list_relations(con)
+    except DB_ERRORS as exc:
         if con is not None:
             con.close()
-        return f"cannot read {path}: {exc}"
+        return f"cannot read {shown}: {exc}"
     if not set(TABLES) <= found:
         con.close()
         return (
-            f"{path} holds no metrics (it was written before them, or they "
+            f"{shown} holds no metrics (it was written before them, or they "
             f"could not be stored): run `lu scan` again"
         )
     return con
 
 
-def stale_files(con: sqlite3.Connection) -> tuple[str, list[dict[str, str]]]:
+def stale_files(con: DbConnection) -> tuple[str, list[dict[str, str]]]:
     """When the database was last scanned, and the files that are not as it
     read them: ``changed`` (another content) or ``deleted``. A file is
     hashed only when its modification time moved."""
@@ -165,13 +192,13 @@ def stale_files(con: sqlite3.Connection) -> tuple[str, list[dict[str, str]]]:
     return row[1], stale
 
 
-def _lint_column(con: sqlite3.Connection) -> str:
+def _lint_column(con: DbConnection) -> str:
     """``o.lint_issues``, or NULL on a database from before the column."""
-    have = {row[1] for row in con.execute("PRAGMA table_info(program_overview)")}
+    have = set(table_columns(con, "program_overview"))
     return "o.lint_issues" if "lint_issues" in have else "NULL"
 
 
-def _unreachable_payload(con: sqlite3.Connection) -> dict[str, Any]:
+def _unreachable_payload(con: DbConnection) -> dict[str, Any]:
     """The JSON shape shared by the overview's ``unreachable`` key and
     ``--unreachable --format json``."""
     programs = reachability.unreachable(con)
@@ -182,7 +209,7 @@ def _unreachable_payload(con: sqlite3.Connection) -> dict[str, Any]:
 
 
 def _ranked_programs(
-    con: sqlite3.Connection, by: str, top: int, minimum: int | None
+    con: DbConnection, by: str, top: int, minimum: int | None
 ) -> list[dict[str, Any]]:
     col = RANKS[by]
     where = f" WHERE o.{col} >= ?" if minimum is not None else ""
@@ -204,7 +231,7 @@ def _ranked_programs(
 
 
 def overview(
-    con: sqlite3.Connection, by: str, top: int, minimum: int | None = None
+    con: DbConnection, by: str, top: int, minimum: int | None = None
 ) -> dict[str, Any]:
     """The checkout at a glance (module doc)."""
     scanned_at, stale = stale_files(con)
@@ -236,12 +263,11 @@ def overview(
     return data
 
 
-def _has_findings(con: sqlite3.Connection) -> bool:
+def _has_findings(con: DbConnection) -> bool:
     """Whether the database holds ``lint_findings`` and ``unused_code``
     (schema 10 on) as the scan stored them: a metrics write that failed
     leaves them empty, and ``file_metrics`` empty beside stored files."""
-    found = {row[0] for row in con.execute("SELECT name FROM sqlite_master")}
-    if not set(findings.TABLES) <= found:
+    if not set(findings.TABLES) <= list_relations(con):
         return False
     (failed,) = con.execute(
         "SELECT EXISTS (SELECT 1 FROM files)"
@@ -251,7 +277,7 @@ def _has_findings(con: sqlite3.Connection) -> bool:
 
 
 def _findings_overview(
-    con: sqlite3.Connection,
+    con: DbConnection,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """What nothing uses (count per kind, the programs and copybooks by
     path) and the lint findings (count per severity, the rules with the
@@ -384,7 +410,7 @@ def _overview_text(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _needs(con: sqlite3.Connection, file_id: int) -> dict[str, list[str]]:
+def _needs(con: DbConnection, file_id: int) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for kind, name in con.execute(
         "SELECT kind, name FROM mock_needs WHERE file_id = ? ORDER BY kind, name",
@@ -395,7 +421,7 @@ def _needs(con: sqlite3.Connection, file_id: int) -> dict[str, list[str]]:
 
 
 def _attach_reachability(
-    con: sqlite3.Connection, row: dict[str, Any], item: dict[str, Any]
+    con: DbConnection, row: dict[str, Any], item: dict[str, Any]
 ) -> None:
     if row["kind"] in reachability.PROGRAM_KINDS and reachability.has_flows(con):
         item["reached_by"] = [
@@ -404,7 +430,7 @@ def _attach_reachability(
         ]
 
 
-def _file_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
+def _file_item(con: DbConnection, row: dict[str, Any]) -> dict[str, Any]:
     """Everything stored about one file."""
     file_id = row["id"]
     item: dict[str, Any] = {"type": row["kind"], **row}
@@ -453,8 +479,8 @@ def _file_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
-def _dataset_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
-    cols = {r[1] for r in con.execute("PRAGMA table_info(dataset_touches)")}
+def _dataset_item(con: DbConnection, row: dict[str, Any]) -> dict[str, Any]:
+    cols = set(table_columns(con, "dataset_touches"))
     gen_col = "t.generation" if "generation" in cols else "'' AS generation"
     touches = _rows(
         con,
@@ -488,7 +514,7 @@ def _use_mode(kind: str, detail: dict[str, Any]) -> str:
     return "write" if kind in _WRITES else "read"
 
 
-def _data_uses(con: sqlite3.Connection, name: str, kind: str) -> list[dict[str, Any]]:
+def _data_uses(con: DbConnection, name: str, kind: str) -> list[dict[str, Any]]:
     """The programs naming the table, view or CICS file *name*, one row per
     program and use (``read`` / ``write``, ``create`` / ``drop`` for DDL a
     program runs) with its first line."""
@@ -514,7 +540,7 @@ def _data_uses(con: sqlite3.Connection, name: str, kind: str) -> list[dict[str, 
     return list(found.values())
 
 
-def _cics_files(con: sqlite3.Connection, dataset: str) -> list[dict[str, Any]]:
+def _cics_files(con: DbConnection, dataset: str) -> list[dict[str, Any]]:
     """The CICS files a CSD defines on *dataset*, each with the online
     programs using it."""
     files = _rows(
@@ -528,7 +554,7 @@ def _cics_files(con: sqlite3.Connection, dataset: str) -> list[dict[str, Any]]:
     return [{**row, "uses": _data_uses(con, row["name"], "cics_file")} for row in files]
 
 
-def _data_items(con: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
+def _data_items(con: DbConnection, name: str) -> list[dict[str, Any]]:
     """*name* as a DB2 table or view, a CICS file, or a dataset only a CSD
     names: what `dataset_metrics` (the datasets of the job stream) lacks."""
     items: list[dict[str, Any]] = []
@@ -539,7 +565,7 @@ def _data_items(con: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
     return items
 
 
-def _nested_owner(con: sqlite3.Connection, upper: str) -> list[dict[str, Any]]:
+def _nested_owner(con: DbConnection, upper: str) -> list[dict[str, Any]]:
     """The file a program nested in another is compiled in: its name is no
     file name, so a lookup by name found nothing."""
     return [
@@ -556,7 +582,7 @@ def _nested_owner(con: sqlite3.Connection, upper: str) -> list[dict[str, Any]]:
     ]
 
 
-def _other_name_owner(con: sqlite3.Connection, upper: str) -> list[dict[str, Any]]:
+def _other_name_owner(con: DbConnection, upper: str) -> list[dict[str, Any]]:
     """The files that answer to *upper* by another of their names: an ENTRY
     name, an exported PL/I PACKAGE procedure, a second PROGRAM-ID."""
     return [
@@ -572,7 +598,7 @@ def _other_name_owner(con: sqlite3.Connection, upper: str) -> list[dict[str, Any
     ]
 
 
-def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
+def find_items(con: DbConnection, raw: str) -> list[dict[str, Any]]:
     """What *raw* names: files (by name or path), a dataset, copybook
     fields (``COPYBOOK.FIELD`` or the bare field name)."""
     name = raw.strip()
@@ -934,7 +960,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     return parser
 
 
-def _named(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
+def _named(con: DbConnection, args: argparse.Namespace, prog: str) -> int:
     stale = {s["path"]: s["state"] for s in stale_files(con)[1]}
     items: list[dict[str, Any]] = []
     missing = False
@@ -970,10 +996,10 @@ def _shared_name_notes(items: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def _missing_rank(con: sqlite3.Connection, by: str) -> str | None:
+def _missing_rank(con: DbConnection, by: str) -> str | None:
     """Why ``--by`` *by* cannot rank this database (one scanned before its
     column was stored), or None."""
-    columns = {row[1] for row in con.execute("PRAGMA table_info(program_overview)")}
+    columns = set(table_columns(con, "program_overview"))
     if RANKS[by] in columns:
         return None
     return (
@@ -982,7 +1008,7 @@ def _missing_rank(con: sqlite3.Connection, by: str) -> str | None:
     )
 
 
-def _no_flows_reason(con: sqlite3.Connection) -> str:
+def _no_flows_reason(con: DbConnection) -> str:
     """Why ``--unreachable`` has nothing to measure against."""
     if reachability.has_flow_tables(con):
         return (
@@ -997,9 +1023,7 @@ def _no_flows_reason(con: sqlite3.Connection) -> str:
     )
 
 
-def _unreachable_mode(
-    con: sqlite3.Connection, args: argparse.Namespace, prog: str
-) -> int:
+def _unreachable_mode(con: DbConnection, args: argparse.Namespace, prog: str) -> int:
     if not reachability.has_flows(con):
         print(f"{prog}: {_no_flows_reason(con)}", file=sys.stderr)
         return 2
@@ -1034,22 +1058,23 @@ def main(argv: Sequence[str], prog: str = "lu metrics") -> int:
         print(f"{prog}: {con}", file=sys.stderr)
         return 2
     try:
-        if args.unreachable:
-            return _unreachable_mode(con, args, prog)
-        if args.names:
-            return _named(con, args, prog)
-        missing = _missing_rank(con, args.by)
-        if missing is not None:
-            print(f"{prog}: {missing}", file=sys.stderr)
-            return 2
-        data = overview(con, args.by, args.top, minimum=args.min)
-        print(
-            json.dumps(data, indent=2)
-            if args.format == "json"
-            else _overview_text(data)
-        )
-        return 0
-    except sqlite3.Error as exc:
+        with read_snapshot(con):
+            if args.unreachable:
+                return _unreachable_mode(con, args, prog)
+            if args.names:
+                return _named(con, args, prog)
+            missing = _missing_rank(con, args.by)
+            if missing is not None:
+                print(f"{prog}: {missing}", file=sys.stderr)
+                return 2
+            data = overview(con, args.by, args.top, minimum=args.min)
+            print(
+                json.dumps(data, indent=2)
+                if args.format == "json"
+                else _overview_text(data)
+            )
+            return 0
+    except DB_ERRORS as exc:
         print(f"{prog}: cannot read the database: {exc}", file=sys.stderr)
         return 2
     finally:

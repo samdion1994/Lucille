@@ -243,7 +243,7 @@ Outside `lucille.cobol`, code imports cobol only through the package root,
 `command_help()`, see [cli.md](cli.md#entry-points-and-main); `deps(paths)`;
 parsing, preprocessing, record layout and generated data,
 the analyzers mock and `lucille.scan` run (`IMSSegmentAnalyzer` included; `DeadCodeAnalyzer` and `UnusedVariableAnalyzer` for the scan's stored metrics), the per-statement I/O facts `lucille.scan` formats (`file_io_facts`, `sql_fact`, `cics_file_fact`, `cics_file_facts`, `FileIOFact`, `SqlFact`, `CicsFileFact`, `sql_table_name`; see [analysis/data-use.md](analysis/data-use.md)), `parse_jcl` / `JclParseResult` for decks with their
-COBOL DD bindings, project config (`load_project_config` / `ConfigError`; since 2.0.0 not the old cobol.yml reader), `SOURCE_SUFFIXES` / `COPYBOOK_SUFFIXES` (`_suffixes.py`, which also holds `head_names_program_id` and `head_starts_program`, the resolver's two program-source tests, internal; both read LF, CRLF and CR-only records),
+COBOL DD bindings, project config (`load_project_config` / `ConfigError`; since 2.0.0 not the old cobol.yml reader), `SOURCE_SUFFIXES` / `COPYBOOK_SUFFIXES` (`_suffixes.py`, which also holds `head_names_program_id` and `head_starts_program`, the resolver's two program-source tests, internal; both read LF, CRLF and CR-only records; `head_starts_program` looks `PROGRAM_HEAD_CHARS` characters in, line ends counted as one),
 `SYSTEM_COPYBOOK_DIR`: the CICS stand-ins, which mock's GnuCOBOL copies are
 generated from, #67), `with_system_copybooks(paths)` (the paths with the
 stand-in folder appended once; empty stays empty, as before),
@@ -271,6 +271,11 @@ is the preprocessor's COPY record, a different class. Their `__all__` lists are 
 by `tests/cobol/contracts/test_public_api_snapshot.py`, so adding or removing a
 name is a deliberate, reviewed API change. lu mock imports nothing else
 from cobol.
+
+`lucille.scan` and `lucille.workspace` reach the facts cache's connection
+handling through `api`: `SCAN_FILL_ENV` (the variable the scan's fill sets
+for its children), `reusing_cache_connections` and `batched_cache_writes`
+([batch.md](batch.md), incremental cache).
 
 ## Generators Surface (lucille.mock)
 

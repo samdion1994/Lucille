@@ -43,13 +43,16 @@ import functools
 import json
 import logging
 import os
+import queue
 import sqlite3
+import threading
 import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core import db as core_db
 from lucille.core import workdir
 
 from . import facts_json
@@ -143,20 +146,31 @@ def _verb_words(verb: str) -> str:
     return " ".join(verb.split())
 
 
+def _open_db(target: Path | str, *, write: bool = False) -> core_db.DbConnection:
+    if core_db.is_postgres_url(target):
+        from lucille.scan.api import connect_database
+
+        return connect_database(target, readonly=not write, timeout=_TIMEOUT)
+    path = Path(target)
+    if not write:
+        return sqlite3.connect(
+            path.resolve().as_uri() + "?mode=ro", uri=True, timeout=_TIMEOUT
+        )
+    return sqlite3.connect(path, timeout=_TIMEOUT)
+
+
 class ScopeDatabase:
     """The scope tables of the scan database at *path*, for the facts
     computed under the settings *key*."""
 
-    def __init__(self, path: Path, key: str) -> None:
+    def __init__(self, path: Path | str, key: str) -> None:
         self.path = path
+        #: The database as logs name it: a PostgreSQL URL's password masked.
+        self.shown = core_db.redact_db_url(path)
         self.key = key
 
-    def _connect(self, *, write: bool = False) -> sqlite3.Connection:
-        if write:
-            return sqlite3.connect(self.path, timeout=_TIMEOUT)
-        return sqlite3.connect(
-            self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=_TIMEOUT
-        )
+    def _connect(self, *, write: bool = False) -> core_db.DbConnection:
+        return _open_db(self.path, write=write)
 
     def files(self, paths: list[str]) -> tuple[dict[str, HeldFile], set[str]]:
         """Of *paths*: each file's row when it is current (its key is this
@@ -239,16 +253,16 @@ class ScopeDatabase:
         out, so that file is computed."""
         try:
             con = self._connect()
-        except sqlite3.Error:
-            log.debug("facts not read from %s", self.path, exc_info=True)
+        except core_db.DB_ERRORS:
+            log.debug("facts not read from %s", self.shown, exc_info=True)
             return {}
         try:
             rows = con.execute(
                 "SELECT path, core FROM scope_files WHERE key = ? AND core IS NOT NULL",
                 (self.key,),
             ).fetchall()
-        except sqlite3.Error:
-            log.debug("facts not read from %s", self.path, exc_info=True)
+        except core_db.DB_ERRORS:
+            log.debug("facts not read from %s", self.shown, exc_info=True)
             return {}
         finally:
             con.close()
@@ -258,7 +272,7 @@ class ScopeDatabase:
                 found[path] = facts_json.decode(_unblob(blob))
             except (zlib.error, KeyError, TypeError, ValueError):
                 log.debug(
-                    "facts of %s not read from %s", path, self.path, exc_info=True
+                    "facts of %s not read from %s", path, self.shown, exc_info=True
                 )
         return found
 
@@ -270,8 +284,8 @@ class ScopeDatabase:
         found: dict[str, dict[str, Any]] = {}
         try:
             con = self._connect()
-        except sqlite3.Error:
-            log.debug("heavy facts not read from %s", self.path, exc_info=True)
+        except core_db.DB_ERRORS:
+            log.debug("heavy facts not read from %s", self.shown, exc_info=True)
             return found
         try:
             for path in paths:
@@ -292,8 +306,8 @@ class ScopeDatabase:
                     for name, value in json.loads(row[0]).items()
                 }
                 found[path] = held
-        except sqlite3.Error:
-            log.debug("heavy facts not read from %s", self.path, exc_info=True)
+        except core_db.DB_ERRORS:
+            log.debug("heavy facts not read from %s", self.shown, exc_info=True)
         finally:
             con.close()
         return found
@@ -410,30 +424,36 @@ class ScopeDatabase:
     def write(
         self,
         entries: list[tuple[Any, list[tuple[str, list[Any]]] | None, list[Any] | None]],
-    ) -> None:
+    ) -> bool:
         """Store each (file facts, its scope rows, its statements) of
         *entries*; scope rows None marks a file ``change_scope`` parses on
         demand, statements None a file with none stored. Best-effort: a
-        failed write costs the next question a parse."""
+        failed write costs the next question a parse. Whether they were
+        stored."""
         try:
             con = self._connect(write=True)
-        except sqlite3.Error:
-            log.debug("scope facts not stored in %s", self.path, exc_info=True)
-            return
+        except core_db.DB_ERRORS:
+            log.debug("scope facts not stored in %s", self.shown, exc_info=True)
+            return False
         try:
+            if not core_db.is_postgres(con):
+                # Rebuilt from the facts if lost: a sync per batch is all it needs.
+                con.execute("PRAGMA synchronous = NORMAL")
             with con:
                 for facts, rows, statements in entries:
                     file = self._write_file(con, facts, rows, statements is not None)
                     if statements is not None:
                         self._write_statements(con, file, statements)
-        except (sqlite3.Error, TypeError, ValueError):
-            log.debug("scope facts not stored in %s", self.path, exc_info=True)
+        except (sqlite3.Error, core_db.DatabaseError, TypeError, ValueError):
+            log.debug("scope facts not stored in %s", self.shown, exc_info=True)
+            return False
         finally:
             con.close()
+        return True
 
     def _write_file(
         self,
-        con: sqlite3.Connection,
+        con: core_db.DbConnection,
         facts: Any,
         rows: list[tuple[str, list[Any]]] | None,
         has_statements: bool,
@@ -461,7 +481,8 @@ class ScopeDatabase:
         scope = facts.scope
         uses = facts.uses if facts.failed is None else None
         usable = rows is not None and scope is not None and facts.failed is None
-        file = con.execute(
+        file = core_db.insert_returning_id(
+            con,
             "INSERT INTO scope_files (path, key, stamps, usable, is_copybook,"
             " units, unresolved, rows, display, failed, caveats, has_statements,"
             " uses, core, heavy)"
@@ -488,8 +509,7 @@ class ScopeDatabase:
                 _blob(facts_json.encode(facts)),
                 _blob(facts_json.encode_heavy(facts)) if facts.heavy else None,
             ),
-        ).lastrowid
-        assert file is not None
+        )
         con.executemany(
             "INSERT INTO program_dd_uses (file, unit, program, ddname, mode,"
             " file_name, opened_in, line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -536,10 +556,11 @@ class ScopeDatabase:
         return file
 
     def _write_statements(
-        self, con: sqlite3.Connection, file: int, statements: list[Any]
+        self, con: core_db.DbConnection, file: int, statements: list[Any]
     ) -> None:
         for seq, row in enumerate(statements):
-            statement = con.execute(
+            statement = core_db.insert_returning_id(
+                con,
                 "INSERT INTO statements (file, seq, program, source_file, line,"
                 " verb, verb_words, paragraph, section, text, operands)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -557,7 +578,7 @@ class ScopeDatabase:
                     # sorted: two scans of the same code store the same bytes
                     json.dumps(row.operands, sort_keys=True),
                 ),
-            ).lastrowid
+            )
             con.executemany(
                 "INSERT INTO statement_operands (statement, name, leaf, roles)"
                 " VALUES (?, ?, ?, ?)",
@@ -586,18 +607,108 @@ def synced(
         # the checkout's database as it is: the facts store answers instead
         return None
     if missing:
+        # Each file's rows are written as soon as its facts are computed,
+        # beside the workers still computing the rest, not all at the end.
+        streamed = _Streamed(workspace, database)
+        store.on_computed = (threading.get_ident(), streamed.computed)
+        try:
+            computed = store.facts([Path(p) for p in paths if p in missing], heavy=True)
+        except BaseException:
+            # stopped (Ctrl+C) or failed: what is committed stays, the
+            # queued rest is dropped rather than written before giving up
+            streamed.close(discard=True)
+            raise
+        finally:
+            store.on_computed = None
+        streamed.close()
         entries = []
-        for facts in store.facts([Path(p) for p in paths if p in missing], heavy=True):
-            if facts.transient:
+        for facts in computed:
+            if facts.transient or facts.path in streamed.written:
                 continue
             usable = facts.scope is not None and facts.failed is None
             rows = store.scope_rows(Path(facts.path)) if usable else None
             statements = list(facts.statements) if facts.failed is None else None
             entries.append((facts, rows, statements))
-        database.write(entries)
-        _keep_graph_parts(workspace, database, [facts for facts, _, _ in entries])
+        if entries:
+            database.write(entries)
+            _keep_graph_parts(workspace, database, [facts for facts, _, _ in entries])
         held, _ = database.files(paths)
     return database, held, paths
+
+
+#: Files whose rows :class:`_Streamed` writes in one transaction.
+_STREAM_BATCH = 64
+
+
+class _Streamed:
+    """Writes the scope rows and call-graph part of each file the facts
+    store computes, on a thread of its own, in batches, while the workers
+    compute the next files: the database writes no longer wait for the
+    last file and then run alone. :attr:`written` holds the files whose
+    rows it stored; :func:`synced` writes the rest itself."""
+
+    def __init__(self, workspace: Any, database: ScopeDatabase) -> None:
+        self.workspace = workspace
+        self.database = database
+        self.written: set[str] = set()
+        self._queue: queue.SimpleQueue[Any] = queue.SimpleQueue()
+        self._discard = threading.Event()
+        self._thread = threading.Thread(
+            target=self._run, name="lucille-scope-writer", daemon=True
+        )
+        self._thread.start()
+
+    def computed(self, facts: Any) -> None:
+        """The facts store's listener: one file's facts, just computed.
+        Only facts whose rows are all in memory are taken (their scope
+        rows read from nowhere else)."""
+        if facts.failed is None and (
+            not facts.heavy or (facts.scope is not None and facts.scope_rows is None)
+        ):
+            return
+        self._queue.put(facts)
+
+    def close(self, *, discard: bool = False) -> None:
+        """Write what is queued, then stop; with *discard*, stop after the
+        batch being written and drop the rest."""
+        if discard:
+            self._discard.set()
+        self._queue.put(None)
+        self._thread.join()
+
+    def _run(self) -> None:
+        done = False
+        while not done:
+            batch = [self._queue.get()]
+            while len(batch) < _STREAM_BATCH:
+                try:
+                    batch.append(self._queue.get_nowait())
+                except queue.Empty:
+                    break
+            done = None in batch
+            kept = [facts for facts in batch if facts is not None]
+            if kept and not self._discard.is_set():
+                self._write(kept)
+
+    def _write(self, batch: list[Any]) -> None:
+        entries = []
+        for facts in batch:
+            usable = facts.scope is not None and facts.failed is None
+            rows = facts.scope_rows if usable else None
+            statements = list(facts.statements) if facts.failed is None else None
+            entries.append((facts, rows, statements))
+        try:
+            if not self.database.write(entries):
+                self._discard.set()
+                return
+            _keep_graph_parts(self.workspace, self.database, batch)
+        except Exception:  # noqa: BLE001 -- synced writes these files itself
+            log.debug("scope rows not streamed", exc_info=True)
+            # e.g. a database another writer keeps locked: no more batches,
+            # each waiting its own timeout; synced tries the rest once
+            self._discard.set()
+            return
+        self.written.update(facts.path for facts in batch)
 
 
 def read_only(workspace: Any) -> bool:
@@ -639,20 +750,24 @@ def _keep_graph_parts(
         return
     if not at_root or not _parses_as_graph_command(workspace.config):
         return
-    from lucille.cobol.api import CodebaseGraphBuilder
+    from lucille.cobol.api import CodebaseGraphBuilder, batched_cache_writes
 
     builder = CodebaseGraphBuilder(copybook_paths=list(workspace.config.copybook_path))
-    for facts in entries:
-        part = facts.graph_part
-        if part is None or facts.failed is not None:
-            continue
-        try:
-            spelled = str(Path(facts.path).relative_to(root))
-        except ValueError:
-            continue
-        builder.keep(
-            str(database.path), part, spelled=spelled, own=facts.stamps.get(facts.path)
-        )
+    with batched_cache_writes():
+        for facts in entries:
+            part = facts.graph_part
+            if part is None or facts.failed is not None:
+                continue
+            try:
+                spelled = str(Path(facts.path).relative_to(root))
+            except ValueError:
+                continue
+            builder.keep(
+                str(database.path),
+                part,
+                spelled=spelled,
+                own=facts.stamps.get(facts.path),
+            )
 
 
 def _has_facts_db(
@@ -791,26 +906,30 @@ def open_for(workspace: Any, key: str) -> ScopeDatabase | None:
     """The scope tables of *workspace*'s scan database, or None when it has
     no scan database or one from before the tables as they are now."""
     custom = getattr(workspace, "scan_db", None)
-    path = (
-        Path(custom)
-        if custom is not None
-        else workdir.default_db(workspace.root, migrate=False)
-    )
-    if not path.is_file():
-        return None
-    if custom is None and not _stays_under(path, Path(workspace.root)):
-        # a linked .lucille (or database) would take the rows outside
-        return None
+    target: Path | str
+    if custom is not None:
+        target = (
+            str(custom).strip() if core_db.is_postgres_url(custom) else Path(custom)
+        )
+    else:
+        configured = core_db.configured_db(workspace.root)
+        if configured is not None and core_db.is_postgres_url(configured):
+            target = configured
+        else:
+            target = workdir.default_db(workspace.root, migrate=False)
+    if isinstance(target, Path):
+        if not target.is_file():
+            return None
+        if custom is None and not _stays_under(target, Path(workspace.root)):
+            # a linked .lucille (or database) would take the rows outside
+            return None
     try:
-        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        con = _open_db(target, write=False)
         try:
             # The newest column: a database from before it is not written to.
-            found = any(
-                row[1] == "heavy"
-                for row in con.execute("PRAGMA table_info(scope_files)")
-            )
+            found = "heavy" in core_db.table_columns(con, "scope_files")
         finally:
             con.close()
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error, core_db.DatabaseError):
         return None
-    return ScopeDatabase(path, key) if found else None
+    return ScopeDatabase(target, key) if found else None
