@@ -30,6 +30,7 @@
     map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>',
     code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
     lineage: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 6h4a3 3 0 0 1 3 3v3h2"/><path d="M7.5 18h4a3 3 0 0 0 3-3v-3"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>',
   };
 
   // ---------- Styles: Catppuccin Frappé theme + Stitch Shell ----------
@@ -1667,6 +1668,10 @@ html.zl-side-collapsed .zl-map-arrow {
         <button type="button" class="zl-nav-item" data-view="batch" title="Batch">
           <span class="zl-nav-ico">${ICONS.layers}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">Batch</span><span class="zl-nav-sub">JCL flows</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="status" title="Status &amp; Options">
+          <span class="zl-nav-ico">${ICONS.refresh}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Status &amp; Options <span class="zl-status-dot" id="zl-side-status-dot" aria-hidden="true"></span></span><span class="zl-nav-sub">Refresh &amp; auto-watch</span></span>
         </button>
       </nav>
     </div>
@@ -4362,7 +4367,7 @@ html.zl-side-collapsed .zl-map-arrow {
   }
 
   // ---------- View Switching & URL Hash Sync ----------
-  const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'lineage', 'crud', 'impact', 'transaction', 'screens', 'batch', 'mock', 'map']);
+  const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'lineage', 'crud', 'impact', 'transaction', 'screens', 'batch', 'status', 'mock', 'map']);
   let currentView = 'home';
 
   function parseViewHash() {

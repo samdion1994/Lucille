@@ -232,6 +232,11 @@ def _serve_verb(verbs: Any) -> None:
         "--copilot", metavar="PATH", help="the GitHub Copilot CLI to run"
     )
     serve.add_argument(
+        "--auto-refresh",
+        action="store_true",
+        help="watch the repository for file changes and rebuild the map automatically",
+    )
+    serve.add_argument(
         "--no-open", action="store_true", help="do not open the map in a browser"
     )
     serve.add_argument(
@@ -254,15 +259,18 @@ def _scan(
 
 
 def _write(out: Path, graph: dict[str, Any]) -> Path:
+    from lucille.workspace.floorplan.refresh import write_atomic_text
+
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
     if not ignore.exists() and not ignore.is_symlink():
         ignore.write_text(f"{workdir.FLOORPLAN_MARK}\n*\n", "utf-8")
-    (out / "graph.json").write_text(
-        json.dumps(graph, ensure_ascii=False, separators=(",", ":")), "utf-8"
+    write_atomic_text(
+        out / "graph.json",
+        json.dumps(graph, ensure_ascii=False, separators=(",", ":")),
     )
     page = out / "index.html"
-    page.write_text(render_page(graph), "utf-8")
+    write_atomic_text(page, render_page(graph))
     return page
 
 
@@ -515,6 +523,7 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
         db=db,
         cache=not args.no_cache,
         given={"claude": args.claude, "copilot": args.copilot},
+        auto_refresh=args.auto_refresh,
     )
     label = agents.LABELS[engine]
 
@@ -528,6 +537,9 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
             "for the other one)",
             flush=True,
         )
+        if state.refresher.auto_refresh:
+            backend = state.refresh_status()["watcher"]["backend"]
+            print(f"auto-refresh: on ({backend})", flush=True)
 
     serve.serve(state, args.port, not args.no_open, ready)
     return "stopped"

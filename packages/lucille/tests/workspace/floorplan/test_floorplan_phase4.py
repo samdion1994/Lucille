@@ -501,7 +501,11 @@ def test_events_stream_reloads(server: serve.MapServer) -> None:
             break
         time.sleep(0.05)
     server.broadcast("reload", {})
-    lines = [res.readline() for _ in range(3)]
+    # a new tab also gets the current graph's sha and the refresh status
+    # (three lines each), in either order with the reload
+    lines = [res.readline() for _ in range(10)]
+    assert b"event: graph\n" in lines
+    assert b"event: refresh\n" in lines
     assert b"event: reload\n" in lines
     con.close()
 
