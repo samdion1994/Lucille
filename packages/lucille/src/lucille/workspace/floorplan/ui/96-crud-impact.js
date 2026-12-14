@@ -1022,13 +1022,25 @@
       wrap.querySelectorAll('[data-prog]').forEach((el) => el.addEventListener('click', () => { impactState.target = el.dataset.prog; api.setView('impact'); }));
     }
     const firstPage = () => { crudState.rowPage = 1; crudState.colPage = 1; };
+    // a search still waiting for the pause in typing is taken before a pill
+    // or Download CSV acts, so neither works on the text before it
+    const takeTyped = () => {
+      const typed = main.querySelector('#zl-crud-search')?.value;
+      if (typeof typed !== 'string' || typed === crudState.query) return false;
+      crudState.query = typed;
+      firstPage();
+      return true;
+    };
     api.bindSearchBox('zl-crud-search', (val) => { crudState.query = val; firstPage(); draw(); }, 200);
-    main.querySelectorAll('[data-axis]').forEach((b) => b.addEventListener('click', () => { crudState.axis = b.dataset.axis; firstPage(); renderCrud(main, api); }));
-    main.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { crudState.kind = b.dataset.kind; firstPage(); renderCrud(main, api); }));
-    main.querySelectorAll('[data-rows]').forEach((b) => b.addEventListener('click', () => { crudState.rows = b.dataset.rows; firstPage(); renderCrud(main, api); }));
-    main.querySelectorAll('[data-risk]').forEach((b) => b.addEventListener('click', () => { crudState.risk = b.dataset.risk; firstPage(); renderCrud(main, api); }));
-    main.querySelectorAll('[data-procs]').forEach((b) => b.addEventListener('click', () => { crudState.procs = b.dataset.procs; firstPage(); renderCrud(main, api); }));
-    main.querySelector('#zl-crud-csv').addEventListener('click', csv);
+    main.querySelectorAll('[data-axis]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.axis = b.dataset.axis; firstPage(); renderCrud(main, api); }));
+    main.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.kind = b.dataset.kind; firstPage(); renderCrud(main, api); }));
+    main.querySelectorAll('[data-rows]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.rows = b.dataset.rows; firstPage(); renderCrud(main, api); }));
+    main.querySelectorAll('[data-risk]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.risk = b.dataset.risk; firstPage(); renderCrud(main, api); }));
+    main.querySelectorAll('[data-procs]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.procs = b.dataset.procs; firstPage(); renderCrud(main, api); }));
+    main.querySelector('#zl-crud-csv').addEventListener('click', () => {
+      if (takeTyped()) draw();
+      csv();
+    });
     draw();
   }
 

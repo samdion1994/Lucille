@@ -266,3 +266,29 @@ def test_lineage_tables_diagram_and_chips_stay_small() -> None:
     # 40 program chips and 40 job chips, then a count
     assert first["chips"] == 80 and "+80 more in the tables below" in first["text"]
     assert second["centers"] == 50 and "51–100 of 120 relations" in second["text"]
+
+
+def test_a_delayed_search_is_dropped_once_its_box_is_gone() -> None:
+    """A view drawn again while the typing timer waits has a new search box;
+    the old box's timer must not filter (CodeRabbit on PR 186)."""
+    out = _run(
+        "const boxes = {};\n"
+        "const box = (id) => (boxes[id] = boxes[id] || { value: '', isConnected: "
+        "true, hidden: false, handlers: {}, addEventListener(ev, fn) "
+        "{ this.handlers[ev] = fn; }, focus() {} });\n"
+        "globalThis.document = { getElementById: box };\n"
+        + _shell_function("bindSearchBox")
+        + """
+const seen = [];
+bindSearchBox('q', (v) => seen.push(v), 20);
+const input = boxes.q;
+input.value = 'AB'; input.handlers.input();
+input.value = 'ABC'; input.handlers.input();
+setTimeout(() => {
+  input.value = 'X'; input.handlers.input();
+  input.isConnected = false;  // the view is drawn again
+  setTimeout(() => process.stdout.write(JSON.stringify(seen)), 60);
+}, 60);
+"""
+    )
+    assert out == ["ABC"]
