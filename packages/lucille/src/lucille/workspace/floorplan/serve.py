@@ -78,6 +78,11 @@ from lucille.workspace.floorplan.query import (
     flow_instructions,
     load_graph,
 )
+from lucille.workspace.floorplan.refresh import (
+    DEFAULT_DEBOUNCE,
+    MAX_HISTORY,
+    RefreshManager,
+)
 from lucille.workspace.floorplan.scan_data import map_scan_db
 from lucille.workspace.floorplan.scan_facts import (
     Names,
@@ -105,6 +110,8 @@ _LIMITS = {
     "/api/mockdata": 5_000,
     "/api/mock/dependencies": 5_000,
     "/api/mock/generate": 20_000,
+    "/api/refresh": 1_000,
+    "/api/refresh/auto": 1_000,
     # a dismissal carries its issue's whole file_counts map (up to 20,000
     # files, `_clean_file_counts`): about 135 KB for 2,000 files
     "/api/dismissed": 4_000_000,
@@ -165,6 +172,9 @@ class MapServer:
         db: Path | None = None,
         cache: bool = True,
         given: dict[str, str | None] | None = None,
+        auto_refresh: bool = False,
+        refresh_debounce: float = DEFAULT_DEBOUNCE,
+        watcher_backend: str | None = None,
     ) -> None:
         self.repo, self.out = repo, out
         self.engine, self.model = engine, model
@@ -213,7 +223,18 @@ class MapServer:
         #: Member paths and ``TRAN <id>`` -> map ids, for the scan facts.
         self.ids: dict[str, str] = {}
         self.mtime = 0.0
+        self.refresher = RefreshManager(
+            repo,
+            out,
+            explicit_db=db,
+            on_rebuilt=self._on_refreshed,
+            on_status_change=self._on_refresh_status,
+            debounce=refresh_debounce,
+            watcher_backend=watcher_backend,
+        )
         self.load()
+        if auto_refresh:
+            self.refresher.set_auto_refresh(True)
 
     def _cli(self, name: str) -> list[str] | None:
         """The command for engine *name*: the one given at startup, else
@@ -326,6 +347,30 @@ class MapServer:
             self.ids = ids
             self.page = page
             self.mtime = mtime
+        self.refresher.set_file_count(len(graph.get("files") or []))
+
+    def _on_refreshed(self) -> None:
+        self.load()
+        self.broadcast("reload", {})
+
+    def _on_refresh_status(self, status: dict[str, Any]) -> None:
+        self.broadcast("refresh", status)
+
+    def refresh_status(self) -> dict[str, Any]:
+        return self.refresher.status()
+
+    def refresh_history(self) -> dict[str, Any]:
+        return {"history": self.refresher.history(), "limit": MAX_HISTORY}
+
+    def trigger_refresh(self) -> dict[str, Any]:
+        return self.refresher.trigger("manual")
+
+    def set_auto_refresh(self, enabled: bool) -> dict[str, Any]:
+        return self.refresher.set_auto_refresh(enabled)
+
+    def close(self) -> None:
+        self.refresher.close()
+        self.cancel(everything=True)
 
     def reload_if_changed(self) -> bool:
         try:
@@ -1096,6 +1141,32 @@ class Handler(BaseHTTPRequestHandler):
             status = 409
         self._json(result, status=status)
 
+    def refresh_status(self) -> None:
+        self._json(self.server.map.refresh_status())
+
+    def refresh_history(self) -> None:
+        self._json(self.server.map.refresh_history())
+
+    def refresh_trigger(self) -> None:
+        body = self._body(_LIMITS["/api/refresh"])
+        if body is None:
+            return
+        result = self.server.map.trigger_refresh()
+        status = 202 if result.get("ok") else 503
+        self._json(result, status=status)
+
+    def refresh_auto(self) -> None:
+        body = self._body(_LIMITS["/api/refresh/auto"])
+        if body is None:
+            return
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            self._json({"ok": False, "error": "enabled must be a boolean"}, status=400)
+            return
+        result = self.server.map.set_auto_refresh(enabled)
+        status = 200 if result.get("ok") else 503
+        self._json(result, status=status)
+
 
 _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("GET", "/api/events"): Handler.events,
@@ -1114,6 +1185,10 @@ _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("POST", "/api/mockdata"): Handler.mockdata,
     ("POST", "/api/mock/dependencies"): Handler.mock_dependencies,
     ("POST", "/api/mock/generate"): Handler.mock_generate,
+    ("GET", "/api/refresh/status"): Handler.refresh_status,
+    ("GET", "/api/refresh/history"): Handler.refresh_history,
+    ("POST", "/api/refresh"): Handler.refresh_trigger,
+    ("POST", "/api/refresh/auto"): Handler.refresh_auto,
 }
 
 
@@ -1405,7 +1480,7 @@ def serve(
         pass
     finally:
         server.stopping.set()
-        state.cancel(everything=True)
+        state.close()
         server.server_close()
         current = saved.read_json(state.out / STATE)
         if isinstance(current, dict) and current.get("pid") == os.getpid():

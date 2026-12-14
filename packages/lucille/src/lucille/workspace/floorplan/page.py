@@ -543,6 +543,14 @@ VIEWER_TEXT += [
         "if (mode === 'ask' && epoch === askState.epoch) askState.session = "
         "data.session || askState.session;",
     ),
+    (
+        # forward live refresh status updates from the single SSE stream to ui/97-status-refresh.js
+        "  es.addEventListener('reload', reload);",
+        "  es.addEventListener('reload', reload);\n"
+        "  es.addEventListener('refresh', (ev) => { try { "
+        "window.dispatchEvent(new CustomEvent('zl-refresh', "
+        "{ detail: JSON.parse(ev.data) })); } catch {} });",
+    ),
 ]
 
 

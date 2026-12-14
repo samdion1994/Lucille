@@ -1,0 +1,780 @@
+"""Live refresh engine, native file watcher, HTTP API, and Status & Options UI."""
+
+from __future__ import annotations
+
+import ctypes
+import errno
+import json
+import struct
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lucille.workspace.floorplan import page, refresh, saved, serve, watcher
+from lucille.workspace.floorplan.cli import main
+
+from .conftest import _program
+
+
+def _call(
+    state: serve.MapServer,
+    path: str,
+    body: Any = None,
+    method: str | None = None,
+    token: str | bool | None = None,
+    host: str | None = None,
+    origin: str | None = None,
+) -> tuple[int, str]:
+    headers = {"content-type": "application/json"}
+    if origin:
+        headers["Origin"] = origin
+    if token is not False:
+        headers["x-floorplan-token"] = token if isinstance(token, str) else state.token
+    if host:
+        headers["Host"] = host
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{state.port}{path}",
+        data=data,
+        method=method,
+        headers=headers,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as res:
+            return res.status, res.read().decode()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode()
+
+
+def _wait_until(pred: Any, timeout: float = 5.0, step: float = 0.03) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pred():
+            return True
+        time.sleep(step)
+    return bool(pred())
+
+
+# ---- watcher unit tests ----
+
+
+def test_detect_available_backend() -> None:
+    assert watcher.detect_available_backend("linux") == "inotify"
+    assert watcher.detect_available_backend("linux2") == "inotify"
+    assert watcher.detect_available_backend("win32") == "ReadDirectoryChangesW"
+    assert watcher.detect_available_backend("darwin") == "polling"
+    assert watcher.detect_available_backend("freebsd14") == "polling"
+
+
+def test_ignore_filters(tmp_path: Path) -> None:
+    out = tmp_path / "custom_out"
+    out.mkdir()
+    excl = (out.resolve(),)
+    excl_rels = ("custom_out",)
+
+    assert watcher.should_ignore_dir(".git", tmp_path / ".git", excl)
+    assert watcher.should_ignore_dir(".venv", tmp_path / ".venv", excl)
+    assert watcher.should_ignore_dir(".lucille", tmp_path / ".lucille", excl)
+    assert watcher.should_ignore_dir("__pycache__", tmp_path / "__pycache__", excl)
+    assert watcher.should_ignore_dir("custom_out", out.resolve(), excl)
+    assert not watcher.should_ignore_dir("cbl", tmp_path / "cbl", excl)
+
+    assert watcher.should_ignore_file(".DS_Store")
+    assert watcher.should_ignore_file("foo.cbl~")
+    assert watcher.should_ignore_file("foo.swp")
+    assert watcher.should_ignore_file("#autosave#")
+    assert not watcher.should_ignore_file("ORDMAIN.cbl")
+
+    assert watcher.should_ignore_rel(".git/HEAD", excl_rels)
+    assert watcher.should_ignore_rel("cbl/__pycache__/x.pyc", excl_rels)
+    assert watcher.should_ignore_rel("custom_out/graph.json", excl_rels)
+    assert watcher.should_ignore_rel("cbl/.hidden.cbl", excl_rels)
+    assert not watcher.should_ignore_rel("cbl/ORDMAIN.cbl", excl_rels)
+
+
+def test_parse_inotify_events() -> None:
+    name1 = b"ORDMAIN.cbl\x00"
+    name2 = b"sub\x00\x00\x00\x00\x00"
+    buf = (
+        struct.pack("<iIII", 1, watcher.IN_CLOSE_WRITE, 0, len(name1))
+        + name1
+        + struct.pack("<iIII", 2, watcher.IN_CREATE | watcher.IN_ISDIR, 7, len(name2))
+        + name2
+        + struct.pack("<iIII", 3, watcher.IN_IGNORED, 0, 0)
+    )
+    events = watcher.parse_inotify_events(buf)
+    assert events == [
+        (1, watcher.IN_CLOSE_WRITE, 0, "ORDMAIN.cbl"),
+        (2, watcher.IN_CREATE | watcher.IN_ISDIR, 7, "sub"),
+        (3, watcher.IN_IGNORED, 0, ""),
+    ]
+
+
+def test_parse_win32_notify_buffer() -> None:
+    n1 = "cbl\\ORDMAIN.cbl".encode("utf-16-le")
+    e1_size = 12 + len(n1)
+    pad = (4 - (e1_size % 4)) % 4
+    next_off = e1_size + pad
+    n2 = "cpy\\ORDREC.cpy".encode("utf-16-le")
+    buf = (
+        struct.pack("<III", next_off, 3, len(n1))
+        + n1
+        + (b"\x00" * pad)
+        + struct.pack("<III", 0, 1, len(n2))
+        + n2
+    )
+    events = watcher.parse_win32_notify_buffer(buf, len(buf))
+    assert events == [(3, "cbl/ORDMAIN.cbl"), (1, "cpy/ORDREC.cpy")]
+
+
+def test_windows_backend_with_fake_kernel32(tmp_path: Path) -> None:
+    """Exercise WindowsBackend overlapped loop, filtering, wake, and cleanup."""
+    name_ignored = ".git\\HEAD".encode("utf-16-le")
+    e1_size = 12 + len(name_ignored)
+    pad = (4 - (e1_size % 4)) % 4
+    name_real = "cbl\\NEW.cbl".encode("utf-16-le")
+    payload = (
+        struct.pack("<III", e1_size + pad, 3, len(name_ignored))
+        + name_ignored
+        + (b"\x00" * pad)
+        + struct.pack("<III", 0, 1, len(name_real))
+        + name_real
+    )
+
+    class FakeKernel32:
+        def __init__(self) -> None:
+            self.closed: list[int] = []
+            self.calls = 0
+            self.cancelled = False
+            self.stopped = False
+
+        def CreateFileW(self, *_args: Any) -> int:
+            return 101
+
+        def CreateEventW(self, *_args: Any) -> int:
+            self.calls += 1
+            return 200 + self.calls
+
+        def ResetEvent(self, _ev: Any) -> int:
+            return 1
+
+        def SetEvent(self, _ev: Any) -> int:
+            self.stopped = True
+            return 1
+
+        def CancelIoEx(self, *_args: Any) -> int:
+            self.cancelled = True
+            return 1
+
+        def CloseHandle(self, h: int) -> int:
+            self.closed.append(h)
+            return 1
+
+        def ReadDirectoryChangesW(
+            self, _h: Any, buf: Any, _size: int, *_rest: Any
+        ) -> int:
+            self._buf = buf
+            return 1
+
+        def WaitForMultipleObjects(self, *_args: Any) -> int:
+            self.calls += 1
+            if self.calls == 3:
+                return watcher.WAIT_TIMEOUT
+            if self.calls == 4:
+                ctypes.memmove(self._buf, payload, len(payload))
+                return watcher.WAIT_OBJECT_0 + 1
+            return watcher.WAIT_OBJECT_0
+
+        def GetOverlappedResult(
+            self, _h: Any, _ov: Any, transferred: Any, _wait: int
+        ) -> int:
+            ctypes.cast(
+                transferred, ctypes.POINTER(ctypes.c_uint32)
+            ).contents.value = len(payload)
+            return 1
+
+    fake = FakeKernel32()
+    backend = watcher.WindowsBackend(tmp_path, (".lucille",), kernel32=fake)
+    emitted: list[list[str]] = []
+    stop = threading.Event()
+    backend.run(stop, emitted.append)
+    backend.wake()
+    backend.close()
+
+    assert emitted == [["cbl/NEW.cbl"]]
+    assert fake.stopped and fake.cancelled
+    assert set(fake.closed) == {101, 201, 202}
+
+
+def test_windows_backend_init_errors(tmp_path: Path) -> None:
+    class BadFileK32:
+        def CreateFileW(self, *_args: Any) -> int:
+            return 0
+
+    with pytest.raises(OSError, match="CreateFileW failed"):
+        watcher.WindowsBackend(tmp_path, (), kernel32=BadFileK32())
+
+    class BadEventK32:
+        def __init__(self) -> None:
+            self.closed: list[int] = []
+
+        def CreateFileW(self, *_args: Any) -> int:
+            return 55
+
+        def CreateEventW(self, *_args: Any) -> int:
+            return 0
+
+        def CloseHandle(self, h: int) -> int:
+            self.closed.append(h)
+            return 1
+
+    k32 = BadEventK32()
+    with pytest.raises(OSError, match="CreateEventW failed"):
+        watcher.WindowsBackend(tmp_path, (), kernel32=k32)
+    assert k32.closed == [55]
+
+
+def test_polling_watcher_detects_changes_and_ignores_hidden(tmp_path: Path) -> None:
+    src = tmp_path / "cbl"
+    src.mkdir()
+    hidden = tmp_path / ".git"
+    hidden.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    batches: list[list[str]] = []
+    w = watcher.RepoWatcher(
+        tmp_path,
+        batches.append,
+        exclude=(out,),
+        debounce=0.06,
+        max_wait=0.2,
+        poll_interval=0.06,
+        backend="polling",
+    )
+    w.start()
+    try:
+        assert w.is_running
+        assert w.backend == "polling"
+        # Ignored files must not trigger callbacks
+        (hidden / "HEAD").write_text("ref: refs/heads/main\n")
+        (out / "graph.json").write_text("{}")
+        (src / "temp.swp").write_text("swap")
+        time.sleep(0.2)
+        assert batches == []
+
+        # Burst of two real files coalesces into one debounced batch
+        (src / "A.cbl").write_text("A")
+        (src / "B.cbl").write_text("B")
+        assert _wait_until(lambda: bool(batches), timeout=3.0)
+        flat = sorted({p for b in batches for p in b})
+        assert flat == ["cbl/A.cbl", "cbl/B.cbl"]
+    finally:
+        w.stop()
+    assert not w.is_running
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux inotify only")
+def test_inotify_watcher_live_and_new_subdir(tmp_path: Path) -> None:
+    src = tmp_path / "cbl"
+    src.mkdir()
+    dot = tmp_path / ".lucille"
+    dot.mkdir()
+    batches: list[list[str]] = []
+    w = watcher.RepoWatcher(
+        tmp_path,
+        batches.append,
+        exclude=(dot,),
+        debounce=0.08,
+        max_wait=0.3,
+        backend="inotify",
+    )
+    w.start()
+    try:
+        assert w.backend == "inotify"
+        assert w.error is None
+        # Ignored changes should not emit
+        (dot / "ignored.txt").write_text("x")
+        time.sleep(0.15)
+        assert batches == []
+
+        # Create a new subdirectory + file inside it (tests dynamic watch add)
+        sub = src / "sub"
+        sub.mkdir()
+        time.sleep(0.05)
+        (sub / "NEWPROG.cbl").write_text("hello")
+        assert _wait_until(
+            lambda: any("cbl/sub/NEWPROG.cbl" in b for b in batches), timeout=3.0
+        )
+    finally:
+        w.stop()
+
+
+def test_inotify_limit_falls_back_to_polling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise watcher.WatcherLimitError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(watcher, "InotifyBackend", boom)
+    w = watcher.RepoWatcher(
+        tmp_path, lambda _p: None, poll_interval=0.05, backend="inotify"
+    )
+    assert w.available_backend == "inotify"
+    assert w.debounce_ms == 500
+    w.start()
+    w.start()  # idempotent
+    try:
+        assert w.is_running
+        assert w.backend == "polling"
+        assert w.error is not None and "polling" in w.error
+    finally:
+        w.stop()
+        w.stop()  # idempotent
+
+
+def test_windows_backend_fallback_and_runtime_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def bad_win(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("not windows")
+
+    monkeypatch.setattr(watcher, "WindowsBackend", bad_win)
+    w = watcher.RepoWatcher(
+        tmp_path,
+        lambda _p: None,
+        poll_interval=0.05,
+        backend="ReadDirectoryChangesW",
+    )
+    w.start()
+    try:
+        assert w.backend == "polling"
+        assert w.error is not None and "ReadDirectoryChangesW" in w.error
+    finally:
+        w.stop()
+
+    # Runtime OSError inside backend.run triggers _fallback_poll
+    class FailingBackend:
+        name = "inotify"
+
+        def run(self, _stop: Any, _emit: Any) -> None:
+            raise OSError("runtime watch failure")
+
+        def wake(self) -> None:
+            return
+
+        def close(self) -> None:
+            return
+
+    monkeypatch.setattr(
+        watcher, "_build_backend", lambda *_a, **_kw: (FailingBackend(), None)
+    )
+    w2 = watcher.RepoWatcher(
+        tmp_path, lambda _p: None, poll_interval=0.05, backend="inotify"
+    )
+    w2.start()
+    try:
+        assert _wait_until(lambda: w2.backend == "polling", timeout=2.0)
+        assert w2.error is not None and "runtime watch failure" in w2.error
+    finally:
+        w2.stop()
+
+
+def test_load_kernel32_and_inotify_error_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Exercise _load_kernel32 argtype/restype binding via mocked WinDLL
+    class DummyFn:
+        argtypes: Any = None
+        restype: Any = None
+
+    class DummyK32:
+        def __getattr__(self, name: str) -> Any:
+            fn = DummyFn()
+            setattr(self, name, fn)
+            return fn
+
+    dummy_k32 = DummyK32()
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_kw: dummy_k32, raising=False)
+    assert watcher._load_kernel32() is dummy_k32
+    assert dummy_k32.ReadDirectoryChangesW.restype is ctypes.c_int
+
+    # Exercise InotifyBackend init error and ENOSPC/IN_IGNORED handling
+    class BadInitLibc:
+        def inotify_init(self) -> int:
+            ctypes.set_errno(errno.EMFILE)
+            return -1
+
+    with pytest.raises(OSError):
+        watcher.InotifyBackend(tmp_path, (), (), libc=BadInitLibc())
+
+    class LimitAddLibc:
+        def inotify_init(self) -> int:
+            import os
+
+            r, w = os.pipe()
+            os.close(w)
+            return r
+
+        def inotify_add_watch(self, _fd: int, _path: bytes, _mask: int) -> int:
+            ctypes.set_errno(errno.ENOSPC)
+            return -1
+
+    with pytest.raises(watcher.WatcherLimitError):
+        watcher.InotifyBackend(tmp_path, (), (), libc=LimitAddLibc())
+
+    # Debouncer logs callback exceptions without crashing
+    seen: list[list[str]] = []
+
+    def flaky(paths: list[str]) -> None:
+        seen.append(paths)
+        if len(seen) == 1:
+            raise RuntimeError("callback boom")
+
+    deb = watcher._Debouncer(flaky, debounce=0.03, max_wait=0.1)
+    try:
+        deb.push(["a.cbl"])
+        assert _wait_until(lambda: len(seen) == 1, timeout=2.0)
+        deb.push(["b.cbl"])
+        assert _wait_until(lambda: len(seen) == 2, timeout=2.0)
+    finally:
+        deb.stop()
+
+
+# ---- refresh engine tests ----
+
+
+def test_resolve_scan_db_and_write_atomic_and_previous_snapshot(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    explicit = tmp_path / "custom.db"
+    assert refresh.resolve_scan_db(repo, out, explicit) == (explicit, False)
+    assert refresh.resolve_scan_db(repo, out, None) == (out / refresh.CACHE_DB, False)
+
+    # Checkout DB reused when present for the same repo
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    checkout = repo / ".lucille" / "lucille-connections.db"
+    (out / refresh.CACHE_DB).replace(checkout)
+    assert refresh.resolve_scan_db(repo, out, None) == (checkout, True)
+
+    # _previous_snapshot falls back to scan.db when last-build.json is missing
+    (out / saved.LAST_BUILD).unlink()
+    seeded = refresh._previous_snapshot(out, checkout)
+    assert "cbl/ORDMAIN.cbl" in seeded
+
+    # write_atomic_text cleans up temp file when replace fails
+    target = tmp_path / "atomic.txt"
+    monkeypatch.setattr(
+        refresh.os, "replace", lambda *_a: (_ for _ in ()).throw(OSError("disk full"))
+    )
+    with pytest.raises(OSError, match="disk full"):
+        refresh.write_atomic_text(target, "data")
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_build_map_artifacts_tracks_added_modified_deleted(repo: Path) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    db, store_results = refresh.resolve_scan_db(repo, out, None)
+    assert not store_results
+
+    # Missing repo raises ScanDataError
+    with pytest.raises(refresh.ScanDataError):
+        refresh.build_map_artifacts(repo / "missing", out, db)
+
+    # Add a described member so stale-description warning is exercised
+    saved.write_json(
+        out / "descriptions" / "prog.json",
+        {"files": {"cbl/ORDCALC.cbl": {"name": "Calc", "d": "Totals"}}},
+    )
+    assert main(["build", str(repo), "--no-progress"]) == 0
+
+    # Add a program, modify an existing one, delete a copybook
+    (repo / "cbl" / "NEWPROG.cbl").write_text(_program("NEWPROG"))
+    calc = repo / "cbl" / "ORDCALC.cbl"
+    calc.write_text(calc.read_text() + "      * edited\n")
+    (repo / "cpy" / "ORDREC.cpy").unlink()
+
+    phases: list[str] = []
+    res = refresh.build_map_artifacts(
+        repo,
+        out,
+        db,
+        store_results=store_results,
+        progress=lambda phase, _done, _total: phases.append(phase),
+    )
+    assert res.added == ["cbl/NEWPROG.cbl"]
+    assert res.modified == ["cbl/ORDCALC.cbl"]
+    assert res.deleted == ["cpy/ORDREC.cpy"]
+    assert any("changed since they were described" in w for w in res.warnings)
+    assert "build" in phases
+    assert res.file_count == 6
+    paths = {f["p"] for f in json.loads((out / "graph.json").read_text())["files"]}
+    assert "cbl/NEWPROG.cbl" in paths
+    assert "cpy/ORDREC.cpy" not in paths
+
+
+def test_refresh_manager_history_cap_persistence_and_dedup(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress"]) == 0
+
+    rebuilt_calls: list[int] = []
+    status_events: list[dict[str, Any]] = []
+    step = 0
+    gate = threading.Event()
+    entered = threading.Event()
+    block_next = False
+
+    def fake_build(
+        _repo: Path,
+        _out: Path,
+        _db: Path,
+        *,
+        progress: Any = None,
+        **_kwargs: Any,
+    ) -> refresh.BuildResult:
+        nonlocal step, block_next
+        step += 1
+        if progress is not None:
+            progress("extract", 1, 2)
+            progress("build", 1, 1)
+        if block_next:
+            block_next = False
+            entered.set()
+            gate.wait(timeout=5.0)
+        return refresh.BuildResult(
+            graph={},
+            page_path=out / "index.html",
+            warnings=[],
+            scan_mode="incremental",
+            file_count=6 + step,
+            added=[f"cbl/P{step}.cbl"],
+            modified=[],
+            deleted=[],
+        )
+
+    monkeypatch.setattr(refresh, "build_map_artifacts", fake_build)
+    mgr = refresh.RefreshManager(
+        repo,
+        out,
+        on_rebuilt=lambda: rebuilt_calls.append(1),
+        on_status_change=status_events.append,
+    )
+    try:
+        # Run 6 refreshes -> history must cap at MAX_HISTORY (5), newest first
+        for _ in range(6):
+            resp = mgr.trigger("manual")
+            assert resp["ok"] and resp["started"]
+            assert mgr.wait_idle(timeout=10.0)
+
+        hist = mgr.history()
+        assert len(hist) == refresh.MAX_HISTORY == 5
+        assert hist[0]["id"] == 6
+        assert hist[-1]["id"] == 2
+        assert hist[0]["files"]["added"] == ["cbl/P6.cbl"]
+        assert hist[0]["counts"]["added"] == 1
+        assert hist[0]["trigger"] == "manual"
+        assert hist[0]["status"] == "ok"
+        assert len(rebuilt_calls) == 6
+        assert any(ev["state"] == "refreshing" for ev in status_events)
+
+        # Persisted history loads cleanly into a fresh manager instance
+        mgr2 = refresh.RefreshManager(repo, out)
+        assert [h["id"] for h in mgr2.history()] == [6, 5, 4, 3, 2]
+        assert mgr2.status()["lastRefreshAt"] == hist[0]["finishedAt"]
+
+        # Deduplication while a refresh is already running + queued auto rerun
+        block_next = True
+        first = mgr.trigger("manual")
+        assert first["started"] is True
+        assert entered.wait(timeout=5.0)
+        dup = mgr.trigger("manual")
+        assert dup["ok"] and not dup["started"] and dup["alreadyRefreshing"]
+        auto1 = mgr.trigger("auto")
+        auto2 = mgr.trigger("auto")
+        assert auto1["alreadyRefreshing"] and auto2["alreadyRefreshing"]
+        gate.set()
+        assert mgr.wait_idle(timeout=10.0)
+        assert step == 8
+        assert mgr.history()[0]["trigger"] == "auto"
+
+        # Empty fs change list is ignored
+        mgr._on_fs_change([])
+    finally:
+        mgr.close()
+
+    # Closed manager refuses new triggers and auto toggles cleanly
+    assert mgr.trigger("manual")["ok"] is False
+    assert mgr.set_auto_refresh(True)["ok"] is False
+
+
+def test_refresh_manager_error_keeps_previous_map_and_recovers(repo: Path) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    before_graph = (out / "graph.json").read_text("utf-8")
+
+    # Plant invalid architecture.json so build fails cleanly
+    (out / "architecture.json").write_text("{not valid json")
+    rebuilt: list[int] = []
+    mgr = refresh.RefreshManager(repo, out, on_rebuilt=lambda: rebuilt.append(1))
+    try:
+        mgr.trigger("manual")
+        assert mgr.wait_idle(timeout=15.0)
+        st = mgr.status()
+        assert st["state"] == "error"
+        assert st["lastError"]
+        assert rebuilt == []
+        assert (out / "graph.json").read_text("utf-8") == before_graph
+        assert st["history"][0]["status"] == "error"
+
+        # Removing the broken file lets the next refresh succeed and recover
+        (out / "architecture.json").unlink()
+        mgr.trigger("manual")
+        assert mgr.wait_idle(timeout=15.0)
+        st2 = mgr.status()
+        assert st2["state"] == "idle"
+        assert st2["lastError"] is None
+        assert st2["history"][0]["status"] == "ok"
+        assert len(rebuilt) == 1
+    finally:
+        mgr.close()
+
+
+# ---- HTTP server & end-to-end integration tests ----
+
+
+@pytest.fixture
+def server(repo: Path) -> Iterator[serve.MapServer]:
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    out = repo / ".lucille" / "floorplan"
+    state = serve.MapServer(
+        repo,
+        out,
+        cli=None,
+        refresh_debounce=0.08,
+        watcher_backend="polling",
+    )
+    state.refresher._poll_interval = 0.06
+    http = serve.start(state, 0)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    yield state
+    http.stopping.set()
+    state.close()
+    http.shutdown()
+    http.server_close()
+
+
+def test_refresh_http_auth_and_endpoints(server: serve.MapServer, repo: Path) -> None:
+    # Missing token or bad origin is refused
+    assert _call(server, "/api/refresh/status", token=False)[0] == 403
+    assert _call(server, "/api/refresh/history", token="wrong")[0] == 403
+    assert (
+        _call(
+            server,
+            "/api/refresh",
+            body={},
+            origin="http://evil.example",
+        )[0]
+        == 403
+    )
+
+    # Initial status
+    code, body = _call(server, "/api/refresh/status")
+    assert code == 200
+    st = json.loads(body)
+    assert st["state"] == "idle"
+    assert st["autoRefresh"] is False
+    assert st["fileCount"] == 6
+    assert st["history"] == []
+
+    # Invalid auto-refresh payload returns 400
+    assert _call(server, "/api/refresh/auto", body={"enabled": "yes"})[0] == 400
+
+    # Capture SSE events broadcast during a manual refresh
+    events: list[str] = []
+    with server.lock:
+        server.tabs.append(lambda msg: events.append(msg) is None or True)
+
+    # Add a new COBOL program and trigger manual refresh over HTTP
+    (repo / "cbl" / "LIVEADD.cbl").write_text(_program("LIVEADD"))
+    code, body = _call(server, "/api/refresh", body={})
+    assert code == 202
+    assert json.loads(body)["ok"] is True
+    assert server.refresher.wait_idle(timeout=20.0)
+
+    # History endpoint lists the new file
+    code, body = _call(server, "/api/refresh/history")
+    assert code == 200
+    hist_resp = json.loads(body)
+    assert hist_resp["limit"] == 5
+    assert len(hist_resp["history"]) == 1
+    assert hist_resp["history"][0]["files"]["added"] == ["cbl/LIVEADD.cbl"]
+    assert hist_resp["history"][0]["trigger"] == "manual"
+
+    # Server page and graph updated in-place without restart
+    assert any(f["p"] == "cbl/LIVEADD.cbl" for f in server.graph["files"])
+    code, html = _call(server, "/", token=False)
+    assert code == 200
+    assert "cbl/LIVEADD.cbl" in html
+
+    # SSE broadcasted both refresh status updates and reload
+    assert any("event: refresh\n" in e for e in events)
+    assert any("event: reload\n" in e for e in events)
+
+
+def test_auto_refresh_via_http_toggle_triggers_on_edit(
+    server: serve.MapServer, repo: Path
+) -> None:
+    code, body = _call(server, "/api/refresh/auto", body={"enabled": True})
+    assert code == 200
+    payload = json.loads(body)
+    assert payload["ok"] and payload["enabled"] is True
+    assert payload["status"]["watcher"]["active"] is True
+
+    # Edit a COBOL source file while server is running
+    calc = repo / "cbl" / "ORDCALC.cbl"
+    calc.write_text(calc.read_text() + "      * auto-watch edit\n")
+
+    assert _wait_until(
+        lambda: any(
+            h["trigger"] == "auto" and "cbl/ORDCALC.cbl" in h["files"]["modified"]
+            for h in server.refresher.history()
+        ),
+        timeout=15.0,
+    )
+    assert server.refresher.wait_idle(timeout=15.0)
+
+    # Turn auto-refresh off
+    code, body = _call(server, "/api/refresh/auto", body={"enabled": False})
+    assert code == 200
+    payload = json.loads(body)
+    assert payload["ok"] and payload["enabled"] is False
+    assert payload["status"]["watcher"]["active"] is False
+
+
+def test_serve_cli_has_auto_refresh_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["serve", "--help"]) == 0
+    assert "--auto-refresh" in capsys.readouterr().out
+
+
+def test_rendered_page_includes_status_refresh_ui_and_csp(repo: Path) -> None:
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    out = repo / ".lucille" / "floorplan"
+    graph = json.loads((out / "graph.json").read_text("utf-8"))
+    rendered = page.render_page(graph, {"token": "tok123", "cli": False})
+    assert "ui/97-status-refresh.js" in rendered
+    assert 'data-view="status"' in rendered
+    assert "Status &amp; Options" in rendered
+    assert "Refresh Now" in rendered
+    assert "zl-autorefresh-toggle" in rendered
+    assert "zl-refresh" in rendered
+    assert "Content-Security-Policy" in rendered
