@@ -365,28 +365,57 @@ def test_a_damaged_stored_report_is_computed_again(tmp_path: Path) -> None:
     assert cache.get(paths[0]) is not None
 
 
+def _failing_lineage(monkeypatch: pytest.MonkeyPatch, *programs: str) -> None:
+    """Make the lineage analyzer raise on the units named *programs*."""
+    from lucille.cobol import portfolio
+
+    real = portfolio._run_analyzer
+
+    def _run(name: str, unit: Any, *args: Any, **kwargs: Any) -> Any:
+        if unit.program_name in programs:
+            raise RuntimeError("lineage broke")
+        return real(name, unit, *args, **kwargs)
+
+    monkeypatch.setattr(portfolio, "_run_analyzer", _run)
+
+
 def test_store_only_fails_again_when_the_lineage_analyzer_fails(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from lucille.cobol import portfolio
     from lucille.cobol.api import main
+    from lucille.cobol.portfolio import _FAILED_KEY
 
     paths = _programs(tmp_path, "PROGA")
     db = tmp_path / "r.db"
     argv = ["analyze", "field-impact", "X", str(tmp_path), "--store-only"]
     argv += ["--cache-dir", str(db), "--workers", "1"]
-
-    def _broken(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("lineage broke")
-
-    monkeypatch.setattr(portfolio, "_run_analyzer", _broken)
-    for _ in range(2):  # the failed scan is not stored, so it fails again
+    _failing_lineage(monkeypatch, "PROGA")
+    for _ in range(2):  # the stored scan is not counted as held: fails again
         assert main(argv) == 2
         assert "lineage broke" in capsys.readouterr().err
-    settings = _lineage_options(tmp_path).cache_settings()
-    assert not FactsCache(db, "scan", settings).holds(paths[0])
+    cache = FactsCache(db, "scan", _lineage_options(tmp_path).cache_settings())
+    assert cache.holds(paths[0])
+    assert not cache.holds(paths[0], without=_FAILED_KEY)
+
+
+def test_a_failed_analyzer_keeps_the_other_reports_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.cobol.portfolio import _FAILED_KEY, store_reports
+
+    paths = _programs(tmp_path, "PROGA", "PROGB")
+    options = _lineage_options(tmp_path)
+    _failing_lineage(monkeypatch, "PROGB")
+    for held_before in (0, 1):  # PROGB's scan is read back on every run
+        held, scan = store_reports(paths, options, 1)
+        assert held == held_before
+        assert scan.files[-1].units[0].failed_analyzers
+    cache = FactsCache(options.cache_dir, "scan", options.cache_settings())
+    # the scan with a failure is still stored, for what reads the rows
+    assert all(cache.holds(p) for p in paths)
+    assert [cache.holds(p, without=_FAILED_KEY) for p in paths] == [True, False]
 
 
 def test_store_only_fails_when_no_program_gives_a_report(
@@ -414,3 +443,16 @@ def test_store_only_fails_when_no_program_gives_a_report(
     assert FactsCache(db, "scan", _lineage_options(tmp_path).cache_settings()).holds(
         paths[0]
     )
+
+
+@pytest.mark.parametrize("where", ["facts.db", "facts"])
+def test_holds_can_ask_for_text_absent_from_the_facts(
+    tmp_path: Path, where: str
+) -> None:
+    source = tmp_path / "A.cbl"
+    source.write_text("x")
+    cache = FactsCache(tmp_path / where, "scan", {})
+    cache.put(str(source), {"units": [{"failed_analyzers": {}}]}, {})
+    assert cache.holds(str(source))
+    assert cache.holds(str(source), without='"reports"')
+    assert not cache.holds(str(source), without='"failed_analyzers"')

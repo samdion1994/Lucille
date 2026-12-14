@@ -528,9 +528,7 @@ def scan_one(path: str, options: ScanOptions) -> FileScan:
     own = stamp(path)
     sources: set[str] = set()
     scan = _scan_one(path, options, sources)
-    # A failed analyzer is not stored either: a held entry then always
-    # carries every report it was asked for (``store_reports`` counts it).
-    if scan.error is None and not any(u.failed_analyzers for u in scan.units):
+    if scan.error is None:
         stamps = {path: own, **{s: stamp(s) for s in sources if s != path}}
         stamps.update(directory_stamps(options.copybook_paths))
         cache.put(path, scan.to_dict(), stamps)
@@ -959,6 +957,10 @@ def scan_files(
     return ScanReport(options=opts, files=files)
 
 
+# The key ``UnitScan.to_dict`` writes only when an analyzer failed.
+_FAILED_KEY = '"failed_analyzers"'
+
+
 def store_reports(
     paths: Iterable[str | Path],
     options: ScanOptions,
@@ -968,8 +970,9 @@ def store_reports(
     *paths* that has no current one there, as :func:`scan_files` would,
     without reading the current ones back (their stamps are checked, and
     that the stored value still decompresses): what ``lu scan`` runs to fill
-    its database. Returns how many files the cache already held and the
-    scans of the others, failures included (a failure is never stored)."""
+    its database. Returns how many files the cache already held complete and
+    the scans of the others, failures included (a file error is never
+    stored; a stored scan where an analyzer failed comes back here)."""
     from ._facts_cache import FactsCache
     from ._file_limits import run_with_timeouts, validate_limits
 
@@ -978,7 +981,9 @@ def store_reports(
     validate_limits(options.timeout_seconds, options.max_file_bytes)
     cache = FactsCache(options.cache_dir, "scan", options.cache_settings())
     unique = list(dict.fromkeys(str(p) for p in paths))
-    todo = [p for p in unique if not cache.holds(p)]
+    # An entry where an analyzer failed is not counted as held: it is read
+    # back below, so the reports it has and its failures are both seen.
+    todo = [p for p in unique if not cache.holds(p, without=_FAILED_KEY)]
     held = len(unique) - len(todo)
     if not todo:
         return held, ScanReport(options=options)
