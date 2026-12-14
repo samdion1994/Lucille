@@ -66,7 +66,8 @@ def test_a_scan_database_has_every_index(tmp_path: Path) -> None:
         if part.strip().upper().startswith("CREATE INDEX")
     }
     assert named <= _indexes(db)
-    assert not list(tmp_path.glob("out.db.*"))  # no temporary left
+    # no temporary left (the scan lock file stays, empty, by design)
+    assert [p.name for p in tmp_path.glob("out.db.*")] in ([], ["out.db.lock"])
 
 
 def test_write_tables_rebuilds_its_indexes(
