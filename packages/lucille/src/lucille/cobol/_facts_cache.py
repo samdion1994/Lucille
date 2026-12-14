@@ -111,15 +111,13 @@ def _counted(name: str, hidden: bool) -> bool:
     return True
 
 
-#: Suffixes of the entries whose content never makes them a program: a
-#: copybook member is one by name. Every other regular file's role is part
-#: of a listing stamp: a ``.cbl`` / ``.cob`` / ``.cobol`` file with a
-#: PROGRAM-ID is a program and never a COPY member
-#: (``path_resolver.is_program_source``), and ``lucille.workspace`` takes a
-#: member with no suffix, or with a configured program extension, for a
-#: program when it names one. So a copybook replaced by a program under the
-#: same name (or the other way round) changes the stamp.
-_ROLELESS_SUFFIXES = frozenset({".cpy", ".copy"})
+#: Every regular file's role is part of a listing stamp: a ``.cbl`` /
+#: ``.cob`` / ``.cobol`` file with a PROGRAM-ID is a program and never a
+#: COPY member (``path_resolver.is_program_source``), and
+#: ``lucille.workspace`` takes a member with no suffix, or with any
+#: configured program extension (``.cpy`` included), for a program when it
+#: names one. So a copybook replaced by a program under the same name (or
+#: the other way round) changes the stamp.
 _PROGRAM_ID_BYTES = re.compile(rb"\bPROGRAM-ID\b", re.IGNORECASE)
 #: Each role by ``(path, mtime_ns, size, inode)``.
 _ROLES: dict[tuple[str, int, int, int], str] = {}
@@ -184,8 +182,7 @@ def _entry_key(entry: os.DirEntry[str]) -> bytes:
     so a name that is not UTF-8 counts too), its kind (``/`` a directory,
     ``s`` neither a directory nor a regular file), where a symbolic link
     points and its target's identity (:func:`_target_identity`; the target
-    is never opened), and the role (:func:`_role`) of a regular file that
-    is no copybook by name (:data:`_ROLELESS_SUFFIXES`)."""
+    is never opened), and the role (:func:`_role`) of a regular file."""
     key = os.fsencode(entry.name)
     if entry.is_symlink():
         key += b"\0->" + os.fsencode(os.readlink(entry.path))
@@ -194,8 +191,6 @@ def _entry_key(entry: os.DirEntry[str]) -> bytes:
         return key + b"\0/"
     if not entry.is_file(follow_symlinks=False):
         return key + b"\0s"
-    if os.path.splitext(entry.name)[1].lower() in _ROLELESS_SUFFIXES:
-        return key
     return key + b"\0" + _role(entry.path).encode("ascii")
 
 
