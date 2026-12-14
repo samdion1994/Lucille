@@ -49,6 +49,7 @@ from lucille.core.db import (
     is_postgres,
     is_postgres_url,
     quote_ident,
+    redact_db_url,
     split_db_password,
     sync_identity,
     table_columns,
@@ -917,7 +918,7 @@ def _has_cobol_programs(db: Path | str) -> bool:
         finally:
             con.close()
     except DB_ERRORS:
-        log.debug("programs of %s not read", db, exc_info=True)
+        log.debug("programs of %s not read", redact_db_url(db), exc_info=True)
         return True
     return row is not None
 
@@ -1027,6 +1028,9 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
         # way through starting them: the commands must not go on writing
         # into the database after the scan is gone.
         _stop_all(run.running)
+        # the scan row is committed already: a later reader must not take
+        # its results for complete (a SQLite file in place is marked too)
+        _mark_incomplete(db, run_id, _STOPPED)
         raise
     error = run.error
     try:
@@ -1034,6 +1038,9 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
     except (sqlite3.Error, DatabaseError, ValueError) as exc:
         counts = {}
         error = error or f"results not stored: {exc}"
+    except BaseException:
+        _mark_incomplete(db, run_id, _STOPPED)
+        raise
     if error:
         _mark_incomplete(db, run_id, error)
     return {**counts, "error": error}
@@ -1044,6 +1051,9 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
 #: database is removed instead, ``map_cli._scan_first``; a PostgreSQL one is
 #: kept, so it needs the mark).
 RESULTS_ERROR = "results_error"
+
+#: What a fill that was stopped (or failed outright) records.
+_STOPPED = "results not stored: the scan was stopped"
 
 
 def results_failed(detail_json: str | None) -> bool:

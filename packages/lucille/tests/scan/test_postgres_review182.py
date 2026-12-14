@@ -138,3 +138,48 @@ def test_incomplete_scan_of_a_missing_repository_is_not_replaced(
     assert isinstance(problem, str)
     assert "incomplete" in problem
     assert "s3cret" not in problem
+
+
+def _last_detail() -> dict[str, Any]:
+    con = scan_db.connect(_DSN, readonly=True)
+    try:
+        row = con.execute(
+            "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    finally:
+        con.close()
+    detail: dict[str, Any] = json.loads(row[0])
+    return detail
+
+
+@pytest.mark.parametrize("where", ["commands", "tables"])
+def test_a_stopped_fill_leaves_the_scan_marked_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """Ctrl+C while the fill runs (its commands, or the table write): the
+    scan row already committed is marked, so a later command scans again
+    instead of reading results that were never stored."""
+    _, repo = _scanned(tmp_path, monkeypatch)
+    assert not results.results_failed(json.dumps(_last_detail()))
+
+    class _Stopped:
+        def __init__(self, root: Path, env: dict[str, str] | None = None) -> None:
+            self.running: list[Any] = []
+            self.error = None
+
+        def start(self, commands: list[list[str]]) -> list[Any]:
+            if where == "commands":
+                raise KeyboardInterrupt
+            return []
+
+    def stopped_tables(*_a: Any, **_k: Any) -> dict[str, Any]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(results, "_Fill", _Stopped)
+    monkeypatch.setattr(results, "_has_cobol_programs", lambda db: True)
+    monkeypatch.setattr(results, "_copybook_args", lambda db, root: [])
+    monkeypatch.setattr(results, "write_tables", stopped_tables)
+    with pytest.raises(KeyboardInterrupt):
+        results.fill(repo, _DSN)
+    assert results.results_failed(json.dumps(_last_detail()))
+    assert map_cli._incomplete(_DSN)
