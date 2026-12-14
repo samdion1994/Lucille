@@ -32,6 +32,7 @@ from lucille.workspace.floorplan.architecture import (
 )
 from lucille.workspace.floorplan.graph import build_graph
 from lucille.workspace.floorplan.health import cobol_lint
+from lucille.workspace.floorplan.modes import MODES, default_mode
 from lucille.workspace.floorplan.page import render_page
 from lucille.workspace.floorplan.scan_data import ScanDataError, load_scan
 from lucille.workspace.floorplan.watcher import (
@@ -43,6 +44,8 @@ logger = logging.getLogger(__name__)
 
 #: The scan database kept in the map folder between builds.
 CACHE_DB = Path(".cache") / "scan.db"
+#: Where a refresh scans when ``serve --db`` names :data:`CACHE_DB` itself.
+REFRESH_DB = Path(".cache") / "refresh-scan.db"
 #: Persisted history of the last refreshes.
 HISTORY_FILE = Path(".cache") / "refresh-history.json"
 #: Maximum number of refresh records kept in memory and on disk.
@@ -133,6 +136,16 @@ def checkout_db(repo: Path, *, migrate: bool = True) -> Path | None:
     return db
 
 
+def _own_db(out: Path, name: Path) -> Path:
+    """*out*'s database *name*, refused when it or its folder is a link: a
+    refresh must not write wherever a link points."""
+    db = out / name
+    for part in (db, db.parent):
+        if part.is_symlink():
+            raise OSError(f"{part} is a link: a refresh does not scan into it")
+    return db
+
+
 def resolve_scan_db(
     repo: Path, out: Path, explicit_db: Path | None, *, migrate: bool = True
 ) -> tuple[Path, bool]:
@@ -141,14 +154,18 @@ def resolve_scan_db(
     Matches ``lu floorplan build`` except for *explicit_db*: ``serve --db``
     names a database that is read as it is (``build --db`` does not scan
     either), so a refresh never writes it and scans into the map's own
-    ``<out>/.cache/scan.db`` instead.
+    ``<out>/.cache/scan.db`` instead, or ``refresh-scan.db`` when the named
+    database is that file.
     """
     if explicit_db is None:
         beside = out.resolve().parent == workdir.path(repo).resolve()
         shared = checkout_db(repo, migrate=migrate) if beside else None
         if shared is not None:
             return shared, True
-    return out / CACHE_DB, False
+        return _own_db(out, CACHE_DB), False
+    if explicit_db.resolve() == (out / CACHE_DB).resolve():
+        return _own_db(out, REFRESH_DB), False
+    return _own_db(out, CACHE_DB), False
 
 
 def diff_file_snapshots(
@@ -181,9 +198,10 @@ def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
     """Write the page, the build snapshot and ``graph.json`` as one step.
 
     All three are staged first; nothing a reader sees changes unless every
-    one was written. ``graph.json`` is moved into place last: the server
-    reloads the map when it changes, so a failed step before it leaves the
-    last good map served.
+    one was written. The page goes first, then ``graph.json`` (the server
+    reloads the map when it changes, so a failed page leaves the last good
+    map served), then the snapshot the next refresh compares against: it
+    moves only once the map it describes is published.
     """
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
@@ -194,12 +212,12 @@ def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
     graph_json = out / "graph.json"
     texts = [
         (page, render_page(graph)),
+        (graph_json, json.dumps(graph, ensure_ascii=False, separators=(",", ":"))),
         (
             snapshot,
             json.dumps({"at": _now(), "files": files}, indent=2, ensure_ascii=False)
             + "\n",
         ),
-        (graph_json, json.dumps(graph, ensure_ascii=False, separators=(",", ":"))),
     ]
     staged: list[tuple[Path, Path]] = []
     try:
@@ -211,6 +229,19 @@ def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
         raise
     _publish(staged)
     return page
+
+
+def _kept_mode(out: Path, arch: Any) -> str | None:
+    """The mode the map was built with when ``build --mode`` chose it: the
+    current graph's mode when it is not the one the audience implies (a mode
+    the audience gave is left to follow the audience)."""
+    raw = saved.read_json(out / "graph.json")
+    meta = raw.get("meta") if isinstance(raw, dict) else None
+    current = meta.get("mode") if isinstance(meta, dict) else None
+    if not isinstance(current, str) or current not in MODES:
+        return None
+    implied = default_mode(None, arch.audience if arch else None)
+    return current if current != implied else None
 
 
 @dataclass(frozen=True)
@@ -250,21 +281,28 @@ def build_map_artifacts(
         store_results=store_results,
     )
     stale_cache = out / CACHE_DB
-    if db.resolve() != stale_cache.resolve() and stale_cache.is_file():
+    # only a refresh into the checkout's database makes the map's own copy
+    # stale; never remove it otherwise (``serve --db`` may name it)
+    if (
+        store_results
+        and db.resolve() != stale_cache.resolve()
+        and stale_cache.is_file()
+    ):
         stale_cache.unlink(missing_ok=True)
     if progress is not None:
         progress("build", 0, 1)
     scan = load_scan(db)
     warnings: list[str] = []
     found = load_descriptions(out)
+    arch = load_architecture(out)
     graph = build_graph(
         scan,
         repo,
-        load_architecture(out),
+        arch,
         found,
         warnings,
         lint=cobol_lint if lint else None,
-        mode=mode,
+        mode=mode if mode is not None else _kept_mode(out, arch),
     )
     now = saved.snapshot(scan)
     saved.add_custom_flows(out, graph, warnings)
@@ -448,6 +486,10 @@ class RefreshManager:
         self._rerun: TriggerKind | None = None
         #: Numbers each status snapshot, so a page drops an older one.
         self._revision = 0
+        #: Moves whenever a refresh may have changed which database is used
+        #: (a migration, a finished run): a status read that saw it move
+        #: looks the database up again.
+        self._generation = 0
         self._file_count = file_count
         self._history: list[dict[str, Any]] = _load_history(out)
         self._next_id = self._initial_next_id()
@@ -496,42 +538,57 @@ class RefreshManager:
         return str(db_path.resolve()), None
 
     def status(self) -> dict[str, Any]:
-        db_path, db_error = self._status_db()
-        last_build_at = _last_build_at(self._out)
+        """The current state. The database is looked up outside the lock;
+        when a refresh moved it meanwhile the lookup is repeated, so a newer
+        revision never reports an older database."""
+        for _ in range(3):
+            with self._lock:
+                generation = self._generation
+            db_path, db_error = self._status_db()
+            last_build_at = _last_build_at(self._out)
+            with self._lock:
+                if generation == self._generation:
+                    return self._status_locked(db_path, db_error, last_build_at)
         with self._lock:
-            watcher = self._watcher
-            available = self._watcher_backend or detect_available_backend()
-            watcher_info = {
-                "active": bool(watcher and watcher.is_running),
-                "backend": watcher.backend if watcher is not None else available,
-                "available": available,
-                "debounceMs": int(round(self._debounce * 1000)),
-                "error": watcher.error if watcher is not None else None,
-            }
-            self._revision += 1
-            return {
-                "revision": self._revision,
-                "state": self._state,
-                "repo": str(self._repo.resolve()),
-                "out": str(self._out.resolve()),
-                "db": db_path,
-                "dbError": db_error,
-                "readsDb": (
-                    str(self._explicit_db.resolve())
-                    if self._explicit_db is not None
-                    else None
-                ),
-                "fileCount": self._file_count,
-                "lastRefreshAt": self._last_refresh_at,
-                "lastBuildAt": last_build_at,
-                "currentTrigger": self._current_trigger,
-                "currentStartedAt": self._current_started_at,
-                "progress": dict(self._progress) if self._progress else None,
-                "lastError": self._last_error,
-                "autoRefresh": self._auto_refresh,
-                "watcher": watcher_info,
-                "history": copy.deepcopy(self._history),
-            }
+            return self._status_locked(db_path, db_error, last_build_at)
+
+    def _status_locked(
+        self, db_path: str | None, db_error: str | None, last_build_at: str | None
+    ) -> dict[str, Any]:
+        """The status dict (the caller holds :attr:`_lock`)."""
+        watcher = self._watcher
+        available = self._watcher_backend or detect_available_backend()
+        watcher_info = {
+            "active": bool(watcher and watcher.is_running),
+            "backend": watcher.backend if watcher is not None else available,
+            "available": available,
+            "debounceMs": int(round(self._debounce * 1000)),
+            "error": watcher.error if watcher is not None else None,
+        }
+        self._revision += 1
+        return {
+            "revision": self._revision,
+            "state": self._state,
+            "repo": str(self._repo.resolve()),
+            "out": str(self._out.resolve()),
+            "db": db_path,
+            "dbError": db_error,
+            "readsDb": (
+                str(self._explicit_db.resolve())
+                if self._explicit_db is not None
+                else None
+            ),
+            "fileCount": self._file_count,
+            "lastRefreshAt": self._last_refresh_at,
+            "lastBuildAt": last_build_at,
+            "currentTrigger": self._current_trigger,
+            "currentStartedAt": self._current_started_at,
+            "progress": dict(self._progress) if self._progress else None,
+            "lastError": self._last_error,
+            "autoRefresh": self._auto_refresh,
+            "watcher": watcher_info,
+            "history": copy.deepcopy(self._history),
+        }
 
     def _emit_status(self) -> None:
         if self._on_status_change is None:
@@ -550,22 +607,23 @@ class RefreshManager:
         self._progress = {"phase": "discover", "done": 0, "total": 0}
         self._last_progress_emit = 0.0
 
-    def trigger(self, trigger: TriggerKind = "manual") -> dict[str, Any]:
+    def trigger(
+        self, trigger: TriggerKind = "manual", *, token: object | None = None
+    ) -> dict[str, Any]:
         """Start a refresh if idle, or deduplicate if one is already running.
 
         A manual request while a scan runs is folded into it. An auto
         request then, or any request once the scan is over and the worker
         is publishing, queues one more run, which the same worker takes.
-        The status broadcast happens on the worker, never on the caller.
+        An auto request carries its watcher's *token* and is admitted only
+        while that watcher is current and auto-refresh is on, in the same
+        locked decision. The status broadcast happens on the worker, never
+        on the caller.
         """
         with self._lock:
-            if self._closed:
-                return {
-                    "ok": False,
-                    "started": False,
-                    "alreadyRefreshing": False,
-                    "error": "server is shutting down",
-                }
+            refused = self._refusal(trigger, token)
+            if refused is not None:
+                return refused
             if self._running:
                 if trigger == "auto" or not self._scanning:
                     if self._rerun != "manual":
@@ -576,19 +634,63 @@ class RefreshManager:
                 self._idle_event.clear()
                 self._begin(trigger)
                 already = False
-        if not already:
-            threading.Thread(
-                target=self._worker,
-                args=(trigger,),
-                name="lucille-floorplan-refresh",
-                daemon=True,
-            ).start()
+        if not already and not self._launch(trigger):
+            return {
+                "ok": False,
+                "started": False,
+                "alreadyRefreshing": False,
+                "error": "could not start the refresh; try again",
+            }
         return {
             "ok": True,
             "started": not already,
             "alreadyRefreshing": already,
             "status": self.status(),
         }
+
+    def _refusal(
+        self, trigger: TriggerKind, token: object | None
+    ) -> dict[str, Any] | None:
+        """Why a request is not admitted (the caller holds :attr:`_lock`)."""
+        if self._closed:
+            error = "server is shutting down"
+        elif trigger == "auto" and (
+            not self._auto_refresh or token is not self._watch_token
+        ):
+            error = "auto-refresh is off"
+        else:
+            return None
+        return {
+            "ok": False,
+            "started": False,
+            "alreadyRefreshing": False,
+            "error": error,
+        }
+
+    def _launch(self, trigger: TriggerKind) -> bool:
+        """Start the worker that owns the slot just taken; give the slot
+        back when no thread can be started."""
+        try:
+            threading.Thread(
+                target=self._worker,
+                args=(trigger,),
+                name="lucille-floorplan-refresh",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            logger.warning("could not start a refresh worker", exc_info=True)
+            with self._lock:
+                self._running = False
+                self._scanning = False
+                self._rerun = None
+                self._state = "error"
+                self._last_error = "could not start the refresh"
+                self._current_trigger = None
+                self._current_started_at = None
+                self._progress = None
+                self._idle_event.set()
+            return False
+        return True
 
     def _on_progress(self, phase: str, done: int, total: int) -> None:
         now = time.monotonic()
@@ -649,6 +751,8 @@ class RefreshManager:
             db_path, store_results = resolve_scan_db(
                 self._repo, self._out, self._explicit_db
             )
+            with self._lock:
+                self._generation += 1
             result = build_map_artifacts(
                 self._repo,
                 self._out,
@@ -697,6 +801,7 @@ class RefreshManager:
         with self._lock:
             entry_id = self._next_id
             self._next_id += 1
+            self._generation += 1
             entry = _make_entry(
                 entry_id,
                 started_at,
@@ -724,12 +829,9 @@ class RefreshManager:
         _save_history(self._out, snapshot)
 
     def _on_fs_change(self, token: object, changed_paths: list[str]) -> None:
-        if not changed_paths:
-            return
-        with self._lock:
-            if not self._auto_refresh or self._closed or token is not self._watch_token:
-                return
-        self.trigger("auto")
+        if changed_paths:
+            # admitted only while this watcher is current (checked in trigger)
+            self.trigger("auto", token=token)
 
     def _watch_excludes(self) -> tuple[Path, ...]:
         excludes: list[Path] = [self._out, workdir.path(self._repo)]

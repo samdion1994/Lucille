@@ -337,7 +337,11 @@ class MapServer:
         meta["agent"] = switch[0] if switch else self.engine
         graph_sha = hashlib.sha256(file.read_bytes()).hexdigest()
         ids = map_ids(graph)
-        page = render_page({**graph, "meta": meta}, self.settings(switch))
+        # the page knows which graph it shows: a tab whose event stream
+        # reconnects reloads when the map moved on meanwhile
+        page = render_page(
+            {**graph, "meta": meta}, {**self.settings(switch), "graphSha": graph_sha}
+        )
         mtime = file.stat().st_mtime
         with self.lock:
             if switch:
@@ -388,9 +392,10 @@ class MapServer:
         return True
 
     def broadcast(self, event: str, data: dict[str, Any]) -> None:
-        """Send *event* to every open tab. The writes happen outside
-        :attr:`lock` (a slow tab must not stop others loading the map), and
-        each tab bounds its own write time (:meth:`Handler.events`)."""
+        """Queue *event* for every open tab. Each tab's own thread writes it
+        (:meth:`Handler.events`), so a slow tab holds up neither the caller
+        (a refresh worker) nor the other tabs, and its write time is
+        bounded."""
         message = f"event: {event}\ndata: {json.dumps(data)}\n\n"
         with self.lock:
             tabs = list(self.tabs)
@@ -899,6 +904,44 @@ def _clean_flows(flows: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
+class _Outbox:
+    """One event-stream tab's pending messages. :meth:`put` never blocks on
+    the network (the tab's own thread writes), and a new ``refresh`` status
+    replaces one not yet sent, so a slow tab gets the latest, not a backlog."""
+
+    _REFRESH = "event: refresh\n"
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._messages: list[str] = []
+        self._open = True
+
+    def put(self, message: str) -> bool:
+        with self._cond:
+            if not self._open:
+                return False
+            if message.startswith(self._REFRESH):
+                self._messages = [
+                    m for m in self._messages if not m.startswith(self._REFRESH)
+                ]
+            self._messages.append(message)
+            self._cond.notify()
+            return True
+
+    def take(self, timeout: float) -> str:
+        with self._cond:
+            if not self._messages:
+                self._cond.wait(timeout)
+            batch = "".join(self._messages)
+            self._messages.clear()
+            return batch
+
+    def close(self) -> None:
+        with self._cond:
+            self._open = False
+            self._messages.clear()
+
+
 class Handler(BaseHTTPRequestHandler):
     """One request to the map server (``server.map`` is the shared state)."""
 
@@ -1040,31 +1083,38 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(_TAB_WRITE_TIMEOUT)
         if not self._write("retry: 1000\n\n"):
             return
-        alive = threading.Event()
-        alive.set()
-        #: broadcasts come from several threads: one message at a time
-        writing = threading.Lock()
-
-        def send(message: str) -> bool:
-            with writing:
-                ok = alive.is_set() and self._write(message)
-            if not ok:
-                alive.clear()
-            return ok
-
+        outbox = _Outbox()
         m = self.server.map
         with m.lock:
-            m.tabs.append(send)
-        # a tab that reconnects missed what changed meanwhile: send it now
-        send(f"event: refresh\ndata: {json.dumps(m.refresh_status())}\n\n")
-        ticks = 0
-        while alive.is_set() and not self.server.stopping.wait(1):
-            ticks += 1
-            if ticks % 15 == 0 and not send(": keep-alive\n\n"):
-                break
-        with m.lock:
-            if send in m.tabs:
-                m.tabs.remove(send)
+            m.tabs.append(outbox.put)
+            sha = m.graph_sha
+        # a tab that reconnects missed what changed meanwhile: the map it
+        # shows may be older (it reloads when the sha differs) and so may
+        # its refresh status
+        outbox.put(f"event: graph\ndata: {json.dumps({'sha': sha})}\n\n")
+        outbox.put(f"event: refresh\ndata: {json.dumps(m.refresh_status())}\n\n")
+        try:
+            self._pump(outbox)
+        finally:
+            outbox.close()
+            with m.lock:
+                if outbox.put in m.tabs:
+                    m.tabs.remove(outbox.put)
+
+    def _pump(self, outbox: _Outbox) -> None:
+        """Write what is broadcast to this tab, on this tab's own thread, so
+        a tab that stops reading holds up nobody else."""
+        quiet_since = time.monotonic()
+        while not self.server.stopping.is_set():
+            batch = outbox.take(1.0)
+            if batch:
+                if not self._write(batch):
+                    return
+                quiet_since = time.monotonic()
+            elif time.monotonic() - quiet_since >= 15:
+                if not self._write(": keep-alive\n\n"):
+                    return
+                quiet_since = time.monotonic()
 
     def status(self) -> None:
         m = self.server.map

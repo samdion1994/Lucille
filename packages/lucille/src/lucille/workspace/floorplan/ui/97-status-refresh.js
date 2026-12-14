@@ -758,7 +758,8 @@
               class="zl-st-switch"
               aria-checked="${autoOn ? 'true' : 'false'}"
               aria-label="Toggle auto-refresh on file changes"
-              ${!st || toggling ? 'disabled' : ''}
+              ${!st ? 'disabled' : ''}
+              ${toggling ? 'aria-busy="true"' : ''}
             ></button>
           </div>
           <dl class="zl-st-kv">

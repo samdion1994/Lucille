@@ -383,6 +383,10 @@ class InotifyBackend:
 
     def _handle_event(self, wd: int, mask: int, name: str) -> list[str]:
         if mask & IN_Q_OVERFLOW:
+            # events were lost, a directory's creation among them perhaps:
+            # watch every directory again (a known one keeps its watch)
+            # before the rescan, so later edits inside it are seen
+            self._add_tree(self._root)
             return [RECONCILE]
         if mask & IN_IGNORED:
             self._wd_to_path.pop(wd, None)

@@ -610,8 +610,13 @@ def test_refresh_manager_history_cap_persistence_and_dedup(
         assert entered.wait(timeout=5.0)
         dup = mgr.trigger("manual")
         assert dup["ok"] and not dup["started"] and dup["alreadyRefreshing"]
-        auto1 = mgr.trigger("auto")
-        auto2 = mgr.trigger("auto")
+        # an auto request needs auto-refresh on and its watcher's token
+        assert mgr.trigger("auto")["ok"] is False
+        token = object()
+        with mgr._lock:
+            mgr._auto_refresh, mgr._watch_token = True, token
+        auto1 = mgr.trigger("auto", token=token)
+        auto2 = mgr.trigger("auto", token=token)
         assert auto1["alreadyRefreshing"] and auto2["alreadyRefreshing"]
         gate.set()
         assert mgr.wait_idle(timeout=10.0)
@@ -973,6 +978,9 @@ def test_inotify_reports_a_directory_leaving_and_an_overflow(tmp_path: Path) -> 
             self.removed.append(wd)
             return 0
 
+        def inotify_add_watch(self, _fd: int, _path: bytes, _mask: int) -> int:
+            return 1
+
     backend = object.__new__(watcher.InotifyBackend)
     libc = FakeLibc()
     backend._root = tmp_path.resolve()
@@ -1102,3 +1110,179 @@ def test_event_stream_sends_the_refresh_status_on_connect(
             seen += chunk
     assert b"event: refresh" in seen
     assert b'"revision"' in seen
+
+
+# ---- second CodeRabbit round (PR 163) ----
+
+
+def test_failed_graph_write_keeps_the_change_baseline(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    snapshot = (out / saved.LAST_BUILD).read_text("utf-8")
+    (repo / "cbl" / "LATE.cbl").write_text(_program("LATE"))
+    real = refresh.os.replace
+
+    def fail_graph(src: Any, dst: Any) -> None:
+        if Path(dst).name == "graph.json":
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(refresh.os, "replace", fail_graph)
+    db, store = refresh.resolve_scan_db(repo, out, None)
+    with pytest.raises(OSError, match="disk full"):
+        refresh.build_map_artifacts(repo, out, db, store_results=store)
+    # the snapshot moves only after the graph: the retry still reports LATE
+    assert (out / saved.LAST_BUILD).read_text("utf-8") == snapshot
+    monkeypatch.setattr(refresh.os, "replace", real)
+    res = refresh.build_map_artifacts(repo, out, db, store_results=store)
+    assert "cbl/LATE.cbl" in res.added
+
+
+def test_serve_db_naming_the_map_cache_is_never_written(repo: Path) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    cache = out / refresh.CACHE_DB
+    before = cache.read_bytes()
+    db, store = refresh.resolve_scan_db(repo, out, cache)
+    assert db == out / refresh.REFRESH_DB and store is False
+    refresh.build_map_artifacts(repo, out, db, store_results=store)
+    assert cache.read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links")
+def test_a_linked_map_cache_is_not_scanned_into(tmp_path: Path) -> None:
+    repo = tmp_path / "shop"
+    repo.mkdir()
+    out = tmp_path / "map"
+    (out / ".cache").mkdir(parents=True)
+    elsewhere = tmp_path / "other.db"
+    elsewhere.write_bytes(b"")
+    (out / refresh.CACHE_DB).symlink_to(elsewhere)
+    with pytest.raises(OSError, match="is a link"):
+        refresh.resolve_scan_db(repo, out, None)
+
+
+def test_refresh_keeps_the_mode_the_map_was_built_with(repo: Path) -> None:
+    out = repo / ".lucille" / "floorplan"
+    assert main(["build", str(repo), "--no-progress", "--mode", "architect"]) == 0
+    db, store = refresh.resolve_scan_db(repo, out, None)
+    res = refresh.build_map_artifacts(repo, out, db, store_results=store)
+    assert res.graph["meta"]["mode"] == "architect"
+    # a map built without --mode keeps following its audience
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    res = refresh.build_map_artifacts(repo, out, db, store_results=store)
+    assert res.graph["meta"]["mode"] == "analyst"
+
+
+def test_a_worker_that_cannot_start_gives_the_slot_back(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    mgr = refresh.RefreshManager(repo, out)
+    real = threading.Thread.start
+
+    def no_threads(self: threading.Thread) -> None:
+        if self.name == "lucille-floorplan-refresh":
+            raise RuntimeError("can't start new thread")
+        real(self)
+
+    monkeypatch.setattr(threading.Thread, "start", no_threads)
+    try:
+        first = mgr.trigger("manual")
+        assert first["ok"] is False and "try again" in first["error"]
+        assert mgr.wait_idle(timeout=0.1)
+        monkeypatch.setattr(threading.Thread, "start", real)
+        assert mgr.trigger("manual")["started"] is True
+        assert mgr.wait_idle(timeout=15.0)
+    finally:
+        mgr.close()
+
+
+def test_status_looks_the_database_up_again_when_a_refresh_moved_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = repo / ".lucille" / "floorplan"
+    mgr = refresh.RefreshManager(repo, out)
+    seen: list[str] = []
+
+    def lookup() -> tuple[str | None, str | None]:
+        if not seen:
+            seen.append("old")
+            with mgr._lock:
+                mgr._generation += 1  # a refresh moved the database meanwhile
+            return "old.db", None
+        seen.append("new")
+        return "new.db", None
+
+    monkeypatch.setattr(mgr, "_status_db", lookup)
+    try:
+        assert mgr.status()["db"] == "new.db"
+        assert seen == ["old", "new"]
+    finally:
+        mgr.close()
+
+
+def test_inotify_overflow_watches_directories_again(tmp_path: Path) -> None:
+    class FakeLibc:
+        def __init__(self) -> None:
+            self.added: list[bytes] = []
+
+        def inotify_add_watch(self, _fd: int, path: bytes, _mask: int) -> int:
+            self.added.append(path)
+            return len(self.added) + 10
+
+    (tmp_path / "cbl" / "new").mkdir(parents=True)
+    backend = object.__new__(watcher.InotifyBackend)
+    libc = FakeLibc()
+    backend._root = tmp_path.resolve()
+    backend._exclude_roots = ()
+    backend._exclude_rels = ()
+    backend._libc = libc
+    backend._fd = 99
+    backend._wd_to_path = {1: tmp_path.resolve()}
+    assert backend._handle_event(-1, watcher.IN_Q_OVERFLOW, "") == [watcher.RECONCILE]
+    assert (tmp_path / "cbl" / "new").resolve() in backend._wd_to_path.values()
+
+
+def test_outbox_never_blocks_and_keeps_only_the_latest_status() -> None:
+    box = serve._Outbox()
+    assert box.put("event: refresh\ndata: 1\n\n")
+    assert box.put("event: reload\ndata: {}\n\n")
+    assert box.put("event: refresh\ndata: 2\n\n")
+    assert box.take(0.01) == ("event: reload\ndata: {}\n\nevent: refresh\ndata: 2\n\n")
+    assert box.take(0.01) == ""
+    box.close()
+    assert box.put("event: reload\ndata: {}\n\n") is False
+
+
+def test_a_slow_tab_does_not_hold_up_a_broadcast(server: serve.MapServer) -> None:
+    import time as _time
+
+    with server.lock:
+        server.tabs.append(serve._Outbox().put)  # never read
+    t0 = _time.monotonic()
+    for _ in range(200):
+        server.broadcast("refresh", {"state": "idle"})
+    assert _time.monotonic() - t0 < 1.0
+
+
+def test_a_connecting_tab_learns_which_graph_is_current(
+    server: serve.MapServer,
+) -> None:
+    assert f'"graphSha": "{server.graph_sha}"' in server.page or (
+        server.graph_sha in server.page
+    )
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{server.port}/api/events?token={server.token}"
+    )
+    with urllib.request.urlopen(req, timeout=10) as res:
+        seen = b""
+        while b"event: refresh" not in seen:
+            chunk = res.read1(4096)
+            if not chunk:
+                break
+            seen += chunk
+    assert b"event: graph" in seen
+    assert server.graph_sha.encode() in seen

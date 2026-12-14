@@ -549,7 +549,12 @@ VIEWER_TEXT += [
         "  es.addEventListener('reload', reload);\n"
         "  es.addEventListener('refresh', (ev) => { try { "
         "window.dispatchEvent(new CustomEvent('zl-refresh', "
-        "{ detail: JSON.parse(ev.data) })); } catch {} });",
+        "{ detail: JSON.parse(ev.data) })); } catch {} });\n"
+        # sent on every (re)connect: a reload missed while the stream was
+        # down leaves this page on an older graph
+        "  es.addEventListener('graph', (ev) => { try { "
+        "const sha = JSON.parse(ev.data).sha; "
+        "if (S.graphSha && sha && sha !== S.graphSha) reload(); } catch {} });",
     ),
 ]
 
