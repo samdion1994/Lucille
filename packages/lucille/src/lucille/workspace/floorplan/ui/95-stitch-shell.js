@@ -2687,7 +2687,7 @@ html.zl-side-collapsed .zl-map-arrow {
       `;
 
       document.getElementById('zl-res-back').addEventListener('click', renderResources);
-      document.getElementById('zl-res-lineage')?.addEventListener('click', () => window.ZL_OPEN_LINEAGE?.(item.name, lineageKind(item)));
+      document.getElementById('zl-res-lineage')?.addEventListener('click', () => window.ZL_OPEN_LINEAGE?.(lineageName(item), lineageKind(item)));
       document.getElementById('zl-res-map')?.addEventListener('click', () => openInMap(item.id));
       main.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { layoutIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; draw(); }));
       main.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { recIdx = +b.dataset.ridx; viewIdx = 0; draw(); }));
@@ -2709,6 +2709,13 @@ html.zl-side-collapsed .zl-map-arrow {
     if (item.type === 'DB2') return 'db2_table';
     if (item.type === 'IMS') return item.badge === 'IMS DB' ? 'ims_db' : 'ims_segment';
     return 'dataset';
+  }
+
+  // The Data Lineage store name of a Resources item: an IMS segment with
+  // its database (DB1.SEG), so a segment two DBDs define opens the one shown.
+  function lineageName(item) {
+    const db = item.type === 'IMS' && item.badge !== 'IMS DB' ? item.devres?.schema?.database : '';
+    return db ? `${db}.${item.name}` : item.name;
   }
 
   // The resources the Resources view lists (datasets, DB2 tables and IMS
@@ -2875,7 +2882,7 @@ html.zl-side-collapsed .zl-map-arrow {
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           const it = slice[+btn.dataset.resLineage];
-          if (it) window.ZL_OPEN_LINEAGE?.(it.name, lineageKind(it));
+          if (it) window.ZL_OPEN_LINEAGE?.(lineageName(it), lineageKind(it));
         });
       });
       body.querySelectorAll('[data-res-data]').forEach((btn) => {

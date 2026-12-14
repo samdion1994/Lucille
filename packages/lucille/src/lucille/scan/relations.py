@@ -431,6 +431,7 @@ class _Context:
         self.vsam_dsns = _build_vsam_set(conns, self.cics_to_dsn)
         self.table_canon = _build_table_canonical(files)
         self.segment_dbd, self.shared_segments = _build_segment_dbd(files, conns)
+        self.prog_segment_dbds = _build_program_segment_dbds(files, conns)
         self.prog_dd_dirs = _build_program_dd_directions(files, conns)
         self.calls = _build_call_graph(files, conns)
         self.transactions = _build_transactions(conns)
@@ -570,9 +571,11 @@ def _build_segment_dbd(
 def _build_program_dd_directions(
     files: dict[int, RelationFile], conns: list[RelationConn]
 ) -> dict[int, dict[str, set[str]]]:
-    """program file -> DD name -> ``{"read", "write"}``: how the program
-    opens each file it reads or writes through a DD (a temporary DD has no
-    dataset row to bind it, so its direction comes from here)."""
+    """program file -> DD name -> ``{"read", "write", "extend", "replace"}``:
+    how the program opens each file it reads or writes through a DD (a
+    temporary DD has no dataset row to bind it, so its direction comes from
+    here). ``extend`` and ``replace`` are kept apart, so a step whose caller
+    opens a DD OUTPUT and whose callee opens it EXTEND still replaces it."""
     out: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for c in conns:
         if c.type not in (READS_FILE, WRITES_FILE) or c.target_kind != "file":
@@ -581,10 +584,12 @@ def _build_program_dd_directions(
         dd = str(c.detail.get("ddname") or "").strip().upper()
         if info is None or info.kind not in _PROGRAM_KINDS or not dd:
             continue
-        out[c.source_file_id][dd].add("read" if c.type == READS_FILE else "write")
-        ops = {str(op).upper() for op in c.detail.get("operations") or ()}
-        if c.type == WRITES_FILE and ops and ops <= {"EXTEND"}:
-            out[c.source_file_id][dd].add("extend")
+        found = out[c.source_file_id][dd]
+        found.add("read" if c.type == READS_FILE else "write")
+        if c.type == WRITES_FILE:
+            ops = {str(op).upper() for op in c.detail.get("operations") or ()}
+            # "replace": an OPEN OUTPUT (or a write whose mode is unknown)
+            found.add("extend" if ops and ops <= {"EXTEND"} else "replace")
     return out
 
 
@@ -699,16 +704,55 @@ def _cics_store(ctx: _Context, target_name: str) -> _StoreRef:
     return _StoreRef(cics_name, STORE_CICS_FILE, cics_file=cics_name)
 
 
+def _build_program_segment_dbds(
+    files: dict[int, RelationFile], conns: list[RelationConn]
+) -> dict[int, dict[str, set[str]]]:
+    """program file -> segment -> the DBDs its PSBs make it sensitive to.
+    A program's PSBs are those a JCL step names for it (``DLIBATCH``
+    ``PSB=``) and the PSB named like the program (the usual IMS pairing)."""
+    psb_segs: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for c in conns:
+        if c.type == USES_IMS_SEGMENT and c.source_kind == "psb":
+            dbd = str(c.detail.get("dbd") or "").strip().upper()
+            if dbd:
+                seg = c.target_name.strip().upper()
+                psb_segs[c.source_name.strip().upper()][seg].add(dbd)
+    if not psb_segs:
+        return {}
+    psbs_of: dict[int, set[str]] = defaultdict(set)
+    for c in conns:
+        if c.type == EXECUTES and c.target_file_id is not None and c.detail.get("psb"):
+            psbs_of[c.target_file_id].add(str(c.detail["psb"]).strip().upper())
+    for fid, info in files.items():
+        if info.kind in _PROGRAM_KINDS and info.name.strip().upper() in psb_segs:
+            psbs_of[fid].add(info.name.strip().upper())
+    out: dict[int, dict[str, set[str]]] = {}
+    for fid, psbs in psbs_of.items():
+        segs: dict[str, set[str]] = defaultdict(set)
+        for psb in psbs:
+            for seg, dbds in psb_segs.get(psb, {}).items():
+                segs[seg] |= dbds
+        out[fid] = segs
+    return out
+
+
 def _segment_store(ctx: _Context, c: RelationConn) -> _StoreRef:
     """The IMS segment *c* uses. A segment name more than one DBD defines is
-    stored as ``DBD.SEGMENT`` when the call names its DBD, and as the bare
-    name (no DBD) when it does not, so two databases never share a vertex."""
+    stored as ``DBD.SEGMENT`` when the call names its DBD or the program's
+    PSB leaves one, and as ``SEGMENT@PROGRAM`` when neither does: an
+    unresolved use is the program's own vertex, never joined with another
+    program's on the segment name alone."""
     seg = c.target_name.strip().upper()
     explicit = str(c.detail.get("dbd") or "").strip().upper()
     if seg in ctx.shared_segments:
+        if not explicit:
+            dbds = ctx.prog_segment_dbds.get(c.source_file_id, {}).get(seg, set())
+            explicit = next(iter(dbds)) if len(dbds) == 1 else ""
         if explicit:
             return _StoreRef(f"{explicit}.{seg}", STORE_IMS_SEGMENT, dbd=explicit)
-        return _StoreRef(seg, STORE_IMS_SEGMENT)
+        info = ctx.files.get(c.source_file_id)
+        owner = (info.name if info else "").strip().upper() or str(c.source_file_id)
+        return _StoreRef(f"{seg}@{owner}", STORE_IMS_SEGMENT)
     return _StoreRef(
         seg, STORE_IMS_SEGMENT, dbd=explicit or ctx.segment_dbd.get(seg, "")
     )
@@ -954,7 +998,8 @@ def _classify_temp_dd(
         return []
     dirs = (prog_dirs or {}).get(dd) if dd else None
     if dirs:
-        temp = _TempDD(key, dd, written_from, append="extend" in dirs)
+        append = "extend" in dirs and "replace" not in dirs
+        temp = _TempDD(key, dd, written_from, append=append)
         roles = (["temp_in"] if "read" in dirs else []) + (
             ["temp_out"] if "write" in dirs else []
         )
@@ -1453,24 +1498,34 @@ RELATIONS_ERROR = "relations_error"
 
 def _record_outcome(con: sqlite3.Connection, error: str | None) -> None:
     try:
-        row = con.execute(
-            "SELECT id, detail_json FROM scans ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-        if row is None:
-            return
-        detail = _parse_json_dict(row[1])
-        if error:
-            detail[RELATIONS_ERROR] = error
-        elif RELATIONS_ERROR not in detail:
-            return
-        else:
-            del detail[RELATIONS_ERROR]
-        con.execute(
-            "UPDATE scans SET detail_json = ? WHERE id = ?",
-            (json.dumps(detail, sort_keys=True), row[0]),
-        )
+        _set_outcome(con, error)
     except sqlite3.Error:
         log.debug("relation outcome not recorded", exc_info=True)
+
+
+def _set_outcome(con: sqlite3.Connection, error: str | None) -> None:
+    """Record *error* (or clear the one recorded) in the last ``scans`` row."""
+    row = con.execute(
+        "SELECT id, detail_json FROM scans ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return
+    detail = _parse_json_dict(row[1])
+    if error:
+        detail[RELATIONS_ERROR] = error
+    elif RELATIONS_ERROR not in detail:
+        return
+    else:
+        del detail[RELATIONS_ERROR]
+    con.execute(
+        "UPDATE scans SET detail_json = ? WHERE id = ?",
+        (json.dumps(detail, sort_keys=True), row[0]),
+    )
+
+
+#: What a rewrite records before it replaces the rows; its own commit
+#: clears it, so a rewrite that never commits leaves the scan marked failed.
+REWRITE_PENDING = "relation rewrite did not finish"
 
 
 def relations_failed(detail_json: str | None) -> bool:
@@ -1479,9 +1534,21 @@ def relations_failed(detail_json: str | None) -> bool:
     return bool(_parse_json_dict(detail_json).get(RELATIONS_ERROR))
 
 
+def _has_table(con: sqlite3.Connection) -> bool:
+    return (
+        con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+            " AND name = 'data_relations'"
+        ).fetchone()
+        is not None
+    )
+
+
 def _write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
     try:
-        con.executescript(SCHEMA)
+        # executescript commits first: only where the table is missing
+        if not _has_table(con):
+            con.executescript(SCHEMA)
     except sqlite3.Error as exc:
         return 0, f"{type(exc).__name__}: {exc}"[:500]
     con.execute("SAVEPOINT data_relations")
@@ -1521,22 +1588,49 @@ def _write_relations(con: sqlite3.Connection) -> tuple[int, str | None]:
     return len(rels), None
 
 
-def rewrite_relations(db_path: Path) -> tuple[int, str | None]:
+def rewrite_relations(
+    db_path: Path, *, scan_started: str | None = None
+) -> tuple[int, str | None] | None:
     """:func:`write_relations` on the database at *db_path*: after the
     scan's field flows are filled, so the stored edges carry their
-    corroboration. Returns ``(row_count, error)``."""
+    corroboration. A pending mark (:data:`REWRITE_PENDING`) is committed
+    first and cleared in the transaction that replaces the rows, so a
+    rewrite that cannot commit (a reader holding a lock) leaves the scan
+    marked failed and refresh scans again. With *scan_started* (the
+    ``started_at`` of the scan that wrote the database) a database whose
+    last scan is another's (a later scan replaced the file) is left alone:
+    None. Returns ``(row_count, error)``."""
     try:
         con = sqlite3.connect(db_path, timeout=30.0)
     except sqlite3.Error as exc:
         return 0, f"{type(exc).__name__}: {exc}"[:500]
     try:
-        count, error = write_relations(con)
+        if not _owned(con, scan_started):
+            return None
+        _set_outcome(con, REWRITE_PENDING)
+        con.commit()
+        con.execute("BEGIN IMMEDIATE")
+        if not _owned(con, scan_started):
+            con.rollback()
+            return None
+        count, error = _write_relations(con)
+        _set_outcome(con, error)
         con.commit()
     except sqlite3.Error as exc:
         return 0, f"{type(exc).__name__}: {exc}"[:500]
     finally:
         con.close()
     return count, error
+
+
+def _owned(con: sqlite3.Connection, scan_started: str | None) -> bool:
+    """Whether the last scan stored in *con* started at *scan_started*."""
+    if scan_started is None:
+        return True
+    row = con.execute(
+        "SELECT started_at FROM scans ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    return row is not None and row[0] == scan_started
 
 
 def load_relations(con: sqlite3.Connection) -> list[DataRelation]:

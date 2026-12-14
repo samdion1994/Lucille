@@ -105,9 +105,11 @@ def _ref_for(refs: dict[tuple[str, str], str], name: str, kind: str) -> str:
             or refs.get((name, ""), "")
         )
     found = refs.get((name, kind)) or refs.get((name, ""), "")
-    if not found and kind == scan_api.STORE_IMS_SEGMENT and "." in name:
-        seg = name.rsplit(".", 1)[1]
-        found = refs.get((seg, kind)) or refs.get((seg, ""), "")
+    if not found and kind == scan_api.STORE_IMS_SEGMENT:
+        # DBD.SEGMENT (a shared segment's DBD known), SEGMENT@PROGRAM (not)
+        seg = name.rsplit(".", 1)[-1].split("@", 1)[0]
+        if seg != name:
+            found = refs.get((seg, kind)) or refs.get((seg, ""), "")
     return found
 
 
@@ -167,19 +169,12 @@ def _add_crud_stores(
     stores: set[tuple[str, str]],
     vsam_names: set[str],
 ) -> None:
-    qualified = {
-        name.rsplit(".", 1)[1]
-        for name, kind in stores
-        if kind == scan_api.STORE_IMS_SEGMENT and "." in name
-    }
     for entry in (graph.get("crud") or {}).get("stores") or []:
         name = str(entry.get("name") or "").upper()
         raw_kind = str(entry.get("kind") or "")
         if not name:
             continue
         kind = _CRUD_KIND_MAP.get(raw_kind, raw_kind)
-        if kind == scan_api.STORE_IMS_SEGMENT and name in qualified:
-            continue  # already there as DBD.SEGMENT
         if kind == scan_api.STORE_DATASET:
             if (name, scan_api.STORE_VSAM) in stores:
                 continue
@@ -274,16 +269,26 @@ def _find_store_index(stores: list[dict[str, Any]], item: str) -> int | list[int
         if str(s["name"]).upper() in (upper, clean) or str(s.get("ref", "")) == wanted
     ]
     if not exact:
-        # a segment more than one DBD defines is stored as DBD.SEGMENT
-        exact = [
-            i
-            for i, s in enumerate(stores)
-            if s.get("kind") == scan_api.STORE_IMS_SEGMENT
-            and str(s["name"]).upper().endswith("." + upper)
-        ]
+        exact = _find_segment(stores, upper)
     if len(exact) == 1:
         return exact[0]
     return exact
+
+
+def _find_segment(stores: list[dict[str, Any]], upper: str) -> list[int]:
+    """An IMS segment asked for by another spelling: ``DB1.SEG`` names the
+    bare ``SEG`` of DB1 (its row's ``dbd``, or none recorded); a bare
+    ``SEG`` names ``DB1.SEG``, the way a segment two DBDs define is stored,
+    when no bare store has the name."""
+    segs = [
+        (i, str(s["name"]).upper(), str(s.get("dbd") or "").upper())
+        for i, s in enumerate(stores)
+        if s.get("kind") == scan_api.STORE_IMS_SEGMENT
+    ]
+    if "." in upper:
+        dbd, seg = upper.rsplit(".", 1)
+        return [i for i, name, own in segs if name == seg and own in (dbd, "")]
+    return [i for i, name, _ in segs if name.endswith("." + upper)]
 
 
 def _edge_dict(

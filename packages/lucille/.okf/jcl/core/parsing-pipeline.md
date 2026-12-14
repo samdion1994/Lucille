@@ -161,3 +161,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): two EXPORTs in a row give two notes (
 - 2026-12-13 (PR 155, fifth review): cp: a word after `>&` takes the shell's escapes (`2>&\1` duplicates); an unclosed quote there means no command.
 
 2026-12-14 (CodeRabbit on PR 165): `utility_outputs.utility_output_sources` pairs each ICETOOL operator's outputs with its `FROM` DDs (statements continued with a trailing `-`), so the scan's dataflow relations keep independent COPY operators apart.
+
+2026-12-14 (CodeRabbit's second review of PR 165): a continuation hyphen may be followed by a remark (`_TOOL_CONTINUED`: a `-` after a blank or `)` and before a blank or the line end; the rest of the line is dropped), and operators run in order: one whose `FROM` names a DD an earlier operator of the step wrote is fed by that operator's inputs too (`COPY FROM(A) TO(T)` then `COPY FROM(T) TO(B)` gives `B` `[A, T]`); an output whose `FROM` an operator with no `FROM` wrote stays unknown.

@@ -248,7 +248,8 @@ def test_same_name_segments_of_two_dbds_stay_apart() -> None:
         _dli(3, "W", "CUSTSEG", "ISRT", "DB1"),
         _dli(4, "R", "CUSTSEG", "GU", "DB2"),
         out,
-        # no DBD named and two DBDs define it: unresolved, not DB1's
+        # no DBD named, no PSB and two DBDs define it: U's own vertex,
+        # neither DB1's nor joined with another program's bare CUSTSEG
         _dli(5, "U", "CUSTSEG", "GU"),
         _dli(5, "U", "ONLY1", "ISRT"),
     ]
@@ -256,11 +257,11 @@ def test_same_name_segments_of_two_dbds_stay_apart() -> None:
     pairs = {(r.source_name, r.target_name) for r in rels}
     assert ("APP.SRC", "DB1.CUSTSEG") in pairs
     assert ("DB2.CUSTSEG", "APP.DST") in pairs
-    assert ("CUSTSEG", "ONLY1") in pairs
+    assert ("CUSTSEG@U", "ONLY1") in pairs
     # DB1's segment written by W never feeds R's read of DB2's
     lin = lineage_from_relations(rels, "APP.SRC")
     assert [n.name for n in lin.successors] == ["DB1.CUSTSEG"]
-    unresolved = next(r for r in rels if r.source_name == "CUSTSEG")
+    unresolved = next(r for r in rels if r.source_name == "CUSTSEG@U")
     assert "source_dbd" not in unresolved.detail
     only = next(r for r in rels if r.target_name == "ONLY1")
     assert only.detail["target_dbd"] == "DB1"

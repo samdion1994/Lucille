@@ -452,7 +452,16 @@
     let hits = [];
     stores.forEach((s, i) => { if (s.name.toUpperCase() === upper && fits(s)) hits.push(i); });
     if (!hits.length && (!kind || kind === 'ims_segment')) {
-      stores.forEach((s, i) => { if (s.kind === 'ims_segment' && s.name.toUpperCase().endsWith('.' + upper)) hits.push(i); });
+      // DB1.SEG names the bare SEG only DB1 defines (its dbd); a bare SEG
+      // names DB1.SEG, how a segment two DBDs define is stored, when no bare
+      // store has the name
+      const dot = upper.lastIndexOf('.');
+      if (dot > 0) {
+        const dbd = upper.slice(0, dot), seg = upper.slice(dot + 1);
+        stores.forEach((s, i) => { if (s.kind === 'ims_segment' && s.name.toUpperCase() === seg && [dbd, ''].includes(String(s.dbd || '').toUpperCase())) hits.push(i); });
+      } else {
+        stores.forEach((s, i) => { if (s.kind === 'ims_segment' && s.name.toUpperCase().endsWith('.' + upper)) hits.push(i); });
+      }
     }
     if (kinds && hits.length > 1) {
       for (const k of kinds) {

@@ -373,7 +373,11 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: that hunt's scan fixes.
 #: 28: PR 165 review: job DD rows carry their IF/THEN/ELSE ``branch``, an
 #: ICETOOL output DD its operator's ``written_from`` DDs.
-EXTRACT_VERSION = 28
+#: 29: PR 165 second review: ``branch`` from the expanded job (IFs inside
+#: PROCs, ``<step>.COND`` for a step COND= may bypass), PROC steps' rows in
+#: execution order, ICETOOL ``written_from`` through in-step operators and
+#: past continuation remarks; ``scans.detail_json`` records the version.
+EXTRACT_VERSION = 29
 
 
 def _members_tag() -> str:
@@ -1273,6 +1277,9 @@ def _scan_detail(
     detail: dict[str, Any] = {
         **stats,
         "requested": INCREMENTAL if incremental else FULL,
+        # what refresh compares: a database another extractor wrote, even
+        # at this schema and lucille version, is scanned again
+        "extract_version": EXTRACT_VERSION,
     }
     if incremental and reason is not None:
         detail["fallback"] = reason
@@ -1395,8 +1402,8 @@ def scan_repository(
         summary.results = results.fill(root, db)
         if summary.results.get("field_flows"):
             # the new field flows corroborate edges stored before them
-            rel_count, rel_error = relations.rewrite_relations(db)
-            summary.data_relations = rel_count
-            summary.relations_error = rel_error
+            rewritten = relations.rewrite_relations(db, scan_started=started_at)
+            if rewritten is not None:  # None: another scan's database by now
+                summary.data_relations, summary.relations_error = rewritten
         report(RESULTS, 1, 1)
     return summary

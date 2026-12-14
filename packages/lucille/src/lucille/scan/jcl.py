@@ -21,6 +21,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import re
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -201,8 +202,10 @@ def _unique_step_names(steps: Sequence[Any]) -> None:
 
 def _branch_paths(steps: Sequence[Any]) -> dict[str, str]:
     """Step name -> the IF/THEN/ELSE branches it runs in (``IF1.THEN``,
-    ``IF1.ELSE/IF2.THEN``, numbered in source order); a step outside any IF
-    is left out. Lineage merges what two branches write to one temporary
+    ``IF1.ELSE/IF2.THEN``, numbered in source order), with ``<step>.COND``
+    last for a step its own ``COND=`` may bypass; a step that always runs
+    is left out. Walk the expanded job, so an IF inside a PROC counts, once
+    per call. Lineage merges what two branches write to one temporary
     dataset instead of letting the later branch replace the earlier."""
     paths: dict[str, str] = {}
     count = 0
@@ -215,11 +218,23 @@ def _branch_paths(steps: Sequence[Any]) -> dict[str, str]:
                 block = f"IF{count}"
                 walk(item.then_steps, (*path, f"{block}.THEN"))
                 walk(item.else_steps, (*path, f"{block}.ELSE"))
-            elif path and item.name:
-                paths[str(item.name).upper()] = "/".join(path)
+                continue
+            name = str(item.name or "").upper()
+            own = (*path, f"{name}.COND") if _cond_optional(item) else path
+            if name and own:
+                paths[name] = "/".join(own)
 
     walk(steps, ())
     return paths
+
+
+def _cond_optional(step: Any) -> bool:
+    """Whether the step's ``COND=`` may bypass it (``COND=EVEN`` alone runs
+    it every time; a step every return code bypasses never gets here)."""
+    cond = (getattr(step, "parameters", None) or {}).get("COND")
+    if not cond:
+        return False
+    return not set(re.findall(r"[A-Z]+", str(cond).upper())) <= {"EVEN"}
 
 
 class _ScanLoader(jcl_api.ChainedProcLoader):
@@ -514,11 +529,12 @@ def _expanded_rows(
     calls: Mapping[str, tuple[str, int | None]],
     origins: Mapping[str, str],
     branches: Mapping[str, str] | None = None,
-) -> list[Connection]:
-    """Rows for the steps expanded out of PROCs, credited to the EXEC PROC
-    step (its line, ``via`` where the PROC came from; ``branch``, the
-    IF/THEN/ELSE branches of the EXEC PROC step, from *branches*)."""
-    rows: list[Connection] = []
+) -> dict[str, list[Connection]]:
+    """Rows for the steps expanded out of PROCs, by the EXEC PROC step that
+    called them and credited to it (its line, ``via`` where the PROC came
+    from; ``branch``, the IF/THEN/ELSE and ``COND=`` path of the expanded
+    step, from *branches*)."""
+    rows: dict[str, list[Connection]] = defaultdict(list)
     earlier: list[Any] = []
     for step in steps:
         top = (step.original_proc_call or "").split(".")[0]
@@ -529,10 +545,10 @@ def _expanded_rows(
                 "proc": proc,
                 "via": f"via_{origins.get(proc, 'missing')}_proc",
             }
-            branch = (branches or {}).get(top.upper())
+            branch = (branches or {}).get(str(step.name or "").upper())
             if branch:
                 base["branch"] = branch
-            rows.extend(
+            rows[top].extend(
                 step_connections(
                     step,
                     source,
@@ -546,6 +562,25 @@ def _expanded_rows(
             )
         earlier.append(step)
     return rows
+
+
+def _place_expanded(
+    rows: list[Connection], expanded: Mapping[str, list[Connection]]
+) -> None:
+    """Put each PROC call's expanded rows right after its call row, so the
+    rows run in the order the job does (lineage hands a temporary dataset
+    from step to step in that order)."""
+    if not expanded:
+        return
+    placed: list[Connection] = []
+    left = dict(expanded)
+    for row in rows:
+        placed.append(row)
+        if row.detail.get("is_proc_target"):
+            placed.extend(left.pop(str(row.detail.get("step") or ""), ()))
+    for rest in left.values():
+        placed.extend(rest)
+    rows[:] = placed
 
 
 def _unexpanded_overrides(
@@ -803,7 +838,7 @@ def _extract_one_job(
     earlier: list[Any] = []
     # a step no return code can run (``COND=(0,LE)``) touches no dataset
     never = {id(s) for s in jcl_api.always_bypassed_steps(job)}
-    branches = _branch_paths(job.steps)
+    branches = _branch_paths((exploded_job or job).steps)
     for step in jcl_api.iter_execution_steps(job.steps):
         line = step.line_number or None
         if id(step) in never:
@@ -820,8 +855,9 @@ def _extract_one_job(
                 step_connections(step, name, "job", 0.95, line, base, earlier=before)
             )
         earlier.append(step)
-    out.connections.extend(
-        _expanded_rows(expanded, name, "job", calls, loader.origins, branches)
+    _place_expanded(
+        out.connections,
+        _expanded_rows(expanded, name, "job", calls, loader.origins, branches),
     )
     out.connections.extend(
         _unexpanded_overrides(job, name, loader.origins, failure is not None)
