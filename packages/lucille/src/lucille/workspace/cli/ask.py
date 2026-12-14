@@ -42,6 +42,7 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from lucille.cobol.api import QUESTIONS_HELP as QUESTIONS
 from lucille.cobol.api import (
@@ -904,15 +905,30 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
     ]
 
 
-def _scan_db_pin(root: str) -> tuple[Path, list[str]] | None:
+def _open_scan_ro(db: Path | str) -> Any:
+    from lucille.core.db import is_postgres_url
+
+    if is_postgres_url(db):
+        from lucille.scan.api import connect_database
+
+        return connect_database(db, readonly=True)
+    return sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)
+
+
+def _scan_db_pin(root: str) -> tuple[Path | str, list[str]] | None:
     """The scan database under *root* and the flags that read it (``--db``
     when it was scanned from another folder, or the caller is read-only);
     None when there is none to read: not a file, or a link out of *root*."""
     # Imported here: lucille.scan takes most of a second to load, and the
     # prompt hook runs ask on every prompt.
     from lucille.core import workdir
+    from lucille.core.db import configured_db, is_postgres_url
 
     read_only = os.environ.get("LUCILLE_READ_ONLY") == "1"
+    configured = configured_db(root)
+    if configured is not None and is_postgres_url(configured):
+        pin = ["--db", configured] if read_only else []
+        return configured, pin
     top = Path(root).resolve()
     db = workdir.default_db(root, migrate=not read_only)
     name = db.relative_to(root).as_posix()
@@ -928,14 +944,16 @@ def _scan_db_pin(root: str) -> tuple[Path, list[str]] | None:
     return db, pin
 
 
-def _scan_db_root(db: Path) -> Path | None:
+def _scan_db_root(db: Path | str) -> Path | None:
+    from lucille.core.db import DB_ERRORS
+
     try:
-        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        con = _open_scan_ro(db)
         try:
             return _last_scan_root(con)
         finally:
             con.close()
-    except sqlite3.Error:
+    except DB_ERRORS:
         logger.debug("cannot read the scan database %s", db, exc_info=True)
         return None
 
@@ -946,13 +964,14 @@ def _metrics_plan(root: str, *args: str) -> list[list[str]]:
     return [] if pinned is None else [[LU, "metrics", *args, *pinned[1]]]
 
 
-def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
+def _scan_db_names(db: Path | str) -> tuple[set[str], set[str], Path | None] | None:
     """The CICS transactions, the non-COBOL programs and members (by every
     name they answer to) and the folder of the last scan of database *db*;
     None when it cannot be read."""
+    from lucille.core.db import DB_ERRORS, table_columns
+
     try:
-        # as_uri: a '#' or '?' in the path would end a raw file: URI.
-        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        con = _open_scan_ro(db)
         try:
             transactions = {
                 str(name).upper()
@@ -963,7 +982,7 @@ def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
             # Their other names too (ENTRY names, exported PL/I PACKAGE
             # procedures) and the PL/I / assembler members they include.
             programs: set[str] = set()
-            columns = {row[1] for row in con.execute("PRAGMA table_info(files)")}
+            columns = set(table_columns(con, "files"))
             # a database from before names_json has the name alone
             names = "names_json" if "names_json" in columns else "NULL"
             for name, path, names_json in con.execute(
@@ -980,19 +999,21 @@ def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
             row = _last_scan_root(con)
         finally:
             con.close()
-    except sqlite3.Error:
+    except DB_ERRORS:
         logger.debug("cannot read the scan database %s", db, exc_info=True)
         return None
     return transactions, programs, row
 
 
-def _last_scan_root(con: sqlite3.Connection) -> Path | None:
+def _last_scan_root(con: Any) -> Path | None:
     """The folder the last scan read, resolved; None when not recorded."""
+    from lucille.core.db import DB_ERRORS
+
     try:
         row = con.execute(
             "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
         ).fetchone()
-    except sqlite3.Error:
+    except DB_ERRORS:
         logger.debug("no scans table", exc_info=True)
         return None
     if row is None or not row[0]:

@@ -258,10 +258,15 @@ def _workspace(args: argparse.Namespace) -> Any:
             f"searched or readable: {reason}",
             file=sys.stderr,
         )
+    from lucille.core.db import is_postgres_url
+
     cache_dir: str | Path | None = None
-    scan_db: Path | None = None
+    scan_db: Path | str | None = None
     if not args.no_disk_cache:
-        if args.cache_dir is not None and Path(args.cache_dir).is_file():
+        if args.cache_dir is not None and is_postgres_url(args.cache_dir):
+            scan_db = str(args.cache_dir).strip()
+            cache_dir = default_cache_dir()
+        elif args.cache_dir is not None and Path(args.cache_dir).is_file():
             scan_db = Path(args.cache_dir).resolve()
             cache_dir = default_cache_dir()
         else:

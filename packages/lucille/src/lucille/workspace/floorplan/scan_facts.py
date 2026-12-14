@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from lucille.core import db as core_db
+
 #: ``connections.type`` -> the word an answer uses for it.
 ROLES: dict[str, str] = {
     "writes_file": "writes",
@@ -159,10 +161,22 @@ _COLUMNS = {
 }
 
 
-def _missing_columns(con: sqlite3.Connection) -> list[str]:
+def _open_readonly(db: Path | str) -> core_db.DbConnection:
+    if core_db.is_postgres_url(db):
+        from lucille.scan.api import connect_database
+
+        return connect_database(db, readonly=True, check_same_thread=False)
+    return sqlite3.connect(
+        Path(db).resolve().as_uri() + "?mode=ro",
+        uri=True,
+        check_same_thread=False,
+    )
+
+
+def _missing_columns(con: core_db.DbConnection) -> list[str]:
     missing: list[str] = []
     for table, columns in _COLUMNS.items():
-        have = {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+        have = set(core_db.table_columns(con, table))
         missing += [f"{table}.{c}" for c in columns if c not in have]
     return missing
 
@@ -182,40 +196,35 @@ class ScanError(ValueError):
 class ScanFacts:
     """Read-only lookups in one ``lu scan`` database."""
 
-    def __init__(self, db: Path, names: Names | None = None) -> None:
+    def __init__(self, db: Path | str, names: Names | None = None) -> None:
         """Open *db* read-only; *names*: the scan's names when already read
         (:meth:`names`), so a server reads them once per scan, not per
         question."""
-        if not db.is_file():
-            raise ScanError(f"no scan database at {db}")
-        con: sqlite3.Connection | None = None
+        shown = core_db.redact_db_url(db)
+        if not core_db.is_postgres_url(db) and not Path(db).is_file():
+            raise ScanError(f"no scan database at {shown}")
+        con: core_db.DbConnection | None = None
         try:
-            con = sqlite3.connect(
-                f"{db.resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False
-            )
+            con = _open_readonly(db)
             missing = _missing_columns(con)
             if missing:
                 con.close()
                 raise ScanError(
-                    f"{db} is not a lu scan this version reads (missing "
+                    f"{shown} is not a lu scan this version reads (missing "
                     f"{', '.join(missing)}): scan again with lu floorplan build"
                 )
-            flows = bool(
-                con.execute(
-                    "SELECT 1 FROM sqlite_master WHERE name = 'entry_point_members'"
-                ).fetchall()
-            )
-        except sqlite3.Error as exc:
+            flows = "entry_point_members" in core_db.list_relations(con)
+        except core_db.DB_ERRORS as exc:
             if con is not None:
                 con.close()
-            raise ScanError(f"cannot read the scan database {db}: {exc}") from exc
+            raise ScanError(f"cannot read the scan database {shown}: {exc}") from exc
         self.con = con
         self.flows = flows
         self._names = names
         self._pointing: dict[tuple[str, ...], list[Fact]] = {}
 
     @classmethod
-    def open(cls, db: Path, names: Names | None = None) -> ScanFacts | None:
+    def open(cls, db: Path | str, names: Names | None = None) -> ScanFacts | None:
         """The facts of *db*, or None when there is no readable scan there."""
         try:
             return cls(db, names)

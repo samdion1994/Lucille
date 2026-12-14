@@ -6,8 +6,27 @@ package itself; every other module is internal.
 
 from __future__ import annotations
 
+from lucille.core.db import (
+    DB_ERRORS,
+    DatabaseError,
+    DbConnection,
+    PostgresUnavailableError,
+    configured_db,
+    get_schema_version,
+    has_table,
+    insert_returning_id,
+    is_postgres,
+    is_postgres_url,
+    list_relations,
+    list_tables,
+    redact_db_url,
+    resolve_db,
+    table_columns,
+)
 from lucille.scan.call_tree import CallTree, Node, build_tree
 from lucille.scan.cli import DEFAULT_DB, default_db, main
+from lucille.scan.db import connect as connect_database
+from lucille.scan.db import db_exists
 from lucille.scan.discover import Source, discover
 from lucille.scan.entry_points import (
     EntryPoint,
@@ -54,6 +73,7 @@ from lucille.scan.testdata.plan import load as load_testdata_plan
 
 __all__ = [
     "CONNECTION_TYPES",
+    "DB_ERRORS",
     "DEFAULT_DB",
     "default_db",
     "RESOLUTIONS",
@@ -62,9 +82,12 @@ __all__ = [
     "TESTDATA_PRODUCT_ROWS",
     "CallTree",
     "Connection",
+    "DatabaseError",
+    "DbConnection",
     "EntryPoint",
     "MockDataError",
     "Node",
+    "PostgresUnavailableError",
     "ProgressLine",
     "ScanGraph",
     "ScanSummary",
@@ -80,6 +103,9 @@ __all__ = [
     "build_testdata",
     "build_tree",
     "call_tree_main",
+    "configured_db",
+    "connect_database",
+    "db_exists",
     "discover",
     "entry_points_main",
     "entry_points_reaching",
@@ -87,7 +113,14 @@ __all__ = [
     "find_suites",
     "finish_testdata",
     "generate_testdata_table",
+    "get_schema_version",
+    "has_table",
+    "insert_returning_id",
+    "is_postgres",
+    "is_postgres_url",
     "link_testdata",
+    "list_relations",
+    "list_tables",
     "load_graph",
     "load_testdata_plan",
     "main",
@@ -95,7 +128,10 @@ __all__ = [
     "metrics_main",
     "open_metrics_database",
     "program_records",
+    "redact_db_url",
+    "resolve_db",
     "scan_repository",
     "stale_files",
+    "table_columns",
     "testdata_dataset_name",
 ]

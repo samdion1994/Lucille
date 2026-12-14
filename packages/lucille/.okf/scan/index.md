@@ -925,3 +925,12 @@ CodeRabbit round 6 on PR 154 (2026-12-13): `_repoint_once` re-points a source fi
 - 2026-12-13 (PR 155, third review): with --mask-pii, settlement leaves repeats out instead of giving raw generator values (`vary=False`).
 
 - 2026-12-13 (PR 155, follow-up): testdata unique keys: a byte-level repeat (two texts, one encoding) first takes a fresh value in a field the key may vary (`_encoded_repair`), checked on the bytes, before the record is left out.
+
+## PostgreSQL backend (issue #158)
+
+SQLite (`sqlite3`, zero core dependencies) remains the default scan database. PostgreSQL is supported via the optional `[postgres]` extra (`pip install 'lucille[postgres]'`, installing `psycopg[binary]>=3.1`).
+
+* **Target resolution (`lucille.core.db.resolve_db`)**: `--db postgresql://...` (or `postgres://...`) overrides `LUCILLE_DB_URL`, which overrides `[scan] db` in `lucille.toml` (`[tool.lucille.scan]`), falling back to `.lucille/lucille-connections.db`. Passwords are masked by `redact_db_url` in summaries and error messages. Using a PostgreSQL URL without the optional extra raises `PostgresUnavailableError` (exit 2 from CLI commands) with the install hint.
+* **Connection factory (`src/lucille/scan/db.py`, re-exported via `lucille.scan.api` as `connect_database` and `db_exists`)**: opens SQLite directly via `sqlite3.connect` (percent-encoded `?mode=ro` URI when `readonly=True`) and PostgreSQL lazily via `psycopg.connect` wrapped in `PostgresConnection` (`autocommit=True` plus `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY` when `readonly=True`).
+* **Atomic write (`store._write_postgres`)**: populates a staging schema inside one transaction, carries `file_results` and scope tables via `results.carry_postgres`, and swaps objects into the target schema via `ALTER TABLE/VIEW ... SET SCHEMA` before `COMMIT`. When the role lacks `CREATE SCHEMA` privileges, falls back to an in-schema transaction snapshotting prior rows into `CREATE TEMP TABLE ... ON COMMIT DROP` tables.
+* **Dialect parity**: schema version lives in `schema_meta` (`user_version`) on PostgreSQL; `data_items` quotes `"offset"`; `reachability.reached_file_ids` uses a pure read-only `WITH RECURSIVE ... AS MATERIALIZED` CTE (`_reached_file_ids_postgres`) on PostgreSQL; `file_results` adds an identity `seq` column on PostgreSQL for recency ordering. Pinned by `tests/core/test_db.py` and `tests/scan/test_postgres.py` (offline SQLite-backed parity for both write modes plus optional live test gated on `LUCILLE_TEST_PG_URL`).

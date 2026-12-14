@@ -190,3 +190,4 @@ source_modules =
 forbidden_modules =
     mcp
     psutil
+    psycopg

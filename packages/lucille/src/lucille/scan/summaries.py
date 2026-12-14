@@ -28,6 +28,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from typing import Any
 
+from lucille.core.db import DB_ERRORS, DbConnection, DbRow, has_table
 from lucille.jcl import api as jcl_api
 from lucille.scan.measures import estimate_tokens
 from lucille.scan.model import (
@@ -48,13 +49,15 @@ from lucille.scan.model import (
     WRITES_TABLE,
 )
 
+Row = sqlite3.Row | DbRow
+
 HIGH, MEDIUM = 60, 35
 #: How many names a summary lists before "+N more".
 NAMES_LISTED = 6
 _LANGUAGES = {"cobol": "COBOL", "pl1": "PL/I", "asm": "assembler", "rexx": "REXX"}
 
 
-def _complexity_part(row: sqlite3.Row) -> tuple[float, list[str]]:
+def _complexity_part(row: Row) -> tuple[float, list[str]]:
     if row["max_complexity"] is None:
         if row["language"] != "cobol":
             language = _LANGUAGES.get(row["language"], row["language"])
@@ -73,7 +76,7 @@ def _complexity_part(row: sqlite3.Row) -> tuple[float, list[str]]:
     return part, reasons
 
 
-def _reach_part(row: sqlite3.Row) -> tuple[float, list[str]]:
+def _reach_part(row: Row) -> tuple[float, list[str]]:
     programs, entries = row["blast_programs"] or 0, row["blast_entry_points"] or 0
     part = 35 * min(1, math.log2(1 + programs + entries) / math.log2(65))
     reasons = []
@@ -88,7 +91,7 @@ def _reach_part(row: sqlite3.Row) -> tuple[float, list[str]]:
     return part, reasons
 
 
-def _test_part(row: sqlite3.Row) -> tuple[float, list[str]]:
+def _test_part(row: Row) -> tuple[float, list[str]]:
     result = row["result"]
     if result is None:
         return 25.0, ["no tests"]
@@ -105,7 +108,7 @@ def _test_part(row: sqlite3.Row) -> tuple[float, list[str]]:
     return part, [f"mutation score {score:.0%}"] if score < 0.8 else []
 
 
-def risk_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+def risk_rows(con: DbConnection) -> list[tuple[Any, ...]]:
     """The ``risk`` rows: one per COBOL, PL/I or assembler program (only
     COBOL's complexity is measured; the others count reach and tests)."""
     con.row_factory = sqlite3.Row
@@ -140,15 +143,17 @@ def listed(names: list[str]) -> str:
     return f"{shown} (+{more} more)" if more > 0 else shown
 
 
-def _starters(con: sqlite3.Connection) -> dict[str, list[str]]:
+def _starters(con: DbConnection) -> dict[str, list[str]]:
     """Program name -> what starts it ("job X", "transaction Y")."""
     found: dict[str, list[str]] = defaultdict(list)
     labels = {"batch_job": "job", "cics_transaction": "transaction"}
+    if not has_table(con, "entry_points"):
+        return found
     try:
         entries = con.execute(
             "SELECT kind, name, programs_json FROM entry_points ORDER BY kind, name"
         ).fetchall()
-    except sqlite3.Error:  # the flows were not stored
+    except DB_ERRORS:  # the flows were not stored
         return found
     for kind, name, programs in entries:
         if kind not in labels:
@@ -213,7 +218,7 @@ class _Uses:
             self.next_transactions.add(target)
 
 
-def _uses(con: sqlite3.Connection) -> dict[int, _Uses]:
+def _uses(con: DbConnection) -> dict[int, _Uses]:
     found: dict[int, _Uses] = defaultdict(_Uses)
     for file_id, target_id, detail, *row in con.execute(
         "SELECT source_file_id, target_file_id, detail_json, source_name, type,"
@@ -267,7 +272,7 @@ def _count(n: int, noun: str) -> str:
     return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
-def _not_whole(row: sqlite3.Row) -> list[str]:
+def _not_whole(row: Row) -> list[str]:
     """The sentence that says an answer rests on a file not read whole."""
     if row["parse_status"] == "ok":
         return []
@@ -289,7 +294,7 @@ def _screen_parts(uses: _Uses, starters: list[str]) -> list[str]:
     return parts
 
 
-def _program_text(row: sqlite3.Row, uses: _Uses, starters: list[str]) -> str:
+def _program_text(row: Row, uses: _Uses, starters: list[str]) -> str:
     traits = json.loads(row["traits_json"] or "{}")
     language = _LANGUAGES.get(row["language"], row["language"])
     head = f"{row['name']}: {language} {_how(traits, starters)}program"
@@ -320,7 +325,7 @@ def _program_text(row: sqlite3.Row, uses: _Uses, starters: list[str]) -> str:
     return " ".join(parts)
 
 
-def _job_text(row: sqlite3.Row, uses: _Uses) -> str:
+def _job_text(row: Row, uses: _Uses) -> str:
     steps = len(uses.steps) or len(uses.runs) + len(uses.utilities)
     parts = [f"{row['name']}: batch job, {_count(steps, 'step')}."]
     if uses.runs:
@@ -332,14 +337,14 @@ def _job_text(row: sqlite3.Row, uses: _Uses) -> str:
     return " ".join(parts)
 
 
-def _rules_tokens(con: sqlite3.Connection) -> dict[int, int]:
+def _rules_tokens(con: DbConnection) -> dict[int, int]:
     found: dict[int, int] = defaultdict(int)
     for file_id, text in con.execute("SELECT file_id, text FROM business_rules"):
         found[file_id] += estimate_tokens(text) + 1
     return found
 
 
-def _executed_files(con: sqlite3.Connection) -> dict[str, dict[int, set[str]]]:
+def _executed_files(con: DbConnection) -> dict[str, dict[int, set[str]]]:
     """Program name -> the files a job's ``executes`` rows resolve it to,
     each with the jobs whose EXEC resolved to that file."""
     found: dict[str, dict[int, set[str]]] = defaultdict(lambda: defaultdict(set))
@@ -349,7 +354,7 @@ def _executed_files(con: sqlite3.Connection) -> dict[str, dict[int, set[str]]]:
             " FROM connections"
             " WHERE type = 'executes' AND target_file_id IS NOT NULL"
         ).fetchall()
-    except sqlite3.Error:
+    except DB_ERRORS:
         return found
     for name, file_id, source, kind in rows:
         jobs = found[str(name)][int(file_id)]
@@ -359,7 +364,7 @@ def _executed_files(con: sqlite3.Connection) -> dict[str, dict[int, set[str]]]:
 
 
 def _own_starters(
-    row: sqlite3.Row,
+    row: Row,
     starters: dict[str, list[str]],
     executed: dict[str, dict[int, set[str]]],
     shared: set[str],
@@ -375,7 +380,7 @@ def _own_starters(
     return [s for s in found if not s.startswith("job ") or s[4:].upper() in jobs]
 
 
-def summary_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+def summary_rows(con: DbConnection) -> list[tuple[Any, ...]]:
     """The ``summaries`` rows: one per program, exec and job."""
     uses, starters, rules = _uses(con), _starters(con), _rules_tokens(con)
     executed = _executed_files(con)

@@ -9,8 +9,9 @@ so call cycles are inherently safe. Program files are identified by
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
+
+from lucille.core.db import DbConnection, is_postgres, list_relations
 
 #: Schema objects created by ``lucille.scan.flows.SCHEMA``.
 _FLOW_OBJECTS: frozenset[str] = frozenset(
@@ -39,16 +40,10 @@ class Unreachable:
     path: str
 
 
-def has_flow_tables(con: sqlite3.Connection) -> bool:
+def has_flow_tables(con: DbConnection) -> bool:
     """Whether *con* holds the flow tables (``entry_points``, ``flow_nodes``
     and ``entry_point_members``), empty or not."""
-    found = {
-        row[0]
-        for row in con.execute(
-            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
-        )
-    }
-    return _FLOW_OBJECTS <= found
+    return _FLOW_OBJECTS <= list_relations(con)
 
 
 #: An ``ENTRY 'name'`` statement is a way in for a CALL, not a root: a
@@ -58,7 +53,7 @@ _ROOT_KINDS = "kind != 'program_entry'"
 _WALKED = ("calls", "executes", "includes")
 
 
-def has_flows(con: sqlite3.Connection) -> bool:
+def has_flows(con: DbConnection) -> bool:
     """Whether *con* has populated flow tables (``entry_points``,
     ``flow_nodes`` and ``entry_point_members``) with at least one entry point
     other than an ENTRY statement. Empty tables are False: a scan that found
@@ -71,12 +66,45 @@ def has_flows(con: sqlite3.Connection) -> bool:
     return found.fetchone() is not None
 
 
-def reached_file_ids(con: sqlite3.Connection) -> set[int]:
+def _reached_file_ids_postgres(con: DbConnection) -> set[int]:
+    """Read-only recursive CTE equivalent of :func:`reached_file_ids` for
+    PostgreSQL (no ``CREATE TEMP TABLE``, so it works in read-only sessions)."""
+    walked = ", ".join("?" for _ in _WALKED)
+    rows = con.execute(
+        "WITH RECURSIVE"
+        " programs(id, name) AS ("
+        "  SELECT id, UPPER(name) FROM files WHERE kind IN ('program', 'exec')"
+        " ),"
+        " firsts(id, name) AS (SELECT MIN(id), name FROM programs GROUP BY name),"
+        " edges(src, dst) AS MATERIALIZED ("
+        "  SELECT source_file_id, target_file_id FROM connections"
+        f"  WHERE type IN ({walked}) AND target_file_id IS NOT NULL"  # noqa: S608
+        "  UNION ALL SELECT p.id, f.id FROM programs p JOIN firsts f"
+        "   ON f.name = p.name AND f.id != p.id"
+        "  UNION ALL SELECT f.id, p.id FROM programs p JOIN firsts f"
+        "   ON f.name = p.name AND f.id != p.id"
+        " ),"
+        " reached(id) AS ("
+        "  SELECT n.file_id FROM flow_nodes n"
+        "  JOIN entry_points e ON e.id = n.entry_point_id"
+        f"  WHERE n.file_id IS NOT NULL AND e.{_ROOT_KINDS}"
+        "  UNION SELECT file_id FROM entry_points"
+        f"  WHERE {_ROOT_KINDS} AND file_id IS NOT NULL"
+        "  UNION SELECT e.dst FROM edges e JOIN reached r ON e.src = r.id"
+        " ) SELECT id FROM reached",
+        _WALKED,
+    ).fetchall()
+    return {int(row[0]) for row in rows}
+
+
+def reached_file_ids(con: DbConnection) -> set[int]:
     """Every file an entry point (an ENTRY statement left out) reaches: its
     flow, walked on over the stored connections past the call trees' depth
     limit. A program sharing its name with a reached one counts as reached:
     which copy a step loads is not known (bug hunt 1212). The one answer
     ``unreachable`` and the ``unused_code`` table both read."""
+    if is_postgres(con):
+        return _reached_file_ids_postgres(con)
     _walked_edges(con)
     rows = con.execute(
         "WITH RECURSIVE reached(id) AS ("
@@ -93,7 +121,7 @@ def reached_file_ids(con: sqlite3.Connection) -> set[int]:
     return {int(row[0]) for row in rows}
 
 
-def _walked_edges(con: sqlite3.Connection) -> None:
+def _walked_edges(con: DbConnection) -> None:
     """``temp._lu_edges(src, dst)``, indexed by ``src``: the connections a
     call tree walks, and edges joining the program files of one name
     through one of them (each copy of a reached program's name may be the one loaded, so
@@ -121,7 +149,7 @@ def _walked_edges(con: sqlite3.Connection) -> None:
     con.execute("CREATE INDEX temp._lu_edges_src ON _lu_edges(src)")
 
 
-def unreachable(con: sqlite3.Connection) -> list[Unreachable]:
+def unreachable(con: DbConnection) -> list[Unreachable]:
     """Program files no entry point reaches (:func:`reached_file_ids`),
     sorted by ``path`` then ``name``. Returns ``[]`` when :func:`has_flows`
     is ``False``."""
@@ -141,7 +169,7 @@ def unreachable(con: sqlite3.Connection) -> list[Unreachable]:
     ]
 
 
-def reached_by(con: sqlite3.Connection, file_id: int) -> list[EntryRef]:
+def reached_by(con: DbConnection, file_id: int) -> list[EntryRef]:
     """Every entry point (an ENTRY statement left out) whose flow runs
     *file_id* without an ``EXEC CICS XCTL`` on the way, or whose own file is
     *file_id*, deduplicated and sorted by ``kind``, ``name``, ``path``: a

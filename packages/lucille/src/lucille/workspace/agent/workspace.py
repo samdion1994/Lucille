@@ -616,7 +616,7 @@ class Workspace:
         #: (:class:`.facts.FactsStore`); made on first use when not set.
         self.facts_store: Any = None
         #: Explicit scan database path (overrides ``.lucille/lucille-connections.db`` when set).
-        self.scan_db: Path | None = None
+        self.scan_db: Path | str | None = None
         #: A program larger than this on disk is never read or parsed: a
         #: tool call on it fails, and the indexes record it as failed (#42).
         #: None for no cap (the library default; ``lu mcp`` sets one).

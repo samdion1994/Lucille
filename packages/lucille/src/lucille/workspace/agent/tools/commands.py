@@ -894,11 +894,17 @@ class CommandTools(MaintenanceTools):
         brought up to date when it is not). What the command warns on
         stderr (a database it could not bring up to date, an old schema)
         becomes an ``incomplete-analysis`` caveat in *response*."""
+        from lucille.core.db import is_postgres_url
+
         if db is not None:
             argv = [*argv, "--db", db]
         argv = [*argv, "--format", "json"]
         self._check_args(argv)
-        if db is not None and not (self.workspace.root / db).is_file():
+        if (
+            db is not None
+            and not is_postgres_url(db)
+            and not (self.workspace.root / db).is_file()
+        ):
             # The CLI would create and scan it: not for a read-only tool.
             raise ToolError(
                 f"no scan database at {db!r}: run_write_command "
@@ -930,7 +936,11 @@ class CommandTools(MaintenanceTools):
         bringing it up to date from that folder, which this server must not
         read. Empty when the database is missing or was scanned from here."""
         from lucille.core import workdir
+        from lucille.core.db import configured_db, is_postgres_url
 
+        configured = configured_db(self.workspace.root)
+        if configured is not None and is_postgres_url(configured):
+            return []
         # an older version's database at the root is named where it is:
         # this lookup moves nothing
         path = workdir.default_db(self.workspace.root, migrate=False)

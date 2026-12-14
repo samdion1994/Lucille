@@ -229,9 +229,10 @@ def _serve_verb(verbs: Any) -> None:
 
 
 def _scan(
-    repo: Path, db: Path, prog: str, progress: bool, *, results: bool = False
+    repo: Path, db: Path | str, prog: str, progress: bool, *, results: bool = False
 ) -> None:
-    db.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(db, Path):
+        db.parent.mkdir(parents=True, exist_ok=True)
     line = scan_api.ProgressLine(prog=prog) if progress else None
     try:
         scan_api.scan_repository(
@@ -301,8 +302,22 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     beside = out.resolve().parent == workdir.path(repo).resolve()
     # a named --db is read as it is: the default one is not looked up (nor
     # moved, which could move the very file named)
-    checkout_db = _checkout_db(repo) if beside and not args.db else None
-    db = Path(args.db) if args.db else checkout_db or out / CACHE_DB
+    configured = scan_api.configured_db(repo) if not args.db else None
+    checkout_db = (
+        _checkout_db(repo)
+        if beside
+        and not args.db
+        and not (configured and scan_api.is_postgres_url(configured))
+        else None
+    )
+    if args.db:
+        db: Path | str = (
+            str(args.db).strip() if scan_api.is_postgres_url(args.db) else Path(args.db)
+        )
+    elif configured and scan_api.is_postgres_url(configured):
+        db = configured
+    else:
+        db = checkout_db or out / CACHE_DB
     if not args.db:
         # the checkout's own `lu scan` database, brought up to date, is the
         # one the questions read: one database to keep fresh, not two
@@ -357,18 +372,18 @@ def _checkout_db(repo: Path) -> Path | None:
     return db
 
 
-def _scanned_root(db: Path) -> str | None:
+def _scanned_root(db: Path | str) -> str | None:
     """The root the last scan stored in *db* read (None: none recorded or
     unreadable, which the scan then rewrites)."""
     try:
-        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        con = scan_api.connect_database(db, readonly=True)
         try:
             row = con.execute(
                 "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
             ).fetchone()
         finally:
             con.close()
-    except sqlite3.Error:
+    except scan_api.DB_ERRORS:
         return None
     return str(row[0]) if row and row[0] else None
 
@@ -445,8 +460,13 @@ def query_facts(
     if not names:
         raise QueryError("facts needs one or more names")
     folder = where if where.is_dir() else where.parent
+    db_target: Path | str
+    if db:
+        db_target = str(db).strip() if scan_api.is_postgres_url(db) else Path(db)
+    else:
+        db_target = map_scan_db(folder)
     try:
-        scan = ScanFacts(Path(db) if db else map_scan_db(folder))
+        scan = ScanFacts(db_target)
     except ScanError as exc:
         raise QueryError(str(exc)) from exc
     try:
@@ -494,7 +514,13 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
             f"stop it first with lu floorplan serve {repo} --stop"
         )
     engine, cli = agents.pick_engine(args.engine, args.claude, args.copilot, repo)
-    db = Path(args.db) if args.db else None
+    db: Path | str | None
+    if args.db:
+        db = (
+            str(args.db).strip() if scan_api.is_postgres_url(args.db) else Path(args.db)
+        )
+    else:
+        db = None
     state = serve.MapServer(
         repo,
         out,
@@ -548,7 +574,7 @@ def main(argv: list[str] | None = None, prog: str = "lu floorplan") -> int:
     except ArchitectureError as exc:
         print(f"{verb_prog}: error: invalid map files:\n{exc}", file=sys.stderr)
         return 2
-    except (ScanDataError, OSError, sqlite3.Error) as exc:
+    except (ScanDataError, OSError, sqlite3.Error, scan_api.DatabaseError) as exc:
         print(f"{verb_prog}: error: {exc}", file=sys.stderr)
         return 2
     return 0

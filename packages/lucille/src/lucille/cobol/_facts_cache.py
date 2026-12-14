@@ -47,6 +47,17 @@ from pathlib import Path
 from typing import Any
 
 from lucille.core.build_fingerprint import build_fingerprint
+from lucille.core.db import (
+    POSTGRES_INSTALL_HINT,
+    DatabaseError,
+    DbConnection,
+    PostgresConnection,
+    PostgresUnavailableError,
+    exec_script,
+    is_postgres_url,
+    redact_db_url,
+    upsert_file_results,
+)
 
 #: Bumped when the entry layout changes.
 CACHE_FORMAT = 1
@@ -71,9 +82,40 @@ _DB_TIMEOUT = 30.0
 
 
 def is_database(directory: str | Path) -> bool:
-    """Whether *directory* names a SQLite database file, not a folder."""
+    """Whether *directory* names a SQLite database file or PostgreSQL URL."""
+    if is_postgres_url(directory):
+        return True
     path = Path(directory)
     return path.suffix == ".db" and not path.is_dir()
+
+
+def _connect_db(target: Path | str, *, readonly: bool = False) -> DbConnection:
+    if is_postgres_url(target):
+        try:
+            import psycopg
+        except ImportError as exc:
+            raise PostgresUnavailableError(POSTGRES_INSTALL_HINT) from exc
+        clean = str(target).strip()
+        try:
+            raw = psycopg.connect(
+                clean,
+                autocommit=readonly,
+                connect_timeout=max(1, int(_DB_TIMEOUT)),
+            )
+        except Exception as exc:
+            raise DatabaseError(
+                f"cannot connect to {redact_db_url(clean)}: {exc}"
+            ) from exc
+        con = PostgresConnection(raw)
+        if readonly:
+            con.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        return con
+    path = Path(target)
+    if readonly:
+        return sqlite3.connect(
+            path.resolve().as_uri() + "?mode=ro", uri=True, timeout=_DB_TIMEOUT
+        )
+    return sqlite3.connect(path, timeout=_DB_TIMEOUT)
 
 
 #: Entries of a directory that lucille itself writes there: the scan's
@@ -203,7 +245,12 @@ class FactsCache:
     """
 
     def __init__(self, directory: str | Path, namespace: str, settings: Any) -> None:
-        self.database = Path(directory) if is_database(directory) else None
+        if is_postgres_url(directory):
+            self.database: Path | str | None = str(directory).strip()
+        elif is_database(directory):
+            self.database = Path(directory)
+        else:
+            self.database = None
         self.namespace = namespace
         self.directory = Path(directory) / namespace
         # The running code's fingerprint, not __version__, which stays put
@@ -230,9 +277,7 @@ class FactsCache:
         """The entry of *path* in the database; raises as a missing file
         would when there is none."""
         assert self.database is not None
-        con = sqlite3.connect(
-            self.database.resolve().as_uri() + "?mode=ro", uri=True, timeout=_DB_TIMEOUT
-        )
+        con = _connect_db(self.database, readonly=True)
         try:
             row = con.execute(
                 "SELECT stamps, facts FROM file_results WHERE digest = ?",
@@ -247,20 +292,17 @@ class FactsCache:
 
     def _write_row(self, path: str, entry: dict[str, Any]) -> None:
         assert self.database is not None
-        con = sqlite3.connect(self.database, timeout=_DB_TIMEOUT)
+        con = _connect_db(self.database, readonly=False)
         try:
             with con:
-                con.execute(RESULTS_TABLE)
-                con.execute(
-                    "INSERT OR REPLACE INTO file_results"
-                    " (digest, namespace, path, stamps, facts) VALUES (?, ?, ?, ?, ?)",
-                    (
-                        self._digest(path),
-                        self.namespace,
-                        entry["path"],
-                        json.dumps(entry["stamps"]),
-                        zlib.compress(json.dumps(entry["facts"]).encode("utf-8"), 6),
-                    ),
+                exec_script(con, RESULTS_TABLE)
+                upsert_file_results(
+                    con,
+                    self._digest(path),
+                    self.namespace,
+                    entry["path"],
+                    json.dumps(entry["stamps"]),
+                    zlib.compress(json.dumps(entry["facts"]).encode("utf-8"), 6),
                 )
         finally:
             con.close()
@@ -276,7 +318,15 @@ class FactsCache:
                     entry = json.load(handle)
             stamps = entry["stamps"]
             facts = entry["facts"]
-        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, zlib.error):
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            sqlite3.Error,
+            DatabaseError,
+            zlib.error,
+        ):
             self.misses += 1
             return None
         for name, held in stamps.items():
@@ -301,7 +351,7 @@ class FactsCache:
         if self.database is not None:
             try:
                 self._write_row(path, entry)
-            except (OSError, TypeError, ValueError, sqlite3.Error):
+            except (OSError, TypeError, ValueError, sqlite3.Error, DatabaseError):
                 pass
             return
         try:

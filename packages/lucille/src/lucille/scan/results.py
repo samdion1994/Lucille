@@ -40,6 +40,18 @@ from pathlib import Path
 from typing import IO, Any
 
 from lucille.cobol.api import RESULTS_TABLE
+from lucille.core.db import (
+    DB_ERRORS,
+    DatabaseError,
+    DbConnection,
+    has_table,
+    is_postgres,
+    is_postgres_url,
+    quote_ident,
+    sync_identity,
+    table_columns,
+)
+from lucille.scan import db as scan_db
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +75,7 @@ CREATE TABLE data_items (
     level INTEGER,
     is_group INTEGER NOT NULL,
     record TEXT NOT NULL DEFAULT '',
-    offset INTEGER,
+    "offset" INTEGER,
     length INTEGER,
     usage TEXT NOT NULL DEFAULT '',
     picture TEXT NOT NULL DEFAULT ''
@@ -178,7 +190,7 @@ CREATE INDEX ix_field_flows_file ON field_flows(file_id);
 )
 
 _ITEM_COLUMNS = (
-    "program, qualified_name, name, level, is_group, record, offset, length, usage,"
+    'program, qualified_name, name, level, is_group, record, "offset", length, usage,'
     " picture"
 )
 _FLOW_COLUMNS = (
@@ -187,17 +199,56 @@ _FLOW_COLUMNS = (
 )
 
 
-def _has_table(con: sqlite3.Connection, schema: str, table: str) -> bool:
-    row = con.execute(
-        f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ?",  # noqa: S608
-        (table,),
-    ).fetchone()
-    return row is not None
+def _qual_prev(
+    con: DbConnection, prev_schema: str, table: str, table_prefix: str = ""
+) -> str:
+    full = f"{table_prefix}{table}"
+    if is_postgres(con):
+        if prev_schema == "pg_temp":
+            return quote_ident(full)
+        return f"{quote_ident(prev_schema)}.{quote_ident(full)}"
+    return f"{prev_schema}.{full}"
 
 
-def _stale_paths(con: sqlite3.Connection) -> set[str]:
+def _has_prev_table(
+    con: DbConnection, prev_schema: str, table: str, table_prefix: str = ""
+) -> bool:
+    full = f"{table_prefix}{table}"
+    if is_postgres(con) and prev_schema == "pg_temp":
+        row = con.execute(
+            "SELECT 1 FROM pg_tables WHERE schemaname LIKE 'pg_temp%'"
+            " AND tablename = ?",
+            (full,),
+        ).fetchone()
+        return row is not None
+    return has_table(con, full, schema=prev_schema)
+
+
+def _prev_columns(
+    con: DbConnection, prev_schema: str, table: str, table_prefix: str = ""
+) -> set[str]:
+    full = f"{table_prefix}{table}"
+    if is_postgres(con) and prev_schema == "pg_temp":
+        rows = con.execute(
+            "SELECT a.attname FROM pg_attribute a"
+            " JOIN pg_class c ON c.oid = a.attrelid"
+            " JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname LIKE 'pg_temp%' AND c.relname = ?"
+            " AND a.attnum > 0 AND NOT a.attisdropped",
+            (full,),
+        ).fetchall()
+        return {str(row[0]) for row in rows}
+    return set(table_columns(con, full, schema=prev_schema))
+
+
+def _stale_paths(
+    con: DbConnection, prev_schema: str = "previous", table_prefix: str = ""
+) -> set[str]:
     """Absolute paths of files whose content or context changed since *previous*."""
-    if not (_has_table(con, "previous", "files") and _has_table(con, "main", "scans")):
+    has_scans = (
+        has_table(con, "scans") if is_postgres(con) else has_table(con, "scans", "main")
+    )
+    if not (_has_prev_table(con, prev_schema, "files", table_prefix) and has_scans):
         return set()
     root_row = con.execute(
         "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
@@ -205,8 +256,9 @@ def _stale_paths(con: sqlite3.Connection) -> set[str]:
     if root_row is None or not root_row[0]:
         return set()
     root = Path(root_row[0])
+    prev_files = _qual_prev(con, prev_schema, "files", table_prefix)
     changed = con.execute(
-        "SELECT old.path FROM previous.files AS old"
+        f"SELECT old.path FROM {prev_files} AS old"  # noqa: S608
         " LEFT JOIN files AS new ON new.path = old.path"
         " WHERE new.id IS NULL"
         " OR new.sha256 != old.sha256 OR new.context != old.context"
@@ -214,42 +266,85 @@ def _stale_paths(con: sqlite3.Connection) -> set[str]:
     return {str(root / rel) for (rel,) in changed}
 
 
-def _carry_file_results(con: sqlite3.Connection) -> None:
-    if not _has_table(con, "previous", "file_results"):
+def _carry_file_results(
+    con: DbConnection, prev_schema: str = "previous", table_prefix: str = ""
+) -> None:
+    if not _has_prev_table(con, prev_schema, "file_results", table_prefix):
         return
+    prev_fr = _qual_prev(con, prev_schema, "file_results", table_prefix)
     # The two newest per file and analysis: results stored by an
     # older lucille or under settings no longer used do not pile up.
-    con.execute(
-        "INSERT OR IGNORE INTO file_results"
-        " SELECT digest, namespace, path, stamps, facts FROM ("
-        "SELECT *, rowid AS age, row_number() OVER (PARTITION BY namespace,"
-        " path ORDER BY rowid DESC) AS newest FROM previous.file_results"
-        ") WHERE newest <= 2 ORDER BY age"
-    )
-    stale = _stale_paths(con)
+    if is_postgres(con):
+        cols = _prev_columns(con, prev_schema, "file_results", table_prefix)
+        order_col = "seq" if "seq" in cols else "ctid"
+        con.execute(
+            "INSERT INTO file_results (digest, namespace, path, stamps, facts)"
+            " SELECT digest, namespace, path, stamps, facts FROM ("
+            f"SELECT digest, namespace, path, stamps, facts, {order_col} AS age,"  # noqa: S608
+            f" row_number() OVER (PARTITION BY namespace, path ORDER BY {order_col} DESC)"
+            f" AS newest FROM {prev_fr}"
+            ") AS sub WHERE newest <= 2 ORDER BY age"
+            " ON CONFLICT (digest) DO NOTHING"
+        )
+    else:
+        con.execute(
+            "INSERT OR IGNORE INTO file_results"
+            " SELECT digest, namespace, path, stamps, facts FROM ("
+            "SELECT *, rowid AS age, row_number() OVER (PARTITION BY namespace,"
+            f" path ORDER BY rowid DESC) AS newest FROM {prev_fr}"  # noqa: S608
+            ") WHERE newest <= 2 ORDER BY age"
+        )
+    stale = _stale_paths(con, prev_schema, table_prefix)
     if stale:
         con.executemany(
             "DELETE FROM file_results WHERE path = ?", [(p,) for p in sorted(stale)]
         )
 
 
-def _picked(con: sqlite3.Connection, table: str, columns: str) -> str:
-    """*columns* of ``previous.{table}``, as a select list: a column an
+def _picked(
+    con: DbConnection,
+    table: str,
+    columns: str,
+    prev_schema: str = "previous",
+    table_prefix: str = "",
+) -> str:
+    """*columns* of previous *table*, as a select list: a column an
     older database does not have (``picture`` before schema 9) is ``''``,
     the default it gets now."""
-    have = {
-        str(row[1])
-        for row in con.execute(f"PRAGMA previous.table_info({table})")  # noqa: S608
-    }
-    return ", ".join(
-        f"t.{name}" if name in have else "''"
-        for name in (c.strip() for c in columns.split(","))
-    )
+    have = _prev_columns(con, prev_schema, table, table_prefix)
+    parts: list[str] = []
+    for raw in columns.split(","):
+        col = raw.strip()
+        bare = col.strip('"')
+        parts.append(f"t.{col}" if bare in have else "''")
+    return ", ".join(parts)
 
 
-def carry(con: sqlite3.Connection, previous: Path) -> None:
-    """Copy the stored results of the database at *previous* into the new
-    one *con* is writing: ``file_results`` rows for unchanged files (each
+def _carry_data_and_flows(
+    con: DbConnection, prev_schema: str = "previous", table_prefix: str = ""
+) -> None:
+    prev_files = _qual_prev(con, prev_schema, "files", table_prefix)
+    for table, columns in (
+        ("data_items", _ITEM_COLUMNS),
+        ("field_flows", _FLOW_COLUMNS),
+    ):
+        if not _has_prev_table(con, prev_schema, table, table_prefix):
+            continue
+        prev_tbl = _qual_prev(con, prev_schema, table, table_prefix)
+        picked = _picked(con, table, columns, prev_schema, table_prefix)
+        con.execute(
+            f"INSERT INTO {table} (file_id, {columns})"  # noqa: S608
+            f" SELECT new.id, {picked}"
+            f" FROM {prev_tbl} AS t"
+            f" JOIN {prev_files} AS old ON old.id = t.file_id"
+            " JOIN files AS new ON new.path = old.path"
+            " AND new.sha256 = old.sha256 AND new.context = old.context"
+        )
+
+
+def carry(con: DbConnection, previous: Path) -> None:
+    """Copy the stored results of the SQLite database at *previous* into the
+    new one *con* is writing: ``file_results`` rows for unchanged files (each
     proves itself current by its stamps when read), and the ``data_items``
     and ``field_flows`` rows of the files whose content and inputs (``sha256``
     and ``context``) are the same in both."""
@@ -258,39 +353,48 @@ def carry(con: sqlite3.Connection, previous: Path) -> None:
     try:
         con.commit()
         con.execute("ATTACH DATABASE ? AS previous", (str(previous),))
-    except sqlite3.Error:
+    except DB_ERRORS:
         log.debug("results of %s not carried over", previous, exc_info=True)
         return
     try:
         _carry_file_results(con)
-        same = (
-            " FROM previous.{table} AS t"
-            " JOIN previous.files AS old ON old.id = t.file_id"
-            " JOIN files AS new ON new.path = old.path"
-            " AND new.sha256 = old.sha256 AND new.context = old.context"
-        )
-        for table, columns in (
-            ("data_items", _ITEM_COLUMNS),
-            ("field_flows", _FLOW_COLUMNS),
-        ):
-            if not _has_table(con, "previous", table):
-                continue
-            picked = _picked(con, table, columns)
-            con.execute(
-                f"INSERT INTO {table} (file_id, {columns})"  # noqa: S608
-                f" SELECT new.id, {picked}" + same.format(table=table)
-            )
+        _carry_data_and_flows(con)
         con.commit()
-    except sqlite3.Error:
+    except DB_ERRORS:
         con.rollback()
         log.debug("results of %s not carried over", previous, exc_info=True)
     try:
         _carry_scope(con)
         con.commit()
-    except sqlite3.Error:
+    except DB_ERRORS:
         con.rollback()
         log.debug("scope rows of %s not carried over", previous, exc_info=True)
     con.execute("DETACH DATABASE previous")
+
+
+def carry_postgres(con: DbConnection, prev_schema: str, table_prefix: str = "") -> None:
+    """Copy stored results and scope tables from *prev_schema* into the current
+    PostgreSQL schema inside savepoints so errors never abort the outer
+    transaction."""
+    con.execute("SAVEPOINT carry_results")
+    try:
+        _carry_file_results(con, prev_schema, table_prefix)
+        _carry_data_and_flows(con, prev_schema, table_prefix)
+        con.execute("RELEASE SAVEPOINT carry_results")
+    except DB_ERRORS:
+        con.execute("ROLLBACK TO SAVEPOINT carry_results")
+        con.execute("RELEASE SAVEPOINT carry_results")
+        log.debug("results of schema %s not carried over", prev_schema, exc_info=True)
+    con.execute("SAVEPOINT carry_scope")
+    try:
+        _carry_scope(con, prev_schema, table_prefix)
+        con.execute("RELEASE SAVEPOINT carry_scope")
+    except DB_ERRORS:
+        con.execute("ROLLBACK TO SAVEPOINT carry_scope")
+        con.execute("RELEASE SAVEPOINT carry_scope")
+        log.debug(
+            "scope rows of schema %s not carried over", prev_schema, exc_info=True
+        )
 
 
 #: The tables ``lucille.workspace`` keeps ``change-scope``'s facts in
@@ -310,7 +414,9 @@ _SCOPE_TABLES = {
 }
 
 
-def _carry_scope(con: sqlite3.Connection) -> None:
+def _carry_scope(
+    con: DbConnection, prev_schema: str = "previous", table_prefix: str = ""
+) -> None:
     """Copy the scope tables' rows of the files the new database still has
     (a row proves itself current by its stamps when read)."""
     root = con.execute(
@@ -318,6 +424,7 @@ def _carry_scope(con: sqlite3.Connection) -> None:
     ).fetchone()
     if root is None or not root[0]:
         return
+    con.execute("DROP TABLE IF EXISTS kept_paths")
     con.execute("CREATE TEMP TABLE kept_paths (path TEXT PRIMARY KEY)")
     con.executemany(
         "INSERT OR IGNORE INTO kept_paths VALUES (?)",
@@ -327,17 +434,20 @@ def _carry_scope(con: sqlite3.Connection) -> None:
         ],
     )
     for table, columns in _SCOPE_TABLES.items():
-        if not _has_table(con, "previous", table):
+        if not _has_prev_table(con, prev_schema, table, table_prefix):
             continue
+        prev_tbl = _qual_prev(con, prev_schema, table, table_prefix)
         kept = {
             "scope_files": "path IN (SELECT path FROM kept_paths)",
             "statement_operands": "statement IN (SELECT id FROM statements)",
         }.get(table, "file IN (SELECT id FROM scope_files)")
         con.execute(
             f"INSERT INTO {table} ({columns}) SELECT {columns}"  # noqa: S608
-            f" FROM previous.{table} WHERE {kept}"
+            f" FROM {prev_tbl} WHERE {kept}"
         )
-    con.execute("DROP TABLE kept_paths")
+    con.execute("DROP TABLE IF EXISTS kept_paths")
+    sync_identity(con, "scope_files")
+    sync_identity(con, "statements")
 
 
 def _field(name: Any) -> str:
@@ -462,11 +572,18 @@ def _stamps_current(raw: str, root: Path) -> bool:
     return True
 
 
-def write_tables(db: Path, root: Path) -> dict[str, int]:
+def _results_order_col(con: DbConnection) -> str:
+    if is_postgres(con):
+        return "seq" if "seq" in table_columns(con, "file_results") else "ctid"
+    return "rowid"
+
+
+def write_tables(db: Path | str, root: Path) -> dict[str, int]:
     """Fill ``data_items`` and ``field_flows`` for the COBOL programs that
     have a current stored result and no rows yet; the rows each table then holds."""
-    con = sqlite3.connect(db, timeout=30.0)
+    con = scan_db.connect(db, timeout=30.0)
     try:
+        order_col = _results_order_col(con)
         done = {
             row[0] for row in con.execute("SELECT DISTINCT file_id FROM data_items")
         }
@@ -481,7 +598,7 @@ def write_tables(db: Path, root: Path) -> dict[str, int]:
                 continue
             row = con.execute(
                 "SELECT stamps, facts FROM file_results WHERE path = ? AND namespace = 'scan'"
-                " ORDER BY rowid DESC LIMIT 1",
+                f" ORDER BY {order_col} DESC LIMIT 1",  # noqa: S608
                 (str(root / rel),),
             ).fetchone()
             if row is None or not _stamps_current(row[0], root):
@@ -509,7 +626,7 @@ def write_tables(db: Path, root: Path) -> dict[str, int]:
     return counts
 
 
-def _copybook_args(db: Path, root: Path) -> list[str]:
+def _copybook_args(db: Path | str, root: Path) -> list[str]:
     """``--copybook-path DIR`` for each folder of the checkout's copybooks:
     the scan resolves COPY against them itself, so the stored fields include
     what the copybooks declare (with no flag the commands expand no copybook
@@ -521,14 +638,14 @@ def _copybook_args(db: Path, root: Path) -> list[str]:
     if configured is None:
         return []
     try:
-        con = sqlite3.connect(db, timeout=30.0)
+        con = scan_db.connect(db, timeout=30.0)
         try:
             rows = con.execute(
                 "SELECT path FROM files WHERE kind = 'copybook' AND language = 'cobol'"
             ).fetchall()
         finally:
             con.close()
-    except sqlite3.Error:
+    except DB_ERRORS:
         log.debug("copybook folders not read", exc_info=True)
         return []
     folders = sorted({Path(rel).parent.as_posix() for (rel,) in rows})
@@ -564,7 +681,7 @@ def _same_dir(root: Path, entry: str) -> str:
 
 
 def _commands(
-    db: Path, copybooks: list[str] | None = None
+    db: Path | str, copybooks: list[str] | None = None
 ) -> tuple[list[list[str]], list[list[str]]]:
     """The commands whose per-file results the scan stores, run as a user
     would run them from the checkout (so config and paths are the same):
@@ -573,7 +690,8 @@ def _commands(
     program's call-graph part as it goes, so ``copybook-impact`` after it
     parses only the programs whose part it could not keep."""
     cobol = [sys.executable, "-P", "-m", "lucille", "cobol", "analyze"]
-    cache = ["--cache-dir", str(db.resolve()), *(copybooks or [])]
+    cache_target = str(db) if is_postgres_url(db) else str(Path(db).resolve())
+    cache = ["--cache-dir", cache_target, *(copybooks or [])]
     return (
         [
             [*cobol, "reach", "--all-paths", FILL_FIELD, ".", *cache],
@@ -660,11 +778,11 @@ class _Fill:
             self.error = f"{' '.join(command[4:7])}: exited {rc}{suffix}"
 
 
-def _has_cobol_programs(db: Path) -> bool:
+def _has_cobol_programs(db: Path | str) -> bool:
     """Whether the scan at *db* found a COBOL program (True when it cannot
     tell: the commands then say what is wrong)."""
     try:
-        con = sqlite3.connect(db, timeout=30.0)
+        con = scan_db.connect(db, timeout=30.0)
         try:
             row = con.execute(
                 "SELECT 1 FROM files WHERE language = 'cobol' AND kind = 'program'"
@@ -672,13 +790,13 @@ def _has_cobol_programs(db: Path) -> bool:
             ).fetchone()
         finally:
             con.close()
-    except sqlite3.Error:
+    except DB_ERRORS:
         log.debug("programs of %s not read", db, exc_info=True)
         return True
     return row is not None
 
 
-def fill(root: Path, db: Path) -> dict[str, Any]:
+def fill(root: Path, db: Path | str) -> dict[str, Any]:
     """Store every COBOL program's results in the database at *db* (scanned
     from *root*): run the commands of :func:`_commands` with the database as
     their cache, then write the plain tables. Returns the rows per table and
@@ -704,7 +822,7 @@ def fill(root: Path, db: Path) -> dict[str, Any]:
     error = run.error
     try:
         counts: dict[str, Any] = dict(write_tables(db, root))
-    except (sqlite3.Error, ValueError) as exc:
+    except (sqlite3.Error, DatabaseError, ValueError) as exc:
         counts = {}
         error = error or f"results not stored: {exc}"
     return {**counts, "error": error}

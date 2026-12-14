@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -161,7 +160,7 @@ def _text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
+def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int:
     book = book_module.load(con)
     pages = pages_module.build(book)
     out = Path(args.out)
@@ -237,7 +236,7 @@ def main(argv: Sequence[str], prog: str = "lu docs") -> int:
         return 2
     try:
         return _run(con, args, prog)
-    except sqlite3.Error as exc:
+    except scan_api.DB_ERRORS as exc:
         print(f"{prog}: cannot read the database: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:

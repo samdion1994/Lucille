@@ -29,6 +29,7 @@ from lucille import __version__
 from lucille.asm import DirectoryMacroLibrary
 from lucille.core import workdir
 from lucille.core.config import ConfigError
+from lucille.core.db import is_postgres_url, redact_db_url
 from lucille.core.isolated import iter_isolated, oversize_reason
 from lucille.core.wrappers import Wrapper, load_wrappers
 from lucille.jcl import api as jcl_api
@@ -1320,8 +1321,9 @@ def scan_repository(
     """
     report = progress or _quiet
     root = Path(repo).resolve()
-    db = Path(db_path).resolve()
-    if db.parent.name == workdir.DIR:
+    pg = is_postgres_url(db_path)
+    db: Path | str = str(db_path).strip() if pg else Path(db_path).resolve()
+    if isinstance(db, Path) and db.parent.name == workdir.DIR:
         # the default .lucille/ database: the folder and its .gitignore (which
         # lu mock, writing its reports there first, does not make)
         workdir.ensure_dir(db.parent.parent)
@@ -1380,7 +1382,10 @@ def scan_repository(
         members_tag=_members_tag(),
     )
     report(WRITE, 1, 1)
-    summary = ScanSummary(root, db, time.monotonic() - started, files, mode, detail)
+    display_db: Path | str = redact_db_url(db) if pg else db
+    summary = ScanSummary(
+        root, display_db, time.monotonic() - started, files, mode, detail
+    )
     summary.entry_points = flows["entry_points"]
     summary.flows_error = flows["error"]
     summary.metrics = flows["metrics"]

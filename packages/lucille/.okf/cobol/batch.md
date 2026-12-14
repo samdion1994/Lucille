@@ -295,14 +295,13 @@ arguments, so a worker signature cannot drift from its call site):
 
 ### Incremental cache (`_facts_cache.py`)
 
-*directory* may be a SQLite database instead of a folder (`is_database`: a
-`.db` path): the entries are then rows of its `file_results` table
+*directory* may be a SQLite database or PostgreSQL URL instead of a folder (`is_database`: a
+`.db` path or `postgresql://` / `postgres://` URL): the entries are then rows of its `file_results` table
 (`RESULTS_TABLE`: digest, namespace, path, stamps, and the JSON value
-zlib-compressed), read through a read-only connection and written with
-`INSERT OR REPLACE`. `lu scan` creates that table in the scan database and
+zlib-compressed), read through a read-only connection (`_connect_db`, wrapping `psycopg` in `PostgresConnection` for PostgreSQL) and written via `lucille.core.db.upsert_file_results` (`INSERT OR REPLACE` on SQLite, `ON CONFLICT (digest) DO UPDATE` on PostgreSQL). `lu scan` creates that table in the scan database and
 fills it (`lucille.scan.results`), and the commands' `--cache-dir` defaults
 to that database when the current folder has one (`cli/_common.py`
-`_cache_dir`), so a question after a scan parses nothing. `scan_files` reads
+`_cache_dir`, also honoring `LUCILLE_DB_URL` / `[scan] db`), so a question after a scan parses nothing. `scan_files` reads
 the held results in the calling process first (`_held_scans`) and starts
 workers only for the files without one: a run where nothing changed starts
 no worker.

@@ -44,12 +44,12 @@ import fnmatch
 import functools
 import logging
 import os
-import sqlite3
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.core.db import DbConnection
 from lucille.jcl import api as jcl_api
 from lucille.scan import reachability
 from lucille.scan.model import INCLUDES
@@ -377,7 +377,7 @@ def _row(file_id: int, kind: str, name: str, line: Any) -> tuple[Any, ...]:
     return (file_id, kind, name, line, _REASONS[kind])
 
 
-def _unreached_programs(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+def _unreached_programs(con: DbConnection) -> list[tuple[Any, ...]]:
     # The same answer `lu metrics --unreachable` gives (an ENTRY statement
     # is no root, a same-name copy of a reached program counts as reached),
     # REXX execs included: an exec nothing runs is as unused as a program.
@@ -394,7 +394,7 @@ def _unreached_programs(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
     ]
 
 
-def _uncopied_copybooks(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+def _uncopied_copybooks(con: DbConnection) -> list[tuple[Any, ...]]:
     found = con.execute(
         "SELECT f.id, f.name FROM files f"
         " WHERE f.kind = 'copybook' AND f.language = 'cobol'"
@@ -407,7 +407,7 @@ def _uncopied_copybooks(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
     return [_row(file_id, "copybook", name, None) for file_id, name in found]
 
 
-def _unused_copybook_fields(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+def _unused_copybook_fields(con: DbConnection) -> list[tuple[Any, ...]]:
     # The fields of a copybook nothing COPYs are left out: its own row
     # says so for all of them.
     found = con.execute(
@@ -424,7 +424,7 @@ def _unused_copybook_fields(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
 
 
 def unused_rows(
-    con: sqlite3.Connection, measures: dict[int, dict[str, Any]], reached: bool
+    con: DbConnection, measures: dict[int, dict[str, Any]], reached: bool
 ) -> list[tuple[Any, ...]]:
     """``unused_code`` rows: the programs and copybooks nothing uses (read
     off *con*: programs only when *reached*, the flows having been stored),

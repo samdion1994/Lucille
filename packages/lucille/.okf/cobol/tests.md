@@ -700,3 +700,5 @@ CodeRabbit round 6 on PR 154 (2026-12-13): `test_check_cli.py` covers a PROGRAM-
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers a quoted comment opener and a phone in an X and a 9 field.
 
 - 2026-12-13 (PR 155 review): tests/cobol/unit/test_bug_hunt_1212.py: a PROCEDURE in a PL/I string, phone stand-ins of two widths.
+
+- 2026-12-14 (issue #158): `tests/cobol/unit/test_facts_cache.py` (`test_postgres_url_facts_cache`) covers `is_database` on PostgreSQL URLs, graceful misses without `psycopg`, and put/get round-trips against `file_results`.

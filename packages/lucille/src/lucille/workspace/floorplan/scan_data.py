@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from lucille.core import workdir
 from lucille.jcl.api import effective_disposition
+from lucille.scan import api as scan_api
 
-#: The scan schemas this reader understands (``PRAGMA user_version``): 3
+#: The scan schemas this reader understands (``PRAGMA user_version`` on SQLite,
+#: ``schema_meta`` on PostgreSQL): 3
 #: added the ``entry_points`` and ``flow_nodes`` tables, read when present
 #: (a scan whose flows could not be stored has neither); 4 added
 #: ``business_rules`` and ``program_metrics``; 5 added the metrics of
@@ -213,32 +214,33 @@ def _detail(text: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def load_scan(db_path: Path) -> ScanData:
+def load_scan(db_path: Path | str) -> ScanData:
     """The scan stored in *db_path*; raises :class:`ScanDataError` when it
     cannot be read."""
-    if not db_path.is_file():
-        raise ScanDataError(f"{db_path} does not exist")
+    shown = scan_api.redact_db_url(db_path)
+    if not scan_api.is_postgres_url(db_path) and not Path(db_path).is_file():
+        raise ScanDataError(f"{shown} does not exist")
     try:
-        con = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
+        con = scan_api.connect_database(db_path, readonly=True)
         try:
-            return _read(con, db_path)
+            return _read(con, shown)
         finally:
             con.close()
-    except sqlite3.Error as exc:
-        raise ScanDataError(f"{db_path} is unreadable: {exc}") from exc
+    except scan_api.DB_ERRORS as exc:
+        raise ScanDataError(f"{shown} is unreadable: {exc}") from exc
 
 
-def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
-    version = con.execute("PRAGMA user_version").fetchone()[0]
+def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
+    version = scan_api.get_schema_version(con)
     if version not in SCHEMA_VERSIONS:
         raise ScanDataError(
-            f"{db_path} has scan schema version {version}, not "
+            f"{db_label} has scan schema version {version}, not "
             f"{' or '.join(map(str, SCHEMA_VERSIONS))}; scan again with this lucille"
         )
     run = con.execute(
         "SELECT repo_root, finished_at FROM scans ORDER BY id DESC LIMIT 1"
     ).fetchone()
-    columns = {row[1] for row in con.execute("PRAGMA table_info(files)")}
+    columns = set(scan_api.table_columns(con, "files"))
     defines_col = "defines_json" if "defines_json" in columns else "NULL"
     files = [
         ScanFile(
@@ -297,7 +299,7 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
 
 
 def _findings(
-    con: sqlite3.Connection,
+    con: scan_api.DbConnection,
 ) -> tuple[
     list[tuple[int, str, str, str, str, int | None]] | None,
     list[tuple[int, str, str, int | None, str]],
@@ -326,12 +328,12 @@ def _findings(
                 "SELECT file_id, kind, name, line, reason FROM unused_code ORDER BY id"
             )
         ]
-    except sqlite3.Error:
+    except scan_api.DB_ERRORS:
         return None, []
     return lint, unused
 
 
-def _metrics(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+def _metrics(con: scan_api.DbConnection) -> dict[str, dict[str, Any]]:
     """The scan's stored metrics, per program path ({} when the scan could
     not store them)."""
     try:
@@ -342,7 +344,7 @@ def _metrics(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:
             " o.test_result FROM program_overview o"
             " LEFT JOIN risk r ON r.file_id = o.file_id"
         ).fetchall()
-    except sqlite3.Error:
+    except scan_api.DB_ERRORS:
         return {}
     return {
         row[0]: {
@@ -362,7 +364,7 @@ def _metrics(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     }
 
 
-def _rules(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+def _rules(con: scan_api.DbConnection) -> dict[str, dict[str, Any]]:
     """``business_rules`` and ``program_metrics``, per program path."""
     out: dict[str, dict[str, Any]] = {}
     for path, *m in con.execute(
@@ -402,15 +404,9 @@ def _list(text: str | None) -> list[str]:
     return [str(v) for v in value] if isinstance(value, list) else []
 
 
-def _entry_points(con: sqlite3.Connection) -> list[EntryPoint]:
-    tables = {
-        row[0]
-        for row in con.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
-            " AND name IN ('entry_points', 'flow_nodes')"
-        )
-    }
-    if len(tables) < 2:
+def _entry_points(con: scan_api.DbConnection) -> list[EntryPoint]:
+    tables = scan_api.list_tables(con)
+    if not {"entry_points", "flow_nodes"} <= tables:
         return []
     kinds = ", ".join(f"'{k}'" for k in ENTRY_KINDS)
     entries = {
