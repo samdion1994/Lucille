@@ -5,6 +5,7 @@ start time."""
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -85,6 +86,17 @@ def test_two_programs_with_one_name_keep_their_unresolved_segments_apart() -> No
         up = lineage_from_relations(rels, name, store_kind=kind, max_depth=10)
         assert up.store == ("CUSTSEG@app1/W.cbl", "ims_segment")
         assert [n.name for n in up.predecessors] == ["APP.SRC"]
+    # two paths differing only by case: the exact spelling wins
+    twins = [
+        dataclasses.replace(r, target_name="CUSTSEG@APP1/W.cbl")
+        if r.target_name == "CUSTSEG@app1/W.cbl"
+        else r
+        for r in rels
+    ] + list(rels)
+    for name in ("CUSTSEG@app1/W.cbl", "CUSTSEG@APP1/W.cbl"):
+        for kind in (None, "ims_segment"):
+            got = lineage_from_relations(twins, name, store_kind=kind)
+            assert got.store == (name, "ims_segment")
     # PR 165's unique program names keep the short form
     assert "CUSTSEG@PW" in segment_stores(
         _files(),
