@@ -700,3 +700,9 @@ CodeRabbit round 6 on PR 154 (2026-12-13): `test_check_cli.py` covers a PROGRAM-
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers a quoted comment opener and a phone in an X and a 9 field.
 
 - 2026-12-13 (PR 155 review): tests/cobol/unit/test_bug_hunt_1212.py: a PROCEDURE in a PL/I string, phone stand-ins of two widths.
+
+- 2026-12-14 (PR 162 review): tests/cobol/unit/test_pr162_review.py: the scenario value cache equals one fresh factory per boundary (two CALL sites of one callee), and nearest order keeps bundled stand-ins last.
+
+- 2026-12-14 (PR 162 review, round 2): tests/cobol/unit/test_pr162_review.py: a real case-variant member (`cmqmdv.cpy`) beats an exact-name bundled stand-in.
+
+- 2026-12-14 (PR 162 review, round 3): tests/cobol/unit/test_pr162_review.py: the real-folder probe before a bundled stand-in computes no fuzzy suggestions.

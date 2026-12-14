@@ -288,8 +288,10 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   removed from the config itself (`dataclasses.replace`), so the parse and
   `CodebaseGraphBuilder` never search them, and listed as `(entry, reason)`
   in `refused_copybook_dirs`. `_parse()` adds an `unresolved-copybook`
-  caveat naming them only when the parse has an unexpanded COPY (no new
-  caveat kind); `lu mcp` (`lucille.mcp.api`) prints one stderr warning per
+  caveat naming them only when the parse has an unexpanded COPY, or a COPY
+  expanded from a bundled stand-in in `SYSTEM_COPYBOOK_DIR` (the real member
+  may sit in a refused directory; `_bundled_members` reads the source map,
+  and the caveat names the stand-ins) (no new caveat kind); `lu mcp` (`lucille.mcp.api`) prints one stderr warning per
   refused directory.
   The same rules apply to every config source (found, `--config`, built in
   code).

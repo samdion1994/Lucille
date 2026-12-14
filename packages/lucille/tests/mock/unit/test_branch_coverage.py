@@ -222,3 +222,30 @@ def test_a_trace_cut_at_the_cap_is_flagged_in_the_written_document(tmp_path):
     whole = TraceFile(TRACE_START.encode())
     assert _branch_coverage_document(tmp_path, whole)["traceCut"] is False
     assert _branch_coverage_document(tmp_path, TRACE_START)["traceCut"] is False
+
+
+def test_ut_original_entry_is_credited_when_header_line_is_splicer_inserted():
+    from lucille.mock.analysis.flow_targets import ORIGINAL_ENTRY_PARAGRAPH
+    from lucille.mock.report.branch_coverage import (
+        Paragraph,
+        ProgramPoints,
+        measure,
+    )
+    from lucille.mock.report.trace import TraceEntry
+
+    points = ProgramPoints(
+        program_id="NOHEAD",
+        paragraphs=[Paragraph(name=ORIGINAL_ENTRY_PARAGRAPH, line=6)],
+    )
+    # Splicer inserts `UT-ORIGINAL-ENTRY.` on line 99 (outside to_normalized);
+    # statement lines map normally.
+    entries = [
+        TraceEntry(
+            line=99,
+            statement=None,
+            paragraph=ORIGINAL_ENTRY_PARAGRAPH,
+            program="NOHEAD",
+        ),
+    ]
+    measure(points, entries, to_normalized={100: 7})
+    assert points.paragraphs[0].hits == 1

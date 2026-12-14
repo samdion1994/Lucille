@@ -243,15 +243,32 @@ class _Fold:
     (an EVALUATE's WHENs skipped) to tell which outcome it took."""
 
     def __init__(self, points: ProgramPoints, to_normalized: dict[int, int]):
+        from lucille.mock.analysis.flow_targets import ORIGINAL_ENTRY_PARAGRAPH
+
         self.points = points
         self.to_normalized = to_normalized
         self.paragraph_at = {p.line: p for p in points.paragraphs}
+        self._entry_paragraph = next(
+            (p for p in points.paragraphs if p.name == ORIGINAL_ENTRY_PARAGRAPH),
+            None,
+        )
+        self._entry_name = ORIGINAL_ENTRY_PARAGRAPH
         self.branch_at = {(b.kind, b.line): b for b in points.branches}
         self.pending: tuple[BranchPoint, str] | None = None
 
     def add(self, entry: TraceEntry) -> None:
         normalized = self.to_normalized.get(entry.line)
         if normalized is None:
+            # The splicer inserts the synthetic `UT-ORIGINAL-ENTRY.` header
+            # on a new line outside `to_normalized`, so its trace entry has
+            # no normalized line; still credit its paragraph hit so programs
+            # with bare top-level statements can reach 100% paragraph coverage.
+            if (
+                self._entry_paragraph is not None
+                and entry.paragraph is not None
+                and entry.paragraph.upper() == self._entry_name
+            ):
+                self._entry_paragraph.hits += 1
             return
         statement = (entry.statement or "").upper()
         if self.pending is not None and not (

@@ -314,6 +314,21 @@ def _describe_error(
     return _cite_expanded_lines(str(error), source_map, display)
 
 
+def _bundled_members(source_map: dict[int, tuple[str, int]] | None) -> list[str]:
+    """The COPY members `source_map` expanded from a bundled stand-in."""
+    if not source_map:
+        return []
+    from lucille.cobol.api import SYSTEM_COPYBOOK_DIR
+
+    folder = os.path.normcase(str(SYSTEM_COPYBOOK_DIR.resolve())) + os.sep
+    members = {origin[0] for origin in source_map.values()}
+    return sorted(
+        member
+        for member in members
+        if os.path.normcase(os.path.abspath(member)).startswith(folder)
+    )
+
+
 def _member_diagnostics(
     result: Any, source_map: dict[int, tuple[str, int]] | None, program: str
 ) -> dict[str, list[int]]:
@@ -1307,6 +1322,36 @@ class Workspace:
                 )
             return parse_cobol(text, filename=filename, **parse_kwargs)
 
+    def _refused_dirs_caveat(
+        self, source_map: dict[int, tuple[str, int]] | None, caveats: list[Caveat]
+    ) -> None:
+        """Name the refused copybook directories when a COPY went unresolved,
+        or was expanded from one of Lucille's bundled stand-ins (the real
+        member may sit in a refused directory, and the stand-in is not it)."""
+        if not self.refused_copybook_dirs:
+            return
+        unresolved = any(c.kind == "unresolved-copybook" for c in caveats)
+        stand_ins = _bundled_members(source_map)
+        if not unresolved and not stand_ins:
+            return
+        refused = "; ".join(
+            f"{entry} ({reason})" for entry, reason in self.refused_copybook_dirs
+        )
+        detail = "copybook directories refused, and not searched: " + refused
+        if stand_ins:
+            detail += "; expanded from Lucille's bundled stand-ins: " + ", ".join(
+                Path(member).name for member in stand_ins
+            )
+        caveats.append(
+            Caveat(
+                "unresolved-copybook",
+                detail,
+                "a member kept there is not expanded, or a bundled stand-in "
+                "is read in its place; name a directory holding only copybooks "
+                "instead",
+            )
+        )
+
     def _collect_parse_caveats(
         self,
         result: Any,
@@ -1325,21 +1370,7 @@ class Workspace:
                         "and undeclared names are unreliable",
                     )
                 )
-        if self.refused_copybook_dirs and any(
-            c.kind == "unresolved-copybook" for c in caveats
-        ):
-            caveats.append(
-                Caveat(
-                    "unresolved-copybook",
-                    "copybook directories refused, and not searched: "
-                    + "; ".join(
-                        f"{entry} ({reason})"
-                        for entry, reason in self.refused_copybook_dirs
-                    ),
-                    "a member kept there is not expanded; name a directory "
-                    "holding only copybooks instead",
-                )
-            )
+        self._refused_dirs_caveat(source_map, caveats)
         degraded_names: dict[str, str] = {}
         for member, member_lines in sorted(
             _member_diagnostics(result, source_map, filename).items()
