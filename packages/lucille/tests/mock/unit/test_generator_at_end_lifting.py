@@ -274,3 +274,37 @@ def test_a_clause_that_performs_a_paragraph_is_not_copied(splice_cannot_lift):
     assert "PERFORM WRAP-UP" not in text
     assert "TODO: this program's AT END clause could not be auto-replicated" in text
     parse_cut(text)
+
+
+def test_file_status_only_read_placeholder_emits_eof_status():
+    """A READ with FILE STATUS and no AT END / INVALID KEY (e.g. a subprogram
+    driven via USE REAL CALL) must signal EOF ('10') in its placeholder body
+    so caller loops terminate instead of overflowing tables."""
+    from lucille.mock.dsl.generator.files import _end_of_file_placeholder
+
+    source = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. STATRD.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT TRNX-FILE ASSIGN TO TRNXFILE
+               FILE STATUS IS TRNX-STATUS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  TRNX-FILE.
+       01  TRNX-REC PIC X(10).
+       WORKING-STORAGE SECTION.
+       01  TRNX-STATUS PIC XX VALUE "00".
+       PROCEDURE DIVISION.
+       READ-PARA.
+           READ TRNX-FILE.
+           GOBACK.
+"""
+    result = parse(source, recovery=FAIL_FAST, filename="statrd.cbl")
+    surface = analyze(result.ast)
+    (read_site,) = [s for s in surface.boundary_sites if "TRNX-FILE" in s.keys]
+    body = _end_of_file_placeholder(
+        read_site, context=None, file_status_fields={"TRNX-FILE": "TRNX-STATUS"}
+    )
+    assert body == ['MOVE "10" TO TRNX-STATUS']

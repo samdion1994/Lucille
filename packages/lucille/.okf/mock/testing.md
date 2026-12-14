@@ -856,3 +856,9 @@ CodeRabbit round 3 on PR 154 (2026-12-13): `tests/mock/integration/test_link_com
 CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also links into a 40,000-byte reference-modified COMMAREA.
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): `test_bug_hunt_1212` covers AVG across two schemas and DL/I siblings tied in EBCDIC order.
+
+2026-12-14 (CardDemo exercise): added unit regressions in `test_call_frame.py` and `test_mock_audit_fixes.py` (`mark_recursive` rewriting `IS INITIAL` to `IS RECURSIVE` and `comment_out_redundant_periods`), `test_assertion_labels.py` (inline trailing `*> INTENT:` / `*> CHARACTERIZATION:` labels and precedence), `test_branch_coverage.py` (`UT-ORIGINAL-ENTRY` hit attribution), `test_system_copybooks.py` (six IBM MQ stand-in copybooks), and `test_generator_at_end_lifting.py` (`FILE STATUS`-only `READ` EOF placeholder).
+
+2026-12-14 (PR 162 review): `tests/mock/unit/test_pr162_review.py` covers INITIAL inside a program name (hyphenated or quoted), a `*>` in a literal before a period, a random keyed READ's placeholder, recording before an inline-labelled assertion, and the MQ stand-ins' named groups.
+
+2026-12-14 (PR 162 review, round 2): `test_pr162_review.py` also covers a REPLACE/COPY directive before a standalone period. Round 3: a quoted PROGRAM-ID name holding `*>` (`"A*>B" IS INITIAL`).
