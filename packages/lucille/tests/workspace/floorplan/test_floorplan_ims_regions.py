@@ -115,7 +115,14 @@ def test_each_transaction_code_is_its_own_menu_entry(scan: ScanData) -> None:
     _add_entry_transactions(
         scan, programs, set(), {}, {}, lambda sid, *a, **k: added.append(sid)
     )
-    assert {"screen:ims:INQ1", "screen:ims:INQ2"} <= set(added)
+    assert {"screen:imstran:INQ1", "screen:imstran:INQ2"} <= set(added)
+    # a program a CICS transaction already started keeps its IMS codes
+    started = set(programs)
+    again: list[str] = []
+    _add_entry_transactions(
+        scan, programs, started, {}, {}, lambda sid, *a, **k: again.append(sid)
+    )
+    assert {"screen:imstran:INQ1", "screen:imstran:INQ2"} == set(again)
 
 
 def test_a_bmp_an_mpp_calls_is_on_both_sides(tmp_path: Path) -> None:

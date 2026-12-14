@@ -369,7 +369,7 @@ def _entry_programs(scan: ScanData) -> dict[int, str]:
     for f in scan.files:
         if f.kind == "program":
             by_name.setdefault(f.name.upper(), f.path)
-    resolved: dict[tuple[int, str], str] = {}
+    resolved: dict[tuple[int, str, str], str] = {}
     for link in scan.links:
         target = by_id.get(link.target_id) if link.target_id else None
         if (
@@ -378,16 +378,22 @@ def _entry_programs(scan: ScanData) -> dict[int, str]:
             and target is not None
             and target.kind == "program"
         ):
-            resolved.setdefault((link.source_id, link.source_name.upper()), target.path)
+            key = (link.source_id, link.source_name.upper(), link.target_name.upper())
+            resolved.setdefault(key, target.path)
     out: dict[int, str] = {}
     for ep in scan.entry_points:
         own = by_id.get(ep.file_id)
         if own is not None and own.kind == "program":
             out[ep.id] = own.path
             continue
-        found = resolved.get((ep.file_id, ep.name.upper())) or next(
-            (by_name[n.upper()] for n in ep.programs if n.upper() in by_name), ""
-        )
+        found = next(
+            (
+                resolved[key]
+                for n in ep.programs
+                if (key := (ep.file_id, ep.name.upper(), n.upper())) in resolved
+            ),
+            "",
+        ) or next((by_name[n.upper()] for n in ep.programs if n.upper() in by_name), "")
         if found:
             out[ep.id] = found
     return out
@@ -607,9 +613,9 @@ def _add_entry_transactions(
     }
     started_by = _entry_programs(scan)
     paths = {f.id: f.path for f in scan.files}
-    # an IMS system definition gives one program several transaction codes,
-    # each its own menu entry: those programs, and the codes shown
-    coded: set[str] = set()
+    # an IMS system definition's transaction codes are each their own menu
+    # entry (``screen:imstran:<code>``), whatever else starts the program;
+    # a program-only entry is one per program (``screen:<fw>:<program>``)
     codes: set[str] = set()
     for ep in scan.entry_points:
         spec = kinds.get(ep.kind)
@@ -618,18 +624,19 @@ def _add_entry_transactions(
         program = started_by.get(ep.id, "")
         if not program or program not in programs:
             continue
-        defined = paths.get(ep.file_id) != program  # a code, not the program
-        if program in started and not (defined and program in coded):
-            continue
-        if defined:
+        fw, prefix, tag = spec
+        if paths.get(ep.file_id) != program:  # a defined code, not the program
             if ep.name in codes:
                 continue
             codes.add(ep.name)
-            coded.add(program)
+            screen_id = f"screen:{fw}tran:{ep.name}"
+        elif program in started:
+            continue
+        else:
+            screen_id = f"screen:{fw}:{ep.name}"
         started.add(program)
-        fw, prefix, tag = spec
         add(
-            f"screen:{fw}:{ep.name}",
+            screen_id,
             f"{prefix} {ep.name}",
             program,
             purposes.get(program)
