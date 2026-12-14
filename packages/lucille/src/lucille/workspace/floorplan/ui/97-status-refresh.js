@@ -55,7 +55,7 @@
   transition: background 150ms ease, opacity 150ms ease;
 }
 .zl-st-btn:hover:not(:disabled) { background: var(--accent-hover); }
-.zl-st-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.zl-st-btn:disabled, .zl-st-btn[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
 .zl-st-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 .zl-st-kpis {
   display: grid;
@@ -698,7 +698,7 @@
             <p>Refresh the codebase map without stopping the server, or watch source files automatically.</p>
           </div>
           <div class="zl-st-hdr-actions">
-            <button type="button" class="zl-st-btn" id="zl-refresh-now-btn"${busy ? ' disabled' : ''}>
+            <button type="button" class="zl-st-btn" id="zl-refresh-now-btn"${busy ? ' aria-disabled="true" aria-busy="true"' : ''}>
               <span class="${busy ? 'zl-st-spin' : ''}" style="display:inline-flex;">${ICON_REFRESH}</span>
               <span>${busy ? h(progressText(st?.progress)) : 'Refresh Now'}</span>
             </button>
@@ -785,7 +785,11 @@
 
     const refreshBtn = main.querySelector('#zl-refresh-now-btn');
     if (refreshBtn) {
-      refreshBtn.addEventListener('click', () => { triggerRefresh(); });
+      // stays focusable while busy (aria-disabled, not disabled), so the
+      // keyboard focus survives the repaints a refresh makes
+      refreshBtn.addEventListener('click', () => {
+        if (refreshBtn.getAttribute('aria-disabled') !== 'true') triggerRefresh();
+      });
     }
     const autoBtn = main.querySelector('#zl-autorefresh-toggle');
     if (autoBtn) {
