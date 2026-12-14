@@ -116,6 +116,27 @@ def _scan_first(db: str, repo: str) -> str | None:
     return None
 
 
+def _incomplete(target: Path | str) -> bool:
+    """Whether the PostgreSQL database *target* holds a scan whose results
+    a failed fill left incomplete (:func:`_scan_first` keeps it, where a
+    SQLite file is removed): scanned again, not read as it is."""
+    from lucille.scan.results import results_failed
+
+    if not is_postgres_url(target):
+        return False
+    try:
+        con = scan_db.connect(target, readonly=True)
+        try:
+            row = con.execute(
+                "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            con.close()
+    except DB_ERRORS:
+        return False  # unreadable: the read that follows says why
+    return row is not None and results_failed(row[0])
+
+
 def _checkout_of(path: Path) -> Path | None:
     """The checkout a database in its ``.lucille`` folder belongs to."""
     resolved = path.resolve()
@@ -238,6 +259,7 @@ def _up_to_date(path: Path | str, root: Path) -> bool:
     from lucille.scan import store
     from lucille.scan.discover import discover
     from lucille.scan.relations import relations_failed
+    from lucille.scan.results import results_failed
     from lucille.scan.runner import configured_extensions
 
     try:
@@ -259,6 +281,9 @@ def _up_to_date(path: Path | str, root: Path) -> bool:
             return False
         if relations_failed(last[1]):
             # its dataflow relations were not stored: scan again to retry
+            return False
+        if results_failed(last[1]):
+            # a fill command failed: its stored results are incomplete
             return False
         recorded_aux = _stored_auxiliary(last[1])
         if recorded_aux is None:
@@ -338,7 +363,7 @@ def _open(db: str | None, repo: str) -> ScanGraph | str:
         exists = scan_db.db_exists(target)
     except PostgresUnavailableError as exc:
         return str(exc)
-    if not exists:
+    if not exists or _incomplete(target):
         problem = _scan_first(str(target), repo)
         if problem is not None:
             return problem

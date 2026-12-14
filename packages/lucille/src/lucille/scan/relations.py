@@ -1541,10 +1541,16 @@ RELATIONS_ERROR = "relations_error"
 
 
 def _record_outcome(con: DbConnection, error: str | None) -> None:
+    """Best effort, inside a savepoint: on PostgreSQL a failed statement
+    aborts the whole transaction, so a failed update is rolled back to the
+    savepoint and the scan's own rows still commit."""
+    con.execute("SAVEPOINT relation_outcome")
     try:
         _set_outcome(con, error)
     except DB_ERRORS:
         log.debug("relation outcome not recorded", exc_info=True)
+        con.execute("ROLLBACK TO SAVEPOINT relation_outcome")
+    con.execute("RELEASE SAVEPOINT relation_outcome")
 
 
 def _set_outcome(con: DbConnection, error: str | None) -> None:

@@ -38,6 +38,7 @@ from lucille.core.db import (
     configured_db,
     is_postgres_url,
     list_relations,
+    read_snapshot,
     redact_db_url,
     table_columns,
 )
@@ -1057,21 +1058,22 @@ def main(argv: Sequence[str], prog: str = "lu metrics") -> int:
         print(f"{prog}: {con}", file=sys.stderr)
         return 2
     try:
-        if args.unreachable:
-            return _unreachable_mode(con, args, prog)
-        if args.names:
-            return _named(con, args, prog)
-        missing = _missing_rank(con, args.by)
-        if missing is not None:
-            print(f"{prog}: {missing}", file=sys.stderr)
-            return 2
-        data = overview(con, args.by, args.top, minimum=args.min)
-        print(
-            json.dumps(data, indent=2)
-            if args.format == "json"
-            else _overview_text(data)
-        )
-        return 0
+        with read_snapshot(con):
+            if args.unreachable:
+                return _unreachable_mode(con, args, prog)
+            if args.names:
+                return _named(con, args, prog)
+            missing = _missing_rank(con, args.by)
+            if missing is not None:
+                print(f"{prog}: {missing}", file=sys.stderr)
+                return 2
+            data = overview(con, args.by, args.top, minimum=args.min)
+            print(
+                json.dumps(data, indent=2)
+                if args.format == "json"
+                else _overview_text(data)
+            )
+            return 0
     except DB_ERRORS as exc:
         print(f"{prog}: cannot read the database: {exc}", file=sys.stderr)
         return 2

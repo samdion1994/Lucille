@@ -268,7 +268,7 @@ def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
     columns = set(scan_api.table_columns(con, "files"))
     defines_col = "defines_json" if "defines_json" in columns else "NULL"
     traits_col = "traits_json" if "traits_json" in columns else "NULL"
-    conn_cols = {row[1] for row in con.execute("PRAGMA table_info(connections)")}
+    conn_cols = set(scan_api.table_columns(con, "connections"))
     derived_col = "derived" if "derived" in conn_cols else "0"
     files = [
         ScanFile(

@@ -49,6 +49,7 @@ from lucille.core.db import (
     is_postgres,
     is_postgres_url,
     quote_ident,
+    split_db_password,
     sync_identity,
     table_columns,
 )
@@ -710,7 +711,13 @@ def _commands(
     program's call-graph part as it goes, so ``copybook-impact`` after it
     parses only the programs whose part it could not keep."""
     cobol = [sys.executable, "-P", "-m", "lucille", "cobol", "analyze"]
-    cache_target = str(db) if is_postgres_url(db) else str(Path(db).resolve())
+    # a PostgreSQL password never goes on a command line, which other
+    # local users can read: the commands get it as PGPASSWORD (fill)
+    cache_target = (
+        split_db_password(str(db))[0]
+        if is_postgres_url(db)
+        else str(Path(db).resolve())
+    )
     cache = ["--cache-dir", cache_target, *(copybooks or [])]
     return (
         [
@@ -913,7 +920,11 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
     # folder's namesake. A configured copybook_path keeps its own order: a
     # folder found besides it must not change which member supplies fields.
     nearest = copybooks and not _configured_folders(root)
-    env = {**os.environ, "LUCILLE_COPYBOOK_ORDER": "nearest"} if nearest else None
+    extra: dict[str, str] = {"LUCILLE_COPYBOOK_ORDER": "nearest"} if nearest else {}
+    password = split_db_password(str(db))[1] if is_postgres_url(db) else None
+    if password is not None:
+        extra["PGPASSWORD"] = password
+    env = {**os.environ, **extra} if extra else None
     run = _Fill(root, env)
     try:
         started = run.start(first)
@@ -936,4 +947,58 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
     except (sqlite3.Error, DatabaseError, ValueError) as exc:
         counts = {}
         error = error or f"results not stored: {exc}"
+    if error:
+        _mark_incomplete(db, run_id, error)
     return {**counts, "error": error}
+
+
+#: The key of ``scans.detail_json`` that says why the scan's stored results
+#: are incomplete: a reader scans again rather than trust them (a SQLite
+#: database is removed instead, ``map_cli._scan_first``; a PostgreSQL one is
+#: kept, so it needs the mark).
+RESULTS_ERROR = "results_error"
+
+
+def results_failed(detail_json: str | None) -> bool:
+    """Whether the scan whose ``scans.detail_json`` is *detail_json* could
+    not store all its results."""
+    try:
+        detail = json.loads(detail_json or "{}")
+    except ValueError:
+        return False
+    return isinstance(detail, dict) and bool(detail.get(RESULTS_ERROR))
+
+
+def _mark_incomplete(db: Path | str, run_id: str | None, error: str) -> None:
+    """Record *error* in the last ``scans`` row (:data:`RESULTS_ERROR`),
+    while that row is still the run *run_id*'s."""
+    try:
+        con = scan_db.connect(db, timeout=30.0)
+    except DB_ERRORS:
+        log.debug("incomplete results not marked", exc_info=True)
+        return
+    try:
+        if not is_postgres(con):
+            con.execute("BEGIN IMMEDIATE")
+        if run_id is not None and not relations.scanned_by(con, run_id):
+            con.rollback()
+            return
+        row = con.execute(
+            "SELECT id, detail_json FROM scans ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if row is not None:
+            try:
+                detail = json.loads(row[1] or "{}")
+            except ValueError:
+                detail = {}
+            detail = detail if isinstance(detail, dict) else {}
+            detail[RESULTS_ERROR] = error[:500]
+            con.execute(
+                "UPDATE scans SET detail_json = ? WHERE id = ?",
+                (json.dumps(detail, sort_keys=True), row[0]),
+            )
+        con.commit()
+    except DB_ERRORS:
+        log.debug("incomplete results not marked", exc_info=True)
+    finally:
+        con.close()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -322,6 +323,11 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     # a named --db is read as it is: the default one is not looked up (nor
     # moved, which could move the very file named)
     configured = scan_api.configured_db(repo) if not args.db else None
+    if configured and not _readers_see(configured, out):
+        # readers find the database from the map folder (`map_scan_db`):
+        # a PostgreSQL database they would not find is not scanned into,
+        # and this map keeps its own cache as before
+        configured = None
     checkout_db = (
         _checkout_db(repo)
         if beside
@@ -345,6 +351,14 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
         if db != stale and stale.is_file():
             stale.unlink()  # a cache of an earlier build: readers take the checkout's
     return repo, out, load_scan(db)
+
+
+def _readers_see(configured: str, out: Path) -> bool:
+    """Whether the map in *out* finds *configured* again: ``map_scan_db``
+    looks up the configured database from the map folder's checkout."""
+    beside_map = Path(os.path.abspath(out)).parent
+    root = beside_map.parent if beside_map.name == workdir.DIR else beside_map
+    return scan_api.configured_db(root) == configured
 
 
 def _default_out(repo: Path, prog: str) -> Path:

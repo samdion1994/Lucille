@@ -143,6 +143,11 @@ class _FakePgCursor:
         stripped = sql.strip().rstrip(";")
         upper = stripped.upper()
 
+        # PostgreSQL has neither PRAGMA nor sqlite_master: a reader that
+        # still asks SQLite's catalogue must fail here as on a real server
+        if upper.startswith("PRAGMA") or "SQLITE_MASTER" in upper:
+            raise RuntimeError(f"syntax error at or near: {stripped[:40]}")
+
         # Session / transaction / sequence control statements
         if upper.startswith("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"):
             self._conn.read_only = True

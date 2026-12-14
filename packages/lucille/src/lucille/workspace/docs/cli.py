@@ -235,7 +235,9 @@ def main(argv: Sequence[str], prog: str = "lu docs") -> int:
         print(f"{prog}: {con}", file=sys.stderr)
         return 2
     try:
-        return _run(con, args, prog)
+        # one snapshot: on PostgreSQL each SELECT would see the latest scan
+        with scan_api.read_snapshot(con):
+            return _run(con, args, prog)
     except scan_api.DB_ERRORS as exc:
         print(f"{prog}: cannot read the database: {exc}", file=sys.stderr)
         return 2
