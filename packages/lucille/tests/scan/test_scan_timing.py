@@ -316,8 +316,21 @@ def test_the_log_file_cannot_be_a_side_file_of_a_linked_database(
     assert "it is the scan database" in capsys.readouterr().err
 
 
-def test_the_log_file_cannot_take_a_temporary_database_name(
+@pytest.mark.parametrize("name", ["s.db.abc.tmp", "s.db.abc.tmp-wal", "s.db.log"])
+def test_the_log_file_cannot_take_a_name_the_scan_keeps(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    assert _scan(repo, tmp_path, "--log-file", str(tmp_path / name)) == 2
+    assert "kept for the scan's own files" in capsys.readouterr().err
+
+
+def test_a_dangling_link_into_the_scan_names_is_refused(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _scan(repo, tmp_path, "--log-file", str(tmp_path / "s.db.abc.tmp")) == 2
-    assert "temporary database" in capsys.readouterr().err
+    link = tmp_path / "scan.log"
+    try:
+        link.symlink_to(tmp_path / "s.db.abc.tmp")
+    except OSError:
+        pytest.skip("no symbolic links here")
+    assert _scan(repo, tmp_path, "--log-file", str(link)) == 2
+    assert "kept for the scan's own files" in capsys.readouterr().err

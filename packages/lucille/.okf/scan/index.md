@@ -39,8 +39,8 @@ terminal first clears the progress line. With no flag nothing is set up.
 A file whose worker died or ran out of time is named `not timed` with why
 (`ScannedFile.seconds` = `timing.UNTIMED`). `--log-file` refuses (exit 2)
 the scan database or its `-journal`/`-wal`/`-shm`/`.lock` side files (also
-through a link, also of a linked database's real name) and a `<db>.*.tmp` name
-(the next scan sweeps those), and replaces an existing file only when it resolves to a
+through a link, also of a linked database's real name) and any `<db>.*` name,
+typed or linked to (the next scan sweeps its temporary files), and replaces an existing file only when it resolves to a
 `.log` file with one link: opening the log empties it before the scan
 starts, so no source member, `lucille.toml` or database is ever emptied.
 A control character in a logged name is written escaped (one record, one line).

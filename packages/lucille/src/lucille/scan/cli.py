@@ -263,11 +263,12 @@ def _log_file_problem(log_file: Path, db: str) -> str | None:
             for side in ("", "-journal", "-wal", "-shm", ".lock"):
                 if _same_file(log_file, base.with_name(base.name + side)):
                     return "it is the scan database"
-            # a scan's temporary database (``<db>.<random>.tmp``), which the
-            # next scan removes as left by a killed one (``lock.py``)
-            name = log_file.name
-            if name.startswith(base.name + ".") and name.endswith(".tmp"):
-                return "its name is kept for the scan's temporary database"
+            # a scan's temporary files (``<db>.<random>.tmp`` and its
+            # journals), which the next scan removes as left by a killed one
+            # (``lock.py``): any ``<db>.`` name, as typed or where it leads
+            for name in {log_file.name, log_file.resolve().name}:
+                if name.startswith(base.name + "."):
+                    return "its name is kept for the scan's own files"
     if not log_file.exists():
         return None
     try:
