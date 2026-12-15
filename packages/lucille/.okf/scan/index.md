@@ -39,8 +39,10 @@ terminal first clears the progress line. With no flag nothing is set up.
 A file whose worker died or ran out of time is named `not timed` with why
 (`ScannedFile.seconds` = `timing.UNTIMED`). `--log-file` refuses (exit 2)
 the scan database or its `-journal`/`-wal`/`-shm`/`.lock` side files (also
-through a link) and an existing source member under the repository
-(`discover.is_source`): opening the log empties it before the scan starts.
+through a link), and replaces an existing file only when it resolves to a
+`.log` file with one link: opening the log empties it before the scan
+starts, so no source member, `lucille.toml` or database is ever emptied.
+A control character in a logged name is written escaped (one record, one line).
 
 While it runs, the command shows how far it has got on stderr
 (`lu scan:  45% extracting (340/745 files)`), so a long scan does not

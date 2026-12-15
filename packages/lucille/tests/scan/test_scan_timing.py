@@ -240,13 +240,45 @@ def test_the_log_file_cannot_be_a_link_to_the_database(
     assert "it is the scan database" in capsys.readouterr().err
 
 
-def test_the_log_file_cannot_be_a_source_member(
+@pytest.mark.parametrize("name", ["lucille.toml", "pyproject.toml", "MAIN.pco"])
+def test_an_existing_file_that_is_no_log_is_never_emptied(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    target = repo / name
+    target.write_text("keep me\n", encoding="utf-8")
+    assert _scan(repo, tmp_path, "--log-file", str(target)) == 2
+    assert "not a .log file" in capsys.readouterr().err
+    assert target.read_text("utf-8") == "keep me\n"
+
+
+def test_a_source_member_is_refused(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     member = next(p for p in repo.rglob("*") if p.is_file() and p.suffix)
     before = member.read_bytes()
     assert _scan(repo, tmp_path, "--log-file", str(member)) == 2
-    assert "a source member" in capsys.readouterr().err
+    assert member.read_bytes() == before
+
+
+def test_a_log_named_link_to_a_member_is_refused(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    member = next(p for p in repo.rglob("*") if p.is_file() and p.suffix)
+    before = member.read_bytes()
+    soft = tmp_path / "soft.log"
+    hard = tmp_path / "hard.log"
+    try:
+        soft.symlink_to(member)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    assert _scan(repo, tmp_path, "--log-file", str(soft)) == 2
+    assert "not a .log file" in capsys.readouterr().err
+    try:
+        os.link(member, hard)
+    except OSError:
+        pytest.skip("no hard links here")
+    assert _scan(repo, tmp_path, "--log-file", str(hard)) == 2
+    assert "linked under another name" in capsys.readouterr().err
     assert member.read_bytes() == before
 
 
@@ -255,3 +287,17 @@ def test_a_log_file_in_the_checkout_is_fine(repo: Path, tmp_path: Path) -> None:
     log.write_text("old run\n", encoding="utf-8")
     assert _scan(repo, tmp_path, "--log-file", str(log)) == 0
     assert "writing the database: " in log.read_text("utf-8")
+
+
+def test_a_control_character_in_a_name_stays_on_its_line() -> None:
+    stream = io.StringIO()
+    remove = timing.configure(logging.INFO, stream=stream)
+    try:
+        logging.getLogger("lucille.scan.runner").info(
+            "  slow: %s", "A\nlu scan: B\x1b[2J"
+        )
+    finally:
+        remove()
+    out = stream.getvalue()
+    assert out.count("\n") == 1
+    assert "A\\nlu scan: B\\x1b[2J" in out

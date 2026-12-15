@@ -112,6 +112,19 @@ class _Elapsed(logging.Filter):
         return True
 
 
+class _OneLineFormatter(logging.Formatter):
+    """A record on one line: a line break or other control character in its
+    message (a file name from the checkout) is written escaped, so no name
+    can pass for a log line of its own or drive the terminal."""
+
+    def formatMessage(self, record: logging.LogRecord) -> str:  # noqa: N802
+        text = super().formatMessage(record)
+        return "".join(
+            c if c.isprintable() else c.encode("unicode_escape").decode("ascii")
+            for c in text
+        )
+
+
 class _ClearingHandler(logging.StreamHandler):  # type: ignore[type-arg]
     """A stderr handler that clears the in-place progress line first, so a
     log line never starts after the percentage."""
@@ -160,7 +173,7 @@ def configure(
         err.setLevel(level)
     for handler in handlers:
         handler.addFilter(stamp)
-        handler.setFormatter(logging.Formatter(_FORMAT))
+        handler.setFormatter(_OneLineFormatter(_FORMAT))
     if log_file is not None:
         handlers[1].setLevel(level)
     root = logging.getLogger("lucille")

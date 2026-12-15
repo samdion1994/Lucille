@@ -22,7 +22,6 @@ from lucille.core.db import (
     resolve_db,
 )
 from lucille.scan import timing
-from lucille.scan.discover import is_source
 from lucille.scan.entry_points import KINDS as ENTRY_KINDS
 from lucille.scan.model import RESOLUTIONS, ScanSummary
 from lucille.scan.nearest import TIE
@@ -140,7 +139,8 @@ def _add_logging(parser: argparse.ArgumentParser) -> None:
         metavar="FILE",
         help=(
             "write the -v/--debug log to FILE instead of stderr (warnings "
-            "still go to stderr); alone, it logs as -v"
+            "still go to stderr); alone, it logs as -v. An existing FILE is "
+            "replaced only when it is a .log file"
         ),
     )
 
@@ -250,23 +250,31 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
-def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
+def _log_file_problem(log_file: Path, db: str) -> str | None:
     """Why *log_file* must not be written (opening it empties it before the
-    scan starts): it is the database (or one of its side files), or a
-    source member under *repo*; None when it may be."""
+    scan starts); None when it may be. It must not be the database or one
+    of its side files (by name or through a link), and an existing file is
+    overwritten only when it is a log: a single link to a file whose own
+    name ends in ``.log``, so no source member, ``lucille.toml`` or
+    database reached through a link or another name is ever emptied."""
     if not is_postgres_url(db):
         base = Path(db)
         for side in ("", "-journal", "-wal", "-shm", ".lock"):
             if _same_file(log_file, base.with_name(base.name + side)):
                 return "it is the scan database"
-    if not log_file.is_file():
+    if not log_file.exists():
         return None
     try:
-        inside = log_file.resolve().is_relative_to(repo.resolve())
-    except OSError:
-        inside = False
-    if inside and is_source(log_file):
-        return "it is a source member the scan reads"
+        target = log_file.resolve()
+        links = target.stat().st_nlink
+    except OSError as exc:
+        return f"cannot be checked ({exc})"
+    if not target.is_file():
+        return "it is not a file"
+    if target.suffix.lower() != ".log":
+        return "it exists and is not a .log file, which it would empty"
+    if links > 1:
+        return "it is linked under another name too, which it would empty"
     return None
 
 
@@ -304,7 +312,7 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     db_arg = str(resolve_db(args.db, repo, default_dir="."))
     line = None if args.no_progress else ProgressLine(prog=prog)
     if args.log_file is not None:
-        problem = _log_file_problem(args.log_file, db_arg, repo)
+        problem = _log_file_problem(args.log_file, db_arg)
         if problem:
             print(
                 f"{prog}: error: --log-file {args.log_file}: {problem}; "

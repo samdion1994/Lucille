@@ -175,15 +175,6 @@ def _pli_declares(text: str) -> bool:
     return bool(_PLI_DECLARE.match(first)) and ";" in rest
 
 
-def is_source(path: Path) -> bool:
-    """Whether a scan would read the file *path* as a source member: a known
-    suffix, else content that says what it is (an extensionless member).
-    ``lu scan --log-file`` refuses to overwrite one."""
-    if path.suffix:
-        return path.suffix.lower() in _suffix_table()
-    return _sniff_file(path) is not None
-
-
 def _sniff_file(path: Path) -> tuple[str, str] | None:
     try:
         with path.open("rb") as handle:
