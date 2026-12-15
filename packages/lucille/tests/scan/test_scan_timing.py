@@ -301,3 +301,23 @@ def test_a_control_character_in_a_name_stays_on_its_line() -> None:
     out = stream.getvalue()
     assert out.count("\n") == 1
     assert "A\\nlu scan: B\\x1b[2J" in out
+
+
+def test_the_log_file_cannot_be_a_side_file_of_a_linked_database(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real = tmp_path / "real.db"
+    link = tmp_path / "s.db"
+    try:
+        link.symlink_to(real)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    assert _scan(repo, tmp_path, "--log-file", str(tmp_path / "real.db-journal")) == 2
+    assert "it is the scan database" in capsys.readouterr().err
+
+
+def test_the_log_file_cannot_take_a_temporary_database_name(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _scan(repo, tmp_path, "--log-file", str(tmp_path / "s.db.abc.tmp")) == 2
+    assert "temporary database" in capsys.readouterr().err

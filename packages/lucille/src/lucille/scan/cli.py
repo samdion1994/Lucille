@@ -258,10 +258,16 @@ def _log_file_problem(log_file: Path, db: str) -> str | None:
     name ends in ``.log``, so no source member, ``lucille.toml`` or
     database reached through a link or another name is ever emptied."""
     if not is_postgres_url(db):
-        base = Path(db)
-        for side in ("", "-journal", "-wal", "-shm", ".lock"):
-            if _same_file(log_file, base.with_name(base.name + side)):
-                return "it is the scan database"
+        # the database as named and as the scan opens it (through a link)
+        for base in {Path(db), Path(db).resolve()}:
+            for side in ("", "-journal", "-wal", "-shm", ".lock"):
+                if _same_file(log_file, base.with_name(base.name + side)):
+                    return "it is the scan database"
+            # a scan's temporary database (``<db>.<random>.tmp``), which the
+            # next scan removes as left by a killed one (``lock.py``)
+            name = log_file.name
+            if name.startswith(base.name + ".") and name.endswith(".tmp"):
+                return "its name is kept for the scan's temporary database"
     if not log_file.exists():
         return None
     try:
