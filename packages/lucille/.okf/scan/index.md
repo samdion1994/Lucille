@@ -1044,3 +1044,5 @@ CodeRabbit on PR 192, review body (2026-12-15): `lu scan` exits 1 when the data 
 2026-12-15 (PR 192 review): a COBOL file with `ASSIGN USING` carries `assign_using` in its scan detail; relations then keys the program's DDs with `_RUNTIME_DD`, so an IMS step keeps every DD even when the data item is spelled like a DD name. `_dedupe_refs` merges the `pair_keys` of refs it folds (`T` and `APP.T` of one DSNTIAUL). Tests: the parametrised ASSIGN USING and INITIALIZE cases in test_bug_hunt_1214_jcl.py / test_bug_hunt_1214_testdata.py.
 
 2026-12-15 (PR 192 review, round 3): the AIB I/O-PCB evidence (`traits._aib_io_pcb_read`) is dropped by any write that may reach the AIB's AIBRSNM1: STRING INTO / UNSTRING INTO receivers, a qualifier chain within the AIB, an unqualified AIBRSNM1 (a MOVE target keeps no qualifier), or a write of the AIB or a group above it. The PROC TEMPNAME default is dropped only for an IMS region PARM (detail `region`), so IRXJCL PARM='TEMPNAME' stays.
+
+2026-12-15 (PR 195 review): EXTRACT_VERSION 32, so a scan made before IEBCOPY groups were composed in statement order (and before INITIALIZE in-place lineage) is redone, not carried forward.

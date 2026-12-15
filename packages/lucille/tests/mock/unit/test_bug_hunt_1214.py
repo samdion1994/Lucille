@@ -431,3 +431,9 @@ def test_real_sql_derived_column_named_like_a_date_keeps_its_literal() -> None:
         " SELECT D FROM R) Q WHERE Q.D = '06/15/2025'"
     )
     assert (found.sqlcode, found.outputs) == (0, {"X": "06/15/2025"})
+    # ...but a CTE column that keeps T's own D is still the DATE column
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (SELECT ID, D FROM T"
+        " WHERE D = '06/15/2025') SELECT ID, D FROM R) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})

@@ -1614,13 +1614,56 @@ def _defined_names(sql: str) -> frozenset[str]:
         for m in _IMPLICIT_ALIAS.finditer(plain)
         if not _starts_item(plain, m.start())
     }
-    names |= {
-        name.strip().strip('"').upper()
-        for m in _CTE_COLUMNS.finditer(plain)
-        for name in m[1].split(",")
-        if name.strip()
-    }
+    for m in _CTE_COLUMNS.finditer(plain):
+        names |= _renamed_cte_columns(m[1], plain[m.end() :])
     return frozenset(names)
+
+
+#: A select list's leading SELECT [DISTINCT | ALL].
+_SELECT_HEAD = re.compile(r"\s*SELECT\s+(?:(?:DISTINCT|ALL)\s+)?", re.I)
+#: A plain, possibly qualified, column name: ``D``, ``T.D``.
+_PLAIN_COLUMN = re.compile(r'(?:"?[A-Z0-9_#@$]+"?\.)?"?([A-Z0-9_#@$]+)"?', re.I)
+
+
+def _renamed_cte_columns(column_list: str, body: str) -> set[str]:
+    """The names of a CTE column list that rename what its SELECT gives
+    (*body* starts after ``AS (``): ``R (ID, D) AS (SELECT ID, D ...)``
+    keeps T's own D, so a comparison inside the body or with R.D is still
+    on the DATE column; ``R (D) AS (SELECT C ...)`` renames C. A body whose
+    select list cannot be paired name by name renames every name."""
+    names = [n.strip().strip('"').upper() for n in column_list.split(",")]
+    names = [n for n in names if n]
+    head = _SELECT_HEAD.match(body)
+    items = _top_level_select_items(body[head.end() :]) if head else None
+    if items is None or len(items) != len(names):
+        return set(names)
+    renamed = set()
+    for name, item in zip(names, items, strict=True):
+        plain = _PLAIN_COLUMN.fullmatch(item.strip())
+        if plain is None or plain[1].upper() != name:
+            renamed.add(name)
+    return renamed
+
+
+def _top_level_select_items(text: str) -> list[str] | None:
+    """The items of a select list, *text* starting after SELECT, up to its
+    top-level FROM; None when no FROM closes it."""
+    items, depth, begin = [], 0, 0
+    for m in re.finditer(r"[(),]|\bFROM\b", text, re.I):
+        token = m[0]
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0 and token == ",":
+            items.append(text[begin : m.start()])
+            begin = m.end()
+        elif depth == 0:
+            items.append(text[begin : m.start()])
+            return items
+    return None
 
 
 def _starts_item(sql: str, at: int) -> bool:

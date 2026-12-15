@@ -1463,3 +1463,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `mark_integer_arithmetic` leaves a
 2026-12-15 (PR 192 review, round 3): `text_decimal_items` searches for clauses with literals blanked, formats DECIMAL items as text under DISTINCT, GROUP BY and UNION too (equal values give equal text), and rewrites `ORDER BY n` naming one to the numeric call (`_numeric_order`); a compound query with ORDER BY keeps the items numeric.
 
 2026-12-15 (PR 192 review, round 4): `_defined_names` takes a name right after SELECT / DISTINCT / ALL as the column, not an implicit alias (`_starts_item`), and adds the names of a CTE column list (`WITH R (D) AS (`).
+
+2026-12-15 (PR 195 review): a CTE column-list name counts as derived only when it renames its select item (`_renamed_cte_columns`): `R (ID, D) AS (SELECT ID, D ...)` keeps the DATE column D, so a predicate inside the body is still normalised. Names are still not resolved per query scope.

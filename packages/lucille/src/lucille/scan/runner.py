@@ -386,7 +386,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: their ``ims_transaction`` / ``ims_application`` rows.
 #: 31: 2026-12-14 bug hunts: IDCAMS REPRO and IEBCOPY COPY pair their own
 #: sources and targets (``written_from``, ``repro_keys``).
-EXTRACT_VERSION = 31
+#: 32: PRs 192/195 reviews: IEBCOPY groups composed in statement order
+#: (a reused OUTDD), a plain INITIALIZE's in-place lineage changes.
+EXTRACT_VERSION = 32
 
 
 def _members_tag() -> str:
