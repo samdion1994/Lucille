@@ -927,3 +927,9 @@ named like a flag going as `./-x`, and the child's scrubbed environment and
 `errors="replace"` decoding. `tests/mcp/test_mock_server.py` checks the
 read-only set and the `signs` enum over an in-memory session;
 `tests/mcp/golden_tools_list.json` now pins the mock tools too.
+
+The e2e spec `tests/mock/e2e_improvements/` passes in full (120) as of
+2026-12-15. Its `test_f36` expectation was wrong, not the store: in code
+page 037 `B` (X'C2') sorts before `0` (X'F0'), so `AB0001` reads before
+`A00001`. The mock coverage floor is 88 (90.6% measured on `tests/mock`
+alone without GnuCOBOL).
