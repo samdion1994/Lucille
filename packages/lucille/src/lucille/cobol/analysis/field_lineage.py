@@ -1926,17 +1926,20 @@ class FieldFlowAnalyzer:
                 for t in self._pieces(tgt) or self._loose_pieces(tgt):
                     self._edge(t.node, t.node, kind, ctx, statement, t.exact)
         if isinstance(stmt, InitializeStatement) and not reads:
-            self._reset_in_place(writes, ctx, statement)
+            self._reset_in_place(writes, ctx, statement, stmt.with_filler)
 
     def _reset_in_place(
-        self, writes: list[_Ref], ctx: _Context, statement: str
+        self, writes: list[_Ref], ctx: _Context, statement: str, filler: bool
     ) -> None:
         """A plain ``INITIALIZE`` gives each receiver a value of its own (no
         field feeds it): an in-place change, so a value that reached the
-        field before does not pass through it unmarked."""
+        field before does not pass through it unmarked. A FILLER leaf keeps
+        its bytes unless the statement says ``WITH FILLER``."""
         line = ctx.location.line if ctx.location is not None else 0
         for tgt in writes:
             for t in self._pieces(tgt) or self._loose_pieces(tgt):
+                if not filler and self._is_filler(t.node):
+                    continue
                 self._in_place.setdefault(
                     (t.node, "move", line),
                     LineageEdge(
@@ -1950,6 +1953,12 @@ class FieldFlowAnalyzer:
                         exact=t.exact,
                     ),
                 )
+
+    def _is_filler(self, node: LineageNode) -> bool:
+        """Whether *node* is a FILLER (or unnamed) elementary item, or one
+        occurrence of one."""
+        item = self._items.get(node.name.split("(", 1)[0])
+        return item is not None and item.name in ("", "FILLER")
 
     def _self_feeding(
         self, stmt: CobolStatement, reads: list[_Ref], writes: list[_Ref]

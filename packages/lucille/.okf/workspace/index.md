@@ -601,3 +601,5 @@ CodeRabbit on PR 192, second batch (2026-12-15): `tests/workspace/test_bug_hunt_
 CodeRabbit on PR 192, review body (2026-12-15): `lu ask` matches IMS segment names of any length (`AB`), docs draw a composite DL/I code with both directions (`GU/REPL` is `uses`), and the floorplan groups stores by card in one pass (`96-crud-impact.js`).
 
 2026-12-15 (PR 192 review, round 3): `lu ask` walks a FROM list past unqualified tables (`LOCAL_TABLE L, SHOP.ORDERS O`) and keeps the qualified ones. floorplan serve keeps `notified_sha`, the content the tabs were last told about, apart from `content_sha`, so a graph an engine switch loaded before the refresh callback still reloads the tabs.
+
+2026-12-15 (PR 192 review, round 4): tests/workspace/test_bug_hunt_1214_workspace.py covers a DL/I read beside an unresolved call: a write claim is not_checkable.

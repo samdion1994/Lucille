@@ -414,3 +414,20 @@ def test_real_sql_derived_column_named_like_a_date_keeps_its_literal() -> None:
         "SELECT Q.ID INTO :X FROM (SELECT ID, D FROM T) Q WHERE Q.D = '06/15/2025'"
     )
     assert found.outputs == {"X": "0001"}
+    # CodeRabbit on PR 192: a plain SELECT D is the column, not an alias
+    found = engine.execute_sql(
+        "SELECT Q.D INTO :X FROM (SELECT D FROM T WHERE ID = '0001') Q"
+        " WHERE D = '06/15/2025'"
+    )
+    assert found.sqlcode == 0
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (SELECT DISTINCT D, ID FROM T) Q"
+        " WHERE Q.D = '06/15/2025'"
+    )
+    assert found.outputs == {"X": "0001"}
+    # CodeRabbit on PR 192: a CTE column list names D after the CHAR C
+    found = engine.execute_sql(
+        "SELECT Q.D INTO :X FROM (WITH R (D) AS (SELECT C FROM T)"
+        " SELECT D FROM R) Q WHERE Q.D = '06/15/2025'"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "06/15/2025"})

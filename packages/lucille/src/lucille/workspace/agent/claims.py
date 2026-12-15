@@ -857,6 +857,14 @@ def _online_verdict(
                 f"{program} changes {dataset} through {how} commands",
                 changes[:5],
             )
+        unresolved = _unresolved_dli(answer, program)
+        if unresolved:
+            return (
+                NOT_CHECKABLE,
+                f"{program} reads {dataset} through {how} commands, and a DL/I "
+                "call whose function the scan could not resolve may change it",
+                (reads + unresolved)[:5],
+            )
         return (
             CONTRADICTED,
             f"{program} only reads {dataset} through {how} commands",
@@ -903,6 +911,16 @@ def _online_evidence(
         if program in changed or program in only_read:
             kinds.append(what)
     return changes, reads, kinds
+
+
+def _unresolved_dli(answer: dict[str, Any], program: str) -> list[str]:
+    """*program*'s DL/I calls on the segment whose function code the scan
+    could not resolve (``ims_programs``' ``access_unknown``)."""
+    block = (answer.get("ims_programs") or {}).get("access_unknown") or {}
+    programs = block.get("programs") or {}
+    if not isinstance(programs, dict):
+        return []
+    return [e for p, v in programs.items() if _norm(p) == program for e in v]
 
 
 #: The first word of a ``dataset_users`` evidence line for a command that

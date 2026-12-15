@@ -243,3 +243,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `tests/jcl/test_bug_hunt_1212.py` che
 CodeRabbit on PR 192 (2026-12-15): `tests/jcl/test_bug_hunt_1212.py` also holds the IEBCOPY copy-group test of that review (a tests/scan file may not import `lucille.jcl.utility_outputs`).
 
 2026-12-15: tests/jcl/test_bug_hunt_1212.py also covers composed IEBCOPY groups and REPROs fed by an unknown-source target (CodeRabbit on PR 192).
+
+2026-12-15 (PR 192 review, round 4): tests/jcl/test_bug_hunt_1212.py covers an IEBCOPY OUTDD reused across groups.

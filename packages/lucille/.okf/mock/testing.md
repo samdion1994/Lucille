@@ -879,3 +879,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `test_real_sql_implicitly_renamed_
 2026-12-15: tests/mock/unit/test_bug_hunt_1214.py covers a second literal after `=` and a derived column named like a DATE column (CodeRabbit on PR 192).
 
 2026-12-15 (PR 192 review, round 3): test_bug_hunt_1214.py fetches DECIMAL items through an ordered cursor (2.00 then 10.00) and through a WHERE on a literal holding DISTINCT.
+
+2026-12-15 (PR 192 review, round 4): test_bug_hunt_1214.py covers a plain `SELECT D` in a derived table and a nested CTE column list.

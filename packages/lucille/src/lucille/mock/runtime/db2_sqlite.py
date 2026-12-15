@@ -1593,6 +1593,12 @@ _AS_NAME = re.compile(r'\bAS\s+"?([A-Z0-9_#@$]+)"?(?!\s*\()', re.I)
 _IMPLICIT_ALIAS = re.compile(
     r'(?<=[A-Z0-9_#@$)\]])\s+"?([A-Z0-9_#@$]+)"?\s*(?=,|\bFROM\b)', re.I
 )
+#: The word before a candidate alias: after SELECT / DISTINCT / ALL the name
+#: is the select item itself (``SELECT D FROM``), not an alias of one.
+_WORD_BEFORE = re.compile(r"([A-Z0-9_#@$]+)\s*\Z", re.I)
+_ITEM_START = frozenset({"SELECT", "DISTINCT", "ALL"})
+#: A common table expression's column list: ``WITH R (D, E) AS (``.
+_CTE_COLUMNS = re.compile(r"\b[A-Z0-9_#@$]+\s*\(([^()]*)\)\s*AS\s*\(", re.I)
 
 
 def _defined_names(sql: str) -> frozenset[str]:
@@ -1603,8 +1609,25 @@ def _defined_names(sql: str) -> frozenset[str]:
         return frozenset()
     plain = _LITERAL_TEXT.sub("''", sql)
     names = {m[1].upper() for m in _AS_NAME.finditer(plain)}
-    names |= {m[1].upper() for m in _IMPLICIT_ALIAS.finditer(plain)}
+    names |= {
+        m[1].upper()
+        for m in _IMPLICIT_ALIAS.finditer(plain)
+        if not _starts_item(plain, m.start())
+    }
+    names |= {
+        name.strip().strip('"').upper()
+        for m in _CTE_COLUMNS.finditer(plain)
+        for name in m[1].split(",")
+        if name.strip()
+    }
     return frozenset(names)
+
+
+def _starts_item(sql: str, at: int) -> bool:
+    """Whether the name at *at* opens its select item (follows SELECT,
+    DISTINCT or ALL), so it is a column, not an implicit alias."""
+    word = _WORD_BEFORE.search(sql, 0, at)
+    return word is not None and word[1].upper() in _ITEM_START
 
 
 _LITERAL_TEXT = re.compile(r"'(?:[^']|'')*'")
