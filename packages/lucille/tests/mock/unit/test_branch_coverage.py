@@ -6,7 +6,7 @@ import json
 from types import SimpleNamespace
 
 from lucille.core.lines import split_source_lines
-from lucille.mock.cli.commands.run import _write_branch_coverage
+from lucille.mock.engine.run_suite import _write_branch_coverage
 from lucille.mock.report.branch_coverage import (
     BRANCH_COVERAGE_JSON_VERSION,
     NO_WHEN,

@@ -38,7 +38,22 @@ results.parse_stdout()  ──► TestSuiteResult { results: [TestResult], tests
 | `__LUCILLE__ RECORD <id> <name>: <value>` | `id`, `name`, `value` | appends `(name, value)` to the matching `TestResult.recorded` (looked up by id, same as FAIL/END — **not** positional like `MOCK:`); an unknown id is recorded in `suite.orphan_records` as `(id, name, value)` rather than dropped. **`--record-expectations` mode only** — emitted by `splicer.driver.build_driver`'s `record_targets` addition (2026-08-04) |
 | `__LUCILLE__ EVENT: <label> <key>` | `label` | appends a `BehaviourEvent` to the open case's `TestResult.events` (positional, like `MOCK:`). **Baseline mode only** (`run --record-baseline` / `--baseline`), emitted by `splicer.behaviour.site_lines` in every mocked branch |
 | `__LUCILLE__ DATA: <hex>[+]` or `DATA: -` | `hex` | appends the hex of one value the boundary was sent to the open case's last event (`-` = not a data item, trailing `+` = cut at 32,768 bytes). Printed by the generated `UTHEXDMP` program. Baseline mode only |
-| `__LUCILLE__ RC <id>: <value>` | `id`, `rc` | sets the matching `TestResult.return_code`, printed just before the case's END. Baseline mode only |
+| `__LUCILLE__ RC <id>: <value>` | `id`, `rc` | sets the matching `TestResult.return_code`, printed just before the case's END. Baseline mode, and a run asked for return codes (`RunSuiteRequest.return_codes`, what a job step uses); `json_report` then adds the case's `returnCode` |
+
+Since 2026-12-15 `parse_stdout` is a small `_Parser` class (one method per
+marker family, each under the complexity limit) instead of one 34-branch
+function. Two things it now does:
+
+* **A value ending on the VALUE-END line.** A raw value whose last chunk has
+  no newline leaves it before the marker on the same physical line
+  (`tail__LUCILLE__ VALUE-END`); that chunk is appended to the continuation
+  before the value is closed. It used to be dropped.
+* **Framing token.** `parse_stdout(stdout, token=T)` reads only
+  `__LUCILLE__[T] ` lines as markers (the prefix `build_driver(token=T)` /
+  `splicer.driver.marker_prefix` writes); an unframed `__LUCILLE__ CASE ...
+  FAIL` the program itself DISPLAYs is then the case's output, not a spoofed
+  result. Without a token it reads `__LUCILLE__ ` as before. No command
+  passes a token yet.
 
 The `MOCK` marker is the one shape carrying no case id: it is attributed
 positionally, to the case whose `START` most recently printed. That is
@@ -351,7 +366,7 @@ lazily and drops the line the cap split. `iter_trace` and
 stops reading at the case's end or `TRACE_ENTRY_CAP`, and
 `--branch-coverage` folds the whole trace in one pass
 (`branch_coverage.measure_trace`, one `_Fold` per program, each holding
-only the IF/EVALUATE waiting for its next statement; `_Fold.add` also
+only the branch point (IF, EVALUATE, SEARCH, a phrase, an inline PERFORM; clause bodies named through `ClauseAttr`) waiting for its next statement; `_Fold.add` also
 credits `UT-ORIGINAL-ENTRY` by name when the splicer-inserted header line
 is absent from `to_normalized`), so nothing holds
 the trace's text, lines or entries. Reading the whole text, its lines
@@ -526,7 +541,12 @@ the `cobol-test` skill's hand-over.
   `measure_mutation`, `flag_dialect`, `decide_levels`), then `findings()`
   and `document()`. A case's proof level is `_case_level`. The scratch
   directory `--execute`/`--mutate` write their JSON to comes from
-  `_work_dir()` (created by `run_suite`; never deleted, a known leak).
+  `_work_dir()`, made only when one of them actually runs, and
+  `build_report` removes it in a `finally` once the document is built
+  (2026-12-15, F22: it used to be made for every report and never
+  deleted). Both run in process (`_run_step` calls `engine.run_suite`,
+  `_mutate_step` calls `mutation.runner.run_mutation` and writes the JSON
+  and saved result `lu mock mutate` would); no child Python is started.
 - Case reach: each case's PERFORM target(s) closed over flow edges except
   `FALL_THROUGH`/`CALL`, plus, for every reached SECTION, its member
   paragraphs (`_section_members` from the AST; the flow graph links them
@@ -634,7 +654,10 @@ the `cobol-test` skill's hand-over.
 - `render_html(report, standalone=True)` is a single file with no network
   access (inline CSS/JS, light/dark tokens incl. `[data-theme]`).
   `standalone=False` emits a fragment starting with `<title>` for hosts
-  that wrap the document themselves.
+  that wrap the document themselves. Standalone, the `<title>` and
+  `<style>` sit inside `<head>` (2026-12-15, F50), and the body holds no
+  `<title>`: the paragraph graph's boxes carry their tooltip as `data-tip`
+  and the page's script adds each SVG title element at load.
 - `journal.py`: append-only JSONL, `STATUSES`, `default_journal_path`,
   `read_journal` returns `(entries, problems)` -- a malformed line is a
   reported problem, never silently dropped.

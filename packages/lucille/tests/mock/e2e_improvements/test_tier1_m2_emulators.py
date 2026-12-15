@@ -499,10 +499,12 @@ def test_f36_vsam_indexed_order_key_and_cics_delete_generic_cursor_cleanup() -> 
             if res.status != "00" or res.record is None:
                 break
             ordered_keys.append(res.record[:6])
+        # Code page 037 order: letters before digits, and within a key
+        # "B" (X'C2') before "0" (X'F0'), so AB0001 comes before A00001.
         assert ordered_keys == [
-            b"A00001",
             b"AB0001",
             b"AB0002",
+            b"A00001",
             b"Z00001",
             b"000001",
             b"900001",

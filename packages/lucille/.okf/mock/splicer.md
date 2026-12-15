@@ -62,7 +62,7 @@ sqlca.transform_data_division_exec ──▶ runs on DATA DIVISION AFTER
 - **Inline `*>` comment stripping (F46)**: `cics_wire.py`, `sqlca.py`, `real_files.py`, `orchestrator.py`, and `insertion.py` all delegate to `lucille.mock._lines` (`find_inline_comment`, `strip_inline_comment`, `split_inline_comment`).
 
 **Ordering correction (fixes audit finding 7.1 — this file previously said
-SQLCA ran "before any of the above"):** `src/lucille/mock/cli/commands/run.py`'s `_cmd_run`
+SQLCA ran "before any of the above"):** `src/lucille/mock/engine/run_suite.py`'s `_SuiteRun.build`
 calls `transform_data_division_exec` **after** `splice_program`, not before.
 The reason is line-number safety, not codegen convenience: every
 PROCEDURE DIVISION splice span in `splice_program` is computed from
@@ -2023,7 +2023,7 @@ variables of a cursor's DECLARE on its OPEN (`_SiteDispatch.real_cursors`,
 collected by `orchestrator._Splice` when a directive is `real_sql`), and reads
 `SQLSTATE` and `SQLERRD(3)` back beside `SQLCODE`; no answer is `-901`.
 `engine/real_sql.RealSqlCaseRouter` keeps one database per case (`__CASE`), and
-`cli/commands/run.py` (`_real_sql_broker`) hands it to the run: before this the
+`engine/run_suite.py` (`_real_sql_broker`) hands it to the run: before this the
 emitted requests had no handler in `lu mock run`. `mutate`, `debug` and `export`
 still pass none, so a real-SQL site answers `-901` there.
 

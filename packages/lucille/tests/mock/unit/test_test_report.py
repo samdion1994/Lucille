@@ -503,10 +503,11 @@ def _save(ordrproc, kind, path):
 def _never_run(monkeypatch):
     import lucille.mock.report.test_report as test_report
 
-    def boom(args, timeout):
-        raise AssertionError(f"re-ran {args[0]}")
+    def boom(*args):
+        raise AssertionError("re-ran a saved step")
 
-    monkeypatch.setattr(test_report, "_run_cli", boom)
+    monkeypatch.setattr(test_report, "_run_step", boom)
+    monkeypatch.setattr(test_report, "_mutate_step", boom)
 
 
 def test_execute_and_mutate_reuse_saved_results(ordrproc, monkeypatch):
@@ -569,11 +570,11 @@ def test_rerun_ignores_saved_results(ordrproc, monkeypatch):
     _save(ordrproc, "run", _run_json(ordrproc))
     calls: list[str] = []
 
-    def fake(args, timeout):
-        calls.append(args[0])
+    def fake(options, run_json, coverage_json):
+        calls.append("run")
         return 1, "no docker"
 
-    monkeypatch.setattr(test_report, "_run_cli", fake)
+    monkeypatch.setattr(test_report, "_run_step", fake)
     build_report(_options(ordrproc, execute=True, reuse=False, probe_toolchain=False))
     assert calls == ["run"]
 

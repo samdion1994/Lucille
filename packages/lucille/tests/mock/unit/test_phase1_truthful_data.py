@@ -32,6 +32,7 @@ from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, detect_mainframe_sig
 from lucille.mock.splicer.real_files import FileLayout, compare_file
 from lucille.mock.splicer.semantic_diff import format_record_diff
 from lucille.scan import api as scan_api
+from tests.mock.argv_engine import ArgvEngine
 
 _COPYBOOK_MIXED = """\
        01  CUST-REC.
@@ -342,7 +343,7 @@ def test_app_init_generates_key_linked_synthetic_inputs_via_scan(tmp_path: Path)
 
     app = map_application(
         tmp_path,
-        command=noop_cmd,
+        engine=ArgvEngine(noop_cmd),
         probes=False,
         rows=5,
         seed=7,
@@ -837,7 +838,9 @@ def test_linked_inputs_are_not_generated_against_a_real_parent(tmp_path: Path):
     inputs.mkdir(parents=True)
     (inputs / "APP.ACCT").write_bytes(b"REAL01NAME    OPEN000100")
 
-    app = map_application(tmp_path, command=lambda _argv: 0, probes=False, rows=5)
+    app = map_application(
+        tmp_path, engine=ArgvEngine(lambda _argv: 0), probes=False, rows=5
+    )
 
     by_ds = {i.dataset: i for i in app.inputs}
     assert by_ds["APP.TRAN"].generate != LINKED

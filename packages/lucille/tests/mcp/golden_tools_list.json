@@ -1,5 +1,210 @@
 {
   "tools": {
+    "affected_tests": {
+      "input_schema": {
+        "properties": {
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "list_only": {
+            "default": false,
+            "type": "boolean"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false
+    },
+    "app_diff": {
+      "input_schema": {
+        "properties": {
+          "all_jobs": {
+            "default": false,
+            "type": "boolean"
+          },
+          "base": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false
+    },
+    "app_init": {
+      "input_schema": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "force": {
+            "default": false,
+            "type": "boolean"
+          },
+          "mask_pii": {
+            "default": false,
+            "type": "boolean"
+          },
+          "mocks": {
+            "default": true,
+            "type": "boolean"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "signs": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "mainframe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false
+    },
+    "app_run": {
+      "input_schema": {
+        "properties": {
+          "allow_degraded": {
+            "default": false,
+            "type": "boolean"
+          },
+          "app": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "jobs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "record": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false
+    },
     "ask": {
       "input_schema": {
         "properties": {
@@ -97,6 +302,82 @@
       },
       "read_only": true
     },
+    "carve_tests": {
+      "input_schema": {
+        "properties": {
+          "boundaries": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "copybook_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "force": {
+            "default": false,
+            "type": "boolean"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "program": {
+            "type": "string"
+          },
+          "trace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "trace_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "type": "object"
+      },
+      "read_only": false
+    },
     "change_scope": {
       "input_schema": {
         "properties": {
@@ -155,6 +436,13 @@
         "required": [
           "claims"
         ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "check_setup": {
+      "input_schema": {
+        "properties": {},
         "type": "object"
       },
       "read_only": true
@@ -300,6 +588,25 @@
       },
       "read_only": false
     },
+    "explain_code": {
+      "input_schema": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true
+    },
     "explain_symbol": {
       "input_schema": {
         "properties": {
@@ -418,6 +725,133 @@
       },
       "read_only": true
     },
+    "generate_datasets": {
+      "input_schema": {
+        "properties": {
+          "force": {
+            "default": false,
+            "type": "boolean"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "random": {
+            "default": false,
+            "type": "boolean"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "type": "object"
+      },
+      "read_only": false
+    },
+    "generate_tests": {
+      "input_schema": {
+        "properties": {
+          "copybook_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "force": {
+            "default": false,
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "program": {
+            "type": "string"
+          },
+          "scenarios": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "with_data": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "type": "object"
+      },
+      "read_only": false
+    },
     "impact_of_change": {
       "input_schema": {
         "properties": {
@@ -447,6 +881,46 @@
         "type": "object"
       },
       "read_only": true
+    },
+    "init_tests": {
+      "input_schema": {
+        "properties": {
+          "force": {
+            "default": false,
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "program": {
+            "type": "string"
+          },
+          "scenarios": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "type": "object"
+      },
+      "read_only": false
     },
     "jcl_job": {
       "input_schema": {
@@ -518,6 +992,112 @@
       },
       "read_only": true
     },
+    "lint_tests": {
+      "input_schema": {
+        "properties": {
+          "cases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "copybook_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cut": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "program": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "list_suites": {
+      "input_schema": {
+        "properties": {
+          "cases": {
+            "default": false,
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "program": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true
+    },
     "metrics": {
       "input_schema": {
         "properties": {
@@ -548,6 +1128,60 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "read_only": false
+    },
+    "mutate_tests": {
+      "input_schema": {
+        "properties": {
+          "copybook_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cut": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "list_only": {
+            "default": false,
+            "type": "boolean"
+          },
+          "program": {
+            "type": "string"
+          },
+          "timeout": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "program"
+        ],
         "type": "object"
       },
       "read_only": false
@@ -664,6 +1298,237 @@
       },
       "read_only": true
     },
+    "run_job": {
+      "input_schema": {
+        "properties": {
+          "allow_degraded": {
+            "default": false,
+            "type": "boolean"
+          },
+          "data": {
+            "type": "string"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "generate_inputs": {
+            "default": false,
+            "type": "boolean"
+          },
+          "jcl": {
+            "type": "string"
+          },
+          "record": {
+            "default": false,
+            "type": "boolean"
+          },
+          "signs": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "mainframe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "src": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "jcl",
+          "data"
+        ],
+        "type": "object"
+      },
+      "read_only": false
+    },
+    "run_screens": {
+      "input_schema": {
+        "properties": {
+          "copybook_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "file": {
+            "type": "string"
+          },
+          "save_data": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "signs": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "mainframe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "timeout": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": false
+    },
+    "run_tests": {
+      "input_schema": {
+        "properties": {
+          "branch_coverage": {
+            "default": false,
+            "type": "boolean"
+          },
+          "cases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "coverage": {
+            "default": false,
+            "type": "boolean"
+          },
+          "cut": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "program": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "signs": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "mainframe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "timeout": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "trace": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false
+    },
     "run_write_command": {
       "input_schema": {
         "properties": {
@@ -712,6 +1577,92 @@
         "type": "object"
       },
       "read_only": true
+    },
+    "test_dependencies": {
+      "input_schema": {
+        "properties": {
+          "copybook_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "test_report": {
+      "input_schema": {
+        "properties": {
+          "copybook_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cut": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "execute": {
+            "default": false,
+            "type": "boolean"
+          },
+          "mutate": {
+            "default": false,
+            "type": "boolean"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "type": "object"
+      },
+      "read_only": false
     },
     "unused_code": {
       "input_schema": {
@@ -789,6 +1740,7 @@
     "2": "ef1ff9a582ed66af",
     "3": "a9e78bd969b1119a",
     "4": "1ffe13fd29848515",
-    "5": "76fc4cc46c769ad7"
+    "5": "76fc4cc46c769ad7",
+    "6": "8a6dc961588b8cc5"
   }
 }

@@ -9,7 +9,8 @@ from typing import Any
 
 from lucille.core.exit_codes import OK, USAGE
 from lucille.core.output import emit
-from lucille.mock.cli._args import add_format
+from lucille.mock.cli._args import add_copybook_path, add_format
+from lucille.mock.cli._common import _apply_config_to_args
 
 
 def _cmd_carve(args: argparse.Namespace) -> int:
@@ -21,6 +22,8 @@ def _cmd_carve(args: argparse.Namespace) -> int:
     if not program.is_file():
         print(f"lu mock carve: program not found: {program}", file=sys.stderr)
         return USAGE
+    # The project config's copybook folders, then the program's own.
+    _apply_config_to_args(args, program)
     output = (
         Path(args.output)
         if args.output
@@ -40,6 +43,7 @@ def _cmd_carve(args: argparse.Namespace) -> int:
             boundaries_path=Path(args.boundaries) if args.boundaries else None,
             output_path=output,
             max_inline_rows=max(1, int(args.max_inline_rows)),
+            copybook_paths=list(args.copybook_path),
         )
     except (ValueError, OSError) as exc:
         print(f"lu mock carve: {exc}", file=sys.stderr)
@@ -100,6 +104,11 @@ def register_carve(subparsers: argparse._SubParsersAction[Any]) -> None:
     )
     parser.add_argument(
         "--force", action="store_true", help="Overwrite an existing output .cut file"
+    )
+    add_copybook_path(
+        parser,
+        "Folder of the program's COPY members (repeatable), so paragraphs a "
+        "copybook brings in are found when working out the entry's PERFORM range",
     )
     add_format(parser, "Machine-readable JSON summary")
     parser.set_defaults(func=_cmd_carve)

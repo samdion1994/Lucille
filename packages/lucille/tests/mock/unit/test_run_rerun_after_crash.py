@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import argparse
 
-from lucille.mock.cli.commands import run as cli
+from lucille.mock.engine import run_suite as cli
+from lucille.mock.engine.run_suite import RunSuiteRequest
 
 
 def _report(cases: list[dict]) -> dict:
@@ -90,15 +91,15 @@ def test_run_reruns_until_nothing_is_left(monkeypatch, capsys) -> None:
     calls: list[list[int] | None] = []
     left = {None: [2, 3], (2, 3): [3], (3,): []}
 
-    def fake_suite(args: argparse.Namespace) -> int:
+    def fake_suite(args: RunSuiteRequest) -> int:
         chosen = getattr(args, "case_positions", None)
         calls.append(chosen)
         args.not_run_after_crash = left[tuple(chosen) if chosen else None]
         return 1 if chosen != [3] else 0
 
-    monkeypatch.setattr(cli, "_cmd_run_suite", fake_suite)
-    args = argparse.Namespace(case=None, tag=None, json_report=None)
-    assert cli._cmd_run(args) == 1
+    monkeypatch.setattr(cli, "_run_single_suite", fake_suite)
+    args = RunSuiteRequest(case=None, tag=None, json_report=None)
+    assert cli._run_with_reruns(args) == 1
     assert calls == [None, [2, 3], [3]]
     assert "running them again without the case that stopped it" in (
         capsys.readouterr().out
@@ -111,15 +112,15 @@ def test_run_stops_when_every_rerun_crashes_on_its_first_case(
     positions = [1, 2, 3, 4, 5, 6]
     calls: list[list[int] | None] = []
 
-    def fake_suite(args: argparse.Namespace) -> int:
+    def fake_suite(args: RunSuiteRequest) -> int:
         chosen = getattr(args, "case_positions", None)
         calls.append(chosen)
         args.not_run_after_crash = list((chosen or positions)[1:])
         return 1
 
-    monkeypatch.setattr(cli, "_cmd_run_suite", fake_suite)
-    args = argparse.Namespace(case=None, tag=None, json_report=None)
-    assert cli._cmd_run(args) == 1
+    monkeypatch.setattr(cli, "_run_single_suite", fake_suite)
+    args = RunSuiteRequest(case=None, tag=None, json_report=None)
+    assert cli._run_with_reruns(args) == 1
     # The first run, then two reruns that each ran only their first case.
     assert calls == [None, positions[1:], positions[2:]]
     assert "3 case(s) left not run" in capsys.readouterr().out

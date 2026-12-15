@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from lucille.defs.api import parse_dbd
-from lucille.mock.cli.commands.run import indexed_fixture_notes
+from lucille.mock.engine.run_suite import indexed_fixture_notes
 from lucille.mock.runtime.cics_session import CicsSession
 from lucille.mock.runtime.db2_sqlite import Db2SqliteEngine, validate_db2_sql
 from lucille.mock.runtime.dli_store import DliDatabase, DliPcb

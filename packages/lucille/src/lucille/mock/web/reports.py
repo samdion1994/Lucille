@@ -114,10 +114,15 @@ def resolve_report(root: Path, relative: str) -> Path | None:
     after `resolve()`, so `..` and symlinks out of the root are refused),
     and only `*.report.html` files are served: the dashboard must not
     become a way to read any file under the directory it was started in."""
-    root = root.resolve()
-    candidate = (root / relative.lstrip("/")).resolve()
-    if not candidate.is_relative_to(root):
+    if "\x00" in relative:
         return None
-    if not candidate.name.endswith(REPORT_SUFFIX) or not candidate.is_file():
+    try:
+        root = root.resolve()
+        candidate = (root / relative.lstrip("/")).resolve()
+        if not candidate.is_relative_to(root):
+            return None
+        if not candidate.name.endswith(REPORT_SUFFIX) or not candidate.is_file():
+            return None
+    except (OSError, ValueError):
         return None
     return candidate

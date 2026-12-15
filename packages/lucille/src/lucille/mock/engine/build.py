@@ -52,6 +52,9 @@ class BuildOptions:
     site_markers: bool = False
     """`run --boundary-coverage`: each mocked boundary site of the program
     under test prints a SITE marker the first time a case reaches it."""
+    return_codes: bool = False
+    """Each case prints the RETURN-CODE it ended with (an `RC` marker,
+    `report.results.TestResult.return_code`): what a job step reads."""
 
 
 @dataclass
@@ -287,6 +290,7 @@ def build_instrumented(
         call_frame=needs_call_frame(plans.terminator_plans),
         condition_names=record_conditions,
         behaviour=options.behaviour,
+        emit_return_code=options.return_codes,
         returned=returned_items(result.ast) if options.behaviour else (),
         missing_branches=plans.missing_branches,
         count_targets=options.count_targets,

@@ -184,6 +184,13 @@ details.sub[open] > summary::after { content: "▾"; }
 
 _JS = """
 (function () {
+  // Graph boxes carry their tooltip as data-tip: an SVG title element
+  // written into the page would be a second page title outside the head.
+  document.querySelectorAll('g[data-tip]').forEach(function (g) {
+    var tip = document.createElementNS(g.namespaceURI, 'title');
+    tip.textContent = g.getAttribute('data-tip');
+    g.insertBefore(tip, g.firstChild);
+  });
   var buttons = document.querySelectorAll('[data-filter]');
   var rows = document.querySelectorAll('#cases tbody tr');
   buttons.forEach(function (button) {
@@ -1026,7 +1033,8 @@ def _call_graph_svg(graph: dict[str, Any]) -> str:
             tip = f"{name} (line {node['line'] or '?'}): {state}"
         text = name if len(name) <= 24 else name[:23] + "…"
         boxes.append(
-            f'<g class="n {cls}"><title>{_e(tip)}</title>'
+            f'<g class="n {cls}" role="img" aria-label="{_e(tip)}" '
+            f'data-tip="{_e(tip)}">'
             f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="6"/>'
             f'<text x="{x + 10}" y="{y + box_h / 2 + 4}">{_e(text)}</text></g>'
         )
@@ -1638,9 +1646,8 @@ def render_html(report: dict[str, Any], *, standalone: bool = True) -> str:
         + f"{html_}</section>"
         for anchor, heading, intro, html_ in sections
     )
-    body = f"""<title>{_e(title)}</title>
-<style>{_CSS}</style>
-<div class="wrap">
+    head = f"<title>{_e(title)}</title>\n<style>{_CSS}</style>\n"
+    body = f"""<div class="wrap">
 <header>
   <span class="eyebrow">lu mock report · {_e(suite)}</span>
   <h1><code>{_e(program["name"])}</code> test report</h1>
@@ -1655,9 +1662,9 @@ def render_html(report: dict[str, Any], *, standalone: bool = True) -> str:
 <script>{_JS}</script>
 """
     if not standalone:
-        return body
+        return head + body
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"</head>\n<body>\n{body}</body>\n</html>\n"
+        f"{head}</head>\n<body>\n{body}</body>\n</html>\n"
     )

@@ -21,15 +21,18 @@ cycle is broken, remove it from `KNOWN_CYCLES` so it cannot come back.
 `.importlinter`'s `mock-layers` contract is a second, independent check
 at subpackage granularity, and both must hold:
 
-    cli > web > mutation | debug > report > engine > jobstream | project
-    | runner > dsl > splicer > analysis > model | runtime | copybooks
-    > the leaf helpers (_decimal, _lines, _literals, ...)
+    cli > web > report.test_report : report.html_report
+    > mutation | debug | jobstream > engine > project | runner
+    > report (the rest, each module named) > dsl > splicer > analysis
+    > model | runtime | copybooks > the leaf helpers (_console, _lines, ...)
 
 It orders the core's subpackages among themselves (dsl > splicer >
-analysis > model), which the table above does not. Where the two differ,
-the stricter wins: the table lets `engine` import the core part of
-`report` and `lint-imports` does not (all of `report` sits above
-`engine` there), and `project` is below `engine` there, not beside it.
+analysis > model), which the table above does not, and puts `project`
+below `engine` rather than beside it. The report's core sits below the
+engine there as here (`engine.run_suite` parses results and writes
+reports); import-linter cannot nest a layer inside another, so that
+layer names each `report` module but the two feature ones, and
+`test_report_modules_are_all_layered` keeps the list whole.
 
 See `.okf/mock/index.md` ("Layering") for why.
 """
@@ -37,6 +40,7 @@ See `.okf/mock/index.md` ("Layering") for why.
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from pathlib import Path
 
@@ -76,6 +80,7 @@ LAYERS: list[tuple[str, tuple[str, ...]]] = [
             "lucille.mock.report",
             "lucille.mock.copybooks",
             "lucille.mock.model",
+            "lucille.mock._console",
             "lucille.mock._lines",
             "lucille.mock._literals",
             "lucille.mock._source_edits",
@@ -92,19 +97,7 @@ _RANK = {name: len(LAYERS) - i for i, (name, _) in enumerate(LAYERS)}
 
 #: Import cycles still in the code, each as its full set of modules. Only
 #: ever shrink this.
-KNOWN_CYCLES: list[frozenset[str]] = [
-    # The CLI's own: the parser imports each command to register it,
-    # `init` reuses `build_parser`, and `job` hands `cli.main.main` to the
-    # job runner (a job step IS a `lu mock run`). Both call-time imports.
-    frozenset(
-        {
-            "lucille.mock.cli.main",
-            "lucille.mock.cli.parser",
-            "lucille.mock.cli.commands.init",
-            "lucille.mock.cli.commands.job",
-        }
-    ),
-]
+KNOWN_CYCLES: list[frozenset[str]] = []
 
 
 def _module_name(path: Path) -> str:
@@ -250,3 +243,20 @@ def test_no_import_cycles_beyond_the_known_ones():
 def test_every_module_has_a_layer():
     for module in _MODULES:
         _layer(module)
+
+
+def test_report_modules_are_all_layered() -> None:
+    """`.importlinter` names each `report` module in a layer (it cannot
+    take `report` whole: two of its modules sit higher), so a new one
+    must be added there or it escapes the contract."""
+    importlinter = (PACKAGE.parents[2] / ".importlinter").read_text(encoding="utf-8")
+    contract = importlinter.split("[importlinter:contract:mock-layers]", 1)[1]
+    contract = contract.split("[importlinter:", 1)[0]
+    listed = set(re.findall(r"\breport\.(\w+)", contract))
+    modules = {
+        path.stem
+        for path in (PACKAGE / "report").glob("*.py")
+        if path.stem != "__init__"
+    }
+    assert modules - listed == set()
+    assert listed - modules == set()
