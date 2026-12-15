@@ -66,14 +66,14 @@
 .zl-lin-cycle { font-size: 11.5px; padding: 4px 10px; border-radius: 8px; background: rgba(229, 200, 144, .18); color: #e5c890; }
 .zl-lin-canvas-card { border-radius: 12px; border: 1px solid rgba(var(--ink), .1); background: var(--surface, rgba(var(--ink), .04)); margin-bottom: 16px; overflow: hidden; }
 .zl-lin-canvas-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; border-bottom: 1px solid rgba(var(--ink), .08); font-size: 12px; color: var(--text-3); }
-.zl-lin-zoom { display: flex; align-items: center; gap: 4px; }
+.zl-lin-zoom { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; white-space: nowrap; }
 .zl-lin-zoom button { border: 1px solid rgba(var(--ink), .14); background: rgba(var(--ink), .04); color: var(--text-2); border-radius: 6px; padding: 2px 8px; font: inherit; font-size: 11.5px; cursor: pointer; }
 .zl-lin-zoom button:hover { background: rgba(var(--ink), .1); color: var(--text); }
-.zl-lin-scroll { overflow: auto; max-height: 460px; padding: 14px; }
+.zl-lin-scroll { overflow: auto; max-height: 560px; padding: 14px; }
 .zl-lin-svg { display: block; margin: 0 auto; user-select: none; }
 .zl-lin-node { cursor: pointer; }
-.zl-lin-node rect.card { transition: stroke .15s, fill .15s; }
-.zl-lin-node:hover rect.card { stroke: var(--accent, #8caaee); stroke-width: 2; }
+.zl-lin-node rect.zl-lin-card { transition: stroke .15s, fill .15s; }
+.zl-lin-node:hover rect.zl-lin-card { stroke: var(--accent, #8caaee); stroke-width: 2; }
 .zl-lin-edge-g { cursor: pointer; }
 .zl-lin-edge-g path.wire { fill: none; stroke: rgba(140, 170, 238, .48); stroke-width: 1.8; transition: stroke .15s, stroke-width .15s; }
 .zl-lin-edge-g.up path.wire { stroke: rgba(166, 209, 137, .55); }
@@ -81,6 +81,15 @@
 .zl-lin-edge-g.selected path.wire, .zl-lin-edge-g:hover path.wire { stroke: #ef9f76; stroke-width: 2.8; }
 .zl-lin-edge-g rect.pill { fill: var(--bg, #303446); stroke: rgba(var(--ink), .16); stroke-width: 1; }
 .zl-lin-edge-g.selected rect.pill, .zl-lin-edge-g:hover rect.pill { stroke: #ef9f76; }
+.zl-lin-proc rect.box { fill: rgba(239, 159, 118, .07); stroke: rgba(239, 159, 118, .45); stroke-width: 1.2; stroke-dasharray: 0; transition: stroke .15s, fill .15s; }
+.zl-lin-edge-g:hover .zl-lin-proc rect.box, .zl-lin-edge-g.selected .zl-lin-proc rect.box { fill: rgba(239, 159, 118, .16); stroke: #ef9f76; stroke-width: 2; }
+.zl-lin-legend { display: inline-flex; align-items: center; gap: 12px; margin-left: 4px; }
+.zl-lin-legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
+.zl-lin-canvas-card.full { position: fixed; inset: 0; z-index: 1000; margin: 0; border-radius: 0; display: flex; flex-direction: column; background: var(--bg, #303446); }
+.zl-lin-canvas-card.full .zl-lin-scroll { flex: 1 1 auto; max-height: none; }
+.zl-lin-canvas-card.full .zl-lin-edge-detail { max-height: 38vh; overflow: auto; flex: 0 0 auto; }
+.zl-lin-scroll.panning { cursor: grabbing; }
+.zl-lin-scroll { cursor: grab; }
 .zl-lin-edge-detail { padding: 12px 16px; border-top: 1px solid rgba(var(--ink), .08); background: rgba(var(--ink), .03); font-size: 12.5px; }
 .zl-lin-edge-detail h4 { margin: 0 0 8px; font-size: 12.5px; font-family: var(--mono); color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .zl-lin-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; align-items: center; }
@@ -231,6 +240,7 @@
     direction: 'both', // 'both' | 'upstream' | 'downstream'
     maxDepth: 3,
     zoom: 1,
+    full: false, // the diagram fills the window
     history: [], // previous store indices visited
     selectedPair: null, // "s->t" key for edge detail panel
   };
@@ -265,16 +275,53 @@
   }
 
   // ---------- SVG Layered Flow Diagram ----------
+  // Stores are boxes in columns by hop. Between two columns sits a lane of
+  // step boxes: one per program, job step and way (a forward relation goes
+  // store -> step box -> store), so who moves the data has a box of its own
+  // instead of a label on a wire. A relation back to the same or an earlier
+  // column (a cycle) keeps an arched wire with a label.
+  const NAME_LINE = 30; // characters of a store name on one line of its box
+
+  // a dataset name broken at its dots into at most two lines
+  function nameLines(name, perLine) {
+    if (name.length <= perLine) return [name];
+    let cut = name.lastIndexOf('.', perLine);
+    if (cut < perLine / 2) cut = perLine - 1;
+    const first = name.slice(0, cut + 1);
+    return [first, trunc(name.slice(cut + 1), perLine)];
+  }
+
+  const STEP_TAG = {
+    batch_program: 'PGM',
+    jcl_utility: 'UTIL',
+    program: 'ONLINE',
+    cobol_sort: 'SORT',
+    ddl_view: 'VIEW',
+    idcams_aix: 'AIX',
+  };
+  function stepKey(e) {
+    return [e.p || '', e.j || '', e.st || '', e.v || ''].join('|');
+  }
+  function stepTitle(e) {
+    return e.p || VIA_LABELS[e.v] || e.v || '?';
+  }
+  function stepSub(e) {
+    if (e.j) return `JOB ${e.j}${e.st ? ' · ' + e.st : ''}`;
+    if (e.v === 'program') return 'online / CICS';
+    return VIA_LABELS[e.v] || e.v || '';
+  }
+
   function buildSvgDiagram(res) {
     const { centerIdx, up, down } = res;
     const cols = new Map(); // signedCol -> storeIdx[]
     const placed = new Set();
     const more = new Map(); // signedCol -> stores the diagram leaves out
     const place = (col, idx) => {
+      // a store both up- and downstream (a cycle) is drawn once, where it
+      // is first met, so no column is left empty
+      if (placed.has(idx)) return;
+      placed.add(idx);
       if (!cols.has(col)) cols.set(col, []);
-      const key = `${col}:${idx}`;
-      if (placed.has(key)) return;
-      placed.add(key);
       // a long column is cut: the tables below page through every store
       if (cols.get(col).length >= MAX_PER_COLUMN) more.set(col, (more.get(col) || 0) + 1);
       else cols.get(col).push(idx);
@@ -284,118 +331,204 @@
     for (const n of down.nodes) place(n.depth, n.idx);
 
     const colKeys = [...cols.keys()].sort((a, b) => a - b);
-    const NODE_W = 216;
-    const NODE_H = 56;
-    const COL_GAP = 148;
-    const ROW_GAP = 22;
+    const NODE_W = 236;
+    const NODE_H = 64;
+    const STEP_W = 188;
+    const STEP_H = 48;
+    const WIRE = 46; // between a store box and a step box
+    const ROW_GAP = 18;
+    const STEP_GAP = 12;
     const PAD_X = 28;
     const PAD_Y = 34;
+    const TOP = PAD_Y + 18; // below the column headers
+    const PITCH = NODE_W + WIRE + STEP_W + WIRE;
 
-    const maxRows = Math.max(1, ...colKeys.map((k) => cols.get(k).length + (more.has(k) ? 1 : 0)));
-    const totalW = PAD_X * 2 + colKeys.length * NODE_W + Math.max(0, colKeys.length - 1) * COL_GAP;
-    const totalH = PAD_Y * 2 + maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP + 20;
-
-    // Assign (x, y) per node
+    // stores: top-aligned columns, so a short column is seen without scrolling
     const pos = new Map();
+    const colX = new Map();
     colKeys.forEach((col, ci) => {
-      const list = cols.get(col);
-      const colH = list.length * NODE_H + Math.max(0, list.length - 1) * ROW_GAP;
-      const startY = PAD_Y + 18 + Math.max(0, (totalH - PAD_Y * 2 - 18 - colH) / 2);
-      const x = PAD_X + ci * (NODE_W + COL_GAP);
-      list.forEach((idx, ri) => {
-        pos.set(idx, { x, y: startY + ri * (NODE_H + ROW_GAP), col });
+      const x = PAD_X + ci * PITCH;
+      colX.set(col, x);
+      cols.get(col).forEach((idx, ri) => {
+        pos.set(idx, { x, y: TOP + ri * (NODE_H + ROW_GAP), col, ci });
       });
     });
 
-    // Group visible edges by (s -> t) pair
-    const grouped = new Map();
-    const addGrouped = (items, side) => {
+    // forward relations become step boxes in the lane before the target's
+    // column; backward ones (cycles) are grouped by store pair
+    const steps = new Map(); // key -> { lane, key, first, list, ins:Set, outs:Set, side }
+    const backs = new Map(); // "s->t" -> { s, t, side, list }
+    const addAll = (items, side) => {
       for (const { edge } of items) {
-        if (!pos.has(edge.s) || !pos.has(edge.t)) continue;
-        const key = `${edge.s}->${edge.t}`;
-        if (!grouped.has(key)) grouped.set(key, { s: edge.s, t: edge.t, side, list: [] });
-        const g = grouped.get(key);
-        if (!g.list.includes(edge)) g.list.push(edge);
+        const a = pos.get(edge.s);
+        const b = pos.get(edge.t);
+        if (!a || !b) continue;
+        if (a.ci >= b.ci) {
+          const key = `${edge.s}->${edge.t}`;
+          if (!backs.has(key)) backs.set(key, { s: edge.s, t: edge.t, side, list: [] });
+          const g = backs.get(key);
+          if (!g.list.includes(edge)) g.list.push(edge);
+          continue;
+        }
+        const key = `${b.ci}|${stepKey(edge)}`;
+        if (!steps.has(key)) steps.set(key, { lane: b.ci, key, first: edge, list: [], ins: new Set(), outs: new Set(), side });
+        const st = steps.get(key);
+        if (!st.list.includes(edge)) st.list.push(edge);
+        st.ins.add(edge.s);
+        st.outs.add(edge.t);
       }
     };
-    addGrouped(up.edges, 'up');
-    addGrouped(down.edges, 'down');
+    addAll(up.edges, 'up');
+    addAll(down.edges, 'down');
+
+    // each lane: steps in the order of the stores they join, kept apart
+    const lanes = new Map();
+    for (const st of steps.values()) {
+      if (!lanes.has(st.lane)) lanes.set(st.lane, []);
+      const ys = [...st.ins, ...st.outs].map((i) => pos.get(i).y + NODE_H / 2);
+      st.want = ys.reduce((a, b) => a + b, 0) / ys.length - STEP_H / 2;
+      lanes.get(st.lane).push(st);
+    }
+    const shown = new Map(); // key -> step placed in the diagram
+    const laneMore = new Map(); // lane -> steps left out
+    let bottom = TOP;
+    for (const [lane, list] of lanes) {
+      list.sort((a, b) => a.want - b.want || stepTitle(a.first).localeCompare(stepTitle(b.first)));
+      if (list.length > MAX_PER_COLUMN) laneMore.set(lane, list.length - MAX_PER_COLUMN);
+      let y = TOP;
+      const x = PAD_X + (lane - 1) * PITCH + NODE_W + WIRE;
+      for (const st of list.slice(0, MAX_PER_COLUMN)) {
+        y = Math.max(y, st.want);
+        st.x = x;
+        st.y = y;
+        shown.set(st.key, st);
+        y += STEP_H + STEP_GAP;
+      }
+      bottom = Math.max(bottom, y);
+    }
+    const maxRows = Math.max(1, ...colKeys.map((k) => cols.get(k).length + (more.has(k) ? 1 : 0)));
+    const totalW = PAD_X * 2 + colKeys.length * NODE_W + Math.max(0, colKeys.length - 1) * (PITCH - NODE_W);
+    const totalH = Math.max(TOP + maxRows * (NODE_H + ROW_GAP), bottom + (laneMore.size ? 24 : 0)) + PAD_Y;
+
+    const sel = state.selectedPair;
+    const wire = (x1, y1, x2, y2) => {
+      const dx = Math.max(24, (x2 - x1) * 0.5);
+      return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+    };
 
     // Column headers
-    const headersSvg = colKeys.map((col, ci) => {
-      const x = PAD_X + ci * (NODE_W + COL_GAP) + NODE_W / 2;
+    const headersSvg = colKeys.map((col) => {
+      const x = colX.get(col) + NODE_W / 2;
       const label = col === 0 ? 'SELECTED STORE' : (col < 0 ? `UPSTREAM (${Math.abs(col)} hop${Math.abs(col) > 1 ? 's' : ''})` : `DOWNSTREAM (${col} hop${col > 1 ? 's' : ''})`);
       return `<text x="${x}" y="20" text-anchor="middle" fill="var(--text-4, #838ba7)" font-size="10" font-weight="600" letter-spacing="0.06em">${h(label)}</text>`;
+    }).join('');
+    const laneHeadersSvg = [...lanes.keys()].map((lane) => {
+      const x = PAD_X + (lane - 1) * PITCH + NODE_W + WIRE + STEP_W / 2;
+      return `<text x="${x}" y="20" text-anchor="middle" fill="var(--text-4, #838ba7)" font-size="10" font-weight="600" letter-spacing="0.06em">PROGRAM · JOB STEP</text>`;
     }).join('');
     const moreSvg = colKeys.filter((col) => more.has(col)).map((col) => {
       const list = cols.get(col);
       const last = pos.get(list[list.length - 1]);
       const n = more.get(col);
       return `<text x="${last.x + NODE_W / 2}" y="${last.y + NODE_H + ROW_GAP + 14}" text-anchor="middle" fill="var(--text-3, #a5adce)" font-size="11">+${n.toLocaleString()} more ${n === 1 ? 'store' : 'stores'}: see the table below</text>`;
+    }).join('') + [...laneMore.entries()].map(([lane, n]) => {
+      const x = PAD_X + (lane - 1) * PITCH + NODE_W + WIRE + STEP_W / 2;
+      const laneSteps = lanes.get(lane).slice(0, MAX_PER_COLUMN);
+      const y = laneSteps[laneSteps.length - 1].y + STEP_H + 18;
+      return `<text x="${x}" y="${y}" text-anchor="middle" fill="var(--text-3, #a5adce)" font-size="11">+${n.toLocaleString()} more ${n === 1 ? 'step' : 'steps'}: see the table below</text>`;
     }).join('');
 
-    // Edges SVG
-    const edgesSvg = [...grouped.entries()].map(([key, g]) => {
+    // wires through the step boxes
+    const stepWires = [...shown.values()].map((st) => {
+      const isSel = sel === st.key;
+      const cls = `zl-lin-edge-g ${st.side}${isSel ? ' selected' : ''}`;
+      const midY = st.y + STEP_H / 2;
+      const ins = [...st.ins].map((i) => {
+        const a = pos.get(i);
+        return `<path class="wire" d="${wire(a.x + NODE_W, a.y + NODE_H / 2, st.x, midY)}"/>`;
+      }).join('');
+      const outs = [...st.outs].map((i) => {
+        const b = pos.get(i);
+        return `<path class="wire" d="${wire(st.x + STEP_W, midY, b.x - 4, b.y + NODE_H / 2)}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>`;
+      }).join('');
+      return `<g class="${cls}" data-edge-pair="${hk(st.key)}">${ins}${outs}${stepBox(st)}</g>`;
+    }).join('');
+
+    // step boxes: the program (or utility) and its job step
+    function stepBox(st) {
+      const e = st.first;
+      const tag = STEP_TAG[e.v] || 'STEP';
+      const tagW = Math.max(30, tag.length * 6.6 + 10);
+      const tip = st.list.map((x) => `${stores[x.s].name} → ${stores[x.t].name}`).join('\n');
+      const extra = st.list.length > 1 ? ` · ${st.list.length} links` : '';
+      return `<g class="zl-lin-proc" transform="translate(${st.x},${st.y})">
+        <title>${h(stepTitle(e))}${e.j ? ` in job ${h(e.j)}${e.st ? ' step ' + h(e.st) : ''}` : ''} (${h(VIA_LABELS[e.v] || e.v)})\n${h(tip)}\nClick for the evidence</title>
+        <rect class="box" width="${STEP_W}" height="${STEP_H}" rx="6"/>
+        <rect x="8" y="8" width="${tagW}" height="14" rx="4" fill="rgba(239, 159, 118, .18)"/>
+        <text x="${8 + tagW / 2}" y="18.5" text-anchor="middle" fill="#ef9f76" font-size="8.5" font-weight="700" letter-spacing="0.04em">${h(tag)}</text>
+        <text x="${14 + tagW}" y="19" fill="var(--text, #c6d0f5)" font-family="var(--mono)" font-size="12" font-weight="700">${h(trunc(stepTitle(e), Math.floor((STEP_W - tagW - 22) / 7.2)))}</text>
+        <text x="8" y="38" fill="var(--text-3, #a5adce)" font-family="var(--mono)" font-size="10.5">${h(trunc(stepSub(e) + extra, 27))}</text>
+      </g>`;
+    }
+
+    // backward (cycle) relations: an arch above, with a label
+    const backSvg = [...backs.entries()].map(([key, g]) => {
       const a = pos.get(g.s);
       const b = pos.get(g.t);
-      const backward = a.x >= b.x;
-      let pathD, lx, ly;
-      if (!backward) {
-        const x1 = a.x + NODE_W;
-        const y1 = a.y + NODE_H / 2;
-        const x2 = b.x - 4;
-        const y2 = b.y + NODE_H / 2;
-        const dx = Math.max(40, (x2 - x1) * 0.45);
-        pathD = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-        lx = (x1 + x2) / 2;
-        ly = (y1 + y2) / 2;
-      } else {
-        // Cycle / same-column edge curves softly above
-        const x1 = a.x + NODE_W / 2;
-        const y1 = a.y;
-        const x2 = b.x + NODE_W / 2;
-        const y2 = b.y;
-        const arcY = Math.min(y1, y2) - 28;
-        pathD = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2 - 3}`;
-        lx = (x1 + x2) / 2;
-        ly = arcY + 6;
-      }
+      const x1 = a.x + NODE_W / 2;
+      const y1 = a.y;
+      const x2 = b.x + NODE_W / 2;
+      const y2 = b.y;
+      const arcY = Math.min(y1, y2) - 28;
       const lbl = trunc(pairLabel(g.list), 22);
       const pillW = Math.max(54, lbl.length * 6.5 + 14);
-      const isSel = state.selectedPair === key;
+      const isSel = sel === key;
+      const lx = (x1 + x2) / 2;
+      const ly = arcY + 6;
       const tip = g.list.map((e) => `${stores[e.s].name} → ${stores[e.t].name} via ${e.p || e.v}${e.j ? ` (${e.j}${e.st ? '.' + e.st : ''})` : ''}`).join('\n');
-      return `<g class="zl-lin-edge-g ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}">
+      return `<g class="zl-lin-edge-g back ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}">
         <title>${h(tip)}</title>
-        <path class="wire" d="${pathD}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>
+        <path class="wire" d="M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2 - 3}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>
         <rect class="pill" x="${lx - pillW / 2}" y="${ly - 10}" width="${pillW}" height="19" rx="9"/>
         <text x="${lx}" y="${ly + 3}" text-anchor="middle" fill="var(--text-2, #b5bfe2)" font-family="var(--mono)" font-size="10">${h(lbl)}</text>
       </g>`;
     }).join('');
 
-    // Nodes SVG
+    // store boxes: kind, the whole name on up to two lines, counts
     const nodesSvg = [...pos.entries()].map(([idx, p]) => {
       const s = stores[idx];
       const m = kindMeta(s.kind);
       const isCenter = idx === centerIdx;
-      const stroke = isCenter ? m.color : 'rgba(198,208,245,0.18)';
+      const stroke = isCenter ? m.color : 'rgba(198,208,245,0.22)';
       const strokeW = isCenter ? 2.4 : 1.1;
       const fill = isCenter ? 'var(--bg, #303446)' : 'var(--surface, #292c3c)';
       const sub = s.dbd ? `DBD ${s.dbd}` : (s.cics_files?.length ? `CICS ${s.cics_files[0]}` : `${s.in || 0} in · ${s.out || 0} out`);
+      const tagW = Math.max(32, m.short.length * 7 + 12);
+      const lines = nameLines(s.name, NAME_LINE);
+      const nameSvg = lines.map((ln, i) => `<text x="14" y="${lines.length === 1 ? 46 : 40 + i * 15}" fill="var(--text, #c6d0f5)" font-family="var(--mono)" font-size="11.5" font-weight="${isCenter ? '700' : '500'}">${h(ln)}</text>`).join('');
       return `<g class="zl-lin-node" data-node-idx="${idx}" transform="translate(${p.x},${p.y})">
         <title>${h(s.name)} (${h(m.label)})${isCenter ? ' — selected store' : ' — click to center lineage here'}</title>
-        <rect class="card" width="${NODE_W}" height="${NODE_H}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"/>
+        <rect class="zl-lin-card" width="${NODE_W}" height="${NODE_H}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"/>
         <rect x="0" y="0" width="5" height="${NODE_H}" rx="2.5" fill="${m.color}"/>
-        <rect x="14" y="9" width="${Math.max(32, m.short.length * 7 + 12)}" height="16" rx="8" fill="${m.bg}"/>
-        <text x="${14 + Math.max(32, m.short.length * 7 + 12) / 2}" y="20.5" text-anchor="middle" fill="${m.color}" font-size="9.5" font-weight="700">${h(m.short)}</text>
-        <text x="${NODE_W - 10}" y="20.5" text-anchor="end" fill="var(--text-4, #838ba7)" font-size="10">${h(trunc(sub, 20))}</text>
-        <text x="14" y="42" fill="var(--text, #c6d0f5)" font-family="var(--mono)" font-size="12" font-weight="${isCenter ? '700' : '500'}">${h(trunc(s.name, 25))}</text>
+        <rect x="14" y="8" width="${tagW}" height="16" rx="8" fill="${m.bg}"/>
+        <text x="${14 + tagW / 2}" y="19.5" text-anchor="middle" fill="${m.color}" font-size="9.5" font-weight="700">${h(m.short)}</text>
+        <text x="${NODE_W - 10}" y="19.5" text-anchor="end" fill="var(--text-4, #838ba7)" font-size="10">${h(trunc(sub, 22))}</text>
+        ${nameSvg}
       </g>`;
     }).join('');
 
     const w = Math.round(totalW * state.zoom);
     const ht = Math.round(totalH * state.zoom);
+    // the detail panel reads a step box's relations like a store pair's
+    const grouped = new Map([...backs]);
+    for (const st of steps.values()) {
+      const first = st.list[0];
+      grouped.set(st.key, { s: first.s, t: first.t, list: st.list, step: st });
+    }
     return {
       grouped,
+      width: totalW,
+      height: totalH,
       hidden: [...more.values()].reduce((a, b) => a + b, 0),
       svg: `<svg class="zl-lin-svg" width="${w}" height="${ht}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg">
         <defs>
@@ -407,7 +540,9 @@
           </marker>
         </defs>
         ${headersSvg}
-        ${edgesSvg}
+        ${laneHeadersSvg}
+        ${backSvg}
+        ${stepWires}
         ${nodesSvg}
         ${moreSvg}
       </svg>`,
@@ -729,7 +864,7 @@
       state.downPage = 1;
     }
     const res = walked.res;
-    const { grouped, svg, hidden } = buildSvgDiagram(res);
+    const { grouped, svg, hidden, width, height } = buildSvgDiagram(res);
     const allEdges = [...res.up.edges, ...res.down.edges].map((x) => x.edge);
 
     // Distinct mediating programs and jobs
@@ -749,11 +884,19 @@
       const g = grouped.get(state.selectedPair);
       const src = stores[g.s];
       const dst = stores[g.t];
+      const n = `${g.list.length} ${g.list.length === 1 ? 'link' : 'links'}`;
+      // a step box: what the program and job step read and write
+      const title = g.step
+        ? `${stepTitle(g.step.first)}${g.step.first.j ? ` in ${g.step.first.j}${g.step.first.st ? '.' + g.step.first.st : ''}` : ''}: ${g.step.ins.size} in, ${g.step.outs.size} out (${n})`
+        : `${src.name} → ${dst.name} (${n})`;
+      const fromTo = (e) => g.step
+        ? `<td><button type="button" class="zl-lin-link" data-center-idx="${e.s}">${h(stores[e.s].name)}</button> → <button type="button" class="zl-lin-link" data-center-idx="${e.t}">${h(stores[e.t].name)}</button></td>`
+        : '';
       return `<div class="zl-lin-edge-detail">
-        <h4><span>${h(src.name)} → ${h(dst.name)} (${g.list.length} ${g.list.length === 1 ? 'link' : 'links'})</span><button type="button" class="zl-lin-link" id="zl-lin-edge-close">Close</button></h4>
+        <h4><span>${h(title)}</span><button type="button" class="zl-lin-link" id="zl-lin-edge-close">Close</button></h4>
         <div class="zl-lin-tbl-wrap"><table class="zl-lin-tbl">
-          <thead><tr><th>Program</th><th>Job / Step</th><th>Via</th><th>Evidence</th></tr></thead>
-          <tbody>${g.list.map((e) => `<tr>
+          <thead><tr>${g.step ? '<th>From → To</th>' : ''}<th>Program</th><th>Job / Step</th><th>Via</th><th>Evidence</th></tr></thead>
+          <tbody>${g.list.map((e) => `<tr>${fromTo(e)}
             <td>${e.pf && SC.exists(e.pf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}">${h(e.p)}</button>` : `<span class="zl-mono">${h(e.p || '—')}</span>`}</td>
             <td>${e.jf && SC.exists(e.jf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}">${h(e.j + (e.st ? '.' + e.st : ''))}</button>` : `<span class="zl-mono">${h(e.j ? e.j + (e.st ? '.' + e.st : '') : '—')}</span>`}</td>
             <td>${h(VIA_LABELS[e.v] || e.v)}</td>
@@ -779,6 +922,28 @@
         ${jobMap.size ? `<span class="zl-cell-muted" style="font-size:12px;margin-left:8px">Jobs:</span>${chipList(jobMap)}` : ''}
       </div>` : '';
 
+    const canvasHtml = `
+      <div class="zl-lin-canvas-card${state.full ? ' full' : ''}">
+        <div class="zl-lin-canvas-bar">
+          <span><span class="zl-lin-legend"><span><i style="border:1px solid rgba(198,208,245,.4);background:var(--surface, #292c3c)"></i>File / table</span><span><i style="border:1px solid #ef9f76;background:rgba(239,159,118,.12)"></i>Program · job step</span></span> · Click a file or table to re-center, a program box for its evidence · Drag to move${hidden ? ` · ${hidden.toLocaleString()} ${hidden === 1 ? 'store' : 'stores'} left out of the diagram (at most ${MAX_PER_COLUMN} per column)` : ''}</span>
+          <div class="zl-lin-zoom">
+            <button type="button" id="zl-lin-zout" title="Zoom out">−</button>
+            <span>${Math.round(state.zoom * 100)}%</span>
+            <button type="button" id="zl-lin-zin" title="Zoom in">+</button>
+            <button type="button" id="zl-lin-zfit" title="Reset zoom">100%</button>
+            <button type="button" id="zl-lin-zwhole" title="Zoom to show the whole diagram">Fit</button>
+            <button type="button" id="zl-lin-full" title="${state.full ? 'Leave full screen (Esc)' : 'Show the diagram full screen'}">${state.full ? '✕ Exit full screen' : '⛶ Full screen'}</button>
+          </div>
+        </div>
+        <div class="zl-lin-scroll">${svg}</div>
+        ${edgeDetailHtml}
+      </div>`;
+
+    // keep where the diagram was scrolled when the same walk is drawn again
+    const oldScroll = (document.getElementById('zl-lin-overlay') || body).querySelector('.zl-lin-scroll');
+    const keep = oldScroll && state.scrollKey === viewKey ? [oldScroll.scrollLeft, oldScroll.scrollTop] : null;
+    state.scrollKey = viewKey;
+
     body.innerHTML = `
       ${trailHtml}
       <div class="zl-lin-hero">
@@ -798,22 +963,28 @@
         </div>
       </div>
       ${chipsHtml}
-      <div class="zl-lin-canvas-card">
-        <div class="zl-lin-canvas-bar">
-          <span>Click any predecessor or successor card to re-center · Click any arrow to inspect mediating steps${hidden ? ` · ${hidden.toLocaleString()} ${hidden === 1 ? 'store' : 'stores'} left out of the diagram (at most ${MAX_PER_COLUMN} per column)` : ''}</span>
-          <div class="zl-lin-zoom">
-            <button type="button" id="zl-lin-zout" title="Zoom out">−</button>
-            <span>${Math.round(state.zoom * 100)}%</span>
-            <button type="button" id="zl-lin-zin" title="Zoom in">+</button>
-            <button type="button" id="zl-lin-zfit" title="Reset zoom">100%</button>
-          </div>
-        </div>
-        <div class="zl-lin-scroll">${svg}</div>
-        ${edgeDetailHtml}
-      </div>
+      ${state.full ? '<div class="zl-lin-note">The diagram is shown full screen: press Esc or Exit full screen to come back.</div>' : canvasHtml}
       ${state.direction !== 'downstream' ? renderEdgeTable('Predecessors (Upstream Inputs)', res.up.edges, `No upstream input datasets or databases feed ${center.name}.`, api, 'zl-lin-up-pager', state.upPage) : ''}
       ${state.direction !== 'upstream' ? renderEdgeTable('Successors (Downstream Outputs)', res.down.edges, `No downstream datasets or databases are created from ${center.name}.`, api, 'zl-lin-down-pager', state.downPage) : ''}
     `;
+
+    // Full screen: the diagram moves to a layer over the whole page (the
+    // view's own box may not reach over the sidebar)
+    let overlay = document.getElementById('zl-lin-overlay');
+    if (state.full) {
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'zl-lin-overlay';
+        document.body.appendChild(overlay);
+      }
+      overlay.innerHTML = canvasHtml;
+    } else if (overlay) {
+      overlay.remove();
+      overlay = null;
+    }
+    const roots = overlay ? [body, overlay] : [body];
+    const $ = (sel) => roots.map((r) => r.querySelector(sel)).find(Boolean) || null;
+    const $$ = (sel) => roots.flatMap((r) => [...r.querySelectorAll(sel)]);
 
     // Bind the table pagers: the redraw keeps the table in view
     const pageTo = (id, set) => api.bindPager(body, id, (n) => {
@@ -824,7 +995,7 @@
     pageTo('zl-lin-up-pager', (n) => { state.upPage = n; });
     pageTo('zl-lin-down-pager', (n) => { state.downPage = n; });
     // Bind SVG nodes (re-center)
-    body.querySelectorAll('[data-node-idx]').forEach((el) => {
+    $$('[data-node-idx]').forEach((el) => {
       el.addEventListener('click', () => {
         const idx = +el.dataset.nodeIdx;
         if (idx !== state.selected) {
@@ -834,19 +1005,19 @@
       });
     });
     // Bind SVG edges (inspect pair)
-    body.querySelectorAll('[data-edge-pair]').forEach((el) => {
+    $$('[data-edge-pair]').forEach((el) => {
       el.addEventListener('click', () => {
         const pair = el.dataset.edgePair;
         state.selectedPair = state.selectedPair === pair ? null : pair;
         redraw();
       });
     });
-    body.querySelector('#zl-lin-edge-close')?.addEventListener('click', () => {
+    $('#zl-lin-edge-close')?.addEventListener('click', () => {
       state.selectedPair = null;
       redraw();
     });
     // Bind breadcrumb trail
-    body.querySelectorAll('[data-trail-i]').forEach((el) => {
+    $$('[data-trail-i]').forEach((el) => {
       el.addEventListener('click', () => {
         const pos = +el.dataset.trailI;
         const target = state.history[pos];
@@ -856,21 +1027,84 @@
       });
     });
     // Bind table store links & map links
-    body.querySelectorAll('[data-center-idx]').forEach((el) => {
+    $$('[data-center-idx]').forEach((el) => {
       el.addEventListener('click', () => {
         selectStore(+el.dataset.centerIdx);
         redraw();
       });
     });
-    body.querySelectorAll('[data-open-ref]').forEach((el) => {
+    $$('[data-open-ref]').forEach((el) => {
       el.addEventListener('click', () => api.openInMap(el.dataset.openRef));
     });
-    body.querySelector('#zl-lin-open-map')?.addEventListener('click', () => api.openInMap(center.ref));
+    $('#zl-lin-open-map')?.addEventListener('click', () => api.openInMap(center.ref));
     // Bind zoom controls
-    body.querySelector('#zl-lin-zout')?.addEventListener('click', () => { state.zoom = Math.max(0.5, +(state.zoom - 0.15).toFixed(2)); redraw(); });
-    body.querySelector('#zl-lin-zin')?.addEventListener('click', () => { state.zoom = Math.min(1.8, +(state.zoom + 0.15).toFixed(2)); redraw(); });
-    body.querySelector('#zl-lin-zfit')?.addEventListener('click', () => { state.zoom = 1; redraw(); });
+    $('#zl-lin-zout')?.addEventListener('click', () => { state.zoom = Math.max(MIN_ZOOM, +(state.zoom - 0.15).toFixed(2)); redraw(); });
+    $('#zl-lin-zin')?.addEventListener('click', () => { state.zoom = Math.min(MAX_ZOOM, +(state.zoom + 0.15).toFixed(2)); redraw(); });
+    $('#zl-lin-zfit')?.addEventListener('click', () => { state.zoom = 1; redraw(); });
+    const scroll = $('.zl-lin-scroll');
+    $('#zl-lin-zwhole')?.addEventListener('click', () => {
+      // the padding of the scroll box (14px a side) is left out
+      const fit = Math.min((scroll.clientWidth - 30) / width, (scroll.clientHeight - 30) / height);
+      state.zoom = Math.max(MIN_ZOOM, Math.min(1, +fit.toFixed(2)));
+      redraw();
+    });
+    $('#zl-lin-full')?.addEventListener('click', () => { setFull(!state.full); });
+    leaveFull = () => {
+      // another view is shown now: only forget full screen
+      if (body.isConnected === false) {
+        state.full = false;
+        document.getElementById('zl-lin-overlay')?.remove();
+      }
+      else setFull(false);
+    };
+    function setFull(on) {
+      state.full = on;
+      state.scrollKey = '';
+      redraw();
+    }
+    if (keep) [scroll.scrollLeft, scroll.scrollTop] = keep;
+    bindPan(scroll);
   }
+
+  // Drag the diagram's background to move around it (a click on a box or a
+  // wire still opens it: a press that does not move is no drag).
+  function bindPan(scroll) {
+    if (!scroll || !scroll.addEventListener) return;
+    let start = null;
+    scroll.addEventListener('mousedown', (ev) => {
+      if (ev.button !== 0) return;
+      start = { x: ev.clientX, y: ev.clientY, left: scroll.scrollLeft, top: scroll.scrollTop, moved: false };
+    });
+    scroll.addEventListener('mousemove', (ev) => {
+      if (!start) return;
+      const dx = ev.clientX - start.x;
+      const dy = ev.clientY - start.y;
+      if (!start.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      start.moved = true;
+      scroll.classList.add('panning');
+      scroll.scrollLeft = start.left - dx;
+      scroll.scrollTop = start.top - dy;
+      ev.preventDefault();
+    });
+    const end = () => {
+      if (start?.moved) {
+        // the click that ends a drag opens nothing
+        scroll.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true });
+      }
+      start = null;
+      scroll.classList.remove('panning');
+    };
+    scroll.addEventListener('mouseup', end);
+    scroll.addEventListener('mouseleave', () => { start = null; scroll.classList.remove('panning'); });
+  }
+
+  // Esc leaves full screen
+  const MIN_ZOOM = 0.3;
+  const MAX_ZOOM = 1.8;
+  let leaveFull = null;
+  document.addEventListener?.('keydown', (ev) => {
+    if (ev.key === 'Escape' && state.full && leaveFull) leaveFull();
+  });
 
   // ---------- Registration & cross-view helpers ----------
   window.ZL_EXTRA_VIEWS = Object.assign(window.ZL_EXTRA_VIEWS || {}, { lineage: renderLineage });
