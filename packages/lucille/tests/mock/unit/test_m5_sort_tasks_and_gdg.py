@@ -400,3 +400,19 @@ def test_exact_line_map_starts_a_span_right_after_another_replacement() -> None:
     assert mapped[3] == 2  # the WRITE's replacement
     assert mapped[8] == 3  # the READ's replacement
     assert mapped[9] == 5  # the re-emitted NOT AT END body
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "COUNT(*) + QTY",
+        "SUM(BAL)",
+        "CHAR(DATE('2024-02-28') + 1 DAY, ISO)",
+    ],
+)
+def test_sql_contract_reads_no_column_out_of_a_function_or_format(sql: str) -> None:
+    """`COUNT(*)` once backtracked to a column `COUN`, and `ISO` (a
+    datetime format) read as a column: every USE REAL SQL repro refused."""
+    from lucille.mock.analysis.mock_contracts import _expr_column_refs
+
+    assert {col for _, col in _expr_column_refs(sql)} <= {"QTY", "BAL"}

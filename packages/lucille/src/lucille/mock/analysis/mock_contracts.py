@@ -89,7 +89,9 @@ _EXPR_COL_RE = re.compile(
     r"(?<![A-Za-z0-9_@#$:.])"
     r"(?P<qual>(?:[A-Za-z][A-Za-z0-9_@#$]*\.)*)"
     r"(?P<col>[A-Za-z][A-Za-z0-9_@#$]*)"
-    r"(?!\s*\()"
+    # The whole name, then not a function call: without the first
+    # lookahead `COUNT(*)` backtracked to a column `COUN`.
+    r"(?![A-Za-z0-9_@#$]|\s*\()"
 )
 _SIMPLE_COL_RE = re.compile(
     r"^(?P<qual>(?:[A-Za-z0-9_@#$]+\.)*)(?P<col>[A-Za-z][A-Za-z0-9_@#$]*)$"
@@ -112,6 +114,12 @@ _FALLBACK_WRITE_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 _SQL_KEYWORDS = frozenset(
     {
+        # CHAR(date, ISO) and its kin: a datetime format, not a column.
+        "ISO",
+        "USA",
+        "EUR",
+        "JIS",
+        "LOCAL",
         "CURRENT",
         "CURRENT_DATE",
         "CURRENT_TIME",
