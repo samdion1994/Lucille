@@ -1650,15 +1650,30 @@ def _reads_only_physical(
     ``S (D) AS (SELECT ... FROM R WHERE D = ...)`` with ``R (D) AS
     (SELECT C ...)`` reads R's D, not the table's."""
     return not any(
-        other != cte
-        and name in renamed
-        and re.search(
-            rf"(?:\b(?:FROM|JOIN)\s+|,\s*){re.escape(other)}\b(?!\s*\()",
-            body,
-            re.I,
-        )
+        other != cte and name in renamed and _reads_table(body, other)
         for other, renamed, _ in renames
     )
+
+
+_CLAUSE_WORD = re.compile(
+    r"\b(SELECT|FROM|JOIN|WHERE|GROUP|HAVING|ORDER|ON|UNION|EXCEPT|INTERSECT)\b",
+    re.I,
+)
+
+
+def _reads_table(body: str, table: str) -> bool:
+    """Whether *body* reads *table*: after FROM or JOIN, or after a comma
+    in a FROM list (``FROM T, C``), never a comma in a select list
+    (``SELECT ID, C``)."""
+    for match in re.finditer(
+        rf"(\b(?:FROM|JOIN)\s+|,\s*){re.escape(table)}\b(?!\s*\()", body, re.I
+    ):
+        if not match.group(1).startswith(","):
+            return True
+        words = _CLAUSE_WORD.findall(body, 0, match.start())
+        if words and words[-1].upper() in ("FROM", "JOIN"):
+            return True
+    return False
 
 
 def _closing_paren(text: str, start: int) -> int:

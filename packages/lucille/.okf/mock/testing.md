@@ -893,3 +893,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `test_real_sql_implicitly_renamed_
 2026-12-15 (PR 195 review 5): `test_real_sql_cte_scopes_keep_each_columns_own_type` covers two CTEs naming D, a nested CTE and a delimited "D.D".
 
 2026-12-15 (PR 195 review 6): the CTE scope test adds a sibling body reading a renamed D and an outer body reading T.D beside a nested CTE.
+
+2026-12-15 (PR 195 review 7): the CTE scope test adds a select-list comma naming a CTE (C), which is not a read of it.

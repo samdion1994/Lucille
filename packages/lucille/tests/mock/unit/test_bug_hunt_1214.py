@@ -430,6 +430,13 @@ def test_real_sql_cte_scopes_keep_each_columns_own_type() -> None:
         " SELECT ID, D FROM R) Q"
     )
     assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
+    # a select-list comma naming a renaming CTE (C) is not a read of it
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (WITH C (D) AS (SELECT C FROM T),"
+        " S (ID, D) AS (SELECT ID,C FROM T WHERE D = '06/15/2025')"
+        " SELECT ID, D FROM S) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
     engine.load_ddl("CREATE TABLE T2 (ID CHAR(4), D_D DATE, C CHAR(10));")
     engine.seed_rows("T2", [{"ID": "0001", "D_D": "2025-01-01", "C": "06/15/2025"}])
     found = engine.execute_sql(
