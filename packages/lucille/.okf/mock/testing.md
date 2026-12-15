@@ -889,3 +889,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `test_real_sql_implicitly_renamed_
 2026-12-15 (PR 195 review 3): test_bug_hunt_1214.py covers a CTE renaming C to D with a predicate on T.D inside its body and on R.D outside.
 
 2026-12-15 (PR 195 review 4): test_bug_hunt_1214.py covers a CTE select item qualified by a delimited name "FROM".
+
+2026-12-15 (PR 195 review 5): `test_real_sql_cte_scopes_keep_each_columns_own_type` covers two CTEs naming D, a nested CTE and a delimited "D.D".

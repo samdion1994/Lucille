@@ -1622,11 +1622,27 @@ def _defined_names(sql: str) -> _Derived:
             names[m[1].upper()] = []
     # a delimited name's commas, blanks and dots split nothing
     named = _DELIMITED_NAME.sub(_flat_name, plain)
+    bodies: dict[str, list[tuple[int, int]]] = {}
     for m in _CTE_COLUMNS.finditer(named):
         body = (m.end(), _closing_paren(named, m.end()))
         for name in _renamed_cte_columns(m[1], named[m.end() :]):
-            names.setdefault(name, [body])
+            bodies.setdefault(name, []).append(body)
+    for name, spans in bodies.items():
+        if names.get(name, None) == []:
+            continue  # an alias: derived everywhere
+        names[name] = _outermost_free(spans)
     return names
+
+
+def _outermost_free(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The CTE bodies where a name is still the physical column: a body
+    holding another CTE that defines the same name is left out (there the
+    name may be the inner CTE's column)."""
+    return [
+        (start, end)
+        for start, end in spans
+        if not any(start <= s < end and (s, e) != (start, end) for s, e in spans)
+    ]
 
 
 def _closing_paren(text: str, start: int) -> int:
@@ -1657,14 +1673,15 @@ _DELIMITED_NAME = re.compile(r'"(?:[^"]|"")*"')
 
 def _flat_name(m: re.Match[str]) -> str:
     """A delimited name with every character but a name character made
-    ``_``: ``"a,b"`` is ``"a_b"``, one name the plain scans keep whole."""
-    return '"' + re.sub(r"[^A-Z0-9_#@$]", "_", m[0][1:-1], flags=re.I) + '"'
+    ``~``: ``"a,b"`` is ``"a~b"``, one name the plain scans keep whole and
+    no plain name equals (``"D.D"`` is not ``D_D``)."""
+    return '"' + re.sub(r"[^A-Z0-9_#@$]", "~", m[0][1:-1], flags=re.I) + '"'
 
 
 #: A select list's leading SELECT [DISTINCT | ALL].
 _SELECT_HEAD = re.compile(r"\s*SELECT\s+(?:(?:DISTINCT|ALL)\s+)?", re.I)
 #: A plain, possibly qualified, column name: ``D``, ``T.D``.
-_PLAIN_COLUMN = re.compile(r'(?:"?[A-Z0-9_#@$]+"?\.)?"?([A-Z0-9_#@$]+)"?', re.I)
+_PLAIN_COLUMN = re.compile(r'(?:"[^"]*"\.|[A-Z0-9_#@$]+\.)?"?([A-Z0-9_#@$]+)"?', re.I)
 
 
 def _renamed_cte_columns(column_list: str, body: str) -> set[str]:
