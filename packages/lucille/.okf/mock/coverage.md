@@ -287,3 +287,12 @@ the summary without writing a file and makes `run` exit 1 under the gate
 (it shares `coverage_gate_failed` with `--coverage-fail-under`). Both flags
 are whole-binary outputs (no left-over-case rerun) and get a per-pair file
 name in directory mode.
+
+**Exact line map fix (2026-12-15).** `_exact_normalized_map` (the
+`line_origins` path) starts a new commented span at a commented line that
+follows live code, even when the line before was another statement's
+replacement (a READ replaced right after a WRITE lost its re-emitted
+NOT AT END body to the READ's line), and leaves out a live line whose text
+is not its origin's (an `UNTIL` the splicer gave an early-exit test), as
+the text alignment always did. CI caught both: the pinned ACCTPRG (98/109)
+and DEPTIMSM (112/112) coverage figures had moved.
