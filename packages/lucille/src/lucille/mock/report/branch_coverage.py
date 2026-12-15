@@ -171,9 +171,9 @@ def program_points(ast: object, lines: list[str]) -> ProgramPoints:
 
 #: Conditional phrases: (attribute of the phrase, of its NOT form, label).
 _PHRASES = (
-    ("at_end_clause", "not_at_end_clause", "AT END"),
-    ("invalid_key_clause", "not_invalid_key_clause", "INVALID KEY"),
-    ("on_size_error", "not_on_size_error", "ON SIZE ERROR"),
+    (ClauseAttr.AT_END, ClauseAttr.NOT_AT_END, "AT END"),
+    (ClauseAttr.INVALID_KEY, ClauseAttr.NOT_INVALID_KEY, "INVALID KEY"),
+    (ClauseAttr.ON_SIZE_ERROR, ClauseAttr.NOT_ON_SIZE_ERROR, "ON SIZE ERROR"),
 )
 
 
@@ -224,7 +224,7 @@ def _perform_point(node: object, line: int) -> BranchPoint | None:
     """An inline PERFORM UNTIL tested before: its body run, or skipped
     because the condition held at once. An out-of-line PERFORM enters a
     paragraph, which the paragraph counts already show."""
-    body = getattr(node, "inline_statements", None)
+    body = getattr(node, ClauseAttr.INLINE, None)
     if (
         getattr(node, "until_condition", None) is None
         or not body
@@ -240,13 +240,13 @@ def _perform_point(node: object, line: int) -> BranchPoint | None:
 
 def _search_point(node: object, line: int, lines: list[str]) -> BranchPoint:
     outcomes: list[Outcome] = []
-    for when in getattr(node, "when_clauses", None) or ():
+    for when in getattr(node, ClauseAttr.WHEN_CLAUSES, None) or ():
         body = when.get("statements") if isinstance(when, dict) else None
         condition = when.get("condition") if isinstance(when, dict) else None
         label = f"WHEN {' '.join(str(condition).split())}"[:60] if condition else "WHEN"
         outcomes.append(Outcome(label, _first_line(body)))
     outcomes.append(
-        Outcome("AT END", _first_line(getattr(node, "at_end_clause", None)))
+        Outcome("AT END", _first_line(getattr(node, ClauseAttr.AT_END, None)))
     )
     point = BranchPoint(kind="SEARCH", line=line, outcomes=outcomes)
     firsts = [o.first_line for o in outcomes if o.first_line is not None]

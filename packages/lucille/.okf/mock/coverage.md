@@ -211,7 +211,7 @@ a statement with `AT END` / `INVALID KEY` / `ON SIZE ERROR` (phrase taken
 or `NOT` taken; `BranchPoint.kind` is its verb, READ, COMPUTE, ...), an
 inline test-before `PERFORM UNTIL` ("body run" / "skipped"; an out-of-line
 one is left to the paragraph counts) and `SEARCH` (one outcome per WHEN,
-then AT END; its WHEN trace entries are skipped like EVALUATE's); `measure` walks the trace (split per
+then AT END; its WHEN trace entries are skipped like EVALUATE's; the phrase attributes are read through `lucille.cobol.ast.ClauseAttr`, never a string of its own, which `tests/cobol/unit/test_statement_bodies.py` checks); `measure` walks the trace (split per
 program by `TraceEntry.program`) and credits an outcome when the next
 mapped statement is that branch's first statement (elimination for empty
 branches; shared-line cases are `notMeasurable`, never guessed). Lines are

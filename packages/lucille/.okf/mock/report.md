@@ -366,7 +366,7 @@ lazily and drops the line the cap split. `iter_trace` and
 stops reading at the case's end or `TRACE_ENTRY_CAP`, and
 `--branch-coverage` folds the whole trace in one pass
 (`branch_coverage.measure_trace`, one `_Fold` per program, each holding
-only the IF/EVALUATE waiting for its next statement; `_Fold.add` also
+only the branch point (IF, EVALUATE, SEARCH, a phrase, an inline PERFORM; clause bodies named through `ClauseAttr`) waiting for its next statement; `_Fold.add` also
 credits `UT-ORIGINAL-ENTRY` by name when the splicer-inserted header line
 is absent from `to_normalized`), so nothing holds
 the trace's text, lines or entries. Reading the whole text, its lines
