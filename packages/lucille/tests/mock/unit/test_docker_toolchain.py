@@ -25,11 +25,15 @@ from lucille.mock.runtime.docker_toolchain import (
 
 
 @pytest.fixture(autouse=True)
-def _docker_cli(monkeypatch):
+def _docker_cli(monkeypatch, tmp_path):
     """docker as a plain name, so the argv checks below hold with and
     without Docker installed; test_toolchain_cwd_lookup.py checks the real
-    lookup (#482)."""
+    lookup (#482). Also isolate the binary cache directory per test."""
+    from lucille.mock.runtime import binary_cache
+
     monkeypatch.setattr(docker_toolchain, "_docker_program", lambda: "docker")
+    monkeypatch.setenv(binary_cache.CACHE_DIR_ENV, str(tmp_path / "binary-cache"))
+    monkeypatch.delenv(binary_cache.NO_CACHE_ENV, raising=False)
 
 
 def test_constants_have_the_agreed_names():

@@ -73,7 +73,7 @@ def test_dialect_config_flags_and_neutralization(tmp_path: Path) -> None:
     assert "-febcdic-table=default" in flags
     assert "-fdefault-colseq=EBCDIC" in flags
     assert "-fsign=EBCDIC" in flags
-    assert "-farithmetic-osvs" in flags
+    assert "-farithmetic-osvs" not in flags
 
     cleared = cfg.neutralized_risk_codes()
     assert "SIGN_OVERPUNCH" in cleared
@@ -101,6 +101,8 @@ def test_dialect_config_flags_and_neutralization(tmp_path: Path) -> None:
     )
     assert "-fno-binary-truncate" in full_flags
     assert "-fsign=EBCDIC" in full_flags
+    assert "-fno-arithmetic-osvs" in full_flags
+    assert "-farithmetic-osvs" not in full_flags
 
 
 def test_dialect_config_rejects_unknown_key_and_bad_enum(tmp_path: Path) -> None:

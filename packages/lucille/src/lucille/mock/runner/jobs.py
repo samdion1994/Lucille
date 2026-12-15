@@ -49,6 +49,7 @@ suite's ``entry`` or a job's ``name``, which name the result files under
 from __future__ import annotations
 
 import base64
+import codecs
 import io
 import json
 import logging
@@ -60,16 +61,19 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 import zlib
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 
 from lucille.core.paths import is_within_directory
 from lucille.mock.runner.client import (
+    MAX_PACK_BYTES,
     RunnerClient,
     RunnerClientError,
     RunnerRedirectRefused,
@@ -82,13 +86,15 @@ MANIFEST_VERSION = 1
 KINDS = ("baseline", "compare", "tests")
 #: Characters of a command's output kept in a suite's log.
 MAX_LOG_CHARS = 20_000
+#: Bytes read per chunk when draining child stdout/stderr pipes.
+_LOG_READ_CHUNK_BYTES = 8 * 1024
+#: Seconds to wait for reader threads to finish draining after stopping a child.
+_READER_JOIN_SECONDS = 5.0
 #: Seconds one `lu mock generate` or `lu mock run` may take.
 DEFAULT_SUITE_TIMEOUT = 900
 #: What `lu mock run --record-expectations` prints once it has recorded
 #: (it never does when the suite did not compile or was refused).
 RECORDED_MARK = "--record-expectations: recorded "
-#: Largest pack the runner unpacks (compressed and uncompressed).
-MAX_PACK_BYTES = 200 * 1024 * 1024
 #: Chunk size used while streaming ZIP entries so a spoofed header cannot
 #: trigger an unbounded allocation.
 _EXTRACT_CHUNK_BYTES = 64 * 1024
@@ -373,6 +379,76 @@ def _child_env() -> dict[str, str]:
     }
 
 
+class _TailBuffer:
+    """Thread-safe bounded buffer keeping only the last ``max_chars`` characters."""
+
+    def __init__(self, max_chars: int) -> None:
+        self._max_chars = max(0, max_chars)
+        self._chunks: deque[str] = deque()
+        self._length = 0
+        self._lock = threading.Lock()
+
+    def append(self, text: str) -> None:
+        if not text or self._max_chars == 0:
+            return
+        with self._lock:
+            if len(text) >= self._max_chars:
+                self._chunks.clear()
+                self._chunks.append(text[-self._max_chars :])
+                self._length = self._max_chars
+                return
+            self._chunks.append(text)
+            self._length += len(text)
+            while self._length > self._max_chars and len(self._chunks) > 1:
+                excess = self._length - self._max_chars
+                head = self._chunks[0]
+                if len(head) <= excess:
+                    self._chunks.popleft()
+                    self._length -= len(head)
+                else:
+                    self._chunks[0] = head[excess:]
+                    self._length -= excess
+
+    def text(self) -> str:
+        with self._lock:
+            return "".join(self._chunks)
+
+
+def _drain_tail(stream: IO[bytes] | None, buf: _TailBuffer) -> None:
+    """Drain binary *stream* to EOF into *buf* with UTF-8 replace + universal newlines."""
+    if stream is None:
+        return
+    decoder = io.IncrementalNewlineDecoder(
+        codecs.getincrementaldecoder("utf-8")(errors="replace"),
+        translate=True,
+    )
+    reader: Callable[[int], bytes] = (
+        stream.read1 if isinstance(stream, io.BufferedReader) else stream.read
+    )
+    try:
+        while True:
+            chunk = reader(_LOG_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            text = decoder.decode(chunk, final=False)
+            if text:
+                buf.append(text)
+        tail = decoder.decode(b"", final=True)
+        if tail:
+            buf.append(tail)
+    except (OSError, ValueError):
+        LOGGER.debug("child stream drain stopped", exc_info=True)
+
+
+def _combine_tail(stdout: str, stderr: str, limit: int) -> str:
+    """Exact equivalent of ``(full_stdout + full_stderr)[-limit:]`` when each
+    argument already holds at least the last ``limit`` characters of its stream."""
+    if limit <= 0:
+        return ""
+    combined = stdout + stderr
+    return combined[-limit:] if len(combined) > limit else combined
+
+
 def _run_step_timed(
     command: Sequence[str], args: list[str], cwd: Path, timeout: float
 ) -> _Step:
@@ -383,28 +459,48 @@ def _run_step_timed(
             env=_child_env(),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
             start_new_session=sys.platform != "win32",
         )
     except OSError as exc:
         return _Step(None, f"cannot start {command[0]}: {exc}\n")
+    limit = MAX_LOG_CHARS
+    stdout_buf = _TailBuffer(limit)
+    stderr_buf = _TailBuffer(limit)
+    readers = (
+        threading.Thread(
+            target=_drain_tail, args=(proc.stdout, stdout_buf), daemon=True
+        ),
+        threading.Thread(
+            target=_drain_tail, args=(proc.stderr, stderr_buf), daemon=True
+        ),
+    )
     with proc:
+        for reader in readers:
+            reader.start()
+        deadline = time.monotonic() + timeout
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
+            proc.wait(timeout=timeout)
+            for reader in readers:
+                reader.join(timeout=max(0.0, deadline - time.monotonic()))
+            if any(reader.is_alive() for reader in readers):
+                raise subprocess.TimeoutExpired(proc.args, timeout)
         except subprocess.TimeoutExpired:
-            stdout, stderr = _stop(proc)
+            _stop(proc, readers)
             # stderr too: what lu mock said before it was stopped (a
             # traceback, the toolchain's complaint) is most of what tells
             # a timeout apart from a hang.
+            log = _combine_tail(stdout_buf.text(), stderr_buf.text(), limit)
             return _Step(
                 None,
-                (stdout or "")
-                + (stderr or "")
-                + f"\n(timed out after {timeout:.0f}s)\n",
+                log + f"\n(timed out after {timeout:.0f}s)\n",
                 True,
             )
-    return _Step(proc.returncode, (stdout or "") + (stderr or ""))
+        except (KeyboardInterrupt, SystemExit):
+            _stop(proc, readers)
+            raise
+    return _Step(
+        proc.returncode, _combine_tail(stdout_buf.text(), stderr_buf.text(), limit)
+    )
 
 
 #: How long a timed-out lu mock gets, after SIGTERM, to kill its own
@@ -412,7 +508,31 @@ def _run_step_timed(
 TERMINATE_GRACE_SECONDS = 10.0
 
 
-def _stop(proc: subprocess.Popen[Any]) -> tuple[str, str]:
+def _join_readers(
+    proc: subprocess.Popen[Any], readers: Sequence[threading.Thread]
+) -> None:
+    for reader in readers:
+        reader.join(timeout=_READER_JOIN_SECONDS)
+    if any(reader.is_alive() for reader in readers):
+        # A grandchild kept a pipe open: detach so Popen.__exit__ does not hang.
+        proc.stdout = proc.stderr = None
+
+
+def _killpg(pid: int, sig: int) -> bool:
+    """Send *sig* to process group *pid*; return False when the group is gone or denied."""
+    if sys.platform == "win32":
+        return False
+    try:
+        os.killpg(pid, sig)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def _stop(
+    proc: subprocess.Popen[Any],
+    readers: Sequence[threading.Thread] = (),
+) -> None:
     """Stop a timed-out lu mock: SIGTERM first, which makes it kill the
     cobc / test binary it runs in their own sessions (a plain kill left
     HUGE01's compiler running for 20 minutes, stress test 2026-11-02),
@@ -423,21 +543,24 @@ def _stop(proc: subprocess.Popen[Any]) -> tuple[str, str]:
         from lucille.mock.runtime._proc import kill_tree
 
         kill_tree(proc)
-        return proc.communicate()
+        proc.wait()
+        _join_readers(proc, readers)
+        return
     import signal
 
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
+    if not _killpg(proc.pid, signal.SIGTERM):
         proc.terminate()
     try:
-        return proc.communicate(timeout=TERMINATE_GRACE_SECONDS)
+        proc.wait(timeout=TERMINATE_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
+        if not _killpg(proc.pid, signal.SIGKILL):
             proc.kill()
-        return proc.communicate()
+        proc.wait()
+    else:
+        # proc itself exited (already, or after SIGTERM), but SIGTERM-ignoring
+        # grandchildren may still remain in its process group holding pipes open.
+        _killpg(proc.pid, signal.SIGKILL)
+    _join_readers(proc, readers)
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:

@@ -218,6 +218,13 @@ def _wait(
             return True
 
 
+def _session_kwargs() -> dict[str, Any]:
+    """Platform-specific Popen kwargs putting a child in its own process tree."""
+    if sys.platform == "win32":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    return {"start_new_session": True}
+
+
 def _run_capped(
     cmd: list[str],
     *,
@@ -237,11 +244,7 @@ def _run_capped(
     past `limit` bytes. Once it does, the tree is killed and
     `FileCapReached` raised (the native toolchain's trace on Windows, where
     no FIFO can cap it as it is written: a disk-safety limit)."""
-    kwargs: dict[str, Any] = {}
-    if sys.platform == "win32":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        kwargs["start_new_session"] = True
+    kwargs = _session_kwargs()
     stdout = _CappedStdout(
         STDOUT_CAPTURE_BYTES, MARKER_CAPTURE_BYTES, CONTINUATION_CAPTURE_BYTES
     )
@@ -335,11 +338,10 @@ def _run(
     """`subprocess.run` that kills the child's whole process group on
     timeout, so a test binary that forked (`CALL "SYSTEM"`) leaves no
     orphan behind -- the job `timeout -k` does inside the container."""
-    kwargs: dict[str, Any] = {}
-    if sys.platform == "win32":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        kwargs["start_new_session"] = True
+    kwargs = _session_kwargs()
+    if text:
+        kwargs["encoding"] = "utf-8"
+        kwargs["errors"] = "replace"
     with subprocess.Popen(
         cmd,
         cwd=cwd,

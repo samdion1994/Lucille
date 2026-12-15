@@ -321,6 +321,7 @@ def test_docker_compile_passes_the_mock_dialect(tmp_path, monkeypatch):
         seen.append(list(cmd))
         return _subprocess.CompletedProcess(cmd, 1, "", "")
 
+    monkeypatch.setenv("LUCILLE_MOCK_BINARY_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setattr(docker_toolchain, "WORK_ROOT", work)
     monkeypatch.setattr(docker_toolchain, "_docker_program", lambda: "docker")
     monkeypatch.setattr(docker_toolchain.subprocess, "run", fake_run)
@@ -329,8 +330,8 @@ def test_docker_compile_passes_the_mock_dialect(tmp_path, monkeypatch):
     (cmd,) = seen
     assert "-fdefault-colseq=EBCDIC" in cmd
     assert "-febcdic-table=default" in cmd
-    assert "-farithmetic-osvs" in cmd
-    assert "-fno-arithmetic-osvs" not in cmd
+    assert "-farithmetic-osvs" not in cmd
+    assert "-fno-arithmetic-osvs" in cmd
 
 
 INVALID_KEY_PROGRAM = """\

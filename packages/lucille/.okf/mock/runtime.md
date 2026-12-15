@@ -3,7 +3,7 @@ type: Module
 title: GnuCOBOL Runtime
 description: The native backend (`auto`'s choice since 2026-11-20 wherever GnuCOBOL is found or downloadable) that runs GnuCOBOL on the host from a configured, downloaded or installed copy, and the opt-in lucille-cobc Docker container with its lifecycle, docker exec-based compile/run and sandbox model.
 tags: [runtime, docker, gnucobol, native]
-timestamp: 2026-12-06T00:30:00Z
+timestamp: 2026-12-14T23:45:00Z
 ---
 
 # Overview
@@ -36,7 +36,7 @@ lu mock setup / lu mock run
    │     container built from a stale image tag ───▶ docker rm -f + recreate
    │     container stopped ───▶ docker start lucille-cobc-<hash>
    │
-   ├─ sandbox_dir_maybe_kept(root=WORK_ROOT, keep=...)   <toolchains>/work/mockymock-XXXX/
+   ├─ sandbox_dir_maybe_kept(root=WORK_ROOT, keep=...)   <toolchains>/work/lucille-mock-XXXX/
    │     instrumented .cbl written with newline="\n" (cobc runs Linux-side)
    │
    ├─ compile_source()   docker exec lucille-cobc-<hash> cobc -free -std=mvs -fno-arithmetic-osvs -x /work/<sb>/PROG.cbl -o /work/<sb>/PROG
@@ -164,7 +164,7 @@ Constants (asserted by unit tests, must not drift in shape):
 |------|-------|
 | `IMAGE` | `lucille-gnucobol:<8-char sha256 of docker/Dockerfile content + _HARDENING_FLAGS>` — computed by `_image_tag()` at import, so editing *either* the Dockerfile *or* the hardening flags changes the tag, the image-inspect misses, a rebuild happens, **and** step 3 recreates the container from the new image |
 | `CONTAINER` | `lucille-cobc-<tag>`, the tag `IMAGE` carries (#523) |
-| `WORK_ROOT` | `Path.home() / ".mockymock" / "work"` |
+| `WORK_ROOT` | `toolchains_dir() / "work"` (`<toolchains>/work`, from `lucille.mock._state`) |
 
 The `docker build` context is resolved as `Path(__file__).resolve().parent /
 "docker"` (`src/lucille/mock/runtime/docker/`, bundled *inside* the package, not
@@ -336,7 +336,12 @@ re-mounted per run. Consequences:
   (HIGH-VALUES, a COMP field) raised `UnicodeDecodeError` out of the whole
   run, and its universal newlines turned a lone CR inside a DISPLAYed value
   into LF, splitting a `__LUCILLE__` marker before `parse_stdout`'s
-  LF-only split saw it.
+  LF-only split saw it. All remaining `text=True` subprocess reads and
+  `.gcov` file reads in `src/lucille/mock/runtime/_proc.py`,
+  `src/lucille/mock/runtime/native_toolchain.py`, and
+  `src/lucille/mock/runtime/docker_toolchain.py` also pass
+  `errors="replace"` (2026-12-14) so non-UTF-8 compiler/gcov bytes degrade
+  gracefully instead of crashing.
 - **Two layered timeouts**: coreutils `timeout` enforces the limit
   container-side and exits `124` on expiry (`TIMEOUT_EXIT_CODE`, defined in
   `runtime/executor.py` and shared with the report layer's `parse_stdout`);
@@ -372,7 +377,13 @@ re-mounted per run. Consequences:
   group whose stderr is `/dev/null` (its own goes to fd 3 -> stderr):
   dash prints "Segmentation fault" / "Killed" for a foreground job a
   signal killed whatever the redirection, which a direct `timeout` never
-  did. The scratch name carries the sandbox's because one container
+  did. Because POSIX non-interactive `sh` redirects a background job's stdin
+  to `/dev/null`, `_TRACED_RUN` saves the shell's stdin on fd 5 (`exec 5<&0`)
+  and passes `<&5` to `"$@"` (closing `5<&-` in the background FIFO reader,
+  child, and parent shell after `wait $!`) so traced brokered runs
+  (`docker exec -i` with `--trace` and `USE REAL SQL`/CICS/IMS) deliver
+  broker responses to the binary instead of hitting immediate EOF (2026-12-14).
+  The scratch name carries the sandbox's because one container
   serves every run at once.
 - On host-side hang (`subprocess.TimeoutExpired`), exit code is coerced to the
   same `TIMEOUT_EXIT_CODE = 124` so downstream consumers never need to
@@ -441,7 +452,7 @@ completion.
 So sandboxes are *not* always removed on exit. Their only Docker-specific
 feature:
 when `root` is given, the temp dir is created *under* that directory (creating
-`root` first if missing) via `tempfile.mkdtemp(prefix="mockymock-", dir=root)`.
+`root` first if missing) via `tempfile.mkdtemp(prefix="lucille-mock-", dir=root)`.
 The Docker toolchain always calls it as `sandbox_dir(root=docker_toolchain.WORK_ROOT)`
 — this is what makes the sandbox visible to `docker exec` at all; a sandbox
 created with no `root` (system temp) would compile/run against a path the
@@ -906,6 +917,23 @@ so it treats the manifest as untrusted and keeps every write inside the
 unpacked pack. In the Docker toolchain this is the only way out, since the
 COBOL itself runs sandboxed.
 
+* `src/lucille/mock/runner/client.py` defines the canonical `MAX_PACK_BYTES`
+  (200 MiB) and streams pack downloads in 64 KiB chunks (`_read_response`):
+  an oversized `Content-Length` is rejected before reading the body, chunked
+  or lying responses abort as soon as cumulative bytes exceed the limit,
+  premature EOF on `Content-Length` responses (remaining unread bytes in
+  `response.length`) raises `RunnerClientError`, `HTTPError` error bodies are
+  bounded to 2 KiB, and `http.client.HTTPException` converts to
+  `RunnerClientError` (2026-12-14).
+* `src/lucille/mock/runner/jobs.py` (`_run_step_timed`) opens binary pipes and
+  drains child stdout and stderr concurrently on daemon threads into bounded
+  `_TailBuffer` ring buffers capped at `MAX_LOG_CHARS`, using `read1` plus
+  incremental UTF-8 (`errors="replace"`) and universal-newline decoding. This
+  preserves exact `(stdout + stderr)[-MAX_LOG_CHARS:]` tail semantics and
+  process-group timeout termination (`_stop`, which escalates `SIGKILL` to the
+  process group even after `proc` itself exits so `SIGTERM`-ignoring
+  grandchildren holding pipes are cleaned up) while bounding RAM and preventing
+  stdout/stderr pipe deadlocks (2026-12-14).
 * `extract_pack` refuses an entry that leaves the work folder, a symbolic
   link, or a pack over `MAX_PACK_BYTES`.
 * Every path the manifest names (`program`, `cut`, `baseline`,
@@ -924,27 +952,40 @@ COBOL itself runs sandboxed.
   Before #443 an `entry` of `../../victim` or an absolute path deleted and
   overwrote a `.json` file outside the pack, with no error on the suite.
 
-# Unified COBOL<->Python runtime broker (2026-12-03)
+# Unified COBOL<->Python runtime broker (2026-12-03, hardened 2026-12-14)
 
-`runtime/broker.py` provides a zero-dependency, cross-platform line-framed IPC
-bridge over piped stdin/stdout (`__LUCILLE_REQ__|<seq>|<cat>|<key>|k=v...` ->
-`__LUCILLE_RES__|<seq>|<status>|k=v...`, percent-escaping `%`, `|`, `=`, CR, LF).
+`src/lucille/mock/runtime/broker.py` provides a zero-dependency, cross-platform
+line-framed IPC bridge over binary piped stdin/stdout (`Popen[bytes]`,
+guaranteeing LF-only splitting on stdout so lone CR bytes in COBOL DISPLAY
+output are preserved, and raw LF writes on stdin on every OS including
+Windows): `__LUCILLE_REQ__|<seq>|<cat>|<key>|k=v...` ->
+`__LUCILLE_RES__|<seq>|<status>|k=v...`, percent-escaping `%`, `|`, `=`, CR, LF.
+Multi-part requests (`__LUCILLE_REQ_PART__|`, `__LUCILLE_REQ_END__|`) and
+opt-in chunked responses (`__RES_CHUNK` request field ->
+`__LUCILLE_RES_PART__|0000|<payload>` / `__LUCILLE_RES_LAST__|0000|<payload>`,
+via `format_response_chunks` / `parse_response_chunks`, accounting for the
+26-byte `_RES_FRAME_OVERHEAD` so every emitted line stays within
+`min(chunk_size, _MAX_RES_CHUNK)` and stripping `__RES_CHUNK` before handlers)
+lift fixed 4 KiB COBOL buffer limits while staying backward compatible with
+single-line framing.
+
 `RouterBrokerHandler` routes by `(category, key)` or `category` (returning `ERR`
 for unhandled requests), `RecordingBrokerHandler` captures every request/response
-as `RecordedEvent` JSON (`write_json` / `load_recording`), and `ReplayBrokerHandler`
-replays recorded events per `(category, key)`. `run_brokered_process` runs a child
-binary with a stderr reader thread and `kill_tree` timeout guard, forwarding
-non-broker stdout lines verbatim; `native_toolchain.run_binary(..., broker_handler=)`
-delegates to it when a handler is supplied.
-
-The child cannot fill this process's memory or disk: stdout and stderr are kept
-up to the same caps as an unbrokered run (`_proc`'s capped readers; what was cut
-is named in a note), a line is read in bounded pieces, and `file_cap` /
-`file_cap_note` put the trace disk limit on a brokered run too
-(`_watch_file_cap`). A handler that raises kills and reaps the child before the
-error leaves. `docker_toolchain.run_binary(..., broker_handler=)` runs
-`docker exec -i` through the same function, so `USE REAL SQL` answers under
-Docker as well (not exercised without Docker).
+as `RecordedEvent` JSON (`write_json` / `load_recording`) with strictly monotonic
+`seq` and optional `pass_id`, and `ReplayBrokerHandler` replays recorded events
+per `(category, key)` using `collections.deque.popleft()` (O(1)).
+`run_brokered_process` registers the child in `_proc._ACTIVE` (using shared
+`_proc._session_kwargs()` for Windows `CREATE_NEW_PROCESS_GROUP` vs POSIX
+`start_new_session=True`), handles broker request lines > 64 KiB up to
+`MAX_REQUEST_BYTES` (4 MiB) without truncation or stdout tail leak (draining
+non-request lines > 64 KiB in bounded 64 KiB chunks), drains `proc.stdout` on
+`BrokenPipeError`/`OSError` before `proc.wait()` to avoid deadlocks, and keeps
+stdout/stderr within `_proc`'s caps plus `file_cap` (`_watch_file_cap`). A
+handler that raises kills and reaps the child before the error leaves. Both
+`native_toolchain.run_binary(..., broker_handler=)` (via `_finalize_brokered`)
+and `docker_toolchain.run_binary(..., broker_handler=)` (via `_finalize_execution`)
+apply the same post-processing as non-brokered runs: `_LIBXML_VERSION_WARNING_RE`
+stripping, exit-124 timeout hints, and `_shell_exit()` normalization on native.
 
 
 ## USE REAL SQL: VARCHAR and empty INSERT (2026-12-07)
@@ -960,45 +1001,71 @@ print) with `*> NOT RECORDABLE NAME -- reason` and no longer asks for
 another recording run for it; a value with control bytes (LOW-VALUES in a
 field not yet filled) leaves the stub to be recorded by a later run.
 
-# Compiled-binary cache (2026-12-03)
+# Compiled-binary cache (2026-12-03, v2 2026-12-14)
 
-`runtime/binary_cache.py` caches host-native compiled binaries under
+`src/lucille/mock/runtime/binary_cache.py` (`CACHE_SCHEMA_VERSION = "2"`)
+caches compiled host-native and Docker-container binaries under
 `_state.binaries_cache_dir()` (`<state>/cache/binaries`, override via
 `LUCILLE_MOCK_BINARY_CACHE_DIR`, disable via `LUCILLE_MOCK_NO_CACHE=1`).
-`native_toolchain.compile_source` hashes `(schema version, platform, cobc version,
-compile flags, primary source bytes, extra source names + bytes)` via
-`compute_cache_key`, returns `CompileResult(..., cached=True)` on `lookup_binary`
-hit, and atomically populates the slot with LRU eviction (`DEFAULT_MAX_ENTRIES = 64`)
-on miss. Caching is skipped automatically for `coverage=True` (gcov `.gcno` sidecars)
-and `debug=True` (DWARF sandbox paths). `lu mock clean --cache` (or `--all`) clears
-cached slots via `clear_binary_cache`.
+`native_toolchain.compile_source` (with `target="native"`, `env=_env(home)`,
+and `_VERSION_CACHE`-cached `cobc_version()`) and
+`docker_toolchain.compile_source` (with `compiler_version=IMAGE`,
+`target=f"docker:{IMAGE}"`, `env={}`, resolving `_docker_program()` first)
+hash `(schema version, sys.platform, platform.machine(), target, compiler
+version, COB_CC/COB_CFLAGS/COB_LDFLAGS/COB_LIBS, compile flags, primary source
+bytes, extra source names + bytes)` via `compute_cache_key`, return
+`CompileResult(..., cached=True)` on `lookup_binary` hit, and atomically
+populate the slot (rejecting 0-byte binaries) with cross-thread and
+cross-process locked LRU eviction (`_eviction_lock`, `DEFAULT_MAX_ENTRIES = 64`,
+never evicting `keep_key`) on miss. Caching is skipped automatically for
+`coverage=True` (gcov `.gcno` sidecars) and `debug=True` (DWARF sandbox paths).
+`lu mock clean --cache` (or `--all`) clears cached slots via
+`clear_binary_cache`.
 
 A cached binary is run as it is found, so the cache is used only when it is
 this user's alone (`cache_is_private`: the root, the slot and the binary owned
 by the user and writable by no group or other; directories are made `0o700`).
-A source that still has a live `COPY` is compiled every time (`reads_copybooks`,
-checked in `native_toolchain._cache_key_for`): the key covers source bytes, not
-a copybook `cobc` reads beside them. `lookup_binary` treats a binary removed
-between its checks as a miss. `clear_binary_cache` returns `(removed, failed)`,
-and `lu mock clean --cache` names the slots it could not remove and exits with
-findings.
+A source that still has a live `COPY` (including mid-line and quoted `COPY
+"BOOK"`, while ignoring fixed col-7 `*`/`/` comments, inline `*>` comments,
+string literals, and hyphenated identifiers like `WS-COPY`) is compiled every
+time (`reads_copybooks`, checked in both toolchains' `_cache_key_for`): the
+key covers source bytes, not a copybook `cobc` reads beside them.
+`lookup_binary` treats a binary removed between its checks as a miss.
+`clear_binary_cache` returns `(removed, failed)`, and `lu mock clean --cache`
+names the slots it could not remove and exits with findings.
 
 # Stateful boundary emulators (2026-12-03)
 
-* **SQLite DB2 (`runtime/db2_sqlite.py`)**: `Db2SqliteEngine` loads DB2 DDL via
-  `lucille.defs.api.parse_ddl` into an isolated stdlib `sqlite3` database
+* **SQLite DB2 (`runtime/db2_sqlite.py`)**: `Db2SqliteEngine` (also a context
+  manager via `__enter__`/`__exit__` with idempotent `close()`) loads DB2 DDL
+  via `lucille.defs.api.parse_ddl` into an isolated stdlib `sqlite3` database
   (`PRAGMA foreign_keys = ON`), registers DB2 scalar/clock UDFs (`VALUE`,
   `DIGITS`, `STRIP`, `LOCATE`, `UCASE`, `LCASE`, `LEFT`, `RIGHT`, `CHAR`,
   `CURRENT DATE/TIME/TIMESTAMP` honoring `LUCILLE_MOCK_CURRENT_DATE`), seeds
-  rows from dicts/CSV/JSON, and translates the DB2 SQL core with authentic
-  `SQLCODE` (`0`, `100`, `-803`, `-811`, `-530`, `-532`, `-407`, `-501`, `-502`,
-  `-504`), `SQLERRD(3)`, null indicators, and `WITH HOLD` cursor / `COMMIT` /
-  `ROLLBACK` semantics. `validate_db2_sql` fails closed on untranslatable DB2
-  constructs. `Db2SqliteBrokerHandler` connects it to `runtime/broker.py`.
-  Details that hold since the fourth review of PR 86:
-  - Text inside a string literal is never rewritten: comments are stripped,
-    whitespace collapsed and DB2 idioms translated on a copy with literals
-    masked (`_MASK_RE`), and the statement shape is matched on that copy.
+  rows from dicts/CSV/JSON (`seed_rows` commits immediately even when called
+  inside an open transaction, rolling back only a failing batch via a savepoint
+  without closing open cursors), and translates the DB2 SQL core—including
+  `WITH` and `WITH RECURSIVE` CTEs (`SELECT`, `SELECT ... INTO`, `INSERT`,
+  `UPDATE`, `DELETE`, and cursor `DECLARE ... FOR WITH ... SELECT`, with `SELECT
+  changes()` fallback for CTE DML `SQLERRD(3)` / `SQLCODE 100`)—with authentic
+  `SQLCODE` (`0`, `100`, `-181`, `-182`, `-204`, `-206`, `-302`, `-304`, `-305`,
+  `-404`, `-406`, `-407`, `-501`, `-502`, `-504`, `-530`, `-532`, `-802`,
+  `-803`, `-811`, `-901`), `SQLERRD(3)`, null indicators, and `WITH HOLD`
+  cursor / `COMMIT` / `ROLLBACK` semantics (parameterised cursors re-translate
+  against live `OPEN` host variables via `_resolve_cursor_sql`). `validate_db2_sql`
+  fails closed on untranslatable DB2 constructs (including malformed CTEs or
+  disallowed CTE main verbs); `DECLARE ... CURSOR FOR ...` strips trailing
+  cursor clauses (`WITH UR`/`CS`/`RS`/`RR`, `FOR READ ONLY`, `FOR UPDATE [OF ...]`)
+  outside quoted identifiers before unwrapping balanced outer parentheses (both
+  during validation and translation) and accepts only `SELECT`, `VALUES`, or
+  `WITH ... SELECT`/`VALUES` (rejecting direct or parenthesized DML/DDL).
+  `Db2SqliteBrokerHandler` connects it to `runtime/broker.py`.
+  Details that hold since the fourth review of PR 86 (and 2026-12-14 M2a):
+  - Text inside string literals (`_MASK_RE`) and double-quoted identifiers
+    (`_QIDENT_MASK_RE`) is protected during clause stripping, special-register
+    rewriting, syntax rewriting, schema mapping, and host-variable substitution
+    so quoted columns such as `"WITH UR"`, `"FOR READ ONLY"`, `"CURRENT DATE"`,
+    or `"FOR UPDATE"` are never corrupted.
   - `DECIMAL(p,0)` up to 18 digits is INTEGER and `DECIMAL(p,s)` up to 15
     digits REAL; a wider one raises `UnsupportedDdl`
     (`REAL_SQL_DDL_UNSUPPORTED`) and is never rounded silently. Date, time and
@@ -1006,46 +1073,68 @@ findings.
   - SQLite computes in binary floating point and Db2 does not, so arithmetic
     is taken out of SQLite's hands (`runtime/db2_exact.py`, issue 102). The
     stored numbers are sound (a binary64 number gives back any decimal of 15
-    significant digits, all a fixed-point column here holds); only the
-    arithmetic was not. `rewrite_arithmetic` runs last in
-    `_rewrite_db2_idioms`, on the copy with literals masked and host variables
-    already `?`, and turns each `+`, `-`, `*`, `/` between two values into
-    `__LU_ADD` / `__LU_SUB` / `__LU_MUL` / `__LU_DIV` by SQL's precedence
-    (`A - B * C` is `__LU_SUB(A, __LU_MUL(B, C))`; operands keep their order,
-    so the `?` do too). Those functions read each operand as the decimal it
-    stands for, compute with `decimal`, and hand back the nearest binary64
-    number: 9438.38 - 7588.91 is 1849.47 and `WHERE BAL - :AMT = 0` finds a
-    paid-off balance. Two integers give an integer (division cut toward
-    zero), a null operand or a division by zero gives null, a text operand
-    counts by its numeric prefix. `SUM` and `AVG` are replaced by exact
+    significant digits, all a fixed-point column here holds, and `DECIMAL(p,0)`
+    keeps 16–18 digit values exact as SQLite `INTEGER`); only the arithmetic
+    was not. `rewrite_arithmetic` runs in `_rewrite_db2_idioms`, on the copy
+    with literals masked and host variables already `?`, and turns each `+`,
+    `-`, `*`, `/` between two values into `__LU_ADD` / `__LU_SUB` / `__LU_MUL`
+    / `__LU_DIV` / `__LU_DDIV` by SQL's precedence (`A - B * C` is
+    `__LU_SUB(A, __LU_MUL(B, C))`; operands keep their order, so the `?` do
+    too). Bottom-up recursive query-block rewriting (`_rewrite_query_block`)
+    propagates decimal and datetime column metadata per query block—across
+    depth-0 `FROM`/`JOIN` (including parenthesized `JOIN` groups and
+    double-parenthesized aliased derived tables)/`UPDATE` tables (exposing only
+    the alias when a table is aliased so outer correlation aliases are not
+    shadowed), derived tables, `WITH` CTEs at any depth—including `VALUES (...)`
+    CTE blocks and recursive anchors, positional preservation of unnamed
+    projections and self-join `SELECT *` expansion, depth-0
+    `UNION`/`EXCEPT`/`INTERSECT` positional widening, and explicit column lists
+    over `SELECT *`—and multi-level correlated/scalar subqueries with
+    quote-aware `?` parameter-offset accounting across masked child subqueries—
+    alongside `DECIMAL`/`DEC`/`CAST(... AS DEC[IMAL]|NUM[ERIC])` and
+    `CAST(... AS DATE|TIME|TIMESTAMP)` calls, decimal literals, and
+    decimal-preserving functions/CASE branches so division with any decimal
+    operand emits `__LU_DDIV` (exact decimal division even on `DECIMAL(p,0)`
+    SQLite integers, preserving exact 16–18 digit integral quotients) while true
+    binary integers (`SMALLINT`/`INTEGER`/`BIGINT` and integer literals) keep
+    `__LU_DIV` integer truncation toward zero. Those functions read each
+    operand as the decimal it stands for, compute with `decimal`, and hand back
+    the nearest binary64 number: 9438.38 - 7588.91 is 1849.47 and `WHERE BAL -
+    :AMT = 0` finds a paid-off balance. A null operand gives null; division by
+    zero sets thread-local divide-error state (`clear_divide_error` /
+    `take_divide_error`) and maps to `SQLCODE -802` (`SQLSTATE 22012`); a text
+    operand counts by its numeric prefix. `SUM` and `AVG` are replaced by exact
     aggregates. The rewriter knows values (names, numbers, `?`, calls,
-    parentheses, `CASE ... END`, `||`) and passes every other token through
-    as written; `_KEYWORDS` lists the words that are not a value, so
-    `SELECT *`, `COUNT(*)`, `T.*` and `THEN -1` are left alone. A statement
-    it cannot tokenize, whose parentheses do not pair, or that nests too
-    deep to follow is left to SQLite's floating point as before. A sign
-    binds tighter than `||`, and a `||` with no value on its right is not
-    read at all, so nothing around it is regrouped. A whole number in text
-    past the 64-bit range is read as a decimal, not an integer, and text
-    past binary64's range (`1e999999999`, or an exponent `decimal` itself
-    refuses) as infinity or an exact decimal zero; in
-    `SUM` and `AVG` an infinity stands whatever the finite total. What remains inexact: a result of more than 15
-    significant digits (a long product) is rounded to the nearest binary64
-    number before a column cuts it, and a quotient is cut at 31 digits.
-  - Every value written to a fixed-point column is brought to its scale by a
-    trigger (`_decimal_triggers`, `__LU_TO_SCALE`): decimals past the scale
+    parentheses, `CASE ... END`, `||`) and passes every other token through as
+    written; `_KEYWORDS` lists the words that are not a value, so `SELECT *`,
+    `COUNT(*)`, `T.*` and `THEN -1` are left alone. A statement it cannot
+    tokenize, whose parentheses do not pair, or that nests too deep to follow
+    is left to SQLite's floating point as before. A sign binds tighter than
+    `||`, and a `||` with no value on its right is not read at all, so nothing
+    around it is regrouped. A whole number in text past the 64-bit range is
+    read as a decimal, not an integer, and text past binary64's range
+    (`1e999999999`, or an exponent `decimal` itself refuses) as infinity or an
+    exact decimal zero; in `SUM` and `AVG` an infinity stands whatever the
+    finite total. What remains inexact: a result of more than 15 significant
+    digits (a long product) is rounded to the nearest binary64 number before a
+    column cuts it, and a quotient is cut at 31 digits.
+  - Every value written to a `CHAR`/`VARCHAR` or fixed-point column is
+    normalized by at most two consolidated triggers per table (`_table_triggers`
+    + `_column_norm_rule`: one `AFTER INSERT` and one `AFTER UPDATE OF ...`, or
+    zero triggers when the table has no such columns), normalizing all managed
+    columns in a single `UPDATE` (`__LU_TO_SCALE` for `DECIMAL`, blank-padding
+    for `CHAR`, trailing-blank trimming for `VARCHAR`). Decimals past the scale
     are cut as Db2 does (`BAL * 1.1` has three), after rounding where noise
     would start for a column of that precision, which still matters for what
-    SQLite computes itself (a column of 14 or 15 digits has no spare digit,
-    so the value's own size decides: 1000000000000.059 is cut to
-    1000000000000.05, and the literal 1000000000000.0599, the same stored
-    number as 1000000000000.06, is kept as 1000000000000.06). The trigger
-    names its row by the first of `rowid` / `_rowid_` / `oid` no column
-    hides, and a CHECK refuses more whole digits than the column has
-    (SQLCODE `-406`, SQLSTATE `22003`). A value read into a host variable
-    loses floating-point noise and is never in exponent form (`_format_cell`;
-    a whole number is read back with the digits it was written with, so 1e23
-    is 1 and 23 zeros).
+    SQLite computes itself (a column of 14 or 15 digits has no spare digit, so
+    the value's own size decides: 1000000000000.059 is cut to 1000000000000.05,
+    and the literal 1000000000000.0599, the same stored number as
+    1000000000000.06, is kept as 1000000000000.06). The triggers name their row
+    by the first of `rowid` / `_rowid_` / `oid` no column hides, and a CHECK
+    refuses more whole digits than the column has (SQLCODE `-406`, SQLSTATE
+    `22003`). A value read into a host variable loses floating-point noise and
+    is never in exponent form (`_format_cell`; a whole number is read back with
+    the digits it was written with, so 1e23 is 1 and 23 zeros).
   - A quoted DDL default is emitted as a quoted, escaped literal
     (`DdlColumn.default_is_string`): `'007'` is not 7 and `' '` loads.
   - Two schemas with one table name get distinct SQLite names, and an
@@ -1096,17 +1185,24 @@ so a new record reusing its key is never taken by a keyless DELETE. `stage_recor
   non-unique alternate key, records written later come after the staged ones
   with the same key value.
 
-# Shop compiler dialect parity (`runtime/dialect.py`) (2026-12-03)
+# Shop compiler dialect parity (`src/lucille/mock/runtime/dialect.py`) (2026-12-03, updated 2026-12-14)
 
 `DialectConfig` validates `[mock.dialect]` (`trunc`, `collating`, `signs`,
-`codepage`, `arith`), emits matching GnuCOBOL flags (`-fbinary-truncate` /
-`-fno-binary-truncate`, `-fdefault-colseq=EBCDIC` with
-`-febcdic-table=default` (the collating sequence and the table it is built
-from; the table alone leaves comparisons in ASCII order), `-fsign=EBCDIC`,
-`-farithmetic-osvs` / `-fno-arithmetic-osvs`) wired into
-`native_toolchain.py` (`_compile_flags` / `compile_source`, folded into the
-binary cache key), and reports which `dialect_risk` codes are genuinely
-neutralized while keeping `UNNEUTRALIZABLE_RISK_CODES` active.
+`codepage`, `arith`), validating and normalizing `codepage` through
+`src/lucille/mock/runtime/_ebcdic.py` (`validate_codepage`, cached
+`ebcdic_table`, `ebcdic_order`, `gnucobol_ebcdic_table`). It emits matching
+GnuCOBOL flags (`-fbinary-truncate` / `-fno-binary-truncate`,
+`-fdefault-colseq=EBCDIC` with `-febcdic-table=<table_name>` mapping `cp037`
+-> `default`, `cp500` -> `ebcdic500_latin1`, and other validated EBCDIC
+codepages safely to `default`, plus `-fsign=EBCDIC`) wired into both
+`native_toolchain.py` and `docker_toolchain.py` (`_compile_flags` /
+`compile_source`, folded into the binary cache key). `arith = "COMPAT"` no
+longer emits `-farithmetic-osvs` — IBM `ARITH(COMPAT)` selects 18-digit decimal
+precision rather than OS/VS arithmetic, and both toolchains unconditionally
+keep `-fno-arithmetic-osvs` so GnuCOBOL 3.2's broken `COMPUTE X = P * (1 - D)`
+-> 0 bug stays off while `INTERMEDIATE_PRECISION` remains in
+`UNNEUTRALIZABLE_RISK_CODES`. `DialectConfig.ebcdic_table()` and
+`DialectConfig.ebcdic_order()` expose the configured codepage's collation table.
 
 ## Language Environment services (`runtime/le/`, 2026-12-06)
 
@@ -1356,14 +1452,31 @@ modified fields.
 ## DB2 emulator: durations, overflow, functions
 
 `db2_functions.py` rewrites labeled durations (`CURRENT DATE - 30 DAYS`,
-`+ 1 MONTH`) into `__LU_ADD_DURATION`, `CONCAT` into `||`, drops
-`FOR UPDATE [OF ...]`, and registers YEAR, MONTH, DAY, DAYS, DATE,
-TIMESTAMP, CHAR(date, ISO), DECIMAL(x, p, s) and DIGITS padded to the host
-variable's precision. `db2_sqlite.py` reads the `__SHAPES` field: a value
-too big for its host variable gives SQLCODE -304, a truncated string sets
-its indicator and SQLWARN1/SQLWARN0. `SYSIBM.SYSDUMMY1` holds one row, and
-`SET :hv = expr` is supported. VARCHAR keeps no trailing blanks on purpose
-(blank-padded compares depend on it).
+`+ 1 MONTH`, nested parenthesized counts like `D + (1 + (2 * 3)) DAYS`, and
+column-name counts like `DT + N DAYS` when the left operand is a datetime
+expression) into `__LU_ADD_DURATION`—scanning quoted identifiers cleanly
+(including spaces, `)`, `-`, and qualified names) and skipping bare column
+aliases in top-level `SELECT` projection lists (such as `SELECT AMT - 1 DAY
+FROM T` or `SELECT A + B DAY FROM T`) when the left operand is not a datetime
+expression, DDL `DATE`/`TIME`/`TIMESTAMP` column, or datetime host variable—
+rewrites `CONCAT` into `||`, `CAST(x AS DECIMAL|NUMERIC)` into `DECIMAL(x, p, s)`
+and `CAST(x AS DATE|TIME|TIMESTAMP)` into `DATE(x)`/`TIME(x)`/`TIMESTAMP(x)`,
+drops `FOR UPDATE [OF col, ...]` using a bounded multi-part column-list regex
+(`_FOR_UPDATE_RE`, running before `_FETCH_FIRST_RE` so `FOR UPDATE [OF ...]
+FETCH FIRST N ROWS ONLY` preserves `LIMIT N`), and registers YEAR, MONTH, DAY,
+DAYS, DATE, TIMESTAMP, CHAR(date, ISO), DECIMAL(x, p, s), HEX/TRANSLATE
+(sharing `runtime/_ebcdic.py`'s `EBCDIC_TABLE` alongside
+`db2_sqlite._ebcdic_collation`), and DIGITS padded to
+the host variable's precision. `add_duration` validates units against the operand type (`YEAR`/`MONTH`/`DAY`
+for `date`, `HOUR`/`MINUTE`/`SECOND` for `time`, all 7 units for `timestamp`)
+and rejects unknown units, invalid unit/type pairs, invalid calendar
+dates/times, non-finite/out-of-range
+amounts, or calendar overflow with `ValueError` mapped via thread-local
+duration-error state to `SQLCODE -182` (`SQLSTATE 42816`). `db2_sqlite.py`
+reads the `__SHAPES` field: a value too big for its host variable gives SQLCODE
+-304, a truncated string sets its indicator and SQLWARN1/SQLWARN0.
+`SYSIBM.SYSDUMMY1` holds one row, and `SET :hv = expr` is supported. VARCHAR
+keeps no trailing blanks on purpose (blank-padded compares depend on it).
 
 ## CICS: PGMIDERR, LENGERR, skip-sequential, DELETE GENERIC
 
@@ -1374,8 +1487,11 @@ A READNEXT after the program changed RIDFLD repositions to the record at or
 after it (ENDFILE when none); `cics_session._browse_read` does this.
 `DELETE ... GENERIC KEYLENGTH(n)` deletes every record with the key prefix
 and returns NUMREC.
-DECIMAL(x, p, s) with more whole digits than `p - s` answers -406 (the
-function sets `db2_functions._RANGE_ERROR`, which the error mapping reads).
+DECIMAL(x, p, s) with more whole digits than `p - s` answers -406, division by
+zero answers -802, and invalid duration arithmetic answers -182: all three UDF
+error flags live in per-thread `threading.local()` state in `db2_functions.py`
+and `db2_exact.py` and are cleared before every `Db2SqliteEngine` statement
+execution via `_exec()` / `_clear_udf_errors()`.
 A non-finite value (`1e999`) fits no numeric host variable (-304). DIGITS of
 `:host` takes the host variable's picture, of `TABLE.COL` that column's,
 of a bare column name only when every table declares it alike. A duration
@@ -1392,23 +1508,33 @@ Host-variable shapes are looked up qualified first (`db2_sqlite._host_shape`: `A
 - IMS: an output MFLD with a system literal (DATE2, TIME...) or a literal reads nothing of the program's message; an input `FILL=NULL` field is compressed out.
 - CICS (`cics_session`, `cics_wire`): IGNORE CONDITION codes reach the wire per command (`IGNORED`); HANDLE AID is emulated (`AIDS`, `UT-CICS-AIDGO`); an unknown map is INVREQ plus a problem; CLEAR/PA keys give MAPFAIL; DATAONLY over another map keeps that map's constants and name; a WRITE/REWRITE past the record length is LENGERR; a second STARTBR, or READNEXT/READPREV with no STARTBR, is INVREQ (`_browse_command`; browses end at each task); INVOKINGPROG is set on XCTL; GET CONTAINER INTO shorter than the data is LENGERR.
 
-2026-12-09 (bug hunt 1209): `docker_toolchain.compile_source` takes `dialect=` like the native compile and adds the same `DialectConfig.cobc_flags()` (an `arith = "COMPAT"` drops the default `-fno-arithmetic-osvs`). Before, the container compile ignored `[mock.dialect]`, so EBCDIC collating held only on a native GnuCOBOL.
+2026-12-09 (bug hunt 1209; updated 2026-12-14): `docker_toolchain.compile_source` takes `dialect=` like the native compile and adds the same `DialectConfig.cobc_flags()` (keeping `-fno-arithmetic-osvs` unconditionally even when `arith = "COMPAT"`). Before, the container compile ignored `[mock.dialect]`, so EBCDIC collating held only on a native GnuCOBOL.
 
 CodeRabbit on PR 140 (2026-12-09): `expand_host_structures` writes nested groups out to their elementary items and finds the INTO list with literals masked. A RECEIVE's AIDS list marks a cancelled key `-PF10`: no label and no ANYKEY fallback. HANDLE AID on the wire adds labelled keys and removes bare (cancelled) ones. SEND MAP paints the whole field length (DATAONLY over another map leaves blanks after shorter text).
 
 CodeRabbit on PR 140, second review (2026-12-09): `expand_host_structures` treats a member as VARCHAR when its bare or group-qualified name is a declared VARCHAR (nested groups).
 
-## Db2 text semantics in USE REAL SQL (2026-12-09)
+## Db2 text semantics in USE REAL SQL (2026-12-09; updated 2026-12-14)
 
 `Db2SqliteEngine` registers `like` (2 and 3 arguments, `_db2_like`): Db2
 matches case as written, SQLite's own LIKE ignores ASCII case. The EBCDIC
-collation (`_ebcdic_collation`) compares blank-padded (trailing blanks
-dropped), as Db2 compares CHAR. `_rewrite_db2_idioms` adds `COLLATE EBCDIC`
-after a literal or host variable compared with anything (`_ebcdic_compares`,
-BETWEEN too; an UPDATE's SET is left alone) and to every ORDER BY term
-(`_ebcdic_order_by`), so an expression (`SUBSTR`, `UPPER`) keeps EBCDIC
-order. `expand_host_structures` also writes out a host structure in an
-INSERT's VALUES list.
+collation (`_ebcdic_collation`, backed by `runtime/_ebcdic.EBCDIC_TABLE`)
+compares blank-padded (trailing blanks dropped), as Db2 compares CHAR.
+`_rewrite_db2_idioms` adds `COLLATE EBCDIC` via `_ebcdic_compares` for
+right-hand and left-hand literals or host variables, on the LHS of every
+`[NOT] BETWEEN <lo> AND <hi>` predicate (`_ebcdic_between_bounds`, covering
+literal, host-variable, `CASE ... END`, parenthesized, and scalar-subquery
+bounds while skipping row-value tuples and leaving numeric comparisons
+unaffected), for `[NOT] IN (...)` value lists (attached to the LHS expression,
+skipping subqueries, numeric-only lists, and row-value tuples with quote-aware
+scanning), across `WITH` CTE prefixes, and for `UPDATE` statements using a
+depth-0 `WHERE` split so top-level `SET` assignments stay untouched while
+nested `SET` subqueries and `CASE ... END` expressions still compare in EBCDIC;
+`_ebcdic_order_by` skips quoted identifiers/literals and adds `COLLATE EBCDIC`
+to every ORDER BY term so expressions (`SUBSTR`, `UPPER`) and quoted columns
+containing `,`, `)`, or clause keywords keep EBCDIC order.
+`expand_host_structures` also writes out a host structure in an INSERT's VALUES
+list.
 
 ## lu mock screens: 3270 and CICS details (2026-12-09)
 

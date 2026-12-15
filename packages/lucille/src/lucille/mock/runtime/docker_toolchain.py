@@ -1,11 +1,13 @@
 """Docker-backed GnuCOBOL toolchain.
 
-lu mock is Docker-only by design (decision 2026-07-04): compilation and
-execution both happen inside a persistent `lucille-cobc-<tag>` container so
-that a correctly configured cobc is guaranteed (no COB_CONFIG_DIR issues)
-and compiled binaries never execute on the host (no Windows Smart App
-Control / WDAC interference). If the daemon is unreachable we fail loudly;
-there is no local-cobc fallback.
+Hardened container backend selected by ``runtime/toolchain.py`` when
+``LUCILLE_MOCK_TOOLCHAIN=docker`` (or automatically when no host GnuCOBOL 3.2+
+is available and Docker is reachable; host-native execution in
+``runtime/native_toolchain.py`` is the default). Compilation and execution
+happen inside a persistent ``lucille-cobc-<tag>`` container so that a
+correctly configured ``cobc`` is guaranteed (no ``COB_CONFIG_DIR`` issues)
+and compiled binaries never execute on the host (no Windows Smart App Control
+/ WDAC interference). Within this backend, an unreachable daemon fails loudly.
 """
 
 from __future__ import annotations
@@ -67,7 +69,7 @@ _DOCKER_CONTEXT = Path(__file__).resolve().parent / "docker"
 # Windows, so a fixed non-root uid would break cobc's write of the compiled
 # binary into /work. Root is *neutralized* by the controls above (network,
 # pids, memory, capabilities, privilege escalation) rather than dropped. See
-# `.okf/runtime.md` (Threat model) for the full rationale and residual risk.
+# `.okf/mock/runtime.md` (Threat model) for the full rationale and residual risk.
 #
 # Why DAC_OVERRIDE is added back: sandboxes are created host-side by
 # `tempfile.mkdtemp` (mode 0700, owned by the host uid) and bind-mounted in.
@@ -210,6 +212,8 @@ def _docker(*args: str, timeout: int = 600) -> subprocess.CompletedProcess[Any]:
             [_docker_program(), *args],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )
@@ -491,6 +495,85 @@ def cobc_version(timeout: int = 30) -> str:
     return result.stdout.splitlines()[0] if result.stdout else "unknown"
 
 
+def _compile_flags(
+    source_path: Path,
+    extra_sources: Sequence[Path],
+    *,
+    coverage: bool,
+    trace: bool,
+    debug: bool,
+    mainframe_signs: bool,
+    dialect: Any | None = None,
+) -> list[str]:
+    flags: list[str] = [
+        "-free",
+        # GnuCOBOL's default dialect doesn't implement the IBM
+        # compiler-directing statements (EJECT, SKIP1/SKIP2/SKIP3) that
+        # real z/OS mainframe sources use between paragraphs/sections --
+        # `-std=mvs` is what makes those compile instead of erroring out.
+        "-std=mvs",
+        # ...but -std=mvs also turns on `arithmetic-osvs`, GnuCOBOL's OS/VS
+        # intermediate-result emulation, and GnuCOBOL 3.2's implementation
+        # of it is wrong: `COMPUTE X = P * (1 - D)` gives 0 whenever D is
+        # zero (also `P * (1 + D)`, `(1 - D) * P`, `P * (ONE - D)`). A
+        # differential run of 2,283 random +, - and * expressions got 393
+        # wrong with it on and none with it off. Enterprise COBOL does not
+        # use the OS/VS rules anyway, and divisions come out the same both
+        # ways, so the setting buys nothing and costs false failures.
+        "-fno-arithmetic-osvs",
+        *not_reserved_flags(_prepared(source_path, extra_sources)),
+    ]
+    if coverage:
+        flags.append("--coverage")
+    if trace:
+        # -ftraceall only *generates* the trace hooks. It emits nothing on
+        # its own -- COB_SET_TRACE at run time is what actually turns
+        # tracing on (see run_binary's trace_path).
+        flags.append("-ftraceall")
+    if debug:
+        flags.append("-g")
+    if mainframe_signs:
+        flags.append(MAINFRAME_SIGN_FLAG)
+    if dialect is not None:
+        # [mock.dialect] (collating sequence, TRUNC, signs), the same
+        # flags the native compile adds.
+        for flag in dialect.cobc_flags():
+            if flag not in flags:
+                flags.append(flag)
+    return flags
+
+
+def _cache_key_for(
+    source_path: Path,
+    extra_sources: Sequence[Path],
+    cmd_flags: Sequence[str],
+    *,
+    coverage: bool,
+    debug: bool,
+) -> str | None:
+    from lucille.mock.runtime.binary_cache import (
+        cache_enabled,
+        compute_cache_key,
+        reads_copybooks,
+    )
+
+    if coverage or debug or not cache_enabled():
+        return None
+    try:
+        if reads_copybooks([source_path, *extra_sources]):
+            return None
+        return compute_cache_key(
+            source_path,
+            extra_sources,
+            compiler_version=IMAGE,
+            flags=cmd_flags,
+            target=f"docker:{IMAGE}",
+            env={},
+        )
+    except OSError:
+        return None
+
+
 def compile_source(
     source_path: Path,
     coverage: bool = False,
@@ -531,10 +614,42 @@ def compile_source(
     then never finds it there and always reports "no coverage data
     produced", even though the binary ran and exited normally.
     """
+    from lucille.mock.runtime.binary_cache import lookup_binary, store_binary
+
     container_source = to_container_path(source_path, WORK_ROOT)
     binary_path = source_path.with_suffix("")
     container_binary = to_container_path(binary_path, WORK_ROOT)
     container_dir = container_source.rsplit("/", 1)[0]
+    flags = _compile_flags(
+        source_path,
+        extra_sources,
+        coverage=coverage,
+        trace=trace,
+        debug=debug,
+        mainframe_signs=mainframe_signs,
+        dialect=dialect,
+    )
+    try:
+        docker_prog = _docker_program()
+    except DockerNotAvailableError as exc:
+        return CompileResult(
+            success=False,
+            binary_path=None,
+            stdout="",
+            stderr=f"lu mock: could not run docker exec: {exc}\n",
+        )
+    cache_key = _cache_key_for(
+        source_path, extra_sources, flags, coverage=coverage, debug=debug
+    )
+    if cache_key is not None and lookup_binary(cache_key, binary_path):
+        return CompileResult(
+            success=True,
+            returncode=0,
+            binary_path=binary_path,
+            stdout="",
+            stderr="",
+            cached=True,
+        )
     # Wrapped in the same in-container `timeout -k` run_binary uses for
     # the execute phase: without it, the host-side subprocess.run(timeout=)
     # below only kills the LOCAL `docker exec` client on expiry -- a
@@ -543,6 +658,9 @@ def compile_source(
     # every other run sharing it (audit finding F1). 585s leaves a 15s
     # margin under the host-side 600s guard, the same ratio run_binary
     # uses between its container and host timeouts.
+    # `extra_sources` (USE REAL CALL, design/mock/2026-11-01-real-call-integration-
+    # design.md): the instrumented real subprograms, compiled into the same
+    # executable so the program's CALL resolves to them.
     cmd = [
         "exec",
         "-w",
@@ -553,46 +671,7 @@ def compile_source(
         "5",
         "585",
         "cobc",
-        "-free",
-        # GnuCOBOL's default dialect doesn't implement the IBM
-        # compiler-directing statements (EJECT, SKIP1/SKIP2/SKIP3) that
-        # real z/OS mainframe sources use between paragraphs/sections --
-        # `-std=mvs` is what makes those compile instead of erroring out.
-        "-std=mvs",
-        # ...but -std=mvs also turns on `arithmetic-osvs`, GnuCOBOL's OS/VS
-        # intermediate-result emulation, and GnuCOBOL 3.2's implementation
-        # of it is wrong: `COMPUTE X = P * (1 - D)` gives 0 whenever D is
-        # zero (also `P * (1 + D)`, `(1 - D) * P`, `P * (ONE - D)`). A
-        # differential run of 2,283 random +, - and * expressions got 393
-        # wrong with it on and none with it off. Enterprise COBOL does not
-        # use the OS/VS rules anyway, and divisions come out the same both
-        # ways, so the setting buys nothing and costs false failures.
-        "-fno-arithmetic-osvs",
-        *not_reserved_flags(_prepared(source_path, extra_sources)),
-    ]
-    if coverage:
-        cmd.append("--coverage")
-    if trace:
-        # -ftraceall only *generates* the trace hooks. It emits nothing on
-        # its own -- COB_SET_TRACE at run time is what actually turns
-        # tracing on (see run_binary's trace_path).
-        cmd.append("-ftraceall")
-    if debug:
-        cmd.append("-g")
-    if mainframe_signs:
-        cmd.append(MAINFRAME_SIGN_FLAG)
-    if dialect is not None:
-        # [mock.dialect] (collating sequence, TRUNC, signs, ARITH), the same
-        # flags the native compile adds.
-        for flag in dialect.cobc_flags():
-            if flag == "-farithmetic-osvs" and "-fno-arithmetic-osvs" in cmd:
-                cmd.remove("-fno-arithmetic-osvs")
-            if flag not in cmd:
-                cmd.append(flag)
-    # `extra_sources` (USE REAL CALL, design/mock/2026-11-01-real-call-integration-
-    # design.md): the instrumented real subprograms, compiled into the same
-    # executable so the program's CALL resolves to them.
-    cmd += [
+        *flags,
         "-x",
         container_source,
         *(to_container_path(extra, WORK_ROOT) for extra in extra_sources),
@@ -601,9 +680,11 @@ def compile_source(
     ]
     try:
         result = subprocess.run(
-            [_docker_program(), *cmd],
+            [docker_prog, *cmd],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=600,
             check=False,
         )
@@ -617,7 +698,7 @@ def compile_source(
                 f"(the docker daemon may be wedged): {exc}\n"
             ),
         )
-    except (OSError, DockerNotAvailableError) as exc:
+    except OSError as exc:
         return CompileResult(
             success=False,
             binary_path=None,
@@ -625,6 +706,8 @@ def compile_source(
             stderr=f"lu mock: could not run docker exec: {exc}\n",
         )
     success = result.returncode == 0 and binary_path.exists()
+    if success and cache_key is not None:
+        store_binary(cache_key, binary_path)
     return CompileResult(
         success=success,
         returncode=result.returncode,
@@ -694,12 +777,16 @@ def _exec_binary(
 #: binary runs as a job waited for with the shell's stderr sent to
 #: /dev/null, its own on fd 3 -> stderr: dash reports a foreground job a
 #: signal killed ("Segmentation fault", "Killed") on its stderr whatever
-#: the redirection, which a direct `timeout` never printed. Its stdin, as
-#: a job's, is /dev/null, as `docker exec` without -i gave it anyway.
+#: the redirection, which a direct `timeout` never printed. fd 5 saves the
+#: shell's own stdin across the background job so a traced brokered run
+#: (`docker exec -i`) delivers broker responses to `"$@"`, while a non-brokered
+#: run still sees /dev/null; the background FIFO reader and parent shell close
+#: fd 5 (`5<&-`) so the stdin pipe never stays open past the binary's exit.
 _TRACED_RUN = (
-    'src=$1 dst=$2 cap=$3; shift 3; mkfifo "$src"; exec 4<>"$src"; '
-    '{ head -c "$cap" > "$src.head"; cat > /dev/null; } < "$src" 4>&- & '
-    '{ "$@" 2>&3 4>&- & wait $!; rc=$?; } 3>&2 2>/dev/null; exec 4>&-; wait; '
+    'src=$1 dst=$2 cap=$3; shift 3; mkfifo "$src"; exec 4<>"$src"; exec 5<&0; '
+    '{ head -c "$cap" > "$src.head"; cat > /dev/null; } < "$src" 4>&- 5<&- & '
+    '{ "$@" <&5 2>&3 4>&- 5<&- & wait $!; rc=$?; } 3>&2 2>/dev/null; '
+    "exec 4>&- 5<&-; wait; "
     'if [ -s "$src.head" ]; then cat "$src.head" > "$dst"; fi; '
     'rm -f "$src" "$src.head"; exit $rc'
 )
@@ -717,6 +804,23 @@ def _trace_scratch(container_dir: str, trace_path: Path) -> tuple[str, str]:
     sandbox = container_dir.rsplit("/", 1)[-1]
     scratch = f"/tmp/{sandbox}-{trace_path.name}"
     return scratch, to_container_path(trace_path, WORK_ROOT)
+
+
+def _finalize_execution(
+    exit_code: int, stdout: str, stderr: str, timeout_seconds: int
+) -> ExecutionResult:
+    cleaned_stderr = _LIBXML_VERSION_WARNING_RE.sub("", stderr)
+    if exit_code == TIMEOUT_EXIT_CODE:
+        cleaned_stderr += (
+            f"lu mock: binary timed out after {timeout_seconds}s "
+            f"(a mocked CALL may have removed a loop's terminating "
+            f"condition, producing an infinite loop)\n"
+        )
+    return ExecutionResult(
+        exit_code=exit_code,
+        stdout=stdout,
+        stderr=cleaned_stderr,
+    )
 
 
 def run_binary(
@@ -794,7 +898,9 @@ def run_binary(
             )
         except DockerNotAvailableError as exc:
             return ExecutionResult(NOT_FOUND_EXIT_CODE, "", f"{exc}\n")
-        return brokered
+        return _finalize_execution(
+            brokered.exit_code, brokered.stdout, brokered.stderr, timeout_seconds
+        )
     try:
         result = _exec_binary(
             [
@@ -835,17 +941,11 @@ def run_binary(
             stdout="",
             stderr=f"lu mock: could not run docker exec: {exc}\n",
         )
-    stderr = _LIBXML_VERSION_WARNING_RE.sub("", _coerce_output(result.stderr))
-    if result.returncode == TIMEOUT_EXIT_CODE:
-        stderr += (
-            f"lu mock: binary timed out after {timeout_seconds}s "
-            f"(a mocked CALL may have removed a loop's terminating "
-            f"condition, producing an infinite loop)\n"
-        )
-    return ExecutionResult(
-        exit_code=result.returncode,
-        stdout=_coerce_output(result.stdout),
-        stderr=stderr,
+    return _finalize_execution(
+        result.returncode,
+        _coerce_output(result.stdout),
+        _coerce_output(result.stderr),
+        timeout_seconds,
     )
 
 
@@ -897,6 +997,8 @@ def run_gcov(source_path: Path) -> GcovResult:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
             check=False,
         )
@@ -914,7 +1016,9 @@ def run_gcov(source_path: Path) -> GcovResult:
             stderr=f"lu mock: gcov did not produce {gcov_path.name}\n",
         )
     return GcovResult(
-        success=True, gcov_text=gcov_path.read_text(encoding="utf-8"), stderr=""
+        success=True,
+        gcov_text=gcov_path.read_text(encoding="utf-8", errors="replace"),
+        stderr="",
     )
 
 

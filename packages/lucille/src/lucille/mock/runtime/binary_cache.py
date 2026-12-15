@@ -1,4 +1,5 @@
-"""Content-addressed cache for compiled host-native GnuCOBOL test binaries.
+"""Content-addressed cache for compiled host-native and Docker-container
+GnuCOBOL test binaries.
 
 Speeds up repeated `lu mock run`, `lu mock affected`, `lu mock job`, and
 `lu mock app` runs by skipping `cobc` when the instrumented COBOL source,
@@ -13,24 +14,36 @@ sandbox) and `--debug` (DWARF paths point into the sandbox), or whenever
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
+import platform
 import re
 import shutil
 import sys
 import tempfile
-from collections.abc import Sequence
+import threading
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from lucille.mock._state import binaries_cache_dir
 
 logger = logging.getLogger(__name__)
 
-CACHE_SCHEMA_VERSION = "1"
+CACHE_SCHEMA_VERSION = "2"
 NO_CACHE_ENV = "LUCILLE_MOCK_NO_CACHE"
 CACHE_DIR_ENV = "LUCILLE_MOCK_BINARY_CACHE_DIR"
 DEFAULT_MAX_ENTRIES = 64
+
+_COMPILER_ENV_VARS: tuple[str, ...] = (
+    "COB_CC",
+    "COB_CFLAGS",
+    "COB_LDFLAGS",
+    "COB_LIBS",
+)
+_EVICT_LOCK = threading.Lock()
+_EVICT_LOCK_NAME = ".evict.lock"
 
 _EXE = ".exe" if sys.platform == "win32" else ""
 _BIN_NAME = f"prog{_EXE}"
@@ -75,7 +88,58 @@ def cache_is_private(root: Path, key: str | None = None) -> bool:
         return False
 
 
-_LIVE_COPY_RE = re.compile(rb"^[ \t]*COPY[ \t]+\S", re.IGNORECASE | re.MULTILINE)
+_COPY_STMT_RE = re.compile(
+    r"(?<![A-Za-z0-9-])COPY(?:\s+[A-Za-z0-9_]|\s*(?:\"\"|''))",
+    re.IGNORECASE,
+)
+_LINE_SPLIT_RE = re.compile(r"\r\n|\r|\n")
+
+
+def _is_fixed_comment_line(line: str) -> bool:
+    """True for fixed-format column-7 ``*`` or ``/`` comment lines."""
+    if len(line) < 7 or line[6] not in ("*", "/"):
+        return False
+    seq = line[:6]
+    return seq == "      " or seq.isalnum()
+
+
+def _mask_cobol_line(line: str) -> str:
+    """Strip fixed col-7 comments, inline ``*>`` comments, and string literal
+    interiors (preserving empty ``''`` / ``""`` tokens so ``COPY "BOOK"``
+    remains detectable while ``DISPLAY "COPY BOOK"`` does not)."""
+    if _is_fixed_comment_line(line):
+        return ""
+    out: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if quote is not None:
+            if ch == quote:
+                if i + 1 < n and line[i + 1] == quote:
+                    i += 2
+                    continue
+                quote = None
+                out.append(ch)
+            i += 1
+            continue
+        if ch == "*" and i + 1 < n and line[i + 1] == ">":
+            break
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _source_has_copy(path: Path) -> bool:
+    text = path.read_bytes().decode("latin-1")
+    masked = "\n".join(_mask_cobol_line(line) for line in _LINE_SPLIT_RE.split(text))
+    return _COPY_STMT_RE.search(masked) is not None
 
 
 def reads_copybooks(sources: Sequence[Path]) -> bool:
@@ -83,7 +147,7 @@ def reads_copybooks(sources: Sequence[Path]) -> bool:
     cache key covers the bytes of the sources, not of a copybook `cobc`
     reads beside them, so such a source is compiled every time (lu mock
     expands the copybooks it knows before compiling; this is what is left)."""
-    return any(_LIVE_COPY_RE.search(path.read_bytes()) for path in sources)
+    return any(_source_has_copy(path) for path in sources)
 
 
 def compute_cache_key(
@@ -92,14 +156,23 @@ def compute_cache_key(
     *,
     compiler_version: str,
     flags: Sequence[str],
+    target: str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> str:
-    """SHA-256 digest covering source bytes, linked subprogram bytes, compiler
-    version, and compilation flags."""
+    """SHA-256 digest covering source bytes, linked subprogram bytes,
+    target/architecture, compiler version, ``COB_*`` env vars, and flags."""
+    active_env: Mapping[str, str] = os.environ if env is None else env
+    joined_flags = "\0".join(flags)
     h = hashlib.sha256()
     h.update(f"v={CACHE_SCHEMA_VERSION}\0".encode())
     h.update(f"platform={sys.platform}\0".encode())
+    h.update(f"machine={platform.machine()}\0".encode())
+    if target is not None:
+        h.update(f"target={target}\0".encode())
     h.update(f"cobc={compiler_version}\0".encode())
-    h.update(f"flags={' '.join(flags)}\0".encode())
+    for var in _COMPILER_ENV_VARS:
+        h.update(f"env:{var}={active_env.get(var, '')}\0".encode())
+    h.update(f"flags={joined_flags}\0".encode())
     h.update(b"main\0")
     h.update(source_path.read_bytes())
     for extra in sorted(extra_sources, key=lambda p: p.name):
@@ -133,12 +206,60 @@ def lookup_binary(key: str, dest: Path, *, cache_dir: Path | None = None) -> boo
         return False
 
 
-def _evict_oldest(root: Path, max_entries: int) -> None:
-    if max_entries <= 0 or not root.is_dir():
-        return
+def _lock_fd(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+
+def _unlock_fd(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def _eviction_lock(root: Path) -> Iterator[None]:
+    """Serialize cache eviction across threads and processes."""
+    with _EVICT_LOCK:
+        lock_path = root / _EVICT_LOCK_NAME
+        fd: int | None = None
+        locked = False
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+            if sys.platform == "win32" and os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            _lock_fd(fd)
+            locked = True
+        except OSError:
+            logger.debug("binary cache eviction lock unavailable", exc_info=True)
+        try:
+            yield
+        finally:
+            if fd is not None:
+                if locked:
+                    with contextlib.suppress(OSError):
+                        _unlock_fd(fd)
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+
+
+def _collect_cache_entries(root: Path) -> list[tuple[float, Path]]:
     entries: list[tuple[float, Path]] = []
     for child in root.iterdir():
-        if not child.is_dir():
+        if not child.is_dir() or child.name.startswith("."):
             continue
         binary = child / _BIN_NAME
         try:
@@ -148,11 +269,31 @@ def _evict_oldest(root: Path, max_entries: int) -> None:
         except OSError:
             continue
         entries.append((mtime, child))
-    if len(entries) <= max_entries:
+    return entries
+
+
+def _evict_oldest(
+    root: Path,
+    max_entries: int,
+    *,
+    keep_key: str | None = None,
+) -> None:
+    if max_entries <= 0 or not root.is_dir():
         return
-    entries.sort(key=lambda pair: pair[0])
-    for _, victim in entries[: len(entries) - max_entries]:
-        shutil.rmtree(victim, ignore_errors=True)
+    with _eviction_lock(root):
+        entries = _collect_cache_entries(root)
+        if len(entries) <= max_entries:
+            return
+        entries.sort(key=lambda pair: pair[0])
+        to_remove = len(entries) - max_entries
+        removed = 0
+        for _, victim in entries:
+            if removed >= to_remove:
+                break
+            if keep_key is not None and victim.name == keep_key:
+                continue
+            shutil.rmtree(victim, ignore_errors=True)
+            removed += 1
 
 
 def store_binary(
@@ -164,7 +305,10 @@ def store_binary(
 ) -> Path | None:
     """Atomically store compiled *binary* under *key* and evict oldest entries
     beyond *max_entries*. Never raises on filesystem errors."""
-    if not binary.is_file():
+    try:
+        if not binary.is_file() or binary.stat().st_size == 0:
+            return None
+    except OSError:
         return None
     root = resolve_cache_dir(cache_dir)
     slot = root / key
@@ -184,7 +328,7 @@ def store_binary(
         except OSError:
             tmp_path.unlink(missing_ok=True)
             raise
-        _evict_oldest(root, max_entries)
+        _evict_oldest(root, max_entries, keep_key=key)
     except OSError:
         logger.debug("binary cache store failed for %s", key, exc_info=True)
         return None
@@ -201,7 +345,7 @@ def clear_binary_cache(cache_dir: Path | None = None) -> tuple[int, list[Path]]:
     removed = 0
     failed: list[Path] = []
     for child in sorted(root.iterdir()):
-        if not child.is_dir():
+        if not child.is_dir() or child.name.startswith("."):
             continue
         shutil.rmtree(child, ignore_errors=True)
         if child.exists():
