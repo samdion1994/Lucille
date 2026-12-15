@@ -579,6 +579,33 @@ def test_the_scan_log_does_not_reach_a_host_handler() -> None:
     assert lucille.propagate == propagate
 
 
+def test_a_handler_already_on_lucille_keeps_its_own_detail() -> None:
+    from lucille.scan import timing
+
+    seen: list[str] = []
+
+    class Host(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record.getMessage())
+
+    host = Host()
+    lucille = logging.getLogger("lucille")
+    level = lucille.level
+    lucille.addHandler(host)
+    lucille.setLevel(logging.WARNING)
+    try:
+        remove = timing.configure(logging.DEBUG, prog="lu scan", log_file=io.StringIO())
+        logging.getLogger("lucille.scan.test").debug("member SECRET.cbl")
+        logging.getLogger("lucille.scan.test").warning("kept")
+        remove()
+        logging.getLogger("lucille.scan.test").warning("after")
+    finally:
+        lucille.removeHandler(host)
+        lucille.setLevel(level)
+    assert seen == ["kept", "after"]
+    assert host.filters == []
+
+
 def test_a_broken_stderr_does_not_stop_the_warning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

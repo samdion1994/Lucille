@@ -162,6 +162,25 @@ class _ClearingHandler(logging.StreamHandler):  # type: ignore[type-arg]
         super().emit(record)
 
 
+class _HostGate(logging.Filter):
+    """On a handler that was already on a ``lucille`` logger (a host's, as
+    ``lucille.mcp`` attaches): pass only the records it would have had with
+    the levels as they were before the scan raised them."""
+
+    def __init__(self, levels: dict[str, int]) -> None:
+        super().__init__()
+        self._levels = levels
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        current: logging.Logger | None = logging.getLogger(record.name)
+        while current is not None:
+            level = self._levels.get(current.name, current.level)
+            if level:
+                return record.levelno >= level
+            current = current.parent
+        return True
+
+
 def level_for(verbose: int, debug: bool) -> int | None:
     """The log level for ``-v`` given *verbose* times and ``--debug``: None
     (no logging set up) for neither, INFO for ``-v``, DEBUG for ``-vv`` or
@@ -203,6 +222,11 @@ def configure(
         handlers[1].setLevel(level)
     root = logging.getLogger("lucille")
     before = (root.level, logger.level, root.propagate)
+    # a host's handlers already on these loggers keep the detail they had
+    gate = _HostGate({root.name: root.level, logger.name: logger.level})
+    hosts = [h for log in (root, logger) for h in log.handlers]
+    for host in hosts:
+        host.addFilter(gate)
     for handler in handlers:
         root.addHandler(handler)
     # the records go to these handlers only: a host's own handlers above
@@ -219,6 +243,8 @@ def configure(
         root.setLevel(before[0])
         logger.setLevel(before[1])
         root.propagate = before[2]
+        for host in hosts:
+            host.removeFilter(gate)
         for handler in handlers:
             root.removeHandler(handler)
             handler.close()
