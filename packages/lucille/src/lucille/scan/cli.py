@@ -141,8 +141,7 @@ def _add_logging(parser: argparse.ArgumentParser) -> None:
         metavar="FILE",
         help=(
             "write the -v/--debug log to FILE instead of stderr (warnings "
-            "still go to stderr); alone, it logs as -v. An existing FILE is "
-            "replaced only when it is a .log file"
+            "still go to stderr); alone, it logs as -v. FILE must end in .log"
         ),
     )
 
@@ -255,22 +254,17 @@ def _same_file(a: Path, b: Path) -> bool:
 def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
     """Why *log_file* must not be written (opening it empties it before the
     scan starts); None when it may be. It must not be the database or one
-    of its side files (by name or through a link), and an existing file is
+    of its side files (by name or through a link), its name (as typed and
+    where it leads) must end in ``.log``, and an existing file is
     overwritten only when it is a log: a single link to a file whose own
     name ends in ``.log`` that no symbolic link under *repo* leads to, so
     no source member, ``lucille.toml`` or database reached through a link
     or another name is ever emptied."""
     if any(_same_file(log_file, other) for other in _db_files(db)):
         return "it is the scan database"
-    if not is_postgres_url(db):
-        # the database as named and as the scan opens it (through a link)
-        for base in {Path(db), Path(db).resolve()}:
-            # a scan's temporary files (``<db>.<random>.tmp`` and its
-            # journals), which the next scan removes as left by a killed one
-            # (``lock.py``): any ``<db>.`` name, as typed or where it leads
-            for name in {log_file.name, log_file.resolve().name}:
-                if name.startswith(base.name + "."):
-                    return "its name is kept for the scan's own files"
+    name_problem = _log_name_problem(log_file, db)
+    if name_problem:
+        return name_problem
     if not log_file.exists():
         return None
     try:
@@ -280,12 +274,30 @@ def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
         return f"cannot be checked ({exc})"
     if not target.is_file():
         return "it is not a file"
-    if target.suffix.lower() != ".log":
-        return "it exists and is not a .log file, which it would empty"
     if links > 1:
         return "it is linked under another name too, which it would empty"
     if _linked_from(repo, target):
         return "a symbolic link in the repository leads to it, which it would empty"
+    return None
+
+
+def _log_name_problem(log_file: Path, db: str) -> str | None:
+    """Why the name of *log_file* (as typed and where it leads) is refused:
+    one of the scan's own ``<db>.`` names, or not a ``.log`` name."""
+    if not is_postgres_url(db):
+        # the database as named and as the scan opens it (through a link)
+        for base in {Path(db), Path(db).resolve()}:
+            # a scan's temporary files (``<db>.<random>.tmp`` and its
+            # journals), which the next scan removes as left by a killed one
+            # (``lock.py``): any ``<db>.`` name, as typed or where it leads
+            for name in {log_file.name, log_file.resolve().name}:
+                if name.startswith(base.name + "."):
+                    return "its name is kept for the scan's own files"
+    # a log under any other name could be read back as a source member or
+    # as ``lucille.toml`` / ``pyproject.toml`` by the next scan
+    for name in {log_file.name, log_file.resolve().name}:
+        if not name.lower().endswith(".log"):
+            return "its name must end in .log"
     return None
 
 

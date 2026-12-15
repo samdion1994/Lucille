@@ -247,7 +247,7 @@ def test_an_existing_file_that_is_no_log_is_never_emptied(
     target = repo / name
     target.write_text("keep me\n", encoding="utf-8")
     assert _scan(repo, tmp_path, "--log-file", str(target)) == 2
-    assert "not a .log file" in capsys.readouterr().err
+    assert "must end in .log" in capsys.readouterr().err
     assert target.read_text("utf-8") == "keep me\n"
 
 
@@ -272,7 +272,7 @@ def test_a_log_named_link_to_a_member_is_refused(
     except OSError:
         pytest.skip("no symbolic links here")
     assert _scan(repo, tmp_path, "--log-file", str(soft)) == 2
-    assert "not a .log file" in capsys.readouterr().err
+    assert "must end in .log" in capsys.readouterr().err
     try:
         os.link(member, hard)
     except OSError:
@@ -394,3 +394,17 @@ def test_a_log_a_source_link_leads_to_is_refused(
     assert _scan(repo, tmp_path, "--log-file", str(hidden)) == 2
     assert "symbolic link in the repository" in capsys.readouterr().err
     assert hidden.read_text("utf-8") == "       IDENTIFICATION DIVISION.\n"
+
+
+@pytest.mark.parametrize(
+    "name", ["lucille.toml", "pyproject.toml", "MAIN.cbl", "scan.txt"]
+)
+def test_a_new_log_must_be_named_dot_log(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """A new file under another name could be read back by the next scan as
+    a config or a source member."""
+    target = repo / name
+    assert _scan(repo, tmp_path, "--log-file", str(target)) == 2
+    assert "must end in .log" in capsys.readouterr().err
+    assert not target.exists()
