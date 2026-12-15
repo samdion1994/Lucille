@@ -380,3 +380,17 @@ def test_another_sqlite_database_named_log_is_not_emptied(tmp_path: Path) -> Non
     with cli._open_log(plain, str(tmp_path / "s.db")) as log:
         log.write("new\n")
     assert plain.read_text("utf-8") == "new\n"
+
+
+def test_a_log_a_source_link_leads_to_is_refused(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hidden = repo / ".source.log"
+    hidden.write_text("       IDENTIFICATION DIVISION.\n", encoding="utf-8")
+    try:
+        (repo / "MAIN.cbl").symlink_to(hidden)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    assert _scan(repo, tmp_path, "--log-file", str(hidden)) == 2
+    assert "symbolic link in the repository" in capsys.readouterr().err
+    assert hidden.read_text("utf-8") == "       IDENTIFICATION DIVISION.\n"

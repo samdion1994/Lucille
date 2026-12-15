@@ -41,7 +41,7 @@ A file whose worker died or ran out of time is named `not timed` with why
 the scan database or its `-journal`/`-wal`/`-shm`/`.lock` side files (also
 through a link, also of a linked database's real name) and any `<db>.*` name,
 typed or linked to (the next scan sweeps its temporary files), and replaces an existing file only when it resolves to a
-`.log` file with one link: opening the log empties it before the scan
+`.log` file with one link that no symbolic link in the repository leads to: opening the log empties it before the scan
 starts, so no source member, `lucille.toml` or database is ever emptied.
 A control character in a logged name is written escaped (one record, one line).
 The log is then opened by `cli._open_log` and checked on the file opened
