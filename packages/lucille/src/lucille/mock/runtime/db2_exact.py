@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 import re
 import sqlite3
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
@@ -44,7 +45,13 @@ _INT64_DIGITS = 19
 #: read as what it rounds to there, infinity or zero.
 _FLOAT_EXPONENT = 400
 
-ADD, SUB, MUL, DIV = "__LU_ADD", "__LU_SUB", "__LU_MUL", "__LU_DIV"
+ADD, SUB, MUL, DIV, DDIV = (
+    "__LU_ADD",
+    "__LU_SUB",
+    "__LU_MUL",
+    "__LU_DIV",
+    "__LU_DDIV",
+)
 
 
 def float_decimal(value: float) -> Decimal:
@@ -103,22 +110,27 @@ def _result(value: int | Decimal) -> int | float:
     return float(value) + 0.0  # -0.0 + 0.0 is 0.0
 
 
-#: Set when a division by zero stops the statement: SQLite reports only
-#: that a function raised, and the engine reads this to answer SQLCODE -802
-#: (one flag: SQLite runs one statement at a time on its thread).
-_DIVIDE_ERROR = [False]
+#: Per-thread flag set when a division by zero stops the statement: SQLite
+#: reports only that a function raised, and the engine reads this to answer
+#: SQLCODE -802. Cleared before every statement execution on the current thread.
+_STATE = threading.local()
+
+
+def clear_divide_error() -> None:
+    """Clear the current thread's divide-by-zero error flag."""
+    _STATE.divide_error = False
 
 
 def take_divide_error() -> bool:
     """Whether the statement that just failed divided by zero (the flag is
     cleared)."""
-    was = _DIVIDE_ERROR[0]
-    _DIVIDE_ERROR[0] = False
+    was = bool(getattr(_STATE, "divide_error", False))
+    _STATE.divide_error = False
     return was
 
 
 def _by_zero() -> ZeroDivisionError:
-    _DIVIDE_ERROR[0] = True
+    _STATE.divide_error = True
     return ZeroDivisionError("division by zero")
 
 
@@ -136,17 +148,35 @@ def _divide(left: int | Decimal, right: int | Decimal) -> int | Decimal | None:
         return Decimal(left) / Decimal(right)
 
 
+def _decimal_divide(left: int | Decimal, right: int | Decimal) -> int | Decimal:
+    """Db2 decimal division: always divides as Decimal even when both
+    operands arrived as SQLite integers (e.g. a DECIMAL(p, 0) column)."""
+    if right == 0:
+        raise _by_zero()
+    with localcontext() as ctx:
+        ctx.prec = _DB2_DECIMAL_DIGITS
+        ctx.rounding = ROUND_DOWN
+        quotient = Decimal(left) / Decimal(right)
+    if quotient == quotient.to_integral_value() and abs(quotient) > 10**FLOAT_DIGITS:
+        whole = int(quotient)
+        if _INT64_MIN <= whole <= _INT64_MAX:
+            return whole
+    return quotient
+
+
 _EXACT: dict[str, Callable[[Any, Any], Any]] = {
     ADD: lambda left, right: left + right,
     SUB: lambda left, right: left - right,
     MUL: lambda left, right: left * right,
     DIV: _divide,
+    DDIV: _decimal_divide,
 }
 _FLOAT: dict[str, Callable[[float, float], float]] = {
     ADD: lambda left, right: left + right,
     SUB: lambda left, right: left - right,
     MUL: lambda left, right: left * right,
     DIV: lambda left, right: _float_divide(left, right),
+    DDIV: lambda left, right: _float_divide(left, right),
 }
 
 
@@ -263,7 +293,7 @@ def exact_truncate(value: Any, places: Any = 0) -> int | float | None:
 def register_exact_arithmetic(conn: sqlite3.Connection) -> None:
     """Register what :func:`rewrite_arithmetic` calls, exact `ROUND`, and
     exact `SUM` and `AVG` over SQLite's own."""
-    for name in (ADD, SUB, MUL, DIV):
+    for name in (ADD, SUB, MUL, DIV, DDIV):
         conn.create_function(name, 2, exact_binary(name), deterministic=True)
     conn.create_function("ROUND", 1, exact_round, deterministic=True)
     conn.create_function("ROUND", 2, exact_round, deterministic=True)
@@ -281,7 +311,7 @@ def register_exact_arithmetic(conn: sqlite3.Connection) -> None:
 _TOKEN_RE = re.compile(
     r"""(?P<lead>\s*)(?:
         (?P<num>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)
-      | (?P<name>[A-Za-z_\#$@][A-Za-z0-9_\#$@]*|"[^"]*")
+      | (?P<name>[A-Za-z_\#$@][A-Za-z0-9_\#$@]*|"(?:[^"]|"")*")
       | (?P<op>\|\||<>|<=|>=|!=|\^=|[-+*/(),.;=<>?])
     )""",
     re.VERBOSE,
@@ -301,9 +331,29 @@ _KEYWORDS = frozenset(
 _CALLABLE_KEYWORDS = frozenset({"LEFT", "RIGHT"})
 _ADDITIVE = {"+": ADD, "-": SUB}
 _MULTIPLICATIVE = {"*": MUL, "/": DIV}
+_DECIMAL_FUNCTIONS = frozenset({"DECIMAL", "DEC", DDIV})
+_DECIMAL_PRESERVING_FUNCTIONS = frozenset(
+    {
+        "ABS",
+        "COALESCE",
+        "VALUE",
+        "IFNULL",
+        "NULLIF",
+        "SUM",
+        "MIN",
+        "MAX",
+        "ROUND",
+        "TRUNCATE",
+        "TRUNC",
+        ADD,
+        SUB,
+        MUL,
+    }
+)
 
-#: A parsed stretch: its text, and the index of the token after it.
-_Parsed = tuple[str, int]
+#: A parsed stretch: its text, the index of the token after it, and whether
+#: the expression has DB2 DECIMAL type (so ``/`` emits ``__LU_DDIV``).
+_Parsed = tuple[str, int, bool]
 
 
 @dataclass(frozen=True)
@@ -355,17 +405,36 @@ def _call(function: str, left: str, right: str) -> str:
     return f"{lead}{function}({left.strip()}, {right.strip()})"
 
 
+def _unquote_name(text: str) -> str:
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        return text[1:-1].replace('""', '"').upper()
+    return text.upper()
+
+
 class _Rewriter:
     """Reads the arithmetic of one statement by precedence. It knows values
     (names, numbers, `?`, calls, parentheses, CASE) and the four operators;
     every other token passes through as written."""
 
-    def __init__(self, tokens: list[_Token], pairs: dict[int, int]) -> None:
+    def __init__(
+        self,
+        tokens: list[_Token],
+        pairs: dict[int, int],
+        is_decimal_column: Callable[[str], bool] | None = None,
+        scope_decimal_column: Callable[[str], Callable[[str], bool]] | None = None,
+    ) -> None:
         self.tokens = tokens
         self.pairs = pairs
+        self.is_decimal_column = is_decimal_column
+        self.scope_decimal_column = scope_decimal_column
 
     def render(self, start: int, stop: int) -> str:
+        text, _ = self._render_span(start, stop)
+        return text
+
+    def _render_span(self, start: int, stop: int) -> tuple[str, bool]:
         out: list[str] = []
+        any_dec = False
         index = start
         while index < stop:
             parsed = self._additive(index, stop)
@@ -374,8 +443,9 @@ class _Rewriter:
                 index += 1
             else:
                 out.append(parsed[0])
+                any_dec = any_dec or parsed[2]
                 index = parsed[1]
-        return "".join(out)
+        return "".join(out), any_dec
 
     def _binary(
         self,
@@ -387,14 +457,18 @@ class _Rewriter:
         left = operand(index, stop)
         if left is None:
             return None
-        text, index = left
+        text, index, is_dec = left
         while index < stop and self.tokens[index].is_op(*operators):
+            op = self.tokens[index].text
             right = operand(index + 1, stop)
             if right is None:
                 break  # `COUNT(*)`, `T.*`: no value follows
-            text = _call(operators[self.tokens[index].text], text, right[0])
+            pair_dec = is_dec or right[2]
+            fn = DDIV if op == "/" and pair_dec else operators[op]
+            text = _call(fn, text, right[0])
+            is_dec = pair_dec
             index = right[1]
-        return text, index
+        return text, index, is_dec
 
     def _additive(self, index: int, stop: int) -> _Parsed | None:
         return self._binary(index, stop, _ADDITIVE, self._multiplicative)
@@ -409,14 +483,15 @@ class _Rewriter:
         left = self._signed(index, stop)
         if left is None:
             return None
-        text, index = left
+        text, index, is_dec = left
         while index < stop and self.tokens[index].is_op("||"):
             right = self._signed(index + 1, stop)
             if right is None:
                 return None
             text += self.tokens[index].raw + right[0]
+            is_dec = False
             index = right[1]
-        return text, index
+        return text, index, is_dec
 
     def _signed(self, index: int, stop: int) -> _Parsed | None:
         signs = ""
@@ -426,23 +501,29 @@ class _Rewriter:
         value = self._value(index, stop)
         if value is None:
             return None
-        return signs + value[0], value[1]
+        return signs + value[0], value[1], value[2]
 
     def _value(self, index: int, stop: int) -> _Parsed | None:
         if index >= stop:
             return None
         token = self.tokens[index]
-        if token.kind == "num" or token.is_op("?"):
-            return token.raw, index + 1
+        if token.kind == "num":
+            is_dec = "." in token.text or "e" in token.text.lower()
+            return token.raw, index + 1, is_dec
+        if token.is_op("?"):
+            return token.raw, index + 1, False
         if token.is_op("("):
             return self._group(index)
         if token.kind != "name":
             return None
+        return self._name_value(token, index, stop)
+
+    def _name_value(self, token: _Token, index: int, stop: int) -> _Parsed | None:
         word = token.text.upper()
         if word == "CASE":
             return self._case(index, stop)
         if word == "NULL":
-            return token.raw, index + 1
+            return token.raw, index + 1, False
         if word in _KEYWORDS and not self._is_call(word, index, stop):
             return None
         return self._reference(index, stop)
@@ -454,13 +535,76 @@ class _Rewriter:
             and self.tokens[index + 1].is_op("(")
         )
 
+    def _select_list_end(self, start: int, stop: int) -> int:
+        """Index of the first depth-0 ``FROM`` inside a scalar subquery."""
+        cursor = start + 1
+        while cursor < stop:
+            token = self.tokens[cursor]
+            if token.is_op("("):
+                cursor = self.pairs[cursor]
+            elif token.kind == "name" and token.text.upper() == "FROM":
+                return cursor
+            cursor += 1
+        return stop
+
+    def _subquery_select_start(self, start: int, stop: int) -> int:
+        """Index of the main depth-0 ``SELECT`` inside a ``WITH ... SELECT``
+        subquery, or *start* when it already begins with ``SELECT``."""
+        if self.tokens[start].text.upper() == "SELECT":
+            return start
+        cursor = start + 1
+        while cursor < stop:
+            token = self.tokens[cursor]
+            if token.is_op("("):
+                cursor = self.pairs[cursor]
+            elif token.kind == "name" and token.text.upper() == "SELECT":
+                return cursor
+            cursor += 1
+        return start
+
+    def _render_subquery(self, start: int, close: int) -> tuple[str, bool]:
+        prev = self.is_decimal_column
+        if self.scope_decimal_column is not None:
+            subquery_sql = "".join(t.raw for t in self.tokens[start:close])
+            self.is_decimal_column = self.scope_decimal_column(subquery_sql)
+        try:
+            sel_start = self._subquery_select_start(start, close)
+            prefix, _ = self._render_span(start, sel_start)
+            select_end = self._select_list_end(sel_start, close)
+            head, is_dec = self._render_span(sel_start, select_end)
+            tail, _ = self._render_span(select_end, close)
+            return prefix + head + tail, is_dec
+        finally:
+            self.is_decimal_column = prev
+
     def _group(self, index: int) -> _Parsed:
         close = self.pairs[index]
-        inner = self.render(index + 1, close)
-        return self.tokens[index].raw + inner + self.tokens[close].raw, close + 1
+        start = index + 1
+        if (
+            start < close
+            and self.tokens[start].kind == "name"
+            and self.tokens[start].text.upper() in ("SELECT", "WITH")
+        ):
+            inner, is_dec = self._render_subquery(start, close)
+        else:
+            inner, is_dec = self._render_span(start, close)
+        return (
+            self.tokens[index].raw + inner + self.tokens[close].raw,
+            close + 1,
+            is_dec,
+        )
+
+    def _call_is_decimal(self, func_name: str, args_dec: bool) -> bool:
+        fn = _unquote_name(func_name)
+        if fn in _DECIMAL_FUNCTIONS:
+            return True
+        if fn in _DECIMAL_PRESERVING_FUNCTIONS:
+            return args_dec
+        return False
 
     def _reference(self, index: int, stop: int) -> _Parsed:
         """A name, qualified or not, with its arguments when it is a call."""
+        parts = [self.tokens[index].text]
         text = self.tokens[index].raw
         index += 1
         while (
@@ -468,12 +612,38 @@ class _Rewriter:
             and self.tokens[index].is_op(".")
             and self.tokens[index + 1].kind == "name"
         ):
+            parts.append(self.tokens[index + 1].text)
             text += self.tokens[index].raw + self.tokens[index + 1].raw
             index += 2
         if index < stop and self.tokens[index].is_op("("):
-            group, index = self._group(index)
-            text += group
-        return text, index
+            group, index, args_dec = self._group(index)
+            return text + group, index, self._call_is_decimal(parts[-1], args_dec)
+        ref = ".".join(_unquote_name(p) for p in parts)
+        is_dec = bool(self.is_decimal_column and self.is_decimal_column(ref))
+        return text, index, is_dec
+
+    def _render_case_body(self, start: int, stop: int) -> tuple[str, bool]:
+        out: list[str] = []
+        any_dec = False
+        in_branch = False
+        index = start
+        while index < stop:
+            token = self.tokens[index]
+            word = token.text.upper() if token.kind == "name" else ""
+            if word == "WHEN":
+                in_branch = False
+            elif word in ("THEN", "ELSE"):
+                in_branch = True
+            parsed = self._additive(index, stop)
+            if parsed is None:
+                out.append(token.raw)
+                index += 1
+            else:
+                out.append(parsed[0])
+                if in_branch and parsed[2]:
+                    any_dec = True
+                index = parsed[1]
+        return "".join(out), any_dec
 
     def _case(self, index: int, stop: int) -> _Parsed | None:
         """`CASE ... END` is one value; its branches are read in turn."""
@@ -487,20 +657,55 @@ class _Rewriter:
                 depth += 1
             elif token.kind == "name" and token.text.upper() == "END":
                 if depth == 0:
-                    inner = self.render(index + 1, cursor)
-                    return self.tokens[index].raw + inner + token.raw, cursor + 1
+                    inner, is_dec = self._render_case_body(index + 1, cursor)
+                    return (
+                        self.tokens[index].raw + inner + token.raw,
+                        cursor + 1,
+                        is_dec,
+                    )
                 depth -= 1
             cursor += 1
         return None
 
 
-def rewrite_arithmetic(sql: str) -> str:
+def is_decimal_expression(
+    expr: str,
+    *,
+    is_decimal_column: Callable[[str], bool] | None = None,
+    scope_decimal_column: Callable[[str], Callable[[str], bool]] | None = None,
+) -> bool:
+    """Whether *expr* evaluates to a DB2 DECIMAL value."""
+    read = _tokenize(expr)
+    if read is None:
+        return False
+    tokens, _ = read
+    pairs = _match_parentheses(tokens)
+    if pairs is None:
+        return False
+    try:
+        _, is_dec = _Rewriter(
+            tokens, pairs, is_decimal_column, scope_decimal_column
+        )._render_span(0, len(tokens))
+    except RecursionError:
+        return False
+    return is_dec
+
+
+def rewrite_arithmetic(
+    sql: str,
+    *,
+    is_decimal_column: Callable[[str], bool] | None = None,
+    scope_decimal_column: Callable[[str], Callable[[str], bool]] | None = None,
+) -> str:
     """*sql* with each `+`, `-`, `*` and `/` between two values as a call of
     its exact function, by SQL's precedence: `A - B * C` is
-    `__LU_SUB(A, __LU_MUL(B, C))`. String literals must be masked and host
-    variables already `?`. Text with no arithmetic comes back as it was, and
-    so does a statement this reader cannot follow (SQLite then computes it
-    in floating point, as before)."""
+    `__LU_SUB(A, __LU_MUL(B, C))`. When *is_decimal_column* is given (or a
+    decimal literal / `DECIMAL(...)` call is present), division with a decimal
+    operand emits `__LU_DDIV` so `DECIMAL(p, 0)` values stored as SQLite
+    integers perform decimal division while binary integers stay truncating.
+    String literals must be masked and host variables already `?`. Text with
+    no arithmetic comes back as it was, and so does a statement this reader
+    cannot follow (SQLite then computes it in floating point, as before)."""
     if not any(char in sql for char in "+-*/"):
         return sql
     read = _tokenize(sql)
@@ -511,6 +716,11 @@ def rewrite_arithmetic(sql: str) -> str:
     if pairs is None:
         return sql
     try:
-        return _Rewriter(tokens, pairs).render(0, len(tokens)) + trailing
+        return (
+            _Rewriter(tokens, pairs, is_decimal_column, scope_decimal_column).render(
+                0, len(tokens)
+            )
+            + trailing
+        )
     except RecursionError:
         return sql  # nested too deep to follow: SQLite's to accept or refuse
