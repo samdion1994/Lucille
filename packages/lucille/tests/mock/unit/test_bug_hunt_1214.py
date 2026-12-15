@@ -445,6 +445,8 @@ def test_real_sql_derived_column_named_like_a_date_keeps_its_literal() -> None:
         'SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (SELECT ID, "a b".D'
         ' FROM T AS "a b") SELECT R.ID, R.D FROM R) Q'
         " WHERE Q.D = '06/15/2025'",
+        'SELECT Q.D INTO :X FROM (WITH R (D) AS (SELECT "FROM".D FROM T'
+        " AS \"FROM\") SELECT R.D FROM R) Q WHERE Q.D = '06/15/2025'",
         'SELECT Q.E INTO :X FROM (WITH R ("ID,D", E) AS (SELECT ID, C FROM T'
         " WHERE D = '06/15/2025') SELECT E FROM R) Q",
     ):

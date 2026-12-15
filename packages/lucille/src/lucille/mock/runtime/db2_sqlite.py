@@ -1687,12 +1687,18 @@ def _renamed_cte_columns(column_list: str, body: str) -> set[str]:
     return renamed
 
 
+#: What splits a select list, and the delimited names that hide it.
+_ITEM_TOKEN = re.compile(r'"(?:[^"]|"")*"|[(),]|\bFROM\b', re.I)
+
+
 def _top_level_select_items(text: str) -> list[str] | None:
     """The items of a select list, *text* starting after SELECT, up to its
     top-level FROM; None when no FROM closes it."""
     items, depth, begin = [], 0, 0
-    for m in re.finditer(r"[(),]|\bFROM\b", text, re.I):
+    for m in _ITEM_TOKEN.finditer(text):
         token = m[0]
+        if token.startswith('"'):
+            continue  # a delimited name: "FROM" ends nothing
         if token == "(":
             depth += 1
         elif token == ")":

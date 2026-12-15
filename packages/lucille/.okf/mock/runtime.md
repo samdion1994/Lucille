@@ -1469,3 +1469,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `mark_integer_arithmetic` leaves a
 2026-12-15 (PR 195 review 2): the CTE pairing reads delimited names as one name (`_flat_name`: `"a,b"` is `"a_b"`), so a comma, blank or dot inside one splits nothing.
 
 2026-12-15 (PR 195 review 3): `_defined_names` maps each derived name to the spans where it is still the physical column: a CTE column-list name is derived only outside its own body, so `WITH R (D) AS (SELECT C FROM T WHERE D = ...)` normalises the inner literal and keeps the outer one (`_derived_at`). AS and implicit aliases are still statement-wide.
+
+2026-12-15 (PR 195 review 4): the select-list scan of the CTE pairing skips delimited names, so `"FROM".D` does not end the list (`_ITEM_TOKEN`).
