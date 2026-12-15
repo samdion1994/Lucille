@@ -318,3 +318,49 @@ def test_check_sort_reads_outfil_and_joinkeys_too():
                 [" SORT FIELDS=COPY", " JOINKEYS FILE=F1,FIELDS=(1,1,A)"]
             )
         )
+
+
+def test_carve_gives_a_pass_tagged_event_to_its_pass_route_only():
+    from lucille.mock.jobstream.carve import (
+        extract_carved_routes,
+        shared_event_paragraphs,
+    )
+    from lucille.mock.jobstream.path_report import pass_routes
+    from lucille.mock.runtime.broker import RecordedEvent
+
+    names = ["E", "R", "A", "R", "B", "R", "A"]
+    assert pass_routes(names) == [("R", "A"), ("R", "B"), ("R", "A")]
+    assert pass_routes(["X", "Y"]) == []
+    trace = {"path": [{"paragraph": n} for n in names]}
+    events = [
+        RecordedEvent(seq=1, category="SQL", key="K", paragraph="R", pass_id=2),
+        RecordedEvent(seq=2, category="SQL", key="K", paragraph="R", pass_id=9),
+    ]
+    _, carved = extract_carved_routes(trace, events)
+    assert [[e.seq for e in r.events] for r in carved] == [[2], [1, 2]]
+    assert shared_event_paragraphs(carved) == ["R"]
+
+
+def test_carve_entry_thru_reads_copybook_paragraphs(tmp_path: Path):
+    from lucille.mock.jobstream.carve import CarvedRoute, entry_thru
+
+    books = tmp_path / "cpy"
+    books.mkdir()
+    (books / "TAIL.cpy").write_text(
+        "       LATE-PARA.\n           CONTINUE.\n", encoding="utf-8"
+    )
+    program = tmp_path / "P.cbl"
+    program.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. P.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           CONTINUE.\n"
+        "       COPY TAIL.\n",
+        encoding="utf-8",
+    )
+    route = CarvedRoute(1, 1, ("LATE-PARA",), "LATE-PARA")
+    _, notes = entry_thru(program, "MAIN-PARA", [route])
+    assert notes and "does not reach LATE-PARA" in notes[0]
+    thru, notes = entry_thru(program, "MAIN-PARA", [route], [str(books)])
+    assert (thru, notes) == ("LATE-PARA", [])

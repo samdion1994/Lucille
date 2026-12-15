@@ -914,3 +914,6 @@ statement as their example of a gap moved to one that still is: `INCLUDE
 COND=(1,1,AQ,...)` (not PD), IEBGENER `LABELS` (not `GENERATE`). Tests that
 build a `JobRun` with `object.__new__` set `gdg` and `gdg_previous_unsplit`
 too.
+The same file covers the carve: an event tagged with its loop pass goes to
+that pass's route alone (and is not reported as shared), and `entry_thru`
+finds a paragraph that only a copybook defines when given copybook paths.

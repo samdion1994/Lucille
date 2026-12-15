@@ -2828,6 +2828,15 @@ case performs the entry `THRU` the program's last paragraph (`entry_thru`,
 `CarveResult.notes`, which the command prints. Events several routes share are
 attributed to each of them and marked with a `NOTE` comment
 (`shared_event_paragraphs`): the trace does not say which pass made a call.
+Since 2026-12-15 (M5, F31) an event that carries `RecordedEvent.pass_id`
+(1 for the loop's first pass) goes to the route that pass took alone
+(`path_report.pass_routes` lists each pass's route in order) and is not
+counted as shared; a `pass_id` past the trace's passes falls back to the
+paragraph. `--copybook-path` (and the config's list, through
+`_apply_config_to_args`) reaches `entry_thru` / `carve_suite` /
+`carve_from_files` as `copybook_paths`: the program is copybook-expanded
+before its paragraphs are ordered, so a route paragraph a COPY brings in is
+found instead of being reported as unreachable.
 
 Also added in Phase 2: `lu mock clean --cache` (also active under `--all`) clears
 compiled-binary cache slots via `runtime.binary_cache.clear_binary_cache`, and

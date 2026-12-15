@@ -29,7 +29,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lucille.mock.jobstream.path_report import Route, paragraphs, routes, squash
+from lucille.mock.jobstream.path_report import (
+    Route,
+    paragraphs,
+    pass_routes,
+    routes,
+    squash,
+)
 from lucille.mock.runtime.broker import RecordedEvent, load_recording
 
 logger = logging.getLogger(__name__)
@@ -117,19 +123,38 @@ def _defining_paragraph(route: Route, common: set[str]) -> str | None:
 def _events_for_route(
     route: Route,
     recording: Sequence[RecordedEvent],
+    passes: Sequence[Route] = (),
 ) -> tuple[RecordedEvent, ...]:
+    """The recorded events of `route`. An event that names its loop pass
+    (`RecordedEvent.pass_id`, 1 for the first pass) belongs to the route
+    that pass took (`passes`, from `path_report.pass_routes`); any other
+    goes to every route that runs its paragraph."""
     if not recording:
         return ()
     route_paras = {
         p.upper() for p in (_clean_paragraph_name(r) for r in route) if p is not None
     }
-    tagged = [e for e in recording if e.paragraph]
+    tagged = [e for e in recording if e.paragraph or _pass_of(e, passes)]
     if not tagged:
         return tuple(recording)
-    matched = [
-        e for e in recording if e.paragraph and e.paragraph.upper() in route_paras
-    ]
+    matched: list[RecordedEvent] = []
+    for event in recording:
+        taken = _pass_of(event, passes)
+        if taken is not None:
+            if taken == route:
+                matched.append(event)
+        elif event.paragraph and event.paragraph.upper() in route_paras:
+            matched.append(event)
     return tuple(matched)
+
+
+def _pass_of(event: RecordedEvent, passes: Sequence[Route]) -> Route | None:
+    """The route of the loop pass `event` names, None when it names none
+    (or one past the trace's passes)."""
+    pass_id = event.pass_id
+    if pass_id is None or not 1 <= pass_id <= len(passes):
+        return None
+    return passes[pass_id - 1]
 
 
 def shared_event_paragraphs(carved: Sequence[CarvedRoute]) -> list[str]:
@@ -139,17 +164,25 @@ def shared_event_paragraphs(carved: Sequence[CarvedRoute]) -> list[str]:
     where two routes both run a paragraph (the `READ-NEXT` every pass
     takes), each of them is given all of that paragraph's events: the
     recording cannot say which pass read which record. The carve says so
-    rather than present those events as one route's own."""
-    owners: dict[str, set[int]] = {}
+    rather than present those events as one route's own. An event that
+    names its pass went to that pass's route alone and is not counted."""
+    owners: dict[int, set[int]] = {}
+    paragraph_of: dict[int, str] = {}
     for route in carved:
         for event in route.events:
             if event.paragraph:
-                owners.setdefault(event.paragraph.upper(), set()).add(route.index)
-    return sorted(name for name, routes_ in owners.items() if len(routes_) > 1)
+                owners.setdefault(id(event), set()).add(route.index)
+                paragraph_of[id(event)] = event.paragraph.upper()
+    return sorted(
+        {paragraph_of[key] for key, routes_ in owners.items() if len(routes_) > 1}
+    )
 
 
 def entry_thru(
-    program_path: Path, entry: str, carved: Sequence[CarvedRoute]
+    program_path: Path,
+    entry: str,
+    carved: Sequence[CarvedRoute],
+    copybook_paths: Sequence[str] | None = None,
 ) -> tuple[str | None, list[str]]:
     """(the paragraph to PERFORM *entry* THRU, notes).
 
@@ -159,7 +192,9 @@ def entry_thru(
     `VERIFY PARAGRAPH ... WAS PERFORMED` fails. Then the case performs the
     entry THRU the program's last paragraph, the rule the scaffold uses
     for a main line that carries on (`main_line_thru`). A paragraph
-    neither form reaches is named in a note."""
+    neither form reaches is named in a note. `copybook_paths`: where the
+    program's COPY members are, so paragraphs a copybook brings in count
+    (without them the program is read as it is)."""
     wanted = {r.defining_paragraph.upper() for r in carved if r.defining_paragraph}
     if not wanted:
         return None, []
@@ -169,7 +204,10 @@ def entry_thru(
         from lucille.mock.analysis.refusal._plans import program_last_paragraph
         from lucille.mock.analysis.refusal._reachability import _reachable_paragraphs
 
-        text = program_path.read_text(encoding="utf-8", errors="replace")
+        text = _expanded(
+            program_path.read_text(encoding="utf-8", errors="replace"),
+            copybook_paths,
+        )
         program = parse_cobol(text, filename=program_path.name).ast
         normalize_flow_targets(program)
         bare = {name.upper() for name in _reachable_paragraphs(program, entry)[0]}
@@ -197,6 +235,16 @@ def entry_thru(
     ]
 
 
+def _expanded(text: str, copybook_paths: Sequence[str] | None) -> str:
+    """`text` with its COPY members expanded from `copybook_paths` (as is
+    without any)."""
+    if not copybook_paths:
+        return text
+    from lucille.cobol.api import expand_copybooks
+
+    return expand_copybooks(text, copybook_paths=list(copybook_paths)).expanded_source
+
+
 def extract_carved_routes(
     trace: dict[str, Any],
     recording: Sequence[RecordedEvent] = (),
@@ -221,6 +269,7 @@ def extract_carved_routes(
         {p for p in (_clean_paragraph_name(r) for r in route) if p} for route, _ in loop
     ]
     common = set.intersection(*para_sets) if len(para_sets) > 1 else set()
+    pass_order = pass_routes(names)
     carved: list[CarvedRoute] = []
     for idx, (route, passes) in enumerate(loop, start=1):
         carved.append(
@@ -229,7 +278,7 @@ def extract_carved_routes(
                 passes=passes,
                 route=route,
                 defining_paragraph=_defining_paragraph(route, common),
-                events=_events_for_route(route, recording),
+                events=_events_for_route(route, recording, pass_order),
             )
         )
     return entry, carved
@@ -459,15 +508,17 @@ def carve_suite(
     source_label: str = "",
     output_path: Path | None = None,
     max_inline_rows: int = DEFAULT_MAX_INLINE_ROWS,
+    copybook_paths: Sequence[str] | None = None,
 ) -> CarveResult:
     """Build a route-minimized `.cut` suite from *trace* and *recording*.
 
     When *output_path* is given, writes the `.cut` file (and any companion
     `FROM CSV` files under ``<output_path.parent>/carved-data/``).
+    `copybook_paths`: where the program's COPY members are (`entry_thru`).
     """
     program_name = program_path.stem.upper()
     entry, carved_routes = extract_carved_routes(trace, recording)
-    thru, notes = entry_thru(program_path, entry, carved_routes)
+    thru, notes = entry_thru(program_path, entry, carved_routes, copybook_paths)
     shared = shared_event_paragraphs(carved_routes)
     if shared:
         notes.append(
@@ -530,6 +581,7 @@ def carve_from_files(
     boundaries_path: Path | None = None,
     output_path: Path | None = None,
     max_inline_rows: int = DEFAULT_MAX_INLINE_ROWS,
+    copybook_paths: Sequence[str] | None = None,
 ) -> CarveResult:
     """Load trace/boundary files (or resolve them from *trace_dir*) and carve."""
     source_label = ""
@@ -560,4 +612,5 @@ def carve_from_files(
         source_label=source_label,
         output_path=output_path,
         max_inline_rows=max_inline_rows,
+        copybook_paths=copybook_paths,
     )
