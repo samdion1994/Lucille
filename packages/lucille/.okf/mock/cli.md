@@ -2427,8 +2427,8 @@ first case of `lu mock generate --seed N --real <subprograms>`, i.e. exactly
 what the job runner's step suite would carry. Per step program with no source
 and not emulated: a `[[stub]]` copying the step's input DDs to each output
 dataset (or `empty`). A SORT / IEBGENER step `utility_gap` says the runner
-cannot emulate (no SYSIN, control cards in a dataset, IEBGENER SYSIN) gets a
-`steps_only` stub. `write_app_toml` / `load_app_toml`: paths relative to the
+cannot emulate (no SYSIN, control cards in a dataset, an IEBGENER statement
+`sort_tasks.iebgener_plan` refuses) gets a `steps_only` stub. `write_app_toml` / `load_app_toml`: paths relative to the
 file; a `[[program.mock]]` is `mock = 'SQL "SELECT A"'` plus a literal
 multi-line `body`.
 
@@ -2455,8 +2455,35 @@ programs, 12 SORT steps with no SYSIN) and twelve COBOL shops (estate,
 shop-large, shop-replacing, lineage-big: 8-10 jobs, 16-56 programs, up to 148
 resource mocks) all `--record` and then pass a second run; an edited input
 fails the first job that reads it and every job downstream. Not modelled:
-one generation per GDG (a `(-1)` reads the current one), the outside
-inputs' real contents (put the files in the inputs folder). VSAM / IDCAMS
+the outside inputs' real contents (put the files in the inputs folder).
+
+**Relative GDG generations and more utility statements (2026-12-15, M5 F29,
+F30, F47).** `jobstream/gdg.py`: the base name still holds a GDG's newest
+generation (what the end-of-job comparison checks), and `JobRun.gdg`
+(`GdgGenerations`) keeps the others: every `(+n)` a step wrote
+(`_keep_written_generation`, so `(+1)` still reads its own records after
+`(+2)`), and the data folder's `BASE(0)` / `BASE(-n)` files (`BASE(0)` is
+also read as the base when no `BASE` file was given; `(-n)` reads its file,
+and without one still reads the job-start generation as before). A
+generation whose records no LRECL fits is kept whole
+(`Generation.unsplit`, `gdg_previous_unsplit`). With `carry`, a GDG the job
+wrote a generation of is rolled: the folder gets `BASE(0)` = newest,
+`BASE(-1)`, ... down to the oldest given (`_carry_generations`), and the
+job-start `BASE(g)` files are not copied back over them.
+`jobstream/utilities.py`: sort keys and INCLUDE fields in PD, FI, FL
+(IEEE, 4 or 8 bytes), UFF and SFF besides CH/ZD/BI; `SortPlan` runs
+SKIPREC/STOPAFT, INCLUDE/OMIT, INREC, SORT, SUM FIELDS=NONE (first record
+of each key; any other SUM is a gap) in DFSORT's order; the CH order table
+is `runtime._ebcdic.EBCDIC_TABLE`; `control_statements(lines, verbs)` reads
+IEBGENER's verbs too. `jobstream/sort_tasks.py`: OUTFIL (FNAMES / FILES,
+INCLUDE / OMIT, SAVE, BUILD / OUTREC; a SORTOUT no OUTFIL names still gets
+the main task's records), JOINKEYS (FILE=F1/F2 or F1=dd, ascending keys,
+REFORMAT with `?`, JOIN UNPAIRED[,F1][,F2][,ONLY]; the joined records are
+what the main task reads), IEBGENER `GENERATE` + `RECORD FIELD=(len,
+pos|'literal',,out)` (a conversion, IDENT, LABELS, EXITS or MEMBER is a
+gap), and `check_sort` covering all of it (`app.utility_gap` calls it).
+`runner._run_utility` is split into `_run_copy`, `_joined_input`,
+`_run_outfil`. VSAM / IDCAMS
 and SORT control cards in a control-library member are modelled since
 2026-11-18 (below).
 

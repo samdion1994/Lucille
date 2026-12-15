@@ -51,12 +51,22 @@ from lucille.mock.engine.generate_suite import GenerateSuiteRequest
 from lucille.mock.engine.run_suite import RunSuiteRequest, RunSuiteResult
 from lucille.mock.engine.suite_engine import SuiteEngine
 from lucille.mock.jobstream.conditions import ConditionError, step_runs
+from lucille.mock.jobstream.gdg import GdgGenerations, Generation, split_generation
 from lucille.mock.jobstream.idcams import (
     IDCAMS_PROGRAMS,
     Idcams,
     VsamCluster,
 )
 from lucille.mock.jobstream.signs import MAINFRAME, to_mainframe
+from lucille.mock.jobstream.sort_tasks import (
+    generate_records,
+    iebgener_plan,
+    join_plan,
+    join_records,
+    main_task,
+    outfil_names,
+    sort_outputs,
+)
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
     NOOP_PROGRAMS,
@@ -202,6 +212,11 @@ class JobOptions:
 _GDG_RE = re.compile(r"^(?P<base>[^(]+)\((?P<generation>[+-]?\d+)\)$")
 
 
+def _coded_lrecl(cards: list[Any]) -> int | None:
+    """The LRECL a DD (or the first of a concatenation coding one) codes."""
+    return next((dd.record_length for dd in cards if dd.record_length), None)
+
+
 def gdg_generation(dsn: str) -> int | None:
     """The relative generation *dsn* names (`G.H(+1)` is 1), or None."""
     match = _GDG_RE.match(dsn.strip().upper())
@@ -275,6 +290,11 @@ class JobRun:
         #: was none, or its records could not be read) once a step wrote
         #: (+1): a later `(0)` read says so instead of reading the new one.
         self.gdg_unavailable: dict[str, str] = {}
+        #: The other generations: the data folder's BASE(-n) files and each
+        #: (+n) this job wrote (`jobstream.gdg`).
+        self.gdg = GdgGenerations()
+        #: Bases whose job-start generation is kept as one unsplit record.
+        self.gdg_previous_unsplit: set[str] = set()
         self.rcs: dict[str, int | None] = {}
         #: Steps a condition bypassed: a COND test naming one is ignored.
         self.bypassed: set[str] = set()
@@ -329,6 +349,18 @@ class JobRun:
                 target = self.datasets_dir / _safe(path.name)
                 shutil.copyfile(path, target)
                 self.datasets[path.name.upper()] = target
+                self._note_given_generation(path.name, target)
+
+    def _note_given_generation(self, name: str, target: Path) -> None:
+        """A data-folder file named `BASE(0)` is the GDG's current
+        generation, read under the base name too when no `BASE` file was
+        given (it sorts first); `BASE(-n)` files are kept for `(-n)`."""
+        parsed = self.gdg.note_given(name, target)
+        if parsed is None or parsed[1] != 0 or parsed[0] in self.datasets:
+            return
+        current = self.datasets_dir / _safe(parsed[0])
+        shutil.copyfile(target, current)
+        self.datasets[parsed[0]] = current
 
     def _load_layouts(self, path: Path) -> None:
         """What an earlier job of the application knew of each dataset it
@@ -898,6 +930,9 @@ class JobRun:
         :meth:`previous_generation` reads it), not the new generation's."""
         key = dataset_key(dataset)
         generation = gdg_generation(dataset)
+        written = self.gdg.written_generation(key, generation or 0)
+        if generation is not None and generation > 0 and written is not None:
+            return written.layout
         if generation is not None and generation <= 0 and key in self.gdg_previous:
             lines, lrecl = self.gdg_previous_layout.get(key, (None, None))
             if lines is None and lrecl is None:
@@ -941,7 +976,7 @@ class JobRun:
             and key not in self.deleted
         ):
             data = path.read_bytes() + data
-        self._keep_previous_generation(dd.dataset, key, path)
+        self._keep_previous_generation(dd.dataset, key, path, dd.record_length)
         path.write_bytes(data)
         self.deleted.discard(key)
         self.written[key] = None
@@ -951,13 +986,34 @@ class JobRun:
         self._record_output_metadata(
             key, status, dd.record_length, lrecl, line_sequential
         )
+        self._keep_written_generation(dd.dataset, key, dd.record_length)
         return key
 
+    def _keep_written_generation(
+        self, dataset: str | None, key: str, lrecl: int | None
+    ) -> None:
+        """Keep generation `(+n)` as written: a later `(+m)` replaces what
+        the base name holds, and `(+n)` must still read its own records."""
+        generation = gdg_generation(dataset or "")
+        if generation is None or generation <= 0:
+            return
+        try:
+            kept = Generation(
+                self.records_of(key, lrecl),
+                (self.layouts.get(key), self.lrecls.get(key)),
+            )
+        except UtilityGap:
+            logger.debug("generation (+%d) of %s kept unsplit", generation, key)
+            kept = Generation.unsplit(self.datasets[key].read_bytes())
+        self.gdg.note_written(key, generation, kept)
+
     def _keep_previous_generation(
-        self, dataset: str | None, key: str, path: Path
+        self, dataset: str | None, key: str, path: Path, lrecl: int | None = None
     ) -> None:
         """Before a step writes a new generation (`G.H(+1)`) of a GDG that
-        has one, keep the old one for the rest of the job (`gdg_previous`)."""
+        has one, keep the old one for the rest of the job (`gdg_previous`).
+        `lrecl`: the writing DD's, which a generation of no known record
+        length is cut by (a GDG's generations share their DCB)."""
         generation = gdg_generation(dataset or "")
         if (
             generation is None
@@ -970,40 +1026,66 @@ class JobRun:
             self.gdg_unavailable[key] = "the GDG had no generation when the job started"
             return
         try:
-            self.gdg_previous[key] = self.records_of(key)
-        except UtilityGap as gap:
-            logger.debug("generation 0 of %s not kept", key, exc_info=True)
-            self.gdg_unavailable[key] = f"its records could not be kept ({gap})"
-            return
+            self.gdg_previous[key] = self.records_of(key, lrecl)
+        except UtilityGap:
+            # No record length fits (the generation's DCB is not the new
+            # one's): keep its bytes whole, read as they are.
+            logger.debug("generation 0 of %s kept unsplit", key, exc_info=True)
+            self.gdg_previous[key] = [path.read_bytes()]
+            self.gdg_previous_unsplit.add(key)
         self.gdg_previous_layout[key] = (self.layouts.get(key), self.lrecls.get(key))
 
     def previous_generation(
         self, dataset: str, key: str, record_length: int | None, line_sequential: bool
     ) -> bytes | None:
-        """What a step reading *dataset* (as coded) reads when it names the
-        job-start generation (`(0)`, `(-n)`) of a GDG a step of this job
-        wrote a new generation of; None otherwise."""
+        """What a step reading *dataset* (as coded) reads when it names a
+        generation other than the one the base name holds: a `(+n)` this
+        job wrote before a later one, the job-start `(0)` once a new one was
+        written, or a `(-n)` the data folder gave as a `BASE(-n)` file.
+        None: the base name's records are the ones."""
         generation = gdg_generation(dataset)
-        records = self.gdg_previous.get(key)
-        if generation is None or generation > 0 or records is None:
+        if generation is None:
             return None
-        if not line_sequential and not record_length:
-            # the reader says nothing (a utility): the generation's own layout
-            kept_lines, kept_lrecl = self.gdg_previous_layout.get(key, (None, None))
-            line_sequential, record_length = bool(kept_lines), kept_lrecl
-            if kept_lines is None and kept_lrecl is None:
-                line_sequential = True  # framing unknown: keep record ends
-        if line_sequential:
-            return b"".join(r + b"\n" for r in records)
-        if record_length:
-            return b"".join(r[:record_length].ljust(record_length) for r in records)
-        return b"".join(records)
+        if generation > 0:
+            kept = self.gdg.written_generation(key, generation)
+            return None if kept is None else kept.framed(line_sequential, record_length)
+        older = self.gdg.given_file(key, generation) if generation < 0 else None
+        if older is not None:
+            return self._given_generation(older, record_length, line_sequential)
+        kept = self._job_start_generation(key)
+        return None if kept is None else kept.framed(line_sequential, record_length)
+
+    def _job_start_generation(self, key: str) -> Generation | None:
+        """The generation that was `(0)` when the job started, once a step
+        wrote a new one; None before that."""
+        records = self.gdg_previous.get(key)
+        if records is None:
+            return None
+        if key in self.gdg_previous_unsplit:
+            return Generation.unsplit(b"".join(records))
+        return Generation(records, self.gdg_previous_layout.get(key, (None, None)))
+
+    @staticmethod
+    def _given_generation(
+        path: Path, record_length: int | None, line_sequential: bool
+    ) -> bytes:
+        """An older generation's file, its newline-framed records cut to
+        the reader's fixed length when the reader has one."""
+        data = path.read_bytes()
+        if not line_sequential and record_length and line_framed(data, record_length):
+            return b"".join(
+                line.ljust(record_length)[:record_length]
+                for line in data[:-1].split(b"\n")
+            )
+        return data
 
     def previous_generation_gap(self, dataset: str, key: str) -> str | None:
         """Why the job-start generation *dataset* names cannot be read, or
         None: a step wrote (+1) and generation 0 was absent or unreadable."""
         generation = gdg_generation(dataset)
         if generation is None or generation > 0 or key in self.gdg_previous:
+            return None
+        if generation < 0 and self.gdg.given_file(key, generation) is not None:
             return None
         why = self.gdg_unavailable.get(key)
         return f"{dataset}: {why}" if why else None
@@ -1034,64 +1116,56 @@ class JobRun:
         self, name: str, program: str, step: Any, bindings: dict[str, list[Any]]
     ) -> StepResult:
         if program in COPY_PROGRAMS:
-            source_dd, target_dd = "SYSUT1", "SYSUT2"
-            sysin = bindings.get("SYSIN")
-            if sysin and any(
-                not dd.is_dummy and (dd.instream_lines or dd.dataset) for dd in sysin
-            ):
-                lines = [text for dd in sysin for text in (dd.instream_lines or [])]
-                if any(text.strip() for text in lines) or any(
-                    dd.dataset for dd in sysin
-                ):
-                    raise UtilityGap(
-                        "IEBGENER with SYSIN control statements is not emulated"
-                    )
+            return self._run_copy(name, program, step, bindings)
+        # Control statements in-stream or in a dataset (a control-library
+        # member), DFSORT symbols from SYMNAMES replaced first.
+        lines = self._control_lines(name, bindings)
+        if "SYMNAMES" in bindings:
+            lines = apply_symnames(
+                lines, self._control_lines(name, bindings, "SYMNAMES")
+            )
+        statements = control_statements(lines)
+        joined = self._joined_input(name, bindings, statements)
+        in_lrecl: int | None
+        if joined is not None:
+            data, in_lrecl, reads = joined
+            statements = main_task(statements)
+            input_dds: list[Any] = []
         else:
-            source_dd, target_dd = "SORTIN", "SORTOUT"
-        if source_dd not in bindings or target_dd not in bindings:
-            raise UtilityGap(f"{program} needs DD {source_dd} and DD {target_dd}")
-        source, why = self._input_file(name, source_dd, bindings[source_dd], False)
-        if source is None:
-            raise UtilityGap(why or f"cannot stage DD {source_dd}")
-        data = source.read_bytes()
+            if "SORTIN" not in bindings:
+                raise UtilityGap(f"{program} needs DD SORTIN and DD SORTOUT")
+            data, in_lrecl, reads = self._staged(name, "SORTIN", bindings)
+            input_dds = bindings["SORTIN"]
+        if outfil_names(statements):
+            return self._run_outfil(
+                name, program, step, bindings, (data, in_lrecl, reads), statements
+            )
+        if "SORTOUT" not in bindings:
+            raise UtilityGap(f"{program} needs DD SORTIN and DD SORTOUT")
+        out_lrecl = _coded_lrecl(bindings["SORTOUT"])
         read_bytes = len(data)
         out_written: int | None = None
-        if program in SORT_PROGRAMS:
-            # Control statements in-stream or in a dataset (a control-library
-            # member), DFSORT symbols from SYMNAMES replaced first.
-            lines = self._control_lines(name, bindings)
-            if "SYMNAMES" in bindings:
-                lines = apply_symnames(
-                    lines, self._control_lines(name, bindings, "SYMNAMES")
-                )
-            statements = control_statements(lines)
-            in_lrecl = self._sortin_lrecl(bindings[source_dd])
-            out_lrecl = next(
-                (dd.record_length for dd in bindings[target_dd] if dd.record_length),
-                None,
-            )
-            # SORTIN's records are split by SORTIN's own length, then fitted
-            # to SORTOUT's (DFSORT's PAD=RC0 / TRUNC=RC0 defaults), not
-            # re-split by SORTOUT's LRECL (#460). An OUTREC builds records
-            # of their own length, fitted to SORTOUT's LRECL there.
-            if outrec_plan(statements) is not None:
-                data = sort_data(data, statements, in_lrecl or out_lrecl, out_lrecl)
-                out_written = out_lrecl or outrec_width(statements)
-            else:
-                data = sort_data(data, statements, in_lrecl or out_lrecl)
-                if in_lrecl and out_lrecl and in_lrecl != out_lrecl:
-                    data = refit_records(data, in_lrecl, out_lrecl)
-        reads = [dd.dataset for dd in bindings[source_dd] if dd.dataset]
-        # A copy or a sort keeps its input's framing.
-        layouts = self._framings(bindings[source_dd])
+        # SORTIN's records are split by SORTIN's own length, then fitted
+        # to SORTOUT's (DFSORT's PAD=RC0 / TRUNC=RC0 defaults), not
+        # re-split by SORTOUT's LRECL (#460). An OUTREC builds records
+        # of their own length, fitted to SORTOUT's LRECL there.
+        if outrec_plan(statements) is not None:
+            data = sort_data(data, statements, in_lrecl or out_lrecl, out_lrecl)
+            out_written = out_lrecl or outrec_width(statements)
+        else:
+            data = sort_data(data, statements, in_lrecl or out_lrecl)
+            if in_lrecl and out_lrecl and in_lrecl != out_lrecl:
+                data = refit_records(data, in_lrecl, out_lrecl)
+        # A copy or a sort keeps its input's framing (a join's is fixed).
+        layouts = self._framings(input_dds) if input_dds else {False}
         self._reset_recreated_datasets(step)
         written = self._write_output(
             name,
-            target_dd,
-            bindings[target_dd],
+            "SORTOUT",
+            bindings["SORTOUT"],
             data,
             line_sequential=layouts.pop() if len(layouts) == 1 else None,
-            lrecl=out_written or self._sortin_lrecl(bindings[source_dd]),
+            lrecl=out_written or in_lrecl,
         )
         self._note_sort_empty(name, program, bindings, read_bytes, written, data)
         return StepResult(
@@ -1102,6 +1176,114 @@ class JobRun:
             rc=0,
             reads=reads,
             writes=[written] if written else [],
+        )
+
+    def _staged(
+        self, name: str, ddname: str, bindings: dict[str, list[Any]]
+    ) -> tuple[bytes, int | None, list[str]]:
+        """An input DD's bytes, record length and dataset names."""
+        source, why = self._input_file(name, ddname, bindings[ddname], False)
+        if source is None:
+            raise UtilityGap(why or f"cannot stage DD {ddname}")
+        reads = [dd.dataset for dd in bindings[ddname] if dd.dataset]
+        return source.read_bytes(), self._sortin_lrecl(bindings[ddname]), reads
+
+    def _run_copy(
+        self, name: str, program: str, step: Any, bindings: dict[str, list[Any]]
+    ) -> StepResult:
+        """IEBGENER: SYSUT1 copied to SYSUT2, or rebuilt record by record
+        by its `RECORD FIELD=` control statements (`sort_tasks`)."""
+        if "SYSUT1" not in bindings or "SYSUT2" not in bindings:
+            raise UtilityGap(f"{program} needs DD SYSUT1 and DD SYSUT2")
+        fields = iebgener_plan(self._control_lines(name, bindings))
+        data, in_lrecl, reads = self._staged(name, "SYSUT1", bindings)
+        out_lrecl = _coded_lrecl(bindings["SYSUT2"])
+        layouts = self._framings(bindings["SYSUT1"])
+        lrecl = in_lrecl
+        if fields is not None:
+            data = generate_records(fields, data, in_lrecl, out_lrecl)
+            layouts = {False}
+            lrecl = out_lrecl or max(f.output - 1 + f.length for f in fields)
+        self._reset_recreated_datasets(step)
+        written = self._write_output(
+            name,
+            "SYSUT2",
+            bindings["SYSUT2"],
+            data,
+            line_sequential=layouts.pop() if len(layouts) == 1 else None,
+            lrecl=lrecl,
+        )
+        return StepResult(
+            name,
+            program,
+            "utility",
+            "ran",
+            rc=0,
+            reads=reads,
+            writes=[written] if written else [],
+        )
+
+    def _joined_input(
+        self,
+        name: str,
+        bindings: dict[str, list[Any]],
+        statements: list[tuple[str, str]],
+    ) -> tuple[bytes, int, list[str]] | None:
+        """A JOINKEYS application's joined records (what the main task
+        reads), their length and the datasets read; None without one."""
+        plan = join_plan(statements)
+        if plan is None:
+            return None
+        sides: list[tuple[bytes, int | None, list[str]]] = []
+        for side in ("F1", "F2"):
+            ddname = plan.ddnames[side]
+            if ddname not in bindings:
+                raise UtilityGap(f"JOINKEYS {side} needs DD {ddname}")
+            sides.append(self._staged(name, ddname, bindings))
+        data = join_records(plan, sides[0][0], sides[1][0], (sides[0][1], sides[1][1]))
+        return data, plan.width, sides[0][2] + sides[1][2]
+
+    def _run_outfil(
+        self,
+        name: str,
+        program: str,
+        step: Any,
+        bindings: dict[str, list[Any]],
+        staged: tuple[bytes, int | None, list[str]],
+        statements: list[tuple[str, str]],
+    ) -> StepResult:
+        """A sort whose OUTFIL statements write several DDs."""
+        data, in_lrecl, reads = staged
+        names = outfil_names(statements)
+        missing = [dd for dd in names if dd not in bindings]
+        if missing:
+            raise UtilityGap(f"OUTFIL names DD {', '.join(missing)}, not in the step")
+        lengths = {dd: _coded_lrecl(bindings[dd]) for dd in names}
+        outputs = sort_outputs(data, statements, in_lrecl, lengths)
+        if "SORTOUT" in bindings and "SORTOUT" not in outputs:
+            # SORTOUT no OUTFIL names still gets the main task's records.
+            lengths["SORTOUT"] = _coded_lrecl(bindings["SORTOUT"])
+            outputs = {
+                "SORTOUT": sort_data(
+                    data, statements, in_lrecl, lengths["SORTOUT"] or in_lrecl
+                ),
+                **outputs,
+            }
+        self._reset_recreated_datasets(step)
+        writes: list[str] = []
+        for ddname, records in outputs.items():
+            written = self._write_output(
+                name,
+                ddname,
+                bindings[ddname],
+                records,
+                line_sequential=False if lengths[ddname] or in_lrecl else None,
+                lrecl=lengths[ddname] or in_lrecl,
+            )
+            if written:
+                writes.append(written)
+        return StepResult(
+            name, program, "utility", "ran", rc=0, reads=reads, writes=writes
         )
 
     def _note_sort_empty(
@@ -1779,9 +1961,13 @@ class JobRun:
         if meta.is_file():
             with contextlib.suppress(ValueError, OSError):
                 layouts = json.loads(meta.read_text(encoding="utf-8"))
+        rolled = self._carry_generations(folder, existing)
         for key, path in self.datasets.items():
             if _is_temporary(key) or key.startswith("SYSOUT."):
                 continue
+            parsed = split_generation(key)
+            if parsed is not None and parsed[0] in rolled:
+                continue  # written above, moved down a generation
             known = existing.get(key)
             target = known if known is not None else self._folder_file(folder, key)
             if target is None:
@@ -1797,6 +1983,21 @@ class JobRun:
             self._update_carried_layout(layouts, key)
         _carry_paths(layouts, self.paths)
         meta.write_text(json.dumps(layouts, indent=1, sort_keys=True), encoding="utf-8")
+
+    def _carry_generations(self, folder: Path, existing: dict[str, Path]) -> set[str]:
+        """For every GDG this job wrote a generation of, write its
+        generations to `folder` as the next job numbers them (`BASE(0)`
+        the newest, `BASE(-1)` the one before, ...); the GDG bases done."""
+        rolled: set[str] = set()
+        for base in self.gdg.written:
+            start = self._job_start_generation(base)
+            job_start = None if start is None else start.framed(False, None)
+            for name, data in self.gdg.carry_files(base, job_start).items():
+                target = existing.get(name) or self._folder_file(folder, name)
+                if target is not None:
+                    target.write_bytes(data)
+            rolled.add(base)
+        return rolled
 
     def _update_carried_layout(self, layouts: dict[str, Any], key: str) -> None:
         if key not in self.written and key not in self._metadata_dirty:

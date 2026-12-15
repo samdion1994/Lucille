@@ -904,3 +904,13 @@ reused or a `--rerun` runs again.
 field of the same name and default. `tests/mock/unit/test_layering.py`'s
 `KNOWN_CYCLES` is empty, and `test_report_modules_are_all_layered` checks
 that `.importlinter` names every `report` module.
+
+## Utility statements and GDG generations (2026-12-15)
+
+`tests/mock/unit/test_m5_sort_tasks_and_gdg.py` covers the DFSORT key
+formats, SUM FIELDS=NONE, INREC, OUTFIL, JOINKEYS, IEBGENER `RECORD FIELD=`
+and `jobstream.gdg` directly, gaps included. Tests that used a now-emulated
+statement as their example of a gap moved to one that still is: `INCLUDE
+COND=(1,1,AQ,...)` (not PD), IEBGENER `LABELS` (not `GENERATE`). Tests that
+build a `JobRun` with `object.__new__` set `gdg` and `gdg_previous_unsplit`
+too.

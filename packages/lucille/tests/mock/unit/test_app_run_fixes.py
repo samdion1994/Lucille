@@ -290,7 +290,7 @@ def test_include_compares_two_fields_and_keeps_lines_as_lines():
     "card",
     [
         " INCLUDE COND=((1,1,CH,EQ,C'A'),OR,(1,1,CH,EQ,C'B'))",
-        " INCLUDE COND=(1,1,PD,EQ,1)",
+        " INCLUDE COND=(1,1,AQ,EQ,1)",
         " INCLUDE COND=(1,1,CH,EQ,C'TOO LONG')",
         " INCLUDE COND=(1,1,CH,EQ,5)",
         " INCLUDE COND=(1,1,CH,EQ,C'A',AND)",

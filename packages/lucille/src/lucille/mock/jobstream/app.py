@@ -1628,10 +1628,10 @@ def utility_gap(program: str, step: Any, root: Path | None = None) -> str | None
     SORT control statements in a control-library member are read from the
     file of that name under *root* (`_member_file`); SYMNAMES symbols are
     replaced as the runner replaces them."""
+    from lucille.mock.jobstream.sort_tasks import check_sort
     from lucille.mock.jobstream.utilities import (
         UtilityGap,
         apply_symnames,
-        check_sort,
         control_statements,
     )
 
@@ -1649,28 +1649,38 @@ def utility_gap(program: str, step: Any, root: Path | None = None) -> str | None
                 lines += card.instream_lines or []
         return lines
 
-    sysin = step.dd("SYSIN") if hasattr(step, "dd") else None
-    cards = [] if sysin is None else [c for c in sysin.flatten() if not c.is_dummy]
     if program in COPY_PROGRAMS:
-        plain = [line for card in cards for line in (card.instream_lines or [])]
-        if any(card.dataset for card in cards) or any(line.strip() for line in plain):
-            return "IEBGENER with SYSIN control statements"
-        return None
+        return _copy_gap(lines_of("SYSIN"))
     if program not in SORT_PROGRAMS:
         return None
     lines = lines_of("SYSIN")
     if lines is None:
         return "SORT control statements in a dataset"
+    symnames: list[str] | None = []
+    if hasattr(step, "dd") and step.dd("SYMNAMES") is not None:
+        symnames = lines_of("SYMNAMES")
+        if symnames is None:
+            return "SORT SYMNAMES in a dataset"
     try:
-        if hasattr(step, "dd") and step.dd("SYMNAMES") is not None:
-            symnames = lines_of("SYMNAMES")
-            if symnames is None:
-                return "SORT SYMNAMES in a dataset"
+        if symnames:
             lines = apply_symnames(lines, symnames)
-        statements = control_statements(lines)
-        check_sort(statements)
+        check_sort(control_statements(lines))
     except UtilityGap as exc:
         return f"SORT: {exc}"
+    return None
+
+
+def _copy_gap(lines: list[str] | None) -> str | None:
+    """Why IEBGENER's control statements cannot be emulated, or None."""
+    from lucille.mock.jobstream.sort_tasks import iebgener_plan
+    from lucille.mock.jobstream.utilities import UtilityGap
+
+    if lines is None:
+        return "IEBGENER control statements in a dataset"
+    try:
+        iebgener_plan(lines)
+    except UtilityGap as exc:
+        return str(exc)
     return None
 
 

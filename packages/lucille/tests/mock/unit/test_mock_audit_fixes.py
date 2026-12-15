@@ -1240,13 +1240,14 @@ def test_gap_step_does_not_unlink_prior_temp_or_clear_deleted_markers(
     assert run.datasets["&&TMP"].read_bytes() == b"KEEP-ME\n"
     assert "A.DS" in run.deleted
 
-    # UtilityGap step (IEBGENER with SYSIN control statements) must not reset either.
+    # UtilityGap step (IEBGENER with a control statement not emulated) must
+    # not reset either.
     utility_gap_step = SimpleNamespace(
         program="IEBGENER",
         dd_statements=[
             _make_dd("SYSUT1", "&&TMP", "SHR"),
             _make_dd("SYSUT2", "&&TMP", "(NEW,PASS)"),
-            _make_dd("SYSIN", instream_lines=["  GENERATE MAXFLDS=1"]),
+            _make_dd("SYSIN", instream_lines=["  LABELS DATA=YES"]),
         ],
     )
     gap2 = run._run_step("S3", utility_gap_step)
