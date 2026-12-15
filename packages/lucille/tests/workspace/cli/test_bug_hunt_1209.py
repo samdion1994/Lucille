@@ -74,7 +74,7 @@ def test_a_glob_through_a_link_out_of_the_root_is_refused(tmp_path: Path) -> Non
         os.symlink(outside, root / "link")
     except OSError:
         pytest.skip("no symlinks here")
-    with pytest.raises(ToolError, match="leads outside the workspace root"):
+    with pytest.raises(ToolError, match="outside the workspace root"):
         _tools(root).run_command(["cobol", "lint", "--glob", "link/*.cbl"])
 
 

@@ -303,8 +303,10 @@ def _resolves_under(path: Path, root: Path) -> bool:
 def _outside(value: str, root: Path) -> bool:
     """Whether *value* reads as a path that leaves *root*: absolute, from
     the home folder, or climbing out with ``..``."""
-    if not value or "\n" in value:
+    if not value:
         return False
+    # a newline is legal in a POSIX file name: a value holding one is checked
+    # like any other (`--log-file=/elsewhere/a\nb.log` names a file)
     if value.startswith("~"):
         return True
     candidate = Path(value)

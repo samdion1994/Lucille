@@ -606,6 +606,17 @@ def test_a_handler_already_on_lucille_keeps_its_own_detail() -> None:
     assert host.filters == []
 
 
+def test_a_closed_stderr_does_not_stop_the_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.scan import timing
+
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stderr", closed)
+    timing._warn("lu scan", OSError("disk full"))
+
+
 def test_a_broken_stderr_does_not_stop_the_warning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

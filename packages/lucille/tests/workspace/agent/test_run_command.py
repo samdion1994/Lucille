@@ -214,6 +214,17 @@ class TestRunCommand:
             )
         assert list(away.iterdir()) == []
 
+    def test_a_path_holding_a_newline_is_still_checked(self, tmp_path: Path) -> None:
+        root = tmp_path / "root"
+        (root / "src").mkdir(parents=True)
+        away = tmp_path / "away"
+        away.mkdir()
+        with pytest.raises(ToolError, match="outside the workspace root"):
+            _tools(root).run_write_command(
+                ["scan", "src", "--db", "x.db", f"--log-file={away}/a\nb.log"]
+            )
+        assert list(away.iterdir()) == []
+
     def test_help_is_read_only_for_any_command(self) -> None:
         answer = _tools().run_command(["scan", "--help"])["answer"]
         assert answer["exit_code"] == 0

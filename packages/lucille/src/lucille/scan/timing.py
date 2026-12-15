@@ -129,8 +129,8 @@ def _warn(prog: str, exc: BaseException | None) -> None:
     ignored, so a log problem never changes the scan's outcome."""
     try:
         print(f"{prog}: warning: log file not fully written: {exc}", file=sys.stderr)
-    except OSError:
-        pass  # stderr is gone as well: nowhere left to say it
+    except (OSError, ValueError):
+        pass  # stderr is gone (or closed) as well: nowhere left to say it
 
 
 class _FileHandler(logging.StreamHandler):  # type: ignore[type-arg]
