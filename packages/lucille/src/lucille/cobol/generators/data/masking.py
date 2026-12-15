@@ -100,8 +100,13 @@ def _permute(digits: str) -> str:
     get one stand-in, so a masked key stays a key, and the same number gets
     the same stand-in in any field."""
     n = len(digits)
+    if n == 1:
+        # one digit: a keyed rotation of 0-9, one to one like the rest
+        mac = hmac.new(_MASK_KEY, b"p1digit", hashlib.sha256)
+        shift = int.from_bytes(mac.digest(), "big") % 9 + 1
+        return str((int(digits) + shift) % 10)
     if n < 2:
-        return _pseudonym(digits, n) if n else ""
+        return ""
     left_size, right_size = n // 2, n - n // 2
     left, right = int(digits[:left_size]), int(digits[left_size:])
     for round_ in range(8):
@@ -329,9 +334,14 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
 def _part_of(spec: FieldSpec, category: PiiCategory) -> bool:
     """Whether *spec* is one part of a split SSN, card or phone number: a
     group above it names that kind of number (``SSN-AREA`` under
-    ``CUST-SSN``). A narrow field of its own is masked to zeros instead."""
+    ``CUST-SSN``), or the category came from elsewhere (a REDEFINES view
+    of those bytes) since its own name names no such number. A narrow
+    field named as one of its own is masked to zeros instead."""
     if category is PiiCategory.EMAIL:
         return False
+    own = classify_field(spec.name)
+    if own is None or own[0] is not category:
+        return True
     for group in spec.path[:-1]:
         hit = classify_field(group)
         if hit is not None and hit[0] is category:

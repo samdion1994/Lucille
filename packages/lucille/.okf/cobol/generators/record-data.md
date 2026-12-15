@@ -1150,3 +1150,7 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `--unique` keeps the counter fallback
 2026-12-14 (bug hunt 1214): HIGH-VALUES stays X'FF' across code pages: text encoded to cp037 maps U+009F/ÿ handling through `_EBCDIC_HIGH_VALUE`/`_ASCII_HIGH_VALUE`. The value generator fills split date/time parts (`_date_part`, `_PART_RANGES`: YEAR, MM, DD, HH... under a DATE/TIME group or named so), honours a named order (MMDDYY, DDMMYYYY, Julian YYDDD, MMYY expiry: `_date_format`) for digits and text. `schema` uses `pii.classify_in_group`.
 
 CodeRabbit on PR 192 (2026-12-15): `EncodingOptions.map_high_values` (default False) turns on the X'FF' HIGH-VALUES translation; `convert` sets it when the source is text or the charsets differ. Split date/time parts take their ranges from their own name first, then the nearest DATE or TIME group (`_part_context`), so `EVENT-MM` under `EVENT-TIMESTAMP.EVENT-DATE` is a month. A date under an expiry group (`_is_expiry` looks at ancestors) masks to the expiry stand-in.
+
+2026-12-15: masking keeps one-digit parts one to one (a keyed rotation of the
+digit, not a truncated hash) and counts a REDEFINES view of a split value as
+a part of the value it overlays, so distinct SSNs stay distinct when masked.

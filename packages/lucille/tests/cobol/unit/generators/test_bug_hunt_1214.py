@@ -370,3 +370,29 @@ def test_split_parts_take_the_nearest_date_or_time_group(
         assert 1 <= int(row["DOB-MM"]) <= 12
         assert 1 <= int(row["DOB-DD"]) <= 28
         assert 1 <= int(row["EVENT-MM"]) <= 12
+
+
+def test_one_digit_parts_mask_one_to_one() -> None:
+    # CodeRabbit on PR 192: a PIC 9 part used a truncated hash (2 and 9 met)
+    from lucille.cobol.generators.data.masking import _permute
+
+    assert sorted(_permute(d) for d in "0123456789") == list("0123456789")
+    assert all(_permute(d) != d for d in "0123456789")
+
+
+def test_a_redefines_view_of_a_split_ssn_keeps_distinct_ssns_distinct() -> None:
+    # CodeRabbit on PR 192: the category came from the other view's bytes,
+    # the part's own ancestors name no SSN
+    from lucille.cobol.generators.data.masking import mask_value
+
+    parts = [_part("PART-A", 3, "WS-KEY"), _part("PART-B", 2, "WS-KEY")]
+    parts.append(_part("PART-C", 4, "WS-KEY"))
+
+    def masked(values: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(
+            mask_value(spec, value, PiiCategory.SSN)
+            for spec, value in zip(parts, values, strict=True)
+        )
+
+    one, two = masked(("123", "45", "6789")), masked(("987", "65", "4321"))
+    assert one != two and "000" not in one[0]
