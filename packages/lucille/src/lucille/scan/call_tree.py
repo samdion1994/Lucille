@@ -224,7 +224,8 @@ class _Walk:
         self.truncated.discard(file_id)  # walked again, from higher up
         before = self.cuts
         self.ancestors.add(file_id)
-        rows = self.graph.out(file_id)
+        # only this job's DD-bound rows reach ``keep``
+        rows = self.graph.out_for_job(file_id, self.job, _JOB_DATASETS)
         if kind == "job":  # its steps, not an in-stream CSD deck's transactions
             rows = [r for r in rows if r.source_kind == "job"]
         node.children = self.children(rows, level)

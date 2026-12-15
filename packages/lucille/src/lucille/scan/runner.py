@@ -635,6 +635,11 @@ PARALLEL_MIN = 64
 #: changes re-extracts the programs that COPY it, which are the biggest, and
 #: twenty of them take longer here than across the workers (2026-12-09).
 PARALLEL_MIN_BYTES = 256 * 1024
+#: A file's extraction deadline in a worker process when ``[cobol.limits]
+#: timeout_seconds`` sets none: one file the extractors cannot finish fails
+#: with the reason instead of holding the scan forever (#197). Generous: the
+#: slowest real file measured takes seconds. It starts no worker on its own.
+DEFAULT_WORKER_TIMEOUT = 600.0
 _worker_inputs: _Inputs | None = None
 #: A worker's copybook lookups, kept for its life (one scan): see
 #: ``lucille.cobol.api.cached_copybook_lookups``.
@@ -714,7 +719,11 @@ def _extract(
         [(sources[i],) for i in order],
         workers=max(1, jobs),
         failure=lambda i, reason: _failed(sources[order[i]], reason),
-        timeout_seconds=ctx.inputs.timeout_seconds,
+        timeout_seconds=(
+            ctx.inputs.timeout_seconds
+            if ctx.inputs.timeout_seconds is not None
+            else DEFAULT_WORKER_TIMEOUT
+        ),
         warmup=_init_worker,
         warmup_args=(ctx.inputs,),
     )

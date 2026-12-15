@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from lucille.core import preprocessors
-from lucille.scan import api
+from lucille.scan import api, runner
+from lucille.scan.entry_points import ConnectionRow, ScanGraph
 
 PREPROCESSOR = (
     "def preprocess(text, path):\n"
@@ -66,3 +67,51 @@ def test_editing_the_preprocessor_reads_the_files_again(
     os.utime(module, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 10**9))
     api.scan_repository(templated, db, incremental=True)
     assert ("PAYJOB", "TEST.PAY.MASTER") in _datasets(db)
+
+
+def _row(
+    place: int, job: str | None, kind: str = "COBOL_DATASET_READS"
+) -> ConnectionRow:
+    detail = {"job": job} if job else {}
+    return ConnectionRow(
+        1, "P", "program", kind, f"D{place}", "dataset", None, "external", place, detail
+    )
+
+
+def test_out_for_job_keeps_only_that_jobs_bound_rows_in_order() -> None:
+    rows = [
+        _row(0, None),
+        _row(1, "J1"),
+        _row(2, "J2"),
+        _row(3, None, "calls"),
+        _row(4, "J1"),
+        _row(5, "J2", "calls"),
+    ]
+    graph = ScanGraph({}, rows)
+    bound = frozenset({"COBOL_DATASET_READS"})
+    names = [r.target_name for r in graph.out_for_job(1, "J1", bound)]
+    assert names == ["D0", "D1", "D3", "D4", "D5"]
+    assert [r.target_name for r in graph.out_for_job(1, None, bound)] == [
+        "D0",
+        "D3",
+        "D5",
+    ]
+
+
+def test_a_scan_worker_gets_a_deadline_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake(*args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        seen.update(kwargs)
+        yield from ()
+
+    monkeypatch.setattr(runner, "iter_isolated", fake)
+    monkeypatch.setattr(runner, "_worth_workers", lambda *a: True)
+    ctx = runner._Context()
+    runner._extract([], ctx, 2)
+    assert seen["timeout_seconds"] == runner.DEFAULT_WORKER_TIMEOUT
+    ctx.inputs.timeout_seconds = 5.0
+    runner._extract([], ctx, 2)
+    assert seen["timeout_seconds"] == 5.0

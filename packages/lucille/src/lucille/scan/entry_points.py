@@ -125,9 +125,44 @@ class ScanGraph:
         for row in self.rows:
             self.by_source.setdefault(row.source_file_id, []).append(row)
 
+    #: file id -> (its rows bound to no job, its job-bound rows by job name),
+    #: each row with its place in ``out`` (``out_for_job``)
+    _by_job: dict[
+        int,
+        tuple[
+            list[tuple[int, ConnectionRow]],
+            dict[str, list[tuple[int, ConnectionRow]]],
+        ],
+    ] = field(default_factory=dict, repr=False, compare=False)
+
     def out(self, file_id: int) -> list[ConnectionRow]:
         """The rows out of file *file_id*."""
         return self.by_source.get(file_id, [])
+
+    def out_for_job(
+        self, file_id: int, job: str | None, bound_types: frozenset[str]
+    ) -> list[ConnectionRow]:
+        """The rows of ``out(file_id)``, in order, less those of a type in
+        *bound_types* that name another job (``detail["job"]``) than *job*.
+
+        A program run by N jobs holds a DD-bound dataset row per job: a
+        walk from each job filtering all of them cost N squared (#197)."""
+        held = self._by_job.get(file_id)
+        if held is None:
+            free: list[tuple[int, ConnectionRow]] = []
+            bound: dict[str, list[tuple[int, ConnectionRow]]] = {}
+            for place, row in enumerate(self.out(file_id)):
+                owner = row.detail.get("job") if row.type in bound_types else None
+                if owner:
+                    bound.setdefault(str(owner), []).append((place, row))
+                else:
+                    free.append((place, row))
+            held = self._by_job[file_id] = (free, bound)
+        free, bound = held
+        mine = bound.get(job, []) if job else []
+        if not mine:
+            return [row for _, row in free]
+        return [row for _, row in sorted([*free, *mine], key=lambda pair: pair[0])]
 
 
 def _json(text: str | None) -> Any:

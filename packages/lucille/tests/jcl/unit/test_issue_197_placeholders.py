@@ -4,8 +4,12 @@ warning, read as written; any other invalid name stays an error."""
 
 from __future__ import annotations
 
+import pytest
+
+from lucille.jcl.api import parse_jcl_recovering
 from lucille.jcl.checks import invalid_jcl_findings
 from lucille.jcl.lint.config import LintConfig
+from lucille.jcl.parser import validate_jcl, validate_jcl_levels
 
 
 def _lint(text: str) -> list[tuple[str, str]]:
@@ -29,3 +33,37 @@ def test_an_invalid_name_without_a_placeholder_stays_an_error() -> None:
     found = _lint("//TOOLONGNAME JOB (A),'X'\n//S1 EXEC PGM=X\n")
     assert ("error", next(m for _, m in found)) in found
     assert not any("placeholder" in m for _, m in found)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "//J JOB (A),'X'\n//S1 EXEC PGM=X\n//IN DD DSN=A.B,DISP=SHR\n",
+        "//TOOLONGNAME JOB (A),'X'\n//S1 EXEC PGM=X\n",
+        "//J JOB (A),'X'\n//S1 EXEC PGM=X,PARM='OPEN\n",
+        "//J JOB (A),'X'\n//S1 EXEC PGM=X,COND=(4,LT,NOPE)\n",
+        "not jcl at all\n",
+    ],
+)
+def test_one_parse_for_two_levels_answers_as_two_calls(text: str) -> None:
+    both = validate_jcl_levels(text, ("basic", "structure"))
+    one_by_one = [validate_jcl(text, level=lvl) for lvl in ("basic", "structure")]
+    assert [
+        [(e.message, e.line_number, e.severity) for e in found] for found in both
+    ] == [
+        [(e.message, e.line_number, e.severity) for e in found] for found in one_by_one
+    ]
+
+
+def test_recovery_skips_many_rejected_statements() -> None:
+    text = (
+        "//J JOB (A),'X'\n"
+        + "".join(
+            f"//S{i} EXEC PGM=X,PARM='OPEN\n//SYSIN DD *\n DATA '{i}\n/*\n"
+            for i in range(5)
+        )
+        + "//OK EXEC PGM=GOOD\n"
+    )
+    job, skipped = parse_jcl_recovering(text)
+    assert [s.name for s in job.steps] == ["OK"]
+    assert len([s for s in skipped if "not read" not in s.message]) == 5

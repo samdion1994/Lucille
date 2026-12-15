@@ -54,7 +54,7 @@ from .lint import (
     to_sarif_files,
 )
 from .model import Job
-from .parser import parse_jcl, validate_jcl
+from .parser import parse_jcl, validate_jcl, validate_jcl_levels
 from .utils import ProcBasePath, glob_files, glob_pattern_error, read_source
 
 #: What a file that cannot be read or parsed raises.
@@ -176,9 +176,9 @@ def invalid_jcl_findings(
     if not config.should_run(INVALID_JCL_CODE):
         return []
     try:
-        errors = validate_jcl(source, level="basic", proc_base_path=proc_base_path)
-        structure = validate_jcl(
-            source, level="structure", proc_base_path=proc_base_path
+        # one parse for both levels (#197)
+        errors, structure = validate_jcl_levels(
+            source, ("basic", "structure"), proc_base_path=proc_base_path
         )
     except _UNREADABLE:
         return []
