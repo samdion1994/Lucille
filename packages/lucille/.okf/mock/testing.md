@@ -936,3 +936,5 @@ alone without GnuCOBOL).
 `test_exact_line_map_starts_a_span_right_after_another_replacement` (same
 file) pins the exact coverage line map for two replaced statements back to
 back and a rewritten `UNTIL`.
+`test_sql_contract_reads_no_column_out_of_a_function_or_format` pins the
+SQL column-reference fix (`COUNT(*)`, `SUM(BAL)`, `CHAR(..., ISO)`).
