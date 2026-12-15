@@ -70,18 +70,19 @@
   const memberIndex = new Map(crud.members.map((m, i) => [m.ref, i]));
   // a store by its card id, only where no other store shares that card
   // (several tables one DDL member defines): impact.py's store_index
+  // and the stores of a card several share (the segments of one DBD):
+  // impact.py's stores_of_card; grouped in one pass over the stores
   const storeIndex = new Map();
-  const shared = new Set();
+  const cardStores = new Map();
+  const byRef = new Map();
   crud.stores.forEach((s, i) => {
     if (!s.ref) return;
-    if (storeIndex.has(s.ref)) shared.add(s.ref);
-    else storeIndex.set(s.ref, i);
+    if (!byRef.has(s.ref)) byRef.set(s.ref, []);
+    byRef.get(s.ref).push(i);
   });
-  // the stores of a card several share (the segments of one DBD): impact.py's stores_of_card
-  const cardStores = new Map();
-  for (const ref of shared) {
-    storeIndex.delete(ref);
-    cardStores.set(ref, crud.stores.map((s, i) => (s.ref === ref ? i : -1)).filter((i) => i >= 0));
+  for (const [ref, indices] of byRef) {
+    if (indices.length > 1) cardStores.set(ref, indices);
+    else storeIndex.set(ref, indices[0]);
   }
   const MEMBER_KINDS = ['program', 'copybook', 'bms', 'job', 'proc'];
   const COPIED_KINDS = ['copybook', 'bms'];

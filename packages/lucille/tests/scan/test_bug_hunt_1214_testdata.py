@@ -135,3 +135,23 @@ def test_a_key_the_io_module_changes_is_not_linked_to_its_callers_value(
     assert _run(["init", "."]) == 0
     assert _run(["testdata", "--out", "out"]) == 0
     assert seen and all("CUST-ID (ADD)" in changed for changed in seen)
+
+
+def test_nested_tables_give_every_occurrence_and_slices_stay_inexact() -> None:
+    # CodeRabbit on PR 192: O OCCURS 2 > I OCCURS 3 > ID PIC X(6) is six
+    # fields; MOVE ID(I)(4:3) TO a 3-byte key is no whole-field transfer
+    from lucille.scan.testdata.plan import _Item, _Program, _subscripted
+
+    program = _Program("P", 1, "p.cbl")
+    program.items = {
+        "REC": _Item("REC", "REC", 0, 40, True),
+        "REC.O": _Item("O", "REC", 0, 18, True),
+        "REC.O.I": _Item("I", "REC", 0, 6, True),
+        "REC.O.I.ID": _Item("ID", "REC", 0, 6, False),
+        "REC.TAIL": _Item("TAIL", "REC", 36, 4, False),
+        "WS-KEY": _Item("WS-KEY", "WS-KEY", 0, 6, False),
+        "WS-PART": _Item("WS-PART", "WS-PART", 0, 3, False),
+    }
+    assert program.occurrences("REC.O.I.ID") == [0, 6, 12, 18, 24, 30]
+    assert _subscripted(program, "REC.O.I.ID", "WS-KEY", "MOVE")
+    assert not _subscripted(program, "REC.O.I.ID", "WS-PART", "MOVE")

@@ -362,39 +362,41 @@ def utility_output_sources(step: Any) -> dict[str, list[str]]:
     return {out: sorted(dds) for out, dds in sources.items() if out not in unknown}
 
 
-#: IEBCOPY ``INDD=dd`` / ``I=dd`` / ``INDD=(dd,(dd,R),...)``.
-_IEBCOPY_IN = re.compile(
-    r"\b(?:INDD|I)\s*=\s*(\((?:[^()]|\([^()]*\))*\)|[A-Z@#$][A-Z0-9@#$]{0,7})", re.I
-)
-_IEBCOPY_OPTION = frozenset({"R"})
-
-
 def _iebcopy_sources(step: Any) -> dict[str, list[str]]:
     """Output DD -> its input DDs for IEBCOPY: a ``COPY OUTDD=`` statement
     starts a copy group, and the ``INDD=`` on it and on the statements after
-    it (up to the next ``COPY``) are what the group copies. An ``OUTDD``
-    with no ``INDD`` is left out (its sources are unknown)."""
+    it (up to the next ``COPY``) are what the group copies. Statements are
+    read whole (continuations joined), and ``INDD=(A,(B,R))`` names A and B
+    (R there is B's replace option, but ``INDD=(A,R)`` names a DD R). An
+    ``OUTDD`` with no ``INDD`` is left out (its sources are unknown)."""
+    from .program_profiles._control import parse_control_statements
     from .program_profiles.base import _concatenated_inline_data
+    from .program_profiles.iebgener import (
+        _IEBCOPY_OPERATIONS,
+        _first_names,
+        _keyword_operands,
+    )
 
     text = _blank_literals_and_comments(_concatenated_inline_data(step, "SYSIN") or "")
     sources: dict[str, set[str]] = {}
     group: set[str] = set()
-    for line in text.splitlines():
-        body = line[:71] if len(line) > 71 else line
+    for statement in parse_control_statements(text, _IEBCOPY_OPERATIONS):
+        pairs = _keyword_operands(statement.operands)
         outs = {
-            n.upper()
-            for match in _IEBCOPY_OUT.finditer(body)
-            for n in _DDNAME.findall(match.group(1))
+            n
+            for key, value in pairs
+            if key in ("OUTDD", "O")
+            for n in _first_names(value)
         }
         if outs:
             group = outs
             for out in outs:
                 sources.setdefault(out, set())
         ins = {
-            n.upper()
-            for match in _IEBCOPY_IN.finditer(body)
-            for n in _DDNAME.findall(match.group(1))
-            if n.upper() not in _IEBCOPY_OPTION
+            n
+            for key, value in pairs
+            if key in ("INDD", "I")
+            for n in _first_names(value)
         }
         for out in group:
             sources[out].update(ins)

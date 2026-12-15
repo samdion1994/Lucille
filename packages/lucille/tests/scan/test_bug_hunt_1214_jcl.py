@@ -203,3 +203,139 @@ def test_an_output_another_idcams_command_writes_keeps_every_input() -> None:
     step = jcl_api.parse_jcl(text).steps[0]
     dd_sources, _, _ = jcl_api.idcams_repro_links(step)
     assert dd_sources == {"P": ["A"]}  # O: PRINT's source is unknown
+
+
+def test_ims_step_keeps_dds_a_program_assigns_at_run_time(tmp_path: Path) -> None:
+    # CodeRabbit on PR 192: ASSIGN USING WS-DD may open any DD of the step
+    root = tmp_path / "src"
+    shutil.copytree(FIXTURES / "06-ims-db-dds", root)
+    (root / "cbl" / "INRDR.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. INRDR.\n"
+        "       ENVIRONMENT DIVISION.\n"
+        "       INPUT-OUTPUT SECTION.\n"
+        "       FILE-CONTROL.\n"
+        "           SELECT IN-FILE ASSIGN USING WS-DD.\n"
+        "           SELECT RPT-FILE ASSIGN TO RPTOUT.\n"
+        "       DATA DIVISION.\n"
+        "       FILE SECTION.\n"
+        "       FD  IN-FILE.\n"
+        "       01  IN-REC PIC X(80).\n"
+        "       FD  RPT-FILE.\n"
+        "       01  RPT-REC PIC X(80).\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01  WS-DD PIC X(8) VALUE 'IN1'.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           OPEN INPUT IN-FILE OUTPUT RPT-FILE.\n"
+        "           READ IN-FILE.\n"
+        "           MOVE IN-REC TO RPT-REC.\n"
+        "           WRITE RPT-REC.\n"
+        "           GOBACK.\n"
+    )
+    (root / "jcl" / "INJOB.jcl").write_text(
+        "//INJOB    JOB (ACCT),'X',CLASS=A\n"
+        "//S1       EXEC PGM=DFSRRC00,PARM='DLI,INRDR,BMPRPT'\n"
+        "//IN1      DD DSN=PROD.IN.DATA,DISP=SHR\n"
+        "//RPTOUT   DD DSN=PROD.IN.RPT,DISP=(NEW,CATLG),UNIT=SYSDA\n"
+    )
+    db = tmp_path / "scan.db"
+    runner.scan_repository(root, db, jobs=1)
+    edges = _edges(sqlite3.connect(db))
+    assert ("PROD.IN.DATA", "PROD.IN.RPT", "S1") in edges
+    # the static ASSIGN TO case still drops the database DDs
+    assert not {s for s, _, _ in edges} & {"PROD.IMS.CUSTDB", "PROD.IMS.CUSTIX"}
+
+
+def test_iopcb_evidence_is_the_called_aibs_own_unwritten_name() -> None:
+    # CodeRabbit on PR 192: another AIB's 'IOPCB', or one overwritten by a
+    # MOVE, is no evidence the read is a message read
+    from types import SimpleNamespace
+
+    from lucille.cobol import api as cobol_api
+    from lucille.scan.traits import _aib_io_pcb_read
+
+    def program(move: str) -> Any:
+        return cobol_api.parse_cobol(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. AIBP.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01  AIB-A.\n"
+            "           05 AIBRSNM1  PIC X(8) VALUE 'DBPCB   '.\n"
+            "       01  AIB-B.\n"
+            "           05 AIBRSNM1  PIC X(8) VALUE 'IOPCB   '.\n"
+            "       PROCEDURE DIVISION.\n"
+            f"{move}"
+            "           GOBACK.\n"
+        ).ast
+
+    def gu(aib: str) -> list[Any]:
+        return [
+            SimpleNamespace(
+                interface="AIBTDLI", function_code="GU", pcb_name=aib, ssa_names=[]
+            )
+        ]
+
+    plain = program("")
+    assert _aib_io_pcb_read(plain, gu("AIB-A")) == ""
+    assert _aib_io_pcb_read(plain, gu("AIB-B")) == "AIB-B"
+    moved = program("           MOVE 'CUSTPCB ' TO AIBRSNM1 OF AIB-B.\n")
+    assert _aib_io_pcb_read(moved, gu("AIB-B")) == ""
+
+
+def _tep2_uses(sql: str) -> set[tuple[str, str]]:
+    text = (
+        "//J JOB\n//S EXEC PGM=IKJEFT01\n//SYSTSIN DD *\n"
+        " RUN PROGRAM(DSNTEP2) PLAN(DSNTEP2)\n/*\n"
+        f"//SYSIN DD *\n{sql}\n/*\n"
+    )
+    step = jcl_api.parse_jcl(text).steps[0]
+    return {(u.table, u.access) for u in jcl_api.db2_step_tables(step)}
+
+
+def test_db2_sql_reads_every_source_table() -> None:
+    # CodeRabbit on PR 192 (review body, db2_tables.py)
+    assert _tep2_uses(" DELETE FROM APP.T WHERE EXISTS (SELECT 1 FROM APP.S);") == {
+        ("APP.T", "write"),
+        ("APP.S", "read"),
+    }
+    assert _tep2_uses(" SELECT '/*' FROM APP.A;\n SELECT '*/' FROM APP.B;") == {
+        ("APP.A", "read"),
+        ("APP.B", "read"),
+    }
+    assert _tep2_uses(
+        " MERGE INTO APP.T T USING APP.S S ON T.ID = S.ID\n"
+        "   WHEN MATCHED THEN UPDATE SET T.X = S.X;"
+    ) == {("APP.T", "write"), ("APP.S", "read")}
+    assert _tep2_uses(" SELECT * FROM APP.A A, APP.B B WHERE A.ID = B.ID;") == {
+        ("APP.A", "read"),
+        ("APP.B", "read"),
+    }
+    assert _tep2_uses(" WITH C(ID) AS (SELECT ID FROM APP.T) SELECT * FROM C;") == {
+        ("APP.T", "read")
+    }
+    assert _tep2_uses(" SELECT EXTRACT(YEAR FROM D), X FROM APP.Z;") == {
+        ("APP.Z", "read")
+    }
+    assert _tep2_uses(" SELECT 'X FROM APP.FAKE' FROM APP.REAL;") == {
+        ("APP.REAL", "read")
+    }
+
+
+def test_a_batch_application_with_no_job_keeps_its_entry(tmp_path: Path) -> None:
+    # CodeRabbit on PR 192: APPLCTN PGMTYPE=BATCH with no TRANSACT and no
+    # job runs only from JCL; its ENTRY 'DLITCBL' stays its way in
+    root = tmp_path / "src"
+    shutil.copytree(
+        FIXTURES / "06-ims-db-dds", root, ignore=shutil.ignore_patterns("jcl")
+    )
+    (root / "gen").mkdir()
+    (root / "gen" / "IMSGEN.gen").write_text(
+        "         APPLCTN PSB=BMPRPT,PGMTYPE=BATCH\n"
+    )
+    db = tmp_path / "scan.db"
+    runner.scan_repository(root, db, jobs=1)
+    entries = _entries(sqlite3.connect(db))
+    assert any(
+        e["name"] == "BMPRPT" and e["detail"].get("dli_batch") for e in entries
+    ), entries

@@ -169,10 +169,46 @@ def _aib_io_pcb_read(ast: Any, calls: Sequence[Any]) -> str:
     }
     if not aibs:
         return ""
+    written = _written_resource_names(ast)
+    for aib in sorted(aibs):
+        # the AIB the read goes through must name the I/O PCB itself, by an
+        # initial value no statement overwrites
+        if aib in written or "" in written:
+            continue
+        if _aib_resource(ast, aib) == "IOPCB":
+            return aib
+    return ""
+
+
+#: ``AIBRSNM1``, ``AIBRSNM1 OF AIB-X``: the target of a statement that
+#: writes an AIB's resource name.
+_RESOURCE_TARGET = re.compile(r"^AIBRSNM1(?:\s+(?:OF|IN)\s+([A-Z0-9-]+))?\b", re.I)
+
+
+def _written_resource_names(ast: Any) -> set[str]:
+    """The AIBs whose ``AIBRSNM1`` a statement writes (``""``: one written
+    unqualified, which may be any AIB's)."""
+    written: set[str] = set()
+    for statement in ast.find_all_by_type("Statement"):
+        for target in getattr(statement, "targets", None) or ():
+            match = _RESOURCE_TARGET.match(str(target).strip())
+            if match:
+                written.add((match.group(1) or "").upper())
+    return written
+
+
+def _aib_resource(ast: Any, aib: str) -> str:
+    """The initial ``AIBRSNM1`` of the AIB group *aib*, upper-cased."""
     for item in ast.find_all_by_type("DataItem"):
-        value = str(getattr(item, "value_clause", "") or "").strip().strip("'\"")
-        if value.strip().upper() == "IOPCB":
-            return sorted(aibs)[0]
+        if str(getattr(item, "name", "")).upper() != aib:
+            continue
+        todo = list(getattr(item, "children", None) or ())
+        while todo:
+            child = todo.pop()
+            if str(getattr(child, "name", "")).upper() == "AIBRSNM1":
+                value = str(getattr(child, "value_clause", "") or "")
+                return value.strip().strip("'\"").strip().upper()
+            todo.extend(getattr(child, "children", None) or ())
     return ""
 
 

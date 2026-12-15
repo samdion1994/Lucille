@@ -391,6 +391,15 @@ def _ims_transactions(
         )
 
 
+def _runs_it(row: ConnectionRow) -> bool:
+    """Whether *row* (an EXECUTES) is a job or an IMS definition that runs
+    its program: a transaction, or an application of a message region."""
+    if row.source_kind in ("job", "ims_transaction"):
+        return True
+    region = str(row.detail.get("region") or "").upper()
+    return row.source_kind == "ims_application" and region in ("MPP", "IFP", "TP")
+
+
 def _runs(row: ConnectionRow) -> bool:
     """A row that starts another scanned file: a call, LINK, XCTL or EXEC
     (an ``EXEC CICS LOAD`` only loads its program)."""
@@ -502,10 +511,10 @@ def _program_entries(
     # An IMS program a job runs (DFSRRC00 PARM='DLI,PGM') or a transaction
     # runs (sysgen TRANSACT) is theirs: its ENTRY 'DLITCBL' is how IMS calls
     # it, not a second way in. Nor is it DL/I batch when it serves messages.
+    # An application with no transaction (``APPLCTN PSB=X,PGMTYPE=BATCH``)
+    # runs only from JCL: without a job its ENTRY stays its way in.
     run_by_job = {
-        r.target_file_id
-        for r in graph.rows
-        if r.type == EXECUTES and r.source_kind in ("job", *_IMSGEN_SOURCES)
+        r.target_file_id for r in graph.rows if r.type == EXECUTES and _runs_it(r)
     } | {f.id for f in graph.files.values() if "ims" in f.traits}
     run_by_job |= {fid for fid, region in regions.items() if region.online}
     for f in sorted(graph.files.values(), key=lambda f: f.path):

@@ -1237,8 +1237,11 @@ def _gather_step_io(
     io = _StepIO(list(cob_in), list(cob_out))
     io.reachable = ctx.callees_of(step.app_prog_ids) if has_app else set()
     prog_dirs = _step_prog_dirs(ctx, io.reachable) if has_app else None
+    # a program that opens a file by a name it holds at run time (ASSIGN
+    # USING WS-DD: the scan saw the data item, not a DD) may open any DD
+    sure = prog_dirs is not None and all(_DD_NAME.fullmatch(dd) for dd in prog_dirs)
     for c in step.dd_conns:
-        if step.ims and prog_dirs is not None and _ims_database_dd(c, prog_dirs):
+        if step.ims and sure and _ims_database_dd(c, prog_dirs or {}):
             continue
         for role, val in _classify_step_dd(ctx, c, bound_dds, prog_dirs):
             io.add(role, val)
@@ -1248,6 +1251,11 @@ def _gather_step_io(
         io.outs.extend(p_out)
     io.ins, io.outs = _dedupe_refs(io.ins), _dedupe_refs(io.outs)
     return io
+
+
+#: What a DD name can be; a file's ``ddname`` that is not one is the data
+#: item an ``ASSIGN USING`` names.
+_DD_NAME = re.compile(r"[A-Z@#$][A-Z0-9@#$]{0,7}")
 
 
 def _ims_database_dd(c: RelationConn, prog_dirs: dict[str, set[str]]) -> bool:

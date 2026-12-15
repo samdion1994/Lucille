@@ -232,6 +232,7 @@ class _Program:
         to the next item after it (or its parent's end), over its length."""
         item = self.items[qualified]
         parts = qualified.split(".")
+        offsets = [item.offset]
         for depth in range(len(parts), 1, -1):
             node = ".".join(parts[:depth])
             table = self.items.get(node)
@@ -250,8 +251,9 @@ class _Program:
                     end = min(end, other.offset)
             count = (end - table.offset) // table.length
             if count > 1:
-                return [item.offset + k * table.length for k in range(count)]
-        return [item.offset]
+                # every repeated ancestor multiplies: O OCCURS 2 > I OCCURS 3
+                offsets = [o + k * table.length for o in offsets for k in range(count)]
+        return sorted(offsets)
 
     def together(self, fd: str, dataset: str, other_fd: str, other: str) -> bool:
         """Whether one execution binds *fd* to *dataset* and *other_fd* to
@@ -734,7 +736,7 @@ def _load_flows(con: DbConnection, program: _Program) -> None:
                 program.used.update(
                     (program.items[source].record, program.items[target].record)
                 )
-            if not exact and _subscripted(program, source, statement):
+            if not exact and _subscripted(program, source, target, statement):
                 program.subscripted.add(source)
                 exact = True
             _load_move(
@@ -771,11 +773,17 @@ def _load_call(
             program.params.setdefault(slot[1], set()).add(target)
 
 
-def _subscripted(program: _Program, source: str, statement: str) -> bool:
+def _subscripted(program: _Program, source: str, target: str, statement: str) -> bool:
     """An inexact MOVE from a table element: the scan marks a subscripted
     MOVE inexact (which occurrence is not known), and any occurrence's
-    value is what reaches the target."""
-    return statement == "MOVE" and len(program.occurrences(source)) > 1
+    value is what reaches the target. A target shorter than the element
+    may take a slice of it (``MOVE ID(I)(4:3) TO KEY``, a window the flow
+    does not keep): no whole-field transfer, so it stays inexact."""
+    return (
+        statement == "MOVE"
+        and len(program.occurrences(source)) > 1
+        and program.items[target].length >= program.items[source].length
+    )
 
 
 def _load_move(

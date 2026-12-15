@@ -741,3 +741,5 @@ CodeRabbit round 4 on PR 154 (2026-12-13): `check_claims` masks SQL literals and
 CodeRabbit on PR 192 (2026-12-15): `read_scan` logs the database URL with its password redacted; the IMS segment users of `dataset_users`/claims come only from a scan whose `repo_root` is this checkout (`_scan_of`), never another checkout's configured database.
 
 CodeRabbit on PR 192, second batch (2026-12-15): `dataset_users`' `ims_programs` classifies each DL/I function candidate the scan recorded (`ISRT/REPL`): any changing one is a change, only reading ones a read, and an unresolved code goes to `access_unknown` (no evidence either way); `check_claims` reads `GU/REPL` as reading too.
+
+CodeRabbit on PR 192, review body (2026-12-15): a program that both reads and changes a segment (GU and REPL) keeps its read lines in `change_it`, as the SQL and CICS blocks do, so `check_claims` still finds the read.

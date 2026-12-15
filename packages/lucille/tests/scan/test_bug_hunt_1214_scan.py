@@ -91,7 +91,12 @@ def test_empty_db_argument_is_a_usage_error(
 
 def test_incomplete_results_are_an_error() -> None:
     def summary(**kw: Any) -> Any:
-        base = {"results": {}, "flows_error": None, "metrics_error": None}
+        base = {
+            "results": {},
+            "flows_error": None,
+            "metrics_error": None,
+            "relations_error": None,
+        }
         return SimpleNamespace(**{**base, **kw})
 
     assert scan_cli._incomplete(summary()) is None
@@ -99,6 +104,8 @@ def test_incomplete_results_are_an_error() -> None:
         scan_cli._incomplete(summary(results={"error": "disk is full"}))
     )
     assert "metrics" in str(scan_cli._incomplete(summary(metrics_error="x")))
+    # CodeRabbit on PR 192: relations that failed to store fail the scan too
+    assert "relations" in str(scan_cli._incomplete(summary(relations_error="x")))
 
 
 def test_superseded_fill_says_so(
@@ -114,7 +121,7 @@ def test_superseded_fill_says_so(
     assert filled["error"] == results._SUPERSEDED
 
 
-def _executes(name: str) -> Connection:
+def _executes(name: str, via: str = "") -> Connection:
     return Connection(
         source_name="IMSBATCH",
         source_kind="proc",
@@ -122,6 +129,7 @@ def _executes(name: str) -> Connection:
         target_name=name,
         target_kind="program",
         confidence=1.0,
+        detail={"via": via} if via else {},
     )
 
 
@@ -135,11 +143,13 @@ def test_proc_default_tempname_is_no_program() -> None:
         mtime=0.0,
     )
     proc.connections = [
-        _executes("TEMPNAME"),
+        _executes("TEMPNAME", via="DFSRRC00 PARM"),
         _executes("DFSRRC00"),
+        # an explicit EXEC PGM=TEMPNAME is a real program (CodeRabbit, PR 192)
+        _executes("TEMPNAME"),
     ]
     runner._drop_proc_defaults([proc])
-    assert [c.target_name for c in proc.connections] == ["DFSRRC00"]
+    assert [c.target_name for c in proc.connections] == ["DFSRRC00", "TEMPNAME"]
 
 
 class _Con:

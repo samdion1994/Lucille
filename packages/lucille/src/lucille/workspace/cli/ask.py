@@ -1089,7 +1089,10 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
             # ORDER_ITEMS against any table name; ORDERS only against a
             # schema-qualified one (an ordinary word ends no such name)
             found += _one_ending(word, tables if "_" in word else qualified)
-            if word in segments:  # an IMS segment a DBD defines
+        # an IMS segment a DBD defines, by any name it may have (``AB``, one
+        # or two characters, is no table word)
+        for word in re.findall(r"[A-Z0-9$#@]+", question.upper()):
+            if word in segments and word not in found:
                 found.append(word)
     if not found and not names and _DATA_VERB.search(question):
         # job and CSD datasets only: a bare SQL table name stays ambiguous

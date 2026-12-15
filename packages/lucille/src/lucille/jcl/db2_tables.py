@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 from typing import Any, NamedTuple
 
+from .utils import split_source_lines
+
 #: The DB2 sample programs that run the SQL statements in their SYSIN.
 SQL_PROGRAMS = frozenset({"DSNTEP2", "DSNTEP4", "DSNTIAD", "DSNTIAUL"})
 
@@ -28,9 +30,20 @@ _SQL_CHANGES = (
     (re.compile(rf"^\s*TRUNCATE\s+(?:TABLE\s+)?{_NAME}", re.I), "DELETE"),
 )
 _SQL_DDL = re.compile(r"^\s*(?:CREATE|DROP|ALTER|GRANT|REVOKE|COMMENT|LABEL)\b", re.I)
-_SQL_READS = re.compile(rf"\b(?:FROM|JOIN)\s+{_NAME}", re.I)
-#: A ``/* ... */`` comment (DSNTEP2 / DSNTEP4 / DSNTIAD read them).
-_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+#: A correlation name after a table, never the keyword that follows it.
+_ALIAS = (
+    r"(?:\s+(?:AS\s+)?(?!(?:JOIN|INNER|LEFT|RIGHT|FULL|CROSS|OUTER|WHERE|ON"
+    r"|SET|VALUES|SELECT|GROUP|ORDER|UNION|EXCEPT|INTERSECT|HAVING|FETCH|WITH"
+    r"|FOR|OPTIMIZE|QUERYNO|USING|WHEN)\b)[A-Z0-9@#$_]+)?"
+)
+#: A table read after FROM / JOIN (then the rest of a FROM list, see
+#: :func:`_read_names`), and MERGE's ``USING`` source.
+_SQL_READS = re.compile(rf"\b(FROM|JOIN|USING)\s+{_NAME}", re.I)
+_ALIAS_AT = re.compile(_ALIAS, re.I)
+_LIST_ITEM = re.compile(rf"\s*,\s*{_NAME}{_ALIAS}", re.I)
+#: A word whose parenthesis takes ``FROM`` without a table: ``EXTRACT(YEAR
+#: FROM D)``, ``TRIM(BOTH ' ' FROM C)``, ``SUBSTRING(C FROM 2)``.
+_FROM_FUNCTIONS = re.compile(r"\b(?:EXTRACT|TRIM|SUBSTRING|OVERLAY|POSITION)\s*$", re.I)
 
 #: ``RUN PROGRAM(DSNTEP2)`` in a TSO step's commands.
 _RUN_PROGRAM = re.compile(r"\bRUN\s+PROG(?:RAM)?\s*\(\s*([A-Z0-9@#$]+)\s*\)", re.I)
@@ -103,23 +116,89 @@ def _sql_program(step: Any) -> str:
 
 def _sql_statements(text: str) -> list[str]:
     """The ``;``-ended statements of SQL control text, literals blanked,
-    ``--`` comments and ``*`` comment lines dropped, blanks collapsed."""
-    lines = []
-    text = _BLOCK_COMMENT.sub(" ", text)  # /* licence headers */
-    for line in text.splitlines():
-        if line.lstrip().startswith("*"):
+    ``/* */`` and ``--`` comments and ``*`` comment lines dropped, blanks
+    collapsed."""
+    lines = [
+        line[:72]
+        for line in split_source_lines(text)
+        if not line.lstrip().startswith("*")
+    ]
+    plain = _without_comments("\n".join(lines))
+    return [" ".join(s.split()) for s in plain.split(";") if s.strip()]
+
+
+def _without_comments(text: str) -> str:
+    """*text* with each literal blanked to ``''`` and each ``/* */`` and
+    ``--`` comment dropped, reading both in one pass: a ``'/*'`` literal
+    starts no comment and a ``'`` in a comment starts no literal."""
+    out: list[str] = []
+    i, size = 0, len(text)
+    while i < size:
+        if text[i] == "'":
+            end = i + 1
+            while end < size:
+                if text[end] == "'":
+                    if text[end + 1 : end + 2] == "'":
+                        end += 2
+                        continue
+                    break
+                end += 1
+            out.append("''")
+            i = end + 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            out.append(" ")
+            i = size if end < 0 else end + 2
+        elif text.startswith("--", i):
+            end = text.find("\n", i)
+            i = size if end < 0 else end
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def _in_function(statement: str, at: int) -> bool:
+    """Whether position *at* is inside a parenthesis that opens a function
+    taking ``FROM`` without a table (``EXTRACT(YEAR FROM D)``)."""
+    depth = 0
+    for i in range(at - 1, -1, -1):
+        if statement[i] == ")":
+            depth += 1
+        elif statement[i] == "(":
+            if depth == 0:
+                return bool(_FROM_FUNCTIONS.search(statement[:i]))
+            depth -= 1
+    return False
+
+
+def _read_names(statement: str) -> list[str]:
+    """The tables *statement* reads: after FROM / JOIN, every table of a
+    FROM list, and a MERGE's ``USING`` table; raw names, CTEs included."""
+    names: list[str] = []
+    merge = statement.lstrip().upper().startswith("MERGE")
+    for match in _SQL_READS.finditer(statement):
+        word = match.group(1).upper()
+        if (word == "USING" and not merge) or (
+            word == "FROM" and _in_function(statement, match.start())
+        ):
             continue
-        line = _LITERAL.sub("''", line[:72])
-        cut = line.find("--")
-        lines.append(line[:cut] if cut >= 0 else line)
-    return [" ".join(s.split()) for s in " ".join(lines).split(";") if s.strip()]
+        names.append(match.group(2))
+        if word != "FROM":
+            continue
+        alias = _ALIAS_AT.match(statement, match.end())
+        at = alias.end() if alias else match.end()
+        while item := _LIST_ITEM.match(statement, at):
+            names.append(item.group(1))
+            at = item.end()
+    return names
 
 
 def _table_records(text: str) -> list[str]:
     """DSNTIAUL's input without ``PARMS('SQL')``: one table (and an optional
     WHERE) per record, no semicolons; the table is the record's first word."""
     found = []
-    for line in text.splitlines():
+    for line in split_source_lines(text):
         line = line[:72].strip()
         if line and not line.startswith(("*", "--")):
             found.append(line.split()[0].rstrip(";"))
@@ -142,8 +221,8 @@ def _sql_uses(step: Any, program: str) -> list[Db2TableUse]:
             if statement.upper().startswith(("SELECT", "WITH")):
                 dd = f"SYSREC{selects:02d}"
                 ctes = _ctes(statement)
-                for match in _SQL_READS.finditer(statement):
-                    name = _table_name(match.group(1))
+                for raw in _read_names(statement):
+                    name = _table_name(raw)
                     if name in ctes:
                         continue
                     uses.append(Db2TableUse(name, "read", "DSNTIAUL SELECT", dd))
@@ -155,7 +234,8 @@ def _sql_uses(step: Any, program: str) -> list[Db2TableUse]:
 
 
 #: A common table expression's name: ``WITH DMY AS (``, ``, T2 AS (``.
-_CTE = re.compile(r"(?:\bWITH|,)\s+([A-Z0-9_#@$]+)\s+AS\s*\(", re.I)
+#: ``WITH C(ID) AS (`` names its columns.
+_CTE = re.compile(r"(?:\bWITH|,)\s+([A-Z0-9_#@$]+)(?:\s*\([^()]*\))?\s+AS\s*\(", re.I)
 
 
 def _ctes(statement: str) -> set[str]:
@@ -175,11 +255,11 @@ def _statement_uses(statement: str, program: str) -> list[Db2TableUse]:
             uses.append(Db2TableUse(changed, "write", f"{program} {verb}"))
             break
     seen = {changed, *_ctes(statement)}
-    for match in _SQL_READS.finditer(statement):
-        name = _table_name(match.group(1))
-        if name not in seen and not (
-            changed and statement.upper().startswith("DELETE")
-        ):
+    for raw in _read_names(statement):
+        # a DELETE's own FROM names its target, already in seen; a subquery's
+        # FROM is a read
+        name = _table_name(raw)
+        if name not in seen:
             seen.add(name)
             uses.append(Db2TableUse(name, "read", f"{program} SELECT"))
     return uses
@@ -188,7 +268,7 @@ def _statement_uses(statement: str, program: str) -> list[Db2TableUse]:
 def _utility_uses(step: Any) -> list[Db2TableUse]:
     text = _LITERAL.sub("''", _inline(step, "SYSIN"))
     text = "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith("--")
+        line for line in split_source_lines(text) if not line.lstrip().startswith("--")
     )
     starts = list(_UTILITY_START.finditer(text))
     uses: list[Db2TableUse] = []

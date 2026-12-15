@@ -593,3 +593,5 @@ CodeRabbit on PR 154 (2026-12-13): `lu ask` ranking questions pass `--by complex
 CodeRabbit on PR 192 (2026-12-15): `lu ask` finds every table of a FROM list or JOIN (an alias never swallows the next keyword) and DBD segments through `parse_dbd` in any operand order; floorplan Impact names the card by the resolved path; serve's page and SSE carry the content sha, so a rebuild that changed nothing reloads nothing; `lu testdata` checks for a foreign scan inside its read snapshot.
 
 CodeRabbit on PR 192, second batch (2026-12-15): `tests/workspace/test_bug_hunt_1214_workspace.py` checks the DL/I candidate buckets of `dataset_users` and `check_claims`.
+
+CodeRabbit on PR 192, review body (2026-12-15): `lu ask` matches IMS segment names of any length (`AB`), docs draw a composite DL/I code with both directions (`GU/REPL` is `uses`), and the floorplan groups stores by card in one pass (`96-crud-impact.js`).

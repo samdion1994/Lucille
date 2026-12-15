@@ -402,6 +402,11 @@ def _ims_programs(workspace: Workspace, segment: str) -> dict[str, Any] | None:
             held.append(said)
     if not changed and not read and not unknown:
         return None
+    for program, reads in read.items():
+        if program in changed:
+            # GU and REPL on one segment: the GU is read evidence too, as
+            # the SQL and CICS blocks keep it (check_claims reads it there)
+            changed[program] += [said for said in reads if said not in changed[program]]
     only_read = {k: v for k, v in read.items() if k not in changed}
     unsure = {k: v for k, v in unknown.items() if k not in changed and k not in read}
     return {

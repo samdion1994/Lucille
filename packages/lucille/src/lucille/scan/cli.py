@@ -271,6 +271,7 @@ def _incomplete(summary: ScanSummary) -> str | None:
     for name, error in (
         ("entry points", summary.flows_error),
         ("metrics", summary.metrics_error),
+        ("data relations", summary.relations_error),
     ):
         if error:
             return f"the {name} were not stored: {error}"

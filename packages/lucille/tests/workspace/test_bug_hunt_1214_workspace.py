@@ -236,3 +236,68 @@ def test_dli_candidates_are_classified_each() -> None:
     assert where("") == "?" and where("CHKP") == "?"
     assert _reading_command("GU/REPL at cbl/P.cbl:9")
     assert not _reading_command("ISRT/REPL at cbl/P.cbl:9")
+
+
+def test_docs_keep_both_directions_of_a_composite_dli_code() -> None:
+    from types import SimpleNamespace
+
+    from lucille.workspace.docs.markdown import _dli_how
+
+    def how(code: str) -> str:
+        return _dli_how(SimpleNamespace(detail={"dli_function_code": code}))  # type: ignore[arg-type]
+
+    assert how("GU") == "reads" and how("REPL") == "writes"
+    assert how("ISRT/REPL") == "writes" and how("GU/GN") == "reads"
+    assert how("GU/REPL") == "uses" and how("") == "uses"
+
+
+def test_a_short_segment_name_is_routed_too(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.cobol.api import discover_layout
+    from lucille.workspace.cli.ask import Checkout, _dataset_plan
+
+    monkeypatch.delenv(DB_URL_ENV, raising=False)
+    root = tmp_path / "shop"
+    shutil.copytree(shop, root)
+    (root / "ims" / "SHORT.dbd").write_text(
+        "         DBD   NAME=SHORT,ACCESS=HIDAM\n"
+        "         SEGM  PARENT=0,BYTES=80,NAME=AB\n"
+        "         DBDGEN\n         END\n"
+    )
+    checkout = Checkout.scan(discover_layout(str(root)))
+    plan = _dataset_plan("who uses AB?", checkout)
+    assert any("AB" in step for step in plan), plan
+
+
+def test_a_program_that_reads_and_changes_a_segment_keeps_its_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+    from types import SimpleNamespace
+
+    from lucille.workspace.agent import scope_store
+    from lucille.workspace.agent.tools import jcl_datasets
+
+    con = sqlite3.connect(":memory:")
+    con.executescript(
+        "CREATE TABLE scans (id INTEGER PRIMARY KEY, repo_root TEXT);"
+        "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, kind TEXT);"
+        "CREATE TABLE connections (source_file_id INT, source_name TEXT,"
+        " type TEXT, target_name TEXT, line INT, detail_json TEXT);"
+    )
+    con.execute("INSERT INTO scans (repo_root) VALUES (?)", (str(tmp_path),))
+    con.execute("INSERT INTO files VALUES (1, 'cbl/P.cbl', 'program')")
+    for line, code in ((10, "GU"), (20, "REPL"), (30, "")):
+        con.execute(
+            "INSERT INTO connections VALUES (1, 'P', 'uses_ims_segment', 'SEG', ?, ?)",
+            (line, json.dumps({"dli_function_code": code})),
+        )
+    monkeypatch.setattr(scope_store, "read_scan", lambda _w: con)
+    found = jcl_datasets._ims_programs(SimpleNamespace(root=tmp_path), "SEG")
+    assert found is not None
+    assert found["change_it"]["programs"]["P"] == [
+        "REPL at cbl/P.cbl:20",
+        "GU at cbl/P.cbl:10",
+    ]
+    assert found["only_read_it"]["count"] == 0

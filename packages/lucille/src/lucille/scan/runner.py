@@ -1120,11 +1120,17 @@ def _drop_proc_defaults(files: list[ScannedFile]) -> None:
     for record in files:
         if record.kind == "proc":
             # MBR=TEMPNAME: IBM's IMS PROCs name no program by default (the
-            # job's MBR= does); it is no program of the checkout
+            # job's MBR= does); it is no program of the checkout. Only the
+            # program a region controller's PARM names; an explicit
+            # EXEC PGM=TEMPNAME stays.
             record.connections = [
                 row
                 for row in record.connections
-                if not (row.type == EXECUTES and row.target_name == _NO_MEMBER)
+                if not (
+                    row.type == EXECUTES
+                    and row.target_name == _NO_MEMBER
+                    and (row.detail or {}).get("via")
+                )
             ]
         if record.kind != "proc" or record.path not in touched:
             continue
