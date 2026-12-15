@@ -624,6 +624,25 @@ def test_iebcopy_carries_an_earlier_groups_sources_into_a_later_one() -> None:
     }
 
 
+def test_iebcopy_composes_a_reused_outdd_in_statement_order() -> None:
+    from lucille.jcl import api as jcl_api
+    from lucille.jcl.utility_outputs import _iebcopy_sources
+
+    # CodeRabbit on PR 192: T rewritten after B copied it does not reach B,
+    # and B's first group (from D) is kept when B is written again
+    text = (
+        "//J JOB\n//S EXEC PGM=IEBCOPY\n//SYSIN DD *\n"
+        " COPY OUTDD=T,INDD=A\n COPY OUTDD=B,INDD=T\n COPY OUTDD=T,INDD=C\n"
+        " COPY OUTDD=X,INDD=D\n COPY OUTDD=Y,INDD=E\n COPY OUTDD=X,INDD=Y\n/*\n"
+    )
+    assert _iebcopy_sources(jcl_api.parse_jcl(text).steps[0]) == {
+        "T": ["A", "C"],
+        "B": ["A", "T"],
+        "X": ["D", "E", "Y"],
+        "Y": ["E"],
+    }
+
+
 def test_a_repro_from_a_target_with_unknown_sources_keeps_every_input() -> None:
     from lucille.jcl import api as jcl_api
 

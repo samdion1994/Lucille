@@ -410,7 +410,9 @@ def _ims_programs(workspace: Workspace, segment: str) -> dict[str, Any] | None:
             # the SQL and CICS blocks keep it (check_claims reads it there)
             changed[program] += [said for said in reads if said not in changed[program]]
     only_read = {k: v for k, v in read.items() if k not in changed}
-    unsure = {k: v for k, v in unknown.items() if k not in changed and k not in read}
+    # a program that also reads the segment stays here: its unresolved
+    # call may change it, so "only reads" is no proof against a write
+    unsure = {k: v for k, v in unknown.items() if k not in changed}
     return {
         "change_it": {"count": len(changed), "programs": dict(sorted(changed.items()))},
         "only_read_it": {

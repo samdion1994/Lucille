@@ -400,6 +400,53 @@ def test_real_sql_second_literal_after_equals_belongs_to_its_own_column() -> Non
     assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
 
 
+def test_real_sql_cte_scopes_keep_each_columns_own_type() -> None:
+    # CodeRabbit on PR 195: every CTE body naming D keeps T's D physical,
+    # a nested CTE's D is not, and "D.D" is not the column D_D
+    engine = _dates()
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (SELECT ID, C FROM T),"
+        " S (ID, D) AS (SELECT ID, C FROM T WHERE D = '06/15/2025')"
+        " SELECT ID, D FROM S) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
+    found = engine.execute_sql(
+        "SELECT Q.D INTO :X FROM (WITH R (D) AS (WITH S (D) AS"
+        " (SELECT C FROM T) SELECT D FROM S WHERE D = '06/15/2025')"
+        " SELECT D FROM R) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "06/15/2025"})
+    # a sibling body reading R's renamed D, and a body with a nested
+    # CTE that still reads T.D itself
+    found = engine.execute_sql(
+        "SELECT Q.D INTO :X FROM (WITH R (D) AS (SELECT C FROM T),"
+        " S (D) AS (SELECT SUBSTR(D, 1, 10) FROM R WHERE D = '06/15/2025')"
+        " SELECT D FROM S) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "06/15/2025"})
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (WITH S (D) AS"
+        " (SELECT C FROM T) SELECT ID, C FROM T WHERE T.D = '06/15/2025')"
+        " SELECT ID, D FROM R) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
+    # a select-list comma naming a renaming CTE (C) is not a read of it
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (WITH C (D) AS (SELECT C FROM T),"
+        " S (ID, D) AS (SELECT ID,C FROM T WHERE D = '06/15/2025')"
+        " SELECT ID, D FROM S) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
+    engine.load_ddl("CREATE TABLE T2 (ID CHAR(4), D_D DATE, C CHAR(10));")
+    engine.seed_rows("T2", [{"ID": "0001", "D_D": "2025-01-01", "C": "06/15/2025"}])
+    found = engine.execute_sql(
+        'SELECT Q.D_D INTO :X FROM (WITH R (D_D) AS (SELECT U."D.D" FROM'
+        ' (SELECT C AS "D.D" FROM T2) U) SELECT D_D FROM R) Q'
+        " WHERE Q.D_D = '06/15/2025'"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "06/15/2025"})
+
+
 def test_real_sql_derived_column_named_like_a_date_keeps_its_literal() -> None:
     # CodeRabbit on PR 192: Q.D is the CHAR column C, not T's DATE column D
     engine = _dates()
@@ -414,3 +461,49 @@ def test_real_sql_derived_column_named_like_a_date_keeps_its_literal() -> None:
         "SELECT Q.ID INTO :X FROM (SELECT ID, D FROM T) Q WHERE Q.D = '06/15/2025'"
     )
     assert found.outputs == {"X": "0001"}
+    # CodeRabbit on PR 192: a plain SELECT D is the column, not an alias
+    found = engine.execute_sql(
+        "SELECT Q.D INTO :X FROM (SELECT D FROM T WHERE ID = '0001') Q"
+        " WHERE D = '06/15/2025'"
+    )
+    assert found.sqlcode == 0
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (SELECT DISTINCT D, ID FROM T) Q"
+        " WHERE Q.D = '06/15/2025'"
+    )
+    assert found.outputs == {"X": "0001"}
+    # CodeRabbit on PR 192: a CTE column list names D after the CHAR C
+    found = engine.execute_sql(
+        "SELECT Q.D INTO :X FROM (WITH R (D) AS (SELECT C FROM T)"
+        " SELECT D FROM R) Q WHERE Q.D = '06/15/2025'"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "06/15/2025"})
+    # ...but a CTE column that keeps T's own D is still the DATE column
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (SELECT ID, D FROM T"
+        " WHERE D = '06/15/2025') SELECT ID, D FROM R) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
+    # CodeRabbit on PR 195: delimited names hold commas, blanks and dots
+    for sql in (
+        'SELECT Q.ID INTO :X FROM (WITH R (ID,D) AS (SELECT "a,b".ID,D'
+        ' FROM T AS "a,b") SELECT R.ID,R.D FROM R) Q'
+        " WHERE Q.D = '06/15/2025'",
+        'SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (SELECT ID, "a b".D'
+        ' FROM T AS "a b") SELECT R.ID, R.D FROM R) Q'
+        " WHERE Q.D = '06/15/2025'",
+        'SELECT Q.D INTO :X FROM (WITH R (D) AS (SELECT "FROM".D FROM T'
+        " AS \"FROM\") SELECT R.D FROM R) Q WHERE Q.D = '06/15/2025'",
+        'SELECT Q.E INTO :X FROM (WITH R ("ID,D", E) AS (SELECT ID, C FROM T'
+        " WHERE D = '06/15/2025') SELECT E FROM R) Q",
+    ):
+        found = engine.execute_sql(sql)
+        assert found.sqlcode == 0, sql
+    # CodeRabbit on PR 195: inside the CTE body D is T's DATE column (the
+    # literal is normalised), outside it R's D is the CHAR column C
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (SELECT ID, C FROM T"
+        " WHERE D = '06/15/2025') SELECT ID, D FROM R) Q"
+        " WHERE Q.D = '06/15/2025'"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})

@@ -745,3 +745,5 @@ CodeRabbit on PR 192, second batch (2026-12-15): `dataset_users`' `ims_programs`
 CodeRabbit on PR 192, review body (2026-12-15): a program that both reads and changes a segment (GU and REPL) keeps its read lines in `change_it`, as the SQL and CICS blocks do, so `check_claims` still finds the read.
 
 2026-12-15 (PR 192 review, round 3): the IMS segment evidence of `jcl_datasets` (`_ims_programs`) checks the scan owner and reads the rows inside one `read_snapshot`, so a PostgreSQL scan replaced in between cannot answer for another checkout.
+
+2026-12-15 (PR 192 review, round 4): `_ims_programs` keeps a program in `access_unknown` when it also only reads the segment, and `check_claims` answers not_checkable (not contradicted) for a write claim on such a program (`_unresolved_dli`).

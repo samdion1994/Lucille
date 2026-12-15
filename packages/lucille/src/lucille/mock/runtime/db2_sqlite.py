@@ -1593,18 +1593,180 @@ _AS_NAME = re.compile(r'\bAS\s+"?([A-Z0-9_#@$]+)"?(?!\s*\()', re.I)
 _IMPLICIT_ALIAS = re.compile(
     r'(?<=[A-Z0-9_#@$)\]])\s+"?([A-Z0-9_#@$]+)"?\s*(?=,|\bFROM\b)', re.I
 )
+#: The word before a candidate alias: after SELECT / DISTINCT / ALL the name
+#: is the select item itself (``SELECT D FROM``), not an alias of one.
+_WORD_BEFORE = re.compile(r"([A-Z0-9_#@$]+)\s*\Z", re.I)
+_ITEM_START = frozenset({"SELECT", "DISTINCT", "ALL"})
+#: A common table expression's column list: ``WITH R (D, E) AS (``.
+_CTE_COLUMNS = re.compile(r"\b([A-Z0-9_#@$]+)\s*\(([^()]*)\)\s*AS\s*\(", re.I)
 
 
-def _defined_names(sql: str) -> frozenset[str]:
+#: Derived column names -> the spans of the statement where the name is
+#: still the physical column (a CTE's own body).
+_Derived = dict[str, list[tuple[int, int]]]
+
+
+def _defined_names(sql: str) -> _Derived:
     """The column names *sql* defines itself, when it derives columns
     (:func:`derives_columns`): comparing one with a literal does not prove
-    the physical column's DATE / TIME type, so the literal stays as written."""
+    the physical column's DATE / TIME type, so the literal stays as written.
+    A name a CTE's column list gives is derived only outside that CTE's
+    body: ``WITH R (D) AS (SELECT C FROM T WHERE D = ...)`` compares T's D."""
     if not derives_columns(sql):
-        return frozenset()
-    plain = _LITERAL_TEXT.sub("''", sql)
-    names = {m[1].upper() for m in _AS_NAME.finditer(plain)}
-    names |= {m[1].upper() for m in _IMPLICIT_ALIAS.finditer(plain)}
-    return frozenset(names)
+        return {}
+    # same length as *sql*, so spans found here are spans of *sql*
+    plain = _LITERAL_TEXT.sub(lambda m: "'" + "~" * (len(m[0]) - 2) + "'", sql)
+    names: _Derived = {m[1].upper(): [] for m in _AS_NAME.finditer(plain)}
+    for m in _IMPLICIT_ALIAS.finditer(plain):
+        if not _starts_item(plain, m.start()):
+            names[m[1].upper()] = []
+    # a delimited name's commas, blanks and dots split nothing
+    named = _DELIMITED_NAME.sub(_flat_name, plain)
+    renames: list[tuple[str, set[str], tuple[int, int]]] = []
+    for m in _CTE_COLUMNS.finditer(named):
+        body = (m.end(), _closing_paren(named, m.end()))
+        renamed = _renamed_cte_columns(m[2], named[m.end() :])
+        renames.append((m[1].upper(), renamed, body))
+    for cte, renamed, body in renames:
+        for name in renamed:
+            if names.get(name, None) == []:
+                continue  # an alias: derived everywhere
+            spans = names.setdefault(name, [])
+            if _reads_only_physical(named[body[0] : body[1]], name, cte, renames):
+                spans.append(body)
+            elif not spans:
+                names[name] = [(0, 0)]  # derived, no physical body yet
+    return names
+
+
+def _reads_only_physical(
+    body: str,
+    name: str,
+    cte: str,
+    renames: list[tuple[str, set[str], tuple[int, int]]],
+) -> bool:
+    """Whether a CTE body can only mean the physical column by *name*: it
+    reads (FROM, JOIN or a FROM list) no other CTE that renames *name*:
+    ``S (D) AS (SELECT ... FROM R WHERE D = ...)`` with ``R (D) AS
+    (SELECT C ...)`` reads R's D, not the table's."""
+    return not any(
+        other != cte and name in renamed and _reads_table(body, other)
+        for other, renamed, _ in renames
+    )
+
+
+_CLAUSE_WORD = re.compile(
+    r"\b(SELECT|FROM|JOIN|WHERE|GROUP|HAVING|ORDER|ON|UNION|EXCEPT|INTERSECT)\b",
+    re.I,
+)
+
+
+def _reads_table(body: str, table: str) -> bool:
+    """Whether *body* reads *table*: after FROM or JOIN, or after a comma
+    in a FROM list (``FROM T, C``), never a comma in a select list
+    (``SELECT ID, C``)."""
+    for match in re.finditer(
+        rf"(\b(?:FROM|JOIN)\s+|,\s*){re.escape(table)}\b(?!\s*\()", body, re.I
+    ):
+        if not match.group(1).startswith(","):
+            return True
+        words = _CLAUSE_WORD.findall(body, 0, match.start())
+        if words and words[-1].upper() in ("FROM", "JOIN"):
+            return True
+    return False
+
+
+def _closing_paren(text: str, start: int) -> int:
+    """Where the parenthesis open just before *start* closes (the end of
+    *text* when it never does)."""
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            if depth == 0:
+                return index
+            depth -= 1
+    return len(text)
+
+
+def _derived_at(derived: _Derived, column: str, at: int) -> bool:
+    """Whether *column* at offset *at* names a derived column."""
+    spans = derived.get(column.upper())
+    if spans is None:
+        return False
+    return not any(start <= at < end for start, end in spans)
+
+
+#: A delimited SQL name: ``"a,b"``, ``"x""y"``.
+_DELIMITED_NAME = re.compile(r'"(?:[^"]|"")*"')
+
+
+def _flat_name(m: re.Match[str]) -> str:
+    """A delimited name with every character but a name character made
+    ``~``: ``"a,b"`` is ``"a~b"``, one name the plain scans keep whole and
+    no plain name equals (``"D.D"`` is not ``D_D``)."""
+    return '"' + re.sub(r"[^A-Z0-9_#@$]", "~", m[0][1:-1], flags=re.I) + '"'
+
+
+#: A select list's leading SELECT [DISTINCT | ALL].
+_SELECT_HEAD = re.compile(r"\s*SELECT\s+(?:(?:DISTINCT|ALL)\s+)?", re.I)
+#: A plain, possibly qualified, column name: ``D``, ``T.D``.
+_PLAIN_COLUMN = re.compile(r'(?:"[^"]*"\.|[A-Z0-9_#@$]+\.)?"?([A-Z0-9_#@$]+)"?', re.I)
+
+
+def _renamed_cte_columns(column_list: str, body: str) -> set[str]:
+    """The names of a CTE column list that rename what its SELECT gives
+    (*body* starts after ``AS (``): ``R (ID, D) AS (SELECT ID, D ...)``
+    keeps T's own D, so a comparison inside the body or with R.D is still
+    on the DATE column; ``R (D) AS (SELECT C ...)`` renames C. A body whose
+    select list cannot be paired name by name renames every name."""
+    names = [n.strip().strip('"').upper() for n in column_list.split(",")]
+    names = [n for n in names if n]
+    head = _SELECT_HEAD.match(body)
+    items = _top_level_select_items(body[head.end() :]) if head else None
+    if items is None or len(items) != len(names):
+        return set(names)
+    renamed = set()
+    for name, item in zip(names, items, strict=True):
+        plain = _PLAIN_COLUMN.fullmatch(item.strip())
+        if plain is None or plain[1].upper() != name:
+            renamed.add(name)
+    return renamed
+
+
+#: What splits a select list, and the delimited names that hide it.
+_ITEM_TOKEN = re.compile(r'"(?:[^"]|"")*"|[(),]|\bFROM\b', re.I)
+
+
+def _top_level_select_items(text: str) -> list[str] | None:
+    """The items of a select list, *text* starting after SELECT, up to its
+    top-level FROM; None when no FROM closes it."""
+    items, depth, begin = [], 0, 0
+    for m in _ITEM_TOKEN.finditer(text):
+        token = m[0]
+        if token.startswith('"'):
+            continue  # a delimited name: "FROM" ends nothing
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0 and token == ",":
+            items.append(text[begin : m.start()])
+            begin = m.end()
+        elif depth == 0:
+            items.append(text[begin : m.start()])
+            return items
+    return None
+
+
+def _starts_item(sql: str, at: int) -> bool:
+    """Whether the name at *at* opens its select item (follows SELECT,
+    DISTINCT or ALL), so it is a column, not an implicit alias."""
+    word = _WORD_BEFORE.search(sql, 0, at)
+    return word is not None and word[1].upper() in _ITEM_START
 
 
 _LITERAL_TEXT = re.compile(r"'(?:[^']|'')*'")
@@ -1618,26 +1780,29 @@ def _iso_literals(sql: str, kinds: Mapping[str, str | None]) -> str:
 
     defined = _defined_names(sql)
 
-    def iso(column: str, literal: str) -> str:
-        if column.upper() in defined:
+    def iso(column: str, literal: str, at: int) -> str:
+        if _derived_at(defined, column, at):
             return literal
         kind = kinds.get(column.upper())
         return str(to_iso(kind, literal)) if kind else literal
 
     def after(m: re.Match[str]) -> str:
         column = m[1]
-        text = f"{m[1]}{m[2]}'{iso(column, m[3])}'"
+        text = f"{m[1]}{m[2]}'{iso(column, m[3], m.start())}'"
         if m[4] is None:
             return text
         if "BETWEEN" not in m[2].upper():
             # ``D = '...' AND '...' = C``: the second literal is C's
             return text + m.string[m.end(3) + 1 : m.end()]
-        return text + f"{m[4]}'{iso(column, m[5])}'"
+        return text + f"{m[4]}'{iso(column, m[5], m.start())}'"
 
     def before(m: re.Match[str]) -> str:
-        return f"'{iso(m[3], m[1])}'{m[2]}{m[3]}"
+        return f"'{iso(m[3], m[1], m.start())}'{m[2]}{m[3]}"
 
-    return _LITERAL_BEFORE.sub(before, _LITERAL_AFTER.sub(after, sql))
+    sql = _LITERAL_AFTER.sub(after, sql)
+    # a rewritten literal may change length: spans of the new text
+    defined = _defined_names(sql)
+    return _LITERAL_BEFORE.sub(before, sql)
 
 
 def _is_negative_indicator(raw: Any) -> bool:

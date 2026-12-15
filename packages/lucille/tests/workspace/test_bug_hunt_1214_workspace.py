@@ -303,6 +303,43 @@ def test_a_program_that_reads_and_changes_a_segment_keeps_its_read(
     assert found["only_read_it"]["count"] == 0
 
 
+def test_an_unresolved_dli_call_beside_a_read_leaves_a_write_claim_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CodeRabbit on PR 192: GU plus an unresolved call is no proof that the
+    # program never changes the segment
+    import sqlite3
+    from types import SimpleNamespace
+
+    from lucille.workspace.agent import claims, scope_store
+    from lucille.workspace.agent.tools import jcl_datasets
+
+    con = sqlite3.connect(":memory:")
+    con.executescript(
+        "CREATE TABLE scans (id INTEGER PRIMARY KEY, repo_root TEXT);"
+        "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, kind TEXT);"
+        "CREATE TABLE connections (source_file_id INT, source_name TEXT,"
+        " type TEXT, target_name TEXT, line INT, detail_json TEXT);"
+    )
+    con.execute("INSERT INTO scans (repo_root) VALUES (?)", (str(tmp_path),))
+    con.execute("INSERT INTO files VALUES (1, 'cbl/P.cbl', 'program')")
+    for line, code in ((10, "GU"), (30, "")):
+        con.execute(
+            "INSERT INTO connections VALUES (1, 'P', 'uses_ims_segment', 'SEG', ?, ?)",
+            (line, json.dumps({"dli_function_code": code})),
+        )
+    monkeypatch.setattr(scope_store, "read_scan", lambda _w: con)
+    found = jcl_datasets._ims_programs(SimpleNamespace(root=tmp_path), "SEG")
+    assert found is not None
+    assert found["only_read_it"]["programs"] == {"P": ["GU at cbl/P.cbl:10"]}
+    assert found["access_unknown"]["programs"] == {"P": ["DL/I at cbl/P.cbl:30"]}
+    answer = {"ims_programs": found}
+    write = claims._online_verdict(None, answer, "P", "SEG", True)  # type: ignore[arg-type]
+    assert write is not None and write[0] == claims.NOT_CHECKABLE, write
+    read = claims._online_verdict(None, answer, "P", "SEG", False)  # type: ignore[arg-type]
+    assert read is not None and read[0] == claims.CONFIRMED, read
+
+
 def test_ims_evidence_is_read_in_the_snapshot_its_scan_was_checked_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

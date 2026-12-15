@@ -378,8 +378,7 @@ def _iebcopy_sources(step: Any) -> dict[str, list[str]]:
     )
 
     text = _blank_literals_and_comments(_concatenated_inline_data(step, "SYSIN") or "")
-    sources: dict[str, set[str]] = {}
-    group: set[str] = set()
+    groups: list[tuple[set[str], set[str]]] = []
     for statement in parse_control_statements(text, _IEBCOPY_OPERATIONS):
         pairs = _keyword_operands(statement.operands)
         outs = {
@@ -389,39 +388,40 @@ def _iebcopy_sources(step: Any) -> dict[str, list[str]]:
             for n in _first_names(value)
         }
         if outs:
-            group = outs
-            for out in outs:
-                sources.setdefault(out, set())
-        ins = {
-            n
-            for key, value in pairs
-            if key in ("INDD", "I")
-            for n in _first_names(value)
-        }
-        for out in group:
-            sources[out].update(ins)
-    return _composed_copy_sources(sources)
+            groups.append((outs, set()))
+        if groups:
+            groups[-1][1].update(
+                n
+                for key, value in pairs
+                if key in ("INDD", "I")
+                for n in _first_names(value)
+            )
+    return _composed_copy_sources(groups)
 
 
-def _composed_copy_sources(sources: dict[str, set[str]]) -> dict[str, list[str]]:
-    """*sources* (output DD -> input DDs, in statement order) with an input
-    that an earlier group wrote replaced by what fed it too (``OUTDD=T,
-    INDD=A`` then ``OUTDD=B,INDD=T``: B is fed by A and T); an output with
-    no known source, or fed by one, is left out."""
+def _composed_copy_sources(
+    groups: list[tuple[set[str], set[str]]],
+) -> dict[str, list[str]]:
+    """*groups* (output DDs, input DDs; in statement order) as output DD ->
+    every DD that fed it. Each group is composed when it runs: an input that
+    an earlier group wrote brings what fed it so far (``OUTDD=T,INDD=A`` then
+    ``OUTDD=B,INDD=T``: B is fed by A and T, and a later ``OUTDD=T,INDD=C``
+    does not reach B). An output written more than once is fed by all its
+    groups. An output with no known source in some group, or fed by one, is
+    left out."""
     composed: dict[str, set[str]] = {}
     unknown: set[str] = set()
-    for out, dds in sources.items():
-        feeds = set(dds)
-        for dd in dds:
-            if dd in unknown:
-                feeds = set()
-                break
+    for outs, ins in groups:
+        feeds = set(ins)
+        for dd in ins:
             feeds |= composed.get(dd, set())
-        if feeds and dds:
-            composed[out] = feeds
-        else:
-            unknown.add(out)
-            composed.pop(out, None)
+        known = bool(ins) and not ins & unknown
+        for out in outs:
+            if known and out not in unknown:
+                composed.setdefault(out, set()).update(feeds)
+            else:
+                unknown.add(out)
+                composed.pop(out, None)
     return {out: sorted(dds) for out, dds in composed.items()}
 
 

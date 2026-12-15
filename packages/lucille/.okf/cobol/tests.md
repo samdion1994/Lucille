@@ -721,3 +721,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `test_bug_hunt_1214.py` covers one
 2026-12-15: `test_an_ssn_named_part_in_a_redefines_view_keeps_distinct_ssns_distinct` (test_bug_hunt_1214.py) converts through a REDEFINES view whose `SSN-AREA` overlays a split `CUST-SSN`.
 
 2026-12-15 (PR 192 review, round 3): test_bug_hunt_1214.py adds a text SSN part over a number; the split-part tests compare two values differing in one part only.
+
+2026-12-15 (PR 192 review, round 4): test_field_lineage.py checks that a plain INITIALIZE leaves a FILLER leaf out of `in_place` and WITH FILLER puts it in.

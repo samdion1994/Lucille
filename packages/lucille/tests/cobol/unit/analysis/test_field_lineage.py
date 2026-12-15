@@ -1297,3 +1297,33 @@ def test_window_round_trips_through_the_lineage_report_issue_223():
     assert windows[("CUST-ID", "OUT-Z")] == ({"start": 1, "length": None}, None)
     assert windows[("IN-A", "CUST-ID")] == (None, {"start": 1, "length": 3})
     assert windows[("CUST-ID", "OUT-V")] == ({"start": None, "length": 2}, None)
+
+
+def _filler_source(initialize: str) -> str:
+    return (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. F.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-G.\n"
+        "          05 FILLER   PIC X(4).\n"
+        "          05 WS-NAMED PIC X(4).\n"
+        "       PROCEDURE DIVISION.\n"
+        f"           {initialize}\n"
+        "           STOP RUN.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("initialize", "changed"),
+    [
+        ("INITIALIZE WS-G", ["WS-G.WS-NAMED"]),
+        ("INITIALIZE WS-G WITH FILLER", ["WS-G.FILLER", "WS-G.WS-NAMED"]),
+    ],
+)
+def test_plain_initialize_leaves_filler_unchanged(
+    initialize: str, changed: list[str]
+) -> None:
+    # CodeRabbit on PR 192: FILLER keeps its bytes unless WITH FILLER
+    report = _report_2(_filler_source(initialize))
+    assert sorted(e.target.name for e in report.in_place) == changed

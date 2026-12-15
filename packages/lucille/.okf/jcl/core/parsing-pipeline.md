@@ -177,3 +177,5 @@ CodeRabbit on PR 192, review body (2026-12-15): `db2_tables` reads SQL in one qu
 2026-12-15 (PR 192 review): IEBCOPY groups compose (`_composed_copy_sources`: `OUTDD=T,INDD=A` then `OUTDD=B,INDD=T` feeds B from A and T; a group with no INDD, or fed by one, is left out). IDCAMS REPRO targets fed by a target of unknown sources (`PRINT C->T`, then `REPRO T->B`) are left out too (`_unknown_repro_targets`).
 
 2026-12-15 (PR 192 review, round 3): the DB2 SQL scanner in `db2_tables` keeps delimited names whole (`"A/*"` opens no comment, `"EXTRACT("` no function: `_quote_end`, `_blank_names`).
+
+2026-12-15 (PR 192 review, round 4): IEBCOPY copy groups compose in statement order: an OUTDD written again unions its groups, and a later write to an input does not reach an output copied from it earlier (`_composed_copy_sources` takes the groups as a list).

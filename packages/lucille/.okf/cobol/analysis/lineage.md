@@ -608,3 +608,5 @@ fields) is left out; the `layout` finding already says the record moves. CardDem
 Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): the pre-existing-truncation skips moved into `_not_the_changes`.
 
 2026-12-15 (PR 192 review): a plain `INITIALIZE` (no `REPLACING ... BY` field) records each receiver in `in_place` as a `move` change (`_reset_in_place`), so a value that reached the field earlier is not carried through it unmarked; the testdata planner reads it as `(INITIALIZE)`.
+
+2026-12-15 (PR 192 review, round 4): a plain `INITIALIZE` leaves FILLER leaves out of `in_place` unless it says `WITH FILLER` (`_is_filler`), as value reach does.

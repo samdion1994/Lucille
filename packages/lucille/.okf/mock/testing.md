@@ -879,3 +879,19 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `test_real_sql_implicitly_renamed_
 2026-12-15: tests/mock/unit/test_bug_hunt_1214.py covers a second literal after `=` and a derived column named like a DATE column (CodeRabbit on PR 192).
 
 2026-12-15 (PR 192 review, round 3): test_bug_hunt_1214.py fetches DECIMAL items through an ordered cursor (2.00 then 10.00) and through a WHERE on a literal holding DISTINCT.
+
+2026-12-15 (PR 192 review, round 4): test_bug_hunt_1214.py covers a plain `SELECT D` in a derived table and a nested CTE column list.
+
+2026-12-15 (PR 195 review): test_bug_hunt_1214.py covers a CTE that keeps the physical D.
+
+2026-12-15 (PR 195 review 2): test_bug_hunt_1214.py covers CTEs with delimited names holding commas, blanks and dots.
+
+2026-12-15 (PR 195 review 3): test_bug_hunt_1214.py covers a CTE renaming C to D with a predicate on T.D inside its body and on R.D outside.
+
+2026-12-15 (PR 195 review 4): test_bug_hunt_1214.py covers a CTE select item qualified by a delimited name "FROM".
+
+2026-12-15 (PR 195 review 5): `test_real_sql_cte_scopes_keep_each_columns_own_type` covers two CTEs naming D, a nested CTE and a delimited "D.D".
+
+2026-12-15 (PR 195 review 6): the CTE scope test adds a sibling body reading a renamed D and an outer body reading T.D beside a nested CTE.
+
+2026-12-15 (PR 195 review 7): the CTE scope test adds a select-list comma naming a CTE (C), which is not a read of it.
