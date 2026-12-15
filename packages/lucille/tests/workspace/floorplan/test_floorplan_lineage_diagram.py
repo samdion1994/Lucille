@@ -293,3 +293,27 @@ process.stdout.write(JSON.stringify(seen));
 """,
     )
     assert out == [True, True, False, False]
+
+
+def test_going_back_to_the_store_list_from_full_screen_drops_the_layer() -> None:
+    """CodeRabbit on PR 196: All stores, reached by keyboard behind the
+    layer, drew the list and left the layer (and its stale buttons) up."""
+    graph = {
+        "lineage": {
+            "stores": [_store("A"), _store("B")],
+            "edges": [_edge(0, 1, "P1", "J1", "S1")],
+        }
+    }
+    out = _run(
+        graph,
+        "A",
+        """
+const layer = () => !!document.getElementById('zl-lin-overlay');
+main.querySelector('#zl-lin-full').handlers.click();
+const seen = [layer()];
+main.querySelector('#zl-lin-browse').handlers.click();
+seen.push(layer(), body().includes('data-pick-store'), window.ZL_LEAVE_FULL_SCREEN());
+process.stdout.write(JSON.stringify(seen));
+""",
+    )
+    assert out == [True, False, True, False]

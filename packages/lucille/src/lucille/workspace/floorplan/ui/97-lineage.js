@@ -680,6 +680,11 @@
 
   // ---------- Main Renderer ----------
   function renderLineage(main, api) {
+    // the store list has no diagram: full screen ends; and whatever drew
+    // this, a layer no longer wanted comes down here, not in the renderer
+    // of one mode (CodeRabbit on PR 196)
+    if (state.selected === null) state.full = false;
+    if (!state.full) document.getElementById('zl-lin-overlay')?.remove();
     const counts = {
       all: stores.length,
       dataset: stores.filter((s) => kindMeta(s.kind).group === 'dataset').length,
