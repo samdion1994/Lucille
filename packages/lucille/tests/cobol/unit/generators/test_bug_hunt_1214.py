@@ -396,3 +396,43 @@ def test_a_redefines_view_of_a_split_ssn_keeps_distinct_ssns_distinct() -> None:
 
     one, two = masked(("123", "45", "6789")), masked(("987", "65", "4321"))
     assert one != two and "000" not in one[0]
+
+
+def test_an_ssn_named_part_in_a_redefines_view_keeps_distinct_ssns_distinct() -> None:
+    # CodeRabbit on PR 192: SSN-AREA under WS-KEY names an SSN of its own,
+    # its group does not; the other view splits CUST-SSN into parts
+    from lucille.cobol.generators.data.masking import classify_view_fields
+
+    source = """\
+       01  CUST-REC.
+           05  CUST-SSN.
+               10  CUST-SSN-1      PIC 9(3).
+               10  CUST-SSN-2      PIC 9(2).
+               10  CUST-SSN-3      PIC 9(4).
+           05  WS-KEY REDEFINES CUST-SSN.
+               10  SSN-AREA        PIC 9(3).
+               10  KEY-REST        PIC 9(6).
+    """
+    dec = RecordDecoder.from_copybook_source(
+        source, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    view = dec.resolve_view("WS-KEY")
+    names = [pf.spec.name for pf in view.fields]
+    classified = classify_view_fields(view, dec.views)
+    assert names.index("SSN-AREA") in getattr(classified, "parts", ())
+
+    def masked(raw: bytes) -> dict[str, Any]:
+        out, report = convert_bytes(
+            dec,
+            raw,
+            source_format=ConvertFormat.RECORD,
+            target_format=ConvertFormat.JSON,
+            view="WS-KEY",
+            mask_pii=True,
+        )
+        assert report.ok
+        rows = json.loads(out)
+        return dict(rows[0] if isinstance(rows, list) else rows)
+
+    one, two = masked(b"123456789"), masked(b"987456789")
+    assert str(one["SSN-AREA"]).strip("0") and one["SSN-AREA"] != two["SSN-AREA"]

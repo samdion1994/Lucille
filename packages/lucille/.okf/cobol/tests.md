@@ -717,3 +717,5 @@ CodeRabbit round 6 on PR 154 (2026-12-13): `test_check_cli.py` covers a PROGRAM-
 CodeRabbit on PR 192 (2026-12-15): `tests/cobol/unit/generators/test_bug_hunt_1214.py` gained a section for the review's fixes (fixed-point CSV, same-charset bytes, split SSN parts, expiry group, nearest date/time group).
 
 CodeRabbit on PR 192, follow-up (2026-12-15): `test_bug_hunt_1214.py` covers one-digit parts and a REDEFINES view of a split SSN.
+
+2026-12-15: `test_an_ssn_named_part_in_a_redefines_view_keeps_distinct_ssns_distinct` (test_bug_hunt_1214.py) converts through a REDEFINES view whose `SSN-AREA` overlays a split `CUST-SSN`.

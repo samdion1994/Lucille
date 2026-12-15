@@ -299,8 +299,12 @@ def _date_part_stand_in(spec: FieldSpec) -> str | None:
     return None
 
 
-def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
-    """Return a format-preserving masked replacement for *value*."""
+def mask_value(
+    spec: FieldSpec, value: str, category: PiiCategory, *, split_part: bool = False
+) -> str:
+    """Return a format-preserving masked replacement for *value*; *split_part*:
+    *spec* holds one part of a split number another view names
+    (:attr:`ViewCategories.parts`)."""
     if not value and spec.category not in (FieldCategory.NUMERIC, FieldCategory.FLOAT):
         return ""
     if category is PiiCategory.DOB and value.strip():
@@ -316,7 +320,7 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
             if category is PiiCategory.PAYMENT_CARD
             else _keyed_stand_in(spec, value, category)
         )
-        if stand_in is None and _part_of(spec, category):
+        if stand_in is None and (split_part or _part_of(spec, category)):
             stand_in = _part_stand_in(spec, value)
         if stand_in is not None:
             return stand_in
@@ -550,6 +554,7 @@ def mask_rows(
     """
     skip = set(skip_indices)
     found = classify_fields(fields) if categories is None else categories
+    parts = _parts_of(found)
     classified = {idx: cat for idx, cat in found.items() if idx not in skip}
     if not classified:
         return [list(r) for r in rows], {}
@@ -558,7 +563,9 @@ def mask_rows(
         copy_row = list(row)
         for idx, cat in classified.items():
             if idx < len(copy_row):
-                copy_row[idx] = mask_value(fields[idx], copy_row[idx], cat)
+                copy_row[idx] = mask_value(
+                    fields[idx], copy_row[idx], cat, split_part=idx in parts
+                )
         out.append(copy_row)
     masked_map = {fields[idx].column: cat.value for idx, cat in classified.items()}
     return out, masked_map
@@ -574,38 +581,64 @@ def _matching_record_keys(copied: dict[str, str], spec: FieldSpec) -> list[str]:
     return [k for k in copied if k == spec.column or k.upper() in aliases]
 
 
-def classify_view_fields(
-    view: Any,
-    all_views: Any | None = None,
-    *,
-    include_filler: bool = False,
-) -> dict[int, PiiCategory]:
-    """Classify *view*'s fields, propagating sensitive byte spans across REDEFINES."""
-    placed = list(view.fields)
-    classified = classify_fields([pf.spec for pf in placed])
-    if all_views is None:
-        return classified
-    sensitive_spans: list[tuple[int, int, PiiCategory]] = []
-    other_views = [all_views.base, *getattr(all_views, "overlays", ())]
-    for other in other_views:
+class ViewCategories(dict[int, PiiCategory]):
+    """:func:`classify_view_fields`' answer: PII category by field index,
+    and in :attr:`parts` the fields that hold one part of a split SSN,
+    card or phone number another REDEFINES view names (``SSN-AREA`` under
+    ``WS-KEY`` over ``CUST-SSN``), masked one to one like a part."""
+
+    parts: frozenset[int] = frozenset()
+
+
+def _parts_of(categories: Mapping[int, PiiCategory] | None) -> frozenset[int]:
+    return getattr(categories, "parts", frozenset())
+
+
+def _sensitive_spans(
+    view: Any, all_views: Any
+) -> list[tuple[int, int, PiiCategory, bool]]:
+    """The PII byte spans of every view: (start, end, category, split),
+    split when another view holds the number in parts (``CUST-SSN-1``
+    under ``CUST-SSN``)."""
+    spans: list[tuple[int, int, PiiCategory, bool]] = []
+    for other in (all_views.base, *getattr(all_views, "overlays", ())):
         for pf in other.fields:
             if pf.spec.is_filler or pf.length <= 0:
                 continue
             hit = classify_spec(pf.spec)
             if hit is not None:
-                sensitive_spans.append((pf.offset, pf.offset + pf.length, hit[0]))
+                split = other is not view and _part_of(pf.spec, hit[0])
+                spans.append((pf.offset, pf.offset + pf.length, hit[0], split))
+    return spans
+
+
+def classify_view_fields(
+    view: Any,
+    all_views: Any | None = None,
+    *,
+    include_filler: bool = False,
+) -> ViewCategories:
+    """Classify *view*'s fields, propagating sensitive byte spans across REDEFINES."""
+    placed = list(view.fields)
+    classified = ViewCategories(classify_fields([pf.spec for pf in placed]))
+    if all_views is None:
+        return classified
+    sensitive_spans = _sensitive_spans(view, all_views)
     if not sensitive_spans:
         return classified
+    parts: set[int] = set()
     for idx, pf in enumerate(placed):
-        if idx in classified or pf.length <= 0:
-            continue
-        if pf.spec.is_filler and not include_filler:
+        if pf.length <= 0 or (pf.spec.is_filler and not include_filler):
             continue
         end = pf.offset + pf.length
-        for span_start, span_end, cat in sensitive_spans:
-            if pf.offset < span_end and span_start < end:
+        for span_start, span_end, cat, split in sensitive_spans:
+            if not (pf.offset < span_end and span_start < end):
+                continue
+            if idx not in classified:
                 classified[idx] = cat
-                break
+            if classified[idx] is cat and (split or span_end - span_start > pf.length):
+                parts.add(idx)
+    classified.parts = frozenset(parts)
     return classified
 
 
@@ -703,6 +736,7 @@ def mask_record_dicts(
         if spec.column.upper() in skip or spec.name.upper() in skip:
             continue
         how = "packed" if idx in packed else "digits" if idx in digits_only else ""
+        how = how or ("part" if idx in _parts_of(effective) else "")
         by_col[spec.column] = (spec, cat, how)
     if not by_col:
         return [dict(rec) for rec in records], {}
@@ -719,7 +753,7 @@ def mask_record_dicts(
                 elif how == "digits":
                     copied[key] = _digit_mask(spec, value)
                 else:
-                    copied[key] = mask_value(spec, value, cat)
+                    copied[key] = mask_value(spec, value, cat, split_part=how == "part")
                 actually_masked[col] = cat.value
         out.append(copied)
     return out, actually_masked
@@ -738,7 +772,11 @@ def redact_decode_result(
     effective = classify_fields(specs) if classified is None else classified
     if not effective:
         return {}
-    by_col = {specs[idx].column: (specs[idx], cat) for idx, cat in effective.items()}
+    parts = _parts_of(effective)
+    by_col = {
+        specs[idx].column: (specs[idx], cat, idx in parts)
+        for idx, cat in effective.items()
+    }
     new_records = []
     for record in result.records:
         raw_buf = bytearray(record.raw)
@@ -746,8 +784,8 @@ def redact_decode_result(
         for fld in record.fields:
             hit = by_col.get(fld.name)
             if hit is not None:
-                spec, cat = hit
-                masked = mask_value(spec, fld.value, cat)
+                spec, cat, part = hit
+                masked = mask_value(spec, fld.value, cat, split_part=part)
                 sanitized_error = (
                     f"redacted decode error ({cat.value})"
                     if fld.error is not None
@@ -769,4 +807,4 @@ def redact_decode_result(
                 new_fields.append(fld)
         new_records.append(replace(record, fields=new_fields, raw=bytes(raw_buf)))
     result.records = new_records
-    return {col: cat.value for col, (_, cat) in by_col.items()}
+    return {col: cat.value for col, (_, cat, _) in by_col.items()}
