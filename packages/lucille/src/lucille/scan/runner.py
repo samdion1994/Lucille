@@ -146,9 +146,10 @@ class _Context:
     asm_context: str = ""
     #: The fingerprint of the declared wrappers; empty when there are none.
     wrappers_tag: str = ""
-    #: The fingerprint of the project's preprocessors (``[preprocess]``);
-    #: empty when there are none.
-    preprocess_tag: str = ""
+    #: The fingerprint of the preprocessors (``[preprocess]`` of the nearest
+    #: config) that apply to each file (rel path, or a configured PROC
+    #: member's label); files with none are left out.
+    preprocess: dict[str, str] = field(default_factory=dict)
 
 
 def _now() -> str:
@@ -166,6 +167,15 @@ def _checkout_root(sources: list[Source]) -> str | None:
         if depth:
             return str(s.path.parents[depth - 1])
     return None
+
+
+def _note_preprocessors(ctx: _Context, key: str, path: Path) -> None:
+    """Keep the fingerprint of the preprocessors that apply to *path* (its
+    nearest config's, which may be a nested one): editing one of them reads
+    the files under it again, and the files that read those."""
+    tag = preprocessors.fingerprint(path.parent)
+    if tag:
+        ctx.preprocess[key] = tag
 
 
 def _quiet(_phase: str, _done: int, _total: int) -> None:
@@ -188,9 +198,6 @@ def _prepare(
     ctx = _Context()
     inputs = ctx.inputs
     inputs.max_file_bytes = max_file_bytes
-    root = _checkout_root(sources)
-    # editing a preprocessor reads every file again
-    ctx.preprocess_tag = preprocessors.fingerprint(root) if root else ""
     # COBOL's copybook search: an assembler macro library is not one.
     inputs.copybook_dirs = sorted(
         {
@@ -226,6 +233,7 @@ def _prepare(
             continue
         ctx.sha[s.rel] = hashlib.sha256(data).hexdigest()
         ctx.size[s.rel] = len(data)
+        _note_preprocessors(ctx, s.rel, s.path)
         if s.language != "jcl":
             continue
         text = decode(data, s.path)
@@ -408,7 +416,8 @@ def context_of(source: Source, ctx: _Context, reads: tuple[str, ...] = ()) -> st
     extractors' version); *reads* are the members a COBOL program's COPY
     statements name, or the PROC names a JCL file's expansion looked up."""
     found = f"x{EXTRACT_VERSION}:{_inputs_context(source, ctx, reads)}"
-    return f"{found}|pp={ctx.preprocess_tag}" if ctx.preprocess_tag else found
+    tag = ctx.preprocess.get(source.rel)
+    return f"{found}|pp={tag}" if tag else found
 
 
 def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
@@ -445,6 +454,8 @@ def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
         if members:
             path = nearest_files(source.rel, members)[0][0]
             found = f"{path}:{ctx.sha.get(path, '')}"
+            if tag := ctx.preprocess.get(path):
+                found += f":pp={tag}"
         parts.append(f"proc:{name}={found}")
     return fingerprint.digest(parts)
 
@@ -561,8 +572,14 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     """Read and extract one file. Any failure is recorded on the file, never
     raised: the scan goes on."""
     started = time.perf_counter()
+    failed = preprocessors.failures()
     record = _scan_file(source, inputs)
     record.seconds = time.perf_counter() - started
+    if preprocessors.failures() != failed:
+        # a preprocessor failed on this file or one it read: what was
+        # extracted is the text it never changed, so no hash is kept and
+        # the next scan runs the hook again (it may work by then)
+        record.sha256 = ""
     return record
 
 
@@ -949,6 +966,7 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
             label = str(path.resolve())
             ctx.inputs.procs[name] = {label: member}
             ctx.sha[label] = hashlib.sha256(data).hexdigest()
+            _note_preprocessors(ctx, label, path)
 
 
 #: The files of a PROC library that are members: those the JCL loader

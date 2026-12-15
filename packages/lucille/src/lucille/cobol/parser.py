@@ -275,6 +275,11 @@ def _is_split_title(first: list[Token], second: list[Token]) -> bool:
     )
 
 
+def _is_program_unit(unit: object) -> bool:
+    """Whether *unit* is a PROGRAM-ID unit, not an object-oriented one."""
+    return getattr(unit, "unit_kind", "PROGRAM") == "PROGRAM"
+
+
 class CobolParser:
     """COBOL parser orchestrator using factory-based architecture.
 
@@ -938,7 +943,9 @@ class CobolParser:
                         self.add_error(e)
                     if self.error_recovery == ErrorRecoveryMode.FAIL_FAST:
                         logger.debug("FAIL_FAST: aborting division loop")
-                        return primary_program if divisions_parsed else None
+                        return (
+                            self._partial(primary_program) if divisions_parsed else None
+                        )
                     if self.stream.position == start:
                         self._skip_after_stalled_division(parser)
 
@@ -946,11 +953,11 @@ class CobolParser:
             if pe not in self.errors:
                 self.add_error(pe)
             if self.error_recovery == ErrorRecoveryMode.FAIL_FAST:
-                return primary_program if divisions_parsed else None
+                return self._partial(primary_program) if divisions_parsed else None
         except Exception as e:
             self.add_error(self._unexpected_error("Division parsing error", e))
             if self.error_recovery == ErrorRecoveryMode.FAIL_FAST:
-                return primary_program if divisions_parsed else None
+                return self._partial(primary_program) if divisions_parsed else None
 
         if primary_program.contained_programs:
             self._unnest_unclosed(primary_program)
@@ -967,6 +974,14 @@ class CobolParser:
 
         return primary_program
 
+    def _partial(self, primary_program: CobolProgram) -> CobolProgram:
+        """*primary_program* as a fail-fast stop returns it: its units'
+        nesting settled as at a normal end (``_unnest_unclosed``), so a unit
+        stacked before the error is not read as nested in the one before."""
+        if primary_program.contained_programs:
+            self._unnest_unclosed(primary_program)
+        return primary_program
+
     def _unnest_unclosed(self, primary_program: CobolProgram) -> None:
         """Undo the nesting of units in a program no END PROGRAM closed.
 
@@ -976,13 +991,20 @@ class CobolParser:
         each nested in the one before, the N-th unit saw the data of all
         N - 1 before it, and analyzing them grew as N squared (#197). A
         unit an END PROGRAM closed keeps its enclosing program: its own
-        marker says the source was written nested."""
+        marker says the source was written nested. Object-oriented units
+        (a class, its factory and object, their methods, closed by END
+        METHOD / OBJECT / FACTORY / CLASS) keep their links: only PROGRAM-ID
+        units are stacked."""
         closed = self._closed_programs
         for unit in primary_program.program_units()[1:]:
-            if id(unit) in closed:
+            if id(unit) in closed or not _is_program_unit(unit):
                 continue
             outer = getattr(unit, "enclosing_program", None)
-            while outer is not None and id(outer) not in closed:
+            while (
+                outer is not None
+                and id(outer) not in closed
+                and _is_program_unit(outer)
+            ):
                 outer = getattr(outer, "enclosing_program", None)
             unit.enclosing_program = outer
 

@@ -149,16 +149,21 @@ _PLACEHOLDER_NOTE = (
 )
 
 
+#: A validator message rejecting a name or value as invalid: ``Invalid job
+#: name 'X': ...``, ``Invalid dataset name 'X'``, ``Invalid DISP parameter
+#: 'X' on DD D``, with the rejected text quoted.
+_INVALID_VALUE = re.compile(r"^Invalid [^']*'([^']*)'")
+#: ``PGM=X on step S is not a valid program name ...``
+_INVALID_PROGRAM = re.compile(r"^PGM=(\S+) on step .* is not a valid program name")
+
+
 def _names_placeholder(message: str) -> bool:
-    """Whether the name a validator *message* rejects (its first quoted
-    word, or the ``PGM=`` value) holds a template placeholder."""
-    quoted = re.search(r"'([^']*)'", message)
-    if quoted:
-        subject = quoted.group(1)
-    else:
-        program = re.match(r"PGM=(\S+)", message)
-        subject = program.group(1) if program else message
-    return TEMPLATE_PLACEHOLDER.search(subject) is not None
+    """Whether *message* rejects a name or value as invalid and that name
+    holds a template placeholder. Any other error (two operands that
+    conflict, a missing statement) stays an error, whatever the names of
+    the statements it mentions."""
+    found = _INVALID_VALUE.match(message) or _INVALID_PROGRAM.match(message)
+    return found is not None and TEMPLATE_PLACEHOLDER.search(found.group(1)) is not None
 
 
 def invalid_jcl_findings(

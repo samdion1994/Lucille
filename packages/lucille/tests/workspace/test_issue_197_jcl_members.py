@@ -35,3 +35,11 @@ def test_the_workspace_leaves_jcl_members_out_of_the_programs(tmp_path: Path) ->
     (tmp_path / "cbl" / "PGM").write_text(PROGRAM)
     files = Workspace(tmp_path).program_files()
     assert [p.name for p in files] == ["PGM"]
+
+
+def test_a_sequence_area_before_a_comment_keeps_the_program(tmp_path: Path) -> None:
+    # ``//0001`` in columns 1-6 and ``*`` in column 7: a COBOL comment
+    (tmp_path / "PGMX").write_text(
+        "//0001* JOB DESCRIPTION: NIGHTLY UPDATE\n//0002* PROC NOTES\n" + PROGRAM
+    )
+    assert [p.name for p in Workspace(tmp_path).program_files()] == ["PGMX"]

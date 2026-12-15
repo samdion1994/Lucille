@@ -23,10 +23,13 @@ Lucille reports line numbers from the text it read.
 
 A module that cannot be loaded, has no ``preprocess`` function, or raises,
 leaves the text unchanged and is reported once as a warning. Setting
-``LUCILLE_NO_PREPROCESS=1`` turns every preprocessor off.
+``LUCILLE_NO_PREPROCESS=1`` turns every preprocessor off, and so does
+``--no-config`` for the length of its command (:func:`suppressed`).
 
-:func:`fingerprint` is what caches key on: editing a preprocessor, or the
-list, reads every file again.
+:func:`fingerprint` is what caches key on, per folder (a nested
+``lucille.toml`` may name other modules): editing a preprocessor, or the
+list, reads the files under it again. :func:`failures` counts the hooks that
+failed, so a scan stores nothing it read while one did.
 
 The modules are the project's own code, run with the rights of whoever runs
 Lucille, as a ``conftest.py`` is for pytest: read a checkout's
@@ -39,9 +42,11 @@ import hashlib
 import importlib.util
 import logging
 import os
+import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -78,6 +83,12 @@ _chains: dict[Path, tuple[tuple[int, int] | None, _Chain]] = {}
 _hooks: dict[Path, tuple[tuple[int, int] | None, Hook | None]] = {}
 #: (module path, stamp, what failed) already warned about
 _warned: set[tuple[Path, tuple[int, int] | None, str]] = set()
+#: config path -> (its modules' stamps, their fingerprint)
+_prints: dict[Path, tuple[tuple[object, ...], str]] = {}
+#: How many commands in this process run with ``--no-config``.
+_suppressed = 0
+#: How many times a hook was skipped (not loaded, raised, returned a non-text)
+_failures = 0
 
 
 def _stamp(path: Path) -> tuple[int, int] | None:
@@ -89,7 +100,41 @@ def _stamp(path: Path) -> tuple[int, int] | None:
 
 
 def _disabled() -> bool:
+    if _suppressed:
+        return True
     return os.environ.get(DISABLE_ENV, "").strip() not in ("", "0")
+
+
+@contextmanager
+def suppressed(active: bool = True) -> Iterator[None]:
+    """Within the block (when *active*), no preprocessor runs: a command
+    given ``--no-config`` reads no ``lucille.toml``, this table included.
+    Process-wide, so the command's worker threads honour it too."""
+    global _suppressed
+    if not active:
+        yield
+        return
+    with _lock:
+        _suppressed += 1
+    try:
+        yield
+    finally:
+        with _lock:
+            _suppressed -= 1
+
+
+def failures() -> int:
+    """How many times a preprocessor was skipped in this process (it could
+    not be loaded, raised, or returned neither text nor None): a scan that
+    sees the count move while it extracts a file keeps no hash for it, so the
+    next scan runs the hook again rather than reuse text it never changed."""
+    return _failures
+
+
+def _failed() -> None:
+    global _failures
+    with _lock:
+        _failures += 1
 
 
 def _warn_once(module: Path, stamp: tuple[int, int] | None, what: str) -> None:
@@ -200,11 +245,7 @@ def _load(module: Path) -> Hook | None:
             + hashlib.sha256(str(module).encode()).hexdigest()[:12]
         )
         try:
-            spec = importlib.util.spec_from_file_location(name, module)
-            if spec is None or spec.loader is None:
-                raise ImportError("not a Python module")
-            loaded: ModuleType = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(loaded)
+            loaded = _exec_module(name, module)
         except Exception as exc:  # the project's code: any failure is reported
             _warn_once(module, stamp, f"not loaded ({type(exc).__name__}: {exc})")
         else:
@@ -216,6 +257,29 @@ def _load(module: Path) -> Hook | None:
     with _lock:
         _hooks[module] = (stamp, hook)
     return hook
+
+
+def _exec_module(name: str, module: Path) -> ModuleType:
+    """Run *module*'s current source (compiled from its bytes: never a
+    ``.pyc`` an edit within the same second left looking current) as module
+    *name*, registered in ``sys.modules`` while it runs, as an import is (a
+    dataclass looks its module up there)."""
+    spec = importlib.util.spec_from_file_location(name, module)
+    if spec is None:
+        raise ImportError("not a Python module")
+    loaded = importlib.util.module_from_spec(spec)
+    code = compile(module.read_bytes(), str(module), "exec", dont_inherit=True)
+    previous = sys.modules.get(name)
+    sys.modules[name] = loaded
+    try:
+        exec(code, loaded.__dict__)
+    except BaseException:
+        if previous is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = previous
+        raise
+    return loaded
 
 
 def modules_for(path: str | Path) -> tuple[Path, ...]:
@@ -237,15 +301,18 @@ def apply(path: str | Path, text: str) -> str:
     for module in modules:
         hook = _load(module)
         if hook is None:
+            _failed()
             continue
         try:
             result = hook(text, shown)
         except Exception as exc:  # the project's code: any failure is reported
+            _failed()
             _warn_once(module, _stamp(module), f"raised {type(exc).__name__}: {exc}")
             continue
         if result is None:
             continue
         if not isinstance(result, str):
+            _failed()
             _warn_once(module, _stamp(module), "returned neither text nor None")
             continue
         text = result
@@ -261,6 +328,11 @@ def fingerprint(folder: str | Path) -> str:
     chain = _chain_for(Path(os.path.abspath(folder)))
     if chain is None or not chain.modules:
         return ""
+    stamps = tuple((m, _stamp(m)) for m in chain.modules)
+    with _lock:
+        held = _prints.get(chain.config)
+        if held is not None and held[0] == stamps:
+            return held[1]
     digest = hashlib.sha256()
     for module in chain.modules:
         digest.update(str(module).encode())
@@ -270,7 +342,10 @@ def fingerprint(folder: str | Path) -> str:
         except OSError:
             digest.update(b"<missing>")
         digest.update(b"\0")
-    return digest.hexdigest()[:16]
+    found = digest.hexdigest()[:16]
+    with _lock:
+        _prints[chain.config] = (stamps, found)
+    return found
 
 
 def clear_caches() -> None:
@@ -280,6 +355,7 @@ def clear_caches() -> None:
         _chains.clear()
         _hooks.clear()
         _warned.clear()
+        _prints.clear()
 
 
 __all__ = [
@@ -287,6 +363,8 @@ __all__ = [
     "TABLE",
     "apply",
     "clear_caches",
+    "failures",
     "fingerprint",
     "modules_for",
+    "suppressed",
 ]

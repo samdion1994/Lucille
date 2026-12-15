@@ -487,7 +487,25 @@ def stamp(path: str, *, hidden: bool = False) -> Stamp:
         # a FIFO or device is never read (opening a FIFO blocks until a
         # writer comes); its stamp is new each time, so nothing stored holds
         return (-1, next(_SPECIAL_STAMPS))
-    return _content_stamp(path, info)
+    found = _content_stamp(path, info)
+    return _with_preprocessors(path, found)
+
+
+def _with_preprocessors(path: str, found: Stamp) -> Stamp:
+    """*found*, the content stamp of *path*, folded with the fingerprint of
+    the preprocessors that apply to it (``[preprocess]`` of its nearest
+    config, :mod:`lucille.core.preprocessors`): what a parse read of it is
+    its bytes after those, so an edited hook makes every result that read
+    the file stale, nested configs and copybooks included. Unchanged when
+    none applies, so a project without any keeps its stamps."""
+    if found is None:
+        return None
+    tag = preprocessors.fingerprint(os.path.dirname(os.path.abspath(path)))
+    if not tag:
+        return found
+    digest, size = found
+    mixed = hashlib.blake2b(f"{digest}:{tag}".encode(), digest_size=7).digest()
+    return (int.from_bytes(mixed, "big"), size)
 
 
 def stamp_holds(path: str, held: Any) -> bool:
@@ -535,11 +553,10 @@ class FactsCache:
         # LUCILLE_COPYBOOK_ORDER changes which namesake a COPY resolves to,
         # so results parsed under one order are not served under the other.
         order = os.environ.get("LUCILLE_COPYBOOK_ORDER", "")
-        # the project's preprocessors change the text every parse reads
-        # (the commands run from the checkout)
+        # (the project's preprocessors are in each file's stamp instead:
+        # ``_with_preprocessors``, per file, wherever it is)
         prefix = [CACHE_FORMAT, build_fingerprint(), namespace, repr(settings), order]
-        tag = preprocessors.fingerprint(Path.cwd())
-        self._prefix = json.dumps([*prefix, tag] if tag else prefix)
+        self._prefix = json.dumps(prefix)
         self.hits = 0
         self.misses = 0
 

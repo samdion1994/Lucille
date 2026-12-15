@@ -144,7 +144,9 @@ and origin-stamped.
 **`main()`:**
 
 * `--version` prints `lu cobol <version>`; `--config FILE` / `--no-config`
-  are global and may sit on either side of the subcommand.
+  are global and may sit on either side of the subcommand. `--no-config`
+  also runs the command inside `lucille.core.preprocessors.suppressed()`:
+  no `[preprocess]` module runs (#197).
 * **Legacy spelling**: if the first non-flag argument is not in
   `_SUBCOMMANDS`, `parse` is prepended (`lu cobol parse prog.cbl` is `parse
   prog.cbl`). Before that, a first word that does not exist on disk, has no

@@ -389,12 +389,16 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   cannot be stopped. The pool's workers get the cap through
   `_init_worker(root, config, max_file_bytes)`. Both limits are part of
   `_config_key()`, so changing either starts afresh, and so is the root's
-  preprocessor fingerprint (`lucille.core.preprocessors`, #197).
+  preprocessor fingerprint (`lucille.core.preprocessors`, #197); each file's
+  `_stamp` (the facts cache's) holds its own nearest config's, so a parse
+  cached before a hook edit is not served after it.
   `Workspace.program_files()` sniffs a suffix-less member (or a program
   suffix in a copybook folder) with `_has_program_id`: a PROGRAM-ID in the
   first 64 KiB and no JOB or PROC statement (any name, `//@jobname@ JOB`
   too): a JCL member compiling programs from in-stream data is no program
-  (#197). `_MEMBER_JOB` takes any job name likewise. `lu mcp` and the
+  (#197). `_MEMBER_JOB` takes any job name likewise; neither takes a name
+  with a `*` (`//0001* JOB ...` is a COBOL comment line: sequence area, then
+  `*` in column 7). `lu mcp` and the
   mock server's COBOL tools (`mcp/mock._cobol_server`) default them on
   (`lucille.toml`'s `[cobol.limits]` first); the library defaults are off.
 - **Progress.** The cross-program tools take a FastMCP `Context` (annotated

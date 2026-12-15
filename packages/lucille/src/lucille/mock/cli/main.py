@@ -147,6 +147,7 @@ def run_command_line(
 
     from pathlib import Path
 
+    from lucille.core import preprocessors
     from lucille.mock.project.config import selected_config
 
     config_file = getattr(args, "config", None)
@@ -158,9 +159,13 @@ def run_command_line(
         )
     # Resolved here: child processes (`affected`'s suite runs) start in
     # another working directory, where a relative path names nothing (#73).
-    with selected_config(
-        None if config_file is None else Path(config_file).resolve(),
-        disabled=getattr(args, "no_config", False),
+    disabled = bool(getattr(args, "no_config", False))
+    with (
+        selected_config(
+            None if config_file is None else Path(config_file).resolve(),
+            disabled=disabled,
+        ),
+        preprocessors.suppressed(disabled),
     ):
         if not prepare_process:
             return _run_parsed(args)

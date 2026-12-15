@@ -9,7 +9,12 @@ from pathlib import Path
 
 from lucille.cobol import parse_cobol
 from lucille.cobol.analysis.recursion_risk import RecursionRiskAnalyzer
+from lucille.cobol.parser import ErrorRecoveryMode
 from lucille.cobol.preprocess.path_resolver import sniff_member
+
+OO_SAMPLE = (
+    Path(__file__).resolve().parents[1] / "samples" / "enterprise" / "OOCOBOL.cbl"
+)
 
 
 def _stacked(count: int, end_program: bool = False) -> str:
@@ -81,3 +86,71 @@ def test_a_templated_job_member_is_jcl_not_a_program(tmp_path: Path) -> None:
     proc = tmp_path / "PRC"
     proc.write_text("//@procname@ PROC ENV=@env@\n//S1 EXEC PGM=X\n")
     assert sniff_member(str(proc)) == "proc"
+
+
+def test_a_fail_fast_stop_returns_the_units_unnested() -> None:
+    # an error in a later unit ends the parse early: the units before it
+    # are still separate programs, not a chain
+    source = _stacked(3) + "       IDENTIFICATION DIVISION.\n       PROGRAM-ID.\n"
+    result = parse_cobol(source, error_recovery=ErrorRecoveryMode.FAIL_FAST)
+    assert result.errors
+    units = result.ast.program_units()
+    assert [u.program_name for u in units][:3] == ["P0", "P1", "P2"]
+    assert all(u.enclosing_program is None for u in units)
+
+
+def test_object_oriented_units_keep_their_owners() -> None:
+    # END METHOD / END OBJECT close no PROGRAM-ID: a method still belongs
+    # to its object (whose data it reads), the object to its class
+    ast = parse_cobol(OO_SAMPLE.read_text()).ast
+    owner = {
+        u.program_name: getattr(u.enclosing_program, "program_name", None)
+        for u in ast.program_units()
+    }
+    assert owner["deposit"] == "OBJECT"
+    assert owner["create-account"] == "FACTORY"
+    assert owner["OBJECT"] == "ACCOUNT"
+
+
+def test_a_sequence_area_before_a_comment_is_no_jcl(tmp_path: Path) -> None:
+    # ``//0001`` in columns 1-6, ``*`` in column 7: a COBOL comment line
+    member = tmp_path / "PGMX"
+    member.write_text(
+        "//0001* JOB DESCRIPTION: NIGHTLY UPDATE\n"
+        "//0002* PROC NOTES\n"
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. PGMX.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           GOBACK.\n"
+    )
+    assert sniff_member(str(member)) == "program"
+
+
+def test_a_file_stamp_follows_its_preprocessors(tmp_path: Path) -> None:
+    # the nearest config's hooks are part of what a parse of the file read:
+    # editing them makes every cached result that read it stale, a nested
+    # config's and a copybook's included
+    from lucille.cobol._facts_cache import stamp
+    from lucille.core import preprocessors
+
+    preprocessors.clear_caches()
+    try:
+        (tmp_path / "sub").mkdir()
+        book = tmp_path / "sub" / "BOOK.cpy"
+        book.write_text("       01 X PIC X.\n")
+        plain = stamp(str(book))
+        (tmp_path / "sub" / "pp.py").write_text(
+            "def preprocess(text, path):\n    return text\n"
+        )
+        (tmp_path / "sub" / "lucille.toml").write_text(
+            '[preprocess]\nmodules = ["pp.py"]\n'
+        )
+        preprocessors.clear_caches()
+        hooked = stamp(str(book))
+        assert hooked is not None and hooked != plain
+        (tmp_path / "sub" / "pp.py").write_text(
+            "def preprocess(text, path):\n    return text + ''\n"
+        )
+        assert stamp(str(book)) not in (plain, hooked)
+    finally:
+        preprocessors.clear_caches()

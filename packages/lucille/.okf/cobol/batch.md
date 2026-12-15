@@ -336,10 +336,12 @@ stamp of every file and directory it was computed from (None = the path did
 not exist), and `get(path)` returns it only while every stamp still holds.
 The key hashes `CACHE_FORMAT`, `lucille.core.build_fingerprint()` (the running
 code, not `__version__`, which stays put between releases, so a pull or an
-upgrade never serves an old analysis, #61), the namespace, `repr(settings)`, the
-fingerprint of the project's preprocessors for the current folder
-(`lucille.core.preprocessors.fingerprint`, only when there are any, #197) and the absolute
-path. Writes are a temp file `os.replace`d over the entry (workers share one
+upgrade never serves an old analysis, #61), the namespace, `repr(settings)` and the absolute
+path. The project's preprocessors are in each file's stamp instead: `stamp(path)`
+folds the fingerprint of those its nearest config names into the content digest
+(`_with_preprocessors`, unchanged when none applies, #197), so editing a hook
+makes stale every result that read a file under it, a nested config's and a
+copybook's included. Writes are a temp file `os.replace`d over the entry (workers share one
 directory); a corrupt or unreadable entry, or a failed write, is a miss,
 never an error. `directory_stamps(dirs)` stamps each copybook directory and
 its direct subdirectories (`COPY X OF LIB`): a member added on the search

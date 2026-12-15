@@ -67,3 +67,11 @@ def test_recovery_skips_many_rejected_statements() -> None:
     job, skipped = parse_jcl_recovering(text)
     assert [s.name for s in job.steps] == ["OK"]
     assert len([s for s in skipped if "not read" not in s.message]) == 5
+
+
+def test_a_conflict_on_a_placeholder_named_step_stays_an_error() -> None:
+    # not an invalid name: two operands that cannot go together
+    found = _lint("//J JOB (A),'X'\n//@step@ EXEC PGM=GOOD,PROC=BAD\n")
+    conflict = [(s, m) for s, m in found if "both PGM= and PROC=" in m]
+    assert conflict
+    assert all(s == "error" and "placeholder" not in m for s, m in conflict)

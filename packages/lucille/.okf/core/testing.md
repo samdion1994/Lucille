@@ -13,7 +13,7 @@ timestamp: 2026-11-26
 `shutil.which` premise checked on Windows; the current folder named on `PATH`,
 empty, relative and excluded entries skipped; quoted entries; a name with a
 folder part as given; `windows_system_program` under System32 whatever `%SystemRoot%` says, and its fallback refusing a relative SystemRoot or one in the current folder), `test_discovery.py`,
-`test_preprocessors.py` (`[preprocess]` modules: order, `None` keeps the text, absolute path, one warning per broken module, missing module, `LUCILLE_NO_PREPROCESS`, no table, fingerprint follows the bytes, an edited module reloads, the shipped samples are no-ops), `test_wrappers.py` (the `[wrappers.NAME]` tables: defaults, stated positions, fixed values, each error naming the file and table, `ssa_arguments` skipping the other arguments), `test_config.py` (including the `lucille.config` shim; `dump_toml` on
+`test_preprocessors.py` (`[preprocess]` modules: order, `None` keeps the text, absolute path, one warning per broken module, missing module, `LUCILLE_NO_PREPROCESS`, no table, fingerprint follows the bytes, an edited module reloads, the shipped samples are no-ops, a module with a dataclass loads, a same-size edit within one second runs, failures are counted, `suppressed()`, a nested config's own fingerprint), `test_wrappers.py` (the `[wrappers.NAME]` tables: defaults, stated positions, fixed values, each error naming the file and table, `ssa_arguments` skipping the other arguments), `test_config.py` (including the `lucille.config` shim; `dump_toml` on
 non-ASCII keys and `None` values, #75; `migrate_command` runs
 through the controller in `tests/cli/test_controller.py`), `test_legacy_yaml.py`
 (the `cobol.yml` subset reader of `lu config migrate`: supported shapes,

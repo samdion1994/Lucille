@@ -442,8 +442,8 @@ _DATA_ENTRY_RE = re.compile(
 #: one-to-eight character name: a templated member (``//@jobname@ JOB``)
 #: is still JCL, and read as a COBOL program it cost the scan's analysis
 #: commands time and memory for nothing (#197).
-_MEMBER_JOB = re.compile(r"^//[^\s*]\S*\s+JOB\b", re.M)
-_MEMBER_PROC = re.compile(r"^//(?:[^\s*]\S*)?\s+PROC\b", re.M)
+_MEMBER_JOB = re.compile(r"^//[^\s*]+\s+JOB\b", re.M)
+_MEMBER_PROC = re.compile(r"^//(?:[^\s*]+)?\s+PROC\b", re.M)
 _MEMBER_PROGRAM_ID = re.compile(r"\bPROGRAM-ID\s*\.?\s*['\"]?[A-Z0-9]", re.I)
 #: A COBOL comment line: ``*`` or ``/`` in column 7 (fixed format), or
 #: a line opening with ``*>`` (free format).

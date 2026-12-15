@@ -306,7 +306,9 @@ program holding nested ones must end with `END PROGRAM`, so units stacked one
 after another with none (a compile deck, a JCL member's in-stream programs)
 are separate programs. Read as a chain, the N-th saw all N - 1 before it and
 analysis grew as N squared (#197). A unit an `END PROGRAM` closed keeps its
-enclosing program. Dropping everything after the first program would silently lose most of
+enclosing program, and so does every object-oriented unit (class, factory,
+object, method). A fail-fast stop settles the nesting the same way
+(`_partial`) before it returns the units parsed so far. Dropping everything after the first program would silently lose most of
 a member (NIST `IC228A`).
 
 **Header-less units.** COBOL 2002, GnuCOBOL and Micro Focus let a unit start at

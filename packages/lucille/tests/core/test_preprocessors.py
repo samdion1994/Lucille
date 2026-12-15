@@ -163,3 +163,56 @@ def test_the_placeholder_sample_fills_what_it_is_given() -> None:
     assert sample.preprocess(text, "/x/J.jcl") == (
         "//PAYJOB JOB (A),'X'\n//IN DD DSN=PROD.@env@.X,DISP=SHR\n"
     )
+
+
+def test_a_module_with_a_dataclass_loads(tmp_path: Path) -> None:
+    # a dataclass looks its module up in sys.modules while it is built
+    hook = (
+        "from __future__ import annotations\n"
+        "from dataclasses import dataclass\n"
+        "@dataclass\nclass Swap:\n    old: str\n    new: str\n"
+        "SWAP = Swap('@hlq@', 'PROD')\n"
+        "def preprocess(text, path):\n"
+        "    return text.replace(SWAP.old, SWAP.new)\n"
+    )
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": hook, "X.jcl": "@hlq@"})
+    assert read_source(root / "X.jcl") == "PROD"
+
+
+def test_an_edit_of_the_same_size_within_a_second_is_run(tmp_path: Path) -> None:
+    v1 = "def preprocess(text, path):\n    return 'v1'\n"
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": v1, "X.cbl": "x"})
+    module = root / "pp.py"
+    assert read_source(root / "X.cbl") == "v1"
+    before = module.stat()
+    module.write_text(v1.replace("v1", "w1"))
+    # same second, same size: only the nanoseconds tell the edit apart
+    os.utime(module, ns=(before.st_atime_ns, before.st_mtime_ns + 1))
+    assert read_source(root / "X.cbl") == "w1"
+
+
+def test_failures_are_counted(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        ["bad.py"],
+        {"bad.py": "def preprocess(text, path):\n    raise ValueError\n", "X": "x"},
+    )
+    before = preprocessors.failures()
+    assert read_source(root / "X") == "x"
+    assert preprocessors.failures() == before + 1
+
+
+def test_suppressed_turns_them_off_for_the_block(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": UPPER, "J.jcl": "DSN=@hlq@.X"})
+    with preprocessors.suppressed():
+        assert read_source(root / "J.jcl") == "DSN=@hlq@.X"
+        assert preprocessors.fingerprint(root) == ""
+    with preprocessors.suppressed(False):
+        assert read_source(root / "J.jcl") == "DSN=PROD.X"
+
+
+def test_a_nested_config_has_its_own_fingerprint(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": UPPER})
+    _project(root / "sub", ["sub.py"], {"sub.py": UPPER.replace("PROD", "TEST")})
+    top, sub = preprocessors.fingerprint(root), preprocessors.fingerprint(root / "sub")
+    assert top and sub and top != sub

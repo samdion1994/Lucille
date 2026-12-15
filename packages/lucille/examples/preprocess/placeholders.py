@@ -12,8 +12,11 @@ Name it in the checkout's ``lucille.toml``::
     modules = ["tools/placeholders.py"]
 
 Keep each line where it is: Lucille reports line numbers from the text the
-preprocessor returns. A JCL statement longer than column 71 after the
-substitution is still read, but ``lu jcl lint`` may flag it.
+preprocessor returns. Keep JCL inside its columns too: a value longer than
+its placeholder can push operands past column 71, and the JCL reader drops
+what lies beyond it (columns 72-80 are the continuation and sequence
+areas), so pick values no longer than the placeholders or continue the
+statement on a new line.
 """
 
 from __future__ import annotations

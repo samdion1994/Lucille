@@ -115,3 +115,41 @@ def test_a_scan_worker_gets_a_deadline_by_default(
     ctx.inputs.timeout_seconds = 5.0
     runner._extract([], ctx, 2)
     assert seen["timeout_seconds"] == 5.0
+
+
+def test_editing_a_nested_preprocessor_reads_its_files_again(
+    templated: Path, tmp_path: Path
+) -> None:
+    sub = templated / "jcl"
+    (sub / "pp.py").write_text(PREPROCESSOR.replace("'PROD'", "'SUBP'"))
+    (sub / "lucille.toml").write_text('[preprocess]\nmodules = ["pp.py"]\n')
+    db = tmp_path / "scan.db"
+    api.scan_repository(templated, db)
+    assert ("PAYJOB", "SUBP.PAY.MASTER") in _datasets(db)
+    module = sub / "pp.py"
+    module.write_text(PREPROCESSOR.replace("'PROD'", "'SUBT'"))
+    stamp = module.stat()
+    os.utime(module, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 10**9))
+    api.scan_repository(templated, db, incremental=True)
+    assert ("PAYJOB", "SUBT.PAY.MASTER") in _datasets(db)
+
+
+def test_a_file_read_while_a_hook_failed_is_read_again(
+    templated: Path, tmp_path: Path
+) -> None:
+    flag = tmp_path / "fail"
+    flag.write_text("")
+    (templated / "pp.py").write_text(
+        f"import os\n{PREPROCESSOR}"
+        "_real = preprocess\n"
+        "def preprocess(text, path):\n"
+        f"    if os.path.exists({str(flag)!r}):\n"
+        "        raise OSError('the template service is down')\n"
+        "    return _real(text, path)\n"
+    )
+    db = tmp_path / "scan.db"
+    api.scan_repository(templated, db)
+    assert ("@JOBNAME@", "@HLQ@.PAY.MASTER") in _datasets(db)
+    flag.unlink()  # the hook works again; nothing on disk changed
+    api.scan_repository(templated, db, incremental=True)
+    assert ("PAYJOB", "PROD.PAY.MASTER") in _datasets(db)
