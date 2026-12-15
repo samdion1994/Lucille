@@ -715,7 +715,9 @@ historical name and signature; new clause logic goes in
 - GOTO is not reserved in IBM Enterprise COBOL (`UNRESERVED_KEYWORD_TYPES` in
   `statements/_utils.py`): the data division accepts it as a data-name, and
   `ProcedureDivisionParser._retype_declared_keywords` retypes a declared GOTO
-  to IDENTIFIER for the procedure division. An undeclared GOTO keeps
+  to IDENTIFIER for the procedure division (only when the program declares
+  one of those words, `_UNRESERVED_WORDS`: the walk to the end of the token
+  stream ran once per program unit, N squared for N stacked programs, #197). An undeclared GOTO keeps
   `TokenType.GOTO`, a boundary by type only (it is not in the value-based
   `STATEMENT_KEYWORDS`), and gets the unsupported-statement warning
   (CORPUS-C2). The data-name may sit on the line after its level number

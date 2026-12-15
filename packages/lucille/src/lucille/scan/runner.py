@@ -29,7 +29,7 @@ from typing import Any
 
 from lucille import __version__
 from lucille.asm import DirectoryMacroLibrary
-from lucille.core import workdir
+from lucille.core import preprocessors, workdir
 from lucille.core.config import ConfigError
 from lucille.core.db import is_postgres_url, redact_db_url
 from lucille.core.isolated import iter_isolated, oversize_reason
@@ -146,6 +146,9 @@ class _Context:
     asm_context: str = ""
     #: The fingerprint of the declared wrappers; empty when there are none.
     wrappers_tag: str = ""
+    #: The fingerprint of the project's preprocessors (``[preprocess]``);
+    #: empty when there are none.
+    preprocess_tag: str = ""
 
 
 def _now() -> str:
@@ -185,6 +188,9 @@ def _prepare(
     ctx = _Context()
     inputs = ctx.inputs
     inputs.max_file_bytes = max_file_bytes
+    root = _checkout_root(sources)
+    # editing a preprocessor reads every file again
+    ctx.preprocess_tag = preprocessors.fingerprint(root) if root else ""
     # COBOL's copybook search: an assembler macro library is not one.
     inputs.copybook_dirs = sorted(
         {
@@ -222,7 +228,7 @@ def _prepare(
         ctx.size[s.rel] = len(data)
         if s.language != "jcl":
             continue
-        text = decode(data)
+        text = decode(data, s.path)
         inputs.jcl_kind[s.rel] = kind = jcl.classify(text)
         # a member of only steps reads as a PROC with no PROC statement
         if kind in ("member", "proc"):
@@ -401,7 +407,8 @@ def context_of(source: Source, ctx: _Context, reads: tuple[str, ...] = ()) -> st
     """The fingerprint of what else *source*'s extraction reads (and of the
     extractors' version); *reads* are the members a COBOL program's COPY
     statements name, or the PROC names a JCL file's expansion looked up."""
-    return f"x{EXTRACT_VERSION}:{_inputs_context(source, ctx, reads)}"
+    found = f"x{EXTRACT_VERSION}:{_inputs_context(source, ctx, reads)}"
+    return f"{found}|pp={ctx.preprocess_tag}" if ctx.preprocess_tag else found
 
 
 def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
@@ -573,7 +580,7 @@ def _scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
         data = source.path.read_bytes()
         record.sha256 = hashlib.sha256(data).hexdigest()
         record.mtime = source.path.stat().st_mtime
-        text = decode(data)
+        text = decode(data, source.path)
         if source.language == "cobol":
             _extract_cobol(record, source, text, inputs)
         elif source.language == "jcl":
@@ -929,7 +936,7 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
                 data = path.read_bytes()
             except OSError:
                 continue
-            member, _ = jcl.proc_member_text(decode(data), name)
+            member, _ = jcl.proc_member_text(decode(data, path), name)
             label = str(path.resolve())
             ctx.inputs.procs[name] = {label: member}
             ctx.sha[label] = hashlib.sha256(data).hexdigest()

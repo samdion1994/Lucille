@@ -263,7 +263,7 @@ class CopybookFiles:
             found = self.members_by_sha.get(sha) if sha else None
             if found is None:
                 data = self._read(path)
-                found = [] if data is None else members(decode(data), path)
+                found = [] if data is None else members(decode(data, path), path)
                 if sha:
                     self.members_by_sha[sha] = found
             self._nested[path] = found

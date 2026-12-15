@@ -388,7 +388,13 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   in the server process (`--workers 1`, or under `PARALLEL_THRESHOLD` files)
   cannot be stopped. The pool's workers get the cap through
   `_init_worker(root, config, max_file_bytes)`. Both limits are part of
-  `_config_key()`, so changing either starts afresh. `lu mcp` and the
+  `_config_key()`, so changing either starts afresh, and so is the root's
+  preprocessor fingerprint (`lucille.core.preprocessors`, #197).
+  `Workspace.program_files()` sniffs a suffix-less member (or a program
+  suffix in a copybook folder) with `_has_program_id`: a PROGRAM-ID in the
+  first 64 KiB and no JOB or PROC statement (any name, `//@jobname@ JOB`
+  too): a JCL member compiling programs from in-stream data is no program
+  (#197). `_MEMBER_JOB` takes any job name likewise. `lu mcp` and the
   mock server's COBOL tools (`mcp/mock._cobol_server`) default them on
   (`lucille.toml`'s `[cobol.limits]` first); the library defaults are off.
 - **Progress.** The cross-program tools take a FastMCP `Context` (annotated

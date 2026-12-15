@@ -1,0 +1,165 @@
+"""lucille.core.preprocessors: a project's [preprocess] modules rewrite the
+text of every source member as it is read, never the file (#197)."""
+
+from __future__ import annotations
+
+import importlib.util
+import logging
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from lucille.core import preprocessors
+from lucille.core.source_io import read_source
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "preprocess"
+
+UPPER = "def preprocess(text, path):\n    return text.replace('@hlq@', 'PROD')\n"
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.delenv(preprocessors.DISABLE_ENV, raising=False)
+    preprocessors.clear_caches()
+    yield
+    preprocessors.clear_caches()
+
+
+def _project(root: Path, modules: list[str], files: dict[str, str]) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    listed = ", ".join(f'"{m}"' for m in modules)
+    (root / "lucille.toml").write_text(f"[preprocess]\nmodules = [{listed}]\n")
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return root
+
+
+def test_read_source_applies_the_project_modules(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        ["tools/pp.py"],
+        {"tools/pp.py": UPPER, "jcl/J.jcl": "//IN DD DSN=@hlq@.X\n"},
+    )
+    assert read_source(root / "jcl" / "J.jcl") == "//IN DD DSN=PROD.X\n"
+    # the file itself is left alone
+    assert (root / "jcl" / "J.jcl").read_text() == "//IN DD DSN=@hlq@.X\n"
+
+
+def test_modules_run_in_order_and_none_keeps_the_text(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        ["a.py", "keep.py", "b.py"],
+        {
+            "a.py": "def preprocess(text, path):\n    return text + 'a'\n",
+            "keep.py": "def preprocess(text, path):\n    return None\n",
+            "b.py": "def preprocess(text, path):\n    return text + 'b'\n",
+            "X.cbl": "x",
+        },
+    )
+    assert read_source(root / "X.cbl") == "xab"
+
+
+def test_the_path_given_is_absolute(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        ["pp.py"],
+        {"pp.py": "def preprocess(text, path):\n    return path\n", "X.cbl": ""},
+    )
+    assert preprocessors.apply(root / "X.cbl", "") == os.path.abspath(root / "X.cbl")
+
+
+@pytest.mark.parametrize(
+    ("source", "warning"),
+    [
+        ("raise RuntimeError('boom')\n", "not loaded"),
+        ("VALUE = 1\n", "defines no preprocess"),
+        ("def preprocess(text, path):\n    raise ValueError('bad')\n", "raised"),
+        ("def preprocess(text, path):\n    return 3\n", "neither text nor None"),
+    ],
+)
+def test_a_broken_module_keeps_the_text_with_one_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, source: str, warning: str
+) -> None:
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": source, "X.cbl": "x\n"})
+    with caplog.at_level(logging.WARNING, logger="lucille.core.preprocessors"):
+        assert read_source(root / "X.cbl") == "x\n"
+        assert read_source(root / "X.cbl") == "x\n"
+    found = [r for r in caplog.records if warning in r.getMessage()]
+    assert len(found) == 1
+
+
+def test_a_missing_module_is_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = _project(tmp_path / "p", ["gone.py"], {"X.cbl": "x\n"})
+    with caplog.at_level(logging.WARNING, logger="lucille.core.preprocessors"):
+        assert read_source(root / "X.cbl") == "x\n"
+    assert "file not found" in caplog.text
+
+
+def test_the_environment_turns_them_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": UPPER, "J.jcl": "@hlq@\n"})
+    monkeypatch.setenv(preprocessors.DISABLE_ENV, "1")
+    assert read_source(root / "J.jcl") == "@hlq@\n"
+    assert preprocessors.fingerprint(root) == ""
+
+
+def test_no_config_or_no_table_changes_nothing(tmp_path: Path) -> None:
+    (tmp_path / "X.cbl").write_text("x\n")
+    assert read_source(tmp_path / "X.cbl") == "x\n"
+    assert preprocessors.fingerprint(tmp_path) == ""
+    (tmp_path / "lucille.toml").write_text("[cobol]\nversion = 1\n")
+    preprocessors.clear_caches()
+    assert read_source(tmp_path / "X.cbl") == "x\n"
+    assert preprocessors.fingerprint(tmp_path) == ""
+
+
+def test_fingerprint_follows_the_modules_bytes(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": UPPER})
+    first = preprocessors.fingerprint(root)
+    assert first
+    (root / "pp.py").write_text(UPPER + "# edited\n")
+    assert preprocessors.fingerprint(root) != first
+
+
+def test_an_edited_module_is_loaded_again(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        ["pp.py"],
+        {"pp.py": "def preprocess(text, path):\n    return 'one'\n", "X.cbl": ""},
+    )
+    assert read_source(root / "X.cbl") == "one"
+    module = root / "pp.py"
+    module.write_text("def preprocess(text, path):\n    return 'second'\n")
+    stamp = module.stat()
+    os.utime(module, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 10**9))
+    assert read_source(root / "X.cbl") == "second"
+
+
+def _sample(name: str):  # type: ignore[no-untyped-def]
+    spec = importlib.util.spec_from_file_location(f"sample_{name}", EXAMPLES / name)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_shipped_samples_are_no_ops() -> None:
+    text = "//@jobname@ JOB (A),'X'\n//IN DD DSN=@hlq@.X,DISP=SHR\n"
+    assert _sample("noop.py").preprocess(text, "/x/J.jcl") is None
+    assert _sample("placeholders.py").preprocess(text, "/x/J.jcl") is None
+
+
+def test_the_placeholder_sample_fills_what_it_is_given() -> None:
+    sample = _sample("placeholders.py")
+    sample.VALUES.update({"hlq": "PROD", "jobname": "PAYJOB"})
+    text = "//@jobname@ JOB (A),'X'\n//IN DD DSN=@hlq@.@env@.X,DISP=SHR\n"
+    assert sample.preprocess(text, "/x/J.jcl") == (
+        "//PAYJOB JOB (A),'X'\n//IN DD DSN=PROD.@env@.X,DISP=SHR\n"
+    )

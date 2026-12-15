@@ -48,6 +48,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+from lucille.core import preprocessors
 from lucille.core.build_fingerprint import build_fingerprint
 from lucille.core.db import (
     POSTGRES_INSTALL_HINT,
@@ -534,9 +535,11 @@ class FactsCache:
         # LUCILLE_COPYBOOK_ORDER changes which namesake a COPY resolves to,
         # so results parsed under one order are not served under the other.
         order = os.environ.get("LUCILLE_COPYBOOK_ORDER", "")
-        self._prefix = json.dumps(
-            [CACHE_FORMAT, build_fingerprint(), namespace, repr(settings), order]
-        )
+        # the project's preprocessors change the text every parse reads
+        # (the commands run from the checkout)
+        prefix = [CACHE_FORMAT, build_fingerprint(), namespace, repr(settings), order]
+        tag = preprocessors.fingerprint(Path.cwd())
+        self._prefix = json.dumps([*prefix, tag] if tag else prefix)
         self.hits = 0
         self.misses = 0
 

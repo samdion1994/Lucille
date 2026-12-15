@@ -874,6 +874,8 @@ class CobolParser:
         # first: a new PROGRAM-ID is nested in the last of them, or stacked
         # (a separate compilation unit) when they are all closed (#532).
         self._open_programs: list[CobolProgram] = [primary_program]
+        # ids of the units an END PROGRAM closed (``_unnest_unclosed``)
+        self._closed_programs: set[int] = set()
 
         # Parse divisions in order: IDENTIFICATION -> ENVIRONMENT -> DATA -> PROCEDURE
         divisions_parsed: list[Any] = []
@@ -951,6 +953,7 @@ class CobolParser:
                 return primary_program if divisions_parsed else None
 
         if primary_program.contained_programs:
+            self._unnest_unclosed(primary_program)
             # Every unit below the primary one, nested ones included (an OO
             # class holds its factory/object units, which hold its methods).
             extra_units = primary_program.program_units()[1:]
@@ -963,6 +966,25 @@ class CobolParser:
             )
 
         return primary_program
+
+    def _unnest_unclosed(self, primary_program: CobolProgram) -> None:
+        """Undo the nesting of units in a program no END PROGRAM closed.
+
+        A program that contains others must end with END PROGRAM, so units
+        stacked one after another with none (a compile deck, a JCL member
+        with programs in its in-stream data) are separate programs. Read as
+        each nested in the one before, the N-th unit saw the data of all
+        N - 1 before it, and analyzing them grew as N squared (#197). A
+        unit an END PROGRAM closed keeps its enclosing program: its own
+        marker says the source was written nested."""
+        closed = self._closed_programs
+        for unit in primary_program.program_units()[1:]:
+            if id(unit) in closed:
+                continue
+            outer = getattr(unit, "enclosing_program", None)
+            while outer is not None and id(outer) not in closed:
+                outer = getattr(outer, "enclosing_program", None)
+            unit.enclosing_program = outer
 
     def _skip_after_stalled_division(self, parser: Any) -> None:
         """Move past a division header whose parser raised without consuming.
@@ -1019,7 +1041,7 @@ class CobolParser:
         if divisions_parsed and current_value == "END" and self._peek_is_end_program():
             self._consume_end_program_marker()
             if self._open_programs:
-                self._open_programs.pop()
+                self._closed_programs.add(id(self._open_programs.pop()))
             return True
         # Only the end-of-input marker remains after at least one division
         # parsed — a clean end, not an error.

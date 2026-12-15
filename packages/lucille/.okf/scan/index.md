@@ -333,6 +333,14 @@ A COBOL program's context also ends with the fingerprint of the wrapper
 programs `lucille.toml` declares, when there are any (`_Context.wrappers_tag`):
 declaring, changing or removing one extracts every program again.
 
+Every file's context ends with `|pp=` and the fingerprint of the project's
+preprocessors (`_Context.preprocess_tag`, `lucille.core.preprocessors.fingerprint`
+of the checkout root) when `lucille.toml` names any: editing one extracts every
+file again. The scan reads each file through `discover.decode(data, path)`,
+which runs them (sniffing a file's kind reads its bytes as they are); so do
+the JCL text of `_prepare`, the configured PROC library members and the copybook
+member lists (`context.py`). `tests/scan/test_issue_197.py` covers #197.
+
 Every context starts with `runner.EXTRACT_VERSION` (30 since an IMS system definition is file kind `imsgen`, so an incremental scan re-reads `.asm` members that hold one; 24 when `reads` and the
 copybook member lists mark the members a COPY ... REPLACING names; 23 when a
 COBOL program's `reads` began to mark its library-qualified members; 14 when COBOL programs and JCL

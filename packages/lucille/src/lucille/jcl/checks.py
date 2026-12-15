@@ -137,6 +137,29 @@ _MISSING_PROC = "' not found"
 #: before it, a COND naming no step coded before it.
 _REFERENCE_WARNINGS = ("does not refer to a DD statement", "which is not a step coded")
 
+#: A template placeholder another tool fills in before the job is submitted
+#: (``@jobname@``, ``@hlq@``): ``@`` is a JCL name character, so the parser
+#: reads it as a name, and validation rejects it as too long.
+TEMPLATE_PLACEHOLDER = re.compile(r"@[A-Za-z0-9_#$-]+@")
+
+#: What a placeholder finding adds to the validator's message.
+_PLACEHOLDER_NOTE = (
+    " (a template placeholder: read as written; a [preprocess] module in "
+    "lucille.toml can fill it in)"
+)
+
+
+def _names_placeholder(message: str) -> bool:
+    """Whether the name a validator *message* rejects (its first quoted
+    word, or the ``PGM=`` value) holds a template placeholder."""
+    quoted = re.search(r"'([^']*)'", message)
+    if quoted:
+        subject = quoted.group(1)
+    else:
+        program = re.match(r"PGM=(\S+)", message)
+        subject = program.group(1) if program else message
+    return TEMPLATE_PLACEHOLDER.search(subject) is not None
+
 
 def invalid_jcl_findings(
     source: str, config: LintConfig, proc_base_path: ProcBasePath = None
@@ -182,7 +205,12 @@ def invalid_jcl_findings(
             if proc_base_path:
                 add(err.message, err.line_number, Severity.WARNING)
         elif err.severity is Severity.ERROR and err in errors:
-            add(err.message, err.line_number, Severity.ERROR)
+            if _names_placeholder(err.message):
+                # supported as written, with a warning (#197)
+                message = err.message + _PLACEHOLDER_NOTE
+                add(message, err.line_number, Severity.WARNING)
+            else:
+                add(err.message, err.line_number, Severity.ERROR)
         elif any(text in err.message for text in _REFERENCE_WARNINGS):
             add(err.message, err.line_number, Severity.WARNING)
     circular = _circular_procedure(source, proc_base_path)
