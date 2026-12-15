@@ -533,3 +533,24 @@ def test_a_log_that_cannot_be_flushed_still_restores_the_levels(
     remove()
     assert (root.level, logging.getLogger("lucille.scan").level) == before
     assert "not fully written: disk full" in capsys.readouterr().err
+
+
+def test_a_log_write_failure_names_no_record(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from lucille.scan import timing
+
+    class Full(io.StringIO):
+        def write(self, text: str) -> int:
+            raise OSError("disk full")
+
+    remove = timing.configure(logging.INFO, prog="lu scan", log_file=Full())
+    try:
+        log = logging.getLogger("lucille.scan.test")
+        log.info("member %s", "SECRET.cbl")
+        log.info("member %s", "OTHER.cbl")
+    finally:
+        remove()
+    err = capsys.readouterr().err
+    assert err.count("not fully written: disk full") == 1
+    assert "SECRET" not in err and "OTHER" not in err

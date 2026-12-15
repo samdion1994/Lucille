@@ -124,6 +124,26 @@ class _OneLineFormatter(logging.Formatter):
         )
 
 
+class _FileHandler(logging.StreamHandler):  # type: ignore[type-arg]
+    """The ``--log-file`` sink. A record it cannot write is dropped with one
+    short warning on stderr, naming no record: logging's default error
+    report would print the record (member names and all) to stderr."""
+
+    def __init__(self, log_file: TextIO, prog: str) -> None:
+        super().__init__(log_file)
+        self.prog = prog
+        self.failed = False
+
+    def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
+        if not self.failed:
+            self.failed = True
+            exc = sys.exc_info()[1]
+            print(
+                f"{self.prog}: warning: log file not fully written: {exc}",
+                file=sys.stderr,
+            )
+
+
 class _ClearingHandler(logging.StreamHandler):  # type: ignore[type-arg]
     """A stderr handler that clears the in-place progress line first, so a
     log line never starts after the percentage."""
@@ -168,7 +188,7 @@ def configure(
     if log_file is not None:
         # the detail goes to the file; warnings still reach stderr
         err.setLevel(logging.WARNING)
-        handlers.append(logging.StreamHandler(log_file))
+        handlers.append(_FileHandler(log_file, prog))
     else:
         err.setLevel(level)
     for handler in handlers:
