@@ -869,3 +869,14 @@ CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also l
 2026-12-14 (PR 162 review, round 2): `test_pr162_review.py` also covers a REPLACE/COPY directive before a standalone period. Round 3: a quoted PROGRAM-ID name holding `*>` (`"A*>B" IS INITIAL`).
 
 2026-12-14 (CodeRabbit): `test_pr162_review.py` covers a standalone period kept while a REPLACE rule is in effect, and removed again after `REPLACE OFF`.
+
+## E2E Improvements Suite (`tests/mock/e2e_improvements/`)
+
+Opaque-box 4-tier E2E test suite covering all 53 mock-subsystem improvements (F01–F53) without requiring a local `cobc` binary or Docker daemon (driving real POSIX `sh -c`, real Python subprocesses, SQLite/VSAM/CICS/IMS/broker instances, ephemeral `ThreadingHTTPServer` ports, CLI entry points, and real `python -m lucille mcp --tools none` JSON-RPC stdio):
+
+- Shared fixtures & helpers: `tests/mock/e2e_improvements/conftest.py` (autouse binary-cache, alias-staging, and env isolation; COBOL/CUT, POSIX traced-run, CICS/IMS wire, HTTP server, fake-toolchain, and MCP stdio helpers).
+- Tier 1 (isolated feature coverage across F01–F53): `tests/mock/e2e_improvements/test_tier1_m1_runtime.py`, `tests/mock/e2e_improvements/test_tier1_m2_emulators.py`, `tests/mock/e2e_improvements/test_tier1_m3_pipeline_dsl.py`, `tests/mock/e2e_improvements/test_tier1_m4_arch_report_web_cli.py`, and `tests/mock/e2e_improvements/test_tier1_m5_m6_jobstream_mcp.py`.
+- Tier 2 (boundary, malformed-input, concurrency, and error cases): `tests/mock/e2e_improvements/test_tier2_m1_boundaries.py` and `tests/mock/e2e_improvements/test_tier2_full_boundaries.py`.
+- Tier 3 (cross-feature pairwise combinations): `tests/mock/e2e_improvements/test_tier3_combinations.py`.
+- Tier 4 (multi-feature real-world end-to-end workflows): `tests/mock/e2e_improvements/test_tier4_workflows.py`.
+
