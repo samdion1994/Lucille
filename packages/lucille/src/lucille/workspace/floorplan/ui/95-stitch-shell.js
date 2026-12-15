@@ -4434,6 +4434,9 @@ html.zl-side-collapsed .zl-map-arrow {
     if (!VALID_VIEWS.has(view)) view = 'home';
     currentView = view;
     closeEngineMenu(false);
+    // a view's full-screen layer sits over the page: the view being left
+    // takes it down (a link, the sidebar, Back or Forward)
+    window.ZL_DROP_FULL_SCREEN?.(view);
     const isMap = view === 'map';
     document.body.classList.toggle('zl-shell-active', !isMap);
     main.hidden = isMap;
@@ -4601,6 +4604,13 @@ html.zl-side-collapsed .zl-map-arrow {
       e.preventDefault();
       e.stopImmediatePropagation();
       closeEngineMenu(true);
+      return;
+    }
+    // Esc leaves a view's full-screen layer (the lineage diagram) before
+    // anything else; the guard below would stop it reaching the view
+    if (e.key === 'Escape' && window.ZL_LEAVE_FULL_SCREEN?.()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       return;
     }
     // Ctrl/Cmd+K opens the shell's palette from every view, the map included

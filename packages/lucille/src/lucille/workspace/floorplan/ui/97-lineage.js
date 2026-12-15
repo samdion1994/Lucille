@@ -474,7 +474,7 @@
       const tip = st.list.map((x) => `${stores[x.s].name} → ${stores[x.t].name}`).join('\n');
       const extra = st.list.length > 1 ? ` · ${st.list.length} links` : '';
       return `<g class="zl-lin-proc" transform="translate(${st.x},${st.y})">
-        <title>${h(stepTitle(e))}${e.j ? ` in job ${h(e.j)}${e.st ? ' step ' + h(e.st) : ''}` : ''} (${h(VIA_LABELS[e.v] || e.v)})\n${h(tip)}\nClick for the evidence</title>
+        <title>${h(stepTitle(e))}${e.j ? ` in job ${h(e.j)}${e.st ? ' step ' + h(e.st) : ''}` : ''} (${h(VIA_LABELS[e.v] || e.v)})\nThe wires show the files this step reads and writes; the pairs it links:\n${h(tip)}\nClick for the evidence</title>
         <rect class="box" width="${STEP_W}" height="${STEP_H}" rx="6"/>
         <rect x="8" y="8" width="${tagW}" height="14" rx="4" fill="rgba(239, 159, 118, .18)"/>
         <text x="${8 + tagW / 2}" y="18.5" text-anchor="middle" fill="#ef9f76" font-size="8.5" font-weight="700" letter-spacing="0.04em">${h(tag)}</text>
@@ -1130,13 +1130,24 @@
     scroll.addEventListener('mouseleave', () => { start = null; scroll.classList.remove('panning'); });
   }
 
-  // Esc leaves full screen
   const MIN_ZOOM = 0.3;
   const MAX_ZOOM = 1.8;
+  // Esc leaves full screen: the shell's capture-phase key guard calls this
+  // first (a listener here would never see Esc) and stops the key when it
+  // answers true
   let leaveFull = null;
-  document.addEventListener?.('keydown', (ev) => {
-    if (ev.key === 'Escape' && state.full && leaveFull) leaveFull();
-  });
+  // the shell calls this on every change of view: any view but this one
+  // takes the layer down, without drawing this view again
+  window.ZL_DROP_FULL_SCREEN = (nextView) => {
+    if (nextView === 'lineage' || !state.full) return;
+    state.full = false;
+    document.getElementById('zl-lin-overlay')?.remove();
+  };
+  window.ZL_LEAVE_FULL_SCREEN = () => {
+    if (!state.full || !leaveFull) return false;
+    leaveFull();
+    return true;
+  };
 
   // ---------- Registration & cross-view helpers ----------
   window.ZL_EXTRA_VIEWS = Object.assign(window.ZL_EXTRA_VIEWS || {}, { lineage: renderLineage });

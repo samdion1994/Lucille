@@ -38,8 +38,7 @@ const appended = [];
 globalThis.location = { hash: '' };
 globalThis.document = { createElement: () => makeEl('new'), head: { appendChild() {} },
   body: { appendChild(el) { appended.push(el); } },
-  getElementById: (id) => appended.find((el) => el.id === id && !el.removed) || null,
-  addEventListener(ev, fn) { if (ev === 'keydown') globalThis.__keys = fn; } };
+  getElementById: (id) => appended.find((el) => el.id === id && !el.removed) || null };
 """
 
 
@@ -157,15 +156,26 @@ shots.push([!!overlay(), overlay() && overlay().innerHTML.includes('zl-lin-canva
 main.querySelector('#zl-lin-zwhole').handlers.click();
 shots.push(overlay().innerHTML.match(/(\\d+)%<\\/span>/)[1]);
 // Esc leaves full screen
-globalThis.__keys({ key: 'Escape' });
-shots.push([!!overlay(), body().includes('zl-lin-canvas-card"')]);
+const first = window.ZL_LEAVE_FULL_SCREEN();
+const again = window.ZL_LEAVE_FULL_SCREEN();
+shots.push([!!overlay(), body().includes('zl-lin-canvas-card"'), first, again]);
 process.stdout.write(JSON.stringify(shots));
 """,
     )
     assert out[0] == [False, True]
     assert out[1] == [True, True, True]
     assert int(out[2]) <= 100
-    assert out[3] == [False, True]
+    # Esc closes it once; with nothing open the shell keeps Esc for itself
+    assert out[3] == [False, True, True, False]
+
+
+def test_the_shell_key_guard_hands_esc_to_full_screen_first() -> None:
+    """CodeRabbit on PR 196: the shell's capture-phase guard stops Esc before
+    a view's own listener, so the guard asks the view first."""
+    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
+    guard = shell.index("window.addEventListener('keydown', (e) => {")
+    ask = shell.index("window.ZL_LEAVE_FULL_SCREEN?.()", guard)
+    assert ask < shell.index("const isMapHotkey", guard)
 
 
 def test_one_step_name_in_two_job_files_is_two_boxes() -> None:
@@ -254,3 +264,32 @@ process.stdout.write(JSON.stringify([now !== scroll, now.scrollLeft, now.scrollT
 """,
     )
     assert out == [True, 640, 120]
+
+
+def test_leaving_the_view_takes_the_full_screen_layer_down() -> None:
+    """CodeRabbit on PR 196: the shell's setView (a link, the sidebar, Back)
+    must not leave the layer over the next view."""
+    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
+    start = shell.index("  function setView(view, opts = {}) {")
+    assert "window.ZL_DROP_FULL_SCREEN?.(view);" in shell[start : start + 600]
+    graph = {
+        "lineage": {
+            "stores": [_store("A"), _store("B")],
+            "edges": [_edge(0, 1, "P1", "J1", "S1")],
+        }
+    }
+    out = _run(
+        graph,
+        "A",
+        """
+const layer = () => !!document.getElementById('zl-lin-overlay');
+main.querySelector('#zl-lin-full').handlers.click();
+const seen = [layer()];
+window.ZL_DROP_FULL_SCREEN('lineage');  // drawn again in place: kept
+seen.push(layer());
+window.ZL_DROP_FULL_SCREEN('map');
+seen.push(layer(), window.ZL_LEAVE_FULL_SCREEN());
+process.stdout.write(JSON.stringify(seen));
+""",
+    )
+    assert out == [True, True, False, False]
