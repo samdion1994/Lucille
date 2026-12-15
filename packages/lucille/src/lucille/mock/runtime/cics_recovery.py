@@ -186,6 +186,7 @@ class UnitOfWork:
         store: Any,
         ts_queues: dict[str, list[str]],
         td_queues: dict[str, deque[str]],
+        ts_positions: dict[str, int] | None = None,
     ) -> list[str]:
         """Put every copy back; the names of what was put back."""
         restored: list[str] = []
@@ -195,6 +196,14 @@ class UnitOfWork:
         for name, items in self.ts.items():
             _put_back(ts_queues, name, items)
             restored.append(f"TS queue {name}")
+        if ts_positions is not None:
+            for name, pos in self.ts_pos.items():
+                # The read position goes back with the queue; a queue put back
+                # to before it existed is read from its start, as after DELETEQ TS.
+                if pos is None or name not in ts_queues:
+                    ts_positions.pop(name, None)
+                else:
+                    ts_positions[name] = pos
         for name, queue in self.td.items():
             _put_back(td_queues, name, queue)
             restored.append(f"TD queue {name}")

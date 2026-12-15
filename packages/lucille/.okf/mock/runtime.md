@@ -3,7 +3,7 @@ type: Module
 title: GnuCOBOL Runtime
 description: The native backend (`auto`'s choice since 2026-11-20 wherever GnuCOBOL is found or downloadable) that runs GnuCOBOL on the host from a configured, downloaded or installed copy, and the opt-in lucille-cobc Docker container with its lifecycle, docker exec-based compile/run and sandbox model.
 tags: [runtime, docker, gnucobol, native]
-timestamp: 2026-12-14T23:45:00Z
+timestamp: 2026-12-15T15:30:00Z
 ---
 
 # Overview
@@ -871,10 +871,11 @@ DATE / DAY / TIME / DAY-OF-WEEK` with it. Default `2026/01/15 10:30:00.00`
 Without it a program that DISPLAYs or writes the date failed every recorded
 expectation and every oracle compare.
 
-The emulated CICS session (ASKTIME, FORMATTIME, the EIB) and DB2's
-`CURRENT DATE/TIME/TIMESTAMP` read the same instant through
-`executor.fixed_now(given, hour=...)`: their own `current_date` when given,
-else `COB_CURRENT_DATE`, else `LUCILLE_MOCK_CURRENT_DATE`, else the default.
+The emulated CICS session (ASKTIME, FORMATTIME, the EIB), IMS session
+(`ImsSession.clock = executor.fixed_now`), and DB2's `CURRENT DATE/TIME/TIMESTAMP`
+read the same instant through `executor.fixed_now(given, hour=...)`: their own
+`current_date` when given, else `COB_CURRENT_DATE`, else
+`LUCILLE_MOCK_CURRENT_DATE`, else the default.
 Before 2026-12-05 they answered 2026-01-01, so a CICS program that stamped a
 record with FORMATTIME and showed it next to a `CURRENT-DATE` disagreed with
 itself (found on CardDemo's bill payment).
@@ -1160,28 +1161,44 @@ names the slots it could not remove and exits with findings.
   (`max_link_hops`); a chain past its hop limit with an XCTL still pending
   abends `AICA` instead of stopping quietly. The program is validated before
   the COMMAREA or channel is replaced. ENDBR of a browse that is not open is
-  INVREQ and touches no file; REWRITE on a missing queue is QIDERR; a bad
-  ITEM is ITEMERR and a bad ABSTIME is ERROR, never a Python exception.
+  INVREQ and touches no file; a non-integer `REQID` on browse commands answers
+  `INVREQ` instead of raising `ValueError`; REWRITE on a missing queue is
+  QIDERR; a bad ITEM is ITEMERR and a bad ABSTIME is ERROR, never a Python
+  exception. `CicsSession` accepts `termid=` (default `"T001"`, reflected in
+  `EIBTRMID` and `ASSIGN FACILITY`) and allocates monotonic `EIBTASKN` via
+  `next_task_number()` (preserved across LINK levels). `commit()` and
+  `backout()` invoke `_on_syncpoint` / `_on_rollback` hooks idempotently across
+  `SYNCPOINT`, `ABEND`, `AICA` hop-limit abends, top-level `RETURN`, and
+  program exits without `RETURN` (guarded by `_task_ended` so `CicsChainRunner`
+  never double-fires hooks).
 * **VSAM KSDS & duplicate-key AIX (`runtime/vsam_store.py`)**: `VsamStore`
   provides SQLite-backed KSDS and unique/non-unique AIX storage (`stage_from_file`,
   `unload_to_file`, `open`/`close`/`write`/`read_key`/`start`/`read_next`/
-  `read_previous`/`rewrite`/`delete`) with authentic two-character `FILE STATUS`
+  `read_previous`/`rewrite`/`delete`/`delete_generic`/`end_browse`) with
+  context-manager support (`__enter__`/`__exit__`), shared EBCDIC table
+  (`runtime._ebcdic.EBCDIC_TABLE`), and authentic two-character `FILE STATUS`
   codes including `"02"` (duplicate alternate key) and `"22"` (duplicate primary
   or unique AIX key), exposed to the broker via `VsamBrokerHandler`.
+  Both `vsam_records` and `vsam_aix` persist an indexed `order_key BLOB NOT NULL`
+  column (`idx_vsam_records_order`, `idx_vsam_aix_order`, plus `idx_vsam_aix_pk`
+  for `(file, pk)` AIX deletes; `order_key` is round-tripped by
+  `save_rows`/`restore_rows`) so `read_key`, `start`, `read_next`,
+  `read_previous`, `delete_generic`, and `unload_records` seek via SQLite
+  indexes instead of full-table scans or Python sorts.
   The browse position is logical (`_CursorPos`: key, value, inclusive), not a
   row number, so a record written or deleted during a browse does not shift
   what READ NEXT returns. There is one position per (file, `browse`):
-  `read_key`, `start`, `start_at_end`, `read_next` and `read_previous` take
-  `browse=`, and `CicsSession._run_vsam_for_cics` passes the CICS file, so a
-  base cluster and a path over it (one store file) browse apart, and ENDBR
-  ends only that CICS file's browse (`_browsing` holds CICS files).
+  `read_key`, `start`, `start_at_end`, `read_next`, `read_previous`, and
+  `end_browse` take `browse=`, and `CicsSession._run_vsam_for_cics` passes the
+  CICS file, so a base cluster and a path over it (one store file) browse apart,
+  and ENDBR releases only that CICS file's cursor (`_browsing` holds CICS files).
   `delete(file, key, key_name=)` finds the record by that key (`_pk_by_key`):
   a DELETE through a path deletes the record its alternate key names; by a
   non-unique key the first, with status `02` (CICS DUPKEY) when another of
   that key follows (CodeRabbit on PR 120). With no key, `delete(..., browse=)`
-takes the record last read through that CICS file (`_last_pk` is per (file,
-browse) as well); a delete clears that record from every browse's `_last_pk`,
-so a new record reusing its key is never taken by a keyless DELETE. `stage_records` loads in primary-key order; under a
+  takes the record last read through that CICS file (`_last_pk` is per (file,
+  browse) as well); a delete clears that record from every browse's `_last_pk`,
+  so a new record reusing its key is never taken by a keyless DELETE. `stage_records` loads in primary-key order; under a
   non-unique alternate key, records written later come after the staged ones
   with the same key value.
 
@@ -1301,14 +1318,16 @@ REWRITE / DELETE / WRITEQ / DELETEQ / READQ TD: a recoverable resource is
 copied into `UnitOfWork` the first time the unit changes it (`_change`; a refused change, any RESP but NORMAL or DUPKEY, drops the copy it took, `forget_since`) (a file through
 `VsamStore.save_rows`, records and alternate index rows, so the order under a
 non-unique key comes back; a data set is recoverable when any CICS file over
-it is). `backout()` (SYNCPOINT ROLLBACK, ABEND, and `CicsChainRunner` when a
-turn ends in an abend, a linked one included) puts the copies back
-(`restore_rows`, in one SQLite transaction, so a failure leaves the file as
-it was; a TS queue's read position goes back to what it was when the unit
-first read or changed the queue (`before_ts_read`), and a queue that did not exist is removed, with its read position; the session's browses of a put-back data set end, so ENDBR answers INVREQ); `commit()`
-(SYNCPOINT, RETURN at link depth 0, any other end of a turn) drops them.
-Neither is a problem any more: what is not recoverable keeps its change, as
-under CICS.
+it is). `backout()` (SYNCPOINT ROLLBACK, ABEND, `AICA` hop-limit abends, and
+`CicsChainRunner` when a turn ends in an abend, a linked one included) puts the
+copies back via `UnitOfWork.backout(store, ts_queues, td_queues, ts_positions=)`
+(`restore_rows`, in one SQLite transaction, so a failure leaves the file as it
+was; `UnitOfWork.backout` owns restoring `ts_positions` when passed, removing
+positions for queues restored to before they existed; the session's browses of a
+put-back data set end, so ENDBR answers INVREQ) and invokes `_on_rollback`;
+`commit()` (SYNCPOINT, RETURN at link depth 0, or a turn ending without RETURN)
+drops them and invokes `_on_syncpoint`. Neither is a problem any more: what is
+not recoverable keeps its change, as under CICS.
 
 `CicsSession` gained `send_text` (the screen a SEND TEXT leaves), `clock()`
 (the session's fixed date and time, for the EIB) and the FORMATTIME forms
@@ -1375,7 +1394,10 @@ screen under the mapset it was found in, and CLEAR forgets the screen.
 (split out of `cics_wire.py`, which re-exports `CicsJournal`, `GET_CHUNK`,
 `MAX_OPERAND`, `TASK_KEY`): `handle` reads PUT/PUTN/GET/command requests,
 and the hooks `_start`, `_execute`, `_finish`, `_taken` are what a
-subclass answers. `CicsTask` keeps its own `ended()` and COMMAREA check.
+subclass answers. `_get` clamps negative offsets to `0`; `_put` records a
+journal problem and returns status `"1"` on invalid hexadecimal payloads or
+operand overflow beyond `MAX_OPERAND`; `CicsTask._container` clamps negative
+`INTOLEN` to `0`. `CicsTask` keeps its own `ended()` and COMMAREA check.
 
 `ims_wire.ImsTask(run, program, journal, using=)` answers one compiled IMS
 program scheduled by `ImsSession`. The splicer (`splicer/dli_wire.py`)
@@ -1386,7 +1408,10 @@ PROCEDURE DIVISION USING) names (`engine.screen_chain.ims_entry_using`):
 the first is the I/O PCB, the rest follow the PSB's PCBs in order (TP PCB
 -> `AltPcb`, DB PCB -> `dli_store.DliPcb`); a PCB argument is found by its
 data name. Answer 99 (`ENDED`) stops the program (abend, ROLL). `CEE3ABD`
-/ `ILBOABN0` abend the run with `U<code>`. LINKAGE items fold into
+/ `ILBOABN0` decode numeric wire arguments, ASCII DISPLAY numeric bytes (e.g.
+`b"0100"` -> `U0100`), or binary COMP integers (distinguishing NUL-prefixed
+binary values such as `b"\x00\x00\x000"` = `U0048`) and abend the run with
+`U<code>`. LINKAGE items fold into
 WORKING-STORAGE, so a PCB mask has storage and the session writes the
 mask back into it: DB PCB dbd/level/status/procopt/segname/keyfb length/
 nsenseg/keyfb; I/O PCB LTERM, status, packed date `0CYYDDDF` and time,
@@ -1401,9 +1426,12 @@ input message from the screen's MID (`_formatted_input`: MFLD literal, PFK
 literal, `(dfld,'default')`, system literals, JUST=R fill; a field counts
 when typed, `ATTR=MOD`, or its dynamic attribute bytes set MDT 0x01; 0x0C
 is dark), then schedules (`_schedule`, at most `MAX_SCHEDULES` = 50) the
-program of each queued message. `ImsRun` is one scheduling: `next_message`
-is a sync point (commit DB snapshots and outputs, pending (PURGed) messages
-before the ones still building), `backout` restores. An abend backs out,
+program of each queued message. `ImsRun` is one scheduling: database snapshots are lazy copy-on-write
+(`snapshot_before_write` triggered on the first `ISRT`/`REPL`/`DLET` per
+database per unit of work), `next_message` is a sync point (commit outputs,
+pending (PURGed) messages before the ones still building, and clear
+`snapshots`), and `backout` restores snapshotted databases and clears
+`snapshots`. An abend backs out,
 takes the message if never read (else the loop re-runs it), ends the
 conversation and shows `DFS555I` in the format's SYSMSG field; S806 not
 loaded, U4038 runtime error, U0778 ROLL. The SPA is LL(2), 4 reserved, the
@@ -1415,10 +1443,13 @@ output of the turn (before any abend message); PA1 shows the next one.
 `dli_store.DliDatabase.from_dbd` keeps segment types (parent, length,
 fields with offset/length/type, sequence field); `load_segments` reads
 `<segname 8><data>` lines in preorder. `DliPcb.call` answers GU/GN/GNP/GH*,
-ISRT (by SSA path or position; II, AM, AJ), REPL/DLET (need a hold: DJ, DA)
-with `parse_ssa` (8-char name, `*codes`, `(field op value)` with `*`/`&`/`#`
-AND and `+`/`|` OR). Command codes F and L are honoured; D and others give an
-AJ with a "not emulated" problem. P/Z/F/H fields compare numerically.
+ISRT (by SSA path or position; II, AM, AJ), REPL/DLET (need a hold: DJ; REPL
+checks key immutability: DA) with `parse_ssa` (8-char name, `*codes`,
+`(field op value)` with `*`/`&`/`#` AND and `+`/`|` OR). Command codes `*F`
+(rewinds `GN`/`GNP`/`GHN`/`GHNP` to the first occurrence of the segment type
+under its current parent, preserving `GU` `*F` and leaf-segment parentage) and
+`*L` are honoured; `*D` and others give an `AJ` with `DliCall.emulation_gap=True`.
+P/Z/F/H fields compare numerically.
 
 Review round 1 (2026-12-07): command codes are checked in `call` before
 any dispatch (`_refused_codes`: get calls take F and L, ISRT/REPL/DLET none),
@@ -1438,8 +1469,10 @@ positioned on or holding the removed segment (or a dependent) loses its
 position and hold as after its own DLET, so its next REPL/DLET is DJ. Native zoned
 negatives are `p`..`y`. `ImsTask` resets every DB PCB at an I/O GU (sync
 point) and after ROLB; PURG/CHNG on an alternate PCB clear its SPA marker.
-A run with a journal problem (`ImsTask.ended` sets `ImsRun.failed`)
-commits nothing: its later sync points and its end back out. A DB PCB with
+All `DliCall.problem` diagnostics are recorded in `journal.problems`;
+`DliCall.emulation_gap` distinguishes unemulated calls/command codes from
+handled runtime status diagnostics (`AM`/`AC`/`AJ`/`AK`), so `ImsTask.ended`
+only sets `ImsRun.failed` (rolling back the run) on emulation gaps. A DB PCB with
 no SENSEG is a problem and an AD placeholder (never every segment). An
 abend ends the terminal's conversation only when the run took a message
 typed at the terminal (`ImsMessage.from_terminal`), not one queued through
@@ -1496,8 +1529,9 @@ A non-finite value (`1e999`) fits no numeric host variable (-304). DIGITS of
 `:host` takes the host variable's picture, of `TABLE.COL` that column's,
 of a bare column name only when every table declares it alike. A duration
 after a spaced function call (`DATE ('2026-01-01') + 1 DAY`) takes the call.
-DELETE GENERIC finds its records with a cursor of its own (the program's
-browse keeps its place) and returns a failed DELETE's status (NOTOPEN). A
+DELETE GENERIC deletes matching records via `VsamStore.delete_generic` in one
+indexed query/transaction without leaking scan cursors (the program's browse
+keeps its place) and returns a failed DELETE's status (NOTOPEN). A
 RIDFLD is compared blank-padded: a NUL byte is part of the key.
 
 Host-variable shapes are looked up qualified first (`db2_sqlite._host_shape`: `A.V`, then `V`), and the splice sends a qualified one under its qualified name.
