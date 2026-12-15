@@ -3533,18 +3533,25 @@ html.zl-side-collapsed .zl-map-arrow {
         NEUTRAL: '#e2e8f0',
       };
 
+      // An IMS MFS input field shows its DFLD name, as an output field does,
+      // so the preview tells which field is which (issue 185); a BMS input
+      // field stays blank, as the terminal shows it.
+      function fieldName(f) {
+        const name = f.n || 'OUT';
+        const len = Math.max(1, f.l || name.length);
+        return name.length <= len ? name : name.slice(0, len);
+      }
+
       function fieldText(f) {
         if (f.i !== undefined && f.i !== null) return String(f.i);
+        // a named input field shows its name, BMS and MFS alike (issue 185)
+        if (f.k === 'input' && f.n) return fieldName(f);
         if (f.k === 'input') {
           const isDrk = (f.a || []).includes('DRK');
           const len = Math.max(1, f.l || 1);
           return isDrk ? '*'.repeat(Math.min(len, 8)) : '';
         }
-        if (f.k === 'output') {
-          const name = f.n || 'OUT';
-          const len = Math.max(1, f.l || name.length);
-          return name.length <= len ? name : name.slice(0, len);
-        }
+        if (f.k === 'output') return fieldName(f);
         return '';
       }
 

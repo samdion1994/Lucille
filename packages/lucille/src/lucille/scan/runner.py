@@ -81,6 +81,7 @@ from lucille.scan.progress import (
     ProgressFn,
 )
 from lucille.scan.resolve import resolve
+from lucille.scan.timing import UNTIMED, log_slowest, timed
 
 logger = logging.getLogger(__name__)
 
@@ -550,6 +551,13 @@ def _extract_other(
 def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     """Read and extract one file. Any failure is recorded on the file, never
     raised: the scan goes on."""
+    started = time.perf_counter()
+    record = _scan_file(source, inputs)
+    record.seconds = time.perf_counter() - started
+    return record
+
+
+def _scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     stem = _stem(source)
     record = ScannedFile(
         source.rel, source.language, source.kind, stem, "", 0.0, names=(stem,)
@@ -669,6 +677,7 @@ def _failed(source: Source, reason: str) -> ScannedFile:
     )
     record.parse_status = FAILED
     record.error = reason[:1000]
+    record.seconds = UNTIMED
     return record
 
 
@@ -1376,6 +1385,19 @@ def scan_repository(
         )
 
 
+def _resolve_all(files: list[ScannedFile], ctx: _Context, root: Path) -> None:
+    """Resolve the names the extracted *files* use, against each other."""
+    _own_transactions(files)
+    resolve(files, _configured_copybook_dirs(root), fold_case=_folds_case(root, files))
+    _drop_others_transactions(files)
+    _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
+    _mark_external_procs(files, ctx.inputs.procs)
+    _mark_abend_calls(files, root)
+    asm.link_copy_blocks(files)
+    _drop_proc_defaults(files)
+    datasets.resolve_datasets(files)
+
+
 def _scan_repository(
     repo: str | Path,
     db: Path | str,
@@ -1398,39 +1420,47 @@ def _scan_repository(
     started = time.monotonic()
     started_at = _now()
     report(DISCOVER, 0, 1)
-    sources = discover(
-        root,
-        sniff_extensionless=sniff_extensionless,
-        program_suffixes=configured_extensions(root),
-    )
+    with timed(logger, "finding files"):
+        sources = discover(
+            root,
+            sniff_extensionless=sniff_extensionless,
+            program_suffixes=configured_extensions(root),
+        )
+    logger.info("found %d files under %s", len(sources), root)
     limits = _Inputs()
     _load_limits(root, limits)  # before any file is read
-    ctx = _prepare(sources, report, limits.max_file_bytes)
-    _add_configured_procs(ctx, root)
-    wrappers_error = _load_wrappers(root, ctx)
-    previous, history, reason = (
-        store.load_previous(db) if incremental else ({}, [], None)
-    )
+    with timed(logger, "reading files (copybooks, PROCs, JCL kinds)"):
+        ctx = _prepare(sources, report, limits.max_file_bytes)
+        _add_configured_procs(ctx, root)
+        wrappers_error = _load_wrappers(root, ctx)
+    with timed(logger, "loading the previous scan"):
+        previous, history, reason = (
+            store.load_previous(db) if incremental else ({}, [], None)
+        )
     mode = INCREMENTAL if incremental and reason is None else FULL
+    if reason is not None:
+        logger.info("incremental scan falls back to a rebuild: %s", reason)
     if mode == INCREMENTAL and ctx.copybooks is not None:
         ctx.copybooks.members_by_sha = store.load_copy_members(db, _members_tag())
-    files, stats = _scan_all(
-        sources,
-        ctx,
-        previous if mode == INCREMENTAL else {},
-        default_jobs() if jobs is None else jobs,
-        report,
+    workers = default_jobs() if jobs is None else jobs
+    with timed(logger, f"extracting ({mode}, up to {workers} workers)"):
+        files, stats = _scan_all(
+            sources,
+            ctx,
+            previous if mode == INCREMENTAL else {},
+            workers,
+            report,
+        )
+    logger.info(
+        "extracted %d, reused %d, deleted %d",
+        stats["extracted"],
+        stats["reused"],
+        stats["deleted"],
     )
+    log_slowest(files)
     report(RESOLVE, 0, 1)
-    _own_transactions(files)
-    resolve(files, _configured_copybook_dirs(root), fold_case=_folds_case(root, files))
-    _drop_others_transactions(files)
-    _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
-    _mark_external_procs(files, ctx.inputs.procs)
-    _mark_abend_calls(files, root)
-    asm.link_copy_blocks(files)
-    _drop_proc_defaults(files)
-    datasets.resolve_datasets(files)
+    with timed(logger, "resolving names"):
+        _resolve_all(files, ctx, root)
     detail = _scan_detail(stats, incremental, reason, root)
     if ctx.inputs.wrappers:
         detail["wrappers"] = sorted(ctx.inputs.wrappers)
@@ -1441,14 +1471,15 @@ def _scan_repository(
         detail["config_error"] = config_error
     run = store.ScanRun(str(root), mode, started_at, _now(), __version__, detail)
     report(WRITE, 0, 1)
-    flows = store.write_database(
-        db,
-        run,
-        files,
-        history,
-        copy_members=ctx.copybooks.used_members() if ctx.copybooks else None,
-        members_tag=_members_tag(),
-    )
+    with timed(logger, "writing the database"):
+        flows = store.write_database(
+            db,
+            run,
+            files,
+            history,
+            copy_members=ctx.copybooks.used_members() if ctx.copybooks else None,
+            members_tag=_members_tag(),
+        )
     report(WRITE, 1, 1)
     display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db
     summary = ScanSummary(
@@ -1462,7 +1493,8 @@ def _scan_repository(
     summary.relations_error = flows.get("relations_error")
     if store_results:
         report(RESULTS, 0, 1)
-        summary.results = results.fill(root, db, run_id=detail[relations.RUN_ID])
+        with timed(logger, "storing each program's analysis results"):
+            summary.results = results.fill(root, db, run_id=detail[relations.RUN_ID])
         if "data_relations" in summary.results:
             # derived again with the new field flows, in their transaction
             summary.data_relations = summary.results.pop("data_relations")

@@ -1,7 +1,7 @@
 ---
 type: Module
 title: Repository scan (connections database)
-description: lucille.scan -- `lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only] [--no-progress]` discovers COBOL, copybooks, JCL, PL/I, HLASM, REXX and definition members (CSD, BMS, DDL, DBD, PSB) in a repository, extensionless members by content, extracts the connections between them (calls, includes, executes, datasets, SQL tables and statements, files, CICS files, IMS databases and segments, MQ), resolves target names against the scanned files, joins COBOL files to JCL datasets, and writes one SQLite database, rebuilt or updated incrementally.
+description: lucille.scan -- `lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only] [--no-progress] [-v|-vv|--debug] [--log-file FILE]` discovers COBOL, copybooks, JCL, PL/I, HLASM, REXX and definition members (CSD, BMS, DDL, DBD, PSB) in a repository, extensionless members by content, extracts the connections between them (calls, includes, executes, datasets, SQL tables and statements, files, CICS files, IMS databases and segments, MQ), resolves target names against the scanned files, joins COBOL files to JCL datasets, and writes one SQLite database, rebuilt or updated incrementally.
 tags: [scan, connections, sqlite, calls, includes, executes, datasets, sql, files, ims, rexx, incremental, resolution, landparty]
 timestamp: 2026-11-24T22:00:00Z
 ---
@@ -21,7 +21,40 @@ lu scan <repo> [--db FILE] --incremental # re-extract only what changed
 lu scan <repo> --jobs N                  # N extraction processes (default: CPUs, max 16)
 lu scan <repo> --suffix-only             # skip extensionless members
 lu scan <repo> --no-progress             # no percent-complete line on stderr
+lu scan <repo> -v                        # log each phase's seconds + the slowest files
+lu scan <repo> -vv | --debug             # also every file's time and every debug message
+lu scan <repo> -v --log-file scan.log    # the log to a file (warnings still on stderr)
 ```
+
+`-v` logs where a scan's time goes (issue 191, `timing.py`): each phase
+(finding files, reading, loading the previous scan, extracting, resolving,
+writing the database and each step of the write, storing results and each
+results command) with its seconds, the extracted/reused/deleted counts and
+the ten slowest files to extract with their share of the summed work.
+`-vv`/`--debug` adds every file's time and every `lucille` logger's DEBUG
+records (the parsers' too; a worker's own records reach stderr only where
+it is forked, so add `--jobs 1` on Windows and macOS). Each line is
+`lu scan: <seconds since start> <LEVEL> <logger>: <message>`; a line on a
+terminal first clears the progress line. With no flag nothing is set up.
+A file whose worker died or ran out of time is named `not timed` with why
+(`ScannedFile.seconds` = `timing.UNTIMED`). `--log-file` never writes into
+an existing file: `cli._open_log` makes a new, empty, owner-only (0600) file
+beside the name and renames it over the name (`os.replace`), then opens it
+again and checks it is that file. Only the name changes, so the target of a
+link, another name of a hard-linked file, or a log a second scan still
+writes keeps every byte. It refuses (exit 2) the scan database or its
+`-journal`/`-wal`/`-shm`/`.lock` side files (also through a link, also of a
+linked database's real name), any SQLite file by its header, a directory, any
+`<db>.*` name, typed or linked to (the next scan sweeps its temporary files),
+any name not ending in `.log`, typed or linked to (a new `lucille.toml` or
+`MAIN.cbl` would be read by the next scan), any `lucille.toml` or
+`pyproject.toml` name at or above the repository that is or leads to the log
+(also a link that does not lead anywhere yet), a `.log` file in the
+repository when `[cobol.project] extensions` names `.log`, and a log name a
+symbolic link in the repository leads to, existing or not (that link would
+read the new log as a source). A looping link matches nothing. On Windows a
+log another program holds open cannot be replaced (exit 2). When the scan ends the logger levels are put back first; a log file that cannot be written or flushed is one warning on stderr naming no record (`timing._FileHandler`; a broken or closed stderr then is ignored), not a failed scan. While the log is set up the `lucille` logger does not propagate, so a host program's own handlers above it never receive the member names `-v`/`--debug` turn on, and a handler a host already put on `lucille` or `lucille.scan` (as `lucille.mcp` does) is gated to the levels those loggers had before (`timing._HostGate`). A control character in a logged name is written
+escaped (one record, one line).
 
 While it runs, the command shows how far it has got on stderr
 (`lu scan:  45% extracting (340/745 files)`), so a long scan does not
@@ -73,7 +106,8 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 | `runner.py` | `scan_repository(repo, db, incremental=False, jobs=None, sniff_extensionless=True)`: discover, hash every file (only JCL text stays in memory; `_Inputs` is what workers receive, `_Context` adds the incremental state), extract or reuse each file (an exception marks the file `error`, the scan goes on), resolve, the dataset pass, store. |
 | `context.py` | The incremental-scan `context` of a file: the fingerprint of every file its extraction could read (below). |
 | `progress.py` | The percent-complete line: `scan_repository(progress=...)` calls back with `(phase, done, total)` (`discover`, `read`, `extract` once per file as each finishes, with reused files counted done at once, `resolve`, `write`); `ProgressLine` turns that into one overall percentage on stderr (phases weighted, extraction 84 % of it), rewritten in place on a terminal (at most every 0.1 s) and one line per ten percent elsewhere. |
-| `cli.py` | The command line, the progress line (`--no-progress` turns it off) and the summary. |
+| `cli.py` | The command line, the progress line (`--no-progress` turns it off), the `-v`/`--debug`/`--log-file` log and the summary. |
+| `timing.py` | `lu scan -v`: `timed(logger, label)` logs a block's seconds (INFO; its start at DEBUG; a failure as `failed after`), `log_slowest(files)` the extraction times that come back on `ScannedFile.seconds` (measured in `scan_file`, in the worker; not stored; 0 when reused), `configure(level, ...)` the stderr or file handler on the `lucille` logger (at INFO only `lucille.scan` passes, the rest at WARNING) and `level_for(verbose, debug)`. `ProgressLine.clear()` takes the in-place line away before a log line. `results._Fill` logs each results command as "done within" its seconds (they run side by side and are waited for in turn), keyed by the process object. |
 | `traits.py` | How a COBOL program is started, recorded on its file (`files.traits_json`, kept in `extract_json`): `cics` (its EXEC CICS commands, the quoted 1-4 character `RETURN` / `START TRANSID` literals, `pseudo_conversational`), `ims` (an unqualified `GU` / `GN` and an unqualified `ISRT` / `PURG` on the first USING operand of an entry, the I/O PCB: it converses with IMS/TM; DL/I batch, whose first PCB is a database PCB, never sends an unqualified ISRT), `mq` (`MQGET`, `MQCB` + `MQCTL` or `MQSUB`: it consumes a queue). From the opening paragraph (`opening`: `PROCEDURE DIVISION` to the second paragraph, comments left out): `cics.startup` (CICS start-up code: an IF/WHEN/EVALUATE testing EIBCALEN or DFHCOMMAREA, `receive`, `return_transid`; a HANDLE ABEND or MOVE DFHCOMMAREA is none; DECLARATIVES skipped; free format read) and `entries` (its `ENTRY 'name'` statements). Only the traits a program has; a trait that raises costs only the traits. |
 | `entry_points.py` | `load_graph(con)` reads a database into a `ScanGraph` (files with traits, connections by source; a database without `traits_json` reads without traits); `find_entry_points(graph)` lists the `EntryPoint`s (below). |
 | `call_tree.py` | `build_tree(graph, entry, depth=50)` -> `CallTree` (`root` `Node`s, `summary()`, `to_dict()`): the walk below. A unit's own names and statements (`subroutine`, cursor and SQL statement rows, `file_io_manifest`) and its screens and next transactions (`sends_map`, `receives_map`, `starts_transaction`) are left out of a tree (`_SKIPPED`). |

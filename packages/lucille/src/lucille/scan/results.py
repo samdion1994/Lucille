@@ -57,6 +57,7 @@ from lucille.core.db import (
 from lucille.core.selfexec import module_command
 from lucille.scan import db as scan_db
 from lucille.scan import relations
+from lucille.scan.timing import timed
 
 log = logging.getLogger(__name__)
 
@@ -856,6 +857,8 @@ class _Fill:
         self.env = env
         self.error: str | None = None
         self.deadline = time.monotonic() + FILL_TIMEOUT
+        #: when each command started, by its process object (``lu scan -v``)
+        self.started: dict[int, float] = {}
         #: every command started and not yet waited for
         self.running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
 
@@ -892,6 +895,8 @@ class _Fill:
             start_new_session=sys.platform != "win32",
         )
         self.running.append((command, process, err_file))
+        self.started[id(process)] = time.monotonic()
+        log.debug("results: started %s", " ".join(command[4:7]))
         return process
 
     def wait(
@@ -909,6 +914,14 @@ class _Fill:
             self.error = f"{_label(command)}: still running after {FILL_TIMEOUT:.0f} s"
             return
         stderr_text = _read_stderr(err_file)
+        # the commands run side by side and are waited for in turn: a time
+        # is when it was seen done, at most that long
+        log.info(
+            "  results: %s: done within %.2fs (exit %s)",
+            " ".join(command[4:7]),
+            time.monotonic() - self.started.get(id(process), time.monotonic()),
+            rc,
+        )
         if not _is_expected_fill_exit(command, rc, stderr_text):
             first_line = (
                 stderr_text.strip().splitlines()[0] if stderr_text.strip() else ""
@@ -1046,7 +1059,8 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
         raise
     error = run.error
     try:
-        counts: dict[str, Any] = dict(write_tables(db, root, run_id=run_id))
+        with timed(log, "  results: writing the tables"):
+            counts: dict[str, Any] = dict(write_tables(db, root, run_id=run_id))
     except (sqlite3.Error, DatabaseError, ValueError) as exc:
         counts = {}
         error = error or f"results not stored: {exc}"

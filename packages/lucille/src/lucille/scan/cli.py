@@ -1,26 +1,36 @@
 """``lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only]
-[--no-progress]``: the scanner's command line."""
+[--no-progress] [-v|-vv|--debug] [--log-file FILE]``: the scanner's command
+line."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import logging
+import os
 import sqlite3
+import stat
 import sys
+import tempfile
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
 
 from lucille.core import workdir
 from lucille.core.db import (
     DB_URL_ENV,
     DatabaseError,
+    is_postgres_url,
     redact_db_url,
     resolve_db,
 )
+from lucille.scan import timing
 from lucille.scan.entry_points import KINDS as ENTRY_KINDS
 from lucille.scan.model import RESOLUTIONS, ScanSummary
 from lucille.scan.nearest import TIE
 from lucille.scan.progress import ProgressLine
-from lucille.scan.runner import scan_repository
+from lucille.scan.runner import configured_extensions, scan_repository
 
 #: The default database, relative to the current directory: its ``.lucille/``.
 DEFAULT_DB = workdir.DEFAULT_DB
@@ -104,7 +114,38 @@ def _parser(prog: str) -> argparse.ArgumentParser:
             "16; 1 extracts in the scanning process)"
         ),
     )
+    _add_logging(parser)
     return parser
+
+
+def _add_logging(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="count",
+        default=0,
+        help=(
+            "log on stderr where the time goes: each phase and database step "
+            "with its seconds, and the slowest files to extract; -vv logs "
+            "every file's time and every debug message too (as --debug); "
+            "add --jobs 1 to see the parsers' own messages on every system"
+        ),
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="log everything, as -vv",
+    )
+    parser.add_argument(
+        "--log-file",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help=(
+            "write the -v/--debug log to FILE instead of stderr (warnings "
+            "still go to stderr); alone, it logs as -v. FILE must end in .log"
+        ),
+    )
 
 
 def _positive(value: str) -> int:
@@ -201,6 +242,193 @@ def format_summary(summary: ScanSummary) -> str:
     return "\n".join(lines)
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether *a* and *b* are one file: the same path once resolved, or
+    one file reached through a link (symbolic or hard)."""
+    try:
+        if a.resolve() == b.resolve():
+            return True
+        return a.exists() and b.exists() and os.path.samefile(a, b)
+    except (OSError, RuntimeError):
+        # RuntimeError: a looping link on Python 3.11, which leads to no file
+        return False
+
+
+def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
+    """Why *log_file* must not be written (opening it empties it before the
+    scan starts); None when it may be. It must not be the database or one
+    of its side files (by name or through a link), its name (as typed and
+    where it leads) must end in ``.log``, it must not be a config name the
+    scan reads, and an existing file must be one no symbolic link under
+    *repo* leads to (the new log takes its name, :func:`_open_log`, so such
+    a link would read the log as a source)."""
+    if any(_same_file(log_file, other) for other in _db_files(db)):
+        return "it is the scan database"
+    name_problem = _log_name_problem(log_file, db) or _read_by_scan(log_file, repo)
+    if name_problem:
+        return name_problem
+    if not log_file.exists():
+        # a dangling link in the repository would read the new log as a source
+        if _linked_from(repo, log_file):
+            return "a symbolic link in the repository leads to it"
+        return None
+    try:
+        target = log_file.resolve(strict=True)
+    except OSError as exc:
+        return f"cannot be checked ({exc})"
+    if not target.is_file():
+        return "it is not a file"
+    if _linked_from(repo, target):
+        return "a symbolic link in the repository leads to it"
+    return None
+
+
+def _log_name_problem(log_file: Path, db: str) -> str | None:
+    """Why the name of *log_file* (as typed and where it leads) is refused:
+    one of the scan's own ``<db>.`` names, or not a ``.log`` name."""
+    if not is_postgres_url(db):
+        # the database as named and as the scan opens it (through a link)
+        for base in {Path(db), Path(db).resolve()}:
+            # a scan's temporary files (``<db>.<random>.tmp`` and its
+            # journals), which the next scan removes as left by a killed one
+            # (``lock.py``): any ``<db>.`` name, as typed or where it leads
+            for name in {log_file.name, log_file.resolve().name}:
+                if name.startswith(base.name + "."):
+                    return "its name is kept for the scan's own files"
+    # a log under any other name could be read back as a source member or
+    # as ``lucille.toml`` / ``pyproject.toml`` by the next scan
+    for name in {log_file.name, log_file.resolve().name}:
+        if not name.lower().endswith(".log"):
+            return "its name must end in .log"
+    return None
+
+
+def _read_by_scan(log_file: Path, repo: Path) -> str | None:
+    """Why the scan of *repo* would read *log_file*: it is the config the
+    scan loads (also through a link), or a ``.log`` source member because
+    ``[cobol.project] extensions`` names ``.log``; None when it would not."""
+    if any(_same_file(log_file, c) for c in _config_names(repo)):
+        return "it is (or a config name leads to it) the project config"
+    dotted = {
+        (ext if ext.startswith(".") else f".{ext}").lower()
+        for ext in configured_extensions(repo)
+    }
+    if ".log" in dotted and log_file.resolve().is_relative_to(repo.resolve()):
+        return "[cobol.project] extensions makes a .log file in the repository a source"
+    return None
+
+
+def _config_names(repo: Path) -> list[Path]:
+    """Every ``lucille.toml`` and ``pyproject.toml`` name the scan of *repo*
+    may read its config from (at or above it), whether or not it exists or
+    its link leads anywhere yet: a new log must not bring one to life."""
+    names = []
+    for folder in (repo.resolve(), *repo.resolve().parents):
+        names += [folder / "lucille.toml", folder / "pyproject.toml"]
+    return names
+
+
+def _linked_from(repo: Path, target: Path) -> bool:
+    """Whether a symbolic link under *repo* leads to *target* (an existing
+    file): the scan would read the file through that link as a source."""
+    for folder, dirs, names in os.walk(repo):
+        for name in (*dirs, *names):
+            path = Path(folder, name)
+            if path.is_symlink() and _same_file(path, target):
+                return True
+    return False
+
+
+def _db_files(db: str) -> list[Path]:
+    """The SQLite database *db* and its side files, as named and as the scan
+    opens them (through a link); none for PostgreSQL."""
+    if is_postgres_url(db):
+        return []
+    return [
+        base.with_name(base.name + side)
+        for base in {Path(db), Path(db).resolve()}
+        for side in ("", "-journal", "-wal", "-shm", ".lock")
+    ]
+
+
+def _open_log(log_file: Path, db: str) -> TextIO:
+    """Open a new, empty log and put it in place of *log_file*: an empty
+    file made beside it (``mkstemp``, readable by its owner only) is
+    renamed over the name (``os.replace``), then opened again and checked
+    to be that same file. Only the directory entry *log_file* changes: no
+    existing file is ever emptied or written, so neither the target of a
+    link nor another name of a hard-linked file, nor a log a second scan is
+    writing, loses a byte. Refused before the rename: a directory, the scan
+    database or a side file of it, and any SQLite database (by its header),
+    as the name stands or where it leads. Raises ``OSError``."""
+    _check_replaceable(log_file, db)
+    fd, tmp = tempfile.mkstemp(
+        prefix=f".{log_file.name}.", suffix=".tmp", dir=log_file.parent or "."
+    )
+    try:
+        made = os.fstat(fd)
+        os.close(fd)
+        _check_replaceable(log_file, db)
+        os.replace(tmp, log_file)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(log_file, flags)
+    try:
+        st = os.fstat(fd)
+        if (st.st_dev, st.st_ino) != (made.st_dev, made.st_ino):
+            raise OSError("the log was replaced while it was being set up")
+        return os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _check_replaceable(log_file: Path, db: str) -> None:
+    """Raise ``OSError`` when the name *log_file* must not be replaced: it
+    is a directory, or it is (or leads to) the scan database, one of its
+    side files, or any SQLite database."""
+    try:
+        st = log_file.stat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        raise OSError("it is a directory")
+    for other in _db_files(db):
+        try:
+            o = other.stat()
+        except OSError:
+            continue
+        if (o.st_dev, o.st_ino) == (st.st_dev, st.st_ino):
+            raise OSError("it is the scan database")
+    if stat.S_ISREG(st.st_mode):
+        with open(log_file, "rb") as existing:
+            if existing.read(16) == b"SQLite format 3\x00":
+                # another scan's database, whatever its name
+                raise OSError("it is a SQLite database")
+
+
+def _start_logging(
+    args: argparse.Namespace, prog: str, line: ProgressLine | None, db: str
+) -> Callable[[], None]:
+    """Set up the ``-v``/``--debug`` log (``lucille.scan.timing``); returns
+    what takes it away. Nothing is set up without those flags."""
+    level = timing.level_for(args.verbose, args.debug)
+    if level is None and args.log_file is not None:
+        level = logging.INFO
+    if level is None:
+        return lambda: None
+    stream = _open_log(args.log_file, db) if args.log_file is not None else None
+    return timing.configure(
+        level,
+        prog=prog,
+        log_file=stream,
+        clear=line.clear if line is not None else lambda: None,
+    )
+
+
 def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     """Run ``lu scan``; 0 when the database was written, 1 when it was
     written but ``lucille.toml`` could not be read (its settings ignored,
@@ -220,6 +448,20 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
         return 2
     db_arg = str(resolve_db(args.db, repo, default_dir="."))
     line = None if args.no_progress else ProgressLine(prog=prog)
+    if args.log_file is not None:
+        problem = _log_file_problem(args.log_file, db_arg, repo)
+        if problem:
+            print(
+                f"{prog}: error: --log-file {args.log_file}: {problem}; "
+                "name another file",
+                file=sys.stderr,
+            )
+            return 2
+    try:
+        unlog = _start_logging(args, prog, line, db_arg)
+    except OSError as exc:
+        print(f"{prog}: error: cannot write {args.log_file}: {exc}", file=sys.stderr)
+        return 2
     try:
         summary = scan_repository(
             repo,
@@ -239,6 +481,7 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     finally:
         if line is not None:
             line.close()
+        unlog()
     print(format_summary(summary))
     if summary.detail.get("config_error"):
         print(
