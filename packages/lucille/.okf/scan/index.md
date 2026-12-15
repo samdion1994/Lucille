@@ -53,7 +53,7 @@ any name not ending in `.log`, typed or linked to (a new `lucille.toml` or
 repository when `[cobol.project] extensions` names `.log`, and a log name a
 symbolic link in the repository leads to, existing or not (that link would
 read the new log as a source). A looping link matches nothing. On Windows a
-log another program holds open cannot be replaced (exit 2). When the scan ends the logger levels are put back first; a log file that cannot be written or flushed is one warning on stderr naming no record (`timing._FileHandler`), not a failed scan. A control character in a logged name is written
+log another program holds open cannot be replaced (exit 2). When the scan ends the logger levels are put back first; a log file that cannot be written or flushed is one warning on stderr naming no record (`timing._FileHandler`; a broken stderr then is ignored), not a failed scan. While the log is set up the `lucille` logger does not propagate, so a host program's own handlers never receive the member names `-v`/`--debug` turn on. A control character in a logged name is written
 escaped (one record, one line).
 
 While it runs, the command shows how far it has got on stderr

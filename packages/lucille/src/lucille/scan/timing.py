@@ -124,6 +124,15 @@ class _OneLineFormatter(logging.Formatter):
         )
 
 
+def _warn(prog: str, exc: BaseException | None) -> None:
+    """Say on stderr that the log file is short; a broken stderr too is
+    ignored, so a log problem never changes the scan's outcome."""
+    try:
+        print(f"{prog}: warning: log file not fully written: {exc}", file=sys.stderr)
+    except OSError:
+        pass  # stderr is gone as well: nowhere left to say it
+
+
 class _FileHandler(logging.StreamHandler):  # type: ignore[type-arg]
     """The ``--log-file`` sink. A record it cannot write is dropped with one
     short warning on stderr, naming no record: logging's default error
@@ -137,11 +146,7 @@ class _FileHandler(logging.StreamHandler):  # type: ignore[type-arg]
     def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
         if not self.failed:
             self.failed = True
-            exc = sys.exc_info()[1]
-            print(
-                f"{self.prog}: warning: log file not fully written: {exc}",
-                file=sys.stderr,
-            )
+            _warn(self.prog, sys.exc_info()[1])
 
 
 class _ClearingHandler(logging.StreamHandler):  # type: ignore[type-arg]
@@ -197,9 +202,12 @@ def configure(
     if log_file is not None:
         handlers[1].setLevel(level)
     root = logging.getLogger("lucille")
-    before = (root.level, logger.level)
+    before = (root.level, logger.level, root.propagate)
     for handler in handlers:
         root.addHandler(handler)
+    # the records go to these handlers only: a host's own handlers above
+    # ``lucille`` must not receive the member names -v/--debug turn on
+    root.propagate = False
     # -v is the scan's own steps; the parsers' INFO lines (one per file)
     # would bury them, so only --debug lets the rest of lucille through
     root.setLevel(level if level <= logging.DEBUG else logging.WARNING)
@@ -210,6 +218,7 @@ def configure(
         # package loggers at the scan's levels
         root.setLevel(before[0])
         logger.setLevel(before[1])
+        root.propagate = before[2]
         for handler in handlers:
             root.removeHandler(handler)
             handler.close()
@@ -218,9 +227,6 @@ def configure(
                 log_file.close()
             except OSError as exc:
                 # the scan's result stands; only its log is short
-                print(
-                    f"{prog}: warning: log file not fully written: {exc}",
-                    file=sys.stderr,
-                )
+                _warn(prog, exc)
 
     return remove

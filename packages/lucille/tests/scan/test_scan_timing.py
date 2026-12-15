@@ -554,3 +554,39 @@ def test_a_log_write_failure_names_no_record(
     err = capsys.readouterr().err
     assert err.count("not fully written: disk full") == 1
     assert "SECRET" not in err and "OTHER" not in err
+
+
+def test_the_scan_log_does_not_reach_a_host_handler() -> None:
+    from lucille.scan import timing
+
+    seen: list[str] = []
+
+    class Host(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record.getMessage())
+
+    host = Host()
+    logging.getLogger().addHandler(host)
+    lucille = logging.getLogger("lucille")
+    propagate = lucille.propagate
+    try:
+        remove = timing.configure(logging.INFO, prog="lu scan", log_file=io.StringIO())
+        logging.getLogger("lucille.scan.test").info("member SECRET.cbl")
+        remove()
+    finally:
+        logging.getLogger().removeHandler(host)
+    assert seen == []
+    assert lucille.propagate == propagate
+
+
+def test_a_broken_stderr_does_not_stop_the_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.scan import timing
+
+    class Broken(io.StringIO):
+        def write(self, text: str) -> int:
+            raise OSError("stderr gone")
+
+    monkeypatch.setattr(sys, "stderr", Broken())
+    timing._warn("lu scan", OSError("disk full"))
