@@ -198,6 +198,22 @@ class TestRunCommand:
         with pytest.raises(ToolError, match="outside the workspace root"):
             _tools(root).run_command(["cobol", "parse", "inside.cbl"])
 
+    def test_a_new_file_under_a_folder_linked_out_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        # the log does not exist yet; its folder leads outside the root, and
+        # is not under the folder scanned (whose links are checked anyway)
+        root = tmp_path / "root"
+        (root / "src").mkdir(parents=True)
+        away = tmp_path / "away"
+        away.mkdir()
+        (root / "out").symlink_to(away, target_is_directory=True)
+        with pytest.raises(ToolError, match="outside the workspace root"):
+            _tools(root).run_write_command(
+                ["scan", "src", "--db", "x.db", "--log-file", "out/scan.log"]
+            )
+        assert list(away.iterdir()) == []
+
     def test_help_is_read_only_for_any_command(self) -> None:
         answer = _tools().run_command(["scan", "--help"])["answer"]
         assert answer["exit_code"] == 0
