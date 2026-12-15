@@ -218,8 +218,10 @@ def _serve_verb(verbs: Any) -> None:
     serve.add_argument(
         "--db",
         metavar="FILE",
-        help="the scan database answers are checked against (default: "
-        "<out>/.cache/scan.db, the scan the map was built from)",
+        help="the scan database answers are checked against (default: the "
+        "scan the map was built from: the checkout's "
+        ".lucille/lucille-connections.db for a map in .lucille/floorplan, "
+        "else <out>/.cache/scan.db)",
     )
     serve.add_argument(
         "--no-cache",

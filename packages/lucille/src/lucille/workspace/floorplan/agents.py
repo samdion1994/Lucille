@@ -47,6 +47,7 @@ from typing import Any
 
 from lucille.core.db import split_db_password
 from lucille.core.paths import find_executable
+from lucille.core.selfexec import module_command
 
 ENGINES = ("claude", "copilot")
 #: What the page calls each engine's CLI, for the messages printed at start.
@@ -200,7 +201,7 @@ def lucille_command(repo: Path | None = None) -> list[str]:
     found = find_program("lu", repo)
     if found:
         return [found]
-    return [sys.executable, "-P", "-m", "lucille"]
+    return module_command("lucille")
 
 
 def path_reaches_repo(repo: Path) -> bool:

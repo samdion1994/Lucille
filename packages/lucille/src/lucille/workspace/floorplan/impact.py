@@ -138,6 +138,15 @@ class _Index:
         ]
         return by_ref[0] if len(by_ref) == 1 else None
 
+    def stores_of_card(self, item: str) -> list[int]:
+        """The stores whose card id is *item*, when several share it (the
+        segments of one DBD, the tables of one DDL member)."""
+        wanted = item.strip()
+        found = [
+            i for i, s in enumerate(self.stores) if s["ref"] and s["ref"] == wanted
+        ]
+        return found if len(found) > 1 else []
+
     def route_program(self, item: str) -> str | None:
         """The program of the one transaction whose id is *item* (with or
         without ``TRAN``), when it is on the map."""
@@ -228,6 +237,12 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
     ix = _Index(graph)
     path = ix.path_of(item)
     store = ix.store_index(item)
+    card = f"f:{path}"  # the path as resolved: f:ims\\X.dbd is f:ims/X.dbd
+    several = ix.stores_of_card(card) if path is not None else []
+    if path is not None and ix.kind(path) not in _MEMBER_KINDS and several:
+        # a DBD holding several segments (a DDL member several tables):
+        # what reaches any of them
+        return _stores_impact(ix, several, path)
     if path is not None and (store is None or ix.kind(path) in _MEMBER_KINDS):
         store = None  # a member's path wins over a store defined in it
     else:
@@ -263,13 +278,43 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
         assert store is not None
         s = ix.stores[store]
         target = {"ref": s["ref"], "name": s["name"], "kind": s["kind"]}
-        writers, readers = ix.writers.get(store, set()), ix.readers.get(store, set())
-        groups["writers_store"] = [_item(ix, "f:" + p) for p in writers]
-        groups["readers_store"] = [_item(ix, "f:" + p) for p in readers - writers]
-        changed = {p for p in writers | readers if ix.kind(p) == "program"}
-        changed_members = {
-            p for p in writers | readers if ix.kind(p) in ("job", "proc")
-        }
+        changed, changed_members = _store_users(ix, [store], groups)
+    return _finish(ix, groups, target, path, changed, changed_members)
+
+
+def _store_users(
+    ix: _Index, stores: list[int], groups: dict[str, list[dict[str, str]]]
+) -> tuple[set[str], set[str]]:
+    """Fill the writers and readers of *stores* into *groups*; the programs
+    and the jobs or PROCs among them."""
+    writers: set[str] = set().union(*(ix.writers.get(s, set()) for s in stores))
+    readers: set[str] = set().union(*(ix.readers.get(s, set()) for s in stores))
+    groups["writers_store"] = [_item(ix, "f:" + p) for p in writers]
+    groups["readers_store"] = [_item(ix, "f:" + p) for p in readers - writers]
+    changed = {p for p in writers | readers if ix.kind(p) == "program"}
+    members = {p for p in writers | readers if ix.kind(p) in ("job", "proc")}
+    return changed, members
+
+
+def _stores_impact(ix: _Index, stores: list[int], path: str) -> dict[str, Any]:
+    groups: dict[str, list[dict[str, str]]] = {}
+    target = {
+        "ref": "f:" + path,
+        "name": ix.files[path].get("name", path),
+        "kind": ix.kind(path),
+    }
+    changed, members = _store_users(ix, stores, groups)
+    return _finish(ix, groups, target, None, changed, members)
+
+
+def _finish(
+    ix: _Index,
+    groups: dict[str, list[dict[str, str]]],
+    target: dict[str, str],
+    path: str | None,
+    changed: set[str],
+    changed_members: set[str],
+) -> dict[str, Any]:
     callers = {p for p in ix.closure(changed, ix.callers) if ix.kind(p) == "program"}
     programs = changed | callers
     groups["callers"] = [_item(ix, "f:" + p) for p in callers]

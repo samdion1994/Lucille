@@ -42,9 +42,11 @@ from lucille.scan.model import (
     EXECUTES,
     EXTERNAL,
     INCLUDES,
+    READS_TABLE,
     RESOLVED,
     SYSTEM,
     UNRESOLVED,
+    WRITES_TABLE,
     Connection,
 )
 
@@ -226,6 +228,19 @@ def _branch_paths(steps: Sequence[Any]) -> dict[str, str]:
 
     walk(steps, ())
     return paths
+
+
+def _mark_failure_only(rows: Sequence[Connection], job: Any) -> None:
+    """``failure_only`` on the rows of a step that runs only when the job
+    fails (``COND=ONLY``, the THEN of ``IF ABEND``): a restore from backup
+    is no part of the normal run."""
+    failing = {str(step.name or "").upper() for step in jcl_api.failure_only_steps(job)}
+    if not failing:
+        return
+    for row in rows:
+        step = str(row.detail.get("step") or "").upper()
+        if step and step in failing:
+            row.detail["failure_only"] = True
 
 
 def _cond_optional(step: Any) -> bool:
@@ -413,6 +428,36 @@ def _db2_subsystems(
     return list(found.values())
 
 
+def _db2_table_rows(
+    step: Any, source: str, source_kind: str, line: int | None, base: dict[str, Any]
+) -> list[Connection]:
+    """``reads_table`` / ``writes_table`` for the tables a step's own DB2
+    control statements move data out of or into (``jcl_api.db2_step_tables``):
+    a ``LOAD`` writes its table from ``written_from`` (its ``INDDN``), an
+    ``UNLOAD`` or ``DSNTIAUL`` SELECT reads one into a DD (``pair_key``)."""
+    rows: list[Connection] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for use in jcl_api.db2_step_tables(step):
+        key = (use.table, use.access, use.verb, use.dd)
+        if key in seen or "&" in use.table:
+            continue
+        seen.add(key)
+        detail: dict[str, Any] = {**base, "via": use.verb, "job_sql": True}
+        if use.access == "write":
+            detail["write_verb"] = use.verb.split()[-1]
+            if use.dd:
+                detail["written_from"] = [use.dd]
+            kind = WRITES_TABLE
+        else:
+            if use.dd:
+                detail["pair_key"] = f"#TABLE:{use.table}"
+            kind = READS_TABLE
+        rows.append(
+            Connection(source, source_kind, kind, use.table, "table", 0.8, line, detail)
+        )
+    return rows
+
+
 def _backward_ref_row(
     program: str, step: Any, earlier: Sequence[Any], row: Connection
 ) -> list[Connection]:
@@ -497,6 +542,7 @@ def step_connections(
     dd_line = line if expanded else None
     dd_base = {**base, "step": base.get("step", step.name)}
     rows.extend(_db2_subsystems(step, source, source_kind, line, dd_base["step"]))
+    rows.extend(_db2_table_rows(step, source, source_kind, line, dd_base))
     rows.extend(dataset_connections(step, source, source_kind, dd_line, dd_base))
     return rows
 
@@ -863,6 +909,7 @@ def _extract_one_job(
         _unexpanded_overrides(job, name, loader.origins, failure is not None)
     )
     _mark_scratch(out.connections, job, exploded_job, loader.origins)
+    _mark_failure_only(out.connections, exploded_job or job)
     out.connections.extend(heuristic_file_rows(job.steps, name, "job"))
     steps = jcl_api.iter_execution_steps(job.steps)
     _instream_csd(steps, name, split_source_lines(text), out)

@@ -1146,3 +1146,14 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `--unique` keeps the counter fallback
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): Phone stand-in width ignores leading zeros (X(12) 012125551234 = 9(12) 12125551234).
 
 - 2026-12-13 (PR 155 review): phone stand-ins keep the significant-digit width; a field wider than 10 digits cycle-walks the permutation until the first digit is nonzero, so stand-ins of two widths never meet in one field.
+
+2026-12-14 (bug hunt 1214): HIGH-VALUES stays X'FF' across code pages: text encoded to cp037 maps U+009F/ÿ handling through `_EBCDIC_HIGH_VALUE`/`_ASCII_HIGH_VALUE`. The value generator fills split date/time parts (`_date_part`, `_PART_RANGES`: YEAR, MM, DD, HH... under a DATE/TIME group or named so), honours a named order (MMDDYY, DDMMYYYY, Julian YYDDD, MMYY expiry: `_date_format`) for digits and text. `schema` uses `pii.classify_in_group`.
+
+CodeRabbit on PR 192 (2026-12-15): `EncodingOptions.map_high_values` (default False) turns on the X'FF' HIGH-VALUES translation; `convert` sets it when the source is text or the charsets differ. Split date/time parts take their ranges from their own name first, then the nearest DATE or TIME group (`_part_context`), so `EVENT-MM` under `EVENT-TIMESTAMP.EVENT-DATE` is a month. A date under an expiry group (`_is_expiry` looks at ancestors) masks to the expiry stand-in.
+
+2026-12-15: masking keeps one-digit parts one to one (a keyed rotation of the
+digit, not a truncated hash) and counts a REDEFINES view of a split value as
+a part of the value it overlays, so distinct SSNs stay distinct when masked.
+A field named for an SSN, card or phone of its own (`SSN-AREA 9(3)` under `WS-KEY`) whose bytes another REDEFINES view splits into parts, or holds in a wider field, is a part too: `classify_view_fields` returns a `ViewCategories` dict whose `parts` names those fields, and `mask_rows`, `mask_record_dicts` and `redact_decode_result` pass `split_part=True` to `mask_value` for them.
+
+2026-12-15 (PR 192 review, round 3): an X(n) SSN part over a numeric REDEFINES keeps distinct values distinct (permuted digits, not the truncated digit hash). Tests no longer reject an all-zero stand-in (a keyed permutation may give 000); they vary one part and compare.

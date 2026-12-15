@@ -1669,8 +1669,10 @@ def test_a_slow_tab_does_not_hold_up_a_broadcast(server: serve.MapServer) -> Non
 def test_a_connecting_tab_learns_which_graph_is_current(
     server: serve.MapServer,
 ) -> None:
-    assert f'"graphSha": "{server.graph_sha}"' in server.page or (
-        server.graph_sha in server.page
+    # the map's content digest (a rebuild with only new times is the same
+    # map, bug hunt 1214 review), not the file's bytes
+    assert f'"graphSha": "{server.content_sha}"' in server.page or (
+        server.content_sha in server.page
     )
     req = urllib.request.Request(
         f"http://127.0.0.1:{server.port}/api/events?token={server.token}"
@@ -1683,7 +1685,7 @@ def test_a_connecting_tab_learns_which_graph_is_current(
                 break
             seen += chunk
     assert b"event: graph" in seen
-    assert server.graph_sha.encode() in seen
+    assert server.content_sha.encode() in seen
 
 
 # ---- fourth CodeRabbit round (PR 163) ----
@@ -2007,3 +2009,21 @@ def test_a_vanished_graph_is_a_query_error(server: serve.MapServer) -> None:
 
 def test_stop_waits_long_enough_for_a_publishing_server() -> None:
     assert serve._STOP_TIMEOUT > refresh.CLOSE_WAIT
+
+
+def test_a_graph_an_engine_switch_loaded_first_still_reloads_the_tabs(
+    server: serve.MapServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CodeRabbit on PR 192: a switch published the rebuilt graph before the
+    # refresh callback ran, which then compared the new graph with itself
+    sent: list[str] = []
+    monkeypatch.setattr(server, "broadcast", lambda event, _data: sent.append(event))
+    graph_file = server.out / "graph.json"
+    graph = json.loads(graph_file.read_text())
+    graph.setdefault("meta", {})["note"] = "rebuilt"
+    graph_file.write_text(json.dumps(graph))
+    server.load()  # what set_engine's publish does
+    server._on_refreshed()
+    assert sent == ["reload"]
+    server._on_refreshed()  # nothing new since: the tabs stay
+    assert sent == ["reload"]

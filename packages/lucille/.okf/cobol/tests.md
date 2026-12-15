@@ -711,3 +711,13 @@ CodeRabbit round 6 on PR 154 (2026-12-13): `test_check_cli.py` covers a PROGRAM-
 - 2026-12-14 (PR 162 review, round 3): tests/cobol/unit/test_pr162_review.py: the real-folder probe before a bundled stand-in computes no fuzzy suggestions.
 
 - 2026-12-14 (CodeRabbit): tests/cobol/regression/test_member_division_header_line_ends.py: a CRLF member's header past 4 KiB of bytes but within 4,096 characters is found, and COPY skips that member for a later copybook.
+
+2026-12-14: `tests/cobol/unit/generators/test_bug_hunt_1214.py` covers the bug hunt's masking, value generator, encoding and convert fixes; `test_bug_hunt_1207` expects a masked text card left-aligned.
+
+CodeRabbit on PR 192 (2026-12-15): `tests/cobol/unit/generators/test_bug_hunt_1214.py` gained a section for the review's fixes (fixed-point CSV, same-charset bytes, split SSN parts, expiry group, nearest date/time group).
+
+CodeRabbit on PR 192, follow-up (2026-12-15): `test_bug_hunt_1214.py` covers one-digit parts and a REDEFINES view of a split SSN.
+
+2026-12-15: `test_an_ssn_named_part_in_a_redefines_view_keeps_distinct_ssns_distinct` (test_bug_hunt_1214.py) converts through a REDEFINES view whose `SSN-AREA` overlays a split `CUST-SSN`.
+
+2026-12-15 (PR 192 review, round 3): test_bug_hunt_1214.py adds a text SSN part over a number; the split-part tests compare two values differing in one part only.

@@ -386,6 +386,7 @@ def write_database(
     ``data_relations``, the rows stored, and ``relations_error``."""
     tagged = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
     if is_postgres_url(db_path):
+        check_postgres_target(str(db_path))
         return _write_postgres(str(db_path), run, files, history or [], tagged)
     return _write_sqlite(Path(db_path), run, files, history or [], tagged)
 
@@ -431,6 +432,35 @@ def _sync(path: Path) -> None:
     """Flush *path* to disk, so the file renamed into place is complete."""
     with open(path, "rb+") as handle:
         os.fsync(handle.fileno())
+
+
+class ForeignTablesError(DatabaseError):
+    """The target schema holds tables named like Lucille's that no Lucille
+    scan wrote: a scan would drop them."""
+
+
+def check_postgres_target(dsn: str) -> None:
+    """Refuse a PostgreSQL schema that holds tables of Lucille's names but
+    no ``schema_meta`` (the mark every Lucille scan leaves): they are the
+    application's own (``statements``, ``files``...), and replacing the scan
+    drops Lucille's tables by name, CASCADE."""
+    con = scan_db.connect(dsn, readonly=True)
+    try:
+        row = con.execute("SELECT current_schema()").fetchone()
+        schema = str(row[0]) if row and row[0] else "public"
+        existing = set(list_tables(con, schema=schema))
+    finally:
+        con.close()
+    if SCHEMA_META_TABLE in existing:
+        return
+    clash = sorted(existing & set(_LUCILLE_TABLES))
+    if clash:
+        raise ForeignTablesError(
+            f"schema {schema} holds tables Lucille would replace "
+            f"({', '.join(clash[:5])}{'...' if len(clash) > 5 else ''}) but no "
+            "Lucille scan: give Lucille a database of its own, or a schema "
+            "of its own (options=-csearch_path%3D<schema> in the URL's query)"
+        )
 
 
 def _drop_lucille_objects(con: DbConnection, schema: str) -> None:

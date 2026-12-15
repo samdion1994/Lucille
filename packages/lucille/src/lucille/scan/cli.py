@@ -204,13 +204,17 @@ def format_summary(summary: ScanSummary) -> str:
 def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     """Run ``lu scan``; 0 when the database was written, 1 when it was
     written but ``lucille.toml`` could not be read (its settings ignored,
-    or only its ``[wrappers]``), 2 for a usage error or a database that
-    cannot be written."""
+    or only its ``[wrappers]``) or part of the results could not be stored,
+    2 for a usage error or a database that cannot be written."""
     try:
         args = _parser(prog).parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
     repo = Path(args.repo)
+    if args.db is not None and not str(args.db).strip():
+        # an unset variable (--db "$DB"): not the current folder
+        print(f"{prog}: error: --db is empty", file=sys.stderr)
+        return 2
     if not repo.is_dir():
         print(f"{prog}: error: {repo} is not a directory", file=sys.stderr)
         return 2
@@ -250,4 +254,25 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
             file=sys.stderr,
         )
         return 1
+    incomplete = _incomplete(summary)
+    if incomplete:
+        # the connections were written, but not all of the results: CI must
+        # be able to tell (exit 1, as for a lucille.toml that was ignored)
+        print(f"{prog}: error: {incomplete}", file=sys.stderr)
+        return 1
     return 0
+
+
+def _incomplete(summary: ScanSummary) -> str | None:
+    """Why part of the scan's results could not be stored, or None."""
+    results = summary.results or {}
+    if results.get("error"):
+        return f"the results were not all stored: {results['error']}"
+    for name, error in (
+        ("entry points", summary.flows_error),
+        ("metrics", summary.metrics_error),
+        ("data relations", summary.relations_error),
+    ):
+        if error:
+            return f"the {name} were not stored: {error}"
+    return None

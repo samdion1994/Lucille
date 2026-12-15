@@ -437,3 +437,74 @@ def kill_tree(proc: subprocess.Popen[Any]) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         proc.kill()
+
+
+#: How long a child `lu mock` gets, after it is asked to stop, to kill its
+#: own cobc and test binary and remove its sandbox before its tree is killed.
+CHILD_GRACE_SECONDS = 10.0
+
+
+def stop_child(proc: subprocess.Popen[Any], grace: float = CHILD_GRACE_SECONDS) -> None:
+    """Stop a child `lu mock` (started in its own session or process group)
+    the way it can clean up after: SIGTERM to it (CTRL_BREAK on Windows),
+    which makes it kill the cobc / test binary it runs and remove its
+    sandbox; after *grace* seconds, its whole tree is killed. A plain
+    `subprocess.run` SIGKILLs it on a timeout or an exception, leaving its
+    test binary running forever and its sandbox on disk."""
+    if proc.poll() is not None:
+        return
+    try:
+        if sys.platform == "win32":
+            proc.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGTERM))
+        else:
+            proc.send_signal(signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    try:
+        proc.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
+        proc.wait()
+
+
+def run_child(
+    argv: list[str],
+    *,
+    cwd: Path | None = None,
+    timeout: float | None = None,
+    env: dict[str, str] | None = None,
+    grace: float = CHILD_GRACE_SECONDS,
+) -> subprocess.CompletedProcess[str]:
+    """`subprocess.run(argv, capture_output=True, text=True)` for a child
+    `lu mock`, that stops it with `stop_child` (so it cleans up) on a
+    timeout, Ctrl+C or a stop signal instead of SIGKILLing it.
+    `subprocess.TimeoutExpired` is raised on a timeout, as `run` does."""
+    kwargs: dict[str, Any] = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        kwargs["start_new_session"] = True
+    with subprocess.Popen(  # noqa: S603 -- argv list, no shell
+        argv,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        **kwargs,
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_child(proc, grace)
+            stdout, stderr = proc.communicate()
+            raise subprocess.TimeoutExpired(
+                argv, timeout or 0, output=stdout, stderr=stderr
+            ) from None
+        except (KeyboardInterrupt, SystemExit):
+            # its own session never sees the Ctrl+C or the signal lu got
+            stop_child(proc, grace)
+            raise
+        return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)

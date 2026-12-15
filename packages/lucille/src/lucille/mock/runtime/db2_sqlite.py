@@ -33,7 +33,9 @@ from lucille.defs.api import SYSTEM_DEFAULT, DdlColumn, DdlTable, parse_ddl
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
 from lucille.mock.runtime.db2_exact import (
     FLOAT_DIGITS,
+    derives_columns,
     float_decimal,
+    mark_integer_arithmetic,
     register_exact_arithmetic,
     rewrite_arithmetic,
     take_divide_error,
@@ -44,6 +46,8 @@ from lucille.mock.runtime.db2_functions import (
     rewrite_durations,
     rewrite_syntax,
     take_range_error,
+    text_decimal_items,
+    to_iso,
 )
 from lucille.mock.runtime.executor import fixed_now
 from lucille.mock.runtime.vsam_store import ebcdic_text
@@ -1065,12 +1069,40 @@ def _limit_check(col: DdlColumn) -> str:
     return ""
 
 
+def _datetime_triggers(
+    table: DdlTable, sqlite_name: str, row_id: str | None
+) -> list[str]:
+    """Triggers that store a date, time or timestamp given in another format
+    Db2 takes (USA ``06/15/2025``, EUR ``15.06.2025``, USA ``01:45 PM``,
+    JIS ``13:45:00``) as its ISO text, as Db2 does: kept as typed, it would
+    sort and compare as text against the ISO values."""
+    out: list[str] = []
+    if row_id is None:
+        return out
+    for col in table.columns:
+        base = col.data_type.upper().split("(", 1)[0].strip()
+        if base not in _DATETIME_CHECKS:
+            continue
+        name = col.name.upper()
+        new = f'NEW."{name}"'
+        iso = f"__LU_ISO_{base}({new})"
+        for event in ("INSERT", f'UPDATE OF "{name}"'):
+            trigger = f"__LU_DT.{sqlite_name}.{name}.{event.split()[0]}"
+            out.append(
+                f'CREATE TRIGGER IF NOT EXISTS "{trigger}" AFTER {event} '
+                f"ON \"{sqlite_name}\" WHEN TYPEOF({new}) = 'text' AND {iso} <> {new} "
+                f'BEGIN UPDATE "{sqlite_name}" SET "{name}" = {iso} '
+                f"WHERE {row_id} = NEW.{row_id}; END"
+            )
+    return out
+
+
 def _char_triggers(table: DdlTable, sqlite_name: str, row_id: str | None) -> list[str]:
     """Triggers that store a ``CHAR(n)`` value blank-padded to *n*, and a
     character value cut to its column's length when only blanks are cut, as
     Db2 keeps them: ``LENGTH(NAME)`` of a CHAR(10) is 10, ``NAME || '*'``
     has the blanks, and a fixed-length LIKE pattern meets them."""
-    out: list[str] = []
+    out: list[str] = _datetime_triggers(table, sqlite_name, row_id)
     for col in table.columns:
         char = _char_length(col.data_type)
         if char is None or row_id is None:
@@ -1487,6 +1519,127 @@ def _bind_params(
     return params
 
 
+_QUOTED = re.compile(r"'(?:[^']|'')*'")
+_COLUMN = r'"?([A-Z0-9_#@$]+)"?'
+_OP = r"(?:=|<>|!=|\^=|<=|>=|<|>)"
+_BEFORE_PARAM = re.compile(
+    rf"{_COLUMN}\s*{_OP}\s*$"
+    rf"|{_COLUMN}\s+(?:NOT\s+)?BETWEEN\s+(?:\?(?:\s+COLLATE\s+\w+)?\s+AND\s+)?$",
+    re.I,
+)
+_AFTER_PARAM = re.compile(rf"^(?:\s+COLLATE\s+\w+)?\s*{_OP}\s*{_COLUMN}", re.I)
+_INSERT_COLUMNS = re.compile(
+    r"^\s*INSERT\s+INTO\s+\S+\s*\(([^)]*)\)\s*VALUES\s*\(", re.I
+)
+
+
+def _param_columns(sql: str) -> list[str | None]:
+    """For each ``?`` of translated *sql*, the column it is compared with
+    or assigned to (``COL = ?``, ``? < COL``, ``COL BETWEEN ? AND ?``, an
+    INSERT's column list), or None."""
+    masked = _QUOTED.sub(lambda m: "'" + " " * (len(m[0]) - 2) + "'", sql)
+    found: list[str | None] = []
+    for match in re.finditer(r"\?", masked):
+        before = _BEFORE_PARAM.search(
+            masked[max(0, match.start() - 120) : match.start()]
+        )
+        after = _AFTER_PARAM.match(masked[match.end() : match.end() + 120])
+        name = (before and (before[1] or before[2])) or (after and after[1]) or None
+        found.append(name.upper() if name else None)
+    insert = _INSERT_COLUMNS.match(masked)
+    if insert:
+        columns = [c.strip().strip('"').upper() for c in insert[1].split(",")]
+        ordinal = 0  # the ? before this value: a literal takes none
+        for i, value in enumerate(_values_list(masked[insert.end() :])):
+            if value.strip() == "?" and i < len(columns) and ordinal < len(found):
+                found[ordinal] = columns[i]
+            ordinal += value.count("?")
+    return found
+
+
+def _values_list(text: str) -> list[str]:
+    """The top-level items of a VALUES list, *text* starting after its
+    ``(``: ``?, 'A', COALESCE(?, 0))`` gives three."""
+    items, depth, begin = [], 0, 0
+    for index, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                items.append(text[begin:index])
+                return items
+            depth -= 1
+        elif ch == "," and depth == 0:
+            items.append(text[begin:index])
+            begin = index + 1
+    items.append(text[begin:])
+    return items
+
+
+#: A datetime literal compared with a column: ``D = '06/15/2025'``,
+#: ``'06/15/2025' < D``, ``D BETWEEN '...' AND '...'`` (the translation may
+#: have put ``COLLATE EBCDIC`` after each literal).
+_LITERAL_AFTER = re.compile(
+    rf"{_COLUMN}(\s*{_OP}\s*|\s+(?:NOT\s+)?BETWEEN\s+)'((?:[^']|'')*)'"
+    rf"(?:((?:\s+COLLATE\s+\w+)?\s+AND\s+)'((?:[^']|'')*)')?",
+    re.I,
+)
+_LITERAL_BEFORE = re.compile(rf"'((?:[^']|'')*)'(\s*{_OP}\s*){_COLUMN}", re.I)
+
+
+#: Names a statement gives columns of its own: ``expr AS D`` and an
+#: implicit alias ``C D`` ending a select item.
+_AS_NAME = re.compile(r'\bAS\s+"?([A-Z0-9_#@$]+)"?(?!\s*\()', re.I)
+_IMPLICIT_ALIAS = re.compile(
+    r'(?<=[A-Z0-9_#@$)\]])\s+"?([A-Z0-9_#@$]+)"?\s*(?=,|\bFROM\b)', re.I
+)
+
+
+def _defined_names(sql: str) -> frozenset[str]:
+    """The column names *sql* defines itself, when it derives columns
+    (:func:`derives_columns`): comparing one with a literal does not prove
+    the physical column's DATE / TIME type, so the literal stays as written."""
+    if not derives_columns(sql):
+        return frozenset()
+    plain = _LITERAL_TEXT.sub("''", sql)
+    names = {m[1].upper() for m in _AS_NAME.finditer(plain)}
+    names |= {m[1].upper() for m in _IMPLICIT_ALIAS.finditer(plain)}
+    return frozenset(names)
+
+
+_LITERAL_TEXT = re.compile(r"'(?:[^']|'')*'")
+
+
+def _iso_literals(sql: str, kinds: Mapping[str, str | None]) -> str:
+    """*sql* with each USA / EUR / JIS literal compared with a DATE, TIME or
+    TIMESTAMP column written in ISO, as the stored values are (``_bind``
+    does the same for host variables). A column of that name that is
+    another type in some table (*kinds* None) is left alone."""
+
+    defined = _defined_names(sql)
+
+    def iso(column: str, literal: str) -> str:
+        if column.upper() in defined:
+            return literal
+        kind = kinds.get(column.upper())
+        return str(to_iso(kind, literal)) if kind else literal
+
+    def after(m: re.Match[str]) -> str:
+        column = m[1]
+        text = f"{m[1]}{m[2]}'{iso(column, m[3])}'"
+        if m[4] is None:
+            return text
+        if "BETWEEN" not in m[2].upper():
+            # ``D = '...' AND '...' = C``: the second literal is C's
+            return text + m.string[m.end(3) + 1 : m.end()]
+        return text + f"{m[4]}'{iso(column, m[5])}'"
+
+    def before(m: re.Match[str]) -> str:
+        return f"'{iso(m[3], m[1])}'{m[2]}{m[3]}"
+
+    return _LITERAL_BEFORE.sub(before, _LITERAL_AFTER.sub(after, sql))
+
+
 def _is_negative_indicator(raw: Any) -> bool:
     try:
         return int(str(raw).strip()) < 0
@@ -1504,6 +1657,17 @@ def _whole_digits(value: Any) -> int:
     return len(str(int(number))) if number >= 1 else 0
 
 
+def _number_text(value: Any) -> bool:
+    """Whether *value* is a number, or text that reads as one."""
+    if not isinstance(value, str):
+        return True
+    try:
+        Decimal(value.strip())
+    except ArithmeticError:
+        return False
+    return bool(value.strip())
+
+
 def _fit(
     var: str, ind: str | None, val: Any, shape: Shape | None, out: _Sink
 ) -> SqlExecResult | None:
@@ -1513,8 +1677,9 @@ def _fit(
     to 'W'. None when it fits."""
     if shape is None:
         return None
-    if shape[0] == "N" and not isinstance(val, str | bytes):
-        if _whole_digits(val) > shape[1]:
+    if shape[0] == "N" and not isinstance(val, bytes):
+        # a DECIMAL(x, p, s) item comes as text ("1234.00"): still a number
+        if _number_text(val) and _whole_digits(val) > shape[1]:
             return SqlExecResult(
                 sqlcode=SQLCODE_OUT_OF_RANGE,
                 message=f"{_format_cell(val)} does not fit host variable {var}",
@@ -1597,6 +1762,12 @@ class Db2SqliteEngine:
         #: Column names two tables declare with different shapes: DIGITS
         #: of the bare name takes neither.
         self._ambiguous_columns: set[str] = set()
+        #: column name -> ``date`` / ``time`` / ``timestamp`` when every
+        #: table's column of that name has that type (None: they differ)
+        self._datetime_columns: dict[str, str | None] = {}
+        #: column name -> SMALLINT / INTEGER in every table that has one
+        self._column_types: dict[str, bool] = {}
+        self._int32_cache: frozenset[str] | None = None
         #: Table (its full, short and SQLite names) -> column -> whether it
         #: is SMALLINT / INTEGER / BIGINT: Db2's AVG of one is an integer.
         self._integer_columns: dict[str, dict[str, bool]] = {}
@@ -1686,6 +1857,7 @@ class Db2SqliteEngine:
                 sqlite_name = self.schema_map[table.name.upper()].upper()
                 kinds = self._integer_columns.setdefault(sqlite_name, {})
                 kinds[col.name.upper()] = integer
+                self._note_datetime(col)
                 shape = _column_shape(col.data_type)
                 if shape is None:
                     continue
@@ -1782,6 +1954,50 @@ class Db2SqliteEngine:
         cols = [desc[0].upper() for desc in (cur.description or ())]
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
 
+    def _int32_columns(self) -> frozenset[str]:
+        """The column names that are SMALLINT or INTEGER in every table."""
+        if self._int32_cache is None:
+            self._int32_cache = frozenset(
+                name for name, kind in self._column_types.items() if kind
+            )
+        return self._int32_cache
+
+    def _note_datetime(self, col: DdlColumn) -> None:
+        base = col.data_type.upper().split("(", 1)[0].strip()
+        name = col.name.upper()
+        small = base in ("SMALLINT", "INTEGER", "INT")
+        if name in self._column_types and self._column_types[name] != small:
+            self._column_types[name] = False
+        else:
+            self._column_types[name] = small
+        self._int32_cache = None
+        self._note_datetime_kind(col)
+
+    def _note_datetime_kind(self, col: DdlColumn) -> None:
+        base = col.data_type.upper().split("(", 1)[0].strip()
+        kind = base.lower() if base in _DATETIME_CHECKS else None
+        name = col.name.upper()
+        if name in self._datetime_columns and self._datetime_columns[name] != kind:
+            self._datetime_columns[name] = None
+        else:
+            self._datetime_columns[name] = kind
+
+    def _bind(
+        self, sql: str, in_vars: Sequence[tuple[str, str | None]], host_vars: Any
+    ) -> list[Any]:
+        """The parameters of *sql*, a USA / EUR / JIS date or time bound to a
+        datetime column brought to ISO as Db2 converts it (stored and
+        compared as text, ``06/15/2025`` would miss every ISO range)."""
+        params = _bind_params(in_vars, host_vars)
+        if not any(self._datetime_columns.values()):
+            return params
+        kinds = _param_columns(sql)
+        for i, column in enumerate(kinds[: len(params)]):
+            kind = self._datetime_columns.get(column or "")
+            if kind:
+                params[i] = to_iso(kind, params[i])
+        return params
+
     def execute_sql(
         self,
         sql_text: str,
@@ -1802,6 +2018,15 @@ class Db2SqliteEngine:
         if any(pat.match(cleaned) for pat in _DECLARATIVE_PATTERNS):
             return SqlExecResult(sqlcode=SQLCODE_OK)
         translated = translate_db2_sql(cleaned, self.schema_map)
+        marked = mark_integer_arithmetic(translated.sql, self._int32_columns())
+        if translated.kind in ("SELECT_INTO", "DECLARE"):
+            marked = text_decimal_items(marked)
+        if marked != translated.sql:
+            translated = dataclasses.replace(translated, sql=marked)
+        if any(self._datetime_columns.values()) and "'" in translated.sql:
+            sql = _iso_literals(translated.sql, self._datetime_columns)
+            if sql != translated.sql:
+                translated = dataclasses.replace(translated, sql=sql)
         if self._integer_columns and _AVG_RE.search(translated.sql):
             sql = _integer_averages(translated.sql, self._integer_columns)
             translated = dataclasses.replace(translated, sql=sql)
@@ -1866,7 +2091,7 @@ class Db2SqliteEngine:
                 sqlcode=SQLCODE_CURSOR_ALREADY_OPEN,
                 message=f"cursor {cursor_name} is already open",
             )
-        params = _bind_params(declared.in_vars, host_vars)
+        params = self._bind(declared.sql, declared.in_vars, host_vars)
         try:
             cur = self._conn.execute(declared.sql, params)
             rows = cur.fetchall()
@@ -1908,7 +2133,7 @@ class Db2SqliteEngine:
     def _do_select_into(
         self, translated: TranslatedSql, host_vars: Mapping[str, Any]
     ) -> SqlExecResult:
-        params = _bind_params(translated.in_vars, host_vars)
+        params = self._bind(translated.sql, translated.in_vars, host_vars)
         try:
             cur = self._conn.execute(translated.sql, params)
             # Two rows tell "one" from "more than one"; the rest stay unread.
@@ -1932,7 +2157,7 @@ class Db2SqliteEngine:
         self, translated: TranslatedSql, host_vars: Mapping[str, Any]
     ) -> SqlExecResult:
         self._ensure_txn()
-        params = _bind_params(translated.in_vars, host_vars)
+        params = self._bind(translated.sql, translated.in_vars, host_vars)
         try:
             cur = self._conn.execute(translated.sql, params)
         except OverflowError as exc:

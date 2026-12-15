@@ -44,12 +44,12 @@ _UNSET = _Unset()
 
 CONFIG_FLAG_HELP = (
     "Read project defaults from FILE instead of searching for a "
-    "lucille.toml/lucille.toml upward from the current directory. May appear "
+    "lucille.toml upward from the current directory. May appear "
     "anywhere on the command line."
 )
 
 NO_CONFIG_FLAG_HELP = (
-    "Ignore any lucille.toml/lucille.toml entirely and use only flags and "
+    "Ignore any lucille.toml entirely and use only flags and "
     "built-in defaults. May appear anywhere on the command line."
 )
 
