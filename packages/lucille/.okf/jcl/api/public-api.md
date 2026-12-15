@@ -198,3 +198,5 @@ CodeRabbit on PR 154 (2026-12-13): lineage counts a use as delete-only when one 
 - 2026-12-13 (PR 155, follow-up): `_lifetimes` ends a run at any step-end delete (`_closes_scratch`: a bare DISP=NEW too).
 
 2026-12-14 (CodeRabbit on PR 165): `utility_output_sources(step)` (`utility_outputs.py`): output DD -> the input DDs that feed it, for ICETOOL / SYNCTOOL operators (`FROM(dd)` into that operator's `TO`, `LIST`, `DISCARD`, `WRITE` and `USING` `OUTFIL` DDs; a DD an operator with no `FROM` also writes is left out); `{}` for other programs.
+
+2026-12-14 (bug hunt 1214): `lucille.jcl.api` exports `db2_step_tables` and `Db2TableUse` (tables a DB2 utility or batch SQL step reads and writes, from its SYSIN: DSNTEP2/4, DSNTIAD, DSNTIAUL, DSNUTILB LOAD/UNLOAD; block comments, WITH names and SYSIBM tables left out), and `idcams_repro_links`. Lineage marks steps that run only on an abend (`abend_only`) so they are no producers.

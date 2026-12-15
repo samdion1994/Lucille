@@ -1305,6 +1305,14 @@ def _add_job(
     path: str,
     utility: set[tuple[int, str]],
 ) -> None:
+    if link.target_kind == "table" and link.type in ("reads_table", "writes_table"):
+        # SQL a job step runs through a DB2 utility (DSNTEP4, DSNTIAUL SYSIN,
+        # DSNUTILB LOAD/UNLOAD): the scan files it under the job
+        if link.resolution != "system":
+            matrix.add(
+                path, (link.target_name.upper(), "table"), _sql_letter(link), link.line
+            )
+        return
     found = _job_access(link, utility)
     if found is not None:
         matrix.add(path, found[0], found[1], link.line)

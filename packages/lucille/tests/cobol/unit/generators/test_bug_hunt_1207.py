@@ -272,4 +272,5 @@ def test_a_masked_text_card_number_has_sixteen_digits():
         mask_pii=True,
     )
     masked = json.loads(out.decode())["CARD-NUM"]
-    assert masked[:4] == "****" and masked[4:].isdigit() and len(masked) == 20
+    # left-aligned where the card stood (bug hunt 1214 #9), not behind ****
+    assert masked.rstrip().isdigit() and len(masked.rstrip()) == 16

@@ -17,6 +17,7 @@ OKF_MAP: list[tuple[str, list[str]]] = [
     ("src/lucille/core/recovery.py", [".okf/core/modules.md"]),
     ("src/lucille/core/severity.py", [".okf/core/modules.md"]),
     ("src/lucille/core/exit_codes.py", [".okf/core/modules.md"]),
+    ("src/lucille/core/selfexec.py", [".okf/core/modules.md"]),
     ("src/lucille/core/paths.py", [".okf/core/modules.md"]),
     ("src/lucille/core/discovery.py", [".okf/core/modules.md"]),
     ("src/lucille/core/profiling.py", [".okf/core/modules.md"]),

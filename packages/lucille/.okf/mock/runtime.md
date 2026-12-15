@@ -1451,3 +1451,13 @@ CodeRabbit on PR 154 (2026-12-13): a rollback ends a REQID browse of the file (`
 CodeRabbit round 2 on PR 154 (2026-12-13): the DECIMAL cast rewrite resumes past a non-decimal CAST it already rewrote inside, so nested casts take linear time instead of 2**n.
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): AVG integer types are keyed by SQLite table name only (S1.T and S2.T stay apart). DL/I insertion orders character keys by `(ebcdic_order, raw)`, as qualifications compare.
+
+2026-12-14 (bug hunt 1214): `runtime._proc` (`run_child`, `stop_child`) stops a child on a stop or time limit with a signal it can clean up on, so a stopped `lu mock` leaves no test program running; real SQL compares DATE and TIME given in any DB2 format (USA, EUR, ISO, JIS) and stores a USA date as ISO, integer overflow is SQLCODE -802, DECIMAL arithmetic keeps its scale (`5.00`), midnight seconds and decimal text fixed (`db2_functions`, `db2_sqlite`, `db2_exact`); `sandbox` sweeps a dead run's sandbox and keeps a live one's; `binary_cache` writes atomically.
+
+CodeRabbit on PR 192 (2026-12-15): real SQL rewrites USA/EUR/JIS literals compared with a DATE/TIME/TIMESTAMP column to ISO (`_iso_literals`, also after `COLLATE EBCDIC` in BETWEEN); a column renamed with AS is not taken for the INTEGER column; `text_decimal_items` leaves a query alone when it orders, groups or compares rows; `_fit` checks digits of text numbers (-304); INSERT placeholders map to their own VALUES column. The sandbox marks a kept run before it marks the owner.
+
+CodeRabbit on PR 192, follow-up (2026-12-15): `mark_integer_arithmetic` leaves a statement with a derived table or a CTE (`FROM (SELECT BIG CNT ...) Q`, `WITH`) unmarked: which physical column a name stands for is not proven there, so its arithmetic stays exact instead of 32-bit.
+
+2026-12-15 (PR 192 review): `_iso_literals` takes a second literal for a column only after `BETWEEN` (`D = '...' AND '...' = C` leaves C's literal to C), and leaves alone a literal compared with a name the statement defines itself (`C AS D`, `C D` in a derived table; `_defined_names`, using `db2_exact.derives_columns`).
+
+2026-12-15 (PR 192 review, round 3): `text_decimal_items` searches for clauses with literals blanked, formats DECIMAL items as text under DISTINCT, GROUP BY and UNION too (equal values give equal text), and rewrites `ORDER BY n` naming one to the numeric call (`_numeric_order`); a compound query with ORDER BY keeps the items numeric.

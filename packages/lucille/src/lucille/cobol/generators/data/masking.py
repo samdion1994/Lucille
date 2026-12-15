@@ -17,7 +17,7 @@ from dataclasses import replace
 from typing import Any
 
 from ..._storage import PACKED_USAGES
-from ...analysis.pii import PiiCategory, classify_field
+from ...analysis.pii import PiiCategory, classify_field, classify_in_group
 from ...layout.fields import FieldCategory, FieldSpec, LiteralCell
 
 
@@ -27,10 +27,18 @@ def classify_fields(fields: Sequence[FieldSpec]) -> dict[int, PiiCategory]:
     for idx, spec in enumerate(fields):
         if spec.is_filler:
             continue
-        hit = classify_field(spec.name, picture=spec.picture, size=spec.size)
+        hit = classify_spec(spec)
         if hit is not None:
             result[idx] = hit[0]
     return result
+
+
+def classify_spec(spec: FieldSpec) -> tuple[PiiCategory, str, str] | None:
+    """*spec* classified by its own name, or as part of the nearest group
+    above it that names PII (an SSN, date, phone or name split into parts)."""
+    return classify_in_group(
+        spec.name, spec.path[:-1], picture=spec.picture, size=spec.size
+    )
 
 
 #: Card numbers often key a file or join two: each one gets a stand-in of
@@ -92,8 +100,13 @@ def _permute(digits: str) -> str:
     get one stand-in, so a masked key stays a key, and the same number gets
     the same stand-in in any field."""
     n = len(digits)
+    if n == 1:
+        # one digit: a keyed rotation of 0-9, one to one like the rest
+        mac = hmac.new(_MASK_KEY, b"p1digit", hashlib.sha256)
+        shift = int.from_bytes(mac.digest(), "big") % 9 + 1
+        return str((int(digits) + shift) % 10)
     if n < 2:
-        return _pseudonym(digits, n) if n else ""
+        return ""
     left_size, right_size = n // 2, n - n // 2
     left, right = int(digits[:left_size]), int(digits[left_size:])
     for round_ in range(8):
@@ -230,6 +243,15 @@ _STAND_IN_DATES = {
 }
 
 
+def _is_expiry(spec: FieldSpec) -> bool:
+    """Whether *spec*, or a group above it, names a card expiry
+    (``VALUE`` under ``CARD-EXPIRY`` is the expiry, not a birth date)."""
+    return any(
+        set(re.split(r"[-_]", name.upper())) & _EXPIRY_TOKENS
+        for name in (spec.name, *spec.path[:-1])
+    )
+
+
 def _date_stand_in(spec: FieldSpec, value: str) -> str | None:
     """A birth date or card expiry *value* masked in its own shape
     (``01/15/1980`` -> ``01/01/1900``, ``12/27`` -> ``12/99``), or None
@@ -239,8 +261,7 @@ def _date_stand_in(spec: FieldSpec, value: str) -> str | None:
         if spec.decimal_digits or not plain.lstrip("+-").isdigit():
             return None
         plain = plain.lstrip("+-").zfill(spec.integer_digits)
-    tokens = set(re.split(r"[-_]", spec.name.upper()))
-    expiry = bool(tokens & _EXPIRY_TOKENS)
+    expiry = _is_expiry(spec)
     shape = _date_shape(plain, expiry)
     if shape is None:
         return None
@@ -248,11 +269,48 @@ def _date_stand_in(spec: FieldSpec, value: str) -> str | None:
     return "".join(stand_in.get(kind, text) for kind, text in shape)
 
 
-def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
-    """Return a format-preserving masked replacement for *value*."""
+_DATE_PART_TOKENS = {
+    "Y": frozenset({"YYYY", "CCYY", "YEAR", "YR", "YY"}),
+    "M": frozenset({"MM", "MONTH", "MO", "MON"}),
+    "D": frozenset({"DD", "DAY"}),
+}
+
+
+def _date_part_stand_in(spec: FieldSpec) -> str | None:
+    """The stand-in of one part of a split birth date or expiry
+    (``DOB-YYYY``, ``DOB-MM``, ``EXP-YY``): 1900-01-01 or 2099-12-31 cut
+    to the part, so the parts still make a valid date. None for a field
+    named for no part, or one the part does not fit."""
+    tokens = set(re.split(r"[-_]", spec.name.upper()))
+    expiry = _is_expiry(spec)
+    width = spec.integer_digits if spec.category is FieldCategory.NUMERIC else spec.size
+    if spec.category is FieldCategory.NUMERIC and spec.decimal_digits:
+        return None
+    kinds = [kind for kind, names in _DATE_PART_TOKENS.items() if tokens & names]
+    if len(kinds) != 1:  # DOB-DD-MM-YYYY names the whole date
+        return None
+    for kind in kinds:
+        if kind == "Y":
+            year = "2099" if expiry else "1900"
+            text = year if width >= 4 else year[-width:]
+        else:
+            text = {"M": ("01", "12"), "D": ("01", "31")}[kind][expiry]
+        return text.zfill(width) if len(text) <= width else None
+    return None
+
+
+def mask_value(
+    spec: FieldSpec, value: str, category: PiiCategory, *, split_part: bool = False
+) -> str:
+    """Return a format-preserving masked replacement for *value*; *split_part*:
+    *spec* holds one part of a split number another view names
+    (:attr:`ViewCategories.parts`)."""
     if not value and spec.category not in (FieldCategory.NUMERIC, FieldCategory.FLOAT):
         return ""
     if category is PiiCategory.DOB and value.strip():
+        part = _date_part_stand_in(spec)
+        if part is not None:
+            return part
         dated = _date_stand_in(spec, value)
         if dated is not None:
             return dated
@@ -262,6 +320,8 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
             if category is PiiCategory.PAYMENT_CARD
             else _keyed_stand_in(spec, value, category)
         )
+        if stand_in is None and (split_part or _part_of(spec, category)):
+            stand_in = _part_stand_in(spec, value)
         if stand_in is not None:
             return stand_in
     if spec.category is FieldCategory.NUMERIC:
@@ -273,6 +333,40 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
     if spec.category is FieldCategory.ALPHABETIC:
         return "REDACTED"[: spec.size] if spec.size >= 4 else "X" * spec.size
     return _mask_text(spec.size, category)
+
+
+def _part_of(spec: FieldSpec, category: PiiCategory) -> bool:
+    """Whether *spec* is one part of a split SSN, card or phone number: a
+    group above it names that kind of number (``SSN-AREA`` under
+    ``CUST-SSN``), or the category came from elsewhere (a REDEFINES view
+    of those bytes) since its own name names no such number. A narrow
+    field named as one of its own is masked to zeros instead."""
+    if category is PiiCategory.EMAIL:
+        return False
+    own = classify_field(spec.name)
+    if own is None or own[0] is not category:
+        return True
+    for group in spec.path[:-1]:
+        hit = classify_field(group)
+        if hit is not None and hit[0] is category:
+            return True
+    return False
+
+
+def _part_stand_in(spec: FieldSpec, value: str) -> str | None:
+    """A stand-in for a part of a split SSN, card or phone number
+    (``SSN-AREA 9(3)``, ``CARD-PART 9(4)``), too narrow for a whole
+    number's: its digits shuffled one to one at its width, so two
+    different numbers still differ in some part (a masked key stays a
+    key). None for a part that holds anything but digits."""
+    plain = value.strip()
+    if spec.category is FieldCategory.NUMERIC:
+        if spec.decimal_digits or not plain.lstrip("+").isdigit():
+            return None
+        return _permute(plain.lstrip("+").zfill(spec.integer_digits))
+    if spec.category is FieldCategory.ALPHANUMERIC and _all_digits(plain):
+        return _permute(plain).ljust(spec.size)
+    return None
 
 
 #: Digits a whole-number SSN or phone field needs for a stand-in of its own.
@@ -435,7 +529,11 @@ def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
         shaped = _in_shape(plain, card[-len(_digits_of(plain)) :])
         return shaped.ljust(spec.size)[: spec.size]
     width = min(spec.size, 16)
-    return "*" * (spec.size - width) + card[-width:]
+    # where the number stood: X(20) holding a 16-digit card left-aligned
+    # keeps it left-aligned, so CARD-NUM(1:16) is still the whole number
+    start = max(value.find(plain), 0) if plain else 0
+    start = min(start, spec.size - width)
+    return (" " * start + card[-width:]).ljust(spec.size)
 
 
 def mask_rows(
@@ -456,6 +554,7 @@ def mask_rows(
     """
     skip = set(skip_indices)
     found = classify_fields(fields) if categories is None else categories
+    parts = _parts_of(found)
     classified = {idx: cat for idx, cat in found.items() if idx not in skip}
     if not classified:
         return [list(r) for r in rows], {}
@@ -464,7 +563,9 @@ def mask_rows(
         copy_row = list(row)
         for idx, cat in classified.items():
             if idx < len(copy_row):
-                copy_row[idx] = mask_value(fields[idx], copy_row[idx], cat)
+                copy_row[idx] = mask_value(
+                    fields[idx], copy_row[idx], cat, split_part=idx in parts
+                )
         out.append(copy_row)
     masked_map = {fields[idx].column: cat.value for idx, cat in classified.items()}
     return out, masked_map
@@ -480,40 +581,64 @@ def _matching_record_keys(copied: dict[str, str], spec: FieldSpec) -> list[str]:
     return [k for k in copied if k == spec.column or k.upper() in aliases]
 
 
+class ViewCategories(dict[int, PiiCategory]):
+    """:func:`classify_view_fields`' answer: PII category by field index,
+    and in :attr:`parts` the fields that hold one part of a split SSN,
+    card or phone number another REDEFINES view names (``SSN-AREA`` under
+    ``WS-KEY`` over ``CUST-SSN``), masked one to one like a part."""
+
+    parts: frozenset[int] = frozenset()
+
+
+def _parts_of(categories: Mapping[int, PiiCategory] | None) -> frozenset[int]:
+    return getattr(categories, "parts", frozenset())
+
+
+def _sensitive_spans(
+    view: Any, all_views: Any
+) -> list[tuple[int, int, PiiCategory, bool]]:
+    """The PII byte spans of every view: (start, end, category, split),
+    split when another view holds the number in parts (``CUST-SSN-1``
+    under ``CUST-SSN``)."""
+    spans: list[tuple[int, int, PiiCategory, bool]] = []
+    for other in (all_views.base, *getattr(all_views, "overlays", ())):
+        for pf in other.fields:
+            if pf.spec.is_filler or pf.length <= 0:
+                continue
+            hit = classify_spec(pf.spec)
+            if hit is not None:
+                split = other is not view and _part_of(pf.spec, hit[0])
+                spans.append((pf.offset, pf.offset + pf.length, hit[0], split))
+    return spans
+
+
 def classify_view_fields(
     view: Any,
     all_views: Any | None = None,
     *,
     include_filler: bool = False,
-) -> dict[int, PiiCategory]:
+) -> ViewCategories:
     """Classify *view*'s fields, propagating sensitive byte spans across REDEFINES."""
     placed = list(view.fields)
-    classified = classify_fields([pf.spec for pf in placed])
+    classified = ViewCategories(classify_fields([pf.spec for pf in placed]))
     if all_views is None:
         return classified
-    sensitive_spans: list[tuple[int, int, PiiCategory]] = []
-    other_views = [all_views.base, *getattr(all_views, "overlays", ())]
-    for other in other_views:
-        for pf in other.fields:
-            if pf.spec.is_filler or pf.length <= 0:
-                continue
-            hit = classify_field(
-                pf.spec.name, picture=pf.spec.picture, size=pf.spec.size
-            )
-            if hit is not None:
-                sensitive_spans.append((pf.offset, pf.offset + pf.length, hit[0]))
+    sensitive_spans = _sensitive_spans(view, all_views)
     if not sensitive_spans:
         return classified
+    parts: set[int] = set()
     for idx, pf in enumerate(placed):
-        if idx in classified or pf.length <= 0:
-            continue
-        if pf.spec.is_filler and not include_filler:
+        if pf.length <= 0 or (pf.spec.is_filler and not include_filler):
             continue
         end = pf.offset + pf.length
-        for span_start, span_end, cat in sensitive_spans:
-            if pf.offset < span_end and span_start < end:
+        for span_start, span_end, cat, split in sensitive_spans:
+            if not (pf.offset < span_end and span_start < end):
+                continue
+            if idx not in classified:
                 classified[idx] = cat
-                break
+            if classified[idx] is cat and (split or span_end - span_start > pf.length):
+                parts.add(idx)
+    classified.parts = frozenset(parts)
     return classified
 
 
@@ -611,6 +736,10 @@ def mask_record_dicts(
         if spec.column.upper() in skip or spec.name.upper() in skip:
             continue
         how = "packed" if idx in packed else "digits" if idx in digits_only else ""
+        if idx in _parts_of(effective) and how != "packed":
+            # a split part keeps distinct values distinct (its digits
+            # permuted); "digits+part" falls back to digits for a non-digit
+            how = "digits+part" if how else "part"
         by_col[spec.column] = (spec, cat, how)
     if not by_col:
         return [dict(rec) for rec in records], {}
@@ -624,10 +753,12 @@ def mask_record_dicts(
                 value = str(copied[key])
                 if how == "packed":
                     copied[key] = _packed_mask(spec, value)
-                elif how == "digits":
+                elif how == "digits+part" and _all_digits(value.strip()):
+                    copied[key] = mask_value(spec, value, cat, split_part=True)
+                elif how.startswith("digits"):
                     copied[key] = _digit_mask(spec, value)
                 else:
-                    copied[key] = mask_value(spec, value, cat)
+                    copied[key] = mask_value(spec, value, cat, split_part=how == "part")
                 actually_masked[col] = cat.value
         out.append(copied)
     return out, actually_masked
@@ -646,7 +777,11 @@ def redact_decode_result(
     effective = classify_fields(specs) if classified is None else classified
     if not effective:
         return {}
-    by_col = {specs[idx].column: (specs[idx], cat) for idx, cat in effective.items()}
+    parts = _parts_of(effective)
+    by_col = {
+        specs[idx].column: (specs[idx], cat, idx in parts)
+        for idx, cat in effective.items()
+    }
     new_records = []
     for record in result.records:
         raw_buf = bytearray(record.raw)
@@ -654,8 +789,8 @@ def redact_decode_result(
         for fld in record.fields:
             hit = by_col.get(fld.name)
             if hit is not None:
-                spec, cat = hit
-                masked = mask_value(spec, fld.value, cat)
+                spec, cat, part = hit
+                masked = mask_value(spec, fld.value, cat, split_part=part)
                 sanitized_error = (
                     f"redacted decode error ({cat.value})"
                     if fld.error is not None
@@ -677,4 +812,4 @@ def redact_decode_result(
                 new_fields.append(fld)
         new_records.append(replace(record, fields=new_fields, raw=bytes(raw_buf)))
     result.records = new_records
-    return {col: cat.value for col, (_, cat) in by_col.items()}
+    return {col: cat.value for col, (_, cat, _) in by_col.items()}

@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from lucille.core.cli_flags import git_revision
 from lucille.core.exit_codes import FINDINGS, OK
 from lucille.core.output import emit
+from lucille.core.selfexec import module_command
 from lucille.mock.cli._args import add_copybook_path, add_format
 from lucille.mock.cli._common import HOOK_FEEDBACK, _layout
 
@@ -68,12 +69,11 @@ def _run_suite(
     """`lu mock run PROGRAM --cut CUT --json` in a child process, with
     *config* as its `--config` words (default: this process's choice)."""
     from lucille.mock.project.config import config_argv
+    from lucille.mock.runtime._proc import run_child
 
     argv = [
-        sys.executable,
-        "-P",  # the cwd is the user's tree: never import Python from it (#150)
-        "-m",
-        "lucille.mock",
+        # -P in it: the cwd is the user's tree, never import Python from it (#150)
+        *module_command("lucille.mock"),
         "run",
         str(program),
         "--cut",
@@ -87,14 +87,9 @@ def _run_suite(
     argv += config_argv() if config is None else config
     result = SuiteRun(cut=cut, program=program)
     try:
-        proc = subprocess.run(
-            argv,
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=max(120, timeout * 20),
-        )
+        # not subprocess.run: on a stop or a timeout it SIGKILLs the child,
+        # which then leaves its test binary running and its sandbox behind
+        proc = run_child(argv, cwd=cwd, timeout=max(120, timeout * 20))
     except subprocess.TimeoutExpired:
         result.problems.append("the suite did not finish in time")
         return result

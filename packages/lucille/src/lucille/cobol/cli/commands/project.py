@@ -18,7 +18,7 @@ def _build_config_parser(subparsers: Subparsers) -> None:
         "config",
         help="Show the effective lucille.toml project config and where it came from",
         description=(
-            "Report which lucille.toml/lucille.toml is in effect for the current "
+            "Report which lucille.toml is in effect for the current "
             "directory and every setting it supplies. Settings the file does "
             "not mention are omitted rather than shown at their built-in "
             "default, so what is printed is exactly what the file changes."

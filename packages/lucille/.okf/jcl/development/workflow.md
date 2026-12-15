@@ -237,3 +237,9 @@ CodeRabbit round 2 on PR 154 (2026-12-13): `tests/jcl/test_bug_hunt_1212.py` che
 - 2026-12-13 (PR 155, follow-up): tests/jcl/test_bug_hunt_1212.py: side-by-side lifetimes with a bare DISP=NEW.
 
 - 2026-12-14 (CodeRabbit on PR 165): tests/jcl/unit/test_public_api.py pins `utility_output_sources`.
+
+2026-12-14: `tests/jcl/unit/test_public_api.py` pins the new `db2_step_tables`, `Db2TableUse` and `idcams_repro_links` exports.
+
+CodeRabbit on PR 192 (2026-12-15): `tests/jcl/test_bug_hunt_1212.py` also holds the IEBCOPY copy-group test of that review (a tests/scan file may not import `lucille.jcl.utility_outputs`).
+
+2026-12-15: tests/jcl/test_bug_hunt_1212.py also covers composed IEBCOPY groups and REPROs fed by an unknown-source target (CodeRabbit on PR 192).

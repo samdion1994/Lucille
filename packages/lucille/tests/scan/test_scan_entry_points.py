@@ -603,7 +603,8 @@ def test_a_flow_failure_keeps_the_rest_of_the_scan(
     root.mkdir()
     (root / "PAYJOB.jcl").write_text(FILES["jcl/PAYJOB.jcl"])
     db = tmp_path / "scan.db"
-    assert lucille_main(["scan", str(root), "--db", str(db), "--no-progress"]) == 0
+    # the scan is kept, but the exit code says part of it was not stored
+    assert lucille_main(["scan", str(root), "--db", str(db), "--no-progress"]) == 1
     assert (
         "entry points: not stored (ValueError: broken tree)" in capsys.readouterr().out
     )

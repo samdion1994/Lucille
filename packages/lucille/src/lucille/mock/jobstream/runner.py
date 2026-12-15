@@ -43,6 +43,7 @@ from lucille.cobol.api import (
     indicator_and_code_area,
     is_fixed_comment_line,
 )
+from lucille.core import atomic_write
 from lucille.core.discovery import iter_sources
 from lucille.core.paths import is_within_directory
 from lucille.core.source_io import read_source
@@ -1414,7 +1415,7 @@ class JobRun:
                 f"step {name}: mock {header} is not in {program}'s generated suite; not used"
                 for header in unused
             )
-        cut.write_text(text, encoding="utf-8", newline="\n")
+        atomic_write.write_text(cut, text, newline="\n")
         report_path = step_dir / "report.json"
         run = [
             "run",

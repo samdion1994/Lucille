@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 from typing import Any
 
 from lucille.core.exit_codes import FINDINGS, OK, USAGE
+from lucille.core.interrupt import INTERRUPTED
 from lucille.mock.cli._args import _positive_seconds
 
 
@@ -54,7 +56,8 @@ def _cmd_runner(args: argparse.Namespace) -> int:
         return FINDINGS
     except KeyboardInterrupt:
         LOGGER.info("runner interrupted")
-        return OK
+        print("lu mock runner: interrupted", file=sys.stderr)
+        return INTERRUPTED
     LOGGER.info("runner finished", extra={"jobs": ran})
     print(f"lu mock runner: ran {ran} job(s)")
     return OK

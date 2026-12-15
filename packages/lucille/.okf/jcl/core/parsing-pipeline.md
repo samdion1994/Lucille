@@ -165,3 +165,15 @@ CodeRabbit round 2 on PR 154 (2026-12-13): two EXPORTs in a row give two notes (
 2026-12-14 (CodeRabbit on PR 165): `utility_outputs.utility_output_sources` pairs each ICETOOL operator's outputs with its `FROM` DDs (statements continued with a trailing `-`), so the scan's dataflow relations keep independent COPY operators apart.
 
 2026-12-14 (CodeRabbit's second review of PR 165): a continuation hyphen may be followed by a remark (`_TOOL_CONTINUED`: a `-` after a blank or `)` and before a blank or the line end; the rest of the line is dropped), and operators run in order: one whose `FROM` names a DD an earlier operator of the step wrote is fed by that operator's inputs too (`COPY FROM(A) TO(T)` then `COPY FROM(T) TO(B)` gives `B` `[A, T]`); an output whose `FROM` an operator with no `FROM` wrote stays unknown.
+
+2026-12-14 (bug hunt 1214): `jcl/db2_tables.py` reads DB2 utility SQL per step; `utility_outputs` pairs IDCAMS REPRO and IEBCOPY inputs with their own outputs (`idcams_repro_pairs`) and DB2 unloads with their tables; `rc_analysis.abend_only_steps` finds steps gated on an abend only.
+
+CodeRabbit on PR 192 (2026-12-15): `db2_step_tables` reads `RUN PROGRAM(...)` from the step PARM as well as SYSTSIN, and DSNTIAUL without `PARMS('SQL')` unloads one table per SYSIN record. `idcams_repro_links` composes a REPRO that reads an earlier REPRO's target with that target's own sources.
+
+CodeRabbit on PR 192, second batch (2026-12-15): an output another IDCAMS command writes too (`PRINT ... OUTFILE(O)`, `idcams_other_targets`) gets no REPRO source restriction, since that writer's sources are unknown.
+
+CodeRabbit on PR 192, review body (2026-12-15): `db2_tables` reads SQL in one quote-aware pass (`_without_comments`: a `'/*'` literal starts no comment), takes every table of a FROM list (an alias never swallows the next keyword), MERGE's `USING` table, subquery sources of a DELETE, and CTE names with a column list; `FROM` inside `EXTRACT(...)`/`TRIM(...)` is no table. Records split only on `\n`, `\r\n`, `\r` (`split_source_lines`, also in the IDCAMS profile). IEBCOPY copy groups are read from whole statements (`parse_control_statements`), and `INDD=(A,R)` names a DD R while `INDD=((B,R))` is B with replace.
+
+2026-12-15 (PR 192 review): IEBCOPY groups compose (`_composed_copy_sources`: `OUTDD=T,INDD=A` then `OUTDD=B,INDD=T` feeds B from A and T; a group with no INDD, or fed by one, is left out). IDCAMS REPRO targets fed by a target of unknown sources (`PRINT C->T`, then `REPRO T->B`) are left out too (`_unknown_repro_targets`).
+
+2026-12-15 (PR 192 review, round 3): the DB2 SQL scanner in `db2_tables` keeps delimited names whole (`"A/*"` opens no comment, `"EXTRACT("` no function: `_quote_end`, `_blank_names`).
