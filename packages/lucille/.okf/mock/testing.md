@@ -917,3 +917,13 @@ too.
 The same file covers the carve: an event tagged with its loop pass goes to
 that pass's route alone (and is not reported as shared), and `entry_thru`
 finds a paragraph that only a copybook defines when given copybook paths.
+
+## MCP tools and agent hardening (2026-12-15)
+
+`tests/mock/unit/test_mcp_server.py::TestMoreTools` pins the argv of the
+eleven tools added beside the first seven and of the new runner flags,
+the refusal of `-`-prefixed values before any child starts, a root file
+named like a flag going as `./-x`, and the child's scrubbed environment and
+`errors="replace"` decoding. `tests/mcp/test_mock_server.py` checks the
+read-only set and the `signs` enum over an in-memory session;
+`tests/mcp/golden_tools_list.json` now pins the mock tools too.

@@ -48,8 +48,8 @@ def _strip(value: Any) -> Any:
 
 
 def served_surface() -> dict[str, Any]:
-    """Every tool ``lu mcp --tools all`` lists, by name, as a client sees
-    it over a session."""
+    """Every tool ``lu mcp --tools all`` lists (the COBOL tools and the
+    lucille.mock ones), by name, as a client sees it over a session."""
     from mcp.shared.memory import create_connected_server_and_client_session
 
     from lucille.mcp.cobol import build_server
@@ -59,6 +59,10 @@ def served_surface() -> dict[str, Any]:
         SAMPLES, ProjectConfig(copybook_path=(str(SAMPLES / "copybooks"),))
     )
     server = build_server(workspace, "all")
+    # `lu mcp` serves the lucille.mock tools on the same server.
+    from lucille.mcp.mock import add_mock_tools
+
+    add_mock_tools(server, SAMPLES)
 
     async def listed() -> list[Any]:
         async with create_connected_server_and_client_session(

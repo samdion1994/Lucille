@@ -779,6 +779,14 @@ Windows) the way `timeout -k` does in the container; a signal death is
 reported as `128 + signal` (so the SIGKILL check in `mutate` still reads 137).
 `container_identity()` is always None (no restarts to detect).
 
+**Child environment (2026-12-15).** `runtime/_proc.py` holds
+`SENSITIVE_ENV_RE` and `scrubbed_env(**extra)`: the environment without
+runner and service credentials (names with `TOKEN`, `SECRET`, `PASSWORD`,
+`PASSWD`, `API_KEY`, `PRIVATE_KEY`, `ACCESS_KEY`, `CREDENTIAL`, or starting
+`RUNNER_` / `LEGACYLENS_`). The MCP tools' children (`agent.py`) and the
+runner's suite children (`runner/jobs.py`, which held the pattern before)
+both use it.
+
 **Bounded output capture (2026-11-05).** `run_binary` reads the binary's
 pipes through `_run_capped` (`runtime/_proc.py`, shared by both toolchains
 since 2026-11-09, with the child registry, `kill_tree` and the termination

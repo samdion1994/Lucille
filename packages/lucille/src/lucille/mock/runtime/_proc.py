@@ -9,6 +9,7 @@ this module and not each other's internals."""
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -19,6 +20,29 @@ from typing import Any
 
 from lucille.core.interrupt import Stopped
 from lucille.core.paths import windows_system_program
+
+#: Environment variable names a child `lu mock` process never inherits:
+#: runner and service credentials (an API key, a token, a password) that
+#: a COBOL run has no use for and a suite's own code could print.
+SENSITIVE_ENV_RE = re.compile(
+    r"(?:^RUNNER_|^LEGACYLENS_|TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY"
+    r"|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL)",
+    re.IGNORECASE,
+)
+
+
+def scrubbed_env(**extra: str) -> dict[str, str]:
+    """This process's environment without the variables
+    `SENSITIVE_ENV_RE` names, plus *extra*: the environment of a child
+    `lu mock` process."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not SENSITIVE_ENV_RE.search(key)
+    }
+    env.update(extra)
+    return env
+
 
 #: Seconds `kill_tree` gives `taskkill /T` before killing the process alone.
 _TASKKILL_TIMEOUT = 10

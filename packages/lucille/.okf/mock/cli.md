@@ -3077,16 +3077,41 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
   process because a run compiles
   and runs COBOL for minutes and prints as it goes: a hung case or a crash
   costs the call, not the server.
-* Tools: `run_tests` (`run`), `affected_tests` (`affected`), `init_tests`
-  (`init`), `run_job` (`job`), `app_init` / `app_run` (`app init|run`),
-  `generate_datasets` (`datasets`). `run_tests` / `affected_tests` are
-  annotated idempotent, the others not; none read-only.
+* Tools (`MOCKY_TOOLS`, 18): `run_tests` (`run`), `affected_tests`
+  (`affected`), `init_tests` (`init`), `run_job` (`job`), `app_init` /
+  `app_run` (`app init|run`), `generate_datasets` (`datasets`),
+  `lint_tests` (`lint`), `generate_tests` (`generate`), `test_dependencies`
+  (`dependencies`), `list_suites` (`suites`), `mutate_tests` (`mutate`),
+  `test_report` (`report`), `carve_tests` (`carve`), `explain_code`
+  (`explain`), `check_setup` (`setup --check`), `app_diff` (`app diff`),
+  `run_screens` (`screens`). Read-only (`readOnlyHint`): `lint_tests`,
+  `test_dependencies`, `list_suites`, `explain_code`, `check_setup`.
+  Idempotent: those, `run_tests`, `affected_tests`, `mutate_tests`,
+  `app_diff`. Flags passed on: `run_tests` `coverage`, `branch_coverage`
+  (the `--branch-coverage` file comes back under `branch_coverage`; `_run`'s
+  `files` takes any number of `(flag, key)` JSON files), `trace`, `signs`;
+  `app_init` `data`, `mask_pii`, `signs`; `run_job` `signs`,
+  `allow_degraded`; `app_run` `allow_degraded`. `signs` is an enum
+  (native, mainframe).
+* Hardening (2026-12-15): every value passed on (case, tag, name, job,
+  since, code, a path) that starts with `-` is `MockyToolError` before any
+  child starts (`_value`), so a case named `--keep-sandbox` is never read as
+  the flag; a root file named `-x.cbl` given by absolute path goes as
+  `./-x.cbl`. The child's environment is `runtime._proc.scrubbed_env()`:
+  names matching `SENSITIVE_ENV_RE` (`RUNNER_*`, `LEGACYLENS_*`, `TOKEN`,
+  `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`, `PRIVATE_KEY`, `ACCESS_KEY`,
+  `CREDENTIAL`) are dropped; the runner's suite children use the same
+  function. Output is decoded as UTF-8 with `errors="replace"`, so a
+  DISPLAY of EBCDIC or binary data cannot fail the call.
 * `src/lucille/mcp/mock.py` -- the SDK side, in the shared `lucille.mcp`
   package. `build_server()` starts from the COBOL server
   (`lucille.mcp.cobol.build_server` over a `Workspace(root)` with the disk
   facts cache, `--cobol-tools` as its `--tools` spec, warm-up thread started)
-  and adds the seven tools, appending `INSTRUCTIONS` to the COBOL ones. The
-  server is named `lucille`. `--cobol-tools none` serves the seven alone.
+  and adds the 18 tools, appending `INSTRUCTIONS` to the COBOL ones. The
+  server is named `lucille`. `--cobol-tools none` serves the 18 alone.
+  `add_mock_tools` registers the first seven, `_add_suite_tools` and
+  `_add_app_tools` the rest; shared argument types (`Program`, `Cut`,
+  `CopybookPaths`, `Signs`, `AllowDegraded`) keep the schemas alike.
   `run_stdio()` serves through `lucille.mcp.cobol._serve_stdio`, so a client
   that closes stdin still gets every answer it is owed. Its `off_loop`
   answers a cancelled request at once and sets that call's cancel flag, so

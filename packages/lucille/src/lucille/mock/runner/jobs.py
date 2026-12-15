@@ -79,6 +79,7 @@ from lucille.mock.runner.client import (
     RunnerRedirectRefused,
 )
 from lucille.mock.runner.logs import LOGGER, JobLog, environment
+from lucille.mock.runtime._proc import scrubbed_env
 
 MANIFEST = "oracle.json"
 MANIFEST_VERSION = 1
@@ -98,12 +99,6 @@ RECORDED_MARK = "--record-expectations: recorded "
 #: Chunk size used while streaming ZIP entries so a spoofed header cannot
 #: trigger an unbounded allocation.
 _EXTRACT_CHUNK_BYTES = 64 * 1024
-#: Runner/secret environment variables scrubbed from child `lu mock` processes.
-_SENSITIVE_ENV_RE = re.compile(
-    r"(?:^RUNNER_|^LEGACYLENS_|TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|CREDENTIAL)",
-    re.IGNORECASE,
-)
-
 #: Flags of the manifest's `generate` command the runner passes on.
 _GENERATE_PATH_FLAGS = {"--real"}
 _GENERATE_SWITCHES = {"--real-files"}
@@ -370,15 +365,6 @@ def _run_step(
     return step
 
 
-def _child_env() -> dict[str, str]:
-    """Environment for child `lu mock` processes with runner/secret vars scrubbed."""
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if not _SENSITIVE_ENV_RE.search(key)
-    }
-
-
 class _TailBuffer:
     """Thread-safe bounded buffer keeping only the last ``max_chars`` characters."""
 
@@ -456,7 +442,7 @@ def _run_step_timed(
         proc = subprocess.Popen(
             [*command, *args],
             cwd=cwd,
-            env=_child_env(),
+            env=scrubbed_env(),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=sys.platform != "win32",
