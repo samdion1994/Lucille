@@ -437,3 +437,16 @@ def test_real_sql_derived_column_named_like_a_date_keeps_its_literal() -> None:
         " WHERE D = '06/15/2025') SELECT ID, D FROM R) Q"
     )
     assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
+    # CodeRabbit on PR 195: delimited names hold commas, blanks and dots
+    for sql in (
+        'SELECT Q.ID INTO :X FROM (WITH R (ID,D) AS (SELECT "a,b".ID,D'
+        ' FROM T AS "a,b") SELECT R.ID,R.D FROM R) Q'
+        " WHERE Q.D = '06/15/2025'",
+        'SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (SELECT ID, "a b".D'
+        ' FROM T AS "a b") SELECT R.ID, R.D FROM R) Q'
+        " WHERE Q.D = '06/15/2025'",
+        'SELECT Q.E INTO :X FROM (WITH R ("ID,D", E) AS (SELECT ID, C FROM T'
+        " WHERE D = '06/15/2025') SELECT E FROM R) Q",
+    ):
+        found = engine.execute_sql(sql)
+        assert found.sqlcode == 0, sql

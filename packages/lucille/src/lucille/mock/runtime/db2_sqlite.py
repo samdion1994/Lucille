@@ -1614,9 +1614,21 @@ def _defined_names(sql: str) -> frozenset[str]:
         for m in _IMPLICIT_ALIAS.finditer(plain)
         if not _starts_item(plain, m.start())
     }
-    for m in _CTE_COLUMNS.finditer(plain):
-        names |= _renamed_cte_columns(m[1], plain[m.end() :])
+    # a delimited name's commas, blanks and dots split nothing
+    named = _DELIMITED_NAME.sub(_flat_name, plain)
+    for m in _CTE_COLUMNS.finditer(named):
+        names |= _renamed_cte_columns(m[1], named[m.end() :])
     return frozenset(names)
+
+
+#: A delimited SQL name: ``"a,b"``, ``"x""y"``.
+_DELIMITED_NAME = re.compile(r'"(?:[^"]|"")*"')
+
+
+def _flat_name(m: re.Match[str]) -> str:
+    """A delimited name with every character but a name character made
+    ``_``: ``"a,b"`` is ``"a_b"``, one name the plain scans keep whole."""
+    return '"' + re.sub(r"[^A-Z0-9_#@$]", "_", m[0][1:-1], flags=re.I) + '"'
 
 
 #: A select list's leading SELECT [DISTINCT | ALL].
