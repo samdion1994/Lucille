@@ -37,17 +37,23 @@ it is forked, so add `--jobs 1` on Windows and macOS). Each line is
 `lu scan: <seconds since start> <LEVEL> <logger>: <message>`; a line on a
 terminal first clears the progress line. With no flag nothing is set up.
 A file whose worker died or ran out of time is named `not timed` with why
-(`ScannedFile.seconds` = `timing.UNTIMED`). `--log-file` refuses (exit 2)
-the scan database or its `-journal`/`-wal`/`-shm`/`.lock` side files (also
-through a link, also of a linked database's real name) and any `<db>.*` name,
-typed or linked to (the next scan sweeps its temporary files), any name not ending in `.log`, typed or linked to (a new `lucille.toml` or `MAIN.cbl` would be read by the next scan), the project config the scan loads (also a `lucille.toml` linking to a `.log` file), a `.log` file in the repository when `[cobol.project] extensions` names `.log`, and replaces an existing file only when it resolves to a
-`.log` file with one link that no symbolic link in the repository leads to: opening the log empties it before the scan
-starts, so no source member, `lucille.toml` or database is ever emptied.
-A control character in a logged name is written escaped (one record, one line).
-The log is then opened by `cli._open_log` and checked on the file opened
-(no final symbolic link, `O_NOFOLLOW`; a regular file with one link; not the
-database by device and inode, nor any SQLite file by its header) before it is emptied, so a path changed after
-the check is still refused; a new log is created owner-only (0600).
+(`ScannedFile.seconds` = `timing.UNTIMED`). `--log-file` never writes into
+an existing file: `cli._open_log` makes a new, empty, owner-only (0600) file
+beside the name and renames it over the name (`os.replace`), then opens it
+again and checks it is that file. Only the name changes, so the target of a
+link, another name of a hard-linked file, or a log a second scan still
+writes keeps every byte. It refuses (exit 2) the scan database or its
+`-journal`/`-wal`/`-shm`/`.lock` side files (also through a link, also of a
+linked database's real name), any SQLite file by its header, a directory, any
+`<db>.*` name, typed or linked to (the next scan sweeps its temporary files),
+any name not ending in `.log`, typed or linked to (a new `lucille.toml` or
+`MAIN.cbl` would be read by the next scan), any `lucille.toml` or
+`pyproject.toml` name at or above the repository that is or leads to the log
+(also a link that does not lead anywhere yet), a `.log` file in the
+repository when `[cobol.project] extensions` names `.log`, and an existing
+file a symbolic link in the repository leads to (that link would read the
+new log as a source). A control character in a logged name is written
+escaped (one record, one line).
 
 While it runs, the command shows how far it has got on stderr
 (`lu scan:  45% extracting (340/745 files)`), so a long scan does not

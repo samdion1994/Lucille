@@ -260,7 +260,7 @@ def test_a_source_member_is_refused(
     assert member.read_bytes() == before
 
 
-def test_a_log_named_link_to_a_member_is_refused(
+def test_a_log_named_link_to_a_member_never_empties_it(
     repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     member = next(p for p in repo.rglob("*") if p.is_file() and p.suffix)
@@ -277,9 +277,10 @@ def test_a_log_named_link_to_a_member_is_refused(
         os.link(member, hard)
     except OSError:
         pytest.skip("no hard links here")
-    assert _scan(repo, tmp_path, "--log-file", str(hard)) == 2
-    assert "linked under another name" in capsys.readouterr().err
+    # the new log takes the name ``hard.log``; the member keeps its bytes
+    assert _scan(repo, tmp_path, "--log-file", str(hard)) == 0
     assert member.read_bytes() == before
+    assert "writing the database" in hard.read_text("utf-8")
 
 
 def test_a_log_file_in_the_checkout_is_fine(repo: Path, tmp_path: Path) -> None:
@@ -442,3 +443,42 @@ def test_a_log_in_the_repo_is_refused_when_log_is_a_source_suffix(
     assert "extensions" in capsys.readouterr().err
     if existing:
         assert member.read_text(encoding="utf-8") == "       PROGRAM-ID. MAIN.\n"
+
+
+def test_a_new_log_never_writes_into_the_file_it_replaces(tmp_path: Path) -> None:
+    """The log is a new file renamed over the name: whatever the old name
+    led to keeps its bytes, and a writer still holding the old file is not
+    mixed into the new log."""
+    from lucille.scan import cli
+
+    old = tmp_path / "scan.log"
+    old.write_text("an old run\n", encoding="utf-8")
+    with open(old, encoding="utf-8") as reader:
+        with cli._open_log(old, str(tmp_path / "s.db")) as log:
+            log.write("new\n")
+        assert reader.read() == "an old run\n"
+    assert old.read_text("utf-8") == "new\n"
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_a_new_log_cannot_bring_a_dangling_config_link_to_life(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = tmp_path / "settings.log"
+    try:
+        (repo / "lucille.toml").symlink_to(settings)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    assert _scan(repo, tmp_path, "--log-file", str(settings)) == 2
+    assert "project config" in capsys.readouterr().err
+    assert not settings.exists()
+
+
+def test_a_directory_is_never_replaced(tmp_path: Path) -> None:
+    from lucille.scan import cli
+
+    folder = tmp_path / "logs.log"
+    folder.mkdir()
+    with pytest.raises(OSError, match="directory"):
+        cli._open_log(folder, str(tmp_path / "s.db"))
+    assert folder.is_dir()
