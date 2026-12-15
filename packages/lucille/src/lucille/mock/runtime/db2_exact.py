@@ -635,6 +635,14 @@ def _derives_columns(tokens: list[Any]) -> bool:
     return False
 
 
+def derives_columns(sql: str) -> bool:
+    """Whether *sql* defines columns of its own (a ``WITH`` clause, a
+    derived table ``FROM (SELECT ...)``): a name it uses may stand for one
+    of those, not the physical column of that name."""
+    read = _tokenize(_QUOTE_RE.sub("__LU_Q0__", sql))
+    return read is not None and _derives_columns(read[0])
+
+
 def mark_integer_arithmetic(sql: str, columns: frozenset[str]) -> str:
     """*sql*, rewritten by :func:`rewrite_arithmetic`, with each operation
     on two INTEGER-typed values (*columns*: the SMALLINT / INTEGER column

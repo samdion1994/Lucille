@@ -367,3 +367,27 @@ def test_real_sql_implicitly_renamed_derived_column_stays_exact() -> None:
         "SELECT Q.CNT + 1 INTO :X FROM (SELECT BIG CNT FROM T WHERE ID = '0001') Q"
     )
     assert (found.sqlcode, found.outputs) == (0, {"X": "3000000001"})
+
+
+def test_real_sql_second_literal_after_equals_belongs_to_its_own_column() -> None:
+    # CodeRabbit on PR 192: only BETWEEN takes a second literal for D
+    found = _dates().execute_sql(
+        "SELECT ID INTO :X FROM T WHERE D = '06/15/2025' AND '06/15/2025' = C"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
+
+
+def test_real_sql_derived_column_named_like_a_date_keeps_its_literal() -> None:
+    # CodeRabbit on PR 192: Q.D is the CHAR column C, not T's DATE column D
+    engine = _dates()
+    for sql in (
+        "SELECT Q.D INTO :X FROM (SELECT C AS D FROM T) Q WHERE Q.D = '06/15/2025'",
+        "SELECT Q.D INTO :X FROM (SELECT C D FROM T) Q WHERE Q.D = '06/15/2025'",
+    ):
+        found = engine.execute_sql(sql)
+        assert (found.sqlcode, found.outputs) == (0, {"X": "06/15/2025"}), sql
+    # a physical DATE column in a derived statement is still normalised
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (SELECT ID, D FROM T) Q WHERE Q.D = '06/15/2025'"
+    )
+    assert found.outputs == {"X": "0001"}

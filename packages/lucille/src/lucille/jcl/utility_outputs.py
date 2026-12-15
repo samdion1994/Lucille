@@ -400,8 +400,29 @@ def _iebcopy_sources(step: Any) -> dict[str, list[str]]:
         }
         for out in group:
             sources[out].update(ins)
-    unknown = {out for out, dds in sources.items() if not dds}
-    return {out: sorted(dds) for out, dds in sources.items() if out not in unknown}
+    return _composed_copy_sources(sources)
+
+
+def _composed_copy_sources(sources: dict[str, set[str]]) -> dict[str, list[str]]:
+    """*sources* (output DD -> input DDs, in statement order) with an input
+    that an earlier group wrote replaced by what fed it too (``OUTDD=T,
+    INDD=A`` then ``OUTDD=B,INDD=T``: B is fed by A and T); an output with
+    no known source, or fed by one, is left out."""
+    composed: dict[str, set[str]] = {}
+    unknown: set[str] = set()
+    for out, dds in sources.items():
+        feeds = set(dds)
+        for dd in dds:
+            if dd in unknown:
+                feeds = set()
+                break
+            feeds |= composed.get(dd, set())
+        if feeds and dds:
+            composed[out] = feeds
+        else:
+            unknown.add(out)
+            composed.pop(out, None)
+    return {out: sorted(dds) for out, dds in composed.items()}
 
 
 def idcams_repro_links(
@@ -417,7 +438,7 @@ def idcams_repro_links(
     the REPROs that read it. A target whose REPRO names no source is left
     out (every input of the step may feed it), and so is one another IDCAMS
     command writes too (``PRINT ... OUTFILE``), whose sources are unknown."""
-    from .program_profiles.idcams import idcams_other_targets, idcams_repro_pairs
+    from .program_profiles.idcams import idcams_repro_pairs
 
     dd_sources: dict[str, set[str]] = {}
     dsn_sources: dict[str, set[str]] = {}
@@ -440,13 +461,31 @@ def idcams_repro_links(
             into = dd_sources if kind == "dd" else dsn_sources
             into.setdefault(name, set()).update(feeds)
             written.setdefault((kind, name), set()).update(feeds)
-    for kind, name in idcams_other_targets(step):
+    for kind, name in _unknown_repro_targets(step):
         (dd_sources if kind == "dd" else dsn_sources).pop(name, None)
     return (
         {k: sorted(v) for k, v in dd_sources.items()},
         {k: sorted(v) for k, v in dsn_sources.items()},
         {k: sorted(v) for k, v in dsn_keys.items()},
     )
+
+
+def _unknown_repro_targets(step: Any) -> set[tuple[str, str]]:
+    """Targets of an IDCAMS *step* whose sources are unknown: what another
+    command writes (``PRINT ... OUTFILE``), and what a REPRO writes from one
+    of those (``PRINT C->T`` then ``REPRO T->B``: C may feed B)."""
+    from .program_profiles.idcams import idcams_other_targets, idcams_repro_pairs
+
+    unknown = set(idcams_other_targets(step))
+    pairs = idcams_repro_pairs(step)
+    grew = True
+    while grew:
+        grew = False
+        for srcs, tgts in pairs:
+            if any(src in unknown for src in srcs) and not set(tgts) <= unknown:
+                unknown |= set(tgts)
+                grew = True
+    return unknown
 
 
 def _db2_unload_sources(step: Any) -> dict[str, list[str]]:

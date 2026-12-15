@@ -33,6 +33,7 @@ from lucille.defs.api import SYSTEM_DEFAULT, DdlColumn, DdlTable, parse_ddl
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
 from lucille.mock.runtime.db2_exact import (
     FLOAT_DIGITS,
+    derives_columns,
     float_decimal,
     mark_integer_arithmetic,
     register_exact_arithmetic,
@@ -1586,22 +1587,52 @@ _LITERAL_AFTER = re.compile(
 _LITERAL_BEFORE = re.compile(rf"'((?:[^']|'')*)'(\s*{_OP}\s*){_COLUMN}", re.I)
 
 
+#: Names a statement gives columns of its own: ``expr AS D`` and an
+#: implicit alias ``C D`` ending a select item.
+_AS_NAME = re.compile(r'\bAS\s+"?([A-Z0-9_#@$]+)"?(?!\s*\()', re.I)
+_IMPLICIT_ALIAS = re.compile(
+    r'(?<=[A-Z0-9_#@$)\]])\s+"?([A-Z0-9_#@$]+)"?\s*(?=,|\bFROM\b)', re.I
+)
+
+
+def _defined_names(sql: str) -> frozenset[str]:
+    """The column names *sql* defines itself, when it derives columns
+    (:func:`derives_columns`): comparing one with a literal does not prove
+    the physical column's DATE / TIME type, so the literal stays as written."""
+    if not derives_columns(sql):
+        return frozenset()
+    plain = _LITERAL_TEXT.sub("''", sql)
+    names = {m[1].upper() for m in _AS_NAME.finditer(plain)}
+    names |= {m[1].upper() for m in _IMPLICIT_ALIAS.finditer(plain)}
+    return frozenset(names)
+
+
+_LITERAL_TEXT = re.compile(r"'(?:[^']|'')*'")
+
+
 def _iso_literals(sql: str, kinds: Mapping[str, str | None]) -> str:
     """*sql* with each USA / EUR / JIS literal compared with a DATE, TIME or
     TIMESTAMP column written in ISO, as the stored values are (``_bind``
     does the same for host variables). A column of that name that is
     another type in some table (*kinds* None) is left alone."""
 
+    defined = _defined_names(sql)
+
     def iso(column: str, literal: str) -> str:
+        if column.upper() in defined:
+            return literal
         kind = kinds.get(column.upper())
         return str(to_iso(kind, literal)) if kind else literal
 
     def after(m: re.Match[str]) -> str:
         column = m[1]
         text = f"{m[1]}{m[2]}'{iso(column, m[3])}'"
-        if m[4] is not None:
-            text += f"{m[4]}'{iso(column, m[5])}'"
-        return text
+        if m[4] is None:
+            return text
+        if "BETWEEN" not in m[2].upper():
+            # ``D = '...' AND '...' = C``: the second literal is C's
+            return text + m.string[m.end(3) + 1 : m.end()]
+        return text + f"{m[4]}'{iso(column, m[5])}'"
 
     def before(m: re.Match[str]) -> str:
         return f"'{iso(m[3], m[1])}'{m[2]}{m[3]}"

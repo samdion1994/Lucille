@@ -875,3 +875,5 @@ CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also l
 CodeRabbit on PR 192 (2026-12-15): `tests/mock/unit/test_bug_hunt_1214.py` gained a section for the review's real SQL and sandbox fixes.
 
 CodeRabbit on PR 192, follow-up (2026-12-15): `test_real_sql_implicitly_renamed_derived_column_stays_exact` covers a derived-table column renamed without AS.
+
+2026-12-15: tests/mock/unit/test_bug_hunt_1214.py covers a second literal after `=` and a derived column named like a DATE column (CodeRabbit on PR 192).

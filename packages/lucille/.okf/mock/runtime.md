@@ -1457,3 +1457,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): the DECIMAL cast rewrite resumes past
 CodeRabbit on PR 192 (2026-12-15): real SQL rewrites USA/EUR/JIS literals compared with a DATE/TIME/TIMESTAMP column to ISO (`_iso_literals`, also after `COLLATE EBCDIC` in BETWEEN); a column renamed with AS is not taken for the INTEGER column; `text_decimal_items` leaves a query alone when it orders, groups or compares rows; `_fit` checks digits of text numbers (-304); INSERT placeholders map to their own VALUES column. The sandbox marks a kept run before it marks the owner.
 
 CodeRabbit on PR 192, follow-up (2026-12-15): `mark_integer_arithmetic` leaves a statement with a derived table or a CTE (`FROM (SELECT BIG CNT ...) Q`, `WITH`) unmarked: which physical column a name stands for is not proven there, so its arithmetic stays exact instead of 32-bit.
+
+2026-12-15 (PR 192 review): `_iso_literals` takes a second literal for a column only after `BETWEEN` (`D = '...' AND '...' = C` leaves C's literal to C), and leaves alone a literal compared with a name the statement defines itself (`C AS D`, `C D` in a derived table; `_defined_names`, using `db2_exact.derives_columns`).

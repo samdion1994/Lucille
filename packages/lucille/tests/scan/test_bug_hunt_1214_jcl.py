@@ -9,6 +9,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from lucille.jcl import api as jcl_api
 from lucille.scan import runner
 
@@ -205,8 +207,12 @@ def test_an_output_another_idcams_command_writes_keeps_every_input() -> None:
     assert dd_sources == {"P": ["A"]}  # O: PRINT's source is unknown
 
 
-def test_ims_step_keeps_dds_a_program_assigns_at_run_time(tmp_path: Path) -> None:
-    # CodeRabbit on PR 192: ASSIGN USING WS-DD may open any DD of the step
+@pytest.mark.parametrize("item", ["WS-DD", "DDVAR"])
+def test_ims_step_keeps_dds_a_program_assigns_at_run_time(
+    tmp_path: Path, item: str
+) -> None:
+    # CodeRabbit on PR 192: ASSIGN USING WS-DD may open any DD of the step;
+    # DDVAR is spelled like a DD name, the ASSIGN USING evidence decides
     root = tmp_path / "src"
     shutil.copytree(FIXTURES / "06-ims-db-dds", root)
     (root / "cbl" / "INRDR.cbl").write_text(
@@ -215,7 +221,7 @@ def test_ims_step_keeps_dds_a_program_assigns_at_run_time(tmp_path: Path) -> Non
         "       ENVIRONMENT DIVISION.\n"
         "       INPUT-OUTPUT SECTION.\n"
         "       FILE-CONTROL.\n"
-        "           SELECT IN-FILE ASSIGN USING WS-DD.\n"
+        f"           SELECT IN-FILE ASSIGN USING {item}.\n"
         "           SELECT RPT-FILE ASSIGN TO RPTOUT.\n"
         "       DATA DIVISION.\n"
         "       FILE SECTION.\n"
@@ -224,7 +230,7 @@ def test_ims_step_keeps_dds_a_program_assigns_at_run_time(tmp_path: Path) -> Non
         "       FD  RPT-FILE.\n"
         "       01  RPT-REC PIC X(80).\n"
         "       WORKING-STORAGE SECTION.\n"
-        "       01  WS-DD PIC X(8) VALUE 'IN1'.\n"
+        f"       01  {item} PIC X(8) VALUE 'IN1'.\n"
         "       PROCEDURE DIVISION.\n"
         "           OPEN INPUT IN-FILE OUTPUT RPT-FILE.\n"
         "           READ IN-FILE.\n"
@@ -339,3 +345,14 @@ def test_a_batch_application_with_no_job_keeps_its_entry(tmp_path: Path) -> None
     assert any(
         e["name"] == "BMPRPT" and e["detail"].get("dli_batch") for e in entries
     ), entries
+
+
+def test_one_table_read_by_two_names_keeps_both_pair_keys() -> None:
+    from lucille.scan.relations import _dedupe_refs, _StoreRef
+
+    # CodeRabbit on PR 192: T and APP.T are one table in the store
+    one = _StoreRef("APP.T", "db2", pair_keys=("#TABLE:T",))
+    two = _StoreRef("APP.T", "db2", pair_keys=("#TABLE:APP.T",))
+    assert _dedupe_refs([one, two]) == [
+        _StoreRef("APP.T", "db2", pair_keys=("#TABLE:APP.T", "#TABLE:T"))
+    ]

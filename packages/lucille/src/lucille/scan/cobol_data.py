@@ -144,6 +144,9 @@ def _select_rows(uses: _FileUses, unit_at: UnitAt) -> list[Connection]:
             "ddname": ddname(assign),
             "optional": bool(getattr(node, "is_optional", False)),
         }
+        if getattr(node, "assign_using", None):
+            # the DD name is the run-time value of this data item
+            detail["assign_using"] = True
         for kind in _directions(modes):
             rows.append(
                 Connection(

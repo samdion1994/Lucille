@@ -103,20 +103,27 @@ def test_db_url_holding_another_folders_scan_is_refused(
     assert "LUCILLE_DB_URL" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("change", "marker"),
+    [("ADD 1 TO CUST-ID", "CUST-ID (ADD)"), ("INITIALIZE CUST-ID", "(INITIALIZE)")],
+)
 def test_a_key_the_io_module_changes_is_not_linked_to_its_callers_value(
+    change: str,
+    marker: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     # CodeRabbit on PR 192: ADD 1 TO CUST-ID after MOVE LK-KEY TO CUST-ID in
-    # the callee means TXN-CUST holds the key minus one, not a key
+    # the callee means TXN-CUST holds the key minus one, not a key; a plain
+    # INITIALIZE (no field feeds it) leaves no key either
     root = tmp_path / "src"
     shutil.copytree(FIXTURES / "03-io-module", root)
     module = root / "cbl" / "CUSTIO.cbl"
     module.write_text(
         module.read_text().replace(
             "           MOVE LK-KEY TO CUST-ID\n",
-            "           MOVE LK-KEY TO CUST-ID\n           ADD 1 TO CUST-ID\n",
+            f"           MOVE LK-KEY TO CUST-ID\n           {change}\n",
         )
     )
     from lucille.scan.testdata import plan
@@ -134,7 +141,7 @@ def test_a_key_the_io_module_changes_is_not_linked_to_its_callers_value(
     monkeypatch.delenv("LUCILLE_DB_URL", raising=False)
     assert _run(["init", "."]) == 0
     assert _run(["testdata", "--out", "out"]) == 0
-    assert seen and all("CUST-ID (ADD)" in changed for changed in seen)
+    assert seen and all(marker in changed for changed in seen)
 
 
 def test_nested_tables_give_every_occurrence_and_slices_stay_inexact() -> None:

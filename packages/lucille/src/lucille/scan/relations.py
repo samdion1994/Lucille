@@ -626,6 +626,10 @@ def _build_program_dd_directions(
         dd = str(c.detail.get("ddname") or "").strip().upper()
         if info is None or info.kind not in _PROGRAM_KINDS or not dd:
             continue
+        if c.detail.get("assign_using"):
+            # ASSIGN USING: which DD the program opens is known at run time
+            # only; the key is no DD name, so the step is not sure of its DDs
+            out[c.source_file_id].setdefault(_RUNTIME_DD, set())
         found = out[c.source_file_id][dd]
         found.add("read" if c.type == READS_FILE else "write")
         if c.type == WRITES_FILE:
@@ -1177,7 +1181,9 @@ def _edge_detail(
 def _dedupe_refs(refs: list[_StoreRef]) -> list[_StoreRef]:
     # written_from is part of a ref: two LOADs into one table from
     # different inputs are two writes, each fed by its own input
-    seen: set[tuple[str, str, str, str, str, str, tuple[str, ...]]] = set()
+    # pair_keys are merged: ``T`` and ``APP.T`` read by one DSNTIAUL are one
+    # table, and each name's SYSREC output keeps its feed
+    seen: dict[tuple[str, str, str, str, str, str, tuple[str, ...]], int] = {}
     out: list[_StoreRef] = []
     for ref in refs:
         key = (
@@ -1189,9 +1195,13 @@ def _dedupe_refs(refs: list[_StoreRef]) -> list[_StoreRef]:
             ref.step_dd,
             ref.written_from,
         )
-        if key not in seen:
-            seen.add(key)
+        at = seen.get(key)
+        if at is None:
+            seen[key] = len(out)
             out.append(ref)
+        elif not set(ref.pair_keys) <= set(out[at].pair_keys):
+            merged = tuple(sorted({*out[at].pair_keys, *ref.pair_keys}))
+            out[at] = replace(out[at], pair_keys=merged)
     return out
 
 
@@ -1256,6 +1266,9 @@ def _gather_step_io(
 #: What a DD name can be; a file's ``ddname`` that is not one is the data
 #: item an ``ASSIGN USING`` names.
 _DD_NAME = re.compile(r"[A-Z@#$][A-Z0-9@#$]{0,7}")
+#: The program-DD key of a program with an ``ASSIGN USING`` file (scan
+#: detail ``assign_using``), whose data item may look like a DD name.
+_RUNTIME_DD = "*ASSIGN USING*"
 
 
 def _ims_database_dd(c: RelationConn, prog_dirs: dict[str, set[str]]) -> bool:
