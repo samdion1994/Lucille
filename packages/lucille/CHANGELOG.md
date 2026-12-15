@@ -4,6 +4,30 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.6.0](https://github.com/samdion1994/Lucille/compare/v2.5.0...v2.6.0) (2026-12-15)
+
+
+### Features
+
+* **floorplan:** clearer data lineage graph with program and job step boxes and full screen ([#196](https://github.com/samdion1994/Lucille/issues/196)) ([550be48](https://github.com/samdion1994/Lucille/commit/550be4843c284159cd31ffe8fcf8f5ca5ed8d888))
+* **floorplan:** show a Beta label beside Lucille in the sidebar ([#190](https://github.com/samdion1994/Lucille/issues/190)) ([cbb3062](https://github.com/samdion1994/Lucille/commit/cbb30625b980b4aa8120cc0d74b35cce328e3f3f))
+* **scan,floorplan:** lu scan -v/--debug timing log; MFS preview names input fields ([#193](https://github.com/samdion1994/Lucille/issues/193)) ([0b45caf](https://github.com/samdion1994/Lucille/commit/0b45cafda753c16568607f94329bd88b84cfc0de))
+* **scan:** tell IMS batch from transaction programs ([#189](https://github.com/samdion1994/Lucille/issues/189)) ([3fc6882](https://github.com/samdion1994/Lucille/commit/3fc68828bbd002bf2674b2975c2079bb68a17e81))
+
+
+### Bug Fixes
+
+* CodeRabbit's last review round on PR 192 ([#195](https://github.com/samdion1994/Lucille/issues/195)) ([0efb9bb](https://github.com/samdion1994/Lucille/commit/0efb9bb48b286b1cecf350a89b8cb5c3491966ce))
+* **floorplan:** a waiting search never acts on a view drawn again ([#188](https://github.com/samdion1994/Lucille/issues/188)) ([e73ef5f](https://github.com/samdion1994/Lucille/commit/e73ef5fcc6064345e290dcb1168ba927e9e2891c))
+* **scan,cobol,jcl:** templated JCL no longer hangs the scan; [preprocess] modules ([#197](https://github.com/samdion1994/Lucille/issues/197)) ([#198](https://github.com/samdion1994/Lucille/issues/198)) ([5ae1c22](https://github.com/samdion1994/Lucille/commit/5ae1c228c20311e5263e88a252cea51ec8775b2a))
+* **scan:** a stopped fill marks its scan incomplete; redact the probe's log ([#184](https://github.com/samdion1994/Lucille/issues/184)) ([fa57c38](https://github.com/samdion1994/Lucille/commit/fa57c38c50f236057cf211e765de35da8aee990d))
+* the 46 findings of the 2026-12-14 bug hunts ([#192](https://github.com/samdion1994/Lucille/issues/192)) ([2dcfb66](https://github.com/samdion1994/Lucille/commit/2dcfb66a9a069b68e3196ac41e84f5709d995f00))
+
+
+### Performance Improvements
+
+* **floorplan:** page the CRUD matrix and Data Lineage views ([#186](https://github.com/samdion1994/Lucille/issues/186)) ([8a4035c](https://github.com/samdion1994/Lucille/commit/8a4035cae04449cc01d15d55489822519c86c640))
+
 ## [2.5.0](https://github.com/samdion1994/Lucille/compare/v2.4.0...v2.5.0) (2026-12-14)
 
 
