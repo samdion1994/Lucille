@@ -46,7 +46,7 @@ starts, so no source member, `lucille.toml` or database is ever emptied.
 A control character in a logged name is written escaped (one record, one line).
 The log is then opened by `cli._open_log` and checked on the file opened
 (no final symbolic link, `O_NOFOLLOW`; a regular file with one link; not the
-database by device and inode) before it is emptied, so a path changed after
+database by device and inode, nor any SQLite file by its header) before it is emptied, so a path changed after
 the check is still refused; a new log is created owner-only (0600).
 
 While it runs, the command shows how far it has got on stderr

@@ -365,3 +365,18 @@ def test_the_open_checks_the_file_it_opened(tmp_path: Path) -> None:
         log.write("x")
     if os.name == "posix":
         assert swapped.stat().st_mode & 0o077 == 0
+
+
+def test_another_sqlite_database_named_log_is_not_emptied(tmp_path: Path) -> None:
+    from lucille.scan import cli
+
+    other = tmp_path / "other.log"
+    other.write_bytes(b"SQLite format 3\x00pages")
+    with pytest.raises(OSError, match="SQLite"):
+        cli._open_log(other, str(tmp_path / "s.db"))
+    assert other.read_bytes() == b"SQLite format 3\x00pages"
+    plain = tmp_path / "plain.log"
+    plain.write_text("an old run, longer than the new one\n", encoding="utf-8")
+    with cli._open_log(plain, str(tmp_path / "s.db")) as log:
+        log.write("new\n")
+    assert plain.read_text("utf-8") == "new\n"

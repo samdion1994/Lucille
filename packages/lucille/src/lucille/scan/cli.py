@@ -301,10 +301,11 @@ def _db_files(db: str) -> list[Path]:
 def _open_log(log_file: Path, db: str) -> TextIO:
     """Open *log_file* for the log, checked on the file actually opened: not
     through a symbolic link (``O_NOFOLLOW``), a regular file with one link,
-    not the database or a side file of it, and only then emptied. A path
+    not the database or a side file of it, not any SQLite database (by its
+    header), and only then emptied. A path
     changed between :func:`_log_file_problem` and this open is caught here.
     A new file is made readable by its owner only. Raises ``OSError``."""
-    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     flags |= getattr(os, "O_CLOEXEC", 0)
     fd = os.open(log_file, flags, 0o600)
     try:
@@ -318,7 +319,11 @@ def _open_log(log_file: Path, db: str) -> TextIO:
                 continue
             if (o.st_dev, o.st_ino) == (st.st_dev, st.st_ino):
                 raise OSError("it is the scan database")
+        if os.read(fd, 16) == b"SQLite format 3\x00":
+            # another scan's database, whatever its name
+            raise OSError("it is a SQLite database")
         os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
         return os.fdopen(fd, "w", encoding="utf-8")
     except BaseException:
         os.close(fd)
