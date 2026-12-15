@@ -54,8 +54,10 @@ from lucille.core.db import (
     sync_identity,
     table_columns,
 )
+from lucille.core.selfexec import module_command
 from lucille.scan import db as scan_db
 from lucille.scan import relations
+from lucille.scan.timing import timed
 
 log = logging.getLogger(__name__)
 
@@ -795,7 +797,7 @@ def _commands(
     ones has ended. ``change-scope`` is that last one: it keeps each
     program's call-graph part as it goes, so ``copybook-impact`` after it
     parses only the programs whose part it could not keep."""
-    cobol = [sys.executable, "-P", "-m", "lucille", "cobol", "analyze"]
+    cobol = [*module_command("lucille"), "cobol", "analyze"]
     # a PostgreSQL password never goes on a command line, which other
     # local users can read: the commands get it as PGPASSWORD (fill)
     cache_target = (
@@ -823,11 +825,24 @@ def _read_stderr(handle: IO[bytes]) -> str:
         handle.close()
 
 
+def _words(command: list[str]) -> list[str]:
+    """The ``cobol analyze <subcommand>`` words of a fill command, after
+    however many words start Lucille (``python -P -m lucille``, or the
+    standalone binary's own three)."""
+    start = len(module_command("lucille"))
+    return command[start : start + 3]
+
+
+def _label(command: list[str]) -> str:
+    return " ".join(_words(command))
+
+
 def _is_expected_fill_exit(command: list[str], rc: int, stderr_text: str) -> bool:
     """Whether *rc* is an expected exit status for a fill probe command."""
     if rc == 0:
         return True
-    sub = command[6] if len(command) > 6 else ""
+    words = _words(command)
+    sub = words[2] if len(words) > 2 else ""
     if sub == "reach" and rc == 2 and FILL_FIELD in stderr_text:
         return True
     return sub == "change-scope" and rc == 1 and not stderr_text.strip()
@@ -842,6 +857,8 @@ class _Fill:
         self.env = env
         self.error: str | None = None
         self.deadline = time.monotonic() + FILL_TIMEOUT
+        #: when each command started, by its process object (``lu scan -v``)
+        self.started: dict[int, float] = {}
         #: every command started and not yet waited for
         self.running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
 
@@ -858,7 +875,7 @@ class _Fill:
                     process = self._start(command, err_file)
             except OSError as exc:
                 err_file.close()
-                self.error = f"{' '.join(command[4:7])}: {exc}"
+                self.error = f"{_label(command)}: {exc}"
                 continue
             running.append((command, process, err_file))
         return running
@@ -878,6 +895,8 @@ class _Fill:
             start_new_session=sys.platform != "win32",
         )
         self.running.append((command, process, err_file))
+        self.started[id(process)] = time.monotonic()
+        log.debug("results: started %s", " ".join(command[4:7]))
         return process
 
     def wait(
@@ -892,17 +911,23 @@ class _Fill:
             process.kill()
             process.wait()
             err_file.close()
-            self.error = (
-                f"{' '.join(command[4:7])}: still running after {FILL_TIMEOUT:.0f} s"
-            )
+            self.error = f"{_label(command)}: still running after {FILL_TIMEOUT:.0f} s"
             return
         stderr_text = _read_stderr(err_file)
+        # the commands run side by side and are waited for in turn: a time
+        # is when it was seen done, at most that long
+        log.info(
+            "  results: %s: done within %.2fs (exit %s)",
+            " ".join(command[4:7]),
+            time.monotonic() - self.started.get(id(process), time.monotonic()),
+            rc,
+        )
         if not _is_expected_fill_exit(command, rc, stderr_text):
             first_line = (
                 stderr_text.strip().splitlines()[0] if stderr_text.strip() else ""
             )
             suffix = f" ({first_line})" if first_line else ""
-            self.error = f"{' '.join(command[4:7])}: exited {rc}{suffix}"
+            self.error = f"{_label(command)}: exited {rc}{suffix}"
 
 
 def _has_cobol_programs(db: Path | str) -> bool:
@@ -1034,16 +1059,30 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
         raise
     error = run.error
     try:
-        counts: dict[str, Any] = dict(write_tables(db, root, run_id=run_id))
+        with timed(log, "  results: writing the tables"):
+            counts: dict[str, Any] = dict(write_tables(db, root, run_id=run_id))
     except (sqlite3.Error, DatabaseError, ValueError) as exc:
         counts = {}
         error = error or f"results not stored: {exc}"
     except BaseException:
         _mark_incomplete(db, run_id, _STOPPED)
         raise
+    if counts.pop("superseded", False):
+        # another scan of the same database finished in the meantime: its
+        # results are the stored ones, so this scan says it stored none
+        # (no mark: the scan row is the other run's)
+        return {"error": error or _SUPERSEDED}
     if error:
         _mark_incomplete(db, run_id, error)
     return {**counts, "error": error}
+
+
+#: What a scan reports when another scan replaced the database before its
+#: results were stored.
+_SUPERSEDED = (
+    "results not stored: another scan of the same database finished while "
+    "this one ran (its results are the ones stored)"
+)
 
 
 #: The key of ``scans.detail_json`` that says why the scan's stored results

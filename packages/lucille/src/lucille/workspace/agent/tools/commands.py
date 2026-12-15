@@ -303,29 +303,34 @@ def _resolves_under(path: Path, root: Path) -> bool:
 def _outside(value: str, root: Path) -> bool:
     """Whether *value* reads as a path that leaves *root*: absolute, from
     the home folder, or climbing out with ``..``."""
-    if not value or "\n" in value:
+    if not value:
         return False
+    # a newline is legal in a POSIX file name: a value holding one is checked
+    # like any other (`--log-file=/elsewhere/a\nb.log` names a file)
     if value.startswith("~"):
         return True
     candidate = Path(value)
     if not candidate.is_absolute():
-        # A relative path climbing out, or one through a link that may.
-        if ".." not in candidate.parts and not _lexists(root / candidate):
-            return False
+        # A relative path climbing out, or one through a link that may: a
+        # missing file too, under a folder that links out (`out/x.log` with
+        # `out` a link elsewhere is where the command would create it).
         candidate = root / candidate
     try:
         resolved = candidate.resolve()
+    except ValueError:
+        # not a path at all (a NUL in a question's words)
+        return False
     except (OSError, RuntimeError):
         return True
-    return not resolved.is_relative_to(root)
+    return not (resolved.is_relative_to(root) or resolved.is_relative_to(_real(root)))
 
 
-def _lexists(path: Path) -> bool:
-    """Whether *path* exists, as a link or otherwise."""
+def _real(root: Path) -> Path:
+    """*root* with its own links followed (where it cannot be: as given)."""
     try:
-        return os.path.lexists(path)
-    except (OSError, ValueError):
-        return False
+        return root.resolve()
+    except (OSError, RuntimeError):
+        return root
 
 
 def _parse_valued(help_text: str) -> frozenset[str]:

@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille import __version__
+from lucille.core.selfexec import module_command
 from lucille.mock.debugging_lines import activate_debugging_lines
 from lucille.mock.report.artifacts import fresh_result
 
@@ -318,21 +319,15 @@ def _run_cli(args: list[str], timeout: int | None) -> tuple[int, str]:
 
     # -P: never import Python planted in the cwd, the user's tree (#150).
     command = [
-        sys.executable,
-        "-P",
-        "-m",
-        "lucille.mock.cli.main",
+        *module_command("lucille.mock"),
         *args,
         *config_argv(),
     ]
+    from lucille.mock.runtime._proc import run_child
+
     try:
-        completed = subprocess.run(  # noqa: S603 -- argv list, no shell
-            command,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        # stopped so it cleans up (its binary, its sandbox), never SIGKILLed
+        completed = run_child(command, timeout=timeout)
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout}s"
     return completed.returncode, (completed.stdout + completed.stderr)

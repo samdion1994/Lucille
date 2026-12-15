@@ -73,7 +73,27 @@ def data_use(link: Link) -> tuple[str, str] | None:
         return None
     if link.target_kind == "cics_file":
         return "CICS file", found[1]
+    if link.type == "uses_ims_segment":
+        return found[0], _dli_how(link)
     return found
+
+
+#: DL/I calls that change a segment.
+_DLI_WRITES = frozenset({"ISRT", "REPL", "DLET"})
+
+
+def _dli_how(link: Link) -> str:
+    """How one DL/I call uses its segment: a GU / GN / GNP (and their
+    hold forms) reads it, ISRT / REPL / DLET writes it; ``uses`` when the
+    scan did not record the call. Several candidates (``GU/REPL``, a
+    function variable with both values) keep both directions: ``uses``."""
+    codes = set(str(link.detail.get("dli_function_code") or "").upper().split("/"))
+    codes.discard("")
+    if not codes:
+        return "uses"
+    writes = codes <= _DLI_WRITES
+    reads = all(code.startswith("G") for code in codes)
+    return "writes" if writes else "reads" if reads else "uses"
 
 
 def cell(text: object) -> str:

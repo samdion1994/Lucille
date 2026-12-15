@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from ..dataset_lifecycle import DatasetEvent
 from ..gdg import GdgDefinition
+from ..utils import split_source_lines
 from ._invoked import _normalize_control_text
 from .base import ProgramAnalysis, ProgramProfile, _sysin_text
 
@@ -217,7 +218,7 @@ def idcams_relations(step: Step) -> list[tuple[str, str, str]]:
     """
     text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
     found: list[tuple[str, str, str]] = []
-    for line in text.splitlines():
+    for line in split_source_lines(text):
         define = _RE_DEFINE.match(line)
         kind = _DEFINE_KINDS[define.group(1).upper()] if define else ""
         operand = _RELATION_OPERANDS.get(kind)
@@ -254,7 +255,7 @@ def idcams_aix_keys(step: Step) -> list[tuple[str, int, int, bool]]:
     """
     text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
     found: list[tuple[str, int, int, bool]] = []
-    for line in text.splitlines():
+    for line in split_source_lines(text):
         define = _RE_DEFINE.match(line)
         if define is None or _DEFINE_KINDS[define.group(1).upper()] != "AIX":
             continue
@@ -293,7 +294,7 @@ def idcams_gdg_definitions(step: Step) -> list[GdgDefinition]:
     """
     text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
     found: list[GdgDefinition] = []
-    for line in text.splitlines():
+    for line in split_source_lines(text):
         define = _RE_DEFINE.match(line)
         if define is None or _DEFINE_KINDS[define.group(1).upper()] != "GDG":
             continue
@@ -328,7 +329,7 @@ def idcams_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
     """
     text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
     uses: list[tuple[str, str, str, str]] = []
-    for line, on_failure in _branch_lines(text.splitlines()):
+    for line, on_failure in _branch_lines(split_source_lines(text)):
         found = _line_uses(step, line)
         if on_failure:
             found = [(r, d, dd, c + ON_FAILURE) for r, d, dd, c in found]
@@ -572,6 +573,46 @@ def _repro_uses(step: Step, command: str) -> list[tuple[str, str, str, str]]:
         if dd is not None and isinstance(dd.dataset_name, str) and dd.dataset_name:
             uses.append((role, dd.dataset_name, dd.name or operand.upper(), via))
     return uses
+
+
+def idcams_repro_pairs(
+    step: Step,
+) -> list[tuple[list[tuple[str, str]], list[tuple[str, str]]]]:
+    """Each ``REPRO`` of an IDCAMS *step*, in order: its sources and its
+    targets, each ``("dd", DDNAME)`` (``INFILE`` / ``OUTFILE``) or
+    ``("dsn", DATASET)`` (``INDATASET`` / ``OUTDATASET``). A REPRO copies
+    its own source into its own target, never another REPRO's: lineage pairs
+    them with this."""
+    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
+    pairs: list[tuple[list[tuple[str, str]], list[tuple[str, str]]]] = []
+    for line, _ in _branch_lines(split_source_lines(text)):
+        if not _RE_REPRO.match(line):
+            continue
+        sources: list[tuple[str, str]] = []
+        targets: list[tuple[str, str]] = []
+        for match in _RE_REPRO_OPERAND.finditer(line):
+            role, kind = _REPRO_OPERANDS[match.group(1).upper()]
+            name = _strip_quotes(match.group(2)).upper()
+            (sources if role == "read" else targets).append((kind, name))
+        pairs.append((sources, targets))
+    return pairs
+
+
+def idcams_other_targets(step: Step) -> set[tuple[str, str]]:
+    """What the commands of an IDCAMS *step* other than ``REPRO`` write
+    (``PRINT ... OUTFILE(dd)``, ``EXPORT ... OUTFILE``), each ``("dd",
+    DDNAME)`` or ``("dsn", DATASET)``: lineage cannot pair their sources,
+    so a target among them stays open to every input of the step."""
+    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
+    targets: set[tuple[str, str]] = set()
+    for line, _ in _branch_lines(split_source_lines(text)):
+        if _RE_REPRO.match(line):
+            continue
+        for match in _RE_REPRO_OPERAND.finditer(line):
+            role, kind = _REPRO_OPERANDS[match.group(1).upper()]
+            if role == "write":
+                targets.add((kind, _strip_quotes(match.group(2)).upper()))
+    return targets
 
 
 def _repro_notes(step: Step, text: str) -> list[str]:

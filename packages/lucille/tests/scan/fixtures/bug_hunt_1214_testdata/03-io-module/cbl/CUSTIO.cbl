@@ -1,0 +1,31 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CUSTIO.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT CUSTF ASSIGN TO CUSTDD
+              ORGANIZATION IS INDEXED ACCESS IS RANDOM
+              RECORD KEY IS CUST-ID.
+       DATA DIVISION.
+       FILE SECTION.
+       FD CUSTF.
+       01 CUST-REC.
+          05 CUST-ID      PIC 9(6).
+          05 CUST-NAME    PIC X(20).
+       WORKING-STORAGE SECTION.
+       01 WS-OPEN PIC X VALUE 'N'.
+       LINKAGE SECTION.
+       01 LK-IO.
+          05 LK-FUNC      PIC X(4).
+          05 LK-KEY       PIC 9(6).
+          05 LK-NAME      PIC X(20).
+       PROCEDURE DIVISION USING LK-IO.
+           IF WS-OPEN = 'N'
+              OPEN INPUT CUSTF
+              MOVE 'Y' TO WS-OPEN
+           END-IF
+           MOVE LK-KEY TO CUST-ID
+           READ CUSTF INVALID KEY MOVE SPACES TO LK-NAME
+              NOT INVALID KEY MOVE CUST-NAME TO LK-NAME
+           END-READ
+           GOBACK.

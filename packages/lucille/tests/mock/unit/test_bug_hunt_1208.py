@@ -116,7 +116,10 @@ def test_a_number_too_big_for_its_host_variable_is_minus_304(
             "SELECT TIMESTAMP('2026-01-01-10.00.00.000000') INTO :X FROM T",
             "2026-01-01-10.00.00.000000",
         ),
-        ("SELECT DECIMAL(AMT, 9, 2) INTO :X FROM T", "5"),
+        (
+            "SELECT DECIMAL(AMT, 9, 2) INTO :X FROM T",
+            "5.00",
+        ),  # scale kept (bug hunt 1214)
         ("SELECT CHAR(D, ISO) INTO :X FROM T", "2026-01-31"),
         ("SELECT CHAR(D, USA) INTO :X FROM T", "01/31/2026"),
         ("SELECT ID CONCAT 'X' INTO :X FROM T", "A   X"),  # CHAR(4) is padded

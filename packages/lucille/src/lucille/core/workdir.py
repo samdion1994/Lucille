@@ -59,12 +59,15 @@ FLOORPLAN_MARK = "# lu floorplan output"
 #: What SQLite may keep beside a database while or after it writes.
 _SIDECARS = ("-journal", "-wal", "-shm")
 
+#: The lock a scan holds while it writes the database.
+_LOCK_LINE = f"{SCAN_DB_NAME}.lock"
+
 #: The ``.gitignore`` :func:`ensure_dir` writes: the database and its
 #: temporaries are a derived index (megabytes, rebuilt by ``lu scan``);
 #: generated pages and test data are left for the team to commit or not.
 _GITIGNORE = (
     "# written by lucille: the scan database is rebuilt by `lu scan`\n"
-    f"{SCAN_DB_NAME}\n{SCAN_DB_NAME}-*\n{SCAN_DB_NAME}.*.tmp\n"
+    f"{SCAN_DB_NAME}\n{SCAN_DB_NAME}-*\n{SCAN_DB_NAME}.*.tmp\n{_LOCK_LINE}\n"
 )
 
 
@@ -90,7 +93,24 @@ def ensure_dir(root: str | Path) -> Path:
             ignore.write_text(_GITIGNORE, encoding="utf-8")
         except OSError as exc:
             print(f"lucille: could not write {ignore}: {exc}", file=sys.stderr)
+    else:
+        _add_lock_line(ignore)
     return folder
+
+
+def _add_lock_line(ignore: Path) -> None:
+    """Add the lock file to a ``.gitignore`` an older lucille wrote (its
+    first line is ours) that does not name it yet; a user's own file, or
+    a link, is left alone."""
+    if ignore.is_symlink() or not ignore.is_file():
+        return
+    try:
+        text = ignore.read_text("utf-8")
+        if not text.startswith(_GITIGNORE.splitlines()[0]) or _LOCK_LINE in text:
+            return
+        ignore.write_text(text.rstrip("\n") + f"\n{_LOCK_LINE}\n", "utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"lucille: could not update {ignore}: {exc}", file=sys.stderr)
 
 
 def default_db(root: str | Path, *, migrate: bool = True) -> Path:

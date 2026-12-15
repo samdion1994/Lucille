@@ -65,3 +65,5 @@ no entry in `complexity-baseline.txt`, so any function over 12 fails. Every
 warning, a caveat, or a re-raise): `tools/silent_except_ratchet.py` fails on a
 silent one beyond `silent-except-baseline.txt` (tests in
 `tests/tools/test_silent_except_ratchet.py`).
+
+2026-12-14: `tests/core/test_db.py` expects `[scan] db` relative to lucille.toml's folder and INTEGER translated to BIGINT for PostgreSQL.

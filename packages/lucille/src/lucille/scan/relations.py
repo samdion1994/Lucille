@@ -281,10 +281,22 @@ class _StoreRef:
     #: The DD of the current step an input arrived through (a temporary
     #: dataset's DD for the origins it carries).
     step_dd: str = ""
+    #: What else names this input in its step's ``written_from`` lists: the
+    #: ``#REPROn`` keys of the IDCAMS REPROs that read it by dataset name.
+    pair_keys: tuple[str, ...] = ()
 
     @property
     def in_dd(self) -> str:
         return self.step_dd or self.dd
+
+    def fed_into(self, written_from: tuple[str, ...]) -> bool:
+        """Whether this input feeds an output whose utility pairs it with
+        *written_from* (empty: every input of the step does)."""
+        if not written_from:
+            return True
+        if self.in_dd and self.in_dd in written_from:
+            return True
+        return not self.step_dd and any(k in written_from for k in self.pair_keys)
 
 
 #: The IF/THEN/ELSE branches a step runs in (``("IF1.THEN",)``); ``()``
@@ -302,15 +314,21 @@ def _parse_json_dict(raw: str | None) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _clean_dataset(name: str) -> str | None:
+_MEMBER_REF = re.compile(r"[^()]+\([A-Z@#$][A-Z0-9@#$]{0,7}\)")
+
+
+def _clean_dataset(name: str, *, members: bool = False) -> str | None:
     """Base dataset name (GDG generation stripped); None for blank, temporary,
-    NULLFILE or PDS member ``LIB(MEM)``."""
+    NULLFILE or PDS member ``LIB(MEM)``, which *members* keeps as it is (a
+    member a step copies as data)."""
     raw = name.strip().upper()
     if not raw or raw == "NULLFILE" or raw.startswith("&"):
         return None
     base = jcl_api.dataset_key(raw)
-    if not base or base.startswith("&") or base.endswith(")"):
+    if not base or base.startswith("&"):
         return None
+    if base.endswith(")"):
+        return base if members and _MEMBER_REF.fullmatch(base) else None
     return base
 
 
@@ -608,6 +626,10 @@ def _build_program_dd_directions(
         dd = str(c.detail.get("ddname") or "").strip().upper()
         if info is None or info.kind not in _PROGRAM_KINDS or not dd:
             continue
+        if c.detail.get("assign_using"):
+            # ASSIGN USING: which DD the program opens is known at run time
+            # only; the key is no DD name, so the step is not sure of its DDs
+            out[c.source_file_id].setdefault(_RUNTIME_DD, set())
         found = out[c.source_file_id][dd]
         found.add("read" if c.type == READS_FILE else "write")
         if c.type == WRITES_FILE:
@@ -876,6 +898,11 @@ class _StepSpec:
     prog_rank: int = 99
     dd_conns: list[RelationConn] = field(default_factory=list)
     branch: _Branch = ()
+    #: Runs only when the job fails (``COND=ONLY``, ``IF ABEND``).
+    failure_only: bool = False
+    #: Runs an IMS program (DFSRRC00 ``PARM='DLI,...'``): its databases are
+    #: reached through DL/I, by segment, not through their DDs.
+    ims: bool = False
 
 
 def _collect_job_steps(
@@ -909,6 +936,10 @@ def _collect_job_steps(
 
 
 def _record_step_conn(ctx: _Context, spec: _StepSpec, c: RelationConn) -> None:
+    if c.detail.get("failure_only") and c.type == EXECUTES:
+        spec.failure_only = True
+    if c.type == EXECUTES and c.detail.get("region"):
+        spec.ims = True
     branch = str(c.detail.get("branch") or "")
     if branch and not spec.branch:
         spec.branch = tuple(branch.split("/"))
@@ -960,10 +991,14 @@ def _classify_step_dd(
     (DD -> directions) is how the step's programs open their files, None
     for a utility step."""
     if c.type in (READS_TABLE, WRITES_TABLE) and c.resolution != SYSTEM:
+        table = ctx.canonical_table(c.target_name)
         if c.type == READS_TABLE:
-            return [("in", _StoreRef(ctx.canonical_table(c.target_name), STORE_DB2))]
+            key = str(c.detail.get("pair_key") or "")
+            keys = (key.upper(),) if key else ()
+            return [("in", _StoreRef(table, STORE_DB2, pair_keys=keys))]
         if _sql_is_write_output(c.detail):
-            return [("out", _StoreRef(ctx.canonical_table(c.target_name), STORE_DB2))]
+            fed = tuple(str(x).upper() for x in c.detail.get("written_from") or ())
+            return [("out", _StoreRef(table, STORE_DB2, written_from=fed))]
         return []
     if c.target_kind != "dataset":
         return []
@@ -991,7 +1026,7 @@ def _classify_jcl_dd(
         return _classify_temp_dd(c, dd, prog_dirs, written_from)
     if _is_new_delete_only(c.detail):
         return []
-    dsn = _clean_dataset(c.target_name)
+    dsn = _clean_dataset(c.target_name, members=True)
     if not dsn:
         return []
     written_by = str(c.detail.get("written_by") or "")
@@ -1043,7 +1078,15 @@ def _classify_named_dataset(
         return None
     cmd = str(c.detail.get("command") or "")
     ref = _StoreRef(
-        dsn, ctx.dataset_kind(dsn), written_by=cmd if use == "write" else ""
+        dsn,
+        ctx.dataset_kind(dsn),
+        written_by=cmd if use == "write" else "",
+        written_from=tuple(str(x).upper() for x in c.detail.get("written_from") or ())
+        if use == "write"
+        else (),
+        pair_keys=tuple(str(x).upper() for x in c.detail.get("repro_keys") or ())
+        if use == "read"
+        else (),
     )
     return ("in" if use == "read" else "out"), ref
 
@@ -1136,13 +1179,29 @@ def _edge_detail(
 
 
 def _dedupe_refs(refs: list[_StoreRef]) -> list[_StoreRef]:
-    seen: set[tuple[str, str, str, str, str, str]] = set()
+    # written_from is part of a ref: two LOADs into one table from
+    # different inputs are two writes, each fed by its own input
+    # pair_keys are merged: ``T`` and ``APP.T`` read by one DSNTIAUL are one
+    # table, and each name's SYSREC output keeps its feed
+    seen: dict[tuple[str, str, str, str, str, str, tuple[str, ...]], int] = {}
     out: list[_StoreRef] = []
     for ref in refs:
-        key = (ref.name, ref.kind, ref.dd, ref.fd, ref.via_temp, ref.step_dd)
-        if key not in seen:
-            seen.add(key)
+        key = (
+            ref.name,
+            ref.kind,
+            ref.dd,
+            ref.fd,
+            ref.via_temp,
+            ref.step_dd,
+            ref.written_from,
+        )
+        at = seen.get(key)
+        if at is None:
+            seen[key] = len(out)
             out.append(ref)
+        elif not set(ref.pair_keys) <= set(out[at].pair_keys):
+            merged = tuple(sorted({*out[at].pair_keys, *ref.pair_keys}))
+            out[at] = replace(out[at], pair_keys=merged)
     return out
 
 
@@ -1188,7 +1247,12 @@ def _gather_step_io(
     io = _StepIO(list(cob_in), list(cob_out))
     io.reachable = ctx.callees_of(step.app_prog_ids) if has_app else set()
     prog_dirs = _step_prog_dirs(ctx, io.reachable) if has_app else None
+    # a program that opens a file by a name it holds at run time (ASSIGN
+    # USING WS-DD: the scan saw the data item, not a DD) may open any DD
+    sure = prog_dirs is not None and all(_DD_NAME.fullmatch(dd) for dd in prog_dirs)
     for c in step.dd_conns:
+        if step.ims and sure and _ims_database_dd(c, prog_dirs or {}):
+            continue
         for role, val in _classify_step_dd(ctx, c, bound_dds, prog_dirs):
             io.add(role, val)
     for pid in sorted(io.reachable):
@@ -1199,12 +1263,31 @@ def _gather_step_io(
     return io
 
 
+#: What a DD name can be; a file's ``ddname`` that is not one is the data
+#: item an ``ASSIGN USING`` names.
+_DD_NAME = re.compile(r"[A-Z@#$][A-Z0-9@#$]{0,7}")
+#: The program-DD key of a program with an ``ASSIGN USING`` file (scan
+#: detail ``assign_using``), whose data item may look like a DD name.
+_RUNTIME_DD = "*ASSIGN USING*"
+
+
+def _ims_database_dd(c: RelationConn, prog_dirs: dict[str, set[str]]) -> bool:
+    """A DD of an IMS step that its programs open no file on: a database
+    (or its index) the region reaches by DL/I, or an IMS DD of its own. The
+    segment the program calls stands for the database; the DD would show
+    it a second time, as a plain read."""
+    if c.target_kind != "dataset" or c.type == NAMES_DATASET:
+        return False
+    dd = str(c.detail.get("ddname") or "").upper()
+    return bool(dd) and dd not in prog_dirs and not c.detail.get("written_by")
+
+
 def _feeds(src: _StoreRef, dst: _StoreRef) -> bool:
     """Whether *src* can feed *dst* in one step: not the same store, and
     one of *dst*'s paired input DDs when its utility pairs them."""
     if (src.name, src.kind) == (dst.name, dst.kind):
         return False
-    return not dst.written_from or src.in_dd in dst.written_from
+    return src.fed_into(dst.written_from)
 
 
 def _emit_step_relations(
@@ -1236,6 +1319,8 @@ def _emit_step_relations(
             )
             conf = 0.9 if (is_sort or field_ev) else (0.85 if has_app else 0.8)
             detail = _edge_detail(src, dst, field_evidence=field_ev)
+            if step.failure_only:
+                detail["on_failure"] = True
             relations.append(
                 DataRelation(
                     source_name=src.name,
@@ -1286,11 +1371,7 @@ def _forward_temp_origins(
     vs ELSE, or a branch that may not have run) stay beside it, and so does
     everything when the step appends (``OPEN EXTEND``, ``DISP=MOD``)."""
     for temp in temp_outs:
-        feeding = [
-            ref
-            for ref in expanded_ins
-            if not temp.written_from or ref.in_dd in temp.written_from
-        ]
+        feeding = [ref for ref in expanded_ins if ref.fed_into(temp.written_from)]
         forwarded = [
             _StoreRef(
                 ref.name,

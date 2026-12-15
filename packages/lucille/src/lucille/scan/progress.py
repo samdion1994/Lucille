@@ -99,6 +99,12 @@ class ProgressLine:
             self.stream.write(text + "\n")
         self.stream.flush()
 
+    def clear(self) -> None:
+        """Clear the in-place line for a log line (``lu scan -v``); the next
+        call draws it again."""
+        self.close()
+        self._last_draw = float("-inf")
+
     def close(self) -> None:
         """Clear the in-place line, so the summary starts on a clean line."""
         if self.live and self._width and not self.broken:

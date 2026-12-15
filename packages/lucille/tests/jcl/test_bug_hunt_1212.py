@@ -586,3 +586,54 @@ def test_cp_descriptor_words_take_escapes_and_need_closed_quotes() -> None:
     assert uses("SH cp /u/in \"//'P.OUT'\" 2>&\\1") == write
     assert uses('SH cp /u/in "//\'P.OUT\'" 2>&"1"') == write
     assert uses('SH cp /u/in "//\'P.OUT\'" 2>&"1') == []
+
+
+def test_iebcopy_groups_read_whole_statements() -> None:
+    from lucille.jcl import api as jcl_api
+    from lucille.jcl.utility_outputs import _iebcopy_sources
+
+    # CodeRabbit on PR 192 (2026-12-15)
+
+    text = (
+        "//J JOB\n//S EXEC PGM=IEBCOPY\n//SYSIN DD *\n"
+        " COPY OUTDD=O1,INDD=I1\n COPY INDD=I2,\n      OUTDD=O2\n"
+        " COPY OUTDD=O3,INDD=(A,R)\n COPY OUTDD=O4,INDD=((B,R),C)\n/*\n"
+    )
+    assert _iebcopy_sources(jcl_api.parse_jcl(text).steps[0]) == {
+        "O1": ["I1"],
+        "O2": ["I2"],
+        "O3": ["A", "R"],
+        "O4": ["B", "C"],
+    }
+
+
+def test_iebcopy_carries_an_earlier_groups_sources_into_a_later_one() -> None:
+    from lucille.jcl import api as jcl_api
+    from lucille.jcl.utility_outputs import _iebcopy_sources
+
+    # CodeRabbit on PR 192: T a temporary library copied on into B
+    text = (
+        "//J JOB\n//S EXEC PGM=IEBCOPY\n//SYSIN DD *\n"
+        " COPY OUTDD=T,INDD=A\n COPY OUTDD=B,INDD=T\n"
+        " COPY OUTDD=U\n COPY OUTDD=V,INDD=U\n COPY OUTDD=W,INDD=C\n/*\n"
+    )
+    assert _iebcopy_sources(jcl_api.parse_jcl(text).steps[0]) == {
+        "T": ["A"],
+        "B": ["A", "T"],
+        "W": ["C"],
+    }
+
+
+def test_a_repro_from_a_target_with_unknown_sources_keeps_every_input() -> None:
+    from lucille.jcl import api as jcl_api
+
+    # CodeRabbit on PR 192: PRINT C->T makes T's sources unknown, so B too
+    text = (
+        "//J JOB\n//S EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n//SYSIN DD *\n"
+        " REPRO INFILE(A) OUTFILE(T)\n PRINT INFILE(C) OUTFILE(T)\n"
+        " REPRO INFILE(T) OUTFILE(B)\n REPRO INFILE(D) OUTFILE(E)\n/*\n"
+    )
+    dd_sources, _dsn, _keys = jcl_api.idcams_repro_links(
+        jcl_api.parse_jcl(text).steps[0]
+    )
+    assert dd_sources == {"E": ["D"]}

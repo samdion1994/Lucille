@@ -606,3 +606,5 @@ fields) is left out; the `layout` finding already says the record moves. CardDem
 `ACCT-CURR-BAL --to 9(11)V99` went from 328 to 124 lines.
 
 Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): the pre-existing-truncation skips moved into `_not_the_changes`.
+
+2026-12-15 (PR 192 review): a plain `INITIALIZE` (no `REPLACING ... BY` field) records each receiver in `in_place` as a `move` change (`_reset_in_place`), so a value that reached the field earlier is not carried through it unmarked; the testdata planner reads it as `(INITIALIZE)`.

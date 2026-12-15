@@ -445,3 +445,13 @@ CodeRabbit round 2 on PR 154 (2026-12-13): a digit date shape needs ASCII digits
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): A phone's leading zeros are padding: the stand-in width counts significant digits, so one number in an X and a 9 field gets one stand-in.
 
 - 2026-12-13 (PR 155 review): phone stand-ins keep the significant-digit width; a field wider than 10 digits cycle-walks the permutation until the first digit is nonzero, so stand-ins of two widths never meet in one field.
+
+2026-12-14 (bug hunt 1214): `convert` reads `generate data`'s own JSON (`{"rows": [...]}`) and its `--header-style path` CSV (`_path_column`: qualified name plus occurrence); its CSV ends lines with `\n` like generate data; csv to csv normalises numbers to the field's scale (`_normalised_row`: `+` and spaces dropped). Masking classifies a field through its group (`masking.classify_spec` uses `pii.classify_in_group`), a split DOB or expiry part gets its stand-in part (`_date_part_stand_in`), and a masked text card number stays where the number stood (left-aligned).
+
+CodeRabbit on PR 192 (2026-12-15): `convert` writes CSV/JSON numbers in fixed point (`format(n, "f")`, never `1E-8`), and maps HIGH-VALUES only when the text crosses a charset or comes from text (`EncodingOptions.map_high_values`), so a byte like EBCDIC X'DF' keeps its value in a same-charset record copy. Masking treats a field under a group of the same PII category (a split SSN or card) as a part and permutes its digits, so distinct values stay distinct.
+
+CodeRabbit on PR 192, follow-up (2026-12-15): a one-digit part is masked by a keyed rotation of 0-9 (one to one), and a narrow field masked with a category its own name does not name (a REDEFINES view of an SSN or card's bytes) counts as a part, so its digits are permuted instead of zeroed.
+
+2026-12-15: `classify_view_fields` also reports in `ViewCategories.parts` the fields that hold one part of a number another REDEFINES view splits; the mask functions mask them one to one (`mask_value(..., split_part=True)`).
+
+2026-12-15 (PR 192 review, round 3): a split part another view reads as a number (`digits_only`) is masked by the one-to-one permutation when its value is all digits, the digit hash only otherwise (`how == "digits+part"` in `mask_record_dicts`).
