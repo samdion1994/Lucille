@@ -413,8 +413,9 @@ def idcams_repro_links(
     step's REPROs from 1). *dataset_sources*: the same for an ``OUTDATASET``
     name. *dataset_keys*: an ``INDATASET`` name -> the ``#REPROn`` keys of
     the REPROs that read it. A target whose REPRO names no source is left
-    out (every input of the step may feed it)."""
-    from .program_profiles.idcams import idcams_repro_pairs
+    out (every input of the step may feed it), and so is one another IDCAMS
+    command writes too (``PRINT ... OUTFILE``), whose sources are unknown."""
+    from .program_profiles.idcams import idcams_other_targets, idcams_repro_pairs
 
     dd_sources: dict[str, set[str]] = {}
     dsn_sources: dict[str, set[str]] = {}
@@ -437,6 +438,8 @@ def idcams_repro_links(
             into = dd_sources if kind == "dd" else dsn_sources
             into.setdefault(name, set()).update(feeds)
             written.setdefault((kind, name), set()).update(feeds)
+    for kind, name in idcams_other_targets(step):
+        (dd_sources if kind == "dd" else dsn_sources).pop(name, None)
     return (
         {k: sorted(v) for k, v in dd_sources.items()},
         {k: sorted(v) for k, v in dsn_sources.items()},

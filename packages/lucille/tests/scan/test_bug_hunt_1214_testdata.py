@@ -101,3 +101,37 @@ def test_db_url_holding_another_folders_scan_is_refused(
     capsys.readouterr()
     assert _run(["testdata", "--out", "out"]) == 2
     assert "LUCILLE_DB_URL" in capsys.readouterr().err
+
+
+def test_a_key_the_io_module_changes_is_not_linked_to_its_callers_value(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # CodeRabbit on PR 192: ADD 1 TO CUST-ID after MOVE LK-KEY TO CUST-ID in
+    # the callee means TXN-CUST holds the key minus one, not a key
+    root = tmp_path / "src"
+    shutil.copytree(FIXTURES / "03-io-module", root)
+    module = root / "cbl" / "CUSTIO.cbl"
+    module.write_text(
+        module.read_text().replace(
+            "           MOVE LK-KEY TO CUST-ID\n",
+            "           MOVE LK-KEY TO CUST-ID\n           ADD 1 TO CUST-ID\n",
+        )
+    )
+    from lucille.scan.testdata import plan
+
+    seen: list[str] = []
+    real = plan._caller_links
+
+    def spy(*args, **kwargs):  # type: ignore[no-untyped-def]
+        for link in real(*args, **kwargs):
+            seen.append(link.changed)
+            yield link
+
+    monkeypatch.setattr(plan, "_caller_links", spy)
+    monkeypatch.chdir(root)
+    monkeypatch.delenv("LUCILLE_DB_URL", raising=False)
+    assert _run(["init", "."]) == 0
+    assert _run(["testdata", "--out", "out"]) == 0
+    assert seen and all("CUST-ID (ADD)" in changed for changed in seen)

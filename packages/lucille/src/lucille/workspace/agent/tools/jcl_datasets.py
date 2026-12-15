@@ -358,6 +358,8 @@ READS_TOO = " (reads it too)"
 
 #: DL/I calls that change a segment.
 _DLI_CHANGES = frozenset({"ISRT", "REPL", "DLET"})
+#: DL/I calls that only read a segment
+_DLI_READS = frozenset({"GU", "GN", "GNP", "GHU", "GHN", "GHNP"})
 
 
 def _ims_programs(workspace: Workspace, segment: str) -> dict[str, Any] | None:
@@ -391,23 +393,48 @@ def _ims_programs(workspace: Workspace, segment: str) -> dict[str, Any] | None:
         con.close()
     changed: dict[str, list[str]] = {}
     read: dict[str, list[str]] = {}
+    unknown: dict[str, list[str]] = {}
     for program, line, raw, path in rows:
         code = _dli_code(raw)
-        bucket = changed if code in _DLI_CHANGES else read
         said = f"{code or 'DL/I'} at {path}:{line}"
-        held = bucket.setdefault(str(program), [])
+        held = _dli_bucket(code, changed, read, unknown).setdefault(str(program), [])
         if said not in held:
             held.append(said)
-    if not changed and not read:
+    if not changed and not read and not unknown:
         return None
     only_read = {k: v for k, v in read.items() if k not in changed}
+    unsure = {k: v for k, v in unknown.items() if k not in changed and k not in read}
     return {
         "change_it": {"count": len(changed), "programs": dict(sorted(changed.items()))},
         "only_read_it": {
             "count": len(only_read),
             "programs": dict(sorted(only_read.items())),
         },
+        # a call whose function code the scan could not resolve: no
+        # evidence of either direction
+        "access_unknown": {
+            "count": len(unsure),
+            "programs": dict(sorted(unsure.items())),
+        },
     }
+
+
+def _dli_bucket(
+    code: str,
+    changed: dict[str, list[str]],
+    read: dict[str, list[str]],
+    unknown: dict[str, list[str]],
+) -> dict[str, list[str]]:
+    """Where a DL/I call with function *code* goes: the scan may record
+    several candidates (``ISRT/REPL``); any changing one makes it a change
+    (a reading candidate beside it still reads, see ``claims``), only
+    reading ones a read, and an unresolved code neither."""
+    candidates = set(code.split("/")) if code else set()
+    if candidates & _DLI_CHANGES:
+        return changed
+    if candidates and candidates <= _DLI_READS:
+        return read
+    return unknown
 
 
 def _scan_of(con: Any, root: Any) -> bool:

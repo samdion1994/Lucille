@@ -920,7 +920,8 @@ def _reading_command(evidence: str) -> bool:
     words = evidence.split(maxsplit=1)
     if evidence.endswith(READS_TOO):
         return True
-    return bool(words) and words[0].upper() in _READ_COMMANDS
+    # a DL/I call the scan could pin only to candidates (``GU/REPL``)
+    return bool(words) and bool(set(words[0].upper().split("/")) & _READ_COMMANDS)
 
 
 def _runs_in_jcl(tools: CobolTools, program: str) -> bool:

@@ -216,3 +216,23 @@ def test_impact_of_a_backslash_path_names_the_card_on_the_map(shop: Path) -> Non
     backward = impact_of(graph, "ims\\ORDDBD.dbd")
     assert "error" not in forward
     assert backward == forward
+
+
+def test_dli_candidates_are_classified_each() -> None:
+    from lucille.workspace.agent.claims import _reading_command
+    from lucille.workspace.agent.tools.jcl_datasets import _dli_bucket
+
+    changed: dict[str, list[str]] = {}
+    read: dict[str, list[str]] = {}
+    unknown: dict[str, list[str]] = {}
+
+    def where(code: str) -> str:
+        bucket = _dli_bucket(code, changed, read, unknown)
+        return {id(changed): "changed", id(read): "read", id(unknown): "?"}[id(bucket)]
+
+    assert where("ISRT/REPL") == "changed"
+    assert where("GU/REPL") == "changed"
+    assert where("GU/GN") == "read"
+    assert where("") == "?" and where("CHKP") == "?"
+    assert _reading_command("GU/REPL at cbl/P.cbl:9")
+    assert not _reading_command("ISRT/REPL at cbl/P.cbl:9")

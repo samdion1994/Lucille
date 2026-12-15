@@ -739,3 +739,5 @@ CodeRabbit round 4 on PR 154 (2026-12-13): `check_claims` masks SQL literals and
 2026-12-14 (bug hunt 1214): the standalone `lu` binary says it has no MCP server (`_load_run_stdio`). `dataset_users` lists IMS segment users from the scan database (`ims_programs`, DL/I calls: change_it / only_read_it), and `check_claims` takes those as evidence (GU/GN/GNP/GHU... are reads). Child commands start through `core.selfexec.module_command`. `scope_store.read_scan` / `scan_target` name the scan a tool reads.
 
 CodeRabbit on PR 192 (2026-12-15): `read_scan` logs the database URL with its password redacted; the IMS segment users of `dataset_users`/claims come only from a scan whose `repo_root` is this checkout (`_scan_of`), never another checkout's configured database.
+
+CodeRabbit on PR 192, second batch (2026-12-15): `dataset_users`' `ims_programs` classifies each DL/I function candidate the scan recorded (`ISRT/REPL`): any changing one is a change, only reading ones a read, and an unresolved code goes to `access_unknown` (no evidence either way); `check_claims` reads `GU/REPL` as reading too.

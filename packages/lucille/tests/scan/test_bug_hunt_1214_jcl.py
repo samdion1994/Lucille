@@ -190,3 +190,16 @@ def test_fill_commands_are_read_after_the_binarys_own_words(
         1,
         "",
     )
+
+
+def test_an_output_another_idcams_command_writes_keeps_every_input() -> None:
+    text = (
+        "//J JOB\n//S EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n"
+        "//A DD DSN=X.A,DISP=SHR\n//C DD DSN=X.C,DISP=SHR\n"
+        "//O DD DSN=X.O,DISP=MOD\n//P DD DSN=X.P,DISP=MOD\n//SYSIN DD *\n"
+        " REPRO INFILE(A) OUTFILE(O)\n PRINT INFILE(C) OUTFILE(O)\n"
+        " REPRO INFILE(A) OUTFILE(P)\n/*\n"
+    )
+    step = jcl_api.parse_jcl(text).steps[0]
+    dd_sources, _, _ = jcl_api.idcams_repro_links(step)
+    assert dd_sources == {"P": ["A"]}  # O: PRINT's source is unknown

@@ -1122,21 +1122,6 @@ def _program_links(program: _Program) -> Iterator[Link]:
                                 )
 
 
-def _reached_from(program: _Program, target: str, hops: int = MAX_HOPS) -> set[str]:
-    """Every item whose value reaches *target* through MOVEs, *target*
-    itself included."""
-    found, todo = {target}, [target]
-    for _ in range(hops):
-        todo = [
-            source
-            for name in todo
-            for source, _ in program.moves.get(name, ())
-            if source not in found
-        ]
-        found.update(todo)
-    return found
-
-
 def _argument_base(program: _Program, items: set[str]) -> _Item | None:
     """The item a CALL argument names: the group all its items are in."""
     names = [name.split(".") for name in items]
@@ -1189,22 +1174,53 @@ def _call_links(programs: dict[int, _Program]) -> Iterator[Link]:
         ]
         for fd, datasets in sorted(callee.datasets.items()):
             for qualified, target in _key_fields(callee, fd):
-                for linkage in sorted(_reached_from(callee, qualified)):
+                reached = _reached_changes(callee, qualified)
+                for linkage, changed in sorted(reached.items()):
                     for caller, arg in _passed_in(callee, linkage, callers):
                         yield from _caller_links(
-                            caller, arg, callee, fd, datasets, target
+                            caller, arg, (callee, fd, datasets, target), changed
                         )
+
+
+def _reached_changes(
+    program: _Program, target: str, hops: int = MAX_HOPS
+) -> dict[str, str]:
+    """Every item whose value reaches *target* through MOVEs, *target*
+    itself included, each with the first field on its way to *target* that a statement other than MOVE changes (``""`` for none, as
+    :func:`_moved_from`): ``MOVE LK-KEY TO CUST-ID`` then ``ADD 1 TO
+    CUST-ID`` changes what LK-KEY carries. An unchanged way wins."""
+
+    def mark(name: str) -> str:
+        statement = program.changed.get(name)
+        item = program.items.get(name)
+        return f"{item.name if item else name} ({statement})" if statement else ""
+
+    found = {target: mark(target)}
+    todo = [target]
+    for _ in range(hops):
+        step: list[str] = []
+        for name in todo:
+            for source, _ in program.moves.get(name, ()):
+                via = found[name] or mark(source)
+                if source not in found or (found[source] and not via):
+                    found[source] = via
+                    step.append(source)
+        todo = step
+    return found
 
 
 def _caller_links(
     caller: _Program,
     arg: str,
-    callee: _Program,
-    fd: str,
-    datasets: set[str],
-    target: _Item,
+    called: tuple[_Program, str, set[str], _Item],
+    callee_changed: str = "",
 ) -> Iterator[Link]:
-    for source_name, paragraph, changed in _moved_from(caller, arg):
+    """The links of a key *called* (callee, its file, that file's datasets,
+    the key field) reads by the value *caller* passes as *arg*; a value
+    changed in either program is a changed link."""
+    callee, fd, datasets, target = called
+    for source_name, paragraph, caller_changed in _moved_from(caller, arg):
+        changed = caller_changed or callee_changed
         source = caller.items[source_name]
         where = f" in {paragraph}" if paragraph else ""
         why = (

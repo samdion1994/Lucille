@@ -597,6 +597,23 @@ def idcams_repro_pairs(
     return pairs
 
 
+def idcams_other_targets(step: Step) -> set[tuple[str, str]]:
+    """What the commands of an IDCAMS *step* other than ``REPRO`` write
+    (``PRINT ... OUTFILE(dd)``, ``EXPORT ... OUTFILE``), each ``("dd",
+    DDNAME)`` or ``("dsn", DATASET)``: lineage cannot pair their sources,
+    so a target among them stays open to every input of the step."""
+    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
+    targets: set[tuple[str, str]] = set()
+    for line, _ in _branch_lines(text.splitlines()):
+        if _RE_REPRO.match(line):
+            continue
+        for match in _RE_REPRO_OPERAND.finditer(line):
+            role, kind = _REPRO_OPERANDS[match.group(1).upper()]
+            if role == "write":
+                targets.add((kind, _strip_quotes(match.group(2)).upper()))
+    return targets
+
+
 def _repro_notes(step: Step, text: str) -> list[str]:
     """One note per ``REPRO`` command of *text*: ``IDCAMS REPRO SRC -> DST``.
 
