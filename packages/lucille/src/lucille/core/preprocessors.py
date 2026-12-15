@@ -116,7 +116,8 @@ def _read_chain(config: Path) -> _Chain:
     try:
         table = read_config(config).table(TABLE)
     except ConfigError as exc:
-        log.debug("preprocess table of %s not read: %s", config, exc)
+        # the error's text may quote the config, which can hold a password
+        log.debug("preprocess table not read (%s)", type(exc).__name__)
         table = None
     names = (table or {}).get("modules", [])
     if isinstance(names, str):
@@ -129,7 +130,7 @@ def _read_chain(config: Path) -> _Chain:
             if isinstance(name, str) and name
         )
     else:
-        log.warning("%s: [%s] modules must be a list of paths", config, TABLE)
+        log.warning("lucille.toml: [%s] modules must be a list of paths", TABLE)
     chain = _Chain(config, modules)
     with _lock:
         _chains[config] = (stamp, chain)
@@ -154,7 +155,7 @@ def _find_config(folder: str) -> Path | None:
                 if read_config(Path(pyproject)).data:
                     return Path(pyproject)
             except ConfigError as exc:
-                log.debug("%s not read: %s", pyproject, exc)
+                log.debug("a pyproject.toml not read (%s)", type(exc).__name__)
         parent = os.path.dirname(directory)
         if parent == directory:
             return None
