@@ -386,6 +386,8 @@ def _write_branch_coverage(
     real_programs: Any,
     real_sources: list[tuple[str, list[str]]],
     suite: Any = None,
+    *,
+    line_origins: list[int | None] | None = None,
 ) -> None:
     """`run --branch-coverage FILE`: measure every program of the run from
     the whole trace and write the JSON document (report.branch_coverage).
@@ -415,7 +417,9 @@ def _write_branch_coverage(
     units = [
         (
             main_points,
-            build_normalized_line_map(instrumented, normalized_lines),
+            build_normalized_line_map(
+                instrumented, normalized_lines, line_origins=line_origins
+            ),
             str(source_path),
             origin_lookup(
                 source_location_map or None,
@@ -653,6 +657,10 @@ class _SuiteRun:
     stub_scan: StubScanResult | None = None
     record_conditions: set[str] = field(default_factory=set)
     instrumented: list[str] = field(default_factory=list)
+    # Where each instrumented line came from (normalized line, None for
+    # inserted code); None when real-file staging moved lines after the
+    # splice, and the coverage maps align on text instead.
+    line_origins: list[int | None] | None = None
     trace_compile: bool = False
     executed: Any = None
     trace: TraceFile | None = None
@@ -780,7 +788,8 @@ class _SuiteRun:
             lines=self.lines,
         )
         self.record_conditions = self.built.condition_names
-        instrumented = self.built.source()
+        instrumented, origins = self.built.source_with_line_origins()
+        self.line_origins = None if checked.real_file_selects else origins
         if checked.real_file_selects:
             from lucille.mock.splicer.real_files import (
                 insert_case_staging,
@@ -1126,6 +1135,7 @@ class _SuiteRun:
                 self.source_path,
                 self.cut_path,
                 self._built().extra_sources,
+                line_origins=self.line_origins,
             )
         return self._exit_code(suite_result, coverage_gate_failed)
 
@@ -1272,6 +1282,7 @@ class _SuiteRun:
             self.source_path,
             self.cut_path,
             self.saved_inputs,
+            line_origins=self.line_origins,
         )
 
         if getattr(args, "branch_coverage", None):
@@ -1288,6 +1299,7 @@ class _SuiteRun:
                 checked.real_programs,
                 self._built().extra_sources,
                 self.suite,
+                line_origins=self.line_origins,
             )
 
         if _wants_boundary_coverage(args):
@@ -1423,6 +1435,8 @@ def _report_coverage(
     source_path: Path,
     cut_path: Path,
     saved_inputs: Any,
+    *,
+    line_origins: list[int | None] | None = None,
 ) -> bool:
     """`--coverage`: print and write the coverage report, mapped onto the
     original program, and judge `--coverage-fail-under`. True when the
@@ -1446,6 +1460,7 @@ def _report_coverage(
             instrumented,
             normalized_lines,
             original_source_lines,
+            line_origins=line_origins,
         )
         original_coverage = summarize_original(mapped, original_source_lines)
         coverage_text = format_coverage_console(
@@ -1714,6 +1729,8 @@ def _print_trace(
     source_path: Path,
     cut_path: Path,
     real_sources: list[tuple[str, list[str]]] | None = None,
+    *,
+    line_origins: list[int | None] | None = None,
 ) -> None:
     """`--trace`: print (and with `--trace-json`, write) the one selected
     case's execution trace, mapped back onto the original source.
@@ -1760,6 +1777,7 @@ def _print_trace(
                 instrumented,
                 normalized_lines,
                 split_source_lines(read_utf8_source(source_path)),
+                line_origins=line_origins,
             ),
             case_result.mock_hits if case_result is not None else [],
             selected,

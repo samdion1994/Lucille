@@ -7,9 +7,23 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from lucille.core.cli_flags import usage_error
 from lucille.core.exit_codes import FINDINGS, OK, USAGE
 from lucille.mock.cli._args import add_copybook_path
-from lucille.mock.cli._common import INCOMPLETE, _write_report_file
+from lucille.mock.cli._common import (
+    INCOMPLETE,
+    _apply_config_to_args,
+    _write_report_file,
+)
+
+
+def _bad_number(args: argparse.Namespace) -> str | None:
+    """The first of --timeout / --rows below 1, as an error message."""
+    if args.timeout < 1:
+        return f"--timeout must be at least 1 second (got {args.timeout})"
+    if args.rows < 1:
+        return f"--rows must be at least 1 (got {args.rows})"
+    return None
 
 
 def _cmd_job(args: argparse.Namespace) -> int:
@@ -25,6 +39,9 @@ def _cmd_job(args: argparse.Namespace) -> int:
         write_execution_path,
     )
 
+    bad = _bad_number(args)
+    if bad is not None:
+        return usage_error("lu mock job", bad)
     jcl = Path(args.jcl)
     if not jcl.is_file():
         print(f"lu mock job: no such JCL file {jcl}", file=sys.stderr)
@@ -35,10 +52,10 @@ def _cmd_job(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return USAGE
+    # The project config fills --copybook-path and --seed the flags left
+    # at their defaults, as for every other command.
+    _apply_config_to_args(args)
     copybook_paths = list(args.copybook_path)
-    config = getattr(args, "_config", None)
-    if not copybook_paths and config is not None:
-        copybook_paths = list(getattr(config, "copybook_paths", []) or [])
     options = JobOptions(
         jcl=jcl,
         sources=[Path(p) for p in (args.src or [str(jcl.parent)])],
@@ -49,7 +66,7 @@ def _cmd_job(args: argparse.Namespace) -> int:
         record=args.record,
         generate_inputs=args.generate_inputs,
         input_rows=args.rows,
-        seed=args.seed,
+        seed=args.seed if args.seed is not None else 0,
         work_dir=Path(args.work_dir) if args.work_dir else None,
         keep=args.keep,
         timeout=args.timeout,
@@ -131,7 +148,10 @@ def register_job(
         help="PROC library folder (repeatable)",
     )
     job_parser.add_argument(
-        "--seed", type=int, default=0, help="Seed for generated values"
+        "--seed",
+        type=int,
+        default=None,
+        help="Seed for generated values (default: lucille.toml's seed, else 0)",
     )
     job_parser.add_argument(
         "--timeout",

@@ -211,8 +211,47 @@ def _extract_fixed_format(original_lines: list[str]) -> list[tuple[int, str]]:
     return extracted
 
 
+def _exact_normalized_map(
+    instrumented_lines: list[str],
+    normalized_count: int,
+    line_origins: list[int | None],
+) -> dict[int, int]:
+    """`build_normalized_line_map` from the splicer's own record of where
+    each instrumented line came from (`InstrumentedProgram.source_with_line_
+    origins`): exact, no text alignment.
+
+    A replaced statement's lines stay in place commented out, each naming
+    its own source line, and its replacement names the statement's first
+    line. A replacement line that repeats a line of the span it replaces
+    (an AT END body re-emitted after a mock's dispatch, issue #332) stands
+    for that line instead, since it is the copy that runs."""
+    mapping: dict[int, int] = {}
+    span: dict[str, int] = {}
+    span_start: int | None = None
+    for index, (line, origin) in enumerate(
+        zip(instrumented_lines, line_origins, strict=True)
+    ):
+        if origin is None or not 1 <= origin <= normalized_count:
+            span, span_start = {}, None
+            continue
+        text = line.rstrip()
+        if text.startswith(_COMMENTED_PREFIX):
+            if span_start is None or origin < span_start:
+                span, span_start = {}, origin
+            span.setdefault(text[len(_COMMENTED_PREFIX) :].strip(), origin)
+        elif origin == span_start:
+            origin = span.get(text.strip(), origin)
+        else:
+            span, span_start = {}, None
+        mapping[index + 1] = origin
+    return mapping
+
+
 def build_normalized_line_map(
-    instrumented_lines: list[str], normalized_lines: list[str]
+    instrumented_lines: list[str],
+    normalized_lines: list[str],
+    *,
+    line_origins: list[int | None] | None = None,
 ) -> dict[int, int]:
     """1-based instrumented line -> 1-based NORMALIZED line (the line the
     lucille.cobol AST of the program numbers statements by).
@@ -224,7 +263,16 @@ def build_normalized_line_map(
     commented-out statement, which stands for that statement (see below).
     `build_original_line_map` composes this with the fixed-format
     extraction; `report.branch_coverage` uses it directly, since its
-    paragraphs and branches come from the AST."""
+    paragraphs and branches come from the AST.
+
+    `line_origins` (one entry per instrumented line: the 1-based normalized
+    line it came from, None for inserted code) makes the map exact and
+    skips the text alignment; without it, or when it does not fit the
+    lines, the two are aligned on equal text."""
+    if line_origins is not None and len(line_origins) == len(instrumented_lines):
+        return _exact_normalized_map(
+            instrumented_lines, len(normalized_lines), line_origins
+        )
     normalized_stripped = [line.rstrip() for line in normalized_lines]
     instrumented_stripped = [line.rstrip() for line in instrumented_lines]
     inst_to_norm = _matching_index_map(normalized_stripped, instrumented_stripped)
@@ -301,6 +349,9 @@ def build_original_line_map(
     instrumented_lines: list[str],
     normalized_lines: list[str],
     original_lines: list[str],
+    *,
+    line_origins: list[int | None] | None = None,
+    source_location_map: dict[int, tuple[str, int]] | None = None,
 ) -> dict[int, int]:
     """1-based instrumented line -> 1-based ORIGINAL .cbl line.
 
@@ -314,13 +365,52 @@ def build_original_line_map(
     Shared with the execution-trace report, whose trace-file line numbers
     are instrumented lines needing exactly this remap; see
     design/mock/2026-07-21-debug-trace-design.md.
+
+    `line_origins` makes the first alignment exact (see
+    `build_normalized_line_map`); `source_location_map` (the copybook
+    expansion's normalized line -> (file, line), `"<main>"` for the
+    program's own) the second, for every line it places in the program.
     """
-    to_normalized = build_normalized_line_map(instrumented_lines, normalized_lines)
-    to_original = build_normalized_to_original_map(normalized_lines, original_lines)
+    to_normalized = build_normalized_line_map(
+        instrumented_lines, normalized_lines, line_origins=line_origins
+    )
+    to_original = _main_lines(source_location_map)
+    if not to_original and line_origins is not None:
+        to_original = _same_numbering(normalized_lines, original_lines)
+    if not to_original:
+        to_original = build_normalized_to_original_map(normalized_lines, original_lines)
     return {
         inst: to_original[norm]
         for inst, norm in to_normalized.items()
         if norm in to_original
+    }
+
+
+def _same_numbering(
+    normalized_lines: list[str], original_lines: list[str]
+) -> dict[int, int]:
+    """Normalized line -> original line when the normalizer kept the
+    numbering (a comment becomes a blank line, nothing was merged or
+    expanded): the identity, checked on every line's text; empty when it
+    does not hold."""
+    if len(normalized_lines) != len(original_lines):
+        return {}
+    for norm, raw in zip(normalized_lines, original_lines, strict=True):
+        text = norm.strip()
+        if text and text not in raw:
+            return {}
+    return {line: line for line in range(1, len(normalized_lines) + 1)}
+
+
+def _main_lines(
+    source_location_map: dict[int, tuple[str, int]] | None,
+) -> dict[int, int]:
+    """Normalized line -> program line, from the copybook expansion's own
+    record (its `"<main>"` entries); empty when there is none."""
+    return {
+        norm: line
+        for norm, (file, line) in (source_location_map or {}).items()
+        if file == "<main>"
     }
 
 
@@ -360,6 +450,8 @@ def map_coverage_to_original(
     instrumented_lines: list[str],
     normalized_lines: list[str],
     original_lines: list[str],
+    *,
+    line_origins: list[int | None] | None = None,
 ) -> list[MappedLineCoverage]:
     """Remap instrumented-source coverage onto original .cbl line numbers.
 
@@ -373,7 +465,7 @@ def map_coverage_to_original(
     is the point: v1 deliberately reported against the instrumented source
     (see module docstring); this view answers "which of MY lines ran"."""
     line_map = build_original_line_map(
-        instrumented_lines, normalized_lines, original_lines
+        instrumented_lines, normalized_lines, original_lines, line_origins=line_origins
     )
 
     def to_original(instrumented_line: int) -> int | None:

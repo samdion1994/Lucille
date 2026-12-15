@@ -894,6 +894,11 @@ the step folder), and makes each case's `returnCode` its
 `TestResult.return_code`. A test that wants the real thing passes
 `engine.suite_engine.ENGINE`.
 
+`report.test_report` runs `--execute` / `--mutate` through `_run_step`
+and `_mutate_step` (in process); `tests/mock/unit/test_test_report.py`
+patches those two, not a command-line runner, to prove a saved result is
+reused or a `--rerun` runs again.
+
 `tests/mock/unit/test_engine_requests.py` holds `RunSuiteRequest` and
 `GenerateSuiteRequest` to the `run` and `generate` parsers: every flag has a
 field of the same name and default. `tests/mock/unit/test_layering.py`'s

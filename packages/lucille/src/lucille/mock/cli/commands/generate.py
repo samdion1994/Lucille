@@ -76,9 +76,7 @@ def register_generate(
             "generated data. Passing it explicitly makes a generator "
             "failure fatal instead of falling back to --per-paragraph. "
             "Calls lucille cobol's Python API directly unless --fixtures is "
-            "also given. See "
-            "design/cobol/plans/2026-08-02-program-data-generation-implementation.md's "
-            "Phase 8"
+            "also given"
         ),
     )
     generate_parser.add_argument(
@@ -166,9 +164,9 @@ def register_generate(
             "Each scenario's generated READ records are written to a data "
             "file (encoded with the FD record layout) and staged with USE "
             "REAL FILE ... FROM; each output file gets an EXPECT FILE "
-            "recorded by run --record-expectations. Indexed and relative "
-            "files stay mocked (see design/mock/2026-11-06-real-files-and-job-runs-"
-            "design.md)"
+            "recorded by run --record-expectations. An indexed file is "
+            "real too, its records loaded by key; a relative file stays "
+            "mocked"
         ),
     )
     generate_parser.add_argument(

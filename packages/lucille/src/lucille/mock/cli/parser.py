@@ -94,9 +94,9 @@ this lucille pins one (none yet: install GnuCOBOL 3.2). LUCILLE_MOCK_TOOLCHAIN=d
 Docker container instead (auto, the default, is native when a GnuCOBOL is
 found or can be downloaded here, else Docker).
 
-Defaults: the nearest lucille.toml (or pyproject.toml [tool.lucille.mock])
-and lucille.toml, searched from this folder up, supply copybook paths,
-test_root and per-command defaults; flags always win.
+Defaults: the nearest lucille.toml (or pyproject.toml [tool.lucille.mock]),
+searched from this folder up, supplies copybook paths, test_root and
+per-command defaults; flags always win.
 
 Run 'lu mock <command> --help' for a command's own options.
 """
@@ -189,8 +189,8 @@ exit codes:
 """,
     "generate": """\
 examples:
-  lu mock generate PROG.cbl                PROG.cut with empty mock bodies
-  lu mock generate PROG.cbl --with-data    generated rows in the mocks
+  lu mock generate PROG.cbl                PROG.cut, one case per scenario
+  lu mock generate PROG.cbl --per-paragraph  one case per paragraph
 """,
 }
 

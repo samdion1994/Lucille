@@ -172,6 +172,12 @@ def run_command_line(
             raise
 
 
+#: Commands with no --copybook-path or --seed that still read the project
+#: config (test_root, staged aliases, the journal's folder): a malformed
+#: file is an error for them too, not a silent fall back to defaults.
+_READS_CONFIG = frozenset({"suites", "clean", "journal"})
+
+
 def _run_parsed(args: argparse.Namespace) -> int:
     from lucille.mock.project.config import ConfigError, load_config
 
@@ -186,7 +192,9 @@ def _run_parsed(args: argparse.Namespace) -> int:
         # defaults, and `doctor` re-loads it itself to report the error
         # as a WARN check (that is the situation it exists to explain).
         consumes_config = (
-            hasattr(args, "copybook_path") or hasattr(args, "seed")
+            hasattr(args, "copybook_path")
+            or hasattr(args, "seed")
+            or args.command in _READS_CONFIG
         ) and args.func is not _cmd_doctor
         if consumes_config:
             if args.func is _cmd_collect and getattr(args, "json", False):

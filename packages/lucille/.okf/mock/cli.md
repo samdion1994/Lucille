@@ -37,7 +37,7 @@ lu cobol analyze   -> sys.argv monkeypatch -> lucille.cobol.cli.parse.main() (no
 lu mock export    -> engine.checks (static) -> splicer -> engine.mainframe_export (no Docker)
 lu mock skills    -> skills_cmd (install: no Docker, no parsing -- a copytree)
                        project.ai_mode (mode: reads/writes the config file's ai_mode key, replaced whole via lucille.core.atomic_write)
-lu mock report    -> report.test_report.build_report (parse + lucille.cobol analyzers + engine.checks; --execute/--mutate re-invoke run/mutate as subprocesses) -> report.html_report
+lu mock report    -> report.test_report.build_report (parse + lucille.cobol analyzers + engine.checks; --execute runs engine.run_suite and --mutate mutation.runner.run_mutation in process, into a scratch folder made only then and removed when the report is built) -> report.html_report
 lu mock journal   -> report.journal.append_entry only  (no Docker, no parsing)
 lu mock clean     -> report.artifacts (removes .lucille/ reports and saved results: in a .lucille/ only
                      files ending in a report.artifacts.KINDS suffix, and not its folders, so the
@@ -3088,6 +3088,19 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
   populated `degraded_steps` / `degraded_jobs`).
 * **`lu mock report --mainframe-output DIR` (`cli/commands/report.py`)**:
   passes offline z/OS JES spool and dataset dumps to `report/l4_oracle.py`.
+  A spool downloaded in binary is read as CP037 EBCDIC (`runtime._ebcdic.
+  DEFAULT_CODEPAGE`); one with no line ends is cut into 133/121/81/80-byte
+  print records, and an ASA carriage-control column in front of a
+  `__LUCILLE__` marker is dropped (2026-12-15, F32).
+* **Config and number checks (2026-12-15, F52)**: `suites`, `clean` and
+  `journal` read the project config without having `--copybook-path` or
+  `--seed`, so `main._READS_CONFIG` names them: a malformed `lucille.toml`
+  stops them with exit 1 (`--no-config` still runs them). `lu mock job`
+  refuses `--timeout` or `--rows` below 1 as a usage error naming the flag
+  (checked in `_cmd_job`, so the message is not argparse's usage line), and
+  fills `--copybook-path` / `--seed` from the config through
+  `_apply_config_to_args` like every other command (`--seed` defaults to
+  None, then 0).
 * **`lu mock app init --scheduler FILE [--scheduler-format auto|controlm|ca7|tws]` (`cli/commands/app.py`, `jobstream/schedulers.py`)**:
   imports read-only batch scheduler exports (Control-M XML, CA-7, TWS/IWS, plus
   custom parsers via `register_scheduler_importer`) into `app.order` when

@@ -58,6 +58,10 @@ caller uses them directly, never the command line:
   reads instead of a dummy `EXPECT RETURN-CODE TO BE 0`.
 * `engine.generate_suite.generate_suite(GenerateSuiteRequest, out=None) ->
   GenerateSuiteResult`: the scaffold (or `--fill`), with the `.cut` written.
+* `lu mock report --execute` calls `run_suite` too (`report.test_report.
+  _run_step`), with the request's `coverage_json` set; `run_suite`'s
+  coverage maps take the splicer's exact line origins
+  (`_SuiteRun.line_origins`, see [coverage](coverage.md)).
 * `engine.suite_engine.SuiteEngine` (a Protocol with `generate` and `run`)
   and `ENGINE`, the real one: what `jobstream` (`JobOptions.engine`,
   `map_application(engine=)`, `program_files`, `app_diff`) is handed;

@@ -354,7 +354,8 @@ def register_run(
             "Compile with GnuCOBOL's --coverage flag and report per-line "
             "coverage after the run (gcov-based). The headline figure is "
             "the ORIGINAL .cbl's own coverage; the instrumented sandbox "
-            "copy's higher number is reported below it for reference"
+            "copy's number, which counts the inserted test code too, is "
+            "reported below it for reference"
         ),
     )
     run_parser.add_argument(

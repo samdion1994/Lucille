@@ -541,7 +541,12 @@ the `cobol-test` skill's hand-over.
   `measure_mutation`, `flag_dialect`, `decide_levels`), then `findings()`
   and `document()`. A case's proof level is `_case_level`. The scratch
   directory `--execute`/`--mutate` write their JSON to comes from
-  `_work_dir()` (created by `run_suite`; never deleted, a known leak).
+  `_work_dir()`, made only when one of them actually runs, and
+  `build_report` removes it in a `finally` once the document is built
+  (2026-12-15, F22: it used to be made for every report and never
+  deleted). Both run in process (`_run_step` calls `engine.run_suite`,
+  `_mutate_step` calls `mutation.runner.run_mutation` and writes the JSON
+  and saved result `lu mock mutate` would); no child Python is started.
 - Case reach: each case's PERFORM target(s) closed over flow edges except
   `FALL_THROUGH`/`CALL`, plus, for every reached SECTION, its member
   paragraphs (`_section_members` from the AST; the flow graph links them
@@ -649,7 +654,10 @@ the `cobol-test` skill's hand-over.
 - `render_html(report, standalone=True)` is a single file with no network
   access (inline CSS/JS, light/dark tokens incl. `[data-theme]`).
   `standalone=False` emits a fragment starting with `<title>` for hosts
-  that wrap the document themselves.
+  that wrap the document themselves. Standalone, the `<title>` and
+  `<style>` sit inside `<head>` (2026-12-15, F50), and the body holds no
+  `<title>`: the paragraph graph's boxes carry their tooltip as `data-tip`
+  and the page's script adds each SVG title element at load.
 - `journal.py`: append-only JSONL, `STATUSES`, `default_journal_path`,
   `read_journal` returns `(entries, problems)` -- a malformed line is a
   reported problem, never silently dropped.

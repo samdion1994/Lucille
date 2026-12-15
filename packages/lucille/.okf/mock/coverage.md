@@ -97,6 +97,21 @@ its commented-out copy (`_source_edits.comment_and_replace`'s
 replacement block after it to the statement's first original line, so
 the statement is covered exactly when its replacement ran (an untaken
 CALL-only branch used to read 100%). The same map feeds `run --trace`.
+
+Exact origins (2026-12-15, F42): `run` now passes the splicer's own record
+of where each instrumented line came from (`InstrumentedProgram.
+source_with_line_origins()`, keyword `line_origins=`) to
+`build_normalized_line_map`, `build_original_line_map` and
+`map_coverage_to_original`, and no text alignment runs for that step: a
+commented-out span keeps its own lines, its replacement names the span's
+first line, and a replacement line repeating a span line (a re-emitted AT
+END body, #332) names that line. The normalized -> original step reads the
+copybook expansion's `"<main>"` entries (`source_location_map=`) or, with
+no expansion, the identity when the normalizer kept the numbering (checked
+line by line). SequenceMatcher is now only the fallback: no origins given,
+origins that do not fit the lines, or a run with `USE REAL FILE` (its
+staging inserts lines after the splice, so `_SuiteRun.line_origins` is
+None).
 Lines rewritten in place (DFHRESP expansion, ADDRESS OF redirect) still
 drop out. `format_coverage_json` serializes both the instrumented totals and
 this mapped view; `run --coverage-json PATH` (implies `--coverage`) writes
@@ -191,7 +206,12 @@ would turn a reporting inaccuracy into a wrong mutation verdict.
 `report/branch_coverage.py`, independent of gcov: the suite is compiled
 with the trace (`-ftraceall`, as `--trace`) and the whole trace of every
 case is read. `program_points(ast, lines)` lists paragraphs, statement
-lines, IFs and EVALUATEs from the AST; `measure` walks the trace (split per
+lines and branch points from the AST: IF, EVALUATE, and (2026-12-15, F33)
+a statement with `AT END` / `INVALID KEY` / `ON SIZE ERROR` (phrase taken
+or `NOT` taken; `BranchPoint.kind` is its verb, READ, COMPUTE, ...), an
+inline test-before `PERFORM UNTIL` ("body run" / "skipped"; an out-of-line
+one is left to the paragraph counts) and `SEARCH` (one outcome per WHEN,
+then AT END; its WHEN trace entries are skipped like EVALUATE's); `measure` walks the trace (split per
 program by `TraceEntry.program`) and credits an outcome when the next
 mapped statement is that branch's first statement (elimination for empty
 branches; shared-line cases are `notMeasurable`, never guessed). Lines are

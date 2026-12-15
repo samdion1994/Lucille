@@ -15,9 +15,19 @@ from pathlib import Path
 from typing import Any
 
 from lucille.mock.report.results import parse_stdout
+from lucille.mock.runtime._ebcdic import DEFAULT_CODEPAGE
 from lucille.mock.splicer.real_files import FileLayout, compare_file
 
 _SPOOL_MARKER = "__LUCILLE__"
+_ASCII_MARKER = _SPOOL_MARKER.encode("ascii")
+_EBCDIC_MARKER = _SPOOL_MARKER.encode(DEFAULT_CODEPAGE)
+# ASA carriage-control characters a FBA/VBA print dataset starts each
+# record with: blank (single space), 0 (double), - (triple), + (overprint),
+# 1 (new page).
+_ASA_CONTROLS = frozenset(" 0-+1")
+# Record lengths of the print datasets a spool is commonly downloaded as
+# when the transfer kept no line ends (binary FTP of a RECFM=FB(A) file).
+_PRINT_LRECLS = (133, 121, 81, 80)
 
 
 @dataclass(frozen=True)
@@ -64,10 +74,9 @@ def _scan_spool_files(
     for entry in sorted(mainframe_dir.rglob("*")):
         if not entry.is_file():
             continue
-        raw = entry.read_bytes()
-        if _SPOOL_MARKER.encode("ascii") not in raw:
+        text = _spool_text(entry.read_bytes())
+        if text is None:
             continue
-        text = raw.decode("utf-8", errors="replace")
         parsed = parse_stdout(text)
         if not parsed.results:
             continue
@@ -77,6 +86,41 @@ def _scan_spool_files(
                 (res.passed, list(res.failure_reasons))
             )
     return spool_files, by_case
+
+
+def _spool_text(raw: bytes) -> str | None:
+    """The spool's text when it holds ``__LUCILLE__`` markers, else None.
+
+    A spool downloaded in binary is CP037 EBCDIC: decoded as such, and when
+    it kept no line ends it is cut into its fixed-width print records. An
+    ASA carriage-control column in front of the markers is dropped, so the
+    lines read as the test program DISPLAYed them."""
+    if _ASCII_MARKER in raw:
+        text = raw.decode("utf-8", errors="replace")
+    elif _EBCDIC_MARKER in raw:
+        text = raw.decode(DEFAULT_CODEPAGE).replace("\x85", "\n")
+    else:
+        return None
+    if "\n" not in text.strip("\n"):
+        text = _split_records(text)
+    return "\n".join(_strip_asa(line) for line in text.splitlines()) + "\n"
+
+
+def _split_records(text: str) -> str:
+    """Line-end-less fixed-width records, one per line (trailing blanks
+    of each record dropped)."""
+    for lrecl in _PRINT_LRECLS:
+        if len(text) > lrecl and len(text) % lrecl == 0:
+            return "\n".join(
+                text[i : i + lrecl].rstrip() for i in range(0, len(text), lrecl)
+            )
+    return text
+
+
+def _strip_asa(line: str) -> str:
+    if line[:1] in _ASA_CONTROLS and line[1:].startswith(_SPOOL_MARKER):
+        return line[1:]
+    return line
 
 
 def _compare_datasets(
