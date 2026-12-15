@@ -69,6 +69,8 @@ class InstrumentedProgram:
     registry: TallyRegistry
     extra_sources: list[tuple[str, list[str]]]
     condition_names: set[str]
+    line_origins: list[int | None] | None = None
+    source_location_map: dict[int, tuple[str, int]] = field(default_factory=dict)
 
     def source(self) -> list[str]:
         """The instrumented program: `lines` with the driver inserted."""
@@ -77,6 +79,26 @@ class InstrumentedProgram:
     def source_with_origins(self) -> tuple[list[str], set[int]]:
         """`source()`, plus the 0-based indices of the driver's lines."""
         return insert_driver_with_origins(self.lines, self.artifact)
+
+    def source_with_line_origins(self) -> tuple[list[str], list[int | None]]:
+        """`source()`, plus the 1-based normalized source line origin
+        (`int | None`) for every emitted line (`None` for driver or
+        synthesized insertions)."""
+        result, inserted = self.source_with_origins()
+        base = (
+            self.line_origins
+            if self.line_origins is not None
+            and len(self.line_origins) == len(self.lines)
+            else list(range(1, len(self.lines) + 1))
+        )
+        origins: list[int | None] = []
+        src_iter = iter(base)
+        for index in range(len(result)):
+            if index in inserted:
+                origins.append(None)
+            else:
+                origins.append(next(src_iter, None))
+        return result, origins
 
 
 def _cics_session(checked: StaticCheckResult) -> tuple[bool, str | None]:
@@ -91,6 +113,77 @@ def _cics_session(checked: StaticCheckResult) -> tuple[bool, str | None]:
     return eib, "DFHCOMMAREA" if "DFHCOMMAREA" in names else None
 
 
+@dataclass(frozen=True)
+class _SplicePlans:
+    boundaries: list[int]
+    terminator_plans: list[Any]
+    goto_exit_plans: list[Any]
+    flow_plans: list[Any]
+    probe_plans: list[Any]
+    missing_branches: dict[str, str]
+
+
+def _resolve_plans(
+    checked: StaticCheckResult,
+    ast: Any,
+    suite: Any,
+    surface: Any,
+    scope_map: Any,
+    source_lines: list[str],
+) -> _SplicePlans:
+    """Reuse splice plans cached on `StaticCheckResult` by `run_static_checks`,
+    computing any missing field on demand for manually constructed results."""
+    from lucille.mock.analysis.flow_mocks import find_flow_mock_plans
+    from lucille.mock.analysis.flow_probes import (
+        find_flow_probe_plans,
+        missing_branch_probes,
+    )
+    from lucille.mock.analysis.refusal import (
+        find_goto_exit_plans,
+        find_terminator_plans,
+    )
+    from lucille.mock.analysis.source_map import collect_boundaries
+
+    boundaries = (
+        checked.boundaries
+        if checked.boundaries is not None
+        else collect_boundaries(ast)
+    )
+    terminator_plans = (
+        checked.terminator_plans
+        if checked.terminator_plans is not None
+        else find_terminator_plans(surface, ast, suite, scope_map, source_lines)[0]
+    )
+    goto_exit_plans = (
+        checked.goto_exit_plans
+        if checked.goto_exit_plans is not None
+        else find_goto_exit_plans(ast, scope_map, source_lines)[0]
+    )
+    flow_plans = (
+        checked.flow_mock_plans
+        if checked.flow_mock_plans is not None
+        else find_flow_mock_plans(ast, suite, source_lines)[0]
+    )
+    probe_plans = (
+        checked.flow_probe_plans
+        if checked.flow_probe_plans is not None
+        else find_flow_probe_plans(ast, suite, source_lines)[0]
+    )
+    missing_branches = (
+        checked.missing_branch_probes
+        if checked.missing_branch_probes is not None
+        else missing_branch_probes(ast, suite, source_lines)
+    )
+    return _SplicePlans(
+        boundaries=boundaries,
+        terminator_plans=terminator_plans,
+        goto_exit_plans=goto_exit_plans,
+        flow_plans=flow_plans,
+        probe_plans=probe_plans,
+        missing_branches=missing_branches,
+    )
+
+
 def build_instrumented(
     checked: StaticCheckResult,
     options: BuildOptions,
@@ -103,14 +196,10 @@ def build_instrumented(
     replaces `checked.lines` when the caller rewrote the normalized source
     before splicing (`run`'s real-file ASSIGNs, `export`'s restored
     columns); the AST-derived plans still come from `checked`."""
-    from lucille.mock.analysis.flow_mocks import find_flow_mock_plans
     from lucille.mock.analysis.refusal import (
-        find_goto_exit_plans,
-        find_terminator_plans,
         needs_call_frame,
         program_end_thru,
     )
-    from lucille.mock.analysis.source_map import collect_boundaries
     from lucille.mock.dsl.pictures import condition_names as _condition_names
     from lucille.mock.dsl.pictures import numeric_edited_fields
     from lucille.mock.engine.checks import extra_reset_lines_for, extra_working_storage
@@ -119,11 +208,11 @@ def build_instrumented(
     from lucille.mock.splicer.driver import build_driver
     from lucille.mock.splicer.linkage import extra_reset_lines
     from lucille.mock.splicer.naming import TallyRegistry
-    from lucille.mock.splicer.orchestrator import splice_program
+    from lucille.mock.splicer.orchestrator import splice_program_with_origins
     from lucille.mock.splicer.reset import reset_move_lines
     from lucille.mock.splicer.sqlca import (
         sqlca_reset_lines,
-        transform_data_division_exec,
+        transform_data_division_exec_with_origins,
     )
 
     result = checked.parse_result
@@ -141,38 +230,27 @@ def build_instrumented(
     ):
         raise ValueError("build_instrumented needs a check result with no problems")
 
-    boundaries = collect_boundaries(result.ast)
     registry = TallyRegistry(suite)
-    terminator_plans, _ = find_terminator_plans(
-        surface, result.ast, suite, scope_map, source_lines
-    )
-    goto_exit_plans, _ = find_goto_exit_plans(result.ast, scope_map, source_lines)
-    flow_plans, _ = find_flow_mock_plans(result.ast, suite, source_lines)
-    from lucille.mock.analysis.flow_probes import (
-        find_flow_probe_plans,
-        missing_branch_probes,
-    )
-
-    probe_plans, _ = find_flow_probe_plans(result.ast, suite, source_lines)
-    spliced = splice_program(
+    plans = _resolve_plans(checked, result.ast, suite, surface, scope_map, source_lines)
+    spliced, spliced_origins = splice_program_with_origins(
         source_lines,
-        boundaries,
+        plans.boundaries,
         surface,
         suite,
         registry,
-        terminator_plans,
-        flow_plans,
+        plans.terminator_plans,
+        plans.flow_plans,
         checked.file_status_fields,
-        goto_exit_plans=goto_exit_plans,
+        goto_exit_plans=plans.goto_exit_plans,
         trace=options.trace,
         column_offset=options.column_offset,
         fallthrough_traps=checked.fallthrough_traps,
         behaviour=options.behaviour,
         site_markers=options.site_markers,
-        probe_plans=probe_plans,
+        probe_plans=plans.probe_plans,
     )
-    spliced, _ = transform_data_division_exec(
-        spliced, copybook_paths=options.copybook_paths
+    spliced, spliced_origins, _ = transform_data_division_exec_with_origins(
+        spliced, origins=spliced_origins, copybook_paths=options.copybook_paths
     )
 
     reset_lines = reset_move_lines(result.ast) + sqlca_reset_lines(spliced)
@@ -205,12 +283,12 @@ def build_instrumented(
         extra_working_storage_lines=extra_working_storage(checked),
         snapshot=checked.snapshot,
         numeric_edited=numeric_edited_fields(result.ast, checked.captures),
-        program_end=program_end_thru(result.ast, terminator_plans),
-        call_frame=needs_call_frame(terminator_plans),
+        program_end=program_end_thru(result.ast, plans.terminator_plans),
+        call_frame=needs_call_frame(plans.terminator_plans),
         condition_names=record_conditions,
         behaviour=options.behaviour,
         returned=returned_items(result.ast) if options.behaviour else (),
-        missing_branches=missing_branch_probes(result.ast, suite, source_lines),
+        missing_branches=plans.missing_branches,
         count_targets=options.count_targets,
         cics_session=_cics_session(checked) if checked.uses_cics_session else None,
     )
@@ -251,4 +329,6 @@ def build_instrumented(
         registry=registry,
         extra_sources=extra_sources,
         condition_names=set(record_conditions),
+        line_origins=spliced_origins,
+        source_location_map=dict(checked.source_location_map),
     )

@@ -44,6 +44,8 @@ See `.okf/analysis.md` for the full refusal-package overview.
 
 from __future__ import annotations
 
+import threading
+import weakref
 from bisect import bisect_left
 from typing import Any
 
@@ -132,13 +134,42 @@ def _flattened(statements: list[Any]) -> list[Any]:
     return found
 
 
-#: The last program `_per_program` memoized for, and its results keyed by
-#: (function name, arguments). One program at a time: generate and run
-#: analyze one AST, so keeping only the latest bounds the memory and holds
-#: the AST alive only until the next program is analyzed.
-#: Swapped as one tuple, so a call always reads the results of its own
-#: program even if another thread analyzes a different one meanwhile.
-_PROGRAM_MEMO: list[tuple[object, dict[tuple[Any, ...], Any]]] = [(None, {})]
+#: Per-AST memo storage. When the AST has a `__dict__` (such as `CobolProgram`
+#: or `SimpleNamespace`), the memo dict is attached directly to the AST via
+#: `_PROGRAM_MEMO_ATTR` so cached values holding AST nodes (e.g. `_FlowTargets`
+#: -> `ProcedureIndex` -> `CobolParagraph.parent` -> `CobolProgram`) form only
+#: an isolated cycle that Python's cyclic GC collects immediately when the
+#: caller drops the AST. Slotted weakrefable objects without `__dict__` fall
+#: back to `_PROGRAM_MEMO` (`WeakKeyDictionary`), and non-weakrefable or
+#: unhashable objects fall back to uncached execution.
+_PROGRAM_MEMO_ATTR = "_lucille_program_memo"
+_PROGRAM_MEMO_LOCK = threading.Lock()
+_PROGRAM_MEMO: weakref.WeakKeyDictionary[Any, dict[tuple[Any, ...], Any]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _program_memo_bucket(program: Any) -> dict[tuple[Any, ...], Any] | None:
+    """Return the per-AST memo dict for `program`, or None if `program`
+    supports neither attribute storage nor weakref keying."""
+    with _PROGRAM_MEMO_LOCK:
+        existing = getattr(program, _PROGRAM_MEMO_ATTR, None)
+        if isinstance(existing, dict):
+            return existing
+        try:
+            results: dict[tuple[Any, ...], Any] = {}
+            setattr(program, _PROGRAM_MEMO_ATTR, results)
+            return results
+        except (AttributeError, TypeError):
+            pass
+        try:
+            cached = _PROGRAM_MEMO.get(program)
+            if cached is None:
+                cached = {}
+                _PROGRAM_MEMO[program] = cached
+            return cached
+        except TypeError:
+            return None
 
 
 def _per_program(function: Any) -> Any:
@@ -146,19 +177,28 @@ def _per_program(function: Any) -> Any:
     result depends only on the (never mutated) AST and its hashable
     arguments: `_reachable_paragraphs` runs once per paragraph in
     generate's exact-count pass and recomputed these each time (sweep
-    2026-10-29's 90 s timeouts). A set result is copied on the way out so
-    a caller that mutates it cannot poison the memo."""
+    2026-10-29's 90 s timeouts). Backed by a thread-safe `WeakKeyDictionary`
+    with uncached fallback for non-weakrefable or unhashable test doubles.
+    A set result is copied on the way out so a caller that mutates it cannot
+    poison the memo."""
 
     def wrapper(program: Any, *args: Any, **kwargs: Any) -> Any:
-        memo = _PROGRAM_MEMO[0]
-        if memo[0] is not program:
-            memo = (program, {})
-            _PROGRAM_MEMO[0] = memo
-        results = memo[1]
-        key = (function.__name__, args, tuple(sorted(kwargs.items())))
-        if key not in results:
-            results[key] = function(program, *args, **kwargs)
-        value = results[key]
+        results = _program_memo_bucket(program)
+        key = (
+            function.__name__,
+            id(function),
+            args,
+            tuple(sorted(kwargs.items())),
+        )
+        if results is not None:
+            with _PROGRAM_MEMO_LOCK:
+                if key in results:
+                    cached = results[key]
+                    return set(cached) if isinstance(cached, set) else cached
+        value = function(program, *args, **kwargs)
+        if results is not None:
+            with _PROGRAM_MEMO_LOCK:
+                results[key] = value
         return set(value) if isinstance(value, set) else value
 
     wrapper.__wrapped__ = function  # type: ignore[attr-defined]

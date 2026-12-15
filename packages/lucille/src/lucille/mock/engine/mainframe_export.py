@@ -16,6 +16,7 @@ from typing import Any
 
 from lucille.cobol.api import code_area
 from lucille.core.lines import split_source_lines
+from lucille.mock._lines import split_inline_comment
 
 COLUMN_LIMIT = 72
 
@@ -891,17 +892,10 @@ def _reset_move_target(stripped: str) -> str | None:
 def _split_inline_comment(line: str) -> tuple[str, str] | None:
     """(code, comment) around a floating `*>` comment that follows code on
     `line` (outside any quoted literal), or None when there is none."""
-    quote: str | None = None
-    for index, char in enumerate(line):
-        if quote is not None:
-            if char == quote:
-                quote = None
-        elif char in ('"', "'"):
-            quote = char
-        elif line.startswith("*>", index):
-            code = line[:index].rstrip()
-            return (code, line[index:]) if code.strip() else None
-    return None
+    code, marker, comment = split_inline_comment(line)
+    if not marker or not code.strip():
+        return None
+    return code.rstrip(), marker + comment
 
 
 def _fitting_candidates(lines: list[str], max_col: int) -> Any:

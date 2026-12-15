@@ -20,7 +20,7 @@ design history behind these two plan shapes.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -203,9 +203,7 @@ class GotoExitPlan:
     EXIT PARAGRAPH at its own call site, because its target is a
     paragraph whose entire body is a no-op EXIT statement -- see
     design/mock/2026-08-17-goto-exit-paragraph-simplification-design.md.
-    STATUS: implemented, not yet verified against real GnuCOBOL (no
-    Docker daemon was available when this was written) -- see that
-    design doc's Status note before trusting this in production.
+    Verified against GnuCOBOL under the refusal and terminator test suites.
 
     `exit_kind` is always "PARAGRAPH" today: find_goto_exit_plans only
     accepts a top-level enclosing paragraph (SECTION-scoped enclosing
@@ -276,7 +274,7 @@ def find_goto_exit_plans(
     as an informational note, never a RefusalReason that would block the
     run. See
     design/mock/2026-08-17-goto-exit-paragraph-simplification-design.md.
-    STATUS: implemented, not yet verified against real GnuCOBOL.
+    Verified against GnuCOBOL under the refusal and terminator test suites.
 
     Consumers beyond the splicer itself go through
     `neutralized_goto_targets` (the fully-neutralized target names):
@@ -580,7 +578,11 @@ def find_goto_exit_plans(
 
 
 def neutralized_goto_targets(
-    program: Any, scope_map: Any, lines: list[str]
+    program: Any,
+    scope_map: Any,
+    lines: list[str],
+    *,
+    plans: Sequence[GotoExitPlan] | None = None,
 ) -> frozenset[str]:
     """The exit-only paragraph names every GO TO of which is covered by a
     GotoExitPlan -- i.e. the targets `find_goto_exit_plans` fully
@@ -594,7 +596,8 @@ def neutralized_goto_targets(
     idiom's bare-EXIT landing pad cascaded fall-through reachability
     through the entire rest of the program, demanding mocks for
     boundaries the compiled test can never execute)."""
-    plans, _notes = find_goto_exit_plans(program, scope_map, lines)
+    if plans is None:
+        plans, _notes = find_goto_exit_plans(program, scope_map, lines)
     return frozenset(
         target
         for target in (_go_statement_target(plan.statement) for plan in plans)

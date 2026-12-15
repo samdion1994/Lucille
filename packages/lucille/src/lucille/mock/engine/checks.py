@@ -28,10 +28,16 @@ from lucille.mock.debugging_lines import activate_debugging_lines
 if TYPE_CHECKING:
     from lucille.cobol import ParseResult
     from lucille.mock.analysis.cics_eib import CicsEibPlan
+    from lucille.mock.analysis.flow_mocks import FlowMockPlan
+    from lucille.mock.analysis.flow_probes import FlowProbePlan
     from lucille.mock.analysis.linkage import AddressOfSite, LinkagePlan
     from lucille.mock.analysis.mock_surface import MockSurface
     from lucille.mock.analysis.real_programs import PreparedReal
-    from lucille.mock.analysis.refusal import RefusalReason
+    from lucille.mock.analysis.refusal import (
+        GotoExitPlan,
+        RefusalReason,
+        TerminatorPlan,
+    )
     from lucille.mock.analysis.source_map import ScopeMap
     from lucille.mock.model import MockTestSuite
     from lucille.mock.splicer.captures import CapturePlan
@@ -47,6 +53,45 @@ REAL_CALL_UNSUPPORTED = (
     "support so far -- debug, export and mutate a unit suite of the entry "
     "program instead"
 )
+
+
+def unsupported_real_features(checked: StaticCheckResult, command: str) -> str | None:
+    """Return a refusal message when *checked* uses `USE REAL *` features
+    that *command* (`export`, `debug`, `mutate`) does not support, or None."""
+    has_real_call = bool(checked.real_programs)
+    has_cics = bool(checked.uses_cics_session)
+    has_broker = bool(checked.uses_broker)
+    has_real_files = bool(
+        checked.real_file_selects
+        or checked.real_file_deferred
+        or (
+            checked.suite is not None
+            and any(case.real_files for case in checked.suite.test_cases)
+        )
+    )
+    if not (has_real_call or has_cics or has_broker or has_real_files):
+        return None
+    if has_real_call and not (has_cics or has_broker or has_real_files):
+        return REAL_CALL_UNSUPPORTED
+    features: list[str] = []
+    if has_real_call:
+        features.append("USE REAL CALL")
+    if has_cics:
+        features.append("USE REAL CICS")
+    if has_broker and (
+        not has_cics
+        or (
+            checked.suite is not None
+            and any(c.real_sql is not None for c in checked.suite.test_cases)
+        )
+    ):
+        features.append("USE REAL SQL / runtime broker")
+    if has_real_files:
+        features.append("USE REAL FILE")
+    return (
+        f"this suite uses {', '.join(features)}, which `{command}` does not "
+        f"support -- use `lu mock run` or `lu mock lint` instead"
+    )
 
 
 @dataclass
@@ -131,6 +176,14 @@ class StaticCheckResult:
     uses_cics_session: bool = False
     #: Explicit opt-in mock profile names expanded from `USE PROFILE "<name>"`.
     active_profiles: list[str] = field(default_factory=list)
+    #: Cached splice plans computed during static checks so `engine.build`
+    #: reuses them without recomputation (None when constructed manually).
+    boundaries: list[int] | None = None
+    goto_exit_plans: list[GotoExitPlan] | None = None
+    terminator_plans: list[TerminatorPlan] | None = None
+    flow_mock_plans: list[FlowMockPlan] | None = None
+    flow_probe_plans: list[FlowProbePlan] | None = None
+    missing_branch_probes: dict[str, str] | None = None
 
     @property
     def ok(self) -> bool:
@@ -506,6 +559,10 @@ class _StaticChecks:
     transformed: list[str] = field(default_factory=list)
     _executed: set[str] | None = None
     _executed_computed: bool = False
+    _raw_normalized: str | None = None
+    _raw_normalized_lines: list[str] | None = None
+    _raw_tokens: list[Any] | None = None
+    _directives_stripped: bool = False
 
     def executed_paragraphs(self) -> set[str] | None:
         """The union of every SELECTED case's reachable set (GO TO
@@ -581,6 +638,7 @@ class _StaticChecks:
 
     def stage_parse(self) -> bool:
         from lucille.cobol import parse_cobol
+        from lucille.cobol.api import normalize_fixed_format
         from lucille.mock.analysis.cics_resp import expand_dfhvalue_source
         from lucille.mock.analysis.flow_targets import normalize_flow_targets
         from lucille.mock.analysis.refusal import (
@@ -590,6 +648,10 @@ class _StaticChecks:
 
         # WITH DEBUGGING MODE: D lines are code, as the compiler reads them.
         self.raw_source = activate_debugging_lines(self.raw_source)
+        self._raw_normalized = normalize_fixed_format(
+            split_source_lines(self.raw_source)
+        )
+        self._raw_normalized_lines = split_source_lines(self._raw_normalized)
         parse_source = expand_dfhvalue_source(self.raw_source)
         parse_result = parse_cobol(parse_source, filename=self.source_path.name)
         normalize_flow_targets(parse_result.ast)
@@ -605,7 +667,9 @@ class _StaticChecks:
         ):
             return False
         whole_program_reasons, self.scoped_warnings = check_whole_program_scoped(
-            parse_result, self.raw_source
+            parse_result,
+            self.raw_source,
+            normalized_lines=self._raw_normalized_lines,
         )
         if whole_program_reasons:
             self.out.problems.extend(_refused(whole_program_reasons))
@@ -619,10 +683,16 @@ class _StaticChecks:
     # step 4b; everything else refuses now.
 
     def stage_unresolved_copybooks(self) -> bool:
+        from lucille.cobol.api import CobolLexer
         from lucille.mock.analysis.refusal import check_unresolved_copybooks_scoped
 
+        assert self._raw_normalized is not None
+        self._raw_tokens = CobolLexer(self._raw_normalized, free_form=True).tokenize()
         copybook_reasons, self.scoped_copies = check_unresolved_copybooks_scoped(
-            self.raw_source, self.parse_result.ast
+            self.raw_source,
+            self.parse_result.ast,
+            normalized_lines=self._raw_normalized_lines,
+            tokens=self._raw_tokens,
         )
         return self._stop(_refused(copybook_reasons))
 
@@ -818,7 +888,11 @@ class _StaticChecks:
         callees = self._mocked_callee_sources()
         if callees:
             issues += check_call_contracts(
-                self.parse_result.ast, self.surface, self.suite, callees
+                self.parse_result.ast,
+                self.surface,
+                self.suite,
+                callees,
+                copybook_paths=self.copybook_paths,
             )
         problems: list[str] = []
         for issue in issues:
@@ -876,16 +950,21 @@ class _StaticChecks:
         # never reach the toolchain -- unless the caller (lu mock export)
         # wants them preserved for a real IBM compile instead, which needs
         # them exactly where GnuCOBOL can't tolerate them.
-        if self.preserve_compiler_directives:
+        if self.preserve_compiler_directives and self._raw_normalized_lines is not None:
+            lines = list(self._raw_normalized_lines)
+        elif self.preserve_compiler_directives:
             lines = split_source_lines(
                 normalize_fixed_format(split_source_lines(self.raw_source))
             )
         else:
-            lines = split_source_lines(
-                normalize_fixed_format(
-                    split_source_lines(strip_compiler_directives(self.raw_source))
+            stripped = strip_compiler_directives(self.raw_source)
+            if stripped == self.raw_source and self._raw_normalized_lines is not None:
+                lines = list(self._raw_normalized_lines)
+            else:
+                self._directives_stripped = True
+                lines = split_source_lines(
+                    normalize_fixed_format(split_source_lines(stripped))
                 )
-            )
         # `PROGRAM-ID. NAME` with no period: lu cobol tolerates it and IBM
         # compiles it, GnuCOBOL does not. Appending the period at the end of
         # the name's line moves nothing the AST points at.
@@ -1027,7 +1106,7 @@ class _StaticChecks:
         # the same build (issue #269). Full-line comments are not spliced.
         suite_lines = [
             line
-            for line in split_source_lines(read_utf8_source(self.cut_path))
+            for line in split_source_lines(self.cut_text)
             if not line.lstrip().startswith("*>")
         ]
         out.cics_eib = cics_eib_plan(ast, self.lines, suite_lines)
@@ -1071,11 +1150,20 @@ class _StaticChecks:
         from lucille.mock.analysis.refusal import check_nested_exec
         from lucille.mock.analysis.source_map import (
             annotate_nested_sites,
+            collect_boundaries,
             collect_scope_map,
         )
 
-        self.scope_map = collect_scope_map(self.parse_result.ast, self.lines)
+        reusable_tokens = (
+            self._raw_tokens
+            if not self._directives_stripped and not self.scoped_copies
+            else None
+        )
+        self.scope_map = collect_scope_map(
+            self.parse_result.ast, self.lines, tokens=reusable_tokens
+        )
         self.out.scope_map = self.scope_map
+        self.out.boundaries = collect_boundaries(self.parse_result.ast)
         annotate_nested_sites(self.surface, self.scope_map, self.lines)
         return self._stop(_refused(check_nested_exec(self.surface)))
 
@@ -1204,15 +1292,23 @@ class _CaseGate:
     stepped_ids: set[int]
     matched_ids: set[int] = field(default_factory=set)
     direct_ids: set[int] = field(default_factory=set)
+    checked_shared: set[int] = field(default_factory=set)
     fallthrough_warnings: list[RefusalReason] = field(default_factory=list)
 
     @classmethod
     def build(cls, run: _StaticChecks) -> _CaseGate:
-        from lucille.mock.analysis.refusal import neutralized_goto_targets
+        from lucille.mock.analysis.refusal import (
+            find_goto_exit_plans,
+            neutralized_goto_targets,
+        )
 
         suite = run.suite
         shared_mocks = suite.before_each_mocks + suite.before_all_mocks
         shared_ids = frozenset(id(d) for d in shared_mocks)
+        goto_plans, _goto_notes = find_goto_exit_plans(
+            run.parse_result.ast, run.scope_map, run.lines
+        )
+        run.out.goto_exit_plans = goto_plans
         return cls(
             run=run,
             # Computed over the same (ast, scope_map, lines) every splicing
@@ -1222,7 +1318,10 @@ class _CaseGate:
             # PARAGRAPH no longer cascades fall-through reachability past
             # its exit label.
             neutralized_goto=neutralized_goto_targets(
-                run.parse_result.ast, run.scope_map, run.lines
+                run.parse_result.ast,
+                run.scope_map,
+                run.lines,
+                plans=goto_plans,
             ),
             shared_mocks=shared_mocks,
             shared_ids=shared_ids,
@@ -1249,6 +1348,7 @@ class _CaseGate:
                 shared=shared,
                 matched_out=self.matched_ids,
                 direct_matched_out=self.direct_ids,
+                checked_shared_out=self.checked_shared,
                 **extra,
             )
         )
@@ -1395,29 +1495,40 @@ def _check_suite_layout(run: _StaticChecks) -> None:
     """Step 8's whole-suite checks after the per-case gate: flow mocks
     (MOCK PARAGRAPH/SECTION), branch probes, terminator layout, clause
     bodies and mock body line length."""
-    from lucille.mock.analysis.flow_mocks import check_flow_mocks
+    from lucille.mock.analysis.flow_mocks import find_flow_mock_plans
     from lucille.mock.analysis.flow_probes import (
-        check_flow_probes,
+        find_flow_probe_plans,
         missing_branch_probes,
     )
     from lucille.mock.analysis.refusal import (
         check_clause_bodies,
         check_mock_body_line_length,
-        check_terminator_layout,
+        find_terminator_plans,
     )
+    from lucille.mock.analysis.source_map import collect_boundaries
 
     out, suite, lines = run.out, run.suite, run.lines
     ast = run.parse_result.ast
-    out.problems.extend(_refused(check_flow_mocks(ast, suite, lines)))
-    out.problems.extend(_refused(check_flow_probes(ast, suite, lines)))
+    if out.boundaries is None:
+        out.boundaries = collect_boundaries(ast)
+    flow_mock_plans, flow_mock_reasons = find_flow_mock_plans(ast, suite, lines)
+    out.flow_mock_plans = flow_mock_plans
+    out.problems.extend(_refused(flow_mock_reasons))
+    flow_probe_plans, flow_probe_reasons = find_flow_probe_plans(ast, suite, lines)
+    out.flow_probe_plans = flow_probe_plans
+    out.problems.extend(_refused(flow_probe_reasons))
+    missing_branches = missing_branch_probes(ast, suite, lines)
+    out.missing_branch_probes = missing_branches
     out.notes.extend(
         f'VERIFY BRANCH "{key}" will fail: {problem} -- the program may have '
         "changed since the suite was written"
-        for key, problem in missing_branch_probes(ast, suite, lines).items()
+        for key, problem in missing_branches.items()
     )
-    out.problems.extend(
-        _refused(check_terminator_layout(run.surface, ast, suite, run.scope_map, lines))
+    terminator_plans, terminator_reasons = find_terminator_plans(
+        run.surface, ast, suite, run.scope_map, lines
     )
+    out.terminator_plans = terminator_plans
+    out.problems.extend(_refused(terminator_reasons))
     out.problems.extend(_refused(check_clause_bodies(run.surface, suite, lines)))
     out.problems.extend(_refused(check_mock_body_line_length(suite)))
 
