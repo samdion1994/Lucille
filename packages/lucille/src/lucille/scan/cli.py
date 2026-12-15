@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TextIO
 
 from lucille.core import workdir
+from lucille.core.config import find_config
 from lucille.core.db import (
     DB_URL_ENV,
     DatabaseError,
@@ -28,7 +29,7 @@ from lucille.scan.entry_points import KINDS as ENTRY_KINDS
 from lucille.scan.model import RESOLUTIONS, ScanSummary
 from lucille.scan.nearest import TIE
 from lucille.scan.progress import ProgressLine
-from lucille.scan.runner import scan_repository
+from lucille.scan.runner import configured_extensions, scan_repository
 
 #: The default database, relative to the current directory: its ``.lucille/``.
 DEFAULT_DB = workdir.DEFAULT_DB
@@ -262,7 +263,7 @@ def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
     or another name is ever emptied."""
     if any(_same_file(log_file, other) for other in _db_files(db)):
         return "it is the scan database"
-    name_problem = _log_name_problem(log_file, db)
+    name_problem = _log_name_problem(log_file, db) or _read_by_scan(log_file, repo)
     if name_problem:
         return name_problem
     if not log_file.exists():
@@ -298,6 +299,22 @@ def _log_name_problem(log_file: Path, db: str) -> str | None:
     for name in {log_file.name, log_file.resolve().name}:
         if not name.lower().endswith(".log"):
             return "its name must end in .log"
+    return None
+
+
+def _read_by_scan(log_file: Path, repo: Path) -> str | None:
+    """Why the scan of *repo* would read *log_file*: it is the config the
+    scan loads (also through a link), or a ``.log`` source member because
+    ``[cobol.project] extensions`` names ``.log``; None when it would not."""
+    config = find_config(repo)
+    if config is not None and _same_file(log_file, config):
+        return "it is the project config the scan reads"
+    dotted = {
+        (ext if ext.startswith(".") else f".{ext}").lower()
+        for ext in configured_extensions(repo)
+    }
+    if ".log" in dotted and log_file.resolve().is_relative_to(repo.resolve()):
+        return "[cobol.project] extensions makes a .log file in the repository a source"
     return None
 
 

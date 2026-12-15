@@ -40,7 +40,7 @@ A file whose worker died or ran out of time is named `not timed` with why
 (`ScannedFile.seconds` = `timing.UNTIMED`). `--log-file` refuses (exit 2)
 the scan database or its `-journal`/`-wal`/`-shm`/`.lock` side files (also
 through a link, also of a linked database's real name) and any `<db>.*` name,
-typed or linked to (the next scan sweeps its temporary files), any name not ending in `.log`, typed or linked to (a new `lucille.toml` or `MAIN.cbl` would be read by the next scan), and replaces an existing file only when it resolves to a
+typed or linked to (the next scan sweeps its temporary files), any name not ending in `.log`, typed or linked to (a new `lucille.toml` or `MAIN.cbl` would be read by the next scan), the project config the scan loads (also a `lucille.toml` linking to a `.log` file), a `.log` file in the repository when `[cobol.project] extensions` names `.log`, and replaces an existing file only when it resolves to a
 `.log` file with one link that no symbolic link in the repository leads to: opening the log empties it before the scan
 starts, so no source member, `lucille.toml` or database is ever emptied.
 A control character in a logged name is written escaped (one record, one line).

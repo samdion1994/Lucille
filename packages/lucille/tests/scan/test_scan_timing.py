@@ -408,3 +408,37 @@ def test_a_new_log_must_be_named_dot_log(
     assert _scan(repo, tmp_path, "--log-file", str(target)) == 2
     assert "must end in .log" in capsys.readouterr().err
     assert not target.exists()
+
+
+def test_the_config_reached_through_a_link_is_refused(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A ``lucille.toml`` above the repository that links to a ``.log`` file."""
+    settings = tmp_path / "settings.log"
+    settings.write_text("[cobol]\n", encoding="utf-8")
+    try:
+        (tmp_path / "lucille.toml").symlink_to(settings)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    assert _scan(repo, tmp_path, "--log-file", str(settings)) == 2
+    assert "project config" in capsys.readouterr().err
+    assert settings.read_text(encoding="utf-8") == "[cobol]\n"
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_a_log_in_the_repo_is_refused_when_log_is_a_source_suffix(
+    repo: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    existing: bool,
+) -> None:
+    (repo / "lucille.toml").write_text(
+        '[cobol.project]\nextensions = ["log"]\n', encoding="utf-8"
+    )
+    member = repo / "MAIN.log"
+    if existing:
+        member.write_text("       PROGRAM-ID. MAIN.\n", encoding="utf-8")
+    assert _scan(repo, tmp_path, "--log-file", str(member)) == 2
+    assert "extensions" in capsys.readouterr().err
+    if existing:
+        assert member.read_text(encoding="utf-8") == "       PROGRAM-ID. MAIN.\n"
