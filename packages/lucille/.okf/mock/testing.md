@@ -873,3 +873,5 @@ CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also l
 2026-12-14: `tests/mock/unit/test_bug_hunt_1214.py` covers the bug hunt's mock fixes; `test_bug_hunt_1208` expects DECIMAL results with their scale (`5.00`).
 
 CodeRabbit on PR 192 (2026-12-15): `tests/mock/unit/test_bug_hunt_1214.py` gained a section for the review's real SQL and sandbox fixes.
+
+CodeRabbit on PR 192, follow-up (2026-12-15): `test_real_sql_implicitly_renamed_derived_column_stays_exact` covers a derived-table column renamed without AS.

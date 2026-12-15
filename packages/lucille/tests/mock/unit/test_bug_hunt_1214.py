@@ -359,3 +359,11 @@ def test_a_kept_sandbox_is_marked_kept_before_it_has_an_owner(
     monkeypatch.setattr(Path, "write_text", failing_owner)
     path = sandbox._make(tmp_path, kept=True)
     assert (path / sandbox.KEPT_MARK).exists()
+
+
+def test_real_sql_implicitly_renamed_derived_column_stays_exact() -> None:
+    # CodeRabbit on PR 192: BIG CNT (no AS) in a derived table is no INTEGER
+    found = _dates().execute_sql(
+        "SELECT Q.CNT + 1 INTO :X FROM (SELECT BIG CNT FROM T WHERE ID = '0001') Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "3000000001"})

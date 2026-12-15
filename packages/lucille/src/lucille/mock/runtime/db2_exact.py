@@ -619,6 +619,22 @@ class _IntegerTyper:
         return args
 
 
+def _derives_columns(tokens: list[Any]) -> bool:
+    """A ``WITH`` clause, or a ``FROM`` / ``JOIN`` / ``,`` followed by a
+    parenthesised SELECT: the statement defines columns of its own."""
+    if tokens and tokens[0].kind == "name" and tokens[0].text.upper() == "WITH":
+        return True
+    for i, token in enumerate(tokens[:-2]):
+        if (
+            (token.kind == "name" and token.text.upper() in ("FROM", "JOIN"))
+            or token.is_op(",")
+        ) and tokens[i + 1].is_op("("):
+            nxt = tokens[i + 2]
+            if nxt.kind == "name" and nxt.text.upper() in ("SELECT", "WITH"):
+                return True
+    return False
+
+
 def mark_integer_arithmetic(sql: str, columns: frozenset[str]) -> str:
     """*sql*, rewritten by :func:`rewrite_arithmetic`, with each operation
     on two INTEGER-typed values (*columns*: the SMALLINT / INTEGER column
@@ -639,6 +655,11 @@ def mark_integer_arithmetic(sql: str, columns: frozenset[str]) -> str:
     tokens, trailing = read
     pairs = _match_parentheses(tokens)
     if pairs is None:
+        return sql
+    if _derives_columns(tokens):
+        # a derived table or CTE names its own columns (``BIG CNT``, ``BIG
+        # AS CNT``): which physical column a name stands for is not proven,
+        # so its arithmetic stays exact
         return sql
     # a name the statement itself gives (``BIG AS CNT`` in a derived
     # table, a CTE column) is not proven to be the INTEGER column of that
