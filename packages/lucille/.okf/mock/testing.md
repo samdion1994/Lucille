@@ -933,3 +933,6 @@ The e2e spec `tests/mock/e2e_improvements/` passes in full (120) as of
 page 037 `B` (X'C2') sorts before `0` (X'F0'), so `AB0001` reads before
 `A00001`. The mock coverage floor is 88 (90.6% measured on `tests/mock`
 alone without GnuCOBOL).
+`test_exact_line_map_starts_a_span_right_after_another_replacement` (same
+file) pins the exact coverage line map for two replaced statements back to
+back and a rewritten `UNTIL`.

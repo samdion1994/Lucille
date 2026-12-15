@@ -213,7 +213,7 @@ def _extract_fixed_format(original_lines: list[str]) -> list[tuple[int, str]]:
 
 def _exact_normalized_map(
     instrumented_lines: list[str],
-    normalized_count: int,
+    normalized_lines: list[str],
     line_origins: list[int | None],
 ) -> dict[int, int]:
     """`build_normalized_line_map` from the splicer's own record of where
@@ -224,25 +224,36 @@ def _exact_normalized_map(
     its own source line, and its replacement names the statement's first
     line. A replacement line that repeats a line of the span it replaces
     (an AT END body re-emitted after a mock's dispatch, issue #332) stands
-    for that line instead, since it is the copy that runs."""
+    for that line instead, since it is the copy that runs. Any other line
+    the splicer rewrote (an `UNTIL` given an early-exit test) no longer is
+    the user's line and is left out, as the text alignment leaves it."""
+    normalized_count = len(normalized_lines)
     mapping: dict[int, int] = {}
     span: dict[str, int] = {}
     span_start: int | None = None
+    in_span = False
     for index, (line, origin) in enumerate(
         zip(instrumented_lines, line_origins, strict=True)
     ):
         if origin is None or not 1 <= origin <= normalized_count:
-            span, span_start = {}, None
+            span, span_start, in_span = {}, None, False
             continue
         text = line.rstrip()
-        if text.startswith(_COMMENTED_PREFIX):
-            if span_start is None or origin < span_start:
+        commented = text.startswith(_COMMENTED_PREFIX)
+        if commented:
+            # A commented line after live code starts a new span, even
+            # right after another statement's replacement.
+            if not in_span or span_start is None or origin < span_start:
                 span, span_start = {}, origin
             span.setdefault(text[len(_COMMENTED_PREFIX) :].strip(), origin)
         elif origin == span_start:
             origin = span.get(text.strip(), origin)
         else:
             span, span_start = {}, None
+            if text.strip() != normalized_lines[origin - 1].strip():
+                in_span = False
+                continue
+        in_span = commented
         mapping[index + 1] = origin
     return mapping
 
@@ -270,9 +281,7 @@ def build_normalized_line_map(
     skips the text alignment; without it, or when it does not fit the
     lines, the two are aligned on equal text."""
     if line_origins is not None and len(line_origins) == len(instrumented_lines):
-        return _exact_normalized_map(
-            instrumented_lines, len(normalized_lines), line_origins
-        )
+        return _exact_normalized_map(instrumented_lines, normalized_lines, line_origins)
     normalized_stripped = [line.rstrip() for line in normalized_lines]
     instrumented_stripped = [line.rstrip() for line in instrumented_lines]
     inst_to_norm = _matching_index_map(normalized_stripped, instrumented_stripped)

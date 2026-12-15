@@ -364,3 +364,39 @@ def test_carve_entry_thru_reads_copybook_paragraphs(tmp_path: Path):
     assert notes and "does not reach LATE-PARA" in notes[0]
     thru, notes = entry_thru(program, "MAIN-PARA", [route], [str(books)])
     assert (thru, notes) == ("LATE-PARA", [])
+
+
+def test_exact_line_map_starts_a_span_right_after_another_replacement() -> None:
+    """Two replaced statements back to back (a WRITE, then a READ whose NOT
+    AT END body is re-emitted live): each re-emitted line keeps its own
+    source line, and a line the splicer rewrote is left out (CI caught
+    ACCTPRG's coverage moving from 98/109 to 97/108)."""
+    from lucille.mock.report.coverage import build_normalized_line_map
+
+    p = "      *> "
+    normalized = [
+        "     PERFORM X UNTIL WS-EOF",  # 1
+        "     WRITE R",  # 2
+        "     READ F",  # 3
+        "         NOT AT END",  # 4
+        "             MOVE A TO B",  # 5
+        "     END-READ",  # 6
+    ]
+    instrumented = [
+        "     PERFORM X UNTIL UT-EARLY-EXIT = 'Y' OR WS-EOF",
+        p + "    WRITE R",
+        "           MOVE SPACES TO UT-MOCK-STATUS",
+        p + "    READ F",
+        p + "        NOT AT END",
+        p + "            MOVE A TO B",
+        p + "    END-READ",
+        "           EVALUATE TRUE",
+        "             MOVE A TO B",
+        "           END-EVALUATE",
+    ]
+    origins: list[int | None] = [1, 2, 2, 3, 4, 5, 6, 3, 3, 3]
+    mapped = build_normalized_line_map(instrumented, normalized, line_origins=origins)
+    assert 1 not in mapped  # the rewritten UNTIL is not the user's line
+    assert mapped[3] == 2  # the WRITE's replacement
+    assert mapped[8] == 3  # the READ's replacement
+    assert mapped[9] == 5  # the re-emitted NOT AT END body
