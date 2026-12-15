@@ -58,8 +58,10 @@ INTO types on a screen with no format.
 from __future__ import annotations
 
 import re
-import shlex
 from dataclasses import dataclass, field
+
+from lucille.core.lines import split_source_lines
+from lucille.mock._lines import strip_inline_comment
 
 #: The keys a PRESS line takes -> the name the session knows them by.
 _KEYS = {
@@ -152,45 +154,44 @@ class ScreenScript:
         )
 
 
-def _strip_comment(line: str) -> str:
-    """`line` up to any `*>` comment outside a quoted token.
-
-    Follows `shlex(posix=False, whitespace_split=True)` token boundaries so
-    an apostrophe or quote inside an unquoted word (e.g. `O'Brien`) stays
-    literal instead of swallowing a trailing `*>` comment.
-    """
-    quote = ""
-    at_token_start = True
-    for index, char in enumerate(line):
-        if quote:
-            if char == quote:
-                quote = ""
-                at_token_start = True
-            continue
-        if line.startswith("*>", index):
-            return line[:index]
-        if char in " \t\r\n":
-            at_token_start = True
-        elif at_token_start and char in "\"'":
-            quote = char
-            at_token_start = False
-        else:
-            at_token_start = False
-    return line
+def _read_quoted(text: str, start: int, line_no: int) -> tuple[str, int]:
+    """Read a quoted token starting at `start`, collapsing doubled quotes."""
+    quote = text[start]
+    chars: list[str] = []
+    index = start + 1
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == quote:
+            if index + 1 < length and text[index + 1] == quote:
+                chars.append(quote)
+                index += 2
+                continue
+            return "".join(chars), index + 1
+        chars.append(char)
+        index += 1
+    raise ScreenScriptError(f"line {line_no}: No closing quotation")
 
 
 def _words(line: str, line_no: int) -> list[tuple[str, bool]]:
     """(word, was quoted) for each word of `line`, comment dropped."""
-    lexer = shlex.shlex(_strip_comment(line), posix=False)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
+    text = strip_inline_comment(line, token_start_quotes=True)
     words: list[tuple[str, bool]] = []
-    try:
-        for token in lexer:
-            quoted = len(token) >= 2 and token[0] in "\"'" and token[-1] == token[0]
-            words.append((token[1:-1] if quoted else token, quoted))
-    except ValueError as exc:
-        raise ScreenScriptError(f"line {line_no}: {exc}") from None
+    index = 0
+    length = len(text)
+    while index < length:
+        if text[index] in " \t":
+            index += 1
+            continue
+        if text[index] in "\"'":
+            value, index = _read_quoted(text, index, line_no)
+            words.append((value, True))
+            continue
+        end = index
+        while end < length and text[end] not in " \t":
+            end += 1
+        words.append((text[index:end], False))
+        index = end
     return words
 
 
@@ -434,8 +435,9 @@ def _expect(words: list[tuple[str, bool]], line_no: int) -> ScreenExpect:
 
 def parse_screens(text: str) -> ScreenScript:
     """The `ScreenScript` of a `.screens` file's text."""
+    text = text.removeprefix("\ufeff")
     parser = _Parser()
-    for line_no, line in enumerate(text.splitlines(), start=1):
+    for line_no, line in enumerate(split_source_lines(text), start=1):
         words = _words(line, line_no)
         if words:
             parser.feed(line_no, words)

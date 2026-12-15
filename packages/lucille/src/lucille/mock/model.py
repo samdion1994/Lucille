@@ -4,6 +4,7 @@ boundaries)."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -366,15 +367,59 @@ class MockDirective:
         return f'{self.category.keyword} "{self.key}"'
 
 
+#: Canonical EXPECT comparison operators mapped to their negated COBOL
+#: relational condition (the IF condition that guards the failure branch in
+#: `splicer.driver`). ">=" and "<=" use plain "<" and ">" to keep generated
+#: conditions in the simplest COBOL-85 relational form.
+EXPECT_FAIL_CONDITIONS: dict[str, str] = {
+    "=": "NOT =",
+    "NOT =": "=",
+    ">": "NOT >",
+    "NOT >": ">",
+    "<": "NOT <",
+    "NOT <": "<",
+    ">=": "<",
+    "NOT >=": ">=",
+    "<=": ">",
+    "NOT <=": "<=",
+}
+
 #: Every comparison operator an EXPECT directive can carry, in the
 #: canonical COBOL-relation spelling the parser normalizes the English
 #: phrase down to ("TO BE GREATER THAN OR EQUAL TO" -> ">=", "NOT TO BE"
-#: -> "NOT ="). splicer/driver.py compiles each one's *negation* into the
-#: generated IF (the IF guards the failure branch) -- keep this set in
-#: sync with driver.py's _EXPECT_FAIL_CONDITIONS.
-EXPECT_OPERATORS = frozenset(
-    {"=", "NOT =", ">", "NOT >", "<", "NOT <", ">=", "NOT >=", "<=", "NOT <="}
-)
+#: -> "NOT ="). Derived directly from `EXPECT_FAIL_CONDITIONS`.
+EXPECT_OPERATORS = frozenset(EXPECT_FAIL_CONDITIONS)
+
+_VERIFY_TIMES_RE = re.compile(r"^(\d+)\s+TIMES$")
+
+
+def parse_verify_expectation(text: str) -> tuple[str, int] | None:
+    """Parse a count VERIFY expectation into `(fail_operator, threshold)`,
+    or None if unrecognized.
+
+    Accepts `"ONCE"`, `"NEVER"`, `"AT LEAST ONCE"`, and `"<n> TIMES"`
+    (case-insensitive, surrounding whitespace ignored).
+    """
+    normalized = text.strip().upper()
+    if normalized == "ONCE":
+        return ("NOT =", 1)
+    if normalized == "NEVER":
+        return ("NOT =", 0)
+    if normalized == "AT LEAST ONCE":
+        return ("<", 1)
+    match = _VERIFY_TIMES_RE.match(normalized)
+    if match is not None:
+        return ("NOT =", int(match.group(1)))
+    return None
+
+
+def verify_fail_condition(counter: str, expected: str) -> str:
+    """COBOL IF condition that fires when `counter` violates `expected`."""
+    parsed = parse_verify_expectation(expected)
+    if parsed is None:
+        raise ValueError(f"Unrecognized VERIFY expectation: {expected!r}")
+    fail_op, count = parsed
+    return f"{counter} {fail_op} {count}"
 
 
 @dataclass

@@ -12,7 +12,18 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from typing import Any
 
-from lucille.mock.runtime.broker import REQ_PREFIX, RES_PREFIX, encode_value
+from lucille.mock.runtime.broker import (
+    REQ_PREFIX,
+    RES_CHUNK_FIELD,
+    RES_LAST_PREFIX,
+    RES_PART_PREFIX,
+    RES_PREFIX,
+    encode_value,
+)
+from lucille.mock.splicer._wire_common import (
+    CASE_FIELD,
+    string_literal_pieces,
+)
 
 #: Prefix for synthesized broker fields (cannot collide with user variables).
 BROKER_PREFIX = "UT-BROKER-"
@@ -20,10 +31,6 @@ BROKER_PREFIX = "UT-BROKER-"
 #: What a numeric field's name carries on the wire, so the handler binds a
 #: number and not its text (`#` cannot be part of a COBOL name).
 NUMERIC_MARK = "#N"
-
-#: The request field naming the test case that sent it (no COBOL name
-#: starts with an underscore).
-CASE_FIELD = "__CASE"
 
 #: The request field listing the VARCHAR host variables a response sends
 #: back: the handler adds each one's length under `VARCHAR_LENGTH_MARK`.
@@ -33,6 +40,12 @@ VARCHAR_LENGTH_MARK = "#L"
 #: The request field giving the host variables' room (`db2_sqlite.parse_shapes`):
 #: an answer too big for one is -304, a string cut short warns.
 SHAPES_FIELD = "__SHAPES"
+
+#: Buffer capacity for broker requests/responses (16x the old 4096-byte cap).
+BROKER_BUFFER_SIZE = 65536
+#: Per-frame ACCEPT chunk size requested via `__RES_CHUNK` (well below
+#: GnuCOBOL 3.2's 8,191-char ACCEPT limit and fits in UT-BROKER-LINE).
+BROKER_RES_CHUNK = 4000
 
 #: Characters of a literal per generated line.
 _LITERAL_CHUNK = 60
@@ -45,25 +58,26 @@ _DECODE_OPERANDS = '"%7C" "|" "%3D" "=" "%0D" X"0D" "%0A" X"0A" "%25" "%"'
 
 def broker_working_storage_lines() -> list[str]:
     """Fixed-format WORKING-STORAGE entries used by spliced broker calls."""
+    buf = BROKER_BUFFER_SIZE
     return [
         "       01  UT-BROKER-SEQ           PIC 9(9) VALUE 0.",
-        "       01  UT-BROKER-REQ           PIC X(4096) VALUE SPACES.",
-        "       01  UT-BROKER-RES           PIC X(4096) VALUE SPACES.",
+        f"       01  UT-BROKER-REQ           PIC X({buf}) VALUE SPACES.",
+        f"       01  UT-BROKER-RES           PIC X({buf}) VALUE SPACES.",
+        "       01  UT-BROKER-LINE          PIC X(4096) VALUE SPACES.",
         "       01  UT-BROKER-TAG           PIC X(32) VALUE SPACES.",
         "       01  UT-BROKER-RSEQ          PIC X(16) VALUE SPACES.",
         "       01  UT-BROKER-STATUS        PIC X(32) VALUE SPACES.",
-        "       01  UT-BROKER-PTR           PIC 9(5) VALUE 1.",
+        "       01  UT-BROKER-PTR           PIC 9(6) VALUE 1.",
+        "       01  UT-BROKER-RPTR          PIC 9(6) VALUE 1.",
+        "       01  UT-BROKER-CLEN          PIC 9(4) VALUE 0.",
+        "       01  UT-BROKER-DONE          PIC X VALUE SPACE.",
         "       01  UT-BROKER-OVF           PIC X VALUE SPACE.",
         "       01  UT-BROKER-SKIP          PIC X VALUE SPACE.",
-        "       01  UT-BROKER-VAL           PIC X(4096) VALUE SPACES.",
-        "       01  UT-BROKER-PART          PIC X(4096) VALUE SPACES.",
+        f"       01  UT-BROKER-VAL           PIC X({buf}) VALUE SPACES.",
+        f"       01  UT-BROKER-PART          PIC X({buf}) VALUE SPACES.",
         "       01  UT-BROKER-CNT           PIC 9(4) VALUE 0.",
         "       01  UT-BROKER-NUM           PIC -(18)9.9(9).",
     ]
-
-
-def _escape_cobol_lit(text: str) -> str:
-    return text.replace('"', '""')
 
 
 def _cobol_ref(name: str) -> str:
@@ -107,13 +121,9 @@ def _is_numeric(name: str, numeric: Collection[str]) -> bool:
 def _literal_lines(text: str) -> list[str]:
     """*text* as STRING operands, a piece per line (a long SQL statement
     would pass the compiler's line limit as one literal)."""
-    pieces = [
-        text[at : at + _LITERAL_CHUNK] for at in range(0, len(text), _LITERAL_CHUNK)
-    ]
-    return [
-        f'               "{_escape_cobol_lit(piece)}" DELIMITED BY SIZE'
-        for piece in pieces
-    ]
+    return string_literal_pieces(
+        text, chunk_size=_LITERAL_CHUNK, indent="               "
+    )
 
 
 def _send_lines(
@@ -257,8 +267,8 @@ def _receive_field_lines(
 def _overflow_checked(lines: list[str]) -> list[str]:
     """*lines* (the request being built) with each STRING into the request
     noting an overflow, then a stop when one happened: a request cut at
-    4096 bytes would reach the broker without its later inputs, which it
-    would bind as NULL and answer as if nothing were wrong."""
+    `BROKER_BUFFER_SIZE` bytes would reach the broker without its later
+    inputs, which it would bind as NULL and answer as if nothing were wrong."""
     out: list[str] = []
     for line in lines:
         if line.strip() == "END-STRING":
@@ -268,10 +278,50 @@ def _overflow_checked(lines: list[str]) -> list[str]:
         *out,
         '           IF UT-BROKER-OVF = "Y"',
         '               DISPLAY "lucille mock: the request for this statement"',
-        '                   " is over 4096 bytes; its inputs cannot all be"',
+        f'                   " is over {BROKER_BUFFER_SIZE} bytes; its inputs cannot all be"',
         '                   " sent" UPON SYSERR',
         "               MOVE 16 TO RETURN-CODE",
         "               STOP RUN",
+        "           END-IF",
+    ]
+
+
+def _receive_chunked_response_lines() -> list[str]:
+    """Reassemble ``__LUCILLE_RES_PART__|`` / ``__LUCILLE_RES_LAST__|`` frames
+    into ``UT-BROKER-RES`` when the response exceeded ``BROKER_RES_CHUNK``."""
+    plen = len(RES_PART_PREFIX)
+    len_pos = plen + 1
+    data_pos = plen + 6
+    return [
+        f'           IF UT-BROKER-RES(1:{plen}) = "{RES_PART_PREFIX}"',
+        "               MOVE UT-BROKER-RES(1:4096) TO UT-BROKER-LINE",
+        "               MOVE SPACES TO UT-BROKER-RES",
+        "               MOVE 1 TO UT-BROKER-RPTR",
+        '               MOVE "N" TO UT-BROKER-DONE',
+        '               PERFORM UNTIL UT-BROKER-DONE = "Y"',
+        f"                   MOVE FUNCTION NUMVAL(UT-BROKER-LINE({len_pos}:4))",
+        "                       TO UT-BROKER-CLEN",
+        "                   IF UT-BROKER-CLEN > 0",
+        "                       AND UT-BROKER-RPTR + UT-BROKER-CLEN - 1",
+        f"                           <= {BROKER_BUFFER_SIZE}",
+        f"                       MOVE UT-BROKER-LINE({data_pos}:UT-BROKER-CLEN)",
+        "                           TO UT-BROKER-RES(",
+        "                               UT-BROKER-RPTR:UT-BROKER-CLEN)",
+        "                       ADD UT-BROKER-CLEN TO UT-BROKER-RPTR",
+        "                   END-IF",
+        f'                   IF UT-BROKER-LINE(1:{plen}) = "{RES_LAST_PREFIX}"',
+        '                       MOVE "Y" TO UT-BROKER-DONE',
+        "                   ELSE",
+        "                       MOVE SPACES TO UT-BROKER-LINE",
+        "                       ACCEPT UT-BROKER-LINE",
+        f"                       IF UT-BROKER-LINE(1:{plen}) NOT =",
+        f'                               "{RES_PART_PREFIX}"',
+        f"                           AND UT-BROKER-LINE(1:{plen}) NOT =",
+        f'                               "{RES_LAST_PREFIX}"',
+        '                           MOVE "Y" TO UT-BROKER-DONE',
+        "                       END-IF",
+        "                   END-IF",
+        "               END-PERFORM",
         "           END-IF",
     ]
 
@@ -326,6 +376,7 @@ def broker_dispatch_lines(
         f'               "{REQ_PREFIX}" DELIMITED BY SIZE',
         "               UT-BROKER-SEQ DELIMITED BY SIZE",
         *_literal_lines(head),
+        f'               "|{RES_CHUNK_FIELD}={BROKER_RES_CHUNK}" DELIMITED BY SIZE',
         "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
         "           END-STRING",
     ]
@@ -348,6 +399,7 @@ def broker_dispatch_lines(
         "           DISPLAY FUNCTION TRIM(UT-BROKER-REQ TRAILING)",
         "           MOVE SPACES TO UT-BROKER-RES",
         "           ACCEPT UT-BROKER-RES",
+        *_receive_chunked_response_lines(),
         '           UNSTRING UT-BROKER-RES DELIMITED BY "|" INTO',
         "               UT-BROKER-TAG",
         "               UT-BROKER-RSEQ",

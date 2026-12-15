@@ -38,15 +38,16 @@ from lucille.mock._qualified import qualified_member
 from lucille.mock.analysis.flow_probes import case_probe_keys
 from lucille.mock.analysis.refusal import PROGRAM_END_PARAGRAPH
 from lucille.mock.model import (
+    EXPECT_FAIL_CONDITIONS,
     SUITE_PHASE_ID,
     HookStep,
     MockCategory,
     MockTestCase,
     MockTestSuite,
+    verify_fail_condition,
 )
 from lucille.mock.splicer.naming import (
     ORDER_SEQUENCE,
-    SITE_PHASE_MARKER,
     TallyRegistry,
     assign,
     truth_set,
@@ -54,6 +55,17 @@ from lucille.mock.splicer.naming import (
 from lucille.mock.splicer.snapshot import StateSnapshot
 
 _SUITE_PARAGRAPH_NAME_RE = re.compile(r"[^A-Z0-9-]")
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def marker_prefix(token: str | None = None) -> str:
+    """Protocol marker prefix: ``'__LUCILLE__ '`` when *token* is None/empty,
+    else ``f'__LUCILLE__[{token}] '``."""
+    if not token:
+        return "__LUCILLE__ "
+    if not _TOKEN_RE.match(token):
+        raise ValueError(f"invalid framing token: {token!r}")
+    return f"__LUCILLE__[{token}] "
 
 
 def _display_text(text: str) -> str:
@@ -142,14 +154,15 @@ _VALUE_END_DISPLAY = f'               DISPLAY "{VALUE_END_MARKER}"'
 END_OF_PROGRAM_TRAP = "UT-END-OF-PROGRAM"
 
 
-def end_of_program_trap_lines() -> list[str]:
+def end_of_program_trap_lines(token: str | None = None) -> list[str]:
     """The `END_OF_PROGRAM_TRAP` section: fails the case that was running
     and names the likely cause, then lets the program end as before."""
+    prefix = marker_prefix(token)
     return [
         "",
         f"       {END_OF_PROGRAM_TRAP} SECTION.",
         f"       {END_OF_PROGRAM_TRAP}-PARA.",
-        '           DISPLAY "__LUCILLE__ CASE " FUNCTION TRIM(UT-CURRENT-CASE)',
+        f'           DISPLAY "{prefix}CASE " FUNCTION TRIM(UT-CURRENT-CASE)',
         '               " FAIL: control ran past the last paragraph of the "',
         '               "program, so the binary ended mid-case -- a GO TO "',
         '               "left the PERFORMed range (PERFORM the paragraph "',
@@ -158,10 +171,12 @@ def end_of_program_trap_lines() -> list[str]:
     ]
 
 
-def end_of_program_lines_for(program_end: bool) -> list[str]:
+def end_of_program_lines_for(program_end: bool, token: str | None = None) -> list[str]:
     """What follows the program's last line: `program_end_lines()` when a
     main-line case runs THRU `UT-PROGRAM-END`, then the trap section."""
-    return (program_end_lines() if program_end else []) + end_of_program_trap_lines()
+    return (program_end_lines() if program_end else []) + end_of_program_trap_lines(
+        token=token
+    )
 
 
 @dataclass
@@ -176,6 +191,8 @@ class DriverArtifact:
     # with exit_kind "RETURN" can GOBACK to the case from any PERFORM depth;
     # `splicer.insertion.insert_driver` marks the PROGRAM-ID RECURSIVE.
     call_frame: bool = False
+    # Optional per-run marker framing token (`build_driver(token=...)`).
+    token: str | None = None
 
 
 #: The ENTRY a call-frame driver CALLs to run one case's PERFORM
@@ -223,7 +240,41 @@ def _range_end(thru: str | None, program_end: str | None) -> str | None:
     return thru
 
 
-_CASE_END_LINE_RE = re.compile(r'^\s*DISPLAY "__LUCILLE__ CASE (\S+) END"\.$')
+def _with_case_end_additions(
+    procedure: list[str],
+    *,
+    prefix: str,
+    behaviour: bool,
+    returned: Sequence[str],
+    emit_return_code: bool,
+) -> tuple[list[str], list[str]]:
+    """Insert RETURN-CODE (and behaviour returned-item) displays before each
+    ``CASE <id> END`` marker when requested."""
+    if not behaviour and not emit_return_code:
+        return procedure, []
+    extra_ws: list[str] = []
+    returned_snippet: list[str] = []
+    if behaviour:
+        from lucille.mock.splicer.behaviour import LENGTH_DECLARATION, returned_lines
+
+        extra_ws.append(LENGTH_DECLARATION)
+        returned_snippet = returned_lines(list(returned), "           ")
+        if prefix != "__LUCILLE__ ":
+            returned_snippet = [
+                line.replace('"__LUCILLE__ ', f'"{prefix}', 1)
+                for line in returned_snippet
+            ]
+    end_re = re.compile(rf'^\s*DISPLAY "{re.escape(prefix)}CASE (\S+) END"\.$')
+    with_rc: list[str] = []
+    for line in procedure:
+        match = end_re.match(line)
+        if match is not None:
+            with_rc.extend(returned_snippet)
+            with_rc.append(
+                f'           DISPLAY "{prefix}RC {match.group(1)}: " RETURN-CODE'
+            )
+        with_rc.append(line)
+    return with_rc, extra_ws
 
 
 def _cics_session_paragraphs(
@@ -262,6 +313,8 @@ def build_driver(
     missing_branches: Mapping[str, str] | None = None,
     count_targets: Mapping[int, Sequence[tuple[Any, str]]] | None = None,
     cics_session: tuple[bool, str | None] | None = None,
+    token: str | None = None,
+    emit_return_code: bool = False,
 ) -> DriverArtifact:
     """`cics_session` (`engine.real_cics`): some case runs as a task of a
     CICS session, so the driver carries `cics_wire.support_paragraphs`;
@@ -358,11 +411,11 @@ def build_driver(
     # nothing to hand over, and each case starts from the reset as always.
     restore_state = bool(suite.before_all_steps and snapshot and snapshot.save_lines)
 
+    prefix = marker_prefix(token)
+
     procedure: list[str] = []
     procedure.append(f"       {suite_paragraph}.")
-    procedure.extend(
-        _display_lines("           ", f"__LUCILLE__ TESTSUITE: {suite.name}")
-    )
+    procedure.extend(_display_lines("           ", f"{prefix}TESTSUITE: {suite.name}"))
     if suite.before_all_steps:
         if reset_lines:
             procedure.append("           PERFORM UT-RESET-WORKING-STORAGE")
@@ -387,7 +440,7 @@ def build_driver(
     if suite.after_all_steps:
         procedure.extend(_suite_phase_lines(suite, registry, suite.after_all_steps))
     procedure.append(
-        f'           DISPLAY "__LUCILLE__ SUMMARY: RUN={len(suite.test_cases)} '
+        f'           DISPLAY "{prefix}SUMMARY: RUN={len(suite.test_cases)} '
         f'FAILURES=" UT-FAIL-COUNT'
     )
     # RETURN-CODE is whatever the last case's program left there, and STOP
@@ -432,6 +485,7 @@ def build_driver(
                 call_frame=call_frame,
                 missing_branches=missing_branches or {},
                 count_keys=(count_targets or {}).get(index, ()),
+                prefix=prefix,
             )
         )
         procedure.append("")
@@ -440,24 +494,14 @@ def build_driver(
         procedure.append("")
     procedure.extend(_cics_session_paragraphs(cics_session))
 
-    if behaviour:
-        # Baselines (`splicer.behaviour`): each case also reports what it
-        # hands back to its caller (`returned`: the USING items or the
-        # DFHCOMMAREA) and the RETURN-CODE it ended with, just before its
-        # END marker.
-        from lucille.mock.splicer.behaviour import LENGTH_DECLARATION, returned_lines
-
-        working_storage.append(LENGTH_DECLARATION)
-        with_rc: list[str] = []
-        for line in procedure:
-            match = _CASE_END_LINE_RE.match(line)
-            if match is not None:
-                with_rc.extend(returned_lines(list(returned), "           "))
-                with_rc.append(
-                    f'           DISPLAY "__LUCILLE__ RC {match.group(1)}: " RETURN-CODE'
-                )
-            with_rc.append(line)
-        procedure = with_rc
+    procedure, extra_ws = _with_case_end_additions(
+        procedure,
+        prefix=prefix,
+        behaviour=behaviour,
+        returned=returned,
+        emit_return_code=emit_return_code,
+    )
+    working_storage.extend(extra_ws)
 
     if program_end is not None:
         procedure = [_with_program_end(line, program_end) for line in procedure]
@@ -466,6 +510,7 @@ def build_driver(
         procedure_lines=procedure,
         program_end=program_end is not None,
         call_frame=call_frame,
+        token=token,
     )
 
 
@@ -547,7 +592,9 @@ def _case_tally_start_lines(
     return lines + _order_start_lines(_case_order_keys(case), registry)
 
 
-def _site_phase_lines(phase: str, registry: TallyRegistry) -> list[str]:
+def _site_phase_lines(
+    phase: str, registry: TallyRegistry, prefix: str = "__LUCILLE__ "
+) -> list[str]:
     """`run --boundary-coverage` only: the SITE markers that follow belong to
     a BEFORE-EACH / AFTER-EACH PERFORM (`HOOK`) or to the case's own calls
     (`OWN`, the default at CASE START). Each site prints again in the new
@@ -557,7 +604,7 @@ def _site_phase_lines(phase: str, registry: TallyRegistry) -> list[str]:
     fields = registry.site_seen_fields()
     if not fields:
         return []
-    return [f'           DISPLAY "{SITE_PHASE_MARKER}{phase}"'] + [
+    return [f'           DISPLAY "{prefix}SITES: {phase}"'] + [
         f"           MOVE SPACES TO {field}" for field in fields
     ]
 
@@ -635,8 +682,10 @@ def _build_testcase_paragraph(
     call_frame: bool = False,
     missing_branches: Mapping[str, str] | None = None,
     count_keys: Sequence[tuple[Any, str]] = (),
+    prefix: str = "__LUCILLE__ ",
 ) -> list[str]:
     case_id = f"{index:03d}"
+    value_end_display = f'               DISPLAY "{prefix}VALUE-END"'
     case_mocks = {(mock.category, mock.key) for mock in case.mocks}
     case_mocks.update(case_probe_keys(case))
     # CAPTURE target -> (tally, baseline) of the mock that fills it.
@@ -664,13 +713,13 @@ def _build_testcase_paragraph(
     lines.append('           MOVE "N" TO UT-EARLY-EXIT')
     lines.extend(_case_tally_start_lines(case, registry, suite))
     lines.extend(
-        _display_lines("           ", f"__LUCILLE__ CASE {case_id} START: {case.name}")
+        _display_lines("           ", f"{prefix}CASE {case_id} START: {case.name}")
     )
 
     hook_performs = any(step.kind == "PERFORM" for step in before_each)
     if before_each:
         if hook_performs:
-            lines.extend(_site_phase_lines("HOOK", registry))
+            lines.extend(_site_phase_lines("HOOK", registry, prefix))
         lines.extend(_step_lines(before_each))
         # VERIFY counts what the test's own PERFORM did: calls a BEFORE-EACH
         # PERFORM made are not the code under test.
@@ -681,7 +730,7 @@ def _build_testcase_paragraph(
             # case's own PERFORM short.
             lines.append('           MOVE "N" TO UT-EARLY-EXIT')
     if hook_performs:
-        lines.extend(_site_phase_lines("OWN", registry))
+        lines.extend(_site_phase_lines("OWN", registry, prefix))
 
     lines.extend(_task_start_lines(case))
 
@@ -726,7 +775,7 @@ def _build_testcase_paragraph(
             lines.extend(
                 _display_lines(
                     "               ",
-                    f"__LUCILLE__ CASE {case_id} FAIL: expected "
+                    f"{prefix}CASE {case_id} FAIL: expected "
                     f"{expectation.data_name} {expectation.operator} "
                     f"{expectation.expected_value}, got {got}",
                 )
@@ -786,16 +835,16 @@ def _build_testcase_paragraph(
             lines.extend(
                 _display_lines(
                     "               ",
-                    f"__LUCILLE__ CASE {case_id} FAIL: expected "
+                    f"{prefix}CASE {case_id} FAIL: expected "
                     f"{expectation.data_name} {expectation.operator} "
                     f"{expectation.expected_value}, got ",
                     f" {expectation.data_name}",
                 )
             )
-            lines.append(_VALUE_END_DISPLAY)
+            lines.append(value_end_display)
         else:
             lines.append(
-                f'               DISPLAY "__LUCILLE__ CASE {case_id} FAIL: '
+                f'               DISPLAY "{prefix}CASE {case_id} FAIL: '
                 f'expected {expectation.data_name} {expectation.operator} "'
             )
             lines.extend(
@@ -803,7 +852,7 @@ def _build_testcase_paragraph(
                 for operand in _display_operands(expectation.expected_value)
             )
             lines.append(f'                   ", got " {expectation.data_name}')
-            lines.append(_VALUE_END_DISPLAY)
+            lines.append(value_end_display)
         lines.append("               ADD 1 TO UT-FAIL-COUNT")
         lines.append("           END-IF")
 
@@ -826,7 +875,7 @@ def _build_testcase_paragraph(
             lines.extend(
                 _display_lines(
                     "           ",
-                    f"__LUCILLE__ CASE {case_id} FAIL: VERIFY "
+                    f"{prefix}CASE {case_id} FAIL: VERIFY "
                     f"{verification.category.keyword} {verification.key} "
                     f"{_verify_verb(verification)} {verification.expectation}, "
                     f"got no such branch: {gone[0][1]}",
@@ -835,7 +884,7 @@ def _build_testcase_paragraph(
             lines.append("           ADD 1 TO UT-FAIL-COUNT")
             continue
         if verification.is_order:
-            lines.extend(_order_check_lines(case_id, verification, registry))
+            lines.extend(_order_check_lines(case_id, verification, registry, prefix))
             continue
         tally = registry.name(verification.category, verification.key)
         base = registry.base_name(verification.category, verification.key)
@@ -846,7 +895,7 @@ def _build_testcase_paragraph(
         lines.extend(
             _display_lines(
                 "               ",
-                f"__LUCILLE__ CASE {case_id} FAIL: VERIFY "
+                f"{prefix}CASE {case_id} FAIL: VERIFY "
                 f"{verification.category.keyword} {verification.key} "
                 f"{_verify_verb(verification)} "
                 f"{verification.expectation}, got ",
@@ -869,7 +918,7 @@ def _build_testcase_paragraph(
             # A level-88 condition-name cannot be DISPLAYed ("condition-name
             # not allowed here" failed the whole recording build, issue
             # #237): record its truth value instead.
-            marker = f"__LUCILLE__ RECORD {case_id} {name}: "
+            marker = f"{prefix}RECORD {case_id} {name}: "
             lines.append(f"           IF {name}")
             lines.append(f'               DISPLAY "{marker}TRUE"')
             lines.append("           ELSE")
@@ -877,8 +926,8 @@ def _build_testcase_paragraph(
             lines.append("           END-IF")
             continue
         record = [
-            f'           DISPLAY "__LUCILLE__ RECORD {case_id} {name}: " {name}',
-            _VALUE_END_DISPLAY.replace("               ", "           ", 1),
+            f'           DISPLAY "{prefix}RECORD {case_id} {name}: " {name}',
+            value_end_display.replace("               ", "           ", 1),
         ]
         capture = capture_tallies.get(name.partition("(")[0].strip().upper())
         if capture is None:
@@ -888,7 +937,7 @@ def _build_testcase_paragraph(
         # never ran in this case: say so instead of recording that value
         # as "the argument passed" (issue #384).
         lines.append(f"           IF {capture[0]} = {capture[1]}")
-        lines.append(f'               DISPLAY "__LUCILLE__ UNREACHED {case_id} {name}"')
+        lines.append(f'               DISPLAY "{prefix}UNREACHED {case_id} {name}"')
         lines.append("           ELSE")
         lines.extend(f"    {line}" for line in record)
         lines.append("           END-IF")
@@ -896,20 +945,23 @@ def _build_testcase_paragraph(
     # --record-expectations only: how many times the case called each mock
     # a `*> VERIFY ... WAS CALLED <count not exact ...>` comment names, in
     # the comments' own order (`stub_expectations.CountStub`).
-    lines.extend(_count_record_lines(case_id, count_keys, registry))
+    lines.extend(_count_record_lines(case_id, count_keys, registry, prefix))
 
     if any(step.kind == "PERFORM" for step in after_each):
         # Nor may one the case's PERFORM reached cut AFTER-EACH short: a
         # hook paragraph on a terminator chain checks this flag too.
         lines.append('           MOVE "N" TO UT-EARLY-EXIT')
-        lines.extend(_site_phase_lines("HOOK", registry))
+        lines.extend(_site_phase_lines("HOOK", registry, prefix))
     lines.extend(_step_lines(after_each))
-    lines.append(f'           DISPLAY "__LUCILLE__ CASE {case_id} END".')
+    lines.append(f'           DISPLAY "{prefix}CASE {case_id} END".')
     return lines
 
 
 def _count_record_lines(
-    case_id: str, count_keys: Sequence[tuple[Any, str]], registry: TallyRegistry
+    case_id: str,
+    count_keys: Sequence[tuple[Any, str]],
+    registry: TallyRegistry,
+    prefix: str = "__LUCILLE__ ",
 ) -> list[str]:
     """One COUNT marker per mock of `count_keys`: the calls the case made
     to it, numbered by position."""
@@ -919,31 +971,10 @@ def _count_record_lines(
         base = registry.base_name(category, key)
         lines.append(f"           COMPUTE UT-TALLY-EDITED = {tally} - {base}")
         lines.append(
-            f'           DISPLAY "__LUCILLE__ COUNT {case_id} {position}: "'
+            f'           DISPLAY "{prefix}COUNT {case_id} {position}: "'
             " FUNCTION TRIM(UT-TALLY-EDITED)"
         )
     return lines
-
-
-# EXPECT asserts <name> <operator> <value>; the generated IF guards the
-# *failure* branch, so each operator compiles to its own negation. The
-# ">="/"<=" rows use the equivalent plain relation ("<"/">") rather than a
-# NOT-prefixed compound, keeping the emitted conditions to the simplest
-# COBOL-85 relational forms. Keys must cover exactly the operators
-# parser.py's _expect_operator can produce (model.EXPECT_OPERATORS) --
-# keep the two in sync.
-_EXPECT_FAIL_CONDITIONS = {
-    "=": "NOT =",
-    "NOT =": "=",
-    ">": "NOT >",
-    "NOT >": ">",
-    "<": "NOT <",
-    "NOT <": "<",
-    ">=": "<",
-    "NOT >=": ">=",
-    "<=": ">",
-    "NOT <=": "<=",
-}
 
 
 #: The numeric item an EXPECT on a numeric-edited field de-edits into: 31
@@ -1025,7 +1056,7 @@ def _has_combined_tail(value: str) -> bool:
 
 def _expect_fail_condition(operator: str) -> str:
     try:
-        return _EXPECT_FAIL_CONDITIONS[operator]
+        return EXPECT_FAIL_CONDITIONS[operator]
     except KeyError:
         raise ValueError(f"unrecognized EXPECT operator: {operator!r}") from None
 
@@ -1043,7 +1074,10 @@ _ORDER_EDITED = ("UT-ORDER-EDITED-1", "UT-ORDER-EDITED-2")
 
 
 def _order_check_lines(
-    case_id: str, verification: Any, registry: TallyRegistry
+    case_id: str,
+    verification: Any,
+    registry: TallyRegistry,
+    prefix: str = "__LUCILLE__ ",
 ) -> list[str]:
     """`VERIFY <a> WAS CALLED BEFORE|AFTER <b>`: BEFORE compares the two
     keys' first calls, AFTER their last calls; either side never called
@@ -1076,7 +1110,7 @@ def _order_check_lines(
     lines.extend(
         _display_lines(
             "               ",
-            f"__LUCILLE__ CASE {case_id} FAIL: VERIFY {own_text} "
+            f"{prefix}CASE {case_id} FAIL: VERIFY {own_text} "
             f"{_verify_verb(verification)} "
             f"{verification.expectation}, got {word} {own_text} at call ",
         )
@@ -1094,14 +1128,4 @@ def _order_check_lines(
 
 
 def _verify_condition(expectation: str, tally_field: str) -> str:
-    expectation = expectation.strip().upper()
-    if expectation == "ONCE":
-        return f"{tally_field} NOT = 1"
-    if expectation == "NEVER":
-        return f"{tally_field} NOT = 0"
-    if expectation == "AT LEAST ONCE":
-        return f"{tally_field} < 1"
-    m = re.match(r"^(\d+)\s+TIMES$", expectation)
-    if m:
-        return f"{tally_field} NOT = {m.group(1)}"
-    raise ValueError(f"unrecognized VERIFY expectation: {expectation!r}")
+    return verify_fail_condition(tally_field, expectation)

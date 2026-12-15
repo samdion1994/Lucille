@@ -39,6 +39,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from lucille.mock._lines import strip_inline_comment
 from lucille.mock._source_edits import comment_and_replace, insert_lines_after
 from lucille.mock.analysis.cics_resp import EIB_RESP_NAMES
 from lucille.mock.analysis.clause_bodies import (
@@ -83,21 +84,6 @@ from lucille.mock.splicer.injector import (
 from lucille.mock.splicer.naming import TallyRegistry, site_marker_lines
 
 
-def _code_text(line: str) -> str:
-    """`line` with any `*>` comment (outside a quoted literal) cut off:
-    what the compiler actually reads on it."""
-    quote: str | None = None
-    for index, char in enumerate(line):
-        if quote is not None:
-            if char == quote:
-                quote = None  # a doubled quote just re-enters on the next char
-        elif char in "'\"":
-            quote = char
-        elif line.startswith("*>", index):
-            return line[:index]
-    return line
-
-
 def _span_ends_sentence(lines: list[str], start: int, end: int) -> bool:
     """True when the last code on lines [start, end] (1-indexed, inclusive)
     ends with a period, i.e. the replaced statement closed its sentence.
@@ -108,7 +94,7 @@ def _span_ends_sentence(lines: list[str], start: int, end: int) -> bool:
     instead dropped the period from the replacement, leaving an
     unterminated sentence that ran into the next paragraph header."""
     for index in range(end, start - 1, -1):
-        code = _code_text(lines[index - 1]).rstrip()
+        code = strip_inline_comment(lines[index - 1]).rstrip()
         if code.strip():
             return code.endswith(".")
     return False
@@ -685,24 +671,114 @@ class _Splice:
                 start, end = self._chain_span(plan, perform)
                 self.lines = prefix_loop_conditions(self.lines, start, end)
 
-    def apply(self) -> list[str]:
-        """Every replace and insert, in ONE position-sorted bottom-up pass."""
+    def _validate_ops(self) -> None:
+        """Guard against inverted spans, overlapping replacement spans, and
+        insertions that land strictly inside a replacement span."""
+        bounds: list[tuple[int, int]] = []
+        for start, end, _ in self.spans:
+            if start > end:
+                raise ValueError(f"invalid splice span [{start}, {end}]")
+            bounds.append((start, end))
+        bounds.sort()
+        for index in range(1, len(bounds)):
+            prev_start, prev_end = bounds[index - 1]
+            cur_start, cur_end = bounds[index]
+            if cur_start <= prev_end:
+                raise ValueError(
+                    f"overlapping splice spans: [{prev_start}, {prev_end}] "
+                    f"and [{cur_start}, {cur_end}]"
+                )
+        for line_number, _ in self.insertions:
+            for start, end in bounds:
+                if start <= line_number < end:
+                    raise ValueError(
+                        f"splice insertion at line {line_number} falls inside "
+                        f"replacement span [{start}, {end}]"
+                    )
+
+    def apply_with_origins(self) -> tuple[list[str], list[int | None]]:
+        """Every replace and insert, in ONE position-sorted bottom-up pass,
+        returning `(spliced_lines, origins)` where `origins[i]` is the 1-based
+        normalized source line number that `spliced_lines[i]` represents (or
+        None for purely synthesized insertions)."""
+        self._validate_ops()
         lines = self.lines
+        origins: list[int | None] = list(range(1, len(lines) + 1))
         ops: list[tuple[int, str, int, int, list[str]]] = [
-            (start, "replace", start, end, replacement)
+            (end, "replace", start, end, replacement)
             for start, end, replacement in self.spans
         ] + [
             (line_number, "insert", line_number, line_number, new_lines)
             for line_number, new_lines in self.insertions
         ]
+        # Tie-break on the same line: apply "insert" BEFORE "replace" in the
+        # bottom-up pass so post-line insertions land AFTER the replacement
+        # body, never between the commented-out original and its replacement.
         for _, kind, start, end, replacement in sorted(
-            ops, key=lambda o: o[0], reverse=True
+            ops,
+            key=lambda o: (o[0], 1 if o[1] == "insert" else 0),
+            reverse=True,
         ):
             if kind == "replace":
                 lines = comment_and_replace(lines, start, end, replacement)
+                origins = origins[:end] + [start] * len(replacement) + origins[end:]
             else:
                 lines = insert_lines_after(lines, start, replacement)
-        return lines
+                origins = origins[:start] + [None] * len(replacement) + origins[start:]
+        return lines, origins
+
+    def apply(self) -> list[str]:
+        """Every replace and insert, in ONE position-sorted bottom-up pass."""
+        return self.apply_with_origins()[0]
+
+
+def splice_program_with_origins(
+    lines: list[str],
+    boundaries: list[int],
+    surface: MockSurface,
+    suite: MockTestSuite,
+    registry: TallyRegistry,
+    terminator_plans: Sequence[TerminatorPlan] = (),
+    flow_plans: Sequence[FlowMockPlan] = (),
+    file_status_fields: dict[str, str] | None = None,
+    trace: bool = False,
+    goto_exit_plans: Sequence[GotoExitPlan] = (),
+    column_offset: int = 0,
+    fallthrough_traps: frozenset[int] | set[int] = frozenset(),
+    behaviour: bool = False,
+    site_markers: bool = False,
+    probe_plans: Sequence[FlowProbePlan] = (),
+) -> tuple[list[str], list[int | None]]:
+    """Like `splice_program`, also returning the exact 1-based normalized
+    source line origin (`int | None`) for every emitted line."""
+    splice = _Splice(
+        rewrite_foreign_record_keys(lines, surface),
+        boundaries,
+        surface,
+        suite,
+        registry,
+        file_status_fields,
+        trace,
+        column_offset,
+        behaviour,
+        site_markers,
+    )
+    splice.classify_sites(fallthrough_traps)
+    splice.nest_sites()
+    # EXEC CICS RETURN/XCTL/ABEND plans (issue #215): the site keeps its
+    # ordinary dispatch, wrapped with the early exit.
+    splice.splice_sites(
+        {id(plan.site.statement): plan for plan in terminator_plans if plan.is_cics}
+    )
+    splice.splice_whenever()
+    splice.splice_answered()
+    splice.splice_terminators(terminator_plans)
+    splice.splice_gotos(goto_exit_plans)
+    splice.splice_flows(flow_plans)
+    splice.insert_probes(probe_plans)
+    splice.insert_chain_checks(terminator_plans)
+    splice.extend_loops(terminator_plans)
+    return splice.apply_with_origins()
 
 
 def splice_program(
@@ -744,34 +820,24 @@ def splice_program(
     A SELECT whose RECORD KEY is declared outside the file's FD record
     (CardDemo's CBEXPORT) is made compilable first
     (`splicer.file_keys`): the file is mocked, so its key is never used."""
-    splice = _Splice(
-        rewrite_foreign_record_keys(lines, surface),
+    spliced, _ = splice_program_with_origins(
+        lines,
         boundaries,
         surface,
         suite,
         registry,
-        file_status_fields,
-        trace,
-        column_offset,
-        behaviour,
-        site_markers,
+        terminator_plans=terminator_plans,
+        flow_plans=flow_plans,
+        file_status_fields=file_status_fields,
+        trace=trace,
+        goto_exit_plans=goto_exit_plans,
+        column_offset=column_offset,
+        fallthrough_traps=fallthrough_traps,
+        behaviour=behaviour,
+        site_markers=site_markers,
+        probe_plans=probe_plans,
     )
-    splice.classify_sites(fallthrough_traps)
-    splice.nest_sites()
-    # EXEC CICS RETURN/XCTL/ABEND plans (issue #215): the site keeps its
-    # ordinary dispatch, wrapped with the early exit.
-    splice.splice_sites(
-        {id(plan.site.statement): plan for plan in terminator_plans if plan.is_cics}
-    )
-    splice.splice_whenever()
-    splice.splice_answered()
-    splice.splice_terminators(terminator_plans)
-    splice.splice_gotos(goto_exit_plans)
-    splice.splice_flows(flow_plans)
-    splice.insert_probes(probe_plans)
-    splice.insert_chain_checks(terminator_plans)
-    splice.extend_loops(terminator_plans)
-    return splice.apply()
+    return spliced
 
 
 #: The file statements a USE AFTER EXCEPTION procedure follows.

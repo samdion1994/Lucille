@@ -20,7 +20,13 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 from lucille.mock.runtime.broker import encode_value
-from lucille.mock.splicer.cics_wire import _get_lines, _move_literal
+from lucille.mock.splicer._wire_common import (
+    WIRE_RESP,
+    wire_exec_lines,
+    wire_get_lines,
+    wire_put_bytes_lines,
+    wire_put_number_lines,
+)
 
 #: Calls whose arguments are all numbers (an abend code, its timing).
 _ABENDS = frozenset({"CEE3ABD", "ILBOABN0"})
@@ -85,27 +91,17 @@ def real_dli_site_lines(
         # (the first argument) or an abend's code. A numeric I/O area or
         # PCB goes as its bytes and is read back.
         if data_name in numbers and (index == 1 or interface.upper() in _ABENDS):
-            lines += [
-                f'MOVE "{name}" TO UT-CICS-NAME',
-                f"MOVE {argument.text} TO UT-CICS-NUMV",
-                "PERFORM UT-CICS-PUTN",
-            ]
+            lines += wire_put_number_lines(name, argument.text)
             continue
         fields.append((f"{name}@", data_name))
-        lines += [
-            f'MOVE "{name}" TO UT-CICS-NAME',
-            f"MOVE LENGTH OF {argument.text} TO UT-CICS-LEN",
-            f"MOVE FUNCTION HEX-OF({argument.text}) TO UT-CICS-HEX",
-            "PERFORM UT-CICS-PUT",
-        ]
+        lines += wire_put_bytes_lines(name, argument.text)
         if argument.mode == "REFERENCE" and index > 1:
             written.append((name, argument.text))
     command = "|".join(
         ["DLI", *(f"{key}={encode_value(value)}" for key, value in fields)]
     )
-    lines += _move_literal(command, "UT-CICS-CMD")
-    lines.append("PERFORM UT-CICS-EXEC")
-    lines += [f"IF UT-CICS-RESP = {ENDED}", "    STOP RUN", "END-IF"]
+    lines += wire_exec_lines(command)
+    lines += [f"IF {WIRE_RESP} = {ENDED}", "    STOP RUN", "END-IF"]
     for name, target in written:
-        lines += _get_lines(name, target, number=False)
+        lines += wire_get_lines(name, target, number=False)
     return lines

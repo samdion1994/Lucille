@@ -42,11 +42,15 @@ def _accept_loop_end_lines(
         return []
     literal = loop_exit_literal(site, context.guards, target)
     if literal is None:
-        return [
+        fallback = f"MOVE HIGH-VALUES TO {site.accept_target or target}"
+        note = (
             f"*> TODO: a loop waits on the value this ACCEPT reads into "
-            f"{target} -- end it by hand (e.g. MOCK ACCEPT {target} ROWS "
-            f"... TERMINAL ( ... )), or this mock never ends it"
-        ]
+            f"{target} -- review the fallback HIGH-VALUES sentinel above "
+            f"(or use MOCK ACCEPT {target} ROWS ... TERMINAL ( ... ))"
+        )
+        if tally is None:
+            return [fallback, note]
+        return [f"IF {tally} > 1", f"    {fallback}", "END-IF", note]
     # The ACCEPT's own target, subscript/qualifier included: the site key
     # is its bare data-name (issue #311).
     move = f"MOVE {literal} TO {site.accept_target or target}"
@@ -109,18 +113,33 @@ def _cics_loop_end_lines(
     if not waits:
         return []
     if len(replies) != 1 or None in replies:
-        return [
-            f"*> TODO: a loop waits on this command's RESP, but its "
-            f"{len(sites)} sites need different end replies -- end the "
-            f"loop by hand (e.g. MOCK CICS ... ROWS ... TERMINAL), or this "
-            f"mock never ends it"
-        ]
+        return _fallback_cics_end_lines(replies, tally, len(sites))
     reply = replies.pop()
     assert reply is not None  # one distinct reply, and None was excluded
     move = f"MOVE {reply[0]} TO {reply[1]}"
     if tally is None:
         return [move]
     return [f"IF {tally} > 1", f"    {move}", "END-IF"]
+
+
+def _fallback_cics_end_lines(
+    replies: set[tuple[int, str] | None], tally: str | None, site_count: int
+) -> list[str]:
+    """Emit non-hanging fallback RESP moves for heterogeneous CICS loop sites."""
+    by_resp: dict[str, int] = {}
+    for code, resp in sorted(r for r in replies if r is not None):
+        by_resp.setdefault(resp, code)
+    moves = [f"MOVE {code} TO {resp}" for resp, code in by_resp.items()]
+    note = (
+        f"*> TODO: a loop waits on this command's RESP, but its "
+        f"{site_count} sites need different end replies -- review the "
+        f"fallback end-of-browse reply above (or use MOCK CICS ... ROWS ... TERMINAL)"
+    )
+    if not moves:
+        return [note]
+    if tally is None:
+        return [*moves, note]
+    return [f"IF {tally} > 1", *(f"    {move}" for move in moves), "END-IF", note]
 
 
 #: CICS options whose operand the command only READS, for every command
