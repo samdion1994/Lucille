@@ -1467,3 +1467,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `mark_integer_arithmetic` leaves a
 2026-12-15 (PR 195 review): a CTE column-list name counts as derived only when it renames its select item (`_renamed_cte_columns`): `R (ID, D) AS (SELECT ID, D ...)` keeps the DATE column D, so a predicate inside the body is still normalised. Names are still not resolved per query scope.
 
 2026-12-15 (PR 195 review 2): the CTE pairing reads delimited names as one name (`_flat_name`: `"a,b"` is `"a_b"`), so a comma, blank or dot inside one splits nothing.
+
+2026-12-15 (PR 195 review 3): `_defined_names` maps each derived name to the spans where it is still the physical column: a CTE column-list name is derived only outside its own body, so `WITH R (D) AS (SELECT C FROM T WHERE D = ...)` normalises the inner literal and keeps the outer one (`_derived_at`). AS and implicit aliases are still statement-wide.

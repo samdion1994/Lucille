@@ -1601,24 +1601,54 @@ _ITEM_START = frozenset({"SELECT", "DISTINCT", "ALL"})
 _CTE_COLUMNS = re.compile(r"\b[A-Z0-9_#@$]+\s*\(([^()]*)\)\s*AS\s*\(", re.I)
 
 
-def _defined_names(sql: str) -> frozenset[str]:
+#: Derived column names -> the spans of the statement where the name is
+#: still the physical column (a CTE's own body).
+_Derived = dict[str, list[tuple[int, int]]]
+
+
+def _defined_names(sql: str) -> _Derived:
     """The column names *sql* defines itself, when it derives columns
     (:func:`derives_columns`): comparing one with a literal does not prove
-    the physical column's DATE / TIME type, so the literal stays as written."""
+    the physical column's DATE / TIME type, so the literal stays as written.
+    A name a CTE's column list gives is derived only outside that CTE's
+    body: ``WITH R (D) AS (SELECT C FROM T WHERE D = ...)`` compares T's D."""
     if not derives_columns(sql):
-        return frozenset()
-    plain = _LITERAL_TEXT.sub("''", sql)
-    names = {m[1].upper() for m in _AS_NAME.finditer(plain)}
-    names |= {
-        m[1].upper()
-        for m in _IMPLICIT_ALIAS.finditer(plain)
-        if not _starts_item(plain, m.start())
-    }
+        return {}
+    # same length as *sql*, so spans found here are spans of *sql*
+    plain = _LITERAL_TEXT.sub(lambda m: "'" + "~" * (len(m[0]) - 2) + "'", sql)
+    names: _Derived = {m[1].upper(): [] for m in _AS_NAME.finditer(plain)}
+    for m in _IMPLICIT_ALIAS.finditer(plain):
+        if not _starts_item(plain, m.start()):
+            names[m[1].upper()] = []
     # a delimited name's commas, blanks and dots split nothing
     named = _DELIMITED_NAME.sub(_flat_name, plain)
     for m in _CTE_COLUMNS.finditer(named):
-        names |= _renamed_cte_columns(m[1], named[m.end() :])
-    return frozenset(names)
+        body = (m.end(), _closing_paren(named, m.end()))
+        for name in _renamed_cte_columns(m[1], named[m.end() :]):
+            names.setdefault(name, [body])
+    return names
+
+
+def _closing_paren(text: str, start: int) -> int:
+    """Where the parenthesis open just before *start* closes (the end of
+    *text* when it never does)."""
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            if depth == 0:
+                return index
+            depth -= 1
+    return len(text)
+
+
+def _derived_at(derived: _Derived, column: str, at: int) -> bool:
+    """Whether *column* at offset *at* names a derived column."""
+    spans = derived.get(column.upper())
+    if spans is None:
+        return False
+    return not any(start <= at < end for start, end in spans)
 
 
 #: A delimited SQL name: ``"a,b"``, ``"x""y"``.
@@ -1696,26 +1726,29 @@ def _iso_literals(sql: str, kinds: Mapping[str, str | None]) -> str:
 
     defined = _defined_names(sql)
 
-    def iso(column: str, literal: str) -> str:
-        if column.upper() in defined:
+    def iso(column: str, literal: str, at: int) -> str:
+        if _derived_at(defined, column, at):
             return literal
         kind = kinds.get(column.upper())
         return str(to_iso(kind, literal)) if kind else literal
 
     def after(m: re.Match[str]) -> str:
         column = m[1]
-        text = f"{m[1]}{m[2]}'{iso(column, m[3])}'"
+        text = f"{m[1]}{m[2]}'{iso(column, m[3], m.start())}'"
         if m[4] is None:
             return text
         if "BETWEEN" not in m[2].upper():
             # ``D = '...' AND '...' = C``: the second literal is C's
             return text + m.string[m.end(3) + 1 : m.end()]
-        return text + f"{m[4]}'{iso(column, m[5])}'"
+        return text + f"{m[4]}'{iso(column, m[5], m.start())}'"
 
     def before(m: re.Match[str]) -> str:
-        return f"'{iso(m[3], m[1])}'{m[2]}{m[3]}"
+        return f"'{iso(m[3], m[1], m.start())}'{m[2]}{m[3]}"
 
-    return _LITERAL_BEFORE.sub(before, _LITERAL_AFTER.sub(after, sql))
+    sql = _LITERAL_AFTER.sub(after, sql)
+    # a rewritten literal may change length: spans of the new text
+    defined = _defined_names(sql)
+    return _LITERAL_BEFORE.sub(before, sql)
 
 
 def _is_negative_indicator(raw: Any) -> bool:

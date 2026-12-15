@@ -450,3 +450,11 @@ def test_real_sql_derived_column_named_like_a_date_keeps_its_literal() -> None:
     ):
         found = engine.execute_sql(sql)
         assert found.sqlcode == 0, sql
+    # CodeRabbit on PR 195: inside the CTE body D is T's DATE column (the
+    # literal is normalised), outside it R's D is the CHAR column C
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (SELECT ID, C FROM T"
+        " WHERE D = '06/15/2025') SELECT ID, D FROM R) Q"
+        " WHERE Q.D = '06/15/2025'"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
