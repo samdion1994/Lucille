@@ -3542,9 +3542,10 @@ html.zl-side-collapsed .zl-map-arrow {
         return name.length <= len ? name : name.slice(0, len);
       }
 
-      function fieldText(f, kind) {
+      function fieldText(f) {
         if (f.i !== undefined && f.i !== null) return String(f.i);
-        if (f.k === 'input' && kind === 'mfs' && f.n) return fieldName(f);
+        // a named input field shows its name, BMS and MFS alike (issue 185)
+        if (f.k === 'input' && f.n) return fieldName(f);
         if (f.k === 'input') {
           const isDrk = (f.a || []).includes('DRK');
           const len = Math.max(1, f.l || 1);
@@ -3601,7 +3602,7 @@ html.zl-side-collapsed .zl-map-arrow {
           const isBrt = attrs.includes('BRT');
           const isDrk = attrs.includes('DRK');
           const isIc = attrs.includes('IC');
-          const txt = fieldText(f, m.kind);
+          const txt = fieldText(f);
           const len = Math.max(1, f.l || txt.length || 1);
           const r = Math.max(1, (f.r || 1) + ol - 1);
           const c = Math.max(1, (f.c || 1) + oc - 1);

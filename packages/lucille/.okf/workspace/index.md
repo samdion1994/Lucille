@@ -519,9 +519,10 @@ Second 2026-12-09 floorplan bug hunt (tests/workspace/floorplan/test_bug_hunt_12
   since the last build are kept, summary recounted).
 - The 3270 preview draws on the terminal (24x80 at least, LINE=/COLUMN= offsets inside it),
   repeats OCCURS fields one attribute byte apart and wraps a field past column 80.
-- An IMS MFS preview shows each input DFLD's name in its field (cut to its length), as output
-  fields show theirs (issue 185, tests/workspace/floorplan/test_floorplan_mfs_input_names.py);
-  a BMS input field stays blank (DRK as `*`), as a terminal shows it.
+- The 3270 preview shows each named input field's name in its field (cut to its length), as
+  output fields show theirs, for IMS MFS DFLDs and CICS BMS fields alike so both renderings
+  stay in step (issue 185, tests/workspace/floorplan/test_floorplan_mfs_input_names.py); an
+  unnamed input stays blank (DRK as `*`), an initial value wins over the name.
 
 Second 2026-12-09 bug hunt, ask and the prompt hook (tests/workspace/cli/test_bug_hunt_1209b.py):
 - The hook trusts a name by its shape: a plain word (letters only) only in upper case, a dotted

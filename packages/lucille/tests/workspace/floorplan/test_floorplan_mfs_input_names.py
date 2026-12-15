@@ -1,5 +1,5 @@
-"""The 3270 preview names IMS MFS input fields, as it names output fields
-(issue 185); a BMS input field stays blank, as the terminal shows it."""
+"""The 3270 preview names input fields, as it names output fields (issue
+185), for IMS MFS and CICS BMS maps alike, so both renderings stay in step."""
 
 from __future__ import annotations
 
@@ -28,12 +28,12 @@ def _preview_function(name: str) -> str:
     return shell[start : shell.index("\n      }\n", start) + 8]
 
 
-def _texts(fields: list[dict[str, object]], kind: str | None) -> list[str]:
+def _texts(fields: list[dict[str, object]]) -> list[str]:
     script = (
         _preview_function("fieldName")
         + _preview_function("fieldText")
         + f"const fs = {json.dumps(fields)};\n"
-        + f"console.log(JSON.stringify(fs.map((f) => fieldText(f, {json.dumps(kind)}))));\n"
+        + "console.log(JSON.stringify(fs.map((f) => fieldText(f))));\n"
     )
     done = subprocess.run(
         [_node(), "-"], input=script, capture_output=True, text=True, check=False
@@ -53,8 +53,8 @@ FIELDS = [
 ]
 
 
-def test_mfs_input_fields_show_their_name() -> None:
-    assert _texts(FIELDS, "mfs") == [
+def test_input_fields_show_their_name_bms_and_mfs_alike() -> None:
+    assert _texts(FIELDS) == [
         "CUSTID",
         "CUSTOM",
         "PASSWD",
@@ -64,5 +64,11 @@ def test_mfs_input_fields_show_their_name() -> None:
     ]
 
 
-def test_bms_input_fields_stay_blank() -> None:
-    assert _texts(FIELDS, None) == ["", "", "********", "", "ABC", "ERRMSG"]
+def test_an_unnamed_dark_input_stays_masked() -> None:
+    assert _texts([{"k": "input", "l": 4, "a": ["DRK"]}]) == ["****"]
+
+
+def test_the_preview_passes_no_map_kind() -> None:
+    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
+    assert "fieldText(f)" in shell
+    assert "fieldText(f, " not in shell
