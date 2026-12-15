@@ -254,3 +254,119 @@ def test_csv_output_uses_lf_and_normalised_numbers() -> None:
     text = out.decode()
     assert "\r\n" not in text
     assert text.splitlines()[1] == "12,3.50,AB"
+
+
+# ---- CodeRabbit review of PR 192 ----
+
+TINY_CPY = """\
+       01  T-REC.
+           05  T-RATE  PIC 9V9(8).
+           05  T-NAME  PIC X(4).
+"""
+
+
+def test_csv_to_csv_writes_small_numbers_in_fixed_point() -> None:
+    out, report = _convert(
+        TINY_CPY,
+        b"T-RATE,T-NAME\n0.00000001,AB\n0,CD\n",
+        ConvertFormat.CSV,
+        ConvertFormat.CSV,
+    )
+    assert not report.errors
+    assert out.decode().splitlines()[1:] == ["0.00000001,AB", "0.00000000,CD"]
+
+
+def test_bytes_keep_their_value_within_one_charset() -> None:
+    name = b"\xdf" + b"\x40" * 7  # an EBCDIC 'ÿ', no HIGH-VALUES
+    record = b"\xf0\xf0\xf1\xf4" + bytes.fromhex("0000350c") + name
+    out, _ = _convert(
+        R_CPY, record, ConvertFormat.RECORD, ConvertFormat.RECORD, out_opts=EBCDIC
+    )
+    assert out[8:16] == name
+    ascii_record = b"0014" + bytes.fromhex("0000350c") + b"\x9f" + b" " * 7
+    out, _ = _convert(
+        R_CPY,
+        ascii_record,
+        ConvertFormat.RECORD,
+        ConvertFormat.RECORD,
+        ASCII,
+        in_opts=ASCII,
+        out_opts=ASCII,
+    )
+    assert out[8:9] == b"\x9f"
+
+
+def _part(name: str, digits: int, group: str) -> Any:
+    from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+
+    return FieldSpec(
+        name=name,
+        path=("REC", group, name),
+        column=name,
+        level=10,
+        picture=None,
+        usage="DISPLAY",
+        category=FieldCategory.NUMERIC,
+        size=digits,
+        integer_digits=digits,
+        decimal_digits=0,
+        is_signed=False,
+        is_filler=False,
+    )
+
+
+def test_split_ssn_parts_keep_distinct_ssns_distinct() -> None:
+    from lucille.cobol.generators.data.masking import mask_value
+
+    parts = [_part("SSN-AREA", 3, "CUST-SSN"), _part("SSN-GROUP", 2, "CUST-SSN")]
+    parts.append(_part("SSN-SERIAL", 4, "CUST-SSN"))
+
+    def masked(values: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(
+            mask_value(spec, value, PiiCategory.SSN)
+            for spec, value in zip(parts, values, strict=True)
+        )
+
+    one, two = masked(("123", "45", "6789")), masked(("987", "65", "4321"))
+    assert one != two
+    assert one == masked(("123", "45", "6789"))
+    assert one != ("123", "45", "6789")
+
+
+def test_a_whole_date_under_an_expiry_group_gets_the_expiry_stand_in() -> None:
+    from lucille.cobol.generators.data.masking import mask_value
+
+    value = _part("VALUE", 6, "CARD-EXPIRY")
+    assert mask_value(value, "202712", PiiCategory.DOB) == "209912"
+
+
+def test_split_parts_take_the_nearest_date_or_time_group(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import tempfile
+    from pathlib import Path
+
+    from lucille.cli import main as lu_main
+
+    cpy = """\
+       01  R.
+           05  CUST-DOB.
+               10  DOB-YYYY    PIC 9(4).
+               10  DOB-MM      PIC 9(2).
+               10  DOB-DD      PIC 9(2).
+           05  EVENT-TIMESTAMP.
+               10  EVENT-DATE.
+                   15  EVENT-MM  PIC 9(2).
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp, "R.cpy")
+        book.write_text(cpy)
+        assert lu_main(["cobol", "generate", "data", str(book), "--rows", "40",
+                        "--seed", "7", "--format", "csv"]) == 0  # fmt: skip
+    rows = list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
+    assert rows
+    for row in rows:
+        assert 1970 <= int(row["DOB-YYYY"]) <= 2030
+        assert 1 <= int(row["DOB-MM"]) <= 12
+        assert 1 <= int(row["DOB-DD"]) <= 28
+        assert 1 <= int(row["EVENT-MM"]) <= 12

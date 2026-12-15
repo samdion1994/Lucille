@@ -46,3 +46,5 @@ timestamp: 2026-11-26
 - `lucille.core.state`: `state_root` resolves `Path.home()` lazily so `XDG_CACHE_HOME` / `LOCALAPPDATA` work when `HOME` is unset; `evict` falls back to `os.path.abspath` on symlink loops; `clear` deduplicates repeated area names.
 - `lucille.core.workdir.floorplan_dir`: leaves a dangling `.lucille/floorplan` symlink untouched and falls back to a recognized legacy `<root>/floorplan` directory when one exists.
 - `lucille.core.isolated`: `_worker_main` exits cleanly on `EOFError` / `OSError` when sending a reply, and `_Run.hand_out` re-raises a `ValueError` from pickling a task when the worker pipe is still open.
+
+CodeRabbit on PR 192 (2026-12-15): `selfexec` no longer uses runpy (Nuitka's loader has no `get_code`): `_ENTRIES` names the entry function of each module a child may run (`lucille`, `lucille.cobol`, `lucille.jcl`, `lucille.mock`), wrapped in the interrupt and closed-stdout guards; `module_command` refuses any other module in a frozen binary.

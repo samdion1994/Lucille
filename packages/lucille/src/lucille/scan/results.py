@@ -824,11 +824,24 @@ def _read_stderr(handle: IO[bytes]) -> str:
         handle.close()
 
 
+def _words(command: list[str]) -> list[str]:
+    """The ``cobol analyze <subcommand>`` words of a fill command, after
+    however many words start Lucille (``python -P -m lucille``, or the
+    standalone binary's own three)."""
+    start = len(module_command("lucille"))
+    return command[start : start + 3]
+
+
+def _label(command: list[str]) -> str:
+    return " ".join(_words(command))
+
+
 def _is_expected_fill_exit(command: list[str], rc: int, stderr_text: str) -> bool:
     """Whether *rc* is an expected exit status for a fill probe command."""
     if rc == 0:
         return True
-    sub = command[6] if len(command) > 6 else ""
+    words = _words(command)
+    sub = words[2] if len(words) > 2 else ""
     if sub == "reach" and rc == 2 and FILL_FIELD in stderr_text:
         return True
     return sub == "change-scope" and rc == 1 and not stderr_text.strip()
@@ -859,7 +872,7 @@ class _Fill:
                     process = self._start(command, err_file)
             except OSError as exc:
                 err_file.close()
-                self.error = f"{' '.join(command[4:7])}: {exc}"
+                self.error = f"{_label(command)}: {exc}"
                 continue
             running.append((command, process, err_file))
         return running
@@ -893,9 +906,7 @@ class _Fill:
             process.kill()
             process.wait()
             err_file.close()
-            self.error = (
-                f"{' '.join(command[4:7])}: still running after {FILL_TIMEOUT:.0f} s"
-            )
+            self.error = f"{_label(command)}: still running after {FILL_TIMEOUT:.0f} s"
             return
         stderr_text = _read_stderr(err_file)
         if not _is_expected_fill_exit(command, rc, stderr_text):
@@ -903,7 +914,7 @@ class _Fill:
                 stderr_text.strip().splitlines()[0] if stderr_text.strip() else ""
             )
             suffix = f" ({first_line})" if first_line else ""
-            self.error = f"{' '.join(command[4:7])}: exited {rc}{suffix}"
+            self.error = f"{_label(command)}: exited {rc}{suffix}"
 
 
 def _has_cobol_programs(db: Path | str) -> bool:

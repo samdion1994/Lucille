@@ -871,3 +871,5 @@ CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also l
 2026-12-14 (CodeRabbit): `test_pr162_review.py` covers a standalone period kept while a REPLACE rule is in effect, and removed again after `REPLACE OFF`.
 
 2026-12-14: `tests/mock/unit/test_bug_hunt_1214.py` covers the bug hunt's mock fixes; `test_bug_hunt_1208` expects DECIMAL results with their scale (`5.00`).
+
+CodeRabbit on PR 192 (2026-12-15): `tests/mock/unit/test_bug_hunt_1214.py` gained a section for the review's real SQL and sandbox fixes.

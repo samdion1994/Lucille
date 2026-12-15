@@ -371,6 +371,10 @@ def _ims_programs(workspace: Workspace, segment: str) -> dict[str, Any] | None:
     if con is None:
         return None
     try:
+        if not _scan_of(con, workspace.root):
+            # a configured database holding another checkout's scan: its
+            # programs are no evidence about this one
+            return None
         rows = con.execute(
             "SELECT c.source_name, c.line, c.detail_json, f.path"
             " FROM connections c JOIN files f ON f.id = c.source_file_id"
@@ -404,6 +408,17 @@ def _ims_programs(workspace: Workspace, segment: str) -> dict[str, Any] | None:
             "programs": dict(sorted(only_read.items())),
         },
     }
+
+
+def _scan_of(con: Any, root: Any) -> bool:
+    """Whether the newest scan in *con* is of the checkout at *root*."""
+    row = con.execute("SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1").fetchone()
+    if row is None or not row[0]:
+        return False
+    try:
+        return bool(Path(str(row[0])).resolve() == Path(str(root)).resolve())
+    except OSError:
+        return False
 
 
 def _dli_code(raw: Any) -> str:

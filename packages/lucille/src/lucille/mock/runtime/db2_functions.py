@@ -480,12 +480,20 @@ def _top_level_from(sql: str, start: int) -> int:
     return len(sql)
 
 
+_COMPARES_ITEMS = re.compile(
+    r"\b(?:ORDER|GROUP)\s+BY\b|\bUNION\b|\bDISTINCT\b|\bEXCEPT\b|\bINTERSECT\b",
+    re.I,
+)
+
+
 def text_decimal_items(sql: str) -> str:
     """*sql* (a translated SELECT) with each select-list item that is a
     whole ``DECIMAL(x, p, s)`` call computed by :func:`decimal_text`: its
     value goes straight to a host variable, which shows the scale."""
     head = _SELECT_HEAD.match(sql)
-    if head is None:
+    if head is None or _COMPARES_ITEMS.search(sql):
+        # ORDER BY / GROUP BY / DISTINCT / UNION compare the items: as text
+        # 10.00 would sort before 2.00, so they stay numbers
         return sql
     end = _top_level_from(sql, head.end())
     items = sql[head.end() : end]

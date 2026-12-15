@@ -419,17 +419,24 @@ def idcams_repro_links(
     dd_sources: dict[str, set[str]] = {}
     dsn_sources: dict[str, set[str]] = {}
     dsn_keys: dict[str, set[str]] = {}
+    #: what an earlier REPRO of the step wrote each target from: a REPRO
+    #: reading it (``INFILE(T)`` after ``OUTFILE(T)``, T a ``&&TMP``) is
+    #: fed by those sources too
+    written: dict[tuple[str, str], set[str]] = {}
     for index, (srcs, tgts) in enumerate(idcams_repro_pairs(step), start=1):
         key = f"#REPRO{index}"
         if not srcs:
             continue
         feeds = {name if kind == "dd" else key for kind, name in srcs}
+        for src in srcs:
+            feeds |= written.get(src, set())
         for kind, name in srcs:
             if kind == "dsn":
                 dsn_keys.setdefault(name, set()).add(key)
         for kind, name in tgts:
             into = dd_sources if kind == "dd" else dsn_sources
             into.setdefault(name, set()).update(feeds)
+            written.setdefault((kind, name), set()).update(feeds)
     return (
         {k: sorted(v) for k, v in dd_sources.items()},
         {k: sorted(v) for k, v in dsn_sources.items()},

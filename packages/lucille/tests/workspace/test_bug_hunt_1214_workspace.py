@@ -173,3 +173,46 @@ def test_a_child_lucille_runs_through_the_binary_when_frozen(
     with pytest.raises(SystemExit, match="runs a lucille module"):
         selfexec.run_module_if_asked(["lu", selfexec.RUN_MODULE, "os"])
     selfexec.run_module_if_asked(["lu", "scan"])  # not asked: returns
+
+
+# ---- CodeRabbit review of PR 192 ----
+
+
+def test_ask_reads_every_table_of_a_statement_and_any_segm_operand_order() -> None:
+    from lucille.workspace.cli.ask import _dbd_segments, _sql_tables
+
+    sql = (
+        "SELECT * FROM A.T1 X, B.T2 JOIN C.T3 ON X.K = Y.K"
+        " LEFT OUTER JOIN G.T7 Z ON 1 = 1 WHERE O.ORDERS = 1;"
+        " INSERT INTO D.T4 VALUES (1); UPDATE E.T5 AS U SET K = 1;"
+    )
+    assert _sql_tables(sql) == {"A.T1", "B.T2", "C.T3", "G.T7", "D.T4", "E.T5"}
+    dbd = (
+        "         DBD   NAME=ORDDBD,ACCESS=HIDAM\n"
+        "         SEGM  PARENT=0,BYTES=50,NAME=ORDER\n"
+        "         SEGM  BYTES=20,NAME=ITEM,PARENT=ORDER\n"
+        "         DBDGEN\n         END\n"
+    )
+    assert _dbd_segments(dbd) == {"ORDER", "ITEM"}
+
+
+def test_ims_users_come_only_from_a_scan_of_this_checkout(tmp_path: Path) -> None:
+    import sqlite3
+
+    from lucille.workspace.agent.tools.jcl_datasets import _scan_of
+
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE scans (id INTEGER PRIMARY KEY, repo_root TEXT)")
+    assert not _scan_of(con, tmp_path)
+    con.execute("INSERT INTO scans (repo_root) VALUES (?)", (str(tmp_path / "x"),))
+    assert not _scan_of(con, tmp_path)
+    con.execute("INSERT INTO scans (repo_root) VALUES (?)", (str(tmp_path),))
+    assert _scan_of(con, tmp_path)
+
+
+def test_impact_of_a_backslash_path_names_the_card_on_the_map(shop: Path) -> None:
+    graph = _graph(shop)
+    forward = impact_of(graph, "ims/ORDDBD.dbd")
+    backward = impact_of(graph, "ims\\ORDDBD.dbd")
+    assert "error" not in forward
+    assert backward == forward

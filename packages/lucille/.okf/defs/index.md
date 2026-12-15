@@ -472,3 +472,5 @@ aligns and pads what RECEIVE MAP returns with it.
 - `mfs.py` and `mfs_messages.py`: both resolve explicit `DEV SIZE=(rows,cols)` first, numeric 3270 models 1–5 (`TYPE=(3270,n)`), and IBM's recommended symbolic `3270-An` mapping (`A1=12×80`, `A2=24×80`, `A3=32×80`, `A4=43×80`, `A5=12×40`, `A6=6×40`, `A7=27×132`, `A8=62×160`; unknown symbolic suffixes fall back to `24×80`).
 
 2026-12-14 (bug hunt 1214): `looks_like_ims_system_definition` needs an `APPLCTN` with `PSB=`/`GPSB=` on its line or two continuations and no `&` label, and skips macro definitions (`MACRO` ... `MEND`), so a copybook comment or an SDFSMAC copy is not `imsgen`. `_fast_path` takes `FPATH=YES` or a size. Tests: `tests/defs/test_bug_hunt_1214_defs.py`.
+
+CodeRabbit on PR 192 (2026-12-15): `looks_like_ims_system_definition` reads whole statements (`read_statements`, continuations joined), so a `PSB=` on a later continuation line counts; it needs an APPLCTN statement whose PSB/GPSB is a real name (not `&PSB`) and no MACRO header.

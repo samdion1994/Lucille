@@ -17,7 +17,7 @@ from dataclasses import replace
 from typing import Any
 
 from ..._storage import PACKED_USAGES
-from ...analysis.pii import PiiCategory, classify_in_group
+from ...analysis.pii import PiiCategory, classify_field, classify_in_group
 from ...layout.fields import FieldCategory, FieldSpec, LiteralCell
 
 
@@ -238,6 +238,15 @@ _STAND_IN_DATES = {
 }
 
 
+def _is_expiry(spec: FieldSpec) -> bool:
+    """Whether *spec*, or a group above it, names a card expiry
+    (``VALUE`` under ``CARD-EXPIRY`` is the expiry, not a birth date)."""
+    return any(
+        set(re.split(r"[-_]", name.upper())) & _EXPIRY_TOKENS
+        for name in (spec.name, *spec.path[:-1])
+    )
+
+
 def _date_stand_in(spec: FieldSpec, value: str) -> str | None:
     """A birth date or card expiry *value* masked in its own shape
     (``01/15/1980`` -> ``01/01/1900``, ``12/27`` -> ``12/99``), or None
@@ -247,8 +256,7 @@ def _date_stand_in(spec: FieldSpec, value: str) -> str | None:
         if spec.decimal_digits or not plain.lstrip("+-").isdigit():
             return None
         plain = plain.lstrip("+-").zfill(spec.integer_digits)
-    tokens = set(re.split(r"[-_]", spec.name.upper()))
-    expiry = bool(tokens & _EXPIRY_TOKENS)
+    expiry = _is_expiry(spec)
     shape = _date_shape(plain, expiry)
     if shape is None:
         return None
@@ -269,10 +277,7 @@ def _date_part_stand_in(spec: FieldSpec) -> str | None:
     to the part, so the parts still make a valid date. None for a field
     named for no part, or one the part does not fit."""
     tokens = set(re.split(r"[-_]", spec.name.upper()))
-    expiry = bool(tokens & _EXPIRY_TOKENS) or any(
-        set(re.split(r"[-_]", group.upper())) & _EXPIRY_TOKENS
-        for group in spec.path[:-1]
-    )
+    expiry = _is_expiry(spec)
     width = spec.integer_digits if spec.category is FieldCategory.NUMERIC else spec.size
     if spec.category is FieldCategory.NUMERIC and spec.decimal_digits:
         return None
@@ -306,6 +311,8 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
             if category is PiiCategory.PAYMENT_CARD
             else _keyed_stand_in(spec, value, category)
         )
+        if stand_in is None and _part_of(spec, category):
+            stand_in = _part_stand_in(spec, value)
         if stand_in is not None:
             return stand_in
     if spec.category is FieldCategory.NUMERIC:
@@ -317,6 +324,35 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
     if spec.category is FieldCategory.ALPHABETIC:
         return "REDACTED"[: spec.size] if spec.size >= 4 else "X" * spec.size
     return _mask_text(spec.size, category)
+
+
+def _part_of(spec: FieldSpec, category: PiiCategory) -> bool:
+    """Whether *spec* is one part of a split SSN, card or phone number: a
+    group above it names that kind of number (``SSN-AREA`` under
+    ``CUST-SSN``). A narrow field of its own is masked to zeros instead."""
+    if category is PiiCategory.EMAIL:
+        return False
+    for group in spec.path[:-1]:
+        hit = classify_field(group)
+        if hit is not None and hit[0] is category:
+            return True
+    return False
+
+
+def _part_stand_in(spec: FieldSpec, value: str) -> str | None:
+    """A stand-in for a part of a split SSN, card or phone number
+    (``SSN-AREA 9(3)``, ``CARD-PART 9(4)``), too narrow for a whole
+    number's: its digits shuffled one to one at its width, so two
+    different numbers still differ in some part (a masked key stays a
+    key). None for a part that holds anything but digits."""
+    plain = value.strip()
+    if spec.category is FieldCategory.NUMERIC:
+        if spec.decimal_digits or not plain.lstrip("+").isdigit():
+            return None
+        return _permute(plain.lstrip("+").zfill(spec.integer_digits))
+    if spec.category is FieldCategory.ALPHANUMERIC and _all_digits(plain):
+        return _permute(plain).ljust(spec.size)
+    return None
 
 
 #: Digits a whole-number SSN or phone field needs for a stand-in of its own.

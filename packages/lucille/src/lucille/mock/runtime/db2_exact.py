@@ -640,7 +640,15 @@ def mark_integer_arithmetic(sql: str, columns: frozenset[str]) -> str:
     pairs = _match_parentheses(tokens)
     if pairs is None:
         return sql
-    typer = _IntegerTyper(tokens, pairs, columns)
+    # a name the statement itself gives (``BIG AS CNT`` in a derived
+    # table, a CTE column) is not proven to be the INTEGER column of that
+    # name: its arithmetic stays exact
+    renamed = {
+        tokens[i + 1].text.strip('"').upper()
+        for i, t in enumerate(tokens[:-1])
+        if t.kind == "name" and t.text.upper() == "AS" and tokens[i + 1].kind == "name"
+    }
+    typer = _IntegerTyper(tokens, pairs, columns - renamed)
     try:
         for index, token in enumerate(tokens):
             if (

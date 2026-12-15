@@ -34,9 +34,11 @@ def _make(root: Path | None, *, kept: bool) -> Path:
         sweep_dead_sandboxes(root)
     path = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
     try:
-        (path / OWNER_MARK).write_text(str(os.getpid()), encoding="ascii")
+        # kept first: a sandbox with an owner mark and no kept mark is swept
+        # once its owner is gone, so a failed second write must not be that
         if kept:
             (path / KEPT_MARK).write_text("--keep-sandbox\n", encoding="ascii")
+        (path / OWNER_MARK).write_text(str(os.getpid()), encoding="ascii")
     except OSError:
         logger.debug("cannot mark sandbox %s", path, exc_info=True)
     return path

@@ -167,3 +167,5 @@ CodeRabbit round 2 on PR 154 (2026-12-13): two EXPORTs in a row give two notes (
 2026-12-14 (CodeRabbit's second review of PR 165): a continuation hyphen may be followed by a remark (`_TOOL_CONTINUED`: a `-` after a blank or `)` and before a blank or the line end; the rest of the line is dropped), and operators run in order: one whose `FROM` names a DD an earlier operator of the step wrote is fed by that operator's inputs too (`COPY FROM(A) TO(T)` then `COPY FROM(T) TO(B)` gives `B` `[A, T]`); an output whose `FROM` an operator with no `FROM` wrote stays unknown.
 
 2026-12-14 (bug hunt 1214): `jcl/db2_tables.py` reads DB2 utility SQL per step; `utility_outputs` pairs IDCAMS REPRO and IEBCOPY inputs with their own outputs (`idcams_repro_pairs`) and DB2 unloads with their tables; `rc_analysis.abend_only_steps` finds steps gated on an abend only.
+
+CodeRabbit on PR 192 (2026-12-15): `db2_step_tables` reads `RUN PROGRAM(...)` from the step PARM as well as SYSTSIN, and DSNTIAUL without `PARMS('SQL')` unloads one table per SYSIN record. `idcams_repro_links` composes a REPRO that reads an earlier REPRO's target with that target's own sources.

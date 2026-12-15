@@ -1669,8 +1669,10 @@ def test_a_slow_tab_does_not_hold_up_a_broadcast(server: serve.MapServer) -> Non
 def test_a_connecting_tab_learns_which_graph_is_current(
     server: serve.MapServer,
 ) -> None:
-    assert f'"graphSha": "{server.graph_sha}"' in server.page or (
-        server.graph_sha in server.page
+    # the map's content digest (a rebuild with only new times is the same
+    # map, bug hunt 1214 review), not the file's bytes
+    assert f'"graphSha": "{server.content_sha}"' in server.page or (
+        server.content_sha in server.page
     )
     req = urllib.request.Request(
         f"http://127.0.0.1:{server.port}/api/events?token={server.token}"
@@ -1683,7 +1685,7 @@ def test_a_connecting_tab_learns_which_graph_is_current(
                 break
             seen += chunk
     assert b"event: graph" in seen
-    assert server.graph_sha.encode() in seen
+    assert server.content_sha.encode() in seen
 
 
 # ---- fourth CodeRabbit round (PR 163) ----

@@ -21,3 +21,13 @@ def test_applctn_in_a_comment_or_macro_definition_is_no_sysgen() -> None:
     macro = "         MACRO\n&LABEL   APPLCTN &PSB=,&PGMTYPE=BATCH\n         MEND\n"
     assert not looks_like_ims_system_definition(macro)
     assert looks_like_ims_system_definition("         APPLCTN PSB=PAYPSB\n")
+
+
+def test_psb_on_a_later_continuation_line_is_a_sysgen() -> None:
+    text = (
+        "         APPLCTN PGMTYPE=BATCH,                                       X\n"
+        "               SCHDTYP=PARALLEL,                                      X\n"
+        "               PSB=PAYPSB\n"
+    )
+    assert looks_like_ims_system_definition(text)
+    assert not looks_like_ims_system_definition("         APPLCTN PSB=&PSB\n")

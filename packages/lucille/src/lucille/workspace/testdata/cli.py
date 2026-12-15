@@ -602,12 +602,14 @@ def main(argv: Sequence[str], prog: str = "lu testdata") -> int:
         print(f"{prog}: {con}", file=sys.stderr)
         return 2
     try:
-        foreign = _foreign_scan(con, args)
-        if foreign is not None:
-            print(f"{prog}: {foreign}", file=sys.stderr)
-            return 2
-        # one snapshot: on PostgreSQL each SELECT would see the latest scan
+        # one snapshot: on PostgreSQL each SELECT would see the latest scan;
+        # whose scan it is is checked in it, so the scan checked is the one
+        # planned from
         with scan_api.read_snapshot(con):
+            foreign = _foreign_scan(con, args)
+            if foreign is not None:
+                print(f"{prog}: {foreign}", file=sys.stderr)
+                return 2
             return _run(con, args, prog)
     except scan_api.DB_ERRORS as exc:
         print(f"{prog}: cannot read the database: {exc}", file=sys.stderr)

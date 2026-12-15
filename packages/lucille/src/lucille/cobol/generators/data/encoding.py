@@ -242,6 +242,11 @@ class EncodingOptions:
     endian: Endian = Endian.AUTO
     record_separator: bytes = b""
     record_format: RecordFormat = RecordFormat.FIXED
+    #: Write the character the source read HIGH-VALUES as (U+009F from
+    #: EBCDIC, U+00FF from ASCII or a CSV/JSON cell) back as X'FF'. Only
+    #: convert sets it, and only when the text came from another charset
+    #: or from text input: within one charset every byte keeps its value.
+    map_high_values: bool = False
 
     @property
     def space(self) -> int:
@@ -383,18 +388,21 @@ def _encode_text(
     # "ascii" turned every accented letter of a VALUE ('CAFÉ', 'Montréal')
     # into '?', so the record image no longer held the CSV's text.
     if opts.charset is Charset.EBCDIC:
-        raw = text.translate(_EBCDIC_HIGH_VALUE).encode(EBCDIC_CODEC, errors="replace")
+        if opts.map_high_values:
+            text = text.translate(_EBCDIC_HIGH_VALUE)
+        raw = text.encode(EBCDIC_CODEC, errors="replace")
     else:
-        raw = text.translate(_ASCII_HIGH_VALUE).encode("latin-1", errors="replace")
+        if opts.map_high_values:
+            text = text.translate(_ASCII_HIGH_VALUE)
+        raw = text.encode("latin-1", errors="replace")
     return _place_bytes(raw, size, opts, justified=justified)
 
 
 #: HIGH-VALUES is X'FF' in both charsets, but each reads it as another
 #: character: EBCDIC X'FF' is U+009F, ASCII (latin-1) X'FF' is U+00FF.
 #: Each is written back as X'FF' in the other charset too, so a trailer
-#: record keyed HIGH-VALUES stays one across a conversion. (The cost: an
-#: EBCDIC X'DF' 'ÿ' is written back as X'FF', an ASCII C1 control X'9F'
-#: as X'FF'; neither is seen in real records.)
+#: record keyed HIGH-VALUES stays one across a conversion
+#: (:attr:`EncodingOptions.map_high_values`: never within one charset).
 _EBCDIC_HIGH_VALUE = {0x00FF: 0x009F}
 _ASCII_HIGH_VALUE = {0x009F: 0x00FF}
 

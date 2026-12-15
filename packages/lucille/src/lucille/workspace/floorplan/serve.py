@@ -358,18 +358,21 @@ class MapServer:
         meta.pop("exported", None)
         meta["agent"] = switch[0] if switch else self.engine
         graph_sha = hashlib.sha256(data).hexdigest()
+        same_content = content_sha(graph)
         ids = map_ids(graph)
         # the page knows which graph it shows: a tab whose event stream
-        # reconnects reloads when the map moved on meanwhile
+        # reconnects reloads when the map's content moved on meanwhile (a
+        # rebuild with only new times is the same map: no reload)
         page = render_page(
-            {**graph, "meta": meta}, {**self.settings(switch), "graphSha": graph_sha}
+            {**graph, "meta": meta},
+            {**self.settings(switch), "graphSha": same_content},
         )
         with self.lock:
             if switch:
                 self.engine, self.agent, self.version = switch
             self.graph = graph
             self.graph_sha = graph_sha
-            self.content_sha = content_sha(graph)
+            self.content_sha = same_content
             self.ids = ids
             self.page = page
             self.mtime = mtime
@@ -1147,7 +1150,7 @@ class Handler(BaseHTTPRequestHandler):
         m = self.server.map
         with m.lock:
             m.tabs.append(outbox.put)
-            sha = m.graph_sha
+            sha = m.content_sha
         # a tab that reconnects missed what changed meanwhile: the map it
         # shows may be older (it reloads when the sha differs) and so may
         # its refresh status

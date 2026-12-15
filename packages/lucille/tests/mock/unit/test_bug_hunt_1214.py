@@ -269,3 +269,93 @@ def test_a_dead_runs_sandbox_is_swept_and_a_kept_one_is_not(tmp_path: Path) -> N
         assert (path / sandbox.OWNER_MARK).read_text() == str(os.getpid())
     assert not orphan.exists()
     assert kept.exists() and unmarked.exists() and live.exists()
+
+
+# ---- CodeRabbit review of PR 192 ----
+
+
+def _dates() -> Db2SqliteEngine:
+    engine = Db2SqliteEngine(current_date="2026-01-15")
+    engine.load_ddl(
+        "CREATE TABLE T (ID CHAR(4) NOT NULL, D DATE, C CHAR(10), CNT INTEGER,"
+        " BIG BIGINT, V INTEGER, PRIMARY KEY(ID));"
+    )
+    engine.seed_rows(
+        "T",
+        [
+            {"ID": "0001", "D": "06/15/2025", "C": "06/15/2025", "BIG": 3000000000},
+            {"ID": "0002", "D": "2025-01-01", "C": "X", "BIG": 1},
+        ],
+    )
+    return engine
+
+
+def test_real_sql_datetime_literal_matches_the_stored_iso_value() -> None:
+    engine = _dates()
+    found = engine.execute_sql("SELECT ID INTO :X FROM T WHERE D = '06/15/2025'")
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
+    between = engine.execute_sql(
+        "SELECT ID INTO :X FROM T WHERE D BETWEEN '06/01/2025' AND '06/30/2025'"
+    )
+    assert between.outputs == {"X": "0001"}
+    # a CHAR column keeps the literal as typed
+    text = engine.execute_sql("SELECT ID INTO :X FROM T WHERE C = '06/15/2025'")
+    assert text.outputs == {"X": "0001"}
+
+
+def test_real_sql_renamed_column_is_not_taken_for_the_integer_one() -> None:
+    result = _dates().execute_sql(
+        "SELECT Q.CNT + 1 INTO :X FROM (SELECT BIG AS CNT FROM T WHERE ID = '0001') Q"
+    )
+    assert (result.sqlcode, result.outputs) == (0, {"X": "3000000001"})
+
+
+def test_real_sql_decimal_item_too_big_for_its_host_variable_is_304() -> None:
+    result = _dates().execute_sql(
+        "SELECT DECIMAL(1234, 6, 2) INTO :X FROM SYSIBM.SYSDUMMY1",
+        shapes={"X": ("N", 3, 0)},
+    )
+    assert result.sqlcode == -304
+
+
+def test_decimal_items_stay_numbers_when_the_query_orders_them() -> None:
+    from lucille.mock.runtime.db2_functions import text_decimal_items
+
+    ordered = "SELECT DECIMAL(V, 5, 2) FROM T ORDER BY 1"
+    assert text_decimal_items(ordered) == ordered
+    assert "__LU_DECIMAL_TEXT" in text_decimal_items("SELECT DECIMAL(V, 5, 2) FROM T")
+
+
+def test_insert_placeholders_map_to_their_own_columns() -> None:
+    from lucille.mock.runtime.db2_sqlite import _param_columns
+
+    assert _param_columns("INSERT INTO T (ID, C, D) VALUES ('0003', ?, ?)") == [
+        "C",
+        "D",
+    ]
+    assert _param_columns(
+        "INSERT INTO T (ID, C, D) VALUES (COALESCE(?, 'X'), ?, ?)"
+    ) == [None, "C", "D"]
+    engine = _dates()
+    engine.execute_sql(
+        "INSERT INTO T (ID, C, D) VALUES ('0003', :A, :B)",
+        {"A": "06/15/2025", "B": "07/04/2025"},
+    )
+    assert engine.execute_sql("SELECT C INTO :X FROM T WHERE ID = '0003'").outputs == {
+        "X": "06/15/2025"
+    }
+
+
+def test_a_kept_sandbox_is_marked_kept_before_it_has_an_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.write_text
+
+    def failing_owner(self: Path, *args: object, **kwargs: object) -> int:
+        if self.name == sandbox.OWNER_MARK:
+            raise OSError("disk full")
+        return real(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "write_text", failing_owner)
+    path = sandbox._make(tmp_path, kept=True)
+    assert (path / sandbox.KEPT_MARK).exists()

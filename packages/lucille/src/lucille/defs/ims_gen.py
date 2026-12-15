@@ -30,17 +30,10 @@ __all__ = [
     "parse_ims_transactions",
 ]
 
-#: An ``APPLCTN`` macro call: an optional name field, then the operation; a
-#: comment record (``*`` or ``.*`` in column 1) is none.
-#: An APPLCTN macro call naming a program: ``PSB=name`` or ``GPSB=name``
-#: on its line or one of the two continuation lines after it. Not a
-#: comment (``*``, ``.*``, nor a COBOL ``000200*`` one: no PSB= follows),
-#: not the macro's own prototype (``&LABEL APPLCTN &PSB=,...``).
-_APPLCTN = re.compile(
-    r"^(?![*]|\.\*)(?:[^\s&]\S*)?[ \t]+APPLCTN[ \t]+"
-    r"(?:[^\n]*\n){0,2}?[^\n]*?\bG?PSB=[A-Z0-9$#@]",
-    re.IGNORECASE | re.MULTILINE,
-)
+#: A word APPLCTN anywhere: the cheap test before the statements are read.
+_APPLCTN_WORD = re.compile(r"\bAPPLCTN\b", re.IGNORECASE)
+#: A PSB or GPSB operand's value: a name (not ``&PSB`` nor empty).
+_PSB_NAME = re.compile(r"^[A-Z0-9$#@]", re.IGNORECASE)
 #: A macro definition (``MACRO`` ... ``MEND``): a macro library member.
 _MACRO_HEADER = re.compile(r"^[ \t]+MACRO[ \t]*$", re.IGNORECASE | re.MULTILINE)
 
@@ -99,7 +92,16 @@ def looks_like_ims_system_definition(source: str) -> bool:
     """Whether *source* holds an ``APPLCTN`` macro call (an IMS stage 1
     system definition, or the part of one that defines applications)."""
     head = source[:200_000]
-    return bool(_APPLCTN.search(head)) and not _MACRO_HEADER.search(head)
+    if not _APPLCTN_WORD.search(head) or _MACRO_HEADER.search(head):
+        return False
+    # read as assembler statements, continuations joined (PSB= may be on
+    # any continuation record); a comment record is no statement, and a
+    # COBOL ``000200*    APPLCTN NAME IS ...`` names no PSB
+    return any(
+        stmt.operation == "APPLCTN"
+        and _PSB_NAME.match(stmt.text("PSB") or stmt.text("GPSB") or "")
+        for stmt in read_statements(head)
+    )
 
 
 def _first(value: object) -> str:

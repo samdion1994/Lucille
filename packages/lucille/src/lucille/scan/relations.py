@@ -1175,10 +1175,20 @@ def _edge_detail(
 
 
 def _dedupe_refs(refs: list[_StoreRef]) -> list[_StoreRef]:
-    seen: set[tuple[str, str, str, str, str, str]] = set()
+    # written_from is part of a ref: two LOADs into one table from
+    # different inputs are two writes, each fed by its own input
+    seen: set[tuple[str, str, str, str, str, str, tuple[str, ...]]] = set()
     out: list[_StoreRef] = []
     for ref in refs:
-        key = (ref.name, ref.kind, ref.dd, ref.fd, ref.via_temp, ref.step_dd)
+        key = (
+            ref.name,
+            ref.kind,
+            ref.dd,
+            ref.fd,
+            ref.via_temp,
+            ref.step_dd,
+            ref.written_from,
+        )
         if key not in seen:
             seen.add(key)
             out.append(ref)

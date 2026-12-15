@@ -237,7 +237,7 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
     ix = _Index(graph)
     path = ix.path_of(item)
     store = ix.store_index(item)
-    card = item.strip() if item.strip().startswith("f:") else f"f:{path}"
+    card = f"f:{path}"  # the path as resolved: f:ims\\X.dbd is f:ims/X.dbd
     several = ix.stores_of_card(card) if path is not None else []
     if path is not None and ix.kind(path) not in _MEMBER_KINDS and several:
         # a DBD holding several segments (a DDL member several tables):

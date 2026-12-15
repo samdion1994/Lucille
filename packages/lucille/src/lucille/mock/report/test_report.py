@@ -319,7 +319,7 @@ def _run_cli(args: list[str], timeout: int | None) -> tuple[int, str]:
 
     # -P: never import Python planted in the cwd, the user's tree (#150).
     command = [
-        *module_command("lucille.mock.cli.main"),
+        *module_command("lucille.mock"),
         *args,
         *config_argv(),
     ]

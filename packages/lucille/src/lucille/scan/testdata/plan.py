@@ -219,9 +219,11 @@ class _Program:
     subscripted: set[str] = field(default_factory=set)
     #: ``PROCEDURE DIVISION USING`` parameter number -> its items.
     params: dict[int, set[str]] = field(default_factory=dict)
-    #: (called program, argument number) -> the items of that argument of
-    #: a CALL (``CALL 'CUSTIO' USING WS-IO``).
-    args: dict[tuple[str, int], set[str]] = field(default_factory=dict)
+    #: (called program, argument number) -> the CALL's line -> the items of
+    #: that argument there (``CALL 'CUSTIO' USING WS-IO``).
+    args: dict[tuple[str, int], dict[int | None, set[str]]] = field(
+        default_factory=dict
+    )
 
     def occurrences(self, qualified: str) -> list[int]:
         """The offsets of each occurrence of *qualified* when it sits in
@@ -711,7 +713,7 @@ def _load_flows(con: DbConnection, program: _Program) -> None:
     flows = _rows(
         con,
         "SELECT source_kind, source, target_kind, target, statement, paragraph, "
-        "exact FROM field_flows WHERE file_id = ? ORDER BY id",
+        "exact, line FROM field_flows WHERE file_id = ? ORDER BY id",
         (program.file_id,),
     )
     for source_kind, source, target_kind, target, *_ in flows:
@@ -719,9 +721,9 @@ def _load_flows(con: DbConnection, program: _Program) -> None:
         bound = by_dd.get(str(name).upper())
         if "file" in (source_kind, target_kind) and bound and item in program.items:
             program.fd_records.setdefault(bound, set()).add(program.items[item].record)
-    for source_kind, source, target_kind, target, statement, *_ in flows:
-        _load_call(program, source_kind, source, target_kind, target, statement)
-    for _, source, _, target, statement, paragraph, exact in flows:
+    for source_kind, source, target_kind, target, statement, _, _, line in flows:
+        _load_call(program, source_kind, source, target_kind, target, statement, line)
+    for _, source, _, target, statement, paragraph, exact, _ in flows:
         if statement == "REDEFINES":
             program.redefined.add(source)
             program.redefiners.setdefault(source, set()).add(target)
@@ -753,12 +755,16 @@ def _load_call(
     target_kind: str,
     target: str,
     statement: str,
+    line: int | None = None,
 ) -> None:
-    """Note a CALL argument's items, or a USING parameter's."""
+    """Note a CALL argument's items (per CALL statement: two CALLs passing
+    different items in one position are two arguments), or a USING
+    parameter's."""
     if statement == "CALL" and source_kind == "item" and target_kind == "call":
         slot = _call_slot(target)
         if slot is not None and source in program.items:
-            program.args.setdefault(slot, set()).add(source)
+            sites = program.args.setdefault(slot, {})
+            sites.setdefault(line, set()).add(source)
     elif statement == "PROCEDURE DIVISION USING" and source_kind == "linkage":
         slot = _call_slot(source)
         if slot is not None and target in program.items:
@@ -1155,18 +1161,19 @@ def _passed_in(
             continue
         relative = item.offset - param.offset
         for caller in callers:
-            arg_items = caller.args.get((callee.name.upper(), number))
-            arg = _argument_base(caller, arg_items) if arg_items else None
-            if arg is None:
-                continue
-            for name, other in caller.items.items():
-                if (
-                    other.record == arg.record
-                    and other.offset == arg.offset + relative
-                    and other.length == item.length
-                    and not other.is_group
-                ):
-                    yield caller, name
+            sites = caller.args.get((callee.name.upper(), number), {})
+            for _, arg_items in sorted(sites.items(), key=lambda s: s[0] or 0):
+                arg = _argument_base(caller, arg_items)
+                if arg is None:
+                    continue
+                for name, other in caller.items.items():
+                    if (
+                        other.record == arg.record
+                        and other.offset == arg.offset + relative
+                        and other.length == item.length
+                        and not other.is_group
+                    ):
+                        yield caller, name
 
 
 def _call_links(programs: dict[int, _Program]) -> Iterator[Link]:

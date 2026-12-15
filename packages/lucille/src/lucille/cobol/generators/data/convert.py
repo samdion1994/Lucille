@@ -8,6 +8,7 @@ error report. Pure stdlib, zero runtime dependencies.
 from __future__ import annotations
 
 import csv
+import dataclasses
 import io
 import json
 from dataclasses import dataclass, field
@@ -1021,7 +1022,8 @@ def _normalised_row(
             number = Decimal(text).quantize(places, context=Context(prec=64))
         except InvalidOperation:
             continue  # not a number: a misfit, already reported
-        out[spec.column] = str(number)
+        # fixed point: str() gives 1E-8 for a 9V9(8), which convert refuses
+        out[spec.column] = format(number, "f")
     return out
 
 
@@ -1159,6 +1161,13 @@ def convert_bytes(
     columns = [spec.column for spec in specs if not spec.is_filler]
     effective_in = in_opts or decoder.options
     effective_out = out_opts or decoder.options
+    if (
+        source_format is not ConvertFormat.RECORD
+        or effective_in.charset is not effective_out.charset
+    ):
+        # HIGH-VALUES read in one charset (or typed as ÿ in a cell) is
+        # X'FF' in the other too; within one charset bytes keep their value
+        effective_out = dataclasses.replace(effective_out, map_high_values=True)
     errors: list[FieldConversionError] = []
     caveats: list[str] = []
     classified = classify_view_fields(chosen, decoder.views) if mask_pii else {}

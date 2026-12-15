@@ -1548,11 +1548,65 @@ def _param_columns(sql: str) -> list[str | None]:
     insert = _INSERT_COLUMNS.match(masked)
     if insert:
         columns = [c.strip().strip('"').upper() for c in insert[1].split(",")]
-        values = masked[insert.end() :].split(")", 1)[0].split(",")
-        for i, value in enumerate(values[: len(columns)]):
-            if value.strip() == "?" and i < len(found):
-                found[i] = columns[i]
+        ordinal = 0  # the ? before this value: a literal takes none
+        for i, value in enumerate(_values_list(masked[insert.end() :])):
+            if value.strip() == "?" and i < len(columns) and ordinal < len(found):
+                found[ordinal] = columns[i]
+            ordinal += value.count("?")
     return found
+
+
+def _values_list(text: str) -> list[str]:
+    """The top-level items of a VALUES list, *text* starting after its
+    ``(``: ``?, 'A', COALESCE(?, 0))`` gives three."""
+    items, depth, begin = [], 0, 0
+    for index, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                items.append(text[begin:index])
+                return items
+            depth -= 1
+        elif ch == "," and depth == 0:
+            items.append(text[begin:index])
+            begin = index + 1
+    items.append(text[begin:])
+    return items
+
+
+#: A datetime literal compared with a column: ``D = '06/15/2025'``,
+#: ``'06/15/2025' < D``, ``D BETWEEN '...' AND '...'`` (the translation may
+#: have put ``COLLATE EBCDIC`` after each literal).
+_LITERAL_AFTER = re.compile(
+    rf"{_COLUMN}(\s*{_OP}\s*|\s+(?:NOT\s+)?BETWEEN\s+)'((?:[^']|'')*)'"
+    rf"(?:((?:\s+COLLATE\s+\w+)?\s+AND\s+)'((?:[^']|'')*)')?",
+    re.I,
+)
+_LITERAL_BEFORE = re.compile(rf"'((?:[^']|'')*)'(\s*{_OP}\s*){_COLUMN}", re.I)
+
+
+def _iso_literals(sql: str, kinds: Mapping[str, str | None]) -> str:
+    """*sql* with each USA / EUR / JIS literal compared with a DATE, TIME or
+    TIMESTAMP column written in ISO, as the stored values are (``_bind``
+    does the same for host variables). A column of that name that is
+    another type in some table (*kinds* None) is left alone."""
+
+    def iso(column: str, literal: str) -> str:
+        kind = kinds.get(column.upper())
+        return str(to_iso(kind, literal)) if kind else literal
+
+    def after(m: re.Match[str]) -> str:
+        column = m[1]
+        text = f"{m[1]}{m[2]}'{iso(column, m[3])}'"
+        if m[4] is not None:
+            text += f"{m[4]}'{iso(column, m[5])}'"
+        return text
+
+    def before(m: re.Match[str]) -> str:
+        return f"'{iso(m[3], m[1])}'{m[2]}{m[3]}"
+
+    return _LITERAL_BEFORE.sub(before, _LITERAL_AFTER.sub(after, sql))
 
 
 def _is_negative_indicator(raw: Any) -> bool:
@@ -1572,6 +1626,17 @@ def _whole_digits(value: Any) -> int:
     return len(str(int(number))) if number >= 1 else 0
 
 
+def _number_text(value: Any) -> bool:
+    """Whether *value* is a number, or text that reads as one."""
+    if not isinstance(value, str):
+        return True
+    try:
+        Decimal(value.strip())
+    except ArithmeticError:
+        return False
+    return bool(value.strip())
+
+
 def _fit(
     var: str, ind: str | None, val: Any, shape: Shape | None, out: _Sink
 ) -> SqlExecResult | None:
@@ -1581,8 +1646,9 @@ def _fit(
     to 'W'. None when it fits."""
     if shape is None:
         return None
-    if shape[0] == "N" and not isinstance(val, str | bytes):
-        if _whole_digits(val) > shape[1]:
+    if shape[0] == "N" and not isinstance(val, bytes):
+        # a DECIMAL(x, p, s) item comes as text ("1234.00"): still a number
+        if _number_text(val) and _whole_digits(val) > shape[1]:
             return SqlExecResult(
                 sqlcode=SQLCODE_OUT_OF_RANGE,
                 message=f"{_format_cell(val)} does not fit host variable {var}",
@@ -1926,6 +1992,10 @@ class Db2SqliteEngine:
             marked = text_decimal_items(marked)
         if marked != translated.sql:
             translated = dataclasses.replace(translated, sql=marked)
+        if any(self._datetime_columns.values()) and "'" in translated.sql:
+            sql = _iso_literals(translated.sql, self._datetime_columns)
+            if sql != translated.sql:
+                translated = dataclasses.replace(translated, sql=sql)
         if self._integer_columns and _AVG_RE.search(translated.sql):
             sql = _integer_averages(translated.sql, self._integer_columns)
             translated = dataclasses.replace(translated, sql=sql)

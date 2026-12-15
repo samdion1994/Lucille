@@ -62,6 +62,7 @@ from lucille.core.exit_codes import USAGE
 from lucille.core.hook_budget import HookBudget, budget_seconds
 from lucille.core.selfexec import module_command
 from lucille.core.source_io import read_source
+from lucille.defs.api import parse_dbd
 from lucille.jcl.api import has_job_card
 
 from .init_hooks import SETTINGS_FILE, SettingsError, merge_settings
@@ -587,9 +588,9 @@ class Checkout:
                         continue
                     text = _read(path).upper()
                     if suffix == ".dbd":
-                        segments.update(_SEGM_NAME.findall(text))
+                        segments.update(_dbd_segments(text))
                     else:
-                        tables.update(_dotted_names(text))
+                        tables.update(_sql_tables(text))
             self._data_files = (tables, segments)
         return self._data_files
 
@@ -1103,8 +1104,40 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
 #: The files :meth:`Checkout.data_files` reads: SQL control members, DDL,
 #: and IMS DBDs.
 _DATA_SUFFIXES = frozenset({".ctl", ".sql", ".ddl", ".dbd"})
-#: ``SEGM NAME=PAUTSUM0`` in a DBD.
-_SEGM_NAME = re.compile(r"\bSEGM\s+NAME=([A-Z0-9@#$]+)")
+_SQL_QUALIFIED = r'"?[A-Z0-9_#@$]+"?(?:\."?[A-Z0-9_#@$]+"?)+'
+#: A table where SQL names one: after FROM / JOIN (and the rest of a FROM
+#: list), INTO, UPDATE, TABLE; never ``O.ORDERS``, a column of alias O.
+#: A correlation name after a table, never the keyword that follows it.
+_SQL_ALIAS = (
+    r"(?:\s+(?:AS\s+)?(?!(?:JOIN|INNER|LEFT|RIGHT|FULL|CROSS|OUTER|WHERE|ON|SET"
+    r"|VALUES|SELECT|GROUP|ORDER|UNION|EXCEPT|INTERSECT|HAVING|FETCH|WITH"
+    r"|FOR|OPTIMIZE|QUERYNO)\b)\w+)?"
+)
+_SQL_TABLE = re.compile(
+    rf"\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+({_SQL_QUALIFIED}{_SQL_ALIAS}"
+    rf"(?:\s*,\s*{_SQL_QUALIFIED}{_SQL_ALIAS})*)"
+)
+_ONE_NAME = re.compile(_SQL_QUALIFIED)
+
+
+def _sql_tables(text: str) -> set[str]:
+    """The qualified tables *text* (SQL, upper case) reads or writes."""
+    return {
+        name.replace('"', "")
+        for found in _SQL_TABLE.finditer(text)
+        for name in _ONE_NAME.findall(found.group(1))
+    }
+
+
+def _dbd_segments(text: str) -> set[str]:
+    """The segments a DBD defines, whatever order its operands are in."""
+    try:
+        dbds = parse_dbd(text)
+    except (ValueError, IndexError):
+        logger.debug("DBD not parsed for segment names", exc_info=True)
+        return set()
+    return {seg.name.upper() for db in dbds.databases for seg in db.segments}
+
 
 _VSAM_QUALIFIER = re.compile(r"\.(?:KSDS|ESDS|RRDS|VSAM)(?:\.|$)")
 

@@ -126,3 +126,67 @@ def test_db2_step_tables_skip_comments_ctes_and_the_catalog() -> None:
     step = jcl_api.parse_jcl(text).steps[0]
     uses = {(u.table, u.access) for u in jcl_api.db2_step_tables(step)}
     assert uses == {("A.T5", "read"), ("A.T6", "write")}
+
+
+# ---- CodeRabbit review of PR 192 ----
+
+
+def test_db2_step_tables_read_dsntep2_sql_named_in_a_parm() -> None:
+    text = (
+        "//J JOB\n//S EXEC PGM=IKJEFT1B,PARM='RUN PROGRAM(DSNTEP2) PLAN(P)'\n"
+        "//SYSIN DD *\n SELECT * FROM APP.T;\n/*\n"
+    )
+    step = jcl_api.parse_jcl(text).steps[0]
+    assert {(u.table, u.access) for u in jcl_api.db2_step_tables(step)} == {
+        ("APP.T", "read")
+    }
+
+
+def test_dsntiaul_without_sql_parm_unloads_one_table_per_record() -> None:
+    text = (
+        "//J JOB\n//S EXEC PGM=IKJEFT01\n//SYSTSIN DD *\n"
+        " RUN PROGRAM(DSNTIAUL) PLAN(DSNTIAUL)\n/*\n"
+        "//SYSIN DD *\nAPP.A\nAPP.B WHERE X = 1\n/*\n"
+    )
+    step = jcl_api.parse_jcl(text).steps[0]
+    assert {(u.table, u.access) for u in jcl_api.db2_step_tables(step)} == {
+        ("APP.A", "read"),
+        ("APP.B", "read"),
+    }
+
+
+def test_repro_through_an_earlier_target_keeps_the_first_source() -> None:
+    text = (
+        "//J JOB\n//S EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n//SYSIN DD *\n"
+        " REPRO INDATASET(A) OUTDATASET(T)\n"
+        " REPRO INDATASET(T) OUTDATASET(B)\n/*\n"
+    )
+    step = jcl_api.parse_jcl(text).steps[0]
+    _dd, targets, keys = jcl_api.idcams_repro_links(step)
+    # B is fed by T and, through T, by A
+    assert set(targets["B"]) == set(keys["A"]) | set(keys["T"])
+    assert set(targets["T"]) == set(keys["A"])
+
+
+def test_two_loads_from_different_inputs_stay_two_refs() -> None:
+    from lucille.scan.relations import _dedupe_refs, _StoreRef
+
+    one = _StoreRef("S.T", "db2", written_from=("IN1",))
+    two = _StoreRef("S.T", "db2", written_from=("IN2",))
+    assert _dedupe_refs([one, two, one]) == [one, two]
+
+
+def test_fill_commands_are_read_after_the_binarys_own_words(
+    monkeypatch: Any,
+) -> None:
+    from lucille.core import selfexec
+    from lucille.scan import results
+
+    monkeypatch.setattr(selfexec, "frozen", lambda: True)
+    command = [*selfexec.module_command("lucille"), "cobol", "analyze", "reach"]
+    assert results._label(command) == "cobol analyze reach"
+    assert results._is_expected_fill_exit(
+        [*selfexec.module_command("lucille"), "cobol", "analyze", "change-scope"],
+        1,
+        "",
+    )

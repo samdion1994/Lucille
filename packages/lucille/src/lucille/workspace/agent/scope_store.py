@@ -934,7 +934,11 @@ def read_scan(workspace: Any) -> core_db.DbConnection | None:
     try:
         return _open_db(target, write=False)
     except (OSError, sqlite3.Error, core_db.DatabaseError):
-        log.debug("scan database %s not read", target, exc_info=True)
+        log.debug(
+            "scan database %s not read",
+            core_db.redact_db_url(str(target)),
+            exc_info=True,
+        )
         return None
 
 

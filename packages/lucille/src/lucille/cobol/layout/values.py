@@ -7,6 +7,7 @@ import random
 import re
 import string
 import struct
+from collections.abc import Sequence
 from decimal import Context, Decimal, InvalidOperation, localcontext
 
 from .._storage import POINTER_USAGES, SINGLE_FLOAT_USAGES
@@ -326,9 +327,6 @@ def _render_date(fmt: str, year: int, month: int, day: int) -> str:
     return "".join(values[part] for part in _DATE_PART_RE.findall(fmt))
 
 
-#: One part of a split date or time (``TXN-MM`` under ``TXN-DATE``): the
-#: names that say the part on their own, and those that need a date or
-#: time group above them (``MIN`` alone is a minimum, ``SEC`` security).
 #: The values one part of a split date or time takes: lowest, highest and
 #: digits (a day stops at 28, valid in every month).
 _PART_RANGES: dict[str, tuple[int, int, int]] = {
@@ -339,6 +337,9 @@ _PART_RANGES: dict[str, tuple[int, int, int]] = {
     "minute": (0, 59, 2),
     "second": (0, 59, 2),
 }
+#: One part of a split date or time (``TXN-MM`` under ``TXN-DATE``): the
+#: names that say the part on their own, and those that need a date or
+#: time group above them (``MIN`` alone is a minimum, ``SEC`` security).
 _PLAIN_PARTS = {
     "YYYY": "year",
     "CCYY": "year",
@@ -369,6 +370,19 @@ _TIME_GROUP_PARTS = {
     "SS": "second",
     "SEC": "second",
 }
+
+
+def _part_context(tokens: set[str], groups: Sequence[str]) -> dict[str, str] | None:
+    """Which parts ``MM``, ``DD``, ``SS``... name here: a date's or a
+    time's, as the field's own name says (``DOB-MM``) or else the nearest
+    group above it that names a date or time (``EVENT-MM`` under
+    ``EVENT-DATE`` under ``EVENT-TIMESTAMP`` is a month); None for none."""
+    for names in (tokens, *(_name_tokens(g) for g in reversed(groups))):
+        if names & _TIME_TOKENS:
+            return _TIME_GROUP_PARTS
+        if names & _DATE_TOKENS:
+            return _DATE_GROUP_PARTS
+    return None
 
 
 def _mark_initial_value(cell: str | None) -> str | None:
@@ -886,16 +900,12 @@ class ValueFactory:
         """A valid value for one part of a split date or time (``TXN-MM``
         under ``TXN-DATE``, ``OPEN-YEAR``, ``TXN-SS`` under ``TXN-TIME``),
         as *width* digits; None for a field that is no such part."""
-        if tokens & _DATE_TOKENS or any(t in _ORDER_FORMATS for t in tokens):
+        if any(t in _ORDER_FORMATS for t in tokens):
             return None  # TXN-DATE-YYMMDD is the whole date
-        groups: set[str] = set()
-        for name in spec.path[:-1]:
-            groups |= _name_tokens(name)
         kinds = {_PLAIN_PARTS[t] for t in tokens if t in _PLAIN_PARTS}
-        if groups & _TIME_TOKENS:
-            kinds |= {_TIME_GROUP_PARTS[t] for t in tokens if t in _TIME_GROUP_PARTS}
-        elif groups & _DATE_TOKENS:
-            kinds |= {_DATE_GROUP_PARTS[t] for t in tokens if t in _DATE_GROUP_PARTS}
+        context = _part_context(tokens, spec.path[:-1])
+        if context is not None:
+            kinds |= {context[t] for t in tokens if t in context}
         if len(kinds) != 1 or width <= 0:
             return None
         rng = self._rng

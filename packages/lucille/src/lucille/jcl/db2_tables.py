@@ -77,6 +77,14 @@ def _inline(step: Any, ddname: str) -> str:
     return _concatenated_inline_data(step, ddname) or ""
 
 
+def _parm(step: Any) -> str:
+    """*step*'s PARM as one text (``PARM='DSN SYSTEM(...) RUN ...'``)."""
+    from .program_profiles._launched import parm_text
+
+    parameters = getattr(step, "parameters", None) or {}
+    return parm_text(parameters.get("PARM"))
+
+
 def _sql_program(step: Any) -> str:
     """The DB2 SQL program *step* runs, directly or by TSO RUN PROGRAM."""
     from .sql_detector import TSO_BATCH_PROGRAMS
@@ -86,7 +94,7 @@ def _sql_program(step: Any) -> str:
         return program
     if program not in TSO_BATCH_PROGRAMS:
         return ""
-    for text in (_inline(step, "SYSTSIN"), getattr(step, "parm", None) or ""):
+    for text in (_inline(step, "SYSTSIN"), _parm(step)):
         for match in _RUN_PROGRAM.finditer(str(text)):
             if match.group(1).upper() in SQL_PROGRAMS:
                 return match.group(1).upper()
@@ -107,19 +115,31 @@ def _sql_statements(text: str) -> list[str]:
     return [" ".join(s.split()) for s in " ".join(lines).split(";") if s.strip()]
 
 
+def _table_records(text: str) -> list[str]:
+    """DSNTIAUL's input without ``PARMS('SQL')``: one table (and an optional
+    WHERE) per record, no semicolons; the table is the record's first word."""
+    found = []
+    for line in text.splitlines():
+        line = line[:72].strip()
+        if line and not line.startswith(("*", "--")):
+            found.append(line.split()[0].rstrip(";"))
+    return found
+
+
 def _sql_uses(step: Any, program: str) -> list[Db2TableUse]:
-    statements = _sql_statements(_inline(step, "SYSIN"))
+    sysin = _inline(step, "SYSIN")
     if program == "DSNTIAUL":
-        control = _inline(step, "SYSTSIN") + " " + str(getattr(step, "parm", "") or "")
-        unload_sql = bool(_PARMS_SQL.search(control))
+        control = _inline(step, "SYSTSIN") + " " + _parm(step)
         uses: list[Db2TableUse] = []
-        selects = 0
-        for statement in statements:
-            if not unload_sql:
-                table, dd = statement.split()[0], f"SYSREC{selects:02d}"
+        if not _PARMS_SQL.search(control):
+            # the input mode decides the split: a record per table here
+            for n, table in enumerate(_table_records(sysin)):
+                dd = f"SYSREC{n:02d}"
                 uses.append(Db2TableUse(_table_name(table), "read", "DSNTIAUL", dd))
-                selects += 1
-            elif statement.upper().startswith(("SELECT", "WITH")):
+            return uses
+        selects = 0
+        for statement in _sql_statements(sysin):
+            if statement.upper().startswith(("SELECT", "WITH")):
                 dd = f"SYSREC{selects:02d}"
                 ctes = _ctes(statement)
                 for match in _SQL_READS.finditer(statement):
@@ -131,7 +151,7 @@ def _sql_uses(step: Any, program: str) -> list[Db2TableUse]:
             else:
                 uses.extend(_statement_uses(statement, program))
         return uses
-    return [u for s in statements for u in _statement_uses(s, program)]
+    return [u for s in _sql_statements(sysin) for u in _statement_uses(s, program)]
 
 
 #: A common table expression's name: ``WITH DMY AS (``, ``, T2 AS (``.
