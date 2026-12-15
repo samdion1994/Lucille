@@ -23,7 +23,6 @@ import sys
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import TextIO
 
 from lucille.scan.model import ScannedFile
@@ -152,13 +151,14 @@ def level_for(verbose: int, debug: bool) -> int | None:
 def configure(
     level: int,
     prog: str = "lu scan",
-    log_file: Path | None = None,
+    log_file: TextIO | None = None,
     clear: Callable[[], None] = lambda: None,
     stream: TextIO | None = None,
 ) -> Callable[[], None]:
     """Send the ``lucille.scan`` loggers' records at *level* and above (at
     DEBUG, every ``lucille`` logger's; else the others' warnings) to stderr
-    (*stream*), or to *log_file* when given (warnings still to stderr),
+    (*stream*), or to the open *log_file* when given (warnings still to
+    stderr; it is closed with the handler),
     each line stamped with the seconds since now. *clear* is called before a line goes to stderr (the
     progress line's). Returns the function that takes the handler away
     again."""
@@ -168,7 +168,7 @@ def configure(
     if log_file is not None:
         # the detail goes to the file; warnings still reach stderr
         err.setLevel(logging.WARNING)
-        handlers.append(logging.FileHandler(log_file, mode="w", encoding="utf-8"))
+        handlers.append(logging.StreamHandler(log_file))
     else:
         err.setLevel(level)
     for handler in handlers:
@@ -189,6 +189,8 @@ def configure(
         for handler in handlers:
             root.removeHandler(handler)
             handler.close()
+        if log_file is not None:
+            log_file.close()
         root.setLevel(before[0])
         logger.setLevel(before[1])
 

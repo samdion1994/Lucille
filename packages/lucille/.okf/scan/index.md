@@ -44,6 +44,10 @@ typed or linked to (the next scan sweeps its temporary files), and replaces an e
 `.log` file with one link: opening the log empties it before the scan
 starts, so no source member, `lucille.toml` or database is ever emptied.
 A control character in a logged name is written escaped (one record, one line).
+The log is then opened by `cli._open_log` and checked on the file opened
+(no final symbolic link, `O_NOFOLLOW`; a regular file with one link; not the
+database by device and inode) before it is emptied, so a path changed after
+the check is still refused; a new log is created owner-only (0600).
 
 While it runs, the command shows how far it has got on stderr
 (`lu scan:  45% extracting (340/745 files)`), so a long scan does not

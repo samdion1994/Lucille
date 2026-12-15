@@ -8,10 +8,12 @@ import argparse
 import logging
 import os
 import sqlite3
+import stat
 import sys
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
 
 from lucille.core import workdir
 from lucille.core.db import (
@@ -257,12 +259,11 @@ def _log_file_problem(log_file: Path, db: str) -> str | None:
     overwritten only when it is a log: a single link to a file whose own
     name ends in ``.log``, so no source member, ``lucille.toml`` or
     database reached through a link or another name is ever emptied."""
+    if any(_same_file(log_file, other) for other in _db_files(db)):
+        return "it is the scan database"
     if not is_postgres_url(db):
         # the database as named and as the scan opens it (through a link)
         for base in {Path(db), Path(db).resolve()}:
-            for side in ("", "-journal", "-wal", "-shm", ".lock"):
-                if _same_file(log_file, base.with_name(base.name + side)):
-                    return "it is the scan database"
             # a scan's temporary files (``<db>.<random>.tmp`` and its
             # journals), which the next scan removes as left by a killed one
             # (``lock.py``): any ``<db>.`` name, as typed or where it leads
@@ -285,8 +286,47 @@ def _log_file_problem(log_file: Path, db: str) -> str | None:
     return None
 
 
+def _db_files(db: str) -> list[Path]:
+    """The SQLite database *db* and its side files, as named and as the scan
+    opens them (through a link); none for PostgreSQL."""
+    if is_postgres_url(db):
+        return []
+    return [
+        base.with_name(base.name + side)
+        for base in {Path(db), Path(db).resolve()}
+        for side in ("", "-journal", "-wal", "-shm", ".lock")
+    ]
+
+
+def _open_log(log_file: Path, db: str) -> TextIO:
+    """Open *log_file* for the log, checked on the file actually opened: not
+    through a symbolic link (``O_NOFOLLOW``), a regular file with one link,
+    not the database or a side file of it, and only then emptied. A path
+    changed between :func:`_log_file_problem` and this open is caught here.
+    A new file is made readable by its owner only. Raises ``OSError``."""
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(log_file, flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+            raise OSError("not a single-link regular file")
+        for other in _db_files(db):
+            try:
+                o = other.stat()
+            except OSError:
+                continue
+            if (o.st_dev, o.st_ino) == (st.st_dev, st.st_ino):
+                raise OSError("it is the scan database")
+        os.ftruncate(fd, 0)
+        return os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def _start_logging(
-    args: argparse.Namespace, prog: str, line: ProgressLine | None
+    args: argparse.Namespace, prog: str, line: ProgressLine | None, db: str
 ) -> Callable[[], None]:
     """Set up the ``-v``/``--debug`` log (``lucille.scan.timing``); returns
     what takes it away. Nothing is set up without those flags."""
@@ -295,10 +335,11 @@ def _start_logging(
         level = logging.INFO
     if level is None:
         return lambda: None
+    stream = _open_log(args.log_file, db) if args.log_file is not None else None
     return timing.configure(
         level,
         prog=prog,
-        log_file=args.log_file,
+        log_file=stream,
         clear=line.clear if line is not None else lambda: None,
     )
 
@@ -328,7 +369,7 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
             )
             return 2
     try:
-        unlog = _start_logging(args, prog, line)
+        unlog = _start_logging(args, prog, line, db_arg)
     except OSError as exc:
         print(f"{prog}: error: cannot write {args.log_file}: {exc}", file=sys.stderr)
         return 2

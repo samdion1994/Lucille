@@ -334,3 +334,34 @@ def test_a_dangling_link_into_the_scan_names_is_refused(
         pytest.skip("no symbolic links here")
     assert _scan(repo, tmp_path, "--log-file", str(link)) == 2
     assert "kept for the scan's own files" in capsys.readouterr().err
+
+
+def test_the_open_checks_the_file_it_opened(tmp_path: Path) -> None:
+    """What the path names at the open, not at the check, decides: a link
+    to the database put there after the check is refused, the database is
+    left whole, and a new log is private to its owner."""
+    from lucille.scan import cli
+
+    db = tmp_path / "s.db"
+    db.write_bytes(b"SQLite format 3\x00rest")
+    swapped = tmp_path / "scan.log"
+    try:
+        os.link(db, swapped)
+    except OSError:
+        pytest.skip("no hard links here")
+    with pytest.raises(OSError):
+        cli._open_log(swapped, str(db))
+    assert db.read_bytes() == b"SQLite format 3\x00rest"
+    swapped.unlink()
+    try:
+        swapped.symlink_to(db)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    with pytest.raises(OSError):
+        cli._open_log(swapped, str(db))
+    assert db.read_bytes() == b"SQLite format 3\x00rest"
+    swapped.unlink()
+    with cli._open_log(swapped, str(db)) as log:
+        log.write("x")
+    if os.name == "posix":
+        assert swapped.stat().st_mode & 0o077 == 0
