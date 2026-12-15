@@ -166,3 +166,91 @@ process.stdout.write(JSON.stringify(shots));
     assert out[1] == [True, True, True]
     assert int(out[2]) <= 100
     assert out[3] == [False, True]
+
+
+def test_one_step_name_in_two_job_files_is_two_boxes() -> None:
+    """CodeRabbit on PR 196: the job files tell two steps of one name apart."""
+    one = {**_edge(0, 1, "PGM", "JOB", "S1"), "jf": "f:a/JOB.jcl"}
+    two = {**_edge(0, 2, "PGM", "JOB", "S1"), "jf": "f:b/JOB.jcl"}
+    graph = {
+        "lineage": {
+            "stores": [_store("IN"), _store("OUT.B"), _store("OUT.C")],
+            "edges": [one, two],
+        }
+    }
+    out = _run(
+        graph,
+        "IN",
+        "process.stdout.write(JSON.stringify("
+        '(body().match(/class="zl-lin-proc"/g) || []).length));',
+    )
+    assert out == 2
+
+
+def test_a_store_cut_from_a_full_column_is_drawn_in_another() -> None:
+    """CodeRabbit on PR 196: 31 stores feed A; the 31st (S30) is left out of
+    the full upstream column but A also writes it, so it is drawn downstream
+    and counted nowhere as left out."""
+    stores = [_store("A")] + [_store(f"S{i:02d}") for i in range(31)]
+    edges = [_edge(i, 0, f"P{i}", "J", "S") for i in range(1, 32)]
+    edges.append(_edge(0, 31, "PW", "JW", "S"))
+    graph = {"lineage": {"stores": stores, "edges": edges}}
+    out = _run(
+        graph,
+        "A",
+        "process.stdout.write(JSON.stringify([body().includes('data-node-idx=\"31\"'),"
+        " body().includes('more store')]));",
+    )
+    assert out == [True, False]
+
+
+def test_opening_a_program_from_full_screen_leaves_full_screen() -> None:
+    """CodeRabbit on PR 196: the map would open under the layer."""
+    edge = {**_edge(0, 1, "P1", "J1", "S1"), "pf": "f:P1.cbl"}
+    graph = {"lineage": {"stores": [_store("A"), _store("B")], "edges": [edge]}}
+    out = _run(
+        graph,
+        "A",
+        """
+const opened = [];
+api.openInMap = (ref) => opened.push([ref, !!document.getElementById('zl-lin-overlay')]);
+main.querySelector('#zl-lin-full').handlers.click();
+// the redrawn view hands out its links through querySelectorAll
+const link = makeEl('link'); link.dataset.openRef = 'f:P1.cbl';
+const overlay = document.getElementById('zl-lin-overlay');
+overlay.querySelectorAll = (sel) => (sel === '[data-open-ref]' ? [link] : []);
+main.querySelector('#zl-lin-zfit').handlers.click();
+link.handlers.click();
+process.stdout.write(JSON.stringify(opened));
+""",
+    )
+    assert out == [["f:P1.cbl", False]]
+
+
+def test_the_inline_diagram_keeps_its_scroll_when_drawn_again() -> None:
+    """CodeRabbit on PR 196: a click or zoom redraw kept the scroll only in
+    full screen."""
+    graph = {
+        "lineage": {
+            "stores": [_store("A"), _store("B")],
+            "edges": [_edge(0, 1, "P1", "J1", "S1")],
+        }
+    }
+    out = _run(
+        graph,
+        "A",
+        """
+// the view hands its scroll box out under the body and under main alike
+const scroll = main.querySelector('#zl-lin-body').querySelector('.zl-lin-scroll');
+els.set('.zl-lin-scroll', scroll);
+scroll.scrollLeft = 640; scroll.scrollTop = 120;
+// drawing the page again puts a new scroll box in place of the old one
+let html = '';
+Object.defineProperty(main, 'innerHTML', { get: () => html,
+  set(v) { html = v; els.set('.zl-lin-scroll', makeEl('.zl-lin-scroll')); } });
+main.querySelector('#zl-lin-zin').handlers.click();
+const now = els.get('.zl-lin-scroll');
+process.stdout.write(JSON.stringify([now !== scroll, now.scrollLeft, now.scrollTop]));
+""",
+    )
+    assert out == [True, 640, 120]

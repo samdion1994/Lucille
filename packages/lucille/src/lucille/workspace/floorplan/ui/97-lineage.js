@@ -299,8 +299,9 @@
     ddl_view: 'VIEW',
     idcams_aix: 'AIX',
   };
+  // the files too: two job files may hold a job and step of one name
   function stepKey(e) {
-    return [e.p || '', e.j || '', e.st || '', e.v || ''].join('|');
+    return [e.p || '', e.pf || '', e.j || '', e.jf || '', e.st || '', e.v || ''].join('|');
   }
   function stepTitle(e) {
     return e.p || VIA_LABELS[e.v] || e.v || '?';
@@ -319,16 +320,27 @@
     const place = (col, idx) => {
       // a store both up- and downstream (a cycle) is drawn once, where it
       // is first met, so no column is left empty
+      // (a store left out of a full column may still be drawn in another)
       if (placed.has(idx)) return;
-      placed.add(idx);
       if (!cols.has(col)) cols.set(col, []);
       // a long column is cut: the tables below page through every store
-      if (cols.get(col).length >= MAX_PER_COLUMN) more.set(col, (more.get(col) || 0) + 1);
-      else cols.get(col).push(idx);
+      if (cols.get(col).length >= MAX_PER_COLUMN) left.push([col, idx]);
+      else {
+        cols.get(col).push(idx);
+        placed.add(idx);
+      }
     };
+    const left = [];
     for (const n of up.nodes) place(-n.depth, n.idx);
     place(0, centerIdx);
     for (const n of down.nodes) place(n.depth, n.idx);
+    // a store drawn nowhere counts once, in the first column it was left out of
+    const counted = new Set();
+    for (const [col, idx] of left) {
+      if (placed.has(idx) || counted.has(idx)) continue;
+      counted.add(idx);
+      more.set(col, (more.get(col) || 0) + 1);
+    }
 
     const colKeys = [...cols.keys()].sort((a, b) => a - b);
     const NODE_W = 236;
@@ -688,6 +700,9 @@
 
     const datalistOpts = pickerOptions(state.selected === null ? state.query : '');
 
+    // the diagram's scroll, read before the page is drawn again
+    const scrolled = main.querySelector('.zl-lin-scroll');
+    if (scrolled && !state.full) state.savedScroll = { key: state.scrollKey, at: [scrolled.scrollLeft, scrolled.scrollTop] };
     main.innerHTML = `
       <div class="zl-page">
         <header class="zl-page-hdr">
@@ -940,8 +955,17 @@
       </div>`;
 
     // keep where the diagram was scrolled when the same walk is drawn again
-    const oldScroll = (document.getElementById('zl-lin-overlay') || body).querySelector('.zl-lin-scroll');
-    const keep = oldScroll && state.scrollKey === viewKey ? [oldScroll.scrollLeft, oldScroll.scrollTop] : null;
+    // full screen: the layer outlives the redraw; else what renderLineage
+    // read before it drew the page again
+    const layer = document.getElementById('zl-lin-overlay');
+    const oldScroll = layer && state.full ? layer.querySelector('.zl-lin-scroll') : null;
+    const saved = state.savedScroll;
+    state.savedScroll = null;
+    let keep = null;
+    if (state.scrollKey === viewKey) {
+      if (oldScroll) keep = [oldScroll.scrollLeft, oldScroll.scrollTop];
+      else if (saved && saved.key === viewKey) keep = saved.at;
+    }
     state.scrollKey = viewKey;
 
     body.innerHTML = `
@@ -1033,10 +1057,18 @@
         redraw();
       });
     });
+    // the map opens under the full-screen layer: leave it first
+    const openInMap = (ref) => {
+      if (state.full) {
+        state.full = false;
+        document.getElementById('zl-lin-overlay')?.remove();
+      }
+      api.openInMap(ref);
+    };
     $$('[data-open-ref]').forEach((el) => {
-      el.addEventListener('click', () => api.openInMap(el.dataset.openRef));
+      el.addEventListener('click', () => openInMap(el.dataset.openRef));
     });
-    $('#zl-lin-open-map')?.addEventListener('click', () => api.openInMap(center.ref));
+    $('#zl-lin-open-map')?.addEventListener('click', () => openInMap(center.ref));
     // Bind zoom controls
     $('#zl-lin-zout')?.addEventListener('click', () => { state.zoom = Math.max(MIN_ZOOM, +(state.zoom - 0.15).toFixed(2)); redraw(); });
     $('#zl-lin-zin')?.addEventListener('click', () => { state.zoom = Math.min(MAX_ZOOM, +(state.zoom + 0.15).toFixed(2)); redraw(); });
