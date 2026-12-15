@@ -2009,3 +2009,21 @@ def test_a_vanished_graph_is_a_query_error(server: serve.MapServer) -> None:
 
 def test_stop_waits_long_enough_for_a_publishing_server() -> None:
     assert serve._STOP_TIMEOUT > refresh.CLOSE_WAIT
+
+
+def test_a_graph_an_engine_switch_loaded_first_still_reloads_the_tabs(
+    server: serve.MapServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CodeRabbit on PR 192: a switch published the rebuilt graph before the
+    # refresh callback ran, which then compared the new graph with itself
+    sent: list[str] = []
+    monkeypatch.setattr(server, "broadcast", lambda event, _data: sent.append(event))
+    graph_file = server.out / "graph.json"
+    graph = json.loads(graph_file.read_text())
+    graph.setdefault("meta", {})["note"] = "rebuilt"
+    graph_file.write_text(json.dumps(graph))
+    server.load()  # what set_engine's publish does
+    server._on_refreshed()
+    assert sent == ["reload"]
+    server._on_refreshed()  # nothing new since: the tabs stay
+    assert sent == ["reload"]

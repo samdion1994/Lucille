@@ -480,35 +480,63 @@ def _top_level_from(sql: str, start: int) -> int:
     return len(sql)
 
 
-_COMPARES_ITEMS = re.compile(
-    r"\b(?:ORDER|GROUP)\s+BY\b|\bUNION\b|\bDISTINCT\b|\bEXCEPT\b|\bINTERSECT\b",
-    re.I,
+#: A compound query: its ORDER BY names result columns, which as text
+#: would sort 10.00 before 2.00.
+_COMPOUND = re.compile(r"\b(?:UNION|EXCEPT|INTERSECT)\b", re.I)
+_ORDER_BY = re.compile(r"\bORDER\s+BY\b", re.I)
+#: The end of an ORDER BY clause.
+_ORDER_END = re.compile(
+    r"\b(?:FETCH|FOR|OPTIMIZE|QUERYNO|WITH|LIMIT|OFFSET|SKIP)\b", re.I
 )
+_QUOTED = re.compile(r"'(?:[^']|'')*'")
 
 
 def text_decimal_items(sql: str) -> str:
     """*sql* (a translated SELECT) with each select-list item that is a
     whole ``DECIMAL(x, p, s)`` call computed by :func:`decimal_text`: its
-    value goes straight to a host variable, which shows the scale."""
+    value goes straight to a host variable, which shows the scale. Equal
+    values give equal text, so DISTINCT, GROUP BY and UNION compare them
+    as before; an ``ORDER BY n`` naming one sorts by the number."""
     head = _SELECT_HEAD.match(sql)
-    if head is None or _COMPARES_ITEMS.search(sql):
-        # ORDER BY / GROUP BY / DISTINCT / UNION compare the items: as text
-        # 10.00 would sort before 2.00, so they stay numbers
+    # literals blanked at the same length: 'DISTINCT' in one is no clause
+    masked = _QUOTED.sub(lambda m: "'" + "_" * (len(m.group(0)) - 2) + "'", sql)
+    order = _ORDER_BY.search(masked)
+    if head is None or (order is not None and _COMPOUND.search(masked)):
+        # a compound query's ORDER BY sorts the result columns: they stay
+        # numbers
         return sql
     end = _top_level_from(sql, head.end())
     items = sql[head.end() : end]
-    out, last = [], 0
-    for begin, stop in _split_top(items):
+    out, last, numeric = [], 0, {}
+    for position, (begin, stop) in enumerate(_split_top(items), start=1):
         found = _DECIMAL_ITEM.match(items[begin:stop])
         if found is None or len(_split_top(found.group(2).strip()[1:-1])) != 3:
             continue
+        numeric[position] = items[begin:stop].strip()
         out.append(items[last:begin])
         out.append(f"{found.group(1)}__LU_DECIMAL_TEXT{found.group(2)}{found.group(3)}")
         last = stop
     if not out:
         return sql
     out.append(items[last:])
-    return sql[: head.end()] + "".join(out) + sql[end:]
+    tail = sql[end:]
+    if order is not None and order.start() >= end:
+        tail = _numeric_order(tail, order.start() - end, numeric)
+    return sql[: head.end()] + "".join(out) + tail
+
+
+def _numeric_order(tail: str, at: int, numeric: dict[int, str]) -> str:
+    """*tail* with each ``ORDER BY`` position (from *at*) that names a
+    text-computed DECIMAL item replaced by that item's numeric call."""
+    stop = _ORDER_END.search(tail, at)
+    clause_end = stop.start() if stop else len(tail)
+
+    def swap(m: re.Match[str]) -> str:
+        expr = numeric.get(int(m.group(2)))
+        return f"{m.group(1)}{expr}" if expr else m.group(0)
+
+    clause = re.sub(r"((?:\bBY|,)\s*)(\d+)\b", swap, tail[at:clause_end], flags=re.I)
+    return tail[:at] + clause + tail[clause_end:]
 
 
 def decimal(value: Any, precision: Any = 15, scale: Any = 0) -> int | float | None:

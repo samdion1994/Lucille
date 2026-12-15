@@ -474,3 +474,5 @@ aligns and pads what RECEIVE MAP returns with it.
 2026-12-14 (bug hunt 1214): `looks_like_ims_system_definition` needs an `APPLCTN` with `PSB=`/`GPSB=` on its line or two continuations and no `&` label, and skips macro definitions (`MACRO` ... `MEND`), so a copybook comment or an SDFSMAC copy is not `imsgen`. `_fast_path` takes `FPATH=YES` or a size. Tests: `tests/defs/test_bug_hunt_1214_defs.py`.
 
 CodeRabbit on PR 192 (2026-12-15): `looks_like_ims_system_definition` reads whole statements (`read_statements`, continuations joined), so a `PSB=` on a later continuation line counts; it needs an APPLCTN statement whose PSB/GPSB is a real name (not `&PSB`) and no MACRO header.
+
+2026-12-15 (PR 192 review, round 3): tests/defs/test_bug_hunt_1214_defs.py also puts `PSB=` on a third continuation line.

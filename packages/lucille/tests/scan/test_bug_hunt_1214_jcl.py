@@ -289,6 +289,53 @@ def test_iopcb_evidence_is_the_called_aibs_own_unwritten_name() -> None:
     assert _aib_io_pcb_read(moved, gu("AIB-B")) == ""
 
 
+def test_iopcb_evidence_is_dropped_by_any_write_that_may_reach_it() -> None:
+    # CodeRabbit on PR 192: a STRING INTO, a write of the whole AIB (or a
+    # group above it) and a qualifier chain through CONTROL all overwrite it
+    from types import SimpleNamespace
+
+    from lucille.cobol import api as cobol_api
+    from lucille.scan.traits import _aib_io_pcb_read
+
+    def read_by(statement: str) -> str:
+        ast = cobol_api.parse_cobol(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. AIBP.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01  WS-ALL.\n"
+            "           05  AIB-B.\n"
+            "               10 CONTROL.\n"
+            "                  15 AIBRSNM1  PIC X(8) VALUE 'IOPCB   '.\n"
+            "       01  AIB-DB.\n"
+            "           05 AIBRSNM1  PIC X(8) VALUE 'CUSTPCB '.\n"
+            "       01  OTHER.\n"
+            "           05 AIBRSNM1  PIC X(8).\n"
+            "       PROCEDURE DIVISION.\n"
+            f"{statement}"
+            "           GOBACK.\n"
+        ).ast
+        gu = SimpleNamespace(
+            interface="AIBTDLI", function_code="GU", pcb_name="AIB-B", ssa_names=[]
+        )
+        return _aib_io_pcb_read(ast, [gu])
+
+    assert read_by("") == "AIB-B"
+    # a MOVE target keeps no qualifier: any AIBRSNM1 written may be this one
+    assert read_by("           MOVE 'X' TO AIBRSNM1 OF OTHER.\n") == ""
+    assert read_by("           MOVE 'X' TO OTHER.\n") == "AIB-B"
+    for overwrite in (
+        "           STRING 'X' DELIMITED BY SIZE\n"
+        "               INTO AIBRSNM1 OF AIB-B.\n",
+        "           MOVE AIB-DB TO AIB-B.\n",
+        "           MOVE SPACES TO WS-ALL.\n",
+        "           MOVE 'X' TO AIBRSNM1 OF CONTROL.\n",
+        "           UNSTRING 'X' DELIMITED BY SIZE\n"
+        "               INTO AIBRSNM1 OF CONTROL.\n",
+    ):
+        assert read_by(overwrite) == "", overwrite
+
+
 def _tep2_uses(sql: str) -> set[tuple[str, str]]:
     text = (
         "//J JOB\n//S EXEC PGM=IKJEFT01\n//SYSTSIN DD *\n"
@@ -356,3 +403,18 @@ def test_one_table_read_by_two_names_keeps_both_pair_keys() -> None:
     assert _dedupe_refs([one, two]) == [
         _StoreRef("APP.T", "db2", pair_keys=("#TABLE:APP.T", "#TABLE:T"))
     ]
+
+
+def test_db2_step_tables_read_past_delimited_names() -> None:
+    # CodeRabbit on PR 192: "A/*" opened a comment, "EXTRACT(" a function
+    text = (
+        "//J JOB\n//S EXEC PGM=IKJEFT01\n//SYSTSIN DD *\n"
+        " DSN SYSTEM(DB2P)\n RUN PROGRAM(DSNTEP2) PLAN(DSNTEP2)\n/*\n"
+        "//SYSIN DD *\n"
+        ' SELECT * FROM APP."A/*";\n SELECT * FROM APP.B;\n'
+        ' SELECT "EXTRACT(" FROM APP.C;\n'
+        " SELECT EXTRACT(YEAR FROM D) FROM APP.E;\n/*\n"
+    )
+    step = jcl_api.parse_jcl(text).steps[0]
+    tables = {u.table for u in jcl_api.db2_step_tables(step)}
+    assert {"APP.B", "APP.C", "APP.E"} <= tables and "D" not in tables

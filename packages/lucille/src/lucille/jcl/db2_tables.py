@@ -145,6 +145,11 @@ def _without_comments(text: str) -> str:
                 end += 1
             out.append("''")
             i = end + 1
+        elif text[i] == '"':
+            # a delimited name ("A/*", ""-escaped) is kept as written
+            end = _quote_end(text, i)
+            out.append(text[i : end + 1])
+            i = end + 1
         elif text.startswith("/*", i):
             end = text.find("*/", i + 2)
             out.append(" ")
@@ -158,9 +163,38 @@ def _without_comments(text: str) -> str:
     return "".join(out)
 
 
+def _quote_end(text: str, start: int) -> int:
+    """The index of the ``"`` closing the delimited name opened at *start*
+    (``""`` inside it is one quote); the last index when it is not closed."""
+    end = start + 1
+    while end < len(text):
+        if text[end] == '"':
+            if text[end + 1 : end + 2] != '"':
+                return end
+            end += 1
+        end += 1
+    return len(text) - 1
+
+
+def _blank_names(text: str) -> str:
+    """*text* with each delimited name's inside blanked, at the same length."""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == '"':
+            end = _quote_end(text, i)
+            out.append(text[i] if end == i else '"' + " " * (end - i - 1) + text[end])
+            i = end + 1
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
 def _in_function(statement: str, at: int) -> bool:
     """Whether position *at* is inside a parenthesis that opens a function
-    taking ``FROM`` without a table (``EXTRACT(YEAR FROM D)``)."""
+    taking ``FROM`` without a table (``EXTRACT(YEAR FROM D)``); a
+    parenthesis inside a delimited name (``"EXTRACT("``) opens nothing."""
+    statement = _blank_names(statement)
     depth = 0
     for i in range(at - 1, -1, -1):
         if statement[i] == ")":

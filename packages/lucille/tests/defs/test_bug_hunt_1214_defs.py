@@ -30,4 +30,12 @@ def test_psb_on_a_later_continuation_line_is_a_sysgen() -> None:
         "               PSB=PAYPSB\n"
     )
     assert looks_like_ims_system_definition(text)
+    # PSB= on the third continuation (CodeRabbit on PR 192)
+    third = (
+        "         APPLCTN PGMTYPE=BATCH,                                       X\n"
+        "               SCHDTYP=PARALLEL,                                      X\n"
+        "               FPATH=NO,                                              X\n"
+        "               PSB=PAYPSB\n"
+    )
+    assert looks_like_ims_system_definition(third)
     assert not looks_like_ims_system_definition("         APPLCTN PSB=&PSB\n")

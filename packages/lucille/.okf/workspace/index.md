@@ -595,3 +595,5 @@ CodeRabbit on PR 192 (2026-12-15): `lu ask` finds every table of a FROM list or 
 CodeRabbit on PR 192, second batch (2026-12-15): `tests/workspace/test_bug_hunt_1214_workspace.py` checks the DL/I candidate buckets of `dataset_users` and `check_claims`.
 
 CodeRabbit on PR 192, review body (2026-12-15): `lu ask` matches IMS segment names of any length (`AB`), docs draw a composite DL/I code with both directions (`GU/REPL` is `uses`), and the floorplan groups stores by card in one pass (`96-crud-impact.js`).
+
+2026-12-15 (PR 192 review, round 3): `lu ask` walks a FROM list past unqualified tables (`LOCAL_TABLE L, SHOP.ORDERS O`) and keeps the qualified ones. floorplan serve keeps `notified_sha`, the content the tabs were last told about, apart from `content_sha`, so a graph an engine switch loaded before the refresh callback still reloads the tabs.

@@ -453,3 +453,5 @@ CodeRabbit on PR 192 (2026-12-15): `convert` writes CSV/JSON numbers in fixed po
 CodeRabbit on PR 192, follow-up (2026-12-15): a one-digit part is masked by a keyed rotation of 0-9 (one to one), and a narrow field masked with a category its own name does not name (a REDEFINES view of an SSN or card's bytes) counts as a part, so its digits are permuted instead of zeroed.
 
 2026-12-15: `classify_view_fields` also reports in `ViewCategories.parts` the fields that hold one part of a number another REDEFINES view splits; the mask functions mask them one to one (`mask_value(..., split_part=True)`).
+
+2026-12-15 (PR 192 review, round 3): a split part another view reads as a number (`digits_only`) is masked by the one-to-one permutation when its value is all digits, the digit hash only otherwise (`how == "digits+part"` in `mask_record_dicts`).

@@ -736,7 +736,10 @@ def mask_record_dicts(
         if spec.column.upper() in skip or spec.name.upper() in skip:
             continue
         how = "packed" if idx in packed else "digits" if idx in digits_only else ""
-        how = how or ("part" if idx in _parts_of(effective) else "")
+        if idx in _parts_of(effective) and how != "packed":
+            # a split part keeps distinct values distinct (its digits
+            # permuted); "digits+part" falls back to digits for a non-digit
+            how = "digits+part" if how else "part"
         by_col[spec.column] = (spec, cat, how)
     if not by_col:
         return [dict(rec) for rec in records], {}
@@ -750,7 +753,9 @@ def mask_record_dicts(
                 value = str(copied[key])
                 if how == "packed":
                     copied[key] = _packed_mask(spec, value)
-                elif how == "digits":
+                elif how == "digits+part" and _all_digits(value.strip()):
+                    copied[key] = mask_value(spec, value, cat, split_part=True)
+                elif how.startswith("digits"):
                     copied[key] = _digit_mask(spec, value)
                 else:
                     copied[key] = mask_value(spec, value, cat, split_part=how == "part")

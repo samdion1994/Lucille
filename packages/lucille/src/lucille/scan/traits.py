@@ -169,46 +169,92 @@ def _aib_io_pcb_read(ast: Any, calls: Sequence[Any]) -> str:
     }
     if not aibs:
         return ""
-    written = _written_resource_names(ast)
+    targets = _written_targets(ast)
     for aib in sorted(aibs):
         # the AIB the read goes through must name the I/O PCB itself, by an
         # initial value no statement overwrites
-        if aib in written or "" in written:
+        item = _data_item(ast, aib)
+        if item is None or _overwrites_resource(targets, aib, item):
             continue
-        if _aib_resource(ast, aib) == "IOPCB":
+        if _aib_resource(item) == "IOPCB":
             return aib
     return ""
 
 
-#: ``AIBRSNM1``, ``AIBRSNM1 OF AIB-X``: the target of a statement that
-#: writes an AIB's resource name.
-_RESOURCE_TARGET = re.compile(r"^AIBRSNM1(?:\s+(?:OF|IN)\s+([A-Z0-9-]+))?\b", re.I)
+#: A name in a written target: the receiver, then each ``OF`` / ``IN``
+#: qualifier (subscripts and reference modification left out).
+_TARGET_NAME = re.compile(r"[A-Z0-9][A-Z0-9-]*", re.I)
 
 
-def _written_resource_names(ast: Any) -> set[str]:
-    """The AIBs whose ``AIBRSNM1`` a statement writes (``""``: one written
-    unqualified, which may be any AIB's)."""
-    written: set[str] = set()
+def _written_targets(ast: Any) -> list[list[str]]:
+    """Every receiver a statement writes, as its name chain (``AIBRSNM1
+    OF CONTROL OF AIB-X`` -> ``["AIBRSNM1", "CONTROL", "AIB-X"]``): a
+    statement's ``targets``, a STRING's ``into_target`` and an UNSTRING's
+    ``into_targets``."""
+    chains: list[list[str]] = []
     for statement in ast.find_all_by_type("Statement"):
-        for target in getattr(statement, "targets", None) or ():
-            match = _RESOURCE_TARGET.match(str(target).strip())
-            if match:
-                written.add((match.group(1) or "").upper())
-    return written
+        found = [str(t) for t in getattr(statement, "targets", None) or ()]
+        if getattr(statement, "into_target", None):
+            found.append(str(statement.into_target))
+        for into in getattr(statement, "into_targets", None) or ():
+            found.append(str(into.get("target") if isinstance(into, dict) else into))
+        for text in found:
+            plain = re.sub(r"\([^)]*\)", " ", text.upper())
+            names = [n for n in _TARGET_NAME.findall(plain) if n not in ("OF", "IN")]
+            if names:
+                chains.append(names)
+    return chains
 
 
-def _aib_resource(ast: Any, aib: str) -> str:
-    """The initial ``AIBRSNM1`` of the AIB group *aib*, upper-cased."""
+def _overwrites_resource(targets: list[list[str]], aib: str, item: Any) -> bool:
+    """Whether a written receiver may be *aib*'s ``AIBRSNM1``: that field
+    under qualifiers all inside or above the AIB (ownership not resolved is
+    taken as overwritten), or the AIB or a group holding it, written whole."""
+    inside = _names_below(item)
+    for chain in targets:
+        head, qualifiers = chain[0], chain[1:]
+        if head == "AIBRSNM1" and all(q == aib or q in inside for q in qualifiers):
+            return True
+        if head == aib and not qualifiers:
+            return True
+    return any(chain[0] in _groups_above(item) for chain in targets)
+
+
+def _names_below(item: Any) -> set[str]:
+    names: set[str] = set()
+    todo = list(getattr(item, "children", None) or ())
+    while todo:
+        child = todo.pop()
+        names.add(str(getattr(child, "name", "")).upper())
+        todo.extend(getattr(child, "children", None) or ())
+    return names
+
+
+def _groups_above(item: Any) -> set[str]:
+    names: set[str] = set()
+    parent = getattr(item, "parent", None)
+    while parent is not None and getattr(parent, "name", None):
+        names.add(str(parent.name).upper())
+        parent = getattr(parent, "parent", None)
+    return names
+
+
+def _data_item(ast: Any, name: str) -> Any:
     for item in ast.find_all_by_type("DataItem"):
-        if str(getattr(item, "name", "")).upper() != aib:
-            continue
-        todo = list(getattr(item, "children", None) or ())
-        while todo:
-            child = todo.pop()
-            if str(getattr(child, "name", "")).upper() == "AIBRSNM1":
-                value = str(getattr(child, "value_clause", "") or "")
-                return value.strip().strip("'\"").strip().upper()
-            todo.extend(getattr(child, "children", None) or ())
+        if str(getattr(item, "name", "")).upper() == name:
+            return item
+    return None
+
+
+def _aib_resource(item: Any) -> str:
+    """The initial ``AIBRSNM1`` of the AIB group *item*, upper-cased."""
+    todo = list(getattr(item, "children", None) or ())
+    while todo:
+        child = todo.pop()
+        if str(getattr(child, "name", "")).upper() == "AIBRSNM1":
+            value = str(getattr(child, "value_clause", "") or "")
+            return value.strip().strip("'\"").strip().upper()
+        todo.extend(getattr(child, "children", None) or ())
     return ""
 
 

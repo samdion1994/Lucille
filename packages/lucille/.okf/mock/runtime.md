@@ -1459,3 +1459,5 @@ CodeRabbit on PR 192 (2026-12-15): real SQL rewrites USA/EUR/JIS literals compar
 CodeRabbit on PR 192, follow-up (2026-12-15): `mark_integer_arithmetic` leaves a statement with a derived table or a CTE (`FROM (SELECT BIG CNT ...) Q`, `WITH`) unmarked: which physical column a name stands for is not proven there, so its arithmetic stays exact instead of 32-bit.
 
 2026-12-15 (PR 192 review): `_iso_literals` takes a second literal for a column only after `BETWEEN` (`D = '...' AND '...' = C` leaves C's literal to C), and leaves alone a literal compared with a name the statement defines itself (`C AS D`, `C D` in a derived table; `_defined_names`, using `db2_exact.derives_columns`).
+
+2026-12-15 (PR 192 review, round 3): `text_decimal_items` searches for clauses with literals blanked, formats DECIMAL items as text under DISTINCT, GROUP BY and UNION too (equal values give equal text), and rewrites `ORDER BY n` naming one to the numeric call (`_numeric_order`); a compound query with ORDER BY keeps the items numeric.

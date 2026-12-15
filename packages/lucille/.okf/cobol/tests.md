@@ -719,3 +719,5 @@ CodeRabbit on PR 192 (2026-12-15): `tests/cobol/unit/generators/test_bug_hunt_12
 CodeRabbit on PR 192, follow-up (2026-12-15): `test_bug_hunt_1214.py` covers one-digit parts and a REDEFINES view of a split SSN.
 
 2026-12-15: `test_an_ssn_named_part_in_a_redefines_view_keeps_distinct_ssns_distinct` (test_bug_hunt_1214.py) converts through a REDEFINES view whose `SSN-AREA` overlays a split `CUST-SSN`.
+
+2026-12-15 (PR 192 review, round 3): test_bug_hunt_1214.py adds a text SSN part over a number; the split-part tests compare two values differing in one part only.

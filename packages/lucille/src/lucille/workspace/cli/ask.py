@@ -1116,9 +1116,13 @@ _SQL_ALIAS = (
     r"|VALUES|SELECT|GROUP|ORDER|UNION|EXCEPT|INTERSECT|HAVING|FETCH|WITH"
     r"|FOR|OPTIMIZE|QUERYNO)\b)\w+)?"
 )
+#: Any table name, qualified or not: a FROM list is walked past an
+#: unqualified item (``LOCAL_TABLE L, SHOP.ORDERS O``), only qualified
+#: names are kept.
+_SQL_ANY_NAME = r'"?[A-Z0-9_#@$]+"?(?:\."?[A-Z0-9_#@$]+"?)*'
 _SQL_TABLE = re.compile(
-    rf"\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+({_SQL_QUALIFIED}{_SQL_ALIAS}"
-    rf"(?:\s*,\s*{_SQL_QUALIFIED}{_SQL_ALIAS})*)"
+    rf"\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+({_SQL_ANY_NAME}{_SQL_ALIAS}"
+    rf"(?:\s*,\s*{_SQL_ANY_NAME}{_SQL_ALIAS})*)"
 )
 _ONE_NAME = re.compile(_SQL_QUALIFIED)
 

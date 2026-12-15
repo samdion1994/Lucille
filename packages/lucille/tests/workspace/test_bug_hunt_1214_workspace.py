@@ -301,3 +301,51 @@ def test_a_program_that_reads_and_changes_a_segment_keeps_its_read(
         "GU at cbl/P.cbl:10",
     ]
     assert found["only_read_it"]["count"] == 0
+
+
+def test_ims_evidence_is_read_in_the_snapshot_its_scan_was_checked_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CodeRabbit on PR 192: on PostgreSQL (autocommit) another checkout's
+    # scan could replace this one between the ownership check and the rows
+    import sqlite3
+    from types import SimpleNamespace
+
+    from lucille.core.db import POSTGRES
+    from lucille.workspace.agent import scope_store
+    from lucille.workspace.agent.tools import jcl_datasets
+
+    real = sqlite3.connect(":memory:")
+    real.executescript(
+        "CREATE TABLE scans (id INTEGER PRIMARY KEY, repo_root TEXT);"
+        "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, kind TEXT);"
+        "CREATE TABLE connections (source_file_id INT, source_name TEXT,"
+        " type TEXT, target_name TEXT, line INT, detail_json TEXT);"
+    )
+    real.execute("INSERT INTO scans (repo_root) VALUES (?)", (str(tmp_path),))
+    seen: list[str] = []
+
+    class Postgres:
+        dialect = POSTGRES
+        in_transaction = False
+
+        def execute(self, sql: str, params: Any = ()) -> Any:
+            seen.append(sql.split()[0].upper())
+            if sql.startswith(("BEGIN", "COMMIT")):
+                return None
+            return real.execute(sql, params)
+
+        def close(self) -> None:
+            seen.append("CLOSE")
+
+    monkeypatch.setattr(scope_store, "read_scan", lambda _w: Postgres())
+    jcl_datasets._ims_programs(SimpleNamespace(root=tmp_path), "SEG")
+    assert seen == ["BEGIN", "SELECT", "SELECT", "COMMIT", "CLOSE"]
+
+
+def test_a_from_list_keeps_qualified_tables_after_an_unqualified_one() -> None:
+    # CodeRabbit on PR 192: LOCAL_TABLE L stopped the FROM list
+    from lucille.workspace.cli.ask import _sql_tables
+
+    sql = "SELECT * FROM LOCAL_TABLE L, SHOP.ORDERS O, LOCAL2, SHOP.ITEMS WHERE 1=1"
+    assert _sql_tables(sql) == {"SHOP.ORDERS", "SHOP.ITEMS"}

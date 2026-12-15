@@ -121,7 +121,7 @@ def test_superseded_fill_says_so(
     assert filled["error"] == results._SUPERSEDED
 
 
-def _executes(name: str, via: str = "") -> Connection:
+def _executes(name: str, via: str = "", **more: str) -> Connection:
     return Connection(
         source_name="IMSBATCH",
         source_kind="proc",
@@ -129,7 +129,7 @@ def _executes(name: str, via: str = "") -> Connection:
         target_name=name,
         target_kind="program",
         confidence=1.0,
-        detail={"via": via} if via else {},
+        detail={"via": via, **more} if via else {},
     )
 
 
@@ -143,13 +143,19 @@ def test_proc_default_tempname_is_no_program() -> None:
         mtime=0.0,
     )
     proc.connections = [
-        _executes("TEMPNAME", via="DFSRRC00 PARM"),
+        _executes("TEMPNAME", via="DFSRRC00 PARM", region="BMP"),
         _executes("DFSRRC00"),
         # an explicit EXEC PGM=TEMPNAME is a real program (CodeRabbit, PR 192)
         _executes("TEMPNAME"),
+        # and so is a REXX exec IRXJCL's PARM names
+        _executes("TEMPNAME", via="IRXJCL PARM"),
     ]
     runner._drop_proc_defaults([proc])
-    assert [c.target_name for c in proc.connections] == ["DFSRRC00", "TEMPNAME"]
+    assert [c.target_name for c in proc.connections] == [
+        "DFSRRC00",
+        "TEMPNAME",
+        "TEMPNAME",
+    ]
 
 
 class _Con:

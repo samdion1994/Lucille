@@ -232,8 +232,12 @@ class MapServer:
         self.graph: dict[str, Any] = {}
         #: graph.json's sha256: a saved answer is for one build of the map.
         self.graph_sha = ""
-        #: :func:`content_sha` of the graph the tabs show
+        #: :func:`content_sha` of the graph the server has loaded
         self.content_sha = ""
+        #: :func:`content_sha` the open tabs were last told to show: an
+        #: engine switch can load a new graph between a refresh's publish and
+        #: its callback, which then must still tell the tabs
+        self.notified_sha = ""
         #: Member paths and ``TRAN <id>`` -> map ids, for the scan facts.
         self.ids: dict[str, str] = {}
         self.mtime = 0.0
@@ -247,6 +251,7 @@ class MapServer:
             watcher_backend=watcher_backend,
         )
         self.load()
+        self.notified_sha = self.content_sha
         if auto_refresh:
             self.refresher.set_auto_refresh(True)
 
@@ -379,13 +384,21 @@ class MapServer:
         self.refresher.set_file_count(len(graph.get("files") or []))
 
     def _on_refreshed(self) -> None:
-        before = self.content_sha
         self.load()
         # a refresh that found nothing new (a README touched) rewrites the
         # map with only new times: reloading every tab would lose its place
         # (the CRUD search, the store picked in Lineage)
-        if self.content_sha != before:
-            self.broadcast("reload", {})
+        self._notify_if_moved()
+
+    def _notify_if_moved(self) -> bool:
+        """Tell the tabs to reload when the loaded content is not what they
+        were last told to show."""
+        with self.lock:
+            if self.content_sha == self.notified_sha:
+                return False
+            self.notified_sha = self.content_sha
+        self.broadcast("reload", {})
+        return True
 
     def _on_refresh_status(self, status: dict[str, Any]) -> None:
         self.broadcast("refresh", status)
@@ -407,15 +420,11 @@ class MapServer:
         self.cancel(everything=True)
 
     def reload_if_changed(self) -> bool:
-        before = self.content_sha
         with self.refresher.map_steady() as steady:
             # a refresh publishing the map loads it itself once committed
             if not steady or not self._load_if_changed():
                 return False
-        if self.content_sha == before:
-            return False
-        self.broadcast("reload", {})
-        return True
+        return self._notify_if_moved()
 
     def _load_if_changed(self) -> bool:
         try:

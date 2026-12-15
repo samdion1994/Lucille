@@ -394,8 +394,10 @@ def test_a_redefines_view_of_a_split_ssn_keeps_distinct_ssns_distinct() -> None:
             for spec, value in zip(parts, values, strict=True)
         )
 
-    one, two = masked(("123", "45", "6789")), masked(("987", "65", "4321"))
-    assert one != two and "000" not in one[0]
+    # only the first part differs: zeros for both would meet (a keyed
+    # permutation may give 000 for one of them, which is fine)
+    one, two = masked(("123", "45", "6789")), masked(("987", "45", "6789"))
+    assert one[0] != two[0]
 
 
 def test_an_ssn_named_part_in_a_redefines_view_keeps_distinct_ssns_distinct() -> None:
@@ -435,4 +437,39 @@ def test_an_ssn_named_part_in_a_redefines_view_keeps_distinct_ssns_distinct() ->
         return dict(rows[0] if isinstance(rows, list) else rows)
 
     one, two = masked(b"123456789"), masked(b"987456789")
-    assert str(one["SSN-AREA"]).strip("0") and one["SSN-AREA"] != two["SSN-AREA"]
+    assert one["SSN-AREA"] != two["SSN-AREA"]
+
+
+def test_a_text_ssn_part_over_a_number_keeps_distinct_ssns_distinct() -> None:
+    # CodeRabbit on PR 192: an X(3) part another view reads as a number took
+    # the digit mask, a truncated hash where two areas could meet
+    from lucille.cobol.generators.data.masking import (
+        classify_view_fields,
+        digits_only_fields,
+        mask_record_dicts,
+    )
+
+    source = """\
+       01  CUST-REC.
+           05  CUST-SSN.
+               10  CUST-SSN-1      PIC 9(3).
+               10  CUST-SSN-2      PIC 9(6).
+           05  WS-KEY REDEFINES CUST-SSN.
+               10  SSN-AREA        PIC X(3).
+               10  KEY-REST        PIC X(6).
+    """
+    dec = RecordDecoder.from_copybook_source(
+        source, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    view = dec.resolve_view("WS-KEY")
+    specs = [pf.spec for pf in view.fields]
+    classified = classify_view_fields(view, dec.views)
+    digits = digits_only_fields(view, dec.views)
+    area = [s.name for s in specs].index("SSN-AREA")
+    assert area in digits and area in getattr(classified, "parts", ())
+    rows = [{"SSN-AREA": f"{n:03d}", "KEY-REST": "456789"} for n in range(1000)]
+    masked, _ = mask_record_dicts(
+        specs, rows, classified=classified, digits_only=digits
+    )
+    areas = [row["SSN-AREA"] for row in masked]
+    assert len(set(areas)) == 1000 and all(a.isdigit() for a in areas)

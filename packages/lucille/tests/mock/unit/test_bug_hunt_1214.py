@@ -321,9 +321,32 @@ def test_real_sql_decimal_item_too_big_for_its_host_variable_is_304() -> None:
 def test_decimal_items_stay_numbers_when_the_query_orders_them() -> None:
     from lucille.mock.runtime.db2_functions import text_decimal_items
 
-    ordered = "SELECT DECIMAL(V, 5, 2) FROM T ORDER BY 1"
-    assert text_decimal_items(ordered) == ordered
+    # ORDER BY 1 sorts by the number, the item keeps its scale as text
+    ordered = text_decimal_items("SELECT DECIMAL(V, 5, 2) FROM T ORDER BY 1")
+    assert ordered == (
+        "SELECT __LU_DECIMAL_TEXT(V, 5, 2) FROM T ORDER BY DECIMAL(V, 5, 2)"
+    )
+    compound = "SELECT DECIMAL(V, 5, 2) FROM T UNION SELECT 1 FROM T ORDER BY 1"
+    assert text_decimal_items(compound) == compound
     assert "__LU_DECIMAL_TEXT" in text_decimal_items("SELECT DECIMAL(V, 5, 2) FROM T")
+
+
+def test_decimal_items_keep_scale_and_numeric_order_through_a_cursor() -> None:
+    # CodeRabbit on PR 192: 2.00 before 10.00, both with their scale, and a
+    # literal 'DISTINCT' is no DISTINCT clause
+    engine = Db2SqliteEngine()
+    engine.load_ddl("CREATE TABLE T (ID CHAR(1) NOT NULL, V INTEGER, C CHAR(8));")
+    engine.seed_rows(
+        "T", [{"ID": "A", "V": 10, "C": "DISTINCT"}, {"ID": "B", "V": 2, "C": "X"}]
+    )
+    engine.execute_sql("DECLARE C1 CURSOR FOR SELECT DECIMAL(V,5,2) FROM T ORDER BY 1")
+    assert engine.execute_sql("OPEN C1").sqlcode == 0
+    fetched = [engine.execute_sql("FETCH C1 INTO :X").outputs for _ in range(2)]
+    assert fetched == [{"X": "2.00"}, {"X": "10.00"}]
+    one = engine.execute_sql(
+        "SELECT DECIMAL(V,5,2) INTO :X FROM T WHERE C = 'DISTINCT'"
+    )
+    assert one.outputs == {"X": "10.00"}
 
 
 def test_insert_placeholders_map_to_their_own_columns() -> None:

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.cobol.api import JobStep
-from lucille.core.db import DB_ERRORS
+from lucille.core.db import DB_ERRORS, read_snapshot
 from lucille.core.lines import split_source_lines
 from lucille.jcl.api import TSO_LAUNCHERS, launched_programs
 
@@ -373,19 +373,21 @@ def _ims_programs(workspace: Workspace, segment: str) -> dict[str, Any] | None:
     if con is None:
         return None
     try:
-        if not _scan_of(con, workspace.root):
-            # a configured database holding another checkout's scan: its
-            # programs are no evidence about this one
-            return None
-        rows = con.execute(
-            "SELECT c.source_name, c.line, c.detail_json, f.path"
-            " FROM connections c JOIN files f ON f.id = c.source_file_id"
-            " WHERE c.type = 'uses_ims_segment' AND upper(c.target_name) = ?"
-            # a PSB's SENSEG row is a definition, not a program's call
-            " AND f.kind = 'program'"
-            " ORDER BY f.path, c.line",
-            (segment,),
-        ).fetchall()
+        # one snapshot: the scan checked is the scan the rows come from
+        with read_snapshot(con):
+            if not _scan_of(con, workspace.root):
+                # a configured database holding another checkout's scan:
+                # its programs are no evidence about this one
+                return None
+            rows = con.execute(
+                "SELECT c.source_name, c.line, c.detail_json, f.path"
+                " FROM connections c JOIN files f ON f.id = c.source_file_id"
+                " WHERE c.type = 'uses_ims_segment' AND upper(c.target_name) = ?"
+                # a PSB's SENSEG row is a definition, not a program's call
+                " AND f.kind = 'program'"
+                " ORDER BY f.path, c.line",
+                (segment,),
+            ).fetchall()
     except DB_ERRORS:  # a database from before the table, or not Lucille's
         logger.debug("IMS segment users not read", exc_info=True)
         return None

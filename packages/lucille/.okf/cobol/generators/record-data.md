@@ -1155,3 +1155,5 @@ CodeRabbit on PR 192 (2026-12-15): `EncodingOptions.map_high_values` (default Fa
 digit, not a truncated hash) and counts a REDEFINES view of a split value as
 a part of the value it overlays, so distinct SSNs stay distinct when masked.
 A field named for an SSN, card or phone of its own (`SSN-AREA 9(3)` under `WS-KEY`) whose bytes another REDEFINES view splits into parts, or holds in a wider field, is a part too: `classify_view_fields` returns a `ViewCategories` dict whose `parts` names those fields, and `mask_rows`, `mask_record_dicts` and `redact_decode_result` pass `split_part=True` to `mask_value` for them.
+
+2026-12-15 (PR 192 review, round 3): an X(n) SSN part over a numeric REDEFINES keeps distinct values distinct (permuted digits, not the truncated digit hash). Tests no longer reject an all-zero stand-in (a keyed permutation may give 000); they vary one part and compare.

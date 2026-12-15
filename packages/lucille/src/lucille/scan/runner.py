@@ -1129,7 +1129,9 @@ def _drop_proc_defaults(files: list[ScannedFile]) -> None:
                 if not (
                     row.type == EXECUTES
                     and row.target_name == _NO_MEMBER
-                    and (row.detail or {}).get("via")
+                    # an IMS region controller's PARM (it records the
+                    # region), not IRXJCL PARM='TEMPNAME' or another launcher
+                    and "region" in (row.detail or {})
                 )
             ]
         if record.kind != "proc" or record.path not in touched:
