@@ -12,9 +12,9 @@ import pytest
 from lucille.mock.analysis.assertion_labels import summarize_assertion_quality
 from lucille.mock.analysis.dependencies import _file_real_reason
 from lucille.mock.analysis.io_copy import DataLayout, into_move
-from lucille.mock.cli.commands.run import _not_optional, _takes, indexed_fixture_notes
 from lucille.mock.dsl.parser import parse_cut
 from lucille.mock.engine.profiles import apply_profiles
+from lucille.mock.engine.run_suite import _not_optional, _takes, indexed_fixture_notes
 from lucille.mock.project.config import MockProfile, load_config
 from lucille.mock.runtime.db2_sqlite import Db2SqliteEngine, expand_host_structures
 from lucille.mock.splicer.real_files import (
@@ -188,7 +188,7 @@ def test_profile_before_each_real_sql_reaches_the_cases(tmp_path: Path) -> None:
 
 
 def test_a_profile_real_file_may_leave_the_suite_folder(tmp_path: Path) -> None:
-    from lucille.mock.cli.commands.run import _collect_real_file_fixtures
+    from lucille.mock.engine.run_suite import _collect_real_file_fixtures
     from lucille.mock.model import RealFile
 
     (tmp_path / "p").mkdir()

@@ -880,3 +880,22 @@ Opaque-box 4-tier E2E test suite covering all 53 mock-subsystem improvements (F0
 - Tier 3 (cross-feature pairwise combinations): `tests/mock/e2e_improvements/test_tier3_combinations.py`.
 - Tier 4 (multi-feature real-world end-to-end workflows): `tests/mock/e2e_improvements/test_tier4_workflows.py`.
 
+
+## Engine stand-ins and request defaults (2026-12-15)
+
+Job steps, `lu mock app` and `lu mock datasets` take a `SuiteEngine`
+(`engine/suite_engine.py`) instead of the command line. Tests written
+against the old interface, a callable taking an argv (`["generate", ...]`,
+`["run", ..., "--json-report", PATH]`) that fakes what a run writes, hand
+`tests/mock/argv_engine.py`'s `ArgvEngine(command)`: it turns each request
+back into that argv, reads the run's report from `report.json` beside the
+`.cut` (where a step's report always was, so a fake's `out/` files land in
+the step folder), and makes each case's `returnCode` its
+`TestResult.return_code`. A test that wants the real thing passes
+`engine.suite_engine.ENGINE`.
+
+`tests/mock/unit/test_engine_requests.py` holds `RunSuiteRequest` and
+`GenerateSuiteRequest` to the `run` and `generate` parsers: every flag has a
+field of the same name and default. `tests/mock/unit/test_layering.py`'s
+`KNOWN_CYCLES` is empty, and `test_report_modules_are_all_layered` checks
+that `.importlinter` names every `report` module.

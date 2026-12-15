@@ -15,23 +15,63 @@ Author: Samuel Dion.
 ## Layering
 
 Imports only point down; `tests/mock/unit/test_layering.py` fails on one that
-points up, and on any import cycle beyond the CLI's own (its
-`KNOWN_CYCLES` may only shrink).
+points up, and on any import cycle (`KNOWN_CYCLES` is empty and may only stay
+so: the CLI's own cycle went when `init` and `job` stopped re-entering the
+command line, below).
 
 | Layer | Packages | Holds |
 |---|---|---|
 | interface | `cli`, `web`, `debug`, `agent` | flags, console output, the DAP and HTTP protocols, the MCP tools as plain methods (`agent` runs each in a child it can kill whole through `runtime._proc.kill_tree`, #244) |
 | features | `mutation`, `jobstream`, `report.test_report`, `report.html_report` | tools built on the engine |
-| engine | `engine`, `project`, `api` | `engine.checks` (the static checks every command starts with; since R5 its pipeline is `_StaticChecks`, one `stage_*` method per short-circuiting step 1-7, then `_CaseGate` for step 8's per-case gate and `_check_suite_layout`, passing `decimal_comma=decimal_point_is_comma(ast)` into `resolve_csv_rows`; `expand_real_files` builds `FileLayout` via `_file_layout`, whose field specs for `splicer.semantic_diff` come from `splicer.real_files.diff_specs`: one 01 record, one view, fixed offsets, else none), `engine.build` (one instrumented program from a checked suite: run, debug, export and mutate all build through it), `engine.csv_rows` (`FROM CSV` rows typed by PICTURE, or by COMP-1 / COMP-2 usage for a field with none, localizing numeric and float literals via `localize_numeric` for `DECIMAL-POINT IS COMMA` programs; [dsl.md](dsl.md)), `project` (config, discovery, assistant mode), `api` (the public Python API) |
+| engine | `engine`, `project`, `api` | `engine.checks` (the static checks every command starts with; since R5 its pipeline is `_StaticChecks`, one `stage_*` method per short-circuiting step 1-7, then `_CaseGate` for step 8's per-case gate and `_check_suite_layout`, passing `decimal_comma=decimal_point_is_comma(ast)` into `resolve_csv_rows`; `expand_real_files` builds `FileLayout` via `_file_layout`, whose field specs for `splicer.semantic_diff` come from `splicer.real_files.diff_specs`: one 01 record, one view, fixed offsets, else none), `engine.build` (one instrumented program from a checked suite: run, debug, export and mutate all build through it), `engine.csv_rows` (`FROM CSV` rows typed by PICTURE, or by COMP-1 / COMP-2 usage for a field with none, localizing numeric and float literals via `localize_numeric` for `DECIMAL-POINT IS COMMA` programs; [dsl.md](dsl.md)), the two services below, `project` (config, discovery, assistant mode), `api` (the public Python API) |
 | core | `dsl`, `analysis`, `splicer`, the rest of `report` | the pipeline's transforms |
 | infra | `runtime`, `runner` | GnuCOBOL toolchains, child processes (`runtime._proc`), the oracle worker |
 
 Inside it, `.importlinter`'s `mock-layers` contract (run by `lint-imports`,
 no ignores) orders the subpackages themselves, highest first:
 
-    cli > web > mutation | debug > report > engine > jobstream | project | runner
-        > dsl > splicer > analysis > model | runtime | copybooks
-        > _decimal | _lines | _literals | _qualified | _source_edits | _state | debugging_lines
+    cli > web > report.test_report : report.html_report
+        > mutation | debug | jobstream > engine > project | runner
+        > report.<the other fifteen modules> > dsl > splicer > analysis
+        > model | runtime | copybooks
+        > _console | _decimal | _lines | _literals | _qualified | _source_edits | _state | debugging_lines
+
+It agrees with the table: the report's core sits below the engine and its
+two feature modules above it, `jobstream` above the engine. import-linter
+cannot nest a layer inside another, so the core layer names each `report`
+module (`report` itself is in `exhaustive_ignores`), and
+`test_report_modules_are_all_layered` fails when a new report module is not
+listed.
+
+### The engine services
+
+`lu mock run` and `lu mock generate` are two in-process services; every
+caller uses them directly, never the command line:
+
+* `engine.run_suite.run_suite(RunSuiteRequest, out=None) -> RunSuiteResult`:
+  one suite spliced, compiled and run, crash reruns of the left-over cases
+  included (`_run_with_reruns`). The result holds the exit code, the
+  `--json-report` document (`report`, reruns merged) and every case's parsed
+  `TestResult` (`cases`). `RunSuiteRequest.return_codes` (not a flag) makes
+  each case print its RETURN-CODE (`BuildOptions.return_codes` ->
+  `build_driver(emit_return_code=True)`, an `RC` marker): what a job step
+  reads instead of a dummy `EXPECT RETURN-CODE TO BE 0`.
+* `engine.generate_suite.generate_suite(GenerateSuiteRequest, out=None) ->
+  GenerateSuiteResult`: the scaffold (or `--fill`), with the `.cut` written.
+* `engine.suite_engine.SuiteEngine` (a Protocol with `generate` and `run`)
+  and `ENGINE`, the real one: what `jobstream` (`JobOptions.engine`,
+  `map_application(engine=)`, `program_files`, `app_diff`) is handed;
+  `None` there runs no COBOL (`app --no-mocks`).
+
+Each request's fields are its subcommand's argparse destinations with the
+same defaults (`RunSuiteRequest.from_namespace(args)` is all the CLI does);
+`tests/mock/unit/test_engine_requests.py` fails when a flag is added
+without its field. The engine prints through `lucille.mock._console.echo`;
+`out` routes that (stdout and stderr lines) to a stream for the current
+context only (a `ContextVar`, not `redirect_stdout`), which is how a job
+step keeps its log. The helpers the services share with the commands
+(`_apply_config_to_args`, `_write_report_file`, ...) are
+`engine/common.py`; `cli/_common.py` re-exports them.
 
 A lower subpackage never imports a higher one, directly, lazily or through a
 chain (`api`, `agent` and `__main__` sit outside). What keeps it so:

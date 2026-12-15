@@ -12,6 +12,7 @@ from typing import Any
 from lucille.cobol.api import SOURCE_SUFFIXES as COBOL_SOURCE_SUFFIXES
 from lucille.core.exit_codes import FINDINGS, OK, USAGE
 from lucille.mock.cli._args import add_copybook_path
+from lucille.mock.engine.suite_engine import ENGINE
 
 
 def _cmd_datasets(args: argparse.Namespace) -> int:
@@ -48,7 +49,7 @@ def _cmd_datasets(args: argparse.Namespace) -> int:
             w, n = write_program_datasets(
                 program,
                 out_dir,
-                args._cli_main,
+                ENGINE,
                 copybook_paths=copybooks,
                 rows=args.rows,
                 seed=args.seed,
@@ -62,7 +63,7 @@ def _cmd_datasets(args: argparse.Namespace) -> int:
             Path(args.root),
             jcl,
             out_dir,
-            args._cli_main,
+            ENGINE,
             src=[Path(p) for p in args.src] if args.src else None,
             copybook_paths=copybooks or None,
             proclib=[Path(p) for p in args.proclib] if args.proclib else None,

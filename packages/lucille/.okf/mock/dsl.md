@@ -1042,7 +1042,7 @@ Rules:
   `_scaffold_placeholder` itself emits). `None` whenever `_directive_for`
   is. This is the one place `RefusalReason.suggested_fix`
   (`analysis/refusal/_gates.py`) and `generate --fill`
-  (`cli/commands/generate.py`'s `_fill_cut_file`) both get their fix text from, so a
+  (`engine/generate_suite.py`'s `_fill_cut_file`) both get their fix text from, so a
   refusal's suggestion and a fresh scaffold can never disagree about what
   a site's directive looks like. See
   the 2026-09-15 actionable-refusals-and-fill design note (removed).
@@ -1869,11 +1869,11 @@ uppercases `--placeholder CATEGORY:KEY`'s category but leaves the key
 case-sensitive), only has an effect with a bundle; without one every site
 already gets a placeholder body. `--rows N` doesn't touch `generator/`
 at all — it maps to `DataGeneratorOptions(rows=N)` on the
-`ProgramFixtureGenerator` construction in `cli/commands/generate.py` (`_cmd_generate`'s
+`ProgramFixtureGenerator` construction in `engine/generate_suite.py` (`_generate`'s
 `--with-data` branch, mirroring `_cmd_fixtures`), so by the time a bundle
 reaches `scaffold_cut` its row counts are already baked in exactly like
 `--fixtures FILE`'s are — hence `--rows` combined with `--fixtures` is a
-clean CLI-level rejection (source of truth: `src/lucille/mock/cli/commands/generate.py`, not
+clean CLI-level rejection (source of truth: `src/lucille/mock/engine/generate_suite.py`, not
 this module).
 
 **The downgrade** (`_bundle_directive_for`/`_bundle_directive_for_group`):

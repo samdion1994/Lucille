@@ -53,6 +53,7 @@ from lucille.mock.splicer.real_files import (
     insert_case_staging,
 )
 from tests.cobol._builders import FAIL_FAST, parse
+from tests.mock.argv_engine import ArgvEngine
 
 # ---------------------------------------------------------------------------
 # Bug 1: Secret env-var leakage & arbitrary host file staging
@@ -1466,7 +1467,7 @@ def test_idcams_parse_gap_and_cobol_prep_gap_preserve_prior_temp_and_deleted(
             sources=[tmp_path],
             data=tmp_path,
             work_dir=tmp_path / "work",
-            command=failing_command,
+            engine=ArgvEngine(failing_command),
         )
     )
     run._write_output(
@@ -1579,7 +1580,7 @@ def test_cobol_crash_preserves_deleted_marker_and_disp_new_never_stages_stale_by
             data=carry,
             carry=carry,
             work_dir=tmp_path / "work",
-            command=fake_command,
+            engine=ArgvEngine(fake_command),
         )
     )
     run._load_inputs()

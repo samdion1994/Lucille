@@ -60,7 +60,9 @@ lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration
   `register_<name>(subparsers)` in help order.
 * `cli/_args.py` -- the argparse `type=` helpers the commands share
   (`_timeout_seconds`, `_percent`, `_positive_seconds`, `_suite_name`).
-* `cli/_common.py` -- helpers more than one subcommand calls:
+* `cli/_common.py` -- re-exports, under their old names, the helpers in
+  `engine/common.py` that more than one subcommand (and the engine
+  services) calls:
   `_resolve_program_and_cut`, `_apply_config_to_args` / `_with_copybook_aliases`,
   `_check_input_files`, `_layout`, `_check_rows_non_negative`,
   `_write_report_file`, `_save_result`, `_default_output`, `_several_suites`,
@@ -76,8 +78,12 @@ lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration
   `DFHRESP(...)` and `DFHVALUE(...)` macros — and the `_Scaffold`
   dataclass since R5, 2026-11-24; with `_fill_cut_file` (split over
   `_plan_cut_fill`, `_apply_cut_inserts`, and `_report_fill_outcome`),
-  `_main_line_or_bare`, `_refuse_unusable_scaffold`), `fixtures`, `suites`, `run` (`_cmd_run`,
-  `_cmd_run_suite`, which runs `_imply_run_flags` and `_report_checks`,
+  `_main_line_or_bare`, `_refuse_unusable_scaffold`; since 2026-12-15 all of
+  it is `engine/generate_suite.py` and the command only builds a
+  `GenerateSuiteRequest`), `fixtures`, `suites`, `run` (`_cmd_run`: the `.cut`
+  given as the program, directory mode `_run_directory` and `_run_one`; the
+  run itself is `engine/run_suite.py` since 2026-12-15: `_run_with_reruns`,
+  `_run_single_suite`, which runs `_imply_run_flags` and `_report_checks`,
   then hands a `_SuiteRun` the rest (since R5, 2026-11-24): `stage` calls
   `_stage_real_files`, then `build`, `execute`, and `report`, which calls
   `_report_coverage` and `_print_trace`; `_run_directory`,
@@ -102,13 +108,13 @@ minor release. `run`, `debug`, `export` and `mutate` no longer assemble the
 instrumented program themselves: they call `engine.build.build_instrumented`
 with a `BuildOptions` (trace, behaviour, column offset, record targets).
 
-Commands modules import from `_common`, `_args` and each other, never from
-`main` or `parser` at import time; the exceptions are `_cmd_init`, which
-imports `build_parser` at call time to re-parse its generate/run argv, and
-`_cmd_job`, which hands `cli.main.main` to the job runner. A test that
-monkeypatches a function a command calls patches the command's module
-(`lucille.mock.cli.commands.init._cmd_run`,
-`lucille.mock.cli.commands.run._cmd_run_suite`), not `main`.
+Commands modules import from `_common`, `_args`, the engine and each other,
+never from `main` or `parser` (since 2026-12-15 without exception: `init` and
+`job` call the engine services instead of re-entering the command line, so
+the CLI has no import cycle left). A test that monkeypatches a function a
+command calls patches the module that calls it
+(`lucille.mock.cli.commands.init._run`, `lucille.mock.engine.run_suite.
+_run_single_suite`), not `main`.
 
 If no argument at all is given, `main()` prints help and returns 2 (a usage
 error, as `lu cobol` and `lu jcl` do).
@@ -449,14 +455,13 @@ values instead of empty mock bodies. `_cmd_init` (`cli/commands/init.py`):
    `.cut` path already exists and `--force` wasn't given (a check `init`
    owns itself -- plain `generate` has no such guard at all, and adding
    one there was out of scope for this design).
-2. Builds a real `generate --with-data --scenarios <...> [--seed <...>]
-   [--copybook-path <...>]*` argv list and parses it with this module's
-   own `build_parser()`, then calls `_cmd_generate` on the result --
-   reentrant rather than a refactor of `_cmd_generate`'s internals (a
-   deliberate departure from the original design doc's proposed
-   plain-function-returning-a-result-object refactor: lower risk for the
-   same external behavior). Stops here, propagating the exit code, if
-   `generate` itself failed (e.g. a zero-scenario bundle).
+2. Builds a `GenerateSuiteRequest(with_data=True, scenarios=..., seed=...,
+   copybook_path=...)` and runs `engine.generate_suite` in process (since
+   2026-12-15; it used to parse an argv with `build_parser()` and call
+   `_cmd_generate`, the CLI's one import cycle). The request's defaults are
+   the parser's (`tests/mock/unit/test_engine_requests.py`). Stops here,
+   propagating the exit code, if `generate` itself failed (e.g. a
+   zero-scenario bundle).
 3. `--scenarios branches|all` prints the scenario branch-verification
    caveat (the 2026-09-04 scenario-branch-verification note (removed)) -- a
    scenario named for an arm is not yet verified to reach it.
@@ -468,9 +473,8 @@ values instead of empty mock bodies. `_cmd_init` (`cli/commands/init.py`):
    naming the exact `run --cut ... --record-expectations` command to run
    later, and returns 0 (the scaffold with real data is still a
    strictly better outcome than plain `generate`, even unrecorded).
-   Ready: builds a `run --cut <output> --record-expectations
-   [--copybook-path <...>]*` argv the same way and calls `_cmd_run` on
-   it, returning its own exit code.
+   Ready: builds a `RunSuiteRequest(cut=<output>, record_expectations=True,
+   copybook_path=...)` and runs `engine.run_suite`, returning its exit code.
 
 See the 2026-09-15 init-command design note (removed).
 
@@ -2438,8 +2442,12 @@ that gaps does not stop the next (a dataset it should have written then
 gaps its reader). Report: each job's report plus `name` and `new_datasets`,
 `generated_inputs`, `first_failure` (the first job not passed / recorded),
 `verdict` (incomplete > failed > passed / recorded). Exit 0 / 1 / 3 as
-`lu mock job`. The CLI hands `args._cli_main` (set by `cli.main.main`) to
-the runner instead of importing `cli.main` (no new import cycle).
+`lu mock job`. The CLI hands `engine.suite_engine.ENGINE` to the runner
+(`JobOptions.engine`, `map_application(engine=)`): each COBOL step calls
+`engine.generate_suite` and `engine.run_suite` in process, its output going
+to the step's log through `_console.capture` (no `redirect_stdout`). Until
+2026-12-15 the CLI handed `cli.main.main` itself and a step re-entered the
+command line.
 
 Checked 2026-11-17 on all 18 parser-eval job streams (copied out of the
 repo): the six jclstream decks (37-39 jobs each, no COBOL source: 11 stubbed
@@ -2763,10 +2771,14 @@ whose first field is a halfword binary length (`entry_parameters.
 entry_parameter_fields`), `step_suite(parm=)` drops the generated MOVEs to
 that record's fields and sets the length to the text's length and the fields
 after it to the text, in order; a step with no PARM passes length 0. A record
-of any other shape keeps its generated values. The suite still reads the
-return code through `EXPECT RETURN-CODE TO BE 0`, and the step's log no longer
-shows a nonzero one as a failed case (`_log_with_return_code`: `[RC 4] step
-NAME`).
+of any other shape keeps its generated values. Since 2026-12-15 the step's
+suite asserts nothing about the return code: it is run with
+`RunSuiteRequest(return_codes=True)`, its one case prints an `RC` marker, and
+the step takes `TestResult.return_code` (`runner._return_code`); before, a
+dummy `EXPECT RETURN-CODE TO BE 0` failed on any nonzero code and the runner
+dug the value out of the failure text. Any failure the case reports is now
+the program's own. The step's log shows the code in place of the pass line
+(`_log_with_return_code`: `[RC 4] step NAME`, `1 run, return code 4`).
 
 ### `lu mock carve PROGRAM [--trace FILE | --trace-dir DIR] [--boundaries FILE]` (2026-12-03)
 
@@ -2911,7 +2923,7 @@ needs `map_application`; it lives there so `datasets` does not import `app`).
 joins each read file's `data/<PROG>/<n>-<FILE>.dat` in scenario order, keyed by
 FD / SELECT name, with the DD each ASSIGN names (`ddname_of_assign`).
 For COBOL targets: one file per read file, named by DD. For JCL files or
-folders: `map_application(jcl=..., command=None)` (PROC folders under
+folders: `map_application(jcl=..., engine=None)` (PROC folders under
 `--root` found too), then one file per outside input, named by DSN, from its
 first reader's `program_files` (one generate per program) or
 `placeholder_lines` when the first reader is a utility, has no source or has
@@ -3066,7 +3078,7 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
 * **`project/config.py`**: recognizes `[mock.dialect]` (`DialectConfig`) and
   `[mock.profiles.<name>]` (`MockProfile`) in `lucille.toml` (documented in
   `ai/skills/lucille-mock-setup/reference/settings.md`).
-* **`lu mock run` (`cli/commands/run.py`)**: prints the assertion-quality
+* **`lu mock run` (`engine/run_suite.py`)**: prints the assertion-quality
   summary line (`format_assertion_quality_line`) and embeds
   `summary.assertionQuality` in `--json-report`.
 * **`lu mock job` & `lu mock app run` (`cli/commands/job.py`, `cli/commands/app.py`, `jobstream/runner.py`, `jobstream/app.py`)**:

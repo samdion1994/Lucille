@@ -47,13 +47,16 @@ from lucille.core.discovery import iter_sources
 from lucille.core.paths import is_within_directory
 from lucille.core.source_io import read_source
 from lucille.jcl.api import IMS_LAUNCHERS, TSO_LAUNCHERS, effective_disposition
+from lucille.mock.engine.generate_suite import GenerateSuiteRequest
+from lucille.mock.engine.run_suite import RunSuiteRequest, RunSuiteResult
+from lucille.mock.engine.suite_engine import SuiteEngine
 from lucille.mock.jobstream.conditions import ConditionError, step_runs
 from lucille.mock.jobstream.idcams import (
     IDCAMS_PROGRAMS,
     Idcams,
     VsamCluster,
 )
-from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, to_mainframe
+from lucille.mock.jobstream.signs import MAINFRAME, to_mainframe
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
     NOOP_PROGRAMS,
@@ -183,11 +186,10 @@ class JobOptions:
     #: scenario records for the program itself, so a guard in a later stage
     #: sees values the module's own data flow may never hand it).
     probes: dict[str, dict[str, Path]] = field(default_factory=dict)
-    #: The `lu mock` command line, run in-process for each COBOL step
-    #: (`generate`, then `run`): a job step IS a `lu mock run`. The CLI
-    #: passes its own `main`; passing it in keeps this package from
-    #: importing the CLI above it (tests/unit/test_layering.py).
-    command: Callable[[list[str]], int] | None = None
+    #: What scaffolds and runs each COBOL step's suite, in process: a job
+    #: step IS a `lu mock run`. `engine.suite_engine.ENGINE` is the real
+    #: one; None runs no COBOL step (a job that has one is refused).
+    engine: SuiteEngine | None = None
     #: Pre-built PROGRAM-ID -> source path index (avoids re-scanning
     #: large source trees once per job in run_application).
     source_index: dict[str, Path] | None = None
@@ -425,7 +427,7 @@ class JobRun:
             self.notes.append(
                 f"{len(parsed.jobs)} jobs in the deck: only {job.name} runs"
             )
-        if self.options.command is None:
+        if self.options.engine is None:
             cobol = [
                 launched_program(step)
                 for step in job.steps
@@ -437,7 +439,7 @@ class JobRun:
             if cobol:
                 # Before any step runs, not in the middle of the job.
                 raise ValueError(
-                    f"JobOptions.command is required to run COBOL step program {cobol[0]}"
+                    f"JobOptions.engine is required to run COBOL step program {cobol[0]}"
                 )
         self._load_inputs()
         steps: list[StepResult] = []
@@ -1362,31 +1364,27 @@ class JobRun:
         step: Any,
         bindings: dict[str, list[Any]],
     ) -> StepResult:
-        command = self.options.command
-        if command is None:
-            raise ValueError("JobOptions.command is required to run a COBOL step")
+        engine = self.options.engine
+        if engine is None:
+            raise ValueError("JobOptions.engine is required to run a COBOL step")
 
         step_dir = self.steps_dir / name
         step_dir.mkdir(parents=True, exist_ok=True)
         cut = step_dir / f"{program}.cut"
         log = io.StringIO()
         reals = self._real_subprograms(source)
-        generate = [
-            "generate",
-            str(source),
-            "-o",
-            str(cut),
-            "--force",
-            "--seed",
-            str(self.options.seed),
-        ]
-        for path in self.options.copybook_paths:
-            generate += ["--copybook-path", str(path)]
-        for real in reals:
-            generate += ["--real", str(real)]
-        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            code = _quiet(command, generate)
-        if code != 0 or not cut.is_file():
+        generated = engine.generate(
+            GenerateSuiteRequest(
+                program=str(source),
+                output=str(cut),
+                force=True,
+                seed=self.options.seed,
+                copybook_path=[str(path) for path in self.options.copybook_paths],
+                real=[str(real) for real in reals],
+            ),
+            out=log,
+        )
+        if generated.exit_code != 0 or not cut.is_file():
             return StepResult(
                 name,
                 program,
@@ -1415,23 +1413,11 @@ class JobRun:
                 for header in unused
             )
         cut.write_text(text, encoding="utf-8", newline="\n")
-        report_path = step_dir / "report.json"
-        run = [
-            "run",
-            str(source),
-            "--cut",
-            str(cut),
-            "--json-report",
-            str(report_path),
-            "--timeout",
-            str(self.options.timeout),
-        ]
-        for path in self.options.copybook_paths:
-            run += ["--copybook-path", str(path)]
         trace, coverage = self._trace_files(name, program)
-        run += _trace_flags(name, trace, coverage) + _sign_flags(self.options.signs)
-        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            _quiet(command, run)
+        ran = engine.run(
+            _step_run_request(source, cut, self.options, name, (trace, coverage)),
+            out=log,
+        )
         result = StepResult(
             name, program, "cobol", "ran", log=_without_trace(log.getvalue())
         )
@@ -1439,36 +1425,44 @@ class JobRun:
         result.reads = sorted(
             {dd.dataset for f in files if f.reads for dd in f.cards if dd.dataset}
         )
-        try:
-            report = json.loads(report_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        return self._step_outcome(name, step, step_dir, files, source, result, ran)
+
+    def _step_outcome(
+        self,
+        name: str,
+        step: Any,
+        step_dir: Path,
+        files: list[Any],
+        source: Path,
+        result: StepResult,
+        ran: RunSuiteResult,
+    ) -> StepResult:
+        """The step's status from its suite's one case: abended, failed
+        (a check of the program's own failed), or ran with its return
+        code, its outputs saved."""
+        cases = (ran.report or {}).get("cases") or []
+        if ran.report is None:
             result.status = "gap"
             result.detail = (
                 "the step's suite did not run (refused or did not compile; see its log)"
             )
             return result
-        cases = report.get("cases") or []
-        if not cases:
+        if not cases or not ran.cases:
             result.status = "gap"
             result.detail = "the step's suite has no case"
             return result
         case = cases[0]
-        status = case.get("status")
-        if status == "crashed":
+        if case.get("status") == "crashed":
             result.status = "abended"
             result.detail = str(
                 case.get("crashDetail") or "the program ended abnormally"
             )
             return result
-        result.rc = _return_code(case)
-        unexpected = [
-            f.get("message")
-            for f in case.get("failures") or []
-            if "RETURN-CODE" not in str(f.get("message") or "")
-        ]
-        if unexpected:
+        result.rc = _return_code(ran.cases[0].return_code)
+        failures = [f.get("message") for f in case.get("failures") or []]
+        if failures:
             result.status = "failed"
-            result.detail = "; ".join(str(m) for m in unexpected)[:500]
+            result.detail = "; ".join(str(m) for m in failures)[:500]
             return result
         result.log = _log_with_return_code(result.log, name, result.rc)
         self._save_cobol_outputs(name, step, step_dir, files, source, result)
@@ -2343,7 +2337,6 @@ def step_suite(
                 else:
                     out.append(f"    USE REAL FILE {spec.file}")
             out.append(line)
-            out.append("    EXPECT RETURN-CODE TO BE 0")
             for spec in files:
                 if spec.writes:
                     out.append(f'    SAVE FILE {spec.file} TO "out/{spec.file}"')
@@ -2398,61 +2391,67 @@ def real_subprograms(source: Path, index: dict[str, Path]) -> list[Path]:
     return list(found.values())
 
 
-def _return_code(case: dict[str, Any]) -> int:
-    for failure in case.get("failures") or []:
-        if "RETURN-CODE" in str(failure.get("message") or ""):
-            actual = str(failure.get("actual") or "")
-            digits = re.sub(r"[^0-9-]", "", actual)
-            try:
-                return int(digits) if digits not in ("", "-") else 0
-            except ValueError:
-                return 0
-    return 0
+def _return_code(displayed: str | None) -> int:
+    """The step's return code from its case's `RC` marker (the
+    RETURN-CODE as DISPLAYed, e.g. `+000000004`); 0 when it printed
+    none."""
+    digits = re.sub(r"[^0-9-]", "", displayed or "")
+    try:
+        return int(digits) if digits not in ("", "-") else 0
+    except ValueError:
+        return 0
 
 
 def _log_with_return_code(log: str, step: str, rc: int | None) -> str:
-    """The step's log saying what return code the program ended with. The
-    suite reads it through `EXPECT RETURN-CODE TO BE 0` (`step_suite`), so
-    a program that ends with 4 shows there as a failed case, which it is
-    not: the job's COND and IF decide what a return code means."""
+    """The step's log saying what return code the program ended with, in
+    place of its suite's pass line: the job's COND and IF decide what a
+    return code means, so 4 is neither a pass nor a failure."""
     if not rc:
         return log
+    case_line = re.compile(rf"^\[(PASS|FAIL)\] step {re.escape(step)}(\s|$)")
     out: list[str] = []
     for line in log.split("\n"):
         stripped = line.strip()
-        if stripped == f"[FAIL] step {step}":
+        if case_line.match(stripped):
             out.append(f"  [RC {rc}] step {step}")
         elif stripped.startswith("expected RETURN-CODE = 0, got"):
             continue
-        elif stripped == "1 run, 1 failed":
+        elif re.match(r"^1 run, [01] failed\b", stripped):
             out.append(f"1 run, return code {rc}")
         else:
             out.append(line)
     return "\n".join(out)
 
 
-def _trace_flags(name: str, trace: Path | None, coverage: Path | None) -> list[str]:
-    """What `--trace` adds to a step's `lu mock run`. The step's suite has
-    one case (`step_suite`), which is what `--trace-json` asks for."""
-    if trace is None or coverage is None:
-        return []
-    return [
-        "--case",
-        f"step {name}",
-        "--trace-json",
-        str(trace),
-        "--branch-coverage",
-        str(coverage),
-    ]
+def _step_run_request(
+    source: Path,
+    cut: Path,
+    options: JobOptions,
+    name: str,
+    traced: tuple[Path | None, Path | None],
+) -> RunSuiteRequest:
+    """The `lu mock run` a COBOL step is: its one case (`step_suite`),
+    its return code reported, and with `--trace` that case's trace and
+    branch coverage written to `traced`."""
+    trace, coverage = traced
+    request = RunSuiteRequest(
+        program=str(source),
+        cut=str(cut),
+        timeout=options.timeout,
+        copybook_path=[str(path) for path in options.copybook_paths],
+        signs=options.signs,
+        return_codes=True,
+    )
+    if trace is not None and coverage is not None:
+        request.case = [f"step {name}"]
+        request.trace_json = str(trace)
+        request.branch_coverage = str(coverage)
+    return request
 
 
 def _whole_records(data: bytes, length: int) -> bool:
     """Whether `data` is unframed records of `length` bytes."""
     return bool(data) and b"\n" not in data and len(data) % length == 0
-
-
-def _sign_flags(signs: str) -> list[str]:
-    return [] if signs == NATIVE else ["--signs", signs]
 
 
 def _note_trace(result: StepResult, trace: Path | None, coverage: Path | None) -> None:
@@ -2470,13 +2469,6 @@ def _without_trace(log: str) -> str:
     prints: the file holds it, and the log keeps its last lines only."""
     at = log.find(_TRACE_HEADING)
     return log if at < 0 else log[:at] + "(execution trace: see the trace file)\n"
-
-
-def _quiet(command: Any, argv: list[str]) -> int:
-    try:
-        return int(command(argv) or 0)
-    except SystemExit as exc:  # argparse
-        return int(exc.code or 0) if isinstance(exc.code, int) else 2
 
 
 def _program_id(path: Path) -> str | None:

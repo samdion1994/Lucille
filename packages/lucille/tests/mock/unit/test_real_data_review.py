@@ -17,6 +17,7 @@ from lucille.mock.jobstream.linked_inputs import LINKED
 from lucille.mock.jobstream.real_data import COPIED, convert_real_input
 from lucille.mock.jobstream.signs import MAINFRAME
 from lucille.mock.splicer.semantic_diff import format_record_diff
+from tests.mock.argv_engine import ArgvEngine
 from tests.mock.unit.test_phase1_truthful_data import (
     _ACCT_TRAN_COBOL,
     _ACCT_TRAN_JCL,
@@ -201,7 +202,9 @@ def test_a_file_in_another_case_counts_as_present_for_linked_inputs(tmp_path: Pa
     inputs.mkdir(parents=True)
     (inputs / "app.acct").write_bytes(b"REAL01NAME    OPEN000100")
 
-    app = map_application(tmp_path, command=lambda _argv: 0, probes=False, rows=5)
+    app = map_application(
+        tmp_path, engine=ArgvEngine(lambda _argv: 0), probes=False, rows=5
+    )
 
     assert not any(i.generate == LINKED for i in app.inputs)
     assert not (inputs / "APP.ACCT").exists() or (inputs / "APP.ACCT").samefile(
@@ -221,7 +224,7 @@ def test_a_linked_set_with_a_partner_missing_is_not_published(
         return SimpleNamespace(tables=kept)
 
     monkeypatch.setattr(linked_inputs.scan_api, "build_testdata", without_the_parent)
-    app = map_application(tmp_path, command=None, probes=False, rows=5)
+    app = map_application(tmp_path, engine=None, probes=False, rows=5)
     written = linked_inputs.write_linked_inputs(app, tmp_path / "app" / "inputs")
 
     assert written == []

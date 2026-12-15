@@ -41,6 +41,7 @@ from lucille.mock.jobstream.utilities import (
     sort_data,
 )
 from lucille.mock.report.trace import TraceEntry, format_trace_json
+from tests.mock.argv_engine import ArgvEngine
 
 # -- folders given to app init ---------------------------------------------
 
@@ -81,10 +82,7 @@ def test_two_members_at_one_depth_are_not_guessed(tmp_path):
 
 
 def test_the_log_says_the_return_code_and_not_fail():
-    log = (
-        "TESTSUITE: P\n  [FAIL] step S1\n"
-        "         expected RETURN-CODE = 0, got +000000004\n1 run, 1 failed\n"
-    )
+    log = "TESTSUITE: P\n  [PASS] step S1\n1 run, 0 failed\n"
     assert _log_with_return_code(log, "S1", 4) == (
         "TESTSUITE: P\n  [RC 4] step S1\n1 run, return code 4\n"
     )
@@ -157,7 +155,6 @@ def test_the_step_suite_sets_the_parm_in_place_of_the_generated_values():
         "    MOVE 8 TO LK-LEN",
         '    MOVE "20220718" TO LK-DATE',
         "    PERFORM UT-ORIGINAL-ENTRY",
-        "    EXPECT RETURN-CODE TO BE 0",
     ]
     assert "-6862" in step_suite(cut, [], "S1")
 
@@ -401,7 +398,7 @@ def _generate(argv: list[str]) -> int:
 def test_scenario_records_are_written_in_the_signs_asked(tmp_path, signs, records):
     source = tmp_path / "SIGNED.cbl"
     source.write_text(SIGNED)
-    files = program_files(source, _generate, signs=signs)
+    files = program_files(source, ArgvEngine(_generate), signs=signs)
     assert files.error is None
     assert files.for_dd("INDD") == records
 

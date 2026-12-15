@@ -11,7 +11,7 @@ import pytest
 from lucille.mock.jobstream.app import load_app_toml, map_application, write_app_toml
 from lucille.mock.jobstream.idcams import Idcams, VsamCluster
 from lucille.mock.jobstream.real_data import as_ascii, find_data_file
-from lucille.mock.jobstream.runner import JobOptions, JobRun, _sign_flags
+from lucille.mock.jobstream.runner import JobOptions, JobRun, _step_run_request
 from lucille.mock.jobstream.signs import sign_offsets, to_mainframe
 from lucille.mock.jobstream.utilities import control_statements, sort_data
 
@@ -67,9 +67,17 @@ def test_a_zoned_sort_key_reads_both_sign_forms():
     assert sort_data(data, statements, 2) == b"0r" + b"0J" + b"0{" + b"0C"
 
 
-def test_sign_flags_reach_the_step_only_when_asked():
-    assert _sign_flags("native") == []
-    assert _sign_flags("mainframe") == ["--signs", "mainframe"]
+def test_sign_flags_reach_the_step_only_when_asked(tmp_path):
+    def signs(mode: str) -> str:
+        options = JobOptions(jcl=tmp_path / "J.jcl", sources=[], data=tmp_path)
+        options.signs = mode
+        request = _step_run_request(
+            tmp_path / "P.cbl", tmp_path / "P.cut", options, "S1", (None, None)
+        )
+        return request.signs
+
+    assert signs("native") == "native"
+    assert signs("mainframe") == "mainframe"
 
 
 # -- real data files -----------------------------------------------------------

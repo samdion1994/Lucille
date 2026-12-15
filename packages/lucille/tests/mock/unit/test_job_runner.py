@@ -15,6 +15,7 @@ from lucille.mock.jobstream.runner import (
     run_job_stream,
 )
 from tests.cobol._builders import FAIL_FAST, parse
+from tests.mock.argv_engine import ArgvEngine
 
 # #155: a dataset name holding `/`, `\` or `..` (or an absolute path) must
 # never put a file outside the carry, expected or data folder.
@@ -608,7 +609,7 @@ def test_missing_command_fails_before_any_step_runs(monkeypatch, tmp_path):
         "_run_step",
         lambda self, name, step: ran.append(name) or original(self, name, step),
     )
-    with pytest.raises(ValueError, match="JobOptions.command"):
+    with pytest.raises(ValueError, match="JobOptions.engine"):
         _run(
             monkeypatch,
             tmp_path,
@@ -693,7 +694,7 @@ def test_trace_asks_each_cobol_step_for_its_trace_and_coverage(tmp_path):
     )
     (proj / "job.jcl").write_text("//J JOB 1\n//S1 EXEC PGM=P\n")
     report = _run_real(
-        tmp_path, proj, command=command, trace_dir=tmp_path / "trace" / "J"
+        tmp_path, proj, engine=ArgvEngine(command), trace_dir=tmp_path / "trace" / "J"
     )
     run = next(argv for argv in seen if argv[0] == "run")
     assert run[run.index("--case") + 1] == "step S1"

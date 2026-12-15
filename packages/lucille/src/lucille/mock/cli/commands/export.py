@@ -28,6 +28,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     stopping before compile_source/run_binary."""
     from lucille.mock.engine.checks import (
         run_static_checks,
+        unsupported_real_features,
     )
     from lucille.mock.engine.mainframe_export import (
         SEQUENCE_AREA_WIDTH,
@@ -53,10 +54,9 @@ def _cmd_export(args: argparse.Namespace) -> int:
         preserve_compiler_directives=True,
         model_rebinds=False,
     )
-    if checked.real_programs:
-        from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
-
-        print(f"lu mock export: {REAL_CALL_UNSUPPORTED}")
+    unsupported = unsupported_real_features(checked, "export")
+    if unsupported is not None:
+        print(f"lu mock export: {unsupported}")
         return FINDINGS
     for note in checked.notes:
         print(f"lu mock export: {note}")

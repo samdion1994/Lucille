@@ -38,7 +38,22 @@ results.parse_stdout()  ──► TestSuiteResult { results: [TestResult], tests
 | `__LUCILLE__ RECORD <id> <name>: <value>` | `id`, `name`, `value` | appends `(name, value)` to the matching `TestResult.recorded` (looked up by id, same as FAIL/END — **not** positional like `MOCK:`); an unknown id is recorded in `suite.orphan_records` as `(id, name, value)` rather than dropped. **`--record-expectations` mode only** — emitted by `splicer.driver.build_driver`'s `record_targets` addition (2026-08-04) |
 | `__LUCILLE__ EVENT: <label> <key>` | `label` | appends a `BehaviourEvent` to the open case's `TestResult.events` (positional, like `MOCK:`). **Baseline mode only** (`run --record-baseline` / `--baseline`), emitted by `splicer.behaviour.site_lines` in every mocked branch |
 | `__LUCILLE__ DATA: <hex>[+]` or `DATA: -` | `hex` | appends the hex of one value the boundary was sent to the open case's last event (`-` = not a data item, trailing `+` = cut at 32,768 bytes). Printed by the generated `UTHEXDMP` program. Baseline mode only |
-| `__LUCILLE__ RC <id>: <value>` | `id`, `rc` | sets the matching `TestResult.return_code`, printed just before the case's END. Baseline mode only |
+| `__LUCILLE__ RC <id>: <value>` | `id`, `rc` | sets the matching `TestResult.return_code`, printed just before the case's END. Baseline mode, and a run asked for return codes (`RunSuiteRequest.return_codes`, what a job step uses); `json_report` then adds the case's `returnCode` |
+
+Since 2026-12-15 `parse_stdout` is a small `_Parser` class (one method per
+marker family, each under the complexity limit) instead of one 34-branch
+function. Two things it now does:
+
+* **A value ending on the VALUE-END line.** A raw value whose last chunk has
+  no newline leaves it before the marker on the same physical line
+  (`tail__LUCILLE__ VALUE-END`); that chunk is appended to the continuation
+  before the value is closed. It used to be dropped.
+* **Framing token.** `parse_stdout(stdout, token=T)` reads only
+  `__LUCILLE__[T] ` lines as markers (the prefix `build_driver(token=T)` /
+  `splicer.driver.marker_prefix` writes); an unframed `__LUCILLE__ CASE ...
+  FAIL` the program itself DISPLAYs is then the case's output, not a spoofed
+  result. Without a token it reads `__LUCILLE__ ` as before. No command
+  passes a token yet.
 
 The `MOCK` marker is the one shape carrying no case id: it is attributed
 positionally, to the case whose `START` most recently printed. That is

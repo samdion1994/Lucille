@@ -24,7 +24,6 @@ the mainframe. Two steps:
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import io
 import json
@@ -41,8 +40,11 @@ from typing import TYPE_CHECKING, Any
 
 from lucille.cobol.api import COPYBOOK_SUFFIXES as COBOL_COPYBOOK_SUFFIXES
 from lucille.cobol.api import SOURCE_SUFFIXES as COBOL_SOURCE_SUFFIXES
+from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
+from lucille.mock.engine.generate_suite import GenerateSuiteRequest
+from lucille.mock.engine.suite_engine import SuiteEngine
 from lucille.mock.jobstream.idcams import (
     IDCAMS_PROGRAMS,
     join_commands,
@@ -67,7 +69,6 @@ from lucille.mock.jobstream.runner import (
     _disposition,
     _expanded,
     _is_temporary,
-    _quiet,
     catalog_file,
     dataset_key,
     index_sources,
@@ -461,7 +462,7 @@ def map_application(
     expected_dir: Path = Path("app/expected"),
     rows: int = 10,
     seed: int = 0,
-    command: Callable[[list[str]], int] | None = None,
+    engine: SuiteEngine | None = None,
     scenario_inputs: bool = True,
     probes: bool = True,
     order: list[str] | None = None,
@@ -480,12 +481,12 @@ def map_application(
     scheduler_format: str = "auto",
 ) -> AppMap:
     """Map the application under `root` (see the module docstring).
-    `command` is the lu mock CLI, run in-process to generate each
+    `engine` (`engine.suite_engine.ENGINE`) generates, in process, each
     program's mocks; without it the programs carry no mock bodies. With
-    `scenario_inputs` (and `command`), each outside dataset with no file in
+    `scenario_inputs` (and `engine`), each outside dataset with no file in
     the inputs folder yet is written there from lucille cobol's fixture
     scenarios for the program that reads it first (`write_scenario_inputs`).
-    With `probes` (and `command`), each program that reads a dataset made
+    With `probes` (and `engine`), each program that reads a dataset made
     inside the module gets probe records for it (`write_probes`).
     `only_jobs` keeps only these JCL members of the jobs found (`app diff`
     maps the jobs a change reaches; `app_reach`): the folders are still
@@ -652,14 +653,14 @@ def map_application(
     )
     for program, steps in sorted(step_programs.items()):
         app.programs.append(
-            _program(app, program, index[program], steps, index, command)
+            _program(app, program, index[program], steps, index, engine)
         )
     _stubs(app, stub_steps, utility_steps)
     _populate_generated_inputs(
         app,
         app_inputs,
         index,
-        command,
+        engine,
         linked_inputs=linked_inputs,
         scenario_inputs=scenario_inputs,
         probes=probes,
@@ -821,7 +822,7 @@ def _idcams_commands(step: Any, root: Path) -> list[str]:
             elif card.dataset:
                 member = _member_file(root, card.dataset)
                 if member is not None:
-                    lines.extend(read_source(member).splitlines())
+                    lines.extend(split_source_lines(read_source(member)))
     return join_commands(lines)
 
 
@@ -1522,7 +1523,7 @@ def _populate_generated_inputs(
     app: AppMap,
     inputs: Path,
     index: dict[str, Path],
-    command: Callable[[list[str]], int] | None,
+    engine: SuiteEngine | None,
     *,
     linked_inputs: bool,
     scenario_inputs: bool,
@@ -1531,19 +1532,17 @@ def _populate_generated_inputs(
 ) -> None:
     """Populate missing outside datasets (key-linked first when cross-file
     keys exist, then per-program scenarios) and stage probes."""
-    if linked_inputs and scenario_inputs and command is not None:
+    if linked_inputs and scenario_inputs and engine is not None:
         from lucille.mock.jobstream.linked_inputs import write_linked_inputs
 
         write_linked_inputs(app, inputs, mask_pii=mask_pii)
-    if command is not None and scenario_inputs:
-        write_scenario_inputs(app, index, command)
-    if command is not None and probes:
-        write_probes(app, index, command)
+    if engine is not None and scenario_inputs:
+        write_scenario_inputs(app, index, engine)
+    if engine is not None and probes:
+        write_probes(app, index, engine)
 
 
-def write_probes(
-    app: AppMap, index: dict[str, Path], command: Callable[[list[str]], int]
-) -> None:
+def write_probes(app: AppMap, index: dict[str, Path], engine: SuiteEngine) -> None:
     """Give each program that reads a dataset made inside the module (one
     an earlier step or job writes) probe records for that DD: lucille cobol's
     fixture scenarios for the program itself (both arms of each IF it tests
@@ -1568,7 +1567,7 @@ def write_probes(
             continue
         files = program_files(
             source,
-            command,
+            engine,
             copybook_paths=list(app.copybook_paths),
             real_subprograms=real_subprograms(source, index),
             rows=app.rows,
@@ -1586,7 +1585,7 @@ def write_probes(
 
 
 def write_scenario_inputs(
-    app: AppMap, index: dict[str, Path], command: Callable[[list[str]], int]
+    app: AppMap, index: dict[str, Path], engine: SuiteEngine
 ) -> None:
     """Write each outside dataset that has no file in the inputs folder yet
     from lucille cobol's fixture scenarios for the COBOL program that reads
@@ -1609,7 +1608,7 @@ def write_scenario_inputs(
         source = index[reader[0]]
         files = program_files(
             source,
-            command,
+            engine,
             copybook_paths=list(app.copybook_paths),
             real_subprograms=real_subprograms(source, index),
             rows=app.rows,
@@ -1645,7 +1644,7 @@ def utility_gap(program: str, step: Any, root: Path | None = None) -> str | None
                 member = _member_file(root, card.dataset) if root is not None else None
                 if member is None:
                     return None
-                lines += read_source(member).splitlines()
+                lines += split_source_lines(read_source(member))
             else:
                 lines += card.instream_lines or []
         return lines
@@ -1791,30 +1790,25 @@ def _program(
     source: Path,
     steps: list[str],
     index: dict[str, Path],
-    command: Callable[[list[str]], int] | None,
+    engine: SuiteEngine | None,
 ) -> AppProgram:
     entry = AppProgram(program, source, steps)
     entry.db2_tables = _db2_tables(source, app.copybook_paths)
-    if command is None:
+    if engine is None:
         return entry
     with tempfile.TemporaryDirectory(prefix="lucille-mock-app-") as tmp:
         cut = Path(tmp) / f"{program}.cut"
-        argv = [
-            "generate",
-            str(source),
-            "-o",
-            str(cut),
-            "--force",
-            "--seed",
-            str(app.seed),
-        ]
-        for path in app.copybook_paths:
-            argv += ["--copybook-path", str(path)]
-        for real in real_subprograms(source, index):
-            argv += ["--real", str(real)]
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            code = _quiet(command, argv)
+        code = engine.generate(
+            GenerateSuiteRequest(
+                program=str(source),
+                output=str(cut),
+                force=True,
+                seed=app.seed,
+                copybook_path=[str(path) for path in app.copybook_paths],
+                real=[str(real) for real in real_subprograms(source, index)],
+            ),
+            out=io.StringIO(),
+        ).exit_code
         if code != 0 or not cut.is_file():
             app.notes.append(
                 f"program {program}: lu mock generate could not scaffold it, so it has no mocks here (its steps will gap)"
@@ -2188,7 +2182,7 @@ def run_application(
     app: AppMap,
     *,
     record: bool = False,
-    command: Callable[[list[str]], int] | None = None,
+    engine: SuiteEngine | None = None,
     work_dir: Path | None = None,
     keep: bool = False,
     only: list[str] | None = None,
@@ -2271,7 +2265,7 @@ def run_application(
                 work_dir=work,
                 keep=keep,
                 timeout=app.timeout,
-                command=command,
+                engine=engine,
                 source_index=source_index,
                 signs=app.signs,
                 carry=catalog,
@@ -2444,7 +2438,7 @@ def write_job_datasets(
     root: Path,
     jcl: list[Path],
     out_dir: Path,
-    command: Callable[[list[str]], int],
+    engine: SuiteEngine,
     *,
     src: list[Path] | None = None,
     copybook_paths: list[Path] | None = None,
@@ -2477,7 +2471,7 @@ def write_job_datasets(
         inputs_dir=out_dir.resolve(),
         rows=rows,
         seed=seed,
-        command=None,
+        engine=None,
     )
     notes = list(app.notes)
     if not app.jobs:
@@ -2498,7 +2492,7 @@ def write_job_datasets(
             if program not in cache:
                 cache[program] = program_files(
                     index[program],
-                    command,
+                    engine,
                     copybook_paths=list(app.copybook_paths),
                     real_subprograms=real_subprograms(index[program], index),
                     rows=rows,

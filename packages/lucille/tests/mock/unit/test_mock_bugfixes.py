@@ -8,11 +8,11 @@ from unittest import mock
 
 import pytest
 
-from lucille.mock.cli.commands.run import _stage_real_files
 from lucille.mock.debug.gdb_session import GdbSession
 from lucille.mock.dsl.parser import parse_cut
 from lucille.mock.engine.build import BuildOptions, build_instrumented
 from lucille.mock.engine.checks import run_static_checks
+from lucille.mock.engine.run_suite import _stage_real_files
 from lucille.mock.jobstream.idcams import Idcams
 from lucille.mock.jobstream.utilities import UtilityGap
 from lucille.mock.model import FileCheck, MockTestCase, MockTestSuite, RealFile

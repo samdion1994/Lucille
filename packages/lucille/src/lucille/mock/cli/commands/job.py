@@ -16,9 +16,8 @@ def _cmd_job(args: argparse.Namespace) -> int:
     """`lu mock job`: 0 passed / recorded, 1 failed, 3 incomplete (a gap)."""
     from lucille.core.output import render
 
-    # Each COBOL step runs the CLI itself in-process (a job step is a
-    # `lu mock run`), so the job runner is handed this entry point.
-    from lucille.mock.cli.main import main as cli_main
+    # Each COBOL step is a `lu mock run`, run in process by the engine.
+    from lucille.mock.engine.suite_engine import ENGINE
     from lucille.mock.jobstream.runner import (
         JobOptions,
         format_job_console,
@@ -54,7 +53,7 @@ def _cmd_job(args: argparse.Namespace) -> int:
         work_dir=Path(args.work_dir) if args.work_dir else None,
         keep=args.keep,
         timeout=args.timeout,
-        command=cli_main,
+        engine=ENGINE,
         trace_dir=Path(args.trace) if args.trace else None,
         signs=args.signs,
         allow_degraded=args.allow_degraded,

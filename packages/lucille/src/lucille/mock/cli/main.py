@@ -23,17 +23,18 @@ from lucille.mock.cli.commands.collect import (
 from lucille.mock.cli.commands.collect import _collect_boundaries as _collect_boundaries
 from lucille.mock.cli.commands.environment import _cmd_doctor
 from lucille.mock.cli.commands.fixtures import _cmd_fixtures
-from lucille.mock.cli.commands.run import (
-    _can_rerun_left_over_cases as _can_rerun_left_over_cases,
-)
-from lucille.mock.cli.commands.run import _cmd_run_suite as _cmd_run_suite
-from lucille.mock.cli.commands.run import (
-    _compile_failure_diagnosis as _compile_failure_diagnosis,
-)
-from lucille.mock.cli.commands.run import _merge_rerun_reports as _merge_rerun_reports
 from lucille.mock.cli.commands.run import _per_pair_report_path as _per_pair_report_path
 from lucille.mock.cli.parser import PROG
 from lucille.mock.cli.parser import build_parser as build_parser
+from lucille.mock.engine.run_suite import (
+    _can_rerun_left_over_cases as _can_rerun_left_over_cases,
+)
+from lucille.mock.engine.run_suite import (
+    _compile_failure_diagnosis as _compile_failure_diagnosis,
+)
+from lucille.mock.engine.run_suite import (
+    _merge_rerun_reports as _merge_rerun_reports,
+)
 
 
 def _subcommand_names(parser: argparse.ArgumentParser) -> list[str]:
@@ -140,11 +141,6 @@ def run_command_line(
         from lucille.mock.runtime._proc import prepare_process as prepare
 
         prepare()
-    # The command line itself, for a command that runs other lu mock
-    # commands in-process (`app run`: a job step is a `lu mock run`)
-    # without importing this module back (tests/unit/test_layering.py).
-    args._cli_main = main
-
     from pathlib import Path
 
     from lucille.mock.project.config import selected_config
