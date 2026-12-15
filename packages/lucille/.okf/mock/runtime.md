@@ -1473,3 +1473,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `mark_integer_arithmetic` leaves a
 2026-12-15 (PR 195 review 4): the select-list scan of the CTE pairing skips delimited names, so `"FROM".D` does not end the list (`_ITEM_TOKEN`).
 
 2026-12-15 (PR 195 review 5): every CTE body defining a name keeps that name physical (not only the first), a body holding a nested CTE that defines the same name keeps none (`_outermost_free`), and delimited names flatten to `~` so `"D.D"` never equals `D_D`.
+
+2026-12-15 (PR 195 review 6): a CTE body keeps a renamed name physical only when it reads (FROM, JOIN, a FROM list) no other CTE that renames the same name (`_reads_only_physical`); this replaces the nested-CTE rule, so a nested CTE no longer hides `T.D` in the outer body.

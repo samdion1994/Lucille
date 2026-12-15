@@ -416,6 +416,20 @@ def test_real_sql_cte_scopes_keep_each_columns_own_type() -> None:
         " SELECT D FROM R) Q"
     )
     assert (found.sqlcode, found.outputs) == (0, {"X": "06/15/2025"})
+    # a sibling body reading R's renamed D, and a body with a nested
+    # CTE that still reads T.D itself
+    found = engine.execute_sql(
+        "SELECT Q.D INTO :X FROM (WITH R (D) AS (SELECT C FROM T),"
+        " S (D) AS (SELECT SUBSTR(D, 1, 10) FROM R WHERE D = '06/15/2025')"
+        " SELECT D FROM S) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "06/15/2025"})
+    found = engine.execute_sql(
+        "SELECT Q.ID INTO :X FROM (WITH R (ID, D) AS (WITH S (D) AS"
+        " (SELECT C FROM T) SELECT ID, C FROM T WHERE T.D = '06/15/2025')"
+        " SELECT ID, D FROM R) Q"
+    )
+    assert (found.sqlcode, found.outputs) == (0, {"X": "0001"})
     engine.load_ddl("CREATE TABLE T2 (ID CHAR(4), D_D DATE, C CHAR(10));")
     engine.seed_rows("T2", [{"ID": "0001", "D_D": "2025-01-01", "C": "06/15/2025"}])
     found = engine.execute_sql(

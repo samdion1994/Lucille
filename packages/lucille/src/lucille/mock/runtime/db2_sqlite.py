@@ -1598,7 +1598,7 @@ _IMPLICIT_ALIAS = re.compile(
 _WORD_BEFORE = re.compile(r"([A-Z0-9_#@$]+)\s*\Z", re.I)
 _ITEM_START = frozenset({"SELECT", "DISTINCT", "ALL"})
 #: A common table expression's column list: ``WITH R (D, E) AS (``.
-_CTE_COLUMNS = re.compile(r"\b[A-Z0-9_#@$]+\s*\(([^()]*)\)\s*AS\s*\(", re.I)
+_CTE_COLUMNS = re.compile(r"\b([A-Z0-9_#@$]+)\s*\(([^()]*)\)\s*AS\s*\(", re.I)
 
 
 #: Derived column names -> the spans of the statement where the name is
@@ -1622,27 +1622,43 @@ def _defined_names(sql: str) -> _Derived:
             names[m[1].upper()] = []
     # a delimited name's commas, blanks and dots split nothing
     named = _DELIMITED_NAME.sub(_flat_name, plain)
-    bodies: dict[str, list[tuple[int, int]]] = {}
+    renames: list[tuple[str, set[str], tuple[int, int]]] = []
     for m in _CTE_COLUMNS.finditer(named):
         body = (m.end(), _closing_paren(named, m.end()))
-        for name in _renamed_cte_columns(m[1], named[m.end() :]):
-            bodies.setdefault(name, []).append(body)
-    for name, spans in bodies.items():
-        if names.get(name, None) == []:
-            continue  # an alias: derived everywhere
-        names[name] = _outermost_free(spans)
+        renamed = _renamed_cte_columns(m[2], named[m.end() :])
+        renames.append((m[1].upper(), renamed, body))
+    for cte, renamed, body in renames:
+        for name in renamed:
+            if names.get(name, None) == []:
+                continue  # an alias: derived everywhere
+            spans = names.setdefault(name, [])
+            if _reads_only_physical(named[body[0] : body[1]], name, cte, renames):
+                spans.append(body)
+            elif not spans:
+                names[name] = [(0, 0)]  # derived, no physical body yet
     return names
 
 
-def _outermost_free(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """The CTE bodies where a name is still the physical column: a body
-    holding another CTE that defines the same name is left out (there the
-    name may be the inner CTE's column)."""
-    return [
-        (start, end)
-        for start, end in spans
-        if not any(start <= s < end and (s, e) != (start, end) for s, e in spans)
-    ]
+def _reads_only_physical(
+    body: str,
+    name: str,
+    cte: str,
+    renames: list[tuple[str, set[str], tuple[int, int]]],
+) -> bool:
+    """Whether a CTE body can only mean the physical column by *name*: it
+    reads (FROM, JOIN or a FROM list) no other CTE that renames *name*:
+    ``S (D) AS (SELECT ... FROM R WHERE D = ...)`` with ``R (D) AS
+    (SELECT C ...)`` reads R's D, not the table's."""
+    return not any(
+        other != cte
+        and name in renamed
+        and re.search(
+            rf"(?:\b(?:FROM|JOIN)\s+|,\s*){re.escape(other)}\b(?!\s*\()",
+            body,
+            re.I,
+        )
+        for other, renamed, _ in renames
+    )
 
 
 def _closing_paren(text: str, start: int) -> int:
