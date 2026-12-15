@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -445,6 +446,10 @@ def test_a_log_in_the_repo_is_refused_when_log_is_a_source_suffix(
         assert member.read_text(encoding="utf-8") == "       PROGRAM-ID. MAIN.\n"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows cannot rename over a file another handle holds open",
+)
 def test_a_new_log_never_writes_into_the_file_it_replaces(tmp_path: Path) -> None:
     """The log is a new file renamed over the name: whatever the old name
     led to keeps its bytes, and a writer still holding the old file is not
@@ -482,3 +487,27 @@ def test_a_directory_is_never_replaced(tmp_path: Path) -> None:
     with pytest.raises(OSError, match="directory"):
         cli._open_log(folder, str(tmp_path / "s.db"))
     assert folder.is_dir()
+
+
+def test_a_dangling_source_link_to_a_new_log_is_refused(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = tmp_path / "new.log"
+    try:
+        (repo / "GHOST.cbl").symlink_to(log)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    assert _scan(repo, tmp_path, "--log-file", str(log)) == 2
+    assert "symbolic link in the repository" in capsys.readouterr().err
+    assert not log.exists()
+
+
+def test_a_looping_config_link_is_no_match(repo: Path, tmp_path: Path) -> None:
+    loop = tmp_path / "pyproject.toml"
+    try:
+        loop.symlink_to(loop)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    log = tmp_path / "scan.log"
+    assert _scan(repo, tmp_path, "--log-file", str(log)) == 0
+    assert log.exists()

@@ -249,7 +249,8 @@ def _same_file(a: Path, b: Path) -> bool:
         if a.resolve() == b.resolve():
             return True
         return a.exists() and b.exists() and os.path.samefile(a, b)
-    except OSError:
+    except (OSError, RuntimeError):
+        # RuntimeError: a looping link on Python 3.11, which leads to no file
         return False
 
 
@@ -267,6 +268,9 @@ def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
     if name_problem:
         return name_problem
     if not log_file.exists():
+        # a dangling link in the repository would read the new log as a source
+        if _linked_from(repo, log_file):
+            return "a symbolic link in the repository leads to it"
         return None
     try:
         target = log_file.resolve(strict=True)

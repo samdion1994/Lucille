@@ -50,9 +50,10 @@ any name not ending in `.log`, typed or linked to (a new `lucille.toml` or
 `MAIN.cbl` would be read by the next scan), any `lucille.toml` or
 `pyproject.toml` name at or above the repository that is or leads to the log
 (also a link that does not lead anywhere yet), a `.log` file in the
-repository when `[cobol.project] extensions` names `.log`, and an existing
-file a symbolic link in the repository leads to (that link would read the
-new log as a source). A control character in a logged name is written
+repository when `[cobol.project] extensions` names `.log`, and a log name a
+symbolic link in the repository leads to, existing or not (that link would
+read the new log as a source). A looping link matches nothing. On Windows a
+log another program holds open cannot be replaced (exit 2). A control character in a logged name is written
 escaped (one record, one line).
 
 While it runs, the command shows how far it has got on stderr
