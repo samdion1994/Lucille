@@ -87,6 +87,8 @@ _warned: set[tuple[Path, tuple[int, int] | None, str]] = set()
 _prints: dict[Path, tuple[tuple[object, ...], str]] = {}
 #: How many commands in this process run with ``--no-config``.
 _suppressed = 0
+#: :data:`DISABLE_ENV` as it was before the outermost ``suppressed()`` block
+_saved_env: str | None = None
 #: How many times a hook was skipped (not loaded, raised, returned a non-text)
 _failures = 0
 
@@ -109,18 +111,29 @@ def _disabled() -> bool:
 def suppressed(active: bool = True) -> Iterator[None]:
     """Within the block (when *active*), no preprocessor runs: a command
     given ``--no-config`` reads no ``lucille.toml``, this table included.
-    Process-wide, so the command's worker threads honour it too."""
-    global _suppressed
+    Process-wide, so the command's worker threads honour it too, and set in
+    the environment (:data:`DISABLE_ENV`) for as long, so the worker
+    processes it starts do (a spawned process imports this module afresh);
+    the environment is put back as it was when the outermost block ends."""
+    global _suppressed, _saved_env
     if not active:
         yield
         return
     with _lock:
         _suppressed += 1
+        if _suppressed == 1:
+            _saved_env = os.environ.get(DISABLE_ENV)
+            os.environ[DISABLE_ENV] = "1"
     try:
         yield
     finally:
         with _lock:
             _suppressed -= 1
+            if _suppressed == 0:
+                if _saved_env is None:
+                    os.environ.pop(DISABLE_ENV, None)
+                else:
+                    os.environ[DISABLE_ENV] = _saved_env
 
 
 def failures() -> int:

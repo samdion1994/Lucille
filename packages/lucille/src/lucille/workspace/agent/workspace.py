@@ -141,8 +141,10 @@ _SETTLED_NS = 3_000_000_000
 
 
 _PROGRAM_ID = re.compile(rb"\bPROGRAM-ID\b", re.IGNORECASE)
-#: A JOB or PROC statement (any name: ``//@jobname@ JOB`` too).
-_JCL_STATEMENT = re.compile(rb"^//(?:[^\s*]+)?\s+(?:JOB|PROC)\b", re.M)
+#: A JOB or PROC statement (any name: ``//@jobname@ JOB`` too; not a COBOL
+#: record with ``//0001`` in its sequence area: ``//0001* JOB`` a comment,
+#: ``//0001 PROC.`` a paragraph).
+_JCL_STATEMENT = re.compile(rb"^//(?:[^\s*]+)?\s+(?:JOB|PROC)(?:\s|$)", re.M)
 
 
 def _has_program_id(path: Path) -> bool:
@@ -157,7 +159,7 @@ def _has_program_id(path: Path) -> bool:
     return _PROGRAM_ID.search(head) is not None and not _JCL_STATEMENT.search(head)
 
 
-_MEMBER_JOB = re.compile(rb"^//[^\s*]+\s+JOB\b", re.M)
+_MEMBER_JOB = re.compile(rb"^//[^\s*]+\s+JOB(?:\s|$)", re.M)
 
 
 def _is_member_job(path: Path) -> bool:

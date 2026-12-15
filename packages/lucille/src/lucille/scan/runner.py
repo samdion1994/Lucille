@@ -178,6 +178,18 @@ def _note_preprocessors(ctx: _Context, key: str, path: Path) -> None:
         ctx.preprocess[key] = tag
 
 
+def _decode_noted(ctx: _Context, key: str, data: bytes, path: Path) -> str:
+    """*data* of *path* decoded and preprocessed for the jobs that read it
+    (a PROC or INCLUDE member): when a hook failed on it, its fingerprint
+    is marked so, and the context of every job that expanded it differs
+    from the next scan's, when the hook works again."""
+    failed = preprocessors.failures()
+    text = decode(data, path)
+    if preprocessors.failures() != failed:
+        ctx.preprocess[key] = ctx.preprocess.get(key, "") + "!failed"
+    return text
+
+
 def _quiet(_phase: str, _done: int, _total: int) -> None:
     """The default progress callback: report nothing."""
 
@@ -236,7 +248,7 @@ def _prepare(
         _note_preprocessors(ctx, s.rel, s.path)
         if s.language != "jcl":
             continue
-        text = decode(data, s.path)
+        text = _decode_noted(ctx, s.rel, data, s.path)
         inputs.jcl_kind[s.rel] = kind = jcl.classify(text)
         # a member of only steps reads as a PROC with no PROC statement
         if kind in ("member", "proc"):
@@ -962,11 +974,13 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
                 data = path.read_bytes()
             except OSError:
                 continue
-            member, _ = jcl.proc_member_text(decode(data, path), name)
             label = str(path.resolve())
+            _note_preprocessors(ctx, label, path)
+            member, _ = jcl.proc_member_text(
+                _decode_noted(ctx, label, data, path), name
+            )
             ctx.inputs.procs[name] = {label: member}
             ctx.sha[label] = hashlib.sha256(data).hexdigest()
-            _note_preprocessors(ctx, label, path)
 
 
 #: The files of a PROC library that are members: those the JCL loader

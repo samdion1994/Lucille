@@ -75,3 +75,10 @@ def test_a_conflict_on_a_placeholder_named_step_stays_an_error() -> None:
     conflict = [(s, m) for s, m in found if "both PGM= and PROC=" in m]
     assert conflict
     assert all(s == "error" and "placeholder" not in m for s, m in conflict)
+
+
+def test_a_quoted_placeholder_program_with_a_space_is_a_warning() -> None:
+    found = _lint("//J JOB (A),'X'\n//S EXEC PGM='@program@ X'\n")
+    invalid = [(s, m) for s, m in found if "not a valid program name" in m]
+    assert invalid
+    assert all(s == "warning" and "placeholder" in m for s, m in invalid)

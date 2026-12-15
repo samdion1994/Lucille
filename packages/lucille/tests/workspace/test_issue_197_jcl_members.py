@@ -43,3 +43,9 @@ def test_a_sequence_area_before_a_comment_keeps_the_program(tmp_path: Path) -> N
         "//0001* JOB DESCRIPTION: NIGHTLY UPDATE\n//0002* PROC NOTES\n" + PROGRAM
     )
     assert [p.name for p in Workspace(tmp_path).program_files()] == ["PGMX"]
+
+
+def test_a_paragraph_after_a_sequence_area_keeps_the_program(tmp_path: Path) -> None:
+    # ``//0001`` in columns 1-6, then the paragraph name ``PROC.``
+    (tmp_path / "PGMY").write_text(PROGRAM + "//0001 PROC.\n           GOBACK.\n")
+    assert [p.name for p in Workspace(tmp_path).program_files()] == ["PGMY"]

@@ -153,3 +153,31 @@ def test_a_file_read_while_a_hook_failed_is_read_again(
     flag.unlink()  # the hook works again; nothing on disk changed
     api.scan_repository(templated, db, incremental=True)
     assert ("PAYJOB", "PROD.PAY.MASTER") in _datasets(db)
+
+
+def test_a_job_whose_proc_was_read_while_its_hook_failed_is_read_again(
+    templated: Path, tmp_path: Path
+) -> None:
+    (templated / "jcl" / "J1.jcl").write_text(
+        "//PAYJOB2 JOB (A),'X'\n//S1 EXEC PAYPROC\n"
+    )
+    (templated / "jcl" / "PAYPROC.jcl").write_text(
+        "//PAYPROC PROC\n//P1 EXEC PGM=PAYCALC\n"
+        "//IN DD DSN=@hlq@.PAY.MASTER,DISP=SHR\n//  PEND\n"
+    )
+    flag = tmp_path / "fail"
+    flag.write_text("")
+    (templated / "pp.py").write_text(
+        f"import os\n{PREPROCESSOR}"
+        "_real = preprocess\n"
+        "def preprocess(text, path):\n"
+        f"    if path.endswith('PAYPROC.jcl') and os.path.exists({str(flag)!r}):\n"
+        "        raise OSError('the template service is down')\n"
+        "    return _real(text, path)\n"
+    )
+    db = tmp_path / "scan.db"
+    api.scan_repository(templated, db)
+    assert ("PAYJOB2", "@HLQ@.PAY.MASTER") in _datasets(db)
+    flag.unlink()
+    api.scan_repository(templated, db, incremental=True)
+    assert ("PAYJOB2", "PROD.PAY.MASTER") in _datasets(db)

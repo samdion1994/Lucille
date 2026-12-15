@@ -154,3 +154,52 @@ def test_a_file_stamp_follows_its_preprocessors(tmp_path: Path) -> None:
         assert stamp(str(book)) not in (plain, hooked)
     finally:
         preprocessors.clear_caches()
+
+
+def test_a_paragraph_after_a_sequence_area_is_no_jcl(tmp_path: Path) -> None:
+    # ``//0001`` in columns 1-6, then the paragraph name ``PROC.``
+    member = tmp_path / "PGMY"
+    member.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. PGMY.\n"
+        "       PROCEDURE DIVISION.\n"
+        "//0001 PROC.\n"
+        "           GOBACK.\n"
+    )
+    assert sniff_member(str(member)) == "program"
+
+
+def test_explicit_encoding_copybooks_are_preprocessed(tmp_path: Path) -> None:
+    from lucille.cobol.preprocess.copybook_expander import read_file_with_encoding
+    from lucille.core import preprocessors
+
+    preprocessors.clear_caches()
+    try:
+        (tmp_path / "pp.py").write_text(
+            "def preprocess(text, path):\n    return text.replace('@n@', '9')\n"
+        )
+        (tmp_path / "lucille.toml").write_text('[preprocess]\nmodules = ["pp.py"]\n')
+        book = tmp_path / "BOOK.cpy"
+        book.write_text("       01 X PIC X(@n@).\n")
+        assert "X(9)" in read_file_with_encoding(str(book), "utf-8")
+        assert "X(9)" in read_file_with_encoding(str(book))
+    finally:
+        preprocessors.clear_caches()
+
+
+def test_cached_copybook_text_follows_a_hook_edit(tmp_path: Path) -> None:
+    from lucille.cobol.preprocess.copybook_expander import _cached_read_file
+    from lucille.core import preprocessors
+
+    preprocessors.clear_caches()
+    try:
+        hook = tmp_path / "pp.py"
+        hook.write_text("def preprocess(text, path):\n    return text + '*A'\n")
+        (tmp_path / "lucille.toml").write_text('[preprocess]\nmodules = ["pp.py"]\n')
+        book = tmp_path / "BOOK.cpy"
+        book.write_text("       01 X PIC X.\n")
+        assert _cached_read_file(str(book)).endswith("*A")
+        hook.write_text("def preprocess(text, path):\n    return text + '*BB'\n")
+        assert _cached_read_file(str(book)).endswith("*BB")
+    finally:
+        preprocessors.clear_caches()

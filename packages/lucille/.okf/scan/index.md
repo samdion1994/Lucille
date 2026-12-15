@@ -342,11 +342,11 @@ own `:pp=`, and a copybook's hash (`context.content_sha`) is folded with its
 fingerprint and path, so its member list (`members_by_sha`) and the programs
 that COPY it follow a hook edit too. `scan_file` keeps no hash for a file
 extracted while `preprocessors.failures()` moved (a hook raised or could not
-load): the next scan runs it again. The scan reads each file through `discover.decode(data, path)`,
+load): the next scan runs it again. A PROC or INCLUDE member read in `_prepare` (or a configured PROC library) while its hook failed gets `!failed` on its fingerprint (`_decode_noted`), so the jobs that expanded it are extracted again next time; a copybook member list read while a hook failed is not kept in `members_by_sha`. The scan reads each file through `discover.decode(data, path)`,
 which runs them (sniffing a file's kind reads its bytes as they are); so do
 the JCL text of `_prepare`, the configured PROC library members and the copybook
 member lists (`context.py`). `tests/scan/test_issue_197.py` covers #197 (a
-nested config's hook edit, a file read while its hook failed).
+nested config's hook edit, a file read while its hook failed, a job whose PROC was read while its hook failed).
 
 Every context starts with `runner.EXTRACT_VERSION` (30 since an IMS system definition is file kind `imsgen`, so an incremental scan re-reads `.asm` members that hold one; 24 when `reads` and the
 copybook member lists mark the members a COPY ... REPLACING names; 23 when a

@@ -216,3 +216,11 @@ def test_a_nested_config_has_its_own_fingerprint(tmp_path: Path) -> None:
     _project(root / "sub", ["sub.py"], {"sub.py": UPPER.replace("PROD", "TEST")})
     top, sub = preprocessors.fingerprint(root), preprocessors.fingerprint(root / "sub")
     assert top and sub and top != sub
+
+
+def test_suppressed_reaches_child_processes(tmp_path: Path) -> None:
+    # a spawned worker imports this module afresh: the environment carries it
+    assert os.environ.get(preprocessors.DISABLE_ENV) is None
+    with preprocessors.suppressed(), preprocessors.suppressed():
+        assert os.environ.get(preprocessors.DISABLE_ENV) == "1"
+    assert os.environ.get(preprocessors.DISABLE_ENV) is None

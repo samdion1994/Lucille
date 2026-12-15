@@ -154,7 +154,7 @@ _PLACEHOLDER_NOTE = (
 #: 'X' on DD D``, with the rejected text quoted.
 _INVALID_VALUE = re.compile(r"^Invalid [^']*'([^']*)'")
 #: ``PGM=X on step S is not a valid program name ...``
-_INVALID_PROGRAM = re.compile(r"^PGM=(\S+) on step .* is not a valid program name")
+_INVALID_PROGRAM = re.compile(r"^PGM=(.*?) on step .* is not a valid program name")
 
 
 def _names_placeholder(message: str) -> bool:

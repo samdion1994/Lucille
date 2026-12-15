@@ -279,8 +279,11 @@ class CopybookFiles:
             found = self.members_by_sha.get(sha) if sha else None
             if found is None:
                 data = self._read(path)
+                failed = preprocessors.failures()
                 found = [] if data is None else members(decode(data, path), path)
-                if sha:
+                # a list read while a hook failed is not kept: the next scan
+                # reads the member again (the hook may work by then)
+                if sha and preprocessors.failures() == failed:
                     self.members_by_sha[sha] = found
             self._nested[path] = found
         return self._nested[path]

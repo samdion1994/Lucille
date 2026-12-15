@@ -398,7 +398,8 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   too): a JCL member compiling programs from in-stream data is no program
   (#197). `_MEMBER_JOB` takes any job name likewise; neither takes a name
   with a `*` (`//0001* JOB ...` is a COBOL comment line: sequence area, then
-  `*` in column 7). `lu mcp` and the
+  `*` in column 7), and the verb ends at a blank or the line's end
+  (`//0001 PROC.` is a COBOL paragraph). `lu mcp` and the
   mock server's COBOL tools (`mcp/mock._cobol_server`) default them on
   (`lucille.toml`'s `[cobol.limits]` first); the library defaults are off.
 - **Progress.** The cross-program tools take a FastMCP `Context` (annotated
