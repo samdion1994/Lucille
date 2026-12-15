@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 
-from ...core import closed_stdout, interrupt
+from ...core import closed_stdout, interrupt, preprocessors
 from ..config import ConfigError, ProjectConfig, load_project_config
 from . import _format, _help, _project_config, verbs
 from ._common import _fail
@@ -487,7 +487,9 @@ def run(
         parser.print_help()
         sys.exit(2)
 
-    closed_stdout.guard(lambda: args.func(args))
+    # --no-config reads no lucille.toml: its [preprocess] modules run neither
+    with preprocessors.suppressed(config_disabled):
+        closed_stdout.guard(lambda: args.func(args))
 
 
 if __name__ == "__main__":

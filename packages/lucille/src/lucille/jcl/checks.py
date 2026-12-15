@@ -54,7 +54,7 @@ from .lint import (
     to_sarif_files,
 )
 from .model import Job
-from .parser import parse_jcl, validate_jcl
+from .parser import parse_jcl, validate_jcl, validate_jcl_levels
 from .utils import ProcBasePath, glob_files, glob_pattern_error, read_source
 
 #: What a file that cannot be read or parsed raises.
@@ -137,6 +137,34 @@ _MISSING_PROC = "' not found"
 #: before it, a COND naming no step coded before it.
 _REFERENCE_WARNINGS = ("does not refer to a DD statement", "which is not a step coded")
 
+#: A template placeholder another tool fills in before the job is submitted
+#: (``@jobname@``, ``@hlq@``): ``@`` is a JCL name character, so the parser
+#: reads it as a name, and validation rejects it as too long.
+TEMPLATE_PLACEHOLDER = re.compile(r"@[A-Za-z0-9_#$-]+@")
+
+#: What a placeholder finding adds to the validator's message.
+_PLACEHOLDER_NOTE = (
+    " (a template placeholder: read as written; a [preprocess] module in "
+    "lucille.toml can fill it in)"
+)
+
+
+#: A validator message rejecting a name or value as invalid: ``Invalid job
+#: name 'X': ...``, ``Invalid dataset name 'X'``, ``Invalid DISP parameter
+#: 'X' on DD D``, with the rejected text quoted.
+_INVALID_VALUE = re.compile(r"^Invalid [^']*'([^']*)'")
+#: ``PGM=X on step S is not a valid program name ...``
+_INVALID_PROGRAM = re.compile(r"^PGM=(.*?) on step .* is not a valid program name")
+
+
+def _names_placeholder(message: str) -> bool:
+    """Whether *message* rejects a name or value as invalid and that name
+    holds a template placeholder. Any other error (two operands that
+    conflict, a missing statement) stays an error, whatever the names of
+    the statements it mentions."""
+    found = _INVALID_VALUE.match(message) or _INVALID_PROGRAM.match(message)
+    return found is not None and TEMPLATE_PLACEHOLDER.search(found.group(1)) is not None
+
 
 def invalid_jcl_findings(
     source: str, config: LintConfig, proc_base_path: ProcBasePath = None
@@ -153,9 +181,9 @@ def invalid_jcl_findings(
     if not config.should_run(INVALID_JCL_CODE):
         return []
     try:
-        errors = validate_jcl(source, level="basic", proc_base_path=proc_base_path)
-        structure = validate_jcl(
-            source, level="structure", proc_base_path=proc_base_path
+        # one parse for both levels (#197)
+        errors, structure = validate_jcl_levels(
+            source, ("basic", "structure"), proc_base_path=proc_base_path
         )
     except _UNREADABLE:
         return []
@@ -182,7 +210,12 @@ def invalid_jcl_findings(
             if proc_base_path:
                 add(err.message, err.line_number, Severity.WARNING)
         elif err.severity is Severity.ERROR and err in errors:
-            add(err.message, err.line_number, Severity.ERROR)
+            if _names_placeholder(err.message):
+                # supported as written, with a warning (#197)
+                message = err.message + _PLACEHOLDER_NOTE
+                add(message, err.line_number, Severity.WARNING)
+            else:
+                add(err.message, err.line_number, Severity.ERROR)
         elif any(text in err.message for text in _REFERENCE_WARNINGS):
             add(err.message, err.line_number, Severity.WARNING)
     circular = _circular_procedure(source, proc_base_path)

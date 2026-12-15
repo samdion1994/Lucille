@@ -29,7 +29,7 @@ from typing import Any
 
 from lucille import __version__
 from lucille.asm import DirectoryMacroLibrary
-from lucille.core import workdir
+from lucille.core import preprocessors, workdir
 from lucille.core.config import ConfigError
 from lucille.core.db import is_postgres_url, redact_db_url
 from lucille.core.isolated import iter_isolated, oversize_reason
@@ -146,6 +146,10 @@ class _Context:
     asm_context: str = ""
     #: The fingerprint of the declared wrappers; empty when there are none.
     wrappers_tag: str = ""
+    #: The fingerprint of the preprocessors (``[preprocess]`` of the nearest
+    #: config) that apply to each file (rel path, or a configured PROC
+    #: member's label); files with none are left out.
+    preprocess: dict[str, str] = field(default_factory=dict)
 
 
 def _now() -> str:
@@ -163,6 +167,27 @@ def _checkout_root(sources: list[Source]) -> str | None:
         if depth:
             return str(s.path.parents[depth - 1])
     return None
+
+
+def _note_preprocessors(ctx: _Context, key: str, path: Path) -> None:
+    """Keep the fingerprint of the preprocessors that apply to *path* (its
+    nearest config's, which may be a nested one): editing one of them reads
+    the files under it again, and the files that read those."""
+    tag = preprocessors.fingerprint(path.parent)
+    if tag:
+        ctx.preprocess[key] = tag
+
+
+def _decode_noted(ctx: _Context, key: str, data: bytes, path: Path) -> str:
+    """*data* of *path* decoded and preprocessed for the jobs that read it
+    (a PROC or INCLUDE member): when a hook failed on it, its fingerprint
+    is marked so, and the context of every job that expanded it differs
+    from the next scan's, when the hook works again."""
+    failed = preprocessors.failures()
+    text = decode(data, path)
+    if preprocessors.failures() != failed:
+        ctx.preprocess[key] = ctx.preprocess.get(key, "") + "!failed"
+    return text
 
 
 def _quiet(_phase: str, _done: int, _total: int) -> None:
@@ -220,9 +245,10 @@ def _prepare(
             continue
         ctx.sha[s.rel] = hashlib.sha256(data).hexdigest()
         ctx.size[s.rel] = len(data)
+        _note_preprocessors(ctx, s.rel, s.path)
         if s.language != "jcl":
             continue
-        text = decode(data)
+        text = _decode_noted(ctx, s.rel, data, s.path)
         inputs.jcl_kind[s.rel] = kind = jcl.classify(text)
         # a member of only steps reads as a PROC with no PROC statement
         if kind in ("member", "proc"):
@@ -401,7 +427,9 @@ def context_of(source: Source, ctx: _Context, reads: tuple[str, ...] = ()) -> st
     """The fingerprint of what else *source*'s extraction reads (and of the
     extractors' version); *reads* are the members a COBOL program's COPY
     statements name, or the PROC names a JCL file's expansion looked up."""
-    return f"x{EXTRACT_VERSION}:{_inputs_context(source, ctx, reads)}"
+    found = f"x{EXTRACT_VERSION}:{_inputs_context(source, ctx, reads)}"
+    tag = ctx.preprocess.get(source.rel)
+    return f"{found}|pp={tag}" if tag else found
 
 
 def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
@@ -438,6 +466,8 @@ def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
         if members:
             path = nearest_files(source.rel, members)[0][0]
             found = f"{path}:{ctx.sha.get(path, '')}"
+            if tag := ctx.preprocess.get(path):
+                found += f":pp={tag}"
         parts.append(f"proc:{name}={found}")
     return fingerprint.digest(parts)
 
@@ -554,8 +584,14 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     """Read and extract one file. Any failure is recorded on the file, never
     raised: the scan goes on."""
     started = time.perf_counter()
+    failed = preprocessors.failures()
     record = _scan_file(source, inputs)
     record.seconds = time.perf_counter() - started
+    if preprocessors.failures() != failed:
+        # a preprocessor failed on this file or one it read: what was
+        # extracted is the text it never changed, so no hash is kept and
+        # the next scan runs the hook again (it may work by then)
+        record.sha256 = ""
     return record
 
 
@@ -573,7 +609,7 @@ def _scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
         data = source.path.read_bytes()
         record.sha256 = hashlib.sha256(data).hexdigest()
         record.mtime = source.path.stat().st_mtime
-        text = decode(data)
+        text = decode(data, source.path)
         if source.language == "cobol":
             _extract_cobol(record, source, text, inputs)
         elif source.language == "jcl":
@@ -628,6 +664,11 @@ PARALLEL_MIN = 64
 #: changes re-extracts the programs that COPY it, which are the biggest, and
 #: twenty of them take longer here than across the workers (2026-12-09).
 PARALLEL_MIN_BYTES = 256 * 1024
+#: A file's extraction deadline in a worker process when ``[cobol.limits]
+#: timeout_seconds`` sets none: one file the extractors cannot finish fails
+#: with the reason instead of holding the scan forever (#197). Generous: the
+#: slowest real file measured takes seconds. It starts no worker on its own.
+DEFAULT_WORKER_TIMEOUT = 600.0
 _worker_inputs: _Inputs | None = None
 #: A worker's copybook lookups, kept for its life (one scan): see
 #: ``lucille.cobol.api.cached_copybook_lookups``.
@@ -707,7 +748,11 @@ def _extract(
         [(sources[i],) for i in order],
         workers=max(1, jobs),
         failure=lambda i, reason: _failed(sources[order[i]], reason),
-        timeout_seconds=ctx.inputs.timeout_seconds,
+        timeout_seconds=(
+            ctx.inputs.timeout_seconds
+            if ctx.inputs.timeout_seconds is not None
+            else DEFAULT_WORKER_TIMEOUT
+        ),
         warmup=_init_worker,
         warmup_args=(ctx.inputs,),
     )
@@ -929,8 +974,11 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
                 data = path.read_bytes()
             except OSError:
                 continue
-            member, _ = jcl.proc_member_text(decode(data), name)
             label = str(path.resolve())
+            _note_preprocessors(ctx, label, path)
+            member, _ = jcl.proc_member_text(
+                _decode_noted(ctx, label, data, path), name
+            )
             ctx.inputs.procs[name] = {label: member}
             ctx.sha[label] = hashlib.sha256(data).hexdigest()
 

@@ -110,7 +110,7 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 | `timing.py` | `lu scan -v`: `timed(logger, label)` logs a block's seconds (INFO; its start at DEBUG; a failure as `failed after`), `log_slowest(files)` the extraction times that come back on `ScannedFile.seconds` (measured in `scan_file`, in the worker; not stored; 0 when reused), `configure(level, ...)` the stderr or file handler on the `lucille` logger (at INFO only `lucille.scan` passes, the rest at WARNING) and `level_for(verbose, debug)`. `ProgressLine.clear()` takes the in-place line away before a log line. `results._Fill` logs each results command as "done within" its seconds (they run side by side and are waited for in turn), keyed by the process object. |
 | `traits.py` | How a COBOL program is started, recorded on its file (`files.traits_json`, kept in `extract_json`): `cics` (its EXEC CICS commands, the quoted 1-4 character `RETURN` / `START TRANSID` literals, `pseudo_conversational`), `ims` (an unqualified `GU` / `GN` and an unqualified `ISRT` / `PURG` on the first USING operand of an entry, the I/O PCB: it converses with IMS/TM; DL/I batch, whose first PCB is a database PCB, never sends an unqualified ISRT), `mq` (`MQGET`, `MQCB` + `MQCTL` or `MQSUB`: it consumes a queue). From the opening paragraph (`opening`: `PROCEDURE DIVISION` to the second paragraph, comments left out): `cics.startup` (CICS start-up code: an IF/WHEN/EVALUATE testing EIBCALEN or DFHCOMMAREA, `receive`, `return_transid`; a HANDLE ABEND or MOVE DFHCOMMAREA is none; DECLARATIVES skipped; free format read) and `entries` (its `ENTRY 'name'` statements). Only the traits a program has; a trait that raises costs only the traits. |
 | `entry_points.py` | `load_graph(con)` reads a database into a `ScanGraph` (files with traits, connections by source; a database without `traits_json` reads without traits); `find_entry_points(graph)` lists the `EntryPoint`s (below). |
-| `call_tree.py` | `build_tree(graph, entry, depth=50)` -> `CallTree` (`root` `Node`s, `summary()`, `to_dict()`): the walk below. A unit's own names and statements (`subroutine`, cursor and SQL statement rows, `file_io_manifest`) and its screens and next transactions (`sends_map`, `receives_map`, `starts_transaction`) are left out of a tree (`_SKIPPED`). |
+| `call_tree.py` | `build_tree(graph, entry, depth=50)` -> `CallTree` (`root` `Node`s, `summary()`, `to_dict()`): the walk below. A unit's own names and statements (`subroutine`, cursor and SQL statement rows, `file_io_manifest`) and its screens and next transactions (`sends_map`, `receives_map`, `starts_transaction`) are left out of a tree (`_SKIPPED`). Each node reads its rows through `ScanGraph.out_for_job(file_id, job, _JOB_DATASETS)`, which drops dataset rows bound to another job without walking them (quadratic in jobs before, #197). |
 | `map_cli.py` | `lu entry-points` and `lu call-tree` (below); `_scan_first` passes `store_results=True` so fresh auto-scans populate `data_items` and `field_flows` for `lu testdata`, `lu docs` and `lu metrics`, and removes the new DB and reports the error if result-table storage fails. |
 | `measures.py` | What extraction measures of one file, kept on `ScannedFile.measures` (and in `extract_json`, so an incremental scan reuses it). `text_measures`: every file's `bytes`, `lines`, `code_lines`, `comment_lines` (told apart for COBOL, JCL, assembler) and `tokens`, an estimate (`estimate_tokens`: a token per four characters of a word, per two of punctuation, per line break; no tokenizer is bundled). `program_measures` (a COBOL program with an AST): `statements`, `max_nesting`, `gotos`, `alters`, `extended_complexity`, the dead paragraphs (`DeadCodeAnalyzer`) and the program's own unused fields (`UnusedVariableAnalyzer`, origins stamped; every one, `program_code` lists the first `NAMES_KEPT`), `unused_in_copybooks`, and per copybook member the fields it names (`copy_fields`) or only reaches through a group it names (`copy_groups`). `copybook_fields`: the data items a copybook's text declares (levels 01-49 and 77, no FILLER). |
 | `metrics.py` | `write_metrics(con, files, repo_root)`, run by `store` after the flows, inside a savepoint (a failure stores no metric, keeps the rest; `ScanSummary.metrics_error`, the summary prints `metrics: not stored (...)`): the tables under "Metrics" below. Blast radius is a bit-set closure over the reversed `calls` / `includes` / `executes` rows (`closure`, cycles included), so it costs one pass, not a walk per file. Schema 11 adds `dataset_touches.generation` (relative or absolute GDG generation, `''` for whole dataset), `dataset_touches.mode = 'define'` for GDG base definitions (counted in `jobs` only, not read/write steps), and `dataset_metrics.gdg` / `gdg_limit` (first definition by `(path, line)` wins). `metrics_cli.py` prints `(dataset, GDG, LIMIT N)` and per-touch generations (`(0)`, `(all generations)`, `(G0001V00)`) and emits `gdg`, `gdg_limit` and `generation` in JSON. |
@@ -333,6 +333,21 @@ A COBOL program's context also ends with the fingerprint of the wrapper
 programs `lucille.toml` declares, when there are any (`_Context.wrappers_tag`):
 declaring, changing or removing one extracts every program again.
 
+A file's context ends with `|pp=` and the fingerprint of the preprocessors its
+nearest config names (`_Context.preprocess`, by rel path or configured PROC
+label, `lucille.core.preprocessors.fingerprint` of its folder, a nested
+`lucille.toml` included) when there are any: editing one extracts the files
+under it again. A PROC or INCLUDE member's entry in a job's context carries its
+own `:pp=`, and a copybook's hash (`context.content_sha`) is folded with its
+fingerprint and path, so its member list (`members_by_sha`) and the programs
+that COPY it follow a hook edit too. `scan_file` keeps no hash for a file
+extracted while `preprocessors.failures()` moved (a hook raised or could not
+load): the next scan runs it again. A PROC or INCLUDE member read in `_prepare` (or a configured PROC library) while its hook failed gets `!failed` on its fingerprint (`_decode_noted`), so the jobs that expanded it are extracted again next time; a copybook member list read while a hook failed is not kept in `members_by_sha`. The scan reads each file through `discover.decode(data, path)`,
+which runs them (sniffing a file's kind reads its bytes as they are); so do
+the JCL text of `_prepare`, the configured PROC library members and the copybook
+member lists (`context.py`). `tests/scan/test_issue_197.py` covers #197 (a
+nested config's hook edit, a file read while its hook failed, a job whose PROC was read while its hook failed).
+
 Every context starts with `runner.EXTRACT_VERSION` (30 since an IMS system definition is file kind `imsgen`, so an incremental scan re-reads `.asm` members that hold one; 24 when `reads` and the
 copybook member lists mark the members a COPY ... REPLACING names; 23 when a
 COBOL program's `reads` began to mark its library-qualified members; 14 when COBOL programs and JCL
@@ -372,7 +387,9 @@ read is extracted again.
 
 Extraction (`scan_file`) runs in `--jobs` worker processes (`runner._extract`,
 default one per CPU, at most 16) once there are at least `PARALLEL_MIN` (64)
-files to extract; fewer are extracted in the scanning process. Each worker
+files to extract; fewer are extracted in the scanning process. A file a worker
+still holds after `DEFAULT_WORKER_TIMEOUT` (600 s, unless the inputs set
+`timeout_seconds`) fails instead of hanging the scan (#197). Each worker
 gets only what extraction needs (copybook directories, PROC texts, JCL
 kinds), once, in its warm-up, and keeps its copybook lookups from file to
 file (`lucille.cobol.api.cached_copybook_lookups`, opened in the warm-up;

@@ -546,6 +546,12 @@ report: RecursionRiskReport = RecursionRiskAnalyzer().analyze(ast)
 # RecursionRisk: mechanism/severity/explanation/procedures/program/is_dynamic/has_escape
 ```
 
+The units a program is written inside (`_enclosing_units`) are its
+`enclosing_program` chain plus the object-oriented units above it, not every
+`CobolProgram` parent: the tree keeps PROGRAM-ID units flat under the first,
+so a stacked program was read as nested in it (a false container CALL risk,
+and one walk of the first unit's statements per unit, #197).
+
 Finds recursion-driven infinite-loop risks. Two mechanisms, both surfaced as
 `RecursionRisk` entries with a `severity` and a plain-English `explanation`:
 

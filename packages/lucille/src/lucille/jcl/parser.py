@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -634,9 +634,32 @@ def validate_jcl(
     """
     if level is None:
         level = config.validation_level if config is not None else "basic"
-    effective_level = normalize_validation_level(level)
+    [errors] = validate_jcl_levels(
+        source,
+        (level,),
+        config,
+        proc_base_path=proc_base_path,
+        enable_external_procs=enable_external_procs,
+    )
+    return errors
 
-    errors: list[ParseError] = []
+
+def validate_jcl_levels(
+    source: str | Path | IO[Any],
+    levels: Sequence[ValidationLevel | str],
+    config: ParserConfig | None = None,
+    *,
+    proc_base_path: ProcBasePath = None,
+    enable_external_procs: bool = True,
+) -> list[list[ParseError]]:
+    """:func:`validate_jcl` at each of *levels*, in order, parsing *source*
+    once: ``lu jcl lint`` and the scan want two levels of every job, and
+    the strict parse is most of the cost (#197).
+
+    Raises:
+        ValueError: a level names no validation level.
+    """
+    effective = [normalize_validation_level(level) for level in levels]
     if not isinstance(source, str):
         # Read a Path or file-like object exactly once: the fallback below
         # needs the content again, and a pipe (/dev/stdin) or other stream
@@ -648,7 +671,7 @@ def validate_jcl(
         # A binary file or one with no ``//`` record at all: one finding,
         # not one "must start with //" error per line (a directory
         # ``--validate`` over a repo used to emit gigabytes).
-        return [not_jcl]
+        return [[not_jcl] for _ in effective]
 
     # First try normal parsing to catch basic structure issues
     try:
@@ -664,29 +687,38 @@ def validate_jcl(
             enable_external_procs=enable_external_procs,
             validate_job=False,
         )
-        _add_job_findings(job, effective_level, errors)
-        return errors
     except (JCLSyntaxError, JCLValidationError, JCLStructureError) as exc:
         # The strict parse stops at the first error; the line-by-line pass
         # below collects the others, and the strict error itself is reported
         # too -- it is often the only one naming the real cause (#75).
         strict_error = exc
+    else:
+        found: list[list[ParseError]] = []
+        for level in effective:
+            errors: list[ParseError] = []
+            _add_job_findings(job, level, errors)
+            found.append(errors)
+        return found
 
-    errors.extend(_validate_line_by_line(source, config, strict_error))
-    # The strict error must not hide the job's other findings (a PROC
-    # missing from a JCLLIB library used to leave it the only one): when a
-    # lenient parse gets through, its job.validate() findings are reported
-    # too.
-    _add_lenient_findings(
-        source,
-        effective_level,
-        config,
-        errors,
-        strict_error,
-        proc_base_path=proc_base_path,
-        enable_external_procs=enable_external_procs,
-    )
-    return errors
+    by_line = _validate_line_by_line(source, config, strict_error)
+    results: list[list[ParseError]] = []
+    for level in effective:
+        errors = list(by_line)
+        # The strict error must not hide the job's other findings (a PROC
+        # missing from a JCLLIB library used to leave it the only one): when
+        # a lenient parse gets through, its job.validate() findings are
+        # reported too.
+        _add_lenient_findings(
+            source,
+            level,
+            config,
+            errors,
+            strict_error,
+            proc_base_path=proc_base_path,
+            enable_external_procs=enable_external_procs,
+        )
+        results.append(errors)
+    return results
 
 
 def _add_lenient_findings(

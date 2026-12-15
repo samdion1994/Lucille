@@ -206,7 +206,9 @@ The flags `lu mock` shares with the other languages come from
 - `--config FILE` / `--no-config` on every leaf command (not on a group:
   a top-level value would be overwritten by the subcommand's default).
   `run_command_line` rejects a missing FILE with exit 2, then runs the
-  command inside `project/config.py`'s `selected_config()`, a context
+  command inside `project/config.py`'s `selected_config()` (and, with
+  `--no-config`, `lucille.core.preprocessors.suppressed()`: no
+  `[preprocess]` module runs, #197), a context
   variable every `load_config()` honours -- `doctor`, `skills mode` and
   the report's AI-mode detail reload the config themselves.
   `selected_config(None)` inherits, so `app run`'s in-process `run` keeps

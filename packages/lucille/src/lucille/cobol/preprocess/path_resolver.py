@@ -438,8 +438,14 @@ _DATA_ENTRY_RE = re.compile(
 )
 
 
-_MEMBER_JOB = re.compile(r"^//[A-Z0-9@#$]{1,8}\s+JOB\b", re.M)
-_MEMBER_PROC = re.compile(r"^//[A-Z0-9@#$]{0,8}\s+PROC\b", re.M)
+#: A JOB or PROC statement. Its name is any word, not only a valid
+#: one-to-eight character name: a templated member (``//@jobname@ JOB``)
+#: is still JCL, and read as a COBOL program it cost the scan's analysis
+#: commands time and memory for nothing (#197). A name holds no ``*`` and the
+#: verb ends at a blank or the line's end: ``//0001* JOB`` is a COBOL comment
+#: and ``//0001 PROC.`` a COBOL paragraph (sequence area ``//0001``).
+_MEMBER_JOB = re.compile(r"^//[^\s*]+\s+JOB(?:\s|$)", re.M)
+_MEMBER_PROC = re.compile(r"^//(?:[^\s*]+)?\s+PROC(?:\s|$)", re.M)
 _MEMBER_PROGRAM_ID = re.compile(r"\bPROGRAM-ID\s*\.?\s*['\"]?[A-Z0-9]", re.I)
 #: A COBOL comment line: ``*`` or ``/`` in column 7 (fixed format), or
 #: a line opening with ``*>`` (free format).

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lucille.cobol import api as cobol_api
+from lucille.core import preprocessors
 from lucille.core.discovery import iter_sources
 from lucille.core.lines import split_source_lines
 from lucille.core.source_io import decode_source
@@ -355,7 +356,11 @@ def discover(
     return sources
 
 
-def decode(data: bytes) -> str:
+def decode(data: bytes, path: str | Path | None = None) -> str:
     """Source text, decoded under the shared source-member policy
-    (:func:`lucille.core.source_io.decode_source`)."""
-    return decode_source(data)
+    (:func:`lucille.core.source_io.decode_source`); with the *path* it was
+    read from, after the project's preprocessors
+    (:mod:`lucille.core.preprocessors`). Sniffing a file's kind reads its
+    bytes as they are."""
+    text = decode_source(data)
+    return text if path is None else preprocessors.apply(path, text)
