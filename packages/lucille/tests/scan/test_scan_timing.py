@@ -511,3 +511,25 @@ def test_a_looping_config_link_is_no_match(repo: Path, tmp_path: Path) -> None:
     log = tmp_path / "scan.log"
     assert _scan(repo, tmp_path, "--log-file", str(log)) == 0
     assert log.exists()
+
+
+def test_a_log_that_cannot_be_flushed_still_restores_the_levels(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from lucille.scan import timing
+
+    class Broken(io.StringIO):
+        failed = False
+
+        def close(self) -> None:
+            if not self.failed:
+                self.failed = True
+                raise OSError("disk full")
+            super().close()
+
+    root = logging.getLogger("lucille")
+    before = (root.level, logging.getLogger("lucille.scan").level)
+    remove = timing.configure(logging.INFO, prog="lu scan", log_file=Broken())
+    remove()
+    assert (root.level, logging.getLogger("lucille.scan").level) == before
+    assert "not fully written: disk full" in capsys.readouterr().err

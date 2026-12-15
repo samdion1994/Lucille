@@ -186,12 +186,21 @@ def configure(
     logger.setLevel(level)
 
     def remove() -> None:
+        # levels first: a log file that cannot be flushed must not leave the
+        # package loggers at the scan's levels
+        root.setLevel(before[0])
+        logger.setLevel(before[1])
         for handler in handlers:
             root.removeHandler(handler)
             handler.close()
         if log_file is not None:
-            log_file.close()
-        root.setLevel(before[0])
-        logger.setLevel(before[1])
+            try:
+                log_file.close()
+            except OSError as exc:
+                # the scan's result stands; only its log is short
+                print(
+                    f"{prog}: warning: log file not fully written: {exc}",
+                    file=sys.stderr,
+                )
 
     return remove
