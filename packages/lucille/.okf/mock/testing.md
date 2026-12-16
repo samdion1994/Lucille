@@ -77,7 +77,8 @@ the 2026-08-04 record-expectations design note (removed); since 2026-12-16
 also LOW-VALUES recorded only in a text field),
 `test_generated_suite_checks.py` (2026-12-16: a generated RECEIVE MAP
 mock fills only the fields the program reads; a recording run failing only
-on demoted reach checks exits OK),
+on demoted reach checks exits OK, unless its SUMMARY line is missing or a
+FAIL belongs to no case),
 `test_malformed_input.py` (2026-08-13: a standing, parametrized
 "garbage input never surfaces an untyped exception" contract check for
 `dsl.parser.parse_cut`/`report.results.parse_stdout`, distinct from the
