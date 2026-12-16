@@ -21,6 +21,21 @@ def test_every_command_is_in_exactly_one_help_group():
     assert set(_GROUPED_COMMANDS) == set(_registered())
 
 
+def test_every_command_has_a_golden_line():
+    """`lu mock --help` no longer lists every command, so the golden file's
+    `--write` cannot find a new hidden one: pin it here instead."""
+    from pathlib import Path
+
+    golden = Path(__file__).parents[2] / "cli" / "golden_commands.tsv"
+    paths = {
+        line.split("\t")[0]
+        for line in golden.read_text(encoding="utf-8").splitlines()
+        if not line.startswith("#")
+    }
+    missing = [name for name in _registered() if f"mock {name}" not in paths]
+    assert not missing, f"add to tests/cli/golden_commands.tsv: {missing}"
+
+
 def test_help_describes_only_the_main_commands():
     from lucille.mock.cli.parser import MAIN_COMMANDS, TOOL_COMMANDS
 

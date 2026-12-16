@@ -40,8 +40,11 @@ change and goes through a deprecation first.
 
 `main(argv, prog)` runs one `lu mock` command line and returns its exit
 code (it reads no `sys.argv` and raises no `SystemExit`); `command_help()`
-is `{verb: one-line help}` of every command, what the `lucille` controller
-lists under `lu mock --help`. `prepare_process()` installs the runners'
+is `{verb: one-line help}` of the six commands the `lucille` controller
+describes under `lu mock --help` (since 2026-12-16; it was every command
+before), and `more_commands()` names the ones it lists on its "More:" line.
+Neither names `fixtures`, `debug`, `journal`, `runner`, `doctor` or
+`collect`, which still run. `prepare_process()` installs the runners'
 termination handler and *arms* the move of the old state directory
 (`~/.lucille/mock`, else `~/.mockymock`) into the per-user layout (#66:
 `gnucobol/` and `work/` to `toolchains/`, `claude-plugin/` to `plugins/`,
