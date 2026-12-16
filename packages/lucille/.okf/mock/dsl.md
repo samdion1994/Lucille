@@ -169,6 +169,8 @@ TESTCASE "<name>" [ TAGS "<tag>" ... ] [ USING PROVIDER <name> ]
   `record_rewrite.reach_check_lines`, kept on `_SuiteRun.demoted_lines`):
   the rewritten suite passes, so `lu mock init --scenarios branches` no
   longer reports "recording failed" for it (CardDemo COTRN02C, 2026-12-16).
+  `all_passed`'s other gates still apply: no SUMMARY line (`tests_run` 0),
+  an orphan FAIL or a duplicate case START keeps the exit FINDINGS.
 - Lines starting with `*>` are comments **outside** a `MOCK` body; inside a
   body they pass straight through as valid free-form COBOL (a mock body can
   legitimately contain a COBOL comment).

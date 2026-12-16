@@ -495,9 +495,20 @@ def _failed_verify_lines(suite_result: Any, suite: Any) -> set[int]:
 def _only_demoted_failures(suite_result: Any, suite: Any, demoted: set[int]) -> bool:
     """True when every failed case failed only on generated reach checks
     that `--record-expectations` has just demoted to a NOTE: the rewritten
-    suite has nothing left that fails, so recording succeeded."""
+    suite has nothing left that fails, so recording succeeded.
+
+    Every other gate of `TestSuiteResult.all_passed` still holds: a run
+    that never printed its SUMMARY line, or whose output held a FAIL no
+    case owns or a case that started twice, failed for a reason no
+    demotion removes."""
     from lucille.mock.report.json_report import _attribute_failure
 
+    if (
+        suite_result.tests_run <= 0
+        or suite_result.orphan_failures
+        or suite_result.duplicate_case_starts
+    ):
+        return False
     failed = [result for result in suite_result.results if not result.passed]
     if not failed or not demoted:
         return False

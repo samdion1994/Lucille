@@ -126,3 +126,31 @@ def test_any_other_failure_still_fails_the_recording_run() -> None:
     assert not _only_demoted_failures(result, suite, {5})
     # A plain VERIFY is never demoted, so it is never excused.
     assert reach_check_lines(_CUT.replace(" *> reach check", ""), {5}) == set()
+
+
+def test_a_run_that_never_printed_its_summary_still_fails() -> None:
+    # The binary stopped before AFTER-ALL: all_passed refuses it whatever
+    # the cases say, and a demoted reach check must not excuse it.
+    suite = parse_cut(_CUT)
+    result = parse_stdout(
+        "__LUCILLE__ TESTSUITE: S\n__LUCILLE__ CASE 001 START: arm\n"
+        "__LUCILLE__ CASE 001 FAIL: "
+        "VERIFY BRANCH MAIN-PARA@31:12/THEN WAS TAKEN AT LEAST ONCE, got 0\n"
+        "__LUCILLE__ CASE 001 END\n"
+    )
+    assert result.tests_run == 0
+    assert not _only_demoted_failures(result, suite, {5})
+
+
+def test_a_fail_no_case_owns_still_fails() -> None:
+    suite = parse_cut(_CUT)
+    result = parse_stdout(
+        "__LUCILLE__ TESTSUITE: S\n__LUCILLE__ CASE 001 START: arm\n"
+        "__LUCILLE__ CASE 001 FAIL: "
+        "VERIFY BRANCH MAIN-PARA@31:12/THEN WAS TAKEN AT LEAST ONCE, got 0\n"
+        "__LUCILLE__ CASE 001 END\n"
+        "__LUCILLE__ CASE 009 FAIL: EXPECT WS-RESP TO BE 0, got 12\n"
+        "__LUCILLE__ SUMMARY: RUN=1 FAILURES=2\n"
+    )
+    assert result.orphan_failures
+    assert not _only_demoted_failures(result, suite, {5})
