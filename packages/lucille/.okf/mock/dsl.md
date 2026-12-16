@@ -174,6 +174,13 @@ TESTCASE "<name>" [ TAGS "<tag>" ... ] [ USING PROVIDER <name> ]
   attribution) and `record_rewrite.demote_reach_checks` replace each failed
   marked line, one line for one, with a `*> NOTE:` naming the check, before
   `rewrite_cut_text` records the stubs. A plain `run` keeps it failing.
+  The recording run's exit is OK when every failed case failed only on
+  marked lines it just demoted (`run_suite._only_demoted_failures`, over
+  `record_rewrite.reach_check_lines`, kept on `_SuiteRun.demoted_lines`):
+  the rewritten suite passes, so `lu mock init --scenarios branches` no
+  longer reports "recording failed" for it (CardDemo COTRN02C, 2026-12-16).
+  `all_passed`'s other gates still apply: no SUMMARY line (`tests_run` 0),
+  an orphan FAIL or a duplicate case START keeps the exit FINDINGS.
 - Lines starting with `*>` are comments **outside** a `MOCK` body; inside a
   body they pass straight through as valid free-form COBOL (a mock body can
   legitimately contain a COBOL comment).
@@ -1517,6 +1524,19 @@ paragraph-grouped path described above, unchanged. A real
   only ABSTIME on FORMATTIME; nothing on ASSIGN/INQUIRE/ADDRESS/ASKTIME.
   A field also named by a non-input operand of any statement for the key
   is kept.
+- **A RECEIVE MAP mock fills only the map fields the program reads**
+  (2026-12-16, `cics.receive_map_layout`, called from `_single_row_body`
+  after `_cics_output_layout`): the fixture laid out every L/F/A/I field of
+  the input map, title and output-only lines included, with random data
+  (lengths like -7080), most of it never read: 1,688 of CardDemo's 6,093
+  generated lines. When every statement of the key is a `RECEIVE MAP` with
+  an `INTO`, a field stays when the scenario pins it, when the PROCEDURE
+  DIVISION (`_procedure_word_counts`, a word after OF/IN not counted)
+  names it or one of its level-88s (`ProgramContext.names_under`), or names
+  a group holding it more often than the program's RECEIVE MAPs name it
+  as their INTO area (`_receive_into_counts`): `MOVE MAPAI TO WS-X` reads
+  every field. If any field goes, the body starts with `MOVE LOW-VALUES TO
+  <INTO area>`, what CICS gives a field the user did not change.
 - **CICS RESP/RESP2 answer NORMAL** (issue #253): the bundle lays the
   `RESP(item)`/`RESP2(item)` operands out as ordinary fields with random
   values, which sent every happy path down `IF WS-RESP NOT =

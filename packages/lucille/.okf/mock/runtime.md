@@ -1008,7 +1008,9 @@ the second (`__VARCHAR` names them; the handler adds `NAME#L`). An
 a P-scaled number, bytes that are not UTF-8 text, as packed or binary data
 print) with `*> NOT RECORDABLE NAME -- reason` and no longer asks for
 another recording run for it; a value with control bytes (LOW-VALUES in a
-field not yet filled) leaves the stub to be recorded by a later run.
+field not yet filled) leaves the stub to be recorded by a later run, except
+LOW-VALUES throughout an `X`/`A`/`N`/`G` item, recorded as `TO BE
+LOW-VALUES` (2026-12-16).
 
 # Compiled-binary cache (2026-12-03, v2 2026-12-14)
 

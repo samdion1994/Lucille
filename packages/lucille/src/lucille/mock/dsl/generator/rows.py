@@ -19,6 +19,7 @@ from lucille.mock.dsl.generator.cics import (
     _cics_fixture_statements,
     _cics_output_layout,
     _cics_resp_names,
+    receive_map_layout,
 )
 from lucille.mock.dsl.generator.sql import _sql_status_lines
 from lucille.mock.splicer.reset import _POINTER_USAGES
@@ -252,7 +253,10 @@ def _single_row_body(
     body: list[str] = []
     normal_resp: list[str] = []
     if fixture.category == "CICS":
-        layout = _cics_output_layout(fixture, source)
+        layout, map_reset = receive_map_layout(
+            fixture, _cics_output_layout(fixture, source), source, pinned
+        )
+        body.extend(map_reset)
         # RESP/RESP2 answer DFHRESP(NORMAL) and 0 unless the scenario pins
         # them: a random number sent every happy path down the error
         # branch, and --record-expectations recorded it (issue #253).
