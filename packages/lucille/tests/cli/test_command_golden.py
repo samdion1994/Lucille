@@ -146,7 +146,13 @@ def _write() -> None:  # pragma: no cover - maintenance entry point
     # Keep every recorded path (hidden verbs included), then add new ones.
     paths = [path for path, _, _ in _read_golden()]
     for group in controller.GROUPS:
-        for path in (group, *(f"{group} {w}" for w in controller.command_help(group))):
+        verbs = list(controller.command_help(group))
+        if group == "mock":
+            from lucille.mock import api as mock_api
+
+            # `lu mock --help` names these without describing them.
+            verbs += mock_api.more_commands()
+        for path in (group, *(f"{group} {w}" for w in verbs)):
             if path not in paths:
                 paths.append(path)
     paths += [path for path in controller.TOP if path not in paths]

@@ -39,9 +39,9 @@ def _moved(home: Path) -> bool:
 
 def test_command_help_lists_every_command_with_its_help():
     helps = api.command_help()
-    assert set(helps) == set(_GROUPED_COMMANDS)
+    assert set(helps) | set(api.more_commands()) <= set(_GROUPED_COMMANDS)
     assert helps["run"]
-    assert all(isinstance(text, str) for text in helps.values())
+    assert all(isinstance(text, str) and text for text in helps.values())
 
 
 def test_command_help_names_every_verb_lucille_mock_help_lists(
@@ -50,14 +50,13 @@ def test_command_help_names_every_verb_lucille_mock_help_lists(
     from lucille.cli import main
 
     assert main(["mock", "--help"]) == 0
-    listed = {
-        line.split()[0]
-        for line in capsys.readouterr().out.splitlines()
-        if line.startswith("  ")
+    table = capsys.readouterr().out.split("More:")[0]
+    described = {
+        line.split()[0] for line in table.splitlines() if line.startswith("  ")
     }
-    # doctor and collect still run; `setup --check` and `suites --cases`
-    # replaced them in the help (lucille.cli.RETIRED).
-    assert listed == set(api.command_help()) - {"doctor", "collect"}
+    # The rest are named on the "More:" line; the tool commands and the
+    # retired doctor and collect still run but are not listed.
+    assert described == set(api.command_help())
 
 
 @pytest.mark.parametrize(

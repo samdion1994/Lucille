@@ -39,53 +39,77 @@ from lucille.mock.cli.commands import (
     suites,
 )
 
-# argparse has no native notion of subcommand groups, so this is a
-# formatted epilog block rather than a real grouping structure --
-# purely presentational, and updated by hand whenever a subcommand is
-# added or removed. See design/mock/2026-09-15-cli-ergonomics-design.md.
-_COMMAND_GROUPS_EPILOG = """\
-commands, grouped by how often you'll reach for them:
+#: The commands `lu mock --help` describes: the path from a program to tests
+#: that run, and the two whole-application runs. Their one-line help is
+#: written here, shorter than each command's own description.
+MAIN_COMMANDS: dict[str, str] = {
+    "setup": "Check GnuCOBOL is ready (--check only reports)",
+    "init": "Write a first .cut test suite for a program",
+    "run": "Compile and run a program's .cut suites",
+    "report": "One HTML report: results, coverage, mutation score",
+    "app": "Map a batch application's jobs and run it end to end",
+    "screens": "Run a CICS or IMS terminal session, screen by screen",
+}
 
-  Everyday:
-    init       one command from a program to a .cut file with real assertions
-    run        splice, compile, run, and assert a program against a .cut file
-    generate   scaffold a starter .cut file from a COBOL program
-    lint       static checks only, no Docker
-    collect    list a .cut file's suite and test cases
-    dependencies  what a program depends on, and what generate can keep real
-    suites     which program each .cut suite tests, no Docker
-    affected   run the suites a change to programs or copybooks can break
+#: Commands `lu mock --help` names on one line, without a description: each
+#: still runs and has its own --help.
+MORE_COMMANDS: tuple[str, ...] = (
+    "generate",
+    "lint",
+    "suites",
+    "affected",
+    "mutate",
+    "job",
+    "datasets",
+    "carve",
+    "dependencies",
+    "explain",
+    "export",
+    "clean",
+    "skills",
+    "dashboard",
+)
 
-  Diagnosing a failure:
-    doctor     one-shot terminal readiness report (start here)
-    explain    what a refusal code means and how to fix it
-    debug      interactive Debug Adapter Protocol session
-    dashboard  local status page for Docker/GnuCOBOL readiness
+#: Commands an editor, an assistant or a backend calls, not a person: they
+#: run as before, and no help lists them (design/mock/options-reference.md
+#: and docs/mock/README.md do).
+TOOL_COMMANDS: tuple[str, ...] = ("fixtures", "debug", "journal", "runner")
 
-  Reporting:
-    report     one HTML/JSON report: every step, a proof level per test
-    journal    record an assistant's step for the report's timeline
-    clean      remove the reports and saved results lu mock wrote
+#: Commands another one now covers (``lucille.cli.RETIRED`` names the
+#: replacement): they run, and no help lists them.
+RETIRED_COMMANDS: tuple[str, ...] = ("doctor", "collect")
 
-  Advanced:
-    mutate     mutation-test a program against its .cut suite
-    export     write mainframe-ready instrumented source
-    fixtures   print a FixtureBundle as JSON for editor integrations
-    skills     manage the packaged agent skills (Claude Code, GitHub Copilot)
-    setup      build the GnuCOBOL image and start the toolchain container
-    runner     run LegacyLens change-impact oracle jobs for the backend
-    job        run a whole JCL job end to end and compare its datasets
-    app        map a whole batch application (jobs, inputs, mocks) and run it end to end
-    carve      carve route-minimized .cut unit tests from a job/app trace
-    datasets   write every dataset a program or JCL job reads, from its copybooks
-    screens    run a CICS user session, screen by screen, against the real programs
+
+def _more_line(prefix: str = "More: ", width: int = 79) -> str:
+    """`MORE_COMMANDS` as one wrapped sentence."""
+    import textwrap
+
+    return textwrap.fill(
+        prefix + ", ".join(MORE_COMMANDS) + ".",
+        width=width,
+        subsequent_indent="  ",
+        break_on_hyphens=False,
+    )
+
+
+_NAME_WIDTH = max(len(name) for name in MAIN_COMMANDS)
+
+_COMMAND_GROUPS_EPILOG = (
+    "commands:\n"
+    + "".join(
+        f"  {name:<{_NAME_WIDTH}}  {text}\n" for name, text in MAIN_COMMANDS.items()
+    )
+    + "\n"
+    + _more_line()
+    + """
+Each has its own --help.
 
 Quick start:
-  lu mock setup --check                     is GnuCOBOL ready?
+  lu mock setup --check              is GnuCOBOL ready?
   lu mock init PROG.cbl              a first .cut suite with real assertions
   lu mock run PROG.cbl               run PROG.cut beside it
   lu mock run                        every .cut suite under this folder
-  lu mock lint PROG.cbl              static checks only, no Docker
+  lu mock report PROG.cbl            one HTML page for the suite
 
 Toolchain: commands that compile use GnuCOBOL on this machine: the tree in
 LUCILLE_MOCK_GNUCOBOL_HOME, else a GnuCOBOL 3.2 or later cobc on PATH (an
@@ -100,14 +124,16 @@ per-command defaults; flags always win.
 
 Run 'lu mock <command> --help' for a command's own options.
 """
+)
 
 
-#: Every command the epilog above names, in order; a test pins it against
+#: Every command, in the order of the groups above; a test pins it against
 #: the registered subcommands so a new one cannot be left out.
-_GROUPED_COMMANDS = tuple(
-    line.split()[0]
-    for line in _COMMAND_GROUPS_EPILOG.split("Quick start:")[0].splitlines()
-    if line.startswith("    ") and not line.startswith("     ")
+_GROUPED_COMMANDS = (
+    *MAIN_COMMANDS,
+    *MORE_COMMANDS,
+    *TOOL_COMMANDS,
+    *RETIRED_COMMANDS,
 )
 
 
@@ -294,10 +320,11 @@ def _add_config_flags(parser: argparse.ArgumentParser) -> None:
 
 
 def command_help() -> dict[str, str]:
-    """`{command: one-line help}` of every `lu mock` command, in help
-    order."""
-    for action in build_parser()._actions:
-        if isinstance(action, argparse._SubParsersAction):
-            helps = {c.dest: c.help or "" for c in action._choices_actions}
-            return {name: helps.get(name, "") for name in action.choices}
-    return {}  # pragma: no cover - the parser always has subcommands
+    """`{command: one-line help}` of the commands `lu mock --help`
+    describes (`MAIN_COMMANDS`), in help order."""
+    return dict(MAIN_COMMANDS)
+
+
+def more_commands() -> tuple[str, ...]:
+    """The commands `lu mock --help` names without a description."""
+    return MORE_COMMANDS

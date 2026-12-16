@@ -1,9 +1,14 @@
 # lu mock CLI: subcommand and flag reference
 
-`lu mock <subcommand> [options]`. Subcommands include `setup`,
-`init`, `generate`, `fixtures`, `run`, `debug`, `lint`, `mutate`,
-`collect`, `dependencies`, `suites`, `explain`, `dashboard`, `doctor`, `export`,
-`skills`. Running `lu mock` with no subcommand prints help and exits 1.
+`lu mock <subcommand> [options]`. `lu mock --help` describes six:
+`setup`, `init`, `run`, `report`, `app`, `screens`. It names the rest on
+one line: `generate`, `lint`, `suites`, `affected`, `mutate`, `job`,
+`datasets`, `carve`, `dependencies`, `explain`, `export`, `clean`,
+`skills`, `dashboard`. `fixtures`, `debug`, `journal` and `runner` are for
+editors, assistants and the LegacyLens backend, and `doctor` (now `setup
+--check`) and `collect` (now `suites --cases`) are retired: no help lists
+these six, but every one still runs and is documented below. Running
+`lu mock` with no subcommand prints help and exits 2.
 
 Only `setup`, `run`, `init`, `debug`, and `mutate` need a GnuCOBOL
 toolchain: GnuCOBOL 3.2 or later on this machine by default (nothing is

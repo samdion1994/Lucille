@@ -202,9 +202,9 @@ def test_top_level_help_groups_commands(capsys):
     from lucille.mock.cli.main import build_parser
 
     help_text = build_parser().format_help()
-    assert "Everyday:" in help_text
-    assert "Diagnosing a failure:" in help_text
-    assert "Advanced:" in help_text
+    assert "commands:" in help_text
+    assert "More: generate, lint" in help_text
+    assert "Quick start:" in help_text
 
 
 def test_per_pair_report_path_keeps_same_stem_suites_apart(tmp_path):

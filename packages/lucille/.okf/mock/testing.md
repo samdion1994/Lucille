@@ -737,7 +737,7 @@ order a backout restores, and queue copies.
 
 ## Retired command names
 
-`doctor` and `collect` still run but `lu mock --help` lists `setup --check` and `suites --cases` instead (`lucille.cli.RETIRED`): `unit/test_entry_point.py` expects the help to list every mock command but those two, `unit/test_cli_doctor.py` and `unit/test_cli_init.py` expect the `lu mock setup --check` wording, and `tests/cli/test_retired_commands.py` compares each old spelling with its replacement.
+`doctor` and `collect` still run but `lu mock --help` lists neither (`lucille.cli.RETIRED` names `setup --check` and `suites --cases`): `unit/test_entry_point.py` expects the help to describe exactly `api.command_help()` (the six main commands) with the rest on its "More:" line, `unit/test_cli_friendliness.py` that the tool commands (fixtures, debug, journal, runner) are hidden yet still run and that every registered command has a line in `tests/cli/golden_commands.tsv` (the golden `--write` only finds the listed ones), `tests/cli/test_retired_commands.py` accepts a "More:" command as a replacement, `unit/test_cli_doctor.py` and `unit/test_cli_init.py` expect the `lu mock setup --check` wording, and `tests/cli/test_retired_commands.py` compares each old spelling with its replacement.
 
 `tests/mock/unit/test_mainframe_export.py` pins that the export header names no `design/mock/` path.
 

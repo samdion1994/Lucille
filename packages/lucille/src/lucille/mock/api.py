@@ -100,10 +100,18 @@ def main(argv: Sequence[str], prog: str = "lu mock") -> int:
 
 
 def command_help() -> dict[str, str]:
-    """``{verb: one-line help}`` of every ``lu mock`` command."""
+    """``{verb: one-line help}`` of the ``lu mock`` commands its help
+    describes; :func:`more_commands` names the others it lists."""
     from lucille.mock.cli.parser import command_help as helps
 
     return helps()
+
+
+def more_commands() -> tuple[str, ...]:
+    """The ``lu mock`` commands its help names without a description."""
+    from lucille.mock.cli.parser import more_commands as more
+
+    return more()
 
 
 __all__ = [
@@ -122,6 +130,7 @@ __all__ = [
     "command_help",
     "load_config",
     "main",
+    "more_commands",
     "parse_cut",
     "parse_stdout",
     "prepare_process",

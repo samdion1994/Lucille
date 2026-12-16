@@ -6,7 +6,7 @@ Create, lint and list test files. Run these from `examples/mock/custprog`, which
 
 ## `lu mock`
 
-Shows the verbs of `lu mock`. Every verb has its own `--help`.
+Shows the main verbs of `lu mock` and names the others. Every verb has its own `--help`.
 
 ```bash
 lu mock --help
@@ -19,30 +19,15 @@ usage: lu mock <verb> [options]
 
 COBOL unit tests with mocked boundaries
 
-  setup      Check that GnuCOBOL is installed and say what to install when it is not (or, with Docker selected, bui...
-  init       One command from a COBOL program to a .cut file with real, golden-recorded assertions
-  suites     List which program each .cut suite tests (no Docker)
-  affected   Run the suites a change to programs or copybooks can break
-  generate   Scaffold a starter .cut file from a COBOL program
-  fixtures   Print a FixtureBundle (scenarios, mock data, expectations) as JSON for editor integrations
-  run        Splice, compile, run, and assert a COBOL program against a .cut file
-  debug      Start an interactive Debug Adapter Protocol session for a single test case (breakpoints, stepping, varia...
-  lint       Run every static refusal check on a program + .cut pair without Docker (fast, editor/CI friendly)
-  mutate     Mutation-test a program against its .cut suite: mutate statements one at a time and report which mutants...
-  collect    List a .cut file's suite and test cases (names, line numbers, tags) without running anything
-  explain    Print the catalogued explanation for a refusal code
-  dashboard  Serve a local web page showing whether Docker and the GnuCOBOL toolchain are up (read-only; does not bui...
-  doctor     Terminal-native readiness report (Docker/GnuCOBOL toolchain, lu cobol, config file) -- read-only, nev...
-  report     Write one HTML (and optional JSON) report for a program and its .cut suite: every analysis step, a verif...
-  journal    Append one assistant step to a suite's journal for 'lu mock report'
-  clean      Remove the reports and saved run/mutation results lu mock wrote (the .lucille/ folders); journals are k...
-  runner     Claim LegacyLens change-impact oracle jobs, run each load module's suites with --record-baseline / --bas...
-  job        Run a whole JCL job end to end: COBOL steps on real files, IEFBR14/IEBGENER/SORT emulated, COND/IF on th...
-  app        Map a whole batch application (every job, program and outside dataset, in run order, with every mock in ...
-  datasets   Write every dataset a COBOL program or JCL job reads, records built from the copybooks that map each file
-  screens    Run a .screens scenario: a user session at a CICS terminal, turn by turn, against the real compiled programs
-  export     Write the instrumented COBOL source to a file, adjusted for a real fixed-format COBOL compile (e.g. z/OS...
-  skills     Manage the packaged agent skills (Claude Code, GitHub Copilot)
+  setup    Check GnuCOBOL is ready (--check only reports)
+  init     Write a first .cut test suite for a program
+  run      Compile and run a program's .cut suites
+  report   One HTML report: results, coverage, mutation score
+  app      Map a batch application's jobs and run it end to end
+  screens  Run a CICS or IMS terminal session, screen by screen
+
+More: generate, lint, suites, affected, mutate, job, datasets, carve,
+  dependencies, explain, export, clean, skills, dashboard.
 
 Run `lu mock <verb> --help` for a verb's flags.
 ```

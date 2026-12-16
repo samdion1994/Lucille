@@ -25,6 +25,7 @@ PUBLIC = {
     "command_help",
     "load_config",
     "main",
+    "more_commands",
     "parse_cut",
     "parse_stdout",
     "prepare_process",

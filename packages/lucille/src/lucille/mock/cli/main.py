@@ -66,7 +66,7 @@ def _reject_unknown_command(
     hint = f" (did you mean '{close[0]}'?)" if close else ""
     print(
         f"{prog}: unknown command '{first}'{hint}\n"
-        f"Run '{prog} --help' to list every command.",
+        f"Run '{prog} --help' for the commands.",
         file=sys.stderr,
     )
     return USAGE
