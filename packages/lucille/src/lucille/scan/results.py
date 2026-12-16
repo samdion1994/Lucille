@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -54,6 +55,7 @@ from lucille.core.db import (
     sync_identity,
     table_columns,
 )
+from lucille.core.isolated import ITEM_TIMEOUT_ENV
 from lucille.core.selfexec import module_command
 from lucille.scan import db as scan_db
 from lucille.scan import relations, timing
@@ -884,7 +886,32 @@ def _is_expected_fill_exit(command: list[str], rc: int, stderr_text: str) -> boo
     sub = words[2] if len(words) > 2 else ""
     if sub == "reach" and rc == 2 and FILL_FIELD in stderr_text:
         return True
+    if sub == "copybook-impact" and rc == 2:
+        return _only_files_failed(stderr_text)
     return sub == "change-scope" and rc == 1 and not stderr_text.strip()
+
+
+#: How ``copybook-impact`` ends when some programs failed to parse
+#: (``lucille.cobol.cli.commands.codebase._exit_on_graph_errors``).
+_FILES_FAILED = re.compile(
+    r"warning: \d+ file\(s\) failed \(see the JSON output's errors\); "
+    r"the graph is incomplete"
+)
+
+
+def _only_files_failed(stderr_text: str) -> bool:
+    """Whether ``copybook-impact`` exited 2 only because some programs did
+    not parse: each failed program keeps no call-graph part, as ``reach``
+    (which exits 0 for the same programs) keeps no report for it, and the
+    rest are stored. Counting it as a failed fill marked every such scan
+    incomplete, so each later ``lu`` command scanned the checkout again,
+    and a first scan for a reader deleted the database it had just
+    written. Any other error line (a missing file, a traceback) is still a
+    failure."""
+    lines = [line for line in stderr_text.splitlines() if line.strip()]
+    if not lines or not _FILES_FAILED.fullmatch(lines[-1].strip()):
+        return False
+    return not any(line.startswith(("error:", "Traceback")) for line in lines[:-1])
 
 
 class _Fill:
@@ -1060,13 +1087,21 @@ def _kill_group(process: subprocess.Popen[bytes]) -> None:
 _STOP_GRACE = 5.0
 
 
-def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any]:
+def fill(
+    root: Path,
+    db: Path | str,
+    run_id: str | None = None,
+    file_timeout: float | None = None,
+) -> dict[str, Any]:
     """Store every COBOL program's results in the database at *db* (scanned
     from *root*): run the commands of :func:`_commands` with the database as
     their cache, then write the plain tables (with *run_id*, only while the
-    database is still that scan's: :func:`write_tables`). Returns the rows
-    per table and ``error``, why a command could not run (None when all
-    did)."""
+    database is still that scan's: :func:`write_tables`). With
+    *file_timeout*, each command's parser workers give up on one program
+    after that many seconds, as the scan's own workers do (the program then
+    fails alone; without it one program the analyses cannot finish held the
+    whole step for :data:`FILL_TIMEOUT`). Returns the rows per table and
+    ``error``, why a command could not run (None when all did)."""
     if not _has_cobol_programs(db):
         # Nothing to store: the commands would only report "no COBOL program".
         return {"data_items": 0, "field_flows": 0, "error": None}
@@ -1081,6 +1116,8 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
     # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
     env = {**os.environ, SCAN_FILL_ENV: "1"}
     _child_log_env(env)
+    if file_timeout is not None:
+        env[ITEM_TIMEOUT_ENV] = f"{file_timeout:g}"
     if nearest:
         env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
     password = split_db_password(str(db))[1] if is_postgres_url(db) else None

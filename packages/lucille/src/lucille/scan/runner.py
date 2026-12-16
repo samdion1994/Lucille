@@ -1564,7 +1564,16 @@ def _scan_repository(
     if store_results:
         report(RESULTS, 0, 1)
         with timed(logger, "storing each program's analysis results"):
-            summary.results = results.fill(root, db, run_id=detail[relations.RUN_ID])
+            summary.results = results.fill(
+                root,
+                db,
+                run_id=detail[relations.RUN_ID],
+                file_timeout=(
+                    ctx.inputs.timeout_seconds
+                    if ctx.inputs.timeout_seconds is not None
+                    else DEFAULT_WORKER_TIMEOUT
+                ),
+            )
         if "data_relations" in summary.results:
             # derived again with the new field flows, in their transaction
             summary.data_relations = summary.results.pop("data_relations")

@@ -40,6 +40,7 @@ from lucille.cobol.preprocess.models import CopybookSearchPath
 from lucille.cobol.preprocess.path_resolver import PathResolver
 from lucille.cobol.profiling import ProfilingResult
 from lucille.core.frontend import BatchResult as _FrontEndBatchResult
+from lucille.core.isolated import inherited_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -369,6 +370,10 @@ def parse_files(
     if workers is not None and workers <= 0:
         raise ValueError("workers must be >= 1 or None")
     validate_limits(timeout_seconds, max_file_bytes)
+    if timeout_seconds is None:
+        # ``lu scan`` gives the commands storing its results its per-file
+        # deadline: a file that never finishes fails alone
+        timeout_seconds = inherited_timeout()
 
     if prof_output is not None and prof_output.endswith(".prof"):
         raise ValueError(
@@ -697,6 +702,8 @@ def parse_files_with_copybooks(
         list[BatchResult] in input order.
     """
     validate_limits(timeout_seconds, max_file_bytes)
+    if timeout_seconds is None:
+        timeout_seconds = inherited_timeout()  # as parse_files
     if timeout_seconds is not None and workers is not None and workers <= 0:
         raise ValueError("workers must be >= 1 or None")
     if prof_output is not None and prof_output.endswith(".prof"):

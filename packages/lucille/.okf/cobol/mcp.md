@@ -386,7 +386,10 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   that overruns has its worker stopped and the file fails with
   `timed out after ...` (not transient: not retried, kept on disk). A parse
   in the server process (`--workers 1`, or under `PARALLEL_THRESHOLD` files)
-  cannot be stopped. The pool's workers get the cap through
+  cannot be stopped. With no `timeout_seconds`, `iter_isolated` takes
+  `$LUCILLE_ITEM_TIMEOUT` (`inherited_timeout()`, set by `lu scan` for the
+  commands that store its results), and `_compute` then pools even a few
+  files, so the deadline holds. The pool's workers get the cap through
   `_init_worker(root, config, max_file_bytes)`. Both limits are part of
   `_config_key()`, so changing either starts afresh, and so is the root's
   preprocessor fingerprint (`lucille.core.preprocessors`, #197); each file's

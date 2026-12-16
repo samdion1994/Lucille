@@ -933,8 +933,9 @@ def scan_files(
         return ScanReport(options=opts)
 
     resolved_workers = workers if workers is not None else (os.cpu_count() or 1)
+    timeout = _timeout(opts)
 
-    if opts.timeout_seconds is None and resolved_workers == 1:
+    if timeout is None and resolved_workers == 1:
         return ScanReport(options=opts, files=[scan_one(p, opts) for p in path_list])
 
     held = _held_scans(path_list, opts)
@@ -944,7 +945,7 @@ def scan_files(
         fresh = run_with_timeouts(
             scan_one,
             [(p, opts) for p in todo],
-            timeout_seconds=opts.timeout_seconds,
+            timeout_seconds=timeout,
             workers=resolved_workers,
             failure=_scan_limit_failure(todo),
             warmup=_warm_scan_worker,
@@ -955,6 +956,17 @@ def scan_files(
     else:
         files = [held[p] for p in path_list]
     return ScanReport(options=opts, files=files)
+
+
+def _timeout(options: ScanOptions) -> float | None:
+    """The per-file deadline: the options' own, else the one ``lu scan``
+    gives the commands that store its results
+    (:func:`lucille.core.isolated.inherited_timeout`)."""
+    from lucille.core.isolated import inherited_timeout
+
+    if options.timeout_seconds is not None:
+        return options.timeout_seconds
+    return inherited_timeout()
 
 
 # The key ``UnitScan.to_dict`` writes only when an analyzer failed.
@@ -988,13 +1000,14 @@ def store_reports(
     if not todo:
         return held, ScanReport(options=options)
     resolved_workers = workers if workers is not None else (os.cpu_count() or 1)
-    if options.timeout_seconds is None and resolved_workers == 1:
+    timeout = _timeout(options)
+    if timeout is None and resolved_workers == 1:
         fresh = [scan_one(path, options) for path in todo]
     else:
         fresh = run_with_timeouts(
             scan_one,
             [(p, options) for p in todo],
-            timeout_seconds=options.timeout_seconds,
+            timeout_seconds=timeout,
             workers=resolved_workers,
             failure=_scan_limit_failure(todo),
             warmup=_warm_scan_worker,
