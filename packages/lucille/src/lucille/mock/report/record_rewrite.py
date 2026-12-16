@@ -20,6 +20,7 @@ from lucille.mock.analysis.assertion_labels import (
 from lucille.mock.dsl.generator.branch_reach import REACH_CHECK_MARK
 from lucille.mock.dsl.pictures import (
     has_p_scaling,
+    is_alphanumeric_picture,
     leaf_name,
     picture_for,
     render_expect_value,
@@ -42,7 +43,8 @@ class RecordedExpectation:
     value: str
     #: The EXPECT value text to write as-is, bypassing render_expect_value:
     #: TRUE/FALSE for a level-88 name, the bare occurrence number for an
-    #: INDEXED BY index-name (issue #237).
+    #: INDEXED BY index-name (issue #237), LOW-VALUES for a field that
+    #: holds nothing but X'00'.
     rendered: str | None = None
 
 
@@ -226,36 +228,26 @@ def build_recording_report(
                 RecordedExpectation(stub=stub, value=value, rendered=str(occurrence))
             )
             continue
-        if base_name in address_items:
-            # DISPLAY of a POINTER-family item prints an address, of an
-            # INDEX item an implementation-defined number: neither is a
-            # value a golden can pin, and `EXPECT P TO BE "0x..."` does not
-            # even compile (a pointer is not comparable with a literal).
+        never = _never_recordable(
+            base_name in address_items, picture_for(stub.data_name, pictures)
+        )
+        if never is not None:
             report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    "it is a USAGE POINTER/PROCEDURE-POINTER/INDEX item, "
-                    "whose DISPLAY text is an address, not data -- assert it "
-                    "by hand if at all (e.g. TO BE NULL)",
-                    final=True,
-                )
+                SkippedStub(stub.line, stub.data_name, never, final=True)
             )
             continue
-        if has_p_scaling(picture_for(stub.data_name, pictures)):
-            # DISPLAY shows a P-scaled item's stored digits without its
-            # scaling positions (12300 in a `9(3)PP` prints `00123`), so
-            # the recorded text is not the value: a golden built from it
-            # fails the next run (issue #194).
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    "its PICTURE has P scaling positions, which DISPLAY "
-                    "leaves out of the text it prints -- write this EXPECT "
-                    "by hand with the scaled value",
-                    final=True,
-                )
+        if (
+            value
+            and not value.strip("\x00")
+            and is_alphanumeric_picture(picture_for(stub.data_name, pictures))
+        ):
+            # LOW-VALUES throughout in a text field (a map field the program
+            # cleared and never filled): the figurative constant is the same
+            # bytes on every compiler and code page, so it is a golden like
+            # any. A numeric item holding X'00' is invalid data, and a group
+            # has no PICTURE here to say it is text: both stay skipped.
+            report.recorded.append(
+                RecordedExpectation(stub=stub, value=value, rendered="LOW-VALUES")
             )
             continue
         not_text = _not_text_reason(value)
@@ -279,6 +271,31 @@ def build_recording_report(
             continue
         report.recorded.append(RecordedExpectation(stub=stub, value=value))
     return report
+
+
+def _never_recordable(address_item: bool, picture: str | None) -> str | None:
+    """Why no run can record a field whatever value it holds, or None."""
+    if address_item:
+        # DISPLAY of a POINTER-family item prints an address, of an
+        # INDEX item an implementation-defined number: neither is a
+        # value a golden can pin, and `EXPECT P TO BE "0x..."` does not
+        # even compile (a pointer is not comparable with a literal).
+        return (
+            "it is a USAGE POINTER/PROCEDURE-POINTER/INDEX item, "
+            "whose DISPLAY text is an address, not data -- assert it "
+            "by hand if at all (e.g. TO BE NULL)"
+        )
+    if has_p_scaling(picture):
+        # DISPLAY shows a P-scaled item's stored digits without its
+        # scaling positions (12300 in a `9(3)PP` prints `00123`), so
+        # the recorded text is not the value: a golden built from it
+        # fails the next run (issue #194).
+        return (
+            "its PICTURE has P scaling positions, which DISPLAY "
+            "leaves out of the text it prints -- write this EXPECT "
+            "by hand with the scaled value"
+        )
+    return None
 
 
 def _high_values_in_text(value: str, picture: str | None) -> bool:
@@ -321,6 +338,20 @@ _NOT_TEXT_BYTES = (
     "carry them -- write this EXPECT by hand (e.g. TO BE "
     "HIGH-VALUES)"
 )
+
+
+def reach_check_lines(cut_text: str, failed_lines: set[int]) -> set[int]:
+    """The lines of `failed_lines` that hold a generated reach check (a
+    VERIFY line ending in `branch_reach.REACH_CHECK_MARK`): what
+    `demote_reach_checks` turns into a NOTE."""
+    lines = split_source_lines(cut_text)
+    return {
+        number
+        for number in failed_lines
+        if 1 <= number <= len(lines)
+        and (text := lines[number - 1].strip()).startswith("VERIFY ")
+        and text.endswith(REACH_CHECK_MARK)
+    }
 
 
 def demote_reach_checks(cut_text: str, failed_lines: set[int]) -> str | None:

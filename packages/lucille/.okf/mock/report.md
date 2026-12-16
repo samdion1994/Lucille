@@ -432,6 +432,12 @@ TestSuiteResult (this module's parse_stdout)  ─┼─► build_recording_repor
   P-scaled number, bytes that are not UTF-8 text) becomes `*> NOT
   RECORDABLE NAME -- reason` in the rewritten file; a value with control
   bytes (LOW-VALUES) is skipped without that, so a later run records it.
+  A value that is LOW-VALUES throughout, in an item whose PICTURE is text
+  (`is_alphanumeric_picture`), is recorded as `EXPECT NAME TO BE
+  LOW-VALUES` (2026-12-16: 114 of CardDemo's 126 unrecorded stubs were
+  map fields left LOW-VALUES); a numeric item or a group (no PICTURE in
+  `pictures`) stays skipped. The address and P-scaling skips are
+  `_never_recordable`.
   A stub on a POINTER-family or INDEX item is skipped, not recorded
   (`address_fields`, passed to `build_recording_report`, 2026-10-12): its
   DISPLAY text is an address, and `EXPECT P TO BE "0x..."` does not compile.

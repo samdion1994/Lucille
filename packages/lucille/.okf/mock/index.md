@@ -55,7 +55,10 @@ caller uses them directly, never the command line:
   `TestResult` (`cases`). `RunSuiteRequest.return_codes` (not a flag) makes
   each case print its RETURN-CODE (`BuildOptions.return_codes` ->
   `build_driver(emit_return_code=True)`, an `RC` marker): what a job step
-  reads instead of a dummy `EXPECT RETURN-CODE TO BE 0`.
+  reads instead of a dummy `EXPECT RETURN-CODE TO BE 0`. Under
+  `record_expectations` the exit is OK when the only failures were
+  generated reach checks the recording demoted (`_only_demoted_failures`,
+  see [dsl](dsl.md)).
 * `engine.generate_suite.generate_suite(GenerateSuiteRequest, out=None) ->
   GenerateSuiteResult`: the scaffold (or `--fill`), with the `.cut` written.
 * `lu mock report --execute` calls `run_suite` too (`report.test_report.

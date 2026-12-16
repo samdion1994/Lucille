@@ -105,9 +105,15 @@ map fields the program fills, the text of a `SEND TEXT`, the COMMAREA it
 passes on, and the next transaction or program when a data item names it.
 The values are the ones the first run left in the program's storage after
 the turn, labelled `CHARACTERIZATION`: they pin what the program does, not
-what it should do. A map field that still holds LOW-VALUES is skipped with
-the reason. Each test is one program for one turn; following a chain of
-screens (XCTL, RETURN TRANSID) is not part of this.
+what it should do. A map field the program left empty is checked as
+`EXPECT CRDSEL2O TO BE LOW-VALUES`. The mocked `RECEIVE MAP` types only into
+the fields the program reads and leaves the rest LOW-VALUES, as CICS does
+for a field the user did not change. Each test is one program for one turn;
+following a chain of screens (XCTL, RETURN TRANSID) is `lu mock screens`.
+
+With `--scenarios branches`, a case whose generated data does not reach the
+arm it is named for gets its reach check turned into a `*> NOTE:` while
+recording, and `init` still finishes: the recorded suite passes.
 
 ## `lu mock generate`
 

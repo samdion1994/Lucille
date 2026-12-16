@@ -492,6 +492,29 @@ def _failed_verify_lines(suite_result: Any, suite: Any) -> set[int]:
     return lines
 
 
+def _only_demoted_failures(suite_result: Any, suite: Any, demoted: set[int]) -> bool:
+    """True when every failed case failed only on generated reach checks
+    that `--record-expectations` has just demoted to a NOTE: the rewritten
+    suite has nothing left that fails, so recording succeeded."""
+    from lucille.mock.report.json_report import _attribute_failure
+
+    failed = [result for result in suite_result.results if not result.passed]
+    if not failed or not demoted:
+        return False
+    for result in failed:
+        try:
+            case = suite.test_cases[int(result.case_id) - 1]
+        except (ValueError, IndexError):
+            return False
+        if not result.failure_reasons:
+            return False
+        for reason in result.failure_reasons:
+            failure = _attribute_failure(reason, case)
+            if failure.kind != "verify" or failure.line not in demoted:
+                return False
+    return True
+
+
 def _wants_boundary_coverage(args: RunSuiteRequest) -> bool:
     return bool(
         getattr(args, "boundary_coverage", None)
@@ -657,6 +680,8 @@ class _SuiteRun:
     cut_text: str = ""
     stub_scan: StubScanResult | None = None
     record_conditions: set[str] = field(default_factory=set)
+    #: .cut lines of the generated reach checks a recording run demoted.
+    demoted_lines: set[int] = field(default_factory=set)
     instrumented: list[str] = field(default_factory=list)
     # Where each instrumented line came from (normalized line, None for
     # inserted code); None when real-file staging moved lines after the
@@ -1153,6 +1178,7 @@ class _SuiteRun:
         from lucille.mock.report.record_rewrite import (
             build_recording_report,
             demote_reach_checks,
+            reach_check_lines,
             recorded_counts,
             rewrite_cut_text,
         )
@@ -1184,9 +1210,9 @@ class _SuiteRun:
         recording.counts = recorded_counts(stub_scan, suite, suite_result)
         # A generated reach check the run failed: the case never reached its
         # arm. Recording makes the suite green, so it becomes a NOTE.
-        demoted = demote_reach_checks(
-            cut_text, _failed_verify_lines(suite_result, suite)
-        )
+        failed_lines = _failed_verify_lines(suite_result, suite)
+        self.demoted_lines = reach_check_lines(cut_text, failed_lines)
+        demoted = demote_reach_checks(cut_text, failed_lines)
         rewritten = rewrite_cut_text(
             demoted if demoted is not None else cut_text,
             recording,
@@ -1357,9 +1383,10 @@ class _SuiteRun:
             )
         if coverage_gate_failed or baseline_differs:
             return FINDINGS
-        return (
-            OK if suite_result.all_passed and self.executed.exit_code == 0 else FINDINGS
+        passed = suite_result.all_passed or _only_demoted_failures(
+            suite_result, self.suite, self.demoted_lines
         )
+        return OK if passed and self.executed.exit_code == 0 else FINDINGS
 
 
 def _run_single_suite(args: RunSuiteRequest) -> int:
