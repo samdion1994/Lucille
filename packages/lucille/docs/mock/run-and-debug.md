@@ -101,6 +101,25 @@ line 32 [stmt-delete] delete ADD statement
 4 mutant(s)
 ```
 
+Run without `--list` to build and run every mutant against the suite; the
+score is killed mutants over scored ones. A suite fresh from `lu mock
+generate` has no EXPECT lines yet, so it scores close to zero: record what
+the program does first with `lu mock run --record-expectations`, and use
+`--scenarios branches` to reach more of it. Measured on all 31 AWS CardDemo
+programs (Lucille 2.6.0, GnuCOBOL 3.2):
+
+| Suite | Killed / scored | Score |
+| --- | --- | --- |
+| as generated | 20 / 3,745 | 0.5% |
+| generated, then `--record-expectations` | 407 / 3,745 | 10.9% |
+| `--scenarios branches`, then recorded | 1,014 / 3,745 | 27.1% |
+
+On mutants that are known to change what CardDemo's nightly batch writes,
+a recorded happy-path suite catches 82% (CBACT04C) and 92% (CBTRN02C), but
+5% for CBSTM03A, whose generated case runs little of the program. Method,
+per-program numbers and an agent comparison:
+[parser-eval's 2026-12-16 report](https://github.com/samdion1994/parser-eval/blob/main/reports/2026-12-16-unittest-screen.md).
+
 ## `lu mock explain`
 
 Explains a refusal code in plain words, with the fix. `--list` shows every code.
