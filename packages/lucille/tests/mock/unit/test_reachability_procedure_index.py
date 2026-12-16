@@ -3,11 +3,11 @@
 to in `tests/cobol/unit/analysis/test_procedure_ranges.py`: `X1` in two
 sections, `PERFORM X1 OF S2`, `PERFORM A THRU B` across them.
 
-The BFS still keys paragraphs by bare name, so its ranges are the cobol
-ranges' names; the case is still refused AMBIGUOUS_PARAGRAPH (issue #284)
-because boundary sites and splice plans cannot tell the two `X1` apart.
-These pin agreement with the cobol ranges; the old bare-name lookup gave
-the same answers (the resolver change is no behaviour change).
+The BFS keys paragraphs by name, so on the raw AST its ranges are the cobol
+ranges' bare names and the case is refused AMBIGUOUS_PARAGRAPH (issue #284).
+Every lu mock command runs `normalize_flow_targets` first, which names the
+two `X1` by their sections (`X1 OF S2`, the cobol keys): then the walk
+reaches the cobol range keys themselves, and nothing is refused.
 """
 
 from __future__ import annotations
@@ -74,11 +74,27 @@ def test_thru_range_matches_the_cobol_range():
     assert reached == {"M1"} | (_names(index, cobol_range) - {"S2"})
 
 
-def test_shared_name_is_still_refused():
+def test_shared_name_is_refused_on_the_raw_ast():
     ast = _ast(SHARED)
     case = parse_cut('TESTSUITE "s"\nTESTCASE "c"\n    PERFORM M0\n').test_cases[0]
     reasons = check_test_case(analyze(ast), ast, case)
     assert [r.code for r in reasons] == ["AMBIGUOUS_PARAGRAPH"]
+
+
+def test_qualified_names_walk_the_cobol_keys():
+    from lucille.mock.analysis.flow_targets import normalize_flow_targets
+
+    ast = _ast(SHARED)
+    index = ProcedureIndex.build(ast.procedure_division)
+    normalize_flow_targets(ast)
+    reached, reasons = _reachable_paragraphs(ast, "M0")
+    assert reasons == []
+    assert reached == {"M0", "X1 OF S2"}
+    reached, reasons = _reachable_paragraphs(ast, "M1")
+    assert reasons == []
+    assert reached == {"M1"} | (set(index.thru_range("A", "B")) - {"S2"})
+    case = parse_cut('TESTSUITE "s"\nTESTCASE "c"\n    PERFORM M0\n').test_cases[0]
+    assert check_test_case(analyze(ast), ast, case) == []
 
 
 def test_target_spelled_in_another_case_stays_unresolved():

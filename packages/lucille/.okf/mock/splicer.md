@@ -1754,7 +1754,16 @@ and re-takes its baseline after a BEFORE-EACH PERFORM
 (`_probe_baseline_lines`); the VERIFY guard accepts probe keys. A
 `FlowProbePlan` carries `insert_after` and `sentence`: a branch probe's
 count goes after the line before the arm's first statement, without a
-period, as one more statement of the arm.
+period, as one more statement of the arm. When that statement shares its
+line with the ELSE / WHEN / IF before it (`split_column`, 2026-12-16),
+`insert_probes` records a split instead and `_apply_splits` (first step
+of `apply_with_origins`, after `extend_loops`) replaces the line with
+[code before the column, counting lines, the rest at its own column]; when
+a site's splice already starts on that line, the split is applied to its
+first replacement line (the `span_lead`), and several probes on one line
+split it right to left. A flow-mocked paragraph keyed `X OF S`
+(`qualify_shared_paragraphs`) re-emits its header as `X.`
+(`flow_targets.bare_name`), keeping it in its own section.
 
 FAIL lines include the actual value alongside the expectation, mirroring
 the format the MVP plan and `report` tests always assumed: an EXPECT

@@ -274,11 +274,13 @@ class _FlowTargets:
     recorded, else the paragraph of that name in the referencing
     statement's own section, else the unique name; an ambiguous reference
     keeps every candidate. Each resolved procedure is then named as this
-    package keys it, by its bare name: the walk itself stays name-keyed, so
+    package keys it, by its name: the walk itself stays name-keyed, so
     resolution decides *whether* a reference names a procedure, not which
-    body runs. A paragraph name two SECTIONs share stays one name here and
-    `AMBIGUOUS_PARAGRAPH` refuses the case (`duplicated_paragraph_names`),
-    so qualification never narrows what the gates walk.
+    body runs. A paragraph name two SECTIONs share is already `X OF S` on
+    both the paragraph and every reference by now
+    (`flow_targets.qualify_shared_paragraphs`), so each body is its own
+    name; on a raw AST it stays one name and `AMBIGUOUS_PARAGRAPH` refuses
+    the case (`duplicated_paragraph_names`).
 
     Fail closed: a reference naming no procedure resolves to nothing (the
     caller refuses UNRESOLVED_FLOW_TARGET), and so does one spelled
@@ -1406,9 +1408,10 @@ def _first_non_fallthrough(falls: list[bool]) -> list[int | None]:
 
 
 def duplicated_paragraph_names(program: Any, *, every: bool = False) -> set[str]:
-    """Paragraph names defined more than once in the PROCEDURE DIVISION
-    (one per SECTION, which COBOL allows: an unqualified reference
-    resolves to the current section's, `X IN S` names one explicitly).
+    """Paragraph names defined more than once in the PROCEDURE DIVISION.
+    Once `normalize_flow_targets` has run, a name two SECTIONs share is
+    `X OF S` on each, so what is left is a name defined twice in one
+    SECTION (or outside any), which nothing tells apart.
 
     Every analysis in this package keys paragraphs by bare name, so for
     such a name it walks one definition's body and matches boundary sites

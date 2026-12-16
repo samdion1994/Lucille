@@ -247,9 +247,10 @@ def _scaffold_placeholder(
             continue
         sites_by_paragraph.setdefault(site.paragraph_name, []).append(site)
 
-    # A paragraph name defined in two SECTIONs: `PERFORM <name>` does not
-    # compile unqualified, and lint refuses any case reaching it
-    # (AMBIGUOUS_PARAGRAPH, issue #284), so no case is scaffolded for it.
+    # A paragraph name defined twice in one SECTION (two SECTIONs sharing a
+    # name are told apart as `X OF S`, `qualify_shared_paragraphs`):
+    # `PERFORM <name>` does not compile, and lint refuses any case reaching
+    # it (AMBIGUOUS_PARAGRAPH, issue #284), so no case is scaffolded for it.
     ambiguous: list[str] = []
     if context is not None and context.program is not None:
         duplicated = duplicated_paragraph_names(context.program, every=True)
@@ -260,8 +261,8 @@ def _scaffold_placeholder(
     lines = [f'TESTSUITE "{_quote_safe(suite_name)}"', ""]
     if ambiguous:
         lines.append(
-            "*> Not scaffolded: these paragraph names are defined in more "
-            "than one SECTION,"
+            "*> Not scaffolded: these paragraph names are defined more than "
+            "once in one SECTION,"
         )
         lines.append(
             "*> which lu mock cannot tell apart. Rename them to test their boundaries."

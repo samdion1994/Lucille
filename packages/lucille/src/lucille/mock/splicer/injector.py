@@ -35,6 +35,7 @@ from lucille.mock.analysis.clause_bodies import (
     LiftedClause,
     clause_guard_lines,
 )
+from lucille.mock.analysis.flow_targets import bare_name
 from lucille.mock.analysis.io_copy import DataLayout, from_move, into_move
 from lucille.mock.analysis.mock_surface import BoundarySite
 from lucille.mock.analysis.refusal import (
@@ -1264,7 +1265,9 @@ def build_flow_dispatch(
     that don't mock it."""
     suffix = " SECTION" if plan.is_section else ""
     lines = [
-        f"       {plan.key}{suffix}.",
+        # A paragraph two SECTIONs share is keyed `X OF S` (issue #284):
+        # its header is still `X.`, which keeps it in its own section.
+        f"       {bare_name(plan.key)}{suffix}.",
         "           EVALUATE UT-CURRENT-CASE",
     ]
     for case_id, mocks in dispatch_entries(suite):

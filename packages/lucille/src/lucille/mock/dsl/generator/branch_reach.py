@@ -40,6 +40,7 @@ from lucille.mock.analysis.flow_probes import (
     boundary_clause_owner,
     find_arm,
 )
+from lucille.mock.analysis.flow_targets import bare_name
 from lucille.mock.analysis.mock_surface import _all_paragraphs
 
 if TYPE_CHECKING:
@@ -110,8 +111,11 @@ def branch_reach_lines(
             paragraphs.setdefault(name, []).append(paragraph)
     sections = {name.upper(): s for name, s in procedure._sections.items() if name}
     lines: list[str] = []
+    # Branch keys spell a paragraph's own name, `X` for one keyed `X OF S`.
     reachable_names = (
-        {name.upper() for name in reachable} if reachable is not None else None
+        {bare_name(name.upper()) for name in reachable}
+        if reachable is not None
+        else None
     )
     for para, line, column, arm in arms:
         if reachable_names is not None and para not in reachable_names:
@@ -120,7 +124,7 @@ def branch_reach_lines(
         statements, problem = find_arm(source.program, key)
         if problem is not None or statements is None:
             continue
-        after, _ = arm_insert_problem(source.lines, statements)
+        after, _ = arm_insert_problem(source.lines, statements, source.program)
         # An arm in a clause body of a boundary statement (READ ... NOT AT
         # END) cannot be counted in place once the case mocks that
         # statement: probe the paragraphs it PERFORMs instead.

@@ -56,6 +56,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from lucille.cobol.ast import PerformStatement
+from lucille.mock.analysis.flow_targets import bare_name
 from lucille.mock.analysis.mock_surface import _all_paragraphs
 from lucille.mock.model import FLOW_CATEGORIES, MockCategory, MockTestSuite
 
@@ -143,6 +144,8 @@ def _header_line_problem(
     if not (1 <= header_line <= len(lines)):
         return f"header line {header_line} is outside the source text"
     text = lines[header_line - 1].strip()
+    # A paragraph two SECTIONs share is keyed `X OF S`; its header reads `X.`.
+    name = bare_name(name)
     if is_section:
         pattern = rf"^{re.escape(name)}\s+SECTION\s*\.$"
     else:

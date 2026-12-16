@@ -38,7 +38,9 @@ MockSurface (static analysis) ──▶ generator/: scaffold_cut() ──▶ sta
   (`_HEADERS`, `_LIFTABLE`, `lift_clause_bodies`, `_body_problem`, `scan_words`)
   (F35).
 
-`scaffold_cut` (2026-12-06) skips every paragraph name two SECTIONs define, an inert one (only plain EXIT / CONTINUE) included (`duplicated_paragraph_names(program, every=True)`): an unqualified `PERFORM` of it does not compile.
+`scaffold_cut` (2026-12-06) skips every paragraph name defined twice in one SECTION, an inert one (only plain EXIT / CONTINUE) included (`duplicated_paragraph_names(program, every=True)`): a `PERFORM` of it does not compile. A name two SECTIONs share is scaffolded as `PERFORM X OF S` (2026-12-16, `flow_targets.qualify_shared_paragraphs`).
+
+A paragraph two SECTIONs share is named by its section in a `.cut`, the way COBOL qualifies it: `PERFORM X OF S` (or `X IN S`, either end of a THRU), `MOCK PARAGRAPH X OF S`, `VERIFY PARAGRAPH X IN S WAS PERFORMED ...`, `BEFORE|AFTER PARAGRAPH X OF S` (`parser._PROCEDURE_QUALIFIER`, `_bare_key`, `_upper_cobol_name`); the key is always spelled `X OF S`, upper case. Only PARAGRAPH takes a qualifier. A branch key still spells the bare paragraph name (`X@<line>/ELSE`): `find_arm` picks the definition holding a branch at that line.
 
 `model.py` holds no behavior beyond `describe()` and `all_mock_keys()` — it's
 the shared vocabulary between the parser (produces it, expanding `DFHRESP(...)`
@@ -135,9 +137,14 @@ TESTCASE "<name>" [ TAGS "<tag>" ... ] [ USING PROVIDER <name> ]
   (`walk_statements`, `arm_statements`); when no branch sits at the key's
   line any more (an edit above it shifted it), it falls back to the
   paragraph's only IF (THEN / ELSE) or EVALUATE (WHEN arms),
-  `_moved_branch`, and stays unresolved when there are several; and `arm_insert_problem` requires
-  its first statement to start its line; the plan inserts the count
-  (no period) after the line before it. `generate` now writes a branch
+  `_moved_branch`, and stays unresolved when there are several; and `arm_insert_point` places
+  the count: after the line before the arm's first statement when that
+  statement starts its line, else (2026-12-16) between the ELSE / WHEN /
+  IF before it and the statement, by splitting that line
+  (`FlowProbePlan.split_column`), unless a statement other than an IF /
+  EVALUATE comes before it on the line (`_statements_before`: that one
+  may itself be spliced, and a splice replaces whole lines); the count
+  has no period. `generate` now writes a branch
   probe for each targeted arm, falling back to the paragraph probe when the
   arm's layout refuses one, and only for an arm whose paragraph the case's
   PERFORM can reach (`reachable`): a case that cannot reach it stays a
