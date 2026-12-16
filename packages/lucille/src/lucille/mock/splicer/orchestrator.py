@@ -714,9 +714,13 @@ class _Splice:
         # Tie-break on the same line: apply "insert" BEFORE "replace" in the
         # bottom-up pass so post-line insertions land AFTER the replacement
         # body, never between the commented-out original and its replacement.
-        for _, kind, start, end, replacement in sorted(
-            ops,
-            key=lambda o: (o[0], 1 if o[1] == "insert" else 0),
+        for _, (_, kind, start, end, replacement) in sorted(
+            enumerate(ops),
+            key=lambda item: (
+                item[1][0],
+                1 if item[1][1] == "insert" else 0,
+                item[0],
+            ),
             reverse=True,
         ):
             if kind == "replace":

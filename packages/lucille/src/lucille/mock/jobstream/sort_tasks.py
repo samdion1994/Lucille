@@ -49,6 +49,7 @@ class Outfil:
     keep: _Test | None = None
     save: bool = False
     build: Callable[[bytes], bytes] | None = None
+    width: int | None = None
 
 
 def _fnames(value: str) -> list[str]:
@@ -67,6 +68,8 @@ def _outfil_condition(name: str, body: str) -> _Test:
 
 
 def _outfil(operand: str) -> Outfil:
+    from lucille.mock.jobstream.utilities import pieces_width
+
     spec = Outfil(fnames=["SORTOUT"])
     for part in _split_top_level(operand, ","):
         word = part.strip()
@@ -87,7 +90,9 @@ def _outfil(operand: str) -> Outfil:
                 raise UtilityGap("OUTFIL with both INCLUDE= and OMIT=")
             spec.keep = _outfil_condition(name, match.group("body"))
         elif name in ("BUILD", "OUTREC") and match is not None:
-            spec.build = build_plan(parse_build_items(match.group("body")))
+            pieces = parse_build_items(match.group("body"))
+            spec.build = build_plan(pieces)
+            spec.width = pieces_width(pieces)
         else:
             raise UtilityGap(f"OUTFIL {word} is not emulated")
     if spec.save and spec.keep is not None:
@@ -228,14 +233,14 @@ class JoinPlan:
             indicator = b"1" if one is not None else b"2"
         pieces: list[bytes] = []
         for index, (side, start, length) in enumerate(self.reformat):
-            if index in self.indicator_at:
+            for _ in range(self.indicator_at.count(index)):
                 pieces.append(indicator)
             record = one if side == "F1" else two
             if record is None:
                 pieces.append(b" " * length)
             else:
                 pieces.append(record[start - 1 : start - 1 + length].ljust(length))
-        if len(self.reformat) in self.indicator_at:
+        for _ in range(self.indicator_at.count(len(self.reformat))):
             pieces.append(indicator)
         return b"".join(pieces)
 
@@ -272,7 +277,10 @@ def _joinkeys(plan: JoinPlan, operand: str) -> None:
                 raise UtilityGap(f"JOINKEYS FIELDS=({spec}) is not emulated")
             if any(order.upper() == "D" for _, _, order in found):
                 raise UtilityGap("JOINKEYS with a descending key is not emulated")
-            fields = [(int(p), int(n)) for p, n, _ in found]
+            parsed_fields = [(int(p), int(n)) for p, n, _ in found]
+            if any(p <= 0 or n <= 0 for p, n in parsed_fields):
+                raise UtilityGap(f"JOINKEYS FIELDS=({spec}) has a non-positive offset")
+            fields = parsed_fields
         elif word not in ("SORTED", "NOSEQCK"):
             raise UtilityGap(f"JOINKEYS {part.strip()} is not emulated")
     if side is None or fields is None:
@@ -302,7 +310,10 @@ def _reformat(plan: JoinPlan, operand: str) -> None:
             raise UtilityGap(f"REFORMAT item {items[i]!r} is not emulated")
         if not (head.isdigit() and items[i + 1].isdigit()):
             raise UtilityGap(f"REFORMAT item {items[i]!r} is not emulated")
-        plan.reformat.append((side, int(head), int(items[i + 1])))
+        start, length = int(head), int(items[i + 1])
+        if start <= 0 or length <= 0:
+            raise UtilityGap(f"REFORMAT item {items[i]!r} has a non-positive offset")
+        plan.reformat.append((side, start, length))
         i += 2
 
 
@@ -337,6 +348,15 @@ def join_plan(statements: list[tuple[str, str]]) -> JoinPlan | None:
     return plan
 
 
+def _unframed_records(data: bytes, lrecl: int | None) -> list[bytes]:
+    from lucille.mock.jobstream.utilities import line_framed
+
+    records = split_records(data, lrecl)
+    if line_framed(data, lrecl):
+        return [r[:-1] if r.endswith(b"\n") else r for r in records]
+    return records
+
+
 def join_records(
     plan: JoinPlan,
     f1: bytes,
@@ -345,7 +365,7 @@ def join_records(
 ) -> bytes:
     """The joined records, fixed length, for the main task to read."""
     return b"".join(
-        plan.join(split_records(f1, lrecls[0]), split_records(f2, lrecls[1]))
+        plan.join(_unframed_records(f1, lrecls[0]), _unframed_records(f2, lrecls[1]))
     )
 
 
@@ -400,7 +420,12 @@ def _gen_field(body: str) -> _GenField:
     parts = _subparameters(body)
     parts += [""] * (4 - len(parts))
     length, source, conversion, output = parts[:4]
-    if len(parts) > 4 or conversion or not length.isdigit():
+    if (
+        len(parts) > 4
+        or conversion
+        or not length.isdigit()
+        or (output and not output.isdigit())
+    ):
         raise UtilityGap(f"IEBGENER FIELD=({body}) is not emulated")
     literal = re.fullmatch(r"'((?:[^']|'')*)'", source)
     origin: int | bytes
@@ -410,17 +435,25 @@ def _gen_field(body: str) -> _GenField:
         origin = int(source or "1")
     else:
         raise UtilityGap(f"IEBGENER FIELD=({body}) is not emulated")
-    return _GenField(int(length), origin, int(output or "1"))
+    length_i = int(length)
+    output_i = int(output or "1")
+    if length_i <= 0 or output_i <= 0 or (isinstance(origin, int) and origin <= 0):
+        raise UtilityGap(f"IEBGENER FIELD=({body}) has a non-positive offset")
+    return _GenField(length_i, origin, output_i)
 
 
 def _record_fields(operand: str) -> list[_GenField]:
     fields: list[_GenField] = []
     for part in _split_top_level(operand, ","):
+        if not part.strip():
+            continue
         match = _SUBOPERAND_RE.match(part.strip().upper().replace(" ", ""))
         if match is None or match.group("name") != "FIELD":
             raise UtilityGap(f"IEBGENER RECORD {part.strip()} is not emulated")
         body = part.strip()[part.strip().index("(") + 1 : -1]
         fields.append(_gen_field(body))
+    if not fields:
+        raise UtilityGap("IEBGENER RECORD has no FIELD= operands")
     return fields
 
 
@@ -454,7 +487,7 @@ def generate_records(
     where no field lands), `out_lrecl` long when known."""
     width = out_lrecl or max(f.output - 1 + f.length for f in fields)
     out: list[bytes] = []
-    for record in split_records(data, in_lrecl):
+    for record in _unframed_records(data, in_lrecl):
         built = bytearray(b" " * width)
         for spec in fields:
             if isinstance(spec.source, bytes):

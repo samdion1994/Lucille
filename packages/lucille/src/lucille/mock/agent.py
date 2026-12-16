@@ -255,7 +255,18 @@ class MockyTools:
             for flag, key in wanted:
                 full += [flag, str(paths[key])]
             done = self._wait(command, self._start(full))
-            written = {key: _json_file(path) for key, path in paths.items()}
+            written: dict[str, Any] = {}
+            for key, path in paths.items():
+                data = _json_file(path)
+                if data is None:
+                    per_suite = sorted(Path(tmp).glob(f"{key}.*.json"))
+                    if per_suite:
+                        collected = {
+                            p.name[len(key) + 1 : -len(".json")]: _json_file(p)
+                            for p in per_suite
+                        }
+                        data = {k: v for k, v in collected.items() if v is not None}
+                written[key] = data
         result: dict[str, Any] = {
             "command": "lu mock " + " ".join(argv),
             "exit_code": done.returncode,
@@ -411,7 +422,9 @@ class MockyTools:
             argv += ["--cut", self._path(cut)]
         argv += _repeat("--copybook-path", self._paths(copybook_paths))
         argv += _switch("--list", list_only) + _option("--timeout", timeout or None)
-        return self._run("mutate", argv, report_flag="--json-report")
+        return self._run(
+            "mutate", argv, report_flag=None if list_only else "--json-report"
+        )
 
     def test_report(
         self,

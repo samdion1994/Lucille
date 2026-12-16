@@ -230,26 +230,27 @@ def _exact_normalized_map(
     normalized_count = len(normalized_lines)
     mapping: dict[int, int] = {}
     span: dict[str, int] = {}
-    span_start: int | None = None
+    span_origins: set[int] = set()
     in_span = False
     for index, (line, origin) in enumerate(
         zip(instrumented_lines, line_origins, strict=True)
     ):
         if origin is None or not 1 <= origin <= normalized_count:
-            span, span_start, in_span = {}, None, False
+            span, span_origins, in_span = {}, set(), False
             continue
         text = line.rstrip()
         commented = text.startswith(_COMMENTED_PREFIX)
         if commented:
             # A commented line after live code starts a new span, even
             # right after another statement's replacement.
-            if not in_span or span_start is None or origin < span_start:
-                span, span_start = {}, origin
+            if not in_span:
+                span, span_origins = {}, set()
+            span_origins.add(origin)
             span.setdefault(text[len(_COMMENTED_PREFIX) :].strip(), origin)
-        elif origin == span_start:
+        elif origin in span_origins:
             origin = span.get(text.strip(), origin)
         else:
-            span, span_start = {}, None
+            span, span_origins = {}, set()
             if text.strip() != normalized_lines[origin - 1].strip():
                 in_span = False
                 continue
@@ -461,6 +462,7 @@ def map_coverage_to_original(
     original_lines: list[str],
     *,
     line_origins: list[int | None] | None = None,
+    source_location_map: dict[int, tuple[str, int]] | None = None,
 ) -> list[MappedLineCoverage]:
     """Remap instrumented-source coverage onto original .cbl line numbers.
 
@@ -474,7 +476,11 @@ def map_coverage_to_original(
     is the point: v1 deliberately reported against the instrumented source
     (see module docstring); this view answers "which of MY lines ran"."""
     line_map = build_original_line_map(
-        instrumented_lines, normalized_lines, original_lines, line_origins=line_origins
+        instrumented_lines,
+        normalized_lines,
+        original_lines,
+        line_origins=line_origins,
+        source_location_map=source_location_map,
     )
 
     def to_original(instrumented_line: int) -> int | None:

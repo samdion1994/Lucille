@@ -216,6 +216,11 @@ def _phrase_point(node: object, line: int) -> BranchPoint | None:
             and point.outcomes[1].first_line is None
         ):
             point.not_measurable = "neither phrase has a statement of its own"
+        elif (
+            point.outcomes[0].first_line is not None
+            and point.outcomes[0].first_line == point.outcomes[1].first_line
+        ):
+            point.not_measurable = f"{label} and NOT {label} start on the same line"
         return point
     return None
 
@@ -231,11 +236,15 @@ def _perform_point(node: object, line: int) -> BranchPoint | None:
         or str(getattr(node, "test_timing", "") or "").upper() == "AFTER"
     ):
         return None
-    return BranchPoint(
+    body_line = _first_line(body)
+    point = BranchPoint(
         kind="PERFORM",
         line=line,
-        outcomes=[Outcome("body run", _first_line(body)), Outcome("skipped", None)],
+        outcomes=[Outcome("body run", body_line), Outcome("skipped", None)],
     )
+    if body_line is None:
+        point.not_measurable = "inline PERFORM body has no statement line"
+    return point
 
 
 def _search_point(node: object, line: int, lines: list[str]) -> BranchPoint:

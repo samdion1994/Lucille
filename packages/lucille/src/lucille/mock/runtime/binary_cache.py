@@ -323,6 +323,8 @@ def store_binary(
         tmp_path = Path(tmp_name)
         try:
             shutil.copy2(binary, tmp_path)
+            if hasattr(os, "getuid"):
+                os.chmod(tmp_path, (binary.stat().st_mode & 0o755) | 0o700)
             os.replace(tmp_path, target)
             os.utime(target, None)
         except BaseException:

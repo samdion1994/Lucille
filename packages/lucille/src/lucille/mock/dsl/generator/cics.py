@@ -14,6 +14,7 @@ from lucille.mock.analysis.mock_surface import BoundarySite
 from lucille.mock.dsl.fixture_bundle import BoundaryFixture, FieldSpec
 from lucille.mock.dsl.generator._context import ProgramContext, _reply_watched_names
 from lucille.mock.dsl.generator.keys import _unique_prefix
+from lucille.mock.dsl.pictures import numeric_scale
 from lucille.mock.model import MockCategory
 
 #: The EIBRESP a CICS get-next command answers once nothing is left:
@@ -42,6 +43,13 @@ def _accept_loop_end_lines(
         return []
     literal = loop_exit_literal(site, context.guards, target)
     if literal is None:
+        pictures = getattr(context, "pictures", None) or {}
+        if numeric_scale(pictures.get(target)) is not None:
+            return [
+                f"*> TODO: a loop waits on the numeric value this ACCEPT reads into "
+                f"{target} -- add a loop-exit MOVE "
+                f"(or use MOCK ACCEPT {target} ROWS ... TERMINAL ( ... ))"
+            ]
         fallback = f"MOVE HIGH-VALUES TO {site.accept_target or target}"
         note = (
             f"*> TODO: a loop waits on the value this ACCEPT reads into "

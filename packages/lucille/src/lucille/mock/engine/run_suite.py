@@ -1284,6 +1284,7 @@ class _SuiteRun:
             self.cut_path,
             self.saved_inputs,
             line_origins=self.line_origins,
+            source_location_map=checked.source_location_map,
         )
 
         if getattr(args, "branch_coverage", None):
@@ -1438,6 +1439,7 @@ def _report_coverage(
     saved_inputs: Any,
     *,
     line_origins: list[int | None] | None = None,
+    source_location_map: dict[int, tuple[str, int]] | None = None,
 ) -> bool:
     """`--coverage`: print and write the coverage report, mapped onto the
     original program, and judge `--coverage-fail-under`. True when the
@@ -1462,6 +1464,7 @@ def _report_coverage(
             normalized_lines,
             original_source_lines,
             line_origins=line_origins,
+            source_location_map=source_location_map,
         )
         original_coverage = summarize_original(mapped, original_source_lines)
         coverage_text = format_coverage_console(
@@ -1779,6 +1782,7 @@ def _print_trace(
                 normalized_lines,
                 split_source_lines(read_utf8_source(source_path)),
                 line_origins=line_origins,
+                source_location_map=checked.source_location_map,
             ),
             case_result.mock_hits if case_result is not None else [],
             selected,

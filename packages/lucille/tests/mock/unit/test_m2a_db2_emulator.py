@@ -1130,7 +1130,7 @@ class TestF41ConsolidatedTriggers:
                 """
                 CREATE TABLE PLAIN (
                     ID INTEGER NOT NULL PRIMARY KEY,
-                    DT DATE
+                    AMT BIGINT
                 );
                 CREATE TABLE WIDE (
                     ID CHAR(4) NOT NULL PRIMARY KEY,

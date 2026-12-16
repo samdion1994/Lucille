@@ -66,6 +66,7 @@ from lucille.mock.jobstream.sort_tasks import (
     join_records,
     main_task,
     outfil_names,
+    outfil_plan,
     sort_outputs,
 )
 from lucille.mock.jobstream.utilities import (
@@ -626,6 +627,12 @@ class JobRun:
                 parts.append(kept)
                 names.append(dd.dataset)
                 continue
+            gen = gdg_generation(dd.dataset)
+            if gen is not None and gen > 0:
+                return (
+                    None,
+                    f"{dd.dataset}: generation (+{gen}) was not written in this job",
+                )
             path = self.datasets.get(key)
             if path is None or not path.exists() or key in self.deleted:
                 return None, f"input dataset {dd.dataset} (DD {ddname}) does not exist"
@@ -771,7 +778,21 @@ class JobRun:
                     continue
                 key = dataset_key(card.dataset)
                 if allocate_empty:
-                    self._allocate_empty_dataset(key, card.record_length)
+                    gen = gdg_generation(card.dataset)
+                    if gen is not None and gen > 0:
+                        base_key = self.base_of(key)
+                        self._keep_previous_generation(
+                            card.dataset,
+                            base_key,
+                            self._dataset_path(base_key),
+                            card.record_length,
+                        )
+                        self._allocate_empty_dataset(base_key, card.record_length)
+                        self._keep_written_generation(
+                            card.dataset, base_key, card.record_length
+                        )
+                    else:
+                        self._allocate_empty_dataset(key, card.record_length)
                     continue
                 if key in self.deleted or _is_temporary(card.dataset):
                     existing = self.datasets.get(key)
@@ -970,24 +991,47 @@ class JobRun:
             return None
         path = self._dataset_path(key)
         status = _disposition(dd)[0] if dd.dataset else "NEW"
-        if (
-            status == "MOD"
-            and not holds_existing
-            and path.exists()
-            and key not in self.deleted
-        ):
-            data = path.read_bytes() + data
+        gen = gdg_generation(dd.dataset or "")
+        if status == "MOD" and not holds_existing:
+            if gen is not None and gen > 0:
+                prev_gen = self.gdg.written_generation(key, gen)
+                if prev_gen is not None:
+                    data = (
+                        prev_gen.framed(
+                            bool(line_sequential), lrecl or dd.record_length
+                        )
+                        + data
+                    )
+            elif path.exists() and key not in self.deleted:
+                data = path.read_bytes() + data
         self._keep_previous_generation(dd.dataset, key, path, dd.record_length)
-        path.write_bytes(data)
-        self.deleted.discard(key)
-        self.written[key] = None
-        # Whoever writes the dataset sets its layout: a COBOL step names it
-        # again after this call, a utility (a SORT with OUTREC) cannot.
-        self.field_specs.pop(key, None)
-        self._record_output_metadata(
-            key, status, dd.record_length, lrecl, line_sequential
+        written_gens = self.gdg.written.get(key, {})
+        is_newest_gen = (
+            gen is None or gen <= 0 or not written_gens or gen >= max(written_gens)
         )
-        self._keep_written_generation(dd.dataset, key, dd.record_length)
+        if is_newest_gen:
+            path.write_bytes(data)
+            self.deleted.discard(key)
+            self.written[key] = None
+            # Whoever writes the dataset sets its layout: a COBOL step names it
+            # again after this call, a utility (a SORT with OUTREC) cannot.
+            self.field_specs.pop(key, None)
+            self._record_output_metadata(
+                key, status, dd.record_length, lrecl, line_sequential
+            )
+            self._keep_written_generation(dd.dataset, key, dd.record_length)
+        else:
+            assert gen is not None
+            eff_lrecl = dd.record_length or lrecl or self.lrecls.get(key)
+            try:
+                recs = [
+                    r[:-1] if r.endswith(b"\n") else r
+                    for r in split_records(data, eff_lrecl)
+                ]
+                kept = Generation(recs, (line_sequential, eff_lrecl))
+            except UtilityGap:
+                kept = Generation.unsplit(data)
+            self.gdg.note_written(key, gen, kept)
         return key
 
     def _keep_written_generation(
@@ -1034,7 +1078,15 @@ class JobRun:
             logger.debug("generation 0 of %s kept unsplit", key, exc_info=True)
             self.gdg_previous[key] = [path.read_bytes()]
             self.gdg_previous_unsplit.add(key)
-        self.gdg_previous_layout[key] = (self.layouts.get(key), self.lrecls.get(key))
+            self.gdg_previous_layout[key] = (
+                self.layouts.get(key),
+                self.lrecls.get(key),
+            )
+            return
+        prev_layout = self.layouts.get(key)
+        if prev_layout is None and lrecl:
+            prev_layout = line_framed(path.read_bytes(), lrecl)
+        self.gdg_previous_layout[key] = (prev_layout, self.lrecls.get(key) or lrecl)
 
     def previous_generation(
         self, dataset: str, key: str, record_length: int | None, line_sequential: bool
@@ -1139,7 +1191,12 @@ class JobRun:
             input_dds = bindings["SORTIN"]
         if outfil_names(statements):
             return self._run_outfil(
-                name, program, step, bindings, (data, in_lrecl, reads), statements
+                name,
+                program,
+                step,
+                bindings,
+                (data, in_lrecl, reads, input_dds),
+                statements,
             )
         if "SORTOUT" not in bindings:
             raise UtilityGap(f"{program} needs DD SORTIN and DD SORTOUT")
@@ -1154,9 +1211,12 @@ class JobRun:
             data = sort_data(data, statements, in_lrecl or out_lrecl, out_lrecl)
             out_written = out_lrecl or outrec_width(statements)
         else:
+            inrec_w = outrec_width(statements, "INREC")
             data = sort_data(data, statements, in_lrecl or out_lrecl)
-            if in_lrecl and out_lrecl and in_lrecl != out_lrecl:
-                data = refit_records(data, in_lrecl, out_lrecl)
+            src_lrecl = inrec_w or in_lrecl
+            if src_lrecl and out_lrecl and src_lrecl != out_lrecl:
+                data = refit_records(data, src_lrecl, out_lrecl)
+            out_written = out_lrecl or inrec_w
         # A copy or a sort keeps its input's framing (a join's is fixed).
         layouts = self._framings(input_dds) if input_dds else {False}
         self._reset_recreated_datasets(step)
@@ -1250,36 +1310,52 @@ class JobRun:
         program: str,
         step: Any,
         bindings: dict[str, list[Any]],
-        staged: tuple[bytes, int | None, list[str]],
+        staged: tuple[bytes, int | None, list[str], list[Any]],
         statements: list[tuple[str, str]],
     ) -> StepResult:
         """A sort whose OUTFIL statements write several DDs."""
-        data, in_lrecl, reads = staged
+        data, in_lrecl, reads, input_dds = staged
         names = outfil_names(statements)
         missing = [dd for dd in names if dd not in bindings]
         if missing:
             raise UtilityGap(f"OUTFIL names DD {', '.join(missing)}, not in the step")
         lengths = {dd: _coded_lrecl(bindings[dd]) for dd in names}
         outputs = sort_outputs(data, statements, in_lrecl, lengths)
+        main_width = outrec_width(statements) or outrec_width(statements, "INREC")
+        outfil_widths: dict[str, int] = {}
+        for spec in outfil_plan(statements):
+            if spec.width is not None:
+                for dd in spec.fnames:
+                    outfil_widths[dd] = spec.width
         if "SORTOUT" in bindings and "SORTOUT" not in outputs:
             # SORTOUT no OUTFIL names still gets the main task's records.
-            lengths["SORTOUT"] = _coded_lrecl(bindings["SORTOUT"])
-            outputs = {
-                "SORTOUT": sort_data(
-                    data, statements, in_lrecl, lengths["SORTOUT"] or in_lrecl
-                ),
-                **outputs,
-            }
+            sortout_lrecl = _coded_lrecl(bindings["SORTOUT"])
+            lengths["SORTOUT"] = sortout_lrecl
+            if outrec_plan(statements) is not None:
+                sortout_data = sort_data(
+                    data, statements, in_lrecl or sortout_lrecl, sortout_lrecl
+                )
+            else:
+                sortout_data = sort_data(data, statements, in_lrecl or sortout_lrecl)
+                src_lrecl = main_width or in_lrecl
+                if src_lrecl and sortout_lrecl and src_lrecl != sortout_lrecl:
+                    sortout_data = refit_records(sortout_data, src_lrecl, sortout_lrecl)
+            outputs = {"SORTOUT": sortout_data, **outputs}
+        layouts = self._framings(input_dds) if input_dds else {False}
+        framed = layouts.pop() if len(layouts) == 1 else None
         self._reset_recreated_datasets(step)
         writes: list[str] = []
         for ddname, records in outputs.items():
+            eff_lrecl = (
+                lengths[ddname] or outfil_widths.get(ddname) or main_width or in_lrecl
+            )
             written = self._write_output(
                 name,
                 ddname,
                 bindings[ddname],
                 records,
-                line_sequential=False if lengths[ddname] or in_lrecl else None,
-                lrecl=lengths[ddname] or in_lrecl,
+                line_sequential=framed,
+                lrecl=eff_lrecl,
             )
             if written:
                 writes.append(written)

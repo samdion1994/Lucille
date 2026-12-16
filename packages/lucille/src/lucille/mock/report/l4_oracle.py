@@ -103,18 +103,30 @@ def _spool_text(raw: bytes) -> str | None:
         return None
     if "\n" not in text.strip("\n"):
         text = _split_records(text)
-    return "\n".join(_strip_asa(line) for line in text.splitlines()) + "\n"
+    return "\n".join(_strip_asa(line.rstrip("\r")) for line in text.split("\n")) + "\n"
 
 
 def _split_records(text: str) -> str:
     """Line-end-less fixed-width records, one per line (trailing blanks
-    of each record dropped)."""
-    for lrecl in _PRINT_LRECLS:
-        if len(text) > lrecl and len(text) % lrecl == 0:
-            return "\n".join(
-                text[i : i + lrecl].rstrip() for i in range(0, len(text), lrecl)
-            )
-    return text
+    of each record dropped). Prefers an LRECL where ``__LUCILLE__`` aligns
+    to column 0 or 1 (after an ASA carriage-control byte)."""
+    divisors = [
+        lrecl for lrecl in _PRINT_LRECLS if len(text) > lrecl and len(text) % lrecl == 0
+    ]
+    if not divisors:
+        return text
+    positions: list[int] = []
+    pos = text.find(_SPOOL_MARKER)
+    while pos >= 0:
+        positions.append(pos)
+        pos = text.find(_SPOOL_MARKER, pos + len(_SPOOL_MARKER))
+    chosen = divisors[0]
+    if positions:
+        for lrecl in divisors:
+            if all(p % lrecl in (0, 1) for p in positions):
+                chosen = lrecl
+                break
+    return "\n".join(text[i : i + chosen].rstrip() for i in range(0, len(text), chosen))
 
 
 def _strip_asa(line: str) -> str:

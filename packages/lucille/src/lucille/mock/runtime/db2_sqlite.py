@@ -1255,7 +1255,7 @@ _POSITION_ORDER_RE = re.compile(
 
 def _collated_term(term: str) -> str:
     stripped = term.rstrip()
-    if not stripped.strip() or _find_depth0_keyword(stripped, "COLLATE") is not None:
+    if not stripped.strip():
         return term
     trailing = term[len(stripped) :]
     position = _POSITION_ORDER_RE.fullmatch(stripped)
@@ -1265,6 +1265,10 @@ def _collated_term(term: str) -> str:
         return f"{number}{_db2_nulls(direction)}{trailing}"
     m = _DIRECTION_RE.search(stripped)
     body, direction = (stripped[: m.start()], m.group(0)) if m else (stripped, "")
+    if "(" in body and _find_order_by(body) is not None:
+        body = _ebcdic_order_by(body)
+    if _TRAILING_COLLATE_RE.search(body):
+        return f"{body}{_db2_nulls(direction)}{trailing}"
     return f"{body} COLLATE EBCDIC{_db2_nulls(direction)}{trailing}"
 
 

@@ -33,7 +33,6 @@ from lucille.cobol.api import (
     DataGeneratorOptions,
     expand_copybooks,
     flatten_record,
-    is_fixed_comment_line,
     parse_cobol,
 )
 from lucille.defs.api import parse_ddl
@@ -429,6 +428,12 @@ def _statement_written_targets(data: Mapping[str, Any]) -> list[str]:
     written: list[str] = []
     for key in ("targets", "givings", "receiving_fields"):
         written.extend(x for x in (data.get(key) or ()) if isinstance(x, str))
+    if stmt_type == "SET":
+        for group in data.get("groups") or ():
+            if isinstance(group, Mapping):
+                written.extend(
+                    x for x in (group.get("targets") or ()) if isinstance(x, str)
+                )
     for key in ("target", "into_target", "pointer_variable"):
         val = data.get(key)
         if isinstance(val, str):
@@ -449,8 +454,6 @@ def _callee_modified_names(callee_ast: Any) -> set[str]:
 def _clean_body_lines(body_lines: Sequence[str]) -> list[str]:
     cleaned: list[str] = []
     for line in body_lines:
-        if is_fixed_comment_line(line):
-            continue
         code = strip_inline_comment(line).strip()
         if not code or code == "*" or code.startswith("* "):
             continue

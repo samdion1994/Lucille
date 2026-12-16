@@ -1367,13 +1367,13 @@ class _CutParser:
 
     def _close_provider(self) -> None:
         provider = self.current_provider
+        self.current_provider = None
         if provider is not None and not provider.rows:
             raise CutParseError(
                 f"line {provider.line}: PROVIDER "
                 f"{provider.name!r} has no ROWs -- give at least "
                 f"one row or drop the PROVIDER entirely"
             )
-        self.current_provider = None
 
     def _current_scope_label(self) -> str:
         if self.case is not None:
@@ -2306,15 +2306,23 @@ def parse_cut(text: str) -> MockTestSuite:
 def _recover_after_error(parser: _CutParser, raw_line: str) -> None:
     """Keep multi-error recovery from staying stuck inside a failed block."""
     stripped = strip_inline_comment(_plain_blanks(raw_line).strip(), rstrip=True)
+    if (
+        parser.current_provider is not None
+        and _HEADER_RE.match(stripped) is None
+        and _ROW_RE.match(stripped) is None
+    ):
+        parser.current_provider = None
     if parser.in_mock is not None and _END_MOCK_RE.match(stripped) is not None:
         parser.in_mock = None
         parser.body_flow_error = None
     if parser.in_before is not None and (
         _END_BEFORE_RE.match(stripped) is not None
         or _END_AFTER_RE.match(stripped) is not None
+        or _TESTCASE_RE.match(stripped) is not None
     ):
         parser.in_before = None
         parser.mock_target = None
+        parser.mock_lines = {}
 
 
 def parse_cut_all_errors(

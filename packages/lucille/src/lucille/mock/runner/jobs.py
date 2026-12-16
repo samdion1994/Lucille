@@ -174,6 +174,7 @@ class _Step:
     timed_out: bool = False
     extra: list[str] = field(default_factory=list)
     duration_ms: int = 0
+    saw_marker: bool = False
 
 
 def _extract_member(
@@ -358,27 +359,45 @@ def _generate_args(pack: Path, command: object) -> list[str]:
 
 
 def _run_step(
-    command: Sequence[str], args: list[str], cwd: Path, timeout: float
+    command: Sequence[str],
+    args: list[str],
+    cwd: Path,
+    timeout: float,
+    *,
+    marker: str | None = None,
 ) -> _Step:
     started = time.monotonic()
-    step = _run_step_timed(command, args, cwd, timeout)
+    step = _run_step_timed(command, args, cwd, timeout, marker=marker)
     step.duration_ms = int((time.monotonic() - started) * 1000)
     return step
 
 
 class _TailBuffer:
-    """Thread-safe bounded buffer keeping only the last ``max_chars`` characters."""
+    """Thread-safe bounded buffer keeping only the last ``max_chars`` characters,
+    with optional streaming detection of a *marker* substring across chunks."""
 
-    def __init__(self, max_chars: int) -> None:
+    def __init__(self, max_chars: int, marker: str | None = None) -> None:
         self._max_chars = max(0, max_chars)
         self._chunks: deque[str] = deque()
         self._length = 0
+        self._marker = marker or ""
+        self._saw_marker = False
+        self._overlap = ""
         self._lock = threading.Lock()
 
     def append(self, text: str) -> None:
-        if not text or self._max_chars == 0:
+        if not text:
             return
         with self._lock:
+            if self._marker and not self._saw_marker:
+                window = self._overlap + text
+                if self._marker in window:
+                    self._saw_marker = True
+                    self._overlap = ""
+                elif len(self._marker) > 1:
+                    self._overlap = window[-(len(self._marker) - 1) :]
+            if self._max_chars == 0:
+                return
             if len(text) >= self._max_chars:
                 self._chunks.clear()
                 self._chunks.append(text[-self._max_chars :])
@@ -399,6 +418,10 @@ class _TailBuffer:
     def text(self) -> str:
         with self._lock:
             return "".join(self._chunks)
+
+    def saw_marker(self) -> bool:
+        with self._lock:
+            return self._saw_marker
 
 
 def _drain_tail(stream: IO[bytes] | None, buf: _TailBuffer) -> None:
@@ -437,7 +460,12 @@ def _combine_tail(stdout: str, stderr: str, limit: int) -> str:
 
 
 def _run_step_timed(
-    command: Sequence[str], args: list[str], cwd: Path, timeout: float
+    command: Sequence[str],
+    args: list[str],
+    cwd: Path,
+    timeout: float,
+    *,
+    marker: str | None = None,
 ) -> _Step:
     try:
         proc = subprocess.Popen(
@@ -451,8 +479,8 @@ def _run_step_timed(
     except OSError as exc:
         return _Step(None, f"cannot start {command[0]}: {exc}\n")
     limit = MAX_LOG_CHARS
-    stdout_buf = _TailBuffer(limit)
-    stderr_buf = _TailBuffer(limit)
+    stdout_buf = _TailBuffer(limit, marker=marker)
+    stderr_buf = _TailBuffer(limit, marker=marker)
     readers = (
         threading.Thread(
             target=_drain_tail, args=(proc.stdout, stdout_buf), daemon=True
@@ -481,6 +509,7 @@ def _run_step_timed(
                 None,
                 log + f"\n(timed out after {timeout:.0f}s)\n",
                 True,
+                saw_marker=stdout_buf.saw_marker() or stderr_buf.saw_marker(),
             )
         except (KeyboardInterrupt, SystemExit):
             # the step runs in its own session: neither Ctrl+C nor the
@@ -488,7 +517,9 @@ def _run_step_timed(
             _stop(proc, readers)
             raise
     return _Step(
-        proc.returncode, _combine_tail(stdout_buf.text(), stderr_buf.text(), limit)
+        proc.returncode,
+        _combine_tail(stdout_buf.text(), stderr_buf.text(), limit),
+        saw_marker=stdout_buf.saw_marker() or stderr_buf.saw_marker(),
     )
 
 
@@ -775,7 +806,13 @@ def _run_tests_suite(
     ]
     shown = program.relative_to(pack.resolve())
     if suite.get("record"):
-        step = _run_step(command, [*base, "--record-expectations"], pack, timeout)
+        step = _run_step(
+            command,
+            [*base, "--record-expectations"],
+            pack,
+            timeout,
+            marker=RECORDED_MARK,
+        )
         log.append(f"$ lu mock run {shown} --record-expectations\n{step.log}")
         job_log.event(
             "record expectations finished",
@@ -790,7 +827,7 @@ def _run_tests_suite(
             duration_ms=step.duration_ms,
             command="lu mock run --record-expectations",
         )
-        if step.timed_out or RECORDED_MARK not in step.log:
+        if step.timed_out or not (step.saw_marker or RECORDED_MARK in step.log):
             # No recording: the suite did not compile, was refused, or hung.
             # Playing it now would report its STUB EXPECT placeholders as a
             # recording (`recorded` was set whatever the step did), and the

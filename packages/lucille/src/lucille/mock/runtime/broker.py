@@ -472,24 +472,37 @@ def _overflow_err(seq: int) -> BrokerResponse:
     )
 
 
+_MAX_PENDING_SEQS = 256
+
+
+def _part_cost(payload: str) -> int:
+    return max(len(payload), 1)
+
+
 class _ChunkAssembler:
     """Reassembles multi-part ``__LUCILLE_REQ_PART__|`` / ``__LUCILLE_REQ_END__|``
     frames into a single :class:`BrokerRequest` bounded by ``MAX_REQUEST_BYTES``."""
 
     def __init__(self) -> None:
         self._parts: dict[int, list[str]] = {}
-        self._overflowed: set[int] = set()
+        self._overflowed: dict[int, None] = {}
         self._total_bytes: int = 0
+
+    def _note_overflow(self, seq: int) -> None:
+        self._overflowed.pop(seq, None)
+        if len(self._overflowed) >= _MAX_PENDING_SEQS:
+            self._overflowed.pop(next(iter(self._overflowed)))
+        self._overflowed[seq] = None
 
     def mark_overflow(self, seq: int) -> None:
         prev = self._parts.pop(seq, [])
-        self._total_bytes -= sum(len(p) for p in prev)
-        self._overflowed.add(seq)
+        self._total_bytes -= sum(_part_cost(p) for p in prev)
+        self._note_overflow(seq)
 
     def clear(self, seq: int) -> None:
         prev = self._parts.pop(seq, [])
-        self._total_bytes -= sum(len(p) for p in prev)
-        self._overflowed.discard(seq)
+        self._total_bytes -= sum(_part_cost(p) for p in prev)
+        self._overflowed.pop(seq, None)
 
     def add_part(self, stripped: str) -> bool:
         parsed = _parse_part_header(stripped, REQ_PART_PREFIX)
@@ -498,11 +511,14 @@ class _ChunkAssembler:
         seq, payload = parsed
         if seq in self._overflowed:
             return True
-        if self._total_bytes + len(payload) > MAX_REQUEST_BYTES:
+        cost = _part_cost(payload)
+        if self._total_bytes + cost > MAX_REQUEST_BYTES or (
+            seq not in self._parts and len(self._parts) >= _MAX_PENDING_SEQS
+        ):
             self.mark_overflow(seq)
             return True
         self._parts.setdefault(seq, []).append(payload)
-        self._total_bytes += len(payload)
+        self._total_bytes += cost
         return True
 
     def finish(
@@ -513,12 +529,11 @@ class _ChunkAssembler:
             return None, None
         seq, payload = parsed
         if seq in self._overflowed:
-            self._overflowed.discard(seq)
+            self._overflowed.pop(seq, None)
             return None, _overflow_err(seq)
         parts = self._parts.pop(seq, [])
-        parts_len = sum(len(p) for p in parts)
-        self._total_bytes -= parts_len
-        if parts_len + len(payload) > MAX_REQUEST_BYTES:
+        self._total_bytes -= sum(_part_cost(p) for p in parts)
+        if sum(len(p) for p in parts) + len(payload) > MAX_REQUEST_BYTES:
             return None, _overflow_err(seq)
         full = f"{REQ_PREFIX}{seq}|{''.join(parts)}{payload}"
         return parse_request(full), None

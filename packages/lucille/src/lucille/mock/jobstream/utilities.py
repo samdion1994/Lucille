@@ -29,6 +29,7 @@ that z/OS would terminate raises `SortTerminated`.
 
 from __future__ import annotations
 
+import math
 import operator
 import re
 import struct
@@ -525,10 +526,14 @@ def _packed(raw: bytes) -> int:
 def _float(raw: bytes) -> float:
     """An FL field: a 4- or 8-byte binary floating-point number."""
     if len(raw) == 4:
-        return float(struct.unpack(">f", raw)[0])
-    if len(raw) == 8:
-        return float(struct.unpack(">d", raw)[0])
-    raise UtilityGap(f"FL sort key of {len(raw)} bytes is not emulated (4 or 8)")
+        value = float(struct.unpack(">f", raw)[0])
+    elif len(raw) == 8:
+        value = float(struct.unpack(">d", raw)[0])
+    else:
+        raise UtilityGap(f"FL sort key of {len(raw)} bytes is not emulated (4 or 8)")
+    if math.isnan(value):
+        raise UtilityGap(f"FL sort key X'{raw.hex().upper()}' is NaN")
+    return value
 
 
 def _free_form(raw: bytes, signed: bool) -> int:
@@ -980,19 +985,28 @@ def parse_build_items(text: str) -> Pieces:
     return pieces
 
 
-def outrec_width(statements: list[tuple[str, str]]) -> int | None:
-    """Output byte width of an OUTREC statement, or None without one."""
-    pieces = _parse_outrec(statements)
-    if pieces is None:
-        return None
+def pieces_width(pieces: Pieces, statement: str = "OUTREC") -> int:
+    """Output byte width of parsed BUILD/FIELDS *pieces*."""
     width = 0
     for column, piece_width, _ in pieces:
         if column is not None:
             if column - 1 < width:
-                raise UtilityGap(f"OUTREC column {column} overlaps an earlier item")
+                raise UtilityGap(
+                    f"{statement} column {column} overlaps an earlier item"
+                )
             width = column - 1
         width += piece_width
     return width
+
+
+def outrec_width(
+    statements: list[tuple[str, str]], statement: str = "OUTREC"
+) -> int | None:
+    """Output byte width of an OUTREC (or INREC) statement, or None without one."""
+    pieces = _parse_outrec(statements, statement)
+    if pieces is None:
+        return None
+    return pieces_width(pieces, statement)
 
 
 def outrec_plan(
