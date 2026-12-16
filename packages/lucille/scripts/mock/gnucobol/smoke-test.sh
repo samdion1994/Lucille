@@ -14,7 +14,10 @@ trap 'rm -rf "$WORK"' EXIT
 cp -R "$SRC_TREE" "$WORK/tree"
 T="$WORK/tree"
 
-"$T/bin/cobc" --help | grep -q -- '--coverage' || { echo "cobc has no --coverage" >&2; exit 1; }
+# Not `cobc --help | grep -q`: under pipefail, grep quitting early can kill
+# cobc with SIGPIPE and fail the check on a cobc that has --coverage.
+HELP="$("$T/bin/cobc" --help)"
+case "$HELP" in *--coverage*) ;; *) echo "cobc has no --coverage" >&2; exit 1 ;; esac
 
 export COB_CONFIG_DIR="$T/share/gnucobol/config"
 export COB_COPY_DIR="$T/share/gnucobol/copy"

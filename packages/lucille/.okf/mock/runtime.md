@@ -501,7 +501,7 @@ as `docker_toolchain.py` (`ensure_toolchain`, `compile_source`, `run_binary`,
 
 | `LUCILLE_MOCK_TOOLCHAIN` | Backend |
 |-----------------------|---------|
-| unset / `auto` | native whenever a GnuCOBOL is found or this lucille can download one for the platform (it can for none), else Docker when a `docker` program is on PATH, else native so the error says what to install (2026-11-30; before, Docker). A `cobc` on PATH counts only if it is GnuCOBOL 3.2 or later |
+| unset / `auto` | native whenever a GnuCOBOL is found or this lucille can download one for the platform, else Docker when a `docker` program is on PATH, else native so the error says what to install (2026-11-30; before, Docker). A `cobc` on PATH counts only if it is GnuCOBOL 3.2 or later. The downloaded (or downloadable) tree counts only with a C compiler on PATH (`COB_CC`, else `gcc`; Windows' tree carries its own): without one and with Docker there, `auto` is Docker (`toolchain._tree_selection`, reason `... but no C compiler is on PATH for it`), so a Docker user with no gcc is never moved onto a tree that cannot compile |
 | `docker` | Docker, even with a GnuCOBOL home set |
 | `native` | native; a `cobc` on PATH older than 3.2 is refused with an error naming its version (unless a home or downloaded tree is there) |
 
@@ -607,7 +607,9 @@ that one class (`DockerNotAvailableError` is the same object), so every
    `scripts/mock/gnucobol/` (ported from the extension) onto a
    `gnucobol-<version>-<build>` release; a new build means a new tag and
    new pins, never a re-run of a pinned tag (the Linux build is not
-   bit-reproducible).
+   bit-reproducible). The workflow enforces it: SHA256SUMS is uploaded
+   last, on its own, and a run against a release that already has it
+   fails before uploading anything.
 
 The user's own cobc (2) wins over the downloaded tree (3), a 2026-11-20
 reversal of the first order: installing GnuCOBOL is a deliberate act, it is
@@ -680,7 +682,9 @@ while another command compiles. So `install`:
    (one atomic rename) **before** any `rmtree`: a deletion interrupted by
    Ctrl-C, a crash or a file held open leaves a half-deleted `.stale-*`,
    never a half-deleted `.old-*` that step 2 would restore and trust;
-4. downloads, verifies the sha256 *before* unpacking, unpacks into a
+4. downloads (`_fetch` refuses a body over `MAX_DOWNLOAD_BYTES`, 512 MiB,
+   from its Content-Length or as it streams, so a replaced asset cannot
+   fill the disk before the hash check), verifies the sha256 *before* unpacking, unpacks into a
    `.download-*` dir in the same folder, then `_swap_in`: renames the old
    tree aside, to `.old-<id>` when it was complete (so step 2 can restore
    it) or `.stale-<id>` when not (never restored); a rename happens or

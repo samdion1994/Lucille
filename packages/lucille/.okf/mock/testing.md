@@ -976,3 +976,12 @@ downloadable tree is told `run lu mock setup` (`gnucobol_download.setup_hint`
 only, while `install_guide.install_hint(<platform>)` keeps the per-platform
 text. The trees themselves are checked by
 `scripts/mock/gnucobol/smoke-test.sh` in `gnucobol-trees.yml`, not by pytest.
+`test_fetch_refuses_a_body_over_the_limit` and
+`test_fetch_refuses_a_long_content_length_before_reading` pin `_fetch`'s
+size cap (`MAX_DOWNLOAD_BYTES`). In `test_native_toolchain.py`,
+`test_auto_keeps_docker_when_the_tree_could_not_compile` pins that `auto`
+stays on Docker when the tree has no C compiler on PATH, and
+`test_c_compiler_on_path_reads_cob_cc` that `COB_CC` names the compiler
+(Windows always counts: its tree carries gcc). The module's autouse fixture
+sets `toolchain._c_compiler_on_path` to True, so other `auto` tests do not
+depend on the machine's gcc.
