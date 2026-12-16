@@ -17,6 +17,7 @@ from lucille.cobol.parsers.statements._utils import (
     collect_clause_stmts,
     consume_end_keyword_and_period,
     consume_optional_qualifiers,
+    consume_procedure_qualifier,
     get_parse_context,
     is_statement_boundary,
     is_top_level_statement,
@@ -409,13 +410,18 @@ class XmlJsonStatementParser(IStatementParser):
                 context, f"{prefix} requires a procedure name after PROCEDURE", where
             )
             return True
+
         name = take()
+        _record_qualifier(token_stream, stmt, clause_parts, "processing_qualifier")
         thru: str | None = None
         if next_word_upper() in ("THRU", "THROUGH"):
             take()
             skip_whitespace(token_stream)
             if _is_operand(peek_token(token_stream)):
                 thru = take()
+                _record_qualifier(
+                    token_stream, stmt, clause_parts, "processing_thru_qualifier"
+                )
             else:
                 report_parse_error(
                     context, f"{prefix} requires a procedure name after THRU", where
@@ -502,3 +508,17 @@ def _closed_before_period(token_stream: ITokenStream, terminator: str) -> bool:
 
 
 __all__ = ["XmlJsonStatementParser"]
+
+
+def _record_qualifier(
+    token_stream: ITokenStream,
+    stmt: XmlJsonStatement,
+    clause_parts: list[str],
+    key: str,
+) -> None:
+    """`name OF section` after a PROCESSING PROCEDURE name: the section is
+    kept in `stmt.metadata[key]`, like PERFORM's `target_qualifier`."""
+    section = consume_procedure_qualifier(token_stream)
+    if section:
+        clause_parts.extend(("OF", section))
+        stmt.set_metadata(key, section)

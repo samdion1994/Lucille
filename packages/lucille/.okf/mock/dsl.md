@@ -124,7 +124,10 @@ TESTCASE "<name>" [ TAGS "<tag>" ... ] [ USING PROVIDER <name> ]
   `generate` writes `VERIFY PARAGRAPH <t> WAS PERFORMED AT LEAST ONCE` for
   verified branch scenarios (`dsl/generator/branch_reach.py`): the arm keys
   in the scenario's intent (`P@60:5/ELSE`, `/WHEN_2`, `/WHEN_OTHER`; the
-  `(path condition from ...)` tail ignored) are found in the AST by line
+  `(path condition from ...)` tail ignored; with a reachable set, the
+  paragraph holding the branch must be in it, `flow_probes.branch_paragraph`,
+  so the S2 copy of a name two SECTIONs share gets no check when only S1's
+  is reached) are found in the AST by line
   and column, `WHEN_n` meaning the nth group of stacked WHENs, and each
   out-of-line PERFORM in the arm's own statements becomes a probe when the
   target is declared once with a bare header. Unverified scenarios and arms

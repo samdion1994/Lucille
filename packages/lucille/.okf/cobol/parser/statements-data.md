@@ -325,6 +325,9 @@ verb token's location first); there is no node factory (removed in R15).
   PROCESSING p` reports `XML PARSE: PROCESSING must be followed by PROCEDURE`
   and still sets `processing_procedure` to `p` (it used to land in
   `clause_items` silently, #34). A missing procedure or THRU name is an error.
+  An `OF` / `IN` section after either name is kept in
+  `metadata["processing_qualifier"]` / `["processing_thru_qualifier"]`
+  (2026-12-16, `tests/cobol/unit/test_procedure_name_qualifiers.py`).
 - `_is_operand` is the operand test for the primary operand, the GENERATE
   FROM item and the PROCESSING PROCEDURE names: not a statement boundary and
   not the separator period. `is_statement_boundary('.')` is False, so the

@@ -38,9 +38,9 @@ from lucille.mock.analysis.flow_mocks import _header_line_problem
 from lucille.mock.analysis.flow_probes import (
     arm_insert_problem,
     boundary_clause_owner,
+    branch_paragraph,
     find_arm,
 )
-from lucille.mock.analysis.flow_targets import bare_name
 from lucille.mock.analysis.mock_surface import _all_paragraphs
 
 if TYPE_CHECKING:
@@ -111,16 +111,19 @@ def branch_reach_lines(
             paragraphs.setdefault(name, []).append(paragraph)
     sections = {name.upper(): s for name, s in procedure._sections.items() if name}
     lines: list[str] = []
-    # Branch keys spell a paragraph's own name, `X` for one keyed `X OF S`.
     reachable_names = (
-        {bare_name(name.upper()) for name in reachable}
-        if reachable is not None
-        else None
+        {name.upper() for name in reachable} if reachable is not None else None
     )
     for para, line, column, arm in arms:
-        if reachable_names is not None and para not in reachable_names:
-            continue
         key = f"{para}@{line}:{column}/{arm}"
+        # Branch keys spell a paragraph's own name, `X` for one keyed `X OF
+        # S`: the paragraph holding the branch is the one that must be
+        # reachable, not every paragraph of that name.
+        if (
+            reachable_names is not None
+            and branch_paragraph(source.program, key) not in reachable_names
+        ):
+            continue
         statements, problem = find_arm(source.program, key)
         if problem is not None or statements is None:
             continue

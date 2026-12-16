@@ -18,6 +18,7 @@ source, so the parsed program carries the same name and a test case can
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 _FLOW_STATEMENT_TYPES = ("PerformStatement", "GoStatement")
@@ -100,13 +101,32 @@ def normalize_flow_targets(program: Any) -> None:
     extend_altered_go_tos(program)
 
 
-#: Statements naming a procedure in a plain attribute (no qualifier the
-#: parser records): (statement type, attribute names).
+#: Statements naming a procedure in a plain attribute: (statement type,
+#: ((attribute, metadata key of its OF / IN section), ...)).
 _PROCEDURE_ATTRS = (
-    ("SortStatement", ("input_procedure", "input_procedure_thru")),
-    ("SortStatement", ("output_procedure", "output_procedure_thru")),
-    ("MergeStatement", ("output_procedure", "output_procedure_thru")),
-    ("XmlJsonStatement", ("processing_procedure", "processing_procedure_thru")),
+    (
+        "SortStatement",
+        (
+            ("input_procedure", "input_qualifier"),
+            ("input_procedure_thru", "input_thru_qualifier"),
+            ("output_procedure", "output_qualifier"),
+            ("output_procedure_thru", "output_thru_qualifier"),
+        ),
+    ),
+    (
+        "MergeStatement",
+        (
+            ("output_procedure", "output_qualifier"),
+            ("output_procedure_thru", "output_thru_qualifier"),
+        ),
+    ),
+    (
+        "XmlJsonStatement",
+        (
+            ("processing_procedure", "processing_qualifier"),
+            ("processing_procedure_thru", "processing_thru_qualifier"),
+        ),
+    ),
 )
 
 
@@ -115,6 +135,37 @@ def bare_name(key: str) -> str:
     `qualify_shared_paragraphs` gives a paragraph whose name two SECTIONs
     share), the key itself otherwise. What a header line spells."""
     return key.split(" OF ", 1)[0]
+
+
+def paragraph_keys(program: Any) -> list[str]:
+    """The name of every paragraph of `program` as lu mock keys it (`X OF
+    S` for one two SECTIONs share), [] without a PROCEDURE DIVISION."""
+    procedure = program.get_division("PROCEDURE") if program is not None else None
+    if procedure is None:
+        return []
+    paragraphs = list(procedure.paragraphs)
+    for section in procedure._sections.values():
+        paragraphs.extend(section.paragraphs)
+    return [str(p.paragraph_name or "") for p in paragraphs]
+
+
+def section_name_hint(key: str, names: Iterable[str]) -> str:
+    """A note for a paragraph `key` that names none of `names` (the
+    paragraph keys of the program) only because of how it is qualified:
+    `X OF S` for an `X` no other SECTION shares, or a bare `X` two SECTIONs
+    share (keyed `X OF S` on each). Empty otherwise."""
+    upper = key.upper()
+    keys = {str(name).upper() for name in names}
+    bare = bare_name(upper)
+    if bare != upper and bare in keys:
+        return f" ('{bare}' is the only paragraph of that name: name it without OF/IN)"
+    qualified = sorted(k for k in keys if k != upper and bare_name(k) == upper)
+    if qualified:
+        return (
+            f" (more than one SECTION has a paragraph '{upper}': name one as "
+            f"{' or '.join(repr(k) for k in qualified)})"
+        )
+    return ""
 
 
 def qualify_shared_paragraphs(program: Any) -> dict[str, str]:
@@ -150,13 +201,39 @@ def qualify_shared_paragraphs(program: Any) -> dict[str, str]:
     resolver.rewrite_procedure_clauses(program)
     resolver.rewrite_alters(program)
     renamed: dict[str, str] = {}
-    for entry in shared:
-        # Only paragraphs are qualified (a section's key is its own name);
-        # by type name, so start-up does not import the AST classes.
-        if type(entry.node).__name__ == "CobolParagraph":
-            setattr(entry.node, "paragraph_name", entry.key)  # noqa: B010
-            renamed[entry.key] = entry.name
+    # Only paragraphs are qualified (a section's key is its own name). Every
+    # definition is renamed, not only the one the index keeps: a second
+    # `X` in the same SECTION is dropped from the index, and left bare it
+    # would read as a different, unique paragraph, so the one-SECTION
+    # duplicate check (`duplicated_paragraph_names`) would no longer see
+    # it and AMBIGUOUS_PARAGRAPH would not refuse the case.
+    names = {entry.name for entry in shared}
+    for section_name, section in procedure._sections.items():
+        if not section_name:
+            continue
+        for paragraph in section.paragraphs:
+            name = str(paragraph.paragraph_name or "").upper()
+            if name in names:
+                key = f"{name} OF {section_name.upper()}"
+                setattr(paragraph, "paragraph_name", key)  # noqa: B010
+                renamed[key] = name
     return renamed
+
+
+def _target_qualifiers(statement: Any, count: int) -> list[str | None]:
+    """The section each of a statement's `count` targets is qualified by:
+    a computed GO TO records one per target (`target_qualifiers`), any
+    other statement has one target and its `target_qualifier`."""
+    from lucille.cobol.api import statement_qualifier
+
+    meta = getattr(statement, "metadata", None) or {}
+    recorded = meta.get("target_qualifiers")
+    if isinstance(recorded, list) and len(recorded) == count:
+        return [str(q) if q else None for q in recorded]
+    if count == 1:
+        return [statement_qualifier(statement, "target_qualifier")]
+    first = statement_qualifier(statement, "target_qualifier")
+    return [first, *([None] * (count - 1))]
 
 
 class _SharedNames:
@@ -194,22 +271,27 @@ class _SharedNames:
                     )
                 targets = getattr(statement, "target_paragraphs", None)
                 if targets:
-                    qualifier = (
-                        statement_qualifier(statement, "target_qualifier")
-                        if len(targets) == 1
-                        else None
-                    )
                     statement.target_paragraphs = [
-                        self.resolved(t, statement, qualifier) for t in targets
+                        self.resolved(t, statement, qualifier)
+                        for t, qualifier in zip(
+                            targets,
+                            _target_qualifiers(statement, len(targets)),
+                            strict=True,
+                        )
                     ]
 
     def rewrite_procedure_clauses(self, program: Any) -> None:
+        from lucille.cobol.api import statement_qualifier
+
         for type_name, attrs in _PROCEDURE_ATTRS:
             for statement in program.find_all_by_type(type_name):
-                for attr in attrs:
+                for attr, qualifier_key in attrs:
                     value = getattr(statement, attr, None)
                     if value is not None:
-                        setattr(statement, attr, self.resolved(value, statement, None))
+                        qualifier = statement_qualifier(statement, qualifier_key)
+                        setattr(
+                            statement, attr, self.resolved(value, statement, qualifier)
+                        )
 
     def rewrite_alters(self, program: Any) -> None:
         for statement in program.find_all_by_type("AlterStatement"):

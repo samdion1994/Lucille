@@ -56,7 +56,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from lucille.cobol.ast import PerformStatement
-from lucille.mock.analysis.flow_targets import bare_name
+from lucille.mock.analysis.flow_targets import bare_name, section_name_hint
 from lucille.mock.analysis.mock_surface import _all_paragraphs
 from lucille.mock.model import FLOW_CATEGORIES, MockCategory, MockTestSuite
 
@@ -171,7 +171,9 @@ def _qualified_reference_problem(
         return None
     pattern = re.compile(
         r"(?<![A-Z0-9-])("
-        + "|".join(re.escape(m.upper()) for m in members)
+        # A member two SECTIONs share is keyed `X OF S`; the source spells it
+        # `X OF S` too, so match on its own name.
+        + "|".join(re.escape(bare_name(m).upper()) for m in members)
         + r")\s+(?:OF|IN)\s+"
         + re.escape(section.upper())
         + r"(?![A-Z0-9-])"
@@ -394,6 +396,8 @@ class _FlowMockPlanner:
             problem = self._thru_problem(header_line, member_names, is_section)
         if problem is None and is_section:
             problem = _qualified_reference_problem(self.lines, key, member_names)
+        if problem is None and is_section:
+            problem = self._driver_qualified_problem(key)
         # --- header layout --------------------------------------------------
         if problem is None:
             problem = _header_line_problem(self.lines, header_line, key, is_section)
@@ -408,6 +412,24 @@ class _FlowMockPlanner:
             header_line=header_line,
             real_name=_real_name(key, index),
         )
+
+    def _driver_qualified_problem(self, section: str) -> str | None:
+        """Why a SECTION mock cannot be spliced when a test case's own
+        PERFORM names a paragraph by that section (`PERFORM X OF S`, how a
+        .cut names a paragraph two SECTIONs share): the driver's PERFORM
+        would no longer resolve once the section's paragraphs move under
+        the relocated real section, as for `_qualified_reference_problem`."""
+        for case in self.suite.analysis_cases():
+            for target in (case.perform_target, case.perform_thru):
+                if target and target.upper().endswith(f" OF {section.upper()}"):
+                    return (
+                        f"has its paragraph '{bare_name(target)}' named by the "
+                        f"section in test case {case.name!r} ('PERFORM {target}') "
+                        f"-- the splice moves the section's paragraphs under the "
+                        f"relocated real section, so the driver's PERFORM would "
+                        f"no longer resolve"
+                    )
+        return None
 
     def _resolve_section(
         self, described: str, key: str
@@ -447,7 +469,7 @@ class _FlowMockPlanner:
             hint = (
                 " (it names a SECTION -- use MOCK SECTION)"
                 if key in self.sections
-                else ""
+                else section_name_hint(key, self.paragraphs_by_name)
             )
             return _refusal(
                 "UNRESOLVED_FLOW_MOCK_TARGET",

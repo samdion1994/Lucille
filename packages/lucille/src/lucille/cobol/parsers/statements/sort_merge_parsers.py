@@ -8,6 +8,7 @@ from ...models.statements import MergeStatement, SortStatement
 from ._utils import (
     SEPARATOR_TOKEN_TYPES,
     consume_optional_qualifiers,
+    consume_procedure_qualifier,
     get_parse_context,
     is_statement_boundary,
     looks_dedented_relative_to,
@@ -20,6 +21,43 @@ from ._utils import (
     warn_paragraph_boundary_swallowed,
 )
 from ._utils import token_value_upper as _val
+
+
+def _parse_procedure_range(
+    token_stream: ITokenStream, stmt: SortStatement | MergeStatement, kind: str
+) -> None:
+    """``name [OF|IN section] [THRU|THROUGH name [OF|IN section]]`` after
+    INPUT / OUTPUT PROCEDURE [IS]. A section qualifier is recorded in the
+    statement's metadata (``<kind>_qualifier`` / ``<kind>_thru_qualifier``),
+    the way PERFORM records ``target_qualifier``, so a paragraph name two
+    sections share resolves to the one written."""
+    n = token_stream.peek()
+    if not (n and n.type == TokenType.IDENTIFIER):
+        return
+    proc_name = n.value or ""
+    token_stream.consume()
+    skip_whitespace(token_stream)
+    qualifier = consume_procedure_qualifier(token_stream)
+    if qualifier:
+        stmt.set_metadata(f"{kind}_qualifier", qualifier)
+    thru = None
+    n = token_stream.peek()
+    if n and _val(n) in ("THRU", "THROUGH"):
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        n = token_stream.peek()
+        if n and n.type == TokenType.IDENTIFIER:
+            thru = n.value
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            thru_qualifier = consume_procedure_qualifier(token_stream)
+            if thru_qualifier:
+                stmt.set_metadata(f"{kind}_thru_qualifier", thru_qualifier)
+    if kind == "input":
+        assert isinstance(stmt, SortStatement)
+        stmt.set_input_procedure(proc_name, thru)
+    else:
+        stmt.set_output_procedure(proc_name, thru)
 
 
 def _parse_keys(
@@ -298,22 +336,7 @@ class SortStatementParser(IStatementParser):
                 if n and _val(n) == "IS":
                     token_stream.consume()
                     skip_whitespace(token_stream)
-                n = token_stream.peek()
-                thru = None
-                if n and n.type == TokenType.IDENTIFIER:
-                    proc_name = n.value or ""
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    n = token_stream.peek()
-                    if n and _val(n) in ("THRU", "THROUGH"):
-                        token_stream.consume()
-                        skip_whitespace(token_stream)
-                        n = token_stream.peek()
-                        if n and n.type == TokenType.IDENTIFIER:
-                            thru = n.value
-                            token_stream.consume()
-                            skip_whitespace(token_stream)
-                    stmt.set_input_procedure(proc_name, thru)
+                _parse_procedure_range(token_stream, stmt, "input")
             elif val == "OUTPUT":
                 token_stream.consume()
                 skip_whitespace(token_stream)
@@ -325,22 +348,7 @@ class SortStatementParser(IStatementParser):
                 if n and _val(n) == "IS":
                     token_stream.consume()
                     skip_whitespace(token_stream)
-                n = token_stream.peek()
-                thru = None
-                if n and n.type == TokenType.IDENTIFIER:
-                    proc_name = n.value or ""
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    n = token_stream.peek()
-                    if n and _val(n) in ("THRU", "THROUGH"):
-                        token_stream.consume()
-                        skip_whitespace(token_stream)
-                        n = token_stream.peek()
-                        if n and n.type == TokenType.IDENTIFIER:
-                            thru = n.value
-                            token_stream.consume()
-                            skip_whitespace(token_stream)
-                    stmt.set_output_procedure(proc_name, thru)
+                _parse_procedure_range(token_stream, stmt, "output")
             else:
                 token_stream.consume()
                 skip_whitespace(token_stream)
@@ -442,22 +450,7 @@ class MergeStatementParser(IStatementParser):
                 if n and _val(n) == "IS":
                     token_stream.consume()
                     skip_whitespace(token_stream)
-                n = token_stream.peek()
-                thru = None
-                if n and n.type == TokenType.IDENTIFIER:
-                    proc_name = n.value or ""
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    n = token_stream.peek()
-                    if n and _val(n) in ("THRU", "THROUGH"):
-                        token_stream.consume()
-                        skip_whitespace(token_stream)
-                        n = token_stream.peek()
-                        if n and n.type == TokenType.IDENTIFIER:
-                            thru = n.value
-                            token_stream.consume()
-                            skip_whitespace(token_stream)
-                    stmt.set_output_procedure(proc_name, thru)
+                _parse_procedure_range(token_stream, stmt, "output")
             else:
                 token_stream.consume()
                 skip_whitespace(token_stream)

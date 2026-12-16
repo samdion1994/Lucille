@@ -94,8 +94,11 @@ verb token's location first); there is no node factory (removed in R15).
   SEQUENCE [IS] name` (`_parse_collating_sequence`).
 - A file SORT (USING / GIVING / INPUT / OUTPUT present) or any MERGE that
   collects no key adds a warning ("no sort keys were recorded"); a table SORT may
-  omit keys. `INPUT` / `OUTPUT PROCEDURE ... THRU` names are IDENTIFIER-only.
-  Pinned by `tests/cobol/regression/test_optional_keyword_forms.py`,
+  omit keys. `INPUT` / `OUTPUT PROCEDURE ... THRU` names are IDENTIFIER-only,
+  read by `_parse_procedure_range` for SORT and MERGE alike; an `OF` / `IN`
+  section after either name is kept in `metadata["<input|output>_qualifier"]` /
+  `["<input|output>_thru_qualifier"]` (2026-12-16,
+  `tests/cobol/unit/test_procedure_name_qualifiers.py`). Pinned by `tests/cobol/regression/test_optional_keyword_forms.py`,
   `tests/cobol/unit/test_initialize_sort_arithmetic_comma_gaps.py`.
 
 ## RELEASE and RETURN

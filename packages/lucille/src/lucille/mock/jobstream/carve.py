@@ -201,7 +201,10 @@ def entry_thru(
         return None, []
     try:
         from lucille.cobol import parse_cobol
-        from lucille.mock.analysis.flow_targets import normalize_flow_targets
+        from lucille.mock.analysis.flow_targets import (
+            bare_name,
+            normalize_flow_targets,
+        )
         from lucille.mock.analysis.refusal._plans import program_last_paragraph
         from lucille.mock.analysis.refusal._reachability import _reachable_paragraphs
 
@@ -211,7 +214,11 @@ def entry_thru(
         )
         program = parse_cobol(text, filename=program_path.name).ast
         normalize_flow_targets(program)
-        bare = {name.upper() for name in _reachable_paragraphs(program, entry)[0]}
+        # A trace names a paragraph by its own name; one two SECTIONs share
+        # is keyed `X OF S` here.
+        bare = {
+            bare_name(name.upper()) for name in _reachable_paragraphs(program, entry)[0]
+        }
         if wanted <= bare:
             return None, []
         last = program_last_paragraph(program)
@@ -221,7 +228,8 @@ def entry_thru(
             return None, []
         if last.upper() != entry.upper():
             ranged = {
-                name.upper() for name in _reachable_paragraphs(program, entry, last)[0]
+                bare_name(name.upper())
+                for name in _reachable_paragraphs(program, entry, last)[0]
             }
             if wanted <= ranged:
                 return last, []
