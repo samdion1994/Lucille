@@ -34,30 +34,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  linux-x64:
+  linux:
     # Debian 11 so the tree runs on any Linux with glibc 2.31 or newer.
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - key: linux-x64
+            runner: ubuntu-latest
+          - key: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     container: debian:11
     steps:
       - name: Install build dependencies
         run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential libgmp-dev \
-            libdb5.3-dev curl ca-certificates xz-utils
+            libdb5.3-dev patchelf curl ca-certificates xz-utils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the relocatable GnuCOBOL tree
         run: packages/lucille/scripts/mock/gnucobol/build-linux.sh build
+      # The tree must compile and run a program on its own, from a folder
+      # other than the one it was built in, with no GnuCOBOL installed.
+      - name: Smoke test the tree
+        run: packages/lucille/scripts/mock/gnucobol/smoke-test.sh build/gnucobol
       # A tarball, not the bare tree: upload-artifact drops the execute bit.
       - name: Pack it
         run: |
           tar -C build --sort=name --owner=0 --group=0 --numeric-owner \
-            --mtime=@0 -cf - gnucobol | gzip -n -9 > gnucobol-3.2-linux-x64.tar.gz
+            --mtime=@0 -cf - gnucobol | gzip -n -9 > gnucobol-3.2-${{ matrix.key }}.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gnucobol-linux-x64
-          path: |
-            gnucobol-3.2-linux-x64.tar.gz
-            build/gnucobol-3.2.tar.xz
+          name: gnucobol-${{ matrix.key }}
+          path: gnucobol-3.2-${{ matrix.key }}.tar.gz
+          if-no-files-found: error
+      # The GnuCOBOL source the trees were built from (the GPL's
+      # corresponding source), once.
+      - if: matrix.key == 'linux-x64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gnucobol-source
+          path: build/gnucobol-3.2.tar.xz
           if-no-files-found: error
 
   win32-x64:
@@ -77,7 +94,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [linux-x64, win32-x64]
+    needs: [linux, win32-x64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -94,10 +111,8 @@ jobs:
       - name: Checksums
         working-directory: assets
         run: |
-          mv build/gnucobol-3.2.tar.xz .
-          rmdir build
-          sha256sum gnucobol-3.2-linux-x64.tar.gz gnucobol-3.2-win32-x64.tar.gz \
-            gnucobol-3.2.tar.xz > SHA256SUMS
+          sha256sum gnucobol-3.2-linux-x64.tar.gz gnucobol-3.2-linux-arm64.tar.gz \
+            gnucobol-3.2-win32-x64.tar.gz gnucobol-3.2.tar.xz > SHA256SUMS
           cat SHA256SUMS
       - name: Create the release if it does not exist yet
         run: |
@@ -108,7 +123,7 @@ jobs:
       - name: Upload
         run: |
           gh release upload "$TAG" --clobber assets/gnucobol-3.2-linux-x64.tar.gz \
-            assets/gnucobol-3.2-win32-x64.tar.gz assets/gnucobol-3.2.tar.xz assets/SHA256SUMS
+            assets/gnucobol-3.2-linux-arm64.tar.gz assets/gnucobol-3.2-win32-x64.tar.gz assets/gnucobol-3.2.tar.xz assets/SHA256SUMS
           {
             echo '### SHA256SUMS'
             echo '```'
