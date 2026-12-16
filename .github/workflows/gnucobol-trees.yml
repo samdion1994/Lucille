@@ -9,9 +9,11 @@ name: gnucobol-trees
 # The SHA-256 of each tree is pinned in
 # packages/lucille/src/lucille/mock/runtime/gnucobol_download.py: after a new
 # build, copy SHA256SUMS from the release into that module's ASSETS and bump
-# RELEASE_TAG. A re-run replaces the assets (--clobber), which changes the
-# Linux tree's hash (a compiled build is not bit-for-bit reproducible), so
-# never re-run a tag a lucille release already pins: cut a new build number.
+# RELEASE_TAG. A re-run of a failed build replaces its partial assets
+# (--clobber); a release that already has SHA256SUMS is complete and the run
+# refuses it, since a rebuild changes the Linux tree's hash (a compiled build
+# is not bit-for-bit reproducible) and a lucille may pin it: cut a new build
+# number instead.
 #
 # Scripts: packages/lucille/scripts/mock/gnucobol/ (ported from the mocky-mock
 # VS Code extension, which bundles the same trees in its vsix files).
@@ -117,13 +119,24 @@ jobs:
       - name: Create the release if it does not exist yet
         run: |
           case "$TAG" in gnucobol-*) ;; *) echo "::error::tag $TAG is not gnucobol-*"; exit 1 ;; esac
+          # SHA256SUMS goes up last, so a release carrying it is complete and
+          # a lucille may already pin its hashes: re-uploading would change
+          # them (the Linux build is not reproducible) and break every
+          # `lu mock setup` on that lucille. A run that failed before it is
+          # re-run freely. A new build gets a new tag.
+          if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null \
+              | grep -qx SHA256SUMS; then
+            echo "::error::release $TAG is already complete (it has SHA256SUMS): cut a new tag (gnucobol-3.2-<n+1>) instead of replacing pinned assets"
+            exit 1
+          fi
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
             --target "$GITHUB_SHA" --latest=false --title "GnuCOBOL trees ($TAG)" \
             --notes "Relocatable GnuCOBOL trees downloaded by \`lu mock setup\`. Not a lucille release. gnucobol-3.2.tar.xz is the GnuCOBOL source they were built from; each tree's licenses/ folder lists every component and its license."
       - name: Upload
         run: |
           gh release upload "$TAG" --clobber assets/gnucobol-3.2-linux-x64.tar.gz \
-            assets/gnucobol-3.2-linux-arm64.tar.gz assets/gnucobol-3.2-win32-x64.tar.gz assets/gnucobol-3.2.tar.xz assets/SHA256SUMS
+            assets/gnucobol-3.2-linux-arm64.tar.gz assets/gnucobol-3.2-win32-x64.tar.gz assets/gnucobol-3.2.tar.xz
+          gh release upload "$TAG" assets/SHA256SUMS
           {
             echo '### SHA256SUMS'
             echo '```'

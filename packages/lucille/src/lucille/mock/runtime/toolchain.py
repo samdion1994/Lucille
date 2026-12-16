@@ -18,7 +18,8 @@ GnuCOBOL is found (`LUCILLE_MOCK_GNUCOBOL_HOME`, a GnuCOBOL 3.2+ `cobc` on
 PATH or in the Windows installer's folder, or the downloaded tree) or this
 lucille pins a tree it can download for this platform
 (`gnucobol_download.asset()`: Linux x64 and arm64, Windows). A cobc on PATH older than 3.2
-does not count. `decision()` also says why, for `lu mock setup --check`.
+does not count. The Linux tree needs a C compiler on PATH: without one,
+and with Docker there, `auto` is Docker. `decision()` also says why, for `lu mock setup --check`.
 Otherwise it is Docker when a `docker` program is on PATH, as it was for
 everyone before 2026-11-20. With neither GnuCOBOL nor Docker it is native,
 whose error says what to install on this platform (`install_guide`) instead
@@ -30,6 +31,7 @@ and use the module it returns, so a test that monkeypatches
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from types import ModuleType
 
@@ -68,7 +70,7 @@ def decision() -> Selection:
         )
     if choice != "auto":
         return Selection(choice, f"{TOOLCHAIN_ENV}={choice}")
-    from lucille.mock.runtime import gnucobol_download, native_toolchain
+    from lucille.mock.runtime import native_toolchain
 
     if os.environ.get(native_toolchain.HOME_ENV, "").strip():
         return Selection("native", f"auto: {native_toolchain.HOME_ENV} is set")
@@ -78,19 +80,55 @@ def decision() -> Selection:
     ignored = ""
     if found is not None:
         ignored = f"; ignored {found.describe()}{found.shortfall()}"
-    if gnucobol_download.installed_home() is not None:
-        return Selection(
-            "native", f"auto: GnuCOBOL downloaded by lu mock setup{ignored}"
-        )
-    if gnucobol_download.asset() is not None:
-        return Selection(
-            "native",
-            f"auto: GnuCOBOL {gnucobol_download.GNUCOBOL_VERSION} can be "
-            f"downloaded{ignored}",
-        )
-    if not _docker_on_path():
+    docker = _docker_on_path()
+    tree = _tree_selection(ignored, docker)
+    if tree is not None:
+        return tree
+    if not docker:
         return Selection("native", f"auto: no GnuCOBOL found and no Docker{ignored}")
     return Selection("docker", f"auto: no usable GnuCOBOL found{ignored}")
+
+
+def _tree_selection(ignored: str, docker: bool) -> Selection | None:
+    """`native` for the tree `lu mock setup` downloaded or can download,
+    or None. The Linux tree has no C compiler of its own: with none on
+    PATH and Docker there, Docker wins (it would compile; the tree could
+    not), and the reason says what was passed over."""
+    from lucille.mock.runtime import gnucobol_download
+
+    installed = gnucobol_download.installed_home() is not None
+    if installed:
+        why = "GnuCOBOL downloaded by lu mock setup"
+    elif gnucobol_download.asset() is not None:
+        why = f"GnuCOBOL {gnucobol_download.GNUCOBOL_VERSION} can be downloaded"
+    else:
+        return None
+    if docker and not _c_compiler_on_path():
+        return Selection(
+            "docker",
+            f"auto: {why} but no C compiler is on PATH for it "
+            f"({_c_compiler_name()}){ignored}",
+        )
+    return Selection("native", f"auto: {why}{ignored}")
+
+
+def _c_compiler_name() -> str:
+    """The program a downloaded tree's cobc compiles through: `COB_CC`
+    when set, else gcc (what the Linux tree was configured with)."""
+    from lucille.mock.runtime import native_toolchain
+
+    path = os.environ.get("PATH", os.defpath)
+    return native_toolchain._compiler_program(os.environ.get("COB_CC") or "gcc", path)
+
+
+def _c_compiler_on_path() -> bool:
+    """Whether a downloaded tree could compile here: always on Windows
+    (that tree carries MinGW's gcc), else when its C compiler is on PATH."""
+    from lucille.core.paths import find_executable
+
+    if sys.platform == "win32":
+        return True
+    return find_executable(_c_compiler_name()) is not None
 
 
 def _docker_on_path() -> bool:

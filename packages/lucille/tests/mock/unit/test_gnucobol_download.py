@@ -193,6 +193,27 @@ def test_fetch_writes_the_url_body(tmp_path):
     assert target.read_bytes() == b"payload"
 
 
+def test_fetch_refuses_a_body_over_the_limit(tmp_path):
+    source = tmp_path / "big.tar.gz"
+    source.write_bytes(b"x" * 1000)
+    target = tmp_path / "out"
+    with pytest.raises(dl.DownloadError, match="refusing it"):
+        dl._fetch(source.as_uri(), target, timeout=5, limit=999)
+    dl._fetch(source.as_uri(), target, timeout=5, limit=1000)
+    assert target.stat().st_size == 1000
+
+
+def test_fetch_refuses_a_long_content_length_before_reading(tmp_path):
+    class Response:
+        headers = {"Content-Length": "2000"}
+
+        def read(self, _size):
+            raise AssertionError("the body must not be read")
+
+    with pytest.raises(dl.DownloadError, match="2000 bytes"):
+        dl._copy_capped(Response(), io.BytesIO(), "https://example.invalid/x", 1000)
+
+
 def test_fetch_failure_is_a_download_error(tmp_path):
     with pytest.raises(dl.DownloadError, match="could not download"):
         dl._fetch((tmp_path / "missing").as_uri(), tmp_path / "t", timeout=5)
