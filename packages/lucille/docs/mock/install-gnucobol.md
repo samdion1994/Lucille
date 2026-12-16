@@ -1,12 +1,22 @@
 # Install GnuCOBOL
 
-The `lu mock` commands that compile and run COBOL (`run`, `init`, `debug`, `mutate`, `job`, `app run`) need GnuCOBOL 3.2 or later on your machine. Lucille does not download a compiler. Install one once, then check:
+The `lu mock` commands that compile and run COBOL (`run`, `init`, `debug`, `mutate`, `job`, `app run`) need GnuCOBOL 3.2 or later. On Linux (x64 and arm64) and Windows, one command gets it:
+
+```bash
+lu mock setup
+```
+
+It downloads GnuCOBOL 3.2 for your machine (about 2 MB on Linux) into Lucille's own folder, checks it against the SHA-256 pinned in this Lucille release, and needs no admin rights. The first command that needs a compiler does the same by itself, so a cloud agent or a CI job can go straight to `lu mock run`. On Linux the only other thing needed is a C compiler (`gcc`), which cobc calls; the Windows download carries its own. Then check:
 
 ```bash
 lu mock setup --check
 ```
 
-Everything else in Lucille (parsing, analysis, `lu scan`, `lu mock lint`) works without it.
+A GnuCOBOL 3.2 or later that is already on your PATH wins over the download, and nothing is downloaded. macOS has no download: use Homebrew (below). The trees come from the [`gnucobol-3.2-1` release](https://github.com/samdion1994/Lucille/releases/tag/gnucobol-3.2-1), which also carries the GnuCOBOL source they were built from.
+
+Everything else in Lucille (parsing, analysis, `lu scan`, `lu mock lint`) works without GnuCOBOL.
+
+The sections below are for installing a GnuCOBOL of your own instead.
 
 [Back to the COBOL unit tests (`lu mock`) index](README.md) · [All commands](../README.md)
 
@@ -21,7 +31,7 @@ It is one `.msi` that carries GnuCOBOL 4.0, its C compiler (MinGW gcc) and gdb, 
 Two things to know about this build:
 
 - SuperBOL labels it alpha: it is a snapshot of GnuCOBOL's 4.0 development line.
-- It has no `gcov`, so `lu mock run --coverage` cannot report line coverage with it. Tests, mocks and the debugger do not need `gcov`. If you need coverage on Windows, SuperBOL's [GnuCOBOL 3.2 All-in-One](https://superbol.eu/en/resources/windows-aio-32/) lists `gcov` in its changes; Lucille has not been run with that installer.
+- It has no `gcov`, so `lu mock run --coverage` cannot report line coverage with it. Tests, mocks and the debugger do not need `gcov`. If you need coverage on Windows, the GnuCOBOL 3.2 that `lu mock setup` downloads has `gcov` (to use it while 4.0 is on PATH, point `LUCILLE_MOCK_GNUCOBOL_HOME` at it; `lu mock setup --check` shows where it is), and SuperBOL's [GnuCOBOL 3.2 All-in-One](https://superbol.eu/en/resources/windows-aio-32/) lists `gcov` in its changes; Lucille has not been run with that installer.
 
 ## macOS
 
@@ -40,7 +50,7 @@ sudo dnf install gnucobol gcc      # Fedora
 cobc --version                     # must say 3.2 or later
 ```
 
-Ubuntu 24.04 and Debian 12 ship GnuCOBOL 3.1.2, which Lucille refuses (it differs in dialect support and coverage output). There, build 3.2 from source, about three minutes:
+Ubuntu 24.04 and Debian 12 ship GnuCOBOL 3.1.2, which Lucille refuses (it differs in dialect support and coverage output). There, `lu mock setup` is the easy way; to install 3.2 system-wide instead, build it from source, about three minutes:
 
 ```bash
 sudo apt update

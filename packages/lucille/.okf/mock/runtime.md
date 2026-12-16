@@ -538,16 +538,31 @@ backend's checks as an always-`ok` `selection` check ("Toolchain"), which
 is how `doctor` and the dashboard show the decision. The `HOME_ENV` tree is
 not gated (it is an explicit choice), nor the downloaded tree (pinned 3.2).
 
-**No GnuCOBOL: say what to install (2026-11-30).** No pinned tree was ever
-published, so lucille downloads nothing. `runtime/install_guide.py` holds the
+**Trees published (2026-12-16).** Release `gnucobol-3.2-1` carries the
+trees for `linux-x64`, `linux-arm64` and `win32-x64`; their hashes are
+pinned in `ASSETS` and `RELEASE_PUBLISHED = True`. So on those machines a
+missing GnuCOBOL means `lu mock setup` (or the first compiling command)
+downloads one: `gnucobol_download.download_hint()` is the instruction and
+`setup_hint()` falls back to `install_guide.install_hint()` elsewhere
+(macOS). `install_hint` itself stays per platform and pure (no import of
+`gnucobol_download`, which would be an import cycle). The Linux tree's
+`cobc`, `cobcrun` and `libcob` carry an `$ORIGIN` RUNPATH (`patchelf` in
+`build-linux.sh`), so `<tree>/bin/cobc --help` works without the loader
+path (the integration tests' coverage probe runs it bare);
+`scripts/mock/gnucobol/smoke-test.sh` compiles and runs a packed-decimal,
+indexed-file program with `--coverage` from a copy of the tree before
+the workflow packs it.
+
+**No GnuCOBOL: say what to install (2026-11-30).** Before the trees were
+published, lucille downloaded nothing. `runtime/install_guide.py` holds the
 one instruction per platform (`install_hint()`): Windows, SuperBOL's
 "GnuCOBOL 4.0 All-in-One for Windows" (`WINDOWS_AIO_URL`, one .msi with
 GnuCOBOL 4.0, MinGW gcc and gdb, no gcov; `cobc --version` says `4.0+svn`,
 which the gate accepts as it has no `-` suffix); macOS, `brew install
 gnucobol`; Linux, the distribution's 3.2 package or a build from source
 (`docs/mock/install-gnucobol.md`). `_missing_message()`,
-`gnucobol_download.unsupported_reason()`, `docker_toolchain._DAEMON_HINT`
-and doctor's `Docker daemon` fix line all use it. Under `auto` with no
+`gnucobol_download.unsupported_reason()` and, through `setup_hint()`,
+`docker_toolchain._DAEMON_HINT` and doctor's `Docker daemon` fix line use it. Under `auto` with no
 GnuCOBOL, `decision()` picks Docker only when a `docker` program is on
 PATH; otherwise native, so the error is the install instruction and not
 "Docker is required". On Windows `native_toolchain._installer_home()`
@@ -580,11 +595,11 @@ that one class (`DockerNotAvailableError` is the same object), so every
    package or a hand build. An older one is skipped (version gate above).
 3. The tree `runtime/gnucobol_download.py` installed in
    `<toolchains>/gnucobol/<RELEASE_TAG>/gnucobol` (`lu cache info` shows `<toolchains>`): GnuCOBOL 3.2 for
-   `linux-x64` (built from source in Debian 11, glibc 2.31+) and
-   `win32-x64` (the Chocolatey MinGW build above, gcc included; it runs on
-   every 64-bit Windows). `ASSETS` is keyed by `platform_key()`
-   (`<os>-<arch>`: `win32`/`darwin`/`linux`, `x64`/`arm64`), so a macOS or
-   Linux Arm64 build is one more entry. Each asset's SHA-256 is pinned in `ASSETS`; an
+   `linux-x64` and `linux-arm64` (built from source in Debian 11, glibc
+   2.31+, about 2.3 MB) and `win32-x64` (the Chocolatey MinGW build above,
+   gcc included; it runs on every 64-bit Windows). `ASSETS` is keyed by
+   `platform_key()` (`<os>-<arch>`: `win32`/`darwin`/`linux`,
+   `x64`/`arm64`), so a macOS build is one more entry. Each asset's SHA-256 is pinned in `ASSETS`; an
    empty pin means "not downloadable" and a mismatch is refused, so the
    pin, not the release page, is the trust anchor. The archive is unpacked
    with tarfile's `data` filter next to the final folder and moved into
@@ -597,7 +612,7 @@ that one class (`DockerNotAvailableError` is the same object), so every
 The user's own cobc (2) wins over the downloaded tree (3), a 2026-11-20
 reversal of the first order: installing GnuCOBOL is a deliberate act, it is
 the compiler the user's own `cobc -x` runs, and it means a working install
-never costs a ~100 MB download, nor fails every run offline, behind a proxy
+never costs a download, nor fails every run offline, behind a proxy
 or on an air-gapped box because that download could not happen. A tree
 downloaded before cobc was installed stays as the fallback if cobc is later
 removed or downgraded. Someone who wants the pinned tree anyway points

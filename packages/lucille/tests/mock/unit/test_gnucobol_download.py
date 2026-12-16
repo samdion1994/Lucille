@@ -1096,3 +1096,19 @@ def test_an_unusable_tree_next_to_a_whole_aside_one_restores_it(release, monkeyp
     assert (home / "bin" / f"cobc{_EXE}").read_bytes() == b"cobc"
     assert not list(root.glob(".old-*"))
     assert not list(root.glob(".stale-*"))
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "key"),
+    [
+        ("linux", "x86_64", "linux-x64"),
+        ("linux", "aarch64", "linux-arm64"),
+        ("win32", "AMD64", "win32-x64"),
+        ("win32", "ARM64", "win32-x64"),
+    ],
+)
+def test_linux_and_windows_machines_each_have_a_tree(monkeypatch, system, machine, key):
+    monkeypatch.setattr(dl.sys, "platform", system)
+    monkeypatch.setattr(dl.platform, "machine", lambda: machine)
+    assert dl.platform_key() == key
+    assert key in dl.ASSETS

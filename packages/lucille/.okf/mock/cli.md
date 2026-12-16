@@ -140,17 +140,17 @@ as written) and replaces argparse's upper-cased dest metavars with `FILE`,
   is one `lu mock <command>: ...` line, exit 1, not a traceback.
 
 The Docker-not-running message (`docker_toolchain._DAEMON_HINT`) also points
-at the native backend with `install_guide.install_hint()`, the one
-instruction for this platform (Windows: SuperBOL's GnuCOBOL 4.0 All-in-One
-installer; macOS: Homebrew; Linux: a 3.2 package or a build from source),
-and at `lu mock setup --check`, whose `Docker daemon` line carries the same
+at the native backend with `gnucobol_download.setup_hint()`: `lu mock setup`
+where a tree can be downloaded (Linux x64/arm64, Windows), else
+`install_guide.install_hint()`, the one instruction for this platform
+(macOS: Homebrew; elsewhere a 3.2 package or a build from source), and at
+`lu mock setup --check`, whose `Docker daemon` line carries the same
 instruction (`doctor._fix_for`). `lu mock setup` itself downloads the
-pinned GnuCOBOL tree under
-the native backend only where `gnucobol_download.asset()` has a hash (none:
-`RELEASE_PUBLISHED = False` and no tree was ever published, so it checks
-what is there and `_missing_message()` says what to install), and
-builds the image only with `LUCILLE_MOCK_TOOLCHAIN=docker`; `--rebuild`
-re-downloads or rebuilds.
+pinned GnuCOBOL tree (release `gnucobol-3.2-1`) under the native backend
+where `gnucobol_download.asset()` has a hash and no GnuCOBOL 3.2+ is
+already there; elsewhere it checks what is there and `_missing_message()`
+says what to install. It builds the image only with
+`LUCILLE_MOCK_TOOLCHAIN=docker`; `--rebuild` re-downloads or rebuilds.
 
 ## The universal `lucille.toml` project config (2026-09-16)
 

@@ -17,7 +17,7 @@ default). `auto` is native whenever the native backend can work here: a
 GnuCOBOL is found (`LUCILLE_MOCK_GNUCOBOL_HOME`, a GnuCOBOL 3.2+ `cobc` on
 PATH or in the Windows installer's folder, or the downloaded tree) or this
 lucille pins a tree it can download for this platform
-(`gnucobol_download.asset()`; none is pinned). A cobc on PATH older than 3.2
+(`gnucobol_download.asset()`: Linux x64 and arm64, Windows). A cobc on PATH older than 3.2
 does not count. `decision()` also says why, for `lu mock setup --check`.
 Otherwise it is Docker when a `docker` program is on PATH, as it was for
 everyone before 2026-11-20. With neither GnuCOBOL nor Docker it is native,
