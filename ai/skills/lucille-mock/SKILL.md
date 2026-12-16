@@ -312,10 +312,9 @@ the change broke behaviour it should have kept.
   categories, `ROWS` (one response per call: SQL/READ/RETURN/CALL/MQ/DLI), `EXPECT`, `VERIFY`, `FILE-STATUS IS`,
   the `BEFORE-ALL`/`BEFORE-EACH`/`AFTER-EACH`/`AFTER-ALL` suite hooks,
   `PROVIDER`/`HEADER`/`ROW`, `*> STUB EXPECT`.
-- `reference/cli-flags.md` -- every subcommand and flag: `setup`, `init`,
-  `generate`, `fixtures`, `run`, `debug`, `lint`, `mutate`, `suites`,
-  `collect`, `explain`, `dashboard`, `doctor`, `export`, `analyze`,
-  `skills`, `report`, `journal`, `clean`.
+- `reference/cli-flags.md` -- every subcommand and flag, including the ones
+  `lu mock --help` does not list (`fixtures`, `debug`, `journal`, `runner`)
+  and the retired `doctor` and `collect`.
 - `reference/scenario-generation.md` -- how to read a `lu mock
   fixtures` bundle (boundary inventory, branch-arm coverage, unresolved
   gaps), how to recommend a `--scenarios` mode, and how to phrase a
