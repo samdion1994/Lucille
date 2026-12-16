@@ -600,7 +600,10 @@ is incomplete` as its last stderr line, no `error:` line) is an expected exit
 (`_only_files_failed`), as `reach` exits 0 for the same programs: counting it
 as a failed fill marked the scan incomplete, so every later reader scanned the
 checkout again (`map_cli._up_to_date`) and a reader's first scan deleted the
-database it wrote (`_scan_first`).
+database it wrote (`_scan_first`). The commands' parser workers also keep
+their copybook lookups for their life (`cobol.api.keep_copybook_lookups`,
+same test file): without it `change-scope` at 5,000 programs ran 196 s, not
+114 s, listing every copybook folder again per missed member.
 `store.write_database` calls `carry` when it replaces the database: the two
 newest `file_results` rows per file and namespace are copied (each proves
 itself current by its stamps when read), and the `data_items` and

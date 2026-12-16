@@ -32,6 +32,7 @@ from lucille.cobol.parser import (
 )
 from lucille.cobol.plugins.options import DialectType, ErrorRecoveryMode
 from lucille.cobol.preprocess import PreprocessingError
+from lucille.cobol.preprocess._fs_memo import keep_for_worker
 from lucille.cobol.preprocess.copybook_expander import (
     expand_copybooks,
     read_program_source,
@@ -298,8 +299,10 @@ def _warm_parser(
     """A timeout worker's warm-up: build and exercise the reused parser.
 
     *copybooks* is accepted for the callers' sake: the copybook expander is
-    imported with this module, so there is nothing more to load for it.
+    imported with this module, so there is nothing more to load for it. The
+    worker keeps its copybook lookups for its life (one batch).
     """
+    keep_for_worker()
     _get_reusable_parser(error_recovery, dialect, debug_lines).parse(
         _WARMUP_PROGRAM, filename="<warm-up>", error_recovery=error_recovery
     )
@@ -512,7 +515,9 @@ def _worker_copybook_state(job: _CopybookJob) -> _CopybookState:
 
 
 def _warm_copybook_worker(job: _CopybookJob) -> None:
-    """A timeout worker's warm-up: build the shared state, parse once."""
+    """A timeout worker's warm-up: build the shared state, parse once, and
+    keep copybook lookups for the worker's life (one batch)."""
+    keep_for_worker()
     state = _worker_copybook_state(job)
     state.parser.parse(
         _WARMUP_PROGRAM, filename="<warm-up>", error_recovery=job.error_recovery

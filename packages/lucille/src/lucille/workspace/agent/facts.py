@@ -464,8 +464,10 @@ def _init_worker(root: str, config: Any, max_file_bytes: int | None = None) -> N
 
 
 def _set_up_worker(root: str, config: Any) -> None:
-    from lucille.cobol.api import CodebaseGraphBuilder
+    from lucille.cobol.api import CodebaseGraphBuilder, keep_copybook_lookups
 
+    # a worker lives for one batch: the copybook folders stay put meanwhile
+    keep_copybook_lookups()
     workspace = Workspace(root, config, cache_size=1)
     builder = CodebaseGraphBuilder(copybook_paths=list(workspace.config.copybook_path))
     builder.begin_build()

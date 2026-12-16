@@ -864,9 +864,11 @@ def _warm_scan_worker(options: ScanOptions) -> None:
     set-up are not charged to the first real file's deadline."""
     from ._facts_cache import reuse_connections_for_process
     from .batch import _WARMUP_PROGRAM
+    from .preprocess._fs_memo import keep_for_worker
 
     # the worker reads and writes the cache for every file it is handed
     reuse_connections_for_process()
+    keep_for_worker()
     result = _parse(_WARMUP_PROGRAM, "<warm-up>", options)
     if result.ast is None:
         return
