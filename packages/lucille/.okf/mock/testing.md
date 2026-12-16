@@ -964,3 +964,15 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `test_real_sql_implicitly_renamed_
 2026-12-15 (PR 195 review 6): the CTE scope test adds a sibling body reading a renamed D and an outer body reading T.D beside a nested CTE.
 
 2026-12-15 (PR 195 review 7): the CTE scope test adds a select-list comma naming a CTE (C), which is not a read of it.
+
+## GnuCOBOL download tests (2026-12-16)
+
+`tests/mock/unit/test_gnucobol_download.py` pins that Linux x64, Linux
+arm64 and every Windows map to an `ASSETS` entry
+(`test_linux_and_windows_machines_each_have_a_tree`).
+`tests/mock/unit/test_install_guide.py` checks that a machine with a
+downloadable tree is told `run lu mock setup` (`gnucobol_download.setup_hint`
+/ `download_hint`) in the missing-compiler error, with gcc named on Linux
+only, while `install_guide.install_hint(<platform>)` keeps the per-platform
+text. The trees themselves are checked by
+`scripts/mock/gnucobol/smoke-test.sh` in `gnucobol-trees.yml`, not by pytest.
