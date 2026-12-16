@@ -224,3 +224,104 @@ def test_suppressed_reaches_child_processes(tmp_path: Path) -> None:
     with preprocessors.suppressed(), preprocessors.suppressed():
         assert os.environ.get(preprocessors.DISABLE_ENV) == "1"
     assert os.environ.get(preprocessors.DISABLE_ENV) is None
+
+
+COUNTING = (
+    "import os\n"
+    "def preprocess(text, path):\n"
+    "    with open(os.environ['PP_CALLS'], 'a') as f:\n"
+    "        f.write(path + '\\n')\n"
+    "    return text.replace('@hlq@', 'PROD')\n"
+)
+
+
+def _calls(log: Path) -> list[str]:
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_the_same_text_from_the_same_path_runs_the_hook_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#203: a copybook read for every program that COPYs it ran the hooks
+    every time (867 calls for 56 files); the answer is kept now."""
+    log = tmp_path / "calls.txt"
+    monkeypatch.setenv("PP_CALLS", str(log))
+    root = _project(
+        tmp_path / "p",
+        ["tools/pp.py"],
+        {"tools/pp.py": COUNTING, "cpy/R.cpy": "01 R PIC X. *> @hlq@\n"},
+    )
+    member = root / "cpy" / "R.cpy"
+    for _ in range(5):
+        assert read_source(member) == "01 R PIC X. *> PROD\n"
+    assert len(_calls(log)) == 1
+    held = preprocessors.stats()[root / "tools" / "pp.py"]
+    assert (held.calls, held.reused) == (1, 4)
+    assert held.slowest_path == str(member)
+    # other text from the same path is new work
+    assert preprocessors.apply(member, "@hlq@\n") == "PROD\n"
+    assert len(_calls(log)) == 2
+    # so is the same text once the module changes
+    (root / "tools" / "pp.py").write_text(COUNTING + "# edited\n")
+    assert read_source(member) == "01 R PIC X. *> PROD\n"
+    assert len(_calls(log)) == 3
+
+
+def test_an_unchanged_answer_is_kept_without_a_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "calls.txt"
+    monkeypatch.setenv("PP_CALLS", str(log))
+    root = _project(tmp_path / "p", ["tools/pp.py"], {"tools/pp.py": COUNTING})
+    text = "no placeholder\n"
+    assert preprocessors.apply(root / "a.cbl", text) is text
+    assert preprocessors.apply(root / "a.cbl", text) is text
+    assert len(_calls(log)) == 1
+
+
+def test_a_failing_hook_is_tried_and_counted_every_time(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path / "p",
+        ["tools/pp.py"],
+        {"tools/pp.py": "def preprocess(text, path):\n    raise ValueError('no')\n"},
+    )
+    before = preprocessors.failures()
+    for _ in range(3):
+        assert preprocessors.apply(root / "a.cbl", "X\n") == "X\n"
+    assert preprocessors.failures() == before + 3
+    assert preprocessors.stats()[root / "tools" / "pp.py"].calls == 3
+
+
+def test_the_oldest_answers_go_past_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "calls.txt"
+    monkeypatch.setenv("PP_CALLS", str(log))
+    monkeypatch.setattr(preprocessors, "MEMO_BYTES", 40)
+    root = _project(tmp_path / "p", ["tools/pp.py"], {"tools/pp.py": COUNTING})
+    preprocessors.apply(root / "a.cbl", "A" * 15)
+    preprocessors.apply(root / "b.cbl", "B" * 15)
+    preprocessors.apply(root / "c.cbl", "C" * 15)  # pushes a.cbl out
+    preprocessors.apply(root / "c.cbl", "C" * 15)
+    assert len(_calls(log)) == 3
+    preprocessors.apply(root / "a.cbl", "A" * 15)
+    assert len(_calls(log)) == 4
+    # a text bigger than the whole budget is never kept
+    preprocessors.apply(root / "d.cbl", "D" * 50)
+    preprocessors.apply(root / "d.cbl", "D" * 50)
+    assert len(_calls(log)) == 6
+
+
+def test_a_slow_call_is_logged_with_its_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(preprocessors, "SLOW_CALL_SECONDS", 0.0)
+    root = _project(tmp_path / "p", ["tools/pp.py"], {"tools/pp.py": UPPER})
+    with caplog.at_level(logging.INFO, logger="lucille.core.preprocessors"):
+        preprocessors.apply(root / "j.jcl", "@hlq@\n")
+    assert any(
+        "took" in r.getMessage() and str(root / "j.jcl") in r.getMessage()
+        for r in caplog.records
+    )

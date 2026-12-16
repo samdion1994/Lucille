@@ -1,7 +1,7 @@
 ---
 type: Module
 title: Repository scan (connections database)
-description: lucille.scan -- `lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only] [--no-progress] [-v|-vv|--debug] [--log-file FILE]` discovers COBOL, copybooks, JCL, PL/I, HLASM, REXX and definition members (CSD, BMS, DDL, DBD, PSB) in a repository, extensionless members by content, extracts the connections between them (calls, includes, executes, datasets, SQL tables and statements, files, CICS files, IMS databases and segments, MQ), resolves target names against the scanned files, joins COBOL files to JCL datasets, and writes one SQLite database, rebuilt or updated incrementally.
+description: lucille.scan -- `lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only] [--no-progress] [-v|-vv|-vvv|--debug|--trace] [--heartbeat SECONDS] [--log-file FILE]` discovers COBOL, copybooks, JCL, PL/I, HLASM, REXX and definition members (CSD, BMS, DDL, DBD, PSB) in a repository, extensionless members by content, extracts the connections between them (calls, includes, executes, datasets, SQL tables and statements, files, CICS files, IMS databases and segments, MQ), resolves target names against the scanned files, joins COBOL files to JCL datasets, and writes one SQLite database, rebuilt or updated incrementally.
 tags: [scan, connections, sqlite, calls, includes, executes, datasets, sql, files, ims, rexx, incremental, resolution, landparty]
 timestamp: 2026-11-24T22:00:00Z
 ---
@@ -23,6 +23,8 @@ lu scan <repo> --suffix-only             # skip extensionless members
 lu scan <repo> --no-progress             # no percent-complete line on stderr
 lu scan <repo> -v                        # log each phase's seconds + the slowest files
 lu scan <repo> -vv | --debug             # also every file's time and every debug message
+lu scan <repo> -vvv | --trace            # also each file as it starts, each preprocessor call, stacks
+lu scan <repo> -v --heartbeat 10         # "still working" lines every 10 s (default 30, 0: none)
 lu scan <repo> -v --log-file scan.log    # the log to a file (warnings still on stderr)
 ```
 
@@ -55,6 +57,31 @@ symbolic link in the repository leads to, existing or not (that link would
 read the new log as a source). A looping link matches nothing. On Windows a
 log another program holds open cannot be replaced (exit 2). When the scan ends the logger levels are put back first; a log file that cannot be written or flushed is one warning on stderr naming no record (`timing._FileHandler`; a broken or closed stderr then is ignored), not a failed scan. While the log is set up the `lucille` logger does not propagate, so a host program's own handlers above it never receive the member names `-v`/`--debug` turn on, and a handler a host already put on `lucille` or `lucille.scan` (as `lucille.mcp` does) is gated to the levels those loggers had before (`timing._HostGate`). A control character in a logged name is written
 escaped (one record, one line).
+
+A scan that seems to hang says where it is (issue 203). While the log is
+set up, `timing.Heartbeat` (a daemon thread) logs every `--heartbeat`
+seconds (`timing.HEARTBEAT_SECONDS`, 30) `still working: <step> (<s>) >
+<inner step> (<s>)` (the `timed` blocks open) and up to eight items in
+progress, oldest first (`timing.working` / `begin` / `end`, which record
+nothing while no heartbeat runs): the JCL member `_prepare` is decoding
+(the preprocessors run there, in the scanning process, with no deadline),
+each file handed to a worker (`iter_isolated(on_start=...)`) or extracted
+here, and each results command with its pid and its own last log line.
+Under `-v` the results commands get `LUCILLE_CHILD_LOG` (the scan's level,
+`lucille.core.tracing`): each logs on its stderr with the `lucille-log: `
+prefix; `results._last_logged` reads the last such line with `os.pread`
+(a second handle on Windows) without moving the offset the child writes
+at, `tracing.split` keeps them apart from what the command wrote (so
+change-scope's expected exit 1 still needs an empty stderr), `-vv` copies
+them into the scan log as `results: <command> | <line>`, and a command
+killed at `FILL_TIMEOUT` names its last line in the error. `-vvv`/`--trace`
+(`tracing.TRACE`, 5) logs each JCL member read, each file as it is
+extracted or handed out, every preprocessor call with its seconds, and each
+heartbeat adds every thread's stack but its own. After extraction `-v`
+logs each preprocessor module's calls, seconds, slowest call and file, and
+the reads answered from its memo (`timing.log_preprocessors`; this
+process's counts only). A forked worker starts with a fresh activity record
+(`os.register_at_fork`). `tests/scan/test_issue_203.py`.
 
 While it runs, the command shows how far it has got on stderr
 (`lu scan:  45% extracting (340/745 files)`), so a long scan does not
@@ -107,7 +134,7 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 | `context.py` | The incremental-scan `context` of a file: the fingerprint of every file its extraction could read (below). |
 | `progress.py` | The percent-complete line: `scan_repository(progress=...)` calls back with `(phase, done, total)` (`discover`, `read`, `extract` once per file as each finishes, with reused files counted done at once, `resolve`, `write`); `ProgressLine` turns that into one overall percentage on stderr (phases weighted, extraction 84 % of it), rewritten in place on a terminal (at most every 0.1 s) and one line per ten percent elsewhere. |
 | `cli.py` | The command line, the progress line (`--no-progress` turns it off), the `-v`/`--debug`/`--log-file` log and the summary. |
-| `timing.py` | `lu scan -v`: `timed(logger, label)` logs a block's seconds (INFO; its start at DEBUG; a failure as `failed after`), `log_slowest(files)` the extraction times that come back on `ScannedFile.seconds` (measured in `scan_file`, in the worker; not stored; 0 when reused), `configure(level, ...)` the stderr or file handler on the `lucille` logger (at INFO only `lucille.scan` passes, the rest at WARNING) and `level_for(verbose, debug)`. `ProgressLine.clear()` takes the in-place line away before a log line. `results._Fill` logs each results command as "done within" its seconds (they run side by side and are waited for in turn), keyed by the process object. |
+| `timing.py` | `lu scan -v`: `timed(logger, label)` logs a block's seconds (INFO; its start at DEBUG; a failure as `failed after`), `log_slowest(files)` the extraction times that come back on `ScannedFile.seconds` (measured in `scan_file`, in the worker; not stored; 0 when reused), `configure(level, ..., heartbeat=30)` the stderr or file handler on the `lucille` logger (at INFO only `lucille.scan` passes, the rest at WARNING) and the `Heartbeat`, `level_for(verbose, debug, trace)`, `working`/`begin`/`end`/`snapshot` (what the heartbeat names) and `log_preprocessors`. `ProgressLine.clear()` takes the in-place line away before a log line. `results._Fill` logs each results command as "done within" its seconds (they run side by side and are waited for in turn), keyed by the process object. |
 | `traits.py` | How a COBOL program is started, recorded on its file (`files.traits_json`, kept in `extract_json`): `cics` (its EXEC CICS commands, the quoted 1-4 character `RETURN` / `START TRANSID` literals, `pseudo_conversational`), `ims` (an unqualified `GU` / `GN` and an unqualified `ISRT` / `PURG` on the first USING operand of an entry, the I/O PCB: it converses with IMS/TM; DL/I batch, whose first PCB is a database PCB, never sends an unqualified ISRT), `mq` (`MQGET`, `MQCB` + `MQCTL` or `MQSUB`: it consumes a queue). From the opening paragraph (`opening`: `PROCEDURE DIVISION` to the second paragraph, comments left out): `cics.startup` (CICS start-up code: an IF/WHEN/EVALUATE testing EIBCALEN or DFHCOMMAREA, `receive`, `return_transid`; a HANDLE ABEND or MOVE DFHCOMMAREA is none; DECLARATIVES skipped; free format read) and `entries` (its `ENTRY 'name'` statements). Only the traits a program has; a trait that raises costs only the traits. |
 | `entry_points.py` | `load_graph(con)` reads a database into a `ScanGraph` (files with traits, connections by source; a database without `traits_json` reads without traits); `find_entry_points(graph)` lists the `EntryPoint`s (below). |
 | `call_tree.py` | `build_tree(graph, entry, depth=50)` -> `CallTree` (`root` `Node`s, `summary()`, `to_dict()`): the walk below. A unit's own names and statements (`subroutine`, cursor and SQL statement rows, `file_io_manifest`) and its screens and next transactions (`sends_map`, `receives_map`, `starts_transaction`) are left out of a tree (`_SKIPPED`). Each node reads its rows through `ScanGraph.out_for_job(file_id, job, _JOB_DATASETS)`, which drops dataset rows bound to another job without walking them (quadratic in jobs before, #197). |

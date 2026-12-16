@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from lucille.cobol.api import RESULTS_TABLE, SCAN_FILL_ENV
-from lucille.core import interrupt
+from lucille.core import interrupt, tracing
 from lucille.core.db import (
     DB_ERRORS,
     DatabaseError,
@@ -56,7 +56,7 @@ from lucille.core.db import (
 )
 from lucille.core.selfexec import module_command
 from lucille.scan import db as scan_db
-from lucille.scan import relations
+from lucille.scan import relations, timing
 from lucille.scan.timing import timed
 
 log = logging.getLogger(__name__)
@@ -825,12 +825,51 @@ def _read_stderr(handle: IO[bytes]) -> str:
         handle.close()
 
 
+#: How much of the end of a running command's stderr the heartbeat reads
+#: for its last log line.
+_TAIL_BYTES = 4096
+
+
+def _last_logged(handle: IO[bytes]) -> str:
+    """The last log line (``lucille.core.tracing``) a running command has
+    written to *handle*, its stderr, without moving the offset it writes at;
+    ``""`` when there is none yet."""
+    try:
+        size = os.fstat(handle.fileno()).st_size
+        start = max(0, size - _TAIL_BYTES)
+        if hasattr(os, "pread"):
+            tail = os.pread(handle.fileno(), size - start, start)
+        else:  # Windows: a second handle on the named file, which has its own offset
+            with open(handle.name, "rb") as again:  # noqa: PTH123
+                again.seek(start)
+                tail = again.read(size - start)
+    except (OSError, AttributeError, TypeError, ValueError):
+        return ""
+    logged, _ = tracing.split(tail.decode("utf-8", errors="replace"))
+    return logged[-1] if logged else ""
+
+
+def _child_log_env(env: dict[str, str]) -> None:
+    """Under ``lu scan -v``, ask each command to log where it is on its
+    stderr (:mod:`lucille.core.tracing`), at the scan's level, at most down
+    to TRACE; the heartbeat shows its last line, ``-vv`` copies them all."""
+    if not log.isEnabledFor(logging.INFO):
+        return
+    level = max(tracing.TRACE, log.getEffectiveLevel())
+    env[tracing.ENV] = logging.getLevelName(level)
+
+
 def _words(command: list[str]) -> list[str]:
     """The ``cobol analyze <subcommand>`` words of a fill command, after
     however many words start Lucille (``python -P -m lucille``, or the
     standalone binary's own three)."""
     start = len(module_command("lucille"))
     return command[start : start + 3]
+
+
+def _running(command: list[str], process: subprocess.Popen[bytes]) -> str:
+    """How the heartbeat names a running command."""
+    return f"results: {_label(command)} (pid {getattr(process, 'pid', '?')})"
 
 
 def _label(command: list[str]) -> str:
@@ -897,6 +936,7 @@ class _Fill:
         self.running.append((command, process, err_file))
         self.started[id(process)] = time.monotonic()
         log.debug("results: started %s", " ".join(command[4:7]))
+        timing.begin(_running(command, process), lambda: _last_logged(err_file))
         return process
 
     def wait(
@@ -910,10 +950,17 @@ class _Fill:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+            timing.end(_running(command, process))
+            last = _last_logged(err_file)
             err_file.close()
             self.error = f"{_label(command)}: still running after {FILL_TIMEOUT:.0f} s"
+            if last:
+                self.error += f" (its last log line: {last})"
             return
-        stderr_text = _read_stderr(err_file)
+        timing.end(_running(command, process))
+        logged, stderr_text = tracing.split(_read_stderr(err_file))
+        for line in logged:
+            log.debug("  results: %s | %s", _label(command), line)
         # the commands run side by side and are waited for in turn: a time
         # is when it was seen done, at most that long
         log.info(
@@ -1033,6 +1080,7 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
     # The commands may keep the database open while they run: this scan
     # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
     env = {**os.environ, SCAN_FILL_ENV: "1"}
+    _child_log_env(env)
     if nearest:
         env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
     password = split_db_password(str(db))[1] if is_postgres_url(db) else None

@@ -159,3 +159,19 @@ def test_a_worker_leaves_ctrl_c_to_its_parent() -> None:
     )
     done = subprocess.run([sys.executable, "-c", kept], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_on_start_names_each_task_as_it_is_handed_out() -> None:
+    """``lu scan``'s heartbeat names the files the workers hold (#203)."""
+    started: list[int] = []
+    got = dict(
+        iter_isolated(
+            _square,
+            [(n,) for n in range(5)],
+            workers=2,
+            failure=lambda i, reason: -1,
+            on_start=started.append,
+        )
+    )
+    assert got == {n: n * n for n in range(5)}
+    assert sorted(started) == list(range(5))

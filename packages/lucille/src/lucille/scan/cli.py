@@ -1,5 +1,5 @@
 """``lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only]
-[--no-progress] [-v|-vv|--debug] [--log-file FILE]``: the scanner's command
+[--no-progress] [-v|-vv|-vvv|--debug|--trace] [--heartbeat SECONDS] [--log-file FILE]``: the scanner's command
 line."""
 
 from __future__ import annotations
@@ -128,6 +128,7 @@ def _add_logging(parser: argparse.ArgumentParser) -> None:
             "log on stderr where the time goes: each phase and database step "
             "with its seconds, and the slowest files to extract; -vv logs "
             "every file's time and every debug message too (as --debug); "
+            "-vvv also logs each step as it starts (as --trace); "
             "add --jobs 1 to see the parsers' own messages on every system"
         ),
     )
@@ -135,6 +136,27 @@ def _add_logging(parser: argparse.ArgumentParser) -> None:
         "--debug",
         action="store_true",
         help="log everything, as -vv",
+    )
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        help=(
+            "log below debug, as -vvv: every file as it is read or handed to "
+            "a worker, every preprocessor call, and the scanning process's "
+            "stacks with each heartbeat"
+        ),
+    )
+    parser.add_argument(
+        "--heartbeat",
+        type=_seconds,
+        default=timing.HEARTBEAT_SECONDS,
+        metavar="SECONDS",
+        help=(
+            "with -v, --debug, --trace or --log-file: every SECONDS, log the "
+            "step running and what it is on (the files the workers hold, the "
+            "results commands still running and their last log line); "
+            "default %(default)g, 0 for none"
+        ),
     )
     parser.add_argument(
         "--log-file",
@@ -146,6 +168,16 @@ def _add_logging(parser: argparse.ArgumentParser) -> None:
             "still go to stderr); alone, it logs as -v. FILE must end in .log"
         ),
     )
+
+
+def _seconds(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError:
+        number = -1.0
+    if not number >= 0 or number == float("inf"):
+        raise argparse.ArgumentTypeError(f"expected seconds (0 or more), got {value!r}")
+    return number
 
 
 def _positive(value: str) -> int:
@@ -415,7 +447,7 @@ def _start_logging(
 ) -> Callable[[], None]:
     """Set up the ``-v``/``--debug`` log (``lucille.scan.timing``); returns
     what takes it away. Nothing is set up without those flags."""
-    level = timing.level_for(args.verbose, args.debug)
+    level = timing.level_for(args.verbose, args.debug, args.trace)
     if level is None and args.log_file is not None:
         level = logging.INFO
     if level is None:
@@ -426,6 +458,7 @@ def _start_logging(
         prog=prog,
         log_file=stream,
         clear=line.clear if line is not None else lambda: None,
+        heartbeat=args.heartbeat,
     )
 
 
