@@ -535,3 +535,52 @@ def test_the_splice_puts_the_count_between_the_else_and_its_statement():
     ]
     # Applying again splits nothing twice.
     assert splice.apply() == out
+
+
+# --- a branch in a paragraph whose name two SECTIONs share -------------------
+
+SHARED_BRANCH = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SHBR.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-MODE   PIC X.
+       01  WS-OUT    PIC X(4).
+       PROCEDURE DIVISION.
+       S1 SECTION.
+       X1.
+           IF WS-MODE = "A"
+               MOVE "A" TO WS-OUT
+           END-IF.
+       S2 SECTION.
+       X1.
+           IF WS-MODE = "B"
+               MOVE "B" TO WS-OUT
+           END-IF.
+"""
+
+
+def test_a_reach_check_needs_the_branch_s_own_paragraph_reachable():
+    """Branch keys spell `X1`; only S1's X1 is reachable here, so S2's arm
+    gets no reach check (it could only fail), while S1's does."""
+    from lucille.mock.analysis.flow_targets import normalize_flow_targets
+
+    ast = parse(SHARED_BRANCH, recovery=FAIL_FAST).ast
+    normalize_flow_targets(ast)
+    from lucille.cobol.api import normalize_fixed_format
+
+    context = ProgramContext(
+        lines=normalize_fixed_format(SHARED_BRANCH.splitlines()).splitlines(),
+        statement_starts=[],
+        program=ast,
+    )
+    reachable = {"X1 OF S1"}
+    assert branch_reach_lines(
+        _scenario("targets branch arm X1@10:12/THEN"), context, reachable
+    ) == ['VERIFY BRANCH "X1@10:12/THEN" WAS TAKEN AT LEAST ONCE  *> reach check']
+    assert (
+        branch_reach_lines(
+            _scenario("targets branch arm X1@15:12/THEN"), context, reachable
+        )
+        == []
+    )

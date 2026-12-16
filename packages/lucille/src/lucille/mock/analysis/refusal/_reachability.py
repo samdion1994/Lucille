@@ -68,6 +68,7 @@ from lucille.cobol.ast import (
 )
 from lucille.mock.analysis.cics_handle import all_handler_labels, handler_labels
 from lucille.mock.analysis.declaratives import use_procedures
+from lucille.mock.analysis.flow_targets import section_name_hint
 from lucille.mock.analysis.mock_surface import (
     _BOUNDARY_STATEMENT_TYPES,
     _FILE_OP_SPECS,
@@ -383,6 +384,7 @@ def _expand_thru_range(
                 message=(
                     f"{origin}: PERFORM {start} THRU {thru} endpoint "
                     f"'{endpoint}' not found in PROCEDURE DIVISION"
+                    + section_name_hint(endpoint, names)
                 ),
             )
         if count > 1:

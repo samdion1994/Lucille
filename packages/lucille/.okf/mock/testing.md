@@ -705,6 +705,11 @@ refused on any other category). `test_ambiguous_paragraph.py` now checks each
 section's body on its own (S2's AUDITLOG demanded only through S2) and keeps
 the refusal for a name defined twice in one section;
 `test_reachability_procedure_index.py` walks the cobol keys once normalized.
+Review fixes (stacked on PR 208): `test_shared_paragraph_names.py` also pins a
+second definition in one section staying a duplicate, computed GO TO / SORT /
+MERGE / XML PARSE procedures resolved by their qualifiers, `section_name_hint`,
+and the MOCK SECTION refusal for `X OF S` in the program or a case's PERFORM;
+`test_flow_probes.py` pins the reach check keyed by the branch's own paragraph.
 `unit/test_flow_probes.py` plans a split for an arm sharing its line with
 its ELSE / WHEN / IF (`split_column`), refuses one behind a MOVE on that line,
 and checks `_Splice._apply_splits` output (nested `ELSE IF` split right to

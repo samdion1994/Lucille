@@ -184,7 +184,6 @@ src/lucille/cobol/parsers/statements/evaluate_parser.py::EvaluateStatementParser
 src/lucille/cobol/parsers/statements/evaluate_parser.py::EvaluateStatementParser._parse_selectors 17
 src/lucille/cobol/parsers/statements/evaluate_parser.py::EvaluateStatementParser.parse 22
 src/lucille/cobol/parsers/statements/go_parser.py::GoStatementParser._parse_depending_on_clause 13
-src/lucille/cobol/parsers/statements/go_parser.py::GoStatementParser.parse 22
 src/lucille/cobol/parsers/statements/if_parser.py::IfStatementParser.parse 31
 src/lucille/cobol/parsers/statements/initialize_inspect_parsers.py::InitializeStatementParser.parse 21
 src/lucille/cobol/parsers/statements/initialize_inspect_parsers.py::InspectStatementParser._parse_tallying 15
@@ -199,8 +198,8 @@ src/lucille/cobol/parsers/statements/search_parser.py::SearchStatementParser.par
 src/lucille/cobol/parsers/statements/set_parser.py::SetStatementParser._parse_action 15
 src/lucille/cobol/parsers/statements/simple_statement_parsers.py::ReturnStatementParser.parse 25
 src/lucille/cobol/parsers/statements/simple_statement_parsers.py::UseStatementParser.parse 13
-src/lucille/cobol/parsers/statements/sort_merge_parsers.py::MergeStatementParser.parse 21
-src/lucille/cobol/parsers/statements/sort_merge_parsers.py::SortStatementParser.parse 29
+src/lucille/cobol/parsers/statements/sort_merge_parsers.py::MergeStatementParser.parse 18
+src/lucille/cobol/parsers/statements/sort_merge_parsers.py::SortStatementParser.parse 23
 src/lucille/cobol/parsers/statements/sort_merge_parsers.py::_parse_keys 14
 src/lucille/cobol/parsers/statements/start_parser.py::StartStatementParser.parse 13
 src/lucille/cobol/parsers/statements/write_parser.py::WriteStatementParser.parse 21

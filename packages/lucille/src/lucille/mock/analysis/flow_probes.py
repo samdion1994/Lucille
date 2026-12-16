@@ -52,7 +52,7 @@ from lucille.cobol.ast import EvaluateStatement, IfStatement, PerformStatement
 from lucille.mock.analysis._program_walk import _nested_statement_lists
 from lucille.mock.analysis.alter import alterations
 from lucille.mock.analysis.flow_mocks import _header_line_problem, _refusal
-from lucille.mock.analysis.flow_targets import bare_name
+from lucille.mock.analysis.flow_targets import bare_name, section_name_hint
 from lucille.mock.analysis.mock_surface import _all_paragraphs
 from lucille.mock.model import (
     FLOW_CATEGORIES,
@@ -161,6 +161,43 @@ def find_arm(program: Any, key: str) -> tuple[list[Any] | None, str | None]:
     return statements, problem
 
 
+def _branch_paragraphs(procedure: Any, para: str, line: int) -> list[Any]:
+    """The paragraphs a branch key's `para` can mean. A branch key spells
+    the paragraph's own name; a paragraph whose name two SECTIONs share is
+    keyed `X OF S` (`qualify_shared_paragraphs`), and the one holding an IF
+    / EVALUATE on the key's line is the one meant."""
+    owners = [
+        p
+        for p in _all_paragraphs(procedure)
+        if bare_name(p.paragraph_name.strip(".").upper()) == para
+    ]
+    if len(owners) > 1:
+        holding = [
+            p
+            for p in owners
+            if any(
+                isinstance(statement, IfStatement | EvaluateStatement)
+                and statement.location.line == line
+                for statement in walk_statements(p.statements)
+            )
+        ]
+        owners = holding or owners
+    return owners
+
+
+def branch_paragraph(program: Any, key: str) -> str | None:
+    """The name (as lu mock keys it, `X OF S` for a shared one) of the
+    paragraph a branch key's IF / EVALUATE is in, or None."""
+    m = _BRANCH_KEY_RE.match(key)
+    procedure = program.get_division("PROCEDURE") if program is not None else None
+    if m is None or procedure is None:
+        return None
+    owners = _branch_paragraphs(procedure, m.group("para"), int(m.group("line")))
+    if len(owners) != 1:
+        return None
+    return str(owners[0].paragraph_name).strip(".").upper()
+
+
 def find_arm_with_owners(
     program: Any, key: str
 ) -> tuple[list[Any] | None, tuple[Any, ...], str | None]:
@@ -172,25 +209,7 @@ def find_arm_with_owners(
     procedure = program.get_division("PROCEDURE") if program is not None else None
     if procedure is None:
         return None, (), "the program has no PROCEDURE DIVISION"
-    # A branch key spells the paragraph's own name; a paragraph whose name
-    # two SECTIONs share is keyed `X OF S` here (`qualify_shared_paragraphs`),
-    # and the branch's line tells the two apart.
-    owners = [
-        p
-        for p in _all_paragraphs(procedure)
-        if bare_name(p.paragraph_name.strip(".").upper()) == m.group("para")
-    ]
-    if len(owners) > 1:
-        holding = [
-            p
-            for p in owners
-            if any(
-                isinstance(statement, IfStatement | EvaluateStatement)
-                and statement.location.line == int(m.group("line"))
-                for statement in walk_statements(p.statements)
-            )
-        ]
-        owners = holding or owners
+    owners = _branch_paragraphs(procedure, m.group("para"), int(m.group("line")))
     if len(owners) != 1:
         return (
             None,
@@ -463,6 +482,11 @@ def find_flow_probe_plans(
                     f"{described}: "
                     + (
                         f"no {category.keyword} named '{key}' in the PROCEDURE DIVISION"
+                        + (
+                            ""
+                            if is_section
+                            else section_name_hint(key, paragraph_lines)
+                        )
                         if not found
                         else f"'{key}' is declared {len(found)} times"
                     ),

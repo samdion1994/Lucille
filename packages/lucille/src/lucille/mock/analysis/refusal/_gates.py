@@ -68,6 +68,7 @@ from lucille.mock.analysis.clause_bodies import (
     clause_bodies_liftable,
     clause_lift_problem,
 )
+from lucille.mock.analysis.flow_targets import paragraph_keys, section_name_hint
 from lucille.mock.analysis.linkage import (
     address_of_sites,
     linkage_plan,
@@ -1886,6 +1887,9 @@ class _TestCaseGate:
                     message=(
                         f"PERFORM target '{case.perform_target}' not found in "
                         f"PROCEDURE DIVISION"
+                        + section_name_hint(
+                            case.perform_target, paragraph_keys(program)
+                        )
                     ),
                 )
             )
