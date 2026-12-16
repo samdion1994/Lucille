@@ -105,8 +105,11 @@ def test_a_site_local_tally_ends_after_its_own_first_call() -> None:
 
 
 def _job() -> JobRun:
+    from lucille.mock.jobstream.gdg import GdgGenerations
+
     job = object.__new__(JobRun)
     job.gdg_previous, job.gdg_previous_layout, job.gdg_unavailable = {}, {}, {}
+    job.gdg, job.gdg_previous_unsplit = GdgGenerations(), set()
     return job
 
 

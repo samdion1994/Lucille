@@ -46,7 +46,7 @@ import json
 import logging
 import math
 import re
-import subprocess
+import shutil
 import sys
 import tempfile
 import time
@@ -58,7 +58,6 @@ from pathlib import Path
 from typing import Any
 
 from lucille import __version__
-from lucille.core.selfexec import module_command
 from lucille.mock.debugging_lines import activate_debugging_lines
 from lucille.mock.report.artifacts import fresh_result
 
@@ -314,23 +313,85 @@ def _reach(
     return seen
 
 
-def _run_cli(args: list[str], timeout: int | None) -> tuple[int, str]:
-    from lucille.mock.project.config import config_argv
-
-    # -P: never import Python planted in the cwd, the user's tree (#150).
-    command = [
-        *module_command("lucille.mock"),
-        *args,
-        *config_argv(),
-    ]
-    from lucille.mock.runtime._proc import run_child
+def _project_config() -> Any:
+    """The project config `lu mock report` itself runs under (the
+    `--config`/`--no-config` choice travels in a context variable), or
+    None when it cannot be read: the report command already refused a
+    malformed one before getting here."""
+    from lucille.mock.project.config import ConfigError, load_config
 
     try:
-        # stopped so it cleans up (its binary, its sandbox), never SIGKILLed
-        completed = run_child(command, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout}s"
-    return completed.returncode, (completed.stdout + completed.stderr)
+        return load_config()
+    except ConfigError:
+        logger.debug("no project config for the report's run", exc_info=True)
+        return None
+
+
+def _run_step(
+    options: ReportOptions, run_json: Path, coverage_json: Path
+) -> tuple[int, str]:
+    """Run the suite in this process (the engine's `run_suite`), writing
+    its JSON report and coverage to the given paths; returns the exit code
+    and everything the run printed."""
+    import io
+
+    from lucille.mock.engine.run_suite import RunSuiteRequest, run_suite
+
+    request = RunSuiteRequest(
+        program=str(options.program),
+        cut=str(options.cut),
+        json_report=str(run_json),
+        coverage_json=str(coverage_json),
+        copybook_path=list(options.copybook_paths),
+        _config=_project_config(),
+    )
+    if options.timeout:
+        request.timeout = options.timeout
+    out = io.StringIO()
+    try:
+        code = run_suite(request, out=out).exit_code
+    except Exception as exc:  # a crash is this step's failure, not the report's
+        logger.debug("the report's run crashed", exc_info=True)
+        return 1, f"{out.getvalue()}{type(exc).__name__}: {exc}"
+    return code, out.getvalue()
+
+
+def _mutate_step(options: ReportOptions, mutation_json: Path) -> tuple[int, str]:
+    """Mutation-test the suite in this process and write its JSON report
+    (and the saved result `--mutate` reuses later), as `lu mock mutate
+    --json-report` would; returns an exit code and the notes it made."""
+    from types import SimpleNamespace
+
+    from lucille.core.output import render
+    from lucille.mock.engine.common import _apply_config_to_args, _save_result
+    from lucille.mock.mutation.report import format_console, to_json_dict
+    from lucille.mock.mutation.runner import run_mutation
+    from lucille.mock.report.artifacts import fingerprint
+
+    args = SimpleNamespace(
+        copybook_path=list(options.copybook_paths), _config=_project_config()
+    )
+    _apply_config_to_args(args, options.program)
+    inputs = fingerprint(options.program, options.cut, args.copybook_path)
+    try:
+        problems, outcome, notes = run_mutation(
+            options.program, options.cut, args.copybook_path
+        )
+    except Exception as exc:  # a crash is this step's failure, not the report's
+        logger.debug("the report's mutation run crashed", exc_info=True)
+        return 1, f"{type(exc).__name__}: {exc}"
+    lines = [f"lu mock mutate: {note}" for note in notes]
+    if problems or outcome is None:
+        lines += [f"lu mock mutate: {problem}" for problem in problems]
+        return 1, "\n".join(lines)
+    text = render(to_json_dict(outcome))
+    if outcome.complete:
+        _save_result(
+            "mutate", options.cut, options.program, "mutation", text, args, inputs
+        )
+    mutation_json.write_text(text, encoding="utf-8")
+    lines.append(format_console(outcome))
+    return (0 if outcome.complete else 1), "\n".join(lines)
 
 
 def _tail(text: str, lines: int = 40) -> str:
@@ -598,8 +659,9 @@ class _ReportBuild:
     verdict_step: Step | None = None
 
     def _work_dir(self) -> Path:
-        """The scratch directory `--execute`/`--mutate` write their JSON to
-        (made by `run_suite`, the first step that may need it)."""
+        """The scratch directory `--execute`/`--mutate` write their JSON to,
+        made only when one of them actually runs; `build_report` removes it
+        once the document holds what was read from it."""
         if self.workdir is None:
             self.workdir = Path(tempfile.mkdtemp(prefix="lucille-mock-report-"))
         return self.workdir
@@ -977,11 +1039,10 @@ class _ReportBuild:
         )
         coverage_step = Step("coverage", "Measure line coverage")
         self.coverage_step = coverage_step
-        workdir = self._work_dir()
         self.run_json = self.options.run_json
         self.coverage_json = self.options.coverage_json
         with _Timer(run_step):
-            self._obtain_run(run_step, workdir)
+            self._obtain_run(run_step)
             self._load_run(run_step)
             if self.run_report is not None:
                 self._match_run(self.run_report)
@@ -992,7 +1053,7 @@ class _ReportBuild:
             self._measure_coverage(coverage_step)
         self.steps.append(coverage_step)
 
-    def _obtain_run(self, run_step: Step, workdir: Path) -> None:
+    def _obtain_run(self, run_step: Step) -> None:
         """Point `run_json`/`coverage_json` at a saved result, or run."""
         options = self.options
         saved_run = (
@@ -1020,27 +1081,13 @@ class _ReportBuild:
                 run_step.status = "skipped"
                 run_step.summary = "Skipped: lint problems would refuse the run."
             else:
-                self._execute_run(run_step, workdir)
+                self._execute_run(run_step)
 
-    def _execute_run(self, run_step: Step, workdir: Path) -> None:
-        options = self.options
+    def _execute_run(self, run_step: Step) -> None:
+        workdir = self._work_dir()
         self.run_json = workdir / "run.json"
         self.coverage_json = workdir / "coverage.json"
-        args = [
-            "run",
-            str(options.program),
-            "--cut",
-            str(options.cut),
-            "--json-report",
-            str(self.run_json),
-            "--coverage-json",
-            str(self.coverage_json),
-        ]
-        for path in options.copybook_paths:
-            args += ["--copybook-path", path]
-        if options.timeout:
-            args += ["--timeout", str(options.timeout)]
-        code, output = _run_cli(args, None)
+        code, output = _run_step(self.options, self.run_json, self.coverage_json)
         run_step.details["output"] = _tail(output)
         run_step.details["exitCode"] = code
 
@@ -1204,19 +1251,8 @@ class _ReportBuild:
                 self._execute_mutation(mutation_step)
 
     def _execute_mutation(self, mutation_step: Step) -> None:
-        options = self.options
         self.mutation_json = self._work_dir() / "mutation.json"
-        args = [
-            "mutate",
-            str(options.program),
-            "--cut",
-            str(options.cut),
-            "--json-report",
-            str(self.mutation_json),
-        ]
-        for path in options.copybook_paths:
-            args += ["--copybook-path", path]
-        code, output = _run_cli(args, None)
+        code, output = _mutate_step(self.options, self.mutation_json)
         mutation_step.details["output"] = _tail(output)
         mutation_step.details["exitCode"] = code
 
@@ -1518,6 +1554,15 @@ class _ReportBuild:
 def build_report(options: ReportOptions) -> dict[str, Any]:
     """Run every step of the test report in order and return the document."""
     build = _ReportBuild(options)
+    try:
+        return _build(build)
+    finally:
+        if build.workdir is not None:
+            shutil.rmtree(build.workdir, ignore_errors=True)
+
+
+def _build(build: _ReportBuild) -> dict[str, Any]:
+    options = build.options
     build.check_environment()
     build.understand_program()
     build.extract_rules()

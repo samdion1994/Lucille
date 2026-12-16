@@ -29,13 +29,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lucille.cobol.api import DataGeneratorOptions, flatten_record, parse_cobol
+from lucille.cobol.api import (
+    DataGeneratorOptions,
+    expand_copybooks,
+    flatten_record,
+    parse_cobol,
+)
 from lucille.defs.api import parse_ddl
+from lucille.mock._lines import strip_inline_comment
+from lucille.mock._qualified import _words as _qualified_words
 from lucille.mock.analysis.refusal._gates import directive_matches_site
 from lucille.mock.model import MockCategory, MockDirective, MockTestSuite
 
 _SELECT_COLS_RE = re.compile(
-    r"\bSELECT\s+(?:DISTINCT\s+)?(?P<cols>.+?)\s+(?:INTO|FROM)\b",
+    r"\bSELECT\s+(?:DISTINCT\s+|ALL\s+)?(?P<cols>.+?)\s+(?:INTO|FROM)\b",
     re.IGNORECASE | re.DOTALL,
 )
 _INSERT_COLS_RE = re.compile(
@@ -43,14 +50,75 @@ _INSERT_COLS_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _UPDATE_SET_RE = re.compile(
-    r"\bUPDATE\s+(?P<table>[A-Za-z0-9_@#$.]+)\s+SET\s+(?P<sets>.+?)(?:\bWHERE\b|$)",
+    r"\bUPDATE\s+(?P<table>[A-Za-z0-9_@#$.]+)\s+SET\s+(?P<sets>.+?)"
+    r"(?:\bWHERE\b|\bEND-EXEC\b|$)",
     re.IGNORECASE | re.DOTALL,
+)
+_WHERE_CLAUSE_RE = re.compile(
+    r"\bWHERE\b(?P<expr>.+?)(?=\b(?:GROUP\s+BY|ORDER\s+BY|HAVING|UNION|"
+    r"INTERSECT|EXCEPT|FETCH\s+FIRST|FOR\s+(?:FETCH|READ|UPDATE)|"
+    r"OPTIMIZE\s+FOR|WITH\s+(?:UR|CS|RS|RR)|LIMIT|SELECT|FROM|WHERE|"
+    r"END-EXEC)\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_WHERE_CURRENT_OF_RE = re.compile(r"\bCURRENT\s+OF\s+[A-Za-z0-9_@#$]+", re.IGNORECASE)
+_ON_CLAUSE_RE = re.compile(
+    r"\bON\b(?P<expr>.+?)(?=\b(?:WHERE|JOIN|INNER|LEFT|RIGHT|FULL|CROSS|"
+    r"OUTER|GROUP\s+BY|ORDER\s+BY|HAVING|UNION|INTERSECT|EXCEPT|FETCH|"
+    r"FOR|WITH|LIMIT|SELECT|FROM|SET|END-EXEC)\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_HAVING_CLAUSE_RE = re.compile(
+    r"\bHAVING\b(?P<expr>.+?)(?=\b(?:ORDER\s+BY|UNION|INTERSECT|EXCEPT|"
+    r"FETCH|FOR|WITH|LIMIT|SELECT|FROM|END-EXEC)\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_GROUP_ORDER_RE = re.compile(
+    r"\b(?:GROUP|ORDER)\s+BY\b(?P<expr>.+?)(?=\b(?:HAVING|ORDER\s+BY|"
+    r"UNION|INTERSECT|EXCEPT|FETCH|FOR|WITH|LIMIT|SELECT|FROM|"
+    r"END-EXEC)\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_SELECT_ALIAS_RE = re.compile(r"\bAS\s+([A-Za-z][A-Za-z0-9_@#$]*)", re.IGNORECASE)
+_TRAILING_ALIAS_RE = re.compile(
+    r"\s+\bAS\s+[A-Za-z][A-Za-z0-9_@#$]*\s*$", re.IGNORECASE
+)
+_HOST_VAR_RE = re.compile(r":[A-Za-z][A-Za-z0-9_@#$-]*(?:\.[A-Za-z][A-Za-z0-9_@#$-]*)*")
+_EXPR_COL_RE = re.compile(
+    r"(?<![A-Za-z0-9_@#$:.])"
+    r"(?P<qual>(?:[A-Za-z][A-Za-z0-9_@#$]*\.)*)"
+    r"(?P<col>[A-Za-z][A-Za-z0-9_@#$]*)"
+    # The whole name, then not a function call: without the first
+    # lookahead `COUNT(*)` backtracked to a column `COUN`.
+    r"(?![A-Za-z0-9_@#$]|\s*\()"
 )
 _SIMPLE_COL_RE = re.compile(
     r"^(?P<qual>(?:[A-Za-z0-9_@#$]+\.)*)(?P<col>[A-Za-z][A-Za-z0-9_@#$]*)$"
 )
+_QUOTED_LITERAL_RE = re.compile(r'"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\'')
+_FALLBACK_WRITE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(?:TO|GIVING|INTO)\s+([A-Z][A-Z0-9-]*(?:\s+(?:OF|IN)\s+[A-Z][A-Z0-9-]*)*)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bCOMPUTE\s+([A-Z][A-Z0-9-]*(?:\s+(?:OF|IN)\s+[A-Z][A-Z0-9-]*)*)\s*=",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:SET|INITIALIZE|ACCEPT)\s+"
+        r"([A-Z][A-Z0-9-]*(?:\s+(?:OF|IN)\s+[A-Z][A-Z0-9-]*)*)",
+        re.IGNORECASE,
+    ),
+)
 _SQL_KEYWORDS = frozenset(
     {
+        # CHAR(date, ISO) and its kin: a datetime format, not a column.
+        "ISO",
+        "USA",
+        "EUR",
+        "JIS",
+        "LOCAL",
         "CURRENT",
         "CURRENT_DATE",
         "CURRENT_TIME",
@@ -67,6 +135,117 @@ _SQL_KEYWORDS = frozenset(
         "USER",
         "DISTINCT",
         "ALL",
+        "AND",
+        "OR",
+        "NOT",
+        "IS",
+        "IN",
+        "BETWEEN",
+        "LIKE",
+        "ESCAPE",
+        "EXISTS",
+        "ANY",
+        "SOME",
+        "CASE",
+        "WHEN",
+        "THEN",
+        "ELSE",
+        "END",
+        "CAST",
+        "AS",
+        "ASC",
+        "DESC",
+        "NULLS",
+        "FIRST",
+        "LAST",
+        "DEFAULT",
+        "VALUES",
+        "ONLY",
+        "ROWS",
+        "ROW",
+        "FETCH",
+        "FOR",
+        "READ",
+        "UPDATE",
+        "OF",
+        "WITH",
+        "UR",
+        "CS",
+        "RS",
+        "RR",
+        "OPTIMIZE",
+        "ORDER",
+        "GROUP",
+        "BY",
+        "HAVING",
+        "UNION",
+        "INTERSECT",
+        "EXCEPT",
+        "SELECT",
+        "FROM",
+        "WHERE",
+        "INTO",
+        "JOIN",
+        "INNER",
+        "LEFT",
+        "RIGHT",
+        "FULL",
+        "CROSS",
+        "OUTER",
+        "ON",
+        "SET",
+        "LIMIT",
+        "EXEC",
+        "SQL",
+        "END-EXEC",
+        "YEAR",
+        "YEARS",
+        "MONTH",
+        "MONTHS",
+        "DAY",
+        "DAYS",
+        "HOUR",
+        "HOURS",
+        "MINUTE",
+        "MINUTES",
+        "SECOND",
+        "SECONDS",
+        "MICROSECOND",
+        "MICROSECONDS",
+        "CHAR",
+        "VARCHAR",
+        "INT",
+        "INTEGER",
+        "SMALLINT",
+        "BIGINT",
+        "DECIMAL",
+        "DEC",
+        "NUMERIC",
+        "FLOAT",
+        "DOUBLE",
+        "REAL",
+        "CLOB",
+        "BLOB",
+        "GRAPHIC",
+        "VARGRAPHIC",
+        "DBCLOB",
+        "BINARY",
+        "VARBINARY",
+        "BIT",
+        "DATA",
+        "CCSID",
+        "SBCS",
+        "MIXED",
+        "OCTETS",
+        "CODEUNITS16",
+        "CODEUNITS32",
+        "ISOLATION",
+        "QUERYNO",
+        "SKIP",
+        "LOCKED",
+        "USE",
+        "KEEP",
+        "LOCKS",
     }
 )
 
@@ -92,30 +271,75 @@ class _ParamInfo:
     length: int | None
 
 
-def _item_info(ast: Any, item_name: str) -> _ParamInfo:
-    wanted = item_name.upper()
-    options = DataGeneratorOptions().for_record_image()
-    for node in ast.find_all_by_type("CobolDataItem"):
-        name = str(getattr(node, "name", "") or "").upper()
-        if name != wanted:
-            continue
-        pc = getattr(node, "picture_clause", None)
-        is_group = bool(getattr(node, "is_group_item", False)) and pc is None
-        length: int | None = None
+def _node_matches_qualifiers(node: Any, qualifiers: list[str]) -> bool:
+    """Whether *node*'s enclosing DATA DIVISION items match *qualifiers*
+    (innermost first, as written after OF/IN), allowing skipped levels."""
+    if not qualifiers:
+        return True
+    ancestors: list[str] = []
+    cur = getattr(node, "parent", None)
+    while cur is not None:
+        anc_name = str(getattr(cur, "name", "") or "").upper()
+        if anc_name:
+            ancestors.append(anc_name)
+        cur = getattr(cur, "parent", None)
+    idx = 0
+    for qual in qualifiers:
         try:
-            flat = flatten_record(node, options)
-            if flat:
-                length = sum(f.storage_size for f in flat)
-        except (ValueError, TypeError, AttributeError):
-            length = None
-        if is_group:
-            return _ParamInfo(wanted, "group", length)
-        pattern = str(getattr(pc, "pattern", "") or "").upper() if pc else ""
-        if not pattern:
-            return _ParamInfo(wanted, "unknown", length)
-        cat = "alphanumeric" if re.search(r"[XANG]", pattern) else "numeric"
-        return _ParamInfo(wanted, cat, length)
-    return _ParamInfo(wanted, "unknown", None)
+            idx = ancestors.index(qual, idx) + 1
+        except ValueError:
+            return False
+    return True
+
+
+def _find_data_item(
+    ast: Any, item_name: str, *, prefer_linkage: bool = False
+) -> Any | None:
+    words = _qualified_words(item_name)
+    if not words:
+        return None
+    leaf, qualifiers = words[0], words[1:]
+    scopes: list[Any] = []
+    if prefer_linkage and hasattr(ast, "get_division"):
+        data_div = ast.get_division("DATA")
+        linkage = (
+            data_div.get_section_by_name("LINKAGE")
+            if data_div is not None and hasattr(data_div, "get_section_by_name")
+            else None
+        )
+        if linkage is not None:
+            scopes.append(linkage.find_all_by_type("CobolDataItem"))
+    scopes.append(ast.find_all_by_type("CobolDataItem"))
+    for nodes in scopes:
+        for node in nodes:
+            name = str(getattr(node, "name", "") or "").upper()
+            if name == leaf and _node_matches_qualifiers(node, qualifiers):
+                return node
+    return None
+
+
+def _item_info(ast: Any, item_name: str, *, prefer_linkage: bool = False) -> _ParamInfo:
+    wanted = item_name.upper()
+    node = _find_data_item(ast, item_name, prefer_linkage=prefer_linkage)
+    if node is None:
+        return _ParamInfo(wanted, "unknown", None)
+    options = DataGeneratorOptions().for_record_image()
+    pc = getattr(node, "picture_clause", None)
+    is_group = bool(getattr(node, "is_group_item", False)) and pc is None
+    length: int | None = None
+    try:
+        flat = flatten_record(node, options)
+        if flat:
+            length = sum(f.storage_size for f in flat)
+    except (ValueError, TypeError, AttributeError):
+        length = None
+    if is_group:
+        return _ParamInfo(wanted, "group", length)
+    pattern = str(getattr(pc, "pattern", "") or "").upper() if pc else ""
+    if not pattern:
+        return _ParamInfo(wanted, "unknown", length)
+    cat = "alphanumeric" if re.search(r"[XANG]", pattern) else "numeric"
+    return _ParamInfo(wanted, cat, length)
 
 
 def _param_name(item: Any) -> str:
@@ -142,28 +366,168 @@ def _callee_using_names(callee_ast: Any) -> list[str]:
     return [name for item in params if (name := _param_name(item))]
 
 
+def _arithmetic_written_targets(data: Mapping[str, Any]) -> list[str]:
+    written: list[str] = []
+    givings = [x for x in (data.get("givings") or ()) if isinstance(x, str)]
+    if not givings and isinstance(data.get("giving"), str):
+        givings = [data["giving"]]
+    if givings:
+        written.extend(givings)
+    else:
+        written.extend(x for x in (data.get("targets") or ()) if isinstance(x, str))
+        if isinstance(data.get("target"), str):
+            written.append(data["target"])
+    if isinstance(data.get("remainder"), str):
+        written.append(data["remainder"])
+    return written
+
+
+def _inspect_written_targets(data: Mapping[str, Any]) -> list[str]:
+    written: list[str] = []
+    if str(data.get("inspect_type") or "").upper() != "TALLYING" and isinstance(
+        data.get("target"), str
+    ):
+        written.append(data["target"])
+    for clause in data.get("tallying_clauses") or ():
+        if isinstance(clause, Mapping) and isinstance(clause.get("counter"), str):
+            written.append(clause["counter"])
+    return written
+
+
+def _unstring_written_targets(data: Mapping[str, Any]) -> list[str]:
+    written: list[str] = []
+    for entry in data.get("into_targets") or ():
+        if isinstance(entry, Mapping):
+            for key in (
+                "target",
+                "delimiter_var",
+                "count_var",
+                "delimiter_in",
+                "count_in",
+            ):
+                val = entry.get(key)
+                if isinstance(val, str):
+                    written.append(val)
+        elif isinstance(entry, str):
+            written.append(entry)
+    for key in ("tallying_variable", "pointer_variable", "tallying_in", "pointer"):
+        val = data.get(key)
+        if isinstance(val, str):
+            written.append(val)
+    return written
+
+
+def _statement_written_targets(data: Mapping[str, Any]) -> list[str]:
+    stmt_type = str(data.get("statement_type") or "").upper()
+    if stmt_type in {"ADD", "SUBTRACT", "MULTIPLY", "DIVIDE"}:
+        return _arithmetic_written_targets(data)
+    if stmt_type == "INSPECT":
+        return _inspect_written_targets(data)
+    if stmt_type == "UNSTRING":
+        return _unstring_written_targets(data)
+    written: list[str] = []
+    for key in ("targets", "givings", "receiving_fields"):
+        written.extend(x for x in (data.get(key) or ()) if isinstance(x, str))
+    if stmt_type == "SET":
+        for group in data.get("groups") or ():
+            if isinstance(group, Mapping):
+                written.extend(
+                    x for x in (group.get("targets") or ()) if isinstance(x, str)
+                )
+    for key in ("target", "into_target", "pointer_variable"):
+        val = data.get(key)
+        if isinstance(val, str):
+            written.append(val)
+    return written
+
+
 def _callee_modified_names(callee_ast: Any) -> set[str]:
     modified: set[str] = set()
     for stmt in callee_ast.get_all_statements():
-        data = stmt.to_dict()
-        for key in ("targets", "givings", "receiving_fields"):
-            for item in data.get(key) or ():
-                if isinstance(item, str):
-                    modified.add(item.split()[0].split("(")[0].upper())
-        target = data.get("target")
-        if isinstance(target, str):
-            modified.add(target.split()[0].split("(")[0].upper())
+        for target in _statement_written_targets(stmt.to_dict()):
+            words = _qualified_words(target)
+            if words:
+                modified.add(words[0])
     return modified
 
 
+def _clean_body_lines(body_lines: Sequence[str]) -> list[str]:
+    cleaned: list[str] = []
+    for line in body_lines:
+        code = strip_inline_comment(line).strip()
+        if not code or code == "*" or code.startswith("* "):
+            continue
+        cleaned.append(code)
+    return cleaned
+
+
+def _fallback_body_targets(cleaned: Sequence[str]) -> list[str]:
+    masked = _QUOTED_LITERAL_RE.sub(" ", " ".join(cleaned))
+    targets: list[str] = []
+    for pattern in _FALLBACK_WRITE_PATTERNS:
+        for match in pattern.finditer(masked):
+            targets.append(match.group(1))
+    return targets
+
+
+def _body_written_targets(body_lines: Sequence[str]) -> list[str]:
+    cleaned = _clean_body_lines(body_lines)
+    if not cleaned:
+        return []
+    src = (
+        "IDENTIFICATION DIVISION.\n"
+        "PROGRAM-ID. MOCK-BODY.\n"
+        "PROCEDURE DIVISION.\n"
+        "P.\n" + "\n".join(f"    {ln}" for ln in cleaned) + "\n    CONTINUE.\n"
+    )
+    parsed = parse_cobol(src, free_form=True)
+    if parsed.success and parsed.ast is not None:
+        targets: list[str] = []
+        for stmt in parsed.ast.get_all_statements():
+            targets.extend(_statement_written_targets(stmt.to_dict()))
+        return targets
+    return _fallback_body_targets(cleaned)
+
+
+def _is_subsequence(needle: list[str], haystack: list[str]) -> bool:
+    idx = 0
+    for item in needle:
+        try:
+            idx = haystack.index(item, idx) + 1
+        except ValueError:
+            return False
+    return True
+
+
+def _target_matches_field(target: str, field_name: str) -> bool:
+    t_words = _qualified_words(target)
+    f_words = _qualified_words(field_name)
+    if not t_words or not f_words:
+        return False
+    if t_words == f_words:
+        return True
+    if t_words[0] == f_words[0]:
+        if len(t_words) == 1 or len(f_words) == 1:
+            return True
+        return _is_subsequence(f_words[1:], t_words[1:]) or _is_subsequence(
+            t_words[1:], f_words[1:]
+        )
+    return len(f_words) == 1 and f_words[0] in t_words[1:]
+
+
 def _directive_writes_field(directive: MockDirective, field_name: str) -> bool:
-    upper = field_name.upper()
-    pat = re.compile(rf"(?<![A-Z0-9-]){re.escape(upper)}(?![A-Z0-9-])", re.IGNORECASE)
-    if any(pat.search(line) for line in directive.body_lines):
+    if any(
+        _target_matches_field(target, field_name)
+        for target in _body_written_targets(directive.body_lines)
+    ):
         return True
     for row in directive.rows or ():
-        if any(k.upper() == upper for k, _ in row):
+        if any(_target_matches_field(k, field_name) for k, _ in row):
             return True
+    if directive.terminal_row and any(
+        _target_matches_field(k, field_name) for k, _ in directive.terminal_row
+    ):
+        return True
     return False
 
 
@@ -207,7 +571,7 @@ def _check_one_call_pair(
         zip(caller_args, callee_params, strict=True), start=1
     ):
         c_info = _item_info(caller_ast, c_arg)
-        l_info = _item_info(callee_ast, l_param)
+        l_info = _item_info(callee_ast, l_param, prefer_linkage=True)
         if _types_incompatible(c_info.category, l_info.category):
             issues.append(
                 ContractIssue(
@@ -249,11 +613,35 @@ def _check_one_call_pair(
     return issues
 
 
+def _parse_callee(
+    prog: str,
+    src_val: str | Path,
+    copybook_paths: Sequence[str | Path] | None,
+) -> Any:
+    text = (
+        src_val.read_text(encoding="utf-8", errors="replace")
+        if isinstance(src_val, Path)
+        else src_val
+    )
+    if copybook_paths:
+        try:
+            text = expand_copybooks(
+                text,
+                copybook_paths=[str(p) for p in copybook_paths],
+                skip_missing_copybooks=True,
+            ).expanded_source
+        except (OSError, ValueError):
+            pass
+    parsed = parse_cobol(text, filename=f"{prog}.cbl")
+    return parsed.ast if parsed.success else None
+
+
 def check_call_contracts(
     caller_ast: Any,
     surface: Any,
     suite: MockTestSuite,
     callee_sources: Mapping[str, str | Path],
+    copybook_paths: Sequence[str | Path] | None = None,
 ) -> list[ContractIssue]:
     """Cross-check ``MOCK CALL`` directives against available callee sources."""
     parsed_callees: dict[str, Any] = {}
@@ -269,14 +657,9 @@ def check_call_contracts(
             if prog not in upper_sources:
                 continue
             if prog not in parsed_callees:
-                src_val = upper_sources[prog]
-                text = (
-                    src_val.read_text(encoding="utf-8", errors="replace")
-                    if isinstance(src_val, Path)
-                    else src_val
+                parsed_callees[prog] = _parse_callee(
+                    prog, upper_sources[prog], copybook_paths
                 )
-                parsed = parse_cobol(text, filename=f"{prog}.cbl")
-                parsed_callees[prog] = parsed.ast if parsed.success else None
             callee_ast = parsed_callees[prog]
             if callee_ast is None:
                 continue
@@ -402,18 +785,24 @@ def _table_refs(structure: str) -> list[_TableRef]:
     return refs
 
 
-def _sql_column_refs(structure: str) -> list[tuple[str, str]]:
-    """`(qualifier, column)` per simple column the statement names."""
-    if (m := _INSERT_COLS_RE.search(structure)) is not None:
-        raw_list = m.group("cols").split(",")
-    elif (m := _UPDATE_SET_RE.search(structure)) is not None:
-        raw_list = [part.split("=", 1)[0] for part in m.group("sets").split(",")]
-    elif (m := _SELECT_COLS_RE.search(structure)) is not None:
-        raw_list = m.group("cols").split(",")
-    else:
-        return []
+def _expr_column_refs(
+    expr: str, skip_names: frozenset[str] = frozenset()
+) -> list[tuple[str, str]]:
+    """Extract `(qualifier, column)` references from a SQL expression fragment."""
+    cleaned = _HOST_VAR_RE.sub(" ", expr)
     refs: list[tuple[str, str]] = []
-    for raw in raw_list:
+    for match in _EXPR_COL_RE.finditer(cleaned):
+        qual = (match.group("qual") or "").rstrip(".").upper()
+        col = match.group("col").upper()
+        if col in _SQL_KEYWORDS or (not qual and col in skip_names):
+            continue
+        refs.append((qual, col))
+    return refs
+
+
+def _insert_column_refs(cols_text: str) -> list[tuple[str, str]]:
+    refs: list[tuple[str, str]] = []
+    for raw in cols_text.split(","):
         item = raw.strip()
         if not item or item == "*" or "(" in item or item.startswith(":"):
             continue
@@ -422,6 +811,46 @@ def _sql_column_refs(structure: str) -> list[tuple[str, str]]:
             if col not in _SQL_KEYWORDS:
                 refs.append(((cm.group("qual") or "").rstrip(".").upper(), col))
     return refs
+
+
+def _select_column_refs(
+    cols_text: str, skip_names: frozenset[str]
+) -> list[tuple[str, str]]:
+    refs: list[tuple[str, str]] = []
+    for raw in cols_text.split(","):
+        item = _TRAILING_ALIAS_RE.sub("", raw.strip()).strip()
+        if not item or item == "*" or item.startswith(":"):
+            continue
+        refs.extend(_expr_column_refs(item, skip_names))
+    return refs
+
+
+def _sql_column_refs(
+    structure: str, skip_names: frozenset[str] = frozenset()
+) -> list[tuple[str, str]]:
+    """`(qualifier, column)` across all SQL clauses (INSERT, UPDATE SET,
+    SELECT, WHERE, ON, HAVING, GROUP BY, ORDER BY) in *structure*."""
+    select_aliases = frozenset(
+        m.group(1).upper() for m in _SELECT_ALIAS_RE.finditer(structure)
+    )
+    refs: list[tuple[str, str]] = []
+    for m in _INSERT_COLS_RE.finditer(structure):
+        refs.extend(_insert_column_refs(m.group("cols")))
+    for m in _UPDATE_SET_RE.finditer(structure):
+        refs.extend(_expr_column_refs(m.group("sets"), skip_names))
+    for m in _SELECT_COLS_RE.finditer(structure):
+        refs.extend(_select_column_refs(m.group("cols"), skip_names))
+    for m in _WHERE_CLAUSE_RE.finditer(structure):
+        where_expr = _WHERE_CURRENT_OF_RE.sub(" ", m.group("expr"))
+        refs.extend(_expr_column_refs(where_expr, skip_names))
+    for m in _ON_CLAUSE_RE.finditer(structure):
+        refs.extend(_expr_column_refs(m.group("expr"), skip_names))
+    alias_skip = skip_names | select_aliases
+    for m in _HAVING_CLAUSE_RE.finditer(structure):
+        refs.extend(_expr_column_refs(m.group("expr"), alias_skip))
+    for m in _GROUP_ORDER_RE.finditer(structure):
+        refs.extend(_expr_column_refs(m.group("expr"), alias_skip))
+    return list(dict.fromkeys(refs))
 
 
 def _qualifier_tables(refs: list[_TableRef]) -> dict[str, str]:
@@ -472,7 +901,8 @@ def _site_sql_issues(site: Any, ddl: _DdlTables) -> list[ContractIssue]:
     owners = _qualifier_tables(refs)
     every: set[str] = set().union(*known.values())
     listed = ", ".join(dict.fromkeys(ref.name for ref in refs))
-    for qualifier, col in _sql_column_refs(structure):
+    table_names = frozenset(owners.keys())
+    for qualifier, col in _sql_column_refs(structure, skip_names=table_names):
         owner = owners.get(qualifier) if qualifier else None
         if owner is not None:
             missing, where = col not in known[owner], owner

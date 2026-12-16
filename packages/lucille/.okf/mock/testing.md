@@ -870,6 +870,75 @@ CodeRabbit round 5 on PR 154 (2026-12-13): `test_link_commarea_length.py` also l
 
 2026-12-14 (CodeRabbit): `test_pr162_review.py` covers a standalone period kept while a REPLACE rule is in effect, and removed again after `REPLACE OFF`.
 
+## E2E Improvements Suite (`tests/mock/e2e_improvements/`)
+
+Opaque-box 4-tier E2E test suite covering all 53 mock-subsystem improvements (F01–F53) without requiring a local `cobc` binary or Docker daemon (driving real POSIX `sh -c`, real Python subprocesses, SQLite/VSAM/CICS/IMS/broker instances, ephemeral `ThreadingHTTPServer` ports, CLI entry points, and real `python -m lucille mcp --tools none` JSON-RPC stdio):
+
+- Shared fixtures & helpers: `tests/mock/e2e_improvements/conftest.py` (autouse binary-cache, alias-staging, and env isolation; COBOL/CUT, POSIX traced-run, CICS/IMS wire, HTTP server, fake-toolchain, and MCP stdio helpers).
+- Tier 1 (isolated feature coverage across F01–F53): `tests/mock/e2e_improvements/test_tier1_m1_runtime.py`, `tests/mock/e2e_improvements/test_tier1_m2_emulators.py`, `tests/mock/e2e_improvements/test_tier1_m3_pipeline_dsl.py`, `tests/mock/e2e_improvements/test_tier1_m4_arch_report_web_cli.py`, and `tests/mock/e2e_improvements/test_tier1_m5_m6_jobstream_mcp.py`.
+- Tier 2 (boundary, malformed-input, concurrency, and error cases): `tests/mock/e2e_improvements/test_tier2_m1_boundaries.py` and `tests/mock/e2e_improvements/test_tier2_full_boundaries.py`.
+- Tier 3 (cross-feature pairwise combinations): `tests/mock/e2e_improvements/test_tier3_combinations.py`.
+- Tier 4 (multi-feature real-world end-to-end workflows): `tests/mock/e2e_improvements/test_tier4_workflows.py`.
+
+
+## Engine stand-ins and request defaults (2026-12-15)
+
+Job steps, `lu mock app` and `lu mock datasets` take a `SuiteEngine`
+(`engine/suite_engine.py`) instead of the command line. Tests written
+against the old interface, a callable taking an argv (`["generate", ...]`,
+`["run", ..., "--json-report", PATH]`) that fakes what a run writes, hand
+`tests/mock/argv_engine.py`'s `ArgvEngine(command)`: it turns each request
+back into that argv, reads the run's report from `report.json` beside the
+`.cut` (where a step's report always was, so a fake's `out/` files land in
+the step folder), and makes each case's `returnCode` its
+`TestResult.return_code`. A test that wants the real thing passes
+`engine.suite_engine.ENGINE`.
+
+`report.test_report` runs `--execute` / `--mutate` through `_run_step`
+and `_mutate_step` (in process); `tests/mock/unit/test_test_report.py`
+patches those two, not a command-line runner, to prove a saved result is
+reused or a `--rerun` runs again.
+
+`tests/mock/unit/test_engine_requests.py` holds `RunSuiteRequest` and
+`GenerateSuiteRequest` to the `run` and `generate` parsers: every flag has a
+field of the same name and default. `tests/mock/unit/test_layering.py`'s
+`KNOWN_CYCLES` is empty, and `test_report_modules_are_all_layered` checks
+that `.importlinter` names every `report` module.
+
+## Utility statements and GDG generations (2026-12-15)
+
+`tests/mock/unit/test_m5_sort_tasks_and_gdg.py` covers the DFSORT key
+formats, SUM FIELDS=NONE, INREC, OUTFIL, JOINKEYS, IEBGENER `RECORD FIELD=`
+and `jobstream.gdg` directly, gaps included. Tests that used a now-emulated
+statement as their example of a gap moved to one that still is: `INCLUDE
+COND=(1,1,AQ,...)` (not PD), IEBGENER `LABELS` (not `GENERATE`). Tests that
+build a `JobRun` with `object.__new__` set `gdg` and `gdg_previous_unsplit`
+too.
+The same file covers the carve: an event tagged with its loop pass goes to
+that pass's route alone (and is not reported as shared), and `entry_thru`
+finds a paragraph that only a copybook defines when given copybook paths.
+
+## MCP tools and agent hardening (2026-12-15)
+
+`tests/mock/unit/test_mcp_server.py::TestMoreTools` pins the argv of the
+eleven tools added beside the first seven and of the new runner flags,
+the refusal of `-`-prefixed values before any child starts, a root file
+named like a flag going as `./-x`, and the child's scrubbed environment and
+`errors="replace"` decoding. `tests/mcp/test_mock_server.py` checks the
+read-only set and the `signs` enum over an in-memory session;
+`tests/mcp/golden_tools_list.json` now pins the mock tools too.
+
+The e2e spec `tests/mock/e2e_improvements/` passes in full (120) as of
+2026-12-15. Its `test_f36` expectation was wrong, not the store: in code
+page 037 `B` (X'C2') sorts before `0` (X'F0'), so `AB0001` reads before
+`A00001`. The mock coverage floor is 88 (90.6% measured on `tests/mock`
+alone without GnuCOBOL).
+`test_exact_line_map_starts_a_span_right_after_another_replacement` (same
+file) pins the exact coverage line map for two replaced statements back to
+back and a rewritten `UNTIL`.
+`test_sql_contract_reads_no_column_out_of_a_function_or_format` pins the
+SQL column-reference fix (`COUNT(*)`, `SUM(BAL)`, `CHAR(..., ISO)`).
+
 2026-12-14: `tests/mock/unit/test_bug_hunt_1214.py` covers the bug hunt's mock fixes; `test_bug_hunt_1208` expects DECIMAL results with their scale (`5.00`).
 
 CodeRabbit on PR 192 (2026-12-15): `tests/mock/unit/test_bug_hunt_1214.py` gained a section for the review's real SQL and sandbox fixes.

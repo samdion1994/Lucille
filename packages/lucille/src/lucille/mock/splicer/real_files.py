@@ -37,8 +37,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lucille.cobol.api import is_fixed_comment_line, without_identification_area
+from lucille.cobol.api import is_fixed_comment_line
 from lucille.core.paths import is_within_directory
+from lucille.mock._lines import strip_inline_comment
 from lucille.mock.model import FileCheck, MockTestSuite
 
 logger = logging.getLogger(__name__)
@@ -85,9 +86,7 @@ _SELECT_CLAUSE_KW = (
     r"PADDING|RESERVE|SHARING|LOCK|PASSWORD|SEQUENTIAL|INDEXED|SELECT|"
     r"I-O-CONTROL|LINE\s+SEQUENTIAL)(?![A-Za-z0-9-])"
 )
-_ASSIGN_TARGET = (
-    rf"""(?:"[^"]*"|'[^']*'|(?!{_SELECT_CLAUSE_KW})[A-Za-z0-9][A-Za-z0-9-]*)"""
-)
+_ASSIGN_TARGET = rf"""(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|(?!{_SELECT_CLAUSE_KW})[A-Za-z0-9][A-Za-z0-9-]*)"""
 _ASSIGN_RE = re.compile(
     rf"\bASSIGN(\s+TO)?\s+(?:{_ASSIGN_QUAL}\s+)?{_ASSIGN_TARGET}",
     re.IGNORECASE,
@@ -101,13 +100,63 @@ _ASSIGN_NAME_RE = re.compile(
 )
 
 
+_FIXED_ID_TAG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_CASE_END_RE = re.compile(
+    r'^           DISPLAY "__LUCILLE__(?:\[[A-Za-z0-9_-]+\])? CASE (?P<case_id>\S+) END"\.$'
+)
+
+
+def _is_case_end_marker(line: str, case_id: str) -> bool:
+    match = _CASE_END_RE.match(line)
+    return match is not None and match.group("case_id") == case_id
+
+
+def _has_fixed_seq_area(text: str) -> bool:
+    """True when *text* starts with a 6-digit fixed-format sequence number
+    followed by a blank column-7 indicator."""
+    return len(text) >= 7 and text[:6].isdigit() and text[6] == " "
+
+
+def _has_fixed_id_area(text: str, code: str) -> bool:
+    """True when *code* is a raw fixed-format card carrying an
+    identification-area tag in columns 73-80 (e.g. NIST ``SQ1024.2``)."""
+    if not (73 <= len(code) <= 80):
+        return False
+    seq_digits = _has_fixed_seq_area(text)
+    if not seq_digits and (len(code) != 80 or text[:6].strip() or text[6] != " "):
+        return False
+    if code[70:72] != "  ":
+        return False
+    tag = code[72:].strip()
+    if not tag or tag.endswith("."):
+        return False
+    if _FIXED_ID_TAG_RE.match(tag) is None:
+        return False
+    if not seq_digits and _ASSIGN_ALONE_RE.search(code[:72]) is not None:
+        trailing_spaces = len(code[:72]) - len(code[:72].rstrip(" "))
+        if trailing_spaces < 4 and "." not in tag:
+            return False
+    return True
+
+
 def _code_area(text: str) -> str:
-    """`text` without a fixed-format line's identification area (columns
-    73-80, which the compiler ignores: NIST programs carry `SQ1024.2`
-    there). A comment line or a blank one reads as empty."""
-    if is_fixed_comment_line(text):
+    """Return the COBOL code portion of *text* without comments.
+
+    Normalized free-form lines (the standard input from `run_static_checks`)
+    are never truncated at column 72. A raw fixed-format 80-column card (with
+    either blank or 6-digit sequence numbers in columns 1-6) whose columns
+    73-80 carry an identification-area tag separated by blank padding (e.g.
+    NIST ``SQ1024.2``) still has that tag trimmed, and a 6-digit sequence
+    number in columns 1-6 is blanked while preserving column offsets.
+    """
+    if is_fixed_comment_line(text) and (not text[:6].strip() or text[:6].isdigit()):
         return ""
-    return without_identification_area(text)
+    code = strip_inline_comment(text)
+    if _has_fixed_id_area(text, code):
+        code = code[:72]
+    if _has_fixed_seq_area(code):
+        code = "      " + code[6:]
+    return code
 
 
 @dataclass(frozen=True)
@@ -264,7 +313,7 @@ def rewrite_assigns(
                     )
                     done = True
                     break
-            if _SENTENCE_END_RE.search(code.split("*>", 1)[0]):
+            if _SENTENCE_END_RE.search(code):
                 break
             index += 1
         if not done:
@@ -338,8 +387,14 @@ def insert_case_staging(
         move = f'           MOVE "{case_id}" TO UT-CURRENT-CASE'
         position = next((i for i in range(start, len(out)) if out[i] == move), start)
         out[position + 1 : position + 1] = setup
-        end_marker = f'           DISPLAY "__LUCILLE__ CASE {case_id} END".'
-        end = next((i for i in range(position, len(out)) if out[i] == end_marker), None)
+        end = next(
+            (
+                i
+                for i in range(position, len(out))
+                if _is_case_end_marker(out[i], case_id)
+            ),
+            None,
+        )
         if end is not None and teardown:
             out[end:end] = teardown
     return out
@@ -620,7 +675,7 @@ def insert_indexed_declarations(
             (
                 i
                 for i, text in enumerate(out)
-                if _HEADER_RES[kind].match(_code_area(text).split("*>", 1)[0])
+                if _HEADER_RES[kind].match(_code_area(text))
             ),
             None,
         )

@@ -17,11 +17,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from lucille.mock.runtime._ebcdic import EBCDIC_TABLE
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
 
 _READ_MODES = frozenset({"INPUT", "I-O"})
 _WRITE_MODES = frozenset({"OUTPUT", "I-O", "EXTEND"})
 _START_OPS = frozenset({"=", ">=", ">", "<=", "<"})
+_DESC_OPS = frozenset({"<=", "<"})
 
 
 @dataclass(frozen=True)
@@ -88,17 +90,6 @@ class _CursorPos:
     inclusive: bool = True
 
 
-def _ebcdic_table() -> bytes:
-    """Each byte's EBCDIC (code page 037) value. X'00' and X'FF' stay as
-    they are: LOW-VALUES and HIGH-VALUES are the same bytes in both codes
-    (Latin-1 X'FF', y with diaeresis, would become X'DF')."""
-    table = bytearray(bytes(range(256)).decode("latin-1").encode("cp037"))
-    table[0x9F], table[0xFF] = table[0xFF], table[0x9F]
-    return bytes(table)
-
-
-#: :func:`ebcdic_order`'s byte map (a permutation of the 256 bytes).
-EBCDIC_TABLE = _ebcdic_table()
 _PRINTABLE = frozenset(range(0x20, 0x7F))
 
 
@@ -160,6 +151,7 @@ class VsamStore:
             CREATE TABLE IF NOT EXISTS vsam_records (
                 file TEXT NOT NULL,
                 pk BLOB NOT NULL,
+                order_key BLOB NOT NULL,
                 seq INTEGER NOT NULL,
                 payload BLOB NOT NULL,
                 PRIMARY KEY (file, pk)
@@ -168,10 +160,17 @@ class VsamStore:
         )
         self._conn.execute(
             """
+            CREATE INDEX IF NOT EXISTS idx_vsam_records_order
+            ON vsam_records (file, order_key)
+            """
+        )
+        self._conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS vsam_aix (
                 file TEXT NOT NULL,
                 key_name TEXT NOT NULL,
                 aix_key BLOB NOT NULL,
+                order_key BLOB NOT NULL,
                 pk BLOB NOT NULL,
                 seq INTEGER NOT NULL
             )
@@ -181,6 +180,18 @@ class VsamStore:
             """
             CREATE INDEX IF NOT EXISTS idx_vsam_aix_lookup
             ON vsam_aix (file, key_name, aix_key, seq)
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_vsam_aix_order
+            ON vsam_aix (file, key_name, order_key, seq)
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_vsam_aix_pk
+            ON vsam_aix (file, pk)
             """
         )
         self._specs: dict[str, VsamFileSpec] = {}
@@ -194,6 +205,12 @@ class VsamStore:
         #: that reuses a deleted key is not the record a hold was taken on.
         self._deletions: dict[tuple[str, bytes], int] = {}
         self._seq = 0
+
+    def __enter__(self) -> VsamStore:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close_store()
 
     def close_store(self) -> None:
         self._conn.close()
@@ -236,10 +253,12 @@ class VsamStore:
         as :meth:`restore_rows` puts them back (a CICS backout)."""
         name = self._spec(file).name
         records = self._conn.execute(
-            "SELECT pk, seq, payload FROM vsam_records WHERE file = ?", (name,)
+            "SELECT pk, order_key, seq, payload FROM vsam_records WHERE file = ?",
+            (name,),
         ).fetchall()
         entries = self._conn.execute(
-            "SELECT key_name, aix_key, pk, seq FROM vsam_aix WHERE file = ?", (name,)
+            "SELECT key_name, aix_key, order_key, pk, seq FROM vsam_aix WHERE file = ?",
+            (name,),
         ).fetchall()
         return records, entries
 
@@ -256,12 +275,13 @@ class VsamStore:
             self._conn.execute("DELETE FROM vsam_records WHERE file = ?", (name,))
             self._conn.execute("DELETE FROM vsam_aix WHERE file = ?", (name,))
             self._conn.executemany(
-                "INSERT INTO vsam_records (file, pk, seq, payload) VALUES (?, ?, ?, ?)",
+                "INSERT INTO vsam_records (file, pk, order_key, seq, payload) "
+                "VALUES (?, ?, ?, ?, ?)",
                 [(name, *row) for row in records],
             )
             self._conn.executemany(
-                "INSERT INTO vsam_aix (file, key_name, aix_key, pk, seq) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO vsam_aix (file, key_name, aix_key, order_key, pk, seq) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 [(name, *row) for row in entries],
             )
         except BaseException:
@@ -336,24 +356,21 @@ class VsamStore:
             raise KeyError(f"unknown key {key_name!r} on VSAM file {spec.name}")
         if key_spec.name == spec.primary_key.name:
             cur = self._conn.execute(
-                "SELECT pk, payload FROM vsam_records WHERE file = ?",
+                "SELECT payload FROM vsam_records WHERE file = ? ORDER BY order_key ASC",
                 (spec.name,),
             )
-            rows = sorted(cur.fetchall(), key=lambda row: _order_key(bytes(row[0])))
-            return [bytes(row[1]) for row in rows]
+            return [bytes(row[0]) for row in cur.fetchall()]
         cur = self._conn.execute(
             """
-            SELECT a.aix_key, a.seq, r.payload
+            SELECT r.payload
             FROM vsam_aix a
             JOIN vsam_records r ON r.file = a.file AND r.pk = a.pk
             WHERE a.file = ? AND a.key_name = ?
+            ORDER BY a.order_key ASC, a.seq ASC
             """,
             (spec.name, key_spec.name),
         )
-        ordered = sorted(
-            cur.fetchall(), key=lambda row: (_order_key(bytes(row[0])), row[1])
-        )
-        return [bytes(row[2]) for row in ordered]
+        return [bytes(row[0]) for row in cur.fetchall()]
 
     def unload_to_file(
         self, file: str, path: Path, *, key_name: str | None = None
@@ -418,13 +435,16 @@ class VsamStore:
                 has_dup_aix = True
         self._seq += 1
         self._conn.execute(
-            "INSERT INTO vsam_records (file, pk, seq, payload) VALUES (?, ?, ?, ?)",
-            (spec.name, pk, self._seq, fitted),
+            "INSERT INTO vsam_records (file, pk, order_key, seq, payload) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (spec.name, pk, _order_key(pk), self._seq, fitted),
         )
         for alt in spec.alternate_keys:
+            alt_val = alt.extract(fitted)
             self._conn.execute(
-                "INSERT INTO vsam_aix (file, key_name, aix_key, pk, seq) VALUES (?, ?, ?, ?, ?)",
-                (spec.name, alt.name, alt.extract(fitted), pk, self._seq),
+                "INSERT INTO vsam_aix (file, key_name, aix_key, order_key, pk, seq) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (spec.name, alt.name, alt_val, _order_key(alt_val), pk, self._seq),
             )
         self._conn.commit()
         return VsamResult("02" if has_dup_aix else "00", record=fitted)
@@ -442,6 +462,13 @@ class VsamStore:
         """The browse position a request moves: `browse` names it (a CICS
         file), else the file's own."""
         return (spec.name, (browse or spec.name).upper())
+
+    def end_browse(self, file: str, *, browse: str | None = None) -> None:
+        """Release cursor and last-read tracking for *browse* on *file*."""
+        spec = self._spec(file)
+        cid = self._cursor_id(spec, browse)
+        self._cursors.pop(cid, None)
+        self._last_pk.pop(cid, None)
 
     def read_key(
         self,
@@ -462,15 +489,21 @@ class VsamStore:
         key_spec = spec.key_spec(key_name)
         if key_spec is None:
             return VsamResult("23", message=f"unknown key {key_name}")
-        target, width = _search_key(key_value, key_spec.length, generic)
-        entries = self._entries_for_key(spec, key_spec)
-        pos = _find_start_position(entries, target, ">=" if gteq else "=", width)
-        if pos is None:
+        is_pk = key_spec.name == spec.primary_key.name
+        rows = self._locate_entries(
+            spec,
+            key_spec,
+            key_value,
+            ">=" if gteq else "=",
+            generic,
+            limit=1 if is_pk else 2,
+        )
+        if not rows:
             self._last_pk[self._cursor_id(spec, browse)] = None
             return VsamResult("23", message="record not found")
         cursor = _CursorPos(key_name=_cursor_key(spec, key_spec))
         self._cursors[self._cursor_id(spec, browse)] = cursor
-        return self._fetch_entry(spec, cursor, entries, pos, direction=1, browse=browse)
+        return self._fetch_row(spec, cursor, rows, browse=browse)
 
     def start(
         self,
@@ -493,15 +526,14 @@ class VsamStore:
         key_spec = spec.key_spec(key_name)
         if key_spec is None:
             return VsamResult("23", message=f"unknown key {key_name}")
-        target, width = _search_key(key_value, key_spec.length, generic)
-        entries = self._entries_for_key(spec, key_spec)
-        pos = _find_start_position(entries, target, op, width)
-        if pos is None:
+        rows = self._locate_entries(spec, key_spec, key_value, op, generic, limit=1)
+        if not rows:
             self._cursors.pop(self._cursor_id(spec, browse), None)
             return VsamResult("23", message="no matching key for START")
+        sort_key, _pk, seq = rows[0]
         self._cursors[self._cursor_id(spec, browse)] = _CursorPos(
             key_name=_cursor_key(spec, key_spec),
-            at=_place(entries[pos]),
+            at=(sort_key, seq),
             inclusive=True,
         )
         return VsamResult("00")
@@ -557,14 +589,11 @@ class VsamStore:
             which = "NEXT" if direction > 0 else "PREVIOUS"
             return VsamResult("46", message=f"no valid position for READ {which}")
         key_spec = spec.key_spec(cursor.key_name) or spec.primary_key
-        entries = self._entries_for_key(spec, key_spec)
-        idx = _step(entries, cursor, direction)
-        if idx is None:
+        rows = self._step_entries(spec, key_spec, cursor, direction)
+        if not rows:
             self._last_pk[self._cursor_id(spec, browse)] = None
             return VsamResult("10", message="end of file")
-        return self._fetch_entry(
-            spec, cursor, entries, idx, direction=direction, browse=browse
-        )
+        return self._fetch_row(spec, cursor, rows, browse=browse)
 
     def rewrite(self, file: str, record: bytes) -> VsamResult:
         spec = self._spec(file)
@@ -604,9 +633,11 @@ class VsamStore:
             (spec.name, pk),
         )
         for alt in spec.alternate_keys:
+            alt_val = alt.extract(fitted)
             self._conn.execute(
-                "INSERT INTO vsam_aix (file, key_name, aix_key, pk, seq) VALUES (?, ?, ?, ?, ?)",
-                (spec.name, alt.name, alt.extract(fitted), pk, orig_seq),
+                "INSERT INTO vsam_aix (file, key_name, aix_key, order_key, pk, seq) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (spec.name, alt.name, alt_val, _order_key(alt_val), pk, orig_seq),
             )
         self._conn.commit()
         return VsamResult("02" if has_dup_aix else "00", record=fitted)
@@ -680,43 +711,276 @@ class VsamStore:
         matches = [bytes(row[0]) for row in cur.fetchall()]
         return (matches[0], len(matches) > 1) if matches else None
 
+    def delete_generic(
+        self,
+        file: str,
+        key_value: bytes,
+        length: int,
+        *,
+        key_name: str | None = None,
+    ) -> tuple[VsamResult, int]:
+        """Delete every record in *file* whose key starts with the first
+        *length* bytes of *key_value*, in one indexed query and transaction."""
+        spec = self._spec(file)
+        if self._open_modes.get(spec.name) != "I-O":
+            return VsamResult("49", message=f"{spec.name} not open for I-O"), 0
+        key_spec = spec.key_spec(key_name)
+        if key_spec is None:
+            return VsamResult("23", message=f"unknown key {key_name}"), 0
+        pks = self._generic_matching_pks(spec, key_spec, key_value, length)
+        if not pks:
+            return VsamResult("23", message="no record has the generic key"), 0
+        params = [(spec.name, pk) for pk in pks]
+        self._conn.executemany(
+            "DELETE FROM vsam_records WHERE file = ? AND pk = ?", params
+        )
+        self._conn.executemany("DELETE FROM vsam_aix WHERE file = ? AND pk = ?", params)
+        self._conn.commit()
+        pk_set = set(pks)
+        for pk in pks:
+            deleted = (spec.name, pk)
+            self._deletions[deleted] = self._deletions.get(deleted, 0) + 1
+        for last_id, last in list(self._last_pk.items()):
+            if last_id[0] == spec.name and last in pk_set:
+                self._last_pk[last_id] = None
+        return VsamResult("00"), len(pks)
+
+    def _generic_matching_pks(
+        self,
+        spec: VsamFileSpec,
+        key_spec: VsamKeySpec,
+        key_value: bytes,
+        length: int,
+    ) -> list[bytes]:
+        is_pk = key_spec.name == spec.primary_key.name
+        if 0 <= length < key_spec.length:
+            if length == 0:
+                cur = self._conn.execute(
+                    "SELECT pk FROM vsam_records WHERE file = ?", (spec.name,)
+                )
+            else:
+                prefix = key_value[:length].ljust(length, b" ")
+                pad = key_spec.length - length
+                lo = prefix + b"\x00" * pad
+                hi = prefix + b"\xff" * pad
+                if is_pk:
+                    cur = self._conn.execute(
+                        "SELECT pk FROM vsam_records "
+                        "WHERE file = ? AND pk >= ? AND pk <= ?",
+                        (spec.name, lo, hi),
+                    )
+                else:
+                    cur = self._conn.execute(
+                        "SELECT DISTINCT pk FROM vsam_aix "
+                        "WHERE file = ? AND key_name = ? "
+                        "AND aix_key >= ? AND aix_key <= ?",
+                        (spec.name, key_spec.name, lo, hi),
+                    )
+        else:
+            exact = _fit_record(key_value, key_spec.length)
+            if is_pk:
+                cur = self._conn.execute(
+                    "SELECT pk FROM vsam_records WHERE file = ? AND pk = ?",
+                    (spec.name, exact),
+                )
+            else:
+                cur = self._conn.execute(
+                    "SELECT DISTINCT pk FROM vsam_aix "
+                    "WHERE file = ? AND key_name = ? AND aix_key = ?",
+                    (spec.name, key_spec.name, exact),
+                )
+        return [bytes(row[0]) for row in cur.fetchall()]
+
     # -- internal helpers ----------------------------------------------------
 
-    def _entries_for_key(
-        self, spec: VsamFileSpec, key_spec: VsamKeySpec
+    def _locate_entries(
+        self,
+        spec: VsamFileSpec,
+        key_spec: VsamKeySpec,
+        key_value: bytes,
+        op: str,
+        generic: int | None,
+        *,
+        limit: int,
     ) -> list[_Entry]:
+        target, width = _search_key(key_value, key_spec.length, generic)
+        if width is None:
+            return self._locate_exact_order(spec, key_spec, target, op, limit)
+        if width == 0:
+            return self._locate_generic_zero(spec, key_spec, op, limit)
+        if op == "=":
+            prefix = key_value[:width].ljust(width, b" ")
+            return self._locate_generic_eq(spec, key_spec, prefix, limit)
+        return self._locate_generic_range(spec, key_spec, target, op, width, limit)
+
+    def _locate_exact_order(
+        self,
+        spec: VsamFileSpec,
+        key_spec: VsamKeySpec,
+        target: bytes,
+        op: str,
+        limit: int,
+    ) -> list[_Entry]:
+        order_dir = "DESC" if op in _DESC_OPS else "ASC"
         if key_spec.name == spec.primary_key.name:
             cur = self._conn.execute(
-                "SELECT pk, pk, seq FROM vsam_records WHERE file = ? ORDER BY pk ASC",
+                f"SELECT order_key, pk, seq FROM vsam_records "
+                f"WHERE file = ? AND order_key {op} ? "
+                f"ORDER BY order_key {order_dir} LIMIT ?",
+                (spec.name, target, limit),
+            )
+        else:
+            cur = self._conn.execute(
+                f"SELECT order_key, pk, seq FROM vsam_aix "
+                f"WHERE file = ? AND key_name = ? AND order_key {op} ? "
+                f"ORDER BY order_key {order_dir}, seq {order_dir} LIMIT ?",
+                (spec.name, key_spec.name, target, limit),
+            )
+        return [(bytes(r[0]), bytes(r[1]), int(r[2])) for r in cur.fetchall()]
+
+    def _locate_generic_zero(
+        self,
+        spec: VsamFileSpec,
+        key_spec: VsamKeySpec,
+        op: str,
+        limit: int,
+    ) -> list[_Entry]:
+        if op in (">", "<"):
+            return []
+        order_dir = "DESC" if op == "<=" else "ASC"
+        if key_spec.name == spec.primary_key.name:
+            cur = self._conn.execute(
+                f"SELECT order_key, pk, seq FROM vsam_records "
+                f"WHERE file = ? ORDER BY order_key {order_dir} LIMIT ?",
+                (spec.name, limit),
+            )
+        else:
+            cur = self._conn.execute(
+                f"SELECT order_key, pk, seq FROM vsam_aix "
+                f"WHERE file = ? AND key_name = ? "
+                f"ORDER BY order_key {order_dir}, seq {order_dir} LIMIT ?",
+                (spec.name, key_spec.name, limit),
+            )
+        return [(bytes(r[0]), bytes(r[1]), int(r[2])) for r in cur.fetchall()]
+
+    def _locate_generic_eq(
+        self,
+        spec: VsamFileSpec,
+        key_spec: VsamKeySpec,
+        prefix: bytes,
+        limit: int,
+    ) -> list[_Entry]:
+        pad = key_spec.length - len(prefix)
+        lo = prefix + b"\x00" * pad
+        hi = prefix + b"\xff" * pad
+        if key_spec.name == spec.primary_key.name:
+            cur = self._conn.execute(
+                "SELECT order_key, pk, seq FROM vsam_records "
+                "WHERE file = ? AND pk >= ? AND pk <= ? "
+                "ORDER BY order_key ASC LIMIT ?",
+                (spec.name, lo, hi, limit),
+            )
+        else:
+            cur = self._conn.execute(
+                "SELECT order_key, pk, seq FROM vsam_aix "
+                "WHERE file = ? AND key_name = ? AND aix_key >= ? AND aix_key <= ? "
+                "ORDER BY order_key ASC, seq ASC LIMIT ?",
+                (spec.name, key_spec.name, lo, hi, limit),
+            )
+        return [(bytes(r[0]), bytes(r[1]), int(r[2])) for r in cur.fetchall()]
+
+    def _locate_generic_range(
+        self,
+        spec: VsamFileSpec,
+        key_spec: VsamKeySpec,
+        target: bytes,
+        op: str,
+        width: int,
+        limit: int,
+    ) -> list[_Entry]:
+        order_dir = "DESC" if op in _DESC_OPS else "ASC"
+        if key_spec.name == spec.primary_key.name:
+            cur = self._conn.execute(
+                f"SELECT order_key, pk, seq, pk FROM vsam_records "
+                f"WHERE file = ? ORDER BY order_key {order_dir}",
                 (spec.name,),
             )
         else:
             cur = self._conn.execute(
-                """
-                SELECT aix_key, pk, seq FROM vsam_aix
-                WHERE file = ? AND key_name = ?
-                ORDER BY aix_key ASC, seq ASC
-                """,
+                f"SELECT order_key, pk, seq, aix_key FROM vsam_aix "
+                f"WHERE file = ? AND key_name = ? "
+                f"ORDER BY order_key {order_dir}, seq {order_dir}",
                 (spec.name, key_spec.name),
             )
-        entries = [
-            (_order_key(bytes(r[0])), bytes(r[1]), int(r[2])) for r in cur.fetchall()
-        ]
-        entries.sort(key=lambda entry: (entry[0], entry[2]))
-        return entries
+        for row in cur:
+            if _compare_op(_order_key(bytes(row[3])[:width]), target, op):
+                matched: _Entry = (bytes(row[0]), bytes(row[1]), int(row[2]))
+                if limit > 1:
+                    nxt = cur.fetchone()
+                    if nxt is not None:
+                        return [matched, (bytes(nxt[0]), bytes(nxt[1]), int(nxt[2]))]
+                return [matched]
+        return []
 
-    def _fetch_entry(
+    def _step_entries(
+        self,
+        spec: VsamFileSpec,
+        key_spec: VsamKeySpec,
+        cursor: _CursorPos,
+        direction: int,
+    ) -> list[_Entry]:
+        is_pk = key_spec.name == spec.primary_key.name
+        limit = 1 if is_pk else 2
+        if cursor.at is None:
+            if not cursor.inclusive:
+                return []
+            if is_pk:
+                cur = self._conn.execute(
+                    "SELECT order_key, pk, seq FROM vsam_records "
+                    "WHERE file = ? ORDER BY order_key ASC LIMIT 1",
+                    (spec.name,),
+                )
+            else:
+                cur = self._conn.execute(
+                    "SELECT order_key, pk, seq FROM vsam_aix "
+                    "WHERE file = ? AND key_name = ? "
+                    "ORDER BY order_key ASC, seq ASC LIMIT 2",
+                    (spec.name, key_spec.name),
+                )
+            return [(bytes(r[0]), bytes(r[1]), int(r[2])) for r in cur.fetchall()]
+        at_ok, at_seq = cursor.at
+        if direction > 0:
+            op = ">=" if cursor.inclusive else ">"
+            order_dir = "ASC"
+        else:
+            op = "<=" if cursor.inclusive else "<"
+            order_dir = "DESC"
+        if is_pk:
+            cur = self._conn.execute(
+                f"SELECT order_key, pk, seq FROM vsam_records "
+                f"WHERE file = ? AND order_key {op} ? "
+                f"ORDER BY order_key {order_dir} LIMIT 1",
+                (spec.name, at_ok),
+            )
+        else:
+            cur = self._conn.execute(
+                f"SELECT order_key, pk, seq FROM vsam_aix "
+                f"WHERE file = ? AND key_name = ? AND (order_key, seq) {op} (?, ?) "
+                f"ORDER BY order_key {order_dir}, seq {order_dir} LIMIT ?",
+                (spec.name, key_spec.name, at_ok, at_seq, limit),
+            )
+        return [(bytes(r[0]), bytes(r[1]), int(r[2])) for r in cur.fetchall()]
+
+    def _fetch_row(
         self,
         spec: VsamFileSpec,
         cursor: _CursorPos,
-        entries: Sequence[_Entry],
-        idx: int,
+        rows: Sequence[_Entry],
         *,
-        direction: int,
         browse: str | None = None,
     ) -> VsamResult:
-        sort_key, pk, _ = entries[idx]
-        cursor.at = _place(entries[idx])
+        sort_key, pk, seq = rows[0]
+        cursor.at = (sort_key, seq)
         cursor.inclusive = False
         row = self._conn.execute(
             "SELECT payload FROM vsam_records WHERE file = ? AND pk = ?",
@@ -725,44 +989,16 @@ class VsamStore:
         if row is None:
             return VsamResult("23", message="record deleted since browse started")
         self._last_pk[self._cursor_id(spec, browse)] = pk
-        status = "00"
-        if cursor.key_name is not None:
-            neighbor = idx + direction
-            if 0 <= neighbor < len(entries) and entries[neighbor][0] == sort_key:
-                status = "02"
+        status = (
+            "02"
+            if cursor.key_name is not None and len(rows) > 1 and rows[1][0] == sort_key
+            else "00"
+        )
         return VsamResult(status, record=bytes(row[0]))
 
 
 def _cursor_key(spec: VsamFileSpec, key_spec: VsamKeySpec) -> str | None:
     return None if key_spec.name == spec.primary_key.name else key_spec.name
-
-
-def _place(entry: _Entry) -> tuple[bytes, int]:
-    """Where *entry* stands in its key's order: by key value, then, among
-    the records sharing an alternate key, by arrival. (A primary key has
-    no ties, so its arrival number never decides.)"""
-    return entry[0], entry[2]
-
-
-def _step(entries: Sequence[_Entry], cursor: _CursorPos, direction: int) -> int | None:
-    """Index in *entries* (the rows as they are now) of the record a
-    sequential read returns from *cursor*, or None at the end."""
-    if not entries:
-        return None
-    at = cursor.at
-    if at is None:
-        # Just opened: the first record, whichever way is read.
-        return 0 if cursor.inclusive else None
-    places = [_place(entry) for entry in entries]
-    if direction > 0:
-        for idx, place in enumerate(places):
-            if place > at or (cursor.inclusive and place == at):
-                return idx
-        return None
-    for idx in range(len(places) - 1, -1, -1):
-        if places[idx] < at or (cursor.inclusive and places[idx] == at):
-            return idx
-    return None
 
 
 def _search_key(
@@ -776,36 +1012,18 @@ def _search_key(
     return _order_key(_fit_record(key_value, length)), None
 
 
-def _raw_key(order_key: bytes) -> bytes:
-    """The stored key of an :func:`_order_key` (its second half)."""
-    return order_key[(len(order_key) + 1) // 2 :]
-
-
-def _find_start_position(
-    entries: Sequence[tuple[bytes, bytes, int]],
-    target: bytes,
-    op: str,
-    width: int | None = None,
-) -> int | None:
-    # a generic prefix is compared as its own order key: the stored key it
-    # starts may be kept raw (``A\x00`` is no text key) while ``A`` is, and
-    # its raw bytes tell ``A`` from ``\xC1``
-    keys = [
-        e[0] if width is None else _order_key(_raw_key(e[0])[:width]) for e in entries
-    ]
+def _compare_op(lhs: bytes, rhs: bytes, op: str) -> bool:
     if op == "=":
-        return next((i for i, k in enumerate(keys) if k == target), None)
+        return lhs == rhs
     if op == ">=":
-        return next((i for i, k in enumerate(keys) if k >= target), None)
+        return lhs >= rhs
     if op == ">":
-        return next((i for i, k in enumerate(keys) if k > target), None)
+        return lhs > rhs
     if op == "<=":
-        matches = [i for i, k in enumerate(keys) if k <= target]
-        return matches[-1] if matches else None
+        return lhs <= rhs
     if op == "<":
-        matches = [i for i, k in enumerate(keys) if k < target]
-        return matches[-1] if matches else None
-    return None
+        return lhs < rhs
+    return False
 
 
 def _decode_bytes_field(fields: dict[str, str], base: str) -> bytes:

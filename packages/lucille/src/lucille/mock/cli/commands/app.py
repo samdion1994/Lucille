@@ -13,6 +13,7 @@ from lucille.core.cli_flags import git_revision
 from lucille.core.exit_codes import FINDINGS, OK, USAGE
 from lucille.mock.cli._args import add_copybook_path, add_format
 from lucille.mock.cli._common import INCOMPLETE, _write_report_file
+from lucille.mock.engine.suite_engine import ENGINE
 
 
 def _given(value: str, root: Path) -> Path:
@@ -156,7 +157,7 @@ def _map(
         expected_dir=Path(args.expected),
         rows=args.rows,
         seed=args.seed,
-        command=None if args.no_mocks else args._cli_main,
+        engine=None if args.no_mocks else ENGINE,
         scenario_inputs=not args.random_inputs,
         probes=not args.no_probes,
         order=order,
@@ -259,7 +260,7 @@ def _cmd_app_run(args: argparse.Namespace) -> int:
     report = run_application(
         app,
         record=args.record,
-        command=args._cli_main,
+        engine=ENGINE,
         work_dir=Path(args.work_dir) if args.work_dir else None,
         keep=args.keep,
         only=args.job or None,
@@ -312,7 +313,7 @@ def _run_app_diff(args: argparse.Namespace, app_diff: Any) -> Any:
         base=args.base,
         inputs=args.inputs,
         order=_order(args),
-        command=args._cli_main,
+        engine=ENGINE,
         work_dir=Path(args.work_dir) if args.work_dir else None,
         keep=args.keep,
         progress=(
@@ -403,7 +404,7 @@ def _app_diff_hook(args: argparse.Namespace) -> int:
             base=args.base,
             inputs=args.inputs,
             order=order,
-            command=args._cli_main,
+            engine=ENGINE,
             work_dir=scratch,
             all_jobs=args.all_jobs,
         )

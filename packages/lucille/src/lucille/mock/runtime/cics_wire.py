@@ -224,11 +224,11 @@ class CicsTask(WireTask):
         self._out = {
             "EIBAID": (aid.encode("latin-1"), False),
             "EIBTRNID": (session.eibtrnid.encode("latin-1"), True),
-            "EIBTRMID": (b"T001", True),
+            "EIBTRMID": (session.termid.encode("latin-1", errors="replace"), True),
             "COMMAREA": (commarea, False),
         }
         if not session.link_depth:
-            session.task_number = len(self.journal.commands) + 1
+            session.next_task_number()
         self._numbers = {
             "EIBCALEN": len(commarea),
             "EIBDATE": (moment.year - 1900) * 1000 + moment.timetuple().tm_yday,
@@ -571,6 +571,7 @@ class CicsTask(WireTask):
             args["FROM"] = command.bytes_of("FROM", "FLENGTH").decode("latin-1")
         room = command.number("INTOLEN")
         if room is not None:
+            room = max(0, room)
             args["INTOLEN"] = str(room)
         resp, out = self.session.execute_command(f"{command.verb} CONTAINER", args)
         if resp in (RESP_NORMAL, RESP_LENGERR) and "INTO" in out:

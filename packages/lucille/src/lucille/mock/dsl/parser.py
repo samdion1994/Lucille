@@ -58,6 +58,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.core.lines import split_source_lines
+from lucille.mock._lines import strip_inline_comment
 from lucille.mock.analysis.cics_resp import (
     expand_dfhresp_text,
     expand_dfhvalue_text,
@@ -82,6 +83,7 @@ from lucille.mock.model import (
     RealFile,
     RealSql,
     VerifyDirective,
+    parse_verify_expectation,
 )
 
 _QUOTED_CATS = "CALL|MQ|SQL|CICS|DLI"
@@ -344,16 +346,7 @@ def _strip_inline_comment(line: str) -> str:
     driver: a comment left on an EXPECT value or a PROVIDER ROW column was
     spliced as COBOL text. Only MOCK body lines keep theirs (they are
     COBOL already, and cobc reads an inline comment there correctly)."""
-    quote: str | None = None
-    for index, char in enumerate(line):
-        if quote is not None:
-            if char == quote:
-                quote = None
-        elif char in "'\"":
-            quote = char
-        elif line.startswith("*>", index):
-            return line[:index].rstrip()
-    return line
+    return strip_inline_comment(line, rstrip=True)
 
 
 def _plain_blanks(line: str) -> str:
@@ -475,17 +468,16 @@ def _has_sentence_period(text: str) -> bool:
     followed by whitespace or end of text, outside any quoted literal and
     before any `*>` inline comment. A decimal point inside a numeric
     literal (`1.5`) is followed by a digit, so it never counts."""
+    code = strip_inline_comment(text)
     quote: str | None = None
-    for index, char in enumerate(text):
+    for index, char in enumerate(code):
         if quote is not None:
             if char == quote:
                 quote = None
             continue
         if char in "'\"":
             quote = char
-        elif text.startswith("*>", index):
-            return False
-        elif char == "." and (index + 1 == len(text) or text[index + 1].isspace()):
+        elif char == "." and (index + 1 == len(code) or code[index + 1].isspace()):
             return True
     return False
 
@@ -611,19 +603,8 @@ def _reject_sentence_period(value: str, line_no: int, verb: str = "EXPECT") -> N
     driver's `MOVE <value> TO <target>` the same way, where the period
     ends the sentence before `TO` and cobc rejects the driver (issue
     #197)."""
-    quote: str | None = None
-    code_end = len(value)
-    for index, char in enumerate(value):
-        if quote is not None:
-            if char == quote:
-                quote = None
-        elif char in "'\"":
-            quote = char
-        elif value.startswith("*>", index):
-            code_end = index
-            break
     _reject_unterminated_literal(value, line_no, f"{verb} value")
-    if quote is None and value[:code_end].rstrip().endswith("."):
+    if strip_inline_comment(value, rstrip=True).endswith("."):
         consequence = (
             "the period would terminate the generated IF"
             if verb == "EXPECT"
@@ -750,14 +731,10 @@ def _verify_directive(
 def _validate_expectation(expectation: str, line_no: int) -> None:
     """Reject a VERIFY expectation the driver codegen cannot compile.
 
-    Must accept exactly what splicer/driver.py's `_verify_condition`
-    accepts (it upper-cases and strips before matching) -- keep the two in
-    sync. Validating here turns a late, tracebacking ValueError in codegen
-    into a line-numbered CutParseError at parse time."""
-    normalized = expectation.strip().upper()
-    if normalized in ("ONCE", "NEVER", "AT LEAST ONCE"):
-        return
-    if re.match(r"^\d+\s+TIMES$", normalized):
+    Delegates to `model.parse_verify_expectation` (the single source of truth
+    shared with `splicer.driver`). Validating here turns a late, tracebacking
+    ValueError in codegen into a line-numbered CutParseError at parse time."""
+    if parse_verify_expectation(expectation) is not None:
         return
     raise CutParseError(
         f"line {line_no}: unrecognized VERIFY expectation {expectation!r} "
@@ -1390,13 +1367,13 @@ class _CutParser:
 
     def _close_provider(self) -> None:
         provider = self.current_provider
+        self.current_provider = None
         if provider is not None and not provider.rows:
             raise CutParseError(
                 f"line {provider.line}: PROVIDER "
                 f"{provider.name!r} has no ROWs -- give at least "
                 f"one row or drop the PROVIDER entirely"
             )
-        self.current_provider = None
 
     def _current_scope_label(self) -> str:
         if self.case is not None:
@@ -2324,3 +2301,50 @@ def parse_cut(text: str) -> MockTestSuite:
     for line_no, raw_line in enumerate(split_source_lines(text), start=1):
         parser.feed(line_no, raw_line)
     return parser.finish()
+
+
+def _recover_after_error(parser: _CutParser, raw_line: str) -> None:
+    """Keep multi-error recovery from staying stuck inside a failed block."""
+    stripped = strip_inline_comment(_plain_blanks(raw_line).strip(), rstrip=True)
+    if (
+        parser.current_provider is not None
+        and _HEADER_RE.match(stripped) is None
+        and _ROW_RE.match(stripped) is None
+    ):
+        parser.current_provider = None
+    if parser.in_mock is not None and _END_MOCK_RE.match(stripped) is not None:
+        parser.in_mock = None
+        parser.body_flow_error = None
+    if parser.in_before is not None and (
+        _END_BEFORE_RE.match(stripped) is not None
+        or _END_AFTER_RE.match(stripped) is not None
+        or _TESTCASE_RE.match(stripped) is not None
+    ):
+        parser.in_before = None
+        parser.mock_target = None
+        parser.mock_lines = {}
+
+
+def parse_cut_all_errors(
+    text: str,
+) -> tuple[MockTestSuite | None, list[CutParseError]]:
+    """Parse `.cut` text with multi-error recovery for `lint` / IDE tooling.
+
+    Returns ``(suite, [])`` on a valid file, or ``(None, errors)`` containing
+    every `CutParseError` discovered across the file.
+    """
+    text = text.removeprefix("\ufeff")
+    parser = _CutParser()
+    errors: list[CutParseError] = []
+    for line_no, raw_line in enumerate(split_source_lines(text), start=1):
+        try:
+            parser.feed(line_no, raw_line)
+        except CutParseError as exc:
+            errors.append(exc)
+            _recover_after_error(parser, raw_line)
+    try:
+        suite: MockTestSuite | None = parser.finish()
+    except CutParseError as exc:
+        errors.append(exc)
+        suite = None
+    return (None, errors) if errors else (suite, [])

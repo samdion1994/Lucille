@@ -303,7 +303,7 @@ def test_run_program_with_several_suites_gives_each_its_own_report_file(
     _write(tmp_path / "tests" / "pay" / "PAY.cut", 'TESTSUITE "b"\n')
     _write(tmp_path / "tests" / "pay" / "PAY.errors.cut", 'TESTSUITE "c"\n')
     monkeypatch.chdir(tmp_path)
-    real_cmd_run = run_mod._cmd_run
+    real_cmd_run = run_mod._run_one
     reports: dict[str, tuple[str, str]] = {}
 
     def fake_cmd_run(args):
@@ -312,7 +312,7 @@ def test_run_program_with_several_suites_gives_each_its_own_report_file(
         reports[args.cut] = (args.json_report, args.junit_xml)
         return 0
 
-    monkeypatch.setattr(run_mod, "_cmd_run", fake_cmd_run)
+    monkeypatch.setattr(run_mod, "_run_one", fake_cmd_run)
     assert (
         main(
             [
@@ -345,7 +345,7 @@ def test_several_suites_in_one_folder_keep_their_short_report_names(
     _write(tmp_path / "tests" / "pay" / "PAY.cut", 'TESTSUITE "b"\n')
     _write(tmp_path / "tests" / "pay" / "PAY.errors.cut", 'TESTSUITE "c"\n')
     monkeypatch.chdir(tmp_path)
-    real_cmd_run = run_mod._cmd_run
+    real_cmd_run = run_mod._run_one
     reports: list[str] = []
 
     def fake_cmd_run(args):
@@ -354,7 +354,7 @@ def test_several_suites_in_one_folder_keep_their_short_report_names(
         reports.append(args.json_report)
         return 0
 
-    monkeypatch.setattr(run_mod, "_cmd_run", fake_cmd_run)
+    monkeypatch.setattr(run_mod, "_run_one", fake_cmd_run)
     assert main(["run", "src/pay/PAY.cbl", "--json-report", "r.json"]) == 0
     assert sorted(reports) == ["r-PAY.errors.json", "r-PAY.json"]
 
@@ -373,7 +373,7 @@ def _selection_project(tmp_path, monkeypatch):
         'TESTSUITE "c"\nTESTCASE "errs"\n    PERFORM P\n',
     )
     monkeypatch.chdir(tmp_path)
-    real_cmd_run = run_mod._cmd_run
+    real_cmd_run = run_mod._run_one
     runs: dict[str, tuple[list[str] | None, list[str] | None]] = {}
 
     def fake_cmd_run(args):
@@ -382,7 +382,7 @@ def _selection_project(tmp_path, monkeypatch):
         runs[Path(args.cut).name] = (args.case, args.tag)
         return 0
 
-    monkeypatch.setattr(run_mod, "_cmd_run", fake_cmd_run)
+    monkeypatch.setattr(run_mod, "_run_one", fake_cmd_run)
     return runs
 
 

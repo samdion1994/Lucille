@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from lucille.mock.cli.main import main
+from lucille.mock.engine.suite_engine import ENGINE
 from lucille.mock.jobstream.app import map_application, write_job_datasets
 from lucille.mock.jobstream.datasets import (
     program_files,
@@ -89,7 +90,7 @@ def _amounts(data: bytes) -> list[int]:
 
 def test_program_files_cover_both_arms_of_the_input_test(shop: Path) -> None:
     files = program_files(
-        shop / "src" / "CUSTAMT.cbl", main, copybook_paths=[shop / "copy"], rows=3
+        shop / "src" / "CUSTAMT.cbl", ENGINE, copybook_paths=[shop / "copy"], rows=3
     )
     assert files.error is None
     assert files.ddnames == {"IN-FILE": "CUSTIN", "OUT-FILE": "CUSTOUT"}
@@ -103,11 +104,11 @@ def test_program_files_cover_both_arms_of_the_input_test(shop: Path) -> None:
 
 def test_happy_only_is_random_records_from_the_layout(shop: Path) -> None:
     every = program_files(
-        shop / "src" / "CUSTAMT.cbl", main, copybook_paths=[shop / "copy"], rows=3
+        shop / "src" / "CUSTAMT.cbl", ENGINE, copybook_paths=[shop / "copy"], rows=3
     )
     happy = program_files(
         shop / "src" / "CUSTAMT.cbl",
-        main,
+        ENGINE,
         copybook_paths=[shop / "copy"],
         rows=3,
         scenarios="happy",
@@ -119,11 +120,11 @@ def test_happy_only_is_random_records_from_the_layout(shop: Path) -> None:
 def test_write_program_datasets_names_files_by_dd(shop: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
     written, notes = write_program_datasets(
-        shop / "src" / "CUSTAMT.cbl", out, main, copybook_paths=[shop / "copy"]
+        shop / "src" / "CUSTAMT.cbl", out, ENGINE, copybook_paths=[shop / "copy"]
     )
     assert [w.name for w in written] == ["CUSTIN"] and notes == []
     again, notes = write_program_datasets(
-        shop / "src" / "CUSTAMT.cbl", out, main, copybook_paths=[shop / "copy"]
+        shop / "src" / "CUSTAMT.cbl", out, ENGINE, copybook_paths=[shop / "copy"]
     )
     assert again == [] and "exists" in notes[0]
 
@@ -132,7 +133,7 @@ def test_write_job_datasets_by_dsn_from_the_first_reader(
     shop: Path, tmp_path: Path
 ) -> None:
     out = tmp_path / "data"
-    written, _ = write_job_datasets(shop, [shop / "jcl"], out, main, rows=3)
+    written, _ = write_job_datasets(shop, [shop / "jcl"], out, ENGINE, rows=3)
     by_name = {w.name: w for w in written}
     # IMS.PSBLIB is the region's library, not an input of the program.
     assert set(by_name) == {"PROD.CUST.MASTER", "PROD.VEND.FEED"}
@@ -144,7 +145,7 @@ def test_write_job_datasets_by_dsn_from_the_first_reader(
 
 
 def test_app_init_writes_outside_inputs_from_scenarios(shop: Path) -> None:
-    app = map_application(shop, command=main, rows=3)
+    app = map_application(shop, engine=ENGINE, rows=3)
     # The IMS step runs its program; the region's library is no input.
     assert [p.name for p in app.programs] == ["CUSTAMT"]
     inputs = {i.dataset: i for i in app.inputs}
@@ -152,7 +153,7 @@ def test_app_init_writes_outside_inputs_from_scenarios(shop: Path) -> None:
     assert inputs["PROD.CUST.MASTER"].generate == "scenarios"
     assert (shop / "app" / "inputs" / "PROD.CUST.MASTER").is_file()
     assert inputs["PROD.VEND.FEED"].generate == "lines"
-    plain = map_application(shop, command=main, rows=3, scenario_inputs=False)
+    plain = map_application(shop, engine=ENGINE, rows=3, scenario_inputs=False)
     assert {i.dataset: i.generate for i in plain.inputs}["PROD.CUST.MASTER"] == "layout"
 
 
@@ -206,7 +207,7 @@ def test_app_init_probes_a_program_an_earlier_step_feeds(shop: Path) -> None:
     from lucille.mock.jobstream.app import load_app_toml, write_app_toml
 
     (shop / "jcl" / "NIGHTLY.jcl").write_text(_STAGED_JOB)
-    app = map_application(shop, command=main, rows=3)
+    app = map_application(shop, engine=ENGINE, rows=3)
     program = {p.name: p for p in app.programs}["CUSTAMT"]
     # CUSTIN is fed by STEP010, not from outside: it gets probe records
     # that take both arms of CUSTAMT's own test on IN-AMT.
@@ -220,10 +221,10 @@ def test_app_init_probes_a_program_an_earlier_step_feeds(shop: Path) -> None:
     assert {p.name: p.probes for p in loaded.programs}["CUSTAMT"] == {
         "CUSTIN": probe.resolve()
     }
-    plain = map_application(shop, command=main, rows=3, probes=False)
+    plain = map_application(shop, engine=ENGINE, rows=3, probes=False)
     assert all(not p.probes for p in plain.programs)
 
 
 def test_app_init_does_not_probe_a_dd_read_from_outside(shop: Path) -> None:
-    app = map_application(shop, command=main, rows=3)
+    app = map_application(shop, engine=ENGINE, rows=3)
     assert all(not p.probes for p in app.programs)

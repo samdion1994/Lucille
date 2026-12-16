@@ -30,12 +30,24 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from lucille.core.lines import split_source_lines
+from lucille.mock._lines import strip_inline_comment
 from lucille.mock.analysis.cics_handle import label_in_state
 from lucille.mock.runtime.broker import REQ_PREFIX, RES_PREFIX, encode_value
 from lucille.mock.runtime.cics_resp_codes import DFHRESP_VALUES
+from lucille.mock.splicer._wire_common import (
+    CASE_FIELD,
+    GET_CHUNK,
+    MAX_OPERAND,
+    PUT_CHUNK,
+    cobol_paragraph,
+    wire_exchange_lines,
+    wire_exec_lines,
+    wire_get_lines,
+    wire_put_bytes_lines,
+    wire_put_number_lines,
+)
 
-#: The request field naming the test case that sent it.
-CASE_FIELD = "__CASE"
 #: The key of the request that starts a task (the session answers with the
 #: EIB values and the COMMAREA the task starts with).
 TASK_KEY = "TASK"
@@ -44,13 +56,6 @@ TASK_KEY = "TASK"
 #: which under CICS is its caller's storage.
 LINKED_KEY = "LINKED"
 LINK_AREA = "LINKAREA"
-#: Bytes of an operand per GET response (2,000 hex characters).
-GET_CHUNK = 1000
-#: Bytes of an operand per PUT request: the broker reads a line of at most
-#: 64 KiB at once, and this keeps a request well under it.
-PUT_CHUNK = 10000
-#: The largest operand the scratch fields hold, CICS's own COMMAREA limit.
-MAX_OPERAND = 32767
 
 #: Options whose operand is a number, whatever the item's own type.
 NUMERIC_OPTIONS = frozenset(
@@ -137,20 +142,6 @@ class CicsOperand:
         return match.group(0).upper() if match else ""
 
 
-def _without_comment(line: str) -> str:
-    """`line` up to an inline `*>` comment that is outside a literal."""
-    quote = ""
-    for index, char in enumerate(line):
-        if quote:
-            if char == quote:
-                quote = ""
-        elif char in "\"'":
-            quote = char
-        elif line.startswith("*>", index):
-            return line[:index]
-    return line
-
-
 def _balanced(text: str, start: int) -> int:
     """The index after the parenthesis closing the one at `start`, quotes
     respected (the end of the text when it never closes)."""
@@ -185,7 +176,9 @@ def parse_cics_command(statement_text: str) -> tuple[str, list[CicsOperand]]:
     statement's own source lines. Read from the source and not from the
     parsed statement, whose option values have lost their quotes: a
     literal `'COSGN0A'` and a data name `COSGN0A` are the same there."""
-    text = " ".join(_without_comment(line) for line in statement_text.splitlines())
+    text = " ".join(
+        strip_inline_comment(line) for line in split_source_lines(statement_text)
+    )
     match = _EXEC_RE.search(text)
     body = match.group(1) if match else text
     operands: list[CicsOperand] = []
@@ -292,16 +285,6 @@ def _command_text(
     )
 
 
-def _move_literal(text: str, target: str) -> list[str]:
-    """MOVE a long literal to `target`, a piece per line."""
-    pieces = [text[at : at + 50] for at in range(0, len(text), 50)] or [""]
-    lines = [f"MOVE SPACES TO {target}", "STRING"]
-    lines += [
-        '    "' + piece.replace('"', '""') + '" DELIMITED BY SIZE' for piece in pieces
-    ]
-    return [*lines, f"    INTO {target}", "END-STRING"]
-
-
 #: The option that says how much of a data area a command takes.
 _AREA_LENGTH = {"FROM": ("FLENGTH", "LENGTH"), "COMMAREA": ("LENGTH",)}
 
@@ -317,64 +300,11 @@ def _area_length(operand: CicsOperand, operands: Sequence[CicsOperand]) -> str:
 
 def _put_lines(operand: CicsOperand, number: bool, length: str = "") -> list[str]:
     text = operand.text or ""
-    name = f'MOVE "{operand.option}" TO UT-CICS-NAME'
     if number:
-        return [name, f"MOVE {text} TO UT-CICS-NUMV", "PERFORM UT-CICS-PUTN"]
+        return wire_put_number_lines(operand.option, text)
     # The command's own length, when shorter than the item, is all that
     # travels: a 10-byte FLENGTH of a large buffer is 10 bytes.
-    shorter = (
-        [
-            f"IF {length} >= 0 AND {length} < UT-CICS-LEN",
-            f"    MOVE {length} TO UT-CICS-LEN",
-            "END-IF",
-        ]
-        if length
-        else []
-    )
-    return [
-        name,
-        f"MOVE LENGTH OF {text} TO UT-CICS-LEN",
-        *shorter,
-        f"MOVE FUNCTION HEX-OF({text}) TO UT-CICS-HEX",
-        "PERFORM UT-CICS-PUT",
-    ]
-
-
-def _get_lines(
-    option: str, target: str, number: bool, *, prefix_only: bool = False
-) -> list[str]:
-    name = f'MOVE "{option}" TO UT-CICS-NAME'
-    if number:
-        return [
-            name,
-            "PERFORM UT-CICS-GETN",
-            'IF UT-CICS-FOUND = "Y"',
-            f"    MOVE UT-CICS-NUMV TO {target}",
-            "END-IF",
-        ]
-    # *prefix_only*: what came back fills only its own bytes, not the rest
-    # of the item with spaces
-    if not prefix_only:
-        copy = [f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}"]
-    elif "(" not in target:
-        copy = [f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}(1:UT-CICS-LEN)"]
-    else:
-        # a reference-modified or subscripted item takes no second
-        # reference modification: STRING fills only the bytes it sends and
-        # leaves the rest of the item as it was, whatever its size
-        copy = [
-            "    STRING UT-CICS-BUF(1:UT-CICS-LEN) DELIMITED BY SIZE",
-            f"        INTO {target}",
-            "    END-STRING",
-        ]
-    return [
-        name,
-        f"MOVE LENGTH OF {target} TO UT-CICS-MAX",
-        "PERFORM UT-CICS-GET",
-        'IF UT-CICS-FOUND = "Y" AND UT-CICS-LEN > 0',
-        *copy,
-        "END-IF",
-    ]
+    return wire_put_bytes_lines(operand.option, text, length=length)
 
 
 _ADDRESS_OF_RE = re.compile(r"^ADDRESS\s+OF\s+(.+)$", re.I)
@@ -397,7 +327,7 @@ def _response_lines(
     if resp2:
         lines += [
             "MOVE 0 TO UT-CICS-RESP2",
-            *_get_lines("RESP2", "UT-CICS-RESP2", True),
+            *wire_get_lines("RESP2", "UT-CICS-RESP2", True),
         ]
     if "EIBRESP" in eib_names:
         lines.append("MOVE UT-CICS-RESP TO EIBRESP")
@@ -509,7 +439,7 @@ def real_cics_site_lines(
     if verb == "RETURN":
         lines.append("PERFORM UT-CICS-RETURN-AREA")
     lines.extend(
-        _move_literal(
+        wire_exec_lines(
             _command_text(
                 verb,
                 line,
@@ -517,11 +447,9 @@ def real_cics_site_lines(
                 handled,
                 ignored_codes(handle_state or {}),
                 [key if label else f"-{key}" for key, label in aid_labels.items()],
-            ),
-            "UT-CICS-CMD",
+            )
         )
     )
-    lines.append("PERFORM UT-CICS-EXEC")
     lines += _response_lines(eib_names, responses)
     for operand in data_operands:
         if operand.kind != "data" or not _is_written(verb, operand.option):
@@ -530,7 +458,7 @@ def real_cics_site_lines(
             lines.extend(_set_lines(operand.text or ""))
             continue
         lines.extend(
-            _get_lines(
+            wire_get_lines(
                 operand.option,
                 operand.text or "",
                 _is_number(operand, numeric),
@@ -549,7 +477,7 @@ def _aid_go_lines(labels: Sequence[str]) -> list[str]:
     if not any(labels):
         return []
     lines = ["MOVE 0 TO UT-CICS-AIDGO"]
-    lines += _get_lines("AIDGO", "UT-CICS-AIDGO", number=True)
+    lines += wire_get_lines("AIDGO", "UT-CICS-AIDGO", number=True)
     lines.append("EVALUATE UT-CICS-AIDGO")
     for place, label in enumerate(labels, start=1):
         if label:
@@ -593,25 +521,19 @@ _CASE = f'"|{CASE_FIELD}=" FUNCTION TRIM(UT-CURRENT-CASE)'
 _ANSWERED = f'UT-BROKER-TAG = "{RES_PREFIX.rstrip("|")}"'
 
 
-def _paragraph(name: str, body: Sequence[str]) -> list[str]:
-    lines = [f"       {name}."]
-    lines += [f"           {text}" for text in body[:-1]]
-    return [*lines, f"           {body[-1]}.", ""]
-
-
 def _task_start_body(eib: bool, commarea: str | None) -> list[str]:
     body = [f'MOVE "{TASK_KEY}" TO UT-CICS-CMD', "PERFORM UT-CICS-EXEC"]
-    body.extend(_get_lines(LINKED_KEY, "UT-CICS-LINKED", number=True))
+    body.extend(wire_get_lines(LINKED_KEY, "UT-CICS-LINKED", number=True))
     if eib:
         for name in ("EIBCALEN", "EIBDATE", "EIBTIME", "EIBTASKN"):
-            body.extend(_get_lines(name, name, number=True))
+            body.extend(wire_get_lines(name, name, number=True))
         for name in ("EIBAID", "EIBTRNID", "EIBTRMID"):
-            body.extend(_get_lines(name, name, number=False))
+            body.extend(wire_get_lines(name, name, number=False))
     if commarea:
         # How much COMMAREA the task was given, EIB or not: a LINKed
         # program's RETURN sends back no more (`UT-CICS-RETURN-AREA`).
-        body.extend(_get_lines("EIBCALEN", "UT-CICS-CALEN", number=True))
-        body.extend(_get_lines("COMMAREA", commarea, number=False))
+        body.extend(wire_get_lines("EIBCALEN", "UT-CICS-CALEN", number=True))
+        body.extend(wire_get_lines("COMMAREA", commarea, number=False))
     return body
 
 
@@ -620,17 +542,12 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
     which a case PERFORMs before the program: it asks the session what the
     task starts with and sets the EIB (when the program has one, `eib`)
     and the COMMAREA (`commarea`, the name the program declares it by)."""
-    exchange = [
-        "MOVE SPACES TO UT-BROKER-RES UT-BROKER-TAG UT-BROKER-STATUS",
-        "MOVE SPACES TO UT-CICS-TOTX UT-CICS-PART",
-        "ACCEPT UT-BROKER-RES",
-        'UNSTRING UT-BROKER-RES DELIMITED BY "|" INTO',
-        "    UT-BROKER-TAG UT-BROKER-RSEQ UT-BROKER-STATUS",
-        "    UT-CICS-TOTX UT-CICS-PART",
-        "END-UNSTRING",
-    ]
+    exchange = wire_exchange_lines(
+        ("UT-CICS-TOTX", "UT-CICS-PART"),
+        clear_extra=("UT-CICS-TOTX", "UT-CICS-PART"),
+    )
     lines: list[str] = []
-    lines += _paragraph(
+    lines += cobol_paragraph(
         "UT-CICS-EXEC",
         [
             "ADD 1 TO UT-BROKER-SEQ",
@@ -646,7 +563,7 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
             "END-IF",
         ],
     )
-    lines += _paragraph(
+    lines += cobol_paragraph(
         "UT-CICS-PUT",
         [
             # More than the scratch fields hold: the session is told, and
@@ -663,7 +580,7 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
             "    UNTIL UT-CICS-GOT >= UT-CICS-LEN",
         ],
     )
-    lines += _paragraph(
+    lines += cobol_paragraph(
         "UT-CICS-PUT-PIECE",
         [
             "ADD 1 TO UT-BROKER-SEQ",
@@ -683,7 +600,7 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
             *exchange,
         ],
     )
-    lines += _paragraph(
+    lines += cobol_paragraph(
         "UT-CICS-PUTN",
         [
             "ADD 1 TO UT-BROKER-SEQ",
@@ -694,7 +611,7 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
             *exchange,
         ],
     )
-    lines += _paragraph(
+    lines += cobol_paragraph(
         "UT-CICS-GETN",
         [
             "ADD 1 TO UT-BROKER-SEQ",
@@ -708,7 +625,7 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
             "END-IF",
         ],
     )
-    lines += _paragraph(
+    lines += cobol_paragraph(
         "UT-CICS-GET",
         [
             "MOVE 0 TO UT-CICS-LEN",
@@ -721,7 +638,7 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
             "    UNTIL UT-CICS-LEN >= UT-CICS-TOT",
         ],
     )
-    lines += _paragraph(
+    lines += cobol_paragraph(
         "UT-CICS-GET-PIECE",
         [
             "ADD 1 TO UT-BROKER-SEQ",
@@ -751,8 +668,8 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
             "END-IF",
         ],
     )
-    lines += _paragraph("UT-CICS-TASK-START", _task_start_body(eib, commarea))
-    lines += _paragraph("UT-CICS-RETURN-AREA", _return_area_body(commarea))
+    lines += cobol_paragraph("UT-CICS-TASK-START", _task_start_body(eib, commarea))
+    lines += cobol_paragraph("UT-CICS-RETURN-AREA", _return_area_body(commarea))
     return lines
 
 

@@ -57,6 +57,7 @@ _NOT_EMULATED = frozenset(
         "DPSB",
     }
 )
+_MUTATING_CALLS = frozenset({"ISRT", "REPL", "DLET"})
 
 
 @dataclass
@@ -108,6 +109,9 @@ class ImsTask(WireTask):
         #: The journal's problems before this task: one more means a call
         #: was not run as IMS would, and the run must not commit.
         self._problems_before = len(journal.problems)
+        #: Non-fatal DL/I runtime diagnostics (e.g. AM/AC/AJ/AK) recorded for
+        #: observability without failing a program that handles the status code.
+        self._non_fatal_problems = 0
         self.using = [name.upper() for name in using]
         self.pcbs: list[IoPcb | AltPcb | DliPcb] = [IoPcb()]
         self._build_pcbs()
@@ -168,8 +172,13 @@ class ImsTask(WireTask):
 
     def ended(self) -> None:
         """Before each call and at the end: once a call was not run as IMS
-        would (a journal problem), nothing the run does is committed."""
-        if len(self.journal.problems) > self._problems_before:
+        would (an emulation gap), nothing the run does is committed."""
+        fatal = (
+            len(self.journal.problems)
+            - self._problems_before
+            - self._non_fatal_problems
+        )
+        if fatal > 0:
             self.run.failed = True
 
     def _start(self) -> None:
@@ -198,9 +207,7 @@ class ImsTask(WireTask):
         interface = command.text.get("IFACE", "").upper()
         args = self._arguments(command)
         if interface in ABEND_INTERFACES:
-            code = args[0].number if args and args[0].number is not None else 0
-            if code == 0 and args and args[0].data:
-                code = int.from_bytes(args[0].data[:4], "big", signed=True)
+            code = _decode_abend_code(args)
             self.run.abend(f"U{abs(code):04d}", f"CALL '{interface}'")
             return ENDED
         if args and args[0].number is not None:
@@ -467,12 +474,43 @@ class ImsTask(WireTask):
             self._status(pcb, pcb_arg, "AD")
             return
         ssas = [arg.data for arg in args[3:]]
+        if function in _MUTATING_CALLS:
+            self.run.snapshot_before_write(pcb.database.name)
         result = pcb.call(function, area.data if area else b"", ssas)
-        if result.problem and "not emulated" in result.problem:
+        if result.problem:
+            before = len(self.journal.problems)
             self.journal.problem(f"{self.program}: {result.problem}")
+            if not result.emulation_gap and len(self.journal.problems) > before:
+                self._non_fatal_problems += 1
         if result.io_area is not None and area is not None:
             self._area(area, result.io_area)
         self._out[pcb_arg.name] = (pcb.mask(len(pcb_arg.data)), False)
+
+
+def _decode_abend_code(args: Sequence[_Argument]) -> int:
+    """Decode an ABEND code from CEE3ABD / ILBOABN0: numeric wire value,
+    ASCII DISPLAY digits (e.g. ``b'0100'``), or binary COMP integer."""
+    if not args:
+        return 0
+    first = args[0]
+    if first.number is not None:
+        return first.number
+    raw = first.data
+    if not raw:
+        return 0
+    # Strip spaces only (never NUL bytes: b"\x00\x00\x000" is binary 48).
+    stripped = raw.strip(b" ")
+    if stripped and all(byte in b"0123456789+-" for byte in stripped):
+        try:
+            return int(stripped.decode("ascii"))
+        except ValueError:
+            pass
+    big = int.from_bytes(raw[:4], "big", signed=True)
+    if abs(big) > 4095 and len(raw) in (2, 4):
+        little = int.from_bytes(raw[:4], "little", signed=True)
+        if abs(little) <= 4095:
+            return little
+    return big
 
 
 def _segment(data: bytes) -> bytes:

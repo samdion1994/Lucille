@@ -67,7 +67,17 @@ class TestServer:
         by_name = {t.name: t for t in listed}
         assert by_name["init_tests"].inputSchema["required"] == ["program"]
         assert by_name["generate_datasets"].inputSchema["required"] == ["targets"]
-        assert all(t.annotations.readOnlyHint is False for t in listed)
+        read_only = {t.name for t in listed if t.annotations.readOnlyHint}
+        assert read_only == {
+            "lint_tests",
+            "test_dependencies",
+            "list_suites",
+            "explain_code",
+            "check_setup",
+        }
+        assert by_name["run_tests"].inputSchema["properties"]["signs"]["anyOf"][0][
+            "enum"
+        ] == ["native", "mainframe"]
         assert by_name["run_tests"].annotations.idempotentHint is True
         ok, refused = results
         assert ok.structuredContent["exit_code"] == 0
@@ -91,7 +101,7 @@ class TestServer:
         # install); in lucille it always ships, and `--cobol-tools none` is the
         # one way to leave it out.
         server, listed, _ = _session(custprog, [], "none")
-        assert len(listed) == 7
+        assert len(listed) == 18
         assert "value_reach" not in (server.instructions or "")
 
 

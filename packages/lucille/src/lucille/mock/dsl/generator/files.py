@@ -6,13 +6,29 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
-from lucille.cobol.ast import ClauseAttr
+from lucille.cobol.ast import ClauseAttr, ExitStatement
+from lucille.core.lines import split_source_lines
 from lucille.mock.analysis.clause_bodies import (
+    _FORBIDDEN_TYPES,
     OUTCOME_FIELD,
+    _body_problem,
     lift_clause_bodies,
     scan_words,
 )
-from lucille.mock.analysis.loops import loop_guard_words, walk_statements
+from lucille.mock.analysis.clause_bodies import (
+    _HEADERS as _CLAUSE_HEADERS,
+)
+from lucille.mock.analysis.clause_bodies import (
+    _LIFTABLE as _LIFTABLE_SPECS,
+)
+from lucille.mock.analysis.clause_bodies import (
+    _walk as _walk_clause_statements,
+)
+from lucille.mock.analysis.loops import (
+    loop_exit_literal,
+    loop_guard_words,
+    walk_statements,
+)
 from lucille.mock.analysis.mock_surface import (
     BoundarySite,
     _all_paragraphs,
@@ -172,58 +188,86 @@ def _status_read_eof(
     return replace(fixture, terminal={status_field: "10"}), looped
 
 
-_scan_words = scan_words
+#: Single source of truth for AT END headers and terminators, derived from
+#: ``lucille.mock.analysis.clause_bodies``.
+_AT_END_HEADERS: tuple[tuple[str, ...], ...] = _CLAUSE_HEADERS[ClauseAttr.AT_END]
 
-
-#: Word sequences that end a READ's AT END imperative. `NOT AT END` must be
-#: checked before `AT END` anywhere this list is used against a scan, since
-#: it shares its tail.
 _AT_END_TERMINATORS: tuple[tuple[str, ...], ...] = (
-    ("NOT", "AT", "END"),
-    ("END-READ",),
-    ("INVALID", "KEY"),
-    ("NOT", "INVALID", "KEY"),
+    *_CLAUSE_HEADERS[ClauseAttr.NOT_AT_END],
+    *_CLAUSE_HEADERS[ClauseAttr.INVALID_KEY],
+    *_CLAUSE_HEADERS[ClauseAttr.NOT_INVALID_KEY],
+    *(
+        (terminator,)
+        for _, attrs, terminator in _LIFTABLE_SPECS
+        if ClauseAttr.AT_END in attrs
+    ),
     (".",),
 )
 
 
+def _match_phrase(
+    words: list[tuple[int, int, str]],
+    index: int,
+    phrases: tuple[tuple[str, ...], ...],
+) -> int | None:
+    """Length of the first phrase in *phrases* matching at *index*, or None."""
+    for phrase in phrases:
+        end = index + len(phrase)
+        if end <= len(words) and tuple(w[2] for w in words[index:end]) == phrase:
+            return len(phrase)
+    return None
+
+
+def _find_at_end_start(
+    words: list[tuple[int, int, str]],
+) -> tuple[int, int] | None:
+    """Return ``(char_offset, next_word_index)`` right after an AT END header."""
+    for index in range(len(words)):
+        matched = _match_phrase(words, index, _AT_END_HEADERS)
+        if matched is None:
+            continue
+        prev = words[index - 1][2] if index > 0 else None
+        # Guard against matching `NOT AT END`, `NOT END`, or the `END` of `AT END`.
+        if prev == "NOT" or (matched == 1 and prev == "AT"):
+            continue
+        return words[index + matched - 1][1], index + matched
+    return None
+
+
+def _extract_at_end_imperative_with_period(
+    statement_text: str,
+) -> tuple[str | None, bool]:
+    """Return ``(imperative_text, at_period)`` for a READ/RETURN's `AT END`
+    clause, where *at_period* is True when the clause ended at a sentence
+    period ``.``."""
+    words = list(scan_words(statement_text))
+    found = _find_at_end_start(words)
+    if found is None:
+        return None, False
+    start, start_word = found
+    end = len(statement_text)
+    at_period = False
+    for index in range(start_word, len(words)):
+        if _match_phrase(words, index, _AT_END_TERMINATORS) is not None:
+            end = words[index][0]
+            at_period = words[index][2] == "."
+            break
+    lifted = statement_text[start:end].strip()
+    if not lifted:
+        return None, False
+    return lifted, at_period
+
+
 def _extract_at_end_imperative(statement_text: str) -> str | None:
-    """The text of a READ's `AT END` imperative, exactly as the program
+    """The text of a READ/RETURN's `AT END` imperative, exactly as the program
     wrote it -- original line breaks and all -- or None when it cannot be
     located unambiguously.
 
-    Purely positional: the words are located outside quoted literals, and
-    the answer is a slice of the input, never a reconstruction. That is the
-    whole point -- an AST-driven re-render can only cover the statement
-    shapes it knows about, while the program's own text is by definition
-    the statement the splicer is about to delete.
+    Delegates word scanning and clause keyword tables to
+    ``lucille.mock.analysis.clause_bodies`` so the generator and splicer share
+    one definition of COBOL clause boundaries.
     """
-    words = list(_scan_words(statement_text))
-    start = None
-    for index in range(len(words) - 1):
-        if words[index][2] == "AT" and words[index + 1][2] == "END":
-            if index > 0 and words[index - 1][2] == "NOT":
-                continue
-            start = words[index + 1][1]
-            start_word = index + 2
-            break
-    if start is None:
-        return None
-
-    end = len(statement_text)
-    for index in range(start_word, len(words)):
-        for terminator in _AT_END_TERMINATORS:
-            if (
-                tuple(w[2] for w in words[index : index + len(terminator)])
-                == terminator
-            ):
-                end = words[index][0]
-                break
-        else:
-            continue
-        break
-    lifted = statement_text[start:end].strip()
-    return lifted or None
+    return _extract_at_end_imperative_with_period(statement_text)[0]
 
 
 def _body_lines_parse(body: list[str]) -> bool:
@@ -241,37 +285,71 @@ def _body_lines_parse(body: list[str]) -> bool:
     return True
 
 
+def _lifted_at_end_from_ast(
+    site: BoundarySite, source: ProgramContext
+) -> list[str] | None:
+    """Return AT END body lines lifted by ``analysis.clause_bodies``, or None."""
+    lifted_clauses = lift_clause_bodies(site.statement, source.lines)
+    if not lifted_clauses:
+        return None
+    for clause in lifted_clauses:
+        if clause.attr == ClauseAttr.AT_END:
+            return list(clause.lines)
+    return None
+
+
+def _at_end_ast_forbidden(statement: object) -> bool:
+    """Whether ``analysis.clause_bodies`` forbids lifting *statement*'s AT END body."""
+    at_end = getattr(statement, ClauseAttr.AT_END, None)
+    if not at_end:
+        return False
+    for nested in _walk_clause_statements(list(at_end)):
+        if isinstance(nested, _FORBIDDEN_TYPES):
+            return True
+        if isinstance(nested, ExitStatement) and nested.exit_type == "PROGRAM":
+            return True
+    return False
+
+
+def _lifted_at_end_from_text(site: BoundarySite, source: ProgramContext) -> list[str]:
+    """Fallback AT END extraction from source text when AST lifting is unavailable."""
+    if _at_end_ast_forbidden(site.statement):
+        return []
+    statement_text = source.statement_text(site.line)
+    if statement_text is None:
+        return []
+    lifted, at_period = _extract_at_end_imperative_with_period(statement_text)
+    if lifted is None:
+        return []
+    words = [word for _, _, word in scan_words(lifted)]
+    problem, closers = _body_problem(words, at_period=at_period)
+    if problem is not None:
+        return []
+    return [
+        line.strip() for line in split_source_lines(lifted) if line.strip()
+    ] + closers
+
+
 def _lifted_at_end_lines(
     site: BoundarySite, source: ProgramContext | None
 ) -> list[str]:
     """The program's own `AT END` imperative, re-indented for a `.cut` MOCK
     body, or `[]` when it could not be lifted safely.
 
-    The splicer replaces the WHOLE `READ` statement, which deletes its `AT
-    END` clause with it -- so a generated mock that moves only the FILE
-    STATUS field never runs the program's own end-of-data handling, and a
-    `PERFORM ... UNTIL <eof-flag>` loop keyed on it spins until the executor
-    timeout. That is a 30-second hang with no diagnosis, which is a far
-    worse outcome than any of the shapes this refuses on.
-
-    Refused (returning `[]`, leaving the caller's TODO comment) when the
-    lifted text carries a sentence-terminating period of its own: a period
-    inside the spliced `EVALUATE` branch would close the enclosing sentence
-    early and silently restructure the generated program's control flow.
-    Likewise when a line of it would not parse as a MOCK body line
-    (`_body_lines_parse`).
+    Delegates to ``analysis.clause_bodies.lift_clause_bodies`` first, falling
+    back to source-text extraction validated by ``analysis.clause_bodies._body_problem``
+    when the AST cannot be lifted directly (for example when a sibling clause
+    prevents full-statement lifting). Refused (returning `[]`) when the AST
+    body holds a statement forbidden by ``analysis.clause_bodies`` (`EXEC`,
+    `NEXT SENTENCE`, `CANCEL`, `ALTER`, `GOBACK`, `STOP`, `EXIT PROGRAM`), or
+    when the body has a sentence-terminating period mid-body, unbalanced scope,
+    or control flow that cannot parse inside a MOCK body (`_body_lines_parse`).
     """
     if source is None:
         return []
-    statement_text = source.statement_text(site.line)
-    if statement_text is None:
-        return []
-    lifted = _extract_at_end_imperative(statement_text)
-    if lifted is None:
-        return []
-    if any(word == "." for _, _, word in _scan_words(lifted)):
-        return []
-    body = [line.strip() for line in lifted.splitlines() if line.strip()]
+    body = _lifted_at_end_from_ast(site, source)
+    if body is None:
+        body = _lifted_at_end_from_text(site, source)
     if not body or not _body_lines_parse(body):
         return []
     return [
@@ -341,15 +419,16 @@ def _end_of_file_placeholder(
             terminal={status: "10"} if status else None,
         )
         replicated, at_end, lifted = _at_end_handling(fixture, site, context)
-        return _read_exhaustion_lines(fixture, replicated, at_end, lifted)
+        return _read_exhaustion_lines(
+            fixture, replicated, at_end, lifted, site=site, source=context
+        )
     lines = [f'MOVE "10" TO {status or OUTCOME_FIELD}']
     replicated = _replicated_at_end_statements(site.statement)
     lines.extend(replicated)
     if site.nested and not replicated:
         lines.append(
             "*> TODO: this program's AT END clause could not be "
-            "auto-replicated -- add its loop-guard statement by hand, "
-            "or this mock will never end the program's read loop"
+            "auto-replicated -- review the fallback EOF status above"
         )
     return lines
 
@@ -377,48 +456,48 @@ def _status_only_body(fixture: BoundaryFixture) -> list[str]:
     return []
 
 
+def _inferred_loop_exit_lines(
+    site: BoundarySite | None, source: ProgramContext | None
+) -> list[str]:
+    """Fallback loop-guard assignment when a READ's AT END clause could not
+    be auto-replicated or lifted."""
+    if site is None or source is None:
+        return []
+    for word in sorted(loop_guard_words(site, source.guards)):
+        literal = loop_exit_literal(site, source.guards, word)
+        if literal is not None:
+            return [f"MOVE {literal} TO {word}"]
+    return []
+
+
 def _read_exhaustion_lines(
     fixture: BoundaryFixture,
     replicated: list[str],
     at_end: list[object],
     lifted: list[str] | None = None,
+    site: BoundarySite | None = None,
+    source: ProgramContext | None = None,
 ) -> list[str]:
     """The lines that fire once a READ mock's rows are exhausted:
     `fixture.terminal`'s status code MOVE(s) plus whatever of the
     program's own `AT END` clause `_replicated_at_end_statements` could safely
-    replicate (or a TODO comment when it couldn't, see `_read_body`'s own
-    docstring on that gating). Factored out of `_read_body` so this exact
-    termination behavior -- not an empty body -- is what fires both for
-    the `WHEN OTHER` branch of a multi-row EVALUATE AND for a
-    `sequence`-less fixture (fix round 1, unify-with-data Task 4: `--rows
-    0` on the self-generating path, or a bundle's own "empty input"
-    scenario family on `--fixtures`) AND for a `--placeholder`-downgraded
-    READ fixture (`_bundle_directive_for`). An empty/no-op body in any of
-    these three places would silently drop the program's own EOF-flag
-    idiom and hang its `PERFORM ... UNTIL <eof-flag>` loop forever --
-    exactly the class of bug commit 3ad3378 fixed for the ordinary
-    multi-row case; this closes the same gap for the zero-row and
-    downgraded cases too. `run --with-data`/`--placeholder`/`--rows 0`
-    correctness is judged against real execution (a real Docker run), not
-    `lint`, which cannot see a splice-time infinite loop."""
+    replicate (or a fallback loop-exit statement + TODO comment when it
+    couldn't)."""
     lines: list[str] = []
     for field_name, code in (fixture.terminal or {}).items():
         lines.append(f'MOVE "{code}" TO {field_name}')
     lines.extend(replicated)
     if at_end and not replicated:
-        # The AST-driven replication above covers the two idioms it can
-        # prove safe. Everything else used to become a TODO comment -- and
-        # a TODO left in place is not a visible gap, it is a 30-second hang
-        # at the executor timeout with no diagnosis, since the program's own
-        # loop guard never gets set. Lifting the clause's own source text is
-        # both more general and more faithful than any re-render: it is
-        # exactly the text the splicer is deleting.
         lines.extend(lifted or [])
         if not lifted:
+            fallback = _inferred_loop_exit_lines(site, source)
+            if fallback:
+                lines.extend(fallback)
+            elif not lines:
+                lines.append(f'MOVE "10" TO {OUTCOME_FIELD}')
             lines.append(
                 "*> TODO: this program's AT END clause could not be "
-                "auto-replicated -- add its loop-guard statement by hand, "
-                "or this mock will never end the program's read loop"
+                "auto-replicated -- review the fallback loop-exit statement above"
             )
     return lines
 
@@ -654,7 +733,9 @@ def _read_body(
             needs_exhaustion_branch = True
 
     if not sequence:
-        return _read_exhaustion_lines(fixture, replicated, at_end, lifted)
+        return _read_exhaustion_lines(
+            fixture, replicated, at_end, lifted, site=site, source=source
+        )
 
     if len(sequence) == 1 and not needs_exhaustion_branch:
         # A successful status other than 00 (02: another record has this
@@ -680,7 +761,9 @@ def _read_body(
         body.append("    WHEN OTHER")
         body.extend(
             f"        {line}"
-            for line in _read_exhaustion_lines(fixture, replicated, at_end, lifted)
+            for line in _read_exhaustion_lines(
+                fixture, replicated, at_end, lifted, site=site, source=source
+            )
         )
     body.append("END-EVALUATE")
     return body

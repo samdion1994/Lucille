@@ -213,7 +213,7 @@ src/lucille/cobol/preprocess/path_resolver.py::find_copybook_file 14
 src/lucille/defs/ddl.py::_lex 19
 src/lucille/mock/analysis/assertion_labels.py::scan_label_placement 19
 src/lucille/mock/analysis/clause_bodies.py::_lift 27
-src/lucille/mock/analysis/dialect_risk.py::find_dialect_risks 32
+src/lucille/mock/analysis/dialect_risk.py::find_dialect_risks 27
 src/lucille/mock/analysis/exact_counts.py::_before_first_conditional_stop 24
 src/lucille/mock/analysis/flow_probes.py::find_flow_probe_plans 15
 src/lucille/mock/analysis/linkage.py::omitted_argument_warnings 16
@@ -235,8 +235,6 @@ src/lucille/mock/cli/commands/collect.py::_cmd_collect 18
 src/lucille/mock/cli/commands/debug.py::_cmd_debug 14
 src/lucille/mock/cli/commands/export.py::_cmd_export 13
 src/lucille/mock/cli/commands/fixtures.py::_cmd_fixtures 16
-src/lucille/mock/cli/commands/generate.py::_sibling_subprograms 15
-src/lucille/mock/cli/commands/init.py::_cmd_init 16
 src/lucille/mock/cli/commands/lint.py::_cmd_lint 14
 src/lucille/mock/cli/commands/mutate.py::_cmd_mutate 17
 src/lucille/mock/cli/commands/run.py::_run_directory 14
@@ -280,13 +278,12 @@ src/lucille/mock/report/formatters.py::format_console 17
 src/lucille/mock/report/html_report.py::_call_graph_svg 23
 src/lucille/mock/report/journal.py::parse_batch 15
 src/lucille/mock/report/record_rewrite.py::build_recording_report 14
-src/lucille/mock/report/results.py::parse_stdout 34
 src/lucille/mock/report/sweep.py::classify_output 13
 src/lucille/mock/report/test_report.py::_findings 33
 src/lucille/mock/runner/jobs.py::serve 14
 src/lucille/mock/splicer/captures.py::plan_captures 19
 src/lucille/mock/splicer/driver.py::_build_testcase_paragraph 29
-src/lucille/mock/splicer/driver.py::build_driver 28
+src/lucille/mock/splicer/driver.py::build_driver 25
 src/lucille/mock/splicer/injector.py::_call_using_literals 20
 src/lucille/mock/splicer/insertion.py::insert_driver_with_origins 17
 src/lucille/pl1/lexer.py::Lexer._next_token 13

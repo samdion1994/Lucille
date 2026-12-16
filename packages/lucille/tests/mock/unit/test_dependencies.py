@@ -11,10 +11,10 @@ import pytest
 
 from lucille.mock.analysis.dependencies import _file_real_reason, ddname_of_assign
 from lucille.mock.cli import _common
-from lucille.mock.cli.commands import generate as generate_module
 from lucille.mock.cli.main import main
 from lucille.mock.cli.parser import build_parser
 from lucille.mock.dsl.generator import dli_interfaces
+from lucille.mock.engine import generate_suite as generate_suite_module
 from lucille.mock.project.discovery import sibling_source
 from lucille.mock.runner.jobs import JobPackError, _generate_args
 
@@ -392,7 +392,7 @@ def test_what_the_list_calls_real_able_is_what_generate_accepts(
         return
     args = build_parser().parse_args(["generate", str(program), *flags])
     _common._apply_config_to_args(args, program)
-    parsed = generate_module._parsed_program(args, program)
+    parsed = generate_suite_module._parsed_program(args, program)
     capsys.readouterr()
     if parsed is None:  # generate refuses the program whatever is real
         return
@@ -400,7 +400,9 @@ def test_what_the_list_calls_real_able_is_what_generate_accepts(
     partners = {d["name"]: d["partners"] for d in files}
     for entry in files:
         args.real_file = _closed(entry["name"], partners)
-        accepted, plans = generate_module._checked_real_files(args, result.ast, surface)
+        accepted, plans = generate_suite_module._checked_real_files(
+            args, result.ast, surface
+        )
         refusal = capsys.readouterr().out
         assert accepted == ("reason" not in entry["real"]), (entry, refusal)
         if accepted:
@@ -478,7 +480,7 @@ def test_real_file_is_checked_before_the_fixture_bundle(
     def no_bundle(*_args: object) -> None:
         raise AssertionError("the fixture bundle was generated")
 
-    monkeypatch.setattr(generate_module, "_generated_bundle", no_bundle)
+    monkeypatch.setattr(generate_suite_module, "_generated_bundle", no_bundle)
     assert _generate(tmp_path, "--real-file", "NOPE") == 2
     assert "has no file NOPE" in capsys.readouterr().out
 

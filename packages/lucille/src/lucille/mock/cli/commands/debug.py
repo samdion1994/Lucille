@@ -40,6 +40,7 @@ def _cmd_debug(args: argparse.Namespace) -> int:
     )
     from lucille.mock.engine.checks import (
         run_static_checks,
+        unsupported_real_features,
     )
     from lucille.mock.report.coverage import build_original_line_map
     from lucille.mock.runtime.sandbox import sandbox_dir_maybe_kept
@@ -76,10 +77,9 @@ def _cmd_debug(args: argparse.Namespace) -> int:
     checked = run_static_checks(
         source_path, cut_path, args.copybook_path, case_names=args.case
     )
-    if checked.real_programs:
-        from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
-
-        print(f"lu mock debug: {REAL_CALL_UNSUPPORTED}")
+    unsupported = unsupported_real_features(checked, "debug")
+    if unsupported is not None:
+        print(f"lu mock debug: {unsupported}")
         return FINDINGS
     for note in checked.notes:
         print(f"lu mock debug: {note}")

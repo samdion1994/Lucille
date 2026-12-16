@@ -17,7 +17,10 @@ CALL` program linked in, each under its own PROGRAM-ID):
 * paragraphs: every paragraph of the AST, entered or not;
 * branches: an `IF` has a true and a false outcome, an `EVALUATE` one
   outcome per WHEN group, `WHEN OTHER`, or "no WHEN matched" when it has no
-  OTHER. An outcome is covered when the first statement traced after the IF
+  OTHER. A statement with a conditional phrase (`AT END`, `INVALID KEY`,
+  `ON SIZE ERROR`, each with its `NOT` form) has the phrase taken and not
+  taken; an inline `PERFORM UNTIL` (test before) the body run or skipped;
+  a `SEARCH` one outcome per WHEN and its AT END. An outcome is covered when the first statement traced after the IF
   (after the EVALUATE's own WHEN tests) is the first statement of that
   branch. A branch with no statement of its own is decided by elimination
   when only one such outcome is possible, and otherwise the occurrence is
@@ -66,8 +69,10 @@ class Outcome:
 
 @dataclass
 class BranchPoint:
-    kind: str  # "IF" | "EVALUATE"
-    line: int  # normalized line of the IF / EVALUATE
+    #: The traced verb: "IF", "EVALUATE", "SEARCH", "PERFORM", or the verb
+    #: of a statement with a conditional phrase ("READ", "COMPUTE", ...).
+    kind: str
+    line: int  # normalized line of the statement
     outcomes: list[Outcome]
     #: Why the outcomes cannot be told apart from the trace (None: they can).
     not_measurable: str | None = None
@@ -147,10 +152,9 @@ def program_points(ast: object, lines: list[str]) -> ProgramPoints:
         line = _line(node)
         assert line is not None
         points.statement_lines.add(line)
-        if name == "IfStatement":
-            points.branches.append(_if_point(node, line))
-        elif name == "EvaluateStatement":
-            points.branches.append(_evaluate_point(node, line, lines))
+        point = _branch_point(node, name, line, lines)
+        if point is not None:
+            points.branches.append(point)
     # Two branch statements of one kind on one line: the trace names a line,
     # not a statement, so their executions cannot be told apart.
     per_line = Counter((b.kind, b.line) for b in points.branches)
@@ -163,6 +167,101 @@ def program_points(ast: object, lines: list[str]) -> ProgramPoints:
     points.paragraphs.sort(key=lambda p: p.line)
     points.branches.sort(key=lambda b: b.line)
     return points
+
+
+#: Conditional phrases: (attribute of the phrase, of its NOT form, label).
+_PHRASES = (
+    (ClauseAttr.AT_END, ClauseAttr.NOT_AT_END, "AT END"),
+    (ClauseAttr.INVALID_KEY, ClauseAttr.NOT_INVALID_KEY, "INVALID KEY"),
+    (ClauseAttr.ON_SIZE_ERROR, ClauseAttr.NOT_ON_SIZE_ERROR, "ON SIZE ERROR"),
+)
+
+
+def _branch_point(
+    node: object, name: str, line: int, lines: list[str]
+) -> BranchPoint | None:
+    """The branch point statement `node` makes, if any."""
+    if name == "IfStatement":
+        return _if_point(node, line)
+    if name == "EvaluateStatement":
+        return _evaluate_point(node, line, lines)
+    if name == "SearchStatement":
+        return _search_point(node, line, lines)
+    if name == "PerformStatement":
+        return _perform_point(node, line)
+    return _phrase_point(node, line)
+
+
+def _verb(node: object) -> str:
+    return str(getattr(node, "statement_type", "") or "").upper()
+
+
+def _phrase_point(node: object, line: int) -> BranchPoint | None:
+    """AT END / INVALID KEY / ON SIZE ERROR: the phrase taken or not."""
+    for taken, not_taken, label in _PHRASES:
+        taken_body = getattr(node, taken, None)
+        not_body = getattr(node, not_taken, None)
+        if not taken_body and not not_body:
+            continue
+        point = BranchPoint(
+            kind=_verb(node),
+            line=line,
+            outcomes=[
+                Outcome(label, _first_line(taken_body)),
+                Outcome(f"NOT {label}", _first_line(not_body)),
+            ],
+        )
+        if (
+            point.outcomes[0].first_line is None
+            and point.outcomes[1].first_line is None
+        ):
+            point.not_measurable = "neither phrase has a statement of its own"
+        elif (
+            point.outcomes[0].first_line is not None
+            and point.outcomes[0].first_line == point.outcomes[1].first_line
+        ):
+            point.not_measurable = f"{label} and NOT {label} start on the same line"
+        return point
+    return None
+
+
+def _perform_point(node: object, line: int) -> BranchPoint | None:
+    """An inline PERFORM UNTIL tested before: its body run, or skipped
+    because the condition held at once. An out-of-line PERFORM enters a
+    paragraph, which the paragraph counts already show."""
+    body = getattr(node, ClauseAttr.INLINE, None)
+    if (
+        getattr(node, "until_condition", None) is None
+        or not body
+        or str(getattr(node, "test_timing", "") or "").upper() == "AFTER"
+    ):
+        return None
+    body_line = _first_line(body)
+    point = BranchPoint(
+        kind="PERFORM",
+        line=line,
+        outcomes=[Outcome("body run", body_line), Outcome("skipped", None)],
+    )
+    if body_line is None:
+        point.not_measurable = "inline PERFORM body has no statement line"
+    return point
+
+
+def _search_point(node: object, line: int, lines: list[str]) -> BranchPoint:
+    outcomes: list[Outcome] = []
+    for when in getattr(node, ClauseAttr.WHEN_CLAUSES, None) or ():
+        body = when.get("statements") if isinstance(when, dict) else None
+        condition = when.get("condition") if isinstance(when, dict) else None
+        label = f"WHEN {' '.join(str(condition).split())}"[:60] if condition else "WHEN"
+        outcomes.append(Outcome(label, _first_line(body)))
+    outcomes.append(
+        Outcome("AT END", _first_line(getattr(node, ClauseAttr.AT_END, None)))
+    )
+    point = BranchPoint(kind="SEARCH", line=line, outcomes=outcomes)
+    firsts = [o.first_line for o in outcomes if o.first_line is not None]
+    if len(firsts) != len(set(firsts)):
+        point.not_measurable = "two SEARCH outcomes start on the same line"
+    return point
 
 
 def _if_point(node: object, line: int) -> BranchPoint:
@@ -272,7 +371,7 @@ class _Fold:
             return
         statement = (entry.statement or "").upper()
         if self.pending is not None and not (
-            self.pending[1] == "EVALUATE" and statement == "WHEN"
+            self.pending[1] in ("EVALUATE", "SEARCH") and statement == "WHEN"
         ):
             branch = self.pending[0]
             self.pending = None
@@ -289,8 +388,6 @@ class _Fold:
                 paragraph.hits += 1
             return
         self.points.executed_lines.add(normalized)
-        if statement not in ("IF", "EVALUATE"):
-            return
         point = self.branch_at.get((statement, normalized))
         if point is not None and not point.not_measurable:
             self.pending = (point, statement)

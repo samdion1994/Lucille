@@ -364,6 +364,9 @@ def build_json_report(
         }
         if result.crashed:
             entry["crashDetail"] = crash_detail
+        if result.return_code is not None:
+            # Additive: only a build that asked for return codes prints them.
+            entry["returnCode"] = result.return_code
         cases.append(entry)
 
     not_run = 0

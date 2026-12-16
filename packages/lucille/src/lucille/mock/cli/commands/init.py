@@ -15,8 +15,16 @@ from lucille.mock.cli._common import (
     _distinct_case_count,
     _warn_asserting_nothing,
 )
-from lucille.mock.cli.commands.generate import _cmd_generate
-from lucille.mock.cli.commands.run import _cmd_run
+from lucille.mock.engine.generate_suite import GenerateSuiteRequest, generate_suite
+from lucille.mock.engine.run_suite import RunSuiteRequest, run_suite
+
+
+def _generate(request: GenerateSuiteRequest) -> int:
+    return generate_suite(request).exit_code
+
+
+def _run(request: RunSuiteRequest) -> int:
+    return run_suite(request).exit_code
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
@@ -27,21 +35,11 @@ def _cmd_init(args: argparse.Namespace) -> int:
     clear next step) when Docker isn't set up yet. See
     design/mock/2026-09-15-init-command-design.md.
 
-    Reentrant rather than a deep refactor of `_cmd_generate`/`_cmd_run`'s
-    internals: builds real argv lists and parses them with the CLI's
-    own `build_parser()` (lucille.mock.cli.parser), so every flag `generate --with-data`/
-    `run --record-expectations` would need gets argparse's own correct
-    default -- never a hand-built Namespace that could silently miss an
-    attribute those large functions read. This is a deliberate departure
-    from the design doc's proposed 'refactor into a plain function
-    returning a result object' approach: lower risk for the same
-    external behavior, since neither _cmd_generate nor _cmd_run's
-    existing code changes at all."""
+    Both steps run in process through the engine services
+    (`engine.generate_suite`, `engine.run_suite`), whose requests carry
+    the subcommands' own defaults (kept in step with the parser by
+    tests/mock/unit/test_engine_requests.py)."""
     from lucille.mock.cli.doctor import gather_full_status
-
-    # The one call back into the parser: it imports this module to add
-    # `init`'s own subparser, so build_parser is imported at call time only.
-    from lucille.mock.cli.parser import build_parser
     from lucille.mock.runtime.status import OK as STATUS_OK
 
     source_path = Path(args.program)
@@ -72,30 +70,22 @@ def _cmd_init(args: argparse.Namespace) -> int:
     copybook_paths = args.copybook_path or []
     extra_copybook_paths = args.extra_copybook_path or []
 
-    generate_argv = [
-        "generate",
-        str(source_path),
-        "--output",
-        str(output_path),
-        "--with-data",
-        "--scenarios",
-        args.scenarios,
-    ]
-    if args.force:
+    generate_request = GenerateSuiteRequest(
+        program=str(source_path),
+        output=str(output_path),
+        with_data=True,
+        scenarios=args.scenarios,
         # Already gated above with init's own message; generate refuses
         # an existing output without it.
-        generate_argv.append("--force")
-    if args.seed is not None:
-        generate_argv += ["--seed", str(args.seed)]
-    for path in copybook_paths:
-        generate_argv += ["--copybook-path", path]
-    for path in extra_copybook_paths:
-        generate_argv += ["--extra-copybook-path", path]
+        force=bool(args.force),
+        seed=args.seed,
+        copybook_path=list(copybook_paths),
+        extra_copybook_path=list(extra_copybook_paths) or None,
+        _config=config,
+    )
 
     print(f"lu mock init: scaffolding {output_path} from {source_path} (--with-data)")
-    generate_args = build_parser().parse_args(generate_argv)
-    generate_args._config = config
-    exit_code = _cmd_generate(generate_args)
+    exit_code = _generate(generate_request)
     if exit_code != OK:
         return exit_code
 
@@ -124,17 +114,14 @@ def _cmd_init(args: argparse.Namespace) -> int:
         )
         return OK
 
-    run_argv = [
-        "run",
-        str(source_path),
-        "--cut",
-        str(output_path),
-        "--record-expectations",
-    ]
-    for path in copybook_paths:
-        run_argv += ["--copybook-path", path]
-    for path in extra_copybook_paths:
-        run_argv += ["--extra-copybook-path", path]
+    run_request = RunSuiteRequest(
+        program=str(source_path),
+        cut=str(output_path),
+        record_expectations=True,
+        copybook_path=list(copybook_paths),
+        extra_copybook_path=list(extra_copybook_paths) or None,
+        _config=config,
+    )
 
     if not report.ready:
         print(
@@ -142,9 +129,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
             "building it first (one time; this can take a few minutes)"
         )
     print(f"lu mock init: running {output_path} to record expected values")
-    run_args = build_parser().parse_args(run_argv)
-    run_args._config = config
-    run_exit_code = _cmd_run(run_args)
+    run_exit_code = _run(run_request)
     if run_exit_code == OK:
         # Recording can leave a case with nothing to assert (a program
         # whose result the scaffold could not see, issue #275): such a

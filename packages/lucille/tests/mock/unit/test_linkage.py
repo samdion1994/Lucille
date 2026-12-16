@@ -602,10 +602,10 @@ def test_cases_asserting_nothing_counts_stubs_only_when_asked_issue_275():
 def test_init_fails_when_recording_left_nothing_asserted_issue_275(
     calcsub, capsys, monkeypatch
 ):
-    # A recording run that filled no STUB EXPECT (simulated: _cmd_run does
+    # A recording run that filled no STUB EXPECT (simulated: _run does
     # nothing) leaves a suite that passes whatever the program does.
     monkeypatch.setattr(doctor_mod, "gather_full_status", _docker_up)
-    monkeypatch.setattr(init_mod, "_cmd_run", lambda args: 0)
+    monkeypatch.setattr(init_mod, "_run", lambda args: 0)
     assert main(["init", "CALCSUB.cbl", "-o", "CALCSUB.cut"]) == 1
     out = capsys.readouterr().out
     assert "none of its test cases asserts anything" in out
@@ -625,7 +625,7 @@ def test_init_succeeds_once_recording_filled_the_stubs_issue_275(
         return 0
 
     monkeypatch.setattr(doctor_mod, "gather_full_status", _docker_up)
-    monkeypatch.setattr(init_mod, "_cmd_run", fake_record)
+    monkeypatch.setattr(init_mod, "_run", fake_record)
     assert main(["init", "CALCSUB.cbl", "-o", "CALCSUB.cut"]) == 0
     assert "next, run" in capsys.readouterr().out
 

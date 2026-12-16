@@ -139,7 +139,12 @@ def test_utility_gap_names_what_the_runner_cannot_emulate():
     )
     assert "dataset" in utility_gap("SORT", step(_dd("SYSIN", "CTL.CARDS", "SHR")))
     assert utility_gap("IEBGENER", step(None)) is None
-    assert utility_gap("IEBGENER", step(_dd("SYSIN", instream=[" GENERATE MAXFLDS=1"])))
+    # GENERATE / RECORD FIELD= are emulated (2026-12-15); a label is not.
+    assert (
+        utility_gap("IEBGENER", step(_dd("SYSIN", instream=[" GENERATE MAXFLDS=1"])))
+        is None
+    )
+    assert utility_gap("IEBGENER", step(_dd("SYSIN", instream=[" LABELS DATA=YES"])))
     assert utility_gap("IEFBR14", step(None)) is None
 
 

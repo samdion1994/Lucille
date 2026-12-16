@@ -51,3 +51,53 @@ def read_utf8_source(path: Path, *, keep_newlines: bool = False) -> str:
         return path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as exc:
         raise SourceEncodingError(path, exc) from exc
+
+
+def find_inline_comment(line: str, *, token_start_quotes: bool = False) -> int | None:
+    """Index of the first `*>` inline comment marker in `line` outside a
+    quoted literal, or None.
+
+    Doubled COBOL quotes (`""` / `''`) close and immediately re-open the
+    literal so `*>` inside them is never mistaken for a comment. When
+    `token_start_quotes` is True, a quote only opens a literal at the start
+    of a whitespace-delimited token (so unquoted apostrophes such as
+    `O'Brien` or `IT'S` do not swallow a trailing `*>` comment).
+    """
+    quote: str | None = None
+    at_token_start = True
+    for index, char in enumerate(line):
+        if quote is not None:
+            if char == quote:
+                quote = None
+                at_token_start = True
+            continue
+        if line.startswith("*>", index):
+            return index
+        if char in "'\"":
+            if not token_start_quotes or at_token_start:
+                quote = char
+            at_token_start = False
+        elif token_start_quotes:
+            at_token_start = char in " \t\r\n"
+    return None
+
+
+def strip_inline_comment(
+    line: str, *, token_start_quotes: bool = False, rstrip: bool = False
+) -> str:
+    """`line` up to any `*>` inline comment outside a quoted literal."""
+    at = find_inline_comment(line, token_start_quotes=token_start_quotes)
+    if at is None:
+        return line
+    code = line[:at]
+    return code.rstrip() if rstrip else code
+
+
+def split_inline_comment(line: str) -> tuple[str, str, str]:
+    """`line` split at its first `*>` inline comment outside a quoted
+    literal, like `str.partition`: returns `(code, "*>", comment)` or
+    `(line, "", "")`."""
+    at = find_inline_comment(line)
+    if at is None:
+        return line, "", ""
+    return line[:at], "*>", line[at + 2 :]

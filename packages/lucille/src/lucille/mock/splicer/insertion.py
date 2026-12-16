@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from lucille.cobol.api import is_fixed_comment_line, sequence_area
+from lucille.mock._lines import split_inline_comment, strip_inline_comment
 from lucille.mock.analysis.flow_targets import ORIGINAL_ENTRY_PARAGRAPH
 from lucille.mock.splicer.headers import (
     is_data_division,
@@ -122,7 +123,10 @@ def insert_driver_with_origins(
             entry_check_at = index + 1
     if inserted_proc:
         _insert_end_of_program_trap(
-            result, inserted, program_end=getattr(artifact, "program_end", False)
+            result,
+            inserted,
+            program_end=getattr(artifact, "program_end", False),
+            token=getattr(artifact, "token", None),
         )
     return result, inserted
 
@@ -214,10 +218,7 @@ def _split_comment(line: str) -> tuple[str, str, str]:
     """`line` split at its first `*>` inline comment marker outside a quoted
     literal, like `str.partition`: a quoted name such as `"A*>B"` holds no
     comment."""
-    at = _blank_literals(line).find("*>")
-    if at < 0:
-        return line, "", ""
-    return line[:at], "*>", line[at + 2 :]
+    return split_inline_comment(line)
 
 
 def _code_part(line: str) -> str:
@@ -399,10 +400,6 @@ def comment_out_redundant_periods(lines: list[str]) -> list[str]:
     While a REPLACE rule is in effect every standalone `.` is kept: its
     pseudo-text may take the period that ended the sentence before, so the
     raw text cannot say the `.` is redundant (`REPLACE OFF.` ends that)."""
-    # Imported here: sqlca pulls in lucille.cobol modules the start-up
-    # path must not load (tests/mock/unit/test_suffixes.py).
-    from lucille.mock.splicer.sqlca import _comment_start
-
     result = list(lines)
     in_procedure = False
     in_directive = False
@@ -411,8 +408,7 @@ def comment_out_redundant_periods(lines: list[str]) -> list[str]:
     for index, line in enumerate(lines):
         if is_fixed_comment_line(line) and not sequence_area(line).strip():
             continue
-        comment_at = _comment_start(line)
-        code = (line if comment_at is None else line[:comment_at]).rstrip()
+        code = strip_inline_comment(line).rstrip()
         if not code.strip():
             continue
         if is_procedure_division(lines, index):
@@ -449,7 +445,10 @@ def _ends_sentence(line: str) -> bool:
 
 
 def _insert_end_of_program_trap(
-    result: list[str], inserted: set[int], program_end: bool = False
+    result: list[str],
+    inserted: set[int],
+    program_end: bool = False,
+    token: str | None = None,
 ) -> None:
     """Put `driver.end_of_program_trap_lines()` after the program's last
     line of code: before its `END PROGRAM`, or at the end of the source.
@@ -467,7 +466,7 @@ def _insert_end_of_program_trap(
         if _END_PROGRAM_RE.match(result[index]) or _ID_DIVISION_RE.match(result[index]):
             at = index
             break
-    trap = end_of_program_lines_for(program_end)
+    trap = end_of_program_lines_for(program_end, token=token)
     # A program may end on a sentence with no period (cobc accepts that at
     # the end of the source); the trap's header would then read as more of
     # that statement. Close it -- only then, as a redundant period warns.

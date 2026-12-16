@@ -134,14 +134,14 @@ def test_runner_exits_130_on_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_cut_rewrites_are_atomic() -> None:
-    from lucille.mock.cli.commands import run
+    from lucille.mock.engine import run_suite
     from lucille.mock.jobstream import carve
     from lucille.mock.jobstream import runner as jobstream_runner
 
-    for module in (run, carve, jobstream_runner):
+    for module in (run_suite, carve, jobstream_runner):
         source = inspect.getsource(module)
         assert "atomic_write.write_text(" in source, module.__name__
-    assert "cut_path.write_text(" not in inspect.getsource(run)
+    assert "cut_path.write_text(" not in inspect.getsource(run_suite)
 
 
 def _engine() -> Db2SqliteEngine:

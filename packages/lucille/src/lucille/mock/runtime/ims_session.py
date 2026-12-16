@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.mock.runtime.dli_store import DliDatabase
+from lucille.mock.runtime.executor import fixed_now
 
 #: The terminal's logical terminal name (what an I/O PCB's first field holds).
 LTERM = "LTERM01"
@@ -157,8 +158,16 @@ class ImsRun:
     #: Whether a message it took came from the terminal.
     from_terminal: bool = False
 
-    def __post_init__(self) -> None:
-        self.snapshots = self.session.snapshot()
+    def snapshot_before_write(self, database_name: str) -> None:
+        """Capture a copy-on-write snapshot of `database_name` before its
+        first mutating call in the current unit of work."""
+        if (
+            database_name not in self.snapshots
+            and database_name in self.session.databases
+        ):
+            self.snapshots[database_name] = self.session.databases[
+                database_name
+            ].snapshot()
 
     # -- the queue --------------------------------------------------------------
 
@@ -183,7 +192,7 @@ class ImsRun:
         self.pending_spa = None
         self.building = {}
         self.spa_sent = set()
-        self.snapshots = self.session.snapshot()
+        self.snapshots = {}
 
     def backout(self) -> None:
         self.session.restore(self.snapshots)
@@ -191,6 +200,7 @@ class ImsRun:
         self.pending_spa = None
         self.building = {}
         self.spa_sent = set()
+        self.snapshots = {}
 
     def abend(self, code: str, detail: str = "") -> None:
         if self.abend_code is None:
@@ -214,9 +224,7 @@ class ImsSession:
         self.conversation: tuple[str, bytes] | None = None
         #: Output messages for the terminal not yet shown (PA1 shows next).
         self.terminal_queue: deque[ImsMessage] = deque()
-        self.clock: Callable[[], datetime.datetime] = lambda: datetime.datetime(
-            2026, 1, 15, 10, 30
-        )
+        self.clock: Callable[[], datetime.datetime] = fixed_now
         self._shown_this_turn: list[ImsScreen] = []
         self.problems: list[str] = []
 

@@ -164,7 +164,11 @@ class WireTask:
             try:
                 piece = bytes.fromhex(request.fields.get("X", ""))
             except ValueError:
-                piece = b""
+                self.journal.problem(
+                    f"{self.program}: invalid hexadecimal data sent for the {name} "
+                    f"operand of a command"
+                )
+                return BrokerResponse(seq=request.seq, status="1")
             held = self._pending_bytes.setdefault(name, bytearray())
             if len(held) + len(piece) > MAX_OPERAND:
                 # Never more than the wire's own limit, whatever is sent.
@@ -172,8 +176,8 @@ class WireTask:
                     f"{self.program}: more than {MAX_OPERAND:,} bytes were sent "
                     f"for the {name} operand of a command; the rest was dropped"
                 )
-            else:
-                held.extend(piece)
+                return BrokerResponse(seq=request.seq, status="1")
+            held.extend(piece)
         return BrokerResponse(seq=request.seq, status="0")
 
     def _get(self, request: BrokerRequest) -> BrokerResponse:
@@ -188,6 +192,7 @@ class WireTask:
         except ValueError:
             return BrokerResponse(seq=request.seq, status="1")
         # Never more than an operand, whatever length is asked for.
+        offset = max(0, offset)
         limit = max(0, min(limit, MAX_OPERAND))
         value = value[:limit]
         if pad:

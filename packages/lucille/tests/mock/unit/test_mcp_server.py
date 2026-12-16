@@ -162,6 +162,155 @@ class TestPaths:
         assert _tail(text, 3) == "... (7 earlier lines cut)\n7\n8\n9"
 
 
+class TestMoreTools:
+    """The subcommands and flags the tools gained (F34), the argument guard
+    and the child's environment (F23)."""
+
+    def _seen(self, custprog: Path, calls: Any) -> list[list[str]]:
+        seen: list[list[str]] = []
+
+        def fake(cmd: list[str], **kwargs: Any) -> Any:
+            seen.append(cmd[4:])
+            for flag in ("--json-report", "--branch-coverage"):
+                if flag in cmd:
+                    Path(cmd[cmd.index(flag) + 1]).write_text(
+                        json.dumps({"from": flag})
+                    )
+            return _completed(0, '{"ok": true}')
+
+        with _popen(fake):
+            calls(MockyTools(custprog))
+        return seen
+
+    def test_argv_of_the_new_tools(self, custprog: Path) -> None:
+        (custprog / "app.toml").write_text("")
+        (custprog / "S.screens").write_text("")
+        (custprog / "trace.json").write_text("{}")
+
+        def calls(tools: MockyTools) -> None:
+            tools.lint_tests("CUSTPROG.cbl", copybook_paths=["copybooks"], tags=["t"])
+            tools.generate_tests(
+                "CUSTPROG.cbl", "G.cut", "two", "all", with_data=True, force=True
+            )
+            tools.test_dependencies("CUSTPROG.cbl", ["copybooks"])
+            tools.list_suites(cases=True)
+            tools.mutate_tests("CUSTPROG.cbl", list_only=True, timeout=9)
+            tools.test_report("CUSTPROG.cbl", output="r.html", execute=True)
+            tools.carve_tests("CUSTPROG.cbl", trace="trace.json", force=True)
+            tools.explain_code("SQL-RANGE")
+            tools.explain_code()
+            tools.check_setup()
+            tools.app_diff(base="main", all_jobs=True)
+            tools.run_screens("S.screens", timeout=4, signs="mainframe")
+
+        seen = self._seen(custprog, calls)
+        assert seen[0] == [
+            "lint", "CUSTPROG.cbl", "--copybook-path", "copybooks", "--tag", "t",
+            "--json",
+        ]  # fmt: skip
+        assert seen[1] == [
+            "generate", "CUSTPROG.cbl", "-o", "G.cut", "--name", "two",
+            "--scenarios", "all", "--with-data", "--force", "--json",
+        ]  # fmt: skip
+        assert seen[2] == [
+            "dependencies", "CUSTPROG.cbl", "--copybook-path", "copybooks", "--json",
+        ]  # fmt: skip
+        assert seen[3] == ["suites", "--cases", "--json"]
+        assert seen[4][:5] == ["mutate", "CUSTPROG.cbl", "--list", "--timeout", "9"]
+        assert seen[5][:5] == ["report", "CUSTPROG.cbl", "-o", "r.html", "--execute"]
+        assert seen[6] == [
+            "carve", "CUSTPROG.cbl", "--trace", "trace.json", "--force", "--json",
+        ]  # fmt: skip
+        assert seen[7] == ["explain", "SQL-RANGE", "--json"]
+        assert seen[8] == ["explain", "--list", "--json"]
+        assert seen[9] == ["setup", "--check", "--json"]
+        assert seen[10] == [
+            "app", "diff", ".", "--base", "main", "--all-jobs", "--json",
+        ]  # fmt: skip
+        assert seen[11] == [
+            "screens", "S.screens", "--timeout", "4", "--signs", "mainframe",
+            "--json",
+        ]  # fmt: skip
+
+    def test_new_flags_of_the_runners(self, custprog: Path) -> None:
+        (custprog / "app.toml").write_text("")
+        (custprog / "real").mkdir()
+        results: list[dict[str, Any]] = []
+
+        def calls(tools: MockyTools) -> None:
+            results.append(
+                tools.run_tests(
+                    "CUSTPROG.cbl",
+                    coverage=True,
+                    branch_coverage=True,
+                    trace=True,
+                    signs="native",
+                )
+            )
+            tools.app_init(data=["real"], mask_pii=True, signs="mainframe")
+            tools.app_run(allow_degraded=True)
+            tools.run_job("CUSTPROG.cbl", "data", allow_degraded=True, signs="native")
+
+        seen = self._seen(custprog, calls)
+        assert seen[0][:6] == [
+            "run", "CUSTPROG.cbl", "--coverage", "--trace", "--signs", "native",
+        ]  # fmt: skip
+        assert results[0]["report"] == {"ok": True}
+        assert results[0]["branch_coverage"] == {"from": "--branch-coverage"}
+        assert seen[1] == [
+            "app", "init", ".", "--data", "real", "--mask-pii", "--signs",
+            "mainframe",
+        ]  # fmt: skip
+        assert "--allow-degraded" in seen[2]
+        assert seen[3][4:8] == [
+            "--signs",
+            "native",
+            "--allow-degraded",
+            "--json-report",
+        ]
+
+    def test_values_that_look_like_flags_are_refused(self, custprog: Path) -> None:
+        tools = MockyTools(custprog)
+        with _popen(return_value=_completed(0)) as popen:
+            for call in (
+                lambda: tools.run_tests("CUSTPROG.cbl", cases=["--keep-sandbox"]),
+                lambda: tools.init_tests("CUSTPROG.cbl", name="-x"),
+                lambda: tools.affected_tests(since="--all"),
+                lambda: tools.explain_code("--list"),
+                lambda: tools.run_tests("-CUSTPROG.cbl"),
+                lambda: tools.run_screens("CUSTPROG.cut", signs="ebcdic"),
+            ):
+                with pytest.raises(MockyToolError, match="'-'|signs must be"):
+                    call()
+            assert popen.call_count == 0
+
+    def test_a_file_named_like_a_flag_is_passed_as_a_path(self, custprog: Path) -> None:
+        (custprog / "-odd.cbl").write_text("")
+        seen = self._seen(
+            custprog, lambda t: t.test_dependencies(str(custprog / "-odd.cbl"))
+        )
+        assert seen[0][1] == "./-odd.cbl"
+
+    def test_the_child_gets_no_secrets_and_bad_utf8_is_replaced(
+        self, custprog: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SOME_API_KEY", "x")
+        monkeypatch.setenv("CI_JOB_TOKEN", "x")
+        monkeypatch.setenv("LUCILLE_MOCK_KEEP", "y")
+        seen: dict[str, Any] = {}
+
+        def fake(cmd: list[str], **kwargs: Any) -> Any:
+            seen.update(kwargs)
+            return _completed(0, "ok")
+
+        with _popen(fake):
+            MockyTools(custprog).check_setup()
+        env = seen["env"]
+        assert "SOME_API_KEY" not in env and "CI_JOB_TOKEN" not in env
+        assert env["LUCILLE_MOCK_KEEP"] == "y" and env["PYTHONIOENCODING"] == "utf-8"
+        assert seen["errors"] == "replace" and seen["encoding"] == "utf-8"
+
+
 class TestRealRuns:
     def test_generate_datasets_writes_a_program_s_inputs(self, custprog: Path) -> None:
         result = MockyTools(custprog).generate_datasets(["CUSTPROG.cbl"], rows=2)

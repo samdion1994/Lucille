@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from lucille.mock.cli.main import main
+from lucille.mock.engine.suite_engine import ENGINE
 from lucille.mock.jobstream.app import (
     format_app_console,
     load_app_toml,
@@ -26,7 +26,7 @@ APPFLOW = Path(__file__).parent.parent.parent.parent / "examples/mock" / "appflo
 def test_appflow_matches_its_recording(tmp_path: Path):
     app_dir = tmp_path / "appflow"
     shutil.copytree(APPFLOW, app_dir)
-    report = run_application(load_app_toml(app_dir / "app.toml"), command=main)
+    report = run_application(load_app_toml(app_dir / "app.toml"), engine=ENGINE)
     assert report["verdict"] == "passed", format_app_console(report)
     assert [j["name"] for j in report["jobs"]] == ["NITEXT", "DAYRPT"]
     nitext = {s["name"]: s for s in report["jobs"][0]["steps"]}
@@ -38,7 +38,7 @@ def test_appflow_matches_its_recording(tmp_path: Path):
     toml.write_text(
         toml.read_text().replace("MOVE 100 TO WS-LIMIT", "MOVE 200 TO WS-LIMIT")
     )
-    changed = run_application(load_app_toml(toml), command=main)
+    changed = run_application(load_app_toml(toml), engine=ENGINE)
     assert changed["verdict"] == "failed"
     assert changed["first_failure"] == "NITEXT"
     assert any(
@@ -51,7 +51,7 @@ def test_appflow_matches_its_recording(tmp_path: Path):
 def test_init_maps_appflow(tmp_path: Path):
     # A copy: init writes probe files next to the inputs folder.
     shutil.copytree(APPFLOW, tmp_path / "appflow")
-    app = map_application(tmp_path / "appflow", command=main)
+    app = map_application(tmp_path / "appflow", engine=ENGINE)
     assert [j.name for j in app.jobs] == ["NITEXT", "DAYRPT"]
     programs = {p.name: p for p in app.programs}
     assert programs["CUSTEXT"].db2_tables == ["CUST_LIMITS"]
@@ -143,15 +143,15 @@ def test_probes_reach_a_guard_the_module_data_never_trips(tmp_path: Path, probes
     from lucille.mock.jobstream.app import write_app_toml
 
     write_app_toml(
-        map_application(tmp_path, command=main, rows=3, probes=probes),
+        map_application(tmp_path, engine=ENGINE, rows=3, probes=probes),
         tmp_path / "app.toml",
     )
     app = load_app_toml(tmp_path / "app.toml")
     chk.write_text(_GUARD)  # record the module as it was before the guard
-    recorded = run_application(app, record=True, command=main)
+    recorded = run_application(app, record=True, engine=ENGINE)
     assert recorded["verdict"] == "recorded", format_app_console(recorded)
     chk.write_text(guarded)
-    changed = run_application(app, command=main)
+    changed = run_application(app, engine=ENGINE)
     differs = {
         d["name"]
         for job in changed["jobs"]
@@ -170,7 +170,7 @@ def test_trace_records_the_execution_path_of_the_whole_app(tmp_path: Path):
     trace = tmp_path / "trace"
     report = run_application(
         load_app_toml(app_dir / "app.toml"),
-        command=main,
+        engine=ENGINE,
         trace_dir=trace,
         work_dir=tmp_path / "work" / "new",
     )

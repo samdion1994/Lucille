@@ -97,12 +97,37 @@ class SuiteRun:
     #: its END, and at least one other case passed. A baseline like that
     #: is scored against its passing cases (see `run_mutation`).
     failing_cases: tuple[str, ...] = ()
+    #: True when the pass stopped in `checks` because the suite uses a
+    #: `USE REAL *` feature that `mutate` does not support.
+    unsupported_real: bool = False
+    #: Cached `StaticCheckResult` from `checks` so the baseline pass can be
+    #: reused by fallback runs, equivalence proof, and zero-baseline hints.
+    checked: Any = field(default=None, repr=False, compare=False)
 
 
 #: Detail recorded on a mutant the baseline's own coverage decided.
 NOT_COMPILED_DETAIL = (
     "line never executed by the suite (baseline coverage); not compiled"
 )
+
+
+def _resolve_checked(
+    checked: Any,
+    source_path: Path,
+    cut_path: Path,
+    copybook_paths: list[str] | None,
+    source_origin: Path | None,
+) -> Any:
+    if checked is not None:
+        return checked
+    from lucille.mock.engine.checks import run_static_checks
+
+    return run_static_checks(
+        source_path,
+        cut_path,
+        copybook_paths,
+        source_origin=source_origin,
+    )
 
 
 def _run_suite_once(
@@ -116,6 +141,7 @@ def _run_suite_once(
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
     source_origin: Path | None = None,
+    checked: Any = None,
 ) -> SuiteRun:
     """Run one full splice/compile/run pass over `source_text` and reduce
     it to a `SuiteRun`.
@@ -130,10 +156,7 @@ def _run_suite_once(
     failures are in them, and which reported every one of
     `expected_cases`, is "passed".
     """
-    from lucille.mock.engine.checks import (
-        REAL_CALL_UNSUPPORTED,
-        run_static_checks,
-    )
+    from lucille.mock.engine.checks import unsupported_real_features
     from lucille.mock.report.coverage import map_coverage_to_original, parse_gcov
     from lucille.mock.report.results import parse_stdout
     from lucille.mock.runtime.executor import TIMEOUT_EXIT_CODE
@@ -146,16 +169,22 @@ def _run_suite_once(
         source_path = tmp / source_name
         source_path.write_text(source_text, encoding="utf-8", newline="\n")
 
-        checked = run_static_checks(
-            source_path,
-            cut_path,
-            copybook_paths,
-            source_origin=source_origin,
+        checked = _resolve_checked(
+            checked, source_path, cut_path, copybook_paths, source_origin
         )
         if checked.problems:
-            return SuiteRun("stillborn", checked.problems[0], phase="checks")
-        if checked.real_programs:
-            return SuiteRun("stillborn", REAL_CALL_UNSUPPORTED, phase="checks")
+            return SuiteRun(
+                "stillborn", checked.problems[0], phase="checks", checked=checked
+            )
+        unsupported = unsupported_real_features(checked, "mutate")
+        if unsupported is not None:
+            return SuiteRun(
+                "stillborn",
+                unsupported,
+                phase="checks",
+                unsupported_real=True,
+                checked=checked,
+            )
         notes = list(checked.notes)
 
         result = checked.parse_result
@@ -189,12 +218,13 @@ def _run_suite_once(
         if not compiled.success:
             fault = _toolchain_fault(compiled.stderr or "")
             if fault is not None:
-                return SuiteRun("error", fault, notes, phase="compile")
+                return SuiteRun("error", fault, notes, phase="compile", checked=checked)
             return SuiteRun(
                 "stillborn",
                 _compile_error_detail(compiled.stderr or compiled.stdout),
                 notes,
                 phase="compile",
+                checked=checked,
             )
         assert compiled.binary_path is not None  # implied by compiled.success
 
@@ -207,7 +237,7 @@ def _run_suite_once(
         if not _verdict_is_the_programs(execution, suite_result):
             fault = _run_fault(execution, identity, elapsed, timeout_seconds)
             if fault is not None:
-                return SuiteRun("error", fault, notes)
+                return SuiteRun("error", fault, notes, checked=checked)
         if execution.exit_code == TIMEOUT_EXIT_CODE or (
             execution.exit_code == SIGKILL_EXIT_CODE
             and not _verdict_is_the_programs(execution, suite_result)
@@ -215,7 +245,9 @@ def _run_suite_once(
             # 137 past the deadline is `timeout -k` escalating to SIGKILL
             # on a binary that ignored the SIGTERM: still a timeout (the
             # early 137 was ruled out by _run_fault above).
-            return SuiteRun("timeout", f"no exit within {timeout_seconds}s", notes)
+            return SuiteRun(
+                "timeout", f"no exit within {timeout_seconds}s", notes, checked=checked
+            )
         status, detail = _classify_execution(execution, suite_result)
         if status == "failed" and excluded_cases:
             status, detail = _classify_without(
@@ -252,6 +284,7 @@ def _run_suite_once(
             coverage,
             case_names=case_names,
             failing_cases=failing,
+            checked=checked,
         )
 
 
@@ -517,6 +550,7 @@ def run_mutation(
             copybook_paths,
             timeout_seconds,
             source_origin=source_path,
+            checked=baseline.checked,
         )
         # A plain run that reaches its cases (green, or red in some of
         # them, which is scored without those) is the baseline: a cobc
@@ -545,13 +579,11 @@ def run_mutation(
             None,
             all_notes,
         )
-    from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
-
-    if baseline.phase == "checks" and baseline.detail == REAL_CALL_UNSUPPORTED:
-        # Not a red suite: mutate cannot link USE REAL CALL programs yet.
+    if _is_unsupported_real_baseline(baseline):
+        # Not a red suite: mutate cannot run USE REAL * suites yet.
         # Saying "baseline is not green ... fix the suite first" sent people
         # to fix a suite that passes (cobol-test run on PAYMAIN, 2026-11-06).
-        return ([REAL_CALL_UNSUPPORTED], None, all_notes)
+        return ([baseline.detail], None, all_notes)
     excluded: tuple[str, ...] = ()
     if baseline.status == "failed" and baseline.failing_cases:
         # A suite with a known-failing case is still worth scoring: the
@@ -602,7 +634,12 @@ def run_mutation(
     # Provably equivalent mutants (issue #349) are never built: no test can
     # kill them, so they are reported, with why, and left out of the score.
     decided = _equivalent_mutants(
-        mutants, original_lines, source_path, cut_path, copybook_paths
+        mutants,
+        original_lines,
+        source_path,
+        cut_path,
+        copybook_paths,
+        checked=baseline.checked,
     )
     decided.update(_declared_equivalents(mutants, cut_path, decided, _merge_notes))
     decided.update(
@@ -655,6 +692,7 @@ def run_mutation(
         source_path,
         cut_path,
         copybook_paths,
+        checked=baseline.checked,
     )
     for index in range(len(mutants)):
         outcome.results.append(by_index[index])
@@ -663,12 +701,22 @@ def run_mutation(
     return [], outcome, all_notes
 
 
+def _is_unsupported_real_baseline(baseline: SuiteRun) -> bool:
+    from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
+
+    return baseline.phase == "checks" and (
+        baseline.unsupported_real or baseline.detail == REAL_CALL_UNSUPPORTED
+    )
+
+
 def _equivalent_mutants(
     mutants: list[Mutant],
     original_lines: list[str],
     source_path: Path,
     cut_path: Path,
     copybook_paths: list[str] | None,
+    *,
+    checked: Any = None,
 ) -> dict[int, MutantResult]:
     """Index -> `equivalent` result for every mutant
     `equivalence.equivalence_reason` proves cannot change the program.
@@ -684,11 +732,12 @@ def _equivalent_mutants(
     from lucille.mock.engine.checks import run_static_checks
     from lucille.mock.mutation.equivalence import equivalence_reason
 
-    try:
-        checked = run_static_checks(source_path, cut_path, copybook_paths)
-    except Exception:  # noqa: BLE001 -- no facts, no proof
-        logger.debug("static checks failed; no equivalent mutants", exc_info=True)
-        return {}
+    if checked is None:
+        try:
+            checked = run_static_checks(source_path, cut_path, copybook_paths)
+        except Exception:  # noqa: BLE001 -- no facts, no proof
+            logger.debug("static checks failed; no equivalent mutants", exc_info=True)
+            return {}
     if checked.parse_result is None:
         return {}
     decided: dict[int, MutantResult] = {}
@@ -738,6 +787,8 @@ def _attach_zero_baseline_hints(
     source_path: Path,
     cut_path: Path,
     copybook_paths: list[str] | None,
+    *,
+    checked: Any = None,
 ) -> None:
     """Set `hint` on each survivor `zero_baseline_hint` explains. Survivors
     the baseline's coverage decided are left alone: they sit on lines no
@@ -750,11 +801,12 @@ def _attach_zero_baseline_hints(
     from lucille.mock.engine.checks import run_static_checks
     from lucille.mock.mutation.zero_baseline import zero_baseline_hint
 
-    try:
-        checked = run_static_checks(source_path, cut_path, copybook_paths)
-    except Exception:  # noqa: BLE001 -- hints are advisory
-        logger.debug("static checks failed; no zero-baseline hints", exc_info=True)
-        return
+    if checked is None:
+        try:
+            checked = run_static_checks(source_path, cut_path, copybook_paths)
+        except Exception:  # noqa: BLE001 -- hints are advisory
+            logger.debug("static checks failed; no zero-baseline hints", exc_info=True)
+            return
     if checked.parse_result is None or checked.suite is None:
         return
     for result in candidates:

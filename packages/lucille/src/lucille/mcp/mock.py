@@ -18,9 +18,9 @@ Needs the ``[mcp]`` extra: install lucille with its ``[mcp]`` extra.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import anyio
 import anyio.to_thread
@@ -57,11 +57,23 @@ a change, not just to read code:
   then app_run compares every later run with them. run_job does the same
   for one JCL job. generate_datasets writes the input datasets a program or
   job reads, from its copybooks.
+- Around a suite: lint_tests checks one without compiling, list_suites
+  and test_dependencies say what there is and what to mock,
+  generate_tests writes a skeleton, mutate_tests finds behaviour no EXPECT
+  checks, test_report writes the HTML report, carve_tests turns a recorded
+  run into a suite. run_tests takes coverage, branch_coverage, trace and
+  signs.
+- Around an application: app_diff runs the jobs a change reaches before
+  and after it and lists the datasets that differ; run_screens drives a
+  CICS or IMS screen chain. app_init takes real data (data, mask_pii).
+- explain_code says what a refusal code means; check_setup whether a
+  toolchain is ready.
 Each result gives the command run, its exit code and outcome, the command's
 JSON report when it has one, and the tail of its output. "could not run"
 outcomes name the missing toolchain: run `lu mock setup --check` to see why.
 """
 
+_READS = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
 _RUNS = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True)
 _WRITES = ToolAnnotations(
     readOnlyHint=False, destructiveHint=False, idempotentHint=False
@@ -72,6 +84,39 @@ Files = Annotated[
     Field(description="Changed files, relative to the root"),
 ]
 
+Program = Annotated[str, Field(description="COBOL program, under the root")]
+OptionalProgram = Annotated[
+    str | None, Field(description="COBOL program (default: every suite)")
+]
+Cut = Annotated[
+    str | None,
+    Field(description=".cut suite (default: the program's sibling .cut)"),
+]
+CopybookPaths = Annotated[
+    list[str] | None,
+    Field(description="Folders of the program's COPY members"),
+]
+Signs = Annotated[
+    Literal["native", "mainframe"] | None,
+    Field(
+        description=(
+            "Sign convention of zoned decimal data: native (GnuCOBOL) or "
+            "mainframe (EBCDIC overpunch)"
+        )
+    ),
+]
+AllowDegraded = Annotated[
+    bool,
+    Field(
+        description=(
+            "Run on past SORT/IEBGENER control statements lu mock does not "
+            "emulate (copying the input), and say so, instead of stopping"
+        )
+    ),
+]
+Force = Annotated[bool, Field(description="Replace a file already there")]
+NewFile = Annotated[str | None, Field(description="File to write, under the root")]
+
 #: Every tool name, in the order a client lists them.
 MOCKY_TOOLS: tuple[str, ...] = (
     "run_tests",
@@ -81,6 +126,17 @@ MOCKY_TOOLS: tuple[str, ...] = (
     "app_init",
     "app_run",
     "generate_datasets",
+    "lint_tests",
+    "generate_tests",
+    "test_dependencies",
+    "list_suites",
+    "mutate_tests",
+    "test_report",
+    "carve_tests",
+    "explain_code",
+    "check_setup",
+    "app_diff",
+    "run_screens",
 )
 
 
@@ -146,7 +202,7 @@ async def _off_loop(
 def add_mock_tools(
     server: FastMCP, root: str | Path, timeout: int = DEFAULT_TIMEOUT
 ) -> FastMCP:
-    """Register the seven lucille.mock tools over *root* on *server* (a COBOL
+    """Register the lucille.mock tools (`MOCKY_TOOLS`) over *root* on *server* (a COBOL
     server, or an empty one) and append their instructions."""
     tools = MockyTools(root, timeout)
     server._mcp_server.name = "lucille"
@@ -176,13 +232,40 @@ def add_mock_tools(
         timeout: Annotated[
             int | None, Field(description="Seconds one case may run")
         ] = None,
+        coverage: Annotated[
+            bool,
+            Field(description="Line coverage of the original program (gcov)"),
+        ] = False,
+        branch_coverage: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Each case's paragraph, branch and statement coverage, "
+                    "returned under branch_coverage"
+                )
+            ),
+        ] = False,
+        trace: Annotated[
+            bool, Field(description="Print the path each case executed")
+        ] = False,
+        signs: Signs = None,
     ) -> dict[str, Any]:
         """Run a .cut unit-test suite against its COBOL program: splice the
         mocks in, compile, run, and check every EXPECT. With neither program
         nor cut, every .cut suite under the root. report holds each case's
         status, and expected vs actual for each failure."""
         return await off_loop(
-            lambda: tools.run_tests(program, cut, cases, tags, timeout)
+            lambda: tools.run_tests(
+                program,
+                cut,
+                cases,
+                tags,
+                timeout,
+                coverage=coverage,
+                branch_coverage=branch_coverage,
+                trace=trace,
+                signs=signs,
+            )
         )
 
     async def affected_tests(
@@ -246,12 +329,23 @@ def add_mock_tools(
             list[str] | None,
             Field(description="Folders holding the steps' COBOL sources"),
         ] = None,
+        signs: Signs = None,
+        allow_degraded: AllowDegraded = False,
     ) -> dict[str, Any]:
         """Run one JCL job end to end on GnuCOBOL, step by step, with each
         DD bound to a dataset file, and compare its output datasets with the
         expected ones (or record them)."""
         return await off_loop(
-            lambda: tools.run_job(jcl, data, expected, record, generate_inputs, src)
+            lambda: tools.run_job(
+                jcl,
+                data,
+                expected,
+                record,
+                generate_inputs,
+                src,
+                signs=signs,
+                allow_degraded=allow_degraded,
+            )
         )
 
     async def app_init(
@@ -267,13 +361,38 @@ def add_mock_tools(
             bool, Field(description="Generate each program's mock bodies")
         ] = True,
         force: Annotated[bool, Field(description="Replace app.toml")] = False,
+        data: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "Folders of real data files, one per dataset name, used "
+                    "for the outside datasets instead of generated ones"
+                )
+            ),
+        ] = None,
+        mask_pii: Annotated[
+            bool,
+            Field(description="Redact personal data in the data files brought in"),
+        ] = False,
+        signs: Signs = None,
     ) -> dict[str, Any]:
         """Map a whole batch application into app.toml: its jobs in run
         order, the datasets that come from outside it (written from
         lucille cobol's fixture scenarios), its results, and each program's
         mocks. Then app_run(record=true) once, and app_run after each
         change."""
-        return await off_loop(lambda: tools.app_init(folder, rows, seed, mocks, force))
+        return await off_loop(
+            lambda: tools.app_init(
+                folder,
+                rows,
+                seed,
+                mocks,
+                force,
+                data=data,
+                mask_pii=mask_pii,
+                signs=signs,
+            )
+        )
 
     async def app_run(
         app: Annotated[
@@ -286,11 +405,14 @@ def add_mock_tools(
         jobs: Annotated[
             list[str] | None, Field(description="Run only these jobs")
         ] = None,
+        allow_degraded: AllowDegraded = False,
     ) -> dict[str, Any]:
         """Run every job of an app.toml in order on GnuCOBOL and compare each
         job's datasets with the recorded ones; report.verdict is passed,
         failed, recorded or incomplete, with each job's differences."""
-        return await off_loop(lambda: tools.app_run(app, record, jobs))
+        return await off_loop(
+            lambda: tools.app_run(app, record, jobs, allow_degraded=allow_degraded)
+        )
 
     async def generate_datasets(
         targets: Annotated[
@@ -327,7 +449,209 @@ def add_mock_tools(
         (generate_datasets, _WRITES),
     ):
         server.add_tool(tool, annotations=hints, structured_output=True)
+    _add_suite_tools(server, tools, off_loop)
+    _add_app_tools(server, tools, off_loop)
     return server
+
+
+OffLoop = Callable[[Callable[[], dict[str, Any]]], Awaitable[dict[str, Any]]]
+
+
+def _add_suite_tools(server: FastMCP, tools: MockyTools, off_loop: OffLoop) -> None:
+    """The suite tools beyond running one: lint, generate, dependencies,
+    the suites there are, mutation, the HTML report, carve, explain, and
+    the toolchain check."""
+
+    async def lint_tests(
+        program: OptionalProgram = None,
+        cut: Cut = None,
+        copybook_paths: CopybookPaths = None,
+        cases: Annotated[
+            list[str] | None, Field(description="Only these TESTCASE names")
+        ] = None,
+        tags: Annotated[
+            list[str] | None, Field(description="Only TESTCASEs with these tags")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Check a .cut suite against its program without compiling: every
+        mocked boundary, field and paragraph it names must exist. Fast;
+        call it before run_tests after editing a suite."""
+        return await off_loop(
+            lambda: tools.lint_tests(program, cut, copybook_paths, cases, tags)
+        )
+
+    async def generate_tests(
+        program: Program,
+        output: NewFile = None,
+        name: Annotated[
+            str | None,
+            Field(description="Name a second suite: writes PROGRAM.NAME.cut"),
+        ] = None,
+        scenarios: Annotated[
+            str | None, Field(description="happy, branches or all")
+        ] = None,
+        with_data: Annotated[
+            bool, Field(description="Generate MOCK ROWS data for each boundary")
+        ] = False,
+        copybook_paths: CopybookPaths = None,
+        force: Force = False,
+    ) -> dict[str, Any]:
+        """Write a .cut skeleton for a program, a mock for every boundary,
+        without running it (init_tests also records expected values)."""
+        return await off_loop(
+            lambda: tools.generate_tests(
+                program, output, name, scenarios, with_data, copybook_paths, force
+            )
+        )
+
+    async def test_dependencies(
+        program: Program, copybook_paths: CopybookPaths = None
+    ) -> dict[str, Any]:
+        """A program's boundaries (CALLs, files, SQL, CICS, DL/I) and the
+        copybooks it reads: what a suite for it must mock."""
+        return await off_loop(lambda: tools.test_dependencies(program, copybook_paths))
+
+    async def list_suites(
+        program: OptionalProgram = None,
+        name: Annotated[str | None, Field(description="Only this suite")] = None,
+        cases: Annotated[bool, Field(description="List each suite's cases")] = False,
+    ) -> dict[str, Any]:
+        """The .cut suites under the root (or a program's), and their cases."""
+        return await off_loop(lambda: tools.list_suites(program, name, cases))
+
+    async def mutate_tests(
+        program: Program,
+        cut: Cut = None,
+        copybook_paths: CopybookPaths = None,
+        list_only: Annotated[
+            bool, Field(description="Only list the mutants, run nothing")
+        ] = False,
+        timeout: Annotated[
+            int | None, Field(description="Seconds one mutant's run may take")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Mutation testing: change the program one operator or condition
+        at a time and run its suite on each. A surviving mutant is a
+        behaviour no EXPECT checks; report lists them."""
+        return await off_loop(
+            lambda: tools.mutate_tests(program, cut, copybook_paths, list_only, timeout)
+        )
+
+    async def test_report(
+        program: Program,
+        cut: Cut = None,
+        output: NewFile = None,
+        execute: Annotated[
+            bool, Field(description="Run the suite: results and coverage")
+        ] = False,
+        mutate: Annotated[
+            bool, Field(description="Run mutation testing too (slow)")
+        ] = False,
+        copybook_paths: CopybookPaths = None,
+    ) -> dict[str, Any]:
+        """Write an HTML report of a program's suite: boundaries, cases and,
+        when run, results, coverage and mutation score."""
+        return await off_loop(
+            lambda: tools.test_report(
+                program, cut, output, execute, mutate, copybook_paths
+            )
+        )
+
+    async def carve_tests(
+        program: Program,
+        trace: Annotated[
+            str | None,
+            Field(description="Statement trace JSON written by run --trace"),
+        ] = None,
+        trace_dir: Annotated[
+            str | None,
+            Field(description="Trace folder written by app_run or run_job"),
+        ] = None,
+        boundaries: Annotated[
+            str | None, Field(description="Recorded boundary events JSON")
+        ] = None,
+        output: NewFile = None,
+        copybook_paths: CopybookPaths = None,
+        force: Force = False,
+    ) -> dict[str, Any]:
+        """Carve a .cut suite from a recorded run: one case per route the
+        trace took, its recorded boundary events as mocks."""
+        return await off_loop(
+            lambda: tools.carve_tests(
+                program, trace, trace_dir, boundaries, output, copybook_paths, force
+            )
+        )
+
+    async def explain_code(
+        code: Annotated[
+            str | None,
+            Field(description="A refusal or finding code (default: list all)"),
+        ] = None,
+    ) -> dict[str, Any]:
+        """What a lu mock refusal or finding code means and what to do."""
+        return await off_loop(lambda: tools.explain_code(code))
+
+    async def check_setup() -> dict[str, Any]:
+        """Whether a COBOL toolchain (Docker or native GnuCOBOL) is ready to
+        compile and run suites, and what is missing. Changes nothing."""
+        return await off_loop(tools.check_setup)
+
+    for tool, hints in (
+        (lint_tests, _READS),
+        (generate_tests, _WRITES),
+        (test_dependencies, _READS),
+        (list_suites, _READS),
+        (mutate_tests, _RUNS),
+        (test_report, _WRITES),
+        (carve_tests, _WRITES),
+        (explain_code, _READS),
+        (check_setup, _READS),
+    ):
+        server.add_tool(tool, annotations=hints, structured_output=True)
+
+
+def _add_app_tools(server: FastMCP, tools: MockyTools, off_loop: OffLoop) -> None:
+    """The application tools beyond app_run: app_diff and run_screens."""
+
+    async def app_diff(
+        folder: Annotated[
+            str | None,
+            Field(description="The application's folder (default: the root)"),
+        ] = None,
+        base: Annotated[
+            str | None, Field(description="Git ref to compare with (default HEAD)")
+        ] = None,
+        inputs: Annotated[
+            str | None, Field(description="Folder of the outside datasets")
+        ] = None,
+        all_jobs: Annotated[
+            bool, Field(description="Run every job, not only those reached")
+        ] = False,
+    ) -> dict[str, Any]:
+        """Run the jobs a change reaches at base and in the working tree,
+        and list the datasets that differ: what the change does to data."""
+        return await off_loop(lambda: tools.app_diff(folder, base, inputs, all_jobs))
+
+    async def run_screens(
+        file: Annotated[str, Field(description="The .screens scenario")],
+        copybook_paths: CopybookPaths = None,
+        timeout: Annotated[
+            int | None, Field(description="Seconds one transaction may run")
+        ] = None,
+        signs: Signs = None,
+        save_data: Annotated[
+            str | None,
+            Field(description="Folder to save the files the chain left behind"),
+        ] = None,
+    ) -> dict[str, Any]:
+        """Run a .screens scenario: a CICS or IMS transaction chain driven
+        screen by screen, each screen's fields checked."""
+        return await off_loop(
+            lambda: tools.run_screens(file, copybook_paths, timeout, signs, save_data)
+        )
+
+    for tool, hints in ((app_diff, _RUNS), (run_screens, _WRITES)):
+        server.add_tool(tool, annotations=hints, structured_output=True)
 
 
 def run_stdio(

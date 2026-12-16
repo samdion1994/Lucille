@@ -3,7 +3,7 @@ type: Module
 title: DSL (.cut test files)
 description: MockTestSuite/MockTestCase/MockDirective model, the parser that reads .cut text into it, and the generator that scaffolds .cut files from a MockSurface.
 tags: [dsl, parser, cut-file]
-timestamp: 2026-12-05T21:45:00Z
+timestamp: 2026-12-15T16:15:00Z
 ---
 
 # Overview
@@ -13,12 +13,30 @@ that says which COBOL boundaries to mock, what to move into working-storage
 before running, which paragraph to `PERFORM`, and what to assert after.
 
 ```
-.cut text ──▶ parser.py: parse_cut() ──▶ model.py: MockTestSuite
-                                                │
-                             (consumed by splicer/ to instrument COBOL)
+.cut text ──▶ parser.py: parse_cut() / parse_cut_all_errors() ──▶ model.py: MockTestSuite
+                                                                       │
+                                                    (consumed by splicer/ to instrument COBOL)
 
 MockSurface (static analysis) ──▶ generator/: scaffold_cut() ──▶ starter .cut text
 ```
+
+- `parser.parse_cut_all_errors(text) -> tuple[MockTestSuite | None, list[CutParseError]]`
+  (2026-12-15, F35) provides multi-error recovery for `lint` and IDE tooling
+  while preserving `parse_cut`'s fail-fast `CutParseError` contract.
+- Inline `*>` comment stripping in `dsl/parser.py` and `dsl/screen_script.py`
+  delegates to `lucille.mock._lines.strip_inline_comment` (F46).
+- `dsl/screen_script.py` strips a leading UTF-8 BOM, splits lines via
+  `lucille.core.lines.split_source_lines` (F18), and uses a quote-aware
+  tokenizer that collapses COBOL doubled quotes (`""` / `''`) instead of
+  `shlex(posix=False)` (F35).
+- `dsl/generator/{files,cics,ims}.py` emit non-hanging fallback loop-exit
+  statements alongside `*> TODO:` notes when loop-exit heuristics cannot
+  auto-replicate an `AT END` / `ACCEPT` / heterogeneous CICS or non-DL/I CALL
+  reply (preserving DL/I incompatible-layout TODOs in `ims.py`). `files.py`
+  uses `split_source_lines` on lifted `AT END` text (F18) and deduplicates
+  `AT END` clause extraction/lifting against `analysis/clause_bodies.py`
+  (`_HEADERS`, `_LIFTABLE`, `lift_clause_bodies`, `_body_problem`, `scan_words`)
+  (F35).
 
 `scaffold_cut` (2026-12-06) skips every paragraph name two SECTIONs define, an inert one (only plain EXIT / CONTINUE) included (`duplicated_paragraph_names(program, every=True)`): an unqualified `PERFORM` of it does not compile.
 
@@ -74,12 +92,11 @@ TESTCASE "<name>" [ TAGS "<tag>" ... ] [ USING PROVIDER <name> ]
   `UNMATCHED_MOCK` after all of them (`engine.checks`). A `MOVE` or
   `PERFORM` below an `EXPECT`/`VERIFY` raises (`after an EXPECT/VERIFY`),
   as does a `MOVE` after the last `PERFORM`.
-- `<expectation>` is validated **at parse time**: `ONCE`, `NEVER`,
-  `AT LEAST ONCE`, or `<n> TIMES` (case-insensitive), matching exactly what
-  `splicer/driver.py`'s `_verify_condition` compiles — anything else raises
-  `CutParseError` with the .cut line number instead of exploding later in
-  codegen as a raw `ValueError`. Keep `_validate_expectation` (parser) and
-  `_verify_condition` (driver) in sync.
+- `<expectation>` is validated **at parse time** via
+  `model.parse_verify_expectation`: `ONCE`, `NEVER`, `AT LEAST ONCE`, or
+  `<n> TIMES` (case-insensitive), matching `model.verify_fail_condition` used
+  by `splicer/driver.py` — anything else raises `CutParseError` with the .cut
+  line number instead of exploding later in codegen as a raw `ValueError`.
 - An ordering VERIFY (2026-11-14), `VERIFY <a> WAS CALLED BEFORE|AFTER
   <b>`, is told apart from a count by its first word
   (`parser._verify_directive`, `model.VERIFY_ORDER_WORDS`); `<b>` is
@@ -166,15 +183,14 @@ TESTCASE "<name>" [ TAGS "<tag>" ... ] [ USING PROVIDER <name> ]
 - `EXPECT` supports negation and comparison phrases: `EXPECT <name>
   [NOT] TO BE [GREATER THAN|LESS THAN [OR EQUAL TO]] <value>`. Each
   phrase normalizes at parse time to one canonical COBOL relation
-  operator on `ExpectDirective.operator` (`model.EXPECT_OPERATORS`:
-  `=`, `NOT =`, `>`, `NOT >`, `<`, `NOT <`, `>=`, `NOT >=`, `<=`,
-  `NOT <=`); plain `TO BE` stays `=`, so pre-operator `.cut` files and
-  hand-built directives are unchanged. `splicer/driver.py`'s
-  `_EXPECT_FAIL_CONDITIONS` compiles each operator's *negation* into the
-  generated `IF` (the IF guards the failure branch; `>=`/`<=` negate to
-  the equivalent plain `<`/`>` to keep emitted conditions to the
-  simplest COBOL-85 relational forms) — keep that map in sync with
-  `EXPECT_OPERATORS`. A value carrying an unquoted `AND`/`OR`
+  operator on `ExpectDirective.operator` (`model.EXPECT_OPERATORS`, derived
+  from `model.EXPECT_FAIL_CONDITIONS`: `=`, `NOT =`, `>`, `NOT >`, `<`,
+  `NOT <`, `>=`, `NOT >=`, `<=`, `NOT <=`); plain `TO BE` stays `=`, so
+  pre-operator `.cut` files and hand-built directives are unchanged.
+  `splicer/driver.py` indexes `model.EXPECT_FAIL_CONDITIONS` directly to
+  compile each operator's *negation* into the generated `IF` (the IF guards
+  the failure branch; `>=`/`<=` negate to the equivalent plain `<`/`>` to
+  keep emitted conditions to the simplest COBOL-85 relational forms). A value carrying an unquoted `AND`/`OR`
   (`TO BE GREATER THAN 0 AND < 10`, `TO BE 7 OR 8`) is an abbreviated combined
   condition; the driver negates it whole, `IF NOT (<name> <op> <value>)`
   (issue #265) -- except for a negated operator (`NOT TO BE 7 OR 8`),
@@ -1026,7 +1042,7 @@ Rules:
   `_scaffold_placeholder` itself emits). `None` whenever `_directive_for`
   is. This is the one place `RefusalReason.suggested_fix`
   (`analysis/refusal/_gates.py`) and `generate --fill`
-  (`cli/commands/generate.py`'s `_fill_cut_file`) both get their fix text from, so a
+  (`engine/generate_suite.py`'s `_fill_cut_file`) both get their fix text from, so a
   refusal's suggestion and a fresh scaffold can never disagree about what
   a site's directive looks like. See
   the 2026-09-15 actionable-refusals-and-fill design note (removed).
@@ -1853,11 +1869,11 @@ uppercases `--placeholder CATEGORY:KEY`'s category but leaves the key
 case-sensitive), only has an effect with a bundle; without one every site
 already gets a placeholder body. `--rows N` doesn't touch `generator/`
 at all — it maps to `DataGeneratorOptions(rows=N)` on the
-`ProgramFixtureGenerator` construction in `cli/commands/generate.py` (`_cmd_generate`'s
+`ProgramFixtureGenerator` construction in `engine/generate_suite.py` (`_generate`'s
 `--with-data` branch, mirroring `_cmd_fixtures`), so by the time a bundle
 reaches `scaffold_cut` its row counts are already baked in exactly like
 `--fixtures FILE`'s are — hence `--rows` combined with `--fixtures` is a
-clean CLI-level rejection (source of truth: `src/lucille/mock/cli/commands/generate.py`, not
+clean CLI-level rejection (source of truth: `src/lucille/mock/engine/generate_suite.py`, not
 this module).
 
 **The downgrade** (`_bundle_directive_for`/`_bundle_directive_for_group`):

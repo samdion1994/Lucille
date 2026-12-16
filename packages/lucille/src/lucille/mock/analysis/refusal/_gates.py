@@ -45,6 +45,7 @@ See `.okf/analysis.md` for the full refusal-package overview.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -56,7 +57,7 @@ from lucille.cobol.api import (
 )
 from lucille.cobol.ast import AlterStatement, CallStatement, ClauseAttr, UseStatement
 from lucille.core.lines import split_source_lines
-from lucille.mock._literals import split_long_move
+from lucille.mock._literals import _operand_lines, split_long_move
 from lucille.mock.analysis.alter import alter_problem as _alter_problem
 from lucille.mock.analysis.cics_handle import (
     parse_handle,
@@ -84,8 +85,10 @@ from lucille.mock.analysis.mock_surface import (
 from lucille.mock.analysis.sql_whenever import is_sql_declaration, whenever_can_fire
 from lucille.mock.model import (
     EXEC_CATEGORIES,
+    EXPECT_FAIL_CONDITIONS,
     FLOW_CATEGORIES,
     PROBE_CATEGORIES,
+    ExpectDirective,
     MockCategory,
     MockDirective,
     MockTestCase,
@@ -529,7 +532,10 @@ def check_whole_program(parse_result: Any) -> list[RefusalReason]:
 
 
 def check_whole_program_scoped(
-    parse_result: Any, raw_source: str
+    parse_result: Any,
+    raw_source: str,
+    *,
+    normalized_lines: list[str] | None = None,
 ) -> tuple[list[RefusalReason], list[ParagraphScopedRefusal]]:
     """check_whole_program, except each PARSE_WARNING whose text carries a
     line number that `_paragraph_owning_line` proves to sit inside exactly
@@ -543,11 +549,31 @@ def check_whole_program_scoped(
     be the exact text `parse_cobol` was called with -- it is normalized
     here independently, purely for the label-scan; nothing derived from it
     is spliced or otherwise trusted as authoritative over the AST."""
-    return _whole_program_reasons(parse_result, classify=True, raw_source=raw_source)
+    return _whole_program_reasons(
+        parse_result,
+        classify=True,
+        raw_source=raw_source,
+        normalized_lines=normalized_lines,
+    )
+
+
+def _resolve_whole_program_lines(
+    classify: bool,
+    raw_source: str | None,
+    normalized_lines: list[str] | None,
+) -> list[str] | None:
+    if not classify or raw_source is None:
+        return None
+    if normalized_lines is not None:
+        return normalized_lines
+    return split_source_lines(normalize_fixed_format(split_source_lines(raw_source)))
 
 
 def _whole_program_reasons(
-    parse_result: Any, classify: bool, raw_source: str | None
+    parse_result: Any,
+    classify: bool,
+    raw_source: str | None,
+    normalized_lines: list[str] | None = None,
 ) -> tuple[list[RefusalReason], list[ParagraphScopedRefusal]]:
     reasons: list[RefusalReason] = []
     scoped: list[ParagraphScopedRefusal] = []
@@ -561,10 +587,8 @@ def _whole_program_reasons(
             )
         )
     program = getattr(parse_result, "ast", None)
-    normalized_lines = (
-        split_source_lines(normalize_fixed_format(split_source_lines(raw_source)))
-        if classify and raw_source is not None
-        else None
+    normalized_lines = _resolve_whole_program_lines(
+        classify, raw_source, normalized_lines
     )
     for warning in getattr(parse_result, "warnings", None) or []:
         # lucille.cobol >= af08deb blanks un-expanded COPY statements before
@@ -957,8 +981,30 @@ def check_unresolved_copybooks(raw_source: str) -> list[RefusalReason]:
     return reasons
 
 
+def _copybook_scan_inputs(
+    raw_source: str,
+    normalized_lines: list[str] | None,
+    tokens: Sequence[Any] | None,
+) -> tuple[Sequence[Any], list[str] | None, str | None]:
+    """Resolve tokens and normalized source text/lines for COPY scanning
+    without redundant normalization or lexing when the caller already did it."""
+    normalized: str | None = None
+    if tokens is None:
+        normalized = (
+            "\n".join(normalized_lines)
+            if normalized_lines is not None
+            else normalize_fixed_format(split_source_lines(raw_source))
+        )
+        tokens = CobolLexer(normalized, free_form=True).tokenize()
+    return tokens, normalized_lines, normalized
+
+
 def check_unresolved_copybooks_scoped(
-    raw_source: str, program: Any
+    raw_source: str,
+    program: Any,
+    *,
+    normalized_lines: list[str] | None = None,
+    tokens: Sequence[Any] | None = None,
 ) -> tuple[list[RefusalReason], list[ParagraphScopedRefusal]]:
     """check_unresolved_copybooks, except a COPY statement that
     `_paragraph_owning_line` proves to sit inside exactly one PROCEDURE
@@ -974,13 +1020,20 @@ def check_unresolved_copybooks_scoped(
     the first (whole-program, refuse-now) list, fail closed. `program` is
     the parsed AST of this same source (pass None to classify
     nothing)."""
-    normalized = normalize_fixed_format(split_source_lines(raw_source))
-    lexer = CobolLexer(normalized, free_form=True)
-    tokens = lexer.tokenize()
-    copy_indices = [i for i, t in enumerate(tokens) if t.type == TokenType.COPY]
+    resolved_tokens, resolved_lines, normalized = _copybook_scan_inputs(
+        raw_source, normalized_lines, tokens
+    )
+    copy_indices = [
+        i for i, t in enumerate(resolved_tokens) if t.type == TokenType.COPY
+    ]
     if not copy_indices:
         return [], []
-    normalized_lines = split_source_lines(normalized)
+    if resolved_lines is None:
+        if normalized is None:
+            normalized = normalize_fixed_format(split_source_lines(raw_source))
+        resolved_lines = split_source_lines(normalized)
+    tokens = resolved_tokens
+    normalized_lines = resolved_lines
     whole_lines: dict[int, str] = {}
     scoped: list[ParagraphScopedRefusal] = []
     for index in copy_indices:
@@ -2305,6 +2358,25 @@ class _TestCaseGate:
                 )
 
 
+def _directives_for_whole_program_checks(
+    mocks: list[MockDirective],
+    shared: frozenset[int] | set[int],
+    checked_shared_out: set[int] | None,
+) -> list[MockDirective]:
+    """Filter out shared directives already validated on an earlier case."""
+    if checked_shared_out is None:
+        return mocks
+    selected: list[MockDirective] = []
+    for directive in mocks:
+        directive_id = id(directive)
+        if directive_id in shared:
+            if directive_id in checked_shared_out:
+                continue
+            checked_shared_out.add(directive_id)
+        selected.append(directive)
+    return selected
+
+
 def check_test_case(
     surface: MockSurface,
     program: Any,
@@ -2317,6 +2389,7 @@ def check_test_case(
     traps_out: set[int] | None = None,
     direct_matched_out: set[int] | None = None,
     suggest_fix: FixSuggester | None = None,
+    checked_shared_out: set[int] | None = None,
 ) -> list[RefusalReason]:
     """`suggest_fix` renders the MOCK block an UNMOCKED_* reason suggests
     (`dsl.generator.directive_snippet`, handed in by the caller so this
@@ -2377,11 +2450,14 @@ def check_test_case(
     for directive in case.mocks:
         gate.check_unmatched(directive, shared)
     gate.check_verifications()
-    for directive in case.mocks:
+    to_check = _directives_for_whole_program_checks(
+        case.mocks, shared, checked_shared_out
+    )
+    for directive in to_check:
         gate.check_file_status(directive)
-    for directive in case.mocks:
+    for directive in to_check:
         gate.check_captures(directive)
-    for directive in case.mocks:
+    for directive in to_check:
         gate.check_cics_condition(directive)
     return gate.reasons
 
@@ -2408,6 +2484,27 @@ def check_terminator_layout(
     return find_terminator_plans(surface, program, suite, scope_map, lines)[1]
 
 
+def _is_spliced_clause_directive(directive: MockDirective) -> bool:
+    """True when a directive replaces the site rather than running it natively."""
+    return not directive.is_real and directive.real_file is None
+
+
+def _spliced_mock_directives(suite: MockTestSuite) -> list[MockDirective]:
+    """Deduplicated non-pass-through mock directives across BEFORE-ALL and cases."""
+    directives: list[MockDirective] = []
+    seen: set[int] = set()
+    for directive in suite.before_all_mocks:
+        if _is_spliced_clause_directive(directive) and id(directive) not in seen:
+            seen.add(id(directive))
+            directives.append(directive)
+    for case in suite.test_cases:
+        for directive in case.mocks:
+            if _is_spliced_clause_directive(directive) and id(directive) not in seen:
+                seen.add(id(directive))
+                directives.append(directive)
+    return directives
+
+
 def check_clause_bodies(
     surface: MockSurface, suite: MockTestSuite, lines: list[str]
 ) -> list[RefusalReason]:
@@ -2418,10 +2515,13 @@ def check_clause_bodies(
     the whole statement, so every body -- the liftable ones too -- would
     be deleted with it and the case would run code the program does not
     have. Whole-program, like the splicer's own site matching: any site
-    any directive of any selected case matches is spliced. A nested site
+    any non-pass-through directive of BEFORE-ALL or any selected case
+    matches is spliced. Pass-through directives (`is_real` / `real_file`)
+    execute the original statement natively and are skipped. A nested site
     with no validated span is left to UNSUPPORTED_NESTED_MOCK_TARGET."""
     reasons: list[RefusalReason] = []
     seen: set[int] = set()
+    active_directives = _spliced_mock_directives(suite)
     for site in surface.boundary_sites:
         if site.category is None or id(site.statement) in seen:
             continue
@@ -2429,8 +2529,7 @@ def check_clause_bodies(
             continue
         matches = [
             directive
-            for case in suite.test_cases
-            for directive in case.mocks
+            for directive in active_directives
             if directive_matches_site(directive, site)
         ]
         if not matches:
@@ -2460,14 +2559,143 @@ FREE_FORMAT_LINE_LIMIT = 512
 
 #: The indentation a mock body line is spliced at (injector).
 _BODY_INDENT = " " * 19
+#: Indentation of ROWS/TERMINAL assignments inside an injector branch.
+_ROW_INDENT = " " * 27
+#: Indentation of driver MOVE / EXPECT statements.
+_DRIVER_INDENT = " " * 11
+#: Continuation indentation for split EXPECT literals.
+_EXPECT_CONT_INDENT = " " * 15
+_QUOTED_LITERAL_RE = re.compile(r"\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'")
+_COMBINING_WORD_RE = re.compile(r"(?<![\w-])(?:AND|OR)(?![\w-])", re.IGNORECASE)
+
+
+def _max_utf8_bytes(lines: Sequence[str]) -> int:
+    return max((len(line.encode("utf-8")) for line in lines), default=0)
+
+
+def _assignment_statement(value: str, target: str) -> str:
+    word = value.strip().upper()
+    if word in ("TRUE", "FALSE"):
+        return f"SET {target.strip()} TO {word}"
+    return f"MOVE {value} TO {target}"
+
+
+def _line_too_long_reason(
+    owner: str, kind: str, longest: int, sample: str
+) -> RefusalReason:
+    return RefusalReason(
+        code="MOCK_LINE_TOO_LONG",
+        message=(
+            f"{owner} has a {kind} line of {longest} bytes once spliced "
+            f"({sample[:40].strip()}...) -- cobc truncates a line past "
+            f"{FREE_FORMAT_LINE_LIMIT} bytes; break the statement across "
+            f"several lines"
+        ),
+    )
+
+
+def _check_assignment_rows(
+    owner: str,
+    kind: str,
+    pairs: Sequence[tuple[str, str]],
+    reasons: list[RefusalReason],
+) -> None:
+    for field_name, value in pairs:
+        stmt = _assignment_statement(value, field_name)
+        longest = _max_utf8_bytes(split_long_move(f"{_ROW_INDENT}{stmt}"))
+        if longest > FREE_FORMAT_LINE_LIMIT:
+            reasons.append(_line_too_long_reason(owner, kind, longest, stmt))
+
+
+def _check_directive_line_lengths(
+    directive: MockDirective, reasons: list[RefusalReason]
+) -> None:
+    owner = f"MOCK {directive.describe()}"
+    for body in directive.body_lines:
+        longest = _max_utf8_bytes(split_long_move(f"{_BODY_INDENT}{body}"))
+        if longest > FREE_FORMAT_LINE_LIMIT:
+            reasons.append(_line_too_long_reason(owner, "body", longest, body))
+    if directive.rows:
+        for row in directive.rows:
+            _check_assignment_rows(owner, "ROWS", row, reasons)
+    if directive.terminal_row:
+        _check_assignment_rows(owner, "TERMINAL", directive.terminal_row, reasons)
+
+
+def _check_move_line_length(
+    owner: str, value: str, target: str, reasons: list[RefusalReason]
+) -> None:
+    stmt = _assignment_statement(value, target)
+    longest = _max_utf8_bytes(split_long_move(f"{_DRIVER_INDENT}{stmt}"))
+    if longest > FREE_FORMAT_LINE_LIMIT:
+        reasons.append(_line_too_long_reason(owner, "MOVE", longest, stmt))
+
+
+def _expect_spliced_lines(expectation: ExpectDirective) -> list[str]:
+    upper_val = expectation.expected_value.strip().upper()
+    if upper_val in ("TRUE", "FALSE"):
+        asserted = (upper_val == "TRUE") ^ expectation.operator.startswith("NOT ")
+        return [
+            f"{_DRIVER_INDENT}IF {'NOT ' if asserted else ''}{expectation.data_name}"
+        ]
+    masked = _QUOTED_LITERAL_RE.sub('""', expectation.expected_value)
+    if _COMBINING_WORD_RE.search(masked):
+        if expectation.operator.startswith("NOT "):
+            op = expectation.operator[4:]
+            return [
+                f"{_DRIVER_INDENT}IF ({expectation.data_name} {op} "
+                f"{expectation.expected_value})"
+            ]
+        return [
+            f"{_DRIVER_INDENT}IF NOT ({expectation.data_name} "
+            f"{expectation.operator} {expectation.expected_value})"
+        ]
+    fail_op = EXPECT_FAIL_CONDITIONS.get(expectation.operator, expectation.operator)
+    return _operand_lines(
+        f"{_DRIVER_INDENT}IF {expectation.data_name} {fail_op} ",
+        expectation.expected_value,
+        _EXPECT_CONT_INDENT,
+    )
+
+
+def _check_hook_move_lengths(
+    suite: MockTestSuite, reasons: list[RefusalReason]
+) -> None:
+    for hook_name, steps in (
+        ("BEFORE-ALL", suite.before_all_steps),
+        ("BEFORE-EACH", suite.before_each_steps),
+        ("AFTER-EACH", suite.after_each_steps),
+        ("AFTER-ALL", suite.after_all_steps),
+    ):
+        for step in steps:
+            if step.kind == "MOVE":
+                _check_move_line_length(hook_name, step.value, step.target, reasons)
+
+
+def _check_case_line_lengths(case: MockTestCase, reasons: list[RefusalReason]) -> None:
+    owner = f"TESTCASE {case.name!r}"
+    for step in case.steps:
+        if step.kind == "MOVE":
+            _check_move_line_length(owner, step.value, step.target, reasons)
+    for value, target in case.setup_moves:
+        _check_move_line_length(owner, value, target, reasons)
+    for expectation in case.expectations:
+        longest = _max_utf8_bytes(_expect_spliced_lines(expectation))
+        if longest > FREE_FORMAT_LINE_LIMIT:
+            sample = (
+                f"EXPECT {expectation.data_name} {expectation.operator} "
+                f"{expectation.expected_value}"
+            )
+            reasons.append(_line_too_long_reason(owner, "EXPECT", longest, sample))
 
 
 def check_mock_body_line_length(suite: MockTestSuite) -> list[RefusalReason]:
-    """MOCK_LINE_TOO_LONG (issue #322): a mock body line is spliced
-    verbatim, and cobc -free truncates a line past 512 bytes -- the
-    suite would pass lint and then fail to compile with syntax errors
-    that never mention the truncation. A `MOVE <one long literal> TO ...`
-    is split into `&` pieces by the splicer and never refused."""
+    """MOCK_LINE_TOO_LONG (issue #322): a spliced mock body, ROWS,
+    TERMINAL, MOVE, or EXPECT line past 512 bytes is truncated by
+    `cobc -free` -- the suite would pass lint and then fail to compile
+    with syntax errors that never mention the truncation. A
+    `MOVE <one long literal> TO ...` or simple `EXPECT` with one long
+    literal is split into `&` pieces by the splicer and never refused."""
 
     reasons: list[RefusalReason] = []
     seen: set[int] = set()
@@ -2479,23 +2707,8 @@ def check_mock_body_line_length(suite: MockTestSuite) -> list[RefusalReason]:
         if id(directive) in seen:
             continue
         seen.add(id(directive))
-        for body in directive.body_lines:
-            longest = max(
-                len(line.encode("utf-8"))
-                for line in split_long_move(f"{_BODY_INDENT}{body}")
-            )
-            if longest <= FREE_FORMAT_LINE_LIMIT:
-                continue
-            reasons.append(
-                RefusalReason(
-                    code="MOCK_LINE_TOO_LONG",
-                    message=(
-                        f"MOCK {directive.describe()} has a body line of "
-                        f"{longest} bytes once spliced ({body[:40].strip()}"
-                        f"...) -- cobc truncates a line past "
-                        f"{FREE_FORMAT_LINE_LIMIT} bytes; break the "
-                        f"statement across several lines"
-                    ),
-                )
-            )
+        _check_directive_line_lengths(directive, reasons)
+    _check_hook_move_lengths(suite, reasons)
+    for case in suite.test_cases:
+        _check_case_line_lengths(case, reasons)
     return reasons

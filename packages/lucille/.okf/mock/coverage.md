@@ -40,7 +40,7 @@ report/coverage.py
   format_coverage_console(report, name, original=, program_name=)
                                             -- ORIGINAL number leads; instrumented labelled below
 
-cli/commands/run.py: _cmd_run
+engine/run_suite.py: _SuiteRun (lu mock run)
   --coverage / --coverage-out / --coverage-fail-under wiring. Only parse_gcov runs
   inside the sandbox (the .gcda/.gcov files die with it); the remap and the console
   formatting happen after it, since the headline number comes from the remap.
@@ -97,6 +97,21 @@ its commented-out copy (`_source_edits.comment_and_replace`'s
 replacement block after it to the statement's first original line, so
 the statement is covered exactly when its replacement ran (an untaken
 CALL-only branch used to read 100%). The same map feeds `run --trace`.
+
+Exact origins (2026-12-15, F42): `run` now passes the splicer's own record
+of where each instrumented line came from (`InstrumentedProgram.
+source_with_line_origins()`, keyword `line_origins=`) to
+`build_normalized_line_map`, `build_original_line_map` and
+`map_coverage_to_original`, and no text alignment runs for that step: a
+commented-out span keeps its own lines, its replacement names the span's
+first line, and a replacement line repeating a span line (a re-emitted AT
+END body, #332) names that line. The normalized -> original step reads the
+copybook expansion's `"<main>"` entries (`source_location_map=`) or, with
+no expansion, the identity when the normalizer kept the numbering (checked
+line by line). SequenceMatcher is now only the fallback: no origins given,
+origins that do not fit the lines, or a run with `USE REAL FILE` (its
+staging inserts lines after the splice, so `_SuiteRun.line_origins` is
+None).
 Lines rewritten in place (DFHRESP expansion, ADDRESS OF redirect) still
 drop out. `format_coverage_json` serializes both the instrumented totals and
 this mapped view; `run --coverage-json PATH` (implies `--coverage`) writes
@@ -191,7 +206,12 @@ would turn a reporting inaccuracy into a wrong mutation verdict.
 `report/branch_coverage.py`, independent of gcov: the suite is compiled
 with the trace (`-ftraceall`, as `--trace`) and the whole trace of every
 case is read. `program_points(ast, lines)` lists paragraphs, statement
-lines, IFs and EVALUATEs from the AST; `measure` walks the trace (split per
+lines and branch points from the AST: IF, EVALUATE, and (2026-12-15, F33)
+a statement with `AT END` / `INVALID KEY` / `ON SIZE ERROR` (phrase taken
+or `NOT` taken; `BranchPoint.kind` is its verb, READ, COMPUTE, ...), an
+inline test-before `PERFORM UNTIL` ("body run" / "skipped"; an out-of-line
+one is left to the paragraph counts) and `SEARCH` (one outcome per WHEN,
+then AT END; its WHEN trace entries are skipped like EVALUATE's; the phrase attributes are read through `lucille.cobol.ast.ClauseAttr`, never a string of its own, which `tests/cobol/unit/test_statement_bodies.py` checks); `measure` walks the trace (split per
 program by `TraceEntry.program`) and credits an outcome when the next
 mapped statement is that branch's first statement (elimination for empty
 branches; shared-line cases are `notMeasurable`, never guessed). Lines are
@@ -267,3 +287,12 @@ the summary without writing a file and makes `run` exit 1 under the gate
 (it shares `coverage_gate_failed` with `--coverage-fail-under`). Both flags
 are whole-binary outputs (no left-over-case rerun) and get a per-pair file
 name in directory mode.
+
+**Exact line map fix (2026-12-15).** `_exact_normalized_map` (the
+`line_origins` path) starts a new commented span at a commented line that
+follows live code, even when the line before was another statement's
+replacement (a READ replaced right after a WRITE lost its re-emitted
+NOT AT END body to the READ's line), and leaves out a live line whose text
+is not its origin's (an `UNTIL` the splicer gave an early-exit test), as
+the text alignment always did. CI caught both: the pinned ACCTPRG (98/109)
+and DEPTIMSM (112/112) coverage figures had moved.

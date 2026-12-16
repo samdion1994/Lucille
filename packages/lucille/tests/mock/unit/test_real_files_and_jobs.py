@@ -424,7 +424,8 @@ def test_step_suite_keeps_one_case_and_declares_the_files():
     assert 'MOCK SQL "INSERT"' in text
     assert 'USE REAL FILE CUST-IN FROM "/w/in"' in text
     assert 'SAVE FILE CUST-OUT TO "out/CUST-OUT"' in text
-    assert text.count("EXPECT RETURN-CODE TO BE 0") == 1
+    # The return code is the step's (its RC marker), never a check.
+    assert "EXPECT RETURN-CODE" not in text
     parse_cut(text)
 
 

@@ -37,7 +37,7 @@ lu cobol analyze   -> sys.argv monkeypatch -> lucille.cobol.cli.parse.main() (no
 lu mock export    -> engine.checks (static) -> splicer -> engine.mainframe_export (no Docker)
 lu mock skills    -> skills_cmd (install: no Docker, no parsing -- a copytree)
                        project.ai_mode (mode: reads/writes the config file's ai_mode key, replaced whole via lucille.core.atomic_write)
-lu mock report    -> report.test_report.build_report (parse + lucille.cobol analyzers + engine.checks; --execute/--mutate re-invoke run/mutate as subprocesses) -> report.html_report
+lu mock report    -> report.test_report.build_report (parse + lucille.cobol analyzers + engine.checks; --execute runs engine.run_suite and --mutate mutation.runner.run_mutation in process, into a scratch folder made only then and removed when the report is built) -> report.html_report
 lu mock journal   -> report.journal.append_entry only  (no Docker, no parsing)
 lu mock clean     -> report.artifacts (removes .lucille/ reports and saved results: in a .lucille/ only
                      files ending in a report.artifacts.KINDS suffix, and not its folders, so the
@@ -60,7 +60,9 @@ lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration
   `register_<name>(subparsers)` in help order.
 * `cli/_args.py` -- the argparse `type=` helpers the commands share
   (`_timeout_seconds`, `_percent`, `_positive_seconds`, `_suite_name`).
-* `cli/_common.py` -- helpers more than one subcommand calls:
+* `cli/_common.py` -- re-exports, under their old names, the helpers in
+  `engine/common.py` that more than one subcommand (and the engine
+  services) calls:
   `_resolve_program_and_cut`, `_apply_config_to_args` / `_with_copybook_aliases`,
   `_check_input_files`, `_layout`, `_check_rows_non_negative`,
   `_write_report_file`, `_save_result`, `_default_output`, `_several_suites`,
@@ -76,8 +78,12 @@ lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration
   `DFHRESP(...)` and `DFHVALUE(...)` macros — and the `_Scaffold`
   dataclass since R5, 2026-11-24; with `_fill_cut_file` (split over
   `_plan_cut_fill`, `_apply_cut_inserts`, and `_report_fill_outcome`),
-  `_main_line_or_bare`, `_refuse_unusable_scaffold`), `fixtures`, `suites`, `run` (`_cmd_run`,
-  `_cmd_run_suite`, which runs `_imply_run_flags` and `_report_checks`,
+  `_main_line_or_bare`, `_refuse_unusable_scaffold`; since 2026-12-15 all of
+  it is `engine/generate_suite.py` and the command only builds a
+  `GenerateSuiteRequest`), `fixtures`, `suites`, `run` (`_cmd_run`: the `.cut`
+  given as the program, directory mode `_run_directory` and `_run_one`; the
+  run itself is `engine/run_suite.py` since 2026-12-15: `_run_with_reruns`,
+  `_run_single_suite`, which runs `_imply_run_flags` and `_report_checks`,
   then hands a `_SuiteRun` the rest (since R5, 2026-11-24): `stage` calls
   `_stage_real_files`, then `build`, `execute`, and `report`, which calls
   `_report_coverage` and `_print_trace`; `_run_directory`,
@@ -102,13 +108,13 @@ minor release. `run`, `debug`, `export` and `mutate` no longer assemble the
 instrumented program themselves: they call `engine.build.build_instrumented`
 with a `BuildOptions` (trace, behaviour, column offset, record targets).
 
-Commands modules import from `_common`, `_args` and each other, never from
-`main` or `parser` at import time; the exceptions are `_cmd_init`, which
-imports `build_parser` at call time to re-parse its generate/run argv, and
-`_cmd_job`, which hands `cli.main.main` to the job runner. A test that
-monkeypatches a function a command calls patches the command's module
-(`lucille.mock.cli.commands.init._cmd_run`,
-`lucille.mock.cli.commands.run._cmd_run_suite`), not `main`.
+Commands modules import from `_common`, `_args`, the engine and each other,
+never from `main` or `parser` (since 2026-12-15 without exception: `init` and
+`job` call the engine services instead of re-entering the command line, so
+the CLI has no import cycle left). A test that monkeypatches a function a
+command calls patches the module that calls it
+(`lucille.mock.cli.commands.init._run`, `lucille.mock.engine.run_suite.
+_run_single_suite`), not `main`.
 
 If no argument at all is given, `main()` prints help and returns 2 (a usage
 error, as `lu cobol` and `lu jcl` do).
@@ -451,14 +457,13 @@ values instead of empty mock bodies. `_cmd_init` (`cli/commands/init.py`):
    `.cut` path already exists and `--force` wasn't given (a check `init`
    owns itself -- plain `generate` has no such guard at all, and adding
    one there was out of scope for this design).
-2. Builds a real `generate --with-data --scenarios <...> [--seed <...>]
-   [--copybook-path <...>]*` argv list and parses it with this module's
-   own `build_parser()`, then calls `_cmd_generate` on the result --
-   reentrant rather than a refactor of `_cmd_generate`'s internals (a
-   deliberate departure from the original design doc's proposed
-   plain-function-returning-a-result-object refactor: lower risk for the
-   same external behavior). Stops here, propagating the exit code, if
-   `generate` itself failed (e.g. a zero-scenario bundle).
+2. Builds a `GenerateSuiteRequest(with_data=True, scenarios=..., seed=...,
+   copybook_path=...)` and runs `engine.generate_suite` in process (since
+   2026-12-15; it used to parse an argv with `build_parser()` and call
+   `_cmd_generate`, the CLI's one import cycle). The request's defaults are
+   the parser's (`tests/mock/unit/test_engine_requests.py`). Stops here,
+   propagating the exit code, if `generate` itself failed (e.g. a
+   zero-scenario bundle).
 3. `--scenarios branches|all` prints the scenario branch-verification
    caveat (the 2026-09-04 scenario-branch-verification note (removed)) -- a
    scenario named for an arm is not yet verified to reach it.
@@ -470,9 +475,8 @@ values instead of empty mock bodies. `_cmd_init` (`cli/commands/init.py`):
    naming the exact `run --cut ... --record-expectations` command to run
    later, and returns 0 (the scaffold with real data is still a
    strictly better outcome than plain `generate`, even unrecorded).
-   Ready: builds a `run --cut <output> --record-expectations
-   [--copybook-path <...>]*` argv the same way and calls `_cmd_run` on
-   it, returning its own exit code.
+   Ready: builds a `RunSuiteRequest(cut=<output>, record_expectations=True,
+   copybook_path=...)` and runs `engine.run_suite`, returning its exit code.
 
 See the 2026-09-15 init-command design note (removed).
 
@@ -2425,8 +2429,8 @@ first case of `lu mock generate --seed N --real <subprograms>`, i.e. exactly
 what the job runner's step suite would carry. Per step program with no source
 and not emulated: a `[[stub]]` copying the step's input DDs to each output
 dataset (or `empty`). A SORT / IEBGENER step `utility_gap` says the runner
-cannot emulate (no SYSIN, control cards in a dataset, IEBGENER SYSIN) gets a
-`steps_only` stub. `write_app_toml` / `load_app_toml`: paths relative to the
+cannot emulate (no SYSIN, control cards in a dataset, an IEBGENER statement
+`sort_tasks.iebgener_plan` refuses) gets a `steps_only` stub. `write_app_toml` / `load_app_toml`: paths relative to the
 file; a `[[program.mock]]` is `mock = 'SQL "SELECT A"'` plus a literal
 multi-line `body`.
 
@@ -2440,8 +2444,12 @@ that gaps does not stop the next (a dataset it should have written then
 gaps its reader). Report: each job's report plus `name` and `new_datasets`,
 `generated_inputs`, `first_failure` (the first job not passed / recorded),
 `verdict` (incomplete > failed > passed / recorded). Exit 0 / 1 / 3 as
-`lu mock job`. The CLI hands `args._cli_main` (set by `cli.main.main`) to
-the runner instead of importing `cli.main` (no new import cycle).
+`lu mock job`. The CLI hands `engine.suite_engine.ENGINE` to the runner
+(`JobOptions.engine`, `map_application(engine=)`): each COBOL step calls
+`engine.generate_suite` and `engine.run_suite` in process, its output going
+to the step's log through `_console.capture` (no `redirect_stdout`). Until
+2026-12-15 the CLI handed `cli.main.main` itself and a step re-entered the
+command line.
 
 Checked 2026-11-17 on all 18 parser-eval job streams (copied out of the
 repo): the six jclstream decks (37-39 jobs each, no COBOL source: 11 stubbed
@@ -2449,8 +2457,35 @@ programs, 12 SORT steps with no SYSIN) and twelve COBOL shops (estate,
 shop-large, shop-replacing, lineage-big: 8-10 jobs, 16-56 programs, up to 148
 resource mocks) all `--record` and then pass a second run; an edited input
 fails the first job that reads it and every job downstream. Not modelled:
-one generation per GDG (a `(-1)` reads the current one), the outside
-inputs' real contents (put the files in the inputs folder). VSAM / IDCAMS
+the outside inputs' real contents (put the files in the inputs folder).
+
+**Relative GDG generations and more utility statements (2026-12-15, M5 F29,
+F30, F47).** `jobstream/gdg.py`: the base name still holds a GDG's newest
+generation (what the end-of-job comparison checks), and `JobRun.gdg`
+(`GdgGenerations`) keeps the others: every `(+n)` a step wrote
+(`_keep_written_generation`, so `(+1)` still reads its own records after
+`(+2)`), and the data folder's `BASE(0)` / `BASE(-n)` files (`BASE(0)` is
+also read as the base when no `BASE` file was given; `(-n)` reads its file,
+and without one still reads the job-start generation as before). A
+generation whose records no LRECL fits is kept whole
+(`Generation.unsplit`, `gdg_previous_unsplit`). With `carry`, a GDG the job
+wrote a generation of is rolled: the folder gets `BASE(0)` = newest,
+`BASE(-1)`, ... down to the oldest given (`_carry_generations`), and the
+job-start `BASE(g)` files are not copied back over them.
+`jobstream/utilities.py`: sort keys and INCLUDE fields in PD, FI, FL
+(IEEE, 4 or 8 bytes), UFF and SFF besides CH/ZD/BI; `SortPlan` runs
+SKIPREC/STOPAFT, INCLUDE/OMIT, INREC, SORT, SUM FIELDS=NONE (first record
+of each key; any other SUM is a gap) in DFSORT's order; the CH order table
+is `runtime._ebcdic.EBCDIC_TABLE`; `control_statements(lines, verbs)` reads
+IEBGENER's verbs too. `jobstream/sort_tasks.py`: OUTFIL (FNAMES / FILES,
+INCLUDE / OMIT, SAVE, BUILD / OUTREC; a SORTOUT no OUTFIL names still gets
+the main task's records), JOINKEYS (FILE=F1/F2 or F1=dd, ascending keys,
+REFORMAT with `?`, JOIN UNPAIRED[,F1][,F2][,ONLY]; the joined records are
+what the main task reads), IEBGENER `GENERATE` + `RECORD FIELD=(len,
+pos|'literal',,out)` (a conversion, IDENT, LABELS, EXITS or MEMBER is a
+gap), and `check_sort` covering all of it (`app.utility_gap` calls it).
+`runner._run_utility` is split into `_run_copy`, `_joined_input`,
+`_run_outfil`. VSAM / IDCAMS
 and SORT control cards in a control-library member are modelled since
 2026-11-18 (below).
 
@@ -2765,10 +2800,14 @@ whose first field is a halfword binary length (`entry_parameters.
 entry_parameter_fields`), `step_suite(parm=)` drops the generated MOVEs to
 that record's fields and sets the length to the text's length and the fields
 after it to the text, in order; a step with no PARM passes length 0. A record
-of any other shape keeps its generated values. The suite still reads the
-return code through `EXPECT RETURN-CODE TO BE 0`, and the step's log no longer
-shows a nonzero one as a failed case (`_log_with_return_code`: `[RC 4] step
-NAME`).
+of any other shape keeps its generated values. Since 2026-12-15 the step's
+suite asserts nothing about the return code: it is run with
+`RunSuiteRequest(return_codes=True)`, its one case prints an `RC` marker, and
+the step takes `TestResult.return_code` (`runner._return_code`); before, a
+dummy `EXPECT RETURN-CODE TO BE 0` failed on any nonzero code and the runner
+dug the value out of the failure text. Any failure the case reports is now
+the program's own. The step's log shows the code in place of the pass line
+(`_log_with_return_code`: `[RC 4] step NAME`, `1 run, return code 4`).
 
 ### `lu mock carve PROGRAM [--trace FILE | --trace-dir DIR] [--boundaries FILE]` (2026-12-03)
 
@@ -2791,6 +2830,15 @@ case performs the entry `THRU` the program's last paragraph (`entry_thru`,
 `CarveResult.notes`, which the command prints. Events several routes share are
 attributed to each of them and marked with a `NOTE` comment
 (`shared_event_paragraphs`): the trace does not say which pass made a call.
+Since 2026-12-15 (M5, F31) an event that carries `RecordedEvent.pass_id`
+(1 for the loop's first pass) goes to the route that pass took alone
+(`path_report.pass_routes` lists each pass's route in order) and is not
+counted as shared; a `pass_id` past the trace's passes falls back to the
+paragraph. `--copybook-path` (and the config's list, through
+`_apply_config_to_args`) reaches `entry_thru` / `carve_suite` /
+`carve_from_files` as `copybook_paths`: the program is copybook-expanded
+before its paragraphs are ordered, so a route paragraph a COPY brings in is
+found instead of being reported as unreachable.
 
 Also added in Phase 2: `lu mock clean --cache` (also active under `--all`) clears
 compiled-binary cache slots via `runtime.binary_cache.clear_binary_cache`, and
@@ -2913,7 +2961,7 @@ needs `map_application`; it lives there so `datasets` does not import `app`).
 joins each read file's `data/<PROG>/<n>-<FILE>.dat` in scenario order, keyed by
 FD / SELECT name, with the DD each ASSIGN names (`ddname_of_assign`).
 For COBOL targets: one file per read file, named by DD. For JCL files or
-folders: `map_application(jcl=..., command=None)` (PROC folders under
+folders: `map_application(jcl=..., engine=None)` (PROC folders under
 `--root` found too), then one file per outside input, named by DSN, from its
 first reader's `program_files` (one generate per program) or
 `placeholder_lines` when the first reader is a utility, has no source or has
@@ -3031,16 +3079,41 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
   process because a run compiles
   and runs COBOL for minutes and prints as it goes: a hung case or a crash
   costs the call, not the server.
-* Tools: `run_tests` (`run`), `affected_tests` (`affected`), `init_tests`
-  (`init`), `run_job` (`job`), `app_init` / `app_run` (`app init|run`),
-  `generate_datasets` (`datasets`). `run_tests` / `affected_tests` are
-  annotated idempotent, the others not; none read-only.
+* Tools (`MOCKY_TOOLS`, 18): `run_tests` (`run`), `affected_tests`
+  (`affected`), `init_tests` (`init`), `run_job` (`job`), `app_init` /
+  `app_run` (`app init|run`), `generate_datasets` (`datasets`),
+  `lint_tests` (`lint`), `generate_tests` (`generate`), `test_dependencies`
+  (`dependencies`), `list_suites` (`suites`), `mutate_tests` (`mutate`),
+  `test_report` (`report`), `carve_tests` (`carve`), `explain_code`
+  (`explain`), `check_setup` (`setup --check`), `app_diff` (`app diff`),
+  `run_screens` (`screens`). Read-only (`readOnlyHint`): `lint_tests`,
+  `test_dependencies`, `list_suites`, `explain_code`, `check_setup`.
+  Idempotent: those, `run_tests`, `affected_tests`, `mutate_tests`,
+  `app_diff`. Flags passed on: `run_tests` `coverage`, `branch_coverage`
+  (the `--branch-coverage` file comes back under `branch_coverage`; `_run`'s
+  `files` takes any number of `(flag, key)` JSON files), `trace`, `signs`;
+  `app_init` `data`, `mask_pii`, `signs`; `run_job` `signs`,
+  `allow_degraded`; `app_run` `allow_degraded`. `signs` is an enum
+  (native, mainframe).
+* Hardening (2026-12-15): every value passed on (case, tag, name, job,
+  since, code, a path) that starts with `-` is `MockyToolError` before any
+  child starts (`_value`), so a case named `--keep-sandbox` is never read as
+  the flag; a root file named `-x.cbl` given by absolute path goes as
+  `./-x.cbl`. The child's environment is `runtime._proc.scrubbed_env()`:
+  names matching `SENSITIVE_ENV_RE` (`RUNNER_*`, `LEGACYLENS_*`, `TOKEN`,
+  `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`, `PRIVATE_KEY`, `ACCESS_KEY`,
+  `CREDENTIAL`) are dropped; the runner's suite children use the same
+  function. Output is decoded as UTF-8 with `errors="replace"`, so a
+  DISPLAY of EBCDIC or binary data cannot fail the call.
 * `src/lucille/mcp/mock.py` -- the SDK side, in the shared `lucille.mcp`
   package. `build_server()` starts from the COBOL server
   (`lucille.mcp.cobol.build_server` over a `Workspace(root)` with the disk
   facts cache, `--cobol-tools` as its `--tools` spec, warm-up thread started)
-  and adds the seven tools, appending `INSTRUCTIONS` to the COBOL ones. The
-  server is named `lucille`. `--cobol-tools none` serves the seven alone.
+  and adds the 18 tools, appending `INSTRUCTIONS` to the COBOL ones. The
+  server is named `lucille`. `--cobol-tools none` serves the 18 alone.
+  `add_mock_tools` registers the first seven, `_add_suite_tools` and
+  `_add_app_tools` the rest; shared argument types (`Program`, `Cut`,
+  `CopybookPaths`, `Signs`, `AllowDegraded`) keep the schemas alike.
   `run_stdio()` serves through `lucille.mcp.cobol._serve_stdio`, so a client
   that closes stdin still gets every answer it is owed. Its `off_loop`
   answers a cancelled request at once and sets that call's cancel flag, so
@@ -3068,7 +3141,7 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
 * **`project/config.py`**: recognizes `[mock.dialect]` (`DialectConfig`) and
   `[mock.profiles.<name>]` (`MockProfile`) in `lucille.toml` (documented in
   `ai/skills/lucille-mock-setup/reference/settings.md`).
-* **`lu mock run` (`cli/commands/run.py`)**: prints the assertion-quality
+* **`lu mock run` (`engine/run_suite.py`)**: prints the assertion-quality
   summary line (`format_assertion_quality_line`) and embeds
   `summary.assertionQuality` in `--json-report`.
 * **`lu mock job` & `lu mock app run` (`cli/commands/job.py`, `cli/commands/app.py`, `jobstream/runner.py`, `jobstream/app.py`)**:
@@ -3078,6 +3151,19 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
   populated `degraded_steps` / `degraded_jobs`).
 * **`lu mock report --mainframe-output DIR` (`cli/commands/report.py`)**:
   passes offline z/OS JES spool and dataset dumps to `report/l4_oracle.py`.
+  A spool downloaded in binary is read as CP037 EBCDIC (`runtime._ebcdic.
+  DEFAULT_CODEPAGE`); one with no line ends is cut into 133/121/81/80-byte
+  print records, and an ASA carriage-control column in front of a
+  `__LUCILLE__` marker is dropped (2026-12-15, F32).
+* **Config and number checks (2026-12-15, F52)**: `suites`, `clean` and
+  `journal` read the project config without having `--copybook-path` or
+  `--seed`, so `main._READS_CONFIG` names them: a malformed `lucille.toml`
+  stops them with exit 1 (`--no-config` still runs them). `lu mock job`
+  refuses `--timeout` or `--rows` below 1 as a usage error naming the flag
+  (checked in `_cmd_job`, so the message is not argparse's usage line), and
+  fills `--copybook-path` / `--seed` from the config through
+  `_apply_config_to_args` like every other command (`--seed` defaults to
+  None, then 0).
 * **`lu mock app init --scheduler FILE [--scheduler-format auto|controlm|ca7|tws]` (`cli/commands/app.py`, `jobstream/schedulers.py`)**:
   imports read-only batch scheduler exports (Control-M XML, CA-7, TWS/IWS, plus
   custom parsers via `register_scheduler_importer`) into `app.order` when

@@ -192,7 +192,8 @@ ignore_missing_imports = true
 jcl = 90
 cobol = 90
 asm = 80
-mock = 83
+# mock: 90.6% measured 2026-12-15 on tests/mock alone, no GnuCOBOL (was 83).
+mock = 88
 pl1 = 80
 core = 90
 # Moved out of lucille.cobol on 2026-11-21 (was lucille.cobol.definitions); keeps

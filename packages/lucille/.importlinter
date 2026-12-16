@@ -131,20 +131,22 @@ containers = lucille.mock
 layers =
     cli
     web
-    mutation | debug
-    report
+    report.test_report : report.html_report
+    mutation | debug | jobstream
     engine
-    jobstream | project | runner
+    project | runner
+    report.artifacts : report.baseline : report.boundary_coverage : report.branch_coverage : report.coverage : report.formatters : report.journal : report.json_report : report.l4_oracle : report.program_analysis : report.record_rewrite : report.results : report.sweep : report.trace : report.unreachable
     dsl
     splicer
     analysis
     model | runtime | copybooks
-    _decimal | _lines | _literals | _qualified | _source_edits | _state | debugging_lines
+    _console | _decimal | _lines | _literals | _qualified | _source_edits | _state | debugging_lines
 exhaustive = True
 exhaustive_ignores =
     __main__
     agent
     api
+    report
 
 [importlinter:contract:mcp-public]
 name = Only lucille.mcp.api is reachable from the CLI controller

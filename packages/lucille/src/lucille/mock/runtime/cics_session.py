@@ -372,6 +372,7 @@ class CicsSession:
         userid: str = "LUUSER",
         sysid: str = "CICS",
         applid: str = "LUCILLE",
+        termid: str = "T001",
         current_date: str | None = None,
         vsam_store: VsamStore | None = None,
         on_syncpoint: Callable[[], None] | None = None,
@@ -380,6 +381,7 @@ class CicsSession:
         self.userid = userid
         self.sysid = sysid
         self.applid = applid
+        self.termid = termid
         self.current_date = current_date
         self.vsam_store = vsam_store
         self._on_syncpoint = on_syncpoint
@@ -421,6 +423,9 @@ class CicsSession:
         self._tsq_pos: dict[str, int] = {}
         #: EIBTASKN of the task now running: a LINKed level is the same task.
         self.task_number = 0
+        self._task_seq = 0
+        #: True once ABEND or top-level RETURN already finalized the current task.
+        self._task_ended: bool = False
         #: Files with a browse a STARTBR began and no ENDBR has ended.
         self._browsing: set[str] = set()
         #: Browse -> the key its STARTBR gave or its last read returned
@@ -822,19 +827,28 @@ class CicsSession:
                 except KeyError:
                     return  # an unknown file: the command fails on its own
 
+    def next_task_number(self) -> int:
+        """Advance and return the monotonic EIBTASKN for a new top-level task."""
+        self._task_seq += 1
+        self.task_number = self._task_seq
+        return self.task_number
+
     def commit(self) -> None:
         """End the unit of work: its changes stay, and the records READ
         UPDATE held are let go."""
         self.unit_of_work.commit()
         self._held.clear()
+        if self._on_syncpoint is not None:
+            self._on_syncpoint()
 
     def backout(self) -> list[str]:
         """Put back every recoverable resource the unit of work changed, as
         CICS does when a task abends or rolls back; what was put back."""
         self._held.clear()
-        positions = dict(self.unit_of_work.ts_pos)
         datasets = set(self.unit_of_work.files)
-        restored = self.unit_of_work.backout(self.vsam_store, self.tsq, self.tdq)
+        restored = self.unit_of_work.backout(
+            self.vsam_store, self.tsq, self.tdq, self._tsq_pos
+        )
         # Putting a data set back ends its browses in the store; end them
         # here too, so ENDBR answers INVREQ as for any browse not begun.
         self._browsing = {
@@ -842,13 +856,8 @@ class CicsSession:
             for cics_file in self._browsing
             if self._browse_dataset(cics_file) not in datasets
         }
-        for name, pos in positions.items():
-            # The read position goes back with the queue; a queue put back to
-            # before it existed is read from its start, as after DELETEQ TS.
-            if pos is None or name not in self.tsq:
-                self._tsq_pos.pop(name, None)
-            else:
-                self._tsq_pos[name] = pos
+        if self._on_rollback is not None:
+            self._on_rollback()
         return restored
 
     def _browse_dataset(self, browse: str) -> str:
@@ -862,15 +871,12 @@ class CicsSession:
         if cmd == "SYNCPOINT":
             if args.get("ROLLBACK"):
                 self.backout()
-                if self._on_rollback is not None:
-                    self._on_rollback()
             else:
                 self.commit()
-                if self._on_syncpoint is not None:
-                    self._on_syncpoint()
             return RESP_NORMAL, {}
         if cmd == "ABEND":
             self.backout()
+            self._task_ended = True
             code = args.get("ABCODE", "LUAB").upper()
             self.pending_transition = CicsTransition(
                 kind="ABEND",
@@ -902,6 +908,7 @@ class CicsSession:
         # program returns to its caller.
         if self.link_depth == 0:
             self.commit()
+            self._task_ended = True
             self._end_task_channels(args)
         next_tid = args.get("TRANSID", "").upper() or None
         self.pending_transition = CicsTransition(
@@ -949,6 +956,8 @@ class CicsSession:
             hops = 1
             while (onward := self._pending_xctl_target()) is not None:
                 if hops >= self.max_link_hops:
+                    self.backout()
+                    self._task_ended = True
                     self.pending_transition = CicsTransition(
                         kind="ABEND",
                         from_program=self.current_program,
@@ -1103,7 +1112,7 @@ class CicsSession:
                 "USERID": self.userid,
                 "SYSID": self.sysid,
                 "APPLID": self.applid,
-                "FACILITY": "T001",
+                "FACILITY": self.termid,
                 "NETNAME": "LUNETS01",
                 "STARTCODE": "TD",
                 "PROGRAM": self.current_program,
@@ -1153,9 +1162,16 @@ class CicsSession:
         if cics_file in self.file_key_names and not args.get("KEY_NAME"):
             args = {**args, "KEY_NAME": self.file_key_names[cics_file]}
         browse = cics_file or target
-        if cmd in _BROWSE_COMMANDS and args.get("REQID", "0").strip() not in ("", "0"):
-            # CICS keeps one browse of a file per REQID
-            browse = f"{browse}{_REQID_MARK}{int(args['REQID'])}"
+        if cmd in _BROWSE_COMMANDS:
+            raw_reqid = args.get("REQID", "").strip()
+            if raw_reqid:
+                try:
+                    reqid_num = int(raw_reqid)
+                except ValueError:
+                    return RESP_INVREQ, {}
+                if reqid_num != 0:
+                    # CICS keeps one browse of a file per REQID
+                    browse = f"{browse}{_REQID_MARK}{reqid_num}"
         try:
             res = self._run_vsam_for_cics(cmd, target, args, browse)
         except KeyError:
@@ -1192,6 +1208,7 @@ class CicsSession:
             if browse not in self._browsing:
                 return _INVALID_REQUEST
             self._browsing.discard(browse)
+            store.end_browse(target, browse=browse)
             return VsamResult("00")
         if target not in store._open_modes:
             store.open(target, "I-O")
@@ -1412,31 +1429,11 @@ class CicsSession:
         """DELETE RIDFLD KEYLENGTH(n) GENERIC: every record whose key starts
         with the first *n* bytes; NUMREC says how many. None is NOTFND."""
         assert self.vsam_store is not None
-        store = self.vsam_store
-        count = 0
-        while True:
-            # a cursor of its own: the program's browses keep their place
-            found = store.read_key(
-                target, key, key_name=key_name, generic=length, browse=_GENERIC_SCAN
-            )
-            if found.record is None:
-                break
-            pk = store.key_of(target, found.record)
-            if pk is None:
-                break
-            deleted = store.delete(target, pk)
-            if deleted.status not in ("00", "02"):
-                self.numrec = count
-                return deleted  # NOTOPEN and the like, as a plain DELETE says
-            count += 1
+        result, count = self.vsam_store.delete_generic(
+            target, key, length, key_name=key_name
+        )
         self.numrec = count
-        if count == 0:
-            return VsamResult("23", message="no record has the generic key")
-        return VsamResult("00")
-
-
-#: The store cursor a DELETE GENERIC finds its records with.
-_GENERIC_SCAN = "\x00generic-delete"
+        return result
 
 
 def _generic_length(args: Mapping[str, str]) -> int | None:
@@ -1574,6 +1571,7 @@ class CicsChainRunner:
         self.session.invoking_program = ""
         # Browses belong to the task that started them.
         self.session.end_browses()
+        self.session._task_ended = False
         while current_prog is not None and hops < self.max_hops_per_turn:
             hops += 1
             programs.append(current_prog)
@@ -1603,11 +1601,12 @@ class CicsChainRunner:
                 break
             break
         # The task is over: an abend backs out its unit of work, any other
-        # end commits it.
-        if abend_code is not None:
-            self.session.backout()
-        else:
-            self.session.commit()
+        # end commits it (skipped if ABEND or top-level RETURN already did).
+        if not self.session._task_ended:
+            if abend_code is not None:
+                self.session.backout()
+            else:
+                self.session.commit()
         turn_screens = tuple(self.session.screens[screen_start:])
         return (
             CicsTurnTranscript(
