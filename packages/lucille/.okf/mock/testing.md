@@ -696,6 +696,28 @@ the subprogram's source gone the program is refused with the `MOCK CALL` fix.
 `test_ambiguous_paragraph.py` a duplicated name whose bodies are only
 EXIT / CONTINUE (not ambiguous) beside one that is, an inert name a GO TO, PERFORM or THRU names, or that opens a section a jump names (still ambiguous) and a case PERFORMing an inert duplicated name (refused); `test_screens_command.py` a callee linked from outside PROGRAMS (not copied) and one linked inside it (copied from the resolved target); `test_screens_calls.py` a CEEDAYS picture with MMM (2518, not 2520).
 
+Shared paragraph names and same-line arms (2026-12-16):
+`unit/test_shared_paragraph_names.py` pins `qualify_shared_paragraphs` (each
+shared paragraph `X OF S`; PERFORM / THRU / GO TO / ALTER references resolved
+by the COBOL rule; an ambiguous reference left bare) and the `.cut` spelling
+(`PERFORM X IN S THRU Y OF S`, `MOCK` / `VERIFY PARAGRAPH X OF S`, a qualifier
+refused on any other category). `test_ambiguous_paragraph.py` now checks each
+section's body on its own (S2's AUDITLOG demanded only through S2) and keeps
+the refusal for a name defined twice in one section;
+`test_reachability_procedure_index.py` walks the cobol keys once normalized.
+Review fixes (stacked on PR 208): `test_shared_paragraph_names.py` also pins a
+second definition in one section staying a duplicate, computed GO TO / SORT /
+MERGE / XML PARSE procedures resolved by their qualifiers, `section_name_hint`,
+and the MOCK SECTION refusal for `X OF S` in the program or a case's PERFORM;
+`test_flow_probes.py` pins the reach check keyed by the branch's own paragraph.
+`unit/test_flow_probes.py` plans a split for an arm sharing its line with
+its ELSE / WHEN / IF (`split_column`), refuses one behind a MOVE on that line,
+and checks `_Splice._apply_splits` output (nested `ELSE IF` split right to
+left, idempotent). Under GnuCOBOL `integration/test_flow_probes.py` runs
+`fixtures/shared_paragraph.cut` (PERFORM, MOCK PARAGRAPH, VERIFY PARAGRAPH by
+section, a branch key in one shared paragraph) and `fixtures/same_line_arms.cut`
+(ELSE / THEN / WHEN arms counted from their shared lines, each taken and not).
+
 LINK and backout (2026-12-06): `tests/mock/integration/test_screens_link.py`
 compiles a caller that WRITEs a record to a `RECOVERY(BACKOUTONLY)` file and
 LINKs to a program that changes the COMMAREA and rolls back (the screen shows

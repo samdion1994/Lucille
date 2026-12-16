@@ -2838,7 +2838,9 @@ paragraph. `--copybook-path` (and the config's list, through
 `_apply_config_to_args`) reaches `entry_thru` / `carve_suite` /
 `carve_from_files` as `copybook_paths`: the program is copybook-expanded
 before its paragraphs are ordered, so a route paragraph a COPY brings in is
-found instead of being reported as unreachable.
+found instead of being reported as unreachable. A paragraph two SECTIONs
+share is keyed `X OF S` once the program is normalized; the trace names it
+`X`, so reachable names are compared by `flow_targets.bare_name`.
 
 Also added in Phase 2: `lu mock clean --cache` (also active under `--all`) clears
 compiled-binary cache slots via `runtime.binary_cache.clear_binary_cache`, and

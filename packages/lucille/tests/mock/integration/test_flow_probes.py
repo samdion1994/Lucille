@@ -57,3 +57,36 @@ def test_generated_branch_cases_reach_their_arm(tmp_path, capsys):
     assert "VERIFY BRANCH 0000-MAIN@48:5/THEN WAS TAKEN AT LEAST ONCE, got 0" in (
         capsys.readouterr().out
     )
+
+
+@requires_docker
+def test_paragraphs_two_sections_share_run_and_mock_by_section():
+    """`DO-WORK` in SEC-A and in SEC-B (issue #284): PERFORM, MOCK
+    PARAGRAPH and VERIFY PARAGRAPH name each by its section, and a branch
+    key in one of them finds its own definition."""
+    assert (
+        main(
+            [
+                "run",
+                str(FIXTURES / "shared_paragraph.cbl"),
+                "--cut",
+                str(FIXTURES / "shared_paragraph.cut"),
+            ]
+        )
+        == 0
+    )
+
+
+@requires_docker
+def test_arms_starting_on_the_else_when_or_if_line_are_counted():
+    assert (
+        main(
+            [
+                "run",
+                str(FIXTURES / "same_line_arms.cbl"),
+                "--cut",
+                str(FIXTURES / "same_line_arms.cut"),
+            ]
+        )
+        == 0
+    )

@@ -21,9 +21,11 @@ Refused, so a probe never splices where it cannot be sound:
   (UNRESOLVED_PROBE_TARGET). A key whose line no longer holds a branch,
   after an edit above it, still resolves when its paragraph has exactly
   one IF (for THEN / ELSE) or EVALUATE (for WHEN arms): `_moved_branch`;
-* a header that does not own its line, `P1. MOVE ...`, or an arm whose first
-  statement shares its line with the IF / ELSE / WHEN before it
-  (PROBE_HEADER_LAYOUT): the count goes on a line of its own;
+* a header that does not own its line, `P1. MOVE ...` (PROBE_HEADER_LAYOUT):
+  the count goes on a line of its own; an arm whose first statement shares
+  its line with the IF / ELSE / WHEN before it (`ELSE MOVE 1 TO X`) is
+  counted by splitting that line in two, unless another statement (not an
+  IF / EVALUATE) comes before it on the line;
 * an arm with no statement -- an IF without ELSE, a WHEN that falls into the
   next (PROBE_HEADER_LAYOUT): there is nothing to put the count before;
 * a PARAGRAPH / SECTION some case mocks (PROBE_ON_MOCKED_TARGET): the flow
@@ -50,6 +52,7 @@ from lucille.cobol.ast import EvaluateStatement, IfStatement, PerformStatement
 from lucille.mock.analysis._program_walk import _nested_statement_lists
 from lucille.mock.analysis.alter import alterations
 from lucille.mock.analysis.flow_mocks import _header_line_problem, _refusal
+from lucille.mock.analysis.flow_targets import bare_name, section_name_hint
 from lucille.mock.analysis.mock_surface import _all_paragraphs
 from lucille.mock.model import (
     FLOW_CATEGORIES,
@@ -69,6 +72,11 @@ class FlowProbePlan:
     key: str
     insert_after: int
     sentence: bool = True
+    #: An arm whose first statement shares its line with the IF / ELSE /
+    #: WHEN before it (`ELSE MOVE 1 TO X`): the count goes between the two,
+    #: so line `insert_after` is split at this 0-based column (where the
+    #: statement starts, in the normalized source) instead.
+    split_column: int | None = None
 
 
 def probe_keys(suite: MockTestSuite) -> list[tuple[MockCategory, str]]:
@@ -153,6 +161,43 @@ def find_arm(program: Any, key: str) -> tuple[list[Any] | None, str | None]:
     return statements, problem
 
 
+def _branch_paragraphs(procedure: Any, para: str, line: int) -> list[Any]:
+    """The paragraphs a branch key's `para` can mean. A branch key spells
+    the paragraph's own name; a paragraph whose name two SECTIONs share is
+    keyed `X OF S` (`qualify_shared_paragraphs`), and the one holding an IF
+    / EVALUATE on the key's line is the one meant."""
+    owners = [
+        p
+        for p in _all_paragraphs(procedure)
+        if bare_name(p.paragraph_name.strip(".").upper()) == para
+    ]
+    if len(owners) > 1:
+        holding = [
+            p
+            for p in owners
+            if any(
+                isinstance(statement, IfStatement | EvaluateStatement)
+                and statement.location.line == line
+                for statement in walk_statements(p.statements)
+            )
+        ]
+        owners = holding or owners
+    return owners
+
+
+def branch_paragraph(program: Any, key: str) -> str | None:
+    """The name (as lu mock keys it, `X OF S` for a shared one) of the
+    paragraph a branch key's IF / EVALUATE is in, or None."""
+    m = _BRANCH_KEY_RE.match(key)
+    procedure = program.get_division("PROCEDURE") if program is not None else None
+    if m is None or procedure is None:
+        return None
+    owners = _branch_paragraphs(procedure, m.group("para"), int(m.group("line")))
+    if len(owners) != 1:
+        return None
+    return str(owners[0].paragraph_name).strip(".").upper()
+
+
 def find_arm_with_owners(
     program: Any, key: str
 ) -> tuple[list[Any] | None, tuple[Any, ...], str | None]:
@@ -164,11 +209,7 @@ def find_arm_with_owners(
     procedure = program.get_division("PROCEDURE") if program is not None else None
     if procedure is None:
         return None, (), "the program has no PROCEDURE DIVISION"
-    owners = [
-        p
-        for p in _all_paragraphs(procedure)
-        if p.paragraph_name.strip(".").upper() == m.group("para")
-    ]
+    owners = _branch_paragraphs(procedure, m.group("para"), int(m.group("line")))
     if len(owners) != 1:
         return (
             None,
@@ -279,22 +320,74 @@ def _suite_mocks(suite: MockTestSuite) -> Any:
 
 
 def arm_insert_problem(
-    lines: list[str], statements: list[Any]
+    lines: list[str], statements: list[Any], program: Any = None
 ) -> tuple[int | None, str | None]:
     """(the line after which a count goes in front of the arm, None), or
-    (None, why it cannot)."""
+    (None, why it cannot). For an arm whose first statement shares its
+    line, the line itself (`arm_insert_point` says where to split it)."""
+    after, _column, problem = arm_insert_point(lines, statements, program)
+    return after, problem
+
+
+def arm_insert_point(
+    lines: list[str], statements: list[Any], program: Any = None
+) -> tuple[int | None, int | None, str | None]:
+    """(line, split column, None) for where a count goes in front of an
+    arm, or (None, None, why it cannot).
+
+    The count goes on a line of its own before the arm's first statement:
+    after the line before it when the statement starts its line (split
+    column None), or between the code before it and the statement when the
+    two share a line (`ELSE MOVE 1 TO X`, `WHEN "B" PERFORM P`): the line
+    is split there. Only when nothing before it on that line is a statement
+    other than an IF / EVALUATE (`ELSE IF A = 1 MOVE ...` is fine; `MOVE 1
+    TO Y ELSE MOVE 2 TO X` is not: the MOVE in front may itself be spliced,
+    and a splice replaces whole lines). `program` is what that is checked
+    against; without it a shared line is refused."""
     if not statements:
-        return None, "the arm has no statement to put the count in front of"
+        return None, None, "the arm has no statement to put the count in front of"
     first = statements[0]
     line, column = first.location.line, first.location.column
     if not (1 <= line <= len(lines)):
-        return None, f"its first statement's line {line} is outside the source"
-    if lines[line - 1][: max(column - 1, 0)].strip():
-        return None, (
-            f"its first statement shares line {line} with the code before it "
-            f"({lines[line - 1].strip()!r}) -- put it on a line of its own"
+        return None, None, f"its first statement's line {line} is outside the source"
+    if not lines[line - 1][: max(column - 1, 0)].strip():
+        return line - 1, None, None
+    shared = (
+        f"its first statement shares line {line} with the code before it "
+        f"({lines[line - 1].strip()!r})"
+    )
+    if program is None:
+        return None, None, f"{shared} -- put it on a line of its own"
+    before = _statements_before(program, line, column)
+    if before:
+        return (
+            None,
+            None,
+            (
+                f"{shared}, which holds the {before} before it -- put the arm's "
+                f"first statement on a line of its own"
+            ),
         )
-    return line - 1, None
+    return line, column - 1, None
+
+
+def _statements_before(program: Any, line: int, column: int) -> str | None:
+    """The verb of a statement other than an IF / EVALUATE starting on
+    `line` before `column`, or None."""
+    procedure = program.get_division("PROCEDURE")
+    if procedure is None:
+        return None
+    for paragraph in _all_paragraphs(procedure):
+        for statement in walk_statements(paragraph.statements):
+            location = getattr(statement, "location", None)
+            if (
+                location is not None
+                and location.line == line
+                and location.column < column
+                and not isinstance(statement, IfStatement | EvaluateStatement)
+            ):
+                return str(getattr(statement, "statement_type", "") or "statement")
+    return None
 
 
 # --- planning --------------------------------------------------------------
@@ -334,7 +427,7 @@ def find_flow_probe_plans(
     for category, key in keys:
         if category is MockCategory.BRANCH:
             described = f'VERIFY BRANCH "{key}"'
-            after, problem = _branch_problem(program, lines, key)
+            after, column, problem = _branch_point(program, lines, key)
             if problem is not None:
                 continue
             assert after is not None
@@ -352,7 +445,9 @@ def find_flow_probe_plans(
                     )
                 )
                 continue
-            plans.append(FlowProbePlan(category, key, after, sentence=False))
+            plans.append(
+                FlowProbePlan(category, key, after, sentence=False, split_column=column)
+            )
             continue
         described = f"VERIFY {category.keyword} {key}"
         is_section = category is MockCategory.SECTION
@@ -387,6 +482,11 @@ def find_flow_probe_plans(
                     f"{described}: "
                     + (
                         f"no {category.keyword} named '{key}' in the PROCEDURE DIVISION"
+                        + (
+                            ""
+                            if is_section
+                            else section_name_hint(key, paragraph_lines)
+                        )
                         if not found
                         else f"'{key}' is declared {len(found)} times"
                     ),
@@ -407,13 +507,13 @@ def find_flow_probe_plans(
     return plans, reasons
 
 
-def _branch_problem(
+def _branch_point(
     program: Any, lines: list[str], key: str
-) -> tuple[int | None, str | None]:
+) -> tuple[int | None, int | None, str | None]:
     statements, problem = find_arm(program, key)
     if problem is not None:
-        return None, problem
-    return arm_insert_problem(lines, statements or [])
+        return None, None, problem
+    return arm_insert_point(lines, statements or [], program)
 
 
 def missing_branch_probes(
@@ -425,7 +525,7 @@ def missing_branch_probes(
     missing: dict[str, str] = {}
     for category, key in probe_keys(suite):
         if category is MockCategory.BRANCH:
-            problem = _branch_problem(program, lines, key)[1]
+            problem = _branch_point(program, lines, key)[2]
             if problem is not None:
                 missing[key] = problem
     return missing

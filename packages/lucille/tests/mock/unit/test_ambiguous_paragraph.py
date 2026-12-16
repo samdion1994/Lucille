@@ -1,13 +1,19 @@
 """Issue #284: a paragraph name defined in two SECTIONs. Every analysis
 keys paragraphs by bare name, so the reachability walk followed only the
 first definition's body: a CALL only the second one reaches ran for real
-after a clean lint, and the right MOCK was refused UNMATCHED_MOCK. Until
-name resolution is section-aware, a case reaching such a name is refused
-AMBIGUOUS_PARAGRAPH, and `generate --per-paragraph` does not scaffold it."""
+after a clean lint, and the right MOCK was refused UNMATCHED_MOCK.
+
+`flow_targets.qualify_shared_paragraphs` (run by `normalize_flow_targets`
+right after parsing) now names each such paragraph `P-INIT OF S1`, the way
+COBOL qualifies it, and points every reference at the definition the
+COBOL rule picks: the walk tells the two bodies apart, and a test case
+PERFORMs or mocks one by that name. A name defined twice in ONE section
+cannot be told apart and is still refused AMBIGUOUS_PARAGRAPH."""
 
 import pytest
 
 from lucille.cobol.api import normalize_fixed_format
+from lucille.mock.analysis.flow_targets import normalize_flow_targets
 from lucille.mock.analysis.mock_surface import analyze
 from lucille.mock.analysis.refusal import check_test_case, duplicated_paragraph_names
 from lucille.mock.analysis.source_map import annotate_nested_sites, collect_scope_map
@@ -47,10 +53,11 @@ SOURCE = """\
 """
 
 
-def _program():
-    result = parse(SOURCE, recovery=FAIL_FAST, filename="DP3.cbl")
+def _program(source: str = SOURCE):
+    result = parse(source, recovery=FAIL_FAST, filename="DP3.cbl")
     assert result.success, result.errors
-    lines = normalize_fixed_format(SOURCE.splitlines()).splitlines()
+    normalize_flow_targets(result.ast)
+    lines = normalize_fixed_format(source.splitlines()).splitlines()
     surface = analyze(result.ast)
     annotate_nested_sites(surface, collect_scope_map(result.ast, lines), lines)
     return result.ast, surface, lines
@@ -60,27 +67,60 @@ def _case(body: str):
     return parse_cut(f'TESTSUITE "s"\nTESTCASE "c"\n{body}').test_cases[0]
 
 
-def test_duplicated_paragraph_names():
+def test_a_name_two_sections_share_is_qualified():
     program, _, _ = _program()
-    assert duplicated_paragraph_names(program) == {"P-INIT"}
+    assert duplicated_paragraph_names(program) == set()
+    procedure = program.get_division("PROCEDURE")
+    names = [
+        p.paragraph_name for s in procedure._sections.values() for p in s.paragraphs
+    ]
+    assert "P-INIT OF S1" in names
+    assert "P-INIT OF S2" in names
 
 
 @pytest.mark.parametrize(
-    "body",
+    ("body", "codes"),
     [
         # The second P-INIT reaches AUDITLOG; the walk used to follow S1's.
-        '    MOCK CALL "AUDITLOG"\n        CONTINUE\n    END-MOCK\n    PERFORM S2\n',
-        "    PERFORM S2\n",
+        (
+            '    MOCK CALL "AUDITLOG"\n        CONTINUE\n    END-MOCK\n    PERFORM S2\n',
+            [],
+        ),
+        ("    PERFORM S2\n", ["UNMOCKED_CALL"]),
         # The first P-INIT's LOG1 was demanded for a case that never runs it.
-        '    MOCK CALL "LOG1"\n        CONTINUE\n    END-MOCK\n    PERFORM S1\n',
-        "    PERFORM P-MAIN\n",
+        ('    MOCK CALL "LOG1"\n        CONTINUE\n    END-MOCK\n    PERFORM S1\n', []),
+        (
+            '    MOCK CALL "AUDITLOG"\n        CONTINUE\n    END-MOCK\n    PERFORM S1\n',
+            ["UNMOCKED_CALL", "UNMATCHED_MOCK"],
+        ),
+        # Each definition by its qualified name.
+        (
+            '    MOCK CALL "LOG1"\n        CONTINUE\n    END-MOCK\n'
+            "    PERFORM P-INIT OF S1\n",
+            [],
+        ),
+        (
+            '    MOCK CALL "AUDITLOG"\n        CONTINUE\n    END-MOCK\n'
+            "    PERFORM P-INIT IN S2\n",
+            [],
+        ),
     ],
 )
-def test_case_reaching_a_duplicated_name_is_refused(body):
+def test_case_reaching_a_shared_name_is_checked_against_its_own_body(body, codes):
     program, surface, _ = _program()
     reasons = check_test_case(surface, program, _case(body))
-    assert [reason.code for reason in reasons] == ["AMBIGUOUS_PARAGRAPH"]
-    assert "'P-INIT'" in reasons[0].message
+    assert sorted(reason.code for reason in reasons) == sorted(codes)
+
+
+def test_a_mock_paragraph_names_one_definition():
+    program, surface, _ = _program()
+    case = _case(
+        "    MOCK PARAGRAPH P-INIT OF S2\n        CONTINUE\n    END-MOCK\n"
+        "    PERFORM S2\n"
+    )
+    assert case.mocks[0].key == "P-INIT OF S2"
+    # S2's P-INIT is mocked, so its PERFORM S3 (and AUDITLOG) never runs.
+    assert check_test_case(surface, program, case) == []
 
 
 def test_case_clear_of_duplicated_names_is_checked_as_usual():
@@ -93,13 +133,32 @@ def test_case_clear_of_duplicated_names_is_checked_as_usual():
     assert [reason.code for reason in unmocked] == ["UNMOCKED_CALL"]
 
 
-def test_per_paragraph_scaffold_skips_a_duplicated_name():
+def test_per_paragraph_scaffold_names_each_shared_paragraph_by_its_section():
     program, surface, lines = _program()
     context = ProgramContext.build(program, lines, surface)
     text = scaffold_cut("DP3", surface, None, frozenset(), context)
-    assert "PERFORM P-INIT" not in text
-    assert "*>   P-INIT" in text
+    # S1's P-INIT holds a CALL; S2's holds none, so it gets no case.
+    assert "PERFORM P-INIT OF S1" in text
     assert "PERFORM H3" in text
+    assert "Not scaffolded" not in text
+
+
+SAME_SECTION = SOURCE.replace(
+    "       S3-EXIT.\n           EXIT.\n",
+    "       S3-EXIT.\n           EXIT.\n       H3.\n           ADD 1 TO WS-A.\n",
+)
+
+
+def test_a_name_defined_twice_in_one_section_is_still_refused():
+    program, surface, lines = _program(SAME_SECTION)
+    assert duplicated_paragraph_names(program) == {"H3"}
+    reasons = check_test_case(surface, program, _case("    PERFORM S3\n"))
+    assert [reason.code for reason in reasons] == ["AMBIGUOUS_PARAGRAPH"]
+    assert "'H3'" in reasons[0].message
+    context = ProgramContext.build(program, lines, surface)
+    text = scaffold_cut("DP3", surface, None, frozenset(), context)
+    assert "PERFORM H3" not in text
+    assert "*>   H3" in text
 
 
 INERT = SOURCE.replace(

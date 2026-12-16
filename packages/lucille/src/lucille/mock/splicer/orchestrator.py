@@ -236,6 +236,9 @@ class _Splice:
     enclosed: set[int] = dataclasses.field(default_factory=set)
     spans: list[tuple[int, int, list[str]]] = dataclasses.field(default_factory=list)
     insertions: list[tuple[int, list[str]]] = dataclasses.field(default_factory=list)
+    # Branch probes splitting the line their arm starts on:
+    # (line, 0-based column in the normalized source, counting lines).
+    splits: list[tuple[int, int, list[str]]] = dataclasses.field(default_factory=list)
 
     def __post_init__(self) -> None:
         lines = self.lines
@@ -617,7 +620,57 @@ class _Splice:
                 # first statement it is one more statement of the arm
                 # instead.
                 counting[-1] += "."
+            if probe.split_column is not None:
+                # The arm's first statement shares its line with the ELSE /
+                # WHEN / IF before it: split there, once every other splice
+                # is known (`_apply_splits`).
+                self.splits.append((probe.insert_after, probe.split_column, counting))
+                continue
             self.insertions.append((probe.insert_after, counting))
+
+    def _apply_splits(self) -> None:
+        """Put each split probe's counting lines between the code that opens
+        its line and the arm's first statement: the line is replaced by
+        [code before, counting..., the rest at its own column]. A site
+        spliced from that line already keeps the code before it on a line
+        of its own (`BoundarySite.span_lead`), so there the counting goes
+        right after that lead line. Several probes on one line (`ELSE IF A
+        = 1 MOVE ...`) split it right to left. Runs after `extend_loops`, so
+        a loop condition it rewrote on the line is kept."""
+        by_line: dict[int, list[tuple[int, list[str]]]] = {}
+        for line, column, counting in getattr(self, "splits", ()):
+            by_line.setdefault(line, []).append((column, counting))
+        for line, entries in by_line.items():
+            index = next(
+                (i for i, (start, _, _) in enumerate(self.spans) if start == line),
+                None,
+            )
+            if index is None:
+                start, end, replacement = line, line, [self.lines[line - 1]]
+            else:
+                start, end, replacement = self.spans[index]
+            original = self.lines[line - 1]
+            for column, counting in sorted(entries, key=lambda e: -e[0]):
+                width = self.column_offset + column
+                head = replacement[0]
+                if head[:width].rstrip() != original[:width].rstrip():
+                    raise ValueError(
+                        f"branch probe on line {line}: the splice of that line "
+                        f"no longer starts with the code before column "
+                        f"{column + 1} -- check_flow_probes should have "
+                        f"refused it"
+                    )
+                rest = head[width:]
+                replacement = [
+                    head[:width].rstrip(),
+                    *counting,
+                    *([" " * width + rest] if rest.strip() else []),
+                    *replacement[1:],
+                ]
+            if index is None:
+                self.spans.append((start, end, replacement))
+            else:
+                self.spans[index] = (start, end, replacement)
 
     def _chain_span(self, plan: TerminatorPlan, perform: Any) -> tuple[int, int]:
         # A PERFORM nested in an IF/EVALUATE branch or inline PERFORM body
@@ -701,6 +754,8 @@ class _Splice:
         returning `(spliced_lines, origins)` where `origins[i]` is the 1-based
         normalized source line number that `spliced_lines[i]` represents (or
         None for purely synthesized insertions)."""
+        self._apply_splits()
+        self.splits = []  # applied: a second apply must not split again
         self._validate_ops()
         lines = self.lines
         origins: list[int | None] = list(range(1, len(lines) + 1))

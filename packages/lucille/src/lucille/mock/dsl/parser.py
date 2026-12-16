@@ -169,9 +169,13 @@ _READ_ACCESS = (
     r"(?:\s+(?P<access>NEXT|PREVIOUS|INPUT|OUTPUT|I-O|EXTEND"
     r"|KEY(?:\s+(?!ROWS\b)[A-Za-z0-9][A-Za-z0-9-]*)?))?"
 )
+# A paragraph whose name two SECTIONs share is named by its section, the
+# way COBOL qualifies it: `PERFORM X OF S`, `MOCK PARAGRAPH X IN S`
+# (`flow_targets.qualify_shared_paragraphs`, issue #284).
+_PROCEDURE_QUALIFIER = r"(?:\s+(?:OF|IN)\s+(?P<qual>[A-Za-z0-9][A-Za-z0-9-]*))?"
 _MOCK_BARE_RE = re.compile(
     rf"^MOCK\s+(?P<cat>{_BARE_CATS})\s+(?P<key>[A-Za-z0-9][A-Za-z0-9-]*)"
-    rf"{_READ_ACCESS}(?:\s+(?P<rows>ROWS))?$"
+    rf"{_PROCEDURE_QUALIFIER}{_READ_ACCESS}(?:\s+(?P<rows>ROWS))?$"
 )
 # END-MOCK is deliberately more forgiving than the other keywords: an
 # optional trailing period (the natural COBOL habit) and any letter case
@@ -206,7 +210,8 @@ _MOVE_RE = re.compile(
     rf"^MOVE\s+(?P<value>.+?)\s+TO\s+(?P<target>{_SUBSCRIPTED_NAME})$"
 )
 _PERFORM_RE = re.compile(
-    r"^PERFORM\s+(?P<target>\S+)(?:\s+(?:THRU|THROUGH)\s+(?P<thru>\S+))?$"
+    r"^PERFORM\s+(?P<target>\S+(?:\s+(?:OF|IN)\s+\S+)?)"
+    r"(?:\s+(?:THRU|THROUGH)\s+(?P<thru>\S+(?:\s+(?:OF|IN)\s+\S+)?))?$"
 )
 _EXPECT_RE = re.compile(
     rf"^EXPECT\s+(?P<name>{_SUBSCRIPTED_NAME})\s+(?P<negated>NOT\s+)?TO\s+BE"
@@ -236,7 +241,7 @@ _VERIFY_QUOTED_RE = re.compile(
 )
 _VERIFY_BARE_RE = re.compile(
     rf"^VERIFY\s+(?P<cat>{_BARE_CATS})\s+(?P<key>[A-Za-z0-9][A-Za-z0-9-]*)"
-    rf"{_READ_ACCESS}\s+WAS\s+(?:CALLED|PERFORMED)\s+(?P<expectation>.+)$"
+    rf"{_PROCEDURE_QUALIFIER}{_READ_ACCESS}\s+WAS\s+(?:CALLED|PERFORMED)\s+(?P<expectation>.+)$"
 )
 # The other side of an ordering VERIFY (`... WAS CALLED BEFORE|AFTER <b>`),
 # written the way a VERIFY names its own key: `[<cat>] "<literal>"` or
@@ -246,7 +251,7 @@ _ORDER_QUOTED_RE = re.compile(
 )
 _ORDER_BARE_RE = re.compile(
     rf"^(?P<order>BEFORE|AFTER)\s+(?P<cat>{_BARE_CATS})\s+"
-    rf"(?P<key>[A-Za-z0-9][A-Za-z0-9-]*){_READ_ACCESS}$"
+    rf"(?P<key>[A-Za-z0-9][A-Za-z0-9-]*){_PROCEDURE_QUALIFIER}{_READ_ACCESS}$"
 )
 # A ROWS block line naming a CSV file whose rows join the block's
 # (header row = field names): `FROM CSV "data/customers.csv"`.
@@ -622,6 +627,14 @@ def _bare_key(m: re.Match[str], category: MockCategory, line_no: int) -> str:
     NEXT`) or OPEN mode (`AUD-ESDS EXTEND`) when one is given. Only READ
     and OPEN take one."""
     key = m.group("key").upper()
+    qualifier = m.groupdict().get("qual")
+    if qualifier is not None:
+        if category is not MockCategory.PARAGRAPH:
+            raise CutParseError(
+                f"line {line_no}: OF/IN {qualifier.upper()} after {key} names "
+                "the SECTION a paragraph is in; only PARAGRAPH takes one"
+            )
+        key = f"{key} OF {qualifier.upper()}"
     access = m.group("access")
     if access is None:
         return key
@@ -879,6 +892,12 @@ def _upper_cobol_name(name: str) -> str:
     same rule bare MOCK/VERIFY keys already follow. Anything that is not a
     plain COBOL word (a `{Column}` token, which `_reject_name_placeholder`
     reports verbatim) is left exactly as written."""
+    words = name.split()
+    if len(words) == 3 and words[1] in ("OF", "IN"):
+        # `X OF S` / `X IN S`: a paragraph named by its SECTION.
+        if all(_COBOL_NAME_RE.match(word) for word in (words[0], words[2])):
+            return f"{words[0].upper()} OF {words[2].upper()}"
+        return name
     if not _COBOL_NAME_RE.match(name):
         return name
     return name.upper()

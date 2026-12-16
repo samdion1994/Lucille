@@ -248,8 +248,13 @@ arm.
   variable may be subscripted (`DEPENDING ON X (7)`). Losing the variable turns a
   jump table into an unconditional GO TO and misleads dead-code, program-flow,
   unused-variables and complexity. `GO TO P IN SECTION` keeps the qualifier in
-  `metadata["target_qualifier"]`. Pinned by
-  `tests/cobol/regression/test_go_depending_without_on.py`.
+  `metadata["target_qualifier"]`. A computed GO TO whose targets are qualified
+  (`GO TO A OF S1 B C IN S3 DEPENDING ON X`) keeps every target and records one
+  qualifier per target, `None` when bare, in `metadata["target_qualifiers"]`
+  (2026-12-16: the lookahead used to stop at the first `OF`, dropping the rest
+  of the targets and the DEPENDING clause). Pinned by
+  `tests/cobol/regression/test_go_depending_without_on.py`,
+  `tests/cobol/unit/test_procedure_name_qualifiers.py`.
 - **ALTER** (`simple_statement_parsers.py::AlterStatementParser`): the
   from-paragraph may be all-digit (`ALTER 1000 TO PROCEED TO 2000`); several
   clauses separated by commas (`ALTER a TO ..., b TO ...`); a section qualifier

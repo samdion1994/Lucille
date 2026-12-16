@@ -68,6 +68,7 @@ from lucille.mock.analysis.clause_bodies import (
     clause_bodies_liftable,
     clause_lift_problem,
 )
+from lucille.mock.analysis.flow_targets import paragraph_keys, section_name_hint
 from lucille.mock.analysis.linkage import (
     address_of_sites,
     linkage_plan,
@@ -1886,6 +1887,9 @@ class _TestCaseGate:
                     message=(
                         f"PERFORM target '{case.perform_target}' not found in "
                         f"PROCEDURE DIVISION"
+                        + section_name_hint(
+                            case.perform_target, paragraph_keys(program)
+                        )
                     ),
                 )
             )
@@ -1900,21 +1904,22 @@ class _TestCaseGate:
             ambiguous = sorted({*ambiguous, case.perform_target})
         if ambiguous:
             # Reachability, boundary-site matching and the splice plans all
-            # key paragraphs by bare name: for a name defined in two SECTIONs
-            # they walk one body and match sites in both, so a boundary only
-            # the other body reaches ran unmocked after a clean lint (issue
-            # #284). Fail closed until name resolution is section-aware.
+            # key paragraphs by name. Two SECTIONs sharing a name are told
+            # apart as `X OF S` (`qualify_shared_paragraphs`); a name defined
+            # twice in ONE section cannot be, so they would walk one body and
+            # match sites in both, and a boundary only the other body reaches
+            # ran unmocked after a clean lint (issue #284). Fail closed.
             self.reasons.append(
                 RefusalReason(
                     code="AMBIGUOUS_PARAGRAPH",
                     message=(
                         f"paragraph name(s) "
                         f"{', '.join(repr(n) for n in ambiguous)} "
-                        f"reachable from '{case.perform_target}' are defined in "
-                        f"more than one SECTION -- lu mock resolves paragraphs "
-                        f"by name alone, so it cannot tell which definition runs "
-                        f"and cannot check this case's boundaries; rename the "
-                        f"paragraphs so each name is unique in the program"
+                        f"reachable from '{case.perform_target}' are defined "
+                        f"more than once in one SECTION -- nothing tells the "
+                        f"definitions apart, so lu mock cannot tell which one "
+                        f"runs and cannot check this case's boundaries; rename "
+                        f"the paragraphs so each name is unique in its SECTION"
                     ),
                 )
             )
