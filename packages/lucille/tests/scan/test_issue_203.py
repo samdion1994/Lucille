@@ -103,7 +103,7 @@ def test_trace_logs_each_file_and_each_call(
     err = capsys.readouterr().err
     assert "TRACE lucille.scan.runner: reading jcl/J1.jcl" in err
     assert "TRACE lucille.scan.runner: extracting cbl/P1.cbl (cobol)" in err
-    assert "TRACE lucille.core.preprocessors: preprocessor " in err
+    assert "TRACE lucille.core.preprocessors: preprocessor call: " in err
 
 
 def test_level_for_trace() -> None:

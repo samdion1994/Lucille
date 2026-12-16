@@ -76,7 +76,7 @@ change-scope's expected exit 1 still needs an empty stderr), `-vv` copies
 them into the scan log as `results: <command> | <line>`, and a command
 killed at `FILL_TIMEOUT` names its last line in the error. `-vvv`/`--trace`
 (`tracing.TRACE`, 5) logs each JCL member read, each file as it is
-extracted or handed out, every preprocessor call with its seconds, and each
+extracted or handed out, every preprocessor call with its seconds (after the line naming the file), and each
 heartbeat adds every thread's stack but its own. After extraction `-v`
 logs each preprocessor module's calls, seconds, slowest call and file, and
 the reads answered from its memo (`timing.log_preprocessors`; this

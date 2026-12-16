@@ -406,10 +406,12 @@ def _timed(module: Path, shown: str, seconds: float) -> None:
         if seconds > held.slowest:
             held.slowest = seconds
             held.slowest_path = shown
+    # No path in these lines: which file and module is in :func:`stats` and
+    # in the caller's own log (``lu scan`` names each file as it reads it).
     if seconds >= SLOW_CALL_SECONDS:
-        log.info("preprocessor %s took %.2fs on %s", module, seconds, shown)
+        log.info("a preprocessor call took %.2fs", seconds)
     else:
-        log.log(TRACE, "preprocessor %s: %.4fs on %s", module, seconds, shown)
+        log.log(TRACE, "preprocessor call: %.4fs", seconds)
 
 
 def _remember(key: tuple[str, tuple[object, ...], str], text: str, result: str) -> None:

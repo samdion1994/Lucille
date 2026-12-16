@@ -312,7 +312,7 @@ def test_the_oldest_answers_go_past_the_budget(
     assert len(_calls(log)) == 6
 
 
-def test_a_slow_call_is_logged_with_its_path(
+def test_a_slow_call_is_logged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -321,7 +321,8 @@ def test_a_slow_call_is_logged_with_its_path(
     root = _project(tmp_path / "p", ["tools/pp.py"], {"tools/pp.py": UPPER})
     with caplog.at_level(logging.INFO, logger="lucille.core.preprocessors"):
         preprocessors.apply(root / "j.jcl", "@hlq@\n")
-    assert any(
-        "took" in r.getMessage() and str(root / "j.jcl") in r.getMessage()
-        for r in caplog.records
+    assert any("preprocessor call took" in r.getMessage() for r in caplog.records)
+    # which file is kept in the stats, not written into the line
+    assert preprocessors.stats()[root / "tools" / "pp.py"].slowest_path == str(
+        root / "j.jcl"
     )
