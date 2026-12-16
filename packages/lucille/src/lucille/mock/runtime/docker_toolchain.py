@@ -32,7 +32,7 @@ from lucille.mock.runtime.executor import (
     _coerce_output,
     binary_run_env,
 )
-from lucille.mock.runtime.install_guide import install_hint
+from lucille.mock.runtime.gnucobol_download import setup_hint
 from lucille.mock.runtime.reserved_words import not_reserved_flags, prepare_free_source
 
 # Bundled under the package itself (not the repo-root docker/) so it ships
@@ -187,7 +187,7 @@ _DAEMON_HINT = (
     "Docker is required: lu mock compiles and runs COBOL inside a "
     "GnuCOBOL container. Start Docker Desktop (or the docker service) "
     "and re-run. No Docker? Compile with GnuCOBOL on this machine instead: "
-    f"{install_hint()}, and leave LUCILLE_MOCK_TOOLCHAIN unset (or point "
+    f"{setup_hint()}, and leave LUCILLE_MOCK_TOOLCHAIN unset (or point "
     "LUCILLE_MOCK_GNUCOBOL_HOME at a GnuCOBOL you unpacked yourself). "
     "'lu mock setup --check' checks either setup."
 )

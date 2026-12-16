@@ -1,11 +1,5 @@
 """Download the pinned GnuCOBOL tree the native toolchain runs.
 
-Not in use: no tree was ever published (`RELEASE_PUBLISHED` is False and
-every hash in `ASSETS` is empty), so `asset()` is None on every platform and
-nothing here downloads. A machine with no GnuCOBOL is told what to install
-(`install_guide`). What follows describes the mechanism as it would work
-with a published release.
-
 `lu mock setup` (and the first command that needs a compiler) fetches a
 relocatable GnuCOBOL tree for this platform from a lucille GitHub release,
 checks its SHA-256 against the value pinned here, and unpacks it into
@@ -15,9 +9,11 @@ it there with no environment variable set.
 
 The trees are built by `.github/workflows/gnucobol-trees.yml` from
 `scripts/mock/gnucobol/` (the same trees the mocky-mock VS Code extension
-bundles): Linux x64 built from source in Debian 11, Windows the MinGW build
-Chocolatey installs, which carries its own gcc. macOS and other machines
-have no tree; they use a GnuCOBOL on PATH (Homebrew's `gnucobol`) or Docker.
+bundles): Linux x64 and arm64 built from source in Debian 11 (glibc 2.31 or
+newer, about 2.3 MB; cobc and libcob find their libraries through an
+`$ORIGIN` RUNPATH), Windows the MinGW build Chocolatey installs, which
+carries its own gcc. macOS and other machines have no tree; they use a
+GnuCOBOL on PATH (Homebrew's `gnucobol`) or Docker.
 
 The pin is the trust anchor: a tree whose hash differs is refused, so a
 replaced release asset cannot reach a user. Moving to a new build means a
@@ -52,6 +48,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO, Any
 
 from lucille.mock._state import toolchains_dir
 
@@ -117,6 +114,11 @@ ASSETS: dict[str, Asset] = {
     "linux-x64": Asset(
         "linux-x64",
         f"gnucobol-{GNUCOBOL_VERSION}-linux-x64.tar.gz",
+        sha256="",
+    ),
+    "linux-arm64": Asset(
+        "linux-arm64",
+        f"gnucobol-{GNUCOBOL_VERSION}-linux-arm64.tar.gz",
         sha256="",
     ),
     "win32-x64": Asset(
@@ -193,6 +195,29 @@ def unsupported_reason() -> str:
     return f"{why}: {install_hint()}"
 
 
+def download_hint() -> str | None:
+    """`lu mock setup` as the thing to do, when this lucille can download a
+    tree for this machine (`asset()`); else None. A clause that reads after
+    "to fix:", like `install_guide.install_hint`."""
+    found = asset()
+    if found is None:
+        return None
+    extra = "" if found.platform.startswith("win32") else " but gcc"
+    return (
+        f"run `lu mock setup`: it downloads GnuCOBOL {GNUCOBOL_VERSION} for "
+        "this machine into lucille's own folder (no admin rights, nothing "
+        f"else to install{extra})"
+    )
+
+
+def setup_hint() -> str:
+    """What to do on this machine with no GnuCOBOL: `download_hint` where a
+    tree can be downloaded, else `install_guide.install_hint`."""
+    from lucille.mock.runtime.install_guide import install_hint
+
+    return download_hint() or install_hint()
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -201,16 +226,46 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _fetch(url: str, target: Path, timeout: int) -> None:
+#: The most `_fetch` writes. The pinned hash already refuses a wrong file,
+#: but only once it is all on disk: a replaced asset (or a redirect to an
+#: endless stream) must not fill the disk first. Every tree is far smaller
+#: (Linux ~2.3 MB, Windows ~100 MB).
+MAX_DOWNLOAD_BYTES = 512 << 20
+
+
+def _fetch(
+    url: str, target: Path, timeout: int, limit: int = MAX_DOWNLOAD_BYTES
+) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": "lucille"})
     try:
         with (
             urllib.request.urlopen(request, timeout=timeout) as response,
             target.open("wb") as out,
         ):
-            shutil.copyfileobj(response, out, _CHUNK)
+            _copy_capped(response, out, url, limit)
     except (urllib.error.URLError, OSError) as exc:
         raise DownloadError(f"could not download {url}: {exc}") from exc
+
+
+def _copy_capped(response: Any, out: IO[bytes], url: str, limit: int) -> None:
+    """Copy `response` into `out`, refusing a body over `limit` bytes,
+    whether its Content-Length says so up front or it only runs long."""
+    headers = getattr(response, "headers", None)
+    length = str(headers.get("Content-Length") or "") if headers is not None else ""
+    if length.strip().isdigit() and int(length) > limit:
+        raise DownloadError(
+            f"could not download {url}: it is {int(length)} bytes, more than "
+            f"the {limit} a GnuCOBOL tree can be -- refusing it"
+        )
+    total = 0
+    while chunk := response.read(_CHUNK):
+        total += len(chunk)
+        if total > limit:
+            raise DownloadError(
+                f"could not download {url}: more than {limit} bytes, more "
+                f"than a GnuCOBOL tree can be -- refusing it"
+            )
+        out.write(chunk)
 
 
 def _extract(archive: Path, target: Path) -> None:

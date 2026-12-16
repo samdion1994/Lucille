@@ -991,3 +991,24 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `test_real_sql_implicitly_renamed_
 2026-12-15 (PR 195 review 6): the CTE scope test adds a sibling body reading a renamed D and an outer body reading T.D beside a nested CTE.
 
 2026-12-15 (PR 195 review 7): the CTE scope test adds a select-list comma naming a CTE (C), which is not a read of it.
+
+## GnuCOBOL download tests (2026-12-16)
+
+`tests/mock/unit/test_gnucobol_download.py` pins that Linux x64, Linux
+arm64 and every Windows map to an `ASSETS` entry
+(`test_linux_and_windows_machines_each_have_a_tree`).
+`tests/mock/unit/test_install_guide.py` checks that a machine with a
+downloadable tree is told `run lu mock setup` (`gnucobol_download.setup_hint`
+/ `download_hint`) in the missing-compiler error, with gcc named on Linux
+only, while `install_guide.install_hint(<platform>)` keeps the per-platform
+text. The trees themselves are checked by
+`scripts/mock/gnucobol/smoke-test.sh` in `gnucobol-trees.yml`, not by pytest.
+`test_fetch_refuses_a_body_over_the_limit` and
+`test_fetch_refuses_a_long_content_length_before_reading` pin `_fetch`'s
+size cap (`MAX_DOWNLOAD_BYTES`). In `test_native_toolchain.py`,
+`test_auto_keeps_docker_when_the_tree_could_not_compile` pins that `auto`
+stays on Docker when the tree has no C compiler on PATH, and
+`test_c_compiler_on_path_reads_cob_cc` that `COB_CC` names the compiler
+(Windows always counts: its tree carries gcc). The module's autouse fixture
+sets `toolchain._c_compiler_on_path` to True, so other `auto` tests do not
+depend on the machine's gcc.

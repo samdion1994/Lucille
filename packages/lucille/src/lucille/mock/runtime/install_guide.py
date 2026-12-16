@@ -1,9 +1,13 @@
-"""What to install when there is no GnuCOBOL, said the same way everywhere.
+"""What to do when there is no GnuCOBOL, said the same way everywhere.
 
-lucille downloads no compiler (the pinned trees of `gnucobol_download` were
-never published). A machine without GnuCOBOL gets one instruction for its
-platform instead, from the error of the first command that needs a compiler,
-from `lu mock setup` and from `lu mock setup --check`:
+Where this lucille pins a GnuCOBOL tree for the machine
+(`gnucobol_download.asset()`: Linux x64 and arm64, Windows), the one thing
+to do is `lu mock setup`, which downloads it (the first command that needs
+a compiler downloads it too); `gnucobol_download.setup_hint` says so.
+Everywhere else, and as the way to use a GnuCOBOL of one's own, the
+instruction is per platform, from here. It is said by the
+error of the first command that needs a compiler, by `lu mock setup` and by
+`lu mock setup --check`:
 
 * Windows: SuperBOL's "GnuCOBOL 4.0-alpha All-in-One for Windows", one .msi
   that carries GnuCOBOL, MinGW gcc and gdb and puts cobc on PATH
@@ -48,7 +52,9 @@ _LINUX = (
 
 def install_hint(platform: str | None = None) -> str:
     """The one instruction for this platform (`sys.platform` by default),
-    a clause that reads after "to fix:" and ends without a full stop."""
+    a clause that reads after "to fix:" and ends without a full stop.
+    Where this lucille can download a tree, `gnucobol_download.setup_hint`
+    says `lu mock setup` instead."""
     name = sys.platform if platform is None else platform
     if name == "win32":
         return _WINDOWS

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the relocatable GnuCOBOL 3.2 tree for Linux x64 that
+# Builds the relocatable GnuCOBOL 3.2 tree for Linux (x64 or arm64) that
 # `lu mock setup` downloads, so tests run natively with no Docker install
 # (lucille.mock.runtime.native_toolchain runs it; gnucobol_download.py fetches
 # it). Ported from the mocky-mock VS Code extension, which bundles the same
@@ -13,7 +13,7 @@
 #
 # Linux only (Windows: fetch-windows.sh; macOS: no tree, use Homebrew's
 # gnucobol). Needs a C toolchain plus the GMP and Berkeley DB development
-# files (Debian/Ubuntu: libgmp-dev libdb-dev). Extra CPPFLAGS/LDFLAGS in the
+# files (Debian/Ubuntu: libgmp-dev libdb-dev) and patchelf. Extra CPPFLAGS/LDFLAGS in the
 # environment are passed through, for headers and libraries outside the
 # default search path. The tree runs on any Linux whose glibc is at least
 # the build machine's, so release builds use an old distribution
@@ -27,6 +27,7 @@
 set -euo pipefail
 
 [ "$(uname -s)" = Linux ] || { echo "build-gnucobol.sh builds the Linux tree only" >&2; exit 1; }
+command -v patchelf >/dev/null || { echo "build-linux.sh needs patchelf (apt-get install patchelf)" >&2; exit 1; }
 
 OUT="${1:?usage: build-gnucobol.sh <output-dir>}"
 VERSION=3.2
@@ -94,6 +95,14 @@ rm -rf "$TREE/share/man" "$TREE/share/info" "$TREE/lib/libcob.a" "$TREE/lib/libc
 for lib in $(ldd "$TREE/lib/libcob.so" | awk '/libgmp|libdb/ {print $3}'); do
   cp -L "$lib" "$TREE/lib/"
 done
+# cobc and libcob find their libraries beside them wherever the tree is
+# unpacked: an RUNPATH relative to the binary, so `<tree>/bin/cobc --help`
+# works on its own (lu mock also sets the loader path, see above). Without
+# it a plain `cobc` from the tree fails with "libcob.so.4: cannot open".
+patchelf --set-rpath '$ORIGIN/../lib' "$TREE/bin/cobc" "$TREE/bin/cobcrun"
+patchelf --set-rpath '$ORIGIN' "$TREE/lib/libcob.so" "$TREE/lib/libcob.so.4"
+"$TREE/bin/cobc" --version >/dev/null || { echo "the tree's cobc does not run on its own" >&2; exit 1; }
+
 GMP_H="$(echo '#include <gmp.h>' | ${CC:-cc} ${CPPFLAGS:-} -E -M - 2>/dev/null | tr ' \\' '\n\n' | grep '/gmp\.h$' | head -1)"
 [ -n "$GMP_H" ] || { echo "gmp.h not found: install the GMP development files" >&2; exit 1; }
 cp "$GMP_H" "$TREE/include/"

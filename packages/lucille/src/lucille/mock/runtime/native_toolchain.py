@@ -12,13 +12,14 @@ imports it directly. The GnuCOBOL it runs is, in order:
    pre-release (`3.2-dev`), or one whose `--version` cannot be read, is
    ignored. On Windows, with no cobc on PATH, the installer's own folder is
    looked in too (`_installer_home`);
-3. the tree `lu mock setup` downloaded (`gnucobol_download.py`). No tree is
-   published, so today nothing is downloaded: a machine with no GnuCOBOL
-   gets `install_guide`'s instruction for its platform instead.
+3. the tree `lu mock setup` downloaded (`gnucobol_download.py`: GnuCOBOL
+   3.2 for Linux x64 and arm64 and for Windows, from the `gnucobol-3.2-1`
+   release). On any other machine (macOS, say) with no GnuCOBOL, the error
+   is `install_guide`'s instruction for its platform.
 
 The user's own GnuCOBOL (2) wins over the downloaded one (3): installing
 it is a deliberate act, it is the compiler their own `cobc -x` uses, and
-it means a working install never costs a ~100 MB download (or fails a run
+it means a working install never costs a download (or fails a run
 offline because one could not happen). A tree downloaded before cobc was
 installed stays on disk as the fallback for a cobc later removed or
 downgraded. To force the pinned tree, point `LUCILLE_MOCK_GNUCOBOL_HOME` at
@@ -458,10 +459,7 @@ def _missing_message() -> str:
     this platform (`install_guide`)."""
     from lucille.mock.runtime import gnucobol_download, install_guide
 
-    if gnucobol_download.asset() is not None:
-        how = "run `lu mock setup` to download GnuCOBOL"
-    else:
-        how = install_guide.missing_help()
+    how = gnucobol_download.download_hint() or install_guide.missing_help()
     docker = (
         "Docker works too: start it and set LUCILLE_MOCK_TOOLCHAIN=docker; or "
         f"point {HOME_ENV} at a GnuCOBOL you unpacked yourself"

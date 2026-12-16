@@ -265,3 +265,32 @@ def test_rejected_cobc_message_does_not_repeat_env_vars(monkeypatch, tmp_path):
     message = native_toolchain._missing_message()
     assert message.count("LUCILLE_MOCK_TOOLCHAIN=docker") == 1
     assert message.count(native_toolchain.HOME_ENV) == 1
+
+
+def _downloadable(monkeypatch, key):
+    pinned = gnucobol_download.Asset(key, f"gnucobol-3.2-{key}.tar.gz", "0" * 64)
+    monkeypatch.setattr(gnucobol_download, "asset", lambda: pinned)
+
+
+@pytest.mark.parametrize("key", ["linux-x64", "linux-arm64", "win32-x64"])
+def test_a_downloadable_machine_is_told_to_run_setup(monkeypatch, key):
+    _downloadable(monkeypatch, key)
+    hint = gnucobol_download.setup_hint()
+    assert hint == gnucobol_download.download_hint()
+    assert hint.startswith("run `lu mock setup`")
+    assert "GnuCOBOL 3.2" in hint
+    assert ("gcc" in hint) is key.startswith("linux")
+    message = native_toolchain._missing_message()
+    assert hint in message
+    assert "sudo apt" not in message
+
+
+def test_a_named_platform_still_gets_its_own_instruction(monkeypatch):
+    _downloadable(monkeypatch, "linux-x64")
+    assert "brew install gnucobol" in install_guide.install_hint("darwin")
+    assert "sudo apt install gnucobol3" in install_guide.install_hint("linux")
+
+
+def test_nothing_downloadable_means_no_download_hint():
+    assert gnucobol_download.download_hint() is None
+    assert gnucobol_download.setup_hint() == install_guide.install_hint()
