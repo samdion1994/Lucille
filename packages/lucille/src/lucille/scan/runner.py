@@ -33,6 +33,7 @@ from lucille.core import preprocessors, workdir
 from lucille.core.config import ConfigError
 from lucille.core.db import is_postgres_url, redact_db_url
 from lucille.core.isolated import iter_isolated, oversize_reason
+from lucille.core.tracing import TRACE
 from lucille.core.wrappers import Wrapper, load_wrappers
 from lucille.jcl import api as jcl_api
 from lucille.scan import (
@@ -49,6 +50,7 @@ from lucille.scan import (
     results,
     rexx,
     store,
+    timing,
 )
 from lucille.scan import context as fingerprint
 from lucille.scan.discover import Source, decode, discover
@@ -248,7 +250,9 @@ def _prepare(
         _note_preprocessors(ctx, s.rel, s.path)
         if s.language != "jcl":
             continue
-        text = _decode_noted(ctx, s.rel, data, s.path)
+        logger.log(TRACE, "reading %s", s.rel)
+        with timing.working(f"reading {s.rel}"):
+            text = _decode_noted(ctx, s.rel, data, s.path)
         inputs.jcl_kind[s.rel] = kind = jcl.classify(text)
         # a member of only steps reads as a PROC with no PROC statement
         if kind in ("member", "proc"):
@@ -755,6 +759,7 @@ def _extract(
         ),
         warmup=_init_worker,
         warmup_args=(ctx.inputs,),
+        on_start=lambda i: _handed_out(sources[order[i]]),
     )
     try:
         while True:
@@ -772,11 +777,23 @@ def _extract(
                 for i, done in zip(missing, rest, strict=True):
                     results[i] = done
                 break
+            timing.end(_extracting(sources[order[index]]))
             results[order[index]] = record
             tick()
     finally:
         finished.close()
     return [r for r in results if r is not None]
+
+
+def _extracting(source: Source) -> str:
+    """How the heartbeat names *source* while it is extracted."""
+    return f"extracting {source.rel} ({source.language})"
+
+
+def _handed_out(source: Source) -> None:
+    """*source* went to a worker: the heartbeat names it from now on."""
+    timing.begin(_extracting(source))
+    logger.log(TRACE, "extracting %s (%s) in a worker", source.rel, source.language)
 
 
 def _extract_left(
@@ -811,7 +828,9 @@ def _extract_here(
     out = []
     with cached_copybook_lookups():  # as a worker keeps them (_init_worker)
         for source in sources:
-            out.append(scan_file(source, ctx.inputs))
+            logger.log(TRACE, "extracting %s (%s)", source.rel, source.language)
+            with timing.working(_extracting(source)):
+                out.append(scan_file(source, ctx.inputs))
             # the caller's progress callback: what it parses reads the disk
             with copybook_lookups_paused():
                 tick()
@@ -1508,6 +1527,7 @@ def _scan_repository(
         stats["deleted"],
     )
     log_slowest(files)
+    timing.log_preprocessors(preprocessors.stats())
     report(RESOLVE, 0, 1)
     with timed(logger, "resolving names"):
         _resolve_all(files, ctx, root)

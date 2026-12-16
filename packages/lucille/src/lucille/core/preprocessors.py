@@ -26,6 +26,11 @@ leaves the text unchanged and is reported once as a warning. Setting
 ``LUCILLE_NO_PREPROCESS=1`` turns every preprocessor off, and so does
 ``--no-config`` for the length of its command (:func:`suppressed`).
 
+A hook's answer is kept for the process (:func:`apply`): the same text read
+again from the same path, as a copybook is for every program that COPYs it,
+does not call the hooks again while they are unchanged. :func:`stats` says
+how often each module ran and how long it took (``lu scan -v``, #203).
+
 :func:`fingerprint` is what caches key on, per folder (a nested
 ``lucille.toml`` may name other modules): editing a preprocessor, or the
 list, reads the files under it again. :func:`failures` counts the hooks that
@@ -45,11 +50,14 @@ import os
 import sys
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+
+from lucille.core.tracing import TRACE
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +99,33 @@ _suppressed = 0
 _saved_env: str | None = None
 #: How many times a hook was skipped (not loaded, raised, returned a non-text)
 _failures = 0
+#: A call slower than this is logged at INFO with its path (``lu scan -v``).
+SLOW_CALL_SECONDS = 1.0
+#: The most bytes of text :func:`apply` keeps answers for (inputs and
+#: results together); the least recently used go first.
+MEMO_BYTES = 64 * 1024 * 1024
+#: (path, the modules' stamps, digest of the text in) -> the text out, or
+#: None when it is the text in (no copy kept)
+_memo: OrderedDict[tuple[str, tuple[object, ...], str], tuple[str | None, int]] = (
+    OrderedDict()
+)
+_memo_bytes = 0
+
+
+@dataclass
+class ModuleStats:
+    """What one module's hook cost in this process: :func:`stats`."""
+
+    calls: int = 0
+    seconds: float = 0.0
+    slowest: float = 0.0
+    slowest_path: str = ""
+    #: reads answered from the memo, without calling any hook
+    reused: int = 0
+
+
+#: module path -> its stats
+_stats: dict[Path, ModuleStats] = {}
 
 
 def _stamp(path: Path) -> tuple[int, int] | None:
@@ -306,22 +341,52 @@ def modules_for(path: str | Path) -> tuple[Path, ...]:
 
 
 def apply(path: str | Path, text: str) -> str:
-    """*text*, read from *path*, after the preprocessors that apply to it."""
+    """*text*, read from *path*, after the preprocessors that apply to it.
+
+    The answer is kept (:data:`MEMO_BYTES`): the same text from the same
+    path, while no module changed, is answered without calling a hook again.
+    A read on which a hook failed is not kept, so it is tried (and counted
+    in :func:`failures`) again next time."""
     modules = modules_for(path)
     if not modules:
         return text
     shown = os.path.abspath(path)
+    key = (
+        shown,
+        tuple(_stamp(m) for m in modules),
+        hashlib.blake2b(
+            text.encode("utf-8", "surrogatepass"), digest_size=16
+        ).hexdigest(),
+    )
+    with _lock:
+        held = _memo.get(key)
+        if held is not None:
+            _memo.move_to_end(key)
+            for module in modules:
+                _stats.setdefault(module, ModuleStats()).reused += 1
+            return text if held[0] is None else held[0]
+    failed_before = _failures
+    result = _run_chain(modules, shown, text)
+    if _failures == failed_before:
+        _remember(key, text, result)
+    return result
+
+
+def _run_chain(modules: tuple[Path, ...], shown: str, text: str) -> str:
     for module in modules:
         hook = _load(module)
         if hook is None:
             _failed()
             continue
+        started = time.perf_counter()
         try:
             result = hook(text, shown)
         except Exception as exc:  # the project's code: any failure is reported
             _failed()
             _warn_once(module, _stamp(module), f"raised {type(exc).__name__}: {exc}")
             continue
+        finally:
+            _timed(module, shown, time.perf_counter() - started)
         if result is None:
             continue
         if not isinstance(result, str):
@@ -330,6 +395,44 @@ def apply(path: str | Path, text: str) -> str:
             continue
         text = result
     return text
+
+
+def _timed(module: Path, shown: str, seconds: float) -> None:
+    """Count one call of *module*'s hook on *shown* that took *seconds*."""
+    with _lock:
+        held = _stats.setdefault(module, ModuleStats())
+        held.calls += 1
+        held.seconds += seconds
+        if seconds > held.slowest:
+            held.slowest = seconds
+            held.slowest_path = shown
+    # No path in these lines: which file and module is in :func:`stats` and
+    # in the caller's own log (``lu scan`` names each file as it reads it).
+    if seconds >= SLOW_CALL_SECONDS:
+        log.info("a preprocessor call took %.2fs", seconds)
+    else:
+        log.log(TRACE, "preprocessor call: %.4fs", seconds)
+
+
+def _remember(key: tuple[str, tuple[object, ...], str], text: str, result: str) -> None:
+    global _memo_bytes
+    size = len(text) + (0 if result is text else len(result))
+    if size > MEMO_BYTES:
+        return
+    with _lock:
+        if key in _memo:
+            return
+        _memo[key] = (None if result == text else result, size)
+        _memo_bytes += size
+        while _memo_bytes > MEMO_BYTES and _memo:
+            _, (_, gone) = _memo.popitem(last=False)
+            _memo_bytes -= gone
+
+
+def stats() -> dict[Path, ModuleStats]:
+    """A copy of what each module's hook cost in this process so far."""
+    with _lock:
+        return {m: ModuleStats(**vars(s)) for m, s in _stats.items()}
 
 
 def fingerprint(folder: str | Path) -> str:
@@ -369,15 +472,26 @@ def clear_caches() -> None:
         _hooks.clear()
         _warned.clear()
         _prints.clear()
+        _forget_answers()
+
+
+def _forget_answers() -> None:
+    global _memo_bytes
+    with _lock:
+        _memo.clear()
+        _memo_bytes = 0
+        _stats.clear()
 
 
 __all__ = [
     "DISABLE_ENV",
+    "ModuleStats",
     "TABLE",
     "apply",
     "clear_caches",
     "failures",
     "fingerprint",
     "modules_for",
+    "stats",
     "suppressed",
 ]

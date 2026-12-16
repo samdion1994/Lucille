@@ -274,8 +274,10 @@ class _Run:
         warmup: Callable[..., Any] | None,
         warmup_args: tuple[Any, ...],
         ctx: Any,
+        on_start: Callable[[int], None] | None = None,
     ) -> None:
         self.tasks = tasks
+        self.on_start = on_start
         self.failure = failure
         self.timeout_seconds = timeout_seconds
         self._spawn: Callable[[], _Worker] = lambda: _Worker(
@@ -334,6 +336,8 @@ class _Run:
             worker.task = index
             if self.timeout_seconds is not None:
                 worker.deadline = time.monotonic() + self.timeout_seconds
+            if self.on_start is not None:
+                self.on_start(index)
 
     def wait(self) -> set[Any]:
         """The pipes and sentinels that are ready, waiting at most until the
@@ -415,6 +419,7 @@ def iter_isolated(
     warmup: Callable[..., Any] | None = None,
     warmup_args: tuple[Any, ...] = (),
     mp_context: Any = None,
+    on_start: Callable[[int], None] | None = None,
 ) -> Generator[tuple[int, R], None, None]:
     """``(i, func(*tasks[i]))`` for every task, as each one finishes, each
     in a worker process of its own.
@@ -433,6 +438,9 @@ def iter_isolated(
             taking work, so lazy imports are not charged to the first item.
         warmup_args: Its arguments.
         mp_context: A ``multiprocessing`` context (default: the platform's).
+        on_start: Called in the calling process with ``i`` when task ``i``
+            is handed to a worker (``lu scan``'s heartbeat names the files
+            the workers hold).
 
     A consumer that stops early (closes the generator) stops every worker:
     the tasks not handed out never run, and those running are terminated.
@@ -455,6 +463,7 @@ def iter_isolated(
         warmup,
         warmup_args,
         mp_context or multiprocessing.get_context(),
+        on_start,
     )
     graceful = False
     try:

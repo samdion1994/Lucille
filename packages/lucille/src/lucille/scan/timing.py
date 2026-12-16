@@ -14,17 +14,31 @@ macOS; each file's time comes back on its record (``ScannedFile.seconds``)
 and :func:`log_slowest` reports it here wherever it ran. ``--jobs 1``
 extracts in this process, so ``--debug`` shows the parsers' own records
 everywhere.
+
+A scan that seems to hang says where it is (#203): while logging is set up,
+a heartbeat (:class:`Heartbeat`) logs every :data:`HEARTBEAT_SECONDS` the
+step running and for how long, and what that step is on (:func:`working`):
+the file being read, each file a worker holds and since when, each results
+command still running with its own last log line. ``-vvv``/``--trace``
+logs at :data:`~lucille.core.tracing.TRACE` too, and each heartbeat then
+adds the scanning process's stacks.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import sys
+import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+import traceback
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
 from typing import TextIO
 
+from lucille.core.preprocessors import ModuleStats
+from lucille.core.tracing import TRACE
 from lucille.scan.model import ScannedFile
 
 logger = logging.getLogger("lucille.scan")
@@ -38,6 +52,158 @@ UNTIMED = -1.0
 
 _FORMAT = "%(prog)s: %(elapsed)7.2fs %(levelname)-5s %(name)s: %(message)s"
 
+#: Seconds between two heartbeats (``lu scan --heartbeat``; 0: none).
+HEARTBEAT_SECONDS = 30.0
+#: The most items a heartbeat names (the oldest first).
+HEARTBEAT_ITEMS = 8
+
+
+class _Activity:
+    """What the scan is doing now: the steps open (:func:`timed`), outermost
+    first, and the items in progress (:func:`working`), each with when it
+    started and, optionally, what more it can say about itself."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.steps: list[tuple[str, float]] = []
+        self.items: dict[str, tuple[float, Callable[[], str] | None]] = {}
+        #: whether anyone is watching: else :func:`working` records nothing
+        self.watched = 0
+
+
+_activity = _Activity()
+
+
+def _forget_in_child() -> None:
+    """A forked worker starts with no heartbeat and a lock of its own: the
+    heartbeat thread may have held the parent's at the fork."""
+    global _activity
+    _activity = _Activity()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_in_child)
+
+
+@contextmanager
+def working(key: str, detail: Callable[[], str] | None = None) -> Iterator[None]:
+    """*key* is in progress for the length of the block (the heartbeat names
+    it); *detail*, when given, is called by the heartbeat for a few more
+    words. Costs next to nothing when no heartbeat runs."""
+    begin(key, detail)
+    try:
+        yield
+    finally:
+        end(key)
+
+
+def begin(key: str, detail: Callable[[], str] | None = None) -> None:
+    """Mark *key* in progress (until :func:`end`), as :func:`working` does."""
+    if not _activity.watched:
+        return
+    with _activity.lock:
+        _activity.items[key] = (time.monotonic(), detail)
+
+
+def end(key: str) -> None:
+    """*key* is no longer in progress."""
+    if not _activity.watched:
+        return
+    with _activity.lock:
+        _activity.items.pop(key, None)
+
+
+def _step(label: str) -> None:
+    with _activity.lock:
+        _activity.steps.append((label, time.monotonic()))
+
+
+def _step_done(label: str) -> None:
+    with _activity.lock:
+        for i in range(len(_activity.steps) - 1, -1, -1):
+            if _activity.steps[i][0] == label:
+                del _activity.steps[i]
+                break
+
+
+def _detail(detail: Callable[[], str] | None) -> str:
+    if detail is None:
+        return ""
+    try:
+        said = detail()
+    except Exception:  # a heartbeat never stops the scan
+        logger.debug("heartbeat detail failed", exc_info=True)
+        return ""
+    return f": {said}" if said else ""
+
+
+def snapshot(now: float | None = None) -> list[str]:
+    """The heartbeat's lines: the steps open, innermost last, each with how
+    long it has run; then the items in progress, oldest first."""
+    now = time.monotonic() if now is None else now
+    with _activity.lock:
+        steps = list(_activity.steps)
+        items = sorted(_activity.items.items(), key=lambda kv: (kv[1][0], kv[0]))
+    if not steps and not items:
+        return []
+    where = " > ".join(f"{label} ({now - since:.0f}s)" for label, since in steps)
+    lines = [f"still working: {where or 'between steps'}"]
+    for key, (since, detail) in items[:HEARTBEAT_ITEMS]:
+        lines.append(f"  in progress {now - since:6.0f}s: {key}{_detail(detail)}")
+    if len(items) > HEARTBEAT_ITEMS:
+        lines.append(f"  ... and {len(items) - HEARTBEAT_ITEMS} more in progress")
+    return lines
+
+
+def _stacks(skip: int) -> list[str]:
+    """Every thread's stack in this process but thread *skip*'s, one line
+    per frame."""
+    names = {t.ident: t.name for t in threading.enumerate()}
+    lines: list[str] = []
+    for ident, frame in sys._current_frames().items():
+        if ident == skip:
+            continue
+        lines.append(f"stack of thread {names.get(ident, ident)}:")
+        for entry in traceback.format_stack(frame):
+            lines.extend("  " + part for part in entry.rstrip().splitlines())
+    return lines
+
+
+class Heartbeat:
+    """A thread that logs :func:`snapshot` every *seconds* at INFO (and, at
+    TRACE, the stacks) until :meth:`stop`."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self._stopped = threading.Event()
+        self._thread = threading.Thread(
+            target=self._run, name="lu-scan-heartbeat", daemon=True
+        )
+        with _activity.lock:
+            _activity.watched += 1
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stopped.wait(self.seconds):
+            self.beat()
+
+    def beat(self) -> None:
+        """Log one heartbeat now."""
+        for line in snapshot():
+            logger.info("%s", line)
+        if logger.isEnabledFor(TRACE):
+            for line in _stacks(threading.get_ident()):
+                logger.log(TRACE, "%s", line)
+
+    def stop(self) -> None:
+        self._stopped.set()
+        if self._thread is not threading.current_thread():
+            self._thread.join(timeout=5)
+        with _activity.lock:
+            _activity.watched -= 1
+            if not _activity.watched:
+                _activity.items.clear()
+
 
 @contextmanager
 def timed(log: logging.Logger, label: str, level: int = logging.INFO) -> Iterator[None]:
@@ -48,11 +214,14 @@ def timed(log: logging.Logger, label: str, level: int = logging.INFO) -> Iterato
         return
     log.debug("%s: started", label)
     started = time.perf_counter()
+    _step(label.strip())
     try:
         yield
     except BaseException:
         log.log(level, "%s: failed after %.2fs", label, time.perf_counter() - started)
         raise
+    finally:
+        _step_done(label.strip())
     log.log(level, "%s: %.2fs", label, time.perf_counter() - started)
 
 
@@ -94,6 +263,23 @@ def log_slowest(files: Iterable[ScannedFile], limit: int = SLOWEST) -> None:
                 f.language,
                 f.parse_status,
             )
+
+
+def log_preprocessors(stats: Mapping[Path, ModuleStats]) -> None:
+    """At INFO, what each ``[preprocess]`` module cost in this process: its
+    calls, their seconds, the slowest and on which file, and how many reads
+    were answered without a call. Worker processes keep their own counts,
+    which are not in it: ``--jobs 1`` extracts here."""
+    for module, held in sorted(stats.items()):
+        logger.info(
+            "preprocessor %s: %d calls, %.2fs, slowest %.3fs (%s), %d reads reused",
+            module,
+            held.calls,
+            held.seconds,
+            held.slowest,
+            held.slowest_path or "-",
+            held.reused,
+        )
 
 
 class _Elapsed(logging.Filter):
@@ -181,10 +367,12 @@ class _HostGate(logging.Filter):
         return True
 
 
-def level_for(verbose: int, debug: bool) -> int | None:
-    """The log level for ``-v`` given *verbose* times and ``--debug``: None
-    (no logging set up) for neither, INFO for ``-v``, DEBUG for ``-vv`` or
-    ``--debug``."""
+def level_for(verbose: int, debug: bool, trace: bool = False) -> int | None:
+    """The log level for ``-v`` given *verbose* times, ``--debug`` and
+    ``--trace``: None (no logging set up) for none, INFO for ``-v``, DEBUG
+    for ``-vv`` or ``--debug``, TRACE for ``-vvv`` or ``--trace``."""
+    if trace or verbose >= 3:
+        return TRACE
     if debug or verbose >= 2:
         return logging.DEBUG
     if verbose == 1:
@@ -198,13 +386,15 @@ def configure(
     log_file: TextIO | None = None,
     clear: Callable[[], None] = lambda: None,
     stream: TextIO | None = None,
+    heartbeat: float = HEARTBEAT_SECONDS,
 ) -> Callable[[], None]:
     """Send the ``lucille.scan`` loggers' records at *level* and above (at
     DEBUG, every ``lucille`` logger's; else the others' warnings) to stderr
     (*stream*), or to the open *log_file* when given (warnings still to
     stderr; it is closed with the handler),
     each line stamped with the seconds since now. *clear* is called before a line goes to stderr (the
-    progress line's). Returns the function that takes the handler away
+    progress line's). A :class:`Heartbeat` runs every *heartbeat* seconds
+    (none for 0). Returns the function that takes the handler away
     again."""
     stamp = _Elapsed(prog, time.time())
     err = _ClearingHandler(stream if stream is not None else sys.stderr, clear)
@@ -236,8 +426,11 @@ def configure(
     # would bury them, so only --debug lets the rest of lucille through
     root.setLevel(level if level <= logging.DEBUG else logging.WARNING)
     logger.setLevel(level)
+    beat = Heartbeat(heartbeat) if heartbeat > 0 else None
 
     def remove() -> None:
+        if beat is not None:
+            beat.stop()
         # levels first: a log file that cannot be flushed must not leave the
         # package loggers at the scan's levels
         root.setLevel(before[0])
