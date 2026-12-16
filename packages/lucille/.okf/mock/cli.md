@@ -55,6 +55,7 @@ lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration
 
 * `cli/parser.py` -- `build_parser()` and the help polish
   (`_TopLevelParser`, `_polish_help`, `_tidy_metavar`,
+  `MAIN_COMMANDS` / `MORE_COMMANDS` / `TOOL_COMMANDS` / `RETIRED_COMMANDS`,
   `_COMMAND_GROUPS_EPILOG` / `_GROUPED_COMMANDS`, `_COMMAND_EXAMPLES`). It
   creates the top-level parser and calls each command's
   `register_<name>(subparsers)` in help order.
@@ -119,13 +120,23 @@ _run_single_suite`), not `main`.
 If no argument at all is given, `main()` prints help and returns 2 (a usage
 error, as `lu cobol` and `lu jcl` do).
 
-**Help and first-run behaviour (2026-11-05).** `build_parser()` builds a
-`_TopLevelParser`: `--help` prints the commands once, grouped
-(`_COMMAND_GROUPS_EPILOG`, then a quick start, the Docker / native toolchain
-choice and where defaults come from), not a second time as argparse's flat
-`{setup,init,...}` block. `_GROUPED_COMMANDS` is parsed from that epilog and
-`tests/mock/unit/test_cli_friendliness.py` pins it against the registered
-subcommands, so a new command needs a line there. `_polish_help()` adds an
+**Help and first-run behaviour (2026-11-05, cut down 2026-12-16).**
+`build_parser()` builds a `_TopLevelParser`: `--help` prints the commands
+once (`_COMMAND_GROUPS_EPILOG`, then a quick start, the Docker / native
+toolchain choice and where defaults come from), not a second time as
+argparse's flat `{setup,init,...}` block. Only the six `MAIN_COMMANDS`
+(setup, init, run, report, app, screens) get a description, written in that
+dict and shorter than each command's own `help=`; `MORE_COMMANDS` are named
+on one wrapped "More:" line; `TOOL_COMMANDS` (fixtures, debug, journal,
+runner: editors, assistants, the LegacyLens backend call them) and
+`RETIRED_COMMANDS` (doctor, collect) are not listed anywhere in the help but
+register and run as before. `command_help()` (and `lucille.mock.api.command_help`,
+which `lu mock --help` in `lucille.cli` prints) returns `MAIN_COMMANDS`;
+`more_commands()` the More line. `_GROUPED_COMMANDS` is the four groups in
+order and `tests/mock/unit/test_cli_friendliness.py` pins it against the
+registered subcommands, so a new command must join one group. An unknown
+command still gets a "did you mean" over every registered name, hidden ones
+included. `_polish_help()` adds an
 examples (and, for `run` / `lint`, exit codes) epilog to `init`, `run`,
 `lint`, `generate` (`_COMMAND_EXAMPLES`, `_WrapDescriptionRawEpilog` keeps it
 as written) and replaces argparse's upper-cased dest metavars with `FILE`,

@@ -12,6 +12,7 @@ The language imports sit inside each branch, to keep start-up fast.
 from __future__ import annotations
 
 import sys
+import textwrap
 from collections.abc import Sequence
 
 from lucille import __version__
@@ -223,6 +224,11 @@ def _print_group_help(group: str) -> None:
     print(f"usage: lu {group} <verb> [options]\n")
     print(GROUPS[group] + "\n")
     print(_lines(list(command_help(group).items())))
+    if group == "mock":
+        from lucille.mock import api as mock_api
+
+        more = ", ".join(mock_api.more_commands())
+        print("\n" + textwrap.fill(f"More: {more}.", 79, subsequent_indent="  "))
     print(f"\nRun `lu {group} <verb> --help` for a verb's flags.")
 
 

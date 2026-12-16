@@ -21,6 +21,21 @@ def test_every_command_is_in_exactly_one_help_group():
     assert set(_GROUPED_COMMANDS) == set(_registered())
 
 
+def test_help_describes_only_the_main_commands():
+    from lucille.mock.cli.parser import MAIN_COMMANDS, TOOL_COMMANDS
+
+    text = build_parser().format_help()
+    for name, line in MAIN_COMMANDS.items():
+        assert f"  {name}" in text and line in text
+    for name in (*TOOL_COMMANDS, "doctor", "collect"):
+        assert name not in text.split("Quick start:")[0]
+
+
+def test_hidden_commands_still_run(capsys):
+    assert main(["journal", "--help"]) == 0
+    assert capsys.readouterr().out.startswith("usage: lu mock journal ")
+
+
 def test_top_level_help_lists_commands_once():
     text = build_parser().format_help()
     assert "usage: lu mock <command> [options]" in text
@@ -31,7 +46,7 @@ def test_top_level_help_lists_commands_once():
 
 def test_bare_invocation_prints_help_and_exits_2(capsys):
     assert main([]) == 2
-    assert "Everyday:" in capsys.readouterr().out
+    assert "More: generate, lint" in capsys.readouterr().out
 
 
 def test_subcommand_usage_names_the_subcommand(capsys):
