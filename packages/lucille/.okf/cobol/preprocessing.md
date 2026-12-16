@@ -1316,7 +1316,7 @@ commands `lu scan` runs to store its results (`reach`, `change-scope`,
 `copybook-impact`) no longer list every copybook folder again per missed
 member. Before, a program cost more the more copybooks the checkout held:
 `change-scope` on a 5,000-program haystack (1,671 copybooks) took 196 s, now
-114 s, with identical rows (2026-12-16). On a
+114 s, with identical rows (2026-12-16; pinned in the same test file). On a
 10-copy CardDemo (2,000 files) a rebuild went from 77 s to 33 s. Pinned by
 `tests/cobol/unit/test_copybook_lookup_cache.py`.
 
