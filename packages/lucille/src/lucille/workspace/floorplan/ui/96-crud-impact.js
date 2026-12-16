@@ -70,14 +70,20 @@
   const memberIndex = new Map(crud.members.map((m, i) => [m.ref, i]));
   // a store by its card id, only where no other store shares that card
   // (several tables one DDL member defines): impact.py's store_index
+  // and the stores of a card several share (the segments of one DBD):
+  // impact.py's stores_of_card; grouped in one pass over the stores
   const storeIndex = new Map();
-  const shared = new Set();
+  const cardStores = new Map();
+  const byRef = new Map();
   crud.stores.forEach((s, i) => {
     if (!s.ref) return;
-    if (storeIndex.has(s.ref)) shared.add(s.ref);
-    else storeIndex.set(s.ref, i);
+    if (!byRef.has(s.ref)) byRef.set(s.ref, []);
+    byRef.get(s.ref).push(i);
   });
-  for (const ref of shared) storeIndex.delete(ref);
+  for (const [ref, indices] of byRef) {
+    if (indices.length > 1) cardStores.set(ref, indices);
+    else storeIndex.set(ref, indices[0]);
+  }
   const MEMBER_KINDS = ['program', 'copybook', 'bms', 'job', 'proc'];
   const COPIED_KINDS = ['copybook', 'bms'];
   // what a map id or picker target stands for: an f: member id, or a store's index
@@ -145,7 +151,20 @@
     if (typeof key === 'number') store = key;
     else path = key.slice(2);
     let changed, changedMembers;
-    if (path !== null) {
+    const several = path !== null && !MEMBER_KINDS.includes(kindOf(path)) ? cardStores.get('f:' + path) : null;
+    if (several) {
+      head = { ref: 'f:' + path, name: nameOf(path), kind: kindOf(path) };
+      const w = new Set(), r = new Set();
+      for (const s of several) {
+        for (const p of writers.get(s) || []) w.add(p);
+        for (const p of readers.get(s) || []) r.add(p);
+      }
+      groups.writers_store = [...w].map((p) => item('f:' + p));
+      groups.readers_store = [...r].filter((p) => !w.has(p)).map((p) => item('f:' + p));
+      changed = new Set([...w, ...r].filter((p) => kindOf(p) === 'program'));
+      changedMembers = new Set([...w, ...r].filter((p) => ['job', 'proc'].includes(kindOf(p))));
+      path = null;
+    } else if (path !== null) {
       const k = kindOf(path);
       if (COPIED_KINDS.includes(k)) {
         const copied = closure(new Set([path]), includers);

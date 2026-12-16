@@ -1,0 +1,6 @@
+         MACRO
+&LABEL   APPLCTN &PSB=,&GPSB=,&PGMTYPE=TP,&FPATH=NO
+         AIF   ('&PSB' EQ '').NOPSB
+         MNOTE 0,'PSB &PSB'
+.NOPSB   ANOP
+         MEND

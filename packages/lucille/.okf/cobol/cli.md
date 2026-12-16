@@ -144,7 +144,9 @@ and origin-stamped.
 **`main()`:**
 
 * `--version` prints `lu cobol <version>`; `--config FILE` / `--no-config`
-  are global and may sit on either side of the subcommand.
+  are global and may sit on either side of the subcommand. `--no-config`
+  also runs the command inside `lucille.core.preprocessors.suppressed()`:
+  no `[preprocess]` module runs (#197).
 * **Legacy spelling**: if the first non-flag argument is not in
   `_SUBCOMMANDS`, `parse` is prepended (`lu cobol parse prog.cbl` is `parse
   prog.cbl`). Before that, a first word that does not exist on disk, has no
@@ -1423,3 +1425,5 @@ CodeRabbit round 6 on PR 154 (2026-12-13): `program_ids` ignores a `PROGRAM-ID` 
 - 2026-12-13 (PR 155 review): `check edits` blanks PL/I strings as well as comments before looking for a PROCEDURE, so a quoted word no longer counts.
 
 - 2026-12-14 (issue #158): `cli/_common.py` (`_cache_dir`, `_keeps_results`) recognizes PostgreSQL URLs (`postgresql://` / `postgres://`) passed via `--cache-dir` or configured through `LUCILLE_DB_URL` / `[scan] db` alongside local SQLite scan databases.
+
+2026-12-14 (bug hunt 1214): `lu config` help and messages say `lucille.toml`, not `lucille.toml/lucille.toml`.

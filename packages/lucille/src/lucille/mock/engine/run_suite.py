@@ -30,6 +30,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, TextIO
 
+from lucille.core import atomic_write
 from lucille.core.exit_codes import FINDINGS, OK, USAGE
 from lucille.core.lines import split_source_lines
 from lucille.mock._console import capture, echo
@@ -1200,7 +1201,7 @@ class _SuiteRun:
                 "reach check(s) of case(s) that never reached their arm to a NOTE"
             )
         if rewritten is not None:
-            cut_path.write_text(rewritten, encoding="utf-8", newline="")
+            atomic_write.write_text(cut_path, rewritten, newline="")
         echo(
             f"lu mock run: --record-expectations: recorded "
             f"{len(recording.recorded)}, skipped {len(recording.skipped)}"

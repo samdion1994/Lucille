@@ -36,8 +36,10 @@ from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
 from lucille.mock.runtime.db2_exact import (
     FLOAT_DIGITS,
     clear_divide_error,
+    derives_columns,
     float_decimal,
     is_decimal_expression,
+    mark_integer_arithmetic,
     register_exact_arithmetic,
     rewrite_arithmetic,
     take_divide_error,
@@ -55,6 +57,8 @@ from lucille.mock.runtime.db2_functions import (
     strip_for_update,
     take_duration_error,
     take_range_error,
+    text_decimal_items,
+    to_iso,
 )
 from lucille.mock.runtime.executor import fixed_now
 
@@ -1766,10 +1770,20 @@ _ROW_ID_ALIASES = ("rowid", "_rowid_", "oid")
 
 def _column_norm_rule(col: DdlColumn) -> tuple[str, str, str, bool] | None:
     """Return ``(col_name, when_cond, set_expr, is_decimal)`` for a column
-    needing post-write CHAR/VARCHAR padding/trimming or DECIMAL scale
-    normalization, or ``None``."""
+    needing post-write DATE/TIME/TIMESTAMP ISO normalization, CHAR/VARCHAR
+    padding/trimming, or DECIMAL scale normalization, or ``None``."""
     name = col.name.upper()
     new = f'NEW."{name}"'
+    base = col.data_type.upper().split("(", 1)[0].strip()
+    if base in _DATETIME_CHECKS:
+        iso = f"__LU_ISO_{base}({new})"
+        cond = f"TYPEOF({new}) = 'text' AND {iso} <> {new}"
+        return (
+            name,
+            f"({cond})",
+            f"CASE WHEN {cond} THEN {iso} ELSE {new} END",
+            False,
+        )
     char = _char_length(col.data_type)
     if char is not None:
         kind, length = char
@@ -3200,6 +3214,293 @@ def _bind_params(
     return params
 
 
+_QUOTED = re.compile(r"'(?:[^']|'')*'")
+_COLUMN = r'"?([A-Z0-9_#@$]+)"?'
+_OP = r"(?:=|<>|!=|\^=|<=|>=|<|>)"
+_BEFORE_PARAM = re.compile(
+    rf"{_COLUMN}(?:\s+COLLATE\s+\w+)?\s*{_OP}\s*$"
+    rf"|{_COLUMN}(?:\s+COLLATE\s+\w+)?\s+(?:NOT\s+)?BETWEEN\s+(?:\?(?:\s+COLLATE\s+\w+)?\s+AND\s+)?$",
+    re.I,
+)
+_AFTER_PARAM = re.compile(rf"^(?:\s+COLLATE\s+\w+)?\s*{_OP}\s*{_COLUMN}", re.I)
+_INSERT_COLUMNS = re.compile(
+    r"^\s*INSERT\s+INTO\s+\S+\s*\(([^)]*)\)\s*VALUES\s*\(", re.I
+)
+
+
+def _param_columns(sql: str) -> list[str | None]:
+    """For each ``?`` of translated *sql*, the column it is compared with
+    or assigned to (``COL = ?``, ``? < COL``, ``COL BETWEEN ? AND ?``, an
+    INSERT's column list), or None."""
+    masked = _QUOTED.sub(lambda m: "'" + " " * (len(m[0]) - 2) + "'", sql)
+    found: list[str | None] = []
+    for match in re.finditer(r"\?", masked):
+        before = _BEFORE_PARAM.search(
+            masked[max(0, match.start() - 120) : match.start()]
+        )
+        after = _AFTER_PARAM.match(masked[match.end() : match.end() + 120])
+        name = (before and (before[1] or before[2])) or (after and after[1]) or None
+        found.append(name.upper() if name else None)
+    insert = _INSERT_COLUMNS.match(masked)
+    if insert:
+        columns = [c.strip().strip('"').upper() for c in insert[1].split(",")]
+        ordinal = 0  # the ? before this value: a literal takes none
+        for i, value in enumerate(_values_list(masked[insert.end() :])):
+            if value.strip() == "?" and i < len(columns) and ordinal < len(found):
+                found[ordinal] = columns[i]
+            ordinal += value.count("?")
+    return found
+
+
+def _values_list(text: str) -> list[str]:
+    """The top-level items of a VALUES list, *text* starting after its
+    ``(``: ``?, 'A', COALESCE(?, 0))`` gives three."""
+    items, depth, begin = [], 0, 0
+    for index, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                items.append(text[begin:index])
+                return items
+            depth -= 1
+        elif ch == "," and depth == 0:
+            items.append(text[begin:index])
+            begin = index + 1
+    items.append(text[begin:])
+    return items
+
+
+#: A datetime literal compared with a column: ``D = '06/15/2025'``,
+#: ``'06/15/2025' < D``, ``D BETWEEN '...' AND '...'`` (the translation may
+#: have put ``COLLATE EBCDIC`` after each literal).
+_LITERAL_AFTER = re.compile(
+    rf"{_COLUMN}((?:\s+COLLATE\s+\w+)?\s*{_OP}\s*"
+    rf"|(?:\s+COLLATE\s+\w+)?\s+(?:NOT\s+)?BETWEEN\s+)'((?:[^']|'')*)'"
+    rf"(?:((?:\s+COLLATE\s+\w+)?\s+AND\s+)'((?:[^']|'')*)')?",
+    re.I,
+)
+_LITERAL_BEFORE = re.compile(rf"'((?:[^']|'')*)'(\s*{_OP}\s*){_COLUMN}", re.I)
+
+
+#: Names a statement gives columns of its own: ``expr AS D`` and an
+#: implicit alias ``C D`` ending a select item.
+_AS_NAME = re.compile(r'\bAS\s+"?([A-Z0-9_#@$]+)"?(?!\s*\()', re.I)
+_IMPLICIT_ALIAS = re.compile(
+    r'(?<=[A-Z0-9_#@$)\]])\s+"?([A-Z0-9_#@$]+)"?\s*(?=,|\bFROM\b)', re.I
+)
+#: The word before a candidate alias: after SELECT / DISTINCT / ALL the name
+#: is the select item itself (``SELECT D FROM``), not an alias of one.
+_WORD_BEFORE = re.compile(r"([A-Z0-9_#@$]+)\s*\Z", re.I)
+_ITEM_START = frozenset({"SELECT", "DISTINCT", "ALL"})
+#: A common table expression's column list: ``WITH R (D, E) AS (``.
+_CTE_COLUMNS = re.compile(r"\b([A-Z0-9_#@$]+)\s*\(([^()]*)\)\s*AS\s*\(", re.I)
+
+
+#: Derived column names -> the spans of the statement where the name is
+#: still the physical column (a CTE's own body).
+_Derived = dict[str, list[tuple[int, int]]]
+
+
+def _defined_names(sql: str) -> _Derived:
+    """The column names *sql* defines itself, when it derives columns
+    (:func:`derives_columns`): comparing one with a literal does not prove
+    the physical column's DATE / TIME type, so the literal stays as written.
+    A name a CTE's column list gives is derived only outside that CTE's
+    body: ``WITH R (D) AS (SELECT C FROM T WHERE D = ...)`` compares T's D."""
+    if not derives_columns(sql):
+        return {}
+    # same length as *sql*, so spans found here are spans of *sql*
+    plain = _LITERAL_TEXT.sub(lambda m: "'" + "~" * (len(m[0]) - 2) + "'", sql)
+    names: _Derived = {m[1].upper(): [] for m in _AS_NAME.finditer(plain)}
+    for m in _IMPLICIT_ALIAS.finditer(plain):
+        if not _starts_item(plain, m.start()):
+            names[m[1].upper()] = []
+    # a delimited name's commas, blanks and dots split nothing
+    named = _DELIMITED_NAME.sub(_flat_name, plain)
+    renames: list[tuple[str, set[str], tuple[int, int]]] = []
+    for m in _CTE_COLUMNS.finditer(named):
+        body = (m.end(), _end_of_paren_body(named, m.end()))
+        renamed = _renamed_cte_columns(m[2], named[m.end() :])
+        renames.append((m[1].upper(), renamed, body))
+    for cte, renamed, body in renames:
+        for name in renamed:
+            if names.get(name, None) == []:
+                continue  # an alias: derived everywhere
+            spans = names.setdefault(name, [])
+            if _reads_only_physical(named[body[0] : body[1]], name, cte, renames):
+                spans.append(body)
+            elif not spans:
+                names[name] = [(0, 0)]  # derived, no physical body yet
+    return names
+
+
+def _reads_only_physical(
+    body: str,
+    name: str,
+    cte: str,
+    renames: list[tuple[str, set[str], tuple[int, int]]],
+) -> bool:
+    """Whether a CTE body can only mean the physical column by *name*: it
+    reads (FROM, JOIN or a FROM list) no other CTE that renames *name*:
+    ``S (D) AS (SELECT ... FROM R WHERE D = ...)`` with ``R (D) AS
+    (SELECT C ...)`` reads R's D, not the table's."""
+    return not any(
+        other != cte and name in renamed and _reads_table(body, other)
+        for other, renamed, _ in renames
+    )
+
+
+_CLAUSE_WORD = re.compile(
+    r"\b(SELECT|FROM|JOIN|WHERE|GROUP|HAVING|ORDER|ON|UNION|EXCEPT|INTERSECT)\b",
+    re.I,
+)
+
+
+def _reads_table(body: str, table: str) -> bool:
+    """Whether *body* reads *table*: after FROM or JOIN, or after a comma
+    in a FROM list (``FROM T, C``), never a comma in a select list
+    (``SELECT ID, C``)."""
+    for match in re.finditer(
+        rf"(\b(?:FROM|JOIN)\s+|,\s*){re.escape(table)}\b(?!\s*\()", body, re.I
+    ):
+        if not match.group(1).startswith(","):
+            return True
+        words = _CLAUSE_WORD.findall(body, 0, match.start())
+        if words and words[-1].upper() in ("FROM", "JOIN"):
+            return True
+    return False
+
+
+def _end_of_paren_body(text: str, start: int) -> int:
+    """Where the parenthesis open just before *start* closes (the end of
+    *text* when it never does)."""
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            if depth == 0:
+                return index
+            depth -= 1
+    return len(text)
+
+
+def _derived_at(derived: _Derived, column: str, at: int) -> bool:
+    """Whether *column* at offset *at* names a derived column."""
+    spans = derived.get(column.upper())
+    if spans is None:
+        return False
+    return not any(start <= at < end for start, end in spans)
+
+
+#: A delimited SQL name: ``"a,b"``, ``"x""y"``.
+_DELIMITED_NAME = re.compile(r'"(?:[^"]|"")*"')
+
+
+def _flat_name(m: re.Match[str]) -> str:
+    """A delimited name with every character but a name character made
+    ``~``: ``"a,b"`` is ``"a~b"``, one name the plain scans keep whole and
+    no plain name equals (``"D.D"`` is not ``D_D``)."""
+    return '"' + re.sub(r"[^A-Z0-9_#@$]", "~", m[0][1:-1], flags=re.I) + '"'
+
+
+#: A select list's leading SELECT [DISTINCT | ALL].
+_SELECT_HEAD = re.compile(r"\s*SELECT\s+(?:(?:DISTINCT|ALL)\s+)?", re.I)
+#: A plain, possibly qualified, column name: ``D``, ``T.D``.
+_PLAIN_COLUMN = re.compile(r'(?:"[^"]*"\.|[A-Z0-9_#@$]+\.)?"?([A-Z0-9_#@$]+)"?', re.I)
+
+
+def _renamed_cte_columns(column_list: str, body: str) -> set[str]:
+    """The names of a CTE column list that rename what its SELECT gives
+    (*body* starts after ``AS (``): ``R (ID, D) AS (SELECT ID, D ...)``
+    keeps T's own D, so a comparison inside the body or with R.D is still
+    on the DATE column; ``R (D) AS (SELECT C ...)`` renames C. A body whose
+    select list cannot be paired name by name renames every name."""
+    names = [n.strip().strip('"').upper() for n in column_list.split(",")]
+    names = [n for n in names if n]
+    head = _SELECT_HEAD.match(body)
+    items = _top_level_select_items(body[head.end() :]) if head else None
+    if items is None or len(items) != len(names):
+        return set(names)
+    renamed = set()
+    for name, item in zip(names, items, strict=True):
+        plain = _PLAIN_COLUMN.fullmatch(item.strip())
+        if plain is None or plain[1].upper() != name:
+            renamed.add(name)
+    return renamed
+
+
+#: What splits a select list, and the delimited names that hide it.
+_ITEM_TOKEN = re.compile(r'"(?:[^"]|"")*"|[(),]|\bFROM\b', re.I)
+
+
+def _top_level_select_items(text: str) -> list[str] | None:
+    """The items of a select list, *text* starting after SELECT, up to its
+    top-level FROM; None when no FROM closes it."""
+    items, depth, begin = [], 0, 0
+    for m in _ITEM_TOKEN.finditer(text):
+        token = m[0]
+        if token.startswith('"'):
+            continue  # a delimited name: "FROM" ends nothing
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0 and token == ",":
+            items.append(text[begin : m.start()])
+            begin = m.end()
+        elif depth == 0:
+            items.append(text[begin : m.start()])
+            return items
+    return None
+
+
+def _starts_item(sql: str, at: int) -> bool:
+    """Whether the name at *at* opens its select item (follows SELECT,
+    DISTINCT or ALL), so it is a column, not an implicit alias."""
+    word = _WORD_BEFORE.search(sql, 0, at)
+    return word is not None and word[1].upper() in _ITEM_START
+
+
+_LITERAL_TEXT = re.compile(r"'(?:[^']|'')*'")
+
+
+def _iso_literals(sql: str, kinds: Mapping[str, str | None]) -> str:
+    """*sql* with each USA / EUR / JIS literal compared with a DATE, TIME or
+    TIMESTAMP column written in ISO, as the stored values are (``_bind``
+    does the same for host variables). A column of that name that is
+    another type in some table (*kinds* None) is left alone."""
+
+    defined = _defined_names(sql)
+
+    def iso(column: str, literal: str, at: int) -> str:
+        if _derived_at(defined, column, at):
+            return literal
+        kind = kinds.get(column.upper())
+        return str(to_iso(kind, literal)) if kind else literal
+
+    def after(m: re.Match[str]) -> str:
+        column = m[1]
+        text = f"{m[1]}{m[2]}'{iso(column, m[3], m.start())}'"
+        if m[4] is None:
+            return text
+        if "BETWEEN" not in m[2].upper():
+            # ``D = '...' AND '...' = C``: the second literal is C's
+            return text + m.string[m.end(3) + 1 : m.end()]
+        return text + f"{m[4]}'{iso(column, m[5], m.start())}'"
+
+    def before(m: re.Match[str]) -> str:
+        return f"'{iso(m[3], m[1], m.start())}'{m[2]}{m[3]}"
+
+    sql = _LITERAL_AFTER.sub(after, sql)
+    # a rewritten literal may change length: spans of the new text
+    defined = _defined_names(sql)
+    return _LITERAL_BEFORE.sub(before, sql)
+
+
 def _is_negative_indicator(raw: Any) -> bool:
     try:
         return int(str(raw).strip()) < 0
@@ -3217,6 +3518,17 @@ def _whole_digits(value: Any) -> int:
     return len(str(int(number))) if number >= 1 else 0
 
 
+def _number_text(value: Any) -> bool:
+    """Whether *value* is a number, or text that reads as one."""
+    if not isinstance(value, str):
+        return True
+    try:
+        Decimal(value.strip())
+    except ArithmeticError:
+        return False
+    return bool(value.strip())
+
+
 def _fit(
     var: str, ind: str | None, val: Any, shape: Shape | None, out: _Sink
 ) -> SqlExecResult | None:
@@ -3226,8 +3538,9 @@ def _fit(
     to 'W'. None when it fits."""
     if shape is None:
         return None
-    if shape[0] == "N" and not isinstance(val, str | bytes):
-        if _whole_digits(val) > shape[1]:
+    if shape[0] == "N" and not isinstance(val, bytes):
+        # a DECIMAL(x, p, s) item comes as text ("1234.00"): still a number
+        if _number_text(val) and _whole_digits(val) > shape[1]:
             return SqlExecResult(
                 sqlcode=SQLCODE_OUT_OF_RANGE,
                 message=f"{_format_cell(val)} does not fit host variable {var}",
@@ -3311,6 +3624,12 @@ class Db2SqliteEngine:
         #: Column names two tables declare with different shapes: DIGITS
         #: of the bare name takes neither.
         self._ambiguous_columns: set[str] = set()
+        #: column name -> ``date`` / ``time`` / ``timestamp`` when every
+        #: table's column of that name has that type (None: they differ)
+        self._datetime_kinds: dict[str, str | None] = {}
+        #: column name -> SMALLINT / INTEGER in every table that has one
+        self._column_types: dict[str, bool] = {}
+        self._int32_cache: frozenset[str] | None = None
         #: Table (SQLite name) -> column -> whether it is SMALLINT / INTEGER /
         #: BIGINT (Db2's AVG of one is an integer).
         self._integer_columns: dict[str, dict[str, bool]] = {}
@@ -3401,6 +3720,7 @@ class Db2SqliteEngine:
             int_kinds[bare] = base in _INTEGER_RANGE
             dec_kinds[bare] = _decimal_shape(col.data_type) is not None
             dt_kinds[bare] = base in _DATETIME_CHECKS
+            self._note_datetime(col)
             shape = _column_shape(col.data_type)
             if shape is None:
                 continue
@@ -3553,6 +3873,60 @@ class Db2SqliteEngine:
         cols = [desc[0].upper() for desc in (cur.description or ())]
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
 
+    def _int32_columns(self) -> frozenset[str]:
+        """The column names that are SMALLINT or INTEGER in every table."""
+        if self._int32_cache is None:
+            self._int32_cache = frozenset(
+                name for name, kind in self._column_types.items() if kind
+            )
+        return self._int32_cache
+
+    def _note_datetime(self, col: DdlColumn) -> None:
+        base = col.data_type.upper().split("(", 1)[0].strip()
+        name = col.name.upper()
+        small = base in ("SMALLINT", "INTEGER", "INT")
+        if name in self._column_types and self._column_types[name] != small:
+            self._column_types[name] = False
+        else:
+            self._column_types[name] = small
+        self._int32_cache = None
+        self._note_datetime_kind(col)
+
+    def _note_datetime_kind(self, col: DdlColumn) -> None:
+        base = col.data_type.upper().split("(", 1)[0].strip()
+        kind = base.lower() if base in _DATETIME_CHECKS else None
+        name = col.name.upper()
+        if name in self._datetime_kinds and self._datetime_kinds[name] != kind:
+            self._datetime_kinds[name] = None
+        else:
+            self._datetime_kinds[name] = kind
+
+    def _bind(
+        self, sql: str, in_vars: Sequence[tuple[str, str | None]], host_vars: Any
+    ) -> list[Any]:
+        """The parameters of *sql*, a USA / EUR / JIS date or time bound to a
+        datetime column brought to ISO as Db2 converts it (stored and
+        compared as text, ``06/15/2025`` would miss every ISO range)."""
+        params = _bind_params(in_vars, host_vars)
+        if not any(self._datetime_kinds.values()):
+            return params
+        kinds = _param_columns(sql)
+        for i, column in enumerate(kinds[: len(params)]):
+            kind = self._datetime_kinds.get(column or "")
+            if kind:
+                params[i] = to_iso(kind, params[i])
+        return params
+
+    def _postprocess_sql(self, sql: str, kind: str) -> str:
+        sql = mark_integer_arithmetic(sql, self._int32_columns())
+        if kind in ("SELECT_INTO", "DECLARE"):
+            sql = text_decimal_items(sql)
+        if any(self._datetime_kinds.values()) and "'" in sql:
+            sql = _iso_literals(sql, self._datetime_kinds)
+        if self._integer_columns and _AVG_RE.search(sql):
+            sql = _integer_averages(sql, self._integer_columns)
+        return sql
+
     def execute_sql(
         self,
         sql_text: str,
@@ -3579,9 +3953,9 @@ class Db2SqliteEngine:
             datetime_columns=self._datetime_columns,
             host_vars=vars_map,
         )
-        if self._integer_columns and _AVG_RE.search(translated.sql):
-            sql = _integer_averages(translated.sql, self._integer_columns)
-            translated = dataclasses.replace(translated, sql=sql)
+        post = self._postprocess_sql(translated.sql, translated.kind)
+        if post != translated.sql:
+            translated = dataclasses.replace(translated, sql=post)
         return self._dispatch(translated, vars_map, raw_sql=cleaned)
 
     def _dispatch(
@@ -3634,10 +4008,7 @@ class Db2SqliteEngine:
             datetime_columns=self._datetime_columns,
             host_vars=host_vars,
         )
-        sql = retranslated.sql
-        if self._integer_columns and _AVG_RE.search(sql):
-            sql = _integer_averages(sql, self._integer_columns)
-        return sql
+        return self._postprocess_sql(retranslated.sql, retranslated.kind)
 
     def _do_commit(self) -> SqlExecResult:
         if self._in_txn:
@@ -3668,7 +4039,7 @@ class Db2SqliteEngine:
                 message=f"cursor {cursor_name} is already open",
             )
         sql = self._resolve_cursor_sql(declared, host_vars)
-        params = _bind_params(declared.in_vars, host_vars)
+        params = self._bind(sql, declared.in_vars, host_vars)
         try:
             cur = self._exec(sql, params)
             rows = cur.fetchall()
@@ -3710,7 +4081,7 @@ class Db2SqliteEngine:
     def _do_select_into(
         self, translated: TranslatedSql, host_vars: Mapping[str, Any]
     ) -> SqlExecResult:
-        params = _bind_params(translated.in_vars, host_vars)
+        params = self._bind(translated.sql, translated.in_vars, host_vars)
         try:
             cur = self._exec(translated.sql, params)
             # Two rows tell "one" from "more than one"; the rest stay unread.
@@ -3734,7 +4105,7 @@ class Db2SqliteEngine:
         self, translated: TranslatedSql, host_vars: Mapping[str, Any]
     ) -> SqlExecResult:
         self._ensure_txn()
-        params = _bind_params(translated.in_vars, host_vars)
+        params = self._bind(translated.sql, translated.in_vars, host_vars)
         try:
             cur = self._exec(translated.sql, params)
         except OverflowError as exc:

@@ -23,6 +23,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from lucille.core.selfexec import module_command
+
 from .runtime._proc import kill_tree, scrubbed_env
 
 #: Seconds one tool call may run (a whole application run can be long).
@@ -216,7 +218,7 @@ class MockyTools:
         try:
             return subprocess.Popen(
                 # -P: the cwd is the analysed tree; never import Python planted there (#150).
-                [sys.executable, "-P", "-m", "lucille.mock", *full],
+                [*module_command("lucille.mock"), *full],
                 cwd=self.root,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

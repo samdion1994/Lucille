@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import Any
 
 from ..._storage import BINARY_NATIVE_USAGES, FLOAT_USAGES, SINGLE_FLOAT_USAGES
-from ...analysis.pii import classify_field
+from ...analysis.pii import classify_in_group
 from ...layout.errors import CopybookLayoutError
 from ...layout.fields import FieldCategory, FieldSpec
 from ...layout.options import DataGeneratorOptions
@@ -102,7 +102,9 @@ def _json_schema_property(pf: PlacedField) -> dict[str, Any]:
     }
     if spec.condition_values:
         meta["condition_values"] = list(spec.condition_values)
-    pii = classify_field(spec.name, picture=spec.picture, size=spec.size)
+    pii = classify_in_group(
+        spec.name, spec.path[:-1], picture=spec.picture, size=spec.size
+    )
     if pii is not None:
         meta["pii_category"] = pii[0].value
     prop["x-cobol"] = meta

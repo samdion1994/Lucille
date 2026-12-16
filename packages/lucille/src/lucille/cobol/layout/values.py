@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import random
 import re
 import string
 import struct
+from collections.abc import Sequence
 from decimal import Context, Decimal, InvalidOperation, localcontext
 
 from .._storage import POINTER_USAGES, SINGLE_FLOAT_USAGES
@@ -262,6 +264,125 @@ _NON_DATA_USAGES = POINTER_USAGES | {"INDEX"}
 def _name_tokens(name: str) -> set[str]:
     """Extract semantic tokens from a COBOL field name."""
     return {t for t in _WORD_SPLIT_RE.split(name.upper()) if t}
+
+
+#: Field names that state a date's digit order (``RUN-DATE-MMDDYY``).
+_ORDER_FORMATS = {
+    "YYYYMMDD": "YYYYMMDD",
+    "CCYYMMDD": "CCYYMMDD",
+    "YYMMDD": "YYMMDD",
+    "MMDDYY": "MMDDYY",
+    "MMDDYYYY": "MMDDYYYY",
+    "MMDDCCYY": "MMDDYYYY",
+    "DDMMYY": "DDMMYY",
+    "DDMMYYYY": "DDMMYYYY",
+    "DDMMCCYY": "DDMMYYYY",
+    "YYYYDDD": "YYYYDDD",
+    "CCYYDDD": "YYYYDDD",
+    "YYDDD": "YYDDD",
+    "CYYMMDD": "CYYMMDD",
+    "CYMD": "CYYMMDD",
+    "MMYY": "MMYY",
+    "YYMM": "YYMM",
+    "MMYYYY": "MMYYYY",
+    "YYYYMM": "YYYYMM",
+}
+_JULIAN_TOKENS = frozenset({"JUL", "JULIAN"})
+_EXPIRY_NAME_TOKENS = frozenset({"EXP", "EXPIRY", "EXPIRATION", "EXPIRE"})
+_DATE_PART_RE = re.compile(r"YYYY|CC|YY|MM|DDD|DD|C")
+
+
+def _date_format(tokens: set[str], digits: int) -> str | None:
+    """The digit order of a date of *digits* digits named *tokens*: the
+    order the name states (``MMDDYY``), Julian for a JUL name or a 9(5),
+    else ``YYYYMMDD`` (8), ``YYMMDD`` (6, 7), ``YYMM`` / ``MMYY`` (4, an
+    expiry); None for any other width."""
+    for token in tokens:
+        named = _ORDER_FORMATS.get(token)
+        if named is not None and len(named) <= digits:
+            return named
+    if tokens & _JULIAN_TOKENS or digits == 5:
+        return "YYYYDDD" if digits >= 7 else "YYDDD" if digits >= 5 else None
+    if digits >= 8:
+        return "YYYYMMDD"
+    if digits >= 6:
+        return "YYMMDD"
+    if digits == 4:
+        return "MMYY" if tokens & _EXPIRY_NAME_TOKENS else "YYMM"
+    return None
+
+
+def _render_date(fmt: str, year: int, month: int, day: int) -> str:
+    """*year*-*month*-*day* in the digit order *fmt* (``DDD``: day of the
+    year, ``C``: the century flag, 0 for the 1900s and 1 for the 2000s)."""
+    values = {
+        "YYYY": f"{year:04d}",
+        "CC": f"{year // 100:02d}",
+        "YY": f"{year % 100:02d}",
+        "MM": f"{month:02d}",
+        "DD": f"{day:02d}",
+        "DDD": f"{_dt.date(year, month, day).timetuple().tm_yday:03d}",
+        "C": "1" if year >= 2000 else "0",
+    }
+    return "".join(values[part] for part in _DATE_PART_RE.findall(fmt))
+
+
+#: The values one part of a split date or time takes: lowest, highest and
+#: digits (a day stops at 28, valid in every month).
+_PART_RANGES: dict[str, tuple[int, int, int]] = {
+    "year": (1970, 2030, 4),
+    "month": (1, 12, 2),
+    "day": (1, 28, 2),
+    "hour": (0, 23, 2),
+    "minute": (0, 59, 2),
+    "second": (0, 59, 2),
+}
+#: One part of a split date or time (``TXN-MM`` under ``TXN-DATE``): the
+#: names that say the part on their own, and those that need a date or
+#: time group above them (``MIN`` alone is a minimum, ``SEC`` security).
+_PLAIN_PARTS = {
+    "YYYY": "year",
+    "CCYY": "year",
+    "YEAR": "year",
+    "MONTH": "month",
+    "HOUR": "hour",
+    "MINUTE": "minute",
+    "SECOND": "second",
+}
+_DATE_GROUP_PARTS = {
+    "YR": "year",
+    "YY": "year",
+    "CC": "century",
+    "MM": "month",
+    "MO": "month",
+    "MON": "month",
+    "DD": "day",
+    "DA": "day",
+    "DAY": "day",
+}
+_TIME_GROUP_PARTS = {
+    "HH": "hour",
+    "HR": "hour",
+    "MM": "minute",
+    "MI": "minute",
+    "MIN": "minute",
+    "MN": "minute",
+    "SS": "second",
+    "SEC": "second",
+}
+
+
+def _part_context(tokens: set[str], groups: Sequence[str]) -> dict[str, str] | None:
+    """Which parts ``MM``, ``DD``, ``SS``... name here: a date's or a
+    time's, as the field's own name says (``DOB-MM``) or else the nearest
+    group above it that names a date or time (``EVENT-MM`` under
+    ``EVENT-DATE`` under ``EVENT-TIMESTAMP`` is a month); None for none."""
+    for names in (tokens, *(_name_tokens(g) for g in reversed(groups))):
+        if names & _TIME_TOKENS:
+            return _TIME_GROUP_PARTS
+        if names & _DATE_TOKENS:
+            return _DATE_GROUP_PARTS
+    return None
 
 
 def _mark_initial_value(cell: str | None) -> str | None:
@@ -623,6 +744,21 @@ class ValueFactory:
 
     # -- numeric ------------------------------------------------------------
 
+    def _dated_digits(
+        self, spec: FieldSpec, tokens: set[str], digits: int
+    ) -> str | None:
+        """The digits of a date part, date or time field, or None."""
+        part = self._date_part(spec, tokens, digits)
+        if part is not None:
+            return part
+        if tokens & _DATE_TOKENS:
+            dated = self._date_digits(digits, tokens)
+            if dated is not None:
+                return dated
+        if tokens & _TIME_TOKENS:
+            return self._time_digits(digits)
+        return None
+
     def _numeric_value(self, spec: FieldSpec, row: int) -> str:
         tokens = _name_tokens(spec.name) if self._opts.semantic_hints else set()
         digits = spec.integer_digits
@@ -649,14 +785,10 @@ class ValueFactory:
         # decode(encode(row)) == row for about 40% of TIME fields. The
         # stored bytes are identical either way. No random sign: a date is
         # never negative.
-        if tokens & _DATE_TOKENS and spec.decimal_digits == 0:
-            dated = self._date_digits(digits)
+        if tokens and spec.decimal_digits == 0:
+            dated = self._dated_digits(spec, tokens, digits)
             if dated is not None:
                 return self._format_number(int(dated), spec, allow_random_sign=False)
-        if tokens & _TIME_TOKENS and spec.decimal_digits == 0:
-            timed = self._time_digits(digits)
-            if timed is not None:
-                return self._format_number(int(timed), spec, allow_random_sign=False)
         if tokens & _ID_TOKENS:
             return self._format_number(self._sequential_number(spec, row), spec)
         if tokens & _MONEY_TOKENS:
@@ -751,17 +883,41 @@ class ValueFactory:
         room = 4 if size <= 0 else max(0, min(4, size - len(digits)))
         return self._fit_text(f"{spec.name[:room]}{digits}", spec)
 
-    def _date_digits(self, digits: int) -> str | None:
-        """A valid date rendered as *digits* digits, or ``None`` if it won't fit."""
+    def _date_digits(self, digits: int, tokens: set[str]) -> str | None:
+        """A valid date rendered as *digits* digits in the order the name
+        states (:func:`_date_format`), or ``None`` if none fits."""
         year = self._rng.randint(1970, 2030)
         month = self._rng.randint(1, 12)
         # 28 days keeps every month valid without a calendar lookup.
         day = self._rng.randint(1, 28)
-        if digits >= 8:
-            return f"{year:04d}{month:02d}{day:02d}".rjust(digits, "0")[-digits:]
-        if digits >= 6:
-            return f"{year % 100:02d}{month:02d}{day:02d}"
-        return None
+        fmt = _date_format(tokens, digits)
+        if fmt is None:
+            return None
+        text = _render_date(fmt, year, month, day)
+        return text.rjust(digits, "0")[-digits:]
+
+    def _date_part(self, spec: FieldSpec, tokens: set[str], width: int) -> str | None:
+        """A valid value for one part of a split date or time (``TXN-MM``
+        under ``TXN-DATE``, ``OPEN-YEAR``, ``TXN-SS`` under ``TXN-TIME``),
+        as *width* digits; None for a field that is no such part."""
+        if any(t in _ORDER_FORMATS for t in tokens):
+            return None  # TXN-DATE-YYMMDD is the whole date
+        kinds = {_PLAIN_PARTS[t] for t in tokens if t in _PLAIN_PARTS}
+        context = _part_context(tokens, spec.path[:-1])
+        if context is not None:
+            kinds |= {context[t] for t in tokens if t in context}
+        if len(kinds) != 1 or width <= 0:
+            return None
+        rng = self._rng
+        kind = kinds.pop()
+        if kind == "century":
+            value = rng.choice(("19", "20"))
+        else:
+            low, high, size = _PART_RANGES[kind]
+            value = f"{rng.randint(low, high):0{size}d}"
+            if kind == "year":
+                value = value[-width:]
+        return value if len(value) <= width else None
 
     def _time_digits(self, digits: int) -> str | None:
         """A valid time of day rendered as *digits* digits."""
@@ -951,11 +1107,7 @@ class ValueFactory:
             return rng.choice(_LAST_NAMES)
         if "NAME" in tokens:
             return f"{rng.choice(_FIRST_NAMES)} {rng.choice(_LAST_NAMES)}"
-        dated = (
-            None  # PIC A holds letters: no digits, dashes or colons
-            if spec.category is FieldCategory.ALPHABETIC
-            else self._date_time_text(tokens, spec.character_positions)
-        )
+        dated = self._dated_text(tokens, spec)
         if dated is not None:
             return dated
         if {"DESC", "DESCRIPTION", "TEXT", "COMMENT", "NOTE", "MEMO"} & tokens:
@@ -967,6 +1119,15 @@ class ValueFactory:
         if tokens & _ID_TOKENS:
             return f"{spec.name.split('-')[0][:3]}{row + 1:0{max(1, spec.character_positions - 3)}d}"
         return None
+
+    def _dated_text(self, tokens: set[str], spec: FieldSpec) -> str | None:
+        """A date part, date, time or timestamp for a text field, or None."""
+        if spec.category is FieldCategory.ALPHABETIC:
+            return None  # PIC A holds letters: no digits, dashes or colons
+        part = self._date_part(spec, tokens, spec.character_positions)
+        if part is not None:
+            return part
+        return self._date_time_text(tokens, spec.character_positions)
 
     def _date_time_text(self, tokens: set[str], size: int) -> str | None:
         """A date, time or timestamp in a text field of *size* characters,
@@ -989,6 +1150,10 @@ class ValueFactory:
         if stamp and size >= 19:
             micro = f".{rng.randint(0, 999999):06d}" if size >= 26 else ""
             return f"{date}-{clock}{micro}"
+        named = next((_ORDER_FORMATS[t] for t in tokens if t in _ORDER_FORMATS), None)
+        if named is not None and not stamp and len(named) <= size:
+            year, month, day = (int(part) for part in date.split("-"))
+            return _render_date(named, year, month, day)
         if tokens & _DATE_TOKENS or stamp:
             shapes = {10: date, 8: date.replace("-", ""), 6: date.replace("-", "")[2:]}
         else:

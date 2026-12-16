@@ -27,6 +27,7 @@ from typing import Any
 
 from lucille.cobol.api import ConfigError
 from lucille.core.paths import windows_system_program
+from lucille.core.selfexec import module_command
 
 from ..envelope import Response, ToolError, clamp_limit
 from ..workspace import Cancelled
@@ -161,7 +162,7 @@ class MaintenanceTools(BaseTools):
         try:
             proc = subprocess.Popen(
                 # -P: the cwd is the analysed tree; never import Python planted there (#150).
-                [sys.executable, "-P", "-m", module, *flags, *argv],
+                [*module_command(module), *flags, *argv],
                 cwd=self.workspace.root,
                 # Over stdio the server's stdin is the protocol channel: a
                 # child reading it would eat the client's next request.

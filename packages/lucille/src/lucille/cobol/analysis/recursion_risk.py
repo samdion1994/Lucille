@@ -577,12 +577,7 @@ class RecursionRiskAnalyzer:
         # The programs *ast* is nested in, innermost first. Any of them is
         # necessarily active while *ast* runs -- a contained program is only
         # reachable through its container -- so CALLing one re-enters it.
-        enclosing: list[CobolProgram] = []
-        parent = ast.parent
-        while parent is not None:
-            if isinstance(parent, CobolProgram):
-                enclosing.append(parent)
-            parent = parent.parent
+        enclosing = _enclosing_units(ast)
 
         # Every name the program answers to: its PROGRAM-ID and each of its
         # own ``ENTRY 'name'`` points. A CALL to an alternate entry re-enters
@@ -660,6 +655,29 @@ class RecursionRiskAnalyzer:
                 )
             )
         return risks
+
+
+def _enclosing_units(ast: CobolProgram) -> list[CobolProgram]:
+    """The units *ast* is written inside, innermost first: the programs its
+    source nests it in (``enclosing_program``; the tree keeps PROGRAM-ID
+    units flat under the first one), then the object-oriented units above it
+    (a method's object, factory and class). A program stacked after another
+    in one file is a separate program, not one nested in the first (#197)."""
+    enclosing: list[CobolProgram] = []
+    unit = getattr(ast, "enclosing_program", None)
+    while unit is not None:
+        enclosing.append(unit)
+        unit = getattr(unit, "enclosing_program", None)
+    parent = ast.parent
+    while parent is not None:
+        if (
+            isinstance(parent, CobolProgram)
+            and getattr(parent, "unit_kind", "PROGRAM") != "PROGRAM"
+            and all(parent is not u for u in enclosing)
+        ):
+            enclosing.append(parent)
+        parent = parent.parent
+    return enclosing
 
 
 def _names_answered_to(unit: CobolProgram) -> set[str]:

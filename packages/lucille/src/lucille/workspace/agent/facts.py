@@ -590,6 +590,7 @@ class FactsStore:
         return self._config_key()
 
     def _config_key(self) -> str:
+        from lucille.core import preprocessors
         from lucille.core.build_fingerprint import build_fingerprint
 
         config = self.workspace.config
@@ -597,6 +598,7 @@ class FactsStore:
             (
                 FACTS_VERSION,
                 build_fingerprint(),  # not __version__ (#61)
+                preprocessors.fingerprint(self.workspace.root),
                 sys.version_info[:2],
                 str(self.workspace.root),
                 config.copybook_path,

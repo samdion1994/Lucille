@@ -1,7 +1,7 @@
 ---
 type: Module
 title: Repository scan (connections database)
-description: lucille.scan -- `lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only] [--no-progress]` discovers COBOL, copybooks, JCL, PL/I, HLASM, REXX and definition members (CSD, BMS, DDL, DBD, PSB) in a repository, extensionless members by content, extracts the connections between them (calls, includes, executes, datasets, SQL tables and statements, files, CICS files, IMS databases and segments, MQ), resolves target names against the scanned files, joins COBOL files to JCL datasets, and writes one SQLite database, rebuilt or updated incrementally.
+description: lucille.scan -- `lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only] [--no-progress] [-v|-vv|--debug] [--log-file FILE]` discovers COBOL, copybooks, JCL, PL/I, HLASM, REXX and definition members (CSD, BMS, DDL, DBD, PSB) in a repository, extensionless members by content, extracts the connections between them (calls, includes, executes, datasets, SQL tables and statements, files, CICS files, IMS databases and segments, MQ), resolves target names against the scanned files, joins COBOL files to JCL datasets, and writes one SQLite database, rebuilt or updated incrementally.
 tags: [scan, connections, sqlite, calls, includes, executes, datasets, sql, files, ims, rexx, incremental, resolution, landparty]
 timestamp: 2026-11-24T22:00:00Z
 ---
@@ -21,7 +21,40 @@ lu scan <repo> [--db FILE] --incremental # re-extract only what changed
 lu scan <repo> --jobs N                  # N extraction processes (default: CPUs, max 16)
 lu scan <repo> --suffix-only             # skip extensionless members
 lu scan <repo> --no-progress             # no percent-complete line on stderr
+lu scan <repo> -v                        # log each phase's seconds + the slowest files
+lu scan <repo> -vv | --debug             # also every file's time and every debug message
+lu scan <repo> -v --log-file scan.log    # the log to a file (warnings still on stderr)
 ```
+
+`-v` logs where a scan's time goes (issue 191, `timing.py`): each phase
+(finding files, reading, loading the previous scan, extracting, resolving,
+writing the database and each step of the write, storing results and each
+results command) with its seconds, the extracted/reused/deleted counts and
+the ten slowest files to extract with their share of the summed work.
+`-vv`/`--debug` adds every file's time and every `lucille` logger's DEBUG
+records (the parsers' too; a worker's own records reach stderr only where
+it is forked, so add `--jobs 1` on Windows and macOS). Each line is
+`lu scan: <seconds since start> <LEVEL> <logger>: <message>`; a line on a
+terminal first clears the progress line. With no flag nothing is set up.
+A file whose worker died or ran out of time is named `not timed` with why
+(`ScannedFile.seconds` = `timing.UNTIMED`). `--log-file` never writes into
+an existing file: `cli._open_log` makes a new, empty, owner-only (0600) file
+beside the name and renames it over the name (`os.replace`), then opens it
+again and checks it is that file. Only the name changes, so the target of a
+link, another name of a hard-linked file, or a log a second scan still
+writes keeps every byte. It refuses (exit 2) the scan database or its
+`-journal`/`-wal`/`-shm`/`.lock` side files (also through a link, also of a
+linked database's real name), any SQLite file by its header, a directory, any
+`<db>.*` name, typed or linked to (the next scan sweeps its temporary files),
+any name not ending in `.log`, typed or linked to (a new `lucille.toml` or
+`MAIN.cbl` would be read by the next scan), any `lucille.toml` or
+`pyproject.toml` name at or above the repository that is or leads to the log
+(also a link that does not lead anywhere yet), a `.log` file in the
+repository when `[cobol.project] extensions` names `.log`, and a log name a
+symbolic link in the repository leads to, existing or not (that link would
+read the new log as a source). A looping link matches nothing. On Windows a
+log another program holds open cannot be replaced (exit 2). When the scan ends the logger levels are put back first; a log file that cannot be written or flushed is one warning on stderr naming no record (`timing._FileHandler`; a broken or closed stderr then is ignored), not a failed scan. While the log is set up the `lucille` logger does not propagate, so a host program's own handlers above it never receive the member names `-v`/`--debug` turn on, and a handler a host already put on `lucille` or `lucille.scan` (as `lucille.mcp` does) is gated to the levels those loggers had before (`timing._HostGate`). A control character in a logged name is written
+escaped (one record, one line).
 
 While it runs, the command shows how far it has got on stderr
 (`lu scan:  45% extracting (340/745 files)`), so a long scan does not
@@ -73,10 +106,11 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 | `runner.py` | `scan_repository(repo, db, incremental=False, jobs=None, sniff_extensionless=True)`: discover, hash every file (only JCL text stays in memory; `_Inputs` is what workers receive, `_Context` adds the incremental state), extract or reuse each file (an exception marks the file `error`, the scan goes on), resolve, the dataset pass, store. |
 | `context.py` | The incremental-scan `context` of a file: the fingerprint of every file its extraction could read (below). |
 | `progress.py` | The percent-complete line: `scan_repository(progress=...)` calls back with `(phase, done, total)` (`discover`, `read`, `extract` once per file as each finishes, with reused files counted done at once, `resolve`, `write`); `ProgressLine` turns that into one overall percentage on stderr (phases weighted, extraction 84 % of it), rewritten in place on a terminal (at most every 0.1 s) and one line per ten percent elsewhere. |
-| `cli.py` | The command line, the progress line (`--no-progress` turns it off) and the summary. |
+| `cli.py` | The command line, the progress line (`--no-progress` turns it off), the `-v`/`--debug`/`--log-file` log and the summary. |
+| `timing.py` | `lu scan -v`: `timed(logger, label)` logs a block's seconds (INFO; its start at DEBUG; a failure as `failed after`), `log_slowest(files)` the extraction times that come back on `ScannedFile.seconds` (measured in `scan_file`, in the worker; not stored; 0 when reused), `configure(level, ...)` the stderr or file handler on the `lucille` logger (at INFO only `lucille.scan` passes, the rest at WARNING) and `level_for(verbose, debug)`. `ProgressLine.clear()` takes the in-place line away before a log line. `results._Fill` logs each results command as "done within" its seconds (they run side by side and are waited for in turn), keyed by the process object. |
 | `traits.py` | How a COBOL program is started, recorded on its file (`files.traits_json`, kept in `extract_json`): `cics` (its EXEC CICS commands, the quoted 1-4 character `RETURN` / `START TRANSID` literals, `pseudo_conversational`), `ims` (an unqualified `GU` / `GN` and an unqualified `ISRT` / `PURG` on the first USING operand of an entry, the I/O PCB: it converses with IMS/TM; DL/I batch, whose first PCB is a database PCB, never sends an unqualified ISRT), `mq` (`MQGET`, `MQCB` + `MQCTL` or `MQSUB`: it consumes a queue). From the opening paragraph (`opening`: `PROCEDURE DIVISION` to the second paragraph, comments left out): `cics.startup` (CICS start-up code: an IF/WHEN/EVALUATE testing EIBCALEN or DFHCOMMAREA, `receive`, `return_transid`; a HANDLE ABEND or MOVE DFHCOMMAREA is none; DECLARATIVES skipped; free format read) and `entries` (its `ENTRY 'name'` statements). Only the traits a program has; a trait that raises costs only the traits. |
 | `entry_points.py` | `load_graph(con)` reads a database into a `ScanGraph` (files with traits, connections by source; a database without `traits_json` reads without traits); `find_entry_points(graph)` lists the `EntryPoint`s (below). |
-| `call_tree.py` | `build_tree(graph, entry, depth=50)` -> `CallTree` (`root` `Node`s, `summary()`, `to_dict()`): the walk below. A unit's own names and statements (`subroutine`, cursor and SQL statement rows, `file_io_manifest`) and its screens and next transactions (`sends_map`, `receives_map`, `starts_transaction`) are left out of a tree (`_SKIPPED`). |
+| `call_tree.py` | `build_tree(graph, entry, depth=50)` -> `CallTree` (`root` `Node`s, `summary()`, `to_dict()`): the walk below. A unit's own names and statements (`subroutine`, cursor and SQL statement rows, `file_io_manifest`) and its screens and next transactions (`sends_map`, `receives_map`, `starts_transaction`) are left out of a tree (`_SKIPPED`). Each node reads its rows through `ScanGraph.out_for_job(file_id, job, _JOB_DATASETS)`, which drops dataset rows bound to another job without walking them (quadratic in jobs before, #197). |
 | `map_cli.py` | `lu entry-points` and `lu call-tree` (below); `_scan_first` passes `store_results=True` so fresh auto-scans populate `data_items` and `field_flows` for `lu testdata`, `lu docs` and `lu metrics`, and removes the new DB and reports the error if result-table storage fails. |
 | `measures.py` | What extraction measures of one file, kept on `ScannedFile.measures` (and in `extract_json`, so an incremental scan reuses it). `text_measures`: every file's `bytes`, `lines`, `code_lines`, `comment_lines` (told apart for COBOL, JCL, assembler) and `tokens`, an estimate (`estimate_tokens`: a token per four characters of a word, per two of punctuation, per line break; no tokenizer is bundled). `program_measures` (a COBOL program with an AST): `statements`, `max_nesting`, `gotos`, `alters`, `extended_complexity`, the dead paragraphs (`DeadCodeAnalyzer`) and the program's own unused fields (`UnusedVariableAnalyzer`, origins stamped; every one, `program_code` lists the first `NAMES_KEPT`), `unused_in_copybooks`, and per copybook member the fields it names (`copy_fields`) or only reaches through a group it names (`copy_groups`). `copybook_fields`: the data items a copybook's text declares (levels 01-49 and 77, no FILLER). |
 | `metrics.py` | `write_metrics(con, files, repo_root)`, run by `store` after the flows, inside a savepoint (a failure stores no metric, keeps the rest; `ScanSummary.metrics_error`, the summary prints `metrics: not stored (...)`): the tables under "Metrics" below. Blast radius is a bit-set closure over the reversed `calls` / `includes` / `executes` rows (`closure`, cycles included), so it costs one pass, not a walk per file. Schema 11 adds `dataset_touches.generation` (relative or absolute GDG generation, `''` for whole dataset), `dataset_touches.mode = 'define'` for GDG base definitions (counted in `jobs` only, not read/write steps), and `dataset_metrics.gdg` / `gdg_limit` (first definition by `(path, line)` wins). `metrics_cli.py` prints `(dataset, GDG, LIMIT N)` and per-touch generations (`(0)`, `(all generations)`, `(G0001V00)`) and emits `gdg`, `gdg_limit` and `generation` in JSON. |
@@ -299,6 +333,21 @@ A COBOL program's context also ends with the fingerprint of the wrapper
 programs `lucille.toml` declares, when there are any (`_Context.wrappers_tag`):
 declaring, changing or removing one extracts every program again.
 
+A file's context ends with `|pp=` and the fingerprint of the preprocessors its
+nearest config names (`_Context.preprocess`, by rel path or configured PROC
+label, `lucille.core.preprocessors.fingerprint` of its folder, a nested
+`lucille.toml` included) when there are any: editing one extracts the files
+under it again. A PROC or INCLUDE member's entry in a job's context carries its
+own `:pp=`, and a copybook's hash (`context.content_sha`) is folded with its
+fingerprint and path, so its member list (`members_by_sha`) and the programs
+that COPY it follow a hook edit too. `scan_file` keeps no hash for a file
+extracted while `preprocessors.failures()` moved (a hook raised or could not
+load): the next scan runs it again. A PROC or INCLUDE member read in `_prepare` (or a configured PROC library) while its hook failed gets `!failed` on its fingerprint (`_decode_noted`), so the jobs that expanded it are extracted again next time; a copybook member list read while a hook failed is not kept in `members_by_sha`. The scan reads each file through `discover.decode(data, path)`,
+which runs them (sniffing a file's kind reads its bytes as they are); so do
+the JCL text of `_prepare`, the configured PROC library members and the copybook
+member lists (`context.py`). `tests/scan/test_issue_197.py` covers #197 (a
+nested config's hook edit, a file read while its hook failed, a job whose PROC was read while its hook failed).
+
 Every context starts with `runner.EXTRACT_VERSION` (30 since an IMS system definition is file kind `imsgen`, so an incremental scan re-reads `.asm` members that hold one; 24 when `reads` and the
 copybook member lists mark the members a COPY ... REPLACING names; 23 when a
 COBOL program's `reads` began to mark its library-qualified members; 14 when COBOL programs and JCL
@@ -338,7 +387,9 @@ read is extracted again.
 
 Extraction (`scan_file`) runs in `--jobs` worker processes (`runner._extract`,
 default one per CPU, at most 16) once there are at least `PARALLEL_MIN` (64)
-files to extract; fewer are extracted in the scanning process. Each worker
+files to extract; fewer are extracted in the scanning process. A file a worker
+still holds after `DEFAULT_WORKER_TIMEOUT` (600 s, unless the inputs set
+`timeout_seconds`) fails instead of hanging the scan (#197). Each worker
 gets only what extraction needs (copybook directories, PROC texts, JCL
 kinds), once, in its warm-up, and keeps its copybook lookups from file to
 file (`lucille.cobol.api.cached_copybook_lookups`, opened in the warm-up;
@@ -998,3 +1049,17 @@ SQLite (`sqlite3`, zero core dependencies) remains the default scan database. Po
 * **CodeRabbit round 3 on PR 182**: a PostgreSQL target whose last scan left `results_error` is scanned again from the repository it records (`map_cli._rescan_incomplete`, `_scanned_root`), never from the current folder, which would replace another repository's scan; with that repository gone the command fails and says to run `lu scan` there. A fill that is stopped (Ctrl+C, SIGTERM) while its commands run or its tables are written marks the already committed scan row `results_error` too (`results.fill`, `_STOPPED`), so the next command scans again; a hard kill still leaves it unmarked. The fill's probe logs the database through `redact_db_url`. The fake psycopg models an aborted transaction inside a read snapshot (every statement but a savepoint rollback fails, `info.transaction_status`). Pinned by `tests/scan/test_postgres_review182.py`.
 * **Faster scans (merge of PR 181)**: `_fill` creates the results tables with `results.SCHEMA_FIRST` on both backends, and `results.create_deferred_indexes` builds the rest after the carry-over (in the staging schema before the swap, or in the in-schema fallback; it commits only on SQLite, leaving PostgreSQL's one transaction to `_write_postgres`). `write_tables` sets `PRAGMA synchronous` and `BEGIN IMMEDIATE` only on SQLite; its bulk path (`_insert_table_rows_indexed`) drops and rebuilds the `data_items` / `field_flows` indexes inside the transaction on either backend, rebuilding them after a failure only on SQLite (a failed PostgreSQL transaction takes no more statements and its rollback restores them), and `_insert_table_rows` orders by `_results_order_col`. The fill's commands get `SCAN_FILL_ENV` plus `PGPASSWORD` for a PostgreSQL URL. Pinned by `tests/scan/test_postgres_merge181.py`.
 * **Dialect parity**: schema version lives in `schema_meta` (`user_version`) on PostgreSQL; `data_items` quotes `"offset"`; `reachability.reached_file_ids` uses a pure read-only `WITH RECURSIVE ... AS MATERIALIZED` CTE (`_reached_file_ids_postgres`) on PostgreSQL; `file_results` adds an identity `seq` column on PostgreSQL for recency ordering. Pinned by `tests/core/test_db.py` and `tests/scan/test_postgres.py` (offline SQLite-backed parity for both write modes plus optional live test gated on `LUCILLE_TEST_PG_URL`).
+
+2026-12-14 (bug hunt 1214): JCL rows for DB2 utility SQL (`_db2_table_rows`: reads_table/writes_table per step), IDCAMS/IEBCOPY pairs and abend-only steps (`_mark_failure_only`); IMS traits need a GU for a message program; `EXTRACT_VERSION` 31. `lu scan`: `--db ""` is a usage error, results/entry points/metrics not stored exit 1 (`cli._incomplete`), a fill another scan superseded says so (`results._SUPERSEDED`), a PostgreSQL schema holding Lucille-named tables but no `schema_meta` is refused (`store.check_postgres_target`, `ForeignTablesError`), PostgreSQL INTEGER columns are BIGINT, `[scan] db` is relative to lucille.toml. Metrics number only real steps (an INTRDR submit row takes none; NULL lines last on both backends) and GROUP BY reads are ordered. A PROC's `MBR=TEMPNAME` executes row is dropped. Testdata: keys passed to an I/O module through CALL USING are linked (`_call_links`, `_caller_links`), subscripted MOVEs link per occurrence (`occurrences`), SORT/MERGE USING/GIVING, RELEASE FROM and RETURN INTO carry keys (`_CARRIES`), a dataset a step creates counts as written. Tests: `test_bug_hunt_1214_{jcl,scan,testdata}.py`.
+
+CodeRabbit on PR 192 (2026-12-15): fill commands are read after however many words start Lucille (`results._words`, the binary's three), store refs dedupe with `written_from` (two LOADs from different inputs stay two writes), and the testdata plan keeps CALL arguments per call site (`program.args[(callee, n)][line]`).
+
+CodeRabbit on PR 192, second batch (2026-12-15): a CALL-derived testdata link carries the callee's change marker too (`_reached_changes`: `MOVE LK-KEY TO CUST-ID` then `ADD 1 TO CUST-ID` in the I/O module), so it is declined like a change in the caller.
+
+CodeRabbit on PR 192, review body (2026-12-15): `lu scan` exits 1 when the data relations were not stored; a BMP application with no transaction and no job keeps its `DLITCBL` entry (only a job, a transaction or a message-region application replaces it); only a region controller's PARM `TEMPNAME` (`via`) is dropped from a PROC, never `EXEC PGM=TEMPNAME`; an IMS step keeps its DDs when a reachable program opens a file by `ASSIGN USING` (a `ddname` that is no DD name); the AIB IOPCB evidence needs the called AIB's own `AIBRSNM1`, not written by any statement; testdata offsets multiply over every repeated ancestor, and a table MOVE into a shorter target stays inexact (it may be a slice).
+
+2026-12-15 (PR 192 review): a COBOL file with `ASSIGN USING` carries `assign_using` in its scan detail; relations then keys the program's DDs with `_RUNTIME_DD`, so an IMS step keeps every DD even when the data item is spelled like a DD name. `_dedupe_refs` merges the `pair_keys` of refs it folds (`T` and `APP.T` of one DSNTIAUL). Tests: the parametrised ASSIGN USING and INITIALIZE cases in test_bug_hunt_1214_jcl.py / test_bug_hunt_1214_testdata.py.
+
+2026-12-15 (PR 192 review, round 3): the AIB I/O-PCB evidence (`traits._aib_io_pcb_read`) is dropped by any write that may reach the AIB's AIBRSNM1: STRING INTO / UNSTRING INTO receivers, a qualifier chain within the AIB, an unqualified AIBRSNM1 (a MOVE target keeps no qualifier), or a write of the AIB or a group above it. The PROC TEMPNAME default is dropped only for an IMS region PARM (detail `region`), so IRXJCL PARM='TEMPNAME' stays.
+
+2026-12-15 (PR 195 review): EXTRACT_VERSION 32, so a scan made before IEBCOPY groups were composed in statement order (and before INITIALIZE in-place lineage) is redone, not carried forward.

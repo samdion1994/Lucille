@@ -56,6 +56,10 @@ from .procedure_registry import create_statement_registry
 
 logger = logging.getLogger(__name__)
 
+#: The words of :data:`UNRESERVED_KEYWORD_TYPES` (``GOTO``): only a program
+#: that declares one of them needs ``_retype_declared_keywords``.
+_UNRESERVED_WORDS = frozenset(t.name for t in UNRESERVED_KEYWORD_TYPES)
+
 
 #: The word after ``END`` that closes an object-oriented unit (IBM Enterprise
 #: COBOL ``END METHOD`` / ``END FACTORY`` / ``END OBJECT`` / ``END CLASS``).
@@ -171,7 +175,10 @@ class ProcedureDivisionParser(BaseDivisionParser):
         declared = self._known_data_names | self._condition_names
         tokens = getattr(token_stream, "_tokens", None)
         start = getattr(token_stream, "_pos", 0)
-        if not declared or not isinstance(tokens, list):
+        # Nothing to retype unless one of those keywords is declared: the
+        # walk to the end of the stream ran once per program unit, so a
+        # file of N stacked programs cost N squared (#197).
+        if not declared & _UNRESERVED_WORDS or not isinstance(tokens, list):
             return
         for i in range(start, len(tokens)):
             token = tokens[i]

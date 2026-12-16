@@ -1619,3 +1619,29 @@ CodeRabbit on PR 154 (2026-12-13): a rollback ends a REQID browse of the file (`
 CodeRabbit round 2 on PR 154 (2026-12-13): the DECIMAL cast rewrite resumes past a non-decimal CAST it already rewrote inside, so nested casts take linear time instead of 2**n.
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): AVG integer types are keyed by SQLite table name only (S1.T and S2.T stay apart). DL/I insertion orders character keys by `(ebcdic_order, raw)`, as qualifications compare.
+
+2026-12-14 (bug hunt 1214): `runtime._proc` (`run_child`, `stop_child`) stops a child on a stop or time limit with a signal it can clean up on, so a stopped `lu mock` leaves no test program running; real SQL compares DATE and TIME given in any DB2 format (USA, EUR, ISO, JIS) and stores a USA date as ISO, integer overflow is SQLCODE -802, DECIMAL arithmetic keeps its scale (`5.00`), midnight seconds and decimal text fixed (`db2_functions`, `db2_sqlite`, `db2_exact`); `sandbox` sweeps a dead run's sandbox and keeps a live one's; `binary_cache` writes atomically.
+
+CodeRabbit on PR 192 (2026-12-15): real SQL rewrites USA/EUR/JIS literals compared with a DATE/TIME/TIMESTAMP column to ISO (`_iso_literals`, also after `COLLATE EBCDIC` in BETWEEN); a column renamed with AS is not taken for the INTEGER column; `text_decimal_items` leaves a query alone when it orders, groups or compares rows; `_fit` checks digits of text numbers (-304); INSERT placeholders map to their own VALUES column. The sandbox marks a kept run before it marks the owner.
+
+CodeRabbit on PR 192, follow-up (2026-12-15): `mark_integer_arithmetic` leaves a statement with a derived table or a CTE (`FROM (SELECT BIG CNT ...) Q`, `WITH`) unmarked: which physical column a name stands for is not proven there, so its arithmetic stays exact instead of 32-bit.
+
+2026-12-15 (PR 192 review): `_iso_literals` takes a second literal for a column only after `BETWEEN` (`D = '...' AND '...' = C` leaves C's literal to C), and leaves alone a literal compared with a name the statement defines itself (`C AS D`, `C D` in a derived table; `_defined_names`, using `db2_exact.derives_columns`).
+
+2026-12-15 (PR 192 review, round 3): `text_decimal_items` searches for clauses with literals blanked, formats DECIMAL items as text under DISTINCT, GROUP BY and UNION too (equal values give equal text), and rewrites `ORDER BY n` naming one to the numeric call (`_numeric_order`); a compound query with ORDER BY keeps the items numeric.
+
+2026-12-15 (PR 192 review, round 4): `_defined_names` takes a name right after SELECT / DISTINCT / ALL as the column, not an implicit alias (`_starts_item`), and adds the names of a CTE column list (`WITH R (D) AS (`).
+
+2026-12-15 (PR 195 review): a CTE column-list name counts as derived only when it renames its select item (`_renamed_cte_columns`): `R (ID, D) AS (SELECT ID, D ...)` keeps the DATE column D, so a predicate inside the body is still normalised. Names are still not resolved per query scope.
+
+2026-12-15 (PR 195 review 2): the CTE pairing reads delimited names as one name (`_flat_name`: `"a,b"` is `"a_b"`), so a comma, blank or dot inside one splits nothing.
+
+2026-12-15 (PR 195 review 3): `_defined_names` maps each derived name to the spans where it is still the physical column: a CTE column-list name is derived only outside its own body, so `WITH R (D) AS (SELECT C FROM T WHERE D = ...)` normalises the inner literal and keeps the outer one (`_derived_at`). AS and implicit aliases are still statement-wide.
+
+2026-12-15 (PR 195 review 4): the select-list scan of the CTE pairing skips delimited names, so `"FROM".D` does not end the list (`_ITEM_TOKEN`).
+
+2026-12-15 (PR 195 review 5): every CTE body defining a name keeps that name physical (not only the first), a body holding a nested CTE that defines the same name keeps none (`_outermost_free`), and delimited names flatten to `~` so `"D.D"` never equals `D_D`.
+
+2026-12-15 (PR 195 review 6): a CTE body keeps a renamed name physical only when it reads (FROM, JOIN, a FROM list) no other CTE that renames the same name (`_reads_only_physical`); this replaces the nested-CTE rule, so a nested CTE no longer hides `T.D` in the outer body.
+
+2026-12-15 (PR 195 review 7): a comma counts as a read of a renaming CTE only inside a FROM list (`_reads_table`: the last clause word before it is FROM or JOIN), so `SELECT ID,C` beside a CTE named C keeps T.D physical.

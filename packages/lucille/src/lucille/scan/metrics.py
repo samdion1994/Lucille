@@ -563,7 +563,8 @@ def _step_programs(
         "   type = ?"
         "   OR (type IN (?, ?, ?) AND target_kind = 'dataset')"
         " )"
-        " ORDER BY source_file_id, line, id",
+        # NULL lines last on both backends (SQLite sorts them first)
+        " ORDER BY source_file_id, line IS NULL, line, id",
         (EXECUTES, DEPENDS_ON_DATASET, CREATES_DATASET, NAMES_DATASET),
     ):
         facts = json.loads(detail)
@@ -575,7 +576,8 @@ def _step_programs(
             if key not in ranks or rank < ranks[key]:
                 found[key] = target
                 ranks[key] = rank
-            order[job_key].setdefault(step, len(order[job_key]) + 1)
+            if step:  # an INTRDR submit row names no step: it takes no number
+                order[job_key].setdefault(step, len(order[job_key]) + 1)
         elif step and _is_dataset(target):
             order[job_key].setdefault(step, len(order[job_key]) + 1)
     return found, order

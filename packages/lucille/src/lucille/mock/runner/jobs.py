@@ -72,6 +72,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
 from lucille.core.paths import is_within_directory
+from lucille.core.selfexec import module_command
 from lucille.mock.runner.client import (
     MAX_PACK_BYTES,
     RunnerClient,
@@ -110,7 +111,7 @@ _GENERATE_SCENARIOS = {"happy", "branches", "all"}
 
 #: How lu mock itself is started for a suite: this interpreter's module,
 #: with `-P` so the suite's directory is not put on sys.path (#150).
-DEFAULT_COMMAND: tuple[str, ...] = (sys.executable, "-P", "-m", "lucille.mock")
+DEFAULT_COMMAND: tuple[str, ...] = tuple(module_command("lucille.mock"))
 
 
 class JobPackError(Exception):
@@ -482,6 +483,8 @@ def _run_step_timed(
                 True,
             )
         except (KeyboardInterrupt, SystemExit):
+            # the step runs in its own session: neither Ctrl+C nor the
+            # runner's SIGTERM reaches it, and `with proc` would wait for it
             _stop(proc, readers)
             raise
     return _Step(

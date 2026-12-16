@@ -113,15 +113,149 @@ def _unqualified_on(calls: Sequence[Any], codes: frozenset[str]) -> set[str]:
 
 
 def _ims_trait(ast: Any, calls: Sequence[Any]) -> dict[str, Any] | None:
-    talks = _unqualified_on(calls, _MESSAGE_READS) & _unqualified_on(
-        calls, _MESSAGE_WRITES
-    )
-    if not talks:
-        return None
-    for pcb in _io_pcbs(ast):
-        if pcb in talks:
-            return {"io_pcb": pcb, "receives_messages": True}
+    """A message processing program: it reads a message (an unqualified GU /
+    GN) on its I/O PCB and answers on it, or sends through an alternate PCB
+    (``CHNG``), or the PCB it gets a message from (GU) is named as an I/O
+    PCB (a program that answers nothing); or, through the AIB interface, it reads on an AIB
+    whose ``AIBRSNM1`` is ``'IOPCB'``."""
+    reads = _unqualified_on(calls, _MESSAGE_READS)
+    if reads:
+        writes = _unqualified_on(calls, _MESSAGE_WRITES)
+        alternate = _changes_destination(calls)
+        for pcb in _io_pcbs(ast):
+            if pcb not in reads:
+                continue
+            if pcb in writes:
+                return {"io_pcb": pcb, "receives_messages": True}
+            if alternate:
+                return {
+                    "io_pcb": pcb,
+                    "receives_messages": True,
+                    "replies_on": "alt_pcb",
+                }
+            if _IO_PCB_NAME.search(pcb) and pcb in _unqualified_on(
+                calls, frozenset({"GU"})
+            ):
+                return {"io_pcb": pcb, "receives_messages": True, "replies_on": "none"}
+    aib = _aib_io_pcb_read(ast, calls)
+    if aib:
+        return {"io_pcb": "IOPCB", "aib": aib, "receives_messages": True}
     return None
+
+
+#: A PCB parameter named as the I/O PCB (``IO-PCB``, ``IOPCB``, ``TP-PCB``,
+#: ``LTERM-PCB``).
+_IO_PCB_NAME = re.compile(r"(?:^|-)(?:IO|I-O|TP|LTERM)-?PCB(?:$|-)")
+
+
+def _changes_destination(calls: Sequence[Any]) -> bool:
+    """A ``CHNG`` call: only a modifiable alternate PCB takes one, which
+    only a message processing program has."""
+    return any(
+        "CHNG" in str(call.function_code or "").upper().split("/") for call in calls
+    )
+
+
+def _aib_io_pcb_read(ast: Any, calls: Sequence[Any]) -> str:
+    """The AIB an unqualified GU / GN goes through by ``AIBTDLI`` when the
+    program holds ``AIBRSNM1 VALUE 'IOPCB'``; ``""`` otherwise."""
+    aibs = {
+        str(call.pcb_name).upper()
+        for call in calls
+        if str(getattr(call, "interface", "")).upper() == "AIBTDLI"
+        and set(str(call.function_code or "").upper().split("/")) & _MESSAGE_READS
+        and call.pcb_name
+        and not call.ssa_names
+    }
+    if not aibs:
+        return ""
+    targets = _written_targets(ast)
+    for aib in sorted(aibs):
+        # the AIB the read goes through must name the I/O PCB itself, by an
+        # initial value no statement overwrites
+        item = _data_item(ast, aib)
+        if item is None or _overwrites_resource(targets, aib, item):
+            continue
+        if _aib_resource(item) == "IOPCB":
+            return aib
+    return ""
+
+
+#: A name in a written target: the receiver, then each ``OF`` / ``IN``
+#: qualifier (subscripts and reference modification left out).
+_TARGET_NAME = re.compile(r"[A-Z0-9][A-Z0-9-]*", re.I)
+
+
+def _written_targets(ast: Any) -> list[list[str]]:
+    """Every receiver a statement writes, as its name chain (``AIBRSNM1
+    OF CONTROL OF AIB-X`` -> ``["AIBRSNM1", "CONTROL", "AIB-X"]``): a
+    statement's ``targets``, a STRING's ``into_target`` and an UNSTRING's
+    ``into_targets``."""
+    chains: list[list[str]] = []
+    for statement in ast.find_all_by_type("Statement"):
+        found = [str(t) for t in getattr(statement, "targets", None) or ()]
+        if getattr(statement, "into_target", None):
+            found.append(str(statement.into_target))
+        for into in getattr(statement, "into_targets", None) or ():
+            found.append(str(into.get("target") if isinstance(into, dict) else into))
+        for text in found:
+            plain = re.sub(r"\([^)]*\)", " ", text.upper())
+            names = [n for n in _TARGET_NAME.findall(plain) if n not in ("OF", "IN")]
+            if names:
+                chains.append(names)
+    return chains
+
+
+def _overwrites_resource(targets: list[list[str]], aib: str, item: Any) -> bool:
+    """Whether a written receiver may be *aib*'s ``AIBRSNM1``: that field
+    under qualifiers all inside or above the AIB (ownership not resolved is
+    taken as overwritten), or the AIB or a group holding it, written whole."""
+    inside = _names_below(item)
+    for chain in targets:
+        head, qualifiers = chain[0], chain[1:]
+        if head == "AIBRSNM1" and all(q == aib or q in inside for q in qualifiers):
+            return True
+        if head == aib and not qualifiers:
+            return True
+    return any(chain[0] in _groups_above(item) for chain in targets)
+
+
+def _names_below(item: Any) -> set[str]:
+    names: set[str] = set()
+    todo = list(getattr(item, "children", None) or ())
+    while todo:
+        child = todo.pop()
+        names.add(str(getattr(child, "name", "")).upper())
+        todo.extend(getattr(child, "children", None) or ())
+    return names
+
+
+def _groups_above(item: Any) -> set[str]:
+    names: set[str] = set()
+    parent = getattr(item, "parent", None)
+    while parent is not None and getattr(parent, "name", None):
+        names.add(str(parent.name).upper())
+        parent = getattr(parent, "parent", None)
+    return names
+
+
+def _data_item(ast: Any, name: str) -> Any:
+    for item in ast.find_all_by_type("DataItem"):
+        if str(getattr(item, "name", "")).upper() == name:
+            return item
+    return None
+
+
+def _aib_resource(item: Any) -> str:
+    """The initial ``AIBRSNM1`` of the AIB group *item*, upper-cased."""
+    todo = list(getattr(item, "children", None) or ())
+    while todo:
+        child = todo.pop()
+        if str(getattr(child, "name", "")).upper() == "AIBRSNM1":
+            value = str(getattr(child, "value_clause", "") or "")
+            return value.strip().strip("'\"").strip().upper()
+        todo.extend(getattr(child, "children", None) or ())
+    return ""
 
 
 def _mq_trait(rows: Iterable[Connection]) -> dict[str, Any] | None:

@@ -15,7 +15,7 @@ import sys
 from collections.abc import Sequence
 
 from lucille import __version__
-from lucille.core import closed_stdout, interrupt
+from lucille.core import closed_stdout, interrupt, selfexec
 
 #: Each language command and its one-line description, in help order.
 GROUPS: dict[str, str] = {
@@ -332,4 +332,6 @@ def main(argv: list[str] | None = None) -> int:
 def run() -> None:
     """Console-script wrapper: exit with :func:`main`'s code (130 after
     Ctrl+C, 128 + the signal after SIGTERM or SIGHUP: ``lucille.core.interrupt``)."""
+    # the standalone binary started as a child of itself (core.selfexec)
+    selfexec.run_module_if_asked()
     sys.exit(interrupt.guard(lambda: closed_stdout.guard(main)))

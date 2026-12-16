@@ -131,6 +131,17 @@ What changes once a wrapper is declared:
 
 A table with a typo (an unknown key, a position below 1) is reported with the file and table name. `lu scan` then goes on without wrappers and says so in its report.
 
+### Templated sources: preprocessors
+
+When your sources are templates that another tool fills in before they reach the mainframe (`//@jobname@ JOB`, `DSN=@hlq@.@env@.MASTER`), name a small Python module of your own in `lucille.toml`. Lucille passes it the text of every source file it reads and uses what it returns. The files on disk never change.
+
+```toml
+[preprocess]
+modules = ["tools/placeholders.py"]   # relative to this lucille.toml
+```
+
+The module defines `preprocess(text, path)` and returns the new text, or `None` to keep it. Two no-op samples to start from, and the rules (keep the line count, `LUCILLE_NO_PREPROCESS=1` turns them off), are in [examples/preprocess](../examples/preprocess/README.md). Without one, `lu jcl lint` reports a placeholder name such as `@jobname@` as a warning, not an error, and reads it as written.
+
 Coming from the old per-language `cobol.yml` files? `lu config migrate . --dry-run` prints the equivalent `lucille.toml`. Every key is documented in [project-config](../design/cobol/project-config.md).
 
 ### Let your AI do it

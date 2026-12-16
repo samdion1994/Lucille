@@ -212,7 +212,9 @@ The flags `lu mock` shares with the other languages come from
 - `--config FILE` / `--no-config` on every leaf command (not on a group:
   a top-level value would be overwritten by the subcommand's default).
   `run_command_line` rejects a missing FILE with exit 2, then runs the
-  command inside `project/config.py`'s `selected_config()`, a context
+  command inside `project/config.py`'s `selected_config()` (and, with
+  `--no-config`, `lucille.core.preprocessors.suppressed()`: no
+  `[preprocess]` module runs, #197), a context
   variable every `load_config()` honours -- `doctor`, `skills mode` and
   the report's AI-mode detail reload the config themselves.
   `selected_config(None)` inherits, so `app run`'s in-process `run` keeps
@@ -3202,3 +3204,5 @@ CodeRabbit on PR 142 (2026-12-09): `lu mock app` picks a control member by the f
 CodeRabbit round 3 on PR 142 (2026-12-10): `app diff` keeps checking the changed programs when other files change too (only no program at all skips the check). A utility reading the job-start generation uses that generation's saved framing and LRECL (`_layout_of`).
 
 2026-12-13 (bug hunt 1213): `USE REAL FILE` on an indexed file notes when GnuCOBOL's ASCII key order differs from a KSDS's EBCDIC order for the loaded keys (`run._key_order_note`); `[mock.dialect]` collating does not change it.
+
+2026-12-14 (bug hunt 1214): stopping `lu mock affected` (the edit hook's time limit) or `lu mock run` stops the test program it started (`runtime._proc.stop_child` / `run_child`), the runner exits 130 on Ctrl+C, jobstream cut rewrites are atomic, and `affected` and the runner start Lucille through `core.selfexec.module_command`.

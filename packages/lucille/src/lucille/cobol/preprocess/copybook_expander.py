@@ -20,6 +20,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
 
+from lucille.core import preprocessors as _preprocessors
 from lucille.core import source_io as _source_io
 from lucille.core.lines import split_source_lines
 
@@ -69,9 +70,10 @@ from .path_resolver import PathResolver
 # lossy-decode diagnostics — without this, only the first reader of a copybook
 # would see U+FFFD-replacement warnings; subsequent readers from the same
 # process would silently use the replaced text.
-#: key -> (content, encoding warnings, (mtime_ns, size) stamp at read time)
+#: key -> (content, encoding warnings, stamp at read time: the file's
+#: (mtime_ns, size) and the fingerprint of the preprocessors that rewrote it)
 _FILE_CONTENT_CACHE: OrderedDict[
-    str, tuple[str, tuple[str, ...], tuple[int, int] | None]
+    str, tuple[str, tuple[str, ...], tuple[tuple[int, int] | None, str]]
 ] = OrderedDict()
 _FILE_CONTENT_CACHE_MAX = 2048  # Max cached file contents
 
@@ -106,7 +108,12 @@ def _cached_read_file(
     # process-wide and never cleared between calls, and a stale hit fed a
     # long-lived process (an editor extension, a batch run) the old member
     # for as long as it lived.
-    stamp = _file_stamp(file_path)
+    # The content is the text after the project's preprocessors: an edited
+    # hook (or a --no-config run, which turns them off) reads it again.
+    stamp = (
+        _file_stamp(file_path),
+        _preprocessors.fingerprint(os.path.dirname(os.path.abspath(file_path))),
+    )
     cache_key = f"{file_path}::{encoding_override or 'auto'}::{encoding_errors}"
     cached = _FILE_CONTENT_CACHE.get(cache_key)
     if cached is not None and cached[2] == stamp:
@@ -119,6 +126,7 @@ def _cached_read_file(
 
     _FILE_CONTENT_CACHE_MISSES += 1
     fresh_warnings: list[str] = []
+    failed = _preprocessors.failures()
     content = read_file_with_encoding(
         file_path,
         encoding_override,
@@ -127,6 +135,10 @@ def _cached_read_file(
     )
     if warnings is not None and fresh_warnings:
         warnings.extend(fresh_warnings)
+    if _preprocessors.failures() != failed:
+        # a hook failed: the text is unchanged by it, so it is not kept and
+        # the next read runs the hook again
+        return content
 
     # LRU eviction (a stale entry being replaced does not count as one)
     if cached is not None:
@@ -408,7 +420,9 @@ def read_file_with_encoding(
     # Windows-edited program or copybook (``expand``'s ``expanded_source``,
     # a spliced copybook, the MCP parse, a COPY scan) does not carry CRs.
     # Line numbers are unchanged: split_source_lines breaks on all three
-    # the same way.
+    # the same way. An explicit encoding decodes here, not through
+    # read_source: the project's preprocessors run on its text too.
+    text = _preprocessors.apply(file_path, text)
     return _source_io.normalize_newlines(text)
 
 

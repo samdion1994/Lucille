@@ -235,13 +235,17 @@ def overview(
 ) -> dict[str, Any]:
     """The checkout at a glance (module doc)."""
     scanned_at, stale = stale_files(con)
-    kinds = dict(con.execute("SELECT kind, COUNT(*) FROM files GROUP BY kind"))
+    kinds = dict(
+        con.execute("SELECT kind, COUNT(*) FROM files GROUP BY kind ORDER BY kind")
+    )
     unread = _rows(
         con,
         "SELECT path, parse_status AS status, COALESCE(error, '') AS error"
         " FROM files WHERE parse_status != 'ok' ORDER BY path",
     )
-    levels = dict(con.execute("SELECT level, COUNT(*) FROM risk GROUP BY level"))
+    levels = dict(
+        con.execute("SELECT level, COUNT(*) FROM risk GROUP BY level ORDER BY level")
+    )
     tested = con.execute("SELECT COUNT(*) FROM test_status").fetchone()[0]
     ranked = _ranked_programs(con, by, top, minimum)
     unused, lint = _findings_overview(con)
@@ -284,7 +288,11 @@ def _findings_overview(
     most error and warning findings); None each when not stored."""
     if not _has_findings(con):
         return None, None
-    counts = dict(con.execute("SELECT kind, COUNT(*) FROM unused_code GROUP BY kind"))
+    counts = dict(
+        con.execute(
+            "SELECT kind, COUNT(*) FROM unused_code GROUP BY kind ORDER BY kind"
+        )
+    )
     unused: dict[str, Any] = {
         "counts": {kind: counts.get(kind, 0) for kind in findings.UNUSED_KINDS}
     }
@@ -298,7 +306,9 @@ def _findings_overview(
             )
         ]
     severities = dict(
-        con.execute("SELECT severity, COUNT(*) FROM lint_findings GROUP BY severity")
+        con.execute(
+            "SELECT severity, COUNT(*) FROM lint_findings GROUP BY severity ORDER BY severity"
+        )
     )
     rules = _rows(
         con,

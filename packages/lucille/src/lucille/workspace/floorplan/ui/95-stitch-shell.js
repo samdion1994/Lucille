@@ -3533,18 +3533,25 @@ html.zl-side-collapsed .zl-map-arrow {
         NEUTRAL: '#e2e8f0',
       };
 
+      // An IMS MFS input field shows its DFLD name, as an output field does,
+      // so the preview tells which field is which (issue 185); a BMS input
+      // field stays blank, as the terminal shows it.
+      function fieldName(f) {
+        const name = f.n || 'OUT';
+        const len = Math.max(1, f.l || name.length);
+        return name.length <= len ? name : name.slice(0, len);
+      }
+
       function fieldText(f) {
         if (f.i !== undefined && f.i !== null) return String(f.i);
+        // a named input field shows its name, BMS and MFS alike (issue 185)
+        if (f.k === 'input' && f.n) return fieldName(f);
         if (f.k === 'input') {
           const isDrk = (f.a || []).includes('DRK');
           const len = Math.max(1, f.l || 1);
           return isDrk ? '*'.repeat(Math.min(len, 8)) : '';
         }
-        if (f.k === 'output') {
-          const name = f.n || 'OUT';
-          const len = Math.max(1, f.l || name.length);
-          return name.length <= len ? name : name.slice(0, len);
-        }
+        if (f.k === 'output') return fieldName(f);
         return '';
       }
 
@@ -4427,6 +4434,9 @@ html.zl-side-collapsed .zl-map-arrow {
     if (!VALID_VIEWS.has(view)) view = 'home';
     currentView = view;
     closeEngineMenu(false);
+    // a view's full-screen layer sits over the page: the view being left
+    // takes it down (a link, the sidebar, Back or Forward)
+    window.ZL_DROP_FULL_SCREEN?.(view);
     const isMap = view === 'map';
     document.body.classList.toggle('zl-shell-active', !isMap);
     main.hidden = isMap;
@@ -4594,6 +4604,13 @@ html.zl-side-collapsed .zl-map-arrow {
       e.preventDefault();
       e.stopImmediatePropagation();
       closeEngineMenu(true);
+      return;
+    }
+    // Esc leaves a view's full-screen layer (the lineage diagram) before
+    // anything else; the guard below would stop it reaching the view
+    if (e.key === 'Escape' && window.ZL_LEAVE_FULL_SCREEN?.()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       return;
     }
     // Ctrl/Cmd+K opens the shell's palette from every view, the map included

@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core import atomic_write
 from lucille.mock.jobstream.path_report import (
     Route,
     paragraphs,
@@ -559,7 +560,7 @@ def carve_suite(
     cut_text = "\n".join(lines) + "\n"
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(cut_text, encoding="utf-8", newline="\n")
+        atomic_write.write_text(output_path, cut_text, newline="\n")
     return CarveResult(
         program_name=program_name,
         cut_path=output_path,

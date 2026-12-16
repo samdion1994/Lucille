@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.core import preprocessors
 from lucille.scan.discover import decode
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,20 @@ def _names(path: str) -> list[str]:
     return [name, stem] if stem and stem != name else [name]
 
 
+def content_sha(path: str, sha: str) -> str:
+    """*sha*, the hash of the bytes of *path*, as what a COPY of it reads:
+    folded with the fingerprint of the preprocessors that apply to it, and
+    its path (a hook is given the path, so one content may read differently
+    in two places). Unchanged when none applies."""
+    if not sha:
+        return sha
+    tag = preprocessors.fingerprint(os.path.dirname(os.path.abspath(path)))
+    if not tag:
+        return sha
+    mixed = f"{sha}:{tag}:{os.path.abspath(path)}"
+    return hashlib.sha256(mixed.encode()).hexdigest()
+
+
 class CopybookFiles:
     """Every file a COPY could resolve to in *dirs*, and the members each one
     names in turn. *known* gives the hash of files already read."""
@@ -100,7 +115,7 @@ class CopybookFiles:
     def __init__(self, dirs: Sequence[str], known: dict[str, str]) -> None:
         self.dirs = list(dirs)
         self._keys = [os.path.join(file_key(d), "") for d in self.dirs]
-        self._sha = dict(known)
+        self._sha = {path: content_sha(path, sha) for path, sha in known.items()}
         self._nested: dict[str, list[str]] = {}
         #: The members a file of this content names (sha256 -> names): kept
         #: in the scan database, so a rebuild parses only changed members.
@@ -252,7 +267,8 @@ class CopybookFiles:
             return ""
         if path not in self._sha:
             data = self._read(path)
-            self._sha[path] = "" if data is None else hashlib.sha256(data).hexdigest()
+            found = "" if data is None else hashlib.sha256(data).hexdigest()
+            self._sha[path] = content_sha(path, found)
         return self._sha[path]
 
     def nested(self, path: str) -> list[str]:
@@ -263,8 +279,11 @@ class CopybookFiles:
             found = self.members_by_sha.get(sha) if sha else None
             if found is None:
                 data = self._read(path)
-                found = [] if data is None else members(decode(data), path)
-                if sha:
+                failed = preprocessors.failures()
+                found = [] if data is None else members(decode(data, path), path)
+                # a list read while a hook failed is not kept: the next scan
+                # reads the member again (the hook may work by then)
+                if sha and preprocessors.failures() == failed:
                     self.members_by_sha[sha] = found
             self._nested[path] = found
         return self._nested[path]

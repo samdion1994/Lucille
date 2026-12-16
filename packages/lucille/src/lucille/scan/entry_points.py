@@ -125,9 +125,44 @@ class ScanGraph:
         for row in self.rows:
             self.by_source.setdefault(row.source_file_id, []).append(row)
 
+    #: file id -> (its rows bound to no job, its job-bound rows by job name),
+    #: each row with its place in ``out`` (``out_for_job``)
+    _by_job: dict[
+        int,
+        tuple[
+            list[tuple[int, ConnectionRow]],
+            dict[str, list[tuple[int, ConnectionRow]]],
+        ],
+    ] = field(default_factory=dict, repr=False, compare=False)
+
     def out(self, file_id: int) -> list[ConnectionRow]:
         """The rows out of file *file_id*."""
         return self.by_source.get(file_id, [])
+
+    def out_for_job(
+        self, file_id: int, job: str | None, bound_types: frozenset[str]
+    ) -> list[ConnectionRow]:
+        """The rows of ``out(file_id)``, in order, less those of a type in
+        *bound_types* that name another job (``detail["job"]``) than *job*.
+
+        A program run by N jobs holds a DD-bound dataset row per job: a
+        walk from each job filtering all of them cost N squared (#197)."""
+        held = self._by_job.get(file_id)
+        if held is None:
+            free: list[tuple[int, ConnectionRow]] = []
+            bound: dict[str, list[tuple[int, ConnectionRow]]] = {}
+            for place, row in enumerate(self.out(file_id)):
+                owner = row.detail.get("job") if row.type in bound_types else None
+                if owner:
+                    bound.setdefault(str(owner), []).append((place, row))
+                else:
+                    free.append((place, row))
+            held = self._by_job[file_id] = (free, bound)
+        free, bound = held
+        mine = bound.get(job, []) if job else []
+        if not mine:
+            return [row for _, row in free]
+        return [row for _, row in sorted([*free, *mine], key=lambda pair: pair[0])]
 
 
 def _json(text: str | None) -> Any:
@@ -202,10 +237,22 @@ def _ims_signals(graph: ScanGraph) -> Iterator[tuple[int, str, str, str]]:
             yield target, region, "sysgen", f"{path}: {what} (PGMTYPE={pgmtype})"
     for f in graph.files.values():
         if "ims" in f.traits:
-            yield f.id, "MPP", "code", "reads and answers messages on its I/O PCB"
+            yield f.id, "MPP", "code", _message_evidence(f.traits["ims"])
         for name in f.traits.get("entries", ()):
             if name in DLI_ENTRIES:
                 yield f.id, "DLI", "code", f"ENTRY '{name}'"
+
+
+def _message_evidence(trait: Any) -> str:
+    detail = trait if isinstance(trait, dict) else {}
+    if detail.get("aib"):
+        return "reads messages through an AIB on the I/O PCB (AIBTDLI)"
+    replies = detail.get("replies_on")
+    if replies == "alt_pcb":
+        return "reads messages on its I/O PCB and answers through an alternate PCB"
+    if replies == "none":
+        return "reads messages on its I/O PCB"
+    return "reads and answers messages on its I/O PCB"
 
 
 def ims_regions(graph: ScanGraph) -> dict[int, ImsRegion]:
@@ -379,6 +426,15 @@ def _ims_transactions(
         )
 
 
+def _runs_it(row: ConnectionRow) -> bool:
+    """Whether *row* (an EXECUTES) is a job or an IMS definition that runs
+    its program: a transaction, or an application of a message region."""
+    if row.source_kind in ("job", "ims_transaction"):
+        return True
+    region = str(row.detail.get("region") or "").upper()
+    return row.source_kind == "ims_application" and region in ("MPP", "IFP", "TP")
+
+
 def _runs(row: ConnectionRow) -> bool:
     """A row that starts another scanned file: a call, LINK, XCTL or EXEC
     (an ``EXEC CICS LOAD`` only loads its program)."""
@@ -487,13 +543,15 @@ def _program_entries(
     for f in sorted(graph.files.values(), key=lambda f: f.path):
         if f.id not in taken and f.traits.get("cics", {}).get("startup"):
             yield _program_entry(f, regions)
-    # An IMS program a job runs (DFSRRC00 PARM='DLI,PGM') is the job's: its
-    # ENTRY 'DLITCBL' is how IMS calls it, not a second way in.
+    # An IMS program a job runs (DFSRRC00 PARM='DLI,PGM') or a transaction
+    # runs (sysgen TRANSACT) is theirs: its ENTRY 'DLITCBL' is how IMS calls
+    # it, not a second way in. Nor is it DL/I batch when it serves messages.
+    # An application with no transaction (``APPLCTN PSB=X,PGMTYPE=BATCH``)
+    # runs only from JCL: without a job its ENTRY stays its way in.
     run_by_job = {
-        r.target_file_id
-        for r in graph.rows
-        if r.type == EXECUTES and r.source_kind == "job"
-    }
+        r.target_file_id for r in graph.rows if r.type == EXECUTES and _runs_it(r)
+    } | {f.id for f in graph.files.values() if "ims" in f.traits}
+    run_by_job |= {fid for fid, region in regions.items() if region.online}
     for f in sorted(graph.files.values(), key=lambda f: f.path):
         for name in f.traits.get("entries", ()):
             detail: dict[str, Any] = {"entry": name}

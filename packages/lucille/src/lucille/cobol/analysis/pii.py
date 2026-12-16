@@ -111,7 +111,17 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         category=PiiCategory.SSN,
         exact_tokens=frozenset(
-            {"SSN", "SSNO", "SSNUM", "SOCSEC", "SIN", "TIN", "CUSTSSN", "EMPSSN"}
+            {
+                "SSN",
+                "SSNO",
+                "SSNUM",
+                "SSNBR",
+                "SOCSEC",
+                "SIN",
+                "TIN",
+                "CUSTSSN",
+                "EMPSSN",
+            }
         ),
         pair_tokens=(
             ("SOC", "SEC"),
@@ -119,6 +129,10 @@ _RULES: tuple[_Rule, ...] = (
             ("SOCIAL", "SECURITY"),
             ("TAX", "ID"),
             ("TAXPAYER", "ID"),
+            ("SS", "NBR"),
+            ("SS", "NUM"),
+            ("SS", "NO"),
+            ("SOC", "NBR"),
         ),
         min_size=9,
         confidence="high",
@@ -127,12 +141,25 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         category=PiiCategory.PAYMENT_CARD,
         exact_tokens=frozenset(
-            {"PAN", "CARDNUM", "CARDNO", "CCNUM", "CCNO", "CVV", "CVC"}
+            {
+                "PAN",
+                "CARDNUM",
+                "CARDNO",
+                "CARDNBR",
+                "CCNUM",
+                "CCNO",
+                "CCNBR",
+                "CVV",
+                "CVC",
+            }
         ),
         pair_tokens=(
             ("CC", "NUM"),
             ("CC", "NO"),
+            ("CC", "NBR"),
+            ("CC", "NUMBER"),
             ("CARD", "NUM"),
+            ("CARD", "NBR"),
             ("CARD", "NO"),
             ("CARD", "NUMBER"),
             ("CARD", "ID"),
@@ -170,6 +197,12 @@ _RULES: tuple[_Rule, ...] = (
             ("BIRTH", "DT"),
             ("DATE", "BIRTH"),
             ("DT", "BIRTH"),
+            ("BIRTH", "YYYYMMDD"),
+            ("BIRTH", "CCYYMMDD"),
+            ("BIRTH", "YYMMDD"),
+            ("BIRTH", "MMDDYYYY"),
+            ("BIRTH", "DDMMYYYY"),
+            ("BIRTH", "DAY"),
         ),
         # 4: a packed S9(7) or a Julian 9(5) birth date is one too
         min_size=4,
@@ -201,13 +234,24 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         category=PiiCategory.PHONE,
         exact_tokens=frozenset(
-            {"PHONE", "PHONENO", "PHONENUM", "TELNO", "MOBILE", "CELLPHONE"}
+            {
+                "PHONE",
+                "PHONENO",
+                "PHONENUM",
+                "PHONENBR",
+                "TEL",
+                "TELNO",
+                "TELEPHONE",
+                "MOBILE",
+                "CELLPHONE",
+            }
         ),
         pair_tokens=(
             ("PHONE", "NUM"),
             ("PHONE", "NO"),
             ("TEL", "NUM"),
             ("TEL", "NO"),
+            ("TEL", "NBR"),
             ("CELL", "PHONE"),
             ("MOBILE", "NUM"),
             ("FAX", "NUM"),
@@ -246,6 +290,10 @@ _RULES: tuple[_Rule, ...] = (
             ("PASSPORT", "NO"),
             ("DRIVER", "LIC"),
             ("DRIVERS", "LIC"),
+            ("DRV", "LIC"),
+            ("DRVR", "LIC"),
+            ("DL", "NBR"),
+            ("PASSPORT", "NBR"),
             ("NATIONAL", "ID"),
             ("GOV", "ID"),
             ("GOVT", "ID"),
@@ -305,6 +353,21 @@ _RULES: tuple[_Rule, ...] = (
             ("CLIENT", "NAME"),
             ("F", "NAME"),
             ("L", "NAME"),
+            # NM: the usual mainframe short form of NAME
+            ("FIRST", "NM"),
+            ("LAST", "NM"),
+            ("MIDDLE", "NM"),
+            ("MID", "NM"),
+            ("FULL", "NM"),
+            ("CUST", "NM"),
+            ("CUSTOMER", "NM"),
+            ("EMP", "NM"),
+            ("HOLDER", "NM"),
+            ("F", "NM"),
+            ("L", "NM"),
+            ("NAME", "CARD"),  # NAME-ON-CARD
+            ("PAYEE", "NAME"),
+            ("PAYEE", "NM"),
         ),
         min_size=4,
         confidence="medium",
@@ -313,7 +376,7 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         category=PiiCategory.ADDRESS,
         exact_tokens=frozenset(
-            {"STREET", "ZIPCODE", "POSTAL", "POSTCODE", "ADDR1", "ADDR2"}
+            {"STREET", "ZIP", "ZIPCODE", "POSTAL", "POSTCODE", "ADDR1", "ADDR2"}
         ),
         pair_tokens=(
             ("STREET", "ADDR"),
@@ -325,6 +388,16 @@ _RULES: tuple[_Rule, ...] = (
             ("ADDRESS", "LINE"),
             ("POSTAL", "CODE"),
             ("ZIP", "CODE"),
+            ("STREET", "ADDRESS"),
+            ("MAIL", "ADDRESS"),
+            ("MAILING", "ADDRESS"),
+            ("HOME", "ADDRESS"),
+            ("CUST", "ADDRESS"),
+            ("CUSTOMER", "ADDRESS"),
+            ("EMP", "ADDRESS"),
+            ("BILLING", "ADDRESS"),
+            ("SHIP", "ADDRESS"),
+            ("SHIPPING", "ADDRESS"),
         ),
         min_size=4,
         confidence="medium",
@@ -423,8 +496,12 @@ def _name_tokens(name: str) -> list[str]:
     return [tok for tok in cleaned.split("-") if tok]
 
 
+_TRAILING_DIGITS = re.compile(r"(?<=[A-Z])\d+$")
+
+
 def _matches_rule(tokens: list[str], rule: _Rule) -> bool:
-    token_set = set(tokens)
+    # EMAIL1, PHONE2: a number glued on still names the same thing
+    token_set = set(tokens) | {_TRAILING_DIGITS.sub("", tok) for tok in tokens}
     if token_set & rule.exact_tokens:
         return True
     for first, second in rule.pair_tokens:
@@ -494,6 +571,31 @@ def classify_field(
     if tokens[-1] == "CARD" and width is not None and 12 <= width <= 19:
         # CUST-CARD X(16): a field named for the card, as wide as a number
         return (PiiCategory.PAYMENT_CARD, "medium", "card field name and width")
+    return None
+
+
+def classify_in_group(
+    name: str,
+    ancestors: Iterable[str],
+    *,
+    picture: str | None = None,
+    size: int | None = None,
+) -> tuple[PiiCategory, str, str] | None:
+    """:func:`classify_field`, and when *name* alone says nothing, the
+    nearest of its *ancestors* (group names, outermost first) that names
+    PII: ``SSN-AREA 9(3)`` under ``05 CUST-SSN`` is part of the SSN, as
+    ``FIRST X(10)`` under ``05 CUST-NAME`` is part of a name. A part named
+    as metadata (``SSN-FLAG``) or FILLER (the dashes) stays unclassified."""
+    hit = classify_field(name, picture=picture, size=size)
+    if hit is not None:
+        return hit
+    tokens = _name_tokens(name)
+    if not tokens or tokens[0] == "FILLER" or tokens[-1] in _NON_PII_SUFFIXES:
+        return None
+    for ancestor in reversed(list(ancestors)):
+        group = classify_field(ancestor)
+        if group is not None:
+            return (group[0], group[1], f"part of {ancestor}: {group[2]}")
     return None
 
 

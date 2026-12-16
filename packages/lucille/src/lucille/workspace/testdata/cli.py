@@ -90,6 +90,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         default=None,
         metavar="FILE",
         help=f"the database `lu scan` wrote, read as it is (default: "
+        "LUCILLE_DB_URL or [scan] db in lucille.toml when set, else "
         f"./{scan_api.DEFAULT_DB}, scanned from --repo when missing and "
         "brought up to date otherwise)",
     )
@@ -358,7 +359,7 @@ def readme(rep: dict[str, Any]) -> str:
             "which holds every combination when several files feed its key "
             "(it then has more records than asked for).",
             "",
-            *[f"- {link['why']}" for link in rep["linked"]],
+            *[f"- {link['why']} ({_link_place(link)})" for link in rep["linked"]],
             "",
         ]
     if rep.get("digits"):
@@ -468,6 +469,14 @@ def manifest(rep: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _link_place(link: dict[str, Any]) -> str:
+    """Which files and bytes a link joins: one MOVE read through a
+    concatenated DD (or a table's occurrences) gives several links with
+    the same why."""
+    source, target = link["from"], link["to"]
+    return f"{source[0]} byte {source[1] + 1} -> {target[0]} byte {target[1] + 1}"
+
+
 def _text(rep: dict[str, Any]) -> str:
     count = len(rep["files"])
     lines = [f"wrote {count} file{'' if count == 1 else 's'} to {rep['out']}"]
@@ -481,7 +490,7 @@ def _text(rep: dict[str, Any]) -> str:
         lines.append(
             f"fields that take their values from another file: {len(rep['linked'])}"
         )
-        lines += [f"  {link['why']}" for link in rep["linked"]]
+        lines += [f"  {link['why']} ({_link_place(link)})" for link in rep["linked"]]
     if rep.get("digits"):
         lines.append(f"fields that hold digits only: {len(rep['digits'])}")
         lines += [f"  {line}" for line in rep["digits"]]
@@ -556,6 +565,29 @@ def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int
     return 0
 
 
+def _foreign_scan(con: Any, args: Any) -> str | None:
+    """Why the database is not this checkout's, when no --db named it:
+    LUCILLE_DB_URL or ``[scan] db`` pointing at a scan of another folder
+    would plan that folder's datasets and read its programs here."""
+    if args.db is not None:
+        return None
+    configured = scan_api.configured_db(args.repo or ".")
+    if configured is None:
+        return None
+    row = con.execute("SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1").fetchone()
+    if row is None or not row[0]:
+        return None
+    scanned = Path(row[0]).resolve()
+    here = Path(args.repo or ".").resolve()
+    if scanned == here:
+        return None
+    return (
+        f"{scan_api.redact_db_url(configured)} (LUCILLE_DB_URL or [scan] db) "
+        f"holds a scan of {scanned}, not of {here}: run `lu scan` here with "
+        "that database, pass --db, or unset LUCILLE_DB_URL"
+    )
+
+
 def main(argv: Sequence[str], prog: str = "lu testdata") -> int:
     """Run ``lu testdata``."""
     try:
@@ -570,8 +602,14 @@ def main(argv: Sequence[str], prog: str = "lu testdata") -> int:
         print(f"{prog}: {con}", file=sys.stderr)
         return 2
     try:
-        # one snapshot: on PostgreSQL each SELECT would see the latest scan
+        # one snapshot: on PostgreSQL each SELECT would see the latest scan;
+        # whose scan it is is checked in it, so the scan checked is the one
+        # planned from
         with scan_api.read_snapshot(con):
+            foreign = _foreign_scan(con, args)
+            if foreign is not None:
+                print(f"{prog}: {foreign}", file=sys.stderr)
+                return 2
             return _run(con, args, prog)
     except scan_api.DB_ERRORS as exc:
         print(f"{prog}: cannot read the database: {exc}", file=sys.stderr)

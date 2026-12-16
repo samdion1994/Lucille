@@ -84,6 +84,10 @@ def recover(
     if options.get("enable_profiling"):
         raise TypeError("statement recovery does not take enable_profiling")
     lines: list[str] | None = None
+    # the in-stream data records, found once in the text as written: a
+    # skip comments statements out and never moves a record, and scanning
+    # the whole text again per rejected statement doubled each retry (#197)
+    data: set[int] = set()
     skipped: list[SkippedStatement] = []
     rejected = 0
     while True:
@@ -93,24 +97,24 @@ def recover(
         except (JCLParseError, ValueError) as exc:
             if lines is None:
                 lines = split_source_lines(text)
+                data = _data_indices(lines)
             number = _line_of(exc)
             bad = not 0 < number <= len(lines) or lines[number - 1] == _SKIPPED
             if bad or rejected >= max_skipped:
                 return None, skipped, exc
             rejected += 1
             skipped.append(SkippedStatement(number, message_of(exc), exc))
-            skipped += _skip_statement(lines, number - 1, exc)
+            skipped += _skip_statement(lines, number - 1, exc, data)
 
 
 def _skip_statement(
-    lines: list[str], start: int, error: Exception
+    lines: list[str], start: int, error: Exception, data: set[int]
 ) -> list[SkippedStatement]:
     """Comment out the rejected statement at *start*, continuation records
     included; for an EXEC, also the rest of its step (DDs with their in-stream
     data, OUTPUT, CNTL blocks, INCLUDEs left in place), which would otherwise
     be read as part of the step before it.  Returns a skip for each of those
-    statements."""
-    data = _data_indices(lines)
+    statements.  *data* are the in-stream data records (``_data_indices``)."""
     end = _statement_end(lines, start, data)
     exec_name = _name_of(lines[start]) if _operation(lines[start]) == "EXEC" else None
     lines[start:end] = [_SKIPPED] * (end - start)

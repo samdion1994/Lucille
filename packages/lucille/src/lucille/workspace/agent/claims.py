@@ -791,7 +791,7 @@ def _dataset(want_write: bool) -> Callable[[CobolTools, dict[str, Any]], _Verdic
             return (
                 NOT_CHECKABLE,
                 f"no JCL step running {program} names {dataset}, and no CICS "
-                f"file or SQL table of {program} is {dataset}; an IMS segment, "
+                f"file, SQL table or IMS segment of {program} is {dataset}; "
                 "a dataset named at run time (dynamic allocation) or a "
                 "program not run by the JCL here is not checked",
                 [],
@@ -857,6 +857,14 @@ def _online_verdict(
                 f"{program} changes {dataset} through {how} commands",
                 changes[:5],
             )
+        unresolved = _unresolved_dli(answer, program)
+        if unresolved:
+            return (
+                NOT_CHECKABLE,
+                f"{program} reads {dataset} through {how} commands, and a DL/I "
+                "call whose function the scan could not resolve may change it",
+                (reads + unresolved)[:5],
+            )
         return (
             CONTRADICTED,
             f"{program} only reads {dataset} through {how} commands",
@@ -881,7 +889,11 @@ def _online_evidence(
     changes: list[str] = []
     reads: list[str] = []
     kinds: list[str] = []
-    for key, what in (("cics_programs", "CICS file"), ("sql_programs", "SQL")):
+    for key, what in (
+        ("cics_programs", "CICS file"),
+        ("sql_programs", "SQL"),
+        ("ims_programs", "DL/I"),
+    ):
         block = answer.get(key) or {}
         changed = {
             _norm(p): list(v)
@@ -901,10 +913,22 @@ def _online_evidence(
     return changes, reads, kinds
 
 
+def _unresolved_dli(answer: dict[str, Any], program: str) -> list[str]:
+    """*program*'s DL/I calls on the segment whose function code the scan
+    could not resolve (``ims_programs``' ``access_unknown``)."""
+    block = (answer.get("ims_programs") or {}).get("access_unknown") or {}
+    programs = block.get("programs") or {}
+    if not isinstance(programs, dict):
+        return []
+    return [e for p, v in programs.items() if _norm(p) == program for e in v]
+
+
 #: The first word of a ``dataset_users`` evidence line for a command that
 #: reads: a CICS READ (UPDATE too) or browse, a SQL SELECT / FETCH / OPEN.
 _READ_COMMANDS = frozenset(
     {"READ", "READNEXT", "READPREV", "STARTBR", "RESETBR", "SELECT", "FETCH", "OPEN"}
+    # DL/I get calls (dataset_users' ims_programs)
+    | {"GU", "GN", "GNP", "GHU", "GHN", "GHNP"}
 )
 
 
@@ -914,7 +938,8 @@ def _reading_command(evidence: str) -> bool:
     words = evidence.split(maxsplit=1)
     if evidence.endswith(READS_TOO):
         return True
-    return bool(words) and words[0].upper() in _READ_COMMANDS
+    # a DL/I call the scan could pin only to candidates (``GU/REPL``)
+    return bool(words) and bool(set(words[0].upper().split("/")) & _READ_COMMANDS)
 
 
 def _runs_in_jcl(tools: CobolTools, program: str) -> bool:

@@ -141,18 +141,25 @@ _SETTLED_NS = 3_000_000_000
 
 
 _PROGRAM_ID = re.compile(rb"\bPROGRAM-ID\b", re.IGNORECASE)
+#: A JOB or PROC statement (any name: ``//@jobname@ JOB`` too; not a COBOL
+#: record with ``//0001`` in its sequence area: ``//0001* JOB`` a comment,
+#: ``//0001 PROC.`` a paragraph).
+_JCL_STATEMENT = re.compile(rb"^//(?:[^\s*]+)?\s+(?:JOB|PROC)(?:\s|$)", re.M)
 
 
 def _has_program_id(path: Path) -> bool:
-    """True when the first 64 KiB of *path* name a PROGRAM-ID."""
+    """True when the first 64 KiB of *path* name a PROGRAM-ID and hold no
+    JOB or PROC statement: a JCL member that compiles a program carries
+    its PROGRAM-ID in in-stream data, and is no COBOL program (#197)."""
     try:
         with path.open("rb") as handle:
-            return _PROGRAM_ID.search(handle.read(65536)) is not None
+            head = handle.read(65536)
     except OSError:
         return False
+    return _PROGRAM_ID.search(head) is not None and not _JCL_STATEMENT.search(head)
 
 
-_MEMBER_JOB = re.compile(rb"^//[A-Z0-9@#$]{1,8}\s+JOB\b", re.M)
+_MEMBER_JOB = re.compile(rb"^//[^\s*]+\s+JOB(?:\s|$)", re.M)
 
 
 def _is_member_job(path: Path) -> bool:

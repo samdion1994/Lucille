@@ -29,7 +29,7 @@ from typing import Any
 
 from lucille import __version__
 from lucille.asm import DirectoryMacroLibrary
-from lucille.core import workdir
+from lucille.core import preprocessors, workdir
 from lucille.core.config import ConfigError
 from lucille.core.db import is_postgres_url, redact_db_url
 from lucille.core.isolated import iter_isolated, oversize_reason
@@ -81,6 +81,7 @@ from lucille.scan.progress import (
     ProgressFn,
 )
 from lucille.scan.resolve import resolve
+from lucille.scan.timing import UNTIMED, log_slowest, timed
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +146,10 @@ class _Context:
     asm_context: str = ""
     #: The fingerprint of the declared wrappers; empty when there are none.
     wrappers_tag: str = ""
+    #: The fingerprint of the preprocessors (``[preprocess]`` of the nearest
+    #: config) that apply to each file (rel path, or a configured PROC
+    #: member's label); files with none are left out.
+    preprocess: dict[str, str] = field(default_factory=dict)
 
 
 def _now() -> str:
@@ -162,6 +167,27 @@ def _checkout_root(sources: list[Source]) -> str | None:
         if depth:
             return str(s.path.parents[depth - 1])
     return None
+
+
+def _note_preprocessors(ctx: _Context, key: str, path: Path) -> None:
+    """Keep the fingerprint of the preprocessors that apply to *path* (its
+    nearest config's, which may be a nested one): editing one of them reads
+    the files under it again, and the files that read those."""
+    tag = preprocessors.fingerprint(path.parent)
+    if tag:
+        ctx.preprocess[key] = tag
+
+
+def _decode_noted(ctx: _Context, key: str, data: bytes, path: Path) -> str:
+    """*data* of *path* decoded and preprocessed for the jobs that read it
+    (a PROC or INCLUDE member): when a hook failed on it, its fingerprint
+    is marked so, and the context of every job that expanded it differs
+    from the next scan's, when the hook works again."""
+    failed = preprocessors.failures()
+    text = decode(data, path)
+    if preprocessors.failures() != failed:
+        ctx.preprocess[key] = ctx.preprocess.get(key, "") + "!failed"
+    return text
 
 
 def _quiet(_phase: str, _done: int, _total: int) -> None:
@@ -219,9 +245,10 @@ def _prepare(
             continue
         ctx.sha[s.rel] = hashlib.sha256(data).hexdigest()
         ctx.size[s.rel] = len(data)
+        _note_preprocessors(ctx, s.rel, s.path)
         if s.language != "jcl":
             continue
-        text = decode(data)
+        text = _decode_noted(ctx, s.rel, data, s.path)
         inputs.jcl_kind[s.rel] = kind = jcl.classify(text)
         # a member of only steps reads as a PROC with no PROC statement
         if kind in ("member", "proc"):
@@ -383,7 +410,11 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: past continuation remarks; ``scans.detail_json`` records the version.
 #: 30: IMS system definitions (``APPLCTN``) are file kind ``imsgen``, with
 #: their ``ims_transaction`` / ``ims_application`` rows.
-EXTRACT_VERSION = 30
+#: 31: 2026-12-14 bug hunts: IDCAMS REPRO and IEBCOPY COPY pair their own
+#: sources and targets (``written_from``, ``repro_keys``).
+#: 32: PRs 192/195 reviews: IEBCOPY groups composed in statement order
+#: (a reused OUTDD), a plain INITIALIZE's in-place lineage changes.
+EXTRACT_VERSION = 32
 
 
 def _members_tag() -> str:
@@ -396,7 +427,9 @@ def context_of(source: Source, ctx: _Context, reads: tuple[str, ...] = ()) -> st
     """The fingerprint of what else *source*'s extraction reads (and of the
     extractors' version); *reads* are the members a COBOL program's COPY
     statements name, or the PROC names a JCL file's expansion looked up."""
-    return f"x{EXTRACT_VERSION}:{_inputs_context(source, ctx, reads)}"
+    found = f"x{EXTRACT_VERSION}:{_inputs_context(source, ctx, reads)}"
+    tag = ctx.preprocess.get(source.rel)
+    return f"{found}|pp={tag}" if tag else found
 
 
 def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
@@ -433,6 +466,8 @@ def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
         if members:
             path = nearest_files(source.rel, members)[0][0]
             found = f"{path}:{ctx.sha.get(path, '')}"
+            if tag := ctx.preprocess.get(path):
+                found += f":pp={tag}"
         parts.append(f"proc:{name}={found}")
     return fingerprint.digest(parts)
 
@@ -548,6 +583,19 @@ def _extract_other(
 def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     """Read and extract one file. Any failure is recorded on the file, never
     raised: the scan goes on."""
+    started = time.perf_counter()
+    failed = preprocessors.failures()
+    record = _scan_file(source, inputs)
+    record.seconds = time.perf_counter() - started
+    if preprocessors.failures() != failed:
+        # a preprocessor failed on this file or one it read: what was
+        # extracted is the text it never changed, so no hash is kept and
+        # the next scan runs the hook again (it may work by then)
+        record.sha256 = ""
+    return record
+
+
+def _scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     stem = _stem(source)
     record = ScannedFile(
         source.rel, source.language, source.kind, stem, "", 0.0, names=(stem,)
@@ -561,7 +609,7 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
         data = source.path.read_bytes()
         record.sha256 = hashlib.sha256(data).hexdigest()
         record.mtime = source.path.stat().st_mtime
-        text = decode(data)
+        text = decode(data, source.path)
         if source.language == "cobol":
             _extract_cobol(record, source, text, inputs)
         elif source.language == "jcl":
@@ -616,6 +664,11 @@ PARALLEL_MIN = 64
 #: changes re-extracts the programs that COPY it, which are the biggest, and
 #: twenty of them take longer here than across the workers (2026-12-09).
 PARALLEL_MIN_BYTES = 256 * 1024
+#: A file's extraction deadline in a worker process when ``[cobol.limits]
+#: timeout_seconds`` sets none: one file the extractors cannot finish fails
+#: with the reason instead of holding the scan forever (#197). Generous: the
+#: slowest real file measured takes seconds. It starts no worker on its own.
+DEFAULT_WORKER_TIMEOUT = 600.0
 _worker_inputs: _Inputs | None = None
 #: A worker's copybook lookups, kept for its life (one scan): see
 #: ``lucille.cobol.api.cached_copybook_lookups``.
@@ -667,6 +720,7 @@ def _failed(source: Source, reason: str) -> ScannedFile:
     )
     record.parse_status = FAILED
     record.error = reason[:1000]
+    record.seconds = UNTIMED
     return record
 
 
@@ -694,7 +748,11 @@ def _extract(
         [(sources[i],) for i in order],
         workers=max(1, jobs),
         failure=lambda i, reason: _failed(sources[order[i]], reason),
-        timeout_seconds=ctx.inputs.timeout_seconds,
+        timeout_seconds=(
+            ctx.inputs.timeout_seconds
+            if ctx.inputs.timeout_seconds is not None
+            else DEFAULT_WORKER_TIMEOUT
+        ),
         warmup=_init_worker,
         warmup_args=(ctx.inputs,),
     )
@@ -916,8 +974,11 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
                 data = path.read_bytes()
             except OSError:
                 continue
-            member, _ = jcl.proc_member_text(decode(data), name)
             label = str(path.resolve())
+            _note_preprocessors(ctx, label, path)
+            member, _ = jcl.proc_member_text(
+                _decode_noted(ctx, label, data, path), name
+            )
             ctx.inputs.procs[name] = {label: member}
             ctx.sha[label] = hashlib.sha256(data).hexdigest()
 
@@ -1093,6 +1154,10 @@ def _mark_external_procs(
                 row.detail = {**(row.detail or {}), "path": outside[0]}
 
 
+#: The placeholder program IBM's IMS PROCs default MBR= to.
+_NO_MEMBER = "TEMPNAME"
+
+
 def _drop_proc_defaults(files: list[ScannedFile]) -> None:
     """A PROC jobs in the checkout run keeps no dataset its symbols'
     defaults name that none of those jobs touches (``PROC HLQ=TEST`` run
@@ -1112,6 +1177,22 @@ def _drop_proc_defaults(files: list[ScannedFile]) -> None:
             if row.type == INCLUDES and row.target_path:
                 touched.setdefault(row.target_path, set()).update(names)
     for record in files:
+        if record.kind == "proc":
+            # MBR=TEMPNAME: IBM's IMS PROCs name no program by default (the
+            # job's MBR= does); it is no program of the checkout. Only the
+            # program a region controller's PARM names; an explicit
+            # EXEC PGM=TEMPNAME stays.
+            record.connections = [
+                row
+                for row in record.connections
+                if not (
+                    row.type == EXECUTES
+                    and row.target_name == _NO_MEMBER
+                    # an IMS region controller's PARM (it records the
+                    # region), not IRXJCL PARM='TEMPNAME' or another launcher
+                    and "region" in (row.detail or {})
+                )
+            ]
         if record.kind != "proc" or record.path not in touched:
             continue
         kept = touched[record.path]
@@ -1354,6 +1435,19 @@ def scan_repository(
         )
 
 
+def _resolve_all(files: list[ScannedFile], ctx: _Context, root: Path) -> None:
+    """Resolve the names the extracted *files* use, against each other."""
+    _own_transactions(files)
+    resolve(files, _configured_copybook_dirs(root), fold_case=_folds_case(root, files))
+    _drop_others_transactions(files)
+    _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
+    _mark_external_procs(files, ctx.inputs.procs)
+    _mark_abend_calls(files, root)
+    asm.link_copy_blocks(files)
+    _drop_proc_defaults(files)
+    datasets.resolve_datasets(files)
+
+
 def _scan_repository(
     repo: str | Path,
     db: Path | str,
@@ -1371,42 +1465,52 @@ def _scan_repository(
         # the default .lucille/ database: the folder and its .gitignore (which
         # lu mock, writing its reports there first, does not make)
         workdir.ensure_dir(db.parent.parent)
+    if isinstance(db, str) and is_postgres_url(db):
+        store.check_postgres_target(db)  # before the scan, not after it
     started = time.monotonic()
     started_at = _now()
     report(DISCOVER, 0, 1)
-    sources = discover(
-        root,
-        sniff_extensionless=sniff_extensionless,
-        program_suffixes=configured_extensions(root),
-    )
+    with timed(logger, "finding files"):
+        sources = discover(
+            root,
+            sniff_extensionless=sniff_extensionless,
+            program_suffixes=configured_extensions(root),
+        )
+    logger.info("found %d files under %s", len(sources), root)
     limits = _Inputs()
     _load_limits(root, limits)  # before any file is read
-    ctx = _prepare(sources, report, limits.max_file_bytes)
-    _add_configured_procs(ctx, root)
-    wrappers_error = _load_wrappers(root, ctx)
-    previous, history, reason = (
-        store.load_previous(db) if incremental else ({}, [], None)
-    )
+    with timed(logger, "reading files (copybooks, PROCs, JCL kinds)"):
+        ctx = _prepare(sources, report, limits.max_file_bytes)
+        _add_configured_procs(ctx, root)
+        wrappers_error = _load_wrappers(root, ctx)
+    with timed(logger, "loading the previous scan"):
+        previous, history, reason = (
+            store.load_previous(db) if incremental else ({}, [], None)
+        )
     mode = INCREMENTAL if incremental and reason is None else FULL
+    if reason is not None:
+        logger.info("incremental scan falls back to a rebuild: %s", reason)
     if mode == INCREMENTAL and ctx.copybooks is not None:
         ctx.copybooks.members_by_sha = store.load_copy_members(db, _members_tag())
-    files, stats = _scan_all(
-        sources,
-        ctx,
-        previous if mode == INCREMENTAL else {},
-        default_jobs() if jobs is None else jobs,
-        report,
+    workers = default_jobs() if jobs is None else jobs
+    with timed(logger, f"extracting ({mode}, up to {workers} workers)"):
+        files, stats = _scan_all(
+            sources,
+            ctx,
+            previous if mode == INCREMENTAL else {},
+            workers,
+            report,
+        )
+    logger.info(
+        "extracted %d, reused %d, deleted %d",
+        stats["extracted"],
+        stats["reused"],
+        stats["deleted"],
     )
+    log_slowest(files)
     report(RESOLVE, 0, 1)
-    _own_transactions(files)
-    resolve(files, _configured_copybook_dirs(root), fold_case=_folds_case(root, files))
-    _drop_others_transactions(files)
-    _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
-    _mark_external_procs(files, ctx.inputs.procs)
-    _mark_abend_calls(files, root)
-    asm.link_copy_blocks(files)
-    _drop_proc_defaults(files)
-    datasets.resolve_datasets(files)
+    with timed(logger, "resolving names"):
+        _resolve_all(files, ctx, root)
     detail = _scan_detail(stats, incremental, reason, root)
     if ctx.inputs.wrappers:
         detail["wrappers"] = sorted(ctx.inputs.wrappers)
@@ -1417,14 +1521,15 @@ def _scan_repository(
         detail["config_error"] = config_error
     run = store.ScanRun(str(root), mode, started_at, _now(), __version__, detail)
     report(WRITE, 0, 1)
-    flows = store.write_database(
-        db,
-        run,
-        files,
-        history,
-        copy_members=ctx.copybooks.used_members() if ctx.copybooks else None,
-        members_tag=_members_tag(),
-    )
+    with timed(logger, "writing the database"):
+        flows = store.write_database(
+            db,
+            run,
+            files,
+            history,
+            copy_members=ctx.copybooks.used_members() if ctx.copybooks else None,
+            members_tag=_members_tag(),
+        )
     report(WRITE, 1, 1)
     display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db
     summary = ScanSummary(
@@ -1438,7 +1543,8 @@ def _scan_repository(
     summary.relations_error = flows.get("relations_error")
     if store_results:
         report(RESULTS, 0, 1)
-        summary.results = results.fill(root, db, run_id=detail[relations.RUN_ID])
+        with timed(logger, "storing each program's analysis results"):
+            summary.results = results.fill(root, db, run_id=detail[relations.RUN_ID])
         if "data_relations" in summary.results:
             # derived again with the new field flows, in their transaction
             summary.data_relations = summary.results.pop("data_relations")

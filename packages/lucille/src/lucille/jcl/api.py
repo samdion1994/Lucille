@@ -51,6 +51,7 @@ from .dataset_lifecycle import (
     analyze_dataset_lifecycle,
     validate_dataset_lifecycle,
 )
+from .db2_tables import Db2TableUse, db2_step_tables
 from .deck import (
     JOB_CARD,
     DeckError,
@@ -218,6 +219,7 @@ from .rc_analysis import (
     FeasibilityReport,
     always_bypassed_steps,
     compute_feasible_paths,
+    failure_only_steps,
 )
 from .serialization import (
     JOB_JSON_SCHEMA,
@@ -239,7 +241,11 @@ from .system_symbols import (
     SystemSymbolProvider,
     is_system_symbol_name,
 )
-from .utility_outputs import utility_output_dds, utility_output_sources
+from .utility_outputs import (
+    idcams_repro_links,
+    utility_output_dds,
+    utility_output_sources,
+)
 from .utils import split_source_lines
 from .validators import (
     validate_dataset_name,
@@ -265,6 +271,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "SkippedStatement",
     "split_deck",
     "always_bypassed_steps",
+    "failure_only_steps",
     "submitted_job_texts",
     "submitted_jobs",
     "DeckJob",
@@ -425,6 +432,9 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "idcams_relations",
     "utility_output_dds",
     "utility_output_sources",
+    "idcams_repro_links",
+    "Db2TableUse",
+    "db2_step_tables",
     "iehprogm_gdg_indexes",
     "step_launched_programs",
     "TSO_LAUNCHERS",

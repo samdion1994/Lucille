@@ -325,7 +325,8 @@ def store_binary(
             shutil.copy2(binary, tmp_path)
             os.replace(tmp_path, target)
             os.utime(target, None)
-        except OSError:
+        except BaseException:
+            # Ctrl+C or a stop signal too: no .tmp- left in the slot
             tmp_path.unlink(missing_ok=True)
             raise
         _evict_oldest(root, max_entries, keep_key=key)

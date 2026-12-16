@@ -1,0 +1,9 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. P1.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC X(10).
+       PROCEDURE DIVISION.
+           MOVE 'A' TO WS-A
+           CALL 'P2'
+           GOBACK.

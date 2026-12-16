@@ -179,6 +179,9 @@ class DatasetUse:
     #: ``COND=ONLY``): a delete there is failure cleanup, so the job does
     #: not delete the dataset on its normal run.
     failure_only: bool = field(default=False, compare=False)
+    #: The step runs only after an abend (``COND=ONLY``, ``IF ABEND``): a
+    #: recovery step, no producer or consumer of the normal run.
+    abend_only: bool = field(default=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -402,6 +405,27 @@ def _failure_only_positions(job: Job) -> set[int]:
         for i, step in enumerate(iter_execution_steps(job.steps))
         if id(step) in failing
     }
+
+
+def _mark_abend_only(
+    job_id: str, job: Job, datasets: dict[str, DatasetLineage]
+) -> None:
+    """Mark *job*'s uses in steps that run only after an abend."""
+    from .rc_analysis import abend_only_steps
+
+    abended = {id(step) for step in abend_only_steps(job)}
+    if not abended:
+        return
+    positions = {
+        i
+        for i, step in enumerate(iter_execution_steps(job.steps))
+        if id(step) in abended
+    }
+    for lineage in datasets.values():
+        for uses in (lineage.readers, lineage.writers):
+            for i, use in enumerate(uses):
+                if use.job == job_id and use.step_order in positions:
+                    uses[i] = replace(use, abend_only=True)
 
 
 def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> None:
@@ -963,10 +987,14 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
             label = read if written == library else written
             # A read of a new generation (``G(+1)``) is the job's own
             # write read back, not a read of what another job made.
+            # A step that runs only after an abend (``COND=ONLY``, ``IF
+            # ABEND``: a restore from backup) is not part of the normal run
+            # that the run order is about, as producer or as consumer.
             consumers = _unique(
                 u.job
                 for u in datasets[read].readers
                 if not _new_generation(u.dataset)
+                and not u.abend_only
                 and not _reads_own_write(u, datasets[written])
             )
             if read == library != written:
@@ -974,7 +1002,10 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
                 # whole of it (a compile job's BIND of its DBRMLIB) is taken
                 # to read its own members, not the ones other jobs write.
                 consumers = [c for c in consumers if c not in member_writers[library]]
-            for producer in datasets[written].writer_jobs:
+            producers = _unique(
+                u.job for u in datasets[written].writers if not u.abend_only
+            )
+            for producer in producers:
                 for consumer in consumers:
                     if producer != consumer:
                         labels = edges.setdefault((producer, consumer), [])
@@ -1588,6 +1619,7 @@ def build_lineage(
     datasets: dict[str, DatasetLineage] = {}
     for job_id, job in jobs.items():
         _record_uses(job_id, job, datasets)
+        _mark_abend_only(job_id, job, datasets)
     _expand_generic_deletes(datasets)
     datasets = dict(sorted(datasets.items()))
     dependencies = _dependencies(datasets)

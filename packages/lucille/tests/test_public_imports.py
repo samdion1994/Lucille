@@ -63,6 +63,9 @@ DYNAMIC_IMPORT_ALLOWED = {
     # The lazy-export helper imports the targets its callers name; those
     # targets are checked by test_lazy_export_targets_stay_in_their_subpackage.
     "core/lazy.py": "lazy_exports() imports the modules its callers name",
+    # The standalone binary runs a child module through its entry function
+    # (no runpy under Nuitka): the few modules selfexec._ENTRIES names.
+    "core/selfexec.py": "entry functions of the modules a binary child runs",
 }
 
 _LOADERS = {"import_module", "find_spec", "__import__"}

@@ -563,7 +563,8 @@ def read_source(
         hint: How a warning tells the reader to name the encoding.
 
     Returns:
-        The text, with LF line ends.
+        The text, with LF line ends, after the preprocessors the project's
+        ``lucille.toml`` names (:mod:`lucille.core.preprocessors`).
 
     Raises:
         OSError: The file cannot be read (missing, a directory, too large).
@@ -583,7 +584,7 @@ def read_source(
     # test is honoured.
     with builtins.open(path, "rb") as fh:
         content = fh.read()
-    return decode_source(
+    text = decode_source(
         content,
         encoding=encoding,
         errors=errors,
@@ -591,3 +592,7 @@ def read_source(
         warnings=warnings,
         hint=hint,
     )
+    # the project's own preprocessors, if its lucille.toml names any
+    from lucille.core import preprocessors
+
+    return preprocessors.apply(path, text)

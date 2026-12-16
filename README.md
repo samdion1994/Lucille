@@ -56,7 +56,7 @@ uv tool install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdi
 lu --help
 ```
 
-Standalone single-file binaries for Linux, macOS, and Windows (no Python required) are also attached to [GitHub Releases](https://github.com/samdion1994/Lucille/releases).
+Standalone single-file binaries for Linux, macOS, and Windows (no Python required) are also attached to [GitHub Releases](https://github.com/samdion1994/Lucille/releases). They hold every command except the MCP server (`lu mcp`): for that, install with the `[mcp]` extra as above.
 
 Running COBOL unit tests (`lu mock run` and the other commands that compile) also needs GnuCOBOL 3.2 or later, which Lucille does not download:
 
