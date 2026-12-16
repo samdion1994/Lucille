@@ -101,6 +101,30 @@ line 32 [stmt-delete] delete ADD statement
 4 mutant(s)
 ```
 
+Run without `--list` to build and run every mutant against the suite. The
+score is killed mutants over scored ones: a mutant that times out counts as
+killed, a mutant on a line no case runs counts as survived, and a mutant that
+does not compile is left out. A suite fresh from `lu mock generate` has no
+EXPECT lines yet, so it scores close to zero: record what the program does
+first with `lu mock run --record-expectations`, and use `--scenarios
+branches` to reach more of it. Measured on all 31 AWS CardDemo programs
+(Lucille main at f8eabe8, the commit after 2.6.0, with GnuCOBOL 3.2):
+
+| Suite | Killed / scored | Score |
+| --- | --- | --- |
+| as generated | 20 / 3,745 | 0.5% |
+| generated, then `--record-expectations` | 407 / 3,745 | 10.9% |
+| `--scenarios branches`, then recorded | 1,014 / 3,745 | 27.1% |
+
+`lu mock mutate` counts every mutant it makes, including ones that change
+nothing the program writes. As a second check, parser-eval made its own
+mutants and kept only those that change what CardDemo's nightly batch
+writes. A recorded happy-path suite catches 82% of them for CBACT04C (75 of
+91) and 92% for CBTRN02C (91 of 99), but 5% for CBSTM03A (13 of 239): there,
+118 of the 177 `lu mock mutate` mutants sit on lines the generated case never
+runs. Method, per-program numbers and a first agent screen are in
+[parser-eval's 2026-12-16 report](https://github.com/samdion1994/parser-eval/blob/main/reports/2026-12-16-unittest-screen.md).
+
 ## `lu mock explain`
 
 Explains a refusal code in plain words, with the fix. `--list` shows every code.
