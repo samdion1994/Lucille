@@ -586,6 +586,24 @@ but the copybook path (no `define`, `source_format`, `debug_lines` or
 run under different settings and `copybook-impact` parses every program as
 before. Then `write_tables` turns the stored lineage reports into
 `data_items` and `field_flows` for the programs that have none.
+The commands get the scan's own per-file deadline (`[cobol.limits]
+timeout_seconds`, else `runner.DEFAULT_WORKER_TIMEOUT`, 600 s) as
+`LUCILLE_ITEM_TIMEOUT` (`fill(file_timeout=)`, `core.isolated.ITEM_TIMEOUT_ENV`):
+their parser workers stop a program past it, which fails alone, and
+`portfolio.store_reports`, `batch.parse_files` / `parse_files_with_copybooks`
+and `FactsStore._compute` take the worker pool under it even for one worker or
+a few files. Before, one program the commands could not finish held the step
+for `FILL_TIMEOUT` (one hour) while `--no-results` finished
+(`tests/scan/test_results_step_hangs.py`). `copybook-impact` exiting 2 only
+because some programs did not parse (`warning: N file(s) failed ...; the graph
+is incomplete` as its last stderr line, no `error:` line) is an expected exit
+(`_only_files_failed`), as `reach` exits 0 for the same programs: counting it
+as a failed fill marked the scan incomplete, so every later reader scanned the
+checkout again (`map_cli._up_to_date`) and a reader's first scan deleted the
+database it wrote (`_scan_first`). The commands' parser workers also keep
+their copybook lookups for their life (`cobol.api.keep_copybook_lookups`,
+`tests/cobol/unit/test_copybook_lookup_cache.py`): without it `change-scope` at 5,000 programs ran 196 s, not
+114 s, listing every copybook folder again per missed member.
 `store.write_database` calls `carry` when it replaces the database: the two
 newest `file_results` rows per file and namespace are copied (each proves
 itself current by its stamps when read), and the `data_items` and

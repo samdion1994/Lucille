@@ -160,6 +160,7 @@ API = [
     "is_fixed_debug_line",
     "is_special_register",
     "json_out",
+    "keep_copybook_lookups",
     "library_members",
     "load_jobs",
     "load_project_config",

@@ -55,7 +55,12 @@ from pathlib import Path
 from typing import Any
 
 from lucille.core import state
-from lucille.core.isolated import WORKER_EXITED, iter_isolated, validate_limits
+from lucille.core.isolated import (
+    WORKER_EXITED,
+    inherited_timeout,
+    iter_isolated,
+    validate_limits,
+)
 
 from .envelope import Caveat, Response, ToolError
 from .workspace import Cancelled, ParsedProgram, Stamp, Workspace, _stamp
@@ -459,8 +464,10 @@ def _init_worker(root: str, config: Any, max_file_bytes: int | None = None) -> N
 
 
 def _set_up_worker(root: str, config: Any) -> None:
-    from lucille.cobol.api import CodebaseGraphBuilder
+    from lucille.cobol.api import CodebaseGraphBuilder, keep_copybook_lookups
 
+    # a worker lives for one batch: the copybook folders stay put meanwhile
+    keep_copybook_lookups()
     workspace = Workspace(root, config, cache_size=1)
     builder = CodebaseGraphBuilder(copybook_paths=list(workspace.config.copybook_path))
     builder.begin_build()
@@ -1040,7 +1047,11 @@ class FactsStore:
             for p in stale
             if p in self._facts and not self._facts[p].current(stamp_of)
         )
-        if self.workers > 1 and total >= PARALLEL_THRESHOLD:
+        # Under a deadline only a worker process can be stopped: ``lu scan``
+        # gives its results commands one (``inherited_timeout``), so a few
+        # files are computed in the pool too rather than here unbounded.
+        pooled = self.workers > 1 and total >= PARALLEL_THRESHOLD
+        if pooled or (self.timeout_seconds is None and inherited_timeout()):
             retry: list[str] = []
             try:
                 with contextlib.closing(self._in_pool(stale)) as results:
