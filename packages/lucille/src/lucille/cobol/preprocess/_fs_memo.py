@@ -29,6 +29,7 @@ __all__ = [
     "copybook_lookups_paused",
     "file_names",
     "isfile",
+    "keep_for_worker",
     "memo",
 ]
 
@@ -116,3 +117,17 @@ def memo(key: Hashable, compute: Callable[[], T]) -> T:
         facts.values[key] = compute()
     value: T = facts.values[key]
     return value
+
+
+def keep_for_worker() -> None:
+    """Keep copybook lookups for the rest of this thread: for a parser
+    worker's warm-up, whose life is one command's batch of files, as a scan
+    worker's is one scan. Without it a worker listed and stat'ed every file
+    of the copybook folders again for each member a program misses (the
+    did-you-mean list), so a program cost more the more copybooks the
+    checkout has: 3 times as much per program at 5,000 programs (1,671
+    copybooks) as at 1,000, in ``change-scope`` (2026-12-16). Never undone
+    (a context manager left open would be closed at exit in another
+    context); calling it again, or inside a block, does nothing."""
+    if _active.get() is None:
+        _active.set(_Facts())

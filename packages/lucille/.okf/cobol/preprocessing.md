@@ -1307,7 +1307,16 @@ answering another request, still reads the disk. Inside one,
 block's owner calls but does not control (`lu scan`'s progress callback).
 Only for a caller
 whose folders do not change meanwhile: `lu scan` keeps one open per worker
-process (`runner._init_worker`) and around its in-process extraction. On a
+process (`runner._init_worker`) and around its in-process extraction.
+`keep_for_worker()` (`lucille.cobol.api.keep_copybook_lookups`) sets one for
+the rest of a worker's thread, never undone: the warm-ups of the batch parse
+(`batch._warm_parser`, `_warm_copybook_worker`), `portfolio._warm_scan_worker`
+and the facts store's workers (`facts._set_up_worker`) call it, so the
+commands `lu scan` runs to store its results (`reach`, `change-scope`,
+`copybook-impact`) no longer list every copybook folder again per missed
+member. Before, a program cost more the more copybooks the checkout held:
+`change-scope` on a 5,000-program haystack (1,671 copybooks) took 196 s, now
+114 s, with identical rows (2026-12-16; pinned in the same test file). On a
 10-copy CardDemo (2,000 files) a rebuild went from 77 s to 33 s. Pinned by
 `tests/cobol/unit/test_copybook_lookup_cache.py`.
 

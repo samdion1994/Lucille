@@ -152,3 +152,44 @@ def test_the_scan_progress_callback_runs_outside_the_block(tmp_path: Path) -> No
 
     api.scan_repository(repo, tmp_path / "scan.db", jobs=1, progress=progress)
     assert during and all(facts is None for facts in during)
+
+
+def test_a_parser_worker_lists_the_copybook_folders_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker keeps its copybook lookups for its life: a program missing
+    a member no longer lists every copybook again (the did-you-mean list),
+    which made each program cost more the more copybooks the checkout has."""
+    import contextvars
+
+    from lucille.cobol.api import keep_copybook_lookups
+    from lucille.cobol.preprocess import path_resolver
+    from lucille.cobol.preprocess.models import CopybookSearchPath
+
+    (tmp_path / "A.cpy").write_text("       01 A PIC X.\n", encoding="utf-8")
+    listed: list[int] = []
+    real = path_resolver._available_copybooks
+
+    def counting(config: CopybookSearchPath) -> tuple[str, ...]:
+        listed.append(1)
+        return real(config)
+
+    monkeypatch.setattr(path_resolver, "_available_copybooks", counting)
+    config = CopybookSearchPath(directories=[str(tmp_path)])
+
+    def misses() -> None:
+        for _ in range(5):
+            path_resolver.suggest_similar_copybooks("MISSING", config)
+
+    misses()  # outside a worker: listed each time
+    assert len(listed) == 5
+    listed.clear()
+
+    def in_worker() -> None:
+        keep_copybook_lookups()
+        keep_copybook_lookups()  # again: nothing more
+        misses()
+
+    # a context of its own: the test thread's lookups stay uncached
+    contextvars.copy_context().run(in_worker)
+    assert len(listed) == 1
