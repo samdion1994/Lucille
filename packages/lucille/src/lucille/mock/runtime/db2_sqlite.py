@@ -45,16 +45,19 @@ from lucille.mock.runtime.db2_exact import (
     take_divide_error,
 )
 from lucille.mock.runtime.db2_functions import (
+    clear_datetime_error,
     clear_duration_error,
     clear_range_error,
     count_unquoted_params,
     digits,
+    digits_text,
     is_datetime_expression,
     is_datetime_text,
     register_date_functions,
     rewrite_durations,
     rewrite_syntax,
     strip_for_update,
+    take_datetime_error,
     take_duration_error,
     take_range_error,
     text_decimal_items,
@@ -198,6 +201,7 @@ _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _STRING_LIT_RE = re.compile(r"'(?:[^']|'')*'")
 _MASK_RE = re.compile(r"__LU_STR_(\d+)__")
 _QUOTED_IDENT_RE = re.compile(r'"(?:[^"]|"")*"')
+_QUOTED_SQL_RE = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
 _QIDENT_MASK_RE = re.compile(r"__LU_QIDENT_(\d+)__")
 _HOST_VAR_RE = re.compile(
     r":(?P<var>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?(?:\(\d+\))?)"
@@ -460,12 +464,19 @@ def _host_shape(shapes: Mapping[str, Shape], var: str) -> Shape | None:
 
 def _strip_sql_comments(sql_text: str) -> str:
     """Remove SQL comments and collapse whitespace, both outside string
-    literals only: `'A  B'` keeps its two spaces."""
-    masked, literals = _mask_string_literals(sql_text)
+    literals and double-quoted identifiers only: `'A  B'` keeps its two
+    spaces and `"A--B"` its dashes."""
+    spans: list[str] = []
+
+    def _mask(match: re.Match[str]) -> str:
+        spans.append(match.group(0))
+        return f"__LU_STR_{len(spans) - 1}__"
+
+    masked = _QUOTED_SQL_RE.sub(_mask, sql_text)
     cleaned = _BLOCK_COMMENT_RE.sub(" ", masked)
     cleaned = _LINE_COMMENT_RE.sub(" ", cleaned)
     cleaned = " ".join(cleaned.split()).strip().rstrip(";").strip()
-    return _unmask_string_literals(cleaned, literals)
+    return _unmask_string_literals(cleaned, spans)
 
 
 def _mask_string_literals(text: str) -> tuple[str, list[str]]:
@@ -1958,17 +1969,24 @@ def _to_scale(value: Any, precision: Any, scale: Any) -> Any:
     return float(cut) + 0.0  # -0.0 + 0.0 is 0.0
 
 
+def _digits_udf(val: Any) -> str | None:
+    if val is None:
+        return None
+    return digits_text(val)
+
+
+def _digits_scaled_udf(val: Any, precision: Any, scale: Any) -> str | None:
+    if val is None:
+        return None
+    return digits(val, int(precision), int(scale))
+
+
 def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) -> None:
     def _value(*args: Any) -> Any:
         for item in args:
             if item is not None:
                 return item
         return None
-
-    def _digits(val: Any) -> str | None:
-        if val is None:
-            return None
-        return re.sub(r"[^0-9]", "", str(val))
 
     def _strip(*args: Any) -> str | None:
         if not args or args[0] is None:
@@ -1990,7 +2008,10 @@ def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) 
         return pos + 1 if pos >= 0 else 0
 
     conn.create_function("VALUE", -1, _value)
-    conn.create_function("DIGITS", 1, _digits)
+    conn.create_function("DIGITS", 1, _digits_udf)
+    conn.create_function(
+        "__LU_DIGITS_SCALED", 3, _digits_scaled_udf, deterministic=True
+    )
     conn.create_function("STRIP", -1, _strip)
     conn.create_function("LOCATE", -1, _locate)
     conn.create_function("UCASE", 1, lambda s: None if s is None else str(s).upper())
@@ -2060,10 +2081,14 @@ def _clear_udf_errors() -> None:
     clear_range_error()
     clear_divide_error()
     clear_duration_error()
+    clear_datetime_error()
 
 
 def _udf_error_sqlcode(
-    range_err: bool, divide_err: bool, duration_err: bool
+    range_err: bool,
+    divide_err: bool,
+    duration_err: bool,
+    datetime_err: bool,
 ) -> int | None:
     if range_err:
         return SQLCODE_NUMERIC_RANGE  # DECIMAL(x, p, s) with x too big
@@ -2071,6 +2096,8 @@ def _udf_error_sqlcode(
         return SQLCODE_DIVIDE_BY_ZERO
     if duration_err:
         return SQLCODE_DATETIME_ARITHMETIC
+    if datetime_err:
+        return SQLCODE_DATETIME_INVALID
     return None
 
 
@@ -2081,6 +2108,7 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str, bound: bool = False) -> int
     range_err = take_range_error()
     divide_err = take_divide_error()
     duration_err = take_duration_error()
+    datetime_err = take_datetime_error()
     msg = str(exc).lower()
     if "check constraint failed" in msg:
         limit = _limit_sqlcode(msg, bound)
@@ -2093,7 +2121,7 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str, bound: bool = False) -> int
     if "not null constraint failed" in msg:
         return SQLCODE_NOT_NULL
     if "user-defined function raised exception" in msg:
-        udf_code = _udf_error_sqlcode(range_err, divide_err, duration_err)
+        udf_code = _udf_error_sqlcode(range_err, divide_err, duration_err, datetime_err)
         if udf_code is not None:
             return udf_code
     if "no such table" in msg:
@@ -3691,7 +3719,7 @@ class Db2SqliteEngine:
                 return digits(value, whole + scale, scale)
         if value is None:
             return None
-        return re.sub(r"[^0-9]", "", str(value))
+        return digits_text(value)
 
     def _dummy_table(self) -> None:
         """SYSIBM.SYSDUMMY1, the one-row table Db2 always has, unless the

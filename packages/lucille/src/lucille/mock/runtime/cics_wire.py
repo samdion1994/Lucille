@@ -410,6 +410,12 @@ class CicsTask(WireTask):
         for warning in self.session.scenario_warnings:
             self.journal.problem(f"{self.program} line {command.line}: {warning}")
         self.session.scenario_warnings.clear()
+        if "UNKNOWN MAP" in out:
+            self.journal.problem(
+                f"{self.program} line {command.line}: RECEIVE MAP names "
+                f"{out['UNKNOWN MAP']}, which no BMS source in MAPS defines; "
+                "under CICS the mapset load fails (abend APCT)"
+            )
         if resp != RESP_NORMAL:
             return resp
         target = command.names.get("INTO", "")

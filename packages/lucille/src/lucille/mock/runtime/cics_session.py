@@ -569,9 +569,7 @@ class CicsSession:
 
     # -- BMS screen operations -----------------------------------------------
 
-    def _send_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
-        map_name = args.get("MAP", "").upper()
-        mapset = args.get("MAPSET", map_name).upper()
+    def _resolve_map(self, map_name: str, mapset: str) -> tuple[str, BmsMap | None]:
         bms_map = self.bms_maps.get((mapset, map_name))
         if bms_map is None and self.bms_maps:
             found = next(
@@ -580,6 +578,12 @@ class CicsSession:
             )
             if found is not None:
                 mapset, bms_map = found
+        return mapset, bms_map
+
+    def _send_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        map_name = args.get("MAP", "").upper()
+        mapset = args.get("MAPSET", map_name).upper()
+        mapset, bms_map = self._resolve_map(map_name, mapset)
         if bms_map is None:
             # CICS cannot load the mapset (APCT) or find the map in it.
             return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
@@ -653,34 +657,35 @@ class CicsSession:
     def _receive_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
         map_name = args.get("MAP", "").upper()
         mapset = args.get("MAPSET", map_name).upper()
+        mapset, bms_map = self._resolve_map(map_name, mapset)
+        if bms_map is None:
+            return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
         if self.eibaid in ("DFHCLEAR", "DFHPA1", "DFHPA2", "DFHPA3"):
             # a short read: the terminal sends no data, typed or not
             return RESP_MAPFAIL, {"EIBAID": self.eibaid}
-        bms_map = self.bms_maps.get((mapset, map_name))
-        if bms_map is not None and not self._sends_data(bms_map, mapset, map_name):
+        if not self._sends_data(bms_map, mapset, map_name):
             # Nothing typed and no field with its modified tag on: the
             # terminal sends no data, whatever key was pressed.
             return RESP_MAPFAIL, {"EIBAID": self.eibaid}
         out: dict[str, str] = {"EIBAID": self.eibaid}
-        if bms_map is not None:
-            on_screen = self._shows(mapset, map_name)
-            shown = self._shown_fields(mapset, map_name)
-            typed_now: dict[str, str] = {}
-            for fld in bms_map.fields:
-                if not fld.name:
-                    continue
-                fname = fld.name.upper()
-                val = self._received_value(fld, shown, on_screen)
-                if val is None:
-                    continue
-                val = _justified(fld, val)
-                if fname in self._active_inputs or f"{fname}I" in self._active_inputs:
-                    self._check_typed(fld, shown.get(f"{fname}A"), val)
-                    typed_now[f"{fname}O"] = val
-                out[f"{fname}I"] = val
-                out[f"{fname}L"] = str(len(val))
-                out[fname] = val
-            self._keep_typed(typed_now, on_screen)
+        on_screen = self._shows(mapset, map_name)
+        shown = self._shown_fields(mapset, map_name)
+        typed_now: dict[str, str] = {}
+        for fld in bms_map.fields:
+            if not fld.name:
+                continue
+            fname = fld.name.upper()
+            val = self._received_value(fld, shown, on_screen)
+            if val is None:
+                continue
+            val = _justified(fld, val)
+            if fname in self._active_inputs or f"{fname}I" in self._active_inputs:
+                self._check_typed(fld, shown.get(f"{fname}A"), val)
+                typed_now[f"{fname}O"] = val
+            out[f"{fname}I"] = val
+            out[f"{fname}L"] = str(len(val))
+            out[fname] = val
+        self._keep_typed(typed_now, on_screen)
         for key, val in self._active_inputs.items():
             out.setdefault(key, val)
             if not key.endswith(("I", "L", "F")):

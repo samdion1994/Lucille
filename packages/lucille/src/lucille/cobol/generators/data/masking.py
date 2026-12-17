@@ -716,6 +716,17 @@ def _digit_mask(spec: FieldSpec, value: str) -> str:
     return _pseudonym(value, spec.size) if value.strip() else "0" * spec.size
 
 
+def _digits_mask(spec: FieldSpec, value: str, category: PiiCategory) -> str:
+    """A text field another view reads as a number: the keyed stand-in's
+    digits when the category has one at the field's width (so the same value
+    in a text and a numeric REDEFINES view gets one stand-in), else the hash."""
+    if category in _PSEUDONYMIZED and value.strip():
+        stand_in = mask_value(spec, value, category)
+        if len(stand_in) == spec.size and _all_digits(stand_in):
+            return stand_in
+    return _digit_mask(spec, value)
+
+
 def mask_record_dicts(
     fields: Sequence[FieldSpec],
     records: list[dict[str, str]],
@@ -755,7 +766,9 @@ def mask_record_dicts(
                     copied[key] = _packed_mask(spec, value)
                 elif how == "digits+part" and _all_digits(value.strip()):
                     copied[key] = mask_value(spec, value, cat, split_part=True)
-                elif how.startswith("digits"):
+                elif how == "digits":
+                    copied[key] = _digits_mask(spec, value, cat)
+                elif how == "digits+part":
                     copied[key] = _digit_mask(spec, value)
                 else:
                     copied[key] = mask_value(spec, value, cat, split_part=how == "part")

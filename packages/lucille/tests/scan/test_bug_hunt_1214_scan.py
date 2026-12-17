@@ -181,7 +181,7 @@ def test_postgres_schema_with_foreign_lucille_named_tables_is_refused(
     monkeypatch: pytest.MonkeyPatch, tables: list[str], refused: bool
 ) -> None:
     monkeypatch.setattr(store.scan_db, "connect", lambda *a, **k: _Con())
-    monkeypatch.setattr(store, "list_tables", lambda *a, **k: tables)
+    monkeypatch.setattr(store, "list_relations", lambda *a, **k: tables)
     if refused:
         with pytest.raises(store.ForeignTablesError, match="statements"):
             store.check_postgres_target("postgresql://u@h/db")

@@ -465,11 +465,12 @@ _DIRECTIVE_RE = re.compile(
 
 
 def _is_comment_line(line: str) -> bool:
-    """A whole-line comment: column 7 ``*`` or ``/`` in fixed format, or a
-    line whose text starts with ``*>`` (or ``*``) in free format."""
+    """A whole-line comment: column 7 ``*`` or ``/`` in fixed format, a line
+    starting with ``*>`` in free format, or ``*`` in column 1 (Micro Focus
+    free format)."""
     if is_fixed_comment_line(line):
         return True
-    return line.lstrip().startswith("*>")
+    return line.startswith("*") or line.lstrip().startswith("*>")
 
 
 def _directive_in_comment(line: str, start: int) -> bool:

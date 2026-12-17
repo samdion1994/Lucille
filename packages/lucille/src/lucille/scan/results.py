@@ -764,7 +764,67 @@ def _copybook_args(db: Path | str, root: Path) -> list[str]:
             return []
         folders = [*configured, *extra]
     # --copybook-path=DIR: a folder named -cpy is not read as an option
-    return [f"--copybook-path={folder}" for folder in folders]
+    args = [f"--copybook-path={folder}" for folder in folders]
+    if sum(len(arg) + 1 for arg in args) <= _COPYBOOK_ARGV_LIMIT:
+        return args
+    config = _write_copybook_config(root, folders)
+    if config is None:
+        return args
+    return [f"--config={config}"]
+
+
+#: Longest total length of the ``--copybook-path=DIR`` words a child command
+#: gets: Windows limits a whole command line to 32767 characters, and the
+#: rest of the command and its quoting need room too.
+_COPYBOOK_ARGV_LIMIT = 8192
+
+
+def _write_copybook_config(root: Path, folders: list[str]) -> Path | None:
+    """A temporary ``lucille.toml`` with *folders* as its ``copybook_path``,
+    written when the folders do not fit on a command line; ``None`` when it
+    cannot be written."""
+    from dataclasses import replace
+
+    from lucille.cobol.api import ConfigError, config_to_toml, load_project_config
+
+    try:
+        config = load_project_config(root)
+        text = config_to_toml(
+            replace(
+                config,
+                copybook_path=tuple(_same_dir(root, folder) for folder in folders),
+            )
+        )
+    except ConfigError:
+        log.debug("copybook config not prepared", exc_info=True)
+        return None
+    try:
+        fd, name = tempfile.mkstemp(prefix="lucille-scan-copybooks-", suffix=".toml")
+    except OSError:
+        log.debug("copybook config not created", exc_info=True)
+        return None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+    except OSError:
+        Path(name).unlink(missing_ok=True)
+        log.debug("copybook config not written", exc_info=True)
+        return None
+    return Path(name)
+
+
+def _remove_copybook_config(args: list[str]) -> None:
+    """Remove the temporary config :func:`_copybook_args` wrote for a fill."""
+    for arg in args:
+        if not arg.startswith("--config="):
+            continue
+        path = Path(arg[len("--config=") :])
+        if not path.name.startswith("lucille-scan-copybooks-"):
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            log.debug("copybook config %s not removed", path, exc_info=True)
 
 
 def _configured_folders(root: Path) -> list[str] | None:
@@ -835,18 +895,37 @@ def _last_logged(handle: IO[bytes]) -> str:
     written to *handle*, its stderr, without moving the offset it writes at;
     ``""`` when there is none yet."""
     try:
-        size = os.fstat(handle.fileno()).st_size
+        fd = handle.fileno()
+        size = os.fstat(fd).st_size
         start = max(0, size - _TAIL_BYTES)
         if hasattr(os, "pread"):
-            tail = os.pread(handle.fileno(), size - start, start)
-        else:  # Windows: a second handle on the named file, which has its own offset
-            with open(handle.name, "rb") as again:  # noqa: PTH123
-                again.seek(start)
-                tail = again.read(size - start)
+            tail = os.pread(fd, size - start, start)
+        else:
+            # Windows: a duplicated descriptor has its own offset, and unlike
+            # reopening handle.name it also works on a TemporaryFile
+            dup = os.dup(fd)
+            try:
+                os.lseek(dup, start, os.SEEK_SET)
+                tail = _read_tail(dup, size - start)
+            finally:
+                os.close(dup)
     except (OSError, AttributeError, TypeError, ValueError):
         return ""
     logged, _ = tracing.split(tail.decode("utf-8", errors="replace"))
     return logged[-1] if logged else ""
+
+
+def _read_tail(fd: int, length: int) -> bytes:
+    """*length* bytes from *fd* at its current position."""
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining > 0:
+        chunk = os.read(fd, remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
 
 
 def _child_log_env(env: dict[str, str]) -> None:
@@ -948,8 +1027,12 @@ class _Fill:
         try:
             rc = process.wait(timeout=max(0.0, self.deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+            _kill_group(process)
+            try:
+                process.wait(timeout=_STOP_GRACE)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
             timing.end(_running(command, process))
             last = _last_logged(err_file)
             err_file.close()
@@ -1071,40 +1154,43 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
         # Nothing to store: the commands would only report "no COBOL program".
         return {"data_items": 0, "field_flows": 0, "error": None}
     copybooks = _copybook_args(db, root)
-    first, then = _commands(db, copybooks)
-    # The folders found are passed in path order: each program takes the
-    # member nearest it, as its ``includes`` row does, not the first
-    # folder's namesake. A configured copybook_path keeps its own order: a
-    # folder found besides it must not change which member supplies fields.
-    nearest = copybooks and not _configured_folders(root)
-    # The commands may keep the database open while they run: this scan
-    # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
-    env = {**os.environ, SCAN_FILL_ENV: "1"}
-    _child_log_env(env)
-    if nearest:
-        env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
-    password = split_db_password(str(db))[1] if is_postgres_url(db) else None
-    if password is not None:
-        env["PGPASSWORD"] = password
-    run = _Fill(root, env)
     try:
-        started = run.start(first)
-        if started:
-            run.wait(*started[-1])
-            run.running.remove(started[-1])
-        run.start(then)
-        while run.running:
-            run.wait(*run.running[0])
-            run.running.pop(0)
-    except BaseException:
-        # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``), even part
-        # way through starting them: the commands must not go on writing
-        # into the database after the scan is gone.
-        _stop_all(run.running)
-        # the scan row is committed already: a later reader must not take
-        # its results for complete (a SQLite file in place is marked too)
-        _mark_incomplete(db, run_id, _STOPPED)
-        raise
+        first, then = _commands(db, copybooks)
+        # The folders found are passed in path order: each program takes the
+        # member nearest it, as its ``includes`` row does, not the first
+        # folder's namesake. A configured copybook_path keeps its own order: a
+        # folder found besides it must not change which member supplies fields.
+        nearest = copybooks and not _configured_folders(root)
+        # The commands may keep the database open while they run: this scan
+        # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
+        env = {**os.environ, SCAN_FILL_ENV: "1"}
+        _child_log_env(env)
+        if nearest:
+            env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
+        password = split_db_password(str(db))[1] if is_postgres_url(db) else None
+        if password is not None:
+            env["PGPASSWORD"] = password
+        run = _Fill(root, env)
+        try:
+            started = run.start(first)
+            if started:
+                run.wait(*started[-1])
+                run.running.remove(started[-1])
+            run.start(then)
+            while run.running:
+                run.wait(*run.running[0])
+                run.running.pop(0)
+        except BaseException:
+            # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``), even part
+            # way through starting them: the commands must not go on writing
+            # into the database after the scan is gone.
+            _stop_all(run.running)
+            # the scan row is committed already: a later reader must not take
+            # its results for complete (a SQLite file in place is marked too)
+            _mark_incomplete(db, run_id, _STOPPED)
+            raise
+    finally:
+        _remove_copybook_config(copybooks)
     error = run.error
     try:
         with timed(log, "  results: writing the tables"):

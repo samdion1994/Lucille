@@ -362,9 +362,11 @@ holding a character the code page cannot encode; a number with non-ASCII
 digits, an ODO counter outside its `OCCURS m TO n`, a value a P-scaled field
 cannot store exactly (trailing P drops low-order digits, leading P keeps the
 first places zero, checked on the digits so a long value cannot overflow the
-decimal context); text is measured without its padding on the side the field
-pads (`JUSTIFIED RIGHT`: the left), and a character the code page has no
-byte for is named from that text. A CSV or JSON column that names no field
+decimal context), a non-numeric or non-finite COMP-1/COMP-2 cell, or a binary
+value its bytes cannot hold (checked for CSV/JSON outputs too); text is
+measured without its padding on the side the field pads (`JUSTIFIED RIGHT`:
+the left), and a character the code page has no byte for is named from that
+text. A CSV or JSON column that names no field
 of the record is a conversion error ("its values were not written"): reported
 on stderr, the record still written without it, and `--strict` refuses the
 file. It exits 1 when it wrote fewer records than it read, with or without
@@ -455,3 +457,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): a one-digit part is masked by a ke
 2026-12-15: `classify_view_fields` also reports in `ViewCategories.parts` the fields that hold one part of a number another REDEFINES view splits; the mask functions mask them one to one (`mask_value(..., split_part=True)`).
 
 2026-12-15 (PR 192 review, round 3): a split part another view reads as a number (`digits_only`) is masked by the one-to-one permutation when its value is all digits, the digit hash only otherwise (`how == "digits+part"` in `mask_record_dicts`).
+
+2026-12-17 (bug hunt 1217): `convert` refuses a non-numeric or non-finite COMP-1/COMP-2 cell as a per-field `FieldConversionError` for both record and CSV→CSV output (via `_float_misfit`; the encoder also raises `RecordEncodingError` instead of writing 0.0). Binary storage bounds (`_binary_misfit`) are checked by `_numeric_misfit`, so CSV→CSV refuses a value too wide for its COMP/COMP-4/COMP-5 bytes as CSV→record does instead of only the encoder catching it. A `digits_only` text field uses the keyed SSN/phone/card stand-in's digits when they fit its width, so masking through a text view and a numeric `REDEFINES` overlay agrees.
