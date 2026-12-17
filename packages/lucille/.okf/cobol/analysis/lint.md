@@ -273,9 +273,13 @@ source map (see [../cli.md](../cli.md) for the flags and config keys):
   `disable-next-line` covers the next line that is not blank or a comment;
   `disable-file` the whole file and locationless findings. No selector =
   every rule. A directive counts only in a comment (column-7 `*`/`/`, a
-  `*>` line, a `*` in column 1 (Micro Focus free format), or after an inline
-  `*>` outside a literal -- `_directive_in_comment`). Files without the text
-  `cobol-lint:` are not parsed. `report.suppressed` counts the drops.
+  `*>` line, or after an inline `*>` outside a literal, or a `*` in column 1
+  only in free-format source, including lines switched by
+  `>>SOURCE FORMAT FREE`; fixed-format column-one `*` is not a comment --
+  `_directive_in_comment`). `parse_suppressions` uses the same effective
+  format when deciding whether `disable-next-line` skips a comment line.
+  Files without the text `cobol-lint:` are not parsed. `report.suppressed`
+  counts the drops.
 * `baseline_document(reports, base)` / `load_baseline(doc)` /
   `apply_baseline(report, source_file, baseline, base)`: JSON `{version: 1,
   tool, findings: [{rule, kind, file, anchor, count}]}`. A fingerprint

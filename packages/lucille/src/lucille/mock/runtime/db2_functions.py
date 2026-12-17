@@ -23,7 +23,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal, InvalidOperation, localcontext
 from typing import Any, NoReturn
 
 from lucille.mock.runtime._ebcdic import EBCDIC_TABLE
@@ -64,6 +64,8 @@ _DECIMAL_LITERAL_RE = re.compile(
     r"^(?P<sign>[+-])?(?:(?P<whole>\d+)(?:\.(?P<frac>\d*))?|\.(?P<only>\d+))$"
 )
 _DECIMAL_CALL_RE = re.compile(r"^(?:DECIMAL|DEC)\s*\(", re.IGNORECASE)
+#: Db2's largest DECIMAL precision; DIGITS never pads past it.
+_MAX_DECIMAL_PRECISION = 31
 
 
 def _skip_quoted(text: str, pos: int) -> int:
@@ -750,7 +752,11 @@ def _digits_shape(text: str) -> tuple[int, int] | None:
         scale = int(args[2].strip()) if len(args) >= 3 else 0
     except ValueError:
         return None
-    if precision < 1 or not 0 <= scale <= precision:
+    if (
+        precision < 1
+        or not 0 <= scale <= precision
+        or precision > _MAX_DECIMAL_PRECISION
+    ):
         return None
     return precision, scale
 
@@ -776,10 +782,12 @@ def _rewrite_digits(masked: str, literals: list[str]) -> str:
         close = _closing(masked, open_paren)
         if close < 0:
             break
-        arg = masked[open_paren + 1 : close].strip()
-        call = _digits_call(arg, literals)
+        arg = _rewrite_digits(masked[open_paren + 1 : close], literals)
+        call = _digits_call(arg.strip(), literals)
         if call is None:
-            out.append(masked[start : close + 1])
+            out.append(masked[start : open_paren + 1])
+            out.append(arg)
+            out.append(")")
         else:
             out.append(masked[start : match.start()])
             out.append(call)
@@ -1300,13 +1308,17 @@ def decimal(value: Any, precision: Any = 15, scale: Any = 0) -> int | float | No
 def digits(value: Any, precision: int, scale: int) -> str | None:
     """DIGITS: the absolute value's digits, *scale* decimals included, with
     leading zeros up to *precision* (``00042`` for 42 in a DECIMAL(5,0))."""
+    if not 1 <= precision <= _MAX_DECIMAL_PRECISION or not 0 <= scale <= precision:
+        raise ValueError(f"DIGITS: precision/scale out of range ({precision},{scale})")
     if value is None:
         return None
     try:
-        number = abs(Decimal(str(value).strip()))
+        with localcontext() as context:
+            context.prec = max(context.prec, precision)
+            number = abs(Decimal(str(value).strip()))
+            shown = number.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_DOWN)
     except InvalidOperation:
         return re.sub(r"[^0-9]", "", str(value))
-    shown = number.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_DOWN)
     text = format(shown, "f").replace(".", "")
     if precision == scale and text.startswith("0"):
         text = text[1:]

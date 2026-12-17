@@ -721,8 +721,18 @@ def _digits_mask(spec: FieldSpec, value: str, category: PiiCategory) -> str:
     digits when the category has one at the field's width (so the same value
     in a text and a numeric REDEFINES view gets one stand-in), else the hash."""
     if category in _PSEUDONYMIZED and value.strip():
-        stand_in = mask_value(spec, value, category)
-        if len(stand_in) == spec.size and _all_digits(stand_in):
+        stand_in = (
+            _pseudonym_for(spec, value)
+            if category is PiiCategory.PAYMENT_CARD
+            else _keyed_stand_in(spec, value, category)
+        )
+        if stand_in is None and _part_of(spec, category):
+            stand_in = _part_stand_in(spec, value)
+        if (
+            stand_in is not None
+            and len(stand_in) == spec.size
+            and _all_digits(stand_in)
+        ):
             return stand_in
     return _digit_mask(spec, value)
 

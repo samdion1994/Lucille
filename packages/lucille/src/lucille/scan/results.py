@@ -892,8 +892,8 @@ _TAIL_BYTES = 4096
 
 def _last_logged(handle: IO[bytes]) -> str:
     """The last log line (``lucille.core.tracing``) a running command has
-    written to *handle*, its stderr, without moving the offset it writes at;
-    ``""`` when there is none yet."""
+    written to *handle*, its stderr, without changing the file position it
+    writes at; ``""`` when there is none yet."""
     try:
         fd = handle.fileno()
         size = os.fstat(fd).st_size
@@ -901,12 +901,18 @@ def _last_logged(handle: IO[bytes]) -> str:
         if hasattr(os, "pread"):
             tail = os.pread(fd, size - start, start)
         else:
-            # Windows: a duplicated descriptor has its own offset, and unlike
-            # reopening handle.name it also works on a TemporaryFile
+            # Windows: a duplicated descriptor shares the file position with
+            # the handle (and the child's inherited stderr); save and restore
+            # it around the tail read. Unlike reopening handle.name it also
+            # works on a TemporaryFile.
             dup = os.dup(fd)
             try:
-                os.lseek(dup, start, os.SEEK_SET)
-                tail = _read_tail(dup, size - start)
+                saved = os.lseek(dup, 0, os.SEEK_CUR)
+                try:
+                    os.lseek(dup, start, os.SEEK_SET)
+                    tail = _read_tail(dup, size - start)
+                finally:
+                    os.lseek(dup, saved, os.SEEK_SET)
             finally:
                 os.close(dup)
     except (OSError, AttributeError, TypeError, ValueError):

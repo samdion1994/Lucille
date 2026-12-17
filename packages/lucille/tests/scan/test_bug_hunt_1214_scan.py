@@ -182,10 +182,23 @@ def test_postgres_schema_with_foreign_lucille_named_tables_is_refused(
 ) -> None:
     monkeypatch.setattr(store.scan_db, "connect", lambda *a, **k: _Con())
     monkeypatch.setattr(store, "list_relations", lambda *a, **k: tables)
+    monkeypatch.setattr(store, "list_tables", lambda *a, **k: tables)
     if refused:
         with pytest.raises(store.ForeignTablesError, match="statements"):
             store.check_postgres_target("postgresql://u@h/db")
     else:
+        store.check_postgres_target("postgresql://u@h/db")
+
+
+def test_postgres_schema_with_schema_meta_view_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(store.scan_db, "connect", lambda *a, **k: _Con())
+    monkeypatch.setattr(store, "list_tables", lambda *a, **k: ["invoices"])
+    monkeypatch.setattr(
+        store, "list_relations", lambda *a, **k: ["invoices", "schema_meta"]
+    )
+    with pytest.raises(store.ForeignTablesError, match="schema_meta"):
         store.check_postgres_target("postgresql://u@h/db")
 
 

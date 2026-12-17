@@ -87,6 +87,44 @@ def test_masking_ssn_text_and_numeric_redefines_views_agree() -> None:
     assert base_value != "123456789"
 
 
+PHONE_VIEW_CPY = """\
+       01  REC.
+           05  CUST-PHONE            PIC X(7).
+           05  PHONE-NUM REDEFINES CUST-PHONE PIC 9(7).
+"""
+
+
+def test_short_phone_text_redefined_by_number_stays_value_dependent() -> None:
+    from lucille.cobol.generators.data import (
+        DataGeneratorOptions,
+        build_record_views,
+        parse_copybook_records,
+    )
+    from lucille.cobol.generators.data.copybook import first_generatable_record
+    from lucille.cobol.generators.data.masking import (
+        classify_view_fields,
+        digits_only_fields,
+        mask_record_dicts,
+    )
+
+    record = first_generatable_record(
+        parse_copybook_records(PHONE_VIEW_CPY), DataGeneratorOptions()
+    )
+    views = build_record_views(record)
+    specs = [pf.spec for pf in views.base.fields]
+    masked, _ = mask_record_dicts(
+        specs,
+        [{"CUST-PHONE": "1111111"}, {"CUST-PHONE": "2222222"}],
+        classified=classify_view_fields(views.base, views),
+        digits_only=digits_only_fields(views.base, views),
+    )
+    first, second = (row["CUST-PHONE"] for row in masked)
+    assert first != second
+    assert first != "0000000" and second != "0000000"
+    assert first.isdigit() and second.isdigit()
+    assert len(first) == len(second) == 7
+
+
 def test_pii_analyzer_classifies_split_ssn_group_and_exposes_it() -> None:
     source = """\
        IDENTIFICATION DIVISION.
@@ -230,6 +268,34 @@ def test_free_format_column_one_star_disable_next_line_attaches_to_code() -> Non
     directives = parse_suppressions(text)
     assert not directives.covers(2, finding(2))
     assert directives.covers(3, finding(3))
+
+
+def test_fixed_format_column_one_star_code_is_not_a_comment() -> None:
+    from lucille.cobol.analysis.lint import LintFinding
+    from lucille.cobol.models.ast_base import SourceLocation
+
+    def finding(line: int) -> LintFinding:
+        return LintFinding(
+            rule="dead-code",
+            severity="warning",
+            message="unreachable",
+            location=SourceLocation(line, 1),
+            symbol="P1",
+            kind="PARAGRAPH",
+        )
+
+    text = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. FIXED.\n"
+        "       PROCEDURE DIVISION.\n"
+        "      * cobol-lint: disable-next-line=dead-code\n"
+        "*      MAIN-PARA.\n"
+        "*      DISPLAY 'cobol-lint: disable-file=dead-code'.\n"
+    )
+    directives = parse_suppressions(text)
+    assert directives.covers(5, finding(5))
+    assert not directives.covers(4, finding(4))
+    assert not directives.whole_file
 
 
 UNSIGNED_CPY = """\

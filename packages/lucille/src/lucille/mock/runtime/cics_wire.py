@@ -302,10 +302,9 @@ class CicsTask(WireTask):
             text = _text(command.bytes_of("FROM", "LENGTH"))
             self.session.send_text(text, erase=command.has("ERASE"))
             return RESP_NORMAL
-        args = {
-            "MAP": command.name("MAP"),
-            "MAPSET": command.name("MAPSET") or command.name("MAP"),
-        }
+        args = {"MAP": command.name("MAP")}
+        if mapset := command.name("MAPSET"):
+            args["MAPSET"] = mapset
         for flag in ("ERASE", "DATAONLY", "MAPONLY", "FRSET"):
             if command.has(flag):
                 args[flag] = "1"
@@ -400,13 +399,10 @@ class CicsTask(WireTask):
         self._aid_handled(command)
         if not command.has("MAP"):
             return self._not_emulated(command, "RECEIVE with no MAP")
-        resp, out = self.session.execute_command(
-            "RECEIVE MAP",
-            {
-                "MAP": command.name("MAP"),
-                "MAPSET": command.name("MAPSET") or command.name("MAP"),
-            },
-        )
+        args = {"MAP": command.name("MAP")}
+        if mapset := command.name("MAPSET"):
+            args["MAPSET"] = mapset
+        resp, out = self.session.execute_command("RECEIVE MAP", args)
         for warning in self.session.scenario_warnings:
             self.journal.problem(f"{self.program} line {command.line}: {warning}")
         self.session.scenario_warnings.clear()

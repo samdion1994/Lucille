@@ -5,6 +5,7 @@ Windows, and a reader refuses a directory named as ``--db``."""
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import subprocess
 import sys
@@ -203,8 +204,9 @@ def test_last_logged_reads_a_fill_handle_without_moving_its_offset(
     started = run.start([_COMMAND])
     assert len(started) == 1
     command, process, err_file = started[0]
-    offset = err_file.tell()
+    offset = os.lseek(err_file.fileno(), 0, os.SEEK_CUR)
     assert results._last_logged(err_file) == "2ms INFO a: fill line"
+    assert os.lseek(err_file.fileno(), 0, os.SEEK_CUR) == offset
     assert err_file.tell() == offset
     run.wait(command, process, err_file)
     assert err_file.closed

@@ -14,8 +14,12 @@ from lucille.mock.jobstream.utilities import (
     split_records,
 )
 from lucille.mock.runtime.broker import BrokerRequest
-from lucille.mock.runtime.cics_session import RESP_INVREQ, CicsSession
-from lucille.mock.runtime.db2_functions import digits_text
+from lucille.mock.runtime.cics_session import (
+    RESP_INVREQ,
+    RESP_NORMAL,
+    CicsSession,
+)
+from lucille.mock.runtime.db2_functions import digits, digits_text, rewrite_syntax
 from lucille.mock.runtime.db2_sqlite import (
     SQLCODE_DATETIME_INVALID,
     Db2SqliteBrokerHandler,
@@ -98,6 +102,30 @@ def test_cics_wire_receive_map_of_unknown_map_journals_a_problem() -> None:
     assert any("RECEIVE MAP names NOPE(NOSUCH)" in p for p in wire.journal.problems)
 
 
+CICS_MAP_BMS = """\
+LIST     DFHMSD TYPE=MAP,MODE=INOUT,LANG=COBOL
+LISTA    DFHMDI SIZE=(24,80)
+SEL1     DFHMDF POS=(5,2),LENGTH=1,ATTRB=(UNPROT)
+         DFHMSD TYPE=FINAL
+"""
+
+
+def test_cics_explicit_wrong_mapset_does_not_fall_back_by_map_name() -> None:
+    session = CicsSession()
+    session.load_bms(CICS_MAP_BMS)
+    for verb in ("SEND MAP", "RECEIVE MAP"):
+        resp, out = session.execute_command(verb, {"MAP": "LISTA", "MAPSET": "OTHER"})
+        assert resp == RESP_INVREQ
+        assert out == {"UNKNOWN MAP": "OTHER(LISTA)"}
+    resp, out = session.execute_command("SEND MAP", {"MAP": "LISTA"})
+    assert resp == RESP_NORMAL
+    assert out == {"MAP": "LISTA", "MAPSET": "LIST"}
+    assert session.execute_command("SEND MAP", {"MAP": "LISTA", "MAPSET": "LIST"}) == (
+        RESP_NORMAL,
+        {"MAP": "LISTA", "MAPSET": "LIST"},
+    )
+
+
 # -- 3: invalid ISO calendar dates in DB2 datetime functions -----------------
 
 
@@ -149,6 +177,14 @@ def test_strip_sql_comments_keeps_double_quoted_identifiers() -> None:
     )
 
 
+def test_strip_sql_comments_ignores_quotes_inside_comments() -> None:
+    assert (
+        _strip_sql_comments("SELECT /* don't */ 1 -- can't\nFROM T")
+        == "SELECT 1 FROM T"
+    )
+    assert _strip_sql_comments('SELECT /* " */ 1 -- " */\nFROM T') == "SELECT 1 FROM T"
+
+
 def test_quoted_identifier_with_comment_markers_executes() -> None:
     with Db2SqliteEngine() as db:
         db.load_ddl('CREATE TABLE T ("A--B" INTEGER, "C/*D*/E" INTEGER);')
@@ -192,6 +228,44 @@ def test_digits_fallback_does_not_concatenate_float_zero() -> None:
     assert digits_text(5.0) == "5"
     assert digits_text(12.3) == "123"
     assert digits_text(42) == "42"
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        (
+            "SELECT DIGITS(DECIMAL(DIGITS(5.00), 5, 2)) INTO :X FROM SYSIBM.SYSDUMMY1",
+            "50000",
+        ),
+        (
+            "SELECT DIGITS(CAST(DIGITS(5.00) AS DECIMAL(6,2))) INTO :X "
+            "FROM SYSIBM.SYSDUMMY1",
+            "050000",
+        ),
+    ],
+)
+def test_digits_rewrites_nested_calls_in_arguments(sql: str, expected: str) -> None:
+    rewritten = rewrite_syntax(sql, [])
+    assert rewritten.count("__LU_DIGITS_SCALED") == 2
+    with Db2SqliteEngine() as db:
+        result = db.execute_sql(sql)
+        assert result.sqlcode == 0, result.message
+        assert result.outputs == {"X": expected}
+
+
+def test_digits_handles_db2_max_precision_and_bounds_requested_precision() -> None:
+    value = "1234567890123456789012345678901"
+    assert digits(value, 31, 0) == value
+    with pytest.raises(ValueError, match="precision/scale"):
+        digits("5", 1_000_000, 0)
+    assert "__LU_DIGITS_SCALED" not in rewrite_syntax(
+        "SELECT DIGITS(CAST(1 AS DECIMAL(1000000,0)))", []
+    )
+    with Db2SqliteEngine() as db:
+        result = db.execute_sql(
+            "SELECT DIGITS(CAST(1 AS DECIMAL(1000000,0))) INTO :X FROM SYSIBM.SYSDUMMY1"
+        )
+    assert result.sqlcode == 0 and result.outputs == {"X": "1"}
 
 
 # -- 6: CRLF line-sequential datasets ----------------------------------------

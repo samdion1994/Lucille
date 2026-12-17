@@ -1096,7 +1096,9 @@ names the slots it could not remove and exits with findings.
     special-register rewriting, syntax rewriting, schema mapping, and
     host-variable substitution so quoted columns such as `"WITH UR"`,
     `"FOR READ ONLY"`, `"CURRENT DATE"`, `"A--B"` or `"FOR UPDATE"` are never
-    corrupted or split at comment markers.
+    corrupted or split at comment markers. Comment stripping scans comments
+    before quoted tokens, so an apostrophe or quote inside a comment cannot
+    pair with one in another comment and mask the SQL between them.
   - `DECIMAL(p,0)` up to 18 digits is INTEGER and `DECIMAL(p,s)` up to 15
     digits REAL; a wider one raises `UnsupportedDdl`
     (`REAL_SQL_DDL_UNSUPPORTED`) and is never rounded silently. Date, time and
@@ -1386,8 +1388,10 @@ file stays NOTFND (`VsamStore.has_records`). A SEND MAP without ERASE keeps
 what the screen holds only when the same mapset and map are on it
 (`_overlay`), and a field the program names again replaces what was typed
 there, whichever key (`NAME` or `NAMEO`) it uses (`_owner` gives `NAMEO` to
-NAME when the map has a field NAME). A map found without its mapset is on the
-screen under the mapset it was found in, and CLEAR forgets the screen.
+NAME when the map has a field NAME). A map found without an explicit MAPSET is
+on the screen under the mapset it was found in; an explicitly supplied MAPSET
+matches exactly (unknown `OTHER(LISTA)` is INVREQ, not the `LIST` map) and
+omitting MAPSET keeps the map-name fallback, and CLEAR forgets the screen.
 
 
 ### CICS file and screen rules (2026-12-07 bug hunt)
@@ -1415,7 +1419,9 @@ screen under the mapset it was found in, and CLEAR forgets the screen.
   and keeps `DUPKEY`.
 - `RECEIVE MAP` with no field sent (ENTER on an untouched screen) is
   `MAPFAIL` (`_sends_data`); an unknown map/mapset is `INVREQ` with
-  `UNKNOWN MAP` `MAPSET(MAP)`, and the wire task journals a problem.
+  `UNKNOWN MAP` `MAPSET(MAP)`, and the wire task journals a problem. A MAPSET
+  named by the command must match that mapset exactly; only an omitted MAPSET
+  falls back by map name.
 - `RETURN`, `XCTL` and an `ABEND` no `HANDLE ABEND` takes end the task
   (`CicsTask._end`): a later command is ignored with a journal problem, so a
   second `RETURN` cannot change the COMMAREA (a `RETURN TRANSID` with none
@@ -1564,7 +1570,12 @@ A non-finite value (`1e999`) fits no numeric host variable (-304). DIGITS of
 bare column name only when every table declares it alike; a decimal literal,
 `CAST(... AS DECIMAL(p,s))` or `DECIMAL(x,p,s)` call carries its own precision
 and scale (`DIGITS(5.00)` is `500`, `DIGITS(CAST(5 AS DECIMAL(5,0)))` is
-`00005`), and the unknown-shape fallback no longer turns `5.0` into `50`. A
+`00005`), nested `DIGITS` arguments are rewritten recursively, and the
+unknown-shape fallback no longer turns `5.0` into `50`. `DIGITS` precision is
+bounded to Db2's 31 digits in both the translator and the registered
+functions, and `digits()` quantizes in a local decimal context whose precision
+is at least the declared precision (preserving larger existing contexts) so
+31-digit values do not raise `InvalidOperation`. A
 duration after a spaced function call (`DATE ('2026-01-01') + 1 DAY`) takes the
 call.
 DELETE GENERIC deletes matching records via `VsamStore.delete_generic` in one

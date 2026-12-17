@@ -446,17 +446,19 @@ class ForeignTablesError(DatabaseError):
 
 def check_postgres_target(dsn: str) -> None:
     """Refuse a PostgreSQL schema that holds tables or views of Lucille's
-    names but no ``schema_meta`` (the mark every Lucille scan leaves): they
-    are the application's own (``statements``, ``files``...), and replacing
-    the scan drops Lucille's tables and views by name, CASCADE."""
+    names but no ``schema_meta`` base table (the mark every Lucille scan
+    leaves): they are the application's own (``statements``, ``files``...),
+    and replacing the scan drops Lucille's tables and views by name, CASCADE.
+    A view named ``schema_meta`` is not Lucille's mark."""
     con = scan_db.connect(dsn, readonly=True)
     try:
         row = con.execute("SELECT current_schema()").fetchone()
         schema = str(row[0]) if row and row[0] else "public"
+        base_tables = set(list_tables(con, schema=schema))
         existing = set(list_relations(con, schema=schema))
     finally:
         con.close()
-    if SCHEMA_META_TABLE in existing:
+    if SCHEMA_META_TABLE in base_tables:
         return
     clash = sorted(existing & (set(_LUCILLE_TABLES) | set(_LUCILLE_VIEWS)))
     if clash:

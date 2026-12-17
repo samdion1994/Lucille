@@ -569,9 +569,11 @@ class CicsSession:
 
     # -- BMS screen operations -----------------------------------------------
 
-    def _resolve_map(self, map_name: str, mapset: str) -> tuple[str, BmsMap | None]:
+    def _resolve_map(
+        self, map_name: str, mapset: str, *, allow_map_name_fallback: bool
+    ) -> tuple[str, BmsMap | None]:
         bms_map = self.bms_maps.get((mapset, map_name))
-        if bms_map is None and self.bms_maps:
+        if bms_map is None and allow_map_name_fallback and self.bms_maps:
             found = next(
                 ((ms, m) for (ms, mn), m in self.bms_maps.items() if mn == map_name),
                 None,
@@ -583,7 +585,9 @@ class CicsSession:
     def _send_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
         map_name = args.get("MAP", "").upper()
         mapset = args.get("MAPSET", map_name).upper()
-        mapset, bms_map = self._resolve_map(map_name, mapset)
+        mapset, bms_map = self._resolve_map(
+            map_name, mapset, allow_map_name_fallback="MAPSET" not in args
+        )
         if bms_map is None:
             # CICS cannot load the mapset (APCT) or find the map in it.
             return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
@@ -657,7 +661,9 @@ class CicsSession:
     def _receive_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
         map_name = args.get("MAP", "").upper()
         mapset = args.get("MAPSET", map_name).upper()
-        mapset, bms_map = self._resolve_map(map_name, mapset)
+        mapset, bms_map = self._resolve_map(
+            map_name, mapset, allow_map_name_fallback="MAPSET" not in args
+        )
         if bms_map is None:
             return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
         if self.eibaid in ("DFHCLEAR", "DFHPA1", "DFHPA2", "DFHPA3"):

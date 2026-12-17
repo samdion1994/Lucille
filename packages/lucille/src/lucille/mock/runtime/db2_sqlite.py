@@ -196,12 +196,9 @@ _FORBIDDEN_CONSTRUCTS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
 )
 
-_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
-_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _STRING_LIT_RE = re.compile(r"'(?:[^']|'')*'")
 _MASK_RE = re.compile(r"__LU_STR_(\d+)__")
 _QUOTED_IDENT_RE = re.compile(r'"(?:[^"]|"")*"')
-_QUOTED_SQL_RE = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
 _QIDENT_MASK_RE = re.compile(r"__LU_QIDENT_(\d+)__")
 _HOST_VAR_RE = re.compile(
     r":(?P<var>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?(?:\(\d+\))?)"
@@ -465,17 +462,48 @@ def _host_shape(shapes: Mapping[str, Shape], var: str) -> Shape | None:
 def _strip_sql_comments(sql_text: str) -> str:
     """Remove SQL comments and collapse whitespace, both outside string
     literals and double-quoted identifiers only: `'A  B'` keeps its two
-    spaces and `"A--B"` its dashes."""
+    spaces and `"A--B"` its dashes. Comments are found first, so quotes
+    inside them cannot pair with a quote in another comment."""
     spans: list[str] = []
-
-    def _mask(match: re.Match[str]) -> str:
-        spans.append(match.group(0))
-        return f"__LU_STR_{len(spans) - 1}__"
-
-    masked = _QUOTED_SQL_RE.sub(_mask, sql_text)
-    cleaned = _BLOCK_COMMENT_RE.sub(" ", masked)
-    cleaned = _LINE_COMMENT_RE.sub(" ", cleaned)
-    cleaned = " ".join(cleaned.split()).strip().rstrip(";").strip()
+    parts: list[str] = []
+    text = sql_text
+    idx = 0
+    while idx < len(text):
+        ch = text[idx]
+        if text.startswith("--", idx):
+            newline = text.find("\n", idx + 2)
+            idx = len(text) if newline < 0 else newline + 1
+            parts.append(" ")
+        elif text.startswith("/*", idx):
+            close = text.find("*/", idx + 2)
+            if close < 0:
+                parts.append(ch)
+                idx += 1
+            else:
+                idx = close + 2
+                parts.append(" ")
+        elif ch in ("'", '"'):
+            quote = ch
+            pos = idx + 1
+            while pos < len(text):
+                if text[pos] == quote:
+                    if pos + 1 < len(text) and text[pos + 1] == quote:
+                        pos += 2
+                        continue
+                    pos += 1
+                    break
+                pos += 1
+            else:
+                parts.append(ch)
+                idx += 1
+                continue
+            spans.append(text[idx:pos])
+            parts.append(f"__LU_STR_{len(spans) - 1}__")
+            idx = pos
+        else:
+            parts.append(ch)
+            idx += 1
+    cleaned = " ".join("".join(parts).split()).strip().rstrip(";").strip()
     return _unmask_string_literals(cleaned, spans)
 
 
@@ -1976,8 +2004,6 @@ def _digits_udf(val: Any) -> str | None:
 
 
 def _digits_scaled_udf(val: Any, precision: Any, scale: Any) -> str | None:
-    if val is None:
-        return None
     return digits(val, int(precision), int(scale))
 
 
