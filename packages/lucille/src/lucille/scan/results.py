@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -40,7 +41,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from lucille.cobol.api import RESULTS_TABLE, SCAN_FILL_ENV
-from lucille.core import interrupt
+from lucille.core import interrupt, tracing
 from lucille.core.db import (
     DB_ERRORS,
     DatabaseError,
@@ -54,9 +55,10 @@ from lucille.core.db import (
     sync_identity,
     table_columns,
 )
+from lucille.core.isolated import ITEM_TIMEOUT_ENV
 from lucille.core.selfexec import module_command
 from lucille.scan import db as scan_db
-from lucille.scan import relations
+from lucille.scan import relations, timing
 from lucille.scan.timing import timed
 
 log = logging.getLogger(__name__)
@@ -825,12 +827,51 @@ def _read_stderr(handle: IO[bytes]) -> str:
         handle.close()
 
 
+#: How much of the end of a running command's stderr the heartbeat reads
+#: for its last log line.
+_TAIL_BYTES = 4096
+
+
+def _last_logged(handle: IO[bytes]) -> str:
+    """The last log line (``lucille.core.tracing``) a running command has
+    written to *handle*, its stderr, without moving the offset it writes at;
+    ``""`` when there is none yet."""
+    try:
+        size = os.fstat(handle.fileno()).st_size
+        start = max(0, size - _TAIL_BYTES)
+        if hasattr(os, "pread"):
+            tail = os.pread(handle.fileno(), size - start, start)
+        else:  # Windows: a second handle on the named file, which has its own offset
+            with open(handle.name, "rb") as again:  # noqa: PTH123
+                again.seek(start)
+                tail = again.read(size - start)
+    except (OSError, AttributeError, TypeError, ValueError):
+        return ""
+    logged, _ = tracing.split(tail.decode("utf-8", errors="replace"))
+    return logged[-1] if logged else ""
+
+
+def _child_log_env(env: dict[str, str]) -> None:
+    """Under ``lu scan -v``, ask each command to log where it is on its
+    stderr (:mod:`lucille.core.tracing`), at the scan's level, at most down
+    to TRACE; the heartbeat shows its last line, ``-vv`` copies them all."""
+    if not log.isEnabledFor(logging.INFO):
+        return
+    level = max(tracing.TRACE, log.getEffectiveLevel())
+    env[tracing.ENV] = logging.getLevelName(level)
+
+
 def _words(command: list[str]) -> list[str]:
     """The ``cobol analyze <subcommand>`` words of a fill command, after
     however many words start Lucille (``python -P -m lucille``, or the
     standalone binary's own three)."""
     start = len(module_command("lucille"))
     return command[start : start + 3]
+
+
+def _running(command: list[str], process: subprocess.Popen[bytes]) -> str:
+    """How the heartbeat names a running command."""
+    return f"results: {_label(command)} (pid {getattr(process, 'pid', '?')})"
 
 
 def _label(command: list[str]) -> str:
@@ -845,7 +886,32 @@ def _is_expected_fill_exit(command: list[str], rc: int, stderr_text: str) -> boo
     sub = words[2] if len(words) > 2 else ""
     if sub == "reach" and rc == 2 and FILL_FIELD in stderr_text:
         return True
+    if sub == "copybook-impact" and rc == 2:
+        return _only_files_failed(stderr_text)
     return sub == "change-scope" and rc == 1 and not stderr_text.strip()
+
+
+#: How ``copybook-impact`` ends when some programs failed to parse
+#: (``lucille.cobol.cli.commands.codebase._exit_on_graph_errors``).
+_FILES_FAILED = re.compile(
+    r"warning: \d+ file\(s\) failed \(see the JSON output's errors\); "
+    r"the graph is incomplete"
+)
+
+
+def _only_files_failed(stderr_text: str) -> bool:
+    """Whether ``copybook-impact`` exited 2 only because some programs did
+    not parse: each failed program keeps no call-graph part, as ``reach``
+    (which exits 0 for the same programs) keeps no report for it, and the
+    rest are stored. Counting it as a failed fill marked every such scan
+    incomplete, so each later ``lu`` command scanned the checkout again,
+    and a first scan for a reader deleted the database it had just
+    written. Any other error line (a missing file, a traceback) is still a
+    failure."""
+    lines = [line for line in stderr_text.splitlines() if line.strip()]
+    if not lines or not _FILES_FAILED.fullmatch(lines[-1].strip()):
+        return False
+    return not any(line.startswith(("error:", "Traceback")) for line in lines[:-1])
 
 
 class _Fill:
@@ -897,6 +963,7 @@ class _Fill:
         self.running.append((command, process, err_file))
         self.started[id(process)] = time.monotonic()
         log.debug("results: started %s", " ".join(command[4:7]))
+        timing.begin(_running(command, process), lambda: _last_logged(err_file))
         return process
 
     def wait(
@@ -910,10 +977,17 @@ class _Fill:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+            timing.end(_running(command, process))
+            last = _last_logged(err_file)
             err_file.close()
             self.error = f"{_label(command)}: still running after {FILL_TIMEOUT:.0f} s"
+            if last:
+                self.error += f" (its last log line: {last})"
             return
-        stderr_text = _read_stderr(err_file)
+        timing.end(_running(command, process))
+        logged, stderr_text = tracing.split(_read_stderr(err_file))
+        for line in logged:
+            log.debug("  results: %s | %s", _label(command), line)
         # the commands run side by side and are waited for in turn: a time
         # is when it was seen done, at most that long
         log.info(
@@ -1013,13 +1087,21 @@ def _kill_group(process: subprocess.Popen[bytes]) -> None:
 _STOP_GRACE = 5.0
 
 
-def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any]:
+def fill(
+    root: Path,
+    db: Path | str,
+    run_id: str | None = None,
+    file_timeout: float | None = None,
+) -> dict[str, Any]:
     """Store every COBOL program's results in the database at *db* (scanned
     from *root*): run the commands of :func:`_commands` with the database as
     their cache, then write the plain tables (with *run_id*, only while the
-    database is still that scan's: :func:`write_tables`). Returns the rows
-    per table and ``error``, why a command could not run (None when all
-    did)."""
+    database is still that scan's: :func:`write_tables`). With
+    *file_timeout*, each command's parser workers give up on one program
+    after that many seconds, as the scan's own workers do (the program then
+    fails alone; without it one program the analyses cannot finish held the
+    whole step for :data:`FILL_TIMEOUT`). Returns the rows per table and
+    ``error``, why a command could not run (None when all did)."""
     if not _has_cobol_programs(db):
         # Nothing to store: the commands would only report "no COBOL program".
         return {"data_items": 0, "field_flows": 0, "error": None}
@@ -1033,6 +1115,9 @@ def fill(root: Path, db: Path | str, run_id: str | None = None) -> dict[str, Any
     # The commands may keep the database open while they run: this scan
     # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
     env = {**os.environ, SCAN_FILL_ENV: "1"}
+    _child_log_env(env)
+    if file_timeout is not None:
+        env[ITEM_TIMEOUT_ENV] = f"{file_timeout:g}"
     if nearest:
         env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
     password = split_db_password(str(db))[1] if is_postgres_url(db) else None

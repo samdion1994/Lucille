@@ -16,7 +16,7 @@ import textwrap
 from collections.abc import Sequence
 
 from lucille import __version__
-from lucille.core import closed_stdout, interrupt, selfexec
+from lucille.core import closed_stdout, interrupt, selfexec, tracing
 
 #: Each language command and its one-line description, in help order.
 GROUPS: dict[str, str] = {
@@ -340,4 +340,6 @@ def run() -> None:
     Ctrl+C, 128 + the signal after SIGTERM or SIGHUP: ``lucille.core.interrupt``)."""
     # the standalone binary started as a child of itself (core.selfexec)
     selfexec.run_module_if_asked()
+    # a child command of ``lu scan -v`` logs where it is on stderr (#203)
+    tracing.from_env()
     sys.exit(interrupt.guard(lambda: closed_stdout.guard(main)))

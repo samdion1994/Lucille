@@ -45,8 +45,10 @@ from typing import Any, TypeVar
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "ITEM_TIMEOUT_ENV",
     "MAX_TIMEOUT_SECONDS",
     "WORKER_EXITED",
+    "inherited_timeout",
     "iter_isolated",
     "map_isolated",
     "oversize_reason",
@@ -73,6 +75,13 @@ _MAX_RESTART_FAILURES = 3
 
 #: How a ``failure`` reason starts when the item's worker process died.
 WORKER_EXITED = "the worker process exited unexpectedly"
+
+#: The environment variable that gives every :func:`iter_isolated` call of a
+#: process (and of its children) that sets no ``timeout_seconds`` a deadline
+#: per item: ``lu scan`` sets it for the commands that store its results, so
+#: one program they cannot finish fails alone at the scan's own per-file
+#: deadline, not after the whole results step's hour.
+ITEM_TIMEOUT_ENV = "LUCILLE_ITEM_TIMEOUT"
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +139,23 @@ def oversize_reason(path: str, max_file_bytes: int | None) -> str | None:
         f"skipped: file is {size} bytes, over the max_file_bytes limit "
         f"of {max_file_bytes}"
     )
+
+
+def inherited_timeout() -> float | None:
+    """The per-item deadline :data:`ITEM_TIMEOUT_ENV` gives, or ``None``
+    (unset, or not a usable number of seconds: then ignored, with a debug
+    line)."""
+    raw = os.environ.get(ITEM_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = math.nan
+    if timeout_problem(seconds) is not None:
+        logger.debug("%s=%r ignored: not a usable timeout", ITEM_TIMEOUT_ENV, raw)
+        return None
+    return seconds
 
 
 def timeout_reason(timeout_seconds: float) -> str:
@@ -274,8 +300,10 @@ class _Run:
         warmup: Callable[..., Any] | None,
         warmup_args: tuple[Any, ...],
         ctx: Any,
+        on_start: Callable[[int], None] | None = None,
     ) -> None:
         self.tasks = tasks
+        self.on_start = on_start
         self.failure = failure
         self.timeout_seconds = timeout_seconds
         self._spawn: Callable[[], _Worker] = lambda: _Worker(
@@ -334,6 +362,8 @@ class _Run:
             worker.task = index
             if self.timeout_seconds is not None:
                 worker.deadline = time.monotonic() + self.timeout_seconds
+            if self.on_start is not None:
+                self.on_start(index)
 
     def wait(self) -> set[Any]:
         """The pipes and sentinels that are ready, waiting at most until the
@@ -415,6 +445,7 @@ def iter_isolated(
     warmup: Callable[..., Any] | None = None,
     warmup_args: tuple[Any, ...] = (),
     mp_context: Any = None,
+    on_start: Callable[[int], None] | None = None,
 ) -> Generator[tuple[int, R], None, None]:
     """``(i, func(*tasks[i]))`` for every task, as each one finishes, each
     in a worker process of its own.
@@ -428,11 +459,15 @@ def iter_isolated(
             exception that escaped *func*, or a worker that died (starts
             with :data:`WORKER_EXITED`). Runs in the calling process.
         timeout_seconds: Wall-clock budget per task, from hand-off; None
-            for no deadline (a worker death still costs one task only).
+            for the one :data:`ITEM_TIMEOUT_ENV` gives, else no deadline (a
+            worker death still costs one task only).
         warmup: Optional module-level function each worker runs once before
             taking work, so lazy imports are not charged to the first item.
         warmup_args: Its arguments.
         mp_context: A ``multiprocessing`` context (default: the platform's).
+        on_start: Called in the calling process with ``i`` when task ``i``
+            is handed to a worker (``lu scan``'s heartbeat names the files
+            the workers hold).
 
     A consumer that stops early (closes the generator) stops every worker:
     the tasks not handed out never run, and those running are terminated.
@@ -445,7 +480,9 @@ def iter_isolated(
     """
     if not tasks:
         return
-    if timeout_seconds is not None:
+    if timeout_seconds is None:
+        timeout_seconds = inherited_timeout()
+    else:
         validate_limits(timeout_seconds, None)
     run = _Run(
         func,
@@ -455,6 +492,7 @@ def iter_isolated(
         warmup,
         warmup_args,
         mp_context or multiprocessing.get_context(),
+        on_start,
     )
     graceful = False
     try:

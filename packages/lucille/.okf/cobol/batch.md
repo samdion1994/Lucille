@@ -57,6 +57,12 @@ Signatures (all keyword arguments after `paths` have defaults):
   timeout_seconds=None, max_file_bytes=None)` (the two limits: see
   [Per-file resource limits](#per-file-resource-limits)).
   `workers=None` uses `os.cpu_count()`; `workers <= 0` raises `ValueError`.
+  Its pool workers (and `parse_files_with_copybooks`' and
+  `portfolio.scan_files` / `store_reports`') keep copybook lookups for their
+  life (`_fs_memo.keep_for_worker`, see preprocessing.md).
+  `timeout_seconds=None` takes `$LUCILLE_ITEM_TIMEOUT` when set
+  (`lucille.core.isolated.inherited_timeout`; `lu scan` sets it for the
+  commands that store its results), as does `parse_files_with_copybooks`.
   With one worker (and no timeout) it takes a **sequential fast path** in
   the caller's process (no pickling, clean tracebacks) reusing one
   module-level `CobolParser` (`_get_reusable_parser`, re-created when
