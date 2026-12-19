@@ -165,11 +165,12 @@ class ScanGraph:
         return [row for _, row in sorted([*free, *mine], key=lambda pair: pair[0])]
 
 
-def _json(text: str | None) -> Any:
+def _json(text: str | None) -> dict[str, Any]:
     try:
-        return json.loads(text) if text else {}
+        loaded = json.loads(text) if text else {}
     except ValueError:
         return {}
+    return loaded if isinstance(loaded, dict) else {}
 
 
 def load_graph(con: DbConnection) -> ScanGraph:

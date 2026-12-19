@@ -123,17 +123,14 @@ def get_available_copybooks(search_config: CopybookSearchPath) -> list[str]:
     return list(_fs_memo.memo(key, lambda: _available_copybooks(search_config)))
 
 
-def _available_copybooks(search_config: CopybookSearchPath) -> tuple[str, ...]:
-    available = set()
-
-    for search_dir in search_config.directories:
-        if not os.path.isdir(search_dir):
-            continue
-
-        for ext in search_config.extensions:
+def _available_in_dir(
+    search_dir: str, extensions: Sequence[str], available: set[str]
+) -> None:
+    """Collect available copybook names from one directory, ignoring OSError."""
+    try:
+        for ext in extensions:
             if ext:
-                pattern = f"*{ext}"
-                for path in Path(search_dir).glob(pattern):
+                for path in Path(search_dir).glob(f"*{ext}"):
                     if path.is_file():
                         available.add(path.stem.upper())
             else:
@@ -148,6 +145,17 @@ def _available_copybooks(search_config: CopybookSearchPath) -> tuple[str, ...]:
                 for path in Path(search_dir).iterdir():
                     if path.is_file() and not path.suffix:
                         available.add(path.name.upper())
+    except OSError:
+        return
+
+
+def _available_copybooks(search_config: CopybookSearchPath) -> tuple[str, ...]:
+    available: set[str] = set()
+
+    for search_dir in search_config.directories:
+        if not os.path.isdir(search_dir):
+            continue
+        _available_in_dir(search_dir, search_config.extensions, available)
 
     return tuple(sorted(available))
 
@@ -330,6 +338,24 @@ def _spelled_as_on_disk(path: str, base: str) -> bool:
     return True
 
 
+def _entry_is_file(entry: os.DirEntry[str]) -> bool:
+    """True when *entry* is a regular file (or symlink to one), False on OSError
+    such as a symlink loop (``ELOOP``) or permission error."""
+    try:
+        return entry.is_file()
+    except OSError:
+        return False
+
+
+def _entry_is_dir(entry: os.DirEntry[str]) -> bool:
+    """True when *entry* is a directory (or symlink to one), False on OSError
+    such as a symlink loop (``ELOOP``) or permission error."""
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
+
+
 def _library_directories(
     search_dir: str, library: str, case_sensitive: bool
 ) -> list[str]:
@@ -356,7 +382,7 @@ def _library_directories(
             matches = sorted(
                 entry.name
                 for entry in entries
-                if entry.is_dir() and entry.name.casefold() == library.casefold()
+                if entry.name.casefold() == library.casefold() and _entry_is_dir(entry)
             )
     except OSError:
         return [exact]
@@ -812,7 +838,7 @@ class PathResolver:
                 continue
             with entries:
                 for entry in entries:
-                    if not entry.is_file():
+                    if not _entry_is_file(entry):
                         continue
                     abs_path = os.path.abspath(entry.path)
                     # Every directory's file, in configured-directory order:

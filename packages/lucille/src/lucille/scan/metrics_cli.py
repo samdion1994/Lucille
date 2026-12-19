@@ -208,6 +208,28 @@ def _unreachable_payload(con: DbConnection) -> dict[str, Any]:
     }
 
 
+def _json_list(raw: object) -> list[Any]:
+    """Decode a JSON array column, falling back to ``[]`` if corrupt or non-list."""
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        loaded = json.loads(raw)
+    except ValueError:
+        return []
+    return loaded if isinstance(loaded, list) else []
+
+
+def _json_dict(raw: object) -> dict[str, Any]:
+    """Decode a JSON object column, falling back to ``{}`` if corrupt or non-dict."""
+    if not isinstance(raw, str) or not raw:
+        return {}
+    try:
+        loaded = json.loads(raw)
+    except ValueError:
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
 def _ranked_programs(
     con: DbConnection, by: str, top: int, minimum: int | None
 ) -> list[dict[str, Any]]:
@@ -226,7 +248,7 @@ def _ranked_programs(
         *params,
     )
     for row in ranked:
-        row["reasons"] = json.loads(row["reasons"])
+        row["reasons"] = _json_list(row["reasons"])
     return ranked
 
 
@@ -450,13 +472,13 @@ def _file_item(con: DbConnection, row: dict[str, Any]) -> dict[str, Any]:
             item[table] = {k: v for k, v in found[0].items() if k != "file_id"}
     for key in ("dead_json", "unused_json"):
         if key in item.get("program_code", {}):
-            names = json.loads(item["program_code"].pop(key))
+            names = _json_list(item["program_code"].pop(key))
             item["program_code"][key[:-5]] = names
     risk = _rows(
         con, "SELECT score, level, reasons_json FROM risk WHERE file_id = ?", file_id
     )
     if risk:
-        item["risk"] = {**risk[0], "reasons": json.loads(risk[0].pop("reasons_json"))}
+        item["risk"] = {**risk[0], "reasons": _json_list(risk[0].pop("reasons_json"))}
     summary = _rows(
         con,
         "SELECT text, tokens, rules_tokens FROM summaries WHERE file_id = ?",
@@ -538,7 +560,7 @@ def _data_uses(con: DbConnection, name: str, kind: str) -> list[dict[str, Any]]:
         name,
         kind,
     ):
-        detail = json.loads(row["detail_json"] or "{}")
+        detail = _json_dict(row["detail_json"])
         if "definition" in detail:
             continue  # a CSD or DDL definition, not a use
         mode = _use_mode(row["type"], detail)
@@ -575,6 +597,11 @@ def _data_items(con: DbConnection, name: str) -> list[dict[str, Any]]:
     return items
 
 
+def _nested_programs(raw: object) -> list[Any]:
+    nested = _json_dict(raw).get("nested_program")
+    return nested if isinstance(nested, list) else []
+
+
 def _nested_owner(con: DbConnection, upper: str) -> list[dict[str, Any]]:
     """The file a program nested in another is compiled in: its name is no
     file name, so a lookup by name found nothing."""
@@ -587,8 +614,7 @@ def _nested_owner(con: DbConnection, upper: str) -> list[dict[str, Any]]:
             " WHERE language = 'cobol' AND defines_json LIKE ? ORDER BY path",
             f"%{upper}%",
         )
-        if upper
-        in (json.loads(row.pop("defines_json") or "{}").get("nested_program") or [])
+        if upper in _nested_programs(row.pop("defines_json"))
     ]
 
 
@@ -604,7 +630,7 @@ def _other_name_owner(con: DbConnection, upper: str) -> list[dict[str, Any]]:
             " WHERE names_json LIKE ? ORDER BY path",
             f"%{upper}%",
         )
-        if upper in (json.loads(row.pop("names_json") or "[]") or [])
+        if upper in _json_list(row.pop("names_json"))
     ]
 
 

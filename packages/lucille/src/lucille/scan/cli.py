@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import logging
 import os
 import sqlite3
@@ -286,6 +287,26 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
+def _safe_resolve(path: Path) -> Path:
+    """Resolve *path*, falling back to its absolute spelling on a symlink loop
+    or OS error (Python 3.11/3.12 raise ``RuntimeError``)."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return Path(os.path.abspath(path))
+
+
+def _is_symlink_loop(path: Path) -> bool:
+    """Whether *path* is a symbolic link loop (consistent across Python 3.11–3.14)."""
+    if not path.is_symlink():
+        return False
+    try:
+        path.stat()
+    except OSError as exc:
+        return exc.errno == errno.ELOOP
+    return False
+
+
 def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
     """Why *log_file* must not be written (opening it empties it before the
     scan starts); None when it may be. It must not be the database or one
@@ -294,6 +315,8 @@ def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
     scan reads, and an existing file must be one no symbolic link under
     *repo* leads to (the new log takes its name, :func:`_open_log`, so such
     a link would read the log as a source)."""
+    if _is_symlink_loop(log_file):
+        return "it is a symbolic link loop"
     if any(_same_file(log_file, other) for other in _db_files(db)):
         return "it is the scan database"
     name_problem = _log_name_problem(log_file, db) or _read_by_scan(log_file, repo)
@@ -306,7 +329,7 @@ def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
         return None
     try:
         target = log_file.resolve(strict=True)
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         return f"cannot be checked ({exc})"
     if not target.is_file():
         return "it is not a file"
@@ -318,18 +341,19 @@ def _log_file_problem(log_file: Path, db: str, repo: Path) -> str | None:
 def _log_name_problem(log_file: Path, db: str) -> str | None:
     """Why the name of *log_file* (as typed and where it leads) is refused:
     one of the scan's own ``<db>.`` names, or not a ``.log`` name."""
+    resolved_log = _safe_resolve(log_file)
     if not is_postgres_url(db):
         # the database as named and as the scan opens it (through a link)
-        for base in {Path(db), Path(db).resolve()}:
+        for base in {Path(db), _safe_resolve(Path(db))}:
             # a scan's temporary files (``<db>.<random>.tmp`` and its
             # journals), which the next scan removes as left by a killed one
             # (``lock.py``): any ``<db>.`` name, as typed or where it leads
-            for name in {log_file.name, log_file.resolve().name}:
+            for name in {log_file.name, resolved_log.name}:
                 if name.startswith(base.name + "."):
                     return "its name is kept for the scan's own files"
     # a log under any other name could be read back as a source member or
     # as ``lucille.toml`` / ``pyproject.toml`` by the next scan
-    for name in {log_file.name, log_file.resolve().name}:
+    for name in {log_file.name, resolved_log.name}:
         if not name.lower().endswith(".log"):
             return "its name must end in .log"
     return None
@@ -345,7 +369,7 @@ def _read_by_scan(log_file: Path, repo: Path) -> str | None:
         (ext if ext.startswith(".") else f".{ext}").lower()
         for ext in configured_extensions(repo)
     }
-    if ".log" in dotted and log_file.resolve().is_relative_to(repo.resolve()):
+    if ".log" in dotted and _safe_resolve(log_file).is_relative_to(_safe_resolve(repo)):
         return "[cobol.project] extensions makes a .log file in the repository a source"
     return None
 
@@ -354,8 +378,9 @@ def _config_names(repo: Path) -> list[Path]:
     """Every ``lucille.toml`` and ``pyproject.toml`` name the scan of *repo*
     may read its config from (at or above it), whether or not it exists or
     its link leads anywhere yet: a new log must not bring one to life."""
+    resolved = _safe_resolve(repo)
     names = []
-    for folder in (repo.resolve(), *repo.resolve().parents):
+    for folder in (resolved, *resolved.parents):
         names += [folder / "lucille.toml", folder / "pyproject.toml"]
     return names
 
@@ -378,7 +403,7 @@ def _db_files(db: str) -> list[Path]:
         return []
     return [
         base.with_name(base.name + side)
-        for base in {Path(db), Path(db).resolve()}
+        for base in {Path(db), _safe_resolve(Path(db))}
         for side in ("", "-journal", "-wal", "-shm", ".lock")
     ]
 

@@ -24,7 +24,9 @@ unparsed and `load_config` raises (out of #375's scope). Each language reads
 its own table:
 `ProjectFile.table("jcl", "lint")` is `[jcl.lint]` (or
 `[tool.lucille.jcl.lint]`), and `None` when the table is absent. A value of the
-wrong shape raises `ConfigError` naming the file.
+wrong shape raises `ConfigError` naming the file. `_walk` guards
+`Path.resolve()` against `(OSError, RuntimeError)` (Python 3.11/3.12 raise
+`RuntimeError` for a symlink loop) by falling back to `os.path.abspath`.
 
 - `resolve(cli, config, default)`: a flag the user gave wins, then the config
   value, then the default. Only `None` means "not given", so `0`, `""` and

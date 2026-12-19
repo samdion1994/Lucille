@@ -35,6 +35,7 @@ This module sits below every language and imports none of them. It was
 
 from __future__ import annotations
 
+import os
 import re
 import tomllib
 from collections.abc import Callable, Mapping
@@ -210,7 +211,13 @@ def _has_lucille_table(pyproject: Path) -> bool:
 
 
 def _walk(start_dir: Path | None) -> list[Path]:
-    directory = (start_dir or Path.cwd()).resolve()
+    base = start_dir or Path.cwd()
+    try:
+        directory = base.resolve()
+    except (OSError, RuntimeError):
+        # Python 3.11 / 3.12 raise RuntimeError for a symlink loop (3.13
+        # returns the path): walk from the absolute spelling instead.
+        directory = Path(os.path.abspath(base))
     dirs = []
     for _ in range(_MAX_WALK_LEVELS):
         dirs.append(directory)

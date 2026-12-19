@@ -67,3 +67,5 @@ silent one beyond `silent-except-baseline.txt` (tests in
 `tests/tools/test_silent_except_ratchet.py`).
 
 2026-12-14: `tests/core/test_db.py` expects `[scan] db` relative to lucille.toml's folder and INTEGER translated to BIGINT for PostgreSQL.
+
+2026-12-19: `tests/core/test_failure_modes.py` covers failure-mode and fault-injection tests for `lucille.core` (`config`, `discovery`, `source_io`, `output`, `atomic_write`, `preprocessors`) and public parser entry points (`cobol`, `jcl`, `pl1`, `asm`, `defs`), including symlink-loop guards in `config._walk`.
