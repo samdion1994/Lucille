@@ -73,6 +73,10 @@ def _json_int_bounds(spec: FieldSpec) -> tuple[int, int]:
     return (-limit if spec.is_signed else 0, limit)
 
 
+def _int_precision(lo: int, hi: int) -> int:
+    return max(1, len(str(abs(lo))), len(str(abs(hi))))
+
+
 def _json_schema_property(pf: PlacedField) -> dict[str, Any]:
     spec = pf.spec
     prop: dict[str, Any] = {}
@@ -152,7 +156,17 @@ def _avro_type(spec: FieldSpec) -> Any:
                 "precision": precision,
                 "scale": spec.decimal_digits,
             }
-        return "int" if spec.integer_digits <= 9 else "long"
+        lo, hi = _json_int_bounds(spec)
+        if -(1 << 31) <= lo and hi <= (1 << 31) - 1:
+            return "int"
+        if -(1 << 63) <= lo and hi <= (1 << 63) - 1:
+            return "long"
+        return {
+            "type": "bytes",
+            "logicalType": "decimal",
+            "precision": _int_precision(lo, hi),
+            "scale": 0,
+        }
     return "string"
 
 
@@ -192,6 +206,21 @@ def _proto_type(spec: FieldSpec) -> str:
     if usage in FLOAT_USAGES:
         return "float" if usage in SINGLE_FLOAT_USAGES else "double"
     if spec.category is FieldCategory.NUMERIC and spec.decimal_digits == 0:
+        if usage in BINARY_NATIVE_USAGES and spec.storage_size > 0:
+            lo, hi = _json_int_bounds(spec)
+            if spec.is_signed:
+                if -(1 << 31) <= lo and hi <= (1 << 31) - 1:
+                    return "sint32"
+                if -(1 << 63) <= lo and hi <= (1 << 63) - 1:
+                    return "sint64"
+                return "string"
+            if hi <= (1 << 31) - 1:
+                return "int32"
+            if hi <= (1 << 63) - 1:
+                return "int64"
+            if hi <= (1 << 64) - 1:
+                return "uint64"
+            return "string"
         if spec.integer_digits <= 9:
             return "sint32" if spec.is_signed else "int32"
         if spec.integer_digits <= 18:
@@ -236,13 +265,14 @@ def _sql_type(spec: FieldSpec) -> str:
         if spec.decimal_digits > 0:
             precision = max(1, spec.integer_digits + spec.decimal_digits)
             return f"DECIMAL({precision}, {spec.decimal_digits})"
-        if spec.integer_digits <= 4:
+        lo, hi = _json_int_bounds(spec)
+        if -(1 << 15) <= lo and hi <= (1 << 15) - 1:
             return "SMALLINT"
-        if spec.integer_digits <= 9:
+        if -(1 << 31) <= lo and hi <= (1 << 31) - 1:
             return "INTEGER"
-        if spec.integer_digits <= 18:
+        if -(1 << 63) <= lo and hi <= (1 << 63) - 1:
             return "BIGINT"
-        return f"DECIMAL({spec.integer_digits}, 0)"
+        return f"DECIMAL({_int_precision(lo, hi)}, 0)"
     width = max(1, spec.size)
     return f"CHAR({width})" if width <= 8 else f"VARCHAR({width})"
 

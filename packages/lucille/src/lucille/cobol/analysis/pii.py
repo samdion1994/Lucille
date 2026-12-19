@@ -643,7 +643,7 @@ def _collect_pii_items(ast: CobolProgram) -> _PiiIndex:
         ]
         if not children:
             pic = _item_picture(item)
-            hit = classify_field(name, picture=pic)
+            hit = classify_in_group(name, ancestors, picture=pic)
             if hit is not None:
                 cat, conf, reason = hit
                 entry = PiiClassification(

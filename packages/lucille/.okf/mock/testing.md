@@ -1012,3 +1012,5 @@ stays on Docker when the tree has no C compiler on PATH, and
 (Windows always counts: its tree carries gcc). The module's autouse fixture
 sets `toolchain._c_compiler_on_path` to True, so other `auto` tests do not
 depend on the machine's gcc.
+
+2026-12-17 (bug hunt 1217): `tests/mock/unit/test_bug_hunt_1217.py` covers VSAM `READ PREVIOUS` before the first record (`AT END` / status `10`), CICS `RECEIVE MAP` unknown map/mapset `INVREQ` (`UNKNOWN MAP`, exact explicit `MAPSET` lookup, wire journal problem), DB2 scalar datetime SQLCODE `-181` / SQLSTATE `22007` on invalid ISO dates, comment-aware `_strip_sql_comments` preserving double-quoted identifiers, `DIGITS` precision/scale for decimal literals (up to 31 digits), `CAST`, `DECIMAL`, and nested calls, and CRLF line-sequential framing/splitting (`utilities` and `real_data`).

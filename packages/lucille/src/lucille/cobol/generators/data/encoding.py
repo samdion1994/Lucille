@@ -42,6 +42,7 @@ Deliberate limits, all of them loud rather than silent (see
 
 from __future__ import annotations
 
+import math
 import struct
 import sys
 from dataclasses import dataclass
@@ -590,10 +591,23 @@ def _encode_float(text: str, spec: FieldSpec, opts: EncodingOptions) -> bytes:
     """COMP-1/COMP-2 as IEEE 754 binary32/binary64.  See the module
     docstring on why this is not z/OS hexadecimal floating point."""
     stripped = (text or "").strip()
-    try:
-        value = float(stripped) if stripped else 0.0
-    except ValueError:
+    if not stripped:
         value = 0.0
+    else:
+        if not stripped.isascii() or "_" in stripped:
+            raise RecordEncodingError(
+                f"{spec.qualified_name}: value {stripped!r} is not a number"
+            )
+        try:
+            value = float(stripped)
+        except ValueError as exc:
+            raise RecordEncodingError(
+                f"{spec.qualified_name}: value {stripped!r} is not a number"
+            ) from exc
+        if not math.isfinite(value):
+            raise RecordEncodingError(
+                f"{spec.qualified_name}: value {stripped!r} is not a finite number"
+            )
     single = _normalized_usage(spec) in SINGLE_FLOAT_USAGES
     prefix = "<" if opts.resolved_endian is Endian.LITTLE else ">"
     try:

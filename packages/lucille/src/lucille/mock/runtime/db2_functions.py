@@ -23,7 +23,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal, InvalidOperation, localcontext
 from typing import Any, NoReturn
 
 from lucille.mock.runtime._ebcdic import EBCDIC_TABLE
@@ -58,10 +58,14 @@ _FOR_UPDATE_RE = re.compile(
     rf"\s*\bFOR\s+UPDATE\b(?:\s+OF\s+{_SQL_QUAL_IDENT}(?:\s*,\s*{_SQL_QUAL_IDENT})*)?",
     re.IGNORECASE,
 )
-_DIGITS_RE = re.compile(
-    r"\bDIGITS\s*\(\s*(?P<arg>:?[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?)\s*\)",
-    re.IGNORECASE,
+_DIGITS_CALL_RE = re.compile(r"\bDIGITS\s*\(", re.IGNORECASE)
+_DIGITS_NAME_RE = re.compile(r"^:?[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?$")
+_DECIMAL_LITERAL_RE = re.compile(
+    r"^(?P<sign>[+-])?(?:(?P<whole>\d+)(?:\.(?P<frac>\d*))?|\.(?P<only>\d+))$"
 )
+_DECIMAL_CALL_RE = re.compile(r"^(?:DECIMAL|DEC)\s*\(", re.IGNORECASE)
+#: Db2's largest DECIMAL precision; DIGITS never pads past it.
+_MAX_DECIMAL_PRECISION = 31
 
 
 def _skip_quoted(text: str, pos: int) -> int:
@@ -726,11 +730,85 @@ def strip_for_update(masked: str) -> str:
     return _FOR_UPDATE_RE.sub("", masked).rstrip()
 
 
+def _digits_shape(text: str) -> tuple[int, int] | None:
+    """(precision, scale) of a DECIMAL literal or DECIMAL/DEC call, or None
+    when *text* does not carry one."""
+    if (literal := _DECIMAL_LITERAL_RE.fullmatch(text)) is not None:
+        whole = literal.group("whole") or ""
+        frac = literal.group("frac")
+        if frac is None:
+            frac = literal.group("only") or ""
+        precision = len(whole + frac)
+        if not 1 <= precision <= _MAX_DECIMAL_PRECISION:
+            return None
+        return precision, len(frac)
+    if _DECIMAL_CALL_RE.match(text) is None:
+        return None
+    open_paren = text.find("(")
+    if _closing(text, open_paren) != len(text) - 1:
+        return None
+    args = _split_top_level_args(text[open_paren + 1 : -1])
+    if not 1 <= len(args) <= 3:
+        return None
+    try:
+        precision = int(args[1].strip()) if len(args) >= 2 else 15
+        scale = int(args[2].strip()) if len(args) >= 3 else 0
+    except ValueError:
+        return None
+    if (
+        precision < 1
+        or not 0 <= scale <= precision
+        or precision > _MAX_DECIMAL_PRECISION
+    ):
+        return None
+    return precision, scale
+
+
+def _digits_call(arg: str, literals: list[str]) -> str | None:
+    """Rewrite one ``DIGITS(arg)`` to the call that carries its precision,
+    or None when *arg* has no shape the translation can tell."""
+    text = _unwrap_outer_parens(arg)
+    if _DIGITS_NAME_RE.fullmatch(text) is not None:
+        return f"__LU_DIGITS({text}, {_literal(text.upper(), literals)})"
+    shape = _digits_shape(text)
+    if shape is None:
+        return None
+    precision, scale = shape
+    value_expr = (
+        _literal(text, literals)
+        if _DECIMAL_LITERAL_RE.fullmatch(text) is not None
+        else arg
+    )
+    return f"__LU_DIGITS_SCALED({value_expr}, {precision}, {scale})"
+
+
+def _rewrite_digits(masked: str, literals: list[str]) -> str:
+    out: list[str] = []
+    start, pos = 0, 0
+    while (match := _DIGITS_CALL_RE.search(masked, pos)) is not None:
+        open_paren = match.end() - 1
+        close = _closing(masked, open_paren)
+        if close < 0:
+            break
+        arg = _rewrite_digits(masked[open_paren + 1 : close], literals)
+        call = _digits_call(arg.strip(), literals)
+        if call is None:
+            out.append(masked[start : open_paren + 1])
+            out.append(arg)
+            out.append(")")
+        else:
+            out.append(masked[start : match.start()])
+            out.append(call)
+        start = pos = close + 1
+    out.append(masked[start:])
+    return "".join(out)
+
+
 def rewrite_syntax(masked: str, literals: list[str]) -> str:
     """DB2 forms SQLite does not parse: infix CONCAT, CHAR's format word,
     a trailing FOR UPDATE [OF ...], CAST to DECIMAL/DATE/TIME/TIMESTAMP, and
-    DIGITS of a name (which is given the name, so the function finds its
-    precision)."""
+    DIGITS of a name, literal, CAST or DECIMAL call (which is given its
+    precision and scale)."""
     masked = strip_for_update(masked)
     masked = _CONCAT_RE.sub("||", masked)
     # CAST(x AS DECIMAL/DATE/TIME/TIMESTAMP) -> scalar DB2 functions
@@ -743,13 +821,7 @@ def rewrite_syntax(masked: str, literals: list[str]) -> str:
         ),
         masked,
     )
-    return _DIGITS_RE.sub(
-        lambda m: (
-            f"__LU_DIGITS({m.group('arg')}, "
-            f"{_literal(m.group('arg').upper(), literals)})"
-        ),
-        masked,
-    )
+    return _rewrite_digits(masked, literals)
 
 
 # -- values ------------------------------------------------------------------
@@ -761,6 +833,10 @@ _TS_RE = re.compile(
 _TIME_RE = re.compile(r"^(\d{2})[.:](\d{2})[.:](\d{2})$")
 
 
+class _InvalidDatetime(ValueError):
+    """A recognized datetime shape whose calendar date or clock time is invalid."""
+
+
 def _parse(value: Any) -> tuple[str, _dt.datetime] | None:
     """(kind, value) of a DB2 date, timestamp or time: its ISO text, a USA
     (``MM/DD/YYYY``) or EUR (``DD.MM.YYYY``) date, a USA (``01:45 PM``) or
@@ -770,19 +846,30 @@ def _parse(value: Any) -> tuple[str, _dt.datetime] | None:
     text = str(value).strip()
     try:
         other = _other_shape(text)
-    except ValueError:
-        return None
-    if other is not None:
-        return other
-    if m := _DATE_RE.match(text):
-        return "date", _dt.datetime(int(m[1]), int(m[2]), int(m[3]))
-    if m := _TS_RE.match(text):
-        micro = int((m[7] or "0").ljust(6, "0"))
-        year, month, day, hour, minute, second = (int(m[i]) for i in range(1, 7))
-        return "timestamp", _dt.datetime(year, month, day, hour, minute, second, micro)
-    if m := _TIME_RE.match(text):
-        return "time", _dt.datetime(2000, 1, 1, int(m[1]), int(m[2]), int(m[3]))
+        if other is not None:
+            return other
+        if m := _DATE_RE.match(text):
+            return "date", _dt.datetime(int(m[1]), int(m[2]), int(m[3]))
+        if m := _TS_RE.match(text):
+            micro = int((m[7] or "0").ljust(6, "0"))
+            year, month, day, hour, minute, second = (int(m[i]) for i in range(1, 7))
+            return "timestamp", _dt.datetime(
+                year, month, day, hour, minute, second, micro
+            )
+        if m := _TIME_RE.match(text):
+            return "time", _dt.datetime(2000, 1, 1, int(m[1]), int(m[2]), int(m[3]))
+    except (ValueError, OverflowError) as exc:
+        raise _InvalidDatetime(f"{text!r}: {exc}") from exc
     return None
+
+
+def _parse_or_raise_datetime(value: Any) -> tuple[str, _dt.datetime] | None:
+    """_parse for a scalar function: an invalid calendar value raises with
+    the datetime error flag set, so the engine answers SQLCODE -181."""
+    try:
+        return _parse(value)
+    except _InvalidDatetime as exc:
+        _raise_datetime_error(f"invalid datetime value: {exc}")
 
 
 def is_datetime_text(value: Any) -> bool:
@@ -960,7 +1047,7 @@ def add_duration(value: Any, amount: Any, unit: Any) -> str | None:
 
 def _part(attribute: str) -> Callable[[Any], int | None]:
     def get(value: Any) -> int | None:
-        parsed = _parse(value)
+        parsed = _parse_or_raise_datetime(value)
         return None if parsed is None else int(getattr(parsed[1], attribute))
 
     return get
@@ -968,24 +1055,24 @@ def _part(attribute: str) -> Callable[[Any], int | None]:
 
 def days(value: Any) -> int | None:
     """DAYS: 1 for 0001-01-01."""
-    parsed = _parse(value)
+    parsed = _parse_or_raise_datetime(value)
     return None if parsed is None else parsed[1].toordinal()
 
 
 def date(value: Any) -> str | None:
     if isinstance(value, int):
         return _format_date_iso(_dt.date.fromordinal(value))
-    parsed = _parse(value)
+    parsed = _parse_or_raise_datetime(value)
     return None if parsed is None else _format_date_iso(parsed[1])
 
 
 def timestamp(*args: Any) -> str | None:
     """TIMESTAMP(ts), TIMESTAMP(date) or TIMESTAMP(date, time)."""
-    parsed = _parse(args[0]) if args else None
+    parsed = _parse_or_raise_datetime(args[0]) if args else None
     if parsed is None:
         return None
     moment = parsed[1]
-    if len(args) > 1 and (clock := _parse(args[1])) is not None:
+    if len(args) > 1 and (clock := _parse_or_raise_datetime(args[1])) is not None:
         moment = moment.replace(
             hour=clock[1].hour, minute=clock[1].minute, second=clock[1].second
         )
@@ -1017,7 +1104,7 @@ def char(value: Any, form: Any = None) -> str | None:
     if isinstance(form, int):
         return str(value)[:form].ljust(form)
     name = str(form).upper()
-    parsed = _parse(value)
+    parsed = _parse_or_raise_datetime(value)
     if parsed is None:
         return str(value)
     kind, moment = parsed
@@ -1029,9 +1116,9 @@ def char(value: Any, form: Any = None) -> str | None:
 
 
 #: Per-thread UDF error flags: SQLite reports only that a function raised,
-#: and the engine reads these to answer SQLCODE -406 (DECIMAL range) or
-#: -182 (invalid datetime/duration arithmetic). Cleared before every
-#: statement execution on the current thread.
+#: and the engine reads these to answer SQLCODE -406 (DECIMAL range), -181
+#: (invalid datetime value) or -182 (invalid datetime/duration arithmetic).
+#: Cleared before every statement execution on the current thread.
 _STATE = threading.local()
 
 
@@ -1061,6 +1148,24 @@ def take_duration_error() -> bool:
     return was
 
 
+def clear_datetime_error() -> None:
+    """Clear the current thread's invalid datetime error flag."""
+    _STATE.datetime_error = False
+
+
+def take_datetime_error() -> bool:
+    """Whether the statement that just failed had an invalid datetime value
+    (the flag is cleared)."""
+    was = bool(getattr(_STATE, "datetime_error", False))
+    _STATE.datetime_error = False
+    return was
+
+
+def _raise_datetime_error(message: str) -> NoReturn:
+    _STATE.datetime_error = True
+    raise ValueError(message)
+
+
 def _raise_range_error(value: Any, precision: Any, scale: Any) -> NoReturn:
     _STATE.range_error = True
     raise ValueError(f"DECIMAL: {value} does not fit ({precision},{scale})")
@@ -1078,7 +1183,7 @@ def decimal_text(value: Any, precision: Any = 15, scale: Any = 0) -> str | None:
 
 def midnight_seconds(value: Any) -> int | None:
     """MIDNIGHT_SECONDS(time or timestamp): seconds since midnight."""
-    parsed = _parse(value)
+    parsed = _parse_or_raise_datetime(value)
     if parsed is None or parsed[0] == "date":
         return None
     moment = parsed[1]
@@ -1211,26 +1316,52 @@ def decimal(value: Any, precision: Any = 15, scale: Any = 0) -> int | float | No
 def digits(value: Any, precision: int, scale: int) -> str | None:
     """DIGITS: the absolute value's digits, *scale* decimals included, with
     leading zeros up to *precision* (``00042`` for 42 in a DECIMAL(5,0))."""
+    if not 1 <= precision <= _MAX_DECIMAL_PRECISION or not 0 <= scale <= precision:
+        raise ValueError(f"DIGITS: precision/scale out of range ({precision},{scale})")
     if value is None:
         return None
     try:
-        number = abs(Decimal(str(value).strip()))
+        with localcontext() as context:
+            context.prec = max(context.prec, precision)
+            number = abs(Decimal(str(value).strip()))
+            shown = number.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_DOWN)
     except InvalidOperation:
         return re.sub(r"[^0-9]", "", str(value))
-    shown = number.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_DOWN)
     text = format(shown, "f").replace(".", "")
+    if precision == scale and text.startswith("0"):
+        text = text[1:]
     return text.zfill(precision)
+
+
+def digits_text(value: Any) -> str:
+    """DIGITS of a value whose precision and scale are not known: an
+    integer's own digits, a float's decimal value without the trailing float
+    zero (``5.0`` is ``5``, not ``50``), and every digit of text."""
+    if isinstance(value, bool):
+        return str(int(value))
+    if isinstance(value, int):
+        return str(abs(value))
+    if isinstance(value, float):
+        try:
+            number = Decimal(str(abs(value)))
+        except InvalidOperation:
+            number = None
+        if number is not None and number.is_finite():
+            return re.sub(r"[^0-9]", "", format(number.normalize(), "f"))
+    if isinstance(value, bytes):
+        value = value.decode("latin-1", errors="replace")
+    return re.sub(r"[^0-9]", "", str(value))
 
 
 def time(value: Any) -> str | None:
     """TIME(x): the time of a timestamp or time, in Db2's ``HH.MM.SS``."""
-    parsed = _parse(value)
+    parsed = _parse_or_raise_datetime(value)
     return None if parsed is None else _format_time_iso(parsed[1])
 
 
 def dayofweek(value: Any) -> int | None:
     """DAYOFWEEK: 1 for Sunday to 7 for Saturday."""
-    parsed = _parse(value)
+    parsed = _parse_or_raise_datetime(value)
     return None if parsed is None else parsed[1].isoweekday() % 7 + 1
 
 
@@ -1238,7 +1369,7 @@ def last_day(value: Any) -> str | None:
     """LAST_DAY: the last day of the date's month; a timestamp keeps its
     time of day (the mock holds every column as text, so a timestamp is
     told by its shape)."""
-    parsed = _parse(value)
+    parsed = _parse_or_raise_datetime(value)
     if parsed is None:
         return None
     kind, moment = parsed
@@ -1303,7 +1434,7 @@ _FORMAT_ELEMENTS = (
 def varchar_format(value: Any, form: Any = "YYYY-MM-DD-HH24.MI.SS.NNNNNN") -> Any:
     """VARCHAR_FORMAT(timestamp, format) for the common elements (YYYY, YY,
     MM, DD, HH24, HH12, HH, MI, SS, NNNNNN)."""
-    parsed = _parse(value)
+    parsed = _parse_or_raise_datetime(value)
     if parsed is None or form is None:
         return None
     moment = parsed[1]

@@ -1092,10 +1092,13 @@ names the slots it could not remove and exits with findings.
   `Db2SqliteBrokerHandler` connects it to `runtime/broker.py`.
   Details that hold since the fourth review of PR 86 (and 2026-12-14 M2a):
   - Text inside string literals (`_MASK_RE`) and double-quoted identifiers
-    (`_QIDENT_MASK_RE`) is protected during clause stripping, special-register
-    rewriting, syntax rewriting, schema mapping, and host-variable substitution
-    so quoted columns such as `"WITH UR"`, `"FOR READ ONLY"`, `"CURRENT DATE"`,
-    or `"FOR UPDATE"` are never corrupted.
+    (`_QIDENT_MASK_RE`) is protected during comment stripping, clause stripping,
+    special-register rewriting, syntax rewriting, schema mapping, and
+    host-variable substitution so quoted columns such as `"WITH UR"`,
+    `"FOR READ ONLY"`, `"CURRENT DATE"`, `"A--B"` or `"FOR UPDATE"` are never
+    corrupted or split at comment markers. Comment stripping scans comments
+    before quoted tokens, so an apostrophe or quote inside a comment cannot
+    pair with one in another comment and mask the SQL between them.
   - `DECIMAL(p,0)` up to 18 digits is INTEGER and `DECIMAL(p,s)` up to 15
     digits REAL; a wider one raises `UnsupportedDdl`
     (`REAL_SQL_DDL_UNSUPPORTED`) and is never rounded silently. Date, time and
@@ -1385,8 +1388,10 @@ file stays NOTFND (`VsamStore.has_records`). A SEND MAP without ERASE keeps
 what the screen holds only when the same mapset and map are on it
 (`_overlay`), and a field the program names again replaces what was typed
 there, whichever key (`NAME` or `NAMEO`) it uses (`_owner` gives `NAMEO` to
-NAME when the map has a field NAME). A map found without its mapset is on the
-screen under the mapset it was found in, and CLEAR forgets the screen.
+NAME when the map has a field NAME). A map found without an explicit MAPSET is
+on the screen under the mapset it was found in; an explicitly supplied MAPSET
+matches exactly (unknown `OTHER(LISTA)` is INVREQ, not the `LIST` map) and
+omitting MAPSET keeps the map-name fallback, and CLEAR forgets the screen.
 
 
 ### CICS file and screen rules (2026-12-07 bug hunt)
@@ -1406,12 +1411,17 @@ screen under the mapset it was found in, and CLEAR forgets the screen.
   new record reuses the key.
 - `READPREV` right after `READNEXT` (or the other way) first turns the browse
   (`VsamStore.turn`), so the record just read is read again, as CICS does.
+  `READ PREVIOUS` before any record read (OPEN or after the first record) is
+  AT END (`10`), not the first record.
 - `READ INTO` with a `LENGTH` shorter than the record is `LENGERR`: the area
   gets what fits and `LENGTH` the record's length (a `READNEXT` / `READPREV`
   still moves `RIDFLD`); a record returned with `DUPKEY` is cut the same way
   and keeps `DUPKEY`.
 - `RECEIVE MAP` with no field sent (ENTER on an untouched screen) is
-  `MAPFAIL` (`_sends_data`).
+  `MAPFAIL` (`_sends_data`); an unknown map/mapset is `INVREQ` with
+  `UNKNOWN MAP` `MAPSET(MAP)`, and the wire task journals a problem. A MAPSET
+  named by the command must match that mapset exactly; only an omitted MAPSET
+  falls back by map name.
 - `RETURN`, `XCTL` and an `ABEND` no `HANDLE ABEND` takes end the task
   (`CicsTask._end`): a later command is ignored with a journal problem, so a
   second `RETURN` cannot change the COMMAREA (a `RETURN TRANSID` with none
@@ -1550,14 +1560,24 @@ after it (ENDFILE when none); `cics_session._browse_read` does this.
 `DELETE ... GENERIC KEYLENGTH(n)` deletes every record with the key prefix
 and returns NUMREC.
 DECIMAL(x, p, s) with more whole digits than `p - s` answers -406, division by
-zero answers -802, and invalid duration arithmetic answers -182: all three UDF
-error flags live in per-thread `threading.local()` state in `db2_functions.py`
-and `db2_exact.py` and are cleared before every `Db2SqliteEngine` statement
-execution via `_exec()` / `_clear_udf_errors()`.
+zero answers -802, invalid duration arithmetic answers -182, and an invalid ISO
+calendar date/time in a datetime scalar function answers -181 (`SQLSTATE 22007`):
+all four UDF error flags live in per-thread `threading.local()` state in
+`db2_functions.py` and `db2_exact.py` and are cleared before every
+`Db2SqliteEngine` statement execution via `_exec()` / `_clear_udf_errors()`.
 A non-finite value (`1e999`) fits no numeric host variable (-304). DIGITS of
-`:host` takes the host variable's picture, of `TABLE.COL` that column's,
-of a bare column name only when every table declares it alike. A duration
-after a spaced function call (`DATE ('2026-01-01') + 1 DAY`) takes the call.
+`:host` takes the host variable's picture, of `TABLE.COL` that column's, of a
+bare column name only when every table declares it alike; a decimal literal,
+`CAST(... AS DECIMAL(p,s))` or `DECIMAL(x,p,s)` call carries its own precision
+and scale (`DIGITS(5.00)` is `500`, `DIGITS(CAST(5 AS DECIMAL(5,0)))` is
+`00005`), nested `DIGITS` arguments are rewritten recursively, and the
+unknown-shape fallback no longer turns `5.0` into `50`. `DIGITS` precision is
+bounded to Db2's 31 digits in both the translator and the registered
+functions, and `digits()` quantizes in a local decimal context whose precision
+is at least the declared precision (preserving larger existing contexts) so
+31-digit values do not raise `InvalidOperation`. A
+duration after a spaced function call (`DATE ('2026-01-01') + 1 DAY`) takes the
+call.
 DELETE GENERIC deletes matching records via `VsamStore.delete_generic` in one
 indexed query/transaction without leaking scan cursors (the program's browse
 keeps its place) and returns a failed DELETE's status (NOTOPEN). A
@@ -1569,7 +1589,7 @@ Host-variable shapes are looked up qualified first (`db2_sqlite._host_shape`: `A
 
 - USE REAL SQL writes a host structure in an INTO list out as its columns and an indicator array as its elements (`db2_sqlite`); character columns compare and sort in EBCDIC 037 order.
 - IMS: an output MFLD with a system literal (DATE2, TIME...) or a literal reads nothing of the program's message; an input `FILL=NULL` field is compressed out.
-- CICS (`cics_session`, `cics_wire`): IGNORE CONDITION codes reach the wire per command (`IGNORED`); HANDLE AID is emulated (`AIDS`, `UT-CICS-AIDGO`); an unknown map is INVREQ plus a problem; CLEAR/PA keys give MAPFAIL; DATAONLY over another map keeps that map's constants and name; a WRITE/REWRITE past the record length is LENGERR; a second STARTBR, or READNEXT/READPREV with no STARTBR, is INVREQ (`_browse_command`; browses end at each task); INVOKINGPROG is set on XCTL; GET CONTAINER INTO shorter than the data is LENGERR.
+- CICS (`cics_session`, `cics_wire`): IGNORE CONDITION codes reach the wire per command (`IGNORED`); HANDLE AID is emulated (`AIDS`, `UT-CICS-AIDGO`); an unknown map on SEND MAP or RECEIVE MAP is INVREQ plus a problem; CLEAR/PA keys give MAPFAIL; DATAONLY over another map keeps that map's constants and name; a WRITE/REWRITE past the record length is LENGERR; a second STARTBR, or READNEXT/READPREV with no STARTBR, is INVREQ (`_browse_command`; browses end at each task); INVOKINGPROG is set on XCTL; GET CONTAINER INTO shorter than the data is LENGERR.
 
 2026-12-09 (bug hunt 1209; updated 2026-12-14): `docker_toolchain.compile_source` takes `dialect=` like the native compile and adds the same `DialectConfig.cobc_flags()` (keeping `-fno-arithmetic-osvs` unconditionally even when `arith = "COMPAT"`). Before, the container compile ignored `[mock.dialect]`, so EBCDIC collating held only on a native GnuCOBOL.
 
@@ -1666,3 +1686,5 @@ CodeRabbit on PR 192, follow-up (2026-12-15): `mark_integer_arithmetic` leaves a
 2026-12-15 (PR 195 review 6): a CTE body keeps a renamed name physical only when it reads (FROM, JOIN, a FROM list) no other CTE that renames the same name (`_reads_only_physical`); this replaces the nested-CTE rule, so a nested CTE no longer hides `T.D` in the outer body.
 
 2026-12-15 (PR 195 review 7): a comma counts as a read of a renaming CTE only inside a FROM list (`_reads_table`: the last clause word before it is FROM or JOIN), so `SELECT ID,C` beside a CTE named C keeps T.D physical.
+
+2026-12-17 (bug hunt 1217): `vsam_store` steps READ PREVIOUS before the first record to AT END (status 10) instead of returning the first record; CICS `RECEIVE MAP` of an unknown map/mapset is INVREQ (`UNKNOWN MAP`) in both the session and the wire, which journals the problem; invalid ISO calendar dates in DB2 datetime scalar functions answer SQLCODE -181 / SQLSTATE 22007 via a datetime-error flag (`db2_functions`, `db2_sqlite`); `_strip_sql_comments` masks double-quoted identifiers (including `""` escapes) as well as string literals, so `"A--B"` and `"C/*D*/E"` survive comments intact; DIGITS keeps the precision/scale of decimal literals, CAST to DECIMAL and DECIMAL calls (`DIGITS(5.00)` is `500`, `DIGITS(CAST(5 AS DECIMAL(5,0)))` is `00005`) and the fallback does not concatenate a float zero (`5.0` is `5`, not `50`).

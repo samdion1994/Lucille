@@ -932,7 +932,7 @@ class VsamStore:
         is_pk = key_spec.name == spec.primary_key.name
         limit = 1 if is_pk else 2
         if cursor.at is None:
-            if not cursor.inclusive:
+            if not cursor.inclusive or direction < 0:
                 return []
             if is_pk:
                 cur = self._conn.execute(

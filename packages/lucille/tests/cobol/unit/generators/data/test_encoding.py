@@ -139,9 +139,10 @@ class TestFloat:
         little = encode_field(spec, "-2686.2217", LITTLE)
         assert encode_field(spec, "-2686.2217", BIG) == little[::-1]
 
-    def test_unparseable_text_encodes_as_zero_rather_than_failing(self):
+    def test_unparseable_text_is_refused_rather_than_written_as_zero(self):
         spec = one_spec("F COMP-1.")
-        assert encode_field(spec, "not a number", LITTLE) == bytes(4)
+        with pytest.raises(RecordEncodingError, match="not a number"):
+            encode_field(spec, "not a number", LITTLE)
 
 
 class TestZonedDecimal:

@@ -388,6 +388,8 @@ def _open(db: str | None, repo: str) -> ScanGraph | str:
     named = db is not None
     target = resolve_db(db, repo, default_dir=".")
     shown = redact_db_url(target)
+    if not is_postgres_url(target) and Path(target).is_dir():
+        return f"database path {shown} is a directory, not a scan database file"
     try:
         exists = scan_db.db_exists(target)
     except PostgresUnavailableError as exc:

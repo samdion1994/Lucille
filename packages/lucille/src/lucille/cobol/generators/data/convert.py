@@ -11,6 +11,8 @@ import csv
 import dataclasses
 import io
 import json
+import math
+import struct
 from dataclasses import dataclass, field
 from decimal import Context, Decimal, InvalidOperation
 from enum import StrEnum
@@ -19,7 +21,7 @@ from typing import Any
 
 from lucille.core.lines import split_source_lines
 
-from ..._storage import BINARY_USAGES, PACKED_USAGES
+from ..._storage import BINARY_USAGES, PACKED_USAGES, SINGLE_FLOAT_USAGES
 from ...layout.errors import CopybookLayoutError
 from ...layout.fields import (
     FieldCategory,
@@ -710,6 +712,56 @@ def _numeric_misfit(spec: FieldSpec, cell: str) -> str | None:
     places = -(int(exponent) + len(digits) - significant)
     if significant and places > spec.decimal_digits:
         return f"has more than {spec.decimal_digits} decimal place(s)"
+    if binary:
+        return _binary_misfit(spec, value)
+    return None
+
+
+def _binary_misfit(spec: FieldSpec, value: Decimal) -> str | None:
+    """Why *value* does not fit the native storage width of a binary field
+    (COMP/COMP-4/COMP-5): its two's-complement bytes are the bound."""
+    usage = _normalized_usage(spec)
+    if usage not in BINARY_USAGES or spec.storage_size <= 0:
+        return None
+    bits = spec.storage_size * 8
+    if spec.is_signed:
+        low, high = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+    else:
+        low, high = 0, (1 << bits) - 1
+    scale = spec.decimal_digits
+    low_value = Decimal(f"{low}e-{scale}") if scale else Decimal(low)
+    high_value = Decimal(f"{high}e-{scale}") if scale else Decimal(high)
+    if low_value <= value <= high_value:
+        return None
+    return f"does not fit {spec.storage_size} bytes of {usage}"
+
+
+def _float_misfit(spec: FieldSpec, cell: str) -> str | None:
+    """Why *cell* cannot be stored in COMP-1/COMP-2 *spec*, or None: a blank
+    cell is zero, scientific notation is a float's own rendering."""
+    if spec.is_filler or spec.category is not FieldCategory.FLOAT:
+        return None
+    if is_initial_value(cell):
+        return None
+    text = (cell or "").strip()
+    if not text:
+        return None
+    if not text.isascii():
+        return "is not a number (it holds characters other than ASCII)"
+    if "_" in text:
+        return "is not a number (it holds an underscore)"
+    try:
+        value = float(text)
+    except ValueError:
+        return "is not a number"
+    if not math.isfinite(value):
+        return "is not a finite number"
+    usage = _normalized_usage(spec)
+    if usage in SINGLE_FLOAT_USAGES:
+        try:
+            struct.pack("<f", value)
+        except OverflowError:
+            return f"is out of range for {usage}"
     return None
 
 
@@ -860,6 +912,7 @@ def _row_misfits(
     for spec, cell in zip(specs, cells, strict=True):
         reason = (
             _numeric_misfit(spec, cell)
+            or _float_misfit(spec, cell)
             or _edited_misfit(spec, cell)
             or _text_misfit(spec, cell, opts, to_record=to_record)
         )

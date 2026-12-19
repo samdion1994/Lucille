@@ -464,18 +464,21 @@ _DIRECTIVE_RE = re.compile(
 )
 
 
-def _is_comment_line(line: str) -> bool:
-    """A whole-line comment: column 7 ``*`` or ``/`` in fixed format, or a
-    line whose text starts with ``*>`` (or ``*``) in free format."""
+def _is_comment_line(line: str, *, fixed_format: bool = False) -> bool:
+    """A whole-line comment: column 7 ``*`` or ``/`` in fixed format, a line
+    starting with ``*>`` in either format, or ``*`` in column 1 in free
+    format (Micro Focus)."""
     if is_fixed_comment_line(line):
         return True
-    return line.lstrip().startswith("*>")
+    if line.lstrip().startswith("*>"):
+        return True
+    return not fixed_format and line.startswith("*")
 
 
-def _directive_in_comment(line: str, start: int) -> bool:
+def _directive_in_comment(line: str, start: int, *, fixed_format: bool = False) -> bool:
     """Whether the directive found at *start* sits in a comment: a comment
     line, or after a ``*>`` that is not inside a literal."""
-    if _is_comment_line(line):
+    if _is_comment_line(line, fixed_format=fixed_format):
         return True
     quote: str | None = None
     for position in range(min(start, len(line) - 1)):
@@ -538,14 +541,23 @@ def parse_suppressions(text: str) -> _FileDirectives:
 
     directives = _FileDirectives()
     lines = split_source_lines(text)
+    fixed = detect_fixed_format(strip_compiler_directives(text))
+    free_flags = free_format_flags(lines) if fixed else []
     pending_next: set[str] = set()
     for number, line in enumerate(lines, start=1):
+        fixed_line = fixed and not (
+            0 < number <= len(free_flags) and free_flags[number - 1]
+        )
         match = _DIRECTIVE_RE.search(line)
-        comment_only = _is_comment_line(line) or not line.strip()
+        comment_only = (
+            _is_comment_line(line, fixed_format=fixed_line) or not line.strip()
+        )
         if pending_next and not comment_only:
             directives.lines.setdefault(number, set()).update(pending_next)
             pending_next = set()
-        if match is None or not _directive_in_comment(line, match.start()):
+        if match is None or not _directive_in_comment(
+            line, match.start(), fixed_format=fixed_line
+        ):
             continue
         action = match.group(1).lower()
         rules = {r.strip() for r in (match.group(2) or "all").split(",") if r.strip()}
@@ -554,7 +566,7 @@ def parse_suppressions(text: str) -> _FileDirectives:
         elif action == "disable-next-line":
             pending_next |= rules
         elif action == "disable":
-            if _is_comment_line(line):
+            if _is_comment_line(line, fixed_format=fixed_line):
                 for rule in rules:
                     directives.blocks.append((number, None, {rule}))
             else:

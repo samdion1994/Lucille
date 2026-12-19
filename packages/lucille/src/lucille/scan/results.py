@@ -766,7 +766,67 @@ def _copybook_args(db: Path | str, root: Path) -> list[str]:
             return []
         folders = [*configured, *extra]
     # --copybook-path=DIR: a folder named -cpy is not read as an option
-    return [f"--copybook-path={folder}" for folder in folders]
+    args = [f"--copybook-path={folder}" for folder in folders]
+    if sum(len(arg) + 1 for arg in args) <= _COPYBOOK_ARGV_LIMIT:
+        return args
+    config = _write_copybook_config(root, folders)
+    if config is None:
+        return args
+    return [f"--config={config}"]
+
+
+#: Longest total length of the ``--copybook-path=DIR`` words a child command
+#: gets: Windows limits a whole command line to 32767 characters, and the
+#: rest of the command and its quoting need room too.
+_COPYBOOK_ARGV_LIMIT = 8192
+
+
+def _write_copybook_config(root: Path, folders: list[str]) -> Path | None:
+    """A temporary ``lucille.toml`` with *folders* as its ``copybook_path``,
+    written when the folders do not fit on a command line; ``None`` when it
+    cannot be written."""
+    from dataclasses import replace
+
+    from lucille.cobol.api import ConfigError, config_to_toml, load_project_config
+
+    try:
+        config = load_project_config(root)
+        text = config_to_toml(
+            replace(
+                config,
+                copybook_path=tuple(_same_dir(root, folder) for folder in folders),
+            )
+        )
+    except ConfigError:
+        log.debug("copybook config not prepared", exc_info=True)
+        return None
+    try:
+        fd, name = tempfile.mkstemp(prefix="lucille-scan-copybooks-", suffix=".toml")
+    except OSError:
+        log.debug("copybook config not created", exc_info=True)
+        return None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+    except OSError:
+        Path(name).unlink(missing_ok=True)
+        log.debug("copybook config not written", exc_info=True)
+        return None
+    return Path(name)
+
+
+def _remove_copybook_config(args: list[str]) -> None:
+    """Remove the temporary config :func:`_copybook_args` wrote for a fill."""
+    for arg in args:
+        if not arg.startswith("--config="):
+            continue
+        path = Path(arg[len("--config=") :])
+        if not path.name.startswith("lucille-scan-copybooks-"):
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            log.debug("copybook config %s not removed", path, exc_info=True)
 
 
 def _configured_folders(root: Path) -> list[str] | None:
@@ -817,6 +877,37 @@ def _commands(
     )
 
 
+_ERR_FILE_PREFIX = "lucille-fill-stderr-"
+
+
+def _open_err_file() -> IO[bytes]:
+    """Temporary file for a fill command's stderr: unlinked ``TemporaryFile``
+    where ``os.pread`` reads it without touching its offset, else a named
+    temporary file (Windows) so :func:`_last_logged` can open an independent
+    read handle with its own file position."""
+    if hasattr(os, "pread"):
+        return tempfile.TemporaryFile()
+    return tempfile.NamedTemporaryFile(
+        prefix=_ERR_FILE_PREFIX, suffix=".log", delete=False
+    )
+
+
+def _close_err_file(handle: IO[bytes]) -> None:
+    """Close *handle* and remove its file when :func:`_open_err_file` created
+    a named temporary file."""
+    name = getattr(handle, "name", None)
+    try:
+        handle.close()
+    finally:
+        if isinstance(name, (str, os.PathLike)):
+            path = Path(name)
+            if path.name.startswith(_ERR_FILE_PREFIX):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    log.debug("fill stderr file %s not removed", path, exc_info=True)
+
+
 def _read_stderr(handle: IO[bytes]) -> str:
     try:
         handle.seek(0)
@@ -824,7 +915,7 @@ def _read_stderr(handle: IO[bytes]) -> str:
     except OSError:
         return ""
     finally:
-        handle.close()
+        _close_err_file(handle)
 
 
 #: How much of the end of a running command's stderr the heartbeat reads
@@ -834,15 +925,22 @@ _TAIL_BYTES = 4096
 
 def _last_logged(handle: IO[bytes]) -> str:
     """The last log line (``lucille.core.tracing``) a running command has
-    written to *handle*, its stderr, without moving the offset it writes at;
-    ``""`` when there is none yet."""
+    written to *handle*, its stderr, without changing the file position it
+    writes at; ``""`` when there is none yet."""
     try:
-        size = os.fstat(handle.fileno()).st_size
+        fd = handle.fileno()
+        size = os.fstat(fd).st_size
         start = max(0, size - _TAIL_BYTES)
         if hasattr(os, "pread"):
-            tail = os.pread(handle.fileno(), size - start, start)
-        else:  # Windows: a second handle on the named file, which has its own offset
-            with open(handle.name, "rb") as again:  # noqa: PTH123
+            tail = os.pread(fd, size - start, start)
+        else:
+            # Windows: open an independent handle by path so reading the tail
+            # has its own file position and never moves or races with the
+            # child's inherited stderr offset.
+            name = getattr(handle, "name", None)
+            if not isinstance(name, (str, os.PathLike)):
+                return ""
+            with open(name, "rb") as again:  # noqa: PTH123
                 again.seek(start)
                 tail = again.read(size - start)
     except (OSError, AttributeError, TypeError, ValueError):
@@ -935,12 +1033,12 @@ class _Fill:
         runs (so a stop part way through still finds it) and returned."""
         running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
         for command in commands:
-            err_file = tempfile.TemporaryFile()
+            err_file = _open_err_file()
             try:
                 with interrupt.deferred():  # started means tracked
                     process = self._start(command, err_file)
             except OSError as exc:
-                err_file.close()
+                _close_err_file(err_file)
                 self.error = f"{_label(command)}: {exc}"
                 continue
             running.append((command, process, err_file))
@@ -975,11 +1073,15 @@ class _Fill:
         try:
             rc = process.wait(timeout=max(0.0, self.deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+            _kill_group(process)
+            try:
+                process.wait(timeout=_STOP_GRACE)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
             timing.end(_running(command, process))
             last = _last_logged(err_file)
-            err_file.close()
+            _close_err_file(err_file)
             self.error = f"{_label(command)}: still running after {FILL_TIMEOUT:.0f} s"
             if last:
                 self.error += f" (its last log line: {last})"
@@ -1050,7 +1152,7 @@ def _stop_all(
                 log.debug("fill command %s not stopped", process.pid, exc_info=True)
         except OSError:
             log.debug("fill command %s not stopped", process.pid, exc_info=True)
-        err_file.close()
+        _close_err_file(err_file)
 
 
 def _kill_group(process: subprocess.Popen[bytes]) -> None:
@@ -1106,42 +1208,45 @@ def fill(
         # Nothing to store: the commands would only report "no COBOL program".
         return {"data_items": 0, "field_flows": 0, "error": None}
     copybooks = _copybook_args(db, root)
-    first, then = _commands(db, copybooks)
-    # The folders found are passed in path order: each program takes the
-    # member nearest it, as its ``includes`` row does, not the first
-    # folder's namesake. A configured copybook_path keeps its own order: a
-    # folder found besides it must not change which member supplies fields.
-    nearest = copybooks and not _configured_folders(root)
-    # The commands may keep the database open while they run: this scan
-    # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
-    env = {**os.environ, SCAN_FILL_ENV: "1"}
-    _child_log_env(env)
-    if file_timeout is not None:
-        env[ITEM_TIMEOUT_ENV] = f"{file_timeout:g}"
-    if nearest:
-        env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
-    password = split_db_password(str(db))[1] if is_postgres_url(db) else None
-    if password is not None:
-        env["PGPASSWORD"] = password
-    run = _Fill(root, env)
     try:
-        started = run.start(first)
-        if started:
-            run.wait(*started[-1])
-            run.running.remove(started[-1])
-        run.start(then)
-        while run.running:
-            run.wait(*run.running[0])
-            run.running.pop(0)
-    except BaseException:
-        # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``), even part
-        # way through starting them: the commands must not go on writing
-        # into the database after the scan is gone.
-        _stop_all(run.running)
-        # the scan row is committed already: a later reader must not take
-        # its results for complete (a SQLite file in place is marked too)
-        _mark_incomplete(db, run_id, _STOPPED)
-        raise
+        first, then = _commands(db, copybooks)
+        # The folders found are passed in path order: each program takes the
+        # member nearest it, as its ``includes`` row does, not the first
+        # folder's namesake. A configured copybook_path keeps its own order: a
+        # folder found besides it must not change which member supplies fields.
+        nearest = copybooks and not _configured_folders(root)
+        # The commands may keep the database open while they run: this scan
+        # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
+        env = {**os.environ, SCAN_FILL_ENV: "1"}
+        _child_log_env(env)
+        if file_timeout is not None:
+            env[ITEM_TIMEOUT_ENV] = f"{file_timeout:g}"
+        if nearest:
+            env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
+        password = split_db_password(str(db))[1] if is_postgres_url(db) else None
+        if password is not None:
+            env["PGPASSWORD"] = password
+        run = _Fill(root, env)
+        try:
+            started = run.start(first)
+            if started:
+                run.wait(*started[-1])
+                run.running.remove(started[-1])
+            run.start(then)
+            while run.running:
+                run.wait(*run.running[0])
+                run.running.pop(0)
+        except BaseException:
+            # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``), even part
+            # way through starting them: the commands must not go on writing
+            # into the database after the scan is gone.
+            _stop_all(run.running)
+            # the scan row is committed already: a later reader must not take
+            # its results for complete (a SQLite file in place is marked too)
+            _mark_incomplete(db, run_id, _STOPPED)
+            raise
+    finally:
+        _remove_copybook_config(copybooks)
     error = run.error
     try:
         with timed(log, "  results: writing the tables"):

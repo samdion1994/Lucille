@@ -47,7 +47,7 @@ rules](#code-pattern-rules), which have no subcommand) rather
 than a second private
 vocabulary, so
 `lint --rule dead-code` and `lu cobol analyze unused --inside` are visibly the same
-analyzer. `pii-exposure` wraps `PiiAnalyzer` (`analysis/pii.py`, CLI `lu cobol analyze pii`), which classifies DATA DIVISION fields into 11 PII/sensitive categories (`PiiCategory`) via name-token heuristics plus PICTURE/size shape checks (reading `PictureClause.pattern` so `min_size` exclusions apply to narrow fields, excluding flag/count/status suffixes while allowing `POSTAL-CODE`/`ZIP-CODE`), resolves `OF`/`IN`-qualified and unqualified operands (recording unresolved or ambiguous references in `caveats` rather than guessing), and flags unmasked `DISPLAY`, `WRITE`/`REWRITE` (including `FROM`), and `EXEC CICS SEND`/`WRITEQ`/`WRITE`/`REWRITE` outputs; `LintAnalyzer._pii_exposure` uses `qualified_name` as the finding symbol (so distinct groups' same-named fields are not collapsed by `_deduplicate`) and forwards `PiiReport.caveats` into `LintReport.caveats`. One more id appears in output but not in `RULES`: `parse`, the
+analyzer. `pii-exposure` wraps `PiiAnalyzer` (`analysis/pii.py`, CLI `lu cobol analyze pii`), which classifies DATA DIVISION fields into 11 PII/sensitive categories (`PiiCategory`) via name-token heuristics plus PICTURE/size shape checks (reading `PictureClause.pattern` so `min_size` exclusions apply to narrow fields, excluding flag/count/status suffixes while allowing `POSTAL-CODE`/`ZIP-CODE`, and using `classify_in_group` so split fields such as `SSN-AREA` under `CUST-SSN` inherit the group's category), resolves `OF`/`IN`-qualified and unqualified operands (recording unresolved or ambiguous references in `caveats` rather than guessing), and flags unmasked `DISPLAY`, `WRITE`/`REWRITE` (including `FROM`), and `EXEC CICS SEND`/`WRITEQ`/`WRITE`/`REWRITE` outputs; `LintAnalyzer._pii_exposure` uses `qualified_name` as the finding symbol (so distinct groups' same-named fields are not collapsed by `_deduplicate`) and forwards `PiiReport.caveats` into `LintReport.caveats`. One more id appears in output but not in `RULES`: `parse`, the
 error-severity findings `add_parse_errors()` makes from `ParseResult.errors`
 (the `lint` CLI adds them; see cli.md, #249). The `sql-cics-check` caveat on a
 unit with no PROCEDURE DIVISION says exactly that, instead of counting the
@@ -273,9 +273,13 @@ source map (see [../cli.md](../cli.md) for the flags and config keys):
   `disable-next-line` covers the next line that is not blank or a comment;
   `disable-file` the whole file and locationless findings. No selector =
   every rule. A directive counts only in a comment (column-7 `*`/`/`, a
-  `*>` line, or after an inline `*>` outside a literal --
-  `_directive_in_comment`). Files without the text `cobol-lint:` are not
-  parsed. `report.suppressed` counts the drops.
+  `*>` line, or after an inline `*>` outside a literal, or a `*` in column 1
+  only in free-format source, including lines switched by
+  `>>SOURCE FORMAT FREE`; fixed-format column-one `*` is not a comment --
+  `_directive_in_comment`). `parse_suppressions` uses the same effective
+  format when deciding whether `disable-next-line` skips a comment line.
+  Files without the text `cobol-lint:` are not parsed. `report.suppressed`
+  counts the drops.
 * `baseline_document(reports, base)` / `load_baseline(doc)` /
   `apply_baseline(report, source_file, baseline, base)`: JSON `{version: 1,
   tool, findings: [{rule, kind, file, anchor, count}]}`. A fingerprint
@@ -499,3 +503,5 @@ card expiry dates (category DOB, including CardDemo's spelling `EXPIRAION`).
 2026-12-13 (bug hunt 1213): the DOB rule reads fields 4 wide and up (`min_size` 6 to 4), so an `X(4)`/`9(4)` card expiry `MMYY` is masked too.
 
 2026-12-14 (bug hunt 1214): `pii.classify_field` knows more PII spellings (SS-NBR, CARD-NBR/CC-NUMBER, BIRTH-YYYYMMDD, TEL/TELEPHONE, DRV-LIC, PASSPORT-NBR, *-NM, NAME-ON-CARD, PAYEE-NAME, ZIP, *-ADDRESS) and drops trailing digits of a token (EMAIL1). `classify_in_group(name, ancestors, picture=, size=)` classifies a subfield by its own name, else by its nearest PII-named group (FILLER and `_NON_PII_SUFFIXES` skipped), so an SSN split into parts is masked.
+
+2026-12-17 (bug hunt 1217): `PiiAnalyzer._collect_pii_items` classifies elementary items with `classify_in_group`, so split PII groups (`CUST-SSN` holding `SSN-AREA`/`SSN-GRP`/`SSN-SER`) are classified and a `DISPLAY CUST-SSN` is flagged as exposed. Inline suppressions recognise a `*` in column 1 of free-format source (Micro Focus comments) as a whole-line comment, so `disable-file` and `disable-next-line` on such a line take effect and `disable-next-line` skips over it to the next code line.

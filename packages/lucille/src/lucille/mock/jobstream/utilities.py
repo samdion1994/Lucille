@@ -720,15 +720,23 @@ def check_sort(statements: list[tuple[str, str]]) -> None:
     SortPlan(statements)
 
 
+def _line_bodies(data: bytes) -> list[bytes]:
+    """The lines of newline-terminated *data*, without their line ends; a CR
+    before the newline is part of a CRLF line ending, not record data."""
+    return [
+        line[:-1] if line.endswith(b"\r") else line for line in data[:-1].split(b"\n")
+    ]
+
+
 def line_framed(data: bytes, record_length: int | None) -> bool:
-    """Whether *data* is LINE SEQUENTIAL: newline-terminated records, none
-    longer than the LRECL when one is known (GnuCOBOL strips trailing
-    blanks, so lines may be shorter, #441)."""
+    """Whether *data* is LINE SEQUENTIAL: newline-terminated records (a
+    CRLF ending included), none longer than the LRECL when one is known
+    (GnuCOBOL strips trailing blanks, so lines may be shorter, #441)."""
     if not data.endswith(b"\n"):
         return False
     if record_length is None:
         return True
-    return all(len(line) <= record_length for line in data[:-1].split(b"\n"))
+    return all(len(line) <= record_length for line in _line_bodies(data))
 
 
 def split_records(data: bytes, record_length: int | None) -> list[bytes]:
@@ -738,7 +746,7 @@ def split_records(data: bytes, record_length: int | None) -> list[bytes]:
     if not data:
         return []
     if line_framed(data, record_length):
-        return [line + b"\n" for line in data[:-1].split(b"\n")]
+        return [line + b"\n" for line in _line_bodies(data)]
     if record_length:
         if len(data) % record_length:
             raise UtilityGap(
