@@ -20,4 +20,4 @@ tests      none
 risk       38 medium: reached by 1 entry point; no tests
 ```
 
-`lu metrics` alone ranks every program by risk.
+`lu metrics` alone ranks programs by risk (top 10 by default; `--top N` shows more, and `--by` ranks by `blast`, `complexity`, `tokens`, `fan-in`, `dead` or `lint`).

@@ -393,7 +393,7 @@ with `source=None` when nothing is found; `path` loads exactly that file, as
 `--config` and the VS Code extension do), `find_config_file(start_dir)`,
 `build_config(document, source)`, `resolve(cli_value, config_value,
 hardcoded_default)` (the precedence helper),
-`ConfigError`, `CONFIG_FILE_NAMES = ("lucille.toml", "lucille.toml")`,
+`ConfigError`, `CONFIG_FILE_NAMES = ("lucille.toml",)`,
 `SCHEMA_VERSION = 1`. Finding and reading the file, `ConfigError`,
 `CONFIG_FILE` / `LEGACY_FILES`, `dump_toml` and the `resolve` precedence come
 from `lucille.core.config`; cobol's module keeps the schema. The CLI's
@@ -406,14 +406,14 @@ stated" stays distinct from "equals the default"):
 
 | Section | Keys → `ProjectConfig` field |
 |---|---|
-| top level | `version`, `project`, `data`, `lint`, `limits`, `lu mock`, `analyzer` (anything else is an error) |
-| `project:` | `copybook_path`, `callee_path`, `proc_path` (lists, resolved against the file's directory), `source_format` (`auto\|fixed\|free`), `debug_lines` (bool), `dialect` (`ibm-enterprise`), `error_recovery` (`collect-all\|fail-fast`), `seed`, `extensions`, `define` (normalized to `SYMBOL=VALUE`) |
-| `data:` → `DataDefaults` | `charset`, `endian`, `record_format`, `record_separator`, `rows` |
-| `lint:` → `LintDefaults` | `rules`, `min_severity`, `fail_on`, `disable`, `severity` (`rule` or `rule/KIND` → level), `exclude` (globs, resolved against the file's folder), `baseline` (path, likewise), `scope` (`new`/`all` or `{default, rule: new\|all}`, stored as `--scope` values) |
-| `limits:` → `LimitDefaults` | `timeout_seconds` (number > 0), `max_file_bytes` (int > 0); fill `batch`/`scan`/`lint`'s `--timeout` / `--max-file-bytes` (see [batch.md](batch.md)) and `lu mcp`'s `--file-timeout` / `--max-file-bytes` (#42) |
-| `mockymock:` / `analyzer:` | validated only as mappings, carried verbatim on `ProjectConfig.tools`; `tool_section(name)` returns the mapping or `{}` |
+| top level (`[cobol]`) | `version`, `project`, `data`, `lint`, `limits`, `analyzer` (anything else is an error) |
+| `[cobol.project]` | `copybook_path`, `callee_path`, `proc_path` (lists, resolved against the file's directory), `source_format` (`auto\|fixed\|free`), `debug_lines` (bool), `dialect` (`ibm-enterprise`), `error_recovery` (`collect-all\|fail-fast`), `seed`, `extensions`, `define` (normalized to `SYMBOL=VALUE`), `abend_programs` |
+| `[cobol.data]` → `DataDefaults` | `charset`, `endian`, `record_format`, `record_separator`, `rows` |
+| `[cobol.lint]` → `LintDefaults` | `rules`, `min_severity`, `fail_on`, `disable`, `severity` (`rule` or `rule/KIND` → level), `exclude` (globs, resolved against the file's folder), `baseline` (path, likewise), `scope` (`new`/`all` or `{default, rule: new\|all}`, stored as `--scope` values) |
+| `[cobol.limits]` → `LimitDefaults` | `timeout_seconds` (number > 0), `max_file_bytes` (int > 0); fill `batch`/`scan`/`lint`'s `--timeout` / `--max-file-bytes` (see [batch.md](batch.md)) and `lu mcp`'s `--file-timeout` / `--max-file-bytes` (#42) |
+| `[cobol.analyzer]` | validated only as a mapping, carried verbatim on `ProjectConfig.tools`; `tool_section("analyzer")` returns the mapping or `{}` |
 
-* **Discovery** — `lucille.toml` then `lucille.toml` in the cwd and each parent,
+* **Discovery** — `lucille.toml` (or `pyproject.toml` with `[tool.lucille]`) in the cwd and each parent,
   first match wins, at most 32 levels. Finding nothing is normal — except that
   `cli/parse.py` then retries from the nearest `lucille.toml` to the first
   file argument (`_config_anchor`: the dests `file`, `files`, `old`, `new`), so

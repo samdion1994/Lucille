@@ -23,4 +23,5 @@ lu mock screens update.screens
 
 The programs are compiled and run as they are; their `CALL 'CBLTDLI'`
 statements are answered by the session, which keeps the screen, the
-conversation and the database between turns. See `docs/mock/screens.md`.
+conversation and the database between turns. See
+[`docs/mock/screens.md`](../../../docs/mock/screens.md).

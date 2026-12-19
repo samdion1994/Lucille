@@ -27,7 +27,7 @@ Run `lu pl1 <verb> --help` for a verb's flags.
 
 ## `lu pl1 parse`
 
-Parses a PL/I program and prints its structure (procedures, declarations) as JSON.
+Parses a PL/I program and prints its structure (procedures, declarations) as JSON. Passing a directory instead of a file parses every PL/I file in it in batch mode (`--extensions`, `--glob`, `--exclude`, `-j N`; see `lu pl1 batch --help`).
 
 ```bash
 lu pl1 parse examples/pl1/sample1.pl1
@@ -54,6 +54,7 @@ lu pl1 parse examples/pl1/sample1.pl1
 
 ```json
 {
+  "schema_version": "1",
   "node_type": "Program",
   "file_name": "sample1.pl1",
   "program_name": "ORDER_PROC",

@@ -81,7 +81,8 @@ See [`.okf/jcl/core/parsing-pipeline.md`](../../../.okf/jcl/core/parsing-pipelin
 | `program_profiles/` | Known z/OS program analysis (SORT, IEBGENER, IDCAMS, …) |
 | `serialization.py` | JSON export — `job_to_dict()`, `JOB_JSON_SCHEMA`, `SCHEMA_VERSION` (also `Job.to_dict()`) |
 | `lineage.py` | Cross-job dataset lineage — `load_job_stream()`, `build_lineage()` (run order, dependencies, DOT/Mermaid) |
-| `cli.py` | `lu jcl` CLI — `steps`, `procs`, `detect`, `metrics`, `lint`, `datasets`, `sql`, `analyze`, `paths`; `DIR lineage`, `DIR lint`, `DIR --validate` |
+| `cli.py` | `lu jcl` CLI — `parse`, `analyze` (`steps`, `procs`, `detect`, `metrics`, `datasets`, `sql`, `utilities`, `paths`, `lineage`), `lint`, `--validate` |
+| `deps.py` | `lu jcl deps` — programs (including PROC steps, backward `PGM=*.step.dd` refs, and launcher targets) and procedures a job runs |
 | `checks.py` | Multi-file lint/validate for CI — `lint_paths()`, `validate_paths()`, SARIF/JSON/text renderers, the `lu jcl lint` script |
 | `builtin_procs.py` | Last-resort IBM utility PROC templates (IMS, DB2, COBOL) |
 
@@ -91,7 +92,7 @@ Full inventory with line counts: [`.okf/jcl/development/workflow.md`](../../../.
 
 - **Tier 1 (stable):** `parse_jcl`, `validate_jcl`, `parse_statement`, `parse`, core model classes, core error types.
 - **Tier 2 (advanced):** `explode_job`, loader classes, `detect_file_type`, `parse_condition`, SQL detection, lint/metrics/RC-analysis APIs, `ParserConfig`, JSON export (`job_to_dict`, `JOB_JSON_SCHEMA`).
-- **Tier 3 (internal):** `MockSystemSymbolProvider`, `JCLLIBProcedureLoader`.
+- **Tier 3 (internal, not re-exported at top level):** `system_symbols.MockSystemSymbolProvider`, `proc_loader.JCLLIBProcedureLoader`.
 - **Profiling results:** `FunctionProfile`/`ProfilingResult` are exported from `lucille.jcl.api` (what `parse_jcl(enable_profiling=True)` returns) but their fields may still change.
 
 Full tables: [`.okf/jcl/api/public-api.md`](../../../.okf/jcl/api/public-api.md).
@@ -116,8 +117,8 @@ Full list (20 invariants): [`.okf/jcl/development/invariants.md`](../../../.okf/
 
 ```
 tests/jcl/
-  unit/        # ~120 files — individual component tests
-  integration/ # ~15 files — end-to-end JCL parsing with realistic job streams
+  unit/        # ~140 files — individual component tests
+  integration/ # ~16 files — end-to-end JCL parsing with realistic job streams
   benchmarks/  # pytest-benchmark perf tests (excluded from default runs via norecursedirs)
 ```
 

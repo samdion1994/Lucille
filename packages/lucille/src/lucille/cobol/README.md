@@ -9,7 +9,7 @@ agents on top of it.
 458 of the 459 NIST COBOL-85 programs in `examples/cobol/cobol/` parse cleanly (the
 one that does not, SM101A, needs its copybooks expanded first).
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Coverage](https://img.shields.io/badge/coverage-90%25%20enforced-green.svg)](../../../.okf/cobol/tests.md)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../../../LICENSE)
 
@@ -23,6 +23,7 @@ one that does not, SM101A, needs its copybooks expanded first).
   - [Analyze one program](#analyze-one-program)
   - [Analyze a codebase](#analyze-a-codebase)
   - [Test data](#test-data)
+  - [Ask about a program or codebase](#ask-about-a-program-or-codebase)
   - [Reference and integrations](#reference-and-integrations)
   - [Exit codes](#exit-codes)
 - [The Python API, with examples](#the-python-api-with-examples)
@@ -45,6 +46,7 @@ dependencies. Optional extras:
 |---|---|
 | `mcp` | `lu mcp`, the MCP server ([design/cobol/mcp-server.md](../../../design/cobol/mcp-server.md)) |
 | `profiling` | timing and memory metrics for `--profile` |
+| `postgres` | PostgreSQL backend for `lu scan` (`psycopg[binary]`) |
 
 JCL, PL/I and assembler support are part of the core install. Standalone
 single-file binaries for Linux, macOS, and Windows are also attached to
@@ -111,14 +113,15 @@ for error in result.errors:
 subcommands, one per analyzer or generator. Every one picks its output the
 same way: `--format json` (or just `--json`) for JSON, `--format text` for a
 readable rendering, plus any format of its own (`sarif`, `mermaid`, `csv`,
-...). Most default to JSON; the question subcommands, `compare` and `config`
-default to text. `-o FILE` writes a file and `--compact` drops the JSON
-indentation. Every JSON result carries a top-level `caveats` list (what could
-not be checked), and every text result ends with the same `Caveats (what
+...). Most default to JSON; the question subcommands, `check records` and
+`config` default to text. `-o FILE` writes a file and `--compact` drops the
+JSON indentation. Every JSON result carries a top-level `caveats` list (what
+could not be checked), and every text result ends with the same `Caveats (what
 could not be checked):` block. Commands that print source, records or an AST
-(`parse`, `batch`, `tokenize`, `expand`, `gen-data`, `decode`,
-`gen-fixtures`) have no text format. `lu cobol <command> --help` lists
-all its flags with more examples. The full flag reference is the generated table in
+(`parse`, `tokenize`, `preprocess`, `generate data`, `generate decode`,
+`generate fixtures`, `generate schema`, `convert`) have no text format.
+`lu cobol <command> --help` lists all its flags with more examples. The full
+flag reference is the generated table in
 [.okf/cli.md](../../../.okf/cobol/cli.md#subcommand-reference).
 
 The examples below are run from the root of a project laid out like this.
@@ -161,10 +164,8 @@ and, on any command, `--config FILE` / `--no-config`.
 
 | Command | What it gives you |
 |---|---|
-| `parse` | The whole program as AST JSON (`--find-type` to keep one node type, `--errors`, `--stats`) |
-| `batch` | Many programs parsed in parallel, one JSON entry per file |
-| `expand` | The source with every `COPY` expanded, and optionally a map back to the original lines |
-| `preprocess` | Fixed-format source turned into free-form text (columns 8-72, continuations merged) |
+| `parse` | The whole program as AST JSON (`--find-type` to keep one node type, `--errors`, `--stats`; several files, `--glob` or a directory parse in parallel) |
+| `preprocess` | Fixed-format source turned into free-form text (columns 8-72, continuations merged); `--expand` also expands every `COPY` / `REPLACE`, with optional `--source-map` back to the original lines |
 | `tokenize` | The lexer's token stream |
 
 ```bash
@@ -176,16 +177,14 @@ lu cobol preprocess src/ORDPOST.cbl --define DEBUG
 lu cobol tokenize src/ORDPOST.cbl
 ```
 
-`lu cobol parse src/ORDPOST.cbl`, with no command, is `parse`.
-
 ### Lint and CI
 
 | Command | What it gives you |
 |---|---|
 | `lint` | Every checker in one pass, one severity-graded finding list (`json`, `text`, `sarif`, `github`) |
-| `check` | After an edit: the references it broke, in the changed files and in every program and job they reach (missing copybooks, undefined names, CALL mismatches, missing PROCs, programs and DDs); only what is new since `HEAD` or `--since REF` |
-| `scan` | Analyzers over a whole source tree, with per-file fault isolation, cross-file duplicate paragraphs and an on-disk cache |
-| `config` | The `lucille.toml` in effect, and where it came from |
+| `check edits` | After an edit: the references it broke, in the changed files and in every program and job they reach (missing copybooks, undefined names, CALL mismatches, missing PROCs, programs and DDs); only what is new since `HEAD` or `--since REF` |
+| `analyze --tree` | Analyzers over a whole source tree, with per-file fault isolation, cross-file duplicate paragraphs and an on-disk cache |
+| `lu config` | The `lucille.toml` in effect, and where it came from |
 
 ```bash
 lu cobol lint src/ORDPOST.cbl --format text
@@ -209,7 +208,7 @@ lu config
 $ lu cobol lint src/ORDPOST.cbl --format text
 src/ORDPOST.cbl:54:8: warning [dead-code] paragraph 9000-OLD-RECALC can never be reached
 src/ORDPOST.cbl:56:8: warning [dead-code] paragraph 9100-OLD-AUDIT can never be reached
-2 finding(s): 0 error, 2 warning, 0 info (17 rule(s) ran)
+2 finding(s): 0 error, 2 warning, 0 info (36 rule(s) ran)
 ```
 
 ```text
@@ -221,10 +220,11 @@ src/ORDEDIT.cbl:7:12: warning [file-status] file ORDER-IN declares FILE STATUS W
 5 finding(s) in 2 file(s): 0 error, 5 warning, 0 info
 ```
 
-`lint` runs nine analyzers over one parse: dead code, unused variables, MOVE
+`lint` runs ten analyzers over one parse: dead code, unused variables, MOVE
 type checks, I/O sequencing, LINKAGE checks, recursion risk, complexity,
-DCLGEN and SQL/CICS checks, plus `line-length` (fixed-format text past
-column 80, or a word cut at column 72, in the program and its copybooks).
+DCLGEN, SQL/CICS checks and PII exposure (`pii-exposure`), plus `line-length`
+(fixed-format text past column 80, or a word cut at column 72, in the program
+and its copybooks).
 Seven bug-pattern rules look for classic production bugs that compile
 cleanly:
 
@@ -272,7 +272,6 @@ With `--callee-path DIR` (or `callee_path` in `lucille.toml`), the `call-check`
 rule also compares every CALL with the program it calls (argument count,
 passing mode, byte length, usage), so a caller passing 8 bytes to a 10-byte
 LINKAGE item fails the lint gate.
-`--rule` narrows the run, `--min-severity` the output, and `--fail-on error`
 
 `--rule` and `--disable` narrow the run, `--severity RULE=LEVEL` re-grades a
 rule, `--min-severity` trims the output (by default `text` and `github` show
@@ -289,46 +288,42 @@ It takes many files at once (`FILE...`, `--glob`, `--files-from`),
 that `COPY` a changed copybook), and `--format github` annotates the pull
 request. `--new-code-since REF` keeps only the findings on lines a change
 added or edited, like a Sonar new-code gate, and `--scope RULE=all` judges
-chosen rules on the whole codebase instead. `lint`, `scan` and `call-check`
-write SARIF 2.1.0 with `--format sarif`, which GitHub code scanning and IDE
-problem panes read directly. CI recipe and pre-commit hooks:
+chosen rules on the whole codebase instead. `lint`, `analyze --tree` and
+`check calls` write SARIF 2.1.0 with `--format sarif`, which GitHub code
+scanning and IDE problem panes read directly. CI recipe and pre-commit hooks:
 [design/cobol/ci-lint.md](../../../design/cobol/ci-lint.md). This repository is also a GitHub Action
 (`uses: samdion1994/Lucille/actions/cobol-lint@main`, or a release tag) that runs the gate in a few lines:
 [design/cobol/github-action.md](../../../design/cobol/github-action.md).
 
-`scan` runs `health` and `redundancy` by default; `--analyzer` picks others
-(`dead-code`, `complexity`, `lint`, ...). With `--cache-dir`, a file whose
-source, copybooks and copybook directories are unchanged reuses its report
-from the last run.
+`analyze --tree` runs `health` and `redundancy` by default; `--analyzer` picks
+others (`dead-code`, `complexity`, `lint`, ...). With `--cache-dir`, a file
+whose source, copybooks and copybook directories are unchanged reuses its
+report from the last run.
 
 ### Analyze one program
 
-Each command reads one program (or, for `data-items`, a bare copybook) and
-writes one report.
+Each command reads one program (or, for `analyze data-items`, a bare copybook)
+and writes one report.
 
 | Command | What it gives you |
 |---|---|
-| `dead-code` | Paragraphs and sections no path reaches |
-| `unused-variables` | Data items the PROCEDURE DIVISION never references |
-| `program-flow` | The control-flow graph (PERFORM, GO TO, CALL, fall-through) as JSON, Mermaid or DOT |
-| `recursion-check` | PERFORM and GO TO cycles, recursive CALLs |
-| `complexity` | Cyclomatic complexity per paragraph and section |
-| `health` | A composite technical-debt score with its worst offenders |
-| `redundancy` | Dead code, unused data and duplicated paragraphs together |
-| `io-sequence` | OPEN / READ / WRITE / CLOSE ordering mistakes |
-| `move-type-check` | MOVEs between incompatible categories |
-| `linkage-check` | LINKAGE items against the `USING` of the PROCEDURE DIVISION and ENTRY |
-| `sql-cics-check` | Embedded SQL and CICS pitfalls (unchecked SQLCODE, missing RESP, ...) |
-| `dclgen-check` | SQL host variables against their DCLGEN columns, or against the real DB2 DDL with `--ddl` |
-| `analyze` | The targets a dynamic `CALL identifier` can reach |
-| `language-env` | Intrinsic functions and LE callable services the program uses |
-| `ims-dli` | IMS DL/I calls and the segments they reference; with `--psb`, each call's database and the calls the PSB does not allow |
-| `data-items` | Every data item's byte offset, length, USAGE, REDEFINES and level-88 values |
-| `program-signature` | The program's calling interface, with a ready-made `CALL` |
-| `xref` | A cross-reference of every symbol: where it is defined, read and written |
-| `business-rules` | The decisions, validations and calculations, as rules |
-| `lineage` | Where one field's value flows inside the program |
-| `diff` | What changed in behavior between two versions (reformatting is no change) |
+| `analyze` | A composite technical-debt score with its worst offenders |
+| `analyze unused --inside` | Dead paragraphs, unused data items and duplicated paragraphs together (retired names `analyze dead-code`, `analyze unused-variables`, `analyze redundancy` still work) |
+| `analyze program-flow` | The control-flow graph (PERFORM, GO TO, CALL, fall-through) as JSON, Mermaid or DOT |
+| `analyze complexity` | Cyclomatic complexity per paragraph and section |
+| `analyze io-sequence` | OPEN / READ / WRITE / CLOSE ordering mistakes |
+| `analyze dynamic-calls` | The targets a dynamic `CALL identifier` can reach |
+| `analyze language-env` | Intrinsic functions and LE callable services the program uses |
+| `analyze ims-dli` | IMS DL/I calls and the segments they reference; with `--psb`, each call's database and the calls the PSB does not allow |
+| `analyze data-items` | Every data item's byte offset, length, USAGE, REDEFINES and level-88 values |
+| `analyze signature` | The program's calling interface, with a ready-made `CALL` |
+| `analyze xref` | A cross-reference of every symbol: where it is defined, read and written |
+| `analyze business-rules` | The decisions, validations and calculations, as rules |
+| `analyze lineage` | Where one field's value flows inside the program |
+| `analyze diff` | What changed in behavior between two versions (reformatting is no change) |
+| `analyze pii` | PII / sensitive data item classification and unmasked output exposures (`DISPLAY`, `WRITE`/`REWRITE`, `EXEC CICS`) |
+| `check dclgen` | SQL host variables against their DCLGEN columns, or against the real DB2 DDL with `--ddl` |
+| `lint --rule <rule>` | Single-rule runs for `recursion-check`, `move-type-check`, `linkage-check`, `sql-cics-check`, `pii-exposure` and the other lint rules |
 
 ```bash
 lu cobol analyze unused --inside src/ORDPOST.cbl
@@ -354,6 +349,7 @@ lu cobol analyze xref src/ORDPOST.cbl
 lu cobol analyze business-rules src/ORDVAL.cbl --format text
 lu cobol analyze lineage src/ORDPOST.cbl --field ORD-AMT --format text
 lu cobol analyze diff old/ORDPOST.cbl src/ORDPOST.cbl --format text
+lu cobol analyze pii src/ORDPOST.cbl
 ```
 
 ```text
@@ -374,14 +370,14 @@ procedure:
 
 | Command | What it gives you |
 |---|---|
-| `codebase-graph` | The CALL / LINK / XCTL and COPY graph of a source tree (JSON, DOT, Mermaid) |
-| `copybook-impact` | Every program a copybook change reaches, through nested `COPY` chains |
-| `unused` | Copybooks no program COPYs, and programs no program calls and no JCL step runs |
-| `call-check` | Every `CALL` against the callee's `USING`: argument count, BY VALUE / BY REFERENCE, byte length, USAGE, `RETURNING` |
-| `field-impact` | Where a field's value flows across programs, files, DB2 columns and JCL datasets |
-| `widen-check` | What breaks if a field's PICTURE changes |
-| `jcl` | Which program each JCL step runs, and each DD's dataset (needs `lucille.jcl`) |
-| `defs` | A CICS CSD, BMS map, DB2 DDL, IMS DBD or PSB member as JSON (kind detected, or `--kind`) |
+| `analyze codebase-graph` | The CALL / LINK / XCTL and COPY graph of a source tree (JSON, DOT, Mermaid) |
+| `analyze copybook-impact` | Every program a copybook change reaches, through nested `COPY` chains |
+| `analyze unused` | Copybooks no program COPYs, and programs no program calls and no JCL step runs |
+| `check calls` | Every `CALL` against the callee's `USING`: argument count, BY VALUE / BY REFERENCE, byte length, USAGE, `RETURNING` |
+| `analyze reach` | Where a field's value flows across programs, files, DB2 columns and JCL datasets (`--all-paths` for every path) |
+| `analyze change-scope --to PIC` | What breaks if a field's PICTURE changes |
+| `lu jcl analyze programs` | Which program each JCL step runs, and each DD's dataset (needs `lucille.jcl`) |
+| `lu defs` | A CICS CSD, BMS map, DB2 DDL, IMS DBD or PSB member as JSON (kind detected, or `--kind`) |
 
 ```bash
 lu cobol analyze codebase-graph src/ --format mermaid -o graph.mmd
@@ -409,29 +405,33 @@ ERROR   truncation   ORDPOST:HIST-REC.HIST-CUST-ID (line 48)
 ```
 
 A dynamic `CALL` is followed to every target its variable can hold. When the
-byte length changes, `widen-check` also lists the records whose later fields
-shift, the `REDEFINES` that overlay the field, the files whose LRECL changes
-(and the other programs reading the same dataset), and the CALL / LINKAGE
-records on both sides.
+byte length changes, `change-scope --to` also lists the records whose later
+fields shift, the `REDEFINES` that overlay the field, the files whose LRECL
+changes (and the other programs reading the same dataset), and the CALL /
+LINKAGE records on both sides.
 
 ### Test data
 
 | Command | What it gives you |
 |---|---|
-| `gen-data` | Synthetic records that fit each field's PICTURE, USAGE and level-88 values, as CSV, JSON, record bytes or hex |
-| `decode` | A record file (ASCII or EBCDIC, fixed or variable) read back through a copybook |
-| `compare` | Two record files compared field by field, matched on a key |
-| `gen-fixtures` | A test bundle for a whole program: one scenario per branch, the data each file, CALL, SQL or CICS boundary supplies, and what to assert |
+| `generate data` | Synthetic records that fit each field's PICTURE, USAGE and level-88 values, as CSV, JSON, record bytes or hex |
+| `generate decode` | A record file (ASCII or EBCDIC, fixed or variable) read back through a copybook |
+| `convert` | Bidirectional conversion between record files and CSV, JSON or JSONL, with optional `--mask` PII masking |
+| `check records` | Two record files compared field by field, matched on a key |
+| `generate fixtures` | A test bundle for a whole program: one scenario per branch, the data each file, CALL, SQL or CICS boundary supplies, and what to assert |
+| `generate schema` | A schema (`json-schema`, `avro`, `protobuf`, `sql`) or typed record codec (`python`, `java`) from a copybook |
 
 ```bash
 lu cobol generate data copybooks/ORDREC.cpy --rows 100 --seed 7 -o orders.csv
 lu cobol generate data copybooks/ORDREC.cpy --rows 100 --seed 7 --format record --charset ebcdic -o expected.dat
 lu cobol generate data copybooks/ORDREC.cpy --rows 99 --seed 7 --format record --charset ebcdic -o actual.dat
 lu cobol generate decode expected.dat --copybook copybooks/ORDREC.cpy --charset ebcdic --max-records 5
+lu cobol convert expected.dat --copybook copybooks/ORDREC.cpy --charset ebcdic --to jsonl -o orders.jsonl
 lu cobol check records expected.dat actual.dat --copybook copybooks/ORDREC.cpy --charset ebcdic --key ORD-ID
 lu cobol generate fixtures src/ORDPOST.cbl --list-boundaries
 lu cobol generate fixtures src/ORDPOST.cbl --scenarios all --seed 7 -o bundle.json
 lu cobol generate fixtures src/ORDPOST.cbl --scenarios branches --format csv-dir -o fixtures/
+lu cobol generate schema copybooks/ORDREC.cpy --to json-schema -o ordrec.schema.json
 ```
 
 ```text
@@ -442,9 +442,9 @@ matched 99, changed 0, missing 1, extra 0
 ...
 ```
 
-A `--seed` makes `gen-data` and `gen-fixtures` output byte-identical across
-runs. `compare` exits like `cmp`: 0 when the files match, 1 when they differ,
-2 when the run failed. The bundle format is in
+A `--seed` makes `generate data` and `generate fixtures` output byte-identical
+across runs. `check records` exits like `cmp`: 0 when the files match, 1 when
+they differ, 2 when the run failed. The bundle format is in
 [design/cobol/fixture-bundle-schema.md](../../../design/cobol/fixture-bundle-schema.md).
 
 ### Ask about a program or codebase
@@ -456,13 +456,14 @@ current directory), and what could not be checked listed under caveats.
 
 | Command | What it gives you |
 |---|---|
-| `slice` | Only the statements that can change one field (or, with `--forward`, that its value reaches), with the IFs they run under |
-| `brief` | A program on one screen: interface, files and their C/R/U/D use, SQL tables, calls, health, worst lint findings, the JCL that runs it |
-| `callers-of` | Every PERFORM / GO TO into a paragraph, or every CALL / LINK / XCTL to a program |
-| `where-from` | Where a field's value comes from, across programs, files, DB2 tables and CALLs |
-| `find-statements` | Parsed statements by verb, operand (and its role), text or paragraph, in one file or all of them |
-| `dataset-users` | Every job, step and program that reads or writes a dataset or DB2 table (needs `lucille.jcl`) |
-| `jobs-running` | Every JCL step that runs a program, with its DD -> dataset bindings (needs `lucille.jcl`) |
+| `analyze where-from --statements` | Only the statements that can change one field (replaces retired `analyze slice`), with the IFs they run under |
+| `analyze brief` | A program on one screen: interface, files and their C/R/U/D use, SQL tables, calls, health, worst lint findings, the JCL that runs it |
+| `analyze callers-of` | Every PERFORM / GO TO into a paragraph, or every CALL / LINK / XCTL to a program |
+| `analyze where-from` | Where a field's value comes from, across programs, files, DB2 tables and CALLs |
+| `analyze find-statements` | Parsed statements by verb, operand (and its role), text or paragraph, in one file or all of them |
+| `analyze change-scope` | Everything a change to one field touches: lines, records, recompiles (and with `--to PIC`, truncation and layout impact) |
+| `analyze dataset-users` | Every job, step and program that reads or writes a dataset or DB2 table (needs `lucille.jcl`) |
+| `analyze jobs-running` | Every JCL step that runs a program, with its DD -> dataset bindings (needs `lucille.jcl`) |
 
 ```bash
 lu cobol analyze where-from BALANCE src/ACCTUPD.cbl --statements --copybook-path copybooks
@@ -476,11 +477,11 @@ lu cobol analyze jobs-running ACCTUPD --json
 
 | Command | What it gives you |
 |---|---|
-| `le-info` | The signature of an LE callable service or intrinsic function, from the built-in catalogue |
+| `analyze language-env --lookup` | The signature of an LE callable service or intrinsic function, from the built-in catalogue (replaces retired `analyze le-info`) |
 
-The read-only MCP server that gives AI agents these analyzers is the
-top-level `lu mcp` command (needs the `[mcp]` extra), not a `lu cobol`
-subcommand.
+The MCP server that gives AI agents these analyzers (plus the `lu mock`
+runners unless `--no-mock`, and scan-database tools) is the top-level `lu mcp`
+command (needs the `[mcp]` extra), not a `lu cobol` subcommand.
 
 ```bash
 lu cobol analyze language-env --lookup CEEDAYS
@@ -503,11 +504,8 @@ that teaches an agent which subcommand answers which question.
 | Code | Meaning |
 |---|---|
 | 0 | Success. Analyzer findings alone never fail a run |
-| 1 | A file could not be read, parsed or written |
-| 2 | The command line was rejected, or some input only partly parsed (the output is still written) |
-| 3 | A gate tripped: `--fail-on` (`lint`, `call-check`, `widen-check`, `check`) or `jcl --strict` |
-
-`compare` is the exception: 1 means "the files differ".
+| 1 | A gate tripped: `--fail-on` (`lint`, `check calls`, `check edits`, `analyze change-scope --to`), `--strict` (`convert`, `lu jcl analyze programs`, `lu defs`), or files differ (`check records`) |
+| 2 | The command line was rejected, a file could not be read, parsed or written, or some input only partly parsed (the output is still written; see stderr) |
 
 ## The Python API, with examples
 
@@ -776,18 +774,18 @@ from lucille.cobol.analysis.ims_psb_check import check_against_psb
 from lucille.defs import parse_psb
 
 acctupd = parse_cobol(Path("src/ACCTUPD.cbl").read_text()).ast
-print(DclgenChecker(ddl=ddl).check(acctupd).ddl["drift"])     # dclgen-check --ddl
+print(DclgenChecker(ddl=ddl).check(acctupd).ddl["drift"])     # check dclgen --ddl
 psb = parse_psb(Path("defs/CUSTPSB.psb").read_text()).psbs[0]
 custupd = parse_cobol(Path("src/CUSTUPD.cbl").read_text()).ast
-print([f.message for f in check_against_psb(custupd, psb).findings])  # ims-dli --psb
+print([f.message for f in check_against_psb(custupd, psb).findings])  # analyze ims-dli --psb
 ```
 
 `parse_definitions` detects the kind itself and also reads CICS CSD
-(`DEFINE PROGRAM/TRANSACTION/FILE ...`), BMS maps, and IMS DBD and PSB
-sources (`parse_csd`, `parse_bms`, `parse_ddl`, `parse_dbd`, `parse_psb` for
-one kind). `lu defs FILE` prints the same reports as JSON, and
-`dclgen-check --ddl` / `ims-dli --psb` check a program against them. Sample
-sources are in
+(`DEFINE PROGRAM/TRANSACTION/FILE ...`), BMS maps, and IMS DBD, PSB, ACBGEN
+and MFS sources (`parse_csd`, `parse_bms`, `parse_ddl`, `parse_dbd`,
+`parse_psb`, `parse_acb`, `parse_mfs` for one kind). `lu defs FILE` prints the
+same reports as JSON, and `lu cobol check dclgen --ddl` / `lu cobol analyze
+ims-dli --psb` check a program against them. Sample sources are in
 [tests/defs/samples/](../../../tests/defs/samples/).
 
 ### LE catalogue, SARIF and project config
@@ -861,7 +859,9 @@ ruff check . && ruff format .
 python tools/mypy_ratchet.py
 ```
 
-lucille has no CI workflow yet, so run lint, types and the full suite locally before pushing. Test layout and markers:
+`.github/workflows/ci.yml` runs lint, ratchets, import contracts, OKF checks,
+the test suite and coverage floors on every push to `main` and pull request;
+run the commands above locally before pushing. Test layout and markers:
 [.okf/tests.md](../../../.okf/cobol/tests.md).
 
 ## License

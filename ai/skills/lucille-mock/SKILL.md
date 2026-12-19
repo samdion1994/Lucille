@@ -66,7 +66,7 @@ lu mock skills mode      # also on `lu mock setup --check`'s "AI assistant mode"
 
 | Mode | What it changes |
 |---|---|
-| `hands-on` | Propose first, wait for a yes before each change. Read-only commands (`analyze`, `fixtures`, `suites`, `lint`, `explain`, `setup --check`) are free; anything that writes a file or runs the program waits. |
+| `hands-on` | Propose first, wait for a yes before each change. Read-only commands (`fixtures`, `suites`, `dependencies`, `lint`, `explain`, `setup --check`) are free; anything that writes a file or runs the program waits. |
 | `guided` | **(default)** Narrate every step, decide the small things yourself, stop at the checkpoints listed below. |
 | `hands-off` | Run the whole workflow and report once at the end. Decide what `guided` would ask about, write down what you decided, park what won't go green, don't stall. |
 
@@ -309,7 +309,7 @@ the change broke behaviour it should have kept.
   and the whole-program pass it graduates into, plus what to report at
   each step.
 - `reference/cut-dsl.md` -- every `.cut` directive: `MOCK`/`END-MOCK`
-  categories, `ROWS` (one response per call: SQL/READ/RETURN/CALL/MQ/DLI), `EXPECT`, `VERIFY`, `FILE-STATUS IS`,
+  categories, `ROWS` (one response per call: SQL/READ/RETURN/CALL/MQ/DLI/CICS/ACCEPT), `EXPECT`, `VERIFY`, `FILE-STATUS IS`,
   the `BEFORE-ALL`/`BEFORE-EACH`/`AFTER-EACH`/`AFTER-ALL` suite hooks,
   `PROVIDER`/`HEADER`/`ROW`, `*> STUB EXPECT`.
 - `reference/cli-flags.md` -- every subcommand and flag, including the ones

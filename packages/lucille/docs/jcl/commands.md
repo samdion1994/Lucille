@@ -17,7 +17,7 @@ lu jcl --help
 ```text
 usage: lu jcl <verb> [options]
 
-JCL: parse, analyze, show, lint, check
+JCL: parse, analyze, lint, deps
 
   parse              Parse JCL to JSON (--json-schema: the schema)
   analyze            Job summary; analyze NAME runs one analysis
@@ -31,9 +31,7 @@ JCL: parse, analyze, show, lint, check
   analyze paths      Return-code paths
   analyze lineage    Cross-job dataset lineage of a DIR
   analyze programs   Step to COBOL program and DD map
-  show               One STEP, STEP.DD or DD of a job
   lint               Lint files and directories (--list-rules)
-  check syntax       Validate files or a directory
   deps               Programs and PROCs the job runs
 
 Run `lu jcl <verb> --help` for a verb's flags.
@@ -149,7 +147,7 @@ examples/jcl/lineage/FEEJOB.jcl:14: INFO [JCL-LINT-001] DD 'MASTER' in step 'STE
 
 ## `lu jcl check syntax`
 
-> Retired name: use `lu jcl analyze FILE --validate`. `lu jcl check syntax` still runs, but no help lists it.
+> Retired name (along with `lu jcl check`): use `lu jcl analyze FILE --validate`. `lu jcl check syntax` still runs, but no help lists it.
 
 Checks only that the JCL is well formed, and exits non-zero when it is not.
 

@@ -52,8 +52,8 @@ If you change source code covered by `.okf/<lang>/`, update the corresponding `.
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`). `release-please` derives version bumps and `packages/lucille/CHANGELOG.md` from commit titles.
 - Keep pull requests focused on one change and include tests for new behavior or parser edge cases.
-- Do not add runtime dependencies to the core `lucille` package (optional extras are `mcp` and `profiling`).
-- Do not grow `mypy-baseline.txt`, `complexity-baseline.txt`, `silent-except-baseline.txt`, or the `# baseline` blocks in `.importlinter`.
+- Do not add runtime dependencies to the core `lucille` package (optional extras are `mcp`, `profiling`, and `postgres`).
+- Do not grow `mypy-baseline.txt`, `complexity-baseline.txt`, or `silent-except-baseline.txt`, and never add exemptions to `.importlinter` or `tests/public_imports_baseline.txt`.
 
 ## Reporting parser or dialect edge cases
 

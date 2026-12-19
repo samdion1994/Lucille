@@ -9,11 +9,11 @@ touch (`packages/lucille/src/lucille/<lang>/CLAUDE.md`). Where this file and
 ## What this is
 
 One Python distribution, `lucille`, for IBM mainframe code: parsers, static
-analyzers and a COBOL unit-test runner, one subpackage per language under
+analyzers and a COBOL unit-test runner, one subpackage per language/role under
 `packages/lucille/src/lucille/` (`cobol`, `jcl`, `pl1`, `asm`, `defs`, `scan`,
-`mock`, `mcp`, `core`). Start at `packages/lucille/.okf/index.md`, then load
-the knowledge bundle (`packages/lucille/.okf/<lang>/`) for the language you
-are touching.
+`workspace`, `mock`, `mcp`, `core`, plus the `cli` controller). Start at
+`packages/lucille/.okf/index.md`, then load the knowledge bundle
+(`packages/lucille/.okf/<lang>/`) for the language you are touching.
 
 ## Commands
 
@@ -25,15 +25,17 @@ pytest -n auto -q                          # everything, with the coverage floor
 pytest tests/jcl --no-cov                  # one language
 ruff check . && ruff format --check .
 python tools/mypy_ratchet.py               # strict mypy against mypy-baseline.txt
-lint-imports                               # import contracts in .importlinter
-python tools/okf_check.py                  # cobol OKF claims vs. code
+python tools/complexity_ratchet.py         # McCabe > 12 against complexity-baseline.txt
+python tools/silent_except_ratchet.py      # silent catch-all handlers against silent-except-baseline.txt
+lint-imports --no-cache                    # import contracts in .importlinter
+python tools/okf_check.py                  # cobol OKF claims vs. code + bundle paths/links
 ```
 
 ## Rules that a change most often breaks
 
 - Imports between subpackages point one way:
-  `cli > mcp > mock > scan > cobol > (jcl | pl1 | asm | defs) > core`. Never add
-  a line to a `# baseline` block of `.importlinter` or to
+  `cli > mcp > (mock | workspace) > scan > cobol > (jcl | pl1 | asm | defs) > core`.
+  Never add baseline exemptions to `.importlinter` or lines to
   `tests/public_imports_baseline.txt`.
 - A change to OKF-covered source must touch its `.okf` page (a bundle's
   `log.md` is a closed archive and does not count); the pre-commit hook checks it

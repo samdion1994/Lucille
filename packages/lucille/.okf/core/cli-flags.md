@@ -87,4 +87,4 @@ removed; use <replacement>`. Without it argparse's prefix matching would read
 `--json` as an abbreviation of `--json-report` with no message. `takes_value`
 lets `old VALUE` reach that error.
 
-No language uses these builders yet; each switches over in its own P4 PR.
+Every language CLI (`cobol`, `jcl`, `pl1`, `asm`, `mock`) uses these shared builders.

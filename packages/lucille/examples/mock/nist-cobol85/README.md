@@ -36,7 +36,7 @@ feature tests, and WRITEs a formatted pass/fail report, and the paragraphs
   keeping the run clear of the print machinery. (`IC101A` still mocks the
   report `WRITE` it does reach.)
 
-- **The auto-scaffold is only a starter.** `lu mock generate` emits one
+- **The auto-scaffold is only a starter.** `lu mock generate --per-paragraph` emits one
   test case per paragraph, mocking only that paragraph's own boundaries. For
   a CCVS program that is not enough: fall-through reaches the shared
   `WRT-LN` / `PRINT-DETAIL` paragraphs, so an ungenerous scaffold is

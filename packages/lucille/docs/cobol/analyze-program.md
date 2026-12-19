@@ -817,3 +817,43 @@ lu cobol analyze le-info CEEDAYS
 ...
 ```
 
+## `lu cobol analyze pii`
+
+Classifies PII / sensitive data items and flags unmasked `DISPLAY`, `WRITE`/`REWRITE` and `EXEC CICS` output exposures.
+
+```bash
+lu cobol analyze pii examples/mock/custprog/CUSTPROG.cbl --copybook-path examples/mock/custprog/copybooks
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "examples/mock/custprog/CUSTPROG.cbl",
+  "program_id": "CUSTPROG",
+  "program_name": "CUSTPROG",
+  "classified_fields": [
+    {
+      "field_name": "CUST-NAME",
+      "qualified_name": "CUSTREC.CUST-NAME",
+      "category": "person_name",
+      "confidence": "medium",
+      "reason": "personal name field",
+      "picture": "X(30)",
+      "usage": "DISPLAY",
+      "line": 13
+    }
+  ],
+  "exposures": [],
+  "summary": {
+    "classified_count": 1,
+    "exposure_count": 0,
+    "by_category": {
+      "person_name": 1
+    }
+  },
+  "caveats": []
+}
+```
+
+

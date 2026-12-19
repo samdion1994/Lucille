@@ -95,7 +95,7 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | SQLCODE/RESP unchecked, dynamic SQL | `lu cobol lint --rule sql-cics-check FILE` |
 | What changed between two versions? | `lu cobol analyze diff OLD.cbl NEW.cbl` |
 | What does this JCL run, on what data? | `lu jcl analyze programs JOB.jcl --bindings` |
-| What is in this CSD / BMS map / DDL / DBD / PSB? | `lu defs FILE [--kind KIND]` (csd, bms, ddl, dbd, psb) |
+| What is in this CSD / BMS map / MFS / DDL / DBD / PSB / ACBGEN? | `lu defs FILE [--kind KIND]` (csd, bms, mfs, ddl, dbd, psb, acb) |
 | What does `CALL "CEEDAYS"` need? | `lu cobol analyze language-env --lookup CEEDAYS` |
 
 `lint` runs 35 rules over **one** parse -- prefer it to running the rules
@@ -126,7 +126,7 @@ text. Any subcommand takes `--json` for JSON and, unless it prints source,
 records or an AST, `--format text` for a shorter rendering that ends with the
 same caveats block. `lint --format text` emits `file:line:column: severity [rule] message`.
 `lint`, `check calls` and `analyze --tree` also take `--format sarif` (SARIF 2.1.0, for
-code-scanning tools).
+code-scanning tools), and `lint` also takes `--format github` (GitHub Actions annotations).
 
 ## Reading the output honestly
 

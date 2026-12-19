@@ -1,7 +1,7 @@
 ---
 type: Module
 title: CLI
-description: argparse entry point (setup, init, generate, fixtures, run, debug, lint, mutate, collect, dependencies, suites, affected, explain, dashboard, doctor, export, skills, report, journal, clean, runner, job, app, datasets, screens) that orchestrates the splicer, GnuCOBOL runtime, and report formatters.
+description: argparse entry point (setup, init, generate, fixtures, run, debug, lint, mutate, collect, dependencies, suites, affected, explain, dashboard, doctor, export, skills, report, journal, clean, runner, job, app, carve, datasets, screens) that orchestrates the splicer, GnuCOBOL runtime, and report formatters.
 tags: [cli, entrypoint]
 timestamp: 2026-12-05T18:00:00Z
 ---
@@ -9,8 +9,8 @@ timestamp: 2026-12-05T18:00:00Z
 # Overview
 
 `src/lucille/mock/cli/main.py` is the single argparse-based entry point (`prog="lu mock"`,
-`--version` from `lucille.mock.__version__`). It registers 24 subcommands —
-`setup`, `init`, `generate`, `fixtures`, `run`, `debug`, `lint`, `mutate`, `collect`, `dependencies`, `suites`, `affected`, `explain`, `dashboard`, `doctor`, `export`, `skills`, `report`, `journal`, `clean`, `runner`, `job`, `app`, `datasets`, `screens` (`cli/parser.py`) — each wired via `set_defaults(func=...)` and
+`--version` from `lucille.mock.__version__`). It registers 26 subcommands —
+`setup`, `init`, `generate`, `fixtures`, `run`, `debug`, `lint`, `mutate`, `collect`, `dependencies`, `suites`, `affected`, `explain`, `dashboard`, `doctor`, `export`, `skills`, `report`, `journal`, `clean`, `runner`, `job`, `app`, `carve`, `datasets`, `screens` (`cli/parser.py`) — each wired via `set_defaults(func=...)` and
 dispatched from `main()`. All heavy imports (`lucille.cobol`, `lucille.mock.analysis`,
 `lucille.mock.splicer`, `lucille.mock.runtime`, `lucille.mock.dsl`, `lucille.mock.report`,
 `lucille.mock.debug`, `lucille.mock.web`) are
@@ -19,8 +19,8 @@ so `lu mock --version` / `--help` stay fast and don't require Docker or a
 parser install to resolve.
 
 ```
-lu mock setup     -> runtime.docker_toolchain only (build image, start container)
-lu mock init      -> _cmd_generate(--with-data) then _cmd_run(--record-expectations), reentrant  (records iff the Docker daemon is up; run builds a missing toolchain image -- vscode#103)
+lu mock setup     -> runtime.toolchain (native GnuCOBOL or Docker container)
+lu mock init      -> engine.generate_suite(--with-data) then engine.run_suite(--record-expectations)
 lu mock generate  -> parse -> analysis.mock_surface -> dsl.generator  (no Docker)
 lu mock fixtures  -> parse -> lucille.cobol.ProgramFixtureGenerator -> JSON on stdout  (no Docker, no lu mock analysis at all)
 lu mock run       -> engine.checks (static) -> splicer -> runtime -> report
@@ -33,16 +33,16 @@ lu mock dependencies -> parse -> analysis.mock_surface -> analysis.dependencies 
 lu mock explain   -> analysis.refusal.REFUSAL_EXPLANATIONS only  (no Docker, no parsing at all)
 lu mock dashboard -> web.server (loopback HTTP) -> runtime.status.probe()  (read-only Docker)
 lu mock setup --check    -> cli.doctor -> runtime.status.probe() + cobol-parser/config/ai_mode checks  (no Docker mutation, no HTTP)
-lu cobol analyze   -> sys.argv monkeypatch -> lucille.cobol.cli.parse.main() (no Docker, pure pass-through)
 lu mock export    -> engine.checks (static) -> splicer -> engine.mainframe_export (no Docker)
-lu mock skills    -> skills_cmd (install: no Docker, no parsing -- a copytree)
+lu mock skills    -> project.skills (install/plugin: no Docker, no parsing -- a copytree)
                        project.ai_mode (mode: reads/writes the config file's ai_mode key, replaced whole via lucille.core.atomic_write)
 lu mock report    -> report.test_report.build_report (parse + lucille.cobol analyzers + engine.checks; --execute runs engine.run_suite and --mutate mutation.runner.run_mutation in process, into a scratch folder made only then and removed when the report is built) -> report.html_report
 lu mock journal   -> report.journal.append_entry only  (no Docker, no parsing)
 lu mock clean     -> report.artifacts (removes .lucille/ reports and saved results: in a .lucille/ only
                      files ending in a report.artifacts.KINDS suffix, and not its folders, so the
                      checkout root's scan database, floorplan, docs and test data stay)
-lu mcp       -> lucille.mcp.mock (MCP SDK, stdio) -> each tool a child `lu mock <cmd>` run in --root; plus lucille.mcp.cobol's tools in-process
+lu mock carve     -> carving from trace + optional boundary events into a standalone .cut suite
+lu mcp            -> lucille.mcp.mock (MCP SDK, stdio) -> each tool a child `lu mock <cmd>` run in --root; plus lucille.mcp.cobol's tools in-process
 lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration-test jobs, runs `run --record-baseline/--baseline` or `--record-expectations` + `--json-report` per suite as child processes)
 ```
 
@@ -95,7 +95,7 @@ lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration
   toolchain it names no container or Docker memory cap), `debug`, `lint`, `mutate`, `export`,
   `collect` (collect, explain, and `_print_command_error`, which compares
   `args.func` against `_cmd_collect` / `_cmd_fixtures`), `skills`, `report`,
-  `journal`, `clean`, `runner`, `analyze`, `job`.
+  `journal`, `clean`, `runner`, `job`, `app`, `carve`, `datasets`, `screens`.
 
 What used to live under `cli/` but is not CLI code moved down a layer
 (see [index](index.md#layering)): the static checks to `engine/checks.py`,
@@ -142,7 +142,7 @@ examples (and, for `run` / `lint`, exit codes) epilog to `init`, `run`,
 as written) and replaces argparse's upper-cased dest metavars with `FILE`,
 `DIR` or `SECONDS` (`_tidy_metavar`). In `main()`:
 
-* a first word that is not a command is `mockymock: unknown command 'rnu'
+* a first word that is not a command is `lu mock: unknown command 'rnu'
   (did you mean 'run'?)` on stderr, exit 2 (`_reject_unknown_command`);
 * a stray `.cut` argument (`run PROG.cbl PROG.cut`) is the subcommand's own
   usage error with `(to name the test file, use --cut PROG.cut)`
@@ -163,48 +163,23 @@ already there; elsewhere it checks what is there and `_missing_message()`
 says what to install. It builds the image only with
 `LUCILLE_MOCK_TOOLCHAIN=docker`; `--rebuild` re-downloads or rebuilds.
 
-## The universal `lucille.toml` project config (2026-09-16)
+## The universal `lucille.toml` project config
 
-`load_config()` now reads **two** files, layered. Design:
-the 2026-09-16 universal-yaml-config design note (removed).
+`load_config()` reads the nearest `lucille.toml` (or `[tool.lucille]` in
+`pyproject.toml`) via `lucille.core.config`:
 
-1. **`lucille.toml`** / **`lucille.toml`** -- the universal project config the
-   whole tool family reads (this CLI, `lu cobol`, the COBOL Analyzer
-   extension). Its `project:` section supplies the settings shared with every
-   other tool (`copybook_path`, `seed`); its `mockymock:` section supplies
-   this CLI's own (`test_root`, `ai_mode`, `copybook_aliases`,
-   `copybook_extensions`) and overrides anything `project:` said. Schema reference: `design/cobol/project-config.md`.
-2. **`lucille.toml`** / `pyproject.toml`'s `[tool.lucille.mock]` -- the
-   tool-specific file, unchanged.
+- `[cobol.project]` supplies the shared settings (`copybook_path`, `seed`).
+- `[mock]` supplies `lu mock`'s own keys (`test_root`, `source_root`,
+  `ai_mode`, `copybook_path`, `seed`, `copybook_aliases`,
+  `copybook_extensions`, `ims_call_names`, `dialect`, `profiles`) and
+  overrides `[cobol.project]` key by key when both set a key.
 
-Each is found by its **own** upward walk (nearest wins per file), so a
-`lucille.toml` at a repo root and a `lucille.toml` in a subproject both apply.
-When both exist the tool-specific file **overrides the universal one key by
-key** -- `_validated_values()` returns only the keys a file actually sets,
-which is what makes that merge possible. First-match-wins across the two was
-rejected: a `lucille.toml` setting only `seed` would silently discard a
-`lucille.toml` that set the other three.
-
-`MockConfig.sources` lists every contributing file, base first;
-`.source` stays the one that had the last word (where `skills mode --set`
-would write), and `doctor` reports the whole chain rather than just the
-winner.
-
-The YAML parsing and the `project:` schema are **lucille cobol's**
-(`lucille.cobol.config.load_project_config`), soft-imported: that module lands
-in lu cobol 1.10 (on its `main`; no tagged release through v1.9.0
-carries it as of 2026-10-04), the dependency floor here is deliberately not raised
-for it, and a project with a `lucille.toml` on an older parser gets a
-`ConfigError` naming the version to install. The discovery walk itself is
-implemented here (`find_universal_config()`) precisely so that case produces
-that message instead of silently skipping the file.
-
-`skills mode --set` **refuses** to rewrite a `lucille.toml`, printing the two
-lines to paste under its `mockymock:` section -- unlike the `pyproject.toml`
-refusal (where a new `lucille.toml` would shadow the whole table), a new
-file here would layer correctly, but splitting a project's settings across
-two files when the point of the universal one is a single place is not a
-decision to make for the user.
+`MockConfig.sources` lists the contributing file(s); `.source` is the config
+file in effect (where `skills mode --set` writes), and `setup --check` /
+`doctor` reports it. `skills mode --set` updates `[mock]` in `lucille.toml`
+in place (or creates `lucille.toml` when none exists), and refuses to write
+beside a `pyproject.toml` that configures `[tool.lucille]` so it cannot
+shadow that table.
 
 User-facing text names no removed design note: the help of `init`, `generate`, `run`, `collect` and `explain` and the STOP RUN / GOBACK notice of `generate` say what they have to say without a `design/mock/...` path.
 
@@ -274,14 +249,14 @@ returns the document and `main.py` emits it.
 ## Argument resolution (2026-09-15)
 
 Before dispatch, `main()` loads the project config file
-(`src/lucille/mock/project/config.py`'s `load_config()`: the `lucille.toml` and
-`lucille.toml` / `[tool.lucille.mock]` layers above, searched from cwd upward)
+(`src/lucille/mock/project/config.py`'s `load_config()`: `lucille.toml` or
+`pyproject.toml`'s `[tool.lucille]`, searched from cwd upward)
 and stashes it on `args._config`; a malformed file is `ConfigError`, caught in
 `main()`. Only a subcommand that would read the config (one whose
 subparser defines `copybook_path` or `seed`) fails on it -- printed as a
 clean error, exit 1, as JSON for `collect --json` and on stderr for
 `fixtures` so their machine-readable stdout contracts hold; `collect`
-without `--json`, `setup`, `dashboard`, `explain`, `skills`, `analyze` run
+without `--json`, `setup`, `dashboard`, `explain`, `skills` run
 on with `args._config = None`, and `doctor` reloads the file itself to
 report the error as a `WARN` check. Unknown keys are a `ConfigError` too
 (a typo'd `copybook-path`, or `timeout`, which is deliberately not
@@ -394,8 +369,8 @@ traversal check rejects a link that resolves outside its directory), and a
 last, a real `GTTLBI0A.cpy` anywhere earlier still wins, and every
 consumer of `args.copybook_path` sees the alias with no change of its own.
 A staging failure (`OSError`) prints a warning and leaves the list as it
-was. Both keys are read from `lucille.toml` / `[tool.lucille.mock]` or
-`lucille.toml`'s `mockymock:` section; the near-miss hint now names them.
+was. Both keys are read from `[mock]` in `lucille.toml` (or `[tool.lucille.mock]`
+in `pyproject.toml`); the near-miss hint now names them.
 
 **Conventional copybook folders (2026-10-24):** `effective_copybook_paths`
 now walks `_default_copybook_dirs(program)`: each of `copybooks`,
@@ -526,7 +501,7 @@ moment it is made. Two halves:
   pre-existing). A file REF lacks is copied as it is on disk, so a suite
   written since REF runs against REF's program, at the same root-relative
   paths in a
-  scratch folder, plus the root's `lucille.toml`/`lucille.toml`/
+  scratch folder, plus the root's `lucille.toml` /
   `pyproject.toml`. The dependency set comes from the work tree, so
   `_add_revision_copybooks` then expands the copied program (and each
   `USE REAL CALL` program) again over the copy and fetches, from REF's
@@ -2021,7 +1996,7 @@ theirs.
 tests: it sets a repository / VS Code workspace up for the mocky-mock VS
 Code extension (detect, ask, write `lucille.toml` and `.vscode/settings.json`,
 verify with `fixtures` + `suites`). Its `reference/settings.md` is the
-single list of every setting across `lucille.toml`, `lucille.toml`, the
+single list of every setting across `lucille.toml` (`[cobol.project]` and `[mock]`), the
 extension's `mockymock.*` settings and the `LUCILLE_MOCK_*` environment
 variables; `tests/mock/unit/test_mock_setup_skill.py` fails when a config
 key, AI mode or environment variable is added without it.

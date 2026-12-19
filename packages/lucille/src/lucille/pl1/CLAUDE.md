@@ -55,18 +55,24 @@ lu pl1 tokenize <file.pli>
 ```
 src/lucille/pl1/
 ├── __init__.py           ← public API: PL1Parser, parse_pl1, ErrorRecoveryMode
+├── api.py                ← surface for other packages; main(argv, prog) and command_help()
 ├── lexer.py              ← Lexer, Token, TokenType (34 types), tokenize_pl1()
 ├── parser.py             ← PL1Parser: top-level parse() entry point
 ├── _errors.py            ← ParseError (LexerError lives in lexer.py)
+├── _margins.py           ← *PROCESS MARGINS handling and sequence-number margin stripping
+├── _preprocess.py        ← preprocessor directive scanning (%DECLARE, %IF, %INCLUDE, ...)
+├── _source_manager.py    ← source-manager include extraction
 ├── batch.py              ← parse_files(), BatchResult for multi-file parsing
 ├── cli/                  ← entry point: lu pl1 command
 ├── models/
 │   ├── ast_base.py       ← ASTNode, SourceLocation, ASTValidator
 │   ├── program.py        ← PL1Program, PL1Procedure, PL1Block
+│   ├── schema.py         ← JSON output schema_version ("1")
 │   └── statements/       ← CallStatement, FetchStatement, IncludeDirective,
 │                            ProcedureDecl, EntryStatement, NestingContext, ...
 ├── parsers/
 │   └── statements/       ← per-statement parsers (parse_from_tokens, called by _walk_tokens)
+│                            plus declare_scanner.py (ENTRY ... EXTERNAL('alias') scan)
 └── plugins/
     ├── options.py        ← ErrorRecoveryMode, ParseStatistics (lucille.core.frontend),
     │                        MemoryConfiguration, SerializationConfig
@@ -136,7 +142,7 @@ pytest tests/pl1/test_enterprise.py -v --tb=short --no-cov
 
 - **Fixed vs free-format source** — PL/1 is traditionally column-based; `PL1Parser(margins="auto")` (default) applies the `MARGINS` option of the leading `*PROCESS` statements, else blanks columns 1 and 73–80 when the source looks sequence-numbered; the lexer itself ignores columns
 - **PROCEDURE / BEGIN / END** — nesting is tracked as IF/DO/SELECT context on each CALL/FETCH; `BEGIN` / `PROC` / `PACKAGE` push block frames (no model) so `END` and `END label` close the right group; `test_nesting.py` is the authoritative correctness test
-- **DECLARE** statements carry heavy type information (`CHAR(80) VARYING`, `FIXED BINARY(31)`)
+- **DECLARE** statements are scanned narrowly for `ENTRY ... EXTERNAL('alias')` declarations (`declare_scanner.py`) to resolve aliased calls; full variable type declarations (`CHAR(80) VARYING`, `FIXED BINARY(31)`) are not modeled as AST nodes yet
 - **CALL**, **FETCH** and **%INCLUDE/%COPY** are the dependency-producing constructs; `ON` conditions are not recognized
 - **DB2 SQL** embedded via `EXEC SQL ...;` is not recognized — no dependency is produced (see `.okf/pl1/gotchas.md` §1)
 - **IMS/CICS** entry points mirror HLASM patterns; look at `src/lucille/asm/CLAUDE.md` for context

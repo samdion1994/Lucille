@@ -15,7 +15,7 @@ language:
 | `lucille.pl1` | PL/I parser and dependency extraction | `packages/lucille/src/lucille/pl1/CLAUDE.md` | `packages/lucille/.okf/pl1/` |
 | `lucille.asm` | HLASM parser, dependency extraction, macros | `packages/lucille/src/lucille/asm/CLAUDE.md` | `packages/lucille/.okf/asm/` |
 | `lucille.defs` | CICS CSD and BMS maps, DB2 DDL, IMS DBD/PSB (formerly `lucille.cobol.definitions`) | | `packages/lucille/.okf/defs/` |
-| `lucille.scan` | `lu scan`: repository connections (COBOL, JCL, PL/I, HLASM, definitions) into SQLite, and what reads it directly: `entry-points`, `call-tree`, `metrics` | | `packages/lucille/.okf/scan/` |
+| `lucille.scan` | `lu scan`: repository connections (COBOL, JCL, PL/I, HLASM, definitions) into SQLite or PostgreSQL, and what reads it directly: `entry-points`, `call-tree`, `metrics` | | `packages/lucille/.okf/scan/` |
 | `lucille.workspace` | Cross-language work over a checkout: the agent tools (`lucille.workspace.agent`), the question subcommands, `ask`, `init`, `defs`, `jcl analyze programs`, `floorplan`, `docs`, `testdata`, `bench` | | `packages/lucille/.okf/workspace/` |
 | `lucille.mock` | COBOL unit tests with mocked boundaries (formerly mockymock) | the `lucille-mock-dev` skill (`.claude/skills/`) | `packages/lucille/.okf/mock/` |
 | `lucille.mcp` | The MCP server (the only package importing the MCP SDK) | | `packages/lucille/.okf/cobol/mcp.md` |
@@ -71,10 +71,11 @@ release-please-config.json one version for the whole distribution
 .githooks/pre-commit       OKF staleness + OKF content + ruff + lint-imports + the
                            complexity and silent-except ratchets
 site/, assets/             the GitHub Pages landing page, logo and benchmark images
-.pre-commit-hooks.yaml     cobol-lint, cobol-check, jcl-lint hooks for other repos
+.pre-commit-hooks.yaml     cobol-lint, cobol-lint-changed, cobol-check, jcl-lint hooks for other repos
 actions/                   cobol-lint and jcl-lint GitHub Actions for other repos
 .claude/                   dev-time AI: settings.json (hooks), agents/, skills/
 .claude-plugin/            the marketplace: plugins `cobol` and `cobol-testing`
+.github/plugin/            GitHub Copilot plugin (`lucille`)
 ai/skills/                 the shipped skills, the only copy in git (the wheel
                            build copies them in: packages/lucille/hatch_build.py)
 ai/plugins/<name>/hooks/   each plugin's hook scripts
@@ -133,7 +134,7 @@ python tools/okf_check.py [--write]        # cobol OKF claims vs. code + every b
 ## Rules
 
 - **One ruff config** for everything (`[tool.ruff]`, line length 88, ruff
-  0.17.6 as pinned).
+  0.17.7 as pinned).
 - **Complexity**: McCabe 12 everywhere in `src/lucille`, gated by
   `tools/complexity_ratchet.py` (pre-commit and the CI lint job), not by
   `ruff check`. A new function over 12, or a baselined one that grows, fails;
@@ -158,11 +159,10 @@ python tools/okf_check.py [--write]        # cobol OKF claims vs. code + every b
   Claude Code `PostToolUse` hook both run `tools/okf_staleness_check.py`;
   `tools/okf_check.py` checks the cobol bundle's claims and every bundle's
   repo paths and links.
-- **Import contracts**: never add a line to a `# baseline` block of
-  `.importlinter` or to `tests/public_imports_baseline.txt`; delete lines
-  as the imports go (a stale `.importlinter` entry fails
-  `tests/test_import_contracts.py`, a stale baseline line fails
-  `tests/test_public_imports.py`).
+- **Import contracts**: never add baseline exemptions to `.importlinter` or
+  lines to `tests/public_imports_baseline.txt`; delete lines as the imports go
+  (a stale `.importlinter` entry fails `tests/test_import_contracts.py`, a stale
+  baseline line fails `tests/test_public_imports.py`).
 - **The command line is a contract**: `tests/cli/golden_commands.tsv` lists
   every command path the `lucille` controller routes (nested actions that a
   group parses itself are pinned only where `EXTERNAL` names them); change
@@ -175,6 +175,6 @@ python tools/okf_check.py [--write]        # cobol OKF claims vs. code + every b
   (`tests/cli/test_retired_commands.py`).
   `tests/cli/test_e2e_commands.py` runs every one of those paths for real
   through `lucille`; a new command needs a case there too.
-- **No runtime dependencies** in the core. Optional extras: `mcp`, `profiling`.
+- **No runtime dependencies** in the core. Optional extras: `mcp`, `profiling`, `postgres`.
 - License AGPL-3.0-or-later. Published to PyPI via Trusted Publishing on release (`.github/workflows/release-please.yml`).
 - Commits follow Conventional Commits (release-please reads them).

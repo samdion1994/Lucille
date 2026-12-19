@@ -362,26 +362,29 @@ lu cobol analyze codebase-graph tests/cobol/samples/lineage
   "programs": [
     {
       "program_id": "MISC",
-      "path": "tests\\cobol\\samples\\lineage\\MISC.cbl",
+      "path": "tests/cobol/samples/lineage/MISC.cbl",
       "calls": [
         "SUBA"
       ],
       "copies": [],
-      "parse_failed": false
+      "parse_failed": false,
+      "transitive_copies": []
     },
     {
       "program_id": "READER",
-      "path": "tests\\cobol\\samples\\lineage\\READER.cbl",
+      "path": "tests/cobol/samples/lineage/READER.cbl",
       "calls": [],
       "copies": [],
-      "parse_failed": false
+      "parse_failed": false,
+      "transitive_copies": []
     },
     {
       "program_id": "SUBPGM",
-      "path": "tests\\cobol\\samples\\lineage\\SUBPGM.cbl",
+      "path": "tests/cobol/samples/lineage/SUBPGM.cbl",
       "calls": [],
       "copies": [],
-      "parse_failed": false
+      "parse_failed": false,
+      "transitive_copies": []
     },
     {
 ...
@@ -441,22 +444,22 @@ lu cobol analyze unused tests/cobol/samples/lineage --jcl examples/jcl/lineage
   "uncalled_programs": [
     {
       "program_id": "MISC",
-      "path": "tests\\cobol\\samples\\lineage\\MISC.cbl"
+      "path": "tests/cobol/samples/lineage/MISC.cbl"
     }
   ],
   "jcl_entry_points": [
     {
       "program_id": "READER",
-      "path": "tests\\cobol\\samples\\lineage\\READER.cbl",
+      "path": "tests/cobol/samples/lineage/READER.cbl",
       "run_by": [
-        "examples/jcl/lineage\\FEEJOB.jcl: FEEJOB.STEP030"
+        "examples/jcl/lineage/FEEJOB.jcl: FEEJOB.STEP030"
       ]
     },
     {
       "program_id": "WRITER",
-      "path": "tests\\cobol\\samples\\lineage\\WRITER.cbl",
+      "path": "tests/cobol/samples/lineage/WRITER.cbl",
       "run_by": [
-        "examples/jcl/lineage\\FEEJOB.jcl: FEEJOB.STEP010"
+        "examples/jcl/lineage/FEEJOB.jcl: FEEJOB.STEP010"
       ]
     }
   ],

@@ -58,9 +58,10 @@ languages:
   Commands that start another `lu mock` command (`affected`, `report
   --execute`, `app run`) pass the choice on.
 - `--format text|json` (default `text`) on every command that can print
-  JSON (`suites`, `affected`, `generate`, `run`, `lint`, `collect`,
-  `explain`, `doctor`, `app diff`, `skills mode`); `--json` is the
-  permanent short form of `--format json`.
+  JSON (`setup --check`, `suites`, `affected`, `generate`, `run`, `lint`,
+  `collect`, `dependencies`, `explain`, `doctor`, `carve`, `app diff`,
+  `screens`, `skills mode`); `--json` is the permanent short form of
+  `--format json`.
 - `--copybook-path DIR` is repeatable everywhere; giving none uses the
   config file's list.
 - `-j N` / `--jobs N` (at least 1) and `-v` / `--verbose` mean the same on
@@ -69,7 +70,7 @@ languages:
 ## `lu mock setup`
 
 ```bash
-lu mock setup [--rebuild]
+lu mock setup [--rebuild] [--check] [--json]
 ```
 
 Makes sure GnuCOBOL is ready, then prints where it is and its version.
@@ -95,9 +96,9 @@ lu mock init <program.cbl> [options]
 One command from a COBOL program to a `.cut` file with real, recorded
 assertions: `generate --with-data` followed by `run
 --record-expectations`, so the first scaffold has generated mock data
-and recorded expected values instead of empty bodies. Needs Docker for
-the recording half; without it, degrades to a plain data-driven scaffold
-and prints the next step.
+and recorded expected values instead of empty bodies. Needs a GnuCOBOL
+toolchain (native or Docker) for the recording half; without it, degrades
+to a plain data-driven scaffold and prints the next step.
 
 | Option | Default | Description |
 |---|---|---|
@@ -144,7 +145,7 @@ that. Never touches Docker.
 | `--rows N` | generator default | Rows to generate per data table (`--rows 0` is honored, e.g. to force an immediate-EOF scenario). Mutually exclusive with `--fixtures`. |
 | `--placeholder CATEGORY:KEY` (repeatable) | none | Downgrade one boundary's generated mock body back to a plain placeholder, e.g. `--placeholder READ:INV-FILE`. |
 | `--real SUBPROGRAM.cbl` (repeatable) | none | Load-module suite: the subprogram runs for real (`USE REAL CALL ... FROM`), its own boundaries get placeholder MOCKs in BEFORE-EACH. |
-| `--real-files` | off | Level-2 suite: every sequential file is real. Each case's READ data is written to `data/<PROG>/<n>-<FILE>.dat` (`USE REAL FILE ... FROM`), each output file gets `EXPECT FILE ... MATCHES "expected/..."`, recorded by the first `run --record-expectations`. Indexed and relative files stay mocked. Not with `--per-paragraph`. |
+| `--real-files` | off | Level-2 suite: every sequential and indexed file is real. Each case's READ data is written to `data/<PROG>/<n>-<FILE>.dat` (`USE REAL FILE ... FROM`), indexed files are loaded by key, and each output file gets `EXPECT FILE ... MATCHES "expected/..."`, recorded by the first `run --record-expectations`. Relative files stay mocked. Not with `--per-paragraph`. |
 | `--real-file FILE` (repeatable) | none | `--real-files` for the named files only; the rest stay mocked. Files named in one OPEN or CLOSE (`OPEN INPUT A OUTPUT B`) must be named together. Not with `--real-files` or `--per-paragraph`. `lu mock dependencies` lists the candidates: what it shows as real-able is exactly what this accepts, and a refusal (exit 2) gives its reason. |
 
 Examples:
@@ -195,8 +196,8 @@ lu mock run <program.cbl> --cut <program.cut> [options]
 ```
 
 The full pipeline and the command you'll use most: parse, statically check
-the `.cut` file, splice in the mocks, compile with real GnuCOBOL inside
-Docker, execute, and report pass/fail.
+the `.cut` file, splice in the mocks, compile with real GnuCOBOL (native
+or in Docker), execute, and report pass/fail.
 
 | Option | Default | Description |
 |---|---|---|
@@ -458,6 +459,7 @@ turns it off).
 | `--since REF` | `HEAD` | With no FILE: the files changed since REF. |
 | `--hook` | off | Read a PostToolUse event on stdin; new failures go to stderr with exit 2. |
 | `--list` | off | List the affected suites and run nothing. |
+| `--run` | on | Run the affected suites (default; overrides `--list`). |
 | `--watch` | off | Watch COBOL, copybook, and `.cut` files and re-run affected suites on edit. |
 | `--interval SEC` | `0.5` | Poll interval in seconds for `--watch`. |
 | `--no-baseline` | off | Report every failure, without the HEAD re-run. |
@@ -619,7 +621,8 @@ belong to lu cobol; see its own reference.
 lu mock report [PROGRAM.cbl] [--cut PROGRAM.cut] [-o PATH]
     [--json-report PATH] [--execute] [--mutate] [--rerun]
     [--run-json PATH] [--coverage-json PATH] [--mutation-json PATH]
-    [--journal PATH] [--scenarios happy|branches|all|none] [--seed N]
+    [--mainframe-output DIR] [--journal PATH]
+    [--scenarios happy|branches|all|none] [--seed N]
     [--timeout S] [--mutation-threshold PCT] [--copybook-path DIR ...]
 ```
 
@@ -629,15 +632,16 @@ inventory, lint, scenarios, run, coverage, mutation, dialect, verdict), a
 program-analysis section (health score, call graph, complexity, lint, data
 flow, interface, dead code and duplicates, from lu cobol), a verification
 level per test case (L0 static, L1 executed, L2 strong, L3
-dialect-checked), assertion labels (INTENT / CHARACTERIZATION /
-unlabelled), and findings ranked by severity.
+dialect-checked, or L4 mainframe-confirmed with `--mainframe-output`),
+assertion labels (INTENT / CHARACTERIZATION / unlabelled), and findings
+ranked by severity.
 
 | Option | Default | Description |
 |---|---|---|
 | `-o`, `--output` | `.lucille/<cut stem>.report.html` next to the `.cut` | HTML path (one report per suite). |
-| `--json-report` | next to the HTML (`.lucille/<cut stem>.report.json`) | Where the report is also written as JSON; it always is. The old spelling `--json PATH` still works for one release, with a deprecation warning. |
-| `--execute` | off | Run the suite with coverage now (Docker) -- unless `run` already saved a result for this exact program, suite and copybooks, which is reused. |
-| `--mutate` | off | Run mutation testing now (Docker, slower) -- unless `mutate` already saved a complete result for this exact program, suite and copybooks, which is reused. |
+| `--json-report` | next to the HTML (`.lucille/<cut stem>.report.json`) | Where the report is also written as JSON; it always is. The old spelling `--json PATH` was removed in 2.0.0 and exits 2 naming `--json-report FILE`. |
+| `--execute` | off | Run the suite with coverage now (GnuCOBOL) -- unless `run` already saved a result for this exact program, suite and copybooks, which is reused. |
+| `--mutate` | off | Run mutation testing now (GnuCOBOL, slower) -- unless `mutate` already saved a complete result for this exact program, suite and copybooks, which is reused. |
 | `--rerun` | off | With `--execute`/`--mutate`, run again even when a saved result could be reused. |
 | `--run-json` / `--coverage-json` / `--mutation-json` | none | Reuse results an earlier `run --json-report` / `run --coverage-json` / `mutate --json-report` wrote, instead of re-running. |
 | `--journal` | `.lucille/<cut stem>.journal.jsonl` if present | The assistant's step journal (see `lu mock journal`). |
@@ -679,14 +683,15 @@ Removes what lu mock wrote for a suite (a `.cut`), for every suite of a
 program, or for everything under a directory (default: the current one):
 the `.lucille/` folders' reports and saved results, plus report files
 the older layout left next to programs. Journals are the assistant's own
-record and are kept unless `--all`. `--cache` also clears the compiled
-GnuCOBOL binary cache. `--dry-run` lists without removing.
+record and are kept unless `--all` (which removes both journals and the
+compiled-binary cache). `--cache` clears the compiled GnuCOBOL binary
+cache without removing journals. `--dry-run` lists without removing.
 
 ## `lu mock carve`
 
 ```bash
 lu mock carve <program.cbl> (--trace FILE | --trace-dir DIR) [--boundaries FILE]
-    [-o FILE] [--max-inline-rows N] [--force] [--json]
+    [-o FILE] [--max-inline-rows N] [--copybook-path DIR ...] [--force] [--json]
 ```
 
 Carves route-minimized standalone `.cut` unit tests (marked `CHARACTERIZATION`)
@@ -700,6 +705,7 @@ from a job/app execution trace and optional runtime-broker boundary recording.
 | `--boundaries FILE` | none | Optional recorded boundary events JSON from the runtime broker. |
 | `-o`, `--output FILE` | `<PROGRAM>.carved.cut` | Output `.cut` file path. |
 | `--max-inline-rows N` | `10` | Maximum inline `ROWS` entries per mock before spilling to a companion `FROM CSV` file. |
+| `--copybook-path DIR` (repeatable) | config | Copybook directories, so paragraphs brought in via `COPY` are found when determining the entry `PERFORM` range. |
 | `--force` | off | Overwrite an existing output `.cut` file. |
 | `--json` | off | Print the carve summary as JSON. |
 
@@ -737,8 +743,9 @@ shows it as the run's log.
 lu mock skills install [--project] [--force] [--skill NAME ...] [--target claude|copilot|all]
 ```
 
-Installs the packaged skills -- this one, `cobol-analysis` and
-`cobol-test` -- so a Claude Code or GitHub Copilot session picks them up.
+Installs the packaged skills -- all five (`lucille-mock`, `cobol-analysis`,
+`cobol-test`, `lucille-mock-setup`, and `lucille-floorplan`) -- so a Claude
+Code or GitHub Copilot session picks them up.
 They are plain Agent Skills, so the files are the same for both; only the
 directory differs. `--target claude` (default) writes
 `~/.claude/skills/<name>`; `--target copilot` writes
@@ -755,7 +762,7 @@ existing install (writing nothing) unless `--force` is given.
 lu mock skills plugin [DIRECTORY] [--force]
 ```
 
-Writes the `cobol-testing` plugin (all three skills) as a local plugin
+Writes the `cobol-testing` plugin (all five skills plus hooks) as a local plugin
 marketplace, default `claude-plugin` in the lucille plugins folder (`lu cache info`), and prints the two
 Claude Code commands that install it (`/plugin marketplace add <dir>`,
 `/plugin install cobol-testing@lucille-local`). For an installed lucille with
@@ -958,12 +965,19 @@ lu mock screens signon.screens                 # run the scenario
 lu mock screens signon.screens --show-screens  # with the screen of every turn
 ```
 
-Runs one user session at a CICS terminal against the real compiled
+Runs one user session at a CICS or IMS terminal against the real compiled
 programs: what the user types, the key pressed, what the screen must show
-next. Nothing is mocked; a session answers the programs' `EXEC CICS`
+next. Nothing is mocked; a CICS session answers the programs' `EXEC CICS`
 commands and keeps the screen, the COMMAREA and the files across turns,
-`XCTL`, `LINK` and `RETURN TRANSID` (an abend or `SYNCPOINT ROLLBACK` backs out what the CSD makes recoverable). Use it to check that online programs
-work together; use `lu mock run` for one program and one turn.
+`XCTL`, `LINK` and `RETURN TRANSID` (an abend or `SYNCPOINT ROLLBACK` backs
+out what the CSD makes recoverable). With `MFS`, `PSB` and `DBD` lines the
+session is an IMS terminal instead: transactions come from `TRANSACTION`
+lines or an IMS system definition (`APPLCTN`/`TRANSACT`), `DATABASE <dbd>
+FROM <file>` loads the DL/I databases, the screen follows the MFS MID and
+MOD, and `CALL 'CBLTDLI'` is answered by an IMS session that keeps the
+databases, the conversation's SPA and the message queue, and backs out an
+abended transaction. Use `screens` to check that online programs work
+together; use `lu mock run` for one program and one turn.
 
 The `.screens` file: `SCREENS "<name>"`, then setup lines (`PROGRAMS`,
 `COPYBOOKS`, `MAPS` folders, `RESOURCES "<csd>"` or `TRANSACTION <t> RUNS
@@ -971,7 +985,8 @@ The `.screens` file: `SCREENS "<name>"`, then setup lines (`PROGRAMS`,
 <length> [FIXED|LINES]`, `TESTDATA "<folder>"` for the folder `lu testdata
 --encoding ascii` wrote (every CICS file whose CSD DSNAME is one of its
 datasets takes its records from it, an alternate index path read from its base
-cluster by the alternate key), `START <transaction>`), then `TURN "<name>"` blocks with
+cluster by the alternate key), or `MFS`/`PSB`/`DBD`/`DATABASE` for IMS, and
+`START <transaction>`), then `TURN "<name>"` blocks with
 `TYPE "<text>" INTO <field>`, `PRESS <key>` and `EXPECT MAP | FIELD <f> [NOT]
 TO BE|CONTAIN "<text>" | SCREEN ... | PROGRAMS ... | NEXT TRANSACTION <t> |
 NO NEXT TRANSACTION | ABEND <code> | NO ABEND`. Paths are relative to the file.
@@ -988,7 +1003,7 @@ An abend no `EXPECT ABEND <code>` line expects fails its turn.
 | `--format text\|json` / `--json` | text | The result as JSON: turns, checks, programs, screens. |
 
 Exit 0 every turn passed; 1 a check failed, or something could not run as
-CICS would (listed under `problems:`: a command not emulated, a failure with
+CICS/IMS would (listed under `problems:`: a command not emulated, a failure with
 no RESP, a file with no FILE line, a program that cannot be built); 2 the
 file is missing or cannot be read.
 
@@ -1000,9 +1015,12 @@ lu mcp --root . --no-mock  # lu cobol's tools only
 ```
 
 One server for every language. With the mock runners on (the default) it
-also serves `run_tests`, `affected_tests`, `init_tests`, `run_job`,
-`app_init`, `app_run` and `generate_datasets`, each a child `lu mock`
-run in `--root`. Needs lucille's `[mcp]` extra.
+also serves 18 mock tools (`run_tests`, `affected_tests`, `init_tests`,
+`run_job`, `app_init`, `app_run`, `generate_datasets`, `lint_tests`,
+`generate_tests`, `test_dependencies`, `list_suites`, `mutate_tests`,
+`test_report`, `carve_tests`, `explain_code`, `check_setup`, `app_diff`,
+`run_screens`), each a child `lu mock` run in `--root`. Needs lucille's
+`[mcp]` extra.
 
 | Flag | Default | What it does |
 |---|---|---|
@@ -1015,24 +1033,26 @@ run in `--root`. Needs lucille's `[mcp]` extra.
 
 | Subcommand | Needs GnuCOBOL? | Key options |
 |---|---|---|
-| `setup` | yes | `--rebuild` |
-| `init` | yes (degrades) | `-o`, `--seed`, `--scenarios`, `--copybook-path`, `--force` |
-| `generate` | no | `-o`, `--fill`, `--copybook-path`, `--with-data`, `--fixtures`, `--seed`, `--scenarios`, `--rows`, `--placeholder`, `--real`, `--real-files`, `--real-file` |
+| `setup` | yes (unless `--check`) | `--rebuild`, `--check`, `--json` |
+| `init` | yes (degrades) | `-o`, `--name`, `--seed`, `--scenarios`, `--copybook-path`, `--force` |
+| `generate` | no | `-o`, `--name`, `--force`, `--fill`, `--copybook-path`, `--with-data`, `--per-paragraph`, `--fixtures`, `--seed`, `--scenarios`, `--rows`, `--placeholder`, `--real`, `--real-files`, `--real-file`, `--json` |
 | `fixtures` | no | `--scenarios`, `--seed`, `--rows`, `--copybook-path` |
-| `run` | yes | `--cut`, `--junit-xml`, `--json-report`, `--case`, `--tag`, `--copybook-path`, `--keep-sandbox`, `--verbose`, `--coverage[-out\|-json\|-fail-under]`, `--trace[-json]`, `--timeout`, `--record-expectations`, `--record-baseline`, `--baseline[-json]`, `--branch-coverage`, `--boundary-coverage[-fail-under]`, `--signs` |
+| `run` | yes | `--cut`, `--junit-xml`, `--json-report`, `--json`, `--case`, `--tag`, `--copybook-path`, `--keep-sandbox`, `--verbose`, `--coverage[-out\|-json\|-fail-under]`, `--trace[-json]`, `--timeout`, `--record-expectations`, `--record-baseline`, `--baseline[-json]`, `--branch-coverage`, `--boundary-coverage[-fail-under]`, `--signs` |
 | `debug` | yes | `--cut`, `--case`, `--copybook-path`, `--dap-stdio` |
-| `lint` | no | `--cut`, `--copybook-path` |
-| `mutate` | yes (unless `--list`) | `--cut`, `--copybook-path`, `--list`, `--timeout`, `--json-report`, `--fail-under` |
+| `lint` | no | `--cut`, `--copybook-path`, `--case`, `--tag`, `--json` |
+| `mutate` | yes (unless `--list`) | `--cut`, `--copybook-path`, `--list`, `--timeout`, `-j/--jobs`, `--no-coverage-gate`, `--json-report`, `--fail-under` |
+| `suites` | no | `--name`, `--cases`, `--json` |
+| `affected` | yes (unless `--list`) | `--since`, `--hook`, `--list`, `--run`, `--watch`, `--interval`, `--no-baseline`, `--max-suites`, `--timeout`, `--copybook-path`, `--json` |
 | `collect` | no | `--cut`, `--json`, `--boundaries`, `--copybook-path` |
 | `dependencies` | no | `--copybook-path`, `--extra-copybook-path`, `--json` |
 | `explain` | no | `--list`, `--json` |
 | `dashboard` | read-only probe | `--port`, `--no-browser`, `--reports-dir` |
 | `doctor` | read-only probe | `--json` |
 | `export` | no | `--cut`, `-o`, `--copybook-path`, `--case`, `--tag` |
-| `report` | only with `--execute`/`--mutate` | `--cut`, `-o`, `--json-report`, `--execute`, `--mutate`, `--run-json`, `--coverage-json`, `--mutation-json`, `--journal`, `--scenarios`, `--seed`, `--timeout`, `--mutation-threshold`, `--mainframe-output`, `--copybook-path` |
-| `journal` | no | `--cut`, `--file`, `--step`, `--summary`, `--status`, `--command`, `--decision` |
+| `report` | only with `--execute`/`--mutate` | `--cut`, `-o`, `--json-report`, `--execute`, `--mutate`, `--rerun`, `--run-json`, `--coverage-json`, `--mutation-json`, `--journal`, `--scenarios`, `--seed`, `--timeout`, `--mutation-threshold`, `--mainframe-output`, `--copybook-path` |
+| `journal` | no | `--cut`, `--file`, `--step`, `--summary`, `--from`, `--status`, `--command`, `--decision` |
 | `clean` | no | `--all`, `--cache`, `--dry-run` |
-| `carve` | no | `--trace`, `--trace-dir`, `--boundaries`, `-o`, `--max-inline-rows`, `--force`, `--json` |
+| `carve` | no | `--trace`, `--trace-dir`, `--boundaries`, `-o`, `--max-inline-rows`, `--copybook-path`, `--force`, `--json` |
 | `runner` | yes (native GnuCOBOL) | `--url`, `--token-env`, `--name`, `--once`, `--poll-interval`, `--suite-timeout`, `--work-dir`, `--keep`, `--log-file`, `--log-format`, `--log-level` |
 | `job` | yes | `--src`, `--data`, `--expected`, `--record`, `--generate-inputs`, `--rows`, `--copybook-path`, `--proclib`, `--seed`, `--timeout`, `--json-report`, `--work-dir`, `--keep`, `--trace`, `--signs`, `--allow-degraded` |
 | `app init` | no (generates mocks) | `--jcl`, `--src`, `--copybook-path`, `--proclib`, `--inputs`, `--expected`, `--rows`, `--seed`, `--no-mocks`, `--random-inputs`, `--no-probes`, `--order`, `--scheduler`, `--scheduler-format`, `--data`, `--signs`, `--mask-pii`, `--subset`, `-o`, `--force` |
@@ -1041,6 +1061,6 @@ run in `--root`. Needs lucille's `[mcp]` extra.
 | `lu mcp` | per tool | `--root`, `--tools`, `--no-mock`, `--timeout` |
 | `app run` | yes | `--record`, `--job`, `--json-report`, `--work-dir`, `--keep`, `--trace`, `--allow-degraded`, `--quiet` |
 | `app diff` | yes | `--base`, `--inputs`, `--order`, `--all-jobs`, `--json`, `--hook`, `--work-dir`, `--keep`, `--quiet` |
-| `skills install` | no | `--project`, `--force`, `--skill` |
+| `skills install` | no | `--project`, `--target`, `--force`, `--skill` |
 | `skills plugin` | no | `--force` |
 | `skills mode` | no | `--set`, `--json` |

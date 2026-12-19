@@ -16,4 +16,5 @@ lu mock screens signon.screens --show-screens
 
 Both programs are compiled and run as they are. Nothing is mocked: the
 session answers their `EXEC CICS` commands and keeps the screen, the
-COMMAREA and the file between turns. See `docs/mock/screens.md`.
+COMMAREA and the file between turns. See
+[`docs/mock/screens.md`](../../../docs/mock/screens.md).

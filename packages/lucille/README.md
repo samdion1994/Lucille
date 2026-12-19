@@ -3,7 +3,7 @@
 lucille reads IBM mainframe code (COBOL, JCL, PL/I and assembler) and tells you
 what it does. It can also run COBOL unit tests with the files, SQL and calls
 replaced by test data. Python 3.11 or later; no runtime dependencies
-(`lucille[mcp]` adds the MCP server).
+(optional extras: `lucille[mcp]` for the MCP server, `lucille[postgres]` for PostgreSQL scan storage, and `lucille[profiling]` for `--profile` metrics).
 
 - **Install and quick start:** the [repository README](https://github.com/samdion1994/Lucille#readme).
 - **Examples of every command**, per language: [docs/](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md).

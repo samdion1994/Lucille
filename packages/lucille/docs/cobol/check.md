@@ -287,7 +287,7 @@ lu cobol check edits tests/cobol/samples/lineage/WRITER.cbl --all --root tests/c
 Shows what changing one field's `PICTURE` breaks: receivers that would truncate, and records, files and calls whose layout changes.
 
 ```bash
-lu cobol check widen WS-FEE tests/cobol/samples/lineage --to 9(7)V99
+lu cobol check widen WS-FEE tests/cobol/samples/lineage --to '9(7)V99'
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 24:

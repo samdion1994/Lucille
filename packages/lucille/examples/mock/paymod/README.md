@@ -15,7 +15,7 @@ grade's hourly rate from DB2.
 - `VERIFY CALL "PAYCALC" WAS CALLED 2 TIMES` still counts the real calls.
 
 ```bash
-lu mock run examples/paymod/PAYMAIN.cbl --cut examples/paymod/PAYMAIN.cut
+lu mock run examples/mock/paymod/PAYMAIN.cbl --cut examples/mock/paymod/PAYMAIN.cut
 ```
 
 Change `LK-HOURS` in PAYCALC's LINKAGE to `PIC 9(2)` and the first case
@@ -25,7 +25,7 @@ either program can't see.
 To scaffold a suite like this one:
 
 ```bash
-lu mock generate examples/paymod/PAYMAIN.cbl --real examples/paymod/PAYCALC.cbl
+lu mock generate examples/mock/paymod/PAYMAIN.cbl --real examples/mock/paymod/PAYCALC.cbl
 ```
 
 See [`.okf/mock/dsl.md`](../../../.okf/mock/dsl.md) for the `USE REAL CALL` specification.

@@ -90,7 +90,8 @@ after it, in step 6.
    rules and examples.
 4. **Never claim more proof than you have.** Each test ends at a
    verification level, L0 to L4 (`reference/verification-levels.md`); the
-   report computes L0 to L3, and L4 is a run on z/OS. Quote the level the
+   report computes L0 to L3 (and promotes matching cases to L4 when given
+   `--mainframe-output DIR` from an exported z/OS run). Quote the level the
    report computed; do not round up.
 5. **Record what you decide.** After each step, one `lu mock journal`
    line (below). The final report shows them as a timeline, and it is how

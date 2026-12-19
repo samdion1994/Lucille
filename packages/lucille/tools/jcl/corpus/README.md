@@ -9,9 +9,9 @@ SET symbols, INCLUDEs, OUTPUT, JCLLIB/CNTL, JES statements).
 
 ```bash
 pip install -e ../parser-harness          # Python 3.11+
-harness fetch --manifest tools/corpus/manifest.toml
-harness run   --manifest tools/corpus/manifest.toml --check-baseline \
-              --findings tools/corpus/findings.json --md corpus-report.md
+harness fetch --manifest tools/jcl/corpus/manifest.toml
+harness run   --manifest tools/jcl/corpus/manifest.toml --check-baseline \
+              --findings tools/jcl/corpus/findings.json --md corpus-report.md
 ```
 
 `baseline.json` is the ratchet: `--check-baseline` fails when a file gets

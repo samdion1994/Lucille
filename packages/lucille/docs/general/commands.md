@@ -6,7 +6,7 @@ Commands that work on any language or on the project as a whole.
 
 ## `lu init`
 
-Sets a checkout up so lucille runs for an AI assistant. It writes `AGENTS.md` and `CLAUDE.md` that point the assistant at the right lucille commands, and adds four Claude Code hooks to `.claude/settings.json`: `lu ask` and `lu mock app diff` run before a prompt, `lu cobol check edits` and `lu mock affected` after an edit, and the assistant starts from their output. A prompt hook that cannot answer within its time budget (60 seconds for `lu ask`, 120 for `lu mock app diff`; `LUCILLE_HOOK_BUDGET` sets another number of seconds) says so and names the command to run, so the prompt is not held for nothing. Rerunning it adds nothing twice. `--no-hooks` leaves the settings file alone, and `--dry-run` shows what it would write.
+Sets a checkout up so lucille runs for an AI assistant. It writes `AGENTS.md` and `CLAUDE.md` that point the assistant at the right lucille commands, writes a starter `lucille.toml` when none exists (`--no-config-file` to skip), adds four Claude Code hooks to `.claude/settings.json` (`lu ask` and `lu mock app diff` run before a prompt, `lu cobol check edits` and `lu mock affected` after an edit, so the assistant starts from their output), and warms the per-user facts cache (`--no-warm` to skip). A prompt hook that cannot answer within its time budget (60 seconds for `lu ask`, 120 for `lu mock app diff`; `LUCILLE_HOOK_BUDGET` sets another number of seconds) says so and names the command to run, so the prompt is not held for nothing. Rerunning it adds nothing twice. `--no-hooks` leaves the settings file alone, and `--dry-run` shows what it would write.
 
 ```bash
 lu init --root examples/mock/custprog --dry-run
@@ -85,7 +85,7 @@ copybook_path = ["copy"]
 ## `lu cache`
 
 Shows and clears what lucille keeps for you outside any checkout: the MCP
-facts cache, a scan cache, lucille mock's GnuCOBOL download and its generated
+facts cache, a scan cache, lucille mock's toolchain/work directories and its generated
 Claude plugin. They live under one folder: `%LOCALAPPDATA%\lucille` on
 Windows, `~/Library/Caches/lucille` on macOS, `~/.cache/lucille` (or
 `$XDG_CACHE_HOME/lucille`) elsewhere, or `$LUCILLE_STATE_DIR`. The caches are
@@ -210,31 +210,43 @@ lu ask where does WS-FEE come from --root tests/cobol/samples/lineage
 **Output:**
 
 ```text
-$ lu cobol analyze change-scope WS-FEE --root . --format text
-change-scope WS-FEE
-===================
+$ lu cobol analyze where-from WS-FEE --root . --format text
+where-from WS-FEE
+=================
 field: WS-FEE
+kind: field
+direction: backward
 found: yes
-reference_count: 6
-references:
-  READER.cbl: 28, 31, 35
-  WRITER.cbl: 32, 38, 40
-records: WS-FEE
-record_detail:
-  - record: WS-FEE
-    programs: READER, WRITER
-recompile: READER, WRITER
-declared_in: READER.cbl, WRITER.cbl
-note: references: every line naming the field in a statement or in another data item's clause (declarations, comments...
-
-Caveats (what could not be checked):
-  - [ambiguous-name] WS-FEE is declared in 2 files (READER.cbl, WRITER.cbl) -- the answer covers
-    every one of them; pass copybook to keep one member's declaration
+depth: -
+programs: READER, SUBPGM, WRITER
+tables: ACCOUNT.BALANCE
+datasets: FEEJOB/&&FEES, PROD.FEE.SUMMARY, PROD.TRAN.DAILY
+hit_count: 16
+by_confidence:
+  exact: 15
+  overlap: 1
+may_be_overwritten: 0
+trail_ends:
+  - WRITER:WS-RATE
+  - PROD.TRAN.DAILY@10+9
+  - WRITER:WS-TOTAL
+  - SUBPGM:LK-REC.LK-AMT
+  - WRITER:OUT-REC.OUT-FEE
+  - WRITER:WS-ALT
+hits:
+  - READER.cbl:28  FEE-REC.FEE-FEE
+    program: READER
+    node_kind: item
+    derived: no
+    confidence: exact
+    file: READER.cbl
+    path: READER:FEE-REC.FEE-FEE (MOVE at READER.cbl:28)
+...
 ```
 
 ## `lu scan`
 
-Records a repository's connections in a SQLite database: COBOL, copybooks, JCL, PL/I, HLASM, REXX and the CICS, DB2 and IMS definitions, with every call, include, job step, dataset, table and transaction between them. A name with several candidate files resolves to the nearest one.
+Records a repository's connections in a SQLite or PostgreSQL database: COBOL, copybooks, JCL, PL/I, HLASM, REXX and the CICS, DB2 and IMS definitions, with every call, include, job step, dataset, table and transaction between them. A name with several candidate files resolves to the nearest one.
 
 ```bash
 lu scan examples/mock/oraclemix/src --db oraclemix.db --no-progress
@@ -243,15 +255,17 @@ lu scan examples/mock/oraclemix/src --db oraclemix.db --no-progress
 **Output:**
 
 ```text
-scanned 31 files in examples/mock/oraclemix/src (0.2s): bms 1, copybook 3, job 6, program 21
+scanned 31 files in examples/mock/oraclemix/src (1.1s): bms 1, copybook 3, job 6, program 21
 mode: rebuild
-connections: 171 (resolved 28, system 17, external 86, internal 40)
-  by type: COBOL_DATASET_READS 14, COBOL_DATASET_WRITES 6, accesses_database 1, accesses_file 30, calls 19, creates_dataset 2, declares_cursor 1, depends_on_dataset 28, executes 14, fetches_cursor 1, file_io_manifest 11, includes 11, reads_file 17, reads_table 2, subroutine 2, writes_file 11, writes_table 1
-entry points: 12 (batch_job 6, cics_program 2, ims_transaction 1, mq_listener 1, program_entry 2)
+connections: 176 (resolved 30, system 17, external 89, internal 40)
+  by type: COBOL_DATASET_READS 14, COBOL_DATASET_WRITES 6, accesses_database 1, accesses_file 30, calls 19, creates_dataset 2, declares_cursor 1, depends_on_dataset 28, executes 14, fetches_cursor 1, file_io_manifest 11, includes 11, names_dataset 2, reads_file 17, reads_table 2, receives_map 1, sends_map 1, starts_transaction 1, subroutine 2, writes_file 11, writes_table 1
+entry points: 10 (batch_job 6, cics_program 2, ims_transaction 1, mq_listener 1)
+metrics: 21 programs scored, 27 summaries (`lu metrics`)
+results: 293 data items, 566 field flows
 database: oraclemix.db
 ```
 
-`--incremental` reuses what an earlier scan of the same database read and reparses only the files that changed; `--suffix-only` turns off content sniffing of files without a known suffix; `--jobs N` sets the worker count. See [Scan SQLite database](scan-database.md) for the full schema (tables, views, and example SQL queries).
+`--db FILE|URL` accepts a SQLite file path or a PostgreSQL URL (`postgresql://...`, requiring `lucille[postgres]`; default: `$LUCILLE_DB_URL`, `[scan].db` in `lucille.toml`, or `./.lucille/lucille-connections.db`). `--incremental` reuses what an earlier scan of the same database read and reparses only the files that changed; `--no-results` skips storing per-program COBOL analysis tables for a faster scan; `--suffix-only` turns off content sniffing of files without a known suffix; `--jobs N` sets the worker count; `-v` / `--debug` / `--trace` and `--log-file FILE` log per-phase timing. See [Scan database](scan-database.md) for the full schema (tables, views, and example SQL queries).
 
 ## `lu floorplan`
 
@@ -354,7 +368,7 @@ batch_job ACCTJOB  (ACCTJOB.jcl)
 
 ## `lu metrics`
 
-Shows the numbers `lu scan` stores, so nobody has to walk the graph or read a program to get them. With no name it ranks the programs (`--by risk`, the default, `blast`, `complexity`, `tokens`, `fan-in`, `dead` or `lint`; `--top N`), lists the files that were not read whole or changed since the scan, what nothing uses (programs nothing runs, copybooks nothing COPYs, dead paragraphs, unused fields) and the lint findings by severity. With a name (a program, job, copybook, dataset, `COPYBOOK.FIELD` or a field) it prints the stored summary first, then size and token cost, complexity, dead code, what a change reaches, what a test has to mock, test status, risk, `UNUSED` when nothing uses it, and its lint errors and warnings (`--fields` lists every one). `--format json` gives the same as data.
+Shows the numbers `lu scan` stores, so nobody has to walk the graph or read a program to get them. With no name it ranks the programs (`--by risk`, the default, `blast`, `complexity`, `tokens`, `fan-in`, `dead` or `lint`; `--top N`, `--min N`), lists the files that were not read whole or changed since the scan, what nothing uses (programs nothing runs, copybooks nothing COPYs, dead paragraphs, unused fields; `--unreachable` lists every unreached program) and the lint findings by severity. With a name (a program, job, copybook, dataset, `COPYBOOK.FIELD` or a field) it prints the stored summary first, then size and token cost, complexity, dead code, what a change reaches, what a test has to mock, test status, risk, `UNUSED` when nothing uses it, and its lint errors and warnings (`--fields` lists every one). `--format json` gives the same as data.
 
 ```bash
 lu metrics --db carddemo.db --top 3
@@ -426,11 +440,11 @@ start at jobflow-docs/index.md
 | 4 | `REPORT` | [CUSTRPT](../programs/CUSTRPT.md) | 18 |
 ```
 
-Without `--out` the pages go to `./.lucille/docs`; without `--db` the command uses `./.lucille/lucille-connections.db`, scanning `--repo` first when it does not exist and bringing it up to date otherwise. Run it again after a change: pages whose content is the same are left alone (they carry no date, only the index does), and the page of a program that was deleted is removed. It only ever touches files it wrote, which open with a "Generated by `lu docs`" comment, and stops when another file is in the way. `--format json` prints the counts as data. Delete `jobflow.db` and `jobflow-docs` afterwards. [examples/docs/carddemo](../../examples/docs/carddemo/README.md) holds what it writes for a whole application, AWS CardDemo.
+You can also pass a positional `FOLDER` (`lu docs FOLDER`) to scan and document into `FOLDER/.lucille/docs`. Without `--out` the pages go to `./.lucille/docs`; without `--db` the command uses `./.lucille/lucille-connections.db`, scanning `--repo` first when it does not exist and bringing it up to date otherwise. Run it again after a change: pages whose content is the same are left alone (they carry no date, only the index does), and the page of a program that was deleted is removed. It only ever touches files it wrote, which open with a "Generated by `lu docs`" comment, and stops when another file is in the way. `--format json` prints the counts as data. Delete `jobflow.db` and `jobflow-docs` afterwards. [examples/docs/carddemo](../../examples/docs/carddemo/README.md) holds what it writes for a whole application, AWS CardDemo.
 
 ## `lu testdata`
 
-Generates input files for the batch programs of a checkout, ready to upload to z/OS. It writes one file per dataset a COBOL program reads through a job's DD, from the record the program holds it in (the record it is `READ ... INTO` when that is as long as the file's own, else the file's own record): EBCDIC code page 037 (IBM-037, the only code page written), fixed-length records with no separators, packed and binary fields as z/OS holds them. Where a program moves a field of one file into the `RECORD KEY` of another, that field takes its values from the other file, so the lookup finds a record. An indexed file's records are in key order, one per key. Everything comes from the database `lu scan` wrote; run `lu init` first so the scan finds the copybooks.
+Generates input files for the batch programs of a checkout, ready to upload to z/OS (or to run locally under GnuCOBOL with `--encoding ascii`). It writes one file per dataset a COBOL program reads through a job's DD, from the record the program holds it in (the record it is `READ ... INTO` when that is as long as the file's own, else the file's own record): EBCDIC code page 037 by default (`--encoding ebcdic`, the only EBCDIC code page written), fixed-length records with no separators, packed and binary fields as z/OS holds them. Where a program moves a field of one file into the `RECORD KEY` of another, that field takes its values from the other file, so the lookup finds a record. An indexed file's records are in key order, one per key. Everything comes from the database `lu scan` wrote; run `lu init` first so the scan finds the copybooks.
 
 ```bash
 lu scan examples/mock/jobflow --db jobflow.db --no-progress
@@ -455,9 +469,9 @@ CI-ID,CI-NAME,CI-BALANCE
 75767,MICHAEL WI,72059
 ```
 
-`jobflow-testdata/README.md` lists each file with its record length, record count, key, the record and program it came from and where it goes: the dataset to upload it as, and the job to run after when a job of the checkout loads the dataset from a flat file with `REPRO`. It then lists the fields made to agree across files, each with the MOVE that says they should, what was left out and why, and the FTP commands to upload. `--rows N` sets the records per file (100), `--seed N` gives other values (the same seed writes the same files), `--format json` prints the report as data. Without `--out` the files go to `./.lucille/testdata`; the database is found as `lu docs` finds it. A folder holding a `README.md` this command did not write is left alone.
+`jobflow-testdata/README.md` lists each file with its record length, record count, key, the record and program it came from and where it goes: the dataset to upload it as, and the job to run after when a job of the checkout loads the dataset from a flat file with `REPRO`. It then lists the fields made to agree across files, each with the MOVE that says they should, what was left out and why, and the FTP commands to upload. `--rows N` (`-n N`) sets the records per file (default `100`), `--seed N` gives other values (the same seed writes the same files), `--mask` masks non-key PII fields (SSN, card numbers, emails, DOB, names, keyed by `--seed` or `LUCILLE_MASK_KEY`), `--encoding ascii` writes records as a GnuCOBOL-compiled program reads them (accepted by `lu mock screens` on a `TESTDATA` line), and `--format json` prints the report as data. Without `--out` the files go to `./.lucille/testdata`; the database is found as `lu docs` finds it. A folder holding a `README.md` this command did not write is left alone.
 
-Letters, digits, spaces and the common punctuation are the same bytes under every EBCDIC code page; the output and the README name any file holding a character that is not (`!`, `[`, `]`, `^`, `|`, `@`, `#`, `$` and others), which is right for 037 and to be checked on a system using another. The values fit each field's PICTURE, USAGE and level 88 values and nothing more: a program may still reject a record on a rule of its own. Not generated, and named in the output: a file whose record is one block with no fields in the program reading it, a file holding several layouts under `REDEFINES`, and variable-length records. Files only CICS programs read are not generated, and a key passed to a called program is not followed. The files have not been loaded on z/OS by Lucille. [The use case](../use-cases/test-data.md) shows a whole application. Delete `jobflow.db` and `jobflow-testdata` afterwards.
+Letters, digits, spaces and the common punctuation are the same bytes under every EBCDIC code page; the output and the README name any file holding a character that is not (`!`, `[`, `]`, `^`, `|`, `@`, `#`, `$` and others), which is right for 037 and to be checked on a system using another. The values fit each field's PICTURE, USAGE and level 88 values and nothing more: a program may still reject a record on a rule of its own. Not generated, and named in the output: a file whose record is mostly one opaque field (including a single block redefined elsewhere) and variable-length records. A record with an inline `REDEFINES` overlay is generated through one overlay, with a note naming it. Fields are matched across files where a program moves a field into another file's key, passes a key to a called program, or uses it as an `EXEC CICS` `RIDFLD` bound to a dataset in a CSD; files only CICS programs read are not generated. The files have not been loaded on z/OS by Lucille. [The use case](../use-cases/test-data.md) shows a whole application. Delete `jobflow.db` and `jobflow-testdata` afterwards.
 
 ## `lu bench`
 
