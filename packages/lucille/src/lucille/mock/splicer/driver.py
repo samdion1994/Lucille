@@ -306,6 +306,13 @@ def _reset_index_ws(reset_lines: Sequence[str]) -> list[str]:
     return []
 
 
+def suite_paragraph_name(suite_name: str) -> str:
+    """The 30-char-capped `UT-TESTSUITE-*` driver paragraph name for *suite_name*."""
+    sanitized = _SUITE_PARAGRAPH_NAME_RE.sub("-", suite_name.upper())
+    sanitized = re.sub(r"-{2,}", "-", sanitized).strip("-")
+    return ("UT-TESTSUITE-" + sanitized)[:30].rstrip("-")
+
+
 def build_driver(
     suite: MockTestSuite,
     reset_lines: list[str],
@@ -346,9 +353,7 @@ def build_driver(
     # `export` writes source for the IBM compiler, and every other generated
     # name already keeps to 30). Only its own header names this paragraph,
     # and the TESTSUITE marker DISPLAY carries the full suite name.
-    sanitized = _SUITE_PARAGRAPH_NAME_RE.sub("-", suite.name.upper())
-    sanitized = re.sub(r"-{2,}", "-", sanitized).strip("-")
-    suite_paragraph = ("UT-TESTSUITE-" + sanitized)[:30].rstrip("-")
+    suite_paragraph = suite_paragraph_name(suite.name)
 
     # UT-CURRENT-CASE is X(9): case ids are zero-padded to 3 digits but grow
     # naturally past case 999 ("1000"), and a narrower field would truncate

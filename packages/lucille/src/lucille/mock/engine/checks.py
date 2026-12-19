@@ -1533,21 +1533,26 @@ _FIXED_HARNESS_PROCS = frozenset(
 )
 
 
-def _harness_injected_names(run: _StaticChecks) -> tuple[set[str], set[str]]:
-    """(data names, procedure names) the test harness will inject for *run*."""
-    from lucille.mock.analysis.refusal import needs_call_frame, program_end_thru
-    from lucille.mock.splicer.driver import CALL_FRAME_PARAGRAPH
+def _harness_data_names(run: _StaticChecks) -> set[str]:
+    """WORKING-STORAGE names the test harness will inject for *run*."""
     from lucille.mock.splicer.linkage import DISCARD_POINTER
     from lucille.mock.splicer.naming import ORDER_SEQUENCE, TallyRegistry
+    from lucille.mock.splicer.reset import RESET_INDEX_FIELD, needs_reset_index
 
     out, suite = run.out, run.suite
     registry = TallyRegistry(suite)
     data = set(_FIXED_HARNESS_DATA)
+    if needs_reset_index(run.parse_result.ast):
+        data.add(RESET_INDEX_FIELD)
+    if any(case.verifications for case in suite.test_cases):
+        data.add("UT-TALLY-EDITED")
     for _, tally in registry.items():
         data.add(tally.upper())
         data.add(tally.removesuffix("-TALLY").upper() + "-BASE")
-    for category, key in registry.ordered_keys():
-        data.add(ORDER_SEQUENCE)
+    ordered = registry.ordered_keys()
+    if ordered:
+        data.update({ORDER_SEQUENCE, "UT-ORDER-EDITED-1", "UT-ORDER-EDITED-2"})
+    for category, key in ordered:
         data.add(registry.first_name(category, key).upper())
         data.add(registry.last_name(category, key).upper())
     if out.linkage_address_of:
@@ -1555,8 +1560,17 @@ def _harness_injected_names(run: _StaticChecks) -> tuple[set[str], set[str]]:
     if out.linkage is not None:
         data.update(r.backing.upper() for r in out.linkage.rebindings)
     data.update(field.upper() for _, field in _open_mode_fields(out))
+    return data
 
+
+def _harness_proc_names(run: _StaticChecks) -> set[str]:
+    """PROCEDURE DIVISION names the test harness will inject for *run*."""
+    from lucille.mock.analysis.refusal import needs_call_frame, program_end_thru
+    from lucille.mock.splicer.driver import CALL_FRAME_PARAGRAPH, suite_paragraph_name
+
+    out, suite = run.out, run.suite
     procs = set(_FIXED_HARNESS_PROCS)
+    procs.add(suite_paragraph_name(suite.name).upper())
     for index in range(1, len(suite.test_cases) + 1):
         procs.add(f"UT-TESTCASE-{index:03d}")
     if suite.before_all_steps:
@@ -1568,7 +1582,12 @@ def _harness_injected_names(run: _StaticChecks) -> tuple[set[str], set[str]]:
         procs.add("UT-PROGRAM-END")
     for flow_plan in out.flow_mock_plans or ():
         procs.add(flow_plan.real_name.upper())
-    return data, procs
+    return procs
+
+
+def _harness_injected_names(run: _StaticChecks) -> tuple[set[str], set[str]]:
+    """(data names, procedure names) the test harness will inject for *run*."""
+    return _harness_data_names(run), _harness_proc_names(run)
 
 
 def _check_harness_name_collisions(run: _StaticChecks) -> list[str]:
@@ -1607,6 +1626,18 @@ def _check_harness_name_collisions(run: _StaticChecks) -> list[str]:
     return problems
 
 
+def _site_is_mocked(suite: MockTestSuite, site: Any) -> bool:
+    """True when at least one selected test case answers *site* with a mock
+    directive (not `USE REAL FILE`)."""
+    from lucille.mock.analysis.refusal._gates import matching_directives
+
+    return any(
+        d.real_file is None
+        for case in suite.test_cases
+        for d in matching_directives(case.mocks, site)
+    )
+
+
 def _mixed_sort_warnings(run: _StaticChecks) -> list[str]:
     """Warn when a selected test case reaches a mocked mixed-form SORT/MERGE
     whose INPUT/OUTPUT PROCEDURE runs via plain PERFORM without sorting."""
@@ -1614,7 +1645,7 @@ def _mixed_sort_warnings(run: _StaticChecks) -> list[str]:
     executed_upper = None if executed is None else {n.upper() for n in executed}
     warnings: list[str] = []
     for site in run.surface.boundary_sites:
-        if site.sort_procedure is None:
+        if site.sort_procedure is None or not _site_is_mocked(run.suite, site):
             continue
         if (
             executed_upper is not None

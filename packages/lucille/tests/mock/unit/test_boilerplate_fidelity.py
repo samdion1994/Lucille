@@ -260,10 +260,12 @@ def test_conflicting_cics_handle_condition_reregistration_is_refused() -> None:
        PROCEDURE DIVISION.
        MAIN-PARA.
            EXEC CICS HANDLE CONDITION NOTFND(ERR-1) END-EXEC
+           PERFORM REBIND-PARA
            EXEC CICS READ FILE('CUSTF') INTO(WS-REC) RIDFLD(WS-KEY)
            END-EXEC
-           EXEC CICS HANDLE CONDITION NOTFND(ERR-2) END-EXEC
            GOBACK.
+       REBIND-PARA.
+           EXEC CICS HANDLE CONDITION NOTFND(ERR-2) END-EXEC.
        ERR-1.
            GOBACK.
        ERR-2.
@@ -602,3 +604,174 @@ def test_terminator_plan_still_allows_call_frame_without_local_storage() -> None
     )
     assert reasons == []
     assert len(plans) == 1 and plans[0].exit_kind == "RETURN"
+
+
+def test_local_dominating_cics_handle_and_ignore_in_separate_paragraphs_allowed() -> (
+    None
+):
+    cbl = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CICSOK.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-REC              PIC X(10).
+       01  WS-KEY              PIC X(5).
+       PROCEDURE DIVISION.
+       HANDLED-PARA.
+           EXEC CICS HANDLE CONDITION NOTFND(NF-PARA) END-EXEC
+           EXEC CICS READ FILE('CUST') INTO(WS-REC) RIDFLD(WS-KEY)
+           END-EXEC
+           GOBACK.
+       NF-PARA.
+           GOBACK.
+       IGNORED-PARA.
+           EXEC CICS IGNORE CONDITION NOTFND END-EXEC
+           EXEC CICS READ FILE('CUST') INTO(WS-REC) RIDFLD(WS-KEY)
+           END-EXEC
+           GOBACK.
+"""
+    program = parse(cbl, recovery=FAIL_FAST).ast
+    reads = [
+        s
+        for s in analyze(program).boundary_sites
+        if s.label == "CICS"
+        and str(getattr(s.statement, "cics_command", "")).upper() == "READ"
+    ]
+    assert len(reads) == 2
+    assert resolve_condition(program, reads[0].statement, "NOTFND") == ("NF-PARA", None)
+    assert resolve_condition(program, reads[1].statement, "NOTFND") == (None, None)
+
+
+def test_local_dominating_cics_handle_aid_in_same_if_arm_allowed() -> None:
+    cbl = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. AIDOK.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-FLAG             PIC X VALUE "Y".
+       01  SIGNI               PIC X(20).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           IF WS-FLAG = "Y"
+               EXEC CICS HANDLE AID PF5(PF5-PARA) END-EXEC
+               EXEC CICS RECEIVE MAP('SIGN') INTO(SIGNI) END-EXEC
+               GOBACK
+           END-IF
+           GOBACK.
+       PF5-PARA.
+           GOBACK.
+"""
+    program = parse(cbl, recovery=FAIL_FAST).ast
+    recv = next(
+        s
+        for s in analyze(program).boundary_sites
+        if s.label == "CICS"
+        and str(getattr(s.statement, "cics_command", "")).upper() == "RECEIVE"
+    )
+    assert dynamic_aid_problem(program, recv.statement) is None
+
+
+def test_filler_nested_odo_occurs_table_brackets_loop_with_odo_counter() -> None:
+    cbl = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FILLODO.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-CNT              PIC 9(2) VALUE 0.
+       01  FILLER.
+           05  WS-TBL          OCCURS 1 TO 5 TIMES
+                               DEPENDING ON WS-CNT
+                               PIC X(4).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           GOBACK.
+"""
+    program = parse(cbl, recovery=FAIL_FAST).ast
+    lines = reset_move_lines(program)
+    max_idx = lines.index("MOVE 5 TO WS-CNT")
+    loop_idx = lines.index(
+        "PERFORM VARYING UT-RST-IDX FROM 1 BY 1 UNTIL UT-RST-IDX > 5"
+    )
+    end_idx = lines.index("END-PERFORM")
+    assert max_idx < loop_idx < end_idx
+    assert lines[end_idx + 1] == "MOVE 0 TO WS-CNT"
+
+
+def test_harness_name_collision_catches_suite_paragraph_and_reset_index(
+    tmp_path: Path,
+) -> None:
+    cbl = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. COLMORE.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  UT-RST-IDX          PIC 9(4) VALUE 0.
+       01  FILLER.
+           05  WS-TAB          OCCURS 3 TIMES PIC X(2).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           GOBACK.
+       UT-TESTSUITE-MYSUITE.
+           EXIT.
+"""
+    cut = """\
+TESTSUITE "mysuite"
+TESTCASE "c"
+    PERFORM MAIN-PARA
+    EXPECT UT-RST-IDX TO BE 0
+"""
+    checked = _run_checks(tmp_path, cbl, cut)
+    assert not checked.ok
+    assert any(
+        "HARNESS_NAME_COLLISION" in p and "UT-RST-IDX" in p for p in checked.problems
+    ), checked.problems
+    assert any(
+        "HARNESS_NAME_COLLISION" in p and "UT-TESTSUITE-MYSUITE" in p
+        for p in checked.problems
+    ), checked.problems
+
+
+def test_mixed_form_sort_does_not_warn_when_run_real(tmp_path: Path) -> None:
+    in_file = tmp_path / "in.dat"
+    in_file.write_text("B\nA\n")
+    cbl = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. REALMIX.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IN-FILE ASSIGN TO "IN.DAT"
+               ORGANIZATION IS LINE SEQUENTIAL.
+           SELECT SORT-FILE ASSIGN TO "SORT.TMP".
+       DATA DIVISION.
+       FILE SECTION.
+       FD  IN-FILE.
+       01  IN-REC              PIC X(1).
+       SD  SORT-FILE.
+       01  SORT-REC            PIC X(1).
+       WORKING-STORAGE SECTION.
+       01  WS-EOF              PIC X VALUE "N".
+       01  WS-LAST             PIC X VALUE SPACE.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           SORT SORT-FILE ON ASCENDING KEY SORT-REC
+               USING IN-FILE
+               OUTPUT PROCEDURE IS EMIT-PARA.
+           GOBACK.
+       EMIT-PARA.
+           RETURN SORT-FILE AT END MOVE "Y" TO WS-EOF
+               NOT AT END MOVE SORT-REC TO WS-LAST
+           END-RETURN.
+"""
+    cut = f"""\
+TESTSUITE "realmix"
+TESTCASE "c"
+    USE REAL FILE IN-FILE FROM "{in_file}"
+    PERFORM MAIN-PARA
+    EXPECT WS-EOF TO BE "N"
+"""
+    checked = _run_checks(tmp_path, cbl, cut)
+    assert checked.ok, checked.problems
+    assert not any("MIXED_SORT_NOT_SORTED" in w for w in checked.warnings), (
+        checked.warnings
+    )

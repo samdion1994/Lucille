@@ -211,6 +211,23 @@ def _occurs_bound(item: Any) -> int | None:
     return None
 
 
+def _is_resettable_nested_table(
+    item: Any, chain: list[str], index: dict[str, list[list[str]]]
+) -> int | None:
+    """Return the positive occurrence bound if `item` can be safely loop-reset,
+    else None."""
+    bound = _occurs_bound(item)
+    usage = (getattr(item, "usage", None) or "").upper()
+    if bound is None or usage == "INDEX" or not _unique_reference(index, chain):
+        return None
+    clause = getattr(item, "occurs_clause", None)
+    if clause is not None and getattr(clause, "depending_on", None):
+        before, _ = _odo_bracket_for_clauses(item, [clause])
+        if not before:
+            return None
+    return bound
+
+
 def _nested_occurs_items(
     items: list[Any], index: dict[str, list[list[str]]]
 ) -> tuple[list[tuple[Any, str, int]], list[str]]:
@@ -225,13 +242,8 @@ def _nested_occurs_items(
                 unresettable.append("FILLER")
                 return
             chain = [item.name, *qualifiers]
-            bound = _occurs_bound(item)
-            usage = (getattr(item, "usage", None) or "").upper()
-            if (
-                bound is not None
-                and usage != "INDEX"
-                and _unique_reference(index, chain)
-            ):
+            bound = _is_resettable_nested_table(item, chain, index)
+            if bound is not None:
                 resettable.append((item, " OF ".join(chain), bound))
             else:
                 unresettable.append(item.name.upper())
@@ -257,16 +269,38 @@ def _nested_occurs_items(
 def _table_loop_reset(
     item: Any, ref: str, max_times: int, index: dict[str, list[list[str]]]
 ) -> list[str]:
-    """`PERFORM VARYING UT-RST-IDX` loop resetting every occurrence of `ref`."""
+    """`PERFORM VARYING UT-RST-IDX` loop resetting every occurrence of `ref`,
+    bracketing with ODO counter max/restore when `item` is OCCURS DEPENDING ON."""
     body = _reset_one_item(item, f"{ref}({RESET_INDEX_FIELD})", index, subscripted=True)
     if not body:
         return []
+    clause = getattr(item, "occurs_clause", None)
+    odo_before, odo_after = (
+        _odo_bracket_for_clauses(item, [clause])
+        if clause is not None and getattr(clause, "depending_on", None)
+        else ([], [])
+    )
     return [
+        *odo_before,
         f"PERFORM VARYING {RESET_INDEX_FIELD} FROM 1 BY 1 "
         f"UNTIL {RESET_INDEX_FIELD} > {max_times}",
         *(f"    {line}" for line in body),
         "END-PERFORM",
+        *odo_after,
     ]
+
+
+def needs_reset_index(program: Any) -> bool:
+    """True when `reset_move_lines(program)` will emit a `UT-RST-IDX` loop."""
+    data_division = program.get_division("DATA") if program is not None else None
+    if data_division is None:
+        return False
+    for section_name in ("WORKING-STORAGE", "LOCAL-STORAGE", "FILE"):
+        for section in _sections(data_division, section_name):
+            top = _top_level_items(section)
+            if top and _nested_occurs_items(top, _name_index(top[0]))[0]:
+                return True
+    return False
 
 
 def reset_lines_for_items(items: Any) -> list[str]:
@@ -390,25 +424,16 @@ def _unique_reference(index: dict[str, list[list[str]]], chain: list[str]) -> bo
     return not candidates or sum(matches(a) for a in candidates) == 1
 
 
-def _odo_counter_lines(group: Any) -> tuple[list[str], list[str]]:
-    """The lines that bracket a group's reset so every `OCCURS ...
-    DEPENDING ON` table in it is cleared at its full size (issue #216).
-
-    INITIALIZE of a variable-length group only covers the occurrences its
-    ODO object currently names. The counter's own reset line usually ran
-    first (declaration order) and left it at 0, so no entry was cleared and
-    the previous case's table data leaked into the next; declared after the
-    table, the INITIALIZE used whatever count the previous case left. A
-    fresh program starts with the whole maximum-size area initialized, so
-    each counter is set to its table's maximum first and reset to its own
-    VALUE (or type default) afterwards: returns (set-to-maximum lines,
-    counter-restore lines). A counter that cannot be found (or sits inside
-    a table), or an unbounded table, leaves the reset as it was."""
+def _odo_bracket_for_clauses(
+    anchor: Any, clauses: list[Any]
+) -> tuple[list[str], list[str]]:
+    """`(set-to-maximum lines, counter-restore lines)` for each resolvable
+    bounded `OCCURS ... DEPENDING ON` clause in *clauses*."""
     before: list[str] = []
     after: list[str] = []
-    for clause in _odo_clauses(group):
+    for clause in clauses:
         counter = _find_data_item(
-            group, clause.depending_on, clause.depending_on_qualifiers
+            anchor, clause.depending_on, clause.depending_on_qualifiers
         )
         if counter is None or getattr(clause, "is_unbounded", False):
             continue
@@ -423,6 +448,23 @@ def _odo_counter_lines(group: Any) -> tuple[list[str], list[str]]:
         before.append(f"MOVE {clause.max_times} TO {target}")
         after.append(restore)
     return before, after
+
+
+def _odo_counter_lines(group: Any) -> tuple[list[str], list[str]]:
+    """The lines that bracket a group's reset so every `OCCURS ...
+    DEPENDING ON` table in it is cleared at its full size (issue #216).
+
+    INITIALIZE of a variable-length group only covers the occurrences its
+    ODO object currently names. The counter's own reset line usually ran
+    first (declaration order) and left it at 0, so no entry was cleared and
+    the previous case's table data leaked into the next; declared after the
+    table, the INITIALIZE used whatever count the previous case left. A
+    fresh program starts with the whole maximum-size area initialized, so
+    each counter is set to its table's maximum first and reset to its own
+    VALUE (or type default) afterwards: returns (set-to-maximum lines,
+    counter-restore lines). A counter that cannot be found (or sits inside
+    a table), or an unbounded table, leaves the reset as it was."""
+    return _odo_bracket_for_clauses(group, _odo_clauses(group))
 
 
 def _inside_table(item: Any) -> bool:

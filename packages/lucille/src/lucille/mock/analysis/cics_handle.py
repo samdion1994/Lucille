@@ -29,9 +29,10 @@ lu mock emulates them the way it emulates `EXEC SQL WHENEVER` (#195):
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
-from lucille.cobol.ast import ExecCicsStatement
+from lucille.cobol.ast import ExecCicsStatement, GoStatement, PerformStatement
 
 #: The value a condition maps to under IGNORE CONDITION.
 IGNORED = "(IGNORE)"
@@ -221,6 +222,84 @@ def label_in_state(
     return value, True
 
 
+def _statement_ancestor_chain(
+    program: Any, target: Any
+) -> list[tuple[list[Any], int, Any | None]]:
+    """Path of `(statement_list, index, enclosing_stmt)` from the owning
+    paragraph's top-level list down to the list containing `target`."""
+    from lucille.mock.analysis._program_walk import (
+        _all_paragraphs,
+        _nested_statement_lists,
+    )
+
+    procedure = program.get_division("PROCEDURE") if program is not None else None
+    if procedure is None:
+        return []
+
+    def search(
+        statements: list[Any], enclosing: Any | None
+    ) -> list[tuple[list[Any], int, Any | None]] | None:
+        for idx, stmt in enumerate(statements):
+            if stmt is target:
+                return [(statements, idx, enclosing)]
+            for child_list in _nested_statement_lists(stmt):
+                found = search(child_list, stmt)
+                if found is not None:
+                    return [(statements, idx, enclosing), *found]
+        return None
+
+    for paragraph in _all_paragraphs(procedure):
+        found = search(paragraph.statements, None)
+        if found is not None:
+            return found
+    return []
+
+
+def _contains_barrier(statement: Any, predicate: Callable[[Any], bool]) -> bool:
+    """True when `statement` or any nested descendant is a PERFORM, GO TO,
+    or satisfies `predicate` (a HANDLE declaration)."""
+    from lucille.mock.analysis._program_walk import _nested_statement_lists
+
+    if isinstance(statement, (PerformStatement, GoStatement)) or predicate(statement):
+        return True
+    for child_list in _nested_statement_lists(statement):
+        if any(_contains_barrier(child, predicate) for child in child_list):
+            return True
+    return False
+
+
+def _local_dominating_names(
+    program: Any,
+    target: Any,
+    predicate: Callable[[Any], bool],
+    extract_names: Callable[[Any], list[str]],
+) -> set[str]:
+    """Condition or AID key names unconditionally registered/cancelled in the
+    straight-line prefix dominating `target` (no intervening PERFORM, GO TO,
+    or nested HANDLE block)."""
+    local: set[str] = set()
+    for statements, idx, enclosing in _statement_ancestor_chain(program, target):
+        if isinstance(enclosing, PerformStatement) and _contains_barrier(
+            enclosing, predicate
+        ):
+            local.clear()
+        for stmt in statements[:idx]:
+            if predicate(stmt):
+                local.update(extract_names(stmt))
+            elif _contains_barrier(stmt, predicate):
+                local.clear()
+    return local
+
+
+def _condition_names(statement: Any) -> list[str]:
+    entries, problem = parse_handle(statement)
+    return list(entries.keys()) if problem is None else []
+
+
+def _aid_names(statement: Any) -> list[str]:
+    return [key for key, _ in _parse_aid_entries(statement)]
+
+
 def _condition_registrations(
     program: Any,
 ) -> tuple[dict[str, set[str | None]], set[str]]:
@@ -241,12 +320,34 @@ def _condition_registrations(
     return values, nested_conds
 
 
-def _dynamic_handle_problem(program: Any, condition: str) -> str | None:
+def _aid_registrations(program: Any) -> tuple[dict[str, set[str | None]], set[str]]:
+    """(AID key -> set of registered labels/None, keys registered inside a
+    conditional/loop body)."""
+    values: dict[str, set[str | None]] = {}
+    nested_keys: set[str] = set()
+    for stmt, is_nested in _procedure_cics_with_nesting(program):
+        if not _is_handle_aid(stmt):
+            continue
+        for key, label in _parse_aid_entries(stmt):
+            values.setdefault(key, set()).add(label)
+            if is_nested:
+                nested_keys.add(key)
+    return values, nested_keys
+
+
+def _dynamic_handle_problem(program: Any, statement: Any, condition: str) -> str | None:
     """Why static physical-order HANDLE CONDITION emulation is unsound for
-    `condition` in `program`, or None when unambiguous."""
+    `condition` at `statement` in `program`, or None when unambiguous."""
+    local = _local_dominating_names(
+        program, statement, is_handle_declaration, _condition_names
+    )
+    if condition in local:
+        return None
     values, nested_conds = _condition_registrations(program)
     checked = [condition] if condition in values else [condition, "ERROR"]
     for name in dict.fromkeys(checked):
+        if name in local:
+            continue
         if name in nested_conds:
             return (
                 f"HANDLE/IGNORE CONDITION for {name} is registered inside a "
@@ -269,23 +370,19 @@ def dynamic_aid_problem(program: Any, statement: Any) -> str | None:
         return None
     if not aid_states(program).get(id(statement)):
         return None
-    values: dict[str, set[str | None]] = {}
-    nested_keys: set[str] = set()
-    for stmt, is_nested in _procedure_cics_with_nesting(program):
-        if not _is_handle_aid(stmt):
-            continue
-        for key, label in _parse_aid_entries(stmt):
-            values.setdefault(key, set()).add(label)
-            if is_nested:
-                nested_keys.add(key)
-    if nested_keys:
-        listed = ", ".join(sorted(nested_keys))
+    local = _local_dominating_names(program, statement, _is_handle_aid, _aid_names)
+    values, nested_keys = _aid_registrations(program)
+    unresolved_nested = sorted(nested_keys - local)
+    if unresolved_nested:
+        listed = ", ".join(unresolved_nested)
         return (
             f"HANDLE AID ({listed}) is registered inside a conditional or "
             f"loop body, so static source-order emulation cannot guarantee "
             f"which AID label is active at runtime"
         )
-    conflicting = sorted(k for k, targets in values.items() if len(targets) > 1)
+    conflicting = sorted(
+        k for k, targets in values.items() if len(targets) > 1 and k not in local
+    )
     if conflicting:
         listed = ", ".join(conflicting)
         return (
@@ -313,7 +410,7 @@ def resolve_condition(
             "the program uses PUSH/POP HANDLE, whose runtime handler stack "
             "lu mock does not model"
         )
-    dynamic = _dynamic_handle_problem(program, condition)
+    dynamic = _dynamic_handle_problem(program, statement, condition)
     if dynamic is not None:
         return None, dynamic
     label, handled = label_in_state(
