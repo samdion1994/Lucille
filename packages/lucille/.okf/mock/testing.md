@@ -1014,3 +1014,17 @@ sets `toolchain._c_compiler_on_path` to True, so other `auto` tests do not
 depend on the machine's gcc.
 
 2026-12-17 (bug hunt 1217): `tests/mock/unit/test_bug_hunt_1217.py` covers VSAM `READ PREVIOUS` before the first record (`AT END` / status `10`), CICS `RECEIVE MAP` unknown map/mapset `INVREQ` (`UNKNOWN MAP`, exact explicit `MAPSET` lookup, wire journal problem), DB2 scalar datetime SQLCODE `-181` / SQLSTATE `22007` on invalid ISO dates, comment-aware `_strip_sql_comments` preserving double-quoted identifiers, `DIGITS` precision/scale for decimal literals (up to 31 digits), `CAST`, `DECIMAL`, and nested calls, and CRLF line-sequential framing/splitting (`utilities` and `real_data`).
+
+## Boilerplate fidelity tests (2026-12-19)
+
+`tests/mock/unit/test_boilerplate_fidelity.py` covers every boilerplate
+semantics guard: call-frame `LOCAL-STORAGE` refusal and `IS INITIAL` warning,
+widened `LINKAGE` pointer rebinding + `LINKAGE_REBIND_REDIRECTED` warnings,
+dynamic CICS `HANDLE CONDITION` / `HANDLE AID` fail-closed refusals,
+`01 FILLER` nested `OCCURS` loop reset (`UT-RST-IDX`) and `BEFORE-ALL`
+snapshot refusal, wider top-level `REDEFINES` reset/snapshot ordering,
+`READ ... INTO` EOF guarding via `UT-MOCK-STATUS`, `HARNESS_NAME_COLLISION`,
+`COMPILER_DIRECTIVES_STRIPPED`, `MIXED_SORT_NOT_SORTED`, big-endian `COMP`
+`SQLCA` fields, and the `export` `FD` reset caveat. `test_reset.py` also pins
+the `01 FILLER` nested `OCCURS` loop reset and snapshot refusal.
+

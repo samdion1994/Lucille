@@ -66,7 +66,11 @@ def restore_fixed_format_columns(lines: list[str]) -> list[str]:
 
 
 def build_provenance_header(
-    program_path: str, cut_path: str, unmodelled_rebinds: list[str] | None = None
+    program_path: str,
+    cut_path: str,
+    unmodelled_rebinds: list[str] | None = None,
+    *,
+    has_fd_records: bool = False,
 ) -> list[str]:
     """A comment block (real column-7 `*>` inline-comment markers, like
     splicer/sqlca.py's own generated comments) stating this build is
@@ -125,6 +129,14 @@ def build_provenance_header(
             "      *> storage; a case relying on the rebind may fail here",
             "      *> although it passes under `lu mock run`:",
             *(f"      *>   {name}" for name in unmodelled_rebinds),
+        ]
+    if has_fd_records:
+        lines += [
+            "      *>",
+            "      *> FILE SECTION CAVEAT (z/OS): UT-RESET-WORKING-STORAGE",
+            "      *> resets FD record areas while OPEN is mocked; on z/OS",
+            "      *> accessing an unopened FD buffer can S0C4 unless the",
+            "      *> file is allocated/opened or read via WORKING-STORAGE.",
         ]
     lines.append("")
     # Defensive: every line above is verified under 72 chars by

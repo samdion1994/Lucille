@@ -1374,7 +1374,11 @@ class _TerminatorPlanner:
         # driver's own entry, and the terminator GOBACKs to it from whatever
         # PERFORM depth it sits at. It replaces any plan another case made
         # for this statement: it serves them all.
-        return_problem = _return_problem(site, self.ctx.procedure_entered())
+        return_problem = _return_problem(
+            site,
+            self.ctx.procedure_entered(),
+            has_local_storage=_has_local_storage(self.ctx.program),
+        )
         if return_problem is None:
             self.plans_by_statement[id(site.statement)] = self._plan(site, "RETURN")
             return _PLANNED
@@ -1526,7 +1530,36 @@ def needs_call_frame(terminator_plans: Any) -> bool:
     return any(plan.exit_kind == "RETURN" for plan in terminator_plans)
 
 
-def _return_problem(site: Any, perform_entered: dict[str, str]) -> str | None:
+def _has_local_storage(program: Any) -> bool:
+    """True when *program* declares any data item in LOCAL-STORAGE SECTION.
+
+    The call-frame driver (`CALL "LUCILLE-RUN-CASE"` on an `IS RECURSIVE`
+    program) allocates a fresh LOCAL-STORAGE frame on entry and discards it
+    on GOBACK, so `.cut` setup MOVEs, hooks and EXPECTs (which run in the
+    outer invocation) would read/write a different frame from the code under
+    test."""
+    data = program.get_division("DATA") if program is not None else None
+    if data is None:
+        return False
+    for section in getattr(data, "sections", getattr(data, "children", ())):
+        name = getattr(section, "_own_section_name", None) or getattr(
+            section, "section_name", None
+        )
+        if name and name.upper().replace(" SECTION", "").strip() == "LOCAL-STORAGE":
+            if any(
+                getattr(child, "level", None) is not None
+                for child in getattr(section, "children", ())
+            ):
+                return True
+    return False
+
+
+def _return_problem(
+    site: Any,
+    perform_entered: dict[str, str],
+    *,
+    has_local_storage: bool = False,
+) -> str | None:
     """Why a terminator cannot end its case with `GOBACK` out of the
     driver's call frame (`TerminatorPlan.exit_kind` "RETURN"), or None.
 
@@ -1535,7 +1568,17 @@ def _return_problem(site: Any, perform_entered: dict[str, str]) -> str | None:
     runtime ends the active sort when the CALL returns, and the next
     case's SORT of the same file runs from the start (verified on
     GnuCOBOL 3.1, 2026-11-03). An XML PARSE procedure is not: the parser
-    would be left inside the statement."""
+    would be left inside the statement. A program with LOCAL-STORAGE items
+    cannot use the recursive call frame either: each recursive CALL allocates
+    a fresh LOCAL-STORAGE frame and discards it on GOBACK."""
+    if has_local_storage:
+        return (
+            "needs the recursive call-frame driver "
+            '(CALL "LUCILLE-RUN-CASE"), which allocates a fresh '
+            "LOCAL-STORAGE frame on entry and discards it on GOBACK -- "
+            "setup MOVEs, hooks, and EXPECTs on LOCAL-STORAGE items would "
+            "access a different frame from the paragraph under test"
+        )
     via = perform_entered.get(site.paragraph_name, "")
     if "XML PARSE" in via:
         return (

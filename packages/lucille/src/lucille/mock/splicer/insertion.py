@@ -278,6 +278,32 @@ def _apply_recursive_clause(
     return result
 
 
+def _first_program_id_location(lines: list[str]) -> tuple[int, str] | None:
+    """(0-based line index, code) where the first PROGRAM-ID's name lives."""
+    for index, line in enumerate(lines):
+        if is_fixed_comment_line(line) and not sequence_area(line).strip():
+            continue
+        code = _code_part(line)
+        if "PROGRAM-ID" not in code.upper():
+            continue
+        if _PROGRAM_ID_HEADER_RE.match(code):
+            nxt = _next_code_line(lines, index + 1)
+            if nxt is None or _NON_PROGRAM_NAME_RE.search(nxt[1]):
+                return None
+            return nxt
+        return index, code
+    return None
+
+
+def has_initial_clause(lines: list[str]) -> bool:
+    """True when the first PROGRAM-ID declares `IS INITIAL`."""
+    loc = _first_program_id_location(lines)
+    if loc is None:
+        return False
+    existing = _find_recursive_or_initial(lines, loc[0], loc[1])
+    return existing is not None and existing[1] == "INITIAL"
+
+
 def mark_recursive(lines: list[str]) -> list[str]:
     """`lines` with the first PROGRAM-ID marked `IS RECURSIVE`: a
     call-frame driver CALLs the program's own entry for every case
@@ -288,22 +314,14 @@ def mark_recursive(lines: list[str]) -> list[str]:
     `IS INITIAL` program returns from a nested CALL to its own ENTRY
     (and `UT-RESET-WORKING-STORAGE` already resets state per case)."""
     result = list(lines)
-    for index, line in enumerate(lines):
-        if is_fixed_comment_line(line) and not sequence_area(line).strip():
-            continue
-        code = _code_part(line)
-        if "PROGRAM-ID" not in code.upper():
-            continue
-        if _PROGRAM_ID_HEADER_RE.match(code):
-            # `PROGRAM-ID.` with the name on a line of its own (NIST IC222A).
-            nxt = _next_code_line(lines, index + 1)
-            if nxt is None or _NON_PROGRAM_NAME_RE.search(nxt[1]):
-                return result
-            return _apply_recursive_clause(
-                result, lines, nxt[0], nxt[1], _PROGRAM_ID_NAME_LINE_RE
-            )
-        return _apply_recursive_clause(result, lines, index, code, _PROGRAM_ID_RE)
-    return result
+    loc = _first_program_id_location(lines)
+    if loc is None:
+        return result
+    idx, code = loc
+    pattern = (
+        _PROGRAM_ID_RE if "PROGRAM-ID" in code.upper() else _PROGRAM_ID_NAME_LINE_RE
+    )
+    return _apply_recursive_clause(result, lines, idx, code, pattern)
 
 
 _DECLARATIVES_RE = re.compile(r"^\s*DECLARATIVES\s*\.", re.IGNORECASE)

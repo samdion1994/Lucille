@@ -128,6 +128,181 @@ def _sections(data_division: Any, wanted: str) -> list[Any]:
     return out
 
 
+#: Loop counter declared by `splicer.driver` when `UT-RESET-WORKING-STORAGE`
+#: resets an OCCURS table nested directly under a `01 FILLER` / ambiguous group.
+RESET_INDEX_FIELD = "UT-RST-IDX"
+
+
+def _item_byte_length(item: Any) -> int:
+    from lucille.mock.analysis.io_copy import record_length
+
+    return record_length(item)
+
+
+def _wider_redefines_by_base(
+    targets: list[tuple[Any, str]],
+) -> dict[str, tuple[Any, str]]:
+    """Base item name (upper) -> widest top-level REDEFINES `(item, ref)`
+    strictly wider than the base item. Resetting that wider view BEFORE the
+    base item clears the tail bytes past the base item while the base item's
+    own reset right after restores its exact initial VALUEs and defaults."""
+    base_lengths: dict[str, int] = {}
+    for item, _ in targets:
+        if getattr(item, "redefines", None):
+            continue
+        name = (getattr(item, "name", None) or "").upper()
+        if name:
+            base_lengths[name] = _item_byte_length(item)
+    best: dict[str, tuple[int, Any, str]] = {}
+    for item, ref in targets:
+        redef = (getattr(item, "redefines", None) or "").upper()
+        if not redef or redef not in base_lengths:
+            continue
+        base_len = base_lengths[redef]
+        if base_len <= 0:
+            continue
+        length = _item_byte_length(item)
+        if length > base_len and (redef not in best or length > best[redef][0]):
+            best[redef] = (length, item, ref)
+    return {name: (item, ref) for name, (_, item, ref) in best.items()}
+
+
+def _reset_one_item(
+    item: Any, ref: str, index: dict[str, list[list[str]]], *, subscripted: bool = False
+) -> list[str]:
+    """Reset lines for one addressable target `(item, ref)`."""
+    if not (_is_group(item) and not item.value_clause):
+        reset = _elementary_reset(item, ref)
+        return [reset] if reset is not None else []
+    lines: list[str] = []
+    odo_max, odo_restore = _odo_counter_lines(item)
+    lines.extend(odo_max)
+    filler = " WITH FILLER" if _has_filler_value(item) else ""
+    ambiguous = _has_ambiguous_value_child(item, ref, index)
+    if subscripted or filler or _has_occurs_value(item) or ambiguous:
+        # Subscripted group (`WS-ROW(UT-RST-IDX)`) cannot target children via
+        # `CHILD OF WS-ROW(UT-RST-IDX)` without propagating subscripts;
+        # INITIALIZE ... ALL TO VALUE THEN TO DEFAULT restores every child in
+        # one statement.
+        if filler == "" and _has_filler(item):
+            filler = " WITH FILLER"
+        if odo_max:
+            lines.append(f"INITIALIZE {ref}{filler}")
+            lines.extend(odo_max)
+            lines.append(f"INITIALIZE {ref}{filler} ALL TO VALUE")
+        else:
+            lines.append(f"INITIALIZE {ref}{filler} ALL TO VALUE THEN TO DEFAULT")
+    else:
+        filler = " WITH FILLER" if _has_filler(item) else ""
+        lines.append(f"INITIALIZE {ref}{filler}")
+        lines.extend(_child_value_restores(item, ref))
+    lines.extend(odo_restore)
+    return lines
+
+
+def _occurs_bound(item: Any) -> int | None:
+    clause = getattr(item, "occurs_clause", None)
+    if clause is None or getattr(clause, "is_unbounded", False):
+        return None
+    for attr in ("max_times", "max_occurs", "times", "count"):
+        val = getattr(clause, attr, None)
+        if isinstance(val, int) and val > 0:
+            return val
+    return None
+
+
+def _is_resettable_nested_table(
+    item: Any, chain: list[str], index: dict[str, list[list[str]]]
+) -> int | None:
+    """Return the positive occurrence bound if `item` can be safely loop-reset,
+    else None."""
+    bound = _occurs_bound(item)
+    usage = (getattr(item, "usage", None) or "").upper()
+    if bound is None or usage == "INDEX" or not _unique_reference(index, chain):
+        return None
+    clause = getattr(item, "occurs_clause", None)
+    if clause is not None and getattr(clause, "depending_on", None):
+        before, _ = _odo_bracket_for_clauses(item, [clause])
+        if not before:
+            return None
+    return bound
+
+
+def _nested_occurs_items(
+    items: list[Any], index: dict[str, list[list[str]]]
+) -> tuple[list[tuple[Any, str, int]], list[str]]:
+    """Direct `OCCURS` tables exposed under transparent `01 FILLER` or
+    ambiguous top-level groups: returns `(resettable, unresettable_names)`."""
+    resettable: list[tuple[Any, str, int]] = []
+    unresettable: list[str] = []
+
+    def visit(item: Any, qualifiers: list[str], nested: bool) -> None:
+        if nested and getattr(item, "occurs_clause", None) is not None:
+            if _is_filler(item):
+                unresettable.append("FILLER")
+                return
+            chain = [item.name, *qualifiers]
+            bound = _is_resettable_nested_table(item, chain, index)
+            if bound is not None:
+                resettable.append((item, " OF ".join(chain), bound))
+            else:
+                unresettable.append(item.name.upper())
+            return
+        if _is_filler(item):
+            for child in _data_children(item):
+                visit(child, qualifiers, True)
+            return
+        chain = [item.name, *qualifiers]
+        if (
+            not _unique_reference(index, chain)
+            and _is_group(item)
+            and not getattr(item, "redefines", None)
+        ):
+            for child in _data_children(item):
+                visit(child, chain, True)
+
+    for item in items:
+        visit(item, [], False)
+    return resettable, unresettable
+
+
+def _table_loop_reset(
+    item: Any, ref: str, max_times: int, index: dict[str, list[list[str]]]
+) -> list[str]:
+    """`PERFORM VARYING UT-RST-IDX` loop resetting every occurrence of `ref`,
+    bracketing with ODO counter max/restore when `item` is OCCURS DEPENDING ON."""
+    body = _reset_one_item(item, f"{ref}({RESET_INDEX_FIELD})", index, subscripted=True)
+    if not body:
+        return []
+    clause = getattr(item, "occurs_clause", None)
+    odo_before, odo_after = (
+        _odo_bracket_for_clauses(item, [clause])
+        if clause is not None and getattr(clause, "depending_on", None)
+        else ([], [])
+    )
+    return [
+        *odo_before,
+        f"PERFORM VARYING {RESET_INDEX_FIELD} FROM 1 BY 1 "
+        f"UNTIL {RESET_INDEX_FIELD} > {max_times}",
+        *(f"    {line}" for line in body),
+        "END-PERFORM",
+        *odo_after,
+    ]
+
+
+def needs_reset_index(program: Any) -> bool:
+    """True when `reset_move_lines(program)` will emit a `UT-RST-IDX` loop."""
+    data_division = program.get_division("DATA") if program is not None else None
+    if data_division is None:
+        return False
+    for section_name in ("WORKING-STORAGE", "LOCAL-STORAGE", "FILE"):
+        for section in _sections(data_division, section_name):
+            top = _top_level_items(section)
+            if top and _nested_occurs_items(top, _name_index(top[0]))[0]:
+                return True
+    return False
+
+
 def reset_lines_for_items(items: Any) -> list[str]:
     """The reset-line generation loop `reset_move_lines` runs over
     WORKING-STORAGE's top-level items, factored out so other WORKING-STORAGE-
@@ -136,63 +311,29 @@ def reset_lines_for_items(items: Any) -> list[str]:
     treatment without duplicating this logic."""
     lines: list[str] = []
     items = list(items)
-    index = _name_index(items[0]) if items else {}
-    for item, ref in reset_targets(items):
+    if not items:
+        return lines
+    index = _name_index(items[0])
+    targets = reset_targets(items)
+    wider_redefines = _wider_redefines_by_base(targets)
+    for item, ref in targets:
         if getattr(item, "redefines", None):
             # A REDEFINES item shares the storage of the item it redefines,
             # which already got its own reset line just above. Resetting it
             # too overwrote that line's work -- `01 A PIC X(4) VALUE "AB12".
             # 01 B REDEFINES A PIC 9(4).` left A holding "0000" in every
-            # test case, the first one included. Skipping it leaves the
-            # shared bytes exactly as the program starts with them: GnuCOBOL
-            # initializes storage from the first (redefined) description.
+            # test case, the first one included. A strictly wider REDEFINES
+            # is reset BEFORE the base item instead (`_wider_redefines_by_base`)
+            # so tail bytes past the base item do not leak.
             continue
-        if _is_group(item) and not item.value_clause:
-            odo_max, odo_restore = _odo_counter_lines(item)
-            lines.extend(odo_max)
-            filler = " WITH FILLER" if _has_filler_value(item) else ""
-            ambiguous = _has_ambiguous_value_child(item, ref, index)
-            if filler or _has_occurs_value(item) or ambiguous:
-                # A table element's VALUE needs a subscripted MOVE per
-                # occurrence; INITIALIZE's ALL TO VALUE phrase restores
-                # every occurrence (and every other child's VALUE) in one
-                # statement, then zero/space-fills the rest (issue #156).
-                # A FILLER's VALUE cannot be restored by name at all, and a
-                # case that overwrote the whole group (MOVE SPACES TO
-                # a report line) changed it: WITH FILLER restores it too
-                # (issue #196). A child whose VALUE could only be restored
-                # through a reference that is still ambiguous fully
-                # qualified (the same name twice under one group) is
-                # restored the same way, by the group (2026-11-13
-                # benchmark, TTSIM26A: `MOVE +0 TO WS000-INDICE OF
-                # WS000-CONSTANTES` named two fields and cobc refused it).
-                if filler == "" and ambiguous and _has_filler(item):
-                    filler = " WITH FILLER"
-                if odo_max:
-                    # ALL TO VALUE THEN TO DEFAULT works item by item, so an
-                    # ODO counter inside the group drops to 0 before its
-                    # table is reached. Default-fill the whole group first,
-                    # then restore VALUEs alone, which leaves a VALUE-less
-                    # counter at its maximum (checked on GnuCOBOL 3.1).
-                    lines.append(f"INITIALIZE {ref}{filler}")
-                    lines.extend(odo_max)
-                    lines.append(f"INITIALIZE {ref}{filler} ALL TO VALUE")
-                else:
-                    lines.append(
-                        f"INITIALIZE {ref}{filler} ALL TO VALUE THEN TO DEFAULT"
-                    )
-            else:
-                # INITIALIZE skips FILLERs unless told WITH FILLER, so a
-                # VALUE-less padding FILLER kept whatever bytes a group MOVE
-                # or READ INTO left in it, in every later case (issue #278).
-                filler = " WITH FILLER" if _has_filler(item) else ""
-                lines.append(f"INITIALIZE {ref}{filler}")
-                lines.extend(_child_value_restores(item, ref))
-            lines.extend(odo_restore)
-        else:
-            reset = _elementary_reset(item, ref)
-            if reset is not None:
-                lines.append(reset)
+        name = (getattr(item, "name", None) or "").upper()
+        if name in wider_redefines:
+            wider_item, wider_ref = wider_redefines[name]
+            lines.extend(_reset_one_item(wider_item, wider_ref, index))
+        lines.extend(_reset_one_item(item, ref, index))
+    nested_tables, _ = _nested_occurs_items(items, index)
+    for table_item, table_ref, bound in nested_tables:
+        lines.extend(_table_loop_reset(table_item, table_ref, bound, index))
     return lines
 
 
@@ -214,8 +355,9 @@ def reset_targets(items: Any) -> list[tuple[Any, str]]:
       unique, is left out: no statement of the program can reference it
       either.
 
-    A child with an OCCURS clause is left out (an unsubscripted reference
-    is illegal), as is an elementary FILLER."""
+    A child with an OCCURS clause is handled separately by
+    `_nested_occurs_items` (subscripted `PERFORM VARYING` reset), as is an
+    elementary FILLER."""
     items = list(items)
     if not items:
         return []
@@ -282,25 +424,16 @@ def _unique_reference(index: dict[str, list[list[str]]], chain: list[str]) -> bo
     return not candidates or sum(matches(a) for a in candidates) == 1
 
 
-def _odo_counter_lines(group: Any) -> tuple[list[str], list[str]]:
-    """The lines that bracket a group's reset so every `OCCURS ...
-    DEPENDING ON` table in it is cleared at its full size (issue #216).
-
-    INITIALIZE of a variable-length group only covers the occurrences its
-    ODO object currently names. The counter's own reset line usually ran
-    first (declaration order) and left it at 0, so no entry was cleared and
-    the previous case's table data leaked into the next; declared after the
-    table, the INITIALIZE used whatever count the previous case left. A
-    fresh program starts with the whole maximum-size area initialized, so
-    each counter is set to its table's maximum first and reset to its own
-    VALUE (or type default) afterwards: returns (set-to-maximum lines,
-    counter-restore lines). A counter that cannot be found (or sits inside
-    a table), or an unbounded table, leaves the reset as it was."""
+def _odo_bracket_for_clauses(
+    anchor: Any, clauses: list[Any]
+) -> tuple[list[str], list[str]]:
+    """`(set-to-maximum lines, counter-restore lines)` for each resolvable
+    bounded `OCCURS ... DEPENDING ON` clause in *clauses*."""
     before: list[str] = []
     after: list[str] = []
-    for clause in _odo_clauses(group):
+    for clause in clauses:
         counter = _find_data_item(
-            group, clause.depending_on, clause.depending_on_qualifiers
+            anchor, clause.depending_on, clause.depending_on_qualifiers
         )
         if counter is None or getattr(clause, "is_unbounded", False):
             continue
@@ -315,6 +448,23 @@ def _odo_counter_lines(group: Any) -> tuple[list[str], list[str]]:
         before.append(f"MOVE {clause.max_times} TO {target}")
         after.append(restore)
     return before, after
+
+
+def _odo_counter_lines(group: Any) -> tuple[list[str], list[str]]:
+    """The lines that bracket a group's reset so every `OCCURS ...
+    DEPENDING ON` table in it is cleared at its full size (issue #216).
+
+    INITIALIZE of a variable-length group only covers the occurrences its
+    ODO object currently names. The counter's own reset line usually ran
+    first (declaration order) and left it at 0, so no entry was cleared and
+    the previous case's table data leaked into the next; declared after the
+    table, the INITIALIZE used whatever count the previous case left. A
+    fresh program starts with the whole maximum-size area initialized, so
+    each counter is set to its table's maximum first and reset to its own
+    VALUE (or type default) afterwards: returns (set-to-maximum lines,
+    counter-restore lines). A counter that cannot be found (or sits inside
+    a table), or an unbounded table, leaves the reset as it was."""
+    return _odo_bracket_for_clauses(group, _odo_clauses(group))
 
 
 def _inside_table(item: Any) -> bool:
@@ -765,6 +915,14 @@ def _named_ancestry(item: Any, include_self: bool = False) -> list[str]:
     return names
 
 
+def _unreset_nested_tables(section: Any) -> list[str]:
+    top_items = _top_level_items(section)
+    if not top_items:
+        return []
+    _, unreset_tables = _nested_occurs_items(top_items, _name_index(top_items[0]))
+    return unreset_tables
+
+
 def unreset_items(program: Any) -> list[str]:
     """WORKING-STORAGE / LOCAL-STORAGE elementary items the between-case
     reset cannot put back (issue #333): a `USAGE INDEX` item inside a
@@ -804,6 +962,7 @@ def unreset_items(program: Any) -> list[str]:
     for section_name in ("WORKING-STORAGE", "LOCAL-STORAGE"):
         for section in _sections(data_division, section_name):
             walk(section)
+            skipped.extend(_unreset_nested_tables(section))
     return list(dict.fromkeys(skipped))
 
 

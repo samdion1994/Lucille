@@ -3196,3 +3196,6 @@ CodeRabbit round 3 on PR 142 (2026-12-10): `app diff` keeps checking the changed
 2026-12-14 (bug hunt 1214): stopping `lu mock affected` (the edit hook's time limit) or `lu mock run` stops the test program it started (`runtime._proc.stop_child` / `run_child`), the runner exits 130 on Ctrl+C, jobstream cut rewrites are atomic, and `affected` and the runner start Lucille through `core.selfexec.module_command`.
 
 2026-12-17 (bug hunt 1217): `jobstream/utilities.py` treats CRLF as a line ending in `line_framed`/`split_records` (the CR is not record data, so a CH key no longer sees X'0D'), and `real_data._records_of` drops the CR the same way.
+
+2026-12-19 (Boilerplate fidelity): `cli/commands/export.py` passes `has_fd_records` (whether the program declares `FILE SECTION` records) to `engine.mainframe_export.build_provenance_header` so exported z/OS COBOL notes the unopened-FD reset caveat when applicable.
+

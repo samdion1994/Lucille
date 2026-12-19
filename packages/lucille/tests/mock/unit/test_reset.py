@@ -772,7 +772,8 @@ def test_filler_groups_are_transparent_to_the_reset():
     assert 'MOVE "N" TO WS-EOF' in lines
     assert "MOVE 5 TO WS-CNT" in lines
     assert 'MOVE "DD" TO WS-DEEP' in lines
-    assert not any("WS-TAB" in line for line in lines)
+    assert "PERFORM VARYING UT-RST-IDX FROM 1 BY 1 UNTIL UT-RST-IDX > 3" in lines
+    assert "    MOVE SPACES TO WS-TAB(UT-RST-IDX)" in lines
     assert 'MOVE "ABC" TO WS-X OF WS-AREA' in lines
     assert "MOVE 7 TO WS-N OF WS-AREA" in lines
     assert not any("FILLER" in line for line in lines if "MOVE" in line)
@@ -781,7 +782,17 @@ def test_filler_groups_are_transparent_to_the_reset():
 def test_snapshot_saves_the_named_children_of_a_filler_group():
     from lucille.mock.splicer.snapshot import plan_snapshot
 
-    result = parse(FILLER_GROUP_SOURCE, recovery=FAIL_FAST, filename="fg.cbl")
+    # A 01 FILLER group holding an OCCURS table cannot be byte-copied as one
+    # group, so plan_snapshot fails closed instead of silently dropping it.
+    with_tab = parse(FILLER_GROUP_SOURCE, recovery=FAIL_FAST, filename="fg.cbl")
+    _, tab_problems = plan_snapshot(with_tab.ast)
+    assert any("WS-TAB" in p for p in tab_problems)
+
+    # Without an OCCURS table under 01 FILLER, every named child is saved.
+    no_tab_source = "\n".join(
+        line for line in FILLER_GROUP_SOURCE.splitlines() if "WS-TAB" not in line
+    )
+    result = parse(no_tab_source, recovery=FAIL_FAST, filename="fg.cbl")
     snapshot, problems = plan_snapshot(result.ast)
     assert problems == []
     targets = [line.rsplit(" TO ", 1)[1] for line in snapshot.restore_lines]

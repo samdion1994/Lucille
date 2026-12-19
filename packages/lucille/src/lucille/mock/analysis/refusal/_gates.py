@@ -2339,8 +2339,27 @@ class _TestCaseGate:
     def check_cics_condition(self, directive: MockDirective) -> None:
         # `CONDITION IS X` (issue #268): the dispatch jumps to the HANDLE
         # CONDITION label in force; a site where that cannot be told -- no
-        # handler (the real command would abend), RESP/NOHANDLE, PUSH/POP --
-        # is refused rather than guessed.
+        # handler (the real command would abend), RESP/NOHANDLE, PUSH/POP, or
+        # dynamic (conditional / conflicting) registration -- is refused
+        # rather than guessed.
+        if directive.real_cics:
+            from lucille.mock.analysis.cics_handle import dynamic_aid_problem
+
+            for site in self.surface.boundary_sites:
+                if not directive_matches_site(directive, site):
+                    continue
+                aid_problem = dynamic_aid_problem(self.program, site.statement)
+                if aid_problem:
+                    self.reasons.append(
+                        RefusalReason(
+                            code="UNSUPPORTED_CICS_CONDITION",
+                            message=(
+                                f"EXEC CICS command at line {site.line} "
+                                f"(paragraph '{site.paragraph_name}') relies "
+                                f"on {aid_problem}"
+                            ),
+                        )
+                    )
         if not directive.cics_condition:
             return
         for site in self.surface.boundary_sites:

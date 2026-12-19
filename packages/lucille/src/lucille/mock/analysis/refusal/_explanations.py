@@ -643,4 +643,12 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "other shape is refused rather than dropped, since dropping it "
         "would run different control flow than DB2 does."
     ),
+    "HARNESS_NAME_COLLISION": (
+        "The program under test already declares a data item, paragraph, or "
+        "section with the same name as a UT-* bookkeeping identifier the "
+        "test driver injects into the instrumented copy. Splicing the "
+        "driver would cause duplicate-definition compile errors or silent "
+        "name shadowing. Rename the colliding symbol or exclude the "
+        "conflicting mock/suite name."
+    ),
 }
