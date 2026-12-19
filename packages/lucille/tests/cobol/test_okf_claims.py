@@ -90,8 +90,8 @@ _OTHER = okf_check.other_bundle_files()
 @pytest.mark.parametrize(
     "path", _OTHER, ids=[p.relative_to(REPO_ROOT).as_posix() for p in _OTHER]
 )
-def test_other_bundles_paths_and_links_hold(path):
-    """Every other bundle (and .okf/index.md) gets the paths and links checks."""
+def test_other_bundles_claims_hold(path):
+    """Every other bundle (and .okf/index.md) gets links, paths, imports, names, and size checks."""
     problems = okf_check.check_file(path)
     assert not problems, "\n".join(map(str, problems))
 
@@ -99,13 +99,24 @@ def test_other_bundles_paths_and_links_hold(path):
 class TestOtherBundles:
     def test_every_bundle_is_read(self):
         bundles = {p.relative_to(okf_check.OKF_ROOT).parts[0] for p in _OTHER}
-        assert {"jcl", "pl1", "asm", "mock", "defs", "scan", "workspace", "core"} <= (
-            bundles
-        )
+        assert {
+            "jcl",
+            "pl1",
+            "asm",
+            "mock",
+            "defs",
+            "scan",
+            "workspace",
+            "core",
+            "cli",
+        } <= bundles
         assert "cobol" not in bundles
-        assert okf_check.all_files() == okf_check.okf_files() + _OTHER
+        assert (
+            okf_check.all_files()
+            == okf_check.okf_files() + _OTHER + okf_check.agent_doc_files()
+        )
 
-    def test_only_paths_and_links_run_there(self, tmp_path, monkeypatch):
+    def test_multi_language_checks_run_on_other_bundles(self, tmp_path, monkeypatch):
         root = tmp_path / ".okf"
         (root / "cobol").mkdir(parents=True)
         (root / "jcl").mkdir()
@@ -113,9 +124,19 @@ class TestOtherBundles:
         monkeypatch.setattr(okf_check, "OKF_DIR", root / "cobol")
         monkeypatch.setattr(okf_check, "REPO_ROOT", tmp_path)
         page = root / "jcl" / "page.md"
-        # A dotted name no cobol module has would fail the cobol checks.
-        page.write_text("`lucille.cobol.no_such` and `src/lucille/jcl/gone.py`\n")
-        assert [p.kind for p in okf_check.check_file(page)] == ["path"]
+        page.write_text(
+            "from lucille.jcl import NoSuchJclThing\n"
+            "`lucille.cobol.no_such` and `src/lucille/jcl/gone.py` and `MadeUpSymbol`\n",
+            encoding="utf-8",
+        )
+        assert sorted(p.kind for p in okf_check.check_file(page, size_baseline={})) == [
+            "import",
+            "name",
+            "path",
+        ]
         log = root / "jcl" / "log.md"
-        log.write_text("`src/lucille/jcl/gone.py` was here\n")
-        assert okf_check.check_file(log) == []
+        log.write_text(
+            "`lucille.cobol.no_such` and `src/lucille/jcl/gone.py` was here\n",
+            encoding="utf-8",
+        )
+        assert okf_check.check_file(log, size_baseline={}) == []

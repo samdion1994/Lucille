@@ -20,7 +20,7 @@ by the LegacyLens backend's definition adapter.
 (`cli > mcp > mock > cobol > (jcl | pl1 | asm | defs) > core` in
 `.importlinter`): it imports only `lucille.core`. Other packages reach it through
 `lucille.defs` or `lucille.defs.api`. Until 2026-11-21 it was
-`lucille.cobol.definitions`; it moved out because nothing in it is COBOL and it
+lucille.cobol.definitions; it moved out because nothing in it is COBOL and it
 imported nothing from `lucille.cobol`.
 
 ```python

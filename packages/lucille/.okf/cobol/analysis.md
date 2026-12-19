@@ -136,80 +136,95 @@ Report origins after copybook expansion: [analysis/lint.md](analysis/lint.md).
 
 | Task / question | Classes | Load |
 |---|---|---|
-| Control flow, reachability, dead paragraphs, loops, complexity, clones, debt score, decisions no input can change | `ProgramFlowAnalyzer`, `DeadCodeAnalyzer`, `InputDependenceAnalyzer`, `RecursionRiskAnalyzer`, `ComplexityAnalyzer`, `RedundancyAnalyzer`, `TechnicalDebtAnalyzer` | [analysis/flow.md](analysis/flow.md) |
-| Data items, symbols, MOVEs, CALL/LINKAGE, file I/O order, CRUD, dynamic CALL values | `UnusedVariableAnalyzer`, `XrefAnalyzer`, `MoveTypeChecker`, `LinkageChecker`, `IOLogger`, `IOSequenceAnalyzer`, `CRUDMatrixGenerator`, `DynamicCallAnalyzer`, `IOCoverageReporter` | [analysis/data-use.md](analysis/data-use.md) |
-| Embedded SQL, DCLGEN, CICS, IMS DL/I, LE services and intrinsics | `HostVariableResolver`, `DclgenChecker`, `SqlCicsAnalyzer`, `IMSSegmentAnalyzer`, `LanguageEnvironmentAnalyzer`, `le_service_signature` | [analysis/sql-cics-ims.md](analysis/sql-cics-ims.md) |
-| One severity-graded finding list; bug-pattern rules; source-map origins | `LintAnalyzer`, `BugPatternAnalyzer`, `apply_source_map`, `stamp_report_origins` | [analysis/lint.md](analysis/lint.md) |
-| Field-level impact across programs, datasets, tables | `FieldFlowAnalyzer`, `LineageGraph`, `bindings_from_jobs` | [analysis/lineage.md](analysis/lineage.md) |
+| Control-flow graph, shared procedure/CICS/abend/WHENEVER rules | `ProgramFlowAnalyzer`, `ProcedureIndex`, `cics_exit_kind`, `whenever_coverage` | [analysis/flow.md](analysis/flow.md) |
+| Dead paragraphs, input-independent decisions, branch-coverage pruning | `DeadCodeAnalyzer`, `InputDependenceAnalyzer`, `ValuePass` | [analysis/dead-code.md](analysis/dead-code.md) |
+| Recursion risk, complexity, clones/fingerprints, technical debt | `RecursionRiskAnalyzer`, `ComplexityAnalyzer`, `RedundancyAnalyzer`, `TechnicalDebtAnalyzer` | [analysis/metrics.md](analysis/metrics.md) |
+| Data-name normalization (`_names.py`), unused variables | `UnusedVariableAnalyzer`, `base_data_name`, `callee_names` | [analysis/data-use.md](analysis/data-use.md) |
+| Symbol cross-reference (definitions, references, roles, `data-items`) | `XrefAnalyzer` | [analysis/xref.md](analysis/xref.md) |
+| MOVE type legality, same-file CALL/LINKAGE checks | `MoveTypeChecker`, `LinkageChecker` | [analysis/move-linkage.md](analysis/move-linkage.md) |
+| File I/O facts, logging, sequencing, CRUD matrix, coverage | `file_io_facts`, `IOLogger`, `IOSequenceAnalyzer`, `CRUDMatrixGenerator`, `IOCoverageReporter` | [analysis/io-analysis.md](analysis/io-analysis.md) |
+| Dynamic CALL / EXEC CICS target value tracking | `DynamicCallAnalyzer` | [analysis/dynamic-calls.md](analysis/dynamic-calls.md) |
+| Embedded SQL, DCLGEN, CICS, IMS DL/I and PSB checks | `HostVariableResolver`, `DclgenChecker`, `SqlCicsAnalyzer`, `IMSSegmentAnalyzer`, `check_against_psb` | [analysis/sql-cics-ims.md](analysis/sql-cics-ims.md) |
+| IBM Language Environment services, intrinsic functions & signatures | `LanguageEnvironmentAnalyzer`, `le_service_signature`, `intrinsic_signature` | [analysis/language-env.md](analysis/language-env.md) |
+| Lint findings, PII exposure, bug/compiler/code-pattern rules, origins, SARIF | `LintAnalyzer`, `PiiAnalyzer`, `BugPatternAnalyzer`, `CompilerCheckAnalyzer`, `CodePatternAnalyzer`, `apply_source_map`, `sarif_log` | [analysis/lint.md](analysis/lint.md) |
+| Flow-insensitive field lineage across programs, datasets, tables | `FieldFlowAnalyzer`, `LineageGraph`, `bindings_from_jobs` | [analysis/lineage.md](analysis/lineage.md) |
+| Flow-sensitive byte-level value reach across statements and jobs | `ValueReachAnalyzer`, `reach_across_jobs` | [analysis/value-reach.md](analysis/value-reach.md) |
+| PICTURE/USAGE widening impact (truncation, layout, refmods) | `FieldWideningAnalyzer` | [analysis/field-widening.md](analysis/field-widening.md) |
 | Business rules as decision tables | `BusinessRuleExtractor` | [analysis/business-rules.md](analysis/business-rules.md) |
-| Call/copy graph, copybook impact, callee interfaces, behaviour diff | `CodebaseGraphBuilder`, `CopybookImpactAnalyzer`, `ProgramSignatureExtractor`, `ProgramDiffer` | [analysis/codebase.md](analysis/codebase.md) |
-| `gen-fixtures`: boundaries, branch constraints, witnesses, expectations | `BoundaryInventoryAnalyzer`, `ConstraintExtractor`, `solve`, `ConstantFolder`, `count_invocations` | [analysis/fixtures-support.md](analysis/fixtures-support.md) |
-| JCL DD → dataset bindings | `lucille.cobol.jcl` | [jcl.md](jcl.md) |
+| Call/copy graph, copybook impact, reference checks, unused code | `CodebaseGraphBuilder`, `CopybookImpactAnalyzer`, `ReferenceChecker`, `UnusedCodeAnalyzer` | [analysis/codebase.md](analysis/codebase.md) |
+| Callee signatures, cross-file CALL interface checks, AST diff | `ProgramSignatureExtractor`, `CallInterfaceChecker`, `ProgramDiffer` | [analysis/interfaces-diff.md](analysis/interfaces-diff.md) |
+| `gen-fixtures`: boundary inventory and invocation counts | `BoundaryInventoryAnalyzer`, `count_invocations` | [analysis/fixtures-support.md](analysis/fixtures-support.md) |
+| `gen-fixtures`: branch/loop/status/carrier constraint extraction | `ConstraintExtractor`, `FieldConstraint`, `first_test` | [analysis/constraints.md](analysis/constraints.md) |
+| `gen-fixtures`: domain propagation & witness solver | `solve`, `Witness`, `Unsatisfiable` | [analysis/domains.md](analysis/domains.md) |
+| `gen-fixtures`: constant folding & keyed READ keys | `ConstantFolder`, `keyed_read_key` | [analysis/const-fold.md](analysis/const-fold.md) |
+| JCL DD -> dataset bindings | `lucille.cobol.jcl` | [jcl.md](jcl.md) |
 
 ## Module map (`src/lucille/cobol/analysis/` unless a path is given)
 
 | Module | Main public names | File |
 |---|---|---|
 | `program_flow/` | `ProgramFlowAnalyzer`, `FlowEdgeType`, `LEADING_SENTENCES_NODE` | [flow](analysis/flow.md) |
-| `dead_code.py` | `DeadCodeAnalyzer`, `DeadCodeReport`, `DeadCodeItem` | [flow](analysis/flow.md) |
-| `input_dependence.py` | `InputDependenceAnalyzer`, `InputDependenceReport`, `Decision`, `UnreachableResult` | [flow](analysis/flow.md#inputdependenceanalyzer) |
-| `_values.py` | `ValuePass` (the value pass behind `InputDependenceAnalyzer`) | [flow](analysis/flow.md#inputdependenceanalyzer) |
-| `recursion_risk.py` | `RecursionRiskAnalyzer` | [flow](analysis/flow.md) |
-| `complexity.py` | `ComplexityAnalyzer`, `ComplexityThresholds` | [flow](analysis/flow.md) |
-| `redundancy.py` | `RedundancyAnalyzer` (clone groups, paragraph fingerprints) | [flow](analysis/flow.md) |
-| `technical_debt.py` | `TechnicalDebtAnalyzer`, `DebtWeights` | [flow](analysis/flow.md) |
-| `protocol.py` | `ProgramAnalyzer`, `Report` (the shared analyzer interface) | [analysis](#calling-conventions) |
-| `caveats.py` | `input_caveats`, `flow_caveats`, `call_caveats`, `parse_caveats`, `error_caveats`, `missing_procedure_caveats`, `merge_caveats`, `with_caveats`, `CAVEATS_KEY` (the shared `caveats` shape), `caveats_text` / `CAVEATS_HEADING` (the block every `to_text()` ends with) | [analysis](#calling-conventions) |
-| `context.py` | `ProgramContext` (memoized xref, flow graph, procedure index, value tracker, dead code) | [analysis](#calling-conventions) |
 | `_procedures.py` | `ProcedureIndex`, `enclosing_section`, `qualify` | [flow](analysis/flow.md) |
-| `_abend.py` | `abend_call_target`, `is_abend_program`, `set_site_abend_programs` / `site_abend_programs` / `using_site_abend_programs` (exported from `lucille.cobol.analysis`) | [flow](analysis/flow.md) |
+| `_abend.py` | `abend_call_target`, `is_abend_program`, `set_site_abend_programs` / `site_abend_programs` / `using_site_abend_programs` | [flow](analysis/flow.md) |
 | `_cics.py` | `cics_exit_kind`, `cics_terminator_kind`, `cics_identifier_options` | [flow](analysis/flow.md), [data-use](analysis/data-use.md) |
 | `_sql_whenever.py` | `whenever_coverage` | [flow](analysis/flow.md) |
+| `dead_code.py` | `DeadCodeAnalyzer`, `DeadCodeReport`, `DeadCodeItem` | [dead-code](analysis/dead-code.md) |
+| `input_dependence.py` | `InputDependenceAnalyzer`, `InputDependenceReport`, `Decision`, `UnreachableResult` | [dead-code](analysis/dead-code.md#inputdependenceanalyzer) |
+| `_values.py` | `ValuePass` (the value pass behind `InputDependenceAnalyzer`) | [dead-code](analysis/dead-code.md#inputdependenceanalyzer) |
+| `recursion_risk.py` | `RecursionRiskAnalyzer` | [metrics](analysis/metrics.md) |
+| `complexity.py` | `ComplexityAnalyzer`, `ComplexityThresholds` | [metrics](analysis/metrics.md) |
+| `redundancy.py` | `RedundancyAnalyzer` (clone groups, paragraph fingerprints) | [metrics](analysis/metrics.md) |
+| `technical_debt.py` | `TechnicalDebtAnalyzer`, `DebtWeights` | [metrics](analysis/metrics.md) |
+| `protocol.py` | `ProgramAnalyzer`, `Report` (the shared analyzer interface) | [analysis](#calling-conventions) |
+| `caveats.py` | `input_caveats`, `flow_caveats`, `call_caveats`, `parse_caveats`, `error_caveats`, `missing_procedure_caveats`, `merge_caveats`, `with_caveats`, `CAVEATS_KEY`, `caveats_text` / `CAVEATS_HEADING` | [analysis](#calling-conventions) |
+| `context.py` | `ProgramContext` (memoized xref, flow graph, procedure index, value tracker, dead code) | [analysis](#calling-conventions) |
 | `unused_variables.py` | `UnusedVariableAnalyzer`, `collect_declared_items`, `qualified_data_name` | [data-use](analysis/data-use.md) |
-| `xref.py` | `XrefAnalyzer` | [data-use](analysis/data-use.md) |
-| `move_type_checker.py` | `MoveTypeChecker`, `DataCategory`, `MoveViolationKind` | [data-use](analysis/data-use.md) |
-| `linkage_checker.py` | `LinkageChecker`, `LinkageViolationKind` | [data-use](analysis/data-use.md) |
-| `io_logger.py` | `IOLogger` | [data-use](analysis/data-use.md) |
-| `io_sequence.py` | `IOSequenceAnalyzer`, `IOViolationKind` | [data-use](analysis/data-use.md) |
-| `io_coverage_reporter.py` | `IOCoverageReporter`, `CoverageStatus`, `TestType`, `IoCoverageArtifact` | [data-use](analysis/data-use.md) |
-| `crud_matrix.py` | `CRUDMatrixGenerator`, `CRUDMatrix`, `CRUDFlags` | [data-use](analysis/data-use.md) |
-| `io_facts.py` | `file_io_facts`, `sql_fact`, `sql_facts`, `cics_file_fact`, `cics_file_facts`, `FileIOFact`, `SqlFact`, `CicsFileFact`, `sql_table_name`, `CICS_FILE_ACCESS` | [data-use](analysis/data-use.md) |
-| `value_tracker.py` | `DynamicCallAnalyzer` | [data-use](analysis/data-use.md) |
 | `_names.py` | `base_data_name`, `strip_subscripts`, `strip_qualification`, `bare_item_name`, `qualified_references`, `callee_names`, `IDENTIFIER_TOKEN_RE`, `strip_translator_arguments`, `is_translator_function` | [data-use](analysis/data-use.md) |
-| `_files.py` | `record_to_file_map`, `resolve_file_name`, `same_record_area_groups` | [data-use](analysis/data-use.md) |
+| `xref.py` | `XrefAnalyzer` | [xref](analysis/xref.md) |
+| `move_type_checker.py` | `MoveTypeChecker`, `DataCategory`, `MoveViolationKind` | [move-linkage](analysis/move-linkage.md) |
+| `linkage_checker.py` | `LinkageChecker`, `LinkageViolationKind` | [move-linkage](analysis/move-linkage.md) |
+| `io_logger.py` | `IOLogger` | [io-analysis](analysis/io-analysis.md) |
+| `io_sequence.py` | `IOSequenceAnalyzer`, `IOViolationKind` | [io-analysis](analysis/io-analysis.md) |
+| `io_coverage_reporter.py` | `IOCoverageReporter`, `CoverageStatus`, `TestType`, `IoCoverageArtifact` | [io-analysis](analysis/io-analysis.md) |
+| `crud_matrix.py` | `CRUDMatrixGenerator`, `CRUDMatrix`, `CRUDFlags` | [io-analysis](analysis/io-analysis.md) |
+| `io_facts.py` | `file_io_facts`, `sql_fact`, `sql_facts`, `cics_file_fact`, `cics_file_facts`, `FileIOFact`, `SqlFact`, `CicsFileFact`, `sql_table_name`, `CICS_FILE_ACCESS` | [io-analysis](analysis/io-analysis.md) |
+| `_files.py` | `record_to_file_map`, `resolve_file_name`, `same_record_area_groups` | [io-analysis](analysis/io-analysis.md) |
+| `value_tracker.py` | `DynamicCallAnalyzer` | [dynamic-calls](analysis/dynamic-calls.md) |
 | `host_var_resolver.py` | `HostVariableResolver` | [sql-cics-ims](analysis/sql-cics-ims.md) |
 | `dclgen_check.py` | `DclgenChecker` | [sql-cics-ims](analysis/sql-cics-ims.md) |
 | `sql_cics_lint.py` | `SqlCicsAnalyzer` | [sql-cics-ims](analysis/sql-cics-ims.md) |
 | `ims_segment_analyzer.py` | `IMSSegmentAnalyzer`, `IMSDLICall`, `IMSEntryPoint`, `IMSDLIReport` | [sql-cics-ims](analysis/sql-cics-ims.md) |
 | `ims_psb_check.py` | `check_against_psb`, `PsbCheckReport`, `PsbFinding`, `IO_PCB` | [sql-cics-ims](analysis/sql-cics-ims.md#dli-calls-against-the-psb) |
-| `language_env_analyzer.py` | `LanguageEnvironmentAnalyzer` | [sql-cics-ims](analysis/sql-cics-ims.md) |
-| `dialects/le_signatures.py` | `le_service_signature`, `intrinsic_signature`, `catalog_to_dict` | [sql-cics-ims](analysis/sql-cics-ims.md) |
-| `bug_patterns.py` | `BugPatternAnalyzer`, `BUG_PATTERN_RULES`, `BUG_PATTERN_DESCRIPTIONS`, `walk_statements` (re-exported from the statement models; the seven bug-pattern lint rules) | [lint](analysis/lint.md#bug-pattern-rules) |
-| `compiler_checks.py` | `CompilerCheckAnalyzer`, `CompilerChecks`, `COMPILER_RULES`, `COMPILER_RULE_DESCRIPTIONS` (the ten compiler-check lint rules) | [lint](analysis/lint.md#compiler-check-rules) |
-| `code_patterns.py` | `CodePatternAnalyzer`, `CODE_PATTERN_RULES`, `CODE_PATTERN_DESCRIPTIONS`, `run_code_pattern` (the eight code-pattern lint rules, ideas from other COBOL linters) | [lint](analysis/lint.md#code-pattern-rules) |
+| `language_env_analyzer.py` | `LanguageEnvironmentAnalyzer` | [language-env](analysis/language-env.md) |
+| `dialects/le_signatures.py` | `le_service_signature`, `intrinsic_signature`, `catalog_to_dict` | [language-env](analysis/language-env.md) |
+| `bug_patterns.py` | `BugPatternAnalyzer`, `BUG_PATTERN_RULES`, `BUG_PATTERN_DESCRIPTIONS`, `walk_statements` | [lint](analysis/lint.md#bug-pattern-rules) |
+| `compiler_checks.py` | `CompilerCheckAnalyzer`, `CompilerChecks`, `COMPILER_RULES`, `COMPILER_RULE_DESCRIPTIONS` | [lint](analysis/lint.md#compiler-check-rules) |
+| `code_patterns.py` | `CodePatternAnalyzer`, `CODE_PATTERN_RULES`, `CODE_PATTERN_DESCRIPTIONS`, `run_code_pattern` | [lint](analysis/lint.md#code-pattern-rules) |
+| `pii.py` | `PiiAnalyzer`, `PiiCategory`, `classify_field`, `classify_in_group` | [lint](analysis/lint.md) |
 | `lint.py` | `LintAnalyzer`, `RULES`, `ALL_RULES`, `add_call_check_findings`, `add_line_length_findings`, `line_length_findings`, `filter_by_severity`, `add_parse_errors`, `apply_source_map`, `stamp_report_origins`, `fixed_format_column_offset` | [lint](analysis/lint.md) |
 | `sarif.py` | `sarif_log`, `SarifResult`, `SarifNotification`, `lint_results`, `call_check_results` | [lint](analysis/lint.md#sarif-output) |
 | `field_lineage.py` | `FieldFlowAnalyzer` | [lineage](analysis/lineage.md) |
 | `lineage_graph.py` | `LineageGraph` | [lineage](analysis/lineage.md) |
-| `field_widening.py` | `FieldWideningAnalyzer` | [lineage](analysis/lineage.md) |
 | `lineage_jcl.py` | `bindings_from_jobs`, `load_jobs`, `jobs_from_sources` | [lineage](analysis/lineage.md) |
-| `value_reach.py` | `ValueReachAnalyzer`, `ValueReachReport`, `ReachedWrite`, `ReachedField`, `DependentDecision`, `operand_names` | [lineage](analysis/lineage.md#value-reach-in-statement-order) |
-| `value_reach_jobs.py` | `reach_across_jobs`, `JobReachReport`, `ReachedDataset`, `ProgramRun` | [lineage](analysis/lineage.md#value-reach-in-statement-order) |
 | `_sql_flow.py` | `analyze_sql` | [lineage](analysis/lineage.md) |
+| `value_reach.py` | `ValueReachAnalyzer`, `ValueReachReport`, `ReachedWrite`, `ReachedField`, `DependentDecision`, `operand_names` | [value-reach](analysis/value-reach.md) |
+| `value_reach_jobs.py` | `reach_across_jobs`, `JobReachReport`, `ReachedDataset`, `ProgramRun` | [value-reach](analysis/value-reach.md) |
+| `field_widening.py` | `FieldWideningAnalyzer` | [field-widening](analysis/field-widening.md) |
 | `business_rules.py` | `BusinessRuleExtractor` | [business-rules](analysis/business-rules.md) |
 | `codebase.py` | `CodebaseGraphBuilder`, `CopybookImpactAnalyzer` | [codebase](analysis/codebase.md) |
-| `reference_check.py` | `ReferenceChecker`, `ReferenceCheckReport`, `ReferenceFinding`, `RULES`, `is_system_program` (the `check` subcommand) | [codebase](analysis/codebase.md#referencechecker--unusedcodeanalyzer) |
-| `unused_code.py` | `UnusedCodeAnalyzer`, `UnusedCodeReport`, `jcl_runs_from_files` (the `unused` subcommand) | [codebase](analysis/codebase.md#referencechecker--unusedcodeanalyzer) |
-| `program_signature.py` | `ProgramSignatureExtractor`, `extract_signatures` | [codebase](analysis/codebase.md) |
-| `call_interface.py` | `CallInterfaceChecker`, `CalleeResolver`, `find_callee_file` | [codebase](analysis/codebase.md) |
-| `ast_diff.py` | `ProgramDiffer` | [codebase](analysis/codebase.md) |
+| `reference_check.py` | `ReferenceChecker`, `ReferenceCheckReport`, `ReferenceFinding`, `RULES`, `is_system_program` | [codebase](analysis/codebase.md#referencechecker--unusedcodeanalyzer) |
+| `unused_code.py` | `UnusedCodeAnalyzer`, `UnusedCodeReport`, `jcl_runs_from_files` | [codebase](analysis/codebase.md#referencechecker--unusedcodeanalyzer) |
+| `program_signature.py` | `ProgramSignatureExtractor`, `extract_signatures` | [interfaces-diff](analysis/interfaces-diff.md) |
+| `call_interface.py` | `CallInterfaceChecker`, `CalleeResolver`, `find_callee_file` | [interfaces-diff](analysis/interfaces-diff.md) |
+| `_copy_holes.py` | `items_with_copy_holes` | [interfaces-diff](analysis/interfaces-diff.md) |
+| `ast_diff.py` | `ProgramDiffer` | [interfaces-diff](analysis/interfaces-diff.md) |
 | `boundary_inventory.py` | `BoundaryInventoryAnalyzer` | [fixtures-support](analysis/fixtures-support.md) |
-| `constraints.py` | `ConstraintExtractor` | [fixtures-support](analysis/fixtures-support.md) |
-| `field_constraint.py` | `FieldConstraint` (re-exported from `constraints.py`) | [fixtures-support](analysis/fixtures-support.md) |
-| `domains.py` | `solve`, `Witness`, `Unsatisfiable`, `NumericDomain` / `TextDomain` / `EnumDomain` | [fixtures-support](analysis/fixtures-support.md) |
-| `const_fold.py` | `ConstantFolder`, `keyed_read_key` | [fixtures-support](analysis/fixtures-support.md) |
-| `_loop_entry.py` | `first_test`, `residual_test`, `loop_tests`, `initial_value`, `written_value`, `times_operand` (whether a loop that tests first runs, #534) | [fixtures-support](analysis/fixtures-support.md) |
 | `invocation_counts.py` | `count_invocations`, `is_plain_eof_loop`, `status_sites` | [fixtures-support](analysis/fixtures-support.md) |
+| `constraints.py` | `ConstraintExtractor` | [constraints](analysis/constraints.md) |
+| `field_constraint.py` | `FieldConstraint` (re-exported from `constraints.py`) | [constraints](analysis/constraints.md) |
+| `_loop_entry.py` | `first_test`, `residual_test`, `loop_tests`, `initial_value`, `written_value`, `times_operand` | [constraints](analysis/constraints.md) |
+| `domains.py` | `solve`, `Witness`, `Unsatisfiable`, `NumericDomain` / `TextDomain` / `EnumDomain` | [domains](analysis/domains.md) |
+| `const_fold.py` | `ConstantFolder`, `keyed_read_key` | [const-fold](analysis/const-fold.md) |
 
 ## Public API
 
