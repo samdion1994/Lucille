@@ -14,6 +14,7 @@ library, for an assembler program the ``$HLASM_MACLIB_PATH`` library.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import logging
 import os
@@ -296,6 +297,31 @@ def _prepare(
     return ctx
 
 
+def _safe_resolve(path: Path) -> Path:
+    """Resolve *path*, falling back to its absolute spelling on a symlink loop
+    or unresolvable OS error (Python 3.11/3.12 raise ``RuntimeError``)."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return Path(os.path.abspath(path))
+
+
+def _resolve_db_path(path: Path) -> Path:
+    """Resolve a SQLite database path, raising ``OSError(ELOOP)`` if *path*
+    is a symlink loop (consistent across Python 3.11–3.14)."""
+    try:
+        resolved = path.resolve()
+    except RuntimeError as exc:
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path)) from exc
+    if path.is_symlink():
+        try:
+            path.stat()
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise
+    return resolved
+
+
 def _control_members(root: str | None) -> dict[str, dict[str, str]]:
     """Control member name -> {path relative to *root*: text}, for every
     control member under *root* (``jcl_api.is_control_member``)."""
@@ -303,7 +329,7 @@ def _control_members(root: str | None) -> dict[str, dict[str, str]]:
     if root is None:
         return found
     base = Path(root)
-    home = base.resolve()
+    home = _safe_resolve(base)
     for directory, dirs, files in os.walk(base):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         for entry in sorted(files):
@@ -976,7 +1002,9 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
     for entry in configured:
         folder = Path(entry)
         folder = folder if folder.is_absolute() else root / folder
-        if not folder.is_dir() or folder.resolve().is_relative_to(root.resolve()):
+        if not folder.is_dir() or _safe_resolve(folder).is_relative_to(
+            _safe_resolve(root)
+        ):
             continue  # inside the checkout: scanned with it already
         try:
             members = sorted(folder.iterdir())
@@ -993,7 +1021,7 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
                 data = path.read_bytes()
             except OSError:
                 continue
-            label = str(path.resolve())
+            label = str(_safe_resolve(path))
             _note_preprocessors(ctx, label, path)
             member, _ = jcl.proc_member_text(
                 _decode_noted(ctx, label, data, path), name
@@ -1023,7 +1051,7 @@ def _configured_copybook_dirs(root: Path) -> list[str]:
         path = Path(entry)
         try:
             resolved = (path if path.is_absolute() else root / path).resolve()
-        except OSError:
+        except (OSError, RuntimeError):
             continue
         if resolved.is_relative_to(root):
             rel = resolved.relative_to(root).as_posix()
@@ -1045,7 +1073,7 @@ def _external_copybook_dirs(root: Path) -> list[str]:
         path = Path(entry)
         try:
             resolved = path.resolve()
-        except OSError:
+        except (OSError, RuntimeError):
             continue
         if not resolved.is_dir() or resolved.is_relative_to(root):
             continue
@@ -1437,7 +1465,7 @@ def scan_repository(
     questions asked afterwards parse nothing.
     """
     pg = is_postgres_url(db_path)
-    db: Path | str = str(db_path).strip() if pg else Path(db_path).resolve()
+    db: Path | str = str(db_path).strip() if pg else _resolve_db_path(Path(db_path))
     # One scan of a database file at a time; a killed scan's temporaries go
     # (``lucille.scan.lock``). A PostgreSQL write is one transaction that
     # replaces the tables whole, with no temporary files and no lock file.
@@ -1479,7 +1507,7 @@ def _scan_repository(
 ) -> ScanSummary:
     """:func:`scan_repository`'s work, with the scan lock of *db* held."""
     report = progress or _quiet
-    root = Path(repo).resolve()
+    root = _safe_resolve(Path(repo))
     if isinstance(db, Path) and db.parent.name == workdir.DIR:
         # the default .lucille/ database: the folder and its .gitignore (which
         # lu mock, writing its reports there first, does not make)

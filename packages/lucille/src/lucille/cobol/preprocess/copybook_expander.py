@@ -15,6 +15,7 @@ Performance features for large batch scenarios (3000+ programs, 50+ copybooks):
 import inspect
 import os
 import re
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -76,12 +77,33 @@ _FILE_CONTENT_CACHE: OrderedDict[
     str, tuple[str, tuple[str, ...], tuple[tuple[int, int] | None, str]]
 ] = OrderedDict()
 _FILE_CONTENT_CACHE_MAX = 2048  # Max cached file contents
+_FILE_CONTENT_CACHE_LOCK = threading.Lock()
 
 # Cache observability — track hits / misses / evictions across the process so
 # operators can spot thrashing on large batches and tune ``set_file_cache_size``.
 _FILE_CONTENT_CACHE_HITS = 0
 _FILE_CONTENT_CACHE_MISSES = 0
 _FILE_CONTENT_CACHE_EVICTIONS = 0
+
+
+def _store_cached_file(
+    cache_key: str,
+    content: str,
+    fresh_warnings: list[str],
+    stamp: tuple[tuple[int, int] | None, str],
+) -> None:
+    """Insert or refresh *cache_key* under ``_FILE_CONTENT_CACHE_LOCK``."""
+    global _FILE_CONTENT_CACHE_EVICTIONS
+    with _FILE_CONTENT_CACHE_LOCK:
+        # Refreshing an existing key does not count as an eviction; if another
+        # thread evicted or cleared it while we were reading disk, insert fresh.
+        if cache_key in _FILE_CONTENT_CACHE:
+            del _FILE_CONTENT_CACHE[cache_key]
+        else:
+            while len(_FILE_CONTENT_CACHE) >= _FILE_CONTENT_CACHE_MAX:
+                _FILE_CONTENT_CACHE.popitem(last=False)
+                _FILE_CONTENT_CACHE_EVICTIONS += 1
+        _FILE_CONTENT_CACHE[cache_key] = (content, tuple(fresh_warnings), stamp)
 
 
 def _cached_read_file(
@@ -101,7 +123,6 @@ def _cached_read_file(
     expansions don't lose visibility into prior lossy decodes.
     """
     global _FILE_CONTENT_CACHE_HITS, _FILE_CONTENT_CACHE_MISSES
-    global _FILE_CONTENT_CACHE_EVICTIONS
 
     # The file's (mtime_ns, size) is stored beside the content and compared
     # on every hit, so an edit on disk invalidates the entry: the cache is
@@ -115,16 +136,17 @@ def _cached_read_file(
         _preprocessors.fingerprint(os.path.dirname(os.path.abspath(file_path))),
     )
     cache_key = f"{file_path}::{encoding_override or 'auto'}::{encoding_errors}"
-    cached = _FILE_CONTENT_CACHE.get(cache_key)
-    if cached is not None and cached[2] == stamp:
-        _FILE_CONTENT_CACHE.move_to_end(cache_key)
-        _FILE_CONTENT_CACHE_HITS += 1
-        content, cached_warnings, _ = cached
-        if warnings is not None and cached_warnings:
-            warnings.extend(cached_warnings)
-        return content
+    with _FILE_CONTENT_CACHE_LOCK:
+        cached = _FILE_CONTENT_CACHE.get(cache_key)
+        if cached is not None and cached[2] == stamp:
+            _FILE_CONTENT_CACHE.move_to_end(cache_key)
+            _FILE_CONTENT_CACHE_HITS += 1
+            content, cached_warnings, _ = cached
+            if warnings is not None and cached_warnings:
+                warnings.extend(cached_warnings)
+            return content
+        _FILE_CONTENT_CACHE_MISSES += 1
 
-    _FILE_CONTENT_CACHE_MISSES += 1
     fresh_warnings: list[str] = []
     failed = _preprocessors.failures()
     content = read_file_with_encoding(
@@ -140,13 +162,7 @@ def _cached_read_file(
         # the next read runs the hook again
         return content
 
-    # LRU eviction (a stale entry being replaced does not count as one)
-    if cached is not None:
-        del _FILE_CONTENT_CACHE[cache_key]
-    elif len(_FILE_CONTENT_CACHE) >= _FILE_CONTENT_CACHE_MAX:
-        _FILE_CONTENT_CACHE.popitem(last=False)
-        _FILE_CONTENT_CACHE_EVICTIONS += 1
-    _FILE_CONTENT_CACHE[cache_key] = (content, tuple(fresh_warnings), stamp)
+    _store_cached_file(cache_key, content, fresh_warnings, stamp)
     return content
 
 
@@ -168,10 +184,11 @@ def clear_file_cache() -> None:
     """
     global _FILE_CONTENT_CACHE_HITS, _FILE_CONTENT_CACHE_MISSES
     global _FILE_CONTENT_CACHE_EVICTIONS
-    _FILE_CONTENT_CACHE.clear()
-    _FILE_CONTENT_CACHE_HITS = 0
-    _FILE_CONTENT_CACHE_MISSES = 0
-    _FILE_CONTENT_CACHE_EVICTIONS = 0
+    with _FILE_CONTENT_CACHE_LOCK:
+        _FILE_CONTENT_CACHE.clear()
+        _FILE_CONTENT_CACHE_HITS = 0
+        _FILE_CONTENT_CACHE_MISSES = 0
+        _FILE_CONTENT_CACHE_EVICTIONS = 0
 
 
 def set_file_cache_size(max_entries: int) -> None:
@@ -187,10 +204,11 @@ def set_file_cache_size(max_entries: int) -> None:
     global _FILE_CONTENT_CACHE_MAX, _FILE_CONTENT_CACHE_EVICTIONS
     if max_entries < 1:
         raise ValueError(f"File cache size must be at least 1, got {max_entries}")
-    _FILE_CONTENT_CACHE_MAX = max_entries
-    while len(_FILE_CONTENT_CACHE) > _FILE_CONTENT_CACHE_MAX:
-        _FILE_CONTENT_CACHE.popitem(last=False)
-        _FILE_CONTENT_CACHE_EVICTIONS += 1
+    with _FILE_CONTENT_CACHE_LOCK:
+        _FILE_CONTENT_CACHE_MAX = max_entries
+        while len(_FILE_CONTENT_CACHE) > _FILE_CONTENT_CACHE_MAX:
+            _FILE_CONTENT_CACHE.popitem(last=False)
+            _FILE_CONTENT_CACHE_EVICTIONS += 1
 
 
 def get_file_cache_stats() -> dict[str, int]:
@@ -202,13 +220,14 @@ def get_file_cache_stats() -> dict[str, int]:
     small for the working set and should be enlarged via
     :func:`set_file_cache_size`.
     """
-    return {
-        "size": len(_FILE_CONTENT_CACHE),
-        "max_size": _FILE_CONTENT_CACHE_MAX,
-        "hits": _FILE_CONTENT_CACHE_HITS,
-        "misses": _FILE_CONTENT_CACHE_MISSES,
-        "evictions": _FILE_CONTENT_CACHE_EVICTIONS,
-    }
+    with _FILE_CONTENT_CACHE_LOCK:
+        return {
+            "size": len(_FILE_CONTENT_CACHE),
+            "max_size": _FILE_CONTENT_CACHE_MAX,
+            "hits": _FILE_CONTENT_CACHE_HITS,
+            "misses": _FILE_CONTENT_CACHE_MISSES,
+            "evictions": _FILE_CONTENT_CACHE_EVICTIONS,
+        }
 
 
 #: Number of bytes examined when detecting encoding (see
