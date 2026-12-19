@@ -1,6 +1,6 @@
 # lu pl1
 
-Python library for parsing IBM PL/1 mainframe source into an AST. Extracts CALL, FETCH and %INCLUDE/%COPY dependencies, PROCEDURE and ENTRY declarations, and the IF/DO/SELECT nesting context of every call. (BEGIN blocks, DECLARE, ON conditions and embedded SQL are not parsed yet — see [`.okf/pl1/gotchas.md`](../../../.okf/pl1/gotchas.md).)
+Python library for parsing IBM PL/1 mainframe source into an AST. Extracts CALL, FETCH and %INCLUDE/%COPY dependencies, PROCEDURE and ENTRY declarations, and the IF/DO/SELECT nesting context of every call. (`DECLARE` is scanned narrowly for `ENTRY ... EXTERNAL('alias')` mappings; full data `DECLARE` statements, `BEGIN` blocks, `ON` conditions and embedded SQL are not modeled as AST nodes yet — see [`.okf/pl1/gotchas.md`](../../../.okf/pl1/gotchas.md).)
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../../../LICENSE)

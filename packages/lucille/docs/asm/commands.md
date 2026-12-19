@@ -19,10 +19,8 @@ usage: lu asm <verb> [options]
 
 HLASM: parse, deps
 
-  parse    Parse HLASM to a JSON AST
-  deps     Subprogram, CICS, IMS, MQ, Db2 and COPY dependencies
-  lint     Not yet supported
-  analyze  Not yet supported
+  parse  Parse HLASM to a JSON AST
+  deps   Subprogram, CICS, IMS, MQ, Db2 and COPY dependencies
 
 Run `lu asm <verb> --help` for a verb's flags.
 ```
@@ -56,6 +54,7 @@ DATECONV DS    0H
 {
   "success": true,
   "ast": {
+    "schema_version": "1",
     "node_type": "HLASM_PROGRAM",
     "program_name": "DATERTN",
     "location": {

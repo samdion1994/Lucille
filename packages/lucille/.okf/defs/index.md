@@ -1,16 +1,16 @@
 ---
 type: Module
-title: Definitions (CSD, BMS, DDL, DBD, PSB, ACB)
-description: lucille.defs -- parsers for the members that sit beside COBOL programs and give them meaning - CICS CSD (DFHCSDUP, DFHPCT/PPT/FCT), BMS maps, DB2 DDL, IMS DBDGEN, PSBGEN and ACBGEN - with detect_definition_kind for content-based routing and link_ims to cross-check PSBs, DBDs and ACBGEN.
-tags: [definitions, cics, csd, bms, db2, ddl, ims, dbd, psb, acb, acbgen, senfld, logical-dbd, secondary-index, transactions, screens, tables, segments]
+title: Definitions (CSD, BMS, MFS, DDL, DBD, PSB, ACB)
+description: lucille.defs -- parsers for the members that sit beside COBOL programs and give them meaning - CICS CSD (DFHCSDUP, DFHPCT/PPT/FCT), BMS maps, IMS MFS, DB2 DDL, IMS DBDGEN, PSBGEN and ACBGEN - with detect_definition_kind for content-based routing and link_ims to cross-check PSBs, DBDs and ACBGEN.
+tags: [definitions, cics, csd, bms, mfs, db2, ddl, ims, dbd, psb, acb, acbgen, senfld, logical-dbd, secondary-index, transactions, screens, tables, segments]
 timestamp: 2026-11-26T21:00:00Z
 ---
 
-# Definitions (CSD, BMS, DDL, DBD, PSB, ACB)
+# Definitions (CSD, BMS, MFS, DDL, DBD, PSB, ACB)
 
 `src/lucille/defs/` reads the non-COBOL members an application needs to
 be understood: which **transaction** starts which program and which **dataset**
-a CICS file is (CSD), what the **screens** look like (BMS), what a **table**
+a CICS file is (CSD), what the **screens** look like (BMS, IMS MFS), what a **table**
 holds (DDL), and what an **IMS database** and a program's view of it are (DBD,
 PSB), and which of those IMS builds into its ACB library (ACBGEN). None of
 this is in the COBOL source. Pure Python, no dependencies, used
@@ -26,8 +26,8 @@ imported nothing from `lucille.cobol`.
 ```python
 from lucille.defs import detect_definition_kind, parse_definitions
 
-kind = detect_definition_kind(text)      # "BMS" | "PSB" | "DBD" | "ACB" | "CSD" | "DDL" | None
-report = parse_definitions(text, kind)   # BmsDefinitions | PsbDefinitions | ... | None
+kind = detect_definition_kind(text)      # "BMS" | "MFS" | "PSB" | "DBD" | "ACB" | "CSD" | "DDL" | None
+report = parse_definitions(text, kind)   # BmsDefinitions | MfsDefinitions | PsbDefinitions | ... | None
 report.to_dict()                         # every dict has "kind" and "warnings"
 ```
 
@@ -35,7 +35,7 @@ Or call one parser directly: `parse_csd`, `parse_bms`, `parse_ddl`, `parse_dbd`,
 `parse_psb`, `parse_acb`, `parse_mfs`. `link_ims(members)` cross-checks IMS reports
 ([IMS cross-check](#ims-cross-check-link_ims)).
 
-On the command line, `lu defs FILE [--kind csd|bms|ddl|dbd|psb|acb]
+On the command line, `lu defs FILE [--kind csd|bms|mfs|ddl|dbd|psb|acb]
 [--strict]` prints `{"source_file", **report.to_dict(), "caveats"}` (for `dbd`, `psb`
 and `acb`, `//` and `/*` records are blanked first, so a gen job reads as its
 SYSIN; `caveats` sums the warnings up: "N DELETE or REMOVE statement(s) not

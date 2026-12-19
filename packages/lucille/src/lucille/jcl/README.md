@@ -93,9 +93,9 @@ steps:
 ## Commands
 
 ```bash
-# Tests
-pytest
-pytest -m unit
+# From packages/lucille
+pytest tests/jcl -n auto --no-cov
+pytest tests/jcl -m unit --no-cov
 
 # Lint / format / type-check
 ruff check . && ruff format .

@@ -39,7 +39,7 @@ so the *other* region's average is never touched by that run at all.
   region 2; region 2's average — `50.37` from case 2 — is checked back at
   `0`. This is the load-bearing proof for the `REDEFINES` group
   specifically, locked down by
-  `tests/integration/test_regnavg_example.py::test_regnavg_fails_when_a_stale_redefines_value_is_asserted`,
+  `tests/mock/integration/test_regnavg_example.py::test_regnavg_fails_when_a_stale_redefines_value_is_asserted`,
   which asserts case 2's leftover value on purpose and confirms it
   actually fails:
 
@@ -87,7 +87,7 @@ pinned environment.
 ## `CALL "LOGALERT"` is reachable in every case, not just the ones that fire it
 
 The `CALL` sits inside `IF WS-REGION-AVG-SCRATCH > WS-THRESHOLD`, but
-mockymock's reachability check is static: the `CALL` is reachable from
+`lu mock`'s reachability check is static: the `CALL` is reachable from
 each case's `PERFORM` target regardless of whether that case's data
 actually trips the threshold, so every case needs a `MOCK CALL "LOGALERT"`
 or it refuses `UNMOCKED_CALL`. Declared once in `BEFORE-EACH` here since
@@ -99,11 +99,11 @@ doesn't.
 ## Debugging with `--trace`
 
 ```bash
-lu mock run examples/regnavg/REGNAVG.cbl --cut examples/regnavg/REGNAVG.cut \
+lu mock run examples/mock/regnavg/REGNAVG.cbl --cut examples/mock/regnavg/REGNAVG.cut \
     --case "region 1 divides evenly and clears the alert threshold" --trace
 ```
 
-Real output (captured against GnuCOBOL in the `mockymock-cobc` container,
+Real output (captured against GnuCOBOL in the `lucille-cobc` container,
 from the pinned-commit environment described above):
 
 ```
@@ -138,5 +138,5 @@ what tells you it ran.
 ## Run it
 
 ```bash
-lu mock run examples/regnavg/REGNAVG.cbl --cut examples/regnavg/REGNAVG.cut
+lu mock run examples/mock/regnavg/REGNAVG.cbl --cut examples/mock/regnavg/REGNAVG.cut
 ```

@@ -76,7 +76,7 @@ COBOL source (.cbl/.cob)
   -> parser.py     CobolParser -> ParseResult(ast, errors, warnings, statistics, expansion_source_map)
   -> models/       ASTNode classes with to_dict()/to_json()
   -> layout/       record layout (field specs, offsets)
-  -> analysis/, generators/, portfolio.py, mcp/
+  -> analysis/, generators/, portfolio.py (and sibling packages lucille.workspace, lucille.mcp)
 ```
 
 | Package | What it holds | OKF |

@@ -10,7 +10,7 @@ order. A level is only reached if every level below it is.
 | L1 | Executed | passed in a real GnuCOBOL compile and run | `lu mock run` (needs GnuCOBOL: `lu mock setup`). |
 | L2 | Strong | asserts at least one thing, and the whole suite's mutation score is at or above the threshold (default 80%, `--mutation-threshold`) | `lu mock mutate`; kill survivors by adding the assertion each one names. |
 | L3 | Dialect-checked | reaches no high/medium GnuCOBOL vs IBM COBOL risk from its PERFORM target | Nothing to fix in the test: the risk is in the program. Either accept L2 and say the case is GnuCOBOL-proven only, or confirm it on z/OS (L4). |
-| L4 | Mainframe-confirmed | ran on z/OS with the same mocks | Not computed by the report. `lu mock export PROGRAM.cbl --cut PROGRAM.cut` writes source a z/OS compiler accepts; running it there is the developer's call. |
+| L4 | Mainframe-confirmed | ran on z/OS with the same mocks | `lu mock export PROGRAM.cbl --cut PROGRAM.cut` writes source a z/OS compiler accepts; running it there is the developer's call, and passing its offline JES spool / dataset outputs to `lu mock report --mainframe-output DIR` promotes matching cases to L4. |
 
 ## Dialect risks that block L3
 

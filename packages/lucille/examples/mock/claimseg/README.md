@@ -4,7 +4,7 @@ A small IMS DL/I batch program that retrieves a claim segment (`GU`) and,
 if found, inserts a payment segment (`ISRT`) — written using the `EXEC
 DLI...END-EXEC` statement form rather than the `CALL 'CBLTDLI'` style
 `examples/mock/real-world/ACCTPRG` and `examples/mock/real-world/DEPTIMSM` use. It's
-the first worked example to prove `MOCK DLI` end-to-end: mockymock has
+the first worked example to prove `MOCK DLI` end-to-end: `lu mock` has
 classified `EXEC DLI`/`EXEC IMS` as a boundary category since the v2
 all-boundaries design, but until now — like `EXEC CICS` before
 `examples/mock/custinq` — no example proved it compiles and runs for real.
@@ -17,11 +17,12 @@ all-boundaries design, but until now — like `EXEC CICS` before
 Things this example demonstrates on purpose:
 
 - **No IMS DL/I runtime or preprocessor needed.** `EXEC DLI` blocks are
-  boundary statements mockymock splices out entirely before compilation —
+  boundary statements `lu mock` splices out entirely before compilation —
   mocked ones become the test case's mock body, unmocked-but-reachable
   ones become a trap stub (same mechanism as `EXEC SQL`/`EXEC CICS`, see
   `.okf/mock/splicer.md`). GnuCOBOL never sees a raw `EXEC DLI` block, so this
-  compiles and runs in the plain `mockymock-cobc` container.
+  compiles and runs under plain GnuCOBOL (native or in the `lucille-cobc`
+  container).
 - **`MOCK DLI "<prefix>"` prefix-matches**, exactly like `MOCK SQL`/`MOCK
   CICS`: `"GU"` matches the normalized `EXEC DLI GU ...` text.
 - **A mock body sets fields the real statement's own clauses never
@@ -43,5 +44,5 @@ Things this example demonstrates on purpose:
 Run it:
 
 ```bash
-lu mock run examples/claimseg/CLAIMSEG.cbl --cut examples/claimseg/CLAIMSEG.cut
+lu mock run examples/mock/claimseg/CLAIMSEG.cbl --cut examples/mock/claimseg/CLAIMSEG.cut
 ```

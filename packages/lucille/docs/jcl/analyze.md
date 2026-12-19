@@ -64,7 +64,7 @@ lu jcl analyze steps examples/jcl/lineage/FEEJOB.jcl
 
 ## `lu jcl analyze procs`
 
-Lists the procedures (`PROC`) defined inline in a job.
+Lists the procedures (`PROC`) defined inline in a job (and external PROCs when `--proc-path` is given, or available library PROCs with `--list-available`).
 
 ```bash
 lu jcl analyze procs tests/cobol/samples/jcl/payproc.jcl
@@ -107,7 +107,7 @@ PROC: PAYPROC  [inline]
 
 ## `lu jcl analyze detect`
 
-Tells whether a file is JCL (it prints the detected language).
+Detects whether a file is a JCL job (`JCL`), a procedure (`PROC`), or neither (`UNKNOWN`).
 
 ```bash
 lu jcl analyze detect examples/jcl/lineage/FEEJOB.jcl
@@ -298,7 +298,7 @@ lu jcl analyze lineage examples/jcl/lineage
 **Output:**
 
 ```text
-Jobs: 3  (directory examples\jcl\lineage)
+Jobs: 3  (directory examples/jcl/lineage)
   AACONS.jcl: AACONS
   FEEJOB.jcl: FEEJOB
   ZZPROD.jcl: ZZPROD

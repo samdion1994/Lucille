@@ -1,4 +1,4 @@
-# appflow: a whole batch application, mapped and run with `mockymock app`
+# appflow: a whole batch application, mapped and run with `lu mock app`
 
 Two jobs hand a dataset to each other:
 
@@ -15,10 +15,10 @@ second.
 
 ```bash
 pip install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
-cd examples/appflow
-mockymock app init --force      # rewrites app.toml (drops the two edits below)
-mockymock app run --record      # records app/expected/<JOB>/<dataset>
-mockymock app run               # compares
+cd examples/mock/appflow
+lu mock app init --force        # rewrites app.toml (drops the two edits below)
+lu mock app run --record        # records app/expected/<JOB>/<dataset>
+lu mock app run                 # compares
 ```
 
 `app.toml` is what `app init` wrote, with two mocks edited: DB2 returns a

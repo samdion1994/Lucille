@@ -24,11 +24,11 @@ every kind of program a mainframe shop has. `src/` is what gets uploaded;
 
 ## Running it
 
-Start a backend with `RUNNER_TOKEN` set, have mockymock and a GnuCOBOL
+Start a backend with `RUNNER_TOKEN` set, have `lu` and a GnuCOBOL
 toolchain on PATH, then:
 
 ```bash
-RUNNER_TOKEN=... python examples/oraclemix/e2e.py --url http://localhost:9999
+RUNNER_TOKEN=... python examples/mock/oraclemix/e2e.py --url http://localhost:9999
 ```
 
 It uploads `src/`, records a baseline of each load module, then uploads
@@ -77,9 +77,10 @@ before. It says nothing about paths no case reaches:
 - **Other boundaries inside real subprograms get placeholder mocks**
   (`generate --real`): an empty file, SQLCODE 0 with no data, except the
   found-record case above.
-- **Nested programs** (`NESTPGM`): mockymock refuses multi-unit
-  compilation units, so the suite is never recorded and every compare of
-  `MISCJOB` is incomplete.
+- **Nested programs** (`NESTPGM`): in the 2026-11-02 run above, multi-unit
+  compilation units were refused, so the suite was not recorded and every
+  compare of `MISCJOB` was incomplete (nested programs are now supported by
+  `lu mock`).
 - **On-disk data in the old layout**: `CUSTSUM` compares the same after the
   copybook widening because its mocked READs fill fields by name. A real
   file written with the old layout would be read wrongly; the oracle does

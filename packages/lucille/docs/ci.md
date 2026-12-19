@@ -8,13 +8,14 @@ How to run Lucille as a CI gate in GitHub Actions, generic CI pipelines, and pre
 
 ## Choosing the right command for CI
 
-Individual `lu cobol check <analyzer>` commands (such as `lu cobol check recursion` or `lu cobol check move-types`) are built for inspecting a single file and exit `0` even when findings are reported.
+Single-file analyzers such as `lu cobol analyze` or `lu cobol check dclgen` are built for inspection and exit `0` even when findings are reported (and legacy checks like `recursion` and `move-types` are retired in favor of `lu cobol lint --rule ...`).
 
 For CI gating, use commands that support `--fail-on`:
 
 | Goal | Command |
 | --- | --- |
-| Lint COBOL (includes `recursion-check`, `dead-code`, `move-type-check`, `call-check`, etc.) | `lu cobol lint` |
+| Lint COBOL (includes `recursion-check`, `dead-code`, `move-type-check`, `dclgen-check`, `call-check`, etc.) | `lu cobol lint` |
+| Check cross-program `CALL` / `USING` mismatches | `lu cobol check calls` |
 | Catch broken cross-file references after an edit (COBOL + JCL) | `lu cobol check edits` |
 | Lint z/OS JCL | `lu jcl lint` |
 
@@ -82,7 +83,7 @@ By default (`scope: auto`), pull requests are gated on **new code only** (lines 
           sarif-file: cobol-lint.sarif
 ```
 
-Pin a release tag (e.g. `@v1.0.0`) instead of `@main` if you want upgrades to be explicit.
+Pin a release tag (e.g. `@v2.6.0`) instead of `@main` if you want upgrades to be explicit.
 
 ### JCL lint workflow
 
@@ -115,7 +116,7 @@ jobs:
 
 ## Generic CI pipelines (GitLab CI, Jenkins, Azure Pipelines, etc.)
 
-Install `lucille` in a Python 3.11+ environment (`pip install lucille`) and invoke `lu` directly.
+Install `lucille` in a Python 3.11+ environment (`pip install lucille`), or download a standalone single-file `lu` binary from [GitHub Releases](https://github.com/samdion1994/Lucille/releases), and invoke `lu` directly.
 
 ### Gate all COBOL files or specific rules
 
@@ -171,7 +172,7 @@ Individual findings can also be suppressed inline with `*> cobol-lint: disable=R
 
 ```bash
 # Fail on broken COBOL/JCL references introduced by recent edits
-lu cobol check edits --fail-on error
+lu cobol check edits --format text --fail-on error
 
 # Lint JCL files
 lu jcl lint . --glob '**/*.jcl' --fail-on warning
@@ -186,10 +187,10 @@ Lucille provides pre-commit hooks in [`.pre-commit-hooks.yaml`](../../../.pre-co
 ```yaml
 repos:
   - repo: https://github.com/samdion1994/Lucille
-    rev: v1.0.0 # replace with the release tag you want
+    rev: v2.6.0 # replace with the release tag you want
     hooks:
       - id: cobol-lint          # lints staged COBOL programs
       - id: cobol-lint-changed  # lints programs affected by changed copybooks
-      - id: cobol-check         # runs `lu cobol check edits --fail-on error`
+      - id: cobol-check         # runs `lu cobol check edits --fail-on error --format text`
       - id: jcl-lint            # lints staged JCL files
 ```

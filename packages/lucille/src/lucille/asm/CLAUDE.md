@@ -81,10 +81,16 @@ src/lucille/asm/
 ├── cli.py                # lu asm parse|deps (lint/analyze: not yet supported)
 ├── lexer.py              # HlasmLexer — fixed-column tokenization
 ├── parser.py             # HlasmParser — AST construction, CSECT/DSECT detection
+├── macros/
+│   ├── __init__.py       # Re-exports MacroLibrary, DictMacroLibrary, DirectoryMacroLibrary, ...
+│   ├── library.py        # SYSLIB/macro-path lookup ($HLASM_MACLIB_PATH, COPY & macro files)
+│   ├── expander.py       # Macro expansion engine (inline and library macros)
+│   └── expressions.py    # Conditional-assembly expression evaluator
 ├── models/
 │   ├── __init__.py       # Re-exports all model classes
 │   ├── ast_base.py       # ASTNode base class, SourceLocation dataclass
 │   ├── program.py        # HlasmProgram — root AST node with dependencies list
+│   ├── schema.py         # JSON output schema_version ("1")
 │   ├── statements.py     # HlasmStatement, MacroStatement, MachineInstruction, AssemblerDirective
 │   └── dependencies.py   # DependencyType enum, DependencyNode dataclass
 ├── analysis/
@@ -196,7 +202,7 @@ json.dumps(result.to_dict(), indent=2)
 
 ## Testing
 
-**616 tests** (`pytest tests/asm --collect-only -q --no-cov`, 2026-12-03; per-file notes in `.okf/asm/testing.md`). Organized as:
+**636 tests** (`pytest tests/asm --collect-only -q --no-cov`; per-file notes in `.okf/asm/testing.md`). Organized as:
 - `tests/asm/unit/` — lexer tokens, parser results, AST hierarchy, dependency nodes, config classes
   - `test_lexer.py` — tokenization (empty source, comments, opcodes, labels, multiline, line numbers)
   - `test_parser.py` — parse result shape, AST structure, statistics, filename, error modes

@@ -34,7 +34,7 @@ Run `lu mock <verb> --help` for a verb's flags.
 
 ## `lu mock init`
 
-Writes a starter test file (`.cut`) for a program, with one test case per branch it can reach.
+Writes a starter test file (`.cut`) for a program with generated data and recorded expected values (one happy-path case by default; pass `--scenarios branches` for one case per reachable branch arm, or `--scenarios all`).
 
 ```bash
 cd examples/mock/raterte
@@ -116,7 +116,7 @@ lu mock generate: wrote 1 test case(s) -> GEN.cut
 lu mock generate: data-driven from a fixture bundle (seed=1)
 ```
 
-`--real FILE.cbl` keeps a called program real and `--real-file FILE` keeps one sequential file real (repeat either); everything else stays mocked. `lu mock dependencies` lists what can be kept real:
+`--real FILE.cbl` keeps a called program real and `--real-file FILE` keeps a sequential or indexed file real (repeat either; relative files stay mocked); everything else stays mocked. `lu mock dependencies` lists what can be kept real:
 
 ```bash
 cd examples/mock/invupdt
@@ -226,7 +226,7 @@ lu mock dependencies INVUPDT.cbl
 
 ```text
 INVUPDT (INVUPDT.cbl): 5 dependencies
-  call:MQPUT               CALL MQPUT (MQ) [line 67] -- mocked: MQPUT is an MQ entry point: the test run has no queue manager
+  call:MQPUT               CALL MQPUT (MQ) [line 67] -- mocked: an MQ entry point is always mocked: the test run has no queue manager
   file:INV-FILE            FILE INV-FILE LINE SEQUENTIAL: OPEN INPUT, CLOSE, READ [lines 36, 41, 44] -- real with --real-file INV-FILE (together with RPT-FILE)
   file:RPT-FILE            FILE RPT-FILE LINE SEQUENTIAL: OPEN OUTPUT, CLOSE, WRITE [lines 36, 41, 54] -- real with --real-file RPT-FILE (together with INV-FILE)
   sql:57                   SQL UPDATE INVENTORY [line 57] -- mocked: EXEC SQL is always mocked: the test run has no DB2
@@ -236,6 +236,7 @@ generate with every dependency that can be real kept real
 ```
 
 On a map served by `lu floorplan serve`, in Developer mode, a COBOL program's details have a "Unit test with mocks" section that shows the same list with a Mock / Real switch per dependency and writes the suite.
+
 ## `lu mock suites`
 
 Lists the test suites (`.cut` files) found in the project and the program each one tests.
@@ -305,7 +306,7 @@ lu mock fixtures CUSTPROG.cbl --seed 1 --copybook-path copybooks
 
 ## `lu mock export`
 
-Writes a copy of the program that compiles on the mainframe, with the test harness taken out.
+Writes the instrumented program (with its test harness and mocks spliced in), adjusted for a fixed-format mainframe (z/OS) compile instead of GnuCOBOL-only.
 
 ```bash
 cd examples/mock/custprog

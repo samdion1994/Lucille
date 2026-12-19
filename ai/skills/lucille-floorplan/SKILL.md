@@ -154,7 +154,8 @@ saved answer (`--no-cache` asks again).
 
 To answer a question about the codebase from the map yourself:
 `lu floorplan query .lucille/floorplan overview`, `... find "<words>"`,
-`... show <id>` and `... path <from> <to>` print JSON with ids (`n:<part>`,
+`... show <id>`, `... path <from> <to>`, `... impact <id>`, `... crud <id>`,
+and `... lineage <store>` print JSON with ids (`n:<part>`,
 `f:<path>`, `r:<n>`, or a bare path, part id or `TRAN <id>`).
 `lu floorplan query .lucille/floorplan facts <NAME>...` prints what the scan
 database says about a program, job, transaction, file, dataset or table: who
@@ -195,11 +196,13 @@ command (with the copybook flags you gave); drop the ones to mock.
 - `--out DIR`: the map folder (default `.lucille/floorplan/` in the checkout).
 - `--db FILE`: use an existing `lu scan` database instead of scanning.
 - `--no-progress`: no progress line on stderr.
-- `--port N`, `--no-open`, `--stop` (serve only): where to serve, whether
-  to open a browser, and stopping the server.
-- `--lint` (build only): also run lu cobol lint on every COBOL program and
-  list its errors and warnings in the map's Health panel. It reads each
-  program on its own, so it takes a while on a large checkout.
+- `--mode analyst|developer|architect` (build only): which view the map opens in.
+- `--lint` (build only): for an older scan database without stored lint findings,
+  run lu cobol lint on every COBOL program and list its errors and warnings in
+  the map's Health panel (newer scans include them automatically).
+- `--port N`, `--engine auto|claude|copilot`, `--model MODEL`, `--no-cache`,
+  `--auto-refresh`, `--no-open`, `--stop` (serve only): server port, Ask-bar
+  engine/model/cache, automatic rebuild on file edits, browser open, and stop.
 
 ## Related skills
 

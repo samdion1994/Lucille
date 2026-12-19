@@ -9,8 +9,8 @@
 
 ```bash
 pip install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
-cd examples/jobflow
-mockymock job jcl/CUSTJOB.jcl --src src --data data --expected expected
+cd examples/mock/jobflow
+lu mock job jcl/CUSTJOB.jcl --src src --data data --expected expected
 ```
 
 `data/PROD.CUST.MASTER` is the input dataset (20-byte records); `expected/PROD.CUST.REPORT` was recorded with `--record`. Change a balance in the input or the limit in CUSTEXT and the run fails, naming the first record of the report that differs. With an input where no balance is over 100, EXTRACT ends with RC 4 and the run shows SORTHI and REPORT bypassed.

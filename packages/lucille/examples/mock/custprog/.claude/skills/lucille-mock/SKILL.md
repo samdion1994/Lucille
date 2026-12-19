@@ -1,19 +1,24 @@
 ---
 name: lucille-mock
-description: Use when writing or running .cut test files for lu mock (a COBOL unit-test framework that mocks CALL/file-I-O/EXEC SQL·CICS·DLI/ACCEPT boundaries and runs the real program under GnuCOBOL), when a lu mock run fails or refuses and the reason needs interpreting, or when the developer asks to change how hands-on or hands-off the assistant should be while building a suite.
+description: Write and run .cut test files with lu mock, a COBOL unit-test framework that mocks CALL/file-I-O/EXEC SQL·CICS·DLI/ACCEPT boundaries and runs the real program under GnuCOBOL. Use when writing or running a .cut file, when a lu mock run fails or refuses and the reason needs interpreting, or when the developer asks to change how hands-on or hands-off the assistant should be while building a suite.
 ---
 
 <!--
-Maintainer note: this is a curated duplicate of design/mock/options-reference.md
-in the mocky-mock repo, adapted for agent consumption. A .cut directive or
-CLI flag change should be reflected in reference/cut-dsl.md and
-reference/cli-flags.md here too, and an AI-mode change (src/lucille/mock/cli/
-ai_mode.py) in reference/modes.md. A FixtureBundle schema change
-(design/cobol/fixture-bundle-schema.md in lu cobol) should be reflected in
-reference/scenario-generation.md.
+Maintainer note: this file is the one source of the `lucille-mock` skill.
+lucille ships it in the `cobol-testing` plugin and through `lu mock skills
+install`, so keep it free of anything true only inside this repo.
+tests/mock/unit/test_skill_commands.py checks every `lu` line of a bash
+block against the real `lu` CLI.
+
+It is a curated duplicate of packages/lucille/design/mock/options-reference.md,
+adapted for agent consumption. A .cut directive or CLI flag change should be
+reflected in reference/cut-dsl.md and reference/cli-flags.md here too, and an
+AI-mode change (src/lucille/mock/project/ai_mode.py) in reference/modes.md. A
+FixtureBundle schema change (design/cobol/fixture-bundle-schema.md) should be
+reflected in reference/scenario-generation.md.
 -->
 
-# lu mock: COBOL unit testing
+# Writing COBOL unit tests with lu mock
 
 lu mock mocks a COBOL program's external boundaries (subprogram `CALL`s
 including MQ, file I/O, `EXEC SQL`/`CICS`/`DLI`, console `ACCEPT`),
@@ -41,7 +46,7 @@ Work in two passes, and always tell the developer which one you're in:
 Don't invert the order. A whole-program case that fails first can be
 failing because of any paragraph in the chain, and you'll be debugging
 the program and your own mocks at the same time.
-`examples/mock/claimseg/CLAIMSEG.cut` in the mocky-mock repo is exactly this
+`examples/mock/claimseg/CLAIMSEG.cut` in the lucille repository is exactly this
 shape: four paragraph cases, then `"0000-MAIN runs end-to-end via its
 real entry point"`.
 
@@ -61,14 +66,14 @@ lu mock skills mode      # also on `lu mock setup --check`'s "AI assistant mode"
 
 | Mode | What it changes |
 |---|---|
-| `hands-on` | Propose first, wait for a yes before each change. Read-only commands (`analyze`, `fixtures`, `collect`, `lint`, `explain`, `doctor`) are free; anything that writes a file or runs the program waits. |
+| `hands-on` | Propose first, wait for a yes before each change. Read-only commands (`fixtures`, `suites`, `dependencies`, `lint`, `explain`, `setup --check`) are free; anything that writes a file or runs the program waits. |
 | `guided` | **(default)** Narrate every step, decide the small things yourself, stop at the checkpoints listed below. |
 | `hands-off` | Run the whole workflow and report once at the end. Decide what `guided` would ask about, write down what you decided, park what won't go green, don't stall. |
 
 The workflow below is the same in all three -- the mode only changes how
 many of its decisions come back to the developer. If the developer says
-"just run the whole thing" mid-session, honor it, and offer `lucille
-mock skills mode --set hands-off` to make it stick for next time.
+"just run the whole thing" mid-session, honor it, and offer `lu mock
+skills mode --set hands-off` to make it stick for next time.
 
 **The floor holds in every mode, `hands-off` included**: never edit the
 `.cbl` under test, never overwrite a `.cut` containing cases you didn't
@@ -88,7 +93,7 @@ the other two modes adjust (`hands-on` adds a wait before each step;
 `hands-off` folds all of it into one report at the end).
 
 They can't see your reasoning. They may not have written this COBOL, and
-may never have run mockymock. Narrate, in this shape:
+may never have run lu mock. Narrate, in this shape:
 
 - **Before each command** -- one sentence: what you're about to run, on
   which paragraph, and what you expect to learn.
@@ -137,7 +142,7 @@ lu mock skills mode                             # hands-on / guided / hands-off 
 lu mock setup --check                                  # GnuCOBOL toolchain, config, mode, in one screen
 lu cobol analyze program-flow PROGRAM.cbl        # every paragraph, the entry point, who PERFORMs what
 lu mock fixtures PROGRAM.cbl --scenarios all    # what's mockable (no .cut yet)
-lu mock collect PROGRAM.cbl --cut PROGRAM.cut --json --boundaries   # ... or, with a .cut already
+lu mock suites PROGRAM.cbl --cases              # the suites and cases that already exist
 ```
 
 `program-flow`'s paragraph list is your checklist for the paragraph
@@ -146,7 +151,8 @@ pass -- share it as the plan before you write anything. From the
 `CALL`s/files/SQL/`ACCEPT`, and each one's direction) before generating;
 `reference/scenario-generation.md` says exactly which fields to read and
 how to phrase it. Only `setup`, `run`, `init`, `debug`, and `mutate`
-need Docker -- the paragraph pass's `lint` loop works without it.
+need a toolchain (a native GnuCOBOL or Docker) -- the paragraph pass's
+`lint` loop works without one.
 
 ### 1. Scaffold once
 
@@ -174,21 +180,21 @@ mocking every boundary reachable from that paragraph.
   --with-data` plus `run --record-expectations` in one step): real
   generated data and recorded expected values instead of empty bodies. It
   refuses to overwrite an existing `.cut` without `--force`, and needs
-  Docker for the recording half.
+  a toolchain for the recording half.
 
 ### 2. Paragraph pass -- one paragraph at a time
 
 For each paragraph, in PROCEDURE DIVISION order:
 
 ```bash
-lu mock lint PROGRAM.cbl --cut PROGRAM.cut                 # fast, no Docker
+lu mock lint PROGRAM.cbl --cut PROGRAM.cut                 # fast, no toolchain
 lu mock run PROGRAM.cbl --cut PROGRAM.cut --case "<that one case>"
 ```
 
 a. Fill that case's mock bodies with behavior the paragraph will actually
    see (see `reference/cut-dsl.md` for every directive).
 b. `lint` until clean -- it prints every refusal `run` would, with no
-   Docker dependency, so it's the fast inner loop.
+   toolchain, so it's the fast inner loop.
 c. `run --case "<name>"` -- **only that case**. The suite still compiles as
    one binary, but you get one paragraph's verdict, unmixed.
 d. Make it assert something real: `EXPECT` on the fields the paragraph
@@ -237,12 +243,24 @@ silently.
 ### 4. Prove the suite is worth something
 
 ```bash
-lu mock run PROGRAM.cbl --cut PROGRAM.cut --coverage    # which lines the suite actually reaches
+lu mock run PROGRAM.cbl --cut PROGRAM.cut --coverage --branch-coverage branch.json
 lu mock mutate PROGRAM.cbl --cut PROGRAM.cut            # which changes it would actually catch
 ```
 
-A surviving mutant is a missing assertion -- report it as such ("nothing
-fails if the discount rate is never applied"), and offer to fix it.
+`--coverage` measures original `.cbl` line coverage (gcov) and
+`--branch-coverage` prints every unentered paragraph and every measurable
+untaken `IF`/`EVALUATE` arm (including implicit `no WHEN matched` arms on
+an `EVALUATE` with no `WHEN OTHER`, and excluding structurally
+`unreachable` code). A branch the trace cannot tell apart (THEN and ELSE,
+or two WHEN bodies, starting on one line) is marked `notMeasurable` and
+appears only in `branch.json`, not on the console. Where `--coverage`
+fails (no gcov, or a GnuCOBOL 3.1 tree) the run stops before the branch
+report; drop it there:
+`lu mock run PROGRAM.cbl --cut PROGRAM.cut --branch-coverage branch.json`. Close reachable branch gaps first, then run `mutate`: a surviving
+mutant is either a missing assertion ("nothing fails if the discount rate
+is never applied") or an equivalent mutant (e.g. a redundant branch guard
+or duplicate `MOVE`) -- report which one it is and add the assertion for
+every real gap.
 
 To hand the result over, `lu mock report PROGRAM.cbl --cut PROGRAM.cut
 --execute --mutate` runs both and writes one HTML page of every step,
@@ -291,14 +309,20 @@ the change broke behaviour it should have kept.
   and the whole-program pass it graduates into, plus what to report at
   each step.
 - `reference/cut-dsl.md` -- every `.cut` directive: `MOCK`/`END-MOCK`
-  categories, `ROWS` (one response per call: SQL/READ/RETURN/CALL/MQ/DLI), `EXPECT`, `VERIFY`, `FILE-STATUS IS`,
+  categories, `ROWS` (one response per call: SQL/READ/RETURN/CALL/MQ/DLI/CICS/ACCEPT), `EXPECT`, `VERIFY`, `FILE-STATUS IS`,
   the `BEFORE-ALL`/`BEFORE-EACH`/`AFTER-EACH`/`AFTER-ALL` suite hooks,
   `PROVIDER`/`HEADER`/`ROW`, `*> STUB EXPECT`.
-- `reference/cli-flags.md` -- every subcommand and flag: `setup`, `init`,
-  `generate`, `fixtures`, `run`, `debug`, `lint`, `mutate`, `suites`,
-  `collect`, `explain`, `dashboard`, `doctor`, `export`, `analyze`,
-  `skills`, `report`, `journal`, `clean`.
-- `reference/scenario-generation.md` -- how to read a `lucille
-  mock fixtures` bundle (boundary inventory, branch-arm coverage, unresolved
+- `reference/cli-flags.md` -- every subcommand and flag, including the ones
+  `lu mock --help` does not list (`fixtures`, `debug`, `journal`, `runner`)
+  and the retired `doctor` and `collect`.
+- `reference/scenario-generation.md` -- how to read a `lu mock
+  fixtures` bundle (boundary inventory, branch-arm coverage, unresolved
   gaps), how to recommend a `--scenarios` mode, and how to phrase a
   generation read-back.
+
+## Related skills
+
+- `cobol-test` -- test a program end to end, with a report; it drives this skill.
+- `cobol-analysis` -- which lu cobol subcommand answers which question.
+- `lucille-mock-setup` -- set a repository up for COBOL unit tests.
+- `lucille-floorplan` -- an interactive map of the whole checkout.

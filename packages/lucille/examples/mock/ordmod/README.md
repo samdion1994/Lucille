@@ -18,8 +18,8 @@ subprogram's own data (`WS-CUST`, `WS-LIMIT` in ORDVAL; `WS-COMPCODE` in
 ORDPUB).
 
 ```bash
-lu mock run examples/ordmod/ORDMAIN.cbl --cut examples/ordmod/ORDMAIN.cut \
-    --copybook-path examples/ordmod
+lu mock run examples/mock/ordmod/ORDMAIN.cbl --cut examples/mock/ordmod/ORDMAIN.cut \
+    --copybook-path examples/mock/ordmod
 ```
 
 The three cases cover publish versus reject on the credit limit, an unknown

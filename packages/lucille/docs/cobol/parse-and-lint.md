@@ -19,32 +19,29 @@ usage: lu cobol <verb> [options]
 
 COBOL: parse, lint, analyze, check, generate
 
-  parse                     Parse COBOL to a JSON AST (several files or a DIR: in parallel)
-  preprocess                Normalize fixed format; --expand also expands copybooks
-  lint                      Lint rules, text/JSON/SARIF/GitHub output
-  deps                      The program's CALL and COPY dependencies
-  analyze                   Health report; analyze NAME runs one analyzer, --tree DIR a whole tree
-  analyze dead-code         Detect unreachable paragraphs/sections (dead code)
-  analyze unused-variables  Detect DATA DIVISION items never referenced in PROCEDURE DIVISION
-  analyze program-flow      Display program control flow graph (paragraphs, PERFORM, GO TO, CALL)
-  analyze complexity        Compute per-paragraph cyclomatic complexity and maintainability metrics
-  analyze redundancy        Report dead code, unused variables and duplicate-paragraph clone groups, with a structura...
-  analyze io-sequence       Validate file I/O operation ordering (OPEN/READ/WRITE/CLOSE lifecycle)
-  analyze dynamic-calls     Analyze dynamic CALL targets in COBOL source
-  analyze language-env      Detect COBOL intrinsic functions and IBM Language Environment service calls
-  analyze ims-dli           Extract IMS DLI segment references from CBLTDLI/AIBTDLI/CEETDLI calls
-  analyze data-items        Compute byte offset, byte length, REDEFINES chains, and level-88 condition values for eve...
-  analyze signature         Report a program's calling interface: every entry point's USING operands joined to their ...
-  analyze xref              Cross-reference listing: every symbol's definition and every reference to it, with the ro...
-  analyze business-rules    Extract the program's business rules: decisions (IF / EVALUATE / SEARCH as decision table...
-  analyze lineage           Field-level data lineage inside one program: every MOVE, computation, READ INTO / WRITE F...
-  analyze diff              Structurally diff two versions of a COBOL program (what changed in behavior, not which li...
-  analyze slice             The statements that can affect one field (or that it affects)
-  analyze brief             A one-screen summary of a program
-  analyze callers-of        Who PERFORMs a paragraph, or CALLs / LINKs / XCTLs a program
-  analyze where-from        Where a field's value comes from, across programs
-  analyze find-statements   Parsed statements by verb, operand, text or paragraph
-  analyze change-scope      Everything a change to one field touches: lines, records, recompiles
+  parse                    Parse COBOL to a JSON AST (several files or a DIR: in parallel)
+  preprocess               Normalize fixed format; --expand also expands copybooks
+  lint                     Lint rules, text/JSON/SARIF/GitHub output
+  deps                     The program's CALL and COPY dependencies
+  convert                  Convert record data bidirectionally (record <-> csv/json/jsonl)
+  analyze                  Health report; analyze NAME runs one analyzer, --tree DIR a whole tree
+  analyze program-flow     Display program control flow graph (paragraphs, PERFORM, GO TO, CALL)
+  analyze complexity       Compute per-paragraph cyclomatic complexity and maintainability metrics
+  analyze io-sequence      Validate file I/O operation ordering (OPEN/READ/WRITE/CLOSE lifecycle)
+  analyze dynamic-calls    Analyze dynamic CALL targets in COBOL source
+  analyze language-env     Detect COBOL intrinsic functions and IBM Language Environment service calls
+  analyze ims-dli          Extract IMS DLI segment references from CBLTDLI/AIBTDLI/CEETDLI calls
+  analyze data-items       Compute byte offset, byte length, REDEFINES chains, and level-88 condition values for ever...
+  analyze signature        Report a program's calling interface: every entry point's USING operands joined to their L...
+  analyze xref             Cross-reference listing: every symbol's definition and every reference to it, with the rol...
+  analyze business-rules   Extract the program's business rules: decisions (IF / EVALUATE / SEARCH as decision tables...
+  analyze lineage          Field-level data lineage inside one program: every MOVE, computation, READ INTO / WRITE FR...
+  analyze diff             Structurally diff two versions of a COBOL program (what changed in behavior, not which lin...
+  analyze brief            A one-screen summary of a program
+  analyze callers-of       Who PERFORMs a paragraph, or CALLs / LINKs / XCTLs a program
+  analyze where-from       Where a field's value comes from, across programs
+  analyze find-statements  Parsed statements by verb, operand, text or paragraph
+  analyze change-scope     Everything a change to one field touches: lines, records, recompiles
 ...
 ```
 
@@ -71,6 +68,7 @@ lu cobol parse tests/cobol/samples/lineage/WRITER.cbl
 ```json
 {
   "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "schema_version": "1",
   "node_type": "Program",
   "program_name": "WRITER",
   "divisions": {
@@ -98,7 +96,7 @@ lu cobol parse tests/cobol/samples/lineage/WRITER.cbl
 
 ## `lu cobol preprocess`
 
-Expands `COPY` and `REPLACE` statements and prints the source the parser sees.
+Normalizes fixed-format COBOL into free-form source (columns 8-72, continuations merged); pass `--expand` to also expand `COPY` and `REPLACE` statements.
 
 ```bash
 lu cobol preprocess tests/cobol/samples/lineage/WRITER.cbl

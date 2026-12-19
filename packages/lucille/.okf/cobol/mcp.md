@@ -312,7 +312,7 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
   indexes), and every answer on a wrapped file carries an
   `incomplete-analysis` caveat: the skeleton's PROGRAM-ID, procedures and
   "every field unused" are not facts about a program.
-- **Config.** `_root_config_file(root)`: `lucille.toml`/`lucille.toml` in the
+- **Config.** `_root_config_file(root)`: `lucille.toml` (or `pyproject.toml` with `[tool.lucille]`) in the
   root itself, never the CLI's walk-up (`find_config_file`) -- a parent's
   file does not count. Unless the CLI was given
   `--config`/`--no-config` (`args._config_explicit`), which passes the
