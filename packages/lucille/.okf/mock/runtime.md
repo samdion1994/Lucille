@@ -538,9 +538,12 @@ backend's checks as an always-`ok` `selection` check ("Toolchain"), which
 is how `doctor` and the dashboard show the decision. The `HOME_ENV` tree is
 not gated (it is an explicit choice), nor the downloaded tree (pinned 3.2).
 
-**Trees published (2026-12-16).** Release `gnucobol-3.2-1` carries the
-trees for `linux-x64`, `linux-arm64` and `win32-x64`; their hashes are
-pinned in `ASSETS` and `RELEASE_PUBLISHED = True`. So on those machines a
+**Trees to publish (2026-12-16).** Release `gnucobol-3.2-1` is to carry
+the trees for `linux-x64`, `linux-arm64` and `win32-x64`. Not yet: the
+release has not been built, so every `ASSETS` hash is still empty and
+`RELEASE_PUBLISHED = False`, and nothing downloads. Once a commit pins the
+hashes from the release's SHA256SUMS and sets `RELEASE_PUBLISHED = True`, on
+those machines a
 missing GnuCOBOL means `lu mock setup` (or the first compiling command)
 downloads one: `gnucobol_download.download_hint()` is the instruction and
 `setup_hint()` falls back to `install_guide.install_hint()` elsewhere
