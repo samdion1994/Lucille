@@ -5,6 +5,6 @@ The languages live in subpackages: ``lucille.cobol``, ``lucille.jcl``,
 Every subpackage reports this one version.
 """
 
-__version__ = "2.6.0"  # x-release-please-version
+__version__ = "2.7.0"  # x-release-please-version
 
 __all__ = ["__version__"]
