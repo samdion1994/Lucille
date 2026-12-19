@@ -672,6 +672,13 @@ class _SiteDispatch:
         self, directive: MockDirective, matches: list[MockDirective]
     ) -> list[str]:
         """The answer itself: a ROWS block, or the mock bodies."""
+        status_field = self.file_status_fields.get(directive.file_key.upper())
+        # Without a FILE STATUS field, a hand-coded mock body signals AT END /
+        # INVALID KEY via UT-MOCK-STATUS (`lifted_clauses`); guard the INTO
+        # copy with it so EOF never overwrites the INTO target (real COBOL
+        # leaves INTO untouched on an unsuccessful READ/RETURN).
+        if status_field is None and self.lifted_clauses and directive.rows is None:
+            status_field = OUTCOME_FIELD
         copy_into = into_move(
             self.site.statement,
             self.layout,
@@ -680,7 +687,7 @@ class _SiteDispatch:
                 *(name for row in directive.rows or [] for name, _ in row),
                 *(name for name, _ in directive.terminal_row or []),
             ],
-            self.file_status_fields.get(directive.file_key.upper()),
+            status_field,
         )
         rows = directive.rows
         if rows is None:

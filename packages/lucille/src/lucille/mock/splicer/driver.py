@@ -297,6 +297,15 @@ def _task_start_lines(case: MockTestCase) -> list[str]:
     return ["           PERFORM UT-CICS-TASK-START"]
 
 
+def _reset_index_ws(reset_lines: Sequence[str]) -> list[str]:
+    """Declare `UT-RST-IDX` when `reset_lines` uses a `PERFORM VARYING` loop."""
+    from lucille.mock.splicer.reset import RESET_INDEX_FIELD
+
+    if any(RESET_INDEX_FIELD in line for line in reset_lines):
+        return [f"01  {RESET_INDEX_FIELD}             PIC 9(9) VALUE 0."]
+    return []
+
+
 def build_driver(
     suite: MockTestSuite,
     reset_lines: list[str],
@@ -354,6 +363,7 @@ def build_driver(
         # The mocked outcome a replaced statement's own clause bodies are
         # selected by (analysis.clause_bodies, issue #209).
         '01  UT-MOCK-STATUS         PIC XX VALUE "00".',
+        *_reset_index_ws(reset_lines),
     ]
     # Scratch field for VERIFY failure messages: tallies are PIC 9(9), so
     # displaying one directly prints "000000003"; moving it through this

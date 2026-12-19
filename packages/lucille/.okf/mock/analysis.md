@@ -737,3 +737,11 @@ column `COUN`, refusing every `USE REAL SQL` suite that counted), and
 `_SQL_KEYWORDS` holds the datetime formats `ISO`, `USA`, `EUR`, `JIS`,
 `LOCAL` (`CHAR(date, ISO)`). Both broke the bug hunt 1209/1209b SQL
 repros in CI.
+
+## Boilerplate fidelity guards (2026-12-19)
+
+* **Call-frame driver vs `LOCAL-STORAGE SECTION`** (`refusal/_plans.py`): `_has_local_storage` causes `_return_problem` to refuse the `IS RECURSIVE` + `CALL "LUCILLE-RUN-CASE"` call-frame fallback when the program declares `LOCAL-STORAGE SECTION` items (a recursive `CALL` allocates a fresh `LOCAL-STORAGE` frame and discards it on `GOBACK`, breaking `.cut` setup `MOVE`s, hooks, and `EXPECT`s).
+* **`LINKAGE SECTION` pointer rebinding** (`analysis/linkage.py`): `_set_source` accepts qualified and subscripted `ADDRESS OF <item>` expressions; `_only_set_to_addresses` (via `_is_program_owned_assignment` and `_is_program_owned_non_assign_use`) preserves real `BASED` rebinding across pointer arithmetic (`SET <ptr> UP/DOWN BY ...`) and read-only comparisons (`IF <ptr> = NULL`). `redirected_rebind_warnings` emits `LINKAGE_REBIND_REDIRECTED` warnings for reachable redirected `SET ADDRESS OF` sites.
+* **Dynamic `EXEC CICS HANDLE CONDITION` / `HANDLE AID`** (`analysis/cics_handle.py`, `refusal/_gates.py`): `_dynamic_handle_problem` and `dynamic_aid_problem` inspect `_procedure_cics_with_nesting` so `resolve_condition` and `check_cics_condition` fail closed (`UNSUPPORTED_CICS_CONDITION`) when a `HANDLE`/`IGNORE CONDITION` or `HANDLE AID` registration sits inside a conditional/loop body or is re-registered to conflicting targets across the program.
+* **Harness name collision explanation** (`refusal/_explanations.py`): `HARNESS_NAME_COLLISION` is catalogued in `REFUSAL_EXPLANATIONS`.
+

@@ -63,8 +63,11 @@ from typing import Any
 from lucille.mock.analysis.io_copy import longest_record_per_file
 from lucille.mock.splicer.reset import (
     _is_group,
+    _name_index,
+    _nested_occurs_items,
     _sections,
     _top_level_items,
+    _wider_redefines_by_base,
     index_names,
     reset_targets,
 )
@@ -129,7 +132,9 @@ def plan_snapshot(
         )
         snapshot.save_lines.append(f"MOVE {name} TO {snap}")
         snapshot.restore_lines.append(f"MOVE {snap} TO {name}")
-    for item, ref in _state_items(program, linkage_items or []):
+    items, nested_table_problems = _state_items(program, linkage_items or [])
+    problems.extend(nested_table_problems)
+    for item, ref in items:
         snap = f"{SNAP_PREFIX}{len(snapshot.save_lines) + 1:03d}"
         if _is_group(item) or _is_edited(item):
             reason = _odo_reason(item)
@@ -176,11 +181,10 @@ def plan_snapshot(
     return snapshot, problems
 
 
-def _state_items(program: Any, linkage_items: list[Any]) -> list[tuple[object, str]]:
-    """(item, the reference naming it) for every item the snapshot saves."""
+def _collect_top_items(program: Any, linkage_items: list[Any]) -> list[Any]:
     data_division = program.get_division("DATA")
     if data_division is None:
-        return [(item, item.name) for item in linkage_items]
+        return list(linkage_items)
     items: list[Any] = []
     for section in _sections(data_division, "FILE"):
         items.extend(longest_record_per_file(_top_level_items(section)))
@@ -188,13 +192,40 @@ def _state_items(program: Any, linkage_items: list[Any]) -> list[tuple[object, s
         for section in _sections(data_division, name):
             items.extend(_top_level_items(section))
     items.extend(linkage_items)
-    # A FILLER group's named children, and an ambiguous 01's (issues #247,
-    # #281), are reset one by one, so they are saved one by one too.
-    return [
-        (item, ref)
-        for item, ref in reset_targets(items)
-        if not getattr(item, "redefines", None)
+    return items
+
+
+def _state_items(
+    program: Any, linkage_items: list[Any]
+) -> tuple[list[tuple[object, str]], list[str]]:
+    """(items to save in order, problems for unsavable FILLER/ambiguous OCCURS
+    tables)."""
+    items = _collect_top_items(program, linkage_items)
+    if not items:
+        return [], []
+    targets = reset_targets(items)
+    wider = _wider_redefines_by_base(targets)
+    ordered: list[tuple[object, str]] = []
+    for item, ref in targets:
+        if getattr(item, "redefines", None):
+            continue
+        name = (getattr(item, "name", None) or "").upper()
+        if name in wider:
+            ordered.append(wider[name])
+        ordered.append((item, ref))
+    resettable_tables, unreset_tables = _nested_occurs_items(
+        items, _name_index(items[0])
+    )
+    problems = [
+        f"{ref}: it is an OCCURS table inside a FILLER or ambiguous group "
+        f"-- its state after BEFORE-ALL cannot be saved exactly"
+        for _, ref, _ in resettable_tables
+    ] + [
+        f"{name}: it is an OCCURS table inside a FILLER or ambiguous group "
+        f"-- its state after BEFORE-ALL cannot be saved exactly"
+        for name in unreset_tables
     ]
+    return ordered, problems
 
 
 def _is_edited(item: Any) -> bool:

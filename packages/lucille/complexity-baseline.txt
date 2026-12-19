@@ -215,7 +215,6 @@ src/lucille/mock/analysis/clause_bodies.py::_lift 27
 src/lucille/mock/analysis/dialect_risk.py::find_dialect_risks 27
 src/lucille/mock/analysis/exact_counts.py::_before_first_conditional_stop 24
 src/lucille/mock/analysis/flow_probes.py::find_flow_probe_plans 15
-src/lucille/mock/analysis/linkage.py::omitted_argument_warnings 16
 src/lucille/mock/analysis/real_programs.py::check_real_program 13
 src/lucille/mock/analysis/refusal/_gates.py::_check_unsupported_control_flow 16
 src/lucille/mock/analysis/refusal/_gates.py::union_executed_paragraphs 16

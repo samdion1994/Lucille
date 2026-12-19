@@ -133,7 +133,10 @@ def _cmd_export(args: argparse.Namespace) -> int:
         return FINDINGS
 
     header = build_provenance_header(
-        str(source_path), str(cut_path), checked.unmodelled_rebinds
+        str(source_path),
+        str(cut_path),
+        checked.unmodelled_rebinds,
+        has_fd_records=bool(surface.data_layout and surface.data_layout.file_records),
     )
     instrumented = insert_provenance_header(instrumented, header)
 

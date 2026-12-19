@@ -962,6 +962,7 @@ class _StaticChecks:
                 lines = list(self._raw_normalized_lines)
             else:
                 self._directives_stripped = True
+                self._warn_stripped_directives(self.raw_source, stripped)
                 lines = split_source_lines(
                     normalize_fixed_format(split_source_lines(stripped))
                 )
@@ -978,11 +979,31 @@ class _StaticChecks:
                 lines = comment_and_replace(lines, start, end, [])
         return lines
 
+    def _warn_stripped_directives(self, before: str, after: str) -> None:
+        removed = [
+            orig.strip()
+            for orig, kept in zip(
+                split_source_lines(before), split_source_lines(after), strict=False
+            )
+            if orig.strip() and not kept.strip()
+        ]
+        summary = "; ".join(removed[:3])
+        if len(removed) > 3:
+            summary += f" (+{len(removed) - 3} more)"
+        if summary:
+            self.out.warnings.append(
+                f"warning (COMPILER_DIRECTIVES_STRIPPED): stripped IBM "
+                f"compiler directive(s) ({summary}) before GnuCOBOL "
+                f"compilation -- mirror semantic options such as TRUNC, "
+                f"COLLATING, or SIGNS under [mock.dialect] in lucille.toml"
+            )
+
     def stage_linkage(self) -> bool:
         from lucille.mock.analysis.linkage import (
             linkage_plan,
             omitted_argument_tests,
             omitted_argument_warnings,
+            redirected_rebind_warnings,
         )
         from lucille.mock.analysis.refusal import check_linkage_layout
         from lucille.mock.splicer.linkage import neutralize
@@ -999,6 +1020,7 @@ class _StaticChecks:
         # before returning `lines`.
         self.lines = neutralize(self.lines, ast, linkage)
         rebound = self._rebind_address_of(linkage)
+        executed = self.executed_paragraphs()
         # The fold gives every parameter storage, and the driver PERFORMs
         # rather than CALLs, so an omitted-argument test the selected cases
         # reach can never be true -- say so instead of letting that branch
@@ -1007,8 +1029,11 @@ class _StaticChecks:
             omitted_argument_warnings(
                 ast,
                 omitted_argument_tests(self.lines, linkage, rebound),
-                self.executed_paragraphs(),
+                executed,
             )
+        )
+        out.warnings.extend(
+            redirected_rebind_warnings(ast, out.linkage_address_of, executed)
         )
         return True
 
@@ -1491,6 +1516,121 @@ class _CaseGate:
                 )
 
 
+_FIXED_HARNESS_DATA = frozenset(
+    {
+        "UT-CURRENT-CASE",
+        "UT-FAIL-COUNT",
+        "UT-EARLY-EXIT",
+        "UT-MOCK-STATUS",
+    }
+)
+_FIXED_HARNESS_PROCS = frozenset(
+    {
+        "UT-RESET-WORKING-STORAGE",
+        "UT-END-OF-PROGRAM",
+        "UT-END-OF-PROGRAM-PARA",
+    }
+)
+
+
+def _harness_injected_names(run: _StaticChecks) -> tuple[set[str], set[str]]:
+    """(data names, procedure names) the test harness will inject for *run*."""
+    from lucille.mock.analysis.refusal import needs_call_frame, program_end_thru
+    from lucille.mock.splicer.driver import CALL_FRAME_PARAGRAPH
+    from lucille.mock.splicer.linkage import DISCARD_POINTER
+    from lucille.mock.splicer.naming import ORDER_SEQUENCE, TallyRegistry
+
+    out, suite = run.out, run.suite
+    registry = TallyRegistry(suite)
+    data = set(_FIXED_HARNESS_DATA)
+    for _, tally in registry.items():
+        data.add(tally.upper())
+        data.add(tally.removesuffix("-TALLY").upper() + "-BASE")
+    for category, key in registry.ordered_keys():
+        data.add(ORDER_SEQUENCE)
+        data.add(registry.first_name(category, key).upper())
+        data.add(registry.last_name(category, key).upper())
+    if out.linkage_address_of:
+        data.add(DISCARD_POINTER)
+    if out.linkage is not None:
+        data.update(r.backing.upper() for r in out.linkage.rebindings)
+    data.update(field.upper() for _, field in _open_mode_fields(out))
+
+    procs = set(_FIXED_HARNESS_PROCS)
+    for index in range(1, len(suite.test_cases) + 1):
+        procs.add(f"UT-TESTCASE-{index:03d}")
+    if suite.before_all_steps:
+        procs.update({"UT-SAVE-STATE", "UT-RESTORE-STATE"})
+    plans = out.terminator_plans or []
+    if needs_call_frame(plans):
+        procs.add(CALL_FRAME_PARAGRAPH)
+    if program_end_thru(run.parse_result.ast, plans) is not None:
+        procs.add("UT-PROGRAM-END")
+    for flow_plan in out.flow_mock_plans or ():
+        procs.add(flow_plan.real_name.upper())
+    return data, procs
+
+
+def _check_harness_name_collisions(run: _StaticChecks) -> list[str]:
+    """Refuse when the program declares a data item, paragraph, or section
+    with the same name as a harness-injected `UT-*` identifier."""
+    ast = run.parse_result.ast
+    injected_data, injected_procs = _harness_injected_names(run)
+    program_data = {
+        str(getattr(item, "name", "") or "").upper()
+        for item in ast.find_all_by_type("CobolDataItem")
+        if not getattr(item, "is_filler", False)
+    }
+    program_procs = {
+        str(
+            getattr(proc, "paragraph_name", None)
+            or getattr(proc, "section_name", None)
+            or ""
+        )
+        .strip(".")
+        .upper()
+        for proc in ast.get_procedures()
+    }
+    problems: list[str] = []
+    for name in sorted(program_data & injected_data):
+        problems.append(
+            f"refused (HARNESS_NAME_COLLISION): program declares data item "
+            f"'{name}', which collides with a test-harness WORKING-STORAGE "
+            f"identifier"
+        )
+    for name in sorted(program_procs & injected_procs):
+        problems.append(
+            f"refused (HARNESS_NAME_COLLISION): program declares paragraph "
+            f"or section '{name}', which collides with a test-harness "
+            f"PROCEDURE DIVISION identifier"
+        )
+    return problems
+
+
+def _mixed_sort_warnings(run: _StaticChecks) -> list[str]:
+    """Warn when a selected test case reaches a mocked mixed-form SORT/MERGE
+    whose INPUT/OUTPUT PROCEDURE runs via plain PERFORM without sorting."""
+    executed = run.executed_paragraphs()
+    executed_upper = None if executed is None else {n.upper() for n in executed}
+    warnings: list[str] = []
+    for site in run.surface.boundary_sites:
+        if site.sort_procedure is None:
+            continue
+        if (
+            executed_upper is not None
+            and (site.paragraph_name or "").upper() not in executed_upper
+        ):
+            continue
+        side, first, thru = site.sort_procedure
+        target = f"{first} THRU {thru}" if thru else first
+        warnings.append(
+            f"warning (MIXED_SORT_NOT_SORTED): line {site.line}: mocked "
+            f"mixed-form {site.label} runs its {side} PROCEDURE ({target}) "
+            f"via a plain PERFORM without sorting records by key"
+        )
+    return warnings
+
+
 def _check_suite_layout(run: _StaticChecks) -> None:
     """Step 8's whole-suite checks after the per-case gate: flow mocks
     (MOCK PARAGRAPH/SECTION), branch probes, terminator layout, clause
@@ -1504,8 +1644,10 @@ def _check_suite_layout(run: _StaticChecks) -> None:
         check_clause_bodies,
         check_mock_body_line_length,
         find_terminator_plans,
+        needs_call_frame,
     )
     from lucille.mock.analysis.source_map import collect_boundaries
+    from lucille.mock.splicer.insertion import has_initial_clause
 
     out, suite, lines = run.out, run.suite, run.lines
     ast = run.parse_result.ast
@@ -1529,6 +1671,16 @@ def _check_suite_layout(run: _StaticChecks) -> None:
     )
     out.terminator_plans = terminator_plans
     out.problems.extend(_refused(terminator_reasons))
+    if needs_call_frame(terminator_plans) and has_initial_clause(lines):
+        out.warnings.append(
+            "warning (PROGRAM_INITIAL_REWRITTEN_TO_RECURSIVE): PROGRAM-ID IS "
+            "INITIAL is rewritten to IS RECURSIVE because a reachable "
+            "terminator uses the call-frame driver; state still resets "
+            "between test cases, but intra-case recursive re-entry will not "
+            "re-initialize WORKING-STORAGE"
+        )
+    out.problems.extend(_check_harness_name_collisions(run))
+    out.warnings.extend(_mixed_sort_warnings(run))
     out.problems.extend(_refused(check_clause_bodies(run.surface, suite, lines)))
     out.problems.extend(_refused(check_mock_body_line_length(suite)))
 
