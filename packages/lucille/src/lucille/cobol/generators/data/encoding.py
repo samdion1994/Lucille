@@ -594,6 +594,10 @@ def _encode_float(text: str, spec: FieldSpec, opts: EncodingOptions) -> bytes:
     if not stripped:
         value = 0.0
     else:
+        if not stripped.isascii() or "_" in stripped:
+            raise RecordEncodingError(
+                f"{spec.qualified_name}: value {stripped!r} is not a number"
+            )
         try:
             value = float(stripped)
         except ValueError as exc:

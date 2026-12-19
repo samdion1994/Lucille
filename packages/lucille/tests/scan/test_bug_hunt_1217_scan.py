@@ -212,6 +212,47 @@ def test_last_logged_reads_a_fill_handle_without_moving_its_offset(
     assert err_file.closed
 
 
+def test_last_logged_without_pread_uses_independent_handle_and_unlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delattr(results.os, "pread", raising=False)
+
+    class Process:
+        pid = 5152
+
+        def __init__(self, command: list[str], **kwargs: Any) -> None:
+            self.stderr = kwargs["stderr"]
+            self.stderr.write(
+                f"{tracing.PREFIX}1ms INFO a: first\n"
+                f"{tracing.PREFIX}2ms INFO a: win line\n".encode()
+            )
+            self.stderr.flush()
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    monkeypatch.setattr(results.subprocess, "Popen", Process)
+    run = results._Fill(tmp_path)
+    started = run.start([_COMMAND])
+    assert len(started) == 1
+    command, process, err_file = started[0]
+    err_path = Path(err_file.name)
+    assert err_path.is_file()
+    offset = os.lseek(err_file.fileno(), 0, os.SEEK_CUR)
+    # _last_logged must never seek the child's fd on the non-pread path
+    monkeypatch.setattr(
+        results.os,
+        "lseek",
+        lambda *a, **k: pytest.fail("must not seek the shared stderr fd"),
+    )
+    assert results._last_logged(err_file) == "2ms INFO a: win line"
+    monkeypatch.undo()
+    assert os.lseek(err_file.fileno(), 0, os.SEEK_CUR) == offset
+    run.wait(command, process, err_file)
+    assert err_file.closed
+    assert not err_path.exists()
+
+
 def test_reader_rejects_an_existing_directory_as_db_before_scanning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

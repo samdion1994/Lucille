@@ -261,20 +261,33 @@ def test_digits_handles_db2_max_precision_and_bounds_requested_precision() -> No
     assert "__LU_DIGITS_SCALED" not in rewrite_syntax(
         "SELECT DIGITS(CAST(1 AS DECIMAL(1000000,0)))", []
     )
+    too_wide = "1" * 32
+    assert "__LU_DIGITS_SCALED" not in rewrite_syntax(f"SELECT DIGITS({too_wide})", [])
     with Db2SqliteEngine() as db:
         result = db.execute_sql(
             "SELECT DIGITS(CAST(1 AS DECIMAL(1000000,0))) INTO :X FROM SYSIBM.SYSDUMMY1"
         )
-    assert result.sqlcode == 0 and result.outputs == {"X": "1"}
+        assert result.sqlcode == 0 and result.outputs == {"X": "1"}
+        wide_lit = db.execute_sql(
+            f"SELECT DIGITS({value}.) INTO :X FROM SYSIBM.SYSDUMMY1"
+        )
+        assert wide_lit.sqlcode == 0 and wide_lit.outputs == {"X": value}
+        over_cap = db.execute_sql(
+            f"SELECT DIGITS({too_wide}) INTO :X FROM SYSIBM.SYSDUMMY1"
+        )
+        assert over_cap.sqlcode == 0
 
 
 # -- 6: CRLF line-sequential datasets ----------------------------------------
 
 
 def test_crlf_lines_are_line_framed_and_split_without_cr() -> None:
+    from lucille.mock.jobstream.real_data import _records_of
+
     data = b"AB\r\nCD\r\n"
     assert line_framed(data, 2) is True
     assert split_records(data, 2) == [b"AB\n", b"CD\n"]
+    assert _records_of(b"A\r\r\nCD\r\n", 2, True) == [b"A\r\n", b"CD\n"]
 
 
 def test_crlf_line_sequential_sort_uses_clean_keys() -> None:

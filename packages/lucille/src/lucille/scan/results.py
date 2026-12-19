@@ -877,6 +877,37 @@ def _commands(
     )
 
 
+_ERR_FILE_PREFIX = "lucille-fill-stderr-"
+
+
+def _open_err_file() -> IO[bytes]:
+    """Temporary file for a fill command's stderr: unlinked ``TemporaryFile``
+    where ``os.pread`` reads it without touching its offset, else a named
+    temporary file (Windows) so :func:`_last_logged` can open an independent
+    read handle with its own file position."""
+    if hasattr(os, "pread"):
+        return tempfile.TemporaryFile()
+    return tempfile.NamedTemporaryFile(
+        prefix=_ERR_FILE_PREFIX, suffix=".log", delete=False
+    )
+
+
+def _close_err_file(handle: IO[bytes]) -> None:
+    """Close *handle* and remove its file when :func:`_open_err_file` created
+    a named temporary file."""
+    name = getattr(handle, "name", None)
+    try:
+        handle.close()
+    finally:
+        if isinstance(name, (str, os.PathLike)):
+            path = Path(name)
+            if path.name.startswith(_ERR_FILE_PREFIX):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    log.debug("fill stderr file %s not removed", path, exc_info=True)
+
+
 def _read_stderr(handle: IO[bytes]) -> str:
     try:
         handle.seek(0)
@@ -884,7 +915,7 @@ def _read_stderr(handle: IO[bytes]) -> str:
     except OSError:
         return ""
     finally:
-        handle.close()
+        _close_err_file(handle)
 
 
 #: How much of the end of a running command's stderr the heartbeat reads
@@ -903,37 +934,19 @@ def _last_logged(handle: IO[bytes]) -> str:
         if hasattr(os, "pread"):
             tail = os.pread(fd, size - start, start)
         else:
-            # Windows: a duplicated descriptor shares the file position with
-            # the handle (and the child's inherited stderr); save and restore
-            # it around the tail read. Unlike reopening handle.name it also
-            # works on a TemporaryFile.
-            dup = os.dup(fd)
-            try:
-                saved = os.lseek(dup, 0, os.SEEK_CUR)
-                try:
-                    os.lseek(dup, start, os.SEEK_SET)
-                    tail = _read_tail(dup, size - start)
-                finally:
-                    os.lseek(dup, saved, os.SEEK_SET)
-            finally:
-                os.close(dup)
+            # Windows: open an independent handle by path so reading the tail
+            # has its own file position and never moves or races with the
+            # child's inherited stderr offset.
+            name = getattr(handle, "name", None)
+            if not isinstance(name, (str, os.PathLike)):
+                return ""
+            with open(name, "rb") as again:  # noqa: PTH123
+                again.seek(start)
+                tail = again.read(size - start)
     except (OSError, AttributeError, TypeError, ValueError):
         return ""
     logged, _ = tracing.split(tail.decode("utf-8", errors="replace"))
     return logged[-1] if logged else ""
-
-
-def _read_tail(fd: int, length: int) -> bytes:
-    """*length* bytes from *fd* at its current position."""
-    chunks: list[bytes] = []
-    remaining = length
-    while remaining > 0:
-        chunk = os.read(fd, remaining)
-        if not chunk:
-            break
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)
 
 
 def _child_log_env(env: dict[str, str]) -> None:
@@ -1020,12 +1033,12 @@ class _Fill:
         runs (so a stop part way through still finds it) and returned."""
         running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
         for command in commands:
-            err_file = tempfile.TemporaryFile()
+            err_file = _open_err_file()
             try:
                 with interrupt.deferred():  # started means tracked
                     process = self._start(command, err_file)
             except OSError as exc:
-                err_file.close()
+                _close_err_file(err_file)
                 self.error = f"{_label(command)}: {exc}"
                 continue
             running.append((command, process, err_file))
@@ -1068,7 +1081,7 @@ class _Fill:
                 process.wait()
             timing.end(_running(command, process))
             last = _last_logged(err_file)
-            err_file.close()
+            _close_err_file(err_file)
             self.error = f"{_label(command)}: still running after {FILL_TIMEOUT:.0f} s"
             if last:
                 self.error += f" (its last log line: {last})"
@@ -1139,7 +1152,7 @@ def _stop_all(
                 log.debug("fill command %s not stopped", process.pid, exc_info=True)
         except OSError:
             log.debug("fill command %s not stopped", process.pid, exc_info=True)
-        err_file.close()
+        _close_err_file(err_file)
 
 
 def _kill_group(process: subprocess.Popen[bytes]) -> None:

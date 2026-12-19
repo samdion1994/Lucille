@@ -188,8 +188,9 @@ def test_convert_refuses_non_numeric_comp1_comp2_cells() -> None:
 def test_encoder_refuses_a_non_numeric_float_instead_of_writing_zero() -> None:
     decoder = RecordDecoder.from_copybook_source(FLOAT_CPY, opts=ASCII)
     specs = [pf.spec for pf in decoder.resolve_view(None).fields]
-    with pytest.raises(RecordEncodingError, match="not a number"):
-        encode_record(specs, ["abc", "1.0"], ASCII)
+    for bad in ("abc", "1_000.5", "١.5"):
+        with pytest.raises(RecordEncodingError, match="not a number"):
+            encode_record(specs, [bad, "1.0"], ASCII)
 
 
 COMP5_CPY = """\

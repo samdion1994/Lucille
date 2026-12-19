@@ -738,7 +738,10 @@ def _digits_shape(text: str) -> tuple[int, int] | None:
         frac = literal.group("frac")
         if frac is None:
             frac = literal.group("only") or ""
-        return len(whole + frac), len(frac)
+        precision = len(whole + frac)
+        if not 1 <= precision <= _MAX_DECIMAL_PRECISION:
+            return None
+        return precision, len(frac)
     if _DECIMAL_CALL_RE.match(text) is None:
         return None
     open_paren = text.find("(")
@@ -771,7 +774,12 @@ def _digits_call(arg: str, literals: list[str]) -> str | None:
     if shape is None:
         return None
     precision, scale = shape
-    return f"__LU_DIGITS_SCALED({arg}, {precision}, {scale})"
+    value_expr = (
+        _literal(text, literals)
+        if _DECIMAL_LITERAL_RE.fullmatch(text) is not None
+        else arg
+    )
+    return f"__LU_DIGITS_SCALED({value_expr}, {precision}, {scale})"
 
 
 def _rewrite_digits(masked: str, literals: list[str]) -> str:
