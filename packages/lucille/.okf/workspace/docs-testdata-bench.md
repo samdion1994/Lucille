@@ -1,0 +1,61 @@
+---
+type: Topic
+title: Workspace docs, testdata, and bench commands
+description: lucille.workspace.{docs,testdata,bench} -- deterministic Markdown documentation, cohesive key-linked z/OS test data generation, and offline enterprise self-benchmarking.
+tags: [workspace, docs, testdata, bench, ebcdic, pii-mask, benchmark]
+timestamp: 2026-12-19T00:00:00Z
+---
+
+# `lu docs`, `lu testdata`, and `lu bench`
+
+## `lu docs` (`src/lucille/workspace/docs/`)
+
+Generates deterministic Markdown documentation for a checkout from the scan database without re-parsing source or calling AI (member purpose comes from `floorplan/purpose.py`).
+
+```text
+lu docs [FOLDER] [--out DIR] [--db FILE] [--repo DIR] [--format text|json]
+```
+
+* Default output is `./.lucille/docs` (or `FOLDER/.lucille/docs`); opens the DB via `lucille.scan.api.open_metrics_database` inside `read_snapshot` (migrating a legacy DB via `workdir.default_db` unless `--db` was passed; refuses linked default DBs or default outputs/pages leading outside the folder).
+* Leaves an older `./lucille-docs` intact with a note (`workdir.note_old_output`).
+
+| Module | Role |
+|---|---|
+| `book.py` | `load(con)` -> `Book`: loads `files`, `connections`, `summaries`, `business_rules`, `program_overview`, `risk`, `test_status`, and `entry_points` / `entry_point_members`. Maps programs/execs to `programs/` and jobs to `jobs/` (case-insensitive collision disambiguation via `NAME--<dir>`). Combines launcher rows (`DFSRRC00`, `IKJEFT01`) with launched programs (`Book.runs`), filters in-stream CSD rows out of `Book.steps`, folds GDGs via `lucille.jcl.api.dataset_key`, and derives `Book.dd_uses` from `COBOL_DATASET_*` + `written_by`. |
+| `markdown.py` | `MARKER` header guard, `table`/`cell`/`code`/`href`/`ref`/`nav`, data-use classification (`LIBRARY_DDS` excludes STEPLIB/JOBLIB/SYSLIB/SYSLMOD/PROCLIB/IMS libs; `NAMED_DATA` handles IDCAMS `names_dataset`; skips unresolved PROC symbolics). |
+| `diagrams.py` | Escaped Mermaid `flowchart LR` charts (`job_chart` <= 25 steps / 40 datasets, `program_chart` <= 8 per category + `+N more` drawing DL/I calls by direction, `overview_chart` <= 40 items). |
+| `xref.py` | Generates `data.md` (datasets, tables, views, CICS files mapped to CSD datasets, IMS segments; up to 15 readers/writers) and `copybooks.md` (scanned + unresolved copybooks). |
+| `pages.py` | Builds `index.md`, `programs/*.md`, and `jobs/*.md` (including XCTL-free "reached through" entry points, screens, business rules, measures, and "Needs attention"). Pages carry source-hash prefixes (no timestamps) so unchanged runs rewrite only `index.md`. |
+| `cli.py` | Refuses overwriting unmarked files (`in_the_way`, exit 2), skips rewriting unchanged pages, prunes stale marked pages, and prints JSON/text counts. |
+
+* Example output: `examples/docs/carddemo/`.
+* Tests: `tests/workspace/docs/test_docs.py` and `tests/cli/test_e2e_commands.py`.
+
+## `lu testdata` (`src/lucille/workspace/testdata/`)
+
+Generates cohesive, key-linked input files for batch programs from the scan database and copybook record layouts, ready to upload to z/OS (`--encoding ebcdic`, `IBM-037` default) or run locally under GnuCOBOL (`--encoding ascii`).
+
+```text
+lu testdata [--out DIR] [--rows N] [--seed N] [--db FILE] [--repo DIR] [--encoding ebcdic|ascii] [--mask] [--format text|json]
+```
+
+* Default output: `./.lucille/testdata` (`--rows` 1..100,000 default 100; `--seed` default 1). Refuses a `LUCILLE_DB_URL` / `[scan] db` holding another folder's scan (`_foreign_scan`, checked inside `read_snapshot`) and refuses an unmarked `README.md` (exit 2). Exit 1 if nothing can be generated.
+* Writes `testdata.json` (`cli.MANIFEST`, version 1: `encoding`, `code_page`, `rows`, `seed`, per-file metadata, and alternate index `paths`) last after removing the previous manifest and stale generated files; `lu mock screens` reads `testdata.json` for `TESTDATA` lines (the sole link between `workspace` and `mock`).
+* `plan.py`, `build.py`, and `match.py` are thin re-exports over `src/lucille/scan/testdata/` (via `lucille.scan.api`, shared with `lu mock app init`; see [../scan/flows-metrics-relations.md](../scan/flows-metrics-relations.md)):
+  * Plans layouts from `COBOL_DATASET_READS`, `data_items` (requiring `lucille.toml` copybooks during `lu scan`), `file_io_manifest` (`RECORD KEY` and FD LRECL), and `field_flows`; links cross-file keys across batch moves, CICS `RIDFLD` (including REDEFINES and AIX-to-base resolution), `CALL USING`, `SORT`/`MERGE`, and composite keys.
+  * Generates fixed-length records via `CopybookDataGenerator`, enforces digit-only fields (`use_digits`), preserves primary/foreign/composite key alignment under `--mask` (`lucille.cobol.api.mask_rows`, key derived from `--seed`), settles unique primary and alternate keys without breaking links, and reports `IBM-037` variant characters.
+  * `cli.py` writes raw data files (named by `load_from` else dataset), `readable/<name>.csv`, and `README.md` with `MARKER`, key-link provenance (`_link_place`), and collision-free z/OS FTP upload blocks (GDGs uploaded as `BASE(+1)`, unloaded KSDS given `<dataset>.FLAT`).
+* Known limits: no rule-targeted values, COMMAREA-carried keys, CICS-only layouts, DB2/IMS data, variable-length records, or `lu ask` routing.
+* Tests: `tests/workspace/testdata/test_testdata.py`, `tests/workspace/testdata/test_match.py`, `tests/workspace/test_testdata_mask.py`, `tests/scan/test_scan_testdata_cics.py`, and `tests/cli/test_e2e_commands.py`.
+
+## `lu bench` (`src/lucille/workspace/bench/`)
+
+Zero-network, read-only offline self-benchmark for enterprise checkouts using Python stdlib + `lucille.scan.api`, `lucille.core.source_io`, `lucille.workspace.agent`, and `lucille.workspace.floorplan`. Uses temporary scratch dirs unless `--keep-db` or `--floorplan` is passed.
+
+* `model.py`: `SCHEMA_VERSION` (1), `BenchOptions`, `BenchReport`, and typed metrics dataclasses (`ColdScanMetrics`, `IncrementalProbe`, `QueryProbe`, `InventorySummary`, `ResolutionSummary`, `MissingTarget`, `EstateSnapshot`).
+* `metrics.py`: `PhaseTimer` wrapping `lucille.scan.api.ProgressLine`, single-pass line/byte/encoding stats (`detect_encoding`, EBCDIC `decode_source`, extensionless count), and stdlib `peak_rss_mb()` (`GetProcessMemoryInfo` on Windows; `resource.getrusage` on POSIX).
+* `diagnose.py`: per-language parse health, `classify_error`, resolution summaries, top unresolved targets by fan-out, estate snapshot, and recommendations.
+* `runner.py`: `run_benchmark(options)` — 4 stages: cold scan, non-destructive incremental probes (`noop`, `single_program`, `hot_copybook`), query/map probes (`entry_points`, `call_tree`, plus `program_brief`, `impact_of_change`, `floorplan_build` unless `--quick`), and diagnosis.
+* `redact.py`: `redact_report(report)` anonymizing paths, member/paragraph names, diagnostic samples, and artifact paths (`--redact`).
+* `render.py` & `cli.py`: `text`, `markdown`, and `json` renderers and CLI entry point (`lucille.workspace.api.bench_main`).
+* Tests: `tests/workspace/bench/` (`test_bench_runner.py`, `test_bench_redact.py`, `test_bench_cli.py`, `test_bench_metrics.py`), `tests/cli/test_controller.py`, and `tests/cli/test_e2e_commands.py`.

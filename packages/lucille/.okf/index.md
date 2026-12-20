@@ -19,6 +19,7 @@ touching, then follow its index to the topic page.
 | `lucille.workspace` | The cross-language commands over a checkout: the question subcommands, `ask`, `init`, `defs`, `jcl analyze programs`, and `floorplan`, `docs`, `testdata`, `bench` | [workspace/index.md](workspace/index.md) |
 | `lucille.mock` | COBOL unit-test runner that mocks a program's external boundaries | [mock/index.md](mock/index.md) |
 | `lucille.mcp` | The MCP server: the COBOL questions and the mock runners on one server | [cobol/mcp.md](cobol/mcp.md), [mock/cli.md](mock/cli.md) |
+| `lucille.cli` | The `lu` top-level CLI router, lazy language dispatch, retired aliases, and golden command contract | [cli/index.md](cli/index.md) |
 | `lucille.core` | Code two or more languages share: config, severities and exit codes, discovery, output, SARIF | [core/index.md](core/index.md) |
 
 ## Layers between languages
@@ -43,9 +44,13 @@ been cleared, so every contract holds without exceptions.
 * **Staleness**: `tools/okf_staleness_check.py` asks for an OKF update when a
   covered source file changes. The per-language maps are in `tools/okf_maps/`
   (mock's is per package, #70). A bundle's `log.md` never stands in for a page.
-* **Content**: `tools/okf_check.py` tests what the cobol bundle says against the
-  code (imports, names, paths, links, generated spans), and every other
-  bundle's backticked repo paths and relative links.
+* **Content**: `tools/okf_check.py` validates relative links on every page
+  (including closed archives), validates `from lucille... import ...` statements,
+  backticked `lucille.<pkg>....` dotted names, backticked repo paths, and the
+  topic-page line budget (`<= 500` lines, ratcheted via `okf-size-baseline.txt`)
+  across every live `.okf/` bundle, and additionally checks generated spans,
+  bare counts, symbols, and the CLI subcommand table on `.okf/cobol/` and its
+  extra docs.
 
 Both run from the pre-commit hook in `.githooks/pre-commit` at the repository
 root. Each bundle's `log.md` is a closed archive (2026-11-25): change history

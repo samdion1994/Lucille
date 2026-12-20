@@ -37,7 +37,7 @@ wrong shape raises `ConfigError` naming the file. `_walk` guards
 - `migrate(start, read_yaml=None)` and `dump_toml(data)`: build and write the
   `lucille.toml` tables from the legacy files (`lu config migrate`).
   `cobol.yml` is read with *read_yaml*, by default the stdlib-only subset
-  reader in `lucille.core._legacy_yaml` (moved from `lucille.cobol.config._yaml`
+  reader in `lucille.core._legacy_yaml` (moved from lucille.cobol.config._yaml
   in 2.0.0; imported on first use, so loading `lucille.core.config` stays
   cheap). `dump_toml`
   leaves out `None` values (an empty YAML key; TOML has no null) and quotes
@@ -58,7 +58,7 @@ type alias).
 
 `lucille.core._legacy_yaml` (private) is the YAML subset `lu config migrate`
 reads an old `cobol.yml` with. Stdlib only — the package has no runtime
-dependencies. It was `lucille.cobol.config._yaml` until 2.0.0, when
+dependencies. It was lucille.cobol.config._yaml until 2.0.0, when
 `parse_yaml` / `YamlError` also left `lucille.cobol.api` and
 `lucille.cobol.config`. Tests: `tests/core/test_legacy_yaml.py`.
 

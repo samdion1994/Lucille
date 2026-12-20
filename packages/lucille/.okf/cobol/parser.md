@@ -25,8 +25,8 @@ under [parser/](parser/) -- load only the file the table below names.
 | Multi-program members, nested programs, OO `CLASS-ID` / `METHOD-ID` units | [parser/orchestration.md](parser/orchestration.md) |
 | `core/` (`TokenStream`, `StatementParserRegistry`, `ParseContext`, exceptions), `_errors.py` | [parser/orchestration.md](parser/orchestration.md) |
 | `plugins/options.py` (`ErrorRecoveryMode`, `MemoryConfiguration`, `ParseStatistics`, ...), `plugins/errors.py`, `profiling.py` | [parser/orchestration.md](parser/orchestration.md) |
-| IDENTIFICATION / ENVIRONMENT division, SELECT, SPECIAL-NAMES | [parser/divisions.md](parser/divisions.md) |
-| DATA DIVISION: PICTURE / VALUE / USAGE / OCCURS, FD / SD / RD, REPORT SECTION, level-88/66 | [parser/divisions.md](parser/divisions.md) |
+| IDENTIFICATION / ENVIRONMENT division, SELECT, SPECIAL-NAMES, shared division rules | [parser/divisions.md](parser/divisions.md) |
+| DATA DIVISION: sections, PICTURE / VALUE / USAGE / OCCURS, FD / SD / RD, REPORT SECTION, level-88/66 | [parser/data-division.md](parser/data-division.md) |
 | PROCEDURE DIVISION loop, paragraph / section boundaries, DECLARATIVES, `UNSUPPORTED_VERBS` recovery | [parser/divisions.md](parser/divisions.md) |
 | Verb -> parser table, registration order, boundary invariants (statement swallowing, H9), `_utils.py` helpers, `_literals.py`, `_conditions.py`, adding a statement parser | [parser/statements.md](parser/statements.md) |
 | IF, EVALUATE, PERFORM, GO TO, ALTER, SEARCH, CALL, ENTRY, INVOKE, STOP, NEXT SENTENCE, legacy verbs | [parser/statements-control.md](parser/statements-control.md) |
