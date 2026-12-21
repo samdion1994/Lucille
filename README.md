@@ -188,7 +188,7 @@ Optional. The plugins add five skills and the MCP server.
 Contributions, bug reports and parser edge cases are welcome!
 
 - [Contributing guide](CONTRIBUTING.md): local setup, checks and pull request workflow.
-- [Repository layout and checks](CLAUDE.md): how the code is organised and which gates CI runs.
+- [Repository layout and checks](AGENTS.md): how the code is organised and which gates CI runs.
 - [Design notes](packages/lucille/design/): why things work the way they do, audits, plans, changelogs and guides (MCP server, GitHub Action, CI lint, project config).
 - [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md).
 

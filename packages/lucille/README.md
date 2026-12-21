@@ -9,7 +9,7 @@ replaced by test data. Python 3.11 or later; no runtime dependencies
 - **Examples of every command**, per language: [docs/](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md).
 - **Design notes**, audits and guides: [design/](https://github.com/samdion1994/Lucille/tree/main/packages/lucille/design).
 - **Code, per language:** [COBOL](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/cobol/README.md), [JCL](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/jcl/README.md), [PL/I](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/pl1/README.md), [HLASM](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/asm/README.md), [COBOL tests](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/mock/README.md).
-- **Contributing:** [CONTRIBUTING.md](https://github.com/samdion1994/Lucille/blob/main/CONTRIBUTING.md) and [CLAUDE.md](https://github.com/samdion1994/Lucille/blob/main/CLAUDE.md).
+- **Contributing:** [CONTRIBUTING.md](https://github.com/samdion1994/Lucille/blob/main/CONTRIBUTING.md) and [AGENTS.md](https://github.com/samdion1994/Lucille/blob/main/AGENTS.md).
 
 ## License
 

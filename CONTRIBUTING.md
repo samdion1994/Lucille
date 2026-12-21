@@ -13,7 +13,7 @@ uv sync --all-packages
 git config core.hooksPath .githooks
 ```
 
-All commands below are run from `packages/lucille/` using the workspace virtual environment (`.venv`). See [CLAUDE.md](CLAUDE.md) for the full architecture, subpackage import rules, and `.okf/` knowledge bundle conventions.
+All commands below are run from `packages/lucille/` using the workspace virtual environment (`.venv`). See [AGENTS.md](AGENTS.md) for the full architecture, subpackage import rules, and `.okf/` knowledge bundle conventions.
 
 ## Running checks locally
 

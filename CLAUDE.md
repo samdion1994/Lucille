@@ -1,12 +1,6 @@
 # CLAUDE.md
 
-Guidance for Claude Code in the **lucille** repository.
-
-Read [`AGENTS.md`](AGENTS.md) first — it is the single source of truth for
-repository architecture, import layers, commands, ratchets, OKF rules, and CLI
-contracts. Before editing a subpackage, read its `AGENTS.md`
-(`packages/lucille/src/lucille/<pkg>/AGENTS.md`) and load the matching
-knowledge bundle (`packages/lucille/.okf/<pkg>/index.md`).
+@AGENTS.md
 
 ## Claude Code–specific setup
 
