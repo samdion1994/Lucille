@@ -78,11 +78,11 @@ build = ["nuitka==4.3.5", "zstandard==0.25.0; python_version < '3.14'"]
 packages = ["src/lucille"]
 # Agent notes and language READMEs sit next to the code for coding agents;
 # they are not shipped.
-exclude = ["src/lucille/*/AGENTS.md", "src/lucille/*/CLAUDE.md", "src/lucille/*/README.md"]
+exclude = ["src/lucille/*/AGENTS.md", "src/lucille/*/README.md"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/lucille", "README.md", "LICENSE", "CHANGELOG.md"]
-exclude = ["src/lucille/*/AGENTS.md", "src/lucille/*/CLAUDE.md"]
+exclude = ["src/lucille/*/AGENTS.md"]
 
 [tool.uv]
 # uv caches the wheel it builds from this directory and by default rebuilds

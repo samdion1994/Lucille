@@ -104,7 +104,7 @@ python tools/mypy_ratchet.py   # mypy strict against the known-error baseline, a
 
 ## Documentation
 
-Full reference: [`.okf/jcl/index.md`](../../../.okf/jcl/index.md). Contributors: start with [`src/lucille/jcl/CLAUDE.md`](CLAUDE.md)
+Full reference: [`.okf/jcl/index.md`](../../../.okf/jcl/index.md). Contributors: start with [`src/lucille/jcl/AGENTS.md`](AGENTS.md)
 (commands, architecture, invariants) and [`.okf/jcl/development/invariants.md`](../../../.okf/jcl/development/invariants.md).
 Changes are listed in [`packages/lucille/CHANGELOG.md`](../../../CHANGELOG.md) (release-please) and, until 2026-11-25, [`.okf/jcl/log.md`](../../../.okf/jcl/log.md).
 

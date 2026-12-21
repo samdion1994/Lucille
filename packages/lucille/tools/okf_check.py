@@ -62,7 +62,6 @@ _SIZE_LINE_RE = re.compile(r"^(?P<path>\S+)\s+(?P<lines>\d+)$")
 # Files outside .okf/cobol/ that carry the same claims and are checked the same way.
 EXTRA_FILES = [
     REPO_ROOT / "src/lucille/cobol/AGENTS.md",
-    REPO_ROOT / "src/lucille/cobol/CLAUDE.md",
     REPO_ROOT / "src/lucille/cobol/README.md",
     REPO_ROOT / "design/cobol/interface-contract.md",
     REPO_ROOT / "design/cobol" / "README.md",
