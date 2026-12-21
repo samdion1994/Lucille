@@ -754,7 +754,7 @@ dev = [
 requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.10,<2" },
     { name = "psutil", marker = "extra == 'profiling'", specifier = ">=5.9" },
-    { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.1" },
+    { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.3.10" },
 ]
 provides-extras = ["mcp", "profiling", "postgres"]
 
