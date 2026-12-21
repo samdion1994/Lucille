@@ -829,3 +829,39 @@ def test_ims_batch_error_paths_and_failed_syncpoints() -> None:
     _, back = pb.call(("F", b"GU  "), ("IO-PCB", _area(48)), ("MSG", _area(20)))
     assert pb.status(back, "IO-PCB") == "QC"
     assert dump_segments_bytes(db) == before
+
+
+def test_ims_entry_using_prefers_matching_expected_count() -> None:
+    """CardDemo PAUDBLOD pattern: PROCEDURE DIVISION USING lists IO-PCB + DB-PCB
+    while a legacy ENTRY 'DLITCBL' USING omits IO-PCB."""
+    from lucille.cobol import parse_cobol
+    from lucille.mock.engine.ims_chain import ims_entry_using
+
+    source = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PAUDBLOD.
+       DATA DIVISION.
+       LINKAGE SECTION.
+       01 IO-PCB-MASK PIC X(48).
+       01 PAUTBPCB    PIC X(48).
+       PROCEDURE DIVISION USING IO-PCB-MASK PAUTBPCB.
+       MAIN-PARA.
+           ENTRY 'DLITCBL' USING PAUTBPCB.
+           GOBACK.
+"""
+    ast = parse_cobol(source, filename="PAUDBLOD.cbl").ast
+    assert ast is not None
+    assert ims_entry_using(ast) == ("PAUTBPCB",)
+    assert ims_entry_using(ast, expected_count=1) == ("PAUTBPCB",)
+    assert ims_entry_using(ast, expected_count=2) == ("IO-PCB-MASK", "PAUTBPCB")
+
+
+def test_diff_segment_dumps_centers_window_past_byte_80() -> None:
+    prefix = b"PAUTDTL1" + b"0" * 100
+    expected = prefix + b"COFFEE SHOP           END\n"
+    actual = prefix + b"TEA HOUSE             END\n"
+    msg = diff_segment_dumps(actual, expected, dbd_name="DBPAUTP0")
+    assert msg is not None
+    assert "at byte 109" in msg
+    assert "COFFEE SHOP" in msg
+    assert "TEA HOUSE" in msg

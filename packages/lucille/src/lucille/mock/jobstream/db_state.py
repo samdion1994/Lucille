@@ -631,7 +631,17 @@ class JobDbState:
                     if checked.parse_result is not None
                     else None
                 )
-                using = ims_entry_using(ast) if ast is not None else ()
+                has_io_pcb = ctx.ims_info.region_type.upper() == "BMP" or bool(
+                    getattr(ctx.ims_psb, "cmpat", False)
+                )
+                expected_pcbs = (1 if has_io_pcb else 0) + len(
+                    getattr(ctx.ims_psb, "pcbs", ()) or ()
+                )
+                using = (
+                    ims_entry_using(ast, expected_count=expected_pcbs)
+                    if ast is not None
+                    else ()
+                )
                 ims_task = ImsBatchTask(
                     program,
                     ctx.ims_psb,

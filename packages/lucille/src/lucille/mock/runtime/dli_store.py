@@ -411,10 +411,21 @@ class SegmentChange:
     actual: bytes | None
 
 
-def _show_segment(raw: bytes) -> str:
+def _first_diff_offset(left: bytes, right: bytes) -> int:
+    limit = min(len(left), len(right))
+    for i in range(limit):
+        if left[i] != right[i]:
+            return i
+    return limit
+
+
+def _show_segment(raw: bytes, *, start: int = 0) -> str:
     text = raw.decode("latin-1")
     shown = "".join(ch if 32 <= ord(ch) < 127 else "." for ch in text)
-    return f'"{shown[:80]}"' + ("..." if len(shown) > 80 else "")
+    head = "..." if start > 0 else ""
+    chunk = shown[start : start + 80]
+    tail = "..." if start + 80 < len(shown) else ""
+    return f'{head}"{chunk}"{tail}'
 
 
 def _segment_lines(data: bytes) -> list[bytes]:
@@ -451,10 +462,13 @@ class SegmentDiff:
         prefix = f"{dbd_name}: " if dbd_name else ""
         first = self.changes[0]
         if first.expected is not None and first.actual is not None:
+            offset = _first_diff_offset(first.expected, first.actual)
+            start = max(0, offset - 16) if offset >= 70 else 0
+            where = f" at byte {offset + 1}" if start > 0 else ""
             summary = (
-                f"{prefix}segment {first.index} differs: "
-                f"expected {_show_segment(first.expected)}, "
-                f"got {_show_segment(first.actual)}"
+                f"{prefix}segment {first.index} differs{where}: "
+                f"expected {_show_segment(first.expected, start=start)}, "
+                f"got {_show_segment(first.actual, start=start)}"
             )
             if len(self.changes) > 1:
                 summary += f" ({len(self.changes)} differences total)"
