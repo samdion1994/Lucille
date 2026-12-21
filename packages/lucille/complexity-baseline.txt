@@ -263,7 +263,7 @@ src/lucille/mock/jobstream/conditions.py::_IfParser.atom 15
 src/lucille/mock/jobstream/idcams.py::Idcams._repro 14
 src/lucille/mock/jobstream/runner.py::JobRun._run 19
 src/lucille/mock/jobstream/runner.py::JobRun._run_stub 16
-src/lucille/mock/jobstream/runner.py::step_suite 18
+src/lucille/mock/jobstream/runner.py::step_suite 15
 src/lucille/mock/mutation/operators.py::generate_mutants 14
 src/lucille/mock/mutation/report.py::format_console 17
 src/lucille/mock/mutation/runner.py::run_mutation 16

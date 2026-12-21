@@ -45,6 +45,16 @@ from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
 from lucille.mock.engine.generate_suite import GenerateSuiteRequest
 from lucille.mock.engine.suite_engine import SuiteEngine
+from lucille.mock.jobstream.db_state import (
+    CARRY_INTERNAL_NAMES,
+    db2_table_access,
+    discover_db_definitions,
+    ims_psb_access,
+    ims_step_info,
+    is_ims_mock_header,
+    is_sql_mock_header,
+    load_psbs,
+)
 from lucille.mock.jobstream.idcams import (
     IDCAMS_PROGRAMS,
     join_commands,
@@ -137,6 +147,9 @@ class AppJob:
     writes: list[str] = field(default_factory=list)
     #: `JOB.STEP` -> its program, in step order.
     steps: list[tuple[str, str]] = field(default_factory=list)
+    #: DB2 tables (`DB2.<TABLE>`) and IMS DBDs (`IMS.<DBD>`) read/written.
+    db_reads: list[str] = field(default_factory=list)
+    db_writes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -164,6 +177,7 @@ class AppProgram:
     source: Path
     steps: list[str] = field(default_factory=list)
     db2_tables: list[str] = field(default_factory=list)
+    ims_databases: list[str] = field(default_factory=list)
     #: (MOCK header, body lines) for each resource the program reaches.
     mocks: list[tuple[str, list[str]]] = field(default_factory=list)
     #: DD -> a file of records appended to what the program reads through
@@ -214,6 +228,12 @@ class AppMap:
     #: nightly sequence such as the README's); empty: every job of `jobs`,
     #: in their order.
     order: list[str] = field(default_factory=list)
+    #: Real DB2 / IMS batch definitions and seed data (optional).
+    ddl: list[Path] = field(default_factory=list)
+    db_seed: list[Path] = field(default_factory=list)
+    dbd: list[Path] = field(default_factory=list)
+    psb: list[Path] = field(default_factory=list)
+    ims_data: list[Path] = field(default_factory=list)
 
     def resolve(self, path: Path) -> Path:
         return path if path.is_absolute() else self.root / path
@@ -451,6 +471,61 @@ def _app_folders(root: Path, inputs: Path, expected: Path) -> list[Path]:
     return found
 
 
+def _attach_db_definitions(
+    app: AppMap,
+    root: Path,
+    exclude: list[Path],
+    *,
+    ddl: list[Path] | None,
+    db_seed: list[Path] | None,
+    dbd: list[Path] | None,
+    psb: list[Path] | None,
+    ims_data: list[Path] | None,
+) -> None:
+    """Attach explicit or discovered DB2/IMS definition and seed paths to *app*."""
+    found_ddl, found_dbd, found_psb = discover_db_definitions(
+        root, ddl=ddl, dbd=dbd, psb=psb, exclude=exclude
+    )
+    app.ddl = found_ddl
+    app.db_seed = list(db_seed or ())
+    app.dbd = found_dbd
+    app.psb = found_psb
+    app.ims_data = list(ims_data or ())
+
+
+def _collect_db_uses(
+    app: AppMap,
+    job_steps: dict[str, list[Any]],
+    index: dict[str, Path],
+) -> tuple[list[tuple[str, str, str]], dict[str, list[str]]]:
+    """Collect `(job_name, resource_key, role)` for DB2 tables and IMS DBDs,
+    plus `program -> sorted IMS DBD names`."""
+    psbs = load_psbs(app.psb) if app.psb else {}
+    db2_cache: dict[str, tuple[list[str], list[str]]] = {}
+    uses: list[tuple[str, str, str]] = []
+    ims_by_program: dict[str, set[str]] = {}
+    for job_name, steps in job_steps.items():
+        for step in steps:
+            if getattr(step, "program", None) is None:
+                continue
+            program = launched_program(step)
+            if program in index:
+                if program not in db2_cache:
+                    db2_cache[program] = db2_table_access(
+                        index[program], app.copybook_paths, _expanded
+                    )
+                reads, writes = db2_cache[program]
+                uses.extend((job_name, f"DB2.{t}", "read") for t in reads)
+                uses.extend((job_name, f"DB2.{t}", "write") for t in writes)
+            info = ims_step_info(step)
+            if info is not None and info.psb_name in psbs:
+                reads, writes = ims_psb_access(psbs[info.psb_name])
+                uses.extend((job_name, f"IMS.{d}", "read") for d in reads)
+                uses.extend((job_name, f"IMS.{d}", "write") for d in writes)
+                ims_by_program.setdefault(program, set()).update(reads + writes)
+    return uses, {p: sorted(dbs) for p, dbs in ims_by_program.items()}
+
+
 def map_application(
     root: Path,
     *,
@@ -479,6 +554,11 @@ def map_application(
     kept: dict[str, tuple[str, bool, str]] | None = None,
     scheduler: Path | None = None,
     scheduler_format: str = "auto",
+    ddl: list[Path] | None = None,
+    db_seed: list[Path] | None = None,
+    dbd: list[Path] | None = None,
+    psb: list[Path] | None = None,
+    ims_data: list[Path] | None = None,
 ) -> AppMap:
     """Map the application under `root` (see the module docstring).
     `engine` (`engine.suite_engine.ENGINE`) generates, in process, each
@@ -501,6 +581,7 @@ def map_application(
     root = root.resolve()
     app_inputs = inputs_dir if inputs_dir.is_absolute() else root / inputs_dir
     app_expected = expected_dir if expected_dir.is_absolute() else root / expected_dir
+    excluded = _app_folders(root, app_inputs, app_expected)
     job_files, jcl_dirs, src_dirs, copy_dirs, proc_dirs = discover(
         root,
         jcl=jcl,
@@ -512,7 +593,7 @@ def map_application(
         # (inputs in ROOT/data, or outside ROOT, must not hide the whole
         # tree; nor must the default app/inputs hide a checkout that keeps
         # its code under app/, as CardDemo does).
-        exclude=_app_folders(root, app_inputs, app_expected),
+        exclude=excluded,
     )
     job_files = _only(job_files, only_jobs)
     app = AppMap(
@@ -527,6 +608,16 @@ def map_application(
         rows=rows,
         seed=seed,
         signs=signs or NATIVE,
+    )
+    _attach_db_definitions(
+        app,
+        root,
+        excluded,
+        ddl=ddl,
+        db_seed=db_seed,
+        dbd=dbd,
+        psb=psb,
+        ims_data=ims_data,
     )
     # Light: no program is parsed, so a DD's role is its DISP's.
     index = {} if light else index_sources(src_dirs)
@@ -547,6 +638,7 @@ def map_application(
     jcl_parser = JclParser(proc_paths, library=library_members(proc_paths))
     uses: list[_Use] = []
     jobs: dict[str, AppJob] = {}
+    job_steps: dict[str, list[Any]] = {}
     step_programs: dict[str, list[str]] = {}
     stub_steps: dict[str, list[tuple[str, Any]]] = {}
     utility_steps: dict[str, tuple[list[str], list[tuple[str, Any]]]] = {}
@@ -574,6 +666,7 @@ def map_application(
             continue
         app_job = AppJob(name, path)
         jobs[name] = app_job
+        job_steps[name] = list(job.steps)
         for number, step in enumerate(job.steps, 1):
             if step.program is None:
                 continue
@@ -625,7 +718,8 @@ def map_application(
                         )
                     )
     uses = _without_own_listings(uses)
-    _order(app, jobs, uses)
+    db_uses, ims_by_program = _collect_db_uses(app, job_steps, index)
+    _order(app, jobs, uses, db_uses)
     if light:
         return app
     _inputs_and_outputs(app, jobs, uses, index)
@@ -653,7 +747,15 @@ def map_application(
     )
     for program, steps in sorted(step_programs.items()):
         app.programs.append(
-            _program(app, program, index[program], steps, index, engine)
+            _program(
+                app,
+                program,
+                index[program],
+                steps,
+                index,
+                engine,
+                ims_databases=ims_by_program.get(program),
+            )
         )
     _stubs(app, stub_steps, utility_steps)
     _populate_generated_inputs(
@@ -1691,13 +1793,44 @@ def _rel(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
-def _order(app: AppMap, jobs: dict[str, AppJob], uses: list[_Use]) -> None:
+def _apply_db_edges(
+    jobs: dict[str, AppJob],
+    db_uses: list[tuple[str, str, str]],
+    edge: Callable[[str, str], None],
+) -> None:
+    """Record DB2 table / IMS DBD reads and writes on jobs and add writer->reader edges."""
+    writers: dict[str, list[str]] = {}
+    readers: dict[str, list[str]] = {}
+    for job_name, resource, role in db_uses:
+        job = jobs[job_name]
+        if role == "write":
+            if resource not in job.db_writes:
+                job.db_writes.append(resource)
+            bucket = writers.setdefault(resource, [])
+        else:
+            if resource not in job.db_writes and resource not in job.db_reads:
+                job.db_reads.append(resource)
+            bucket = readers.setdefault(resource, [])
+        if job_name not in bucket:
+            bucket.append(job_name)
+    for resource, consumers in readers.items():
+        for consumer in consumers:
+            for producer in writers.get(resource, []):
+                edge(producer, consumer)
+
+
+def _order(
+    app: AppMap,
+    jobs: dict[str, AppJob],
+    uses: list[_Use],
+    db_uses: list[tuple[str, str, str]] = [],  # noqa: B006 - read only
+) -> None:
     """Each job's reads and writes, and the jobs in an order that runs every
     writer of a dataset before the jobs that read it, and a job that deletes
     a dataset after every other job that uses it -- lucille jcl's lineage
     rules (`lucille.jcl.lineage`), applied to the datasets the job runner
-    sees. Ties keep file order; a cycle is broken at its first job in file
-    order, with a note."""
+    sees (plus DB2 table and IMS DBD read/write lineage). Ties keep file
+    order; a cycle is broken at its first job in file order, with a note."""
     writers: dict[str, list[str]] = {}
     readers: dict[str, list[str]] = {}
     for use in uses:
@@ -1726,6 +1859,7 @@ def _order(app: AppMap, jobs: dict[str, AppJob], uses: list[_Use]) -> None:
         for deleter in _deleters(dataset, uses):
             for user in [*readers.get(dataset, []), *writers.get(dataset, [])]:
                 edge(user, deleter)
+    _apply_db_edges(jobs, db_uses, edge)
     for name, job in jobs.items():
         job.after = after[name]
     pending = sorted(jobs, key=lambda n: str(jobs[n].jcl))
@@ -1794,6 +1928,23 @@ def _inputs_and_outputs(
     )
 
 
+def _filter_real_db_mocks(
+    mocks: list[tuple[str, list[str]]],
+    *,
+    real_db2: bool,
+    real_ims: bool,
+) -> list[tuple[str, list[str]]]:
+    """Drop generated placeholder SQL/IMS mocks when real DB2 or IMS is active."""
+    if not real_db2 and not real_ims:
+        return mocks
+    return [
+        (header, body)
+        for header, body in mocks
+        if not (real_db2 and is_sql_mock_header(header))
+        and not (real_ims and is_ims_mock_header(header))
+    ]
+
+
 def _program(
     app: AppMap,
     program: str,
@@ -1801,8 +1952,10 @@ def _program(
     steps: list[str],
     index: dict[str, Path],
     engine: SuiteEngine | None,
+    *,
+    ims_databases: list[str] | None = None,
 ) -> AppProgram:
-    entry = AppProgram(program, source, steps)
+    entry = AppProgram(program, source, steps, ims_databases=list(ims_databases or ()))
     entry.db2_tables = _db2_tables(source, app.copybook_paths)
     if engine is None:
         return entry
@@ -1824,7 +1977,11 @@ def _program(
                 f"program {program}: lu mock generate could not scaffold it, so it has no mocks here (its steps will gap)"
             )
             return entry
-        entry.mocks = resource_mocks(cut.read_text(encoding="utf-8"))
+        entry.mocks = _filter_real_db_mocks(
+            resource_mocks(cut.read_text(encoding="utf-8")),
+            real_db2=bool(app.ddl),
+            real_ims=bool(app.dbd and app.psb and entry.ims_databases),
+        )
     return entry
 
 
@@ -1960,6 +2117,37 @@ def _input_toml_lines(entry: AppInput) -> list[str]:
     return lines
 
 
+def _db_config_toml_lines(app: AppMap, rel: Callable[[Path], str]) -> list[str]:
+    lines: list[str] = []
+    for key, paths in (
+        ("ddl", app.ddl),
+        ("db_seed", app.db_seed),
+        ("dbd", app.dbd),
+        ("psb", app.psb),
+        ("ims_data", app.ims_data),
+    ):
+        if paths:
+            lines.append(f"{key} = {_list([rel(p) for p in paths])}")
+    return lines
+
+
+def _job_db_toml_lines(job: AppJob) -> list[str]:
+    lines: list[str] = []
+    if job.db_reads:
+        lines.append(f"db_reads = {_list(job.db_reads)}")
+    if job.db_writes:
+        lines.append(f"db_writes = {_list(job.db_writes)}")
+    return lines
+
+
+def _program_ims_toml_lines(program: AppProgram) -> list[str]:
+    return (
+        [f"ims_databases = {_list(program.ims_databases)}"]
+        if program.ims_databases
+        else []
+    )
+
+
 def write_app_toml(app: AppMap, path: Path) -> str:
     """Render `app` as an editable app.toml; also write it to `path`."""
     base = path.parent.resolve()
@@ -1978,6 +2166,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
         f"src = {_list([rel(p) for p in app.src])}",
         f"copybook_path = {_list([rel(p) for p in app.copybook_paths])}",
         f"proclib = {_list([rel(p) for p in app.proclib])}",
+        *_db_config_toml_lines(app, rel),
         "# Datasets from outside the module, one file per dataset name.",
         f"inputs = {_q(rel(app.inputs_dir))}",
         "# What --record writes: expected/<JOB>/<dataset>.",
@@ -2013,6 +2202,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
             f"after = {_list(job.after)}",
             f"reads = {_list(job.reads)}",
             f"writes = {_list(job.writes)}",
+            *_job_db_toml_lines(job),
             "steps = " + _list([f"{s} {p}" for s, p in job.steps]),
         ]
     out += ["", "# ---- Datasets that come from outside the module ----"]
@@ -2052,6 +2242,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
             f"source = {_q(rel(program.source))}",
             f"steps = {_list(program.steps)}",
             f"db2_tables = {_list(program.db2_tables)}",
+            *_program_ims_toml_lines(program),
         ]
         if program.probes:
             probes = ", ".join(
@@ -2112,6 +2303,11 @@ def load_app_toml(path: Path) -> AppMap:
         seed=int(section.get("seed", 0)),
         timeout=int(section.get("timeout", 60)),
         signs=_signs(section.get("signs", NATIVE)),
+        ddl=[p(x) for x in section.get("ddl", [])],
+        db_seed=[p(x) for x in section.get("db_seed", [])],
+        dbd=[p(x) for x in section.get("dbd", [])],
+        psb=[p(x) for x in section.get("psb", [])],
+        ims_data=[p(x) for x in section.get("ims_data", [])],
     )
     app.order = [str(x).upper() for x in section.get("order", [])]
     for job in data.get("job", []):
@@ -2122,6 +2318,8 @@ def load_app_toml(path: Path) -> AppMap:
                 after=[str(x).upper() for x in job.get("after", [])],
                 reads=list(job.get("reads", [])),
                 writes=list(job.get("writes", [])),
+                db_reads=list(job.get("db_reads", [])),
+                db_writes=list(job.get("db_writes", [])),
             )
         )
     for entry in data.get("input", []):
@@ -2143,6 +2341,7 @@ def load_app_toml(path: Path) -> AppMap:
                 p(program["source"]) if program.get("source") else base,
                 steps=list(program.get("steps", [])),
                 db2_tables=list(program.get("db2_tables", [])),
+                ims_databases=list(program.get("ims_databases", [])),
                 mocks=[
                     (str(m["mock"]), str(m.get("body", "")).strip("\n").split("\n"))
                     for m in program.get("mock", [])
@@ -2186,6 +2385,10 @@ def placeholder_lines(dataset: str, rows: int, lrecl: int | None) -> bytes:
         text = f"{number:08d} {dataset}"[:width].ljust(width)
         lines.append(text.encode("latin-1") + b"\n")
     return b"".join(lines)
+
+
+def _resolved_paths(app: AppMap, paths: list[Path]) -> list[Path]:
+    return [app.resolve(p) for p in paths]
 
 
 def run_application(
@@ -2246,7 +2449,12 @@ def run_application(
         by_name = {job.name: job for job in app.jobs}
         sequence = [by_name[n] for n in app.order if n in by_name] or app.jobs
         seen: dict[str, int] = {}
-        source_index = index_sources([app.resolve(p) for p in app.src])
+        source_index = index_sources(_resolved_paths(app, app.src))
+        ddl_paths = _resolved_paths(app, app.ddl)
+        db_seed_paths = _resolved_paths(app, app.db_seed)
+        dbd_paths = _resolved_paths(app, app.dbd)
+        psb_paths = _resolved_paths(app, app.psb)
+        ims_data_paths = _resolved_paths(app, app.ims_data)
         for job in sequence:
             if wanted and job.name not in wanted:
                 continue
@@ -2284,6 +2492,11 @@ def run_application(
                 probes=probes,
                 trace_dir=_job_trace(trace_dir, run_name),
                 allow_degraded=allow_degraded,
+                ddl=ddl_paths,
+                db_seed=db_seed_paths,
+                dbd=dbd_paths,
+                psb=psb_paths,
+                ims_data=ims_data_paths,
             )
             job_report = run_job_stream(options)
             for dataset in job_report.get("generated_inputs", []):
@@ -2299,9 +2512,7 @@ def run_application(
                     report["generated_inputs"].append(dataset)
             job_report["name"] = run_name
             job_report["new_datasets"] = sorted(
-                {p.name for p in catalog.iterdir()}
-                - before
-                - {".lucille-mock-layouts.json"}
+                {p.name for p in catalog.iterdir()} - before - CARRY_INTERNAL_NAMES
             )
             report["jobs"].append(job_report)
         report["verdict"] = _app_verdict(report["jobs"], record)

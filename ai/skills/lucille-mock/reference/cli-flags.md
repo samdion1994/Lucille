@@ -815,6 +815,11 @@ failed, 3 incomplete.
 | `--rows N` | 10 | Records per generated input. |
 | `--copybook-path DIR` (repeatable) | config | Copybook folders. |
 | `--proclib DIR` (repeatable) | none | PROC libraries. |
+| `--ddl PATH` (repeatable) | none | DB2 DDL file or folder (`.sql`/`.ddl`) for real SQLite-backed DB2 shared across steps (`DB2.<TABLE>.json` snapshots in `--expected`). |
+| `--db-seed PATH` (repeatable) | none | Initial DB2 seed file or folder (`.json`/`.csv`) loaded before step 1 (requires `--ddl`). |
+| `--dbd PATH` (repeatable) | none | IMS DBD file or folder (`.dbd`) for real DL/I execution in `DFSRRC00` batch steps (`IMS.<DBD>.seg` snapshots in `--expected`). |
+| `--psb PATH` (repeatable) | none | IMS PSB file or folder (`.psb`) for real DL/I execution in `DFSRRC00` batch steps. |
+| `--ims-data PATH` (repeatable) | none | Initial IMS database segment file or folder (`<DBD>.seg`) loaded before step 1 (requires `--dbd`). |
 | `--seed N` | 0 | Seed for generated values. |
 | `--timeout S` | 60 | Seconds one step may run. |
 | `--json-report FILE` | none | The job report: steps (status, RC), datasets (same / differs / missing / recorded), gaps. |
@@ -860,6 +865,7 @@ did not pass. Exit 0 passed / recorded, 1 failed, 3 incomplete (a gap).
 | Flag | Default | Meaning |
 |---|---|---|
 | `init --jcl DIR` / `--src DIR` / `--copybook-path DIR` / `--proclib DIR` (repeatable) | found under ROOT | Override what the walk finds. A JCL member with no JOB card is a PROC/INCLUDE member: its folder is a PROC library. |
+| `init --ddl PATH` / `--db-seed PATH` / `--dbd PATH` / `--psb PATH` / `--ims-data PATH` (repeatable) | DDL/DBD/PSB found under ROOT | Real DB2 DDL/seed and IMS DBD/PSB/segment paths written to `[app]`, enabling persistent SQLite DB2 and DL/I databases carried across jobs and feeding DB2/IMS read-write lineage into job ordering. |
 | `init --inputs DIR` | `app/inputs` | The outside datasets, one file per dataset name. |
 | `init --expected DIR` | `app/expected` | Where `run --record` writes. |
 | `init --rows N` / `--seed N` | 10 / 0 | Generated input records; seed for generated values and mocks. |

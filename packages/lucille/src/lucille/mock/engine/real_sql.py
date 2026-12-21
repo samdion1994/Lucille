@@ -275,6 +275,23 @@ def build_real_sql_handler(
     return Db2SqliteBrokerHandler(engine)
 
 
+def build_shared_sql_handler(
+    engine: Db2SqliteEngine,
+    cursors: Mapping[str, str] | None = None,
+    *,
+    replace_cursors: bool = True,
+) -> Db2SqliteBrokerHandler:
+    """Wrap an externally managed :class:`Db2SqliteEngine` as a broker handler.
+
+    Registers the program's declared *cursors* on *engine* (replacing any
+    previous program's declarations when *replace_cursors* is True) without
+    taking ownership of the engine's lifecycle.
+    """
+    if cursors is not None:
+        engine.register_cursors(cursors, replace=replace_cursors)
+    return Db2SqliteBrokerHandler(engine)
+
+
 #: The request field `splicer.broker_splice` names the asking case in.
 _CASE_FIELD = "__CASE"
 
@@ -282,13 +299,20 @@ _CASE_FIELD = "__CASE"
 class RealSqlCaseRouter:
     """The broker handler of a `lu mock run`: each `USE REAL SQL` test case
     gets its own database, built from its FROM and SEED the first time the
-    case asks, so no case sees what another one wrote."""
+    case asks, so no case sees what another one wrote.
+
+    When *shared_engine* is provided (e.g. a batch job step running against
+    one persistent database across steps), every `USE REAL SQL` case routes
+    to *shared_engine* and :meth:`close` leaves *shared_engine* open.
+    """
 
     def __init__(
         self,
         suite: MockTestSuite,
         cut_dir: Path,
         cursors: Mapping[str, str] | None = None,
+        *,
+        shared_engine: Db2SqliteEngine | None = None,
     ) -> None:
         self._real = {
             f"{index:03d}": case.real_sql
@@ -297,30 +321,45 @@ class RealSqlCaseRouter:
         }
         self._cut_dir = cut_dir
         self._cursors = dict(cursors or {})
+        self._shared_engine = shared_engine
+        self._shared_handler: Db2SqliteBrokerHandler | None = None
         self._handlers: dict[str, Db2SqliteBrokerHandler] = {}
 
-    def handle(self, request: BrokerRequest) -> BrokerResponse:
-        case_id = request.fields.get(_CASE_FIELD, "")
+    def _case_handler(self, case_id: str) -> Db2SqliteBrokerHandler | None:
+        real_sql = self._real.get(case_id)
+        if real_sql is None:
+            return None
+        if self._shared_engine is not None:
+            if self._shared_handler is None:
+                self._shared_handler = build_shared_sql_handler(
+                    self._shared_engine, self._cursors
+                )
+            return self._shared_handler
         handler = self._handlers.get(case_id)
         if handler is None:
-            real_sql = self._real.get(case_id)
-            if real_sql is None:
-                return BrokerResponse(
-                    seq=request.seq,
-                    status="-901",
-                    fields={
-                        "SQLCODE": "-901",
-                        "SQLSTATE": "58004",
-                        "SQLERRMC": f"no USE REAL SQL database for case {case_id}",
-                    },
-                )
             handler = build_real_sql_handler(
                 real_sql, self._cut_dir, cursors=self._cursors
             )
             self._handlers[case_id] = handler
+        return handler
+
+    def handle(self, request: BrokerRequest) -> BrokerResponse:
+        case_id = request.fields.get(_CASE_FIELD, "")
+        handler = self._case_handler(case_id)
+        if handler is None:
+            return BrokerResponse(
+                seq=request.seq,
+                status="-901",
+                fields={
+                    "SQLCODE": "-901",
+                    "SQLSTATE": "58004",
+                    "SQLERRMC": f"no USE REAL SQL database for case {case_id}",
+                },
+            )
         return handler.handle(request)
 
     def close(self) -> None:
         for handler in self._handlers.values():
             handler.engine.close()
         self._handlers.clear()
+        self._shared_handler = None

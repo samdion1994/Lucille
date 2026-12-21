@@ -113,8 +113,8 @@ end with real files.
 
 | Action | Effect and main flags |
 |---|---|
-| `app init [ROOT]` | Write `app.toml` and the outside inputs. `--order JOB,...` or `--scheduler FILE` sets the run order; `--data DIR` copies real data in (`--mask-pii`, `--subset N`); `--rows`, `--seed`, `--signs` |
-| `app run [APP]` | Run every job. `--record` writes the expected datasets; `--job JOB` runs only some; `--trace DIR` records what executed (for `carve`); `--json-report FILE` |
+| `app init [ROOT]` | Write `app.toml` and the outside inputs. `--order JOB,...` or `--scheduler FILE` sets the run order; `--data DIR` copies real data in (`--mask-pii`, `--subset N`); `--ddl`, `--db-seed`, `--dbd`, `--psb`, `--ims-data` configure real persistent DB2/IMS databases; `--rows`, `--seed`, `--signs` |
+| `app run [APP]` | Run every job. `--record` writes the expected datasets (and `DB2.<TABLE>.json` / `IMS.<DBD>.seg` snapshots); `--job JOB` runs only some; `--trace DIR` records what executed (for `carve`); `--json-report FILE` |
 | `app diff` | Run the jobs a change can reach at `--base` (default `HEAD`) and now, and compare their datasets. `--all-jobs`, `--json`, `--hook` |
 
 ### `lu mock screens FILE.screens`
@@ -141,7 +141,7 @@ compiled programs.
 | `suites [PROGRAM]` | Which program each suite tests; `--cases` lists their cases (replaces `collect`) | no |
 | `affected` | Run the suites a change to programs or copybooks can break; `--hook` for Claude Code | yes |
 | `mutate PROGRAM` | Mutation testing; `--list` plans only, `--fail-under PCT`, `--jobs N`, `--json-report FILE` | yes |
-| `job JCL` | Run one JCL job on real files and compare its datasets with `--expected`; `--record`, `--generate-inputs`, `--trace DIR` | yes |
+| `job JCL` | Run one JCL job on real files (and optional real DB2/IMS via `--ddl`, `--db-seed`, `--dbd`, `--psb`, `--ims-data`) and compare its datasets/snapshots with `--expected`; `--record`, `--generate-inputs`, `--trace DIR` | yes |
 | `datasets TARGET...` | Write every dataset a program or job reads, from its copybooks | no |
 | `carve PROGRAM` | Cut standalone `.cut` tests from a `--trace` / `--trace-dir` of a job or app run | no |
 | `dependencies PROGRAM` | What a program depends on and what `generate` can keep real | no |

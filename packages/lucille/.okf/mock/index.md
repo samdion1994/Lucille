@@ -61,8 +61,10 @@ listed in `.importlinter`.
 - **`engine.run_suite.run_suite(RunSuiteRequest, out=None) -> RunSuiteResult`:**
   in-process splice/compile/run with crash reruns (`_run_with_reruns`), exact
   line origins (`_SuiteRun.line_origins`), optional `return_codes` (`RC` marker
-  for job steps), and `_only_demoted_failures` exit-OK handling under
-  `record_expectations`.
+  for job steps), `_only_demoted_failures` exit-OK handling under
+  `record_expectations`, and non-CLI batch broker hooks (`real_ims`,
+  `broker_handler`, `prepare_broker`, which receive `StaticCheckResult`, leave
+  caller-owned brokers unclosed, and disable crash reruns).
 - **`engine.generate_suite.generate_suite(GenerateSuiteRequest, out=None) -> GenerateSuiteResult`:**
   in-process scaffold / `--fill`.
 - **`engine.suite_engine.SuiteEngine` (`ENGINE`):** protocol (`generate`,
@@ -84,9 +86,10 @@ listed in `.importlinter`.
     `INVALID_MOCK_PROFILE`; case `USE REAL FILE` overrides shared/profile file
     mocks via `_drop_shared_mocks` restricted to `FILE_OP_CATEGORIES` and
     records `overridden_defaults`), then clock promotion, `expand_real_sql`
-    (validates hooks, refuses `REAL_SQL_DDL_UNSUPPORTED` /
-    `REAL_SQL_SEED_REFUSED`, provides `RealSqlCaseRouter`), and finally
-    `_check_contracts` (threading `copybook_paths`).
+    (validates hooks, supports bare `USE REAL SQL`, refuses
+    `REAL_SQL_DDL_UNSUPPORTED` / `REAL_SQL_SEED_REFUSED`, provides
+    `RealSqlCaseRouter(..., shared_engine=)` and `build_shared_sql_handler`),
+    and finally `_check_contracts` (threading `copybook_paths`).
   - `expand_real_files` accepts SD work files for real SORTs (blocked only by
     `_SORT_FILE_CATEGORIES` mocks, and only when every SORT sharing an SD is
     real), sets `FileLayout.variable` (`_is_variable`) for VB sequential files,
@@ -115,7 +118,9 @@ listed in `.importlinter`.
 - **`engine.screen_chain`, `engine.ims_chain`, `engine.real_cics`, `engine.screen_testdata`:**
   drive `lu mock screens` for CICS (`CicsSession`, `LE_SERVICES` e.g. `CEEDAYS`,
   fail-closed `CicsTask.ended()`) and IMS (`ImsSession`, `SESSION_CALLS`,
-  `MockTestCase.real_ims`, `ImsTask.ended()`, `_unknown_fields`), plus
+  `MockTestCase.real_ims`, `ImsTask.ended()`, `_unknown_fields`, re-exported
+  `ims_entry_using`; `expand_real_cics` coexists with `expand_real_sql` and
+  honors suite-level `MOCK CALL` overrides for batch IMS), plus
   `TESTDATA "<folder>"` staging (`testdata.json` v1 contract with `lu testdata`,
   AIX `paths` grouped by `_base_id`, and atomic `--save-data` via `save_files`
   using `.lu-saving` / `.lu-save-*` guards and skipping failed runs).

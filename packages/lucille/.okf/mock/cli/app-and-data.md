@@ -25,7 +25,9 @@ live in [jobstream.md](jobstream.md). See [../cli.md](../cli.md) for the routing
 
 ```
 lu mock app init [ROOT] [--jcl DIR] [--src DIR] [--copybook-path DIR ...]
-  [--proclib DIR ...] [--data DIR ...] [--inputs DIR] [--order JOB,JOB,...]
+  [--proclib DIR ...] [--ddl PATH ...] [--db-seed PATH ...]
+  [--dbd PATH ...] [--psb PATH ...] [--ims-data PATH ...]
+  [--data DIR ...] [--inputs DIR] [--order JOB,JOB,...]
   [--scheduler FILE [--scheduler-format auto|controlm|ca7|tws]]
   [--signs native|mainframe] [--mask-pii] [--subset N]
   [--random-inputs] [--no-probes] [--no-mocks] [--seed N] [--force]
@@ -37,13 +39,19 @@ lu mock app init [ROOT] [--jcl DIR] [--src DIR] [--copybook-path DIR ...]
   via `commands/app._given`). JCL files with a `JOB` card become jobs; `JOB`-less JCL
   members register their folder as a PROC library (listed once across all jobs via
   `JclParser(library=library_members(...))`); `.cbl`/`.cob` folders become sources;
-  `.cpy`/`.copy`/`.cbk`/`.dcl` folders become copybooks. Excludes the inputs/expected/probes
+  `.cpy`/`.copy`/`.cbk`/`.dcl` folders become copybooks; valid DB2 DDL files (`.sql`/`.ddl`
+  declaring tables via `parse_ddl`) and IMS `.dbd`/`.psb` folders are discovered via
+  `db_state.discover_db_definitions` (overridable via `--ddl`/`--dbd`/`--psb`, plus optional
+  `--db-seed`/`--ims-data`, serialized in `[app]`). Excludes the inputs/expected/probes
   folders only when they sit inside `ROOT` and hold nothing else (`_app_folders`), so
   layouts keeping application code under `app/` still map cleanly.
 - **Lineage & job ordering:**
   - Default order applies `lucille.jcl.lineage` rules: a job runs after every job writing a
     dataset it reads, and a deleting job runs after every other user; ties keep file order,
-    cycles break at the first job in file order with a note.
+    cycles break at the first job in file order with a note. DB2 table read/write lineage
+    (`db_state.db2_table_access`) and IMS PSB `PROCOPT` read/write lineage
+    (`db_state.ims_psb_access`) feed `_order` (`_apply_db_edges`) and populate
+    `[[job]] db_reads` / `db_writes` (`DB2.<TABLE>`, `IMS.<DBD>`).
   - DD roles (`app._role`) come from `effective_disposition`, except utility output DDs
     (`SYSUT2`, `SORTOUT`/`SORTOFnn`, `SYSLMOD`, `SYSLIN`/`SYSPUNCH`) and COBOL files opened
     strictly `OUTPUT`/`EXTEND` (`datasets.dd_open_modes`) which write in place; `SYSLIB` and
@@ -73,8 +81,11 @@ lu mock app init [ROOT] [--jcl DIR] [--src DIR] [--copybook-path DIR ...]
     generates `probes/<PROGRAM>.<DD>` records for every internal (non-outside) DD read by
     each COBOL program and records `[[program]] probes = { DD = "path" }`; staged alongside
     real upstream output in both record and compare runs so downstream guards see both sides.
-  - Each COBOL program records DB2 tables (`ExecSQLStatement.tables`) and resource `MOCK`s
-    (`SQL`, `CICS`, `DLI`, `CALL`, `MQ`, `ACCEPT`) from the first scenario of `generate`.
+  - Each COBOL program records DB2 tables (`ExecSQLStatement.tables`), IMS DBDs
+    (`ims_databases`), and resource `MOCK`s (`SQL`, `CICS`, `DLI`, `CALL`, `MQ`, `ACCEPT`)
+    from the first scenario of `generate` (stripping generated placeholder `SQL` mocks when
+    `ddl` is configured and `CBLTDLI`/`CEETDLI` mocks when `dbd`+`psb` are configured so
+    only explicit user overrides take precedence over real execution).
   - Unsourced/unemulated programs get `[[stub]]` entries (`copy` inputs or `empty`);
     `SORT`/`IEBGENER` steps failing `utility_gap` (`sort_tasks.check_sort`) get `steps_only`
     stubs (unless SYSIN/SYMNAMES is a control member found under `ROOT`).
@@ -89,7 +100,9 @@ lu mock app run [APP.toml] [--record] [--allow-degraded] [--trace DIR]
 `jobstream/app.py::run_application` runs every job in order through `run_job_stream` over a
 shared `catalog/` work folder (`data=catalog`, `carry=catalog`, `expected=expected/<JOB>`),
 passing `engine.suite_engine.ENGINE`, configured `signs` (invalid `[app] signs` exits `2`),
-stubs, mocks, and probes:
+DB2/IMS paths (`ddl`, `db_seed`, `dbd`, `psb`, `ims_data` — carrying `.lucille-mock-db2.sqlite`
+and `.lucille-mock-ims/<DBD>.seg` across jobs and excluding internal carry artifacts from
+`new_datasets`), stubs, mocks, and probes:
 
 - `--record` (`generate_inputs=True`) generates missing `"lines"` inputs, clears each
   `expected/<JOB>/`, and copies newly generated inputs back to the app's inputs folder via
@@ -123,14 +136,15 @@ lu mock app diff [ROOT] [--base REF] [--inputs DIR] [--order JOB,JOB,...]
 - **Reachability pruning (`jobstream/app_reach.py`, unless `--all-jobs`):**
   1. Name closure (`reached_members`): changed files plus any member whose uppercased text
      contains a reached file name, stem, or `PROGRAM-ID` as a whole word (covering `COPY`,
-     `CALL`, `EXEC PGM=`, `EXEC PROC`, DD members without full parsing).
-  2. Dataset closure (`dataset_closure`): downstream jobs reading/writing datasets written
-     by reached jobs (`LIB(MEMBER)` as `LIB`), plus upstream `AppJob.after` prerequisites.
+     `CALL`, `EXEC PGM=`, `EXEC PROC`, DD members, DDL, DBD, and PSB without full parsing).
+  2. Dataset & DB closure (`dataset_closure`): downstream jobs reading/writing datasets or
+     DB2/IMS resources (`db_reads`/`db_writes`) written by reached jobs (`LIB(MEMBER)` as
+     `LIB`), plus upstream `AppJob.after` prerequisites.
   3. Without `app.toml`, uses a 3-stage map (`_reached_job_files`): light map of all jobs
      (`map_application(light=True)`, DISP-only) -> accurate mock-free map of `sharing_jobs`
-     (`only_jobs=`) -> full mocked map of `reached_jobs`. Changes to `app.toml` or inputs
-     reach every job (`reached_jobs` returns `None`); unreached changes run nothing
-     (`AppDiff.unreached`, naming `--all-jobs`).
+     (`only_jobs=`) -> full mocked map of `reached_jobs`. Changes to `app.toml`, inputs,
+     `ddl`, `db_seed`, or `ims_data` reach every job (`reached_jobs` returns `None`);
+     unreached changes run nothing (`AppDiff.unreached`, naming `--all-jobs`).
 - **Verdict & diagnostics:**
   - `differs` (`differing_datasets`): datasets whose *last* comparison is
     `differs`/`missing`/`new`, plus any differing GDG base name (each `(+1)` is distinct).

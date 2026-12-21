@@ -28,8 +28,9 @@ diffs, and real-data/PII/sign workflows live in [app-and-data.md](app-and-data.m
 ```
 lu mock job JCL --data DIR [--src DIR ...] [--expected DIR] [--record]
   [--generate-inputs] [--rows N] [--copybook-path DIR ...] [--proclib DIR ...]
-  [--seed N] [--timeout S] [--signs native|mainframe] [--allow-degraded]
-  [--trace DIR] [--json-report FILE] [--work-dir DIR] [--keep]
+  [--ddl PATH ...] [--db-seed PATH ...] [--dbd PATH ...] [--psb PATH ...]
+  [--ims-data PATH ...] [--seed N] [--timeout S] [--signs native|mainframe]
+  [--allow-degraded] [--trace DIR] [--json-report FILE] [--work-dir DIR] [--keep]
 ```
 
 `cli/commands/job.py` -> `src/lucille/mock/jobstream/runner.py::run_job_stream` (requires
@@ -46,6 +47,25 @@ usage error (`--timeout` or `--rows` < 1), `3` (`INCOMPLETE`) when any step gaps
   `IMS_LAUNCHERS` via `JobStep.effective_programs()`) unwrap `IKJEFT01`/`1A`/`1B`
   (single-program in-stream `SYSTSIN`, `launched_program`) and IMS batch regions
   (`PGM=DFSRRC00,PARM='DLI|DBB|BMP,X,PSB'`). An unresolved `EXEC PROC` is a gap.
+- **Real DB2 & IMS/DL/I (`src/lucille/mock/jobstream/db_state.py`):**
+  - When `--ddl` (`JobOptions.ddl`, optional `--db-seed`) is provided, `JobDbState` opens a
+    persistent SQLite `Db2SqliteEngine` shared across all steps of the job (and carried
+    across jobs of `lu mock app` via `catalog/.lucille-mock-db2.sqlite`, reopened with
+    `load_ddl(..., if_not_exists=True)`). Steps with `EXEC SQL` emit bare `USE REAL SQL`,
+    drop generated placeholder `MOCK SQL` blocks, inject explicit `app.toml` `MOCK SQL`
+    overrides per statement (`_inject_case_mocks`), commit on clean exit (`commit_step`),
+    and roll back uncommitted changes on abend/failure (`rollback_step`).
+  - When `--dbd` / `--psb` (`JobOptions.dbd`/`psb`, optional `--ims-data`) are provided,
+    `DFSRRC00`/`DFSRRC02` steps (`ims_step_info`) run with `RunSuiteRequest.real_ims=True`
+    against shared `DliDatabase`s via `ImsBatchTask` (`CMPAT=YES`/`BMP` prepends batch I/O
+    PCB; `DLI`/`DBB` with `CMPAT=NO` binds arg 1 to first DB PCB), rolling back on `ROLL` /
+    `CEE3ABD` / `ILBOABN0` or crash, and persisting across jobs via `catalog/.lucille-mock-ims/<DBD>.seg`.
+    Hybrid DB2+IMS steps route `SQL` vs `CICS`/DL/I wire requests through `StepBroker`.
+  - Modified tables and IMS databases record/compare as `DB2.<TABLE>.json`
+    (`diff_table_snapshots`) and `IMS.<DBD>.seg` (`diff_segment_dumps`) in `--expected`.
+    Absent `--ddl`/`--dbd`/`--psb`, existing mocked jobs behave identically; missing
+    explicit DDL/DBD/PSB, `--db-seed` without `--ddl`, `--ims-data` without `--dbd`, or
+    untranslatable SQL without an override fail honestly as gaps.
 - **Dispositions, framing, and datasets:**
   - `runner._disposition` wraps `lucille.jcl.api.effective_disposition`: omitted normal disp
     is `DELETE` for `NEW` and `KEEP` for `OLD`/`SHR`/`MOD` (`KEEP` on `&&` temps behaves as
@@ -69,8 +89,9 @@ usage error (`--timeout` or `--rows` < 1), `3` (`INCOMPLETE`) when any step gaps
 - **Catalog path safety (`catalog_file`):** every external read/write/unlink in `carry`,
   `--expected`, and `--data` goes through `catalog_file`, refusing `/`, `\`, `:`, NUL, `.`,
   `..`, or paths escaping the folder as a gap (`verdict="incomplete"`).
-- **App-integration `JobOptions`:** `carry` (persists surviving non-temp datasets and
-  `.lucille-mock-layouts.json` framing/LRECL/VSAM/PATH metadata across jobs), `stubs`
+- **App-integration `JobOptions`:** `carry` (persists surviving non-temp datasets,
+  `.lucille-mock-layouts.json` framing/LRECL/VSAM/PATH metadata, `.lucille-mock-db2.sqlite`,
+  and `.lucille-mock-ims/<DBD>.seg` across jobs), `stubs`
   (`StubSpec`: `rc`, `copy DD ...`/`empty`/`file PATH`, optional `steps` filter overriding
   even emulated utilities), `mocks` (`apply_mocks`: swaps `MOCK` bodies into step suites),
   and `probes` (appends `steps/<STEP>.<DD>.probed` to staged inputs).

@@ -392,6 +392,113 @@ class DliDatabase:
             for node in self.walk()
         ]
 
+    def dump_bytes(self) -> bytes:
+        """Deterministic preorder unload matching `load_segments`:
+        ``<segname 8><data>\\n`` per segment, or ``b""`` when empty."""
+        lines = self.dump()
+        if not lines:
+            return b""
+        return b"\n".join(lines) + b"\n"
+
+
+@dataclass(frozen=True)
+class SegmentChange:
+    """One differing segment position between two preorder segment dumps."""
+
+    index: int
+    segment_type: str
+    expected: bytes | None
+    actual: bytes | None
+
+
+def _show_segment(raw: bytes) -> str:
+    text = raw.decode("latin-1")
+    shown = "".join(ch if 32 <= ord(ch) < 127 else "." for ch in text)
+    return f'"{shown[:80]}"' + ("..." if len(shown) > 80 else "")
+
+
+def _segment_lines(data: bytes) -> list[bytes]:
+    out: list[bytes] = []
+    for raw in data.split(b"\n"):
+        line = raw.rstrip(b"\r").rstrip(b" ")
+        if line.strip():
+            out.append(line)
+    return out
+
+
+def _segment_name(raw: bytes | None) -> str:
+    if raw is None:
+        return ""
+    return raw[:8].decode("latin-1").strip().upper()
+
+
+@dataclass(frozen=True)
+class SegmentDiff:
+    """Structured diff between two preorder segment sequences."""
+
+    changes: tuple[SegmentChange, ...]
+    expected_count: int
+    actual_count: int
+
+    @property
+    def same(self) -> bool:
+        return not self.changes and self.expected_count == self.actual_count
+
+    def format(self, dbd_name: str = "") -> str | None:
+        """None when identical, else a concise human-readable diff."""
+        if self.same:
+            return None
+        prefix = f"{dbd_name}: " if dbd_name else ""
+        first = self.changes[0]
+        if first.expected is not None and first.actual is not None:
+            summary = (
+                f"{prefix}segment {first.index} differs: "
+                f"expected {_show_segment(first.expected)}, "
+                f"got {_show_segment(first.actual)}"
+            )
+            if len(self.changes) > 1:
+                summary += f" ({len(self.changes)} differences total)"
+            return summary
+        return (
+            f"{prefix}expected {self.expected_count} segment(s), "
+            f"got {self.actual_count}"
+        )
+
+
+def dump_segments_bytes(db: DliDatabase) -> bytes:
+    """Deterministic preorder ``<segname 8><data>`` unload of *db*."""
+    return db.dump_bytes()
+
+
+def diff_segments(actual: Sequence[bytes], expected: Sequence[bytes]) -> SegmentDiff:
+    """Compare two preorder segment sequences (``<segname 8><data>``)."""
+    got = [line.rstrip(b"\r\n").rstrip(b" ") for line in actual if line.strip()]
+    want = [line.rstrip(b"\r\n").rstrip(b" ") for line in expected if line.strip()]
+    changes: list[SegmentChange] = []
+    limit = max(len(got), len(want))
+    for idx in range(limit):
+        a = got[idx] if idx < len(got) else None
+        b = want[idx] if idx < len(want) else None
+        if a != b:
+            seg_type = _segment_name(a) or _segment_name(b)
+            changes.append(SegmentChange(idx + 1, seg_type, b, a))
+    return SegmentDiff(tuple(changes), len(want), len(got))
+
+
+def diff_segment_dumps(
+    actual: bytes, expected: bytes, *, dbd_name: str = ""
+) -> str | None:
+    """Compare two preorder segment dump byte blobs (`dump_bytes` format)."""
+    return diff_segments(_segment_lines(actual), _segment_lines(expected)).format(
+        dbd_name
+    )
+
+
+def diff_databases(actual: DliDatabase, expected: DliDatabase) -> str | None:
+    """Compare two `DliDatabase` instances in deterministic preorder."""
+    name = actual.name or expected.name
+    return diff_segments(actual.dump(), expected.dump()).format(name)
+
 
 def _command_codes(text: str, ssa: Ssa) -> int:
     """Read ``*codes`` after the segment name; the index after them."""

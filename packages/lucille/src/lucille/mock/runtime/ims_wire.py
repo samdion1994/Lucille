@@ -1,29 +1,38 @@
 """The session's side of a compiled IMS program's DL/I calls.
 
-A program spliced for `lu mock screens` sends each ``CALL 'CBLTDLI'`` (or
-``CEETDLI``) over the wire of `splicer.cics_wire` as a ``DLI`` command: its
-arguments as the bytes the program holds (``A1`` the function, ``A2`` the
-PCB, ``A3`` the I/O area, ``A4``... the SSAs or the MOD name), and the name of
-each. `ImsTask` answers from the `ImsRun` the program was scheduled for, and
-sends back the PCB mask and the I/O area as the call leaves them.
+A program spliced for `lu mock screens` or `lu mock job` / `lu mock app` sends
+each ``CALL 'CBLTDLI'`` (or ``CEETDLI``) over the wire of `splicer.cics_wire`
+as a ``DLI`` command: its arguments as the bytes the program holds (``A1`` the
+function, ``A2`` the PCB, ``A3`` the I/O area, ``A4``... the SSAs or the MOD
+name), and the name of each. `ImsTask` answers online MPP programs from an
+`ImsRun`, and `ImsBatchTask` answers batch ``DFSRRC00`` (``DLI``/``DBB``/``BMP``)
+programs against externally owned shared `DliDatabase` instances.
 
 The PCB argument is found by its name among the items the program receives
-(``ENTRY 'DLITCBL' USING`` or ``PROCEDURE DIVISION USING``): the first is
-the I/O PCB, then the PCBs of the program's PSB in order (``TYPE=TP``
-alternate PCBs, ``TYPE=DB`` database PCBs), as IMS passes them to a message
-processing program.
+(``ENTRY 'DLITCBL' USING`` or ``PROCEDURE DIVISION USING``):
 
-A call this module does not emulate (``CHKP``, ``INQY``, the AIB interface,
-...) is written to the journal and answered with status ``AD``; a scenario
-whose journal holds a problem fails.
+* Online MPP (`ImsTask`): arg 1 is always the terminal I/O PCB, then the
+  program's listed PSB PCBs in order.
+* Batch (`ImsBatchTask`): arg 1 is a batch I/O PCB only when
+  ``region_type == "BMP"`` or PSB ``CMPAT=YES``; for ``DLI``/``DBB`` with
+  ``CMPAT=NO``, arg 1 is directly the first listed PSB PCB.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import datetime
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
-from lucille.mock.runtime.dli_store import DB_CALLS, DliPcb
+from lucille.mock.runtime.dli_store import (
+    DB_CALLS,
+    GET_CALLS,
+    DliDatabase,
+    DliPcb,
+    DliSegment,
+)
+from lucille.mock.runtime.executor import fixed_now
 from lucille.mock.runtime.ims_session import LTERM, ROLL_ABEND, ImsMessage, ImsRun
 from lucille.mock.runtime.wire_task import CicsJournal, WireTask, _Command
 
@@ -57,6 +66,8 @@ _NOT_EMULATED = frozenset(
         "DPSB",
     }
 )
+#: Calls still not emulated in batch DL/I (batch emulates CHKP, XRST, SYNC).
+_BATCH_NOT_EMULATED = _NOT_EMULATED - frozenset({"CHKP", "XRST", "SYNC"})
 _MUTATING_CALLS = frozenset({"ISRT", "REPL", "DLET"})
 
 
@@ -92,6 +103,97 @@ def _packed(digits: str) -> bytes:
     return bytes.fromhex(digits + "F")
 
 
+def _build_db_pcb(
+    program: str,
+    pcb: Any,
+    databases: Mapping[str, DliDatabase],
+    journal: CicsJournal,
+) -> DliPcb | IoPcb:
+    database = databases.get(str(pcb.dbdname or "").upper())
+    if database is None:
+        journal.problem(
+            f"{program}: PSB PCB for {pcb.dbdname}, whose DBD is not under a DBD folder"
+        )
+        return IoPcb("AD")
+    sensitive = [s.name for s in pcb.sensitive_segments]
+    if not sensitive:
+        # PSBGEN needs a SENSEG under a DB PCB: none is no access,
+        # never every segment of the DBD.
+        journal.problem(f"{program}: PSB PCB for {pcb.dbdname} names no SENSEG")
+        return IoPcb("AD")
+    # A SENSEG's own PROCOPT= replaces the PCB's for that segment.
+    options = {s.name.upper(): s.procopt for s in pcb.sensitive_segments if s.procopt}
+    return DliPcb(
+        database,
+        pcb.procopt or "A",
+        sensitive,
+        pcb.label or "",
+        segment_options=options,
+    )
+
+
+def _build_psb_pcbs(
+    program: str,
+    psb: Any,
+    databases: Mapping[str, DliDatabase],
+    journal: CicsJournal,
+) -> list[IoPcb | AltPcb | DliPcb]:
+    out: list[IoPcb | AltPcb | DliPcb] = []
+    for pcb in psb.pcbs:
+        if not pcb.listed:
+            continue
+        kind = pcb.type.upper()
+        if kind == "TP":
+            modifiable = str(pcb.keywords.get("MODIFY", "")).upper() == "YES"
+            lterm = pcb.lterm or pcb.label
+            out.append(AltPcb(None if modifiable else lterm, modifiable))
+        elif kind == "DB":
+            out.append(_build_db_pcb(program, pcb, databases, journal))
+        else:
+            out.append(IoPcb("AD"))
+    return out
+
+
+def _io_pcb_mask(
+    pcb: IoPcb,
+    length: int,
+    *,
+    lterm: str,
+    moment: datetime.datetime,
+    messages_taken: int,
+    mid: str,
+) -> bytes:
+    date = _packed(f"0{moment.year // 100 - 19:01d}{moment:%y%j}")
+    time = _packed(f"{moment:%H%M%S}0")
+    out = (
+        lterm.encode("latin-1").ljust(8)[:8]
+        + b"\x00\x00"
+        + pcb.status.encode("latin-1")
+        + date
+        + time
+        + messages_taken.to_bytes(4, "big")
+        + mid.encode("latin-1").ljust(8)[:8]
+        + b" " * 16
+    )
+    return out[:length].ljust(length, b" ")
+
+
+def _extract_arguments(command: _Command) -> list[_Argument]:
+    count = command.number("ARGS") or 0
+    out: list[_Argument] = []
+    for index in range(1, count + 1):
+        name = f"A{index}"
+        number = command.number(name) if name in command.text else None
+        if name in command.data:
+            out.append(_Argument(name, command.data[name], command.names.get(name, "")))
+        elif number is not None and name not in command.names:
+            out.append(_Argument(name, b"", "", number))
+        else:
+            text = command.text.get(name, "")
+            out.append(_Argument(name, text.encode("latin-1", errors="replace"), ""))
+    return out
+
+
 class ImsTask(WireTask):
     """One run of one IMS program: the broker handler of its binary."""
 
@@ -125,48 +227,9 @@ class ImsTask(WireTask):
                     f"source to a PSB folder): only its I/O PCB is known"
                 )
             return
-        for pcb in psb.pcbs:
-            if not pcb.listed:
-                continue
-            if pcb.type.upper() == "TP":
-                modifiable = str(pcb.keywords.get("MODIFY", "")).upper() == "YES"
-                lterm = pcb.lterm or pcb.label
-                self.pcbs.append(AltPcb(None if modifiable else lterm, modifiable))
-            elif pcb.type.upper() == "DB":
-                database = self.session.databases.get(str(pcb.dbdname or "").upper())
-                if database is None:
-                    self.journal.problem(
-                        f"{self.program}: PSB PCB for {pcb.dbdname}, whose DBD is "
-                        f"not under a DBD folder"
-                    )
-                    self.pcbs.append(IoPcb("AD"))
-                    continue
-                sensitive = [s.name for s in pcb.sensitive_segments]
-                if not sensitive:
-                    # PSBGEN needs a SENSEG under a DB PCB: none is no access,
-                    # never every segment of the DBD.
-                    self.journal.problem(
-                        f"{self.program}: PSB PCB for {pcb.dbdname} names no SENSEG"
-                    )
-                    self.pcbs.append(IoPcb("AD"))
-                    continue
-                # A SENSEG's own PROCOPT= replaces the PCB's for that segment.
-                options = {
-                    s.name.upper(): s.procopt
-                    for s in pcb.sensitive_segments
-                    if s.procopt
-                }
-                self.pcbs.append(
-                    DliPcb(
-                        database,
-                        pcb.procopt or "A",
-                        sensitive,
-                        pcb.label or "",
-                        segment_options=options,
-                    )
-                )
-            else:
-                self.pcbs.append(IoPcb("AD"))
+        self.pcbs.extend(
+            _build_psb_pcbs(self.program, psb, self.session.databases, self.journal)
+        )
 
     # -- the wire hooks -----------------------------------------------------------
 
@@ -185,23 +248,7 @@ class ImsTask(WireTask):
         self._out, self._numbers = {}, {"LINKED": 0}
 
     def _arguments(self, command: _Command) -> list[_Argument]:
-        count = command.number("ARGS") or 0
-        out: list[_Argument] = []
-        for index in range(1, count + 1):
-            name = f"A{index}"
-            number = command.number(name) if name in command.text else None
-            if name in command.data:
-                out.append(
-                    _Argument(name, command.data[name], command.names.get(name, ""))
-                )
-            elif number is not None and name not in command.names:
-                out.append(_Argument(name, b"", "", number))
-            else:
-                text = command.text.get(name, "")
-                out.append(
-                    _Argument(name, text.encode("latin-1", errors="replace"), "")
-                )
-        return out
+        return _extract_arguments(command)
 
     def _execute(self, command: _Command) -> int:
         interface = command.text.get("IFACE", "").upper()
@@ -274,20 +321,14 @@ class ImsTask(WireTask):
             return pcb.mask(length)
         if isinstance(pcb, AltPcb):
             return pcb.mask(length)
-        moment = self.session.clock()
-        date = _packed(f"0{moment.year // 100 - 19:01d}{moment:%y%j}")
-        time = _packed(f"{moment:%H%M%S}0")
-        out = (
-            LTERM.encode("latin-1").ljust(8)
-            + b"\x00\x00"
-            + pcb.status.encode("latin-1")
-            + date
-            + time
-            + self.run.messages_taken.to_bytes(4, "big")
-            + (self.session.screen.mid or "").encode("latin-1").ljust(8)[:8]
-            + b" " * 16
+        return _io_pcb_mask(
+            pcb,
+            length,
+            lterm=LTERM,
+            moment=self.session.clock(),
+            messages_taken=self.run.messages_taken,
+            mid=self.session.screen.mid or "",
         )
-        return out[:length].ljust(length, b" ")
 
     def _area(self, argument: _Argument, data: bytes) -> None:
         """Write `data` at the front of the I/O area `argument` names: the
@@ -516,3 +557,316 @@ def _decode_abend_code(args: Sequence[_Argument]) -> int:
 def _segment(data: bytes) -> bytes:
     """A message segment as a program reads it: LL, ZZ, then the data."""
     return (len(data) + 4).to_bytes(2, "big") + b"\x00\x00" + data
+
+
+def _batch_io_area(args: Sequence[_Argument]) -> _Argument | None:
+    """The I/O area operand of a batch ``CHKP`` or ``XRST`` call: arg 4 in
+    symbolic form (``func, io-pcb, io-len, io-area, ...``), else arg 3."""
+    if len(args) >= 4 and (args[2].number is not None or len(args[2].data) == 4):
+        return args[3]
+    if len(args) >= 3:
+        return args[2]
+    return None
+
+
+def _batch_chkp_id(args: Sequence[_Argument]) -> str:
+    """The 8-byte checkpoint ID of a ``CHKP`` call, stripped of trailing spaces."""
+    area = _batch_io_area(args)
+    if area is None:
+        return ""
+    return area.data[:8].decode("latin-1").rstrip(" ")
+
+
+class ImsBatchTask(WireTask):
+    """One run of one IMS batch program (``DFSRRC00`` ``DLI``/``DBB``/``BMP``)
+    against externally owned shared `DliDatabase` instances.
+
+    * ``region_type == "BMP"`` or ``psb.cmpat == True`` (``PSBGEN CMPAT=YES``):
+      a batch I/O PCB is bound at position 0, followed by the PSB's listed PCBs.
+    * ``region_type in ("DLI", "DBB")`` with ``CMPAT=NO``: position 0 is
+      directly the PSB's first listed PCB (no I/O PCB).
+    """
+
+    def __init__(
+        self,
+        program: str,
+        psb: Any,
+        databases: Mapping[str, DliDatabase],
+        *,
+        region_type: str = "DLI",
+        using: Sequence[str] = (),
+        journal: CicsJournal | None = None,
+        clock: Callable[[], datetime.datetime] | None = None,
+    ) -> None:
+        super().__init__(program, journal if journal is not None else CicsJournal())
+        self.psb = psb
+        self.databases: dict[str, DliDatabase] = {
+            name.upper(): db for name, db in databases.items()
+        }
+        self.region_type = (region_type or "DLI").strip().upper()
+        self.has_io_pcb = self.region_type == "BMP" or bool(
+            getattr(psb, "cmpat", False)
+        )
+        self._clock: Callable[[], datetime.datetime] = clock or fixed_now
+        self._problems_before = len(self.journal.problems)
+        self._non_fatal_problems = 0
+        self.using = [name.upper() for name in using]
+        self.pcbs: list[IoPcb | AltPcb | DliPcb] = [IoPcb()] if self.has_io_pcb else []
+        self._snapshots: dict[str, list[DliSegment]] = {}
+        self.abend_code: str | None = None
+        self.abend_detail: str = ""
+        self.failed: bool = False
+        self.checkpoints: list[str] = []
+        self.databases_read: set[str] = set()
+        self._committed_written: set[str] = set()
+        self._uncommitted_written: set[str] = set()
+        self._build_pcbs()
+
+    def _build_pcbs(self) -> None:
+        if self.psb is None:
+            self.journal.problem(f"{self.program}: no PSB supplied for IMS batch step")
+            return
+        self.pcbs.extend(
+            _build_psb_pcbs(self.program, self.psb, self.databases, self.journal)
+        )
+
+    def set_using(self, using: Sequence[str]) -> None:
+        """Bind ``ENTRY 'DLITCBL' USING`` / ``PROCEDURE DIVISION USING`` names."""
+        self.using = [name.upper() for name in using]
+
+    @property
+    def problems(self) -> list[str]:
+        """Problems recorded during this task."""
+        return list(self.journal.problems[self._problems_before :])
+
+    @property
+    def databases_written(self) -> set[str]:
+        """Database names modified by this task (committed + uncommitted)."""
+        return self._committed_written | self._uncommitted_written
+
+    # -- transaction lifecycle ------------------------------------------------
+
+    def _snapshot_before_write(self, database_name: str) -> None:
+        key = database_name.upper()
+        if key not in self._snapshots and key in self.databases:
+            self._snapshots[key] = self.databases[key].snapshot()
+
+    def _sync_point(self) -> None:
+        self._committed_written.update(self._uncommitted_written)
+        self._uncommitted_written.clear()
+        self._snapshots.clear()
+        self._reset_databases()
+
+    def commit(self) -> None:
+        """Commit uncommitted database mutations on clean exit; backs out if
+        the task abended or encountered a fatal emulation gap."""
+        self.ended()
+        if self.abend_code is not None or self.failed:
+            self.rollback()
+            return
+        self._sync_point()
+
+    def rollback(self) -> None:
+        """Restore all uncommitted database mutations since the last syncpoint."""
+        for name, roots in self._snapshots.items():
+            if name in self.databases:
+                self.databases[name].restore(roots)
+        self._snapshots.clear()
+        self._uncommitted_written.clear()
+        self._reset_databases()
+
+    def ended(self) -> None:
+        """Mark the task failed if any fatal problem was recorded."""
+        fatal = (
+            len(self.journal.problems)
+            - self._problems_before
+            - self._non_fatal_problems
+        )
+        if fatal > 0:
+            self.failed = True
+
+    def close(self) -> None:
+        """Broker-protocol cleanup hook; leaves shared databases intact for
+        the caller's explicit `commit()` or `rollback()`."""
+        self.ended()
+
+    def _abend(self, code: str, detail: str = "") -> None:
+        if self.abend_code is None:
+            self.abend_code = code
+            self.abend_detail = detail
+        self.rollback()
+
+    # -- wire hooks -----------------------------------------------------------
+
+    def _start(self) -> None:
+        self._out, self._numbers = {}, {"LINKED": 0}
+
+    def _reset_databases(self) -> None:
+        for pcb in self.pcbs:
+            if isinstance(pcb, DliPcb):
+                pcb.reset()
+
+    def _execute(self, command: _Command) -> int:
+        interface = command.text.get("IFACE", "").upper()
+        args = _extract_arguments(command)
+        if interface in ABEND_INTERFACES:
+            code = _decode_abend_code(args)
+            self._abend(f"U{abs(code):04d}", f"CALL '{interface}'")
+            return ENDED
+        if args and args[0].number is not None:
+            args = args[1:]  # the parmcount form
+        if not args:
+            self.journal.problem(
+                f"{self.program} line {command.line}: CALL with no function"
+            )
+            return 0
+        function = args[0].data.decode("latin-1")[:4].strip().upper()
+        if function == "ROLL":
+            self._abend(ROLL_ABEND, "ROLL")
+            return ENDED
+        pcb = self._resolve_pcb(function, args, command.line)
+        if pcb is None:
+            return 0
+        self._dispatch_pcb(function, pcb, args, command.line)
+        return ENDED if self.abend_code else 0
+
+    def _resolve_pcb(
+        self, function: str, args: list[_Argument], line: int
+    ) -> IoPcb | AltPcb | DliPcb | None:
+        if len(args) < 2:
+            self.journal.problem(
+                f"{self.program} line {line}: DL/I {function} with no PCB"
+            )
+            return None
+        pcb_arg = args[1]
+        name = pcb_arg.data_name.split("(")[0].strip().upper()
+        if name not in self.using:
+            self.journal.problem(
+                f"{self.program} line {line}: DL/I {function} through "
+                f"{pcb_arg.data_name or pcb_arg.name}, which is none of the PCBs "
+                f"the program receives ({', '.join(self.using) or 'it receives none'})"
+            )
+            return None
+        index = self.using.index(name)
+        if index >= len(self.pcbs):
+            note = (
+                "the batch I/O PCB counted"
+                if self.has_io_pcb
+                else "no I/O PCB; CMPAT=NO"
+            )
+            self.journal.problem(
+                f"{self.program} line {line}: {pcb_arg.data_name} is PCB "
+                f"{index + 1} of the program, but its PSB has {len(self.pcbs)} ({note})"
+            )
+            return None
+        return self.pcbs[index]
+
+    def _dispatch_pcb(
+        self,
+        function: str,
+        pcb: IoPcb | AltPcb | DliPcb,
+        args: list[_Argument],
+        line: int,
+    ) -> None:
+        pcb_arg = args[1]
+        if function in _BATCH_NOT_EMULATED:
+            self.journal.problem(
+                f"{self.program} line {line}: DL/I {function} is not emulated"
+            )
+            self._status(pcb, pcb_arg, "AD")
+            return
+        if isinstance(pcb, DliPcb):
+            self._database(function, pcb, args)
+        elif isinstance(pcb, AltPcb):
+            self.journal.problem(
+                f"{self.program} line {line}: DL/I {function} on an alternate PCB "
+                f"is not supported in batch region {self.region_type}"
+            )
+            self._status(pcb, pcb_arg, "AD")
+        else:
+            self._io(function, pcb, args, line)
+
+    def _status(
+        self, pcb: IoPcb | AltPcb | DliPcb, argument: _Argument, status: str
+    ) -> None:
+        pcb.status = status
+        self._out[argument.name] = (self._mask(pcb, len(argument.data)), False)
+
+    def _mask(self, pcb: IoPcb | AltPcb | DliPcb, length: int) -> bytes:
+        if isinstance(pcb, DliPcb):
+            return pcb.mask(length)
+        if isinstance(pcb, AltPcb):
+            return pcb.mask(length)
+        return _io_pcb_mask(
+            pcb,
+            length,
+            lterm="",
+            moment=self._clock(),
+            messages_taken=0,
+            mid="",
+        )
+
+    def _area(self, argument: _Argument, data: bytes) -> None:
+        original = argument.data
+        out = data[: len(original)] + original[len(data) :]
+        self._out[argument.name] = (out, False)
+
+    def _io(self, function: str, pcb: IoPcb, args: list[_Argument], line: int) -> None:
+        pcb_arg = args[1]
+        status = "  "
+        if function in ("CHKP", "SYNC"):
+            self.ended()
+            if self.failed:
+                self.rollback()
+                status = "AD"
+            else:
+                self._sync_point()
+                if function == "CHKP":
+                    self.checkpoints.append(_batch_chkp_id(args))
+        elif function == "XRST":
+            area = _batch_io_area(args)
+            if area is not None and area.data:
+                self._area(area, b" " * min(8, len(area.data)))
+        elif function == "ROLB":
+            self.rollback()
+        elif function == "GU" and self.region_type == "BMP":
+            self.ended()
+            if self.failed:
+                self.rollback()
+            else:
+                self._sync_point()
+            status = "QC"
+        elif function == "GN" and self.region_type == "BMP":
+            status = "QD"
+        else:
+            self.journal.problem(
+                f"{self.program} line {line}: DL/I {function} on the batch I/O PCB"
+            )
+            status = "AD"
+        self._status(pcb, pcb_arg, status)
+
+    def _database(self, function: str, pcb: DliPcb, args: list[_Argument]) -> None:
+        pcb_arg = args[1]
+        area = args[2] if len(args) > 2 else None
+        if function not in DB_CALLS:
+            self.journal.problem(
+                f"{self.program}: DL/I {function} on database PCB {pcb.database.name}"
+            )
+            self._status(pcb, pcb_arg, "AD")
+            return
+        ssas = [arg.data for arg in args[3:]]
+        if function in GET_CALLS:
+            self.databases_read.add(pcb.database.name)
+        elif function in _MUTATING_CALLS:
+            self._snapshot_before_write(pcb.database.name)
+        result = pcb.call(function, area.data if area else b"", ssas)
+        if function in _MUTATING_CALLS and result.status == "  ":
+            self._uncommitted_written.add(pcb.database.name)
+        if result.problem:
+            before = len(self.journal.problems)
+            self.journal.problem(f"{self.program}: {result.problem}")
+            if not result.emulation_gap and len(self.journal.problems) > before:
+                self._non_fatal_problems += 1
+        if result.io_area is not None and area is not None:
+            self._area(area, result.io_area)
+        self._out[pcb_arg.name] = (pcb.mask(len(pcb_arg.data)), False)

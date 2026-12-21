@@ -66,9 +66,17 @@ def _names(path: Path, text: str | None) -> set[str]:
 
 def _member_texts(app: AppMap) -> dict[Path, str]:
     """Upper-cased text of every member of the application's JCL, PROC,
-    source and copybook folders (searched recursively)."""
+    source, copybook, DDL, DBD, and PSB folders (searched recursively)."""
     texts: dict[Path, str] = {}
-    folders = [*app.jcl, *app.proclib, *app.src, *app.copybook_paths]
+    folders = [
+        *app.jcl,
+        *app.proclib,
+        *app.src,
+        *app.copybook_paths,
+        *app.ddl,
+        *app.dbd,
+        *app.psb,
+    ]
     for folder in dict.fromkeys(app.resolve(f).resolve() for f in folders):
         files = [folder] if folder.is_file() else sorted(folder.rglob("*"))
         for path in files:
@@ -114,18 +122,25 @@ def _library(dataset: str) -> str:
 
 
 def _touched(job: AppJob) -> set[str]:
-    return {_library(d) for d in (*job.reads, *job.writes)}
+    return (
+        {_library(d) for d in (*job.reads, *job.writes)}
+        | set(job.db_reads)
+        | set(job.db_writes)
+    )
 
 
 def dataset_closure(jobs: list[AppJob], start: set[str]) -> set[str]:
-    """*start* (job names) with every job that shares a dataset one of them
-    writes, then every job that runs before one of those (closure 2)."""
+    """*start* (job names) with every job that shares a dataset or DB2/IMS
+    resource one of them writes, then every job that runs before one of
+    those (closure 2)."""
     by_name = {job.name: job for job in jobs}
     kept = {name for name in start if name in by_name}
     written: set[str] = set()
     grew = True
     while grew:
-        written = {_library(d) for name in kept for d in by_name[name].writes}
+        written = {_library(d) for name in kept for d in by_name[name].writes} | {
+            r for name in kept for r in by_name[name].db_writes
+        }
         more = {job.name for job in jobs if _touched(job) & written} - kept
         kept |= more
         grew = bool(more)
@@ -139,11 +154,11 @@ def dataset_closure(jobs: list[AppJob], start: set[str]) -> set[str]:
 
 
 def sharing_jobs(jobs: list[AppJob], start: set[str]) -> set[str]:
-    """*start* (job names) with every job that shares a dataset with one of
-    them, whatever each does with it, through any number of jobs. Wider
-    than :func:`dataset_closure` whatever the DDs' real roles are, so it
-    can be taken from a light map (`map_application(light=True)`): the
-    jobs outside it need no closer look."""
+    """*start* (job names) with every job that shares a dataset or DB2/IMS
+    resource with one of them, whatever each does with it, through any
+    number of jobs. Wider than :func:`dataset_closure` whatever the DDs'
+    real roles are, so it can be taken from a light map
+    (`map_application(light=True)`): the jobs outside it need no closer look."""
     touched = {job.name: _touched(job) for job in jobs}
     kept = {name for name in start if name in touched}
     datasets: set[str] = set()
@@ -156,14 +171,25 @@ def sharing_jobs(jobs: list[AppJob], start: set[str]) -> set[str]:
     return kept
 
 
+def _is_global_input(resolved: Path, app: AppMap) -> bool:
+    """True when *resolved* is app.toml, inputs_dir, or a DB2/IMS seed or DDL file."""
+    root = app.root.resolve()
+    inputs = app.resolve(app.inputs_dir).resolve()
+    if resolved == root / "app.toml" or resolved.is_relative_to(inputs):
+        return True
+    global_roots = (*app.ddl, *app.db_seed, *app.ims_data)
+    return any(
+        resolved == app.resolve(p).resolve()
+        or resolved.is_relative_to(app.resolve(p).resolve())
+        for p in global_roots
+    )
+
+
 def directly_reached(app: AppMap, changed: list[Path]) -> set[str] | None:
     """The jobs whose JCL member the *changed* files reach by name, or None
     when the change is to the run itself (see :func:`reached_jobs`)."""
-    root = app.root.resolve()
-    inputs = app.resolve(app.inputs_dir).resolve()
     for path in changed:
-        resolved = path.resolve()
-        if resolved == root / "app.toml" or resolved.is_relative_to(inputs):
+        if _is_global_input(path.resolve(), app):
             return None
     members = reached_members(_member_texts(app), [p.resolve() for p in changed])
     return {job.name for job in app.jobs if app.resolve(job.jcl).resolve() in members}

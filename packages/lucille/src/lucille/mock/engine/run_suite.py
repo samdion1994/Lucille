@@ -24,7 +24,7 @@ import dataclasses
 import logging
 import re
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -95,6 +95,18 @@ class RunSuiteRequest:
     #: Not a `run` flag: each case reports the RETURN-CODE it ended with
     #: (`TestResult.return_code`), which a job step reads.
     return_codes: bool = False
+    #: Not a `run` flag: splice DL/I calls (`CALL 'CBLTDLI'` / `'CEETDLI'` /
+    #: abend services) onto the session wire (`engine.real_cics`), for IMS
+    #: batch steps (`jobstream.runner`).
+    real_ims: bool = False
+    #: Not a `run` flag: externally managed `BrokerHandler` passed directly to
+    #: `run_binary` instead of `RealSqlCaseRouter`, and NOT closed by `run_suite`.
+    broker_handler: Any | None = None
+    #: Not a `run` flag: optional factory invoked right after static checks
+    #: succeed (receiving `StaticCheckResult`, so callers can inspect expanded
+    #: lines for `declared_cursors` or AST for `ims_entry_using`); its return
+    #: value is passed as `broker_handler` and NOT closed by `run_suite`.
+    prepare_broker: Callable[[StaticCheckResult], Any] | None = None
     #: Positions (from 1) of the only cases to run: the left-over cases a
     #: crash kept from running, when they are run again.
     case_positions: list[int] | None = None
@@ -605,6 +617,8 @@ def _can_rerun_left_over_cases(args: RunSuiteRequest) -> bool:
         "boundary_coverage_fail_under",
         "record_baseline",
         "baseline",
+        "broker_handler",
+        "prepare_broker",
     )
     return not any(getattr(args, flag, None) for flag in whole_binary)
 
@@ -706,6 +720,7 @@ class _SuiteRun:
     coverage_report: Any = None
     instrumented_name: str = ""
     built: InstrumentedProgram | None = None  # set by build()
+    external_broker: Any = None
 
     @property
     def suite(self) -> MockTestSuite:
@@ -999,6 +1014,14 @@ class _SuiteRun:
             declared_cursors(self.checked.lines or []),
         )
 
+    def _resolve_broker(self) -> tuple[Any | None, bool]:
+        """Return ``(handler, owns_handler)``. An external broker passed via
+        ``RunSuiteRequest.broker_handler`` or ``prepare_broker`` is never
+        closed by ``run_suite``."""
+        if self.external_broker is not None:
+            return self.external_broker, False
+        return self._real_sql_broker(), True
+
     def _run(self, tmp: Path, instrumented_path: Path, compiled: Any) -> None:
         """Run the binary; read the trace, the output files and gcov while
         the sandbox still exists."""
@@ -1013,7 +1036,7 @@ class _SuiteRun:
         trace_path = (
             tmp / f"{instrumented_path.stem}.trace" if self.trace_compile else None
         )
-        broker = self._real_sql_broker()
+        broker, owns_broker = self._resolve_broker()
         try:
             self.executed = toolchain.run_binary(
                 compiled.binary_path,
@@ -1024,7 +1047,7 @@ class _SuiteRun:
                 **({"broker_handler": broker} if broker is not None else {}),
             )
         finally:
-            if broker is not None:
+            if broker is not None and owns_broker:
                 broker.close()
 
         # Must be read while the sandbox still exists -- the context
@@ -1439,9 +1462,17 @@ def _run_single_suite(args: RunSuiteRequest) -> int:
         case_names=args.case,
         tag_names=args.tag,
         case_positions=case_positions,
+        real_cics=args.real_ims,
+        real_ims=args.real_ims,
     )
     if not _report_checks(args, checked, source_path, cut_path):
         return FINDINGS
+
+    external_broker = (
+        args.prepare_broker(checked)
+        if args.prepare_broker is not None
+        else args.broker_handler
+    )
 
     try:
         toolchain.ensure_toolchain()
@@ -1457,6 +1488,7 @@ def _run_single_suite(args: RunSuiteRequest) -> int:
         cut_path=cut_path,
         case_positions=case_positions,
         saved_inputs=saved_inputs,
+        external_broker=external_broker,
     )
     for step in (run.stage, run.build, run.execute):
         failed = step()
