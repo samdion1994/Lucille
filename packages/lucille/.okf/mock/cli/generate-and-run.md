@@ -194,8 +194,12 @@ lu mock run [program] [--cut PATH] [--junit-xml PATH] [--json-report PATH]
   - `USE REAL FILE`: stages fixed and VB (`RECORD VARYING`, via `_stage_fixture`) files,
     matches `SELECT OPTIONAL` against whole COBOL names in declaring `USE REAL CALL` programs,
     and prints `_key_order_note` on indexed files when ASCII key order differs from KSDS EBCDIC.
-  - `USE REAL SQL`: attaches a per-case SQLite broker (`_real_sql_broker`) and closes it after
-    the run.
+  - `USE REAL SQL`: attaches a per-case SQLite broker (`_real_sql_broker`,
+    `RealSqlCaseRouter`) and closes it after the run. Internal batch callers
+    (`jobstream`) may pass `RunSuiteRequest.real_ims`, `broker_handler`, or
+    `prepare_broker(checked)` (with `RealSqlCaseRouter(..., shared_engine=)` or
+    `build_shared_sql_handler`); caller-owned brokers are not closed by
+    `run_suite` and disable crash reruns.
 - **Sandbox retention:** `--keep-sandbox` always preserves the sandbox and prints its path.
   `-v`/`--verbose` preserves the sandbox on compile failure so the printed instrumented path
   remains readable, but removes it in a `try/finally` around execution/gcov once compilation

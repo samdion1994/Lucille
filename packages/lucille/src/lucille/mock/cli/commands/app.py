@@ -171,6 +171,11 @@ def _map(
         kept=replaced.kept,
         scheduler=(Path(args.scheduler) if getattr(args, "scheduler", None) else None),
         scheduler_format=getattr(args, "scheduler_format", "auto") or "auto",
+        ddl=_paths(getattr(args, "ddl", None), root),
+        db_seed=_paths(getattr(args, "db_seed", None), root),
+        dbd=_paths(getattr(args, "dbd", None), root),
+        psb=_paths(getattr(args, "psb", None), root),
+        ims_data=_paths(getattr(args, "ims_data", None), root),
     )
 
 
@@ -189,6 +194,7 @@ def _report_init(app: Any, output: Path, inputs: str) -> int:
         f"  {len(app.programs)} programs with source ({mocks} resource mocks, "
         f"{len(tables)} DB2 tables), {len(app.stubs)} programs with no source stubbed"
     )
+    _report_db_setup(app)
     probed = [f"{p.name} {dd}" for p in app.programs for dd in sorted(p.probes)]
     if probed:
         print(
@@ -227,6 +233,18 @@ def _report_init(app: Any, output: Path, inputs: str) -> int:
         print(f"  note: {note}")
     print("next: lu mock app run --record, then lu mock app run")
     return OK
+
+
+def _report_db_setup(app: Any) -> None:
+    if app.ddl:
+        print(
+            f"  real DB2: {len(app.ddl)} DDL path(s), {len(app.db_seed)} seed path(s)"
+        )
+    if app.dbd or app.psb:
+        print(
+            f"  real IMS: {len(app.dbd)} DBD path(s), {len(app.psb)} PSB path(s), "
+            f"{len(app.ims_data)} seed path(s)"
+        )
 
 
 def _cmd_app_run(args: argparse.Namespace) -> int:
@@ -544,6 +562,45 @@ def register_app(
         "--proclib",
         action="append",
         help="PROC / INCLUDE library folder (repeatable; default: every folder of JOB-less JCL members)",
+    )
+    init.add_argument(
+        "--ddl",
+        action="append",
+        metavar="PATH",
+        help=(
+            "DB2 DDL file or folder (.sql/.ddl) for real SQLite-backed DB2 "
+            "execution (repeatable; default: DDL files found under ROOT)"
+        ),
+    )
+    init.add_argument(
+        "--db-seed",
+        action="append",
+        metavar="PATH",
+        help="Initial DB2 seed file or folder (.json/.csv) loaded before job 1 (repeatable)",
+    )
+    init.add_argument(
+        "--dbd",
+        action="append",
+        metavar="PATH",
+        help=(
+            "IMS DBD file or folder (.dbd) for real DL/I batch execution "
+            "(repeatable; default: DBD folders found under ROOT)"
+        ),
+    )
+    init.add_argument(
+        "--psb",
+        action="append",
+        metavar="PATH",
+        help=(
+            "IMS PSB file or folder (.psb) for real DL/I batch execution "
+            "(repeatable; default: PSB folders found under ROOT)"
+        ),
+    )
+    init.add_argument(
+        "--ims-data",
+        action="append",
+        metavar="PATH",
+        help="Initial IMS database segment file or folder (<DBD>.seg) loaded before job 1 (repeatable)",
     )
     init.add_argument(
         "--inputs",

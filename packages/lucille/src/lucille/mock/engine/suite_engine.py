@@ -5,7 +5,9 @@ scaffold a suite for a program and run it. They take a `SuiteEngine`
 rather than calling `engine.generate_suite` / `engine.run_suite` by name,
 so a caller (or a test) can hand them a stand-in, and `None` where they
 accept it means "run no COBOL" (`lu mock app --no-mocks`). `ENGINE` is the
-real one: both services, in process.
+real one: both services, in process. Batch callers pass external DB2/IMS
+brokers (`broker_handler` / `prepare_broker`) and `real_ims` on
+`RunSuiteRequest`, keeping `SuiteEngine.run(request, out=None)` unchanged.
 """
 
 from __future__ import annotations

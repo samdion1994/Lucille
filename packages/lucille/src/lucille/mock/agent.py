@@ -496,6 +496,12 @@ class MockyTools:
         src: list[str] | None = None,
         signs: str | None = None,
         allow_degraded: bool = False,
+        *,
+        ddl: list[str] | None = None,
+        db_seed: list[str] | None = None,
+        dbd: list[str] | None = None,
+        psb: list[str] | None = None,
+        ims_data: list[str] | None = None,
     ) -> dict[str, Any]:
         """Run one JCL job end to end on GnuCOBOL and compare its output
         datasets with *expected* (or record them there)."""
@@ -503,6 +509,11 @@ class MockyTools:
         if expected:
             argv += ["--expected", self._path(expected, must_exist=False)]
         argv += _repeat("--src", self._paths(src))
+        argv += _repeat("--ddl", self._paths(ddl))
+        argv += _repeat("--db-seed", self._paths(db_seed))
+        argv += _repeat("--dbd", self._paths(dbd))
+        argv += _repeat("--psb", self._paths(psb))
+        argv += _repeat("--ims-data", self._paths(ims_data))
         argv += _switch("--record", record)
         argv += _switch("--generate-inputs", generate_inputs) + _signs(signs)
         argv += _switch("--allow-degraded", allow_degraded)
@@ -518,6 +529,12 @@ class MockyTools:
         data: list[str] | None = None,
         mask_pii: bool = False,
         signs: str | None = None,
+        *,
+        ddl: list[str] | None = None,
+        db_seed: list[str] | None = None,
+        dbd: list[str] | None = None,
+        psb: list[str] | None = None,
+        ims_data: list[str] | None = None,
     ) -> dict[str, Any]:
         """Map a whole batch application (its jobs in run order, the
         datasets from outside, each program's mocks) into app.toml, and
@@ -527,6 +544,11 @@ class MockyTools:
         argv += _option("--rows", rows) + _option("--seed", seed)
         argv += _switch("--no-mocks", not mocks) + _switch("--force", force)
         argv += _repeat("--data", self._paths(data))
+        argv += _repeat("--ddl", self._paths(ddl))
+        argv += _repeat("--db-seed", self._paths(db_seed))
+        argv += _repeat("--dbd", self._paths(dbd))
+        argv += _repeat("--psb", self._paths(psb))
+        argv += _repeat("--ims-data", self._paths(ims_data))
         argv += _switch("--mask-pii", mask_pii) + _signs(signs)
         return self._run("app init", argv)
 

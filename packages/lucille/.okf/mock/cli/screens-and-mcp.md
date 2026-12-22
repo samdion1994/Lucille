@@ -28,8 +28,10 @@ lu mock screens FILE.screens [--copybook-path DIR ...] [--signs native|mainframe
 - **CICS (`not script.is_ims`):** `src/lucille/mock/engine/screen_chain.py`
   (`prepare_session`, `ProgramBuilder`, `TaskExecutor`, `run_screens`).
 - **IMS (`script.is_ims`):** `src/lucille/mock/engine/ims_chain.py`
-  (`prepare_ims_session`, `run_ims_screens`), using `ProgramBuilder(..., ims=True)` so only
-  IMS scenario programs have their DL/I `CALL`s answered by the session.
+  (`prepare_ims_session`, `run_ims_screens`, re-exporting `ims_entry_using`), using
+  `ProgramBuilder(..., ims=True)` so only IMS scenario programs have their DL/I `CALL`s
+  answered by the session (`expand_real_cics` also supports batch `real_ims` alongside
+  `expand_real_sql` while honoring explicit `MOCK CALL` overrides).
 
 See [../dsl.md](../dsl.md) for `.screens` syntax, [../runtime.md](../runtime.md) for
 `CicsSession`/`ImsSession`, and [../splicer.md](../splicer.md) for wire splicing.
@@ -97,7 +99,9 @@ optional `[mcp]` extra (`lucille[mcp]`, MCP SDK `< 2`).
 
 ### Tool runner (`src/lucille/mock/agent.py`)
 
-- **`MockyTools(root, timeout=1800)`:** plain Python methods with zero MCP SDK import. Each
+- **`MockyTools(root, timeout=1800)`:** plain Python methods with zero MCP SDK import
+  (`run_job` and `app_init` also accept optional `ddl`, `db_seed`, `dbd`, `psb`, and
+  `ims_data` path lists forwarded to `--ddl`/`--db-seed`/`--dbd`/`--psb`/`--ims-data`). Each
   tool spawns `python -P -m lucille.mock <cmd>` in a child process (`cwd=root`, stdin closed;
   `-P` prevents importing planted Python files from `root`), returning `{command, exit_code,
   outcome, report, output, messages}` (`outcome` from `EXIT_MEANINGS`; `report` from stdout

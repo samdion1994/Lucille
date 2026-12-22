@@ -3658,16 +3658,136 @@ class _Sink:
     indicators: dict[str, int]
 
 
+_SAVEPOINT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_MAX_DIFF_ROWS = 5
+
+
+def _validate_savepoint_name(name: str) -> str:
+    if not _SAVEPOINT_NAME_RE.match(name):
+        raise ValueError(f"invalid savepoint name {name!r}")
+    return name
+
+
+def _json_safe_cell(value: Any) -> Any:
+    """Convert one SQLite cell value into a deterministic JSON-safe value."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).hex()
+    return str(value)
+
+
+def _cell_sort_key(value: Any) -> tuple[int, Any]:
+    """Total order across heterogeneous JSON-safe SQLite cell values."""
+    if value is None:
+        return (0, "")
+    if isinstance(value, bool):
+        return (1, int(value))
+    if isinstance(value, (int, float)):
+        return (2, Decimal(str(value)))
+    if isinstance(value, str):
+        return (3, value)
+    return (4, str(value))
+
+
+def _row_sort_key(
+    row: Mapping[str, Any], primary_key: Sequence[str]
+) -> tuple[tuple[int, Any], ...]:
+    """Deterministic sort key: primary key columns first, then all columns."""
+    pk_part = tuple(_cell_sort_key(row.get(col)) for col in primary_key)
+    all_part = tuple(_cell_sort_key(row[col]) for col in sorted(row))
+    return pk_part + all_part
+
+
+def _normalize_snapshot_rows(
+    rows: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    return [{str(k): _json_safe_cell(v) for k, v in row.items()} for row in rows]
+
+
+def _format_row_diff(
+    index: int, actual_row: Mapping[str, Any], expected_row: Mapping[str, Any]
+) -> str:
+    cols = list(dict.fromkeys([*expected_row.keys(), *actual_row.keys()]))
+    changes = [
+        f"{col} expected {expected_row.get(col)!r}, got {actual_row.get(col)!r}"
+        for col in cols
+        if expected_row.get(col) != actual_row.get(col)
+        or (col in expected_row) != (col in actual_row)
+    ]
+    summary = ", ".join(changes[:4])
+    if len(changes) > 4:
+        summary += f" (+{len(changes) - 4} more cols)"
+    return f"row {index}: {summary}"
+
+
+def _diff_row_entries(
+    actual_rows: Sequence[Mapping[str, Any]],
+    expected_rows: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    parts: list[str] = []
+    common = min(len(actual_rows), len(expected_rows))
+    for idx in range(common):
+        if actual_rows[idx] != expected_rows[idx]:
+            parts.append(
+                _format_row_diff(idx + 1, actual_rows[idx], expected_rows[idx])
+            )
+            if len(parts) >= _MAX_DIFF_ROWS:
+                return parts
+    if len(actual_rows) > common:
+        parts.append(
+            f"extra row {common + 1}: {json.dumps(actual_rows[common], sort_keys=True)}"
+        )
+    elif len(expected_rows) > common:
+        parts.append(
+            f"missing row {common + 1}: "
+            f"{json.dumps(expected_rows[common], sort_keys=True)}"
+        )
+    return parts
+
+
+def diff_table_snapshots(
+    actual: Sequence[Mapping[str, Any]],
+    expected: Sequence[Mapping[str, Any]],
+    *,
+    table: str = "",
+) -> str | None:
+    """Compare two deterministic table snapshots.
+
+    Returns ``None`` when identical, else a concise human-readable diff
+    describing row count differences and the first differing/added/removed rows.
+    """
+    actual_rows = _normalize_snapshot_rows(actual)
+    expected_rows = _normalize_snapshot_rows(expected)
+    if actual_rows == expected_rows:
+        return None
+    parts: list[str] = []
+    if len(actual_rows) != len(expected_rows):
+        parts.append(
+            f"expected {len(expected_rows)} row(s), got {len(actual_rows)} row(s)"
+        )
+    parts.extend(_diff_row_entries(actual_rows, expected_rows))
+    prefix = f"table {table}: " if table else ""
+    return prefix + "; ".join(parts)
+
+
 class Db2SqliteEngine:
-    """Isolated SQLite-backed DB2 execution engine for one test case or job."""
+    """SQLite-backed DB2 execution engine for a test case or persistent batch job."""
 
     def __init__(
         self,
-        db_path: str | Path = ":memory:",
+        db_path: str | Path | None = ":memory:",
         *,
         current_date: str | None = None,
     ) -> None:
-        self._conn = sqlite3.connect(str(db_path), isolation_level=None)
+        resolved: str | Path = ":memory:" if db_path is None else db_path
+        resolved_str = str(resolved)
+        if resolved_str != ":memory:" and not resolved_str.startswith("file:"):
+            Path(resolved).parent.mkdir(parents=True, exist_ok=True)
+        self.db_path: str | Path = resolved
+        self._conn = sqlite3.connect(resolved_str, isolation_level=None)
         self._closed = False
         self._exec("PRAGMA foreign_keys = ON")
         self._conn.create_collation("EBCDIC", _ebcdic_collation)
@@ -3677,6 +3797,14 @@ class Db2SqliteEngine:
         _register_db2_functions(self._conn, current_date)
         self._conn.create_function("__LU_DIGITS", 2, self._digits)
         self.schema_map: dict[str, str] = {}
+        #: Canonical DB2 table name (uppercase) -> SQLite table name.
+        self._tables: dict[str, str] = {}
+        #: SQLite table name (uppercase) -> canonical DB2 table name.
+        self._sqlite_to_table: dict[str, str] = {}
+        #: SQLite table name (uppercase) -> primary key columns (uppercase).
+        self._primary_keys: dict[str, tuple[str, ...]] = {}
+        #: System tables created by the emulator (excluded from user snapshots).
+        self._system_tables: set[str] = set()
         #: Fixed-point and integer columns -> (whole digits, decimals).
         self._column_shapes: dict[str, tuple[int, int]] = {}
         #: Column names two tables declare with different shapes: DIGITS
@@ -3702,6 +3830,34 @@ class Db2SqliteEngine:
         self._in_txn = False
         self._declared_cursors: dict[str, _DeclaredCursor] = {}
         self._open_cursors: dict[str, _OpenCursor] = {}
+        self._tracking_active = False
+        self.tables_read: set[str] = set()
+        self.tables_written: set[str] = set()
+        self._conn.set_authorizer(self._authorizer)
+
+    def _authorizer(
+        self,
+        action: int,
+        arg1: str | None,
+        _arg2: str | None,
+        _db_name: str | None,
+        trigger_name: str | None,
+    ) -> int:
+        if not self._tracking_active or trigger_name is not None or not arg1:
+            return sqlite3.SQLITE_OK
+        key = arg1.upper()
+        if key.startswith("SQLITE_") or key in self._system_tables:
+            return sqlite3.SQLITE_OK
+        canonical = self._sqlite_to_table.get(key, key)
+        if action == sqlite3.SQLITE_READ:
+            self.tables_read.add(canonical)
+        elif action in (
+            sqlite3.SQLITE_INSERT,
+            sqlite3.SQLITE_UPDATE,
+            sqlite3.SQLITE_DELETE,
+        ):
+            self.tables_written.add(canonical)
+        return sqlite3.SQLITE_OK
 
     def _exec(self, sql: str, params: Sequence[Any] | None = None) -> sqlite3.Cursor:
         """Clear thread-local UDF error flags and execute one SQLite statement."""
@@ -3709,6 +3865,16 @@ class Db2SqliteEngine:
         if params is None:
             return self._conn.execute(sql)
         return self._conn.execute(sql, params)
+
+    @property
+    def in_transaction(self) -> bool:
+        """True while an explicit SQLite transaction is open."""
+        return not self._closed and (self._in_txn or self._conn.in_transaction)
+
+    @property
+    def is_closed(self) -> bool:
+        """True after :meth:`close` has closed the underlying connection."""
+        return self._closed
 
     def close(self) -> None:
         if not self._closed:
@@ -3759,16 +3925,81 @@ class Db2SqliteEngine:
         self.schema_map["SYSIBM.SYSDUMMY1"] = name
         self.schema_map.setdefault("SYSDUMMY1", name)
         key = name.upper()
+        self._system_tables.add(key)
         self._decimal_columns.setdefault(key, {"IBMREQD": False})
         self._datetime_columns.setdefault(key, {"IBMREQD": False})
 
     def _ensure_txn(self) -> None:
-        if not self._in_txn:
+        if not self._conn.in_transaction:
             self._exec("BEGIN")
-            self._in_txn = True
+        self._in_txn = True
+
+    def commit(self) -> None:
+        """Commit any open transaction (keeping ``WITH HOLD`` cursors)."""
+        self._do_commit()
+
+    def rollback(self) -> None:
+        """Roll back any open transaction and close all open cursors."""
+        self._do_rollback()
+
+    def savepoint(self, name: str) -> None:
+        """Create a named SQLite savepoint inside the active transaction."""
+        safe = _validate_savepoint_name(name)
+        self._ensure_txn()
+        self._exec(f'SAVEPOINT "{safe}"')
+
+    def release_savepoint(self, name: str) -> None:
+        """Release a named savepoint without committing the outer transaction."""
+        safe = _validate_savepoint_name(name)
+        self._exec(f'RELEASE SAVEPOINT "{safe}"')
+
+    def rollback_to_savepoint(self, name: str) -> None:
+        """Roll back to a named savepoint and clear open cursors."""
+        safe = _validate_savepoint_name(name)
+        self._exec(f'ROLLBACK TO SAVEPOINT "{safe}"')
+        self._open_cursors.clear()
+
+    def reset_step_tracking(self) -> None:
+        """Clear per-step ``tables_read`` and ``tables_written`` sets."""
+        self.tables_read.clear()
+        self.tables_written.clear()
+
+    def begin_step(self) -> None:
+        """Start a batch step: clear step tracking/cursors and open a transaction."""
+        self.reset_step_tracking()
+        self._open_cursors.clear()
+        self._ensure_txn()
+
+    def commit_step(self) -> None:
+        """Finish a successful batch step: commit uncommitted work and close cursors."""
+        self._do_commit()
+        self._open_cursors.clear()
+
+    def rollback_step(self) -> None:
+        """Abort a failed/abended batch step: roll back uncommitted work and close cursors."""
+        self._do_rollback()
+        self._open_cursors.clear()
+
+    def clear_cursors(self) -> None:
+        """Clear all declared and open cursors (between batch programs)."""
+        self._open_cursors.clear()
+        self._declared_cursors.clear()
+
+    def register_cursors(
+        self, cursors: Mapping[str, str], *, replace: bool = True
+    ) -> None:
+        """Register a program's ``DECLARE CURSOR`` statements on this engine."""
+        if replace:
+            self.clear_cursors()
+        for declaration in cursors.values():
+            self.execute_sql(declaration)
 
     def _record_table_metadata(self, table: DdlTable) -> None:
         sqlite_name = self.schema_map[table.name.upper()].upper()
+        if table.primary_key:
+            self._primary_keys[sqlite_name] = tuple(
+                col.upper() for col in table.primary_key
+            )
         int_kinds = self._integer_columns.setdefault(sqlite_name, {})
         dec_kinds = self._decimal_columns.setdefault(sqlite_name, {})
         dt_kinds = self._datetime_columns.setdefault(sqlite_name, {})
@@ -3790,9 +4021,30 @@ class Db2SqliteEngine:
             else:
                 self._column_shapes[bare] = shape
 
-    def load_ddl(self, ddl_source: str | Path) -> list[str]:
+    def _register_ddl_table_name(self, table: DdlTable, existing: set[str]) -> str:
+        canonical = table.name.upper()
+        if canonical in self.schema_map:
+            sqlite_name = self.schema_map[canonical]
+        else:
+            sqlite_name = _table_sqlite_name(table.name, existing)
+            existing.add(sqlite_name)
+            self.schema_map[canonical] = sqlite_name
+            short = canonical.rpartition(".")[2]
+            self.schema_map.setdefault(short, sqlite_name)
+        self._tables[canonical] = sqlite_name
+        self._sqlite_to_table[sqlite_name.upper()] = canonical
+        return sqlite_name
+
+    def load_ddl(
+        self, ddl_source: str | Path, *, if_not_exists: bool = False
+    ) -> list[str]:
         """Parse DB2 DDL text or file with ``lucille.defs.api.parse_ddl`` and
-        create all tables and indexes in SQLite. Returns created table names."""
+        create all tables and indexes in SQLite. Returns created table names.
+
+        When *if_not_exists* is True (or reopening an existing persistent
+        SQLite database), existing tables and rows are preserved while DB2
+        schema/column metadata is re-registered in memory."""
+        _ = if_not_exists  # SQL DDL always uses IF NOT EXISTS; mapping is idempotent.
         text = (
             ddl_source.read_text(encoding="utf-8", errors="replace")
             if isinstance(ddl_source, Path)
@@ -3802,11 +4054,7 @@ class Db2SqliteEngine:
         existing = set(self.schema_map.values())
         created: list[str] = []
         for table in parsed.tables:
-            sqlite_name = _table_sqlite_name(table.name, existing)
-            existing.add(sqlite_name)
-            self.schema_map[table.name.upper()] = sqlite_name
-            short = table.name.upper().rpartition(".")[2]
-            self.schema_map.setdefault(short, sqlite_name)
+            self._register_ddl_table_name(table, existing)
         for table in parsed.tables:
             sqlite_name = self.schema_map[table.name.upper()]
             # Built first: a table the triggers refuse is not created.
@@ -3878,7 +4126,7 @@ class Db2SqliteEngine:
         if not rows:
             return 0
         target = self._resolve_table(table)
-        if self._in_txn:
+        if self._conn.in_transaction:
             self._exec("SAVEPOINT __lu_seed")
             released = False
             try:
@@ -3924,12 +4172,71 @@ class Db2SqliteEngine:
             counts[str(table).upper()] = self.seed_rows(str(table), rows)
         return counts
 
+    def table_names(self) -> list[str]:
+        """Return sorted user table names (excluding SQLite internals and
+        synthesized ``SYSIBM.SYSDUMMY1``)."""
+        names = set(self._tables.keys())
+        rows = self._exec(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+        user_has_dummy = (
+            "SYSIBM.SYSDUMMY1" in self._tables or "SYSDUMMY1" in self._tables
+        )
+        for (raw_name,) in rows:
+            key = str(raw_name).upper()
+            if key in self._system_tables or (
+                key == "SYSDUMMY1" and not user_has_dummy
+            ):
+                continue
+            names.add(self._sqlite_to_table.get(key, key))
+        return sorted(names)
+
+    def _table_pk_columns(self, sqlite_name: str) -> tuple[str, ...]:
+        key = sqlite_name.upper()
+        cached = self._primary_keys.get(key)
+        if cached is not None:
+            return cached
+        info = self._exec(f'PRAGMA table_info("{sqlite_name}")').fetchall()
+        pk_cols = sorted(
+            ((int(row[5]), str(row[1]).upper()) for row in info if int(row[5]) > 0),
+            key=lambda item: item[0],
+        )
+        result = tuple(col for _, col in pk_cols)
+        self._primary_keys[key] = result
+        return result
+
     def dump_table(self, table: str) -> list[dict[str, Any]]:
         """Return all current rows of *table* as dicts keyed by uppercase column."""
         target = self._resolve_table(table)
         cur = self._exec(f'SELECT * FROM "{target}"')
         cols = [desc[0].upper() for desc in (cur.description or ())]
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+
+    def snapshot_tables(
+        self, tables: Sequence[str] | None = None
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Export deterministic, JSON-safe row snapshots for *tables* (or all
+        user tables when ``None``), sorted by primary key then all columns."""
+        targets = (
+            self.table_names()
+            if tables is None
+            else [str(name).upper() for name in tables]
+        )
+        snapshot: dict[str, list[dict[str, Any]]] = {}
+        for name in targets:
+            sqlite_name = self._resolve_table(name)
+            pk_cols = self._table_pk_columns(sqlite_name)
+            rows = _normalize_snapshot_rows(self.dump_table(name))
+            rows.sort(key=lambda row: _row_sort_key(row, pk_cols))
+            snapshot[name] = rows
+        return snapshot
+
+    def dump_tables(
+        self, tables: Sequence[str] | None = None
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Alias for :meth:`snapshot_tables`."""
+        return self.snapshot_tables(tables)
 
     def _int32_columns(self) -> frozenset[str]:
         """The column names that are SMALLINT or INTEGER in every table."""
@@ -4014,7 +4321,11 @@ class Db2SqliteEngine:
         post = self._postprocess_sql(translated.sql, translated.kind)
         if post != translated.sql:
             translated = dataclasses.replace(translated, sql=post)
-        return self._dispatch(translated, vars_map, raw_sql=cleaned)
+        self._tracking_active = True
+        try:
+            return self._dispatch(translated, vars_map, raw_sql=cleaned)
+        finally:
+            self._tracking_active = False
 
     def _dispatch(
         self,
@@ -4069,18 +4380,18 @@ class Db2SqliteEngine:
         return self._postprocess_sql(retranslated.sql, retranslated.kind)
 
     def _do_commit(self) -> SqlExecResult:
-        if self._in_txn:
+        if self._conn.in_transaction:
             self._exec("COMMIT")
-            self._in_txn = False
+        self._in_txn = False
         self._open_cursors = {
             name: cur for name, cur in self._open_cursors.items() if cur.with_hold
         }
         return SqlExecResult(sqlcode=SQLCODE_OK)
 
     def _do_rollback(self) -> SqlExecResult:
-        if self._in_txn:
+        if self._conn.in_transaction:
             self._exec("ROLLBACK")
-            self._in_txn = False
+        self._in_txn = False
         self._open_cursors.clear()
         return SqlExecResult(sqlcode=SQLCODE_OK)
 

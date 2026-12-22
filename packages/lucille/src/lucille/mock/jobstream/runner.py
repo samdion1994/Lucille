@@ -52,6 +52,14 @@ from lucille.mock.engine.generate_suite import GenerateSuiteRequest
 from lucille.mock.engine.run_suite import RunSuiteRequest, RunSuiteResult
 from lucille.mock.engine.suite_engine import SuiteEngine
 from lucille.mock.jobstream.conditions import ConditionError, step_runs
+from lucille.mock.jobstream.db_state import (
+    CARRY_DB2_FILE,
+    JobDbState,
+    StepDbContext,
+    ims_step_info,
+    is_ims_mock_header,
+    is_sql_mock_header,
+)
 from lucille.mock.jobstream.gdg import GdgGenerations, Generation, split_generation
 from lucille.mock.jobstream.idcams import (
     IDCAMS_PROGRAMS,
@@ -209,6 +217,16 @@ class JobOptions:
     #: through on unsupported SORT/IEBGENER control cards while downgrading
     #: `trust_verdict` to `"degraded"` and naming every degraded step.
     allow_degraded: bool = False
+    #: DB2 DDL files or folders (`.sql`/`.ddl`) for real SQLite-backed DB2.
+    ddl: list[Path] = field(default_factory=list)
+    #: DB2 initial seed files or folders (`.json`/`.csv`).
+    db_seed: list[Path] = field(default_factory=list)
+    #: IMS DBD files or folders (`.dbd`) for real DL/I batch execution.
+    dbd: list[Path] = field(default_factory=list)
+    #: IMS PSB files or folders (`.psb`) for real DL/I batch execution.
+    psb: list[Path] = field(default_factory=list)
+    #: IMS initial database segment files or folders (`.seg`).
+    ims_data: list[Path] = field(default_factory=list)
 
 
 _GDG_RE = re.compile(r"^(?P<base>[^(]+)\((?P<generation>[+-]?\d+)\)$")
@@ -329,6 +347,8 @@ class JobRun:
             else self._index_sources()
         )
         self.job_name = ""
+        #: Shared persistent DB2 SQLite + IMS DL/I state across the job's steps.
+        self.db_state: JobDbState | None = None
 
     # -- sources ---------------------------------------------------------
 
@@ -347,11 +367,32 @@ class JobRun:
             if path.name == CARRY_LAYOUTS:
                 self._load_layouts(path)
                 continue
+            if path.name == CARRY_DB2_FILE:
+                continue
             if path.is_file():
                 target = self.datasets_dir / _safe(path.name)
                 shutil.copyfile(path, target)
                 self.datasets[path.name.upper()] = target
                 self._note_given_generation(path.name, target)
+
+    def _open_db_state(self) -> bool:
+        """Open shared DB2/IMS state when configured; True if init gapped."""
+        opts = self.options
+        if not (opts.ddl or opts.db_seed or opts.dbd or opts.psb or opts.ims_data):
+            return False
+        self.db_state = JobDbState.open(
+            self.work,
+            opts.data,
+            ddl_paths=opts.ddl,
+            db_seed_paths=opts.db_seed,
+            dbd_paths=opts.dbd,
+            psb_paths=opts.psb,
+            ims_data_paths=opts.ims_data,
+        )
+        if self.db_state.gaps:
+            self.gaps.extend(self.db_state.gaps)
+            return True
+        return False
 
     def _note_given_generation(self, name: str, target: Path) -> None:
         """A data-folder file named `BASE(0)` is the GDG's current
@@ -418,6 +459,8 @@ class JobRun:
         try:
             return self._run()
         finally:
+            if self.db_state is not None:
+                self.db_state.close()
             if not self.options.keep:
                 shutil.rmtree(self.work, ignore_errors=True)
 
@@ -477,7 +520,7 @@ class JobRun:
                 )
         self._load_inputs()
         steps: list[StepResult] = []
-        stopped = False
+        stopped = self._open_db_state()
         for index, step in enumerate(job.steps):
             if step.program is None:
                 if not _expanded_after(job.steps, index):
@@ -1605,6 +1648,8 @@ class JobRun:
     def _parm(self, source: Path, step: Any) -> list[str] | None:
         """The MOVEs passing the step's `PARM=` to `source`, when it takes
         the one record z/OS passes a main program (`parm_moves`)."""
+        if ims_step_info(step) is not None:
+            return None
         from lucille.mock.dsl.entry_parameters import entry_parameter_fields
 
         fields = entry_parameter_fields(
@@ -1614,6 +1659,41 @@ class JobRun:
             return None
         parm = getattr(step, "parm", None)
         return parm_moves(fields, None if parm is None else str(parm))
+
+    def _plan_step_db(self, name: str, step: Any, raw_cut: str) -> StepDbContext:
+        if self.db_state is None:
+            return StepDbContext()
+        return self.db_state.plan_step(name, step, raw_cut)
+
+    def _apply_step_overrides(
+        self,
+        name: str,
+        program: str,
+        text: str,
+        db_ctx: StepDbContext,
+    ) -> str:
+        """Apply explicit `app.toml` mocks, injecting SQL/IMS overrides into real steps."""
+        overrides = self.options.mocks.get(program.upper())
+        if not overrides:
+            return text
+        injected: list[tuple[str, list[str]]] = []
+        remaining: dict[str, list[str]] = {}
+        for header, body in overrides.items():
+            if (db_ctx.use_db2 and is_sql_mock_header(header)) or (
+                db_ctx.use_ims and is_ims_mock_header(header)
+            ):
+                injected.append((header, body))
+            else:
+                remaining[header] = body
+        if injected:
+            text = _inject_case_mocks(text, injected)
+        if remaining:
+            text, unused = apply_mocks(text, remaining)
+            self.notes.extend(
+                f"step {name}: mock {header} is not in {program}'s generated suite; not used"
+                for header in unused
+            )
+        return text
 
     def _run_cobol(
         self,
@@ -1657,26 +1737,29 @@ class JobRun:
             return StepResult(
                 name, program, "cobol", "gap", detail=problem, log=log.getvalue()
             )
+        raw_cut = cut.read_text(encoding="utf-8")
+        db_ctx = self._plan_step_db(name, step, raw_cut)
+        if db_ctx.gap is not None:
+            return StepResult(
+                name, program, "cobol", "gap", detail=db_ctx.gap, log=log.getvalue()
+            )
         staged_files = _stage_step_inputs(step_dir, files)
         text = step_suite(
-            cut.read_text(encoding="utf-8"),
+            raw_cut,
             staged_files,
             name,
             self._parm(source, step),
+            real_sql=db_ctx.use_db2,
+            real_ims=db_ctx.use_ims,
         )
-        overrides = self.options.mocks.get(program.upper())
-        if overrides:
-            text, unused = apply_mocks(text, overrides)
-            self.notes.extend(
-                f"step {name}: mock {header} is not in {program}'s generated suite; not used"
-                for header in unused
-            )
+        text = self._apply_step_overrides(name, program, text, db_ctx)
         atomic_write.write_text(cut, text, newline="\n")
         trace, coverage = self._trace_files(name, program)
-        ran = engine.run(
-            _step_run_request(source, cut, self.options, name, (trace, coverage)),
-            out=log,
-        )
+        request = _step_run_request(source, cut, self.options, name, (trace, coverage))
+        if (db_ctx.use_db2 or db_ctx.use_ims) and self.db_state is not None:
+            request.real_ims = db_ctx.use_ims
+            request.prepare_broker = self.db_state.make_prepare_broker(program, db_ctx)
+        ran = engine.run(request, out=log)
         result = StepResult(
             name, program, "cobol", "ran", log=_without_trace(log.getvalue())
         )
@@ -1684,7 +1767,9 @@ class JobRun:
         result.reads = sorted(
             {dd.dataset for f in files if f.reads for dd in f.cards if dd.dataset}
         )
-        return self._step_outcome(name, step, step_dir, files, source, result, ran)
+        return self._step_outcome(
+            name, step, step_dir, files, source, result, ran, db_ctx
+        )
 
     def _step_outcome(
         self,
@@ -1695,14 +1780,41 @@ class JobRun:
         source: Path,
         result: StepResult,
         ran: RunSuiteResult,
+        db_ctx: StepDbContext | None = None,
     ) -> StepResult:
         """The step's status from its suite's one case: abended, failed
         (a check of the program's own failed), or ran with its return
         code, its outputs saved."""
+        outcome = self._classify_step_outcome(name, result, ran, db_ctx)
+        if (
+            self.db_state is not None
+            and db_ctx is not None
+            and (db_ctx.use_db2 or db_ctx.use_ims)
+        ):
+            self.db_state.finalize_step(db_ctx, outcome)
+        if outcome.status == "ran":
+            self._save_cobol_outputs(name, step, step_dir, files, source, outcome)
+        return outcome
+
+    def _classify_step_outcome(
+        self,
+        name: str,
+        result: StepResult,
+        ran: RunSuiteResult,
+        db_ctx: StepDbContext | None,
+    ) -> StepResult:
+        ims_task = db_ctx.ims_task if db_ctx is not None else None
+        if ims_task is not None and ims_task.abend_code:
+            result.status = "abended"
+            detail = f"IMS abend {ims_task.abend_code}"
+            if ims_task.abend_detail:
+                detail += f" ({ims_task.abend_detail})"
+            result.detail = detail
+            return result
         cases = (ran.report or {}).get("cases") or []
         if ran.report is None:
             result.status = "gap"
-            result.detail = (
+            result.detail = _refusal_detail(result.log) or (
                 "the step's suite did not run (refused or did not compile; see its log)"
             )
             return result
@@ -1724,7 +1836,6 @@ class JobRun:
             result.detail = "; ".join(str(m) for m in failures)[:500]
             return result
         result.log = _log_with_return_code(result.log, name, result.rc)
-        self._save_cobol_outputs(name, step, step_dir, files, source, result)
         return result
 
     def _save_cobol_outputs(
@@ -2016,8 +2127,14 @@ class JobRun:
                     key, "same" if difference is None else "differs", detail=difference
                 )
             )
+        if self.db_state is not None:
+            results.extend(
+                self.db_state.finish_snapshots(
+                    expected, self.options.record, DatasetResult
+                )
+            )
         if expected is not None and expected.is_dir() and not self.options.record:
-            produced = {r.name for r in results}
+            produced = {r.name.upper() for r in results}
             for golden in sorted(expected.iterdir()):
                 if golden.is_file() and golden.name.upper() not in produced:
                     results.append(
@@ -2060,6 +2177,8 @@ class JobRun:
             self._update_carried_layout(layouts, key)
         _carry_paths(layouts, self.paths)
         meta.write_text(json.dumps(layouts, indent=1, sort_keys=True), encoding="utf-8")
+        if self.db_state is not None:
+            self.db_state.carry(folder)
 
     def _carry_generations(self, folder: Path, existing: dict[str, Path]) -> set[str]:
         """For every GDG this job wrote a generation of, write its
@@ -2550,13 +2669,82 @@ def _stage_step_inputs(step_dir: Path, files: list[StepFile]) -> list[StepFile]:
     return staged
 
 
+def _drop_generated_mock(stripped: str, real_sql: bool, real_ims: bool) -> bool:
+    """Whether a generated non-file MOCK block is replaced by real DB2 or IMS."""
+    header = stripped[len("MOCK ") :].strip()
+    return (real_sql and is_sql_mock_header(header)) or (
+        real_ims and is_ims_mock_header(header)
+    )
+
+
+def _perform_directives(
+    files: list[StepFile],
+    parm: list[str] | None,
+    perform_line: str,
+    real_sql: bool,
+) -> list[str]:
+    """Emit PARM moves, USE REAL SQL/FILE, PERFORM, and SAVE FILE lines."""
+    block: list[str] = list(parm or [])
+    if real_sql:
+        block.append("    USE REAL SQL")
+    for spec in files:
+        if spec.source is not None:
+            block.append(
+                f'    USE REAL FILE {spec.file} FROM "{spec.source.as_posix()}"'
+            )
+        else:
+            block.append(f"    USE REAL FILE {spec.file}")
+    block.append(perform_line)
+    for spec in files:
+        if spec.writes:
+            block.append(f'    SAVE FILE {spec.file} TO "out/{spec.file}"')
+    return block
+
+
+def _inject_case_mocks(cut_text: str, mocks: list[tuple[str, list[str]]]) -> str:
+    """Insert explicit `MOCK <header> ... END-MOCK` blocks into the step's case
+    right before its first `PERFORM` (so hybrid SQL/IMS overrides win)."""
+    block: list[str] = []
+    for header, body in mocks:
+        block.append(f"    MOCK {mock_header(header)}")
+        block.extend(f"        {line}" for line in body)
+        block.append("    END-MOCK")
+    out: list[str] = []
+    inserted = False
+    for line in cut_text.split("\n"):
+        if not inserted and line.strip().upper().startswith("PERFORM "):
+            out.extend(block)
+            inserted = True
+        out.append(line)
+    if not inserted:
+        out.extend(block)
+    return "\n".join(out)
+
+
+def _refusal_detail(log: str) -> str | None:
+    """First `refused (...)` diagnostic in a step suite log, if any."""
+    for line in log.split("\n"):
+        stripped = line.strip()
+        if "refused (" in stripped:
+            return stripped[:500]
+    return None
+
+
 def step_suite(
-    cut_text: str, files: list[StepFile], step: str, parm: list[str] | None = None
+    cut_text: str,
+    files: list[StepFile],
+    step: str,
+    parm: list[str] | None = None,
+    *,
+    real_sql: bool = False,
+    real_ims: bool = False,
 ) -> str:
     """The generated suite reduced to the step's run: its first case, the
     mocks of its non-file boundaries kept, every real file declared, the
     outputs saved, and the RETURN-CODE read back through an EXPECT. `parm`
-    (`parm_moves`) replaces the generated values of the USING record."""
+    (`parm_moves`) replaces the generated values of the USING record.
+    When *real_sql* or *real_ims* is True, generated placeholder SQL or
+    IMS CALL mocks are dropped and `USE REAL SQL` is emitted when needed."""
     from lucille.mock.dsl.real_file_suite import _END_MOCK_RE, _MOCK_RE, _TESTCASE_RE
 
     names = {name for f in files for name in (f.names or {f.file})}
@@ -2579,24 +2767,23 @@ def step_suite(
             continue
         if _TESTCASE_RE.match(stripped):
             in_case += 1
-            if in_case > 1:
-                continue
-            out.append(f'TESTCASE "step {step}"')
+            if in_case == 1:
+                out.append(f'TESTCASE "step {step}"')
             continue
         if in_case > 1:
             continue
         match = _MOCK_RE.match(stripped)
         if match is not None:
             in_mock = True
-            key = match.group("key").upper()
-            skipping = key in names
-            if skipping:
-                continue
-            out.append(line)
+            skipping = match.group("key").upper() in names
+            if not skipping:
+                out.append(line)
             continue
-        if stripped.startswith("MOCK "):
+        if stripped.upper().startswith("MOCK "):
             in_mock = True
-            out.append(line)
+            skipping = _drop_generated_mock(stripped, real_sql, real_ims)
+            if not skipping:
+                out.append(line)
             continue
         if _left_out(line, None if perform_seen or in_case != 1 else parm):
             continue
@@ -2606,18 +2793,7 @@ def step_suite(
             and not perform_seen
         ):
             perform_seen = True
-            out.extend(parm or [])
-            for spec in files:
-                if spec.source is not None:
-                    out.append(
-                        f'    USE REAL FILE {spec.file} FROM "{spec.source.as_posix()}"'
-                    )
-                else:
-                    out.append(f"    USE REAL FILE {spec.file}")
-            out.append(line)
-            for spec in files:
-                if spec.writes:
-                    out.append(f'    SAVE FILE {spec.file} TO "out/{spec.file}"')
+            out.extend(_perform_directives(files, parm, line, real_sql))
             continue
         out.append(line)
     return "\n".join(out).rstrip("\n") + "\n"

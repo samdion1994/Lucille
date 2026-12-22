@@ -74,6 +74,11 @@ def _cmd_job(args: argparse.Namespace) -> int:
         trace_dir=Path(args.trace) if args.trace else None,
         signs=args.signs,
         allow_degraded=args.allow_degraded,
+        ddl=[Path(p) for p in args.ddl],
+        db_seed=[Path(p) for p in args.db_seed],
+        dbd=[Path(p) for p in args.dbd],
+        psb=[Path(p) for p in args.psb],
+        ims_data=[Path(p) for p in args.ims_data],
     )
     report = run_job_stream(options)
     if options.trace_dir is not None:
@@ -146,6 +151,56 @@ def register_job(
         action="append",
         default=[],
         help="PROC library folder (repeatable)",
+    )
+    job_parser.add_argument(
+        "--ddl",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "DB2 DDL file or folder (.sql/.ddl) for real SQLite-backed DB2 "
+            "execution shared across steps (repeatable)"
+        ),
+    )
+    job_parser.add_argument(
+        "--db-seed",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "Initial DB2 seed file or folder (.json/.csv) loaded into the "
+            "shared SQLite DB2 database before step 1 (repeatable)"
+        ),
+    )
+    job_parser.add_argument(
+        "--dbd",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "IMS DBD file or folder (.dbd) for real DL/I execution in "
+            "DFSRRC00 batch steps (repeatable)"
+        ),
+    )
+    job_parser.add_argument(
+        "--psb",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "IMS PSB file or folder (.psb) for real DL/I execution in "
+            "DFSRRC00 batch steps (repeatable)"
+        ),
+    )
+    job_parser.add_argument(
+        "--ims-data",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "Initial IMS database segment file or folder (<DBD>.seg) loaded "
+            "before step 1 (repeatable)"
+        ),
     )
     job_parser.add_argument(
         "--seed",

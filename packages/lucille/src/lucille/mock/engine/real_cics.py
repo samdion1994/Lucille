@@ -25,53 +25,74 @@ from lucille.mock.model import MockCategory, MockDirective, MockTestSuite
 SESSION_CALLS = frozenset({"CBLTDLI", "CEETDLI", "CEE3ABD", "ILBOABN0"})
 
 
-def expand_real_cics(suite: MockTestSuite, ast: Any, surface: Any, out: Any) -> None:
-    """Add the session's directives to every `real_cics` case of *suite*,
-    and set ``out.uses_broker`` / ``out.uses_cics_session``. An explicit
-    `MOCK CICS` keeps its statement: the case answers that one itself."""
-    hooks = [*suite.before_each_steps, *suite.after_each_steps]
-    for case in suite.test_cases:
-        if not case.real_cics:
-            continue
-        own: list[MockDirective] = []
-        seen: set[str] = set()
+def _expand_cics_sites(
+    ast: Any,
+    surface: Any,
+    case: Any,
+    hooks: list[Any],
+    effective_mocks: list[MockDirective],
+) -> list[MockDirective]:
+    if case.real_ims:
         # An IMS task's session answers no EXEC CICS: left unanswered, the
         # statement is refused before the program runs.
-        cics_sites = (
-            []
-            if case.real_ims
-            else reachable_sites(ast, surface, case, hooks, MockCategory.CICS)
-        )
-        for site in cics_sites:
-            if matching_directives(case.mocks, site):
-                continue
-            text = (site.match_text or "").strip()
-            form = _exec_match_form(text)
-            if form in seen:
-                continue
-            seen.add(form)
-            own.append(
-                MockDirective(category=MockCategory.CICS, key=text, real_cics=True)
-            )
+        return []
+    own: list[MockDirective] = []
+    seen: set[str] = set()
+    for site in reachable_sites(ast, surface, case, hooks, MockCategory.CICS):
+        if matching_directives(effective_mocks, site):
+            continue
+        text = (site.match_text or "").strip()
+        form = _exec_match_form(text)
+        if form in seen:
+            continue
+        seen.add(form)
+        own.append(MockDirective(category=MockCategory.CICS, key=text, real_cics=True))
+    return own
+
+
+def _expand_ims_call_sites(
+    ast: Any,
+    surface: Any,
+    case: Any,
+    hooks: list[Any],
+    effective_mocks: list[MockDirective],
+) -> list[MockDirective]:
+    if not case.real_ims:
         # Only an IMS task's session answers DL/I calls: in a CICS scenario
         # they stay unhandled CALLs, refused before the program runs.
-        call_sites = (
-            reachable_sites(ast, surface, case, hooks, MockCategory.CALL)
-            if case.real_ims
-            else []
+        return []
+    own: list[MockDirective] = []
+    seen: set[str] = set()
+    for site in reachable_sites(ast, surface, case, hooks, MockCategory.CALL):
+        name = site.keys[0].upper() if site.keys else ""
+        if name not in SESSION_CALLS or name in seen:
+            continue
+        if matching_directives(effective_mocks, site):
+            continue
+        seen.add(name)
+        own.append(
+            MockDirective(category=MockCategory.CALL, key=site.keys[0], real_cics=True)
         )
-        for site in call_sites:
-            name = site.keys[0].upper() if site.keys else ""
-            if name not in SESSION_CALLS or name in seen:
-                continue
-            if matching_directives(case.mocks, site):
-                continue
-            seen.add(name)
-            own.append(
-                MockDirective(
-                    category=MockCategory.CALL, key=site.keys[0], real_cics=True
-                )
-            )
+    return own
+
+
+def expand_real_cics(suite: MockTestSuite, ast: Any, surface: Any, out: Any) -> None:
+    """Add the session's directives to every `real_cics` / `real_ims` case of
+    *suite*, and set ``out.uses_broker`` / ``out.uses_cics_session``. Explicit
+    ``MOCK CICS``, ``MOCK CALL`` (e.g. ``CBLTDLI``/``CEETDLI``), and ``MOCK DLI``
+    directives keep their statements; works alongside `expand_real_sql`."""
+    hooks = [*suite.before_each_steps, *suite.after_each_steps]
+    suite_mocks = [*suite.before_each_mocks, *suite.before_all_mocks]
+    for case in suite.test_cases:
+        if not (case.real_cics or case.real_ims):
+            continue
+        if case.real_ims:
+            case.real_cics = True
+        effective_mocks = [*case.mocks, *suite_mocks]
+        own = [
+            *_expand_cics_sites(ast, surface, case, hooks, effective_mocks),
+            *_expand_ims_call_sites(ast, surface, case, hooks, effective_mocks),
+        ]
         case.mocks = [*case.mocks, *own]
         out.uses_broker = True
         out.uses_cics_session = True
