@@ -33,7 +33,7 @@ mcp = ["mcp>=1.10,<2"]
 # Timing and memory metrics for `--profile`.
 profiling = ["psutil>=5.9"]
 # PostgreSQL scan database backend.
-postgres = ["psycopg[binary]>=3.1"]
+postgres = ["psycopg[binary]>=3.3.10"]
 
 [project.scripts]
 lu = "lucille.cli:run"
@@ -51,7 +51,7 @@ dev = [
     "psutil>=5.9",
     "pytest>=8.0",
     "pytest-cov>=5.0",
-    "pytest-xdist>=3.0",
+    "pytest-xdist>=3.9.0",
     "pytest-benchmark>=4.0",
     "coverage[toml]>=7.18.0",
     "jsonschema>=4.18",
