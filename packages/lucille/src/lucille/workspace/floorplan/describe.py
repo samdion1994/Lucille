@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core.paths import is_within_directory
 from lucille.workspace.floorplan.architecture import Descriptions
 from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
 
@@ -139,7 +140,26 @@ def _key(node_id: str) -> str:
     return node_id.replace("/", "_")
 
 
-def _skeleton(path: Path, files: list[str], routes: list[str]) -> None:
+def check_safe_path(path: Path, out: Path) -> None:
+    """Refuse symlinks or escapes anywhere below *out*."""
+    try:
+        rel = path.relative_to(out)
+    except ValueError as exc:
+        raise OSError(f"path escapes {out}: {path}") from exc
+    cur = out
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise OSError(f"refusing to follow symlink under {out}: {rel}")
+    if not is_within_directory(path, out):
+        raise OSError(f"path escapes {out}: {rel}")
+
+
+def _skeleton(
+    path: Path, files: list[str], routes: list[str], *, out: Path | None = None
+) -> None:
+    if out is not None:
+        check_safe_path(path, out)
     try:
         current = json.loads(path.read_text("utf-8-sig")) if path.is_file() else {}
     except ValueError:
@@ -153,6 +173,33 @@ def _skeleton(path: Path, files: list[str], routes: list[str]) -> None:
         for key in keys:
             entries.setdefault(key, {"name": "", "d": ""})
     path.write_text(json.dumps(current, indent=2, ensure_ascii=False) + "\n", "utf-8")
+
+
+def _write_sheet_files(
+    out: Path,
+    labels: dict[str, str],
+    sheets: dict[str, Worksheet],
+    bodies: dict[str, list[str]],
+) -> None:
+    folder = out / ".cache" / "worksheets"
+    desc_dir = out / "descriptions"
+    check_safe_path(folder, out)
+    check_safe_path(desc_dir, out)
+    for sheet in sheets.values():
+        check_safe_path(folder / f"{sheet.key}.md", out)
+        check_safe_path(desc_dir / f"{sheet.key}.json", out)
+    folder.mkdir(parents=True, exist_ok=True)
+    desc_dir.mkdir(parents=True, exist_ok=True)
+    for node, sheet in sheets.items():
+        head = [
+            f"# Worksheet: {labels.get(node, node)} ({node})",
+            "",
+            f"Fill in descriptions/{sheet.key}.json: for each entry a short "
+            '"name" and a one-sentence "d" saying what it does today.',
+            "",
+        ]
+        (folder / f"{sheet.key}.md").write_text("\n".join(head + bodies[node]), "utf-8")
+        _skeleton(desc_dir / f"{sheet.key}.json", sheet.files, sheet.routes, out=out)
 
 
 def write_worksheets(
@@ -202,18 +249,6 @@ def write_worksheets(
         node = owner[route["f"]]
         sheets.setdefault(node, Worksheet(_key(node), node)).routes.append(key)
         bodies[node] += _route_digest(route)
-    folder = out / ".cache" / "worksheets"
-    folder.mkdir(parents=True, exist_ok=True)
-    (out / "descriptions").mkdir(parents=True, exist_ok=True)
     labels = {n["id"]: n["label"] for n in graph["nodes"]}
-    for node, sheet in sheets.items():
-        head = [
-            f"# Worksheet: {labels.get(node, node)} ({node})",
-            "",
-            f"Fill in descriptions/{sheet.key}.json: for each entry a short "
-            '"name" and a one-sentence "d" saying what it does today.',
-            "",
-        ]
-        (folder / f"{sheet.key}.md").write_text("\n".join(head + bodies[node]), "utf-8")
-        _skeleton(out / "descriptions" / f"{sheet.key}.json", sheet.files, sheet.routes)
+    _write_sheet_files(out, labels, sheets, bodies)
     return list(sheets.values())

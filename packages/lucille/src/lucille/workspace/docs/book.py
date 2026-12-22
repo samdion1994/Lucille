@@ -18,10 +18,13 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lucille.jcl import api as jcl_api
 from lucille.scan import api as scan_api
+
+if TYPE_CHECKING:
+    from lucille.workspace.docs.enrich import MemberEnrichment
 
 PROGRAM_KINDS = ("program", "exec")
 JOB_KIND = "job"
@@ -121,6 +124,8 @@ class Book:
     #: The cross-reference pages being written (``data.md``, ``copybooks.md``),
     #: so other pages link only to the ones that exist.
     extra_pages: set[str] = field(default_factory=set)
+    #: Optional AI-generated plain-language enrichments (``lu docs --enrich``).
+    enrichments: dict[int, MemberEnrichment] = field(default_factory=dict)
 
     def steps(self, file_id: int) -> list[Link]:
         """The program each step of a job runs, in the order the job runs

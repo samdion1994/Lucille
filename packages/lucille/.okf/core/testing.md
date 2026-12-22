@@ -69,3 +69,5 @@ silent one beyond `silent-except-baseline.txt` (tests in
 2026-12-14: `tests/core/test_db.py` expects `[scan] db` relative to lucille.toml's folder and INTEGER translated to BIGINT for PostgreSQL.
 
 2026-12-19: `tests/core/test_failure_modes.py` covers failure-mode and fault-injection tests for `lucille.core` (`config`, `discovery`, `source_io`, `output`, `atomic_write`, `preprocessors`) and public parser entry points (`cobol`, `jcl`, `pl1`, `asm`, `defs`), including symlink-loop guards in `config._walk`.
+
+2026-12-22: `tests/core/test_ai.py` covers `lucille.core.ai` (`[ai]` / `[tool.lucille.ai]` config loading/validation, rejection of executable paths in repo TOML, safe `model` validation, CLI > env > config precedence, `find_cli` / `pick_engine` / `resolve_cli` / `prompt_budget`, case-insensitive `cli_env` scrubbing, `secret_paths`, JSON extraction, protocol-envelope guards, NUL-byte stripping, `OSError`/`ValueError` handling, error classification, and `run_structured` against stand-in Claude Code and GitHub Copilot CLIs).
