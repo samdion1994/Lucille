@@ -3,7 +3,7 @@ type: Module
 title: Real execution directives and .screens format
 description: USE REAL CALL, USE REAL FILE / EXPECT FILE / SAVE FILE, USE REAL SQL, real-suite generators (module_suite.py, real_branches.py, real_file_suite.py), and the .screens terminal session DSL (screen_script.py) for CICS and IMS.
 tags: [dsl, real-call, real-file, real-sql, screens, cics, ims]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Real execution directives and `.screens` format
@@ -40,16 +40,17 @@ USE REAL CALL "<PROGRAM>" FROM "<path relative to this .cut>"
 `link_real_programs(cut_text, links: list[RealLink], cut_path) -> tuple[str, list[str]]`
 rewrites a unit `.cut` scaffold into a load-module suite:
 
-1. Removes every `MOCK CALL "<X>"` / `MOCK MQ "<X>"` block for each linked `RealLink` and
-   removes lines referencing any `CAPTURE` targets declared inside those dropped blocks.
-   `VERIFY CALL "<X>"` lines remain (real calls are still counted).
-2. Inserts one `USE REAL CALL "<X>" FROM "<relpath>"` per linked subprogram into
-   `BEFORE-EACH`.
-3. Inserts placeholder `MOCK` blocks (from `dsl.generator.directive_snippet`, including MQ
-   `CompCode`/`Reason` = 0 and sequential `READ` EOF lines) for every boundary of every
-   linked subprogram into `BEFORE-EACH`, turning cross-calls between real subprograms into
-   `USE REAL CALL` as well. Individual cases can override any boundary with their own
-   `MOCK`.
+1. `_strip_real_call_mocks` removes every `MOCK CALL "<X>"` / `MOCK MQ "<X>"` block for
+   each linked `RealLink` and removes lines referencing any `CAPTURE` targets declared
+   inside those dropped blocks. `VERIFY CALL "<X>"` lines remain (real calls are still
+   counted).
+2. `_build_real_program_block` builds one `USE REAL CALL "<X>" FROM "<relpath>"` per linked
+   subprogram plus placeholder `MOCK` blocks (from `dsl.generator.directive_snippet`,
+   including MQ `CompCode`/`Reason` = 0 and sequential `READ` EOF lines) for every boundary
+   of every linked subprogram, turning cross-calls between real subprograms into
+   `USE REAL CALL` as well.
+3. `_insert_before_each_block` inserts that block into `BEFORE-EACH` (creating one after
+   `TESTSUITE` if absent). Individual cases can override any boundary with their own `MOCK`.
 4. Calls `dsl.real_branches.add_found_cases` to add lookup-hit cases.
 
 ### `dsl/real_branches.py`
@@ -113,12 +114,13 @@ SAVE FILE <file> TO "<path>"
 Rewrites generated suites to exercise real files and sibling subprograms:
 
 - `plan_real_files` selects eligible files (mapping record keys to files via
-  `analysis.dependencies.file_of_key`) and tracks `RealFilePlan.round_trip` and
-  `RealFilePlan.partners` (files co-occurring in one statement such as `OPEN OUTPUT A B`,
-  which must be real together or not at all).
-- `make_real_file_suite` powers `generate --real-files` (all eligible files) and
-  `generate --real-file <F>` (named files only), extracting `read_rows` and writing
-  `encode_rows` seed files.
+  `analysis.dependencies.file_of_key`, creating plans with `_create_real_file_plan` and
+  recording sites via `_record_site_on_plan` / `_record_open_on_plan`) and tracks
+  `RealFilePlan.round_trip` and `RealFilePlan.partners` (files co-occurring in one
+  statement such as `OPEN OUTPUT A B`, which must be real together or not at all).
+- `make_real_file_suite` (backed by `_RealFileSuiteRewriter.process_line` and `flush_case`)
+  powers `generate --real-files` (all eligible files) and `generate --real-file <F>` (named
+  files only), extracting `read_rows` and writing `encode_rows` seed files.
 - `round_trip_case` (appended under `generate --scenarios all` without `--real-files`):
   copies the first case, closes `partners` transitively (`_round_trip_files`) so a group
   becomes real only when every member is round-trip (`OPEN OUTPUT`/`EXTEND` before

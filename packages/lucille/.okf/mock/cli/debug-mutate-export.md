@@ -30,8 +30,8 @@ server for a single test case. Both `--dap-stdio` (no interactive terminal mode;
 points at the VS Code extension) and exactly one `--case` (one binary, one execution stream)
 are required.
 
-Runs static checks + `build_instrumented` (`trace=False`), compiles with
-`compile_source(debug=True)` (`-g`) inside a `launch_session` closure, and hands it to
+Runs static checks (`_print_debug_checks`) + `build_instrumented` (`trace=False`), compiles
+with `compile_source(debug=True)` (`-g`) inside `_launch_debug_session`, and hands it to
 `DapAdapter`. The sandbox lives for the full session and is torn down when `adapter.run()`
 returns. Tested against captured MI transcripts and live containers in
 `tests/mock/integration/test_debug.py`.
@@ -58,8 +58,9 @@ returns. Tested against captured MI transcripts and live containers in
   - `COMP-3` (packed decimal): accounts for leading pad nibble on even-digit items (`S9(4)`).
   - Signed `DISPLAY`: decodes overpunched (`-123` = `12s`) and `SIGN ... SEPARATE`.
   - `COMP` vs `COMP-5`: distinguishes big-endian vs host little-endian via `COB_FLAG_BINARY_SWAP`.
-  - `COMP-1`/`COMP-2` (`0x13`/`0x14`, including `b_NN`-only via `BufferLayout`): host-order
-    IEEE 754 (shortest round-tripping precision for single float).
+  - `COMP-1`/`COMP-2` (`0x13`/`0x14`, including `b_NN`-only via `BufferLayout` /
+    `_usage_buffer_layout` inside `_item_layout`): host-order IEEE 754 (shortest
+    round-tripping precision for single float).
   - Numeric-edited (`0x24`): storage text as-is.
   - Decimal scaling (`_place_point`): honors `P` scaling (negative scale multiplies, scale
     larger than digits left-pads).
@@ -96,15 +97,18 @@ lu mock mutate [program] [--cut PATH] [--copybook-path DIR ...] [--list]
   [--timeout S] [-j/--jobs N] [--no-coverage-gate] [--json-report PATH] [--fail-under PCT]
 ```
 
-`cli/commands/mutate.py` orchestrates `src/lucille/mock/mutation/`. `--list` prints generated
-mutants and exits (pure `mutation.operators`, no Docker).
+`cli/commands/mutate.py` orchestrates `src/lucille/mock/mutation/` (via `_cmd_mutate_list`,
+`_print_mutant_progress`, and `_mutation_exit_code`). `--list` prints generated mutants and
+exits (pure `mutation.operators`, no Docker).
 
 ### Operators and column discipline (`mutation/operators.py`)
 
 - All verb, scope, condition, deletable-verb, and arithmetic patterns (`_ADD_TO`,
   `_SUBTRACT_FROM`, `_MULTIPLY_BY`, `_DIVIDE_INTO`, `_MOVE_INT`) match on COBOL word
   boundaries via `_cobol_word()` (treating `-` as part of an identifier so `WS-READ-COUNT`
-  or `GRP-FOR-ADD-CORR-R` is never matched).
+  or `GRP-FOR-ADD-CORR-R` is never matched). `generate_mutants` delegates inline-comment
+  stripping, `EXEC` block tracking, and per-line site generation to
+  `_code_without_inline_comment`, `_advance_exec_block`, and `_mutants_for_line`.
 - Every rewrite runs through `_rewrite_code`, editing strictly inside columns 1-72 and
   re-pinning columns 73-80; growing swaps reclaim interior non-literal spaces (never indent,
   which controls Area A vs Area B) and drop mutants that cannot fit.
@@ -120,10 +124,12 @@ mutants and exits (pure `mutation.operators`, no Docker).
 
 ### Execution, classification, and fault isolation (`mutation/runner.py`, `mutation/report.py`)
 
-- **Baseline run:** refuses `REAL_CALL_UNSUPPORTED` directly (never wrapping it in "fix the
-  suite first"). Aborts (exit `1`) on an empty baseline, zero passing cases, any crashing
-  case, or a toolchain error. A baseline whose failing cases only failed `EXPECT`/`VERIFY`
-  scores mutants against its passing cases (`SuiteRun.failing_cases`, `_classify_without`,
+- **Baseline run:** `run_mutation` delegates baseline execution, validation, and pre-build
+  classification to `_run_baseline`, `_validate_baseline`, and `_preclassify_mutants`.
+  Refuses `REAL_CALL_UNSUPPORTED` directly (never wrapping it in "fix the suite first").
+  Aborts (exit `1`) on an empty baseline, zero passing cases, any crashing case, or a
+  toolchain error. A baseline whose failing cases only failed `EXPECT`/`VERIFY` scores
+  mutants against its passing cases (`SuiteRun.failing_cases`, `_classify_without`,
   `MutationOutcome.excluded_cases` / JSON `excludedCases`).
 - **Per-mutant statuses (`_classify_execution`):**
   - `killed` — a passing baseline case fails, crashes, produces duplicate starts / orphan
@@ -153,8 +159,10 @@ mutants and exits (pure `mutation.operators`, no Docker).
     without building them. Missing remap lines are always built; a baseline compile failure
     or timeout is re-run plain before trusting.
 - **Scoring & notes:** `--fail-under PCT` compares exact fractions (`MutationOutcome.score_below`).
-  All deduplicated `StaticCheckResult.notes` (e.g. waived paragraph-scoped warnings) print as
-  `lu mock mutate: <note>`.
+  `mutation/report.py::format_console` delegates console rendering to
+  `_format_survivors_section`, `_format_stillborn_section`, `_format_non_scored_sections`,
+  and `_format_summary_section`. All deduplicated `StaticCheckResult.notes` (e.g. waived
+  paragraph-scoped warnings) print as `lu mock mutate: <note>`.
 
 ### Equivalence and zero-baseline hints
 
@@ -173,11 +181,11 @@ mutants and exits (pure `mutation.operators`, no Docker).
 - **Zero-baseline hints (`mutation/zero_baseline.py::zero_baseline_hint`):** attaches
   `MutantResult.hint` to built `ADD..TO`/`SUBTRACT..FROM` survivors (skipping `GIVING`) where
   every receiver is an unsigned, non-edited, non-`OCCURS`, non-binary WS/LS item reset to
-  zero, never written by any test case, observed by an `EXPECT` or xref read (excluding its
-  own update and `DISPLAY`), and not executed in a loop (`analysis/loops.py`, mapped through
-  `source_location_map`). Console prints `!` hints plus a skeleton `equivalent.json` snippet
-  (`report._declaration_snippet`) with empty `reason`s; `lu mock report` classifies them as
-  `untestable-mutant`.
+  zero, never written by any test case (`_seeded_names` / `_mock_seeded_names`), observed by
+  an `EXPECT` or xref read (excluding its own update and `DISPLAY`), and not executed in a
+  loop (`analysis/loops.py`, mapped through `source_location_map`). Console prints `!` hints
+  plus a skeleton `equivalent.json` snippet (`report._declaration_snippet`) with empty
+  `reason`s; `lu mock report` classifies them as `untestable-mutant`.
 
 ## `export` (z/OS fixed-format build)
 
@@ -186,7 +194,8 @@ lu mock export [program] [--cut PATH] [-o/--output PATH] [--copybook-path DIR ..
   [--case NAME ...] [--tag TAG ...]
 ```
 
-`cli/commands/export.py` -> `src/lucille/mock/engine/mainframe_export.py` (Docker-free).
+`cli/commands/export.py` (printing check diagnostics via `_print_export_checks`) ->
+`src/lucille/mock/engine/mainframe_export.py` (Docker-free).
 Default output is `<program-stem>.mainframe.cbl` beside the input `.cbl`.
 
 - Runs `run_static_checks(..., model_rebinds=False)`: folded `LINKAGE` rebinds keep the
@@ -202,7 +211,8 @@ Default output is `<program-stem>.mainframe.cbl` beside the input `.cbl`.
 - **Column fitting (`fit_within_columns`):** measures widths in **UTF-8 bytes** (`_width()`,
   splitting only between characters) to enforce column 72. Full-line `*>` comments are exempt.
   Three passes in order (earlier pass declines are re-examined by later passes):
-  1. `wrap_long_display_lines` — splits generated `DISPLAY`s into `WITH NO ADVANCING` chunks.
+  1. `wrap_long_display_lines` (via `_wrap_single_display_line` / `_peel_display_tail`) —
+     splits generated `DISPLAY`s into `WITH NO ADVANCING` chunks.
   2. `wrap_long_literal_lines` — splits single-literal lines with column-7 `-` continuations
      re-opened at column 12, padding every continued line to **exact column 72** before the
      opening delimiter (trailing blanks to column 72 are part of an open literal under fixed

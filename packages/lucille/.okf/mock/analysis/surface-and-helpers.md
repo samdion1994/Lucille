@@ -3,7 +3,7 @@ type: Module
 title: Analysis -- Mock Surface & Helpers
 description: mock_surface boundary classification, fail-closed statement allowlist, nested body walking, clause bodies, I/O layout/host-variable shapes, dependencies, CICS/linkage/declaratives/ALTER/loops/exact-counts/source-map helpers.
 tags: [analysis, mock-surface, clause-bodies, io-copy, cics, linkage, declaratives]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Mock Surface & Supporting Analysis Modules
@@ -80,12 +80,14 @@ from one canonical walker. Code reading a specific clause uses `ClauseAttr`.
 
 ### `clause_bodies.py`
 `clause_bodies_liftable(statement)`, `lift_clause_bodies(statement, lines)`, and
-`clause_lift_problem` decide whether a mocked `READ`/`RETURN`/`WRITE`/`REWRITE`/
-`DELETE`/`START`/`CALL` can have its handler clauses (`HANDLER_CLAUSE_PHRASES`)
-lifted and re-run after the mock guarded by `UT-MOCK-STATUS`. Anything
-unliftable fails closed (`UNLIFTABLE_CLAUSE_BODY`). `scan_words` (shared with
-`dsl.generator`) tokenizes words and sentence periods outside quoted literals
-while skipping inline `*>` comments.
+`clause_lift_problem` (backed by `_lift`, split into `_locate_clause_offsets`,
+`_match_clause_headers`, `_find_last_clause_end`, and `_build_lifted_clause`)
+decide whether a mocked `READ`/`RETURN`/`WRITE`/`REWRITE`/`DELETE`/`START`/
+`CALL` can have its handler clauses (`HANDLER_CLAUSE_PHRASES`) lifted and re-run
+after the mock guarded by `UT-MOCK-STATUS`. Anything unliftable fails closed
+(`UNLIFTABLE_CLAUSE_BODY`). `scan_words` (shared with `dsl.generator`) tokenizes
+words and sentence periods outside quoted literals while skipping inline `*>`
+comments.
 
 ### `io_copy.py`
 Computes data layouts (`DataLayout`) for host variables, file records, and
@@ -164,9 +166,10 @@ from `unsupported`. Also exports `real_file_refusal`, `select_assigns`,
   `MockSurface.alter_resets` (`ALTER P TO PROCEED TO <own target>`).
 - `sql_whenever.py`: `parse_whenever` accepts `SQLERROR`/`SQLWARNING`/`NOT FOUND`
   with `CONTINUE` or `GO TO [:]<paragraph>`; unreadable forms refuse
-  `UNSUPPORTED_SQL_WHENEVER`.
+  `UNSUPPORTED_SQL_WHENEVER`. `whenever_can_fire` delegates per-directive checks
+  to `_rows_can_fire` and `_body_can_fire`.
 
-### `flow_targets.py`, `source_map.py`, `loops.py`, `exact_counts.py`
+### `flow_targets.py`, `source_map.py`, `loops.py`, `exact_counts.py`, `row_stops.py`
 - `flow_targets.py`: `normalize_flow_targets(ast)` uppercases targets, detaches
   contained `PROGRAM-ID` units (`detach_contained_programs`), expands `ALTER`s,
   and runs `qualify_shared_paragraphs` (renaming every paragraph name shared
@@ -185,6 +188,11 @@ from `unsupported`. Also exports `real_file_refusal`, `select_assigns`,
   exact-count decisions.
 - `exact_counts.py`: `exact_count_scope(..., thru=)` computes paragraphs with
   exact call counts (`_layout`, `_collect_edges`, `_tainted_paragraphs`,
-  `_exact_paragraphs`; returns empty when `USE` procedures exist; `_start_range`
-  tracks straight fall-through `PERFORM first THRU last` up to the first
-  terminating or `EXIT PARAGRAPH`/`EXIT SECTION` paragraph).
+  `_exact_paragraphs`, and `_before_first_conditional_stop` via
+  `_ConditionalStopWalker`; returns empty when `USE` procedures exist;
+  `_start_range` tracks straight fall-through `PERFORM first THRU last` up to
+  the first terminating or `EXIT PARAGRAPH`/`EXIT SECTION` paragraph).
+- `row_stops.py`: `RowStops` (`_Walk`, with `_walk_perform`, `_walk_go`, and
+  `_walk_clause_bodies`) tracks row-driven loop exits via `row_fields`
+  (`_build_field_hierarchy`, `_close_related_fields`) and `written_words`
+  (`_attr_written_words`, `_clause_written_words`).

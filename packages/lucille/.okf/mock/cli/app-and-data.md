@@ -33,10 +33,13 @@ lu mock app init [ROOT] [--jcl DIR] [--src DIR] [--copybook-path DIR ...]
   [--random-inputs] [--no-probes] [--no-mocks] [--seed N] [--force]
 ```
 
-`jobstream/app.py::map_application` -> `write_app_toml` / `load_app_toml`:
+`jobstream/app.py::map_application` (delegating job/step scanning to `_parse_app_jobs`,
+`_process_job_steps`, and `_collect_step_dd_uses`) -> `write_app_toml` (via
+`_format_programs_toml` and `_format_stubs_toml`) / `load_app_toml`:
 
-- **Discovery:** walks `ROOT` (explicit folder flags resolve against cwd first, then `ROOT`
-  via `commands/app._given`). JCL files with a `JOB` card become jobs; `JOB`-less JCL
+- **Discovery:** walks `ROOT` (`discover`, with `_scan_support_dirs` when JCL folders are
+  explicit; explicit folder flags resolve against cwd first, then `ROOT` via
+  `commands/app._given`). JCL files with a `JOB` card become jobs; `JOB`-less JCL
   members register their folder as a PROC library (listed once across all jobs via
   `JclParser(library=library_members(...))`); `.cbl`/`.cob` folders become sources;
   `.cpy`/`.copy`/`.cbk`/`.dcl` folders become copybooks; valid DB2 DDL files (`.sql`/`.ddl`
@@ -50,8 +53,9 @@ lu mock app init [ROOT] [--jcl DIR] [--src DIR] [--copybook-path DIR ...]
     dataset it reads, and a deleting job runs after every other user; ties keep file order,
     cycles break at the first job in file order with a note. DB2 table read/write lineage
     (`db_state.db2_table_access`) and IMS PSB `PROCOPT` read/write lineage
-    (`db_state.ims_psb_access`) feed `_order` (`_apply_db_edges`) and populate
-    `[[job]] db_reads` / `db_writes` (`DB2.<TABLE>`, `IMS.<DBD>`).
+    (`db_state.ims_psb_access`) feed `_order` (via `_collect_rw_maps`, `_add_dataset_edges`,
+    `_apply_db_edges`, and `_topo_order_jobs`) and populate `[[job]] db_reads` / `db_writes`
+    (`DB2.<TABLE>`, `IMS.<DBD>`).
   - DD roles (`app._role`) come from `effective_disposition`, except utility output DDs
     (`SYSUT2`, `SORTOUT`/`SORTOFnn`, `SYSLMOD`, `SYSLIN`/`SYSPUNCH`) and COBOL files opened
     strictly `OUTPUT`/`EXTEND` (`datasets.dd_open_modes`) which write in place; `SYSLIB` and
@@ -104,8 +108,9 @@ DB2/IMS paths (`ddl`, `db_seed`, `dbd`, `psb`, `ims_data` — carrying `.lucille
 and `.lucille-mock-ims/<DBD>.seg` across jobs and excluding internal carry artifacts from
 `new_datasets`), stubs, mocks, and probes:
 
-- `--record` (`generate_inputs=True`) generates missing `"lines"` inputs, clears each
-  `expected/<JOB>/`, and copies newly generated inputs back to the app's inputs folder via
+- `--record` (`generate_inputs=True`) generates missing `"lines"` inputs and stages inputs
+  into `catalog/` via `_stage_app_inputs`, clears each `expected/<JOB>/`, and copies newly
+  generated inputs back to the app's inputs folder via `_collect_generated_inputs` and
   `catalog_file` so later compare runs read identical records.
 - A job with gaps does not halt later jobs (missing downstream datasets gap their readers).
 - Report carries per-job results plus `name`, `new_datasets`, `generated_inputs`,

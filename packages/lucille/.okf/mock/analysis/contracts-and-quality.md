@@ -3,7 +3,7 @@ type: Module
 title: Analysis -- Contracts, Labels & Dialect Risk
 description: mock_contracts.py (CALL and SQL static contract checks), assertion_labels.py (INTENT/CHARACTERIZATION labels and assertion quality summaries), and dialect_risk.py (GnuCOBOL vs IBM divergence hotspots and dialect clearance).
 tags: [analysis, mock-contracts, assertion-labels, dialect-risk]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Mock Contracts, Assertion Labels & Dialect Risk
@@ -92,9 +92,10 @@ Hook blocks (`BEFORE-*`/`AFTER-*` ... `END-*`) clear the current case so
 
 ### Orphans & quality summaries
 
-- `scan_label_placement` returns labels that cover no assertion (`OrphanLabel`);
-  `orphan_label_warnings` emits `ORPHAN_ASSERTION_LABEL` in `lu mock lint` and
-  the report inventory step.
+- `scan_label_placement` runs `_LabelScanner` (`process_line`, `end_adjacent`,
+  `apply_suite_label`) and returns labels that cover no assertion
+  (`OrphanLabel`); `orphan_label_warnings` emits `ORPHAN_ASSERTION_LABEL` in
+  `lu mock lint` and the report inventory step.
 - `summarize_assertion_quality` and `format_assertion_quality_line` report
   total / intent / characterization / unlabelled assertion counts and vacuous
   (0-assertion) cases during `lu mock run` and in `json_report`'s
@@ -105,10 +106,13 @@ Hook blocks (`BEFORE-*`/`AFTER-*` ... `END-*`) clear the current case so
 
 `find_dialect_risks(ast, original_lines, line_map=None, dialect=None)` is a
 heuristic scanner reporting constructs whose runtime semantics can diverge
-between GnuCOBOL and IBM Enterprise COBOL. Each finding carries a `paragraph`
-resolved to the nearest enclosing paragraph **or** `SECTION` header (so code
-directly under a `SECTION` header belongs to that section, not the prior
-section's last paragraph).
+between GnuCOBOL and IBM Enterprise COBOL (per-statement checks split into
+`_check_statement_risks`, `_check_comparisons_and_intrinsics`,
+`_check_statement_targets`, and `_check_move_risks`). Each finding carries a
+`paragraph` resolved via `_paragraph_starts` / `_paragraph_at_line` to the
+nearest enclosing paragraph **or** `SECTION` header (so code directly under a
+`SECTION` header belongs to that section, not the prior section's last
+paragraph).
 
 | Severity | Codes | Notes |
 |---|---|---|

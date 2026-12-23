@@ -3,16 +3,19 @@ type: Module
 title: Bundle-driven scaffolding (--with-data, --rows, --placeholder)
 description: How lucille.mock turns a lucille.cobol FixtureBundle into populated .cut suites -- fixture_bundle.py, call_arguments.py, normalize.py, boundary key join, bundle.py, counts.py, and --rows/--placeholder downgrades.
 tags: [dsl, generator, fixture-bundle, with-data, placeholder, counts]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Bundle-driven scaffolding (`--with-data`, `--rows`, `--placeholder`)
 
 When `scaffold_cut(suite_name, surface, bundle=bundle, placeholder_keys=...)` receives a
 `FixtureBundle` (from `generate --with-data` or `--fixtures`), it delegates to
-`_scaffold_with_bundle`. This page covers the bundle loader, CALL-argument backfill,
-normalization passes, boundary key join, body generation, exact call-count analysis, and
-`--rows` / `--placeholder` downgrades.
+`_scaffold_with_bundle` (emitting bundle notes via `_emit_bundle_notes` and building each
+scenario case via `_build_scenario_case_lines`, `_scenario_directives`,
+`_apply_conditional_call_count_overrides`, `_apply_source_and_scope_overrides`,
+`_apply_use_procedure_overrides`, and `_render_scenario_checks`). This page covers the
+bundle loader, CALL-argument backfill, normalization passes, boundary key join, body
+generation, exact call-count analysis, and `--rows` / `--placeholder` downgrades.
 
 ## Contents
 
@@ -48,8 +51,9 @@ Lightweight JSON loader for `lucille.cobol`'s `ProgramFixtureGenerator` output (
 `lucille.cobol`'s `ProgramLayoutIndex` only indexes elementary fields and `01`/`77`
 records, so `CALL` `USING` arguments naming sub-01 groups (`05 WS-PARMS`) or single-index
 table elements (`WS-CODE(WS-I)`) arrive as `unresolved` notes. `fill_call_arguments`
-backfills them from the program's `DATA DIVISION` (best-effort; failures leave the bundle
-unchanged):
+backfills them from the program's `DATA DIVISION` via `argument_fields` (split into
+`_parse_argument_reference` and `_flatten_argument_specs`; best-effort, so failures leave
+the bundle unchanged):
 
 - Sub-01 group / unsubscripted item: flattened via `flatten_record` into elementary fields.
 - Single-subscript table element: fields of one occurrence `MOVE`d through the site's own
@@ -64,10 +68,11 @@ unchanged):
 Before directives or counts are built, `_scaffold_with_bundle` runs normalization passes on
 the bundle in order:
 
-1. `_with_site_lines` (must run first): remaps fixture line numbers onto `lucille.mock`'s
-   own `BoundarySite` line numbers (preserving per-`(category, key)` site order) so bundles
-   generated under a different copybook expansion still match `READ` sites and `AT END`
-   clauses.
+1. `_with_site_lines` (must run first; splits into `_site_lines_by_key`,
+   `_bundle_lines_by_key`, and `_compute_line_remapping`): remaps fixture line numbers onto
+   `lucille.mock`'s own `BoundarySite` line numbers (preserving per-`(category, key)` site
+   order) so bundles generated under a different copybook expansion still match `READ`
+   sites and `AT END` clauses.
 2. `_with_read_forms` & `_with_open_modes`: qualifies `READ` and `OPEN` fixture keys when
    `split_read_files` / `split_open_files` split a file into multiple forms/modes, dropping
    key fields set by the program on keyed `READ`s and fixing impossible statuses.
@@ -105,16 +110,21 @@ the bundle in order:
     (`_covered_by_shorter_key`), with a separate warning if the longer key carried distinct
     records (`_bundle_data_keys`) or a different outcome status (`_status_dropped`).
 - **Physical-site grouping (`bundle._bundle_mock_directives`)**: groups scenario fixtures by
-  `id(site)` rather than key so a multi-file `OPEN`/`CLOSE` emits one directive under
-  `file_op_key` with merged status moves (`_merged_status_only_body`, writing
-  `UT-MOCK-STATUS` as a `MOVE`, never `FILE-STATUS IS`), avoiding `AMBIGUOUS_MOCK`. Any
-  reachable mock key absent from the bundle gets a bundle-less placeholder via
-  `_directive_for`. Returns `(lines, declared_keys, call_count_overrides)` where
-  `declared_keys` strictly gates `VERIFY` emission so `VERIFY_WITHOUT_MOCK` never fires.
+  `id(site)` via `_group_scenario_fixtures` rather than key so a multi-file `OPEN`/`CLOSE`
+  emits one directive under `file_op_key` with merged status moves
+  (`_merged_status_only_body`, writing `UT-MOCK-STATUS` as a `MOVE`, never
+  `FILE-STATUS IS`), avoiding `AMBIGUOUS_MOCK`. Any reachable mock key absent from the
+  bundle gets a bundle-less placeholder via `_append_uncovered_placeholders` (calling
+  `_directive_for`), and loop-driving call-count overrides cascade to sibling boundaries in
+  the same paragraph via `_cascade_loop_call_count_overrides`. Returns `(lines,
+  declared_keys, call_count_overrides)` where `declared_keys` strictly gates `VERIFY`
+  emission so `VERIFY_WITHOUT_MOCK` never fires.
 
 ## Per-category bundle bodies & data formatting
 
-`_bundle_directive_for_group` / `_bundle_directive_for` render bodies by boundary shape:
+`_bundle_directive_for_group` / `_bundle_directive_for` (delegating downgrades to
+`_downgraded_bundle_body` / `_downgraded_read_body` and single-row bodies to
+`_single_row_directive_body` / `_append_loop_end_lines`) render bodies by boundary shape:
 
 - **Status-only (`OPEN`/`CLOSE`/`START`/`UNLOCK`/`DELETE`)**: `_status_only_body` emits
   `FILE-STATUS IS` only for non-`"00"`/`"0"` statuses (file-ops default to `"00"`); SQL

@@ -153,7 +153,8 @@ Reads or persists `ai_mode` in project config (`project/ai_mode.py`, stdlib-only
   before editing `.cbl`, overwriting a `.cut` it did not write, turning a suspected program
   bug into a passing assertion, or acting outside the `lu mock` loop (pinned by
   `tests/mock/unit/test_ai_mode.py` and `tests/mock/unit/test_mock_skill_content.py`).
-- **`--set` persistence:** edits an existing `lucille.toml` in place (line-based via
+- **`--set` persistence:** `_rewrite_config` (locating the `[mock]` table and existing key
+  via `_find_mock_mode_slot`) edits an existing `lucille.toml` in place (line-based via
   `lucille.core.atomic_write`, preserving comments/order), creates `lucille.toml` in cwd
   if none exists, and **refuses** beside a `pyproject.toml` defining `[tool.lucille]` (prints
   the TOML line to add rather than creating a shadowing `lucille.toml`).
@@ -194,8 +195,9 @@ GnuCOBOL 3.2 at `/opt/gnucobol`). See also [../runtime.md](../runtime.md).
     `--real-files` (returning base64 `files`); manifest `jobs` run `lu mock job --generate-inputs`.
   - Per-suite payload: `entry`, `cut_path`, `cut_text`, `exit_code`, `log` (tail 20,000
     chars), `duration_ms`, and `baseline`/`comparison`/`report` + `recorded`/`error`.
-  - `serve` retries unreachable backends, stops on `401`/`503`/`RunnerRedirectRefused`, and
-    exits when the queue empties under `--once`.
+  - `serve` (delegating each claimed job's download/run/report cycle to `_execute_claimed_job`)
+    retries unreachable backends, stops on `401`/`503`/`RunnerRedirectRefused`, and exits when
+    the queue empties under `--once`.
 - **`runner/logs.py`:** `JobLog(job_id)` records timestamped timeline events (tail-capped
   at `MAX_JOB_LOG_CHARS = 50,000`, posted as payload `log` even on download failure or crash)
   and mirrors them to the `lucille.mock.runner` logger (`extra`, prefixing `LogRecord`

@@ -90,12 +90,16 @@ listed in `.importlinter`.
     `REAL_SQL_DDL_UNSUPPORTED` / `REAL_SQL_SEED_REFUSED`, provides
     `RealSqlCaseRouter(..., shared_engine=)` and `build_shared_sql_handler`),
     and finally `_check_contracts` (threading `copybook_paths`).
-  - `expand_real_files` accepts SD work files for real SORTs (blocked only by
-    `_SORT_FILE_CATEGORIES` mocks, and only when every SORT sharing an SD is
-    real), sets `FileLayout.variable` (`_is_variable`) for VB sequential files,
-    and attaches `splicer.real_files.diff_specs` for fixed-offset single-view
-    01 records.
-  - `engine.csv_rows` types `FROM CSV` rows by PICTURE or `COMP-1`/`COMP-2`,
+  - `expand_real_files` (via `_check_file_checks_are_real`,
+    `_collect_unit_selects`, `_validate_real_file_layouts`, and
+    `_attach_real_file_directives`) accepts SD work files for real SORTs
+    (blocked only by `_SORT_FILE_CATEGORIES` mocks, and only when every SORT
+    sharing an SD is real), sets `FileLayout.variable` (`_is_variable`) for VB
+    sequential files, and attaches `splicer.real_files.diff_specs` for
+    fixed-offset single-view 01 records.
+  - `engine.csv_rows` types `FROM CSV` rows by PICTURE or `COMP-1`/`COMP-2`
+    (`cobol_value` via `_alpha_cobol_value` / `_numeric_cobol_value`;
+    `read_csv_rows` via `_parse_csv_records` / `_validate_csv_header`),
     localizes numeric literals via `localize_numeric` for `DECIMAL-POINT IS
     COMMA`, and checks level-88 membership via `qualified_member`.
   - `unsupported_real_features(checked, command)` gates `real_programs`,
@@ -116,7 +120,8 @@ listed in `.importlinter`.
   `splice_program_with_origins` (and to `broker_working_storage_lines` in
   `engine.checks.extra_working_storage`).
 - **`engine.mainframe_export`:** provenance header cites no repo file,
-  delegates inline `*>` splitting to `_lines.split_inline_comment`, and
+  delegates inline `*>` splitting to `_lines.split_inline_comment`, wraps long
+  `DISPLAY` lines via `_wrap_single_display_line` / `_peel_display_tail`, and
   accepts `has_fd_records` to document the z/OS unopened-FD `INITIALIZE` caveat.
 - **`engine.screen_chain`, `engine.ims_chain`, `engine.real_cics`, `engine.screen_testdata`:**
   drive `lu mock screens` for CICS (`CicsSession`, `LE_SERVICES` e.g. `CEEDAYS`,

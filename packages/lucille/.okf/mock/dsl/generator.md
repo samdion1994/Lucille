@@ -3,7 +3,7 @@ type: Module
 title: DSL generator (scaffolder package)
 description: Architecture of src/lucille/mock/dsl/generator/ and entry_parameters.py -- module layering, scaffold_cut placeholder and shared rules, directive_snippet, and domain helpers for files, SQL, CICS, MQ, DL/I, branch reach, and batch state stubs.
 tags: [dsl, generator, scaffold, cics, ims, mq, files]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # DSL generator (`dsl/generator/` & `entry_parameters.py`)
@@ -34,7 +34,7 @@ layered lowest-first (each imports only from modules above it):
 | Module | Responsibility |
 |---|---|
 | `keys.py` | `split_read_files`, `split_open_files`, `open_site_key`, `read_site_key`, `file_op_key`, `_unique_prefix`, `_directive_header`, boundary key-set join & mismatch warnings |
-| `_context.py` | `ProgramContext` (per-program facts: captures, COMMAREA setup, dynamic targets, UNSTRING layouts, status-driven reads, `main_line_thru`, `thru_exit`, `dli_interfaces`, `dli_orders`), `CallCountOverride`, `MOCK_OUTCOME_FIELD` (`UT-MOCK-STATUS`) |
+| `_context.py` | `ProgramContext` (per-program facts: captures via `_capture_lines_by_key` / `_capture_line_for_arg` / `_unique_capture_target`, COMMAREA setup, dynamic targets, UNSTRING layouts, status-driven reads, `main_line_thru`, `thru_exit`, `dli_interfaces`, `dli_orders`), `CallCountOverride`, `MOCK_OUTCOME_FIELD` (`UT-MOCK-STATUS`) |
 | `sql.py` | SQLCODE status lines, `_sql_output_layout`, `_is_looped_fetch`, `_sql_wants_rows` |
 | `cics.py` | CICS/console-ACCEPT loop-end replies, `_cics_operand_roles`, `_cics_output_layout`, `receive_map_layout`, `_cics_resp_names` |
 | `cics_sent.py` | `cics_sent_stub_lines` — `*> STUB EXPECT` lines for CICS outbound operands and uncounted task-ending commands |
@@ -42,11 +42,11 @@ layered lowest-first (each imports only from modules above it):
 | `rows.py` | `_bundle_rendered_value` (`MAX_TEXT_LITERAL` = 8,000), `_row_move_line(s)` (`OCCURS_SETUP_CAP` = 10), `_delimited_value`, `_record_length_move`, `_single_row_body` |
 | `ims.py` | `dli_interfaces`, `dli_call_names`, `dli_arg_position`, `call_reply_count_known`, `_dli_success_reply`, `_dli_guard_end_status`, `_dli_end_lines_by_function`, `_call_loop_end_lines`, `_sentinel_reply`, `_without_loop_control` |
 | `files.py` | `_read_body`, `_at_end_handling`, `_lifted_at_end_lines`, `_read_exhaustion_lines`, `_status_only_body`, `_merged_status_only_body`, `invalid_key_routes`, `route_through_invalid_key` |
-| `directives.py` | Bundle-less placeholder directives: `_directive_for`, `_placeholder_body_for`, `directive_snippet` |
-| `bundle.py` | Bundle-driven directives: `_bundle_directive_for`, `_bundle_directive_for_group`, `_dli_rows_directive`, `_sql_rows_directive`, `_bundle_mock_directives` |
+| `directives.py` | Bundle-less placeholder directives: `_directive_for` (`_call_directive_for`, `_accept_directive_for`, `_exec_directive_for`), `_placeholder_body_for`, `directive_snippet` |
+| `bundle.py` | Bundle-driven directives: `_bundle_directive_for`, `_bundle_directive_for_group`, `_dli_rows_directive` (`_dli_site_maps`, `_dli_grouped_rows`, `_dli_row_branch_lines`), `_sql_rows_directive`, `_bundle_mock_directives` |
 | `counts.py` | `_render_expectation`, `_conditional_call_count_keys`, `_once_per_site_counts`, `_early_exit_read_keys` |
 | `normalize.py` | Pre-scaffold bundle normalization passes (`_with_site_lines`, `_with_read_forms`, `_with_open_modes`, `_with_site_call_counts`, `_with_error_outcomes`, `_sql_statement_counts`, `_with_accept_keys`) |
-| `branch_reach.py` | `branch_reach_lines`, `REACH_CHECK_MARK` (`*> reach check`) |
+| `branch_reach.py` | `branch_reach_lines` (`_arm_reach_checks`), `REACH_CHECK_MARK` (`*> reach check`) |
 | `state.py` | `state_stub_lines` — batch WORKING-STORAGE result stubs |
 | `scaffold.py` | `scaffold_cut`, `_scaffold_placeholder`, `_scaffold_with_bundle`, `_first_paragraph`, `_entry_parameter_lines`, `_entry_copy_lines`, `_uncounted_output_lines` |
 
@@ -192,12 +192,13 @@ Populates `PROCEDURE DIVISION USING` parameters for called subprograms:
 ## Branch reach & output stubs (`branch_reach.py`, `cics_sent.py`, `state.py`)
 
 - **`branch_reach.py`**: emits `VERIFY BRANCH "<PARA>@<line>[:<col>]/<arm>" WAS TAKEN AT
-  LEAST ONCE *> reach check` (`REACH_CHECK_MARK`) for verified reachable branch arms,
-  falling back to `VERIFY PARAGRAPH` if the arm's layout blocks a branch probe or sits
-  inside a mocked clause (`flow_probes.boundary_clause_owner`). Added after duplicate-case
-  deduplication so unreachable clones are still dropped. Under `run --record-expectations`,
-  failed marked reach checks are demoted to `*> NOTE:` (`record_rewrite.demote_reach_checks`),
-  and a recording run whose only failures were demoted exits OK.
+  LEAST ONCE *> reach check` (`REACH_CHECK_MARK`) for verified reachable branch arms (via
+  `_arm_reach_checks`), falling back to `VERIFY PARAGRAPH` if the arm's layout blocks a
+  branch probe or sits inside a mocked clause (`flow_probes.boundary_clause_owner`). Added
+  after duplicate-case deduplication so unreachable clones are still dropped. Under `run
+  --record-expectations`, failed marked reach checks are demoted to `*> NOTE:`
+  (`record_rewrite.demote_reach_checks`), and a recording run whose only failures were
+  demoted exits OK.
 - **`cics_sent.py`**: `cics_sent_stub_lines` appends uncounted CICS command comments
   (`RETURN`, `XCTL`) and `*> STUB EXPECT <field> -- sent by CICS "..."` for outbound
   operands (`FROM`, `<MAP>O`, `COMMAREA`, variable `TRANSID`/`PROGRAM`), up to

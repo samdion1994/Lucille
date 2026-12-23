@@ -3,7 +3,7 @@ type: Module
 title: Analysis -- Refusal Gate, Reachability & Plans
 description: The refusal/ package (_types, _gates, _reachability, _plans, _explanations), whole-program and per-case checks, reachability BFS and GO TO fall-through closures, terminator and GO-TO-exit planning, flow_mocks, flow_probes, and real_programs.
 tags: [analysis, refusal, reachability, terminators, flow-mocks, real-programs]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Refusal Gate, Reachability & Plans
@@ -19,8 +19,8 @@ for `lu mock explain`), all re-exported from `lucille.mock.analysis.refusal`.
 | Check | Code(s) | Trigger & Scoping |
 |---|---|---|
 | `check_source_format` | `UNSUPPORTED_SOURCE_FORMAT` | Raw source (before copybook expansion) is free-format per `detect_fixed_format` (splicer normalizes cols 8–72). Checked after parse so unparseable text still reports `PARSE_ERROR`. |
-| `check_whole_program` / `_scoped` | `PARSE_ERROR`, `PARSE_WARNING` | Parse failure or any warning (dropped AST content). Ignored benign warnings: active-at-EOF `REPLACE` and tolerated missing `.` after `PROGRAM-ID` (fixed by `splicer.headers.terminate_program_id`). `_scoped` (`run`/`lint`/`export`/`debug`) holds back warnings with a line (`_WARNING_LINE_RE`) proven strictly inside one paragraph (`_paragraph_owning_line`, vetoed by `_has_unaccounted_label`) and waives them if outside `union_executed_paragraphs`. |
-| `check_whole_program` (`_check_unsupported_control_flow`) | `UNSUPPORTED_NESTED_PROGRAM`, `UNSUPPORTED_DECLARATIVES`, `UNSUPPORTED_ALTER`, `UNSUPPORTED_PHANTOM_PARAGRAPH` | OO `CLASS-ID` units (`_has_class_unit`; nested/stacked `PROGRAM-ID`s are detached and accepted); unsupported `DECLARATIVES` (`declaratives.unsupported_use`, plus legacy `"DECLARATIVES"` paragraph / bare `UseStatement` fallbacks); unsupported `ALTER` (`alter.alter_problem`); exact phantom paragraph names `END-ADD`/`END-SUBTRACT`/`END-MULTIPLY`/`END-DIVIDE`/`END-COMPUTE`. |
+| `check_whole_program` / `_scoped` | `PARSE_ERROR`, `PARSE_WARNING` | Parse failure or any warning (dropped AST content). Ignored benign warnings: active-at-EOF `REPLACE` and tolerated missing `.` after `PROGRAM-ID` (fixed by `splicer.headers.terminate_program_id`). `_scoped` (`run`/`lint`/`export`/`debug`) holds back warnings with a line (`_WARNING_LINE_RE`) proven strictly inside one paragraph (`_paragraph_owning_line`, vetoed by `_has_unaccounted_label`) and waives them if outside `union_executed_paragraphs` (which iterates `_expand_union_fallthrough_step` over `_section_members_map` and `_entry_case_seeds`). |
+| `check_whole_program` (`_check_unsupported_control_flow`) | `UNSUPPORTED_NESTED_PROGRAM`, `UNSUPPORTED_DECLARATIVES`, `UNSUPPORTED_ALTER`, `UNSUPPORTED_PHANTOM_PARAGRAPH` | OO `CLASS-ID` units (`_has_class_unit`; nested/stacked `PROGRAM-ID`s are detached and accepted); delegates to `_check_declaratives` (`declaratives.unsupported_use`, plus legacy `"DECLARATIVES"` paragraph / bare `UseStatement` fallbacks), `_check_alter` (`alter.alter_problem`), and `_check_phantom_paragraphs` (exact phantom names `END-ADD`/`END-SUBTRACT`/`END-MULTIPLY`/`END-DIVIDE`/`END-COMPUTE`). |
 | `check_expansion_warnings` | `EXPANSION_WARNING` | Only `CopybookExpansion.statistics.warnings` containing `"Lossy decode of"` (U+FFFD substituted). Advisory copybook lint warnings do not refuse. |
 | `check_unresolved_copybooks` / `_scoped` | `UNRESOLVED_COPYBOOK` | Textual re-lex (`CobolLexer(free_form=True)`) finds `TokenType.COPY` (an unresolved `COPY` leaves zero AST trace). `_scoped` waives single-line procedural `COPY MEMBER.` owning its line (`_copy_own_line_span`) when unreached, commenting the line out in `run_static_checks`. |
 | `check_nested_exec` | `NESTED_EXEC`, `UNSPLICEABLE_EXEC`, `UNSUPPORTED_SQL_WHENEVER` | Program-wide (ignores reachability, since `cobc` cannot compile raw `EXEC`): nested `EXEC` with `span is None`; top-level `EXEC` with `unspliceable_reason`; unreadable `EXEC SQL WHENEVER`. |
@@ -119,21 +119,28 @@ via `_per_program`, using AST `__dict__` / `WeakKeyDictionary`):
 3. **Neutralized `GO TO` narrowing:** `neutralized_goto_targets` (from
    `find_goto_exit_plans`) removes fully neutralized `GO TO` edges and seeds
    from `_reachable_paragraphs` (`union_executed_paragraphs` stays un-narrowed).
-4. **Section-end stop:** `_fallthrough_safe_sections` + `_paragraph_safe_section_map`
-   stops fall-through walks at the end of a `SECTION` entered exclusively via
-   `PERFORM <section>` (and not entered directly by a case seed).
-   `_exposed_sections` drops any safe section whose first paragraph a walk
-   reached from prior code and re-walks.
-5. **Closed `PERFORM`-range stop (`_closed_perform_ranges`):** Stops walks
-   originating inside an isolated `PERFORM A [THRU B]` range at `B`; dynamically
-   drops the range and re-walks if an outside walk enters `A`. Ignores phantom
-   `"."` paragraphs.
+4. **Section-end stop:** `_fallthrough_safe_sections` (split into
+   `_section_ownership_maps` and `_collect_external_section_entries`) +
+   `_paragraph_safe_section_map` stops fall-through walks at the end of a
+   `SECTION` entered exclusively via `PERFORM <section>` (and not entered
+   directly by a case seed). `_exposed_sections` drops any safe section whose
+   first paragraph a walk reached from prior code and re-walks.
+5. **Closed `PERFORM`-range stop (`_closed_perform_ranges`):** Collects flow
+   references via `_collect_closed_range_refs` (`_collect_paragraph_procedure_refs`)
+   and filters via `_is_closed_range_candidate` to stop walks originating inside
+   an isolated `PERFORM A [THRU B]` range at `B`; dynamically drops the range
+   and re-walks if an outside walk enters `A`. Ignores phantom `"."` paragraphs.
 
 **Linear-time scaling:** `_fallthrough_flags` + `_first_non_fallthrough`
 precompute fall-through stops once per program and `_go_to_fallthrough_targets`
 breaks early on already-walked indices (comparing walk end indices when section
 stops apply), keeping static checks linear in program size
-(`tests/mock/unit/test_static_check_scaling.py`).
+(`tests/mock/unit/test_static_check_scaling.py`). `_section_member_modes`
+(`_collect_section_entry_refs`, `_expand_all_thru_members`,
+`_collect_section_mode_members`, `_classify_section_member`,
+`_section_member_modes_fallback`) and `_plain_perform_edges_from`
+(`_resolve_plain_target`, `_resolve_section_plain_members`,
+`_enqueue_plain_targets`) feed terminator planning.
 
 ## Planning & Real-program modules
 
@@ -144,16 +151,18 @@ stops apply), keeping static checks linear in program size
   `_CaseChain.build` (plain-PERFORM chain + `_chain_problem`), and
   `_TerminatorPlanner` (`_SITE_CHECKS`, `_main_line_problem` -> `GO TO
   UT-PROGRAM-END` when `program_last_paragraph` exists and site is outside
-  `DECLARATIVES`, `_last_resort` -> call-frame `RETURN` via `GOBACK`).
+  `DECLARATIVES`, `_last_resort` -> call-frame `RETURN` via `GOBACK`, using
+  `_perform_frame_reach` via `_resolve_frame_range` and `_trace_precise_frame`).
   - `_return_problem` refuses the `IS RECURSIVE` + `CALL "LUCILLE-RUN-CASE"`
     call-frame fallback when `_has_local_storage` detects a `LOCAL-STORAGE
     SECTION` (a recursive `CALL` allocates a fresh `LOCAL-STORAGE` frame and
     discards it on `GOBACK`, breaking `.cut` setup/assertions).
-- **`find_goto_exit_plans`:** Whole-program monotonic fixpoint loop replacing
-  `GO TO <adjacent bare-EXIT paragraph>` (allowing phantom `"."` paragraphs in
-  `immediately_follows`, top-level only — section-scoped enclosing paragraphs
-  declined) with `EXIT PARAGRAPH` all-or-nothing per target. Accepts
-  precomputed `plans=` in `neutralized_goto_targets`.
+- **`find_goto_exit_plans`:** Whole-program monotonic fixpoint loop (backed by
+  `_GotoExitContext` and `_collect_exit_only_gotos`) replacing `GO TO <adjacent
+  bare-EXIT paragraph>` (allowing phantom `"."` paragraphs in
+  `_GotoExitContext.immediately_follows`, top-level only — section-scoped
+  enclosing paragraphs declined) with `EXIT PARAGRAPH` all-or-nothing per
+  target. Accepts precomputed `plans=` in `neutralized_goto_targets`.
 
 ### `flow_mocks.py` & `flow_probes.py`
 - `flow_mocks.find_flow_mock_plans` (`_FlowMockPlanner`) validates `MOCK
@@ -163,18 +172,21 @@ stops apply), keeping static checks linear in program size
   references to moved section members (`_qualified_reference_problem`,
   `_driver_qualified_problem`), or unsafe header lines. `resolved_flow_targets`
   feeds `skip_traversal`.
-- `flow_probes.py` plans branch reach probes (including `split_column` splits
-  for same-line `IF`/`ELSE`/`WHEN` arms), refusing `UNRESOLVED_PROBE_TARGET`
-  with `section_name_hint` when misqualified.
+- `flow_probes.py` (`find_flow_probe_plans`, split into `_procedure_header_lines`,
+  `_plan_branch_probe`, and `_plan_flow_probe`) plans branch reach probes
+  (including `split_column` splits for same-line `IF`/`ELSE`/`WHEN` arms),
+  refusing `UNRESOLVED_PROBE_TARGET` with `section_name_hint` when misqualified.
 
 ### `real_programs.py` & `USE REAL SQL` / `real_cics`
 - `real_programs.py` backs `USE REAL CALL` in `engine/checks.py`:
   `collect_real_specs` (`REAL_SOURCE_NOT_FOUND`, `CONFLICTING_REAL_SOURCE`),
   `prepare_real_program` (`REAL_PROGRAM_ID_MISMATCH`; `LINKAGE` not
-  neutralized), `check_real_program` (all boundaries in the real callee must be
-  mocked with no reachability narrowing; `STOP RUN` warns
-  `REAL_PROGRAM_STOP_RUN`). `program_only_view` and `entry_program_view` split
-  directives cleanly; dynamic `CALL`s mark `USE REAL CALL`s used.
+  neutralized), `check_real_program` (delegates per-site validation to
+  `_check_real_site`, `_unsupported_site_reason`, and `_site_layout_reason`; all
+  boundaries in the real callee must be mocked with no reachability narrowing;
+  `STOP RUN` warns `REAL_PROGRAM_STOP_RUN`). `program_only_view` and
+  `entry_program_view` split directives cleanly; dynamic `CALL`s mark `USE REAL
+  CALL`s used.
 - `engine/real_sql.py` (`expand_real_sql`) validates reachable `EXEC SQL` via
   `runtime.db2_sqlite.validate_db2_sql`, refusing `UNTRANSLATABLE_SQL` (unless
   overridden by `MOCK SQL`), `REAL_SQL_DDL_NOT_FOUND`,

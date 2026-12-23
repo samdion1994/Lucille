@@ -49,7 +49,8 @@ consumed by the VS Code extension). Two channels compose into one report:
 - **Branch & boundary coverage:** `report/branch_coverage.py`
   (`measure_trace`, one `_Fold` per program using `ClauseAttr` and
   `coverage.build_normalized_line_map` — exact when `line_origins` are present;
-  credits `UT-ORIGINAL-ENTRY` by name when absent from `to_normalized`) folds
+  credits `UT-ORIGINAL-ENTRY` by name when absent from `to_normalized`;
+  `program_report` serializes branch outcomes via `_branch_report_items`) folds
   the streamed trace in one pass. `report/boundary_coverage.py` consumes
   `SITE:` hits; `report/unreachable.py` identifies statically unreachable
   branches so self-check dead arms are not reported as gaps.
@@ -69,7 +70,7 @@ TestSuiteResult (report.results)       ─┘                                   
                                                                       rewrite_cut_text()
 ```
 
-### Value rendering & skip rules (`render_expect_value`, `build_recording_report`)
+### Value rendering & skip rules (`render_expect_value`, `build_recording_report`, `_classify_recorded_stub`)
 - **Plain numeric vs quoted:** Bare for `^-?\d+(\.\d+)?$` (or comma-decimal
   when `decimal_comma=True`, matching `DECIMAL-POINT IS COMMA`), otherwise
   quoted with trailing spaces trimmed (`rstrip(" ")` only — never strip
@@ -117,11 +118,12 @@ TestSuiteResult (report.results)       ─┘                                   
 
 Backs `scripts/mock/corpus_sweep.py` (`lu mock generate` across `--corpus DIR`
 with `--timeout`/`--jobs` child processes):
-- `classify_output` turns stdout + exit status into `ProgramResult` with blocker
-  categories (`refused (<CODE>)`, `PARSE_ERROR`, `UNRESOLVED_COPYBOOK`,
-  `NO_TEST_CASE`, `NO_SCENARIO`, `TIMEOUT`, `EXCEPTION`, or `OTHER` with first
-  line as `detail`). Refusal lines on exit 0 are not blockers; unmockable
-  boundary sites are tallied separately.
+- `classify_output` (via `_tally_boundaries` and `_tally_blockers`) turns
+  stdout + exit status into `ProgramResult` with blocker categories
+  (`refused (<CODE>)`, `PARSE_ERROR`, `UNRESOLVED_COPYBOOK`, `NO_TEST_CASE`,
+  `NO_SCENARIO`, `TIMEOUT`, `EXCEPTION`, or `OTHER` with first line as
+  `detail`). Refusal lines on exit 0 are not blockers; unmockable boundary
+  sites are tallied separately.
 - `SweepSnapshot` serializes as JSON (`format: "lucille-mock-sweep"`,
   `version: 1`, stable relative labels). `--baseline` diffs via `render_diff`;
   `--fail-on-regression` exits 1 if any program gains a new blocker category.

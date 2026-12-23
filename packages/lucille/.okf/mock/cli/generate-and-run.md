@@ -114,9 +114,9 @@ Exports a `lucille.cobol.api.ProgramFixtureGenerator` bundle as **version-1 JSON
 (`bundle.to_json(bundle_version=1)`, inline fixtures per scenario for VS Code). **Strict
 stdout contract:** every diagnostic (missing file, copybook error, parse error, generator
 error) goes to stderr with exit `1`, so callers can always `json.loads(stdout)` on exit `0`.
-Expands copybooks, activates `DEBUGGING MODE` lines, and gates on `parse_cobol` before
-calling `generate_with_scenarios_from_file` (preventing placeholder ASTs from silently
-returning empty bundles).
+Expands copybooks (`_expand_fixtures_copybooks`), activates `DEBUGGING MODE` lines, and gates
+on `parse_cobol` (`_print_fixtures_refusals`) before calling `generate_with_scenarios_from_file`
+(preventing placeholder ASTs from silently returning empty bundles).
 
 ## `run`
 
@@ -137,14 +137,15 @@ lu mock run [program] [--cut PATH] [--junit-xml PATH] [--json-report PATH]
 ### Directory mode and crash-isolation reruns
 
 - **Directory mode (`_run_directory`):** calls `_run_one` per discovered `(program, .cut)`
-  via shallow `copy.copy(args)`. Every output flag in `_RUN_OUTPUT_PATH_FLAGS` (`junit_xml`,
-  `json_report`, `coverage_json`, `coverage_out`, `trace_json`, `branch_coverage`,
-  `boundary_coverage`) receives a per-suite name via `_per_pair_report_path` relative to
-  `_report_tag_root` (the test root if all suites are inside it, else their common parent).
-  With `--case`/`--tag`, `_directory_selections` parses every `.cut` first so suites without
-  matching cases are skipped cleanly, each matched suite receives only its own selectors, and
-  only globally unmatched selectors exit `1`. Skipped unresolved suites write synthetic
-  failure reports (`_write_skipped_suite_reports`).
+  with per-suite options built by `_build_directory_sub_args` (shallow `copy.copy(args)`) and
+  summarizes totals via `_print_directory_summary`. Every output flag in
+  `_RUN_OUTPUT_PATH_FLAGS` (`junit_xml`, `json_report`, `coverage_json`, `coverage_out`,
+  `trace_json`, `branch_coverage`, `boundary_coverage`) receives a per-suite name via
+  `_per_pair_report_path` relative to `_report_tag_root` (the test root if all suites are
+  inside it, else their common parent). With `--case`/`--tag`, `_directory_selections` parses
+  every `.cut` first so suites without matching cases are skipped cleanly, each matched suite
+  receives only its own selectors, and only globally unmatched selectors exit `1`. Skipped
+  unresolved suites write synthetic failure reports (`_write_skipped_suite_reports`).
 - **Crash-isolation reruns (`_run_with_reruns`):** when a binary crashes or times out mid-suite,
   remaining cases (`not_run_after_crash`, tracked via `case_positions`) are rebuilt and re-run
   in isolation and merged back (`_merge_rerun_reports`), so one crashing case only fails itself.

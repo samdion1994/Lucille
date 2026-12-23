@@ -73,8 +73,9 @@ TestSuiteResult(
 
 - **`format_console(suite, crash_detail=None, not_run=..., risky=...)`:**
   Renders `TESTSUITE: <name>`, indented `[PASS]`/`[FAIL]`/`[CRASH]`/`[NOT RUN]`
-  lines (risky zero-assertion cases print `[PASS] X (risky: asserts nothing)`),
-  optional `ORPHANED FAILURES` / `DUPLICATE CASE IDS` blocks, and a summary
+  lines via `_format_console_cases` (risky zero-assertion cases print
+  `[PASS] X (risky: asserts nothing)`), optional `ORPHANED FAILURES` /
+  `DUPLICATE CASE IDS` blocks via `_format_console_anomalies`, and a summary
   `<run> run, <failed cases> failed[ (<checks> failed checks)][, <n> crashed][, <n> not run][, <n> risky]`.
   Escapes C0 controls (except tab) and DEL via `_console_safe` on printed lines
   only (parsed/JSON values stay raw).

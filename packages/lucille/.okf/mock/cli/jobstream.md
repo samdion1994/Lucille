@@ -39,14 +39,18 @@ usage error (`--timeout` or `--rows` < 1), `3` (`INCOMPLETE`) when any step gaps
 `lucille.toml` copybook paths and seed (`--seed` defaults to `None`, then `0`). Creates
 `--work-dir` if missing.
 
-- **Step execution:** COBOL steps are generated and reduced to one case with all DD-bound
-  sequential and indexed files real (`step_suite`, including files of `USE REAL CALL`
-  callees via `_step_files(reals=)`), and run in process through `JobOptions.engine`
-  (`engine.suite_engine.ENGINE`, capturing output via `_console.capture`; `.cut` rewrites
-  are atomic). Launchers (`runner.LAUNCHERS`, from `lucille.jcl.api`'s `TSO_LAUNCHERS` /
-  `IMS_LAUNCHERS` via `JobStep.effective_programs()`) unwrap `IKJEFT01`/`1A`/`1B`
-  (single-program in-stream `SYSTSIN`, `launched_program`) and IMS batch regions
-  (`PGM=DFSRRC00,PARM='DLI|DBB|BMP,X,PSB'`). An unresolved `EXEC PROC` is a gap.
+- **Step execution:** `JobRun._run` verifies engine availability (`_require_engine_for_cobol`),
+  evaluates step conditions (`_evaluate_step_conditions`), and runs steps via
+  `_execute_job_steps`. COBOL steps are generated and reduced to one case with all DD-bound
+  sequential and indexed files real (`step_suite`, via `_step_suite_mock_open` and
+  `_step_suite_in_mock`, including files of `USE REAL CALL` callees via `_step_files(reals=)`),
+  and run in process through `JobOptions.engine` (`engine.suite_engine.ENGINE`, capturing
+  output via `_console.capture`; `.cut` rewrites are atomic). Stub steps (`JobRun._run_stub`)
+  delegate input staging and output action resolution to `_stage_stub_inputs` and
+  `_resolve_stub_output_data`. Launchers (`runner.LAUNCHERS`, from `lucille.jcl.api`'s
+  `TSO_LAUNCHERS` / `IMS_LAUNCHERS` via `JobStep.effective_programs()`) unwrap
+  `IKJEFT01`/`1A`/`1B` (single-program in-stream `SYSTSIN`, `launched_program`) and IMS batch
+  regions (`PGM=DFSRRC00,PARM='DLI|DBB|BMP,X,PSB'`). An unresolved `EXEC PROC` is a gap.
 - **Real DB2 & IMS/DL/I (`src/lucille/mock/jobstream/db_state.py`):**
   - When `--ddl` (`JobOptions.ddl`, optional `--db-seed`) is provided, `JobDbState` opens a
     persistent SQLite `Db2SqliteEngine` shared across all steps of the job (and carried
@@ -105,11 +109,12 @@ both must permit execution):
 - `COND=` supports lists including `EVEN`/`ONLY`, ignores tests referencing bypassed steps
   (tracked in `bypassed`), and resolves unqualified step names inside a `PROC` to the same
   PROC invocation (`B.PS2`'s `PS1` -> `B.PS1`; ambiguous names are a gap).
-- `IF` supports `|` (OR), lone `¬` (NOT), `NG`/`¬>`/`^>` (LE), `NL`/`¬<`/`^<` (GE),
-  `ABEND = TRUE/FALSE`, `stepname.RUN = TRUE/FALSE` (`EQ`/`NE`/`¬=`), and `ABENDCC` (false
-  when no abend occurred; gap if abended since abend codes are not tracked). Evaluates `AND`
-  and `OR` at equal precedence, left to right, with short-circuit skipping of unevaluated
-  operands (unrun steps on skipped branches do not gap).
+- `IF` (`_IfParser`, with `_run_atom` and `_rc_atom` for `.RUN` and `.RC` tests) supports `|`
+  (OR), lone `¬` (NOT), `NG`/`¬>`/`^>` (LE), `NL`/`¬<`/`^<` (GE), `ABEND = TRUE/FALSE`,
+  `stepname.RUN = TRUE/FALSE` (`EQ`/`NE`/`¬=`), and `ABENDCC` (false when no abend occurred;
+  gap if abended since abend codes are not tracked). Evaluates `AND` and `OR` at equal
+  precedence, left to right, with short-circuit skipping of unevaluated operands (unrun steps
+  on skipped branches do not gap).
 
 ## Utilities (`IEFBR14`, `IEBGENER`, `SORT` / `MERGE`)
 
@@ -157,10 +162,11 @@ both must permit execution):
     carried as `path_of` so COBOL steps resolve reads/writes via `JobRun.base_of`.
     `BLDINDEX` checks each output dataset and validates `UNIQUEKEY` uniqueness (RC `4` on
     duplicates, RC `0` for `NONUNIQUEKEY`). `DEFINE GDG`/`NONVSAM` are no-ops.
-  - `REPRO` (`INFILE`/`INDATASET` -> `OUTFILE`/`OUTDATASET`): loads empty KSDS in input order
-    (out-of-order key RC `8`, `ERRORLIMIT` gaps), merges into non-empty KSDS in key order
-    (duplicate dropped RC `8` unless `REPLACE`), `REUSE` resets reusable clusters (gaps if
-    non-empty without `REUSE`). Unsupported operands (`FROMKEY`, `COUNT`, `ALTER`) gap.
+  - `REPRO` (`Idcams._repro`, via `_repro_options`, `_repro_input_records`, and
+    `_repro_target`; `INFILE`/`INDATASET` -> `OUTFILE`/`OUTDATASET`): loads empty KSDS in
+    input order (out-of-order key RC `8`, `ERRORLIMIT` gaps), merges into non-empty KSDS in
+    key order (duplicate dropped RC `8` unless `REPLACE`), `REUSE` resets reusable clusters
+    (gaps if non-empty without `REUSE`). Unsupported operands (`FROMKEY`, `COUNT`, `ALTER`) gap.
   - `DELETE`: RC `8` if uncataloged; supports single-qualifier `*` (not first) and `%`
     wildcards (`HLQ.A*`, `**`, `MASK` gap); deleting a PDS removes its `NAME(member)` entries
     (`JobRun.delete_dataset`).

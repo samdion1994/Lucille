@@ -22,10 +22,10 @@ Test harness generation, state snapshotting, multi-program linking, and recordin
 
 ## Driver scaffold
 
-`splicer/driver.py`'s `build_driver` returns a `DriverArtifact` (WORKING-STORAGE declarations + PROCEDURE DIVISION paragraphs) prepended before the program's own paragraphs so the program's original first paragraph never executes automatically.
+`splicer/driver.py`'s `build_driver` (delegating to `_driver_working_storage`, `_suite_main_paragraph`, `_reset_and_snapshot_paragraphs`, and `_build_testcase_paragraph`) returns a `DriverArtifact` (WORKING-STORAGE declarations + PROCEDURE DIVISION paragraphs) prepended before the program's own paragraphs so the program's original first paragraph never executes automatically.
 
 - **Suite entry (`UT-TESTSUITE-<name>`)**: named via `suite_paragraph_name` (capped at 30 chars for IBM Enterprise COBOL), runs `BEFORE-ALL` setup/save once if present, performs `UT-TESTCASE-001`, `002`, ... in order, displays `__LUCILLE__ SUMMARY`, sets `MOVE 0 TO RETURN-CODE`, and executes `STOP RUN` (pass/fail travels in markers, not process exit code).
-- **Per-case lifecycle (`UT-TESTCASE-NNN`)**:
+- **Per-case lifecycle (`UT-TESTCASE-NNN`)**: `_build_testcase_paragraph` delegates setup, checks, and recording markers to `_testcase_setup_lines`, `_expectation_check_lines`, `_verification_check_lines`, and `_record_target_lines`:
   1. Performs `UT-RESET-WORKING-STORAGE` (when `reset_lines` non-empty) and `UT-RESTORE-STATE` (when `BEFORE-ALL` snapshot exists).
   2. Sets `MOVE 0 TO RETURN-CODE`, `MOVE "N" TO UT-EARLY-EXIT`, and `MOVE "<NNN>" TO UT-CURRENT-CASE`.
   3. Initializes case tallies (0, or saved `-START` count from `BEFORE-ALL`), `-BASE` baselines, and ordering counters (`_order_start_lines`).
