@@ -181,18 +181,28 @@ COBOL word lists: `FIGURATIVE_CANONICAL`, `FIGURATIVE_CONSTANTS` (13 words, no
 
 ## Inline comments & tokenize pipeline
 
-**Free-form `*>` inline comments:** `tokenize_program_text` checks `char == "*"
-and text[pos+1] == ">"` after string literals and before single-char dispatch
-(leaving `"A *> B"` and `**` intact), emitting the rest of the line as `COMMENT`
-(skipped by `skip_whitespace()`). Pinned by
+**Free-form `*>` inline comments:** `tokenize_program_text` delegates string
+literals to `_handle_string_literal` (`_should_start_string_continuation`) and
+non-word characters to `_handle_symbol_or_stray` (which checks `char == "*" and
+text[pos+1] == ">"` before single-char dispatch via
+`_handle_single_char_or_decimal`, leaving `"A *> B"` and `**` intact), emitting
+the rest of the line as `COMMENT` (skipped by `skip_whitespace()`). Fixed-format
+line handling in `handle_cobol_line_format` delegates multi-line string state to
+`_next_line_is_continuation`, `_try_start_value_multiline_string`,
+`_try_start_leading_quote_string`, `_try_late_continuation_quote`, and
+`_handle_open_multiline_string`, while `_continue_multiline_string` splits line
+scanning and unclosed-continuation recovery into `_scan_multiline_string_line`
+and `_close_missing_continuation_string`. Pinned by
 `tests/cobol/regression/test_inline_comment_stripping.py`.
 
 **`_tokenize_source()` pipeline:** `tokenize_cobol()` and CLI `tokenize` route
 fixed-format text through `normalize_fixed_format` + `free_form=True` (detected
 by `preprocess.source_format.detect_fixed_format`), matching `parse_cobol()` on
 every non-`COMMENT` token (`test_open_findings_m6_regression.py`).
-`_fixed_format_comment_tokens()` and `_merge_comment_tokens()` re-emit stripped
-comment lines at their original line numbers.
+`_fixed_format_comment_tokens()` (delegating per-line text extraction and
+placeholder pairing to `_fixed_format_comment_text` and
+`_fallback_fixed_format_comments`) and `_merge_comment_tokens()` re-emit
+stripped comment lines at their original line numbers.
 
 * **Normalization warnings:** prepended to `_tokenize_source`'s third tuple
   element ahead of `lexer.get_warnings()`; unterminated-literal retry uses
@@ -219,16 +229,16 @@ trade-off: space-free `COMPUTE X = 5E10-Y.` lexes `5E10-Y` as one `IDENTIFIER`.
 
 **IDENTIFICATION DIVISION comment-entries:** `AUTHOR.`, `INSTALLATION.`,
 `DATE-WRITTEN.`, `DATE-COMPILED.`, `SECURITY.`, `REMARKS.` take verbatim free
-text. On the free-form path, `_comment_entry_starts(source, lines)` (skipped
-unless a multiline regex finds a comment-entry name at line start) maps each
-line to its comment-entry offset, and `_comment_entry_line_tokens()` emits one
-`COMMENT_ENTRY` token. A unit omitting `IDENTIFICATION DIVISION` uses
-`PROGRAM-ID`/`FUNCTION-ID`/`CLASS-ID`/`METHOD-ID` to establish Area A
-(`_UNIT_ID_RE`). Area A entries claim following Area B lines up to the next
-Area A line or an Area B `COPY`/`EJECT`/`SKIP1-3`/`TITLE <literal>`
-(`_COMMENT_ENTRY_END_RE`; bare `TITLE` prose stays in the entry). Deeper-indented
-entries claim their own line, or continue past an empty period up to the closing
-period (`_continues_loose_entry`). `CobolParser` warns via
+text. On the free-form path, `_comment_entry_starts(source, lines)` (backed by
+`_CommentEntryScanner`, skipped unless a multiline regex finds a comment-entry
+name at line start) maps each line to its comment-entry offset, and
+`_comment_entry_line_tokens()` emits one `COMMENT_ENTRY` token. A unit omitting
+`IDENTIFICATION DIVISION` uses `PROGRAM-ID`/`FUNCTION-ID`/`CLASS-ID`/`METHOD-ID`
+to establish Area A (`_UNIT_ID_RE`). Area A entries claim following Area B lines
+up to the next Area A line or an Area B `COPY`/`EJECT`/`SKIP1-3`/`TITLE
+<literal>` (`_COMMENT_ENTRY_END_RE`; bare `TITLE` prose stays in the entry).
+Deeper-indented entries claim their own line, or continue past an empty period
+up to the closing period (`_continues_loose_entry`). `CobolParser` warns via
 `_warn_data_without_data_division` if a comment-entry contains DATA DIVISION
 text when the unit has none (`test_comment_entry_verbatim.py`).
 
@@ -275,7 +285,8 @@ in place through these passes:
    abutting leading reserved words (`NOT(`, `AND(`, `OR(`, `UNTIL(`). Leaves
    `PIC -(5)9`, `TAB(I)`, `B(1:2)`, `A-(4)` untouched
    (`test_copybook_template_placeholders.py`).
-5. **`_drop_stray_chars()`:** Outside EXEC:
+5. **`_drop_stray_chars()`:** Outside EXEC (delegating `#`/`@` handling to
+   `_handle_sql_name_char` and summary warnings to `_emit_stray_char_warnings`):
    * Declared currency `#`/`@` inside a PICTURE string -> `CURRENCY`.
    * `#`/`@` abutting a word (even if declared currency, e.g. `WS-#N`) -> glued
      into one `IDENTIFIER` with warning `Non-standard character '#' read as part

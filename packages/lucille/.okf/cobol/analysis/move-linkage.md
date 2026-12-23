@@ -3,7 +3,7 @@ type: Module
 title: MOVE Type and Same-File Linkage Checkers
 description: MoveTypeChecker (move_type_checker.py) and LinkageChecker (linkage_checker.py) -- PICTURE category compatibility for MOVE statements and same-source CALL/ENTRY/LINKAGE validation.
 tags: [analysis, move-type, linkage, picture, call]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # MOVE Type and Same-File Linkage Checkers
@@ -74,7 +74,9 @@ Checks MOVE statements for category-incompatible sender/receiver pairs.
   REDEFINES, OCCURS, INDEX/POINTER and their subtrees) and checked pair by
   pair with qualified violation names (`AMT OF GRP-A -> AMT OF GRP-B`).
   Unresolvable groups increment `unresolved_count`.
-* **Intrinsic `FUNCTION` sources (#291)**: resolved via
+* **Intrinsic `FUNCTION` sources (#291)**: parsed by `_function_source` using
+  `_paren_groups` / `_scan_paren_group` and `_split_arguments` /
+  `_split_argument_words`, then resolved via
   `dialects.le_signatures.intrinsic_signature(name).returns` (`alphanumeric`,
   `integer`, `numeric` with unknown integer-ness `None`). `SUM`/`REM`/`RANGE`/
   `MAX`/`MIN`/`ABS` derive integer-ness from arguments; `TRIM`/`ABS`/`USUBSTR`/
@@ -107,7 +109,10 @@ report: LinkageReport = LinkageChecker().check(ast)
 ```
 
 Validates LINKAGE SECTION items and CALL statements against entry interfaces
-in the same compilation unit.
+in the same compilation unit (`_check_unit` delegates per-node dispatch to
+`_process_unit_node`, and `_validate_call` delegates operand marking and
+passing-mode checks to `_mark_call_operands_referenced` and
+`_check_call_passing_modes`).
 
 * **`PASSING_MODE_MISMATCH`**: compares CALL `BY VALUE`/`BY REFERENCE`
   (default REFERENCE) positionally against the callee's `PROCEDURE DIVISION

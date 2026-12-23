@@ -185,33 +185,10 @@ class SpecialEntryParser:
         self._warn_unparsed(token, item)
         self._skip_to_entry_end(token_stream)
 
-    def parse_condition_name_item(
-        self, token_stream: ITokenStream
-    ) -> ConditionNameItem | None:
-        """Parse a level-88 condition name item.
-
-        Format: 88 condition-name VALUE [IS] literal {literal | THROUGH literal}...
-        """
-        level_token = token_stream.consume()  # consume '88'
-        location = getattr(level_token, "location", None)
-        if location is None:
-            location = SourceLocation(0, 0)
-
-        # The name may start the next line; a bare peek recorded the
-        # NEWLINE token's "\n" as the name.
-        _skip_newlines(token_stream)
-        name_token = token_stream.peek()
-        if not name_token or not name_token.value:
-            return None
-        if name_token.type in (TokenType.PERIOD, TokenType.LEVEL_NUMBER):
-            # ``88 .``: no condition-name; the period still ends the entry.
-            self._error("level-88 entry requires a condition-name", location)
-            return None
-        name = name_token.value
-        token_stream.consume()
-
-        item = ConditionNameItem(name, location)
-
+    def _advance_to_value_clause(
+        self, token_stream: ITokenStream, item: ConditionNameItem
+    ) -> bool:
+        """Skip tokens up to ``VALUE [IS]`` / ``VALUES [ARE]``, warning on skipped content."""
         # Skip to the VALUE keyword. Anything skipped on the way is reported
         # (``88 A1 VALU 'Y'.`` lost its values without a trace), and the
         # skip stops where the entry ends, so a value that lexes as a level
@@ -243,13 +220,110 @@ class SpecialEntryParser:
                 skipped = t
         if skipped is not None:
             self._warn_unparsed(skipped, item)
-        if not has_value_clause:
-            # No value list to read: a level number here is the next entry's.
-            end = token_stream.peek()
-            if end is not None and end.type == TokenType.PERIOD:
-                token_stream.consume()
-            return item
+        return has_value_clause
 
+    @staticmethod
+    def _consume_all_value(
+        token_stream: ITokenStream, item: ConditionNameItem, all_token: Any
+    ) -> None:
+        """Consume ``ALL literal`` or ``ALL figurative-constant`` for a level-88 value."""
+        # ``VALUE ALL 'X'``: one value, the literal repeated to the
+        # field's width. Stored the way a non-88 ``VALUE ALL`` is
+        # (``ALL "X"`` / ``ALL SPACES``, see
+        # ``data_clauses.parse_value_clause``); it was two values,
+        # ``ALL`` and ``X``, and ``X`` read as a one-character value.
+        token_stream.consume()
+        # the repeated literal may start the next line (META-C14)
+        _skip_newlines(token_stream)
+        operand = token_stream.peek()
+        if operand is not None and operand.type == TokenType.STRING_LITERAL:
+            item.add_value(
+                kind="all",
+                value="ALL "
+                + (
+                    operand.raw_value
+                    if operand.raw_value
+                    else quote_literal(operand.value)
+                ),
+            )
+            token_stream.consume()
+        elif (
+            operand is not None
+            and operand.type == TokenType.FIGURATIVE_CONSTANT
+            and operand.value.upper() != "ALL"
+        ):
+            item.add_value(f"ALL {operand.value}", "all")
+            token_stream.consume()
+        else:
+            item.add_value(all_token.value)
+
+    @staticmethod
+    def _consume_signed_value(
+        token_stream: ITokenStream, item: ConditionNameItem, sign_token: Any
+    ) -> bool:
+        """Consume a signed numeric literal; return False when no numeric follows."""
+        next_token = token_stream.peek(1)
+        if next_token and next_token.type in (
+            TokenType.NUMERIC_LITERAL,
+            TokenType.LEVEL_NUMBER,
+        ):
+            item.add_value(f"{sign_token.value}{next_token.value}", "numeric")
+            token_stream.consume()
+            token_stream.consume()
+            return True
+        return False
+
+    @staticmethod
+    def _consume_through_value(
+        token_stream: ITokenStream, item: ConditionNameItem
+    ) -> None:
+        """Consume ``THROUGH|THRU <end-literal>`` for a level-88 range."""
+        token_stream.consume()
+        # The range end may start the next line (``VALUE 1 THRU`` /
+        # ``5.``); peeking straight at the NEWLINE dropped the
+        # THROUGH marker and degraded the range to its endpoints.
+        _skip_newlines(token_stream)
+        end_token = token_stream.peek()
+        # A figurative end (``LOW-VALUE THRU HIGH-VALUE``) is a range
+        # end like any literal; it used to fall through as a second
+        # discrete value, dropping the THROUGH marker (#468).
+        if end_token and (
+            end_token.type
+            in (
+                TokenType.STRING_LITERAL,
+                TokenType.NUMERIC_LITERAL,
+                TokenType.LEVEL_NUMBER,
+            )
+            or (
+                end_token.type == TokenType.FIGURATIVE_CONSTANT
+                and (end_token.value or "").upper() != "ALL"
+            )
+        ):
+            item.add_value(
+                f"THROUGH:{_condition_literal(end_token)}",
+                _literal_kind(end_token),
+            )
+            token_stream.consume()
+        elif end_token and end_token.type in (TokenType.MINUS, TokenType.PLUS):
+            # A signed range end (``VALUE -9 THRU -1``): the sign is
+            # its own token, exactly as in the value branch above.
+            # Without this lookahead the THROUGH marker was dropped
+            # and the range degraded to its two endpoints.
+            after_sign = token_stream.peek(1)
+            if after_sign and after_sign.type in (
+                TokenType.NUMERIC_LITERAL,
+                TokenType.LEVEL_NUMBER,
+            ):
+                item.add_value(
+                    f"THROUGH:{end_token.value}{after_sign.value}", "numeric"
+                )
+                token_stream.consume()
+                token_stream.consume()
+
+    def _collect_condition_values(
+        self, token_stream: ITokenStream, item: ConditionNameItem
+    ) -> None:
+        """Collect all VALUE literals and THROUGH ranges for *item*."""
         # Collect value literals. LEVEL_NUMBER is accepted as a numeric
         # literal (the lexer types 1-2 digit integers as LEVEL_NUMBER even
         # in value position), except at the start of a line where it opens
@@ -260,115 +334,64 @@ class SpecialEntryParser:
         at_line_start = False
         while not token_stream.is_empty():
             t = token_stream.peek()
-            if not t:
-                break
-            if t.type == TokenType.PERIOD:
+            if not t or t.type == TokenType.PERIOD:
                 break
             if at_line_start and _opens_next_entry(token_stream):
                 break
             at_line_start = t.type == TokenType.NEWLINE
             if t.type == TokenType.FIGURATIVE_CONSTANT and t.value.upper() == "ALL":
-                # ``VALUE ALL 'X'``: one value, the literal repeated to the
-                # field's width. Stored the way a non-88 ``VALUE ALL`` is
-                # (``ALL "X"`` / ``ALL SPACES``, see
-                # ``data_clauses.parse_value_clause``); it was two values,
-                # ``ALL`` and ``X``, and ``X`` read as a one-character value.
-                token_stream.consume()
-                # the repeated literal may start the next line (META-C14)
-                _skip_newlines(token_stream)
-                operand = token_stream.peek()
-                if operand is not None and operand.type == TokenType.STRING_LITERAL:
-                    item.add_value(
-                        kind="all",
-                        value="ALL "
-                        + (
-                            operand.raw_value
-                            if operand.raw_value
-                            else quote_literal(operand.value)
-                        ),
-                    )
-                    token_stream.consume()
-                elif (
-                    operand is not None
-                    and operand.type == TokenType.FIGURATIVE_CONSTANT
-                    and operand.value.upper() != "ALL"
-                ):
-                    item.add_value(f"ALL {operand.value}", "all")
-                    token_stream.consume()
-                else:
-                    item.add_value(t.value)
-            elif t.type in (
-                TokenType.STRING_LITERAL,
-                TokenType.NUMERIC_LITERAL,
-                TokenType.FIGURATIVE_CONSTANT,
-                TokenType.LEVEL_NUMBER,
-            ):
+                self._consume_all_value(token_stream, item, t)
+            elif t.type in _LITERAL_TOKEN_TYPES:
                 item.add_value(_condition_literal(t), _literal_kind(t))
                 token_stream.consume()
             elif t.type in (TokenType.MINUS, TokenType.PLUS):
-                sign_value = t.value
-                next_token = token_stream.peek(1)
-                if next_token and next_token.type in (
-                    TokenType.NUMERIC_LITERAL,
-                    TokenType.LEVEL_NUMBER,
-                ):
-                    item.add_value(f"{sign_value}{next_token.value}", "numeric")
-                    token_stream.consume()
-                    token_stream.consume()
-                else:
+                if not self._consume_signed_value(token_stream, item, t):
                     break
-            elif t.value == "," or t.type == TokenType.SEMICOLON:
+            elif t.value == "," or t.type in (TokenType.SEMICOLON, TokenType.NEWLINE):
                 # A semicolon separates values exactly as a comma does
                 # (``VALUES 'A', 'B'; 'C'``); it used to end the list and
                 # silently drop every value after it.
                 token_stream.consume()
-            elif t.type == TokenType.NEWLINE:
-                token_stream.consume()
             elif t.value and t.value.upper() in ("THROUGH", "THRU"):
-                token_stream.consume()
-                # The range end may start the next line (``VALUE 1 THRU`` /
-                # ``5.``); peeking straight at the NEWLINE dropped the
-                # THROUGH marker and degraded the range to its endpoints.
-                _skip_newlines(token_stream)
-                end_token = token_stream.peek()
-                # A figurative end (``LOW-VALUE THRU HIGH-VALUE``) is a range
-                # end like any literal; it used to fall through as a second
-                # discrete value, dropping the THROUGH marker (#468).
-                if end_token and (
-                    end_token.type
-                    in (
-                        TokenType.STRING_LITERAL,
-                        TokenType.NUMERIC_LITERAL,
-                        TokenType.LEVEL_NUMBER,
-                    )
-                    or (
-                        end_token.type == TokenType.FIGURATIVE_CONSTANT
-                        and (end_token.value or "").upper() != "ALL"
-                    )
-                ):
-                    item.add_value(
-                        f"THROUGH:{_condition_literal(end_token)}",
-                        _literal_kind(end_token),
-                    )
-                    token_stream.consume()
-                elif end_token and end_token.type in (TokenType.MINUS, TokenType.PLUS):
-                    # A signed range end (``VALUE -9 THRU -1``): the sign is
-                    # its own token, exactly as in the value branch above.
-                    # Without this lookahead the THROUGH marker was dropped
-                    # and the range degraded to its two endpoints.
-                    after_sign = token_stream.peek(1)
-                    if after_sign and after_sign.type in (
-                        TokenType.NUMERIC_LITERAL,
-                        TokenType.LEVEL_NUMBER,
-                    ):
-                        item.add_value(
-                            f"THROUGH:{end_token.value}{after_sign.value}", "numeric"
-                        )
-                        token_stream.consume()
-                        token_stream.consume()
+                self._consume_through_value(token_stream, item)
             else:
                 break
 
+    def parse_condition_name_item(
+        self, token_stream: ITokenStream
+    ) -> ConditionNameItem | None:
+        """Parse a level-88 condition name item.
+
+        Format: 88 condition-name VALUE [IS] literal {literal | THROUGH literal}...
+        """
+        level_token = token_stream.consume()  # consume '88'
+        location = getattr(level_token, "location", None)
+        if location is None:
+            location = SourceLocation(0, 0)
+
+        # The name may start the next line; a bare peek recorded the
+        # NEWLINE token's "\n" as the name.
+        _skip_newlines(token_stream)
+        name_token = token_stream.peek()
+        if not name_token or not name_token.value:
+            return None
+        if name_token.type in (TokenType.PERIOD, TokenType.LEVEL_NUMBER):
+            # ``88 .``: no condition-name; the period still ends the entry.
+            self._error("level-88 entry requires a condition-name", location)
+            return None
+        name = name_token.value
+        token_stream.consume()
+
+        item = ConditionNameItem(name, location)
+
+        if not self._advance_to_value_clause(token_stream, item):
+            # No value list to read: a level number here is the next entry's.
+            end = token_stream.peek()
+            if end is not None and end.type == TokenType.PERIOD:
+                token_stream.consume()
+            return item
+
+        self._collect_condition_values(token_stream, item)
         self._parse_when_set_to_false(token_stream, item)
         self._warn_dropped_condition_tokens(token_stream, item)
 
@@ -381,8 +404,38 @@ class SpecialEntryParser:
         return item
 
     @staticmethod
+    def _peek_meaningful(token_stream: ITokenStream, offset: int) -> tuple[Any, int]:
+        """Peek past NEWLINE tokens starting at *offset*."""
+        tok = token_stream.peek(offset)
+        while tok is not None and tok.type == TokenType.NEWLINE:
+            offset += 1
+            tok = token_stream.peek(offset)
+        return tok, offset
+
+    @classmethod
+    def _peek_signed_literal(
+        cls, token_stream: ITokenStream, offset: int
+    ) -> tuple[str, Any, int] | None:
+        """Peek an optional sign plus literal token at *offset*, or None."""
+        literal, offset = cls._peek_meaningful(token_stream, offset)
+        sign = ""
+        if literal and literal.type in (TokenType.MINUS, TokenType.PLUS):
+            after = token_stream.peek(offset + 1)
+            if not after or after.type not in (
+                TokenType.NUMERIC_LITERAL,
+                TokenType.LEVEL_NUMBER,
+            ):
+                return None
+            sign = literal.value
+            offset += 1
+            literal = after
+        if not literal or literal.type not in _LITERAL_TOKEN_TYPES:
+            return None
+        return sign, literal, offset
+
+    @classmethod
     def _parse_when_set_to_false(
-        token_stream: ITokenStream, item: ConditionNameItem
+        cls, token_stream: ITokenStream, item: ConditionNameItem
     ) -> None:
         """``WHEN SET TO FALSE [IS] literal`` after a level-88 value list.
 
@@ -391,18 +444,10 @@ class SpecialEntryParser:
         the period with no trace. Recorded as ``item.false_value``; a sign
         token before a numeric literal is folded in as in the value list.
         """
-
         # Every word of the phrase may start a continuation line, so each
         # peek steps over NEWLINE tokens; a fixed-offset peek missed the
         # phrase (and the false value) whenever it was split across lines.
-        def meaningful(offset: int) -> tuple[Any, int]:
-            tok = token_stream.peek(offset)
-            while tok is not None and tok.type == TokenType.NEWLINE:
-                offset += 1
-                tok = token_stream.peek(offset)
-            return tok, offset
-
-        t, offset = meaningful(0)
+        t, offset = cls._peek_meaningful(token_stream, 0)
         if not t or not t.value or t.value.upper() not in ("WHEN", "FALSE"):
             return
         # ``WHEN SET TO`` are optional words (ISO 2002 / GnuCOBOL: ``88 V
@@ -410,37 +455,22 @@ class SpecialEntryParser:
         if t.value.upper() == "WHEN":
             offset += 1
         for keyword in ("SET", "TO"):
-            nxt, at = meaningful(offset)
+            nxt, at = cls._peek_meaningful(token_stream, offset)
             if nxt and nxt.value and nxt.value.upper() == keyword:
                 offset = at + 1
-        nxt, offset = meaningful(offset)
+        nxt, offset = cls._peek_meaningful(token_stream, offset)
         if not nxt or not nxt.value or nxt.value.upper() != "FALSE":
             return
         offset += 1
-        nxt, at = meaningful(offset)
+        nxt, at = cls._peek_meaningful(token_stream, offset)
         if nxt and nxt.value and nxt.value.upper() == "IS":
             offset = at + 1
-        literal, offset = meaningful(offset)
-        sign = ""
-        if literal and literal.type in (TokenType.MINUS, TokenType.PLUS):
-            after = token_stream.peek(offset + 1)
-            if not after or after.type not in (
-                TokenType.NUMERIC_LITERAL,
-                TokenType.LEVEL_NUMBER,
-            ):
-                return
-            sign = literal.value
-            offset += 1
-            literal = after
-        if not literal or literal.type not in (
-            TokenType.STRING_LITERAL,
-            TokenType.NUMERIC_LITERAL,
-            TokenType.FIGURATIVE_CONSTANT,
-            TokenType.LEVEL_NUMBER,
-        ):
+        matched = cls._peek_signed_literal(token_stream, offset)
+        if matched is None:
             return
+        sign, literal, end_offset = matched
         item.false_value = f"{sign}{_condition_literal(literal)}"
-        for _ in range(offset + 1):
+        for _ in range(end_offset + 1):
             token_stream.consume()
 
     def parse_renames_item(self, token_stream: ITokenStream) -> RenamesItem | None:

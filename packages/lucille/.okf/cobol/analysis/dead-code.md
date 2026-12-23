@@ -169,6 +169,20 @@ report: InputDependenceReport = InputDependenceAnalyzer().analyze(ast, extra_inp
   `MAX_STEPS`, 200M `MAX_COMPARISONS`, recursive PERFORMs, or ENTRY points.
   When `executed_lines` is passed, `unreachable()` also prunes outcomes ruled
   out by `ValuePass` (`REASON_VALUES`).
+* **Internal structure**: in `input_dependence.py`, `_Builder._stmt` and
+  `_Builder._drain` dispatch to per-construct helpers (`_stmt_if`,
+  `_stmt_evaluate`, `_stmt_search`, `_stmt_goto`, `_stmt_exit`,
+  `_stmt_sort_merge`, `_stmt_clauses_or_plain`; `_drain_end`, `_drain_edge`),
+  `InputDependenceAnalyzer._analyze` splits fact gathering, taint fixpoint, and
+  decision construction (`_collect_stmt_facts`, `_run_taint_fixpoint`,
+  `_build_decisions`, `_independent_clauses`), `_post_dominators` uses
+  `_reverse_postorder` / `_compute_node_idom`, and `unreachable()` delegates to
+  `_collect_pruned_outcomes` / `_record_unreachable_units` /
+  `_record_unreachable_decisions`. In `_values.py`, `_Layout._lay` splits into
+  `_lay_group` / `_lay_elementary` / `_record_initial_value`,
+  `ConditionDecider._decide` into `_decide_logical` / `_decide_relation`,
+  `ValuePass._run_once` into `_initial_env` / `_join_nodes`, and
+  `ValuePass._move_bytes` into `_move_numeric_bytes` / `_move_text_bytes`.
 
 Tests: `tests/cobol/unit/analysis/test_input_dependence.py`,
 `tests/cobol/unit/analysis/test_input_dependence_values.py`.

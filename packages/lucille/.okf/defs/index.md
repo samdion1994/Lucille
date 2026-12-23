@@ -487,3 +487,4 @@ CodeRabbit on PR 192 (2026-12-15): `looks_like_ims_system_definition` reads whol
 - `mfs.py`: `_pair_ints` reads only `(row, col)` from `POS=(row,col[,pp])` so the 3rd suboperand (physical page number) is never misread as field length; an unnamed `FMT` resets `self.fmt`/`self.page`/`self.div_type` and emits a warning (as do `DEV`/`DIV`/`DPAGE`/`DFLD` outside a `FMT` and unnamed `MSG`) instead of absorbing fields into the previous format.
 - `ims_link.py`: `_check_keylen` skips `keylen-missing` when `needed == 0` (no sequence fields on any sensitive segment path).
 
+2026-12-23 (complexity burndown): `ddl.py` tracks per-pass lexing state in `_LexState` and splits `_lex()` into `_continue_open_string()`, `_lex_line()`, and `_lex_token_at()` with unchanged lexing behavior.

@@ -376,9 +376,8 @@ class _DataIndex:
         return out
 
 
-def _argument_shape(text: str, index: _DataIndex) -> OperandShape:
-    """The shape of one CALL argument as the caller writes it."""
-    stripped = text.strip()
+def _literal_or_special_shape(stripped: str) -> OperandShape | None:
+    """Shape of a non-data-item CALL argument (OMITTED, register, literal), else None."""
     upper = stripped.upper()
     if upper == "OMITTED":
         return OperandShape(text=stripped, unknown_reason="it is OMITTED")
@@ -410,6 +409,15 @@ def _argument_shape(text: str, index: _DataIndex) -> OperandShape:
             unknown_reason="it is a numeric literal or figurative constant, "
             "whose passed length the compiler chooses",
         )
+    return None
+
+
+def _argument_shape(text: str, index: _DataIndex) -> OperandShape:
+    """The shape of one CALL argument as the caller writes it."""
+    stripped = text.strip()
+    special = _literal_or_special_shape(stripped)
+    if special is not None:
+        return special
 
     groups = _SUBSCRIPT_RE.findall(stripped)
     bare = _SUBSCRIPT_RE.sub(" ", stripped)
@@ -754,19 +762,35 @@ def _modes_conflict(mode: str, declared_mode: str) -> bool:
     return declared_mode == "REFERENCE" and mode == "VALUE"
 
 
-def _compare_one(
-    site: _CallSite,
-    target: str,
-    callee: _Interface,
-    report: CallInterfaceReport,
-    unknown_notes: set[str],
-) -> None:
-    # A dynamic CALL with several candidate targets reaches one of them at
-    # run time, which one depends on flow the value set does not track: a
-    # mismatch with one candidate is a "may", not an "is".
-    possible = site.targets if site.is_dynamic and len(site.targets) > 1 else ()
+class _CallPairComparator:
+    """Compares one CALL site against one resolved callee interface."""
+
+    def __init__(
+        self,
+        site: _CallSite,
+        target: str,
+        callee: _Interface,
+        report: CallInterfaceReport,
+        unknown_notes: set[str],
+    ) -> None:
+        self.site = site
+        self.callee = callee
+        self.report = report
+        self.unknown_notes = unknown_notes
+        # A dynamic CALL with several candidate targets reaches one of them at
+        # run time, which one depends on flow the value set does not track: a
+        # mismatch with one candidate is a "may", not an "is".
+        self.possible = (
+            site.targets if site.is_dynamic and len(site.targets) > 1 else ()
+        )
+        self.call = (
+            f"dynamic CALL (possible target '{target}', one of {len(self.possible)})"
+            if self.possible
+            else f"CALL '{target}'"
+        )
 
     def add(
+        self,
         kind: str,
         severity: str,
         message: str,
@@ -774,46 +798,128 @@ def _compare_one(
         argument: OperandShape | None = None,
         parameter: OperandShape | None = None,
     ) -> None:
-        if possible:
+        if self.possible:
             severity = "warning" if severity == "error" else severity
-        report.findings.append(
+        self.report.findings.append(
             CallInterfaceFinding(
                 kind=kind,
                 severity=severity,
                 message=message,
-                caller=site.caller,
-                callee=callee.program_id,
-                path=site.path,
-                line=site.line,
-                origin_file=site.origin_file,
-                callee_path=callee.path,
+                caller=self.site.caller,
+                callee=self.callee.program_id,
+                path=self.site.path,
+                line=self.site.line,
+                origin_file=self.site.origin_file,
+                callee_path=self.callee.path,
                 position=position,
                 argument=argument,
                 parameter=parameter,
-                possible_targets=possible,
+                possible_targets=self.possible,
             )
         )
 
-    call = (
-        f"dynamic CALL (possible target '{target}', one of {len(possible)})"
-        if possible
-        else f"CALL '{target}'"
-    )
-    passed, declared = len(site.arguments), len(callee.parameters)
-    if passed != declared:
-        add(
-            KIND_ARGUMENT_COUNT,
-            "error",
-            f"{call} passes {passed} argument(s) but {callee.entry} "
-            f"declares {declared}",
-        )
+    def compare_length(
+        self, position: int, argument: OperandShape, parameter: OperandShape
+    ) -> None:
+        if argument.byte_length is None or parameter.byte_length is None:
+            reason = argument.unknown_reason or parameter.unknown_reason
+            subject = (
+                f"argument {argument.text}"
+                if argument.byte_length is None
+                else f"{self.callee.entry}'s {parameter.text}"
+            )
+            self.unknown_notes.add(
+                f"{self.site.origin_file or self.site.path}:{self.site.line}: "
+                f"{self.call} argument {position}: length not "
+                f"compared ({subject}: {reason})"
+            )
+            return
+        if (
+            argument.byte_length < parameter.byte_length
+            and parameter.byte_length >= MAX_BUFFER_BYTES
+        ):
+            self.add(
+                KIND_LENGTH,
+                "info",
+                f"{self.call} argument {position} ({argument.text}) is "
+                f"{argument.byte_length} byte(s) but {self.callee.entry}'s "
+                f"{parameter.text} is a maximum-size buffer of "
+                f"{parameter.byte_length}: fine as long as the callee is told "
+                "the real length and stays inside it",
+                position,
+                argument,
+                parameter,
+            )
+        elif argument.byte_length < parameter.byte_length:
+            self.add(
+                KIND_LENGTH,
+                "error",
+                f"{self.call} argument {position} ({argument.text}) is "
+                f"{argument.byte_length} byte(s) but {self.callee.entry}'s "
+                f"{parameter.text} is {parameter.byte_length}: the callee "
+                f"addresses {parameter.byte_length - argument.byte_length} "
+                "byte(s) past it",
+                position,
+                argument,
+                parameter,
+            )
+        elif argument.byte_length > parameter.byte_length:
+            self.add(
+                KIND_LENGTH,
+                "info",
+                f"{self.call} argument {position} ({argument.text}) is "
+                f"{argument.byte_length} byte(s) but {self.callee.entry}'s "
+                f"{parameter.text} is {parameter.byte_length}: the callee sees "
+                "only the first part of it",
+                position,
+                argument,
+                parameter,
+            )
 
-    for position, (argument, mode, parameter, declared_mode) in enumerate(
-        zip(site.arguments, site.modes, callee.parameters, callee.modes, strict=False),
-        start=1,
-    ):
+    def compare_usage(
+        self, position: int, argument: OperandShape, parameter: OperandShape
+    ) -> None:
+        if (
+            argument.storage
+            and parameter.storage
+            and argument.storage != parameter.storage
+        ):
+            self.add(
+                KIND_USAGE,
+                "warning",
+                f"{self.call} argument {position} ({argument.text}) is "
+                f"{argument.storage} but {self.callee.entry}'s {parameter.text} is "
+                f"{parameter.storage}",
+                position,
+                argument,
+                parameter,
+            )
+        elif (
+            argument.category
+            and parameter.category
+            and argument.category != parameter.category
+        ):
+            self.add(
+                KIND_USAGE,
+                "warning",
+                f"{self.call} argument {position} ({argument.text}) is "
+                f"{argument.category} but {self.callee.entry}'s {parameter.text} is "
+                f"{parameter.category}",
+                position,
+                argument,
+                parameter,
+            )
+
+    def compare_argument(
+        self,
+        position: int,
+        argument: OperandShape,
+        mode: str,
+        parameter: OperandShape,
+        declared_mode: str,
+    ) -> None:
         if argument.text.upper() == "OMITTED":
-            continue
+            return
         if (
             declared_mode == "REFERENCE"
             and mode == "VALUE"
@@ -825,120 +931,66 @@ def _compare_one(
             # An address passed BY VALUE fills the parameter-list slot exactly
             # as BY REFERENCE does (#294); what it points at, and so its length
             # and usage, is not known here.
-            unknown_notes.add(
-                f"{site.origin_file or site.path}:{site.line}: {call} argument "
-                f"{position}: length not compared (argument {argument.text}: it "
-                "passes an address BY VALUE)"
+            self.unknown_notes.add(
+                f"{self.site.origin_file or self.site.path}:{self.site.line}: "
+                f"{self.call} argument {position}: length not compared "
+                f"(argument {argument.text}: it passes an address BY VALUE)"
             )
-            continue
+            return
         if _modes_conflict(mode, declared_mode):
-            add(
+            self.add(
                 KIND_PASSING_MODE,
                 "error",
-                f"{call} passes argument {position} ({argument.text}) BY {mode} "
-                f"but {callee.entry} declares {parameter.text} BY {declared_mode}",
+                f"{self.call} passes argument {position} ({argument.text}) BY {mode} "
+                f"but {self.callee.entry} declares {parameter.text} BY {declared_mode}",
                 position,
                 argument,
                 parameter,
             )
+        self.compare_length(position, argument, parameter)
+        self.compare_usage(position, argument, parameter)
 
-        if argument.byte_length is None or parameter.byte_length is None:
-            reason = argument.unknown_reason or parameter.unknown_reason
-            subject = (
-                f"argument {argument.text}"
-                if argument.byte_length is None
-                else f"{callee.entry}'s {parameter.text}"
-            )
-            unknown_notes.add(
-                f"{site.origin_file or site.path}:{site.line}: {call} argument {position}: length not "
-                f"compared ({subject}: {reason})"
-            )
-        elif (
-            argument.byte_length < parameter.byte_length
-            and parameter.byte_length >= MAX_BUFFER_BYTES
-        ):
-            add(
-                KIND_LENGTH,
-                "info",
-                f"{call} argument {position} ({argument.text}) is "
-                f"{argument.byte_length} byte(s) but {callee.entry}'s "
-                f"{parameter.text} is a maximum-size buffer of "
-                f"{parameter.byte_length}: fine as long as the callee is told "
-                "the real length and stays inside it",
-                position,
-                argument,
-                parameter,
-            )
-        elif argument.byte_length < parameter.byte_length:
-            add(
-                KIND_LENGTH,
-                "error",
-                f"{call} argument {position} ({argument.text}) is "
-                f"{argument.byte_length} byte(s) but {callee.entry}'s "
-                f"{parameter.text} is {parameter.byte_length}: the callee "
-                f"addresses {parameter.byte_length - argument.byte_length} "
-                "byte(s) past it",
-                position,
-                argument,
-                parameter,
-            )
-        elif argument.byte_length > parameter.byte_length:
-            add(
-                KIND_LENGTH,
-                "info",
-                f"{call} argument {position} ({argument.text}) is "
-                f"{argument.byte_length} byte(s) but {callee.entry}'s "
-                f"{parameter.text} is {parameter.byte_length}: the callee sees "
-                "only the first part of it",
-                position,
-                argument,
-                parameter,
-            )
-
-        if (
-            argument.storage
-            and parameter.storage
-            and argument.storage != parameter.storage
-        ):
-            add(
-                KIND_USAGE,
+    def compare_returning(self) -> None:
+        if self.callee.returning and not self.site.returning:
+            self.add(
+                KIND_RETURNING,
                 "warning",
-                f"{call} argument {position} ({argument.text}) is "
-                f"{argument.storage} but {callee.entry}'s {parameter.text} is "
-                f"{parameter.storage}",
-                position,
-                argument,
-                parameter,
+                f"{self.call} has no RETURNING but {self.callee.entry} "
+                f"returns {self.callee.returning}",
             )
-        elif (
-            argument.category
-            and parameter.category
-            and argument.category != parameter.category
-        ):
-            add(
-                KIND_USAGE,
+        elif self.site.returning and not self.callee.returning:
+            self.add(
+                KIND_RETURNING,
                 "warning",
-                f"{call} argument {position} ({argument.text}) is "
-                f"{argument.category} but {callee.entry}'s {parameter.text} is "
-                f"{parameter.category}",
-                position,
-                argument,
-                parameter,
+                f"{self.call} RETURNING {self.site.returning} but "
+                f"{self.callee.entry} declares no RETURNING item",
             )
 
-    if callee.returning and not site.returning:
-        add(
-            KIND_RETURNING,
-            "warning",
-            f"{call} has no RETURNING but {callee.entry} returns {callee.returning}",
+
+def _compare_one(
+    site: _CallSite,
+    target: str,
+    callee: _Interface,
+    report: CallInterfaceReport,
+    unknown_notes: set[str],
+) -> None:
+    comparator = _CallPairComparator(site, target, callee, report, unknown_notes)
+    passed, declared = len(site.arguments), len(callee.parameters)
+    if passed != declared:
+        comparator.add(
+            KIND_ARGUMENT_COUNT,
+            "error",
+            f"{comparator.call} passes {passed} argument(s) but {callee.entry} "
+            f"declares {declared}",
         )
-    elif site.returning and not callee.returning:
-        add(
-            KIND_RETURNING,
-            "warning",
-            f"{call} RETURNING {site.returning} but {callee.entry} declares no "
-            "RETURNING item",
-        )
+
+    for position, (argument, mode, parameter, declared_mode) in enumerate(
+        zip(site.arguments, site.modes, callee.parameters, callee.modes, strict=False),
+        start=1,
+    ):
+        comparator.compare_argument(position, argument, mode, parameter, declared_mode)
+
+    comparator.compare_returning()
 
 
 # ---------------------------------------------------------------------------

@@ -76,7 +76,9 @@ it is never `unreferenced_linkage`.
   #490): `input-output`/`output` -> `input` (`unknown` stays), per entry point.
 
 CLI `program-signature` reports every unit in the file by default (`--program`
-narrows). Tests: `tests/cobol/unit/analysis/test_program_signature.py`.
+narrows); `analyze()` delegates LINKAGE indexing and per-entry parameter
+population to `_index_linkage_declarations` and `_populate_entry_parameters`.
+Tests: `tests/cobol/unit/analysis/test_program_signature.py`.
 
 ## CallInterfaceChecker
 
@@ -115,12 +117,14 @@ zero-byte placeholder.
 `nested_program_called` (graph id `OUTER/INNER`), and dynamic CALL
 `possible_values` (incomplete sets noted in `unchecked`; multi-target sets tag
 `possible_targets` and cap severity at `warning`). Duplicate target
-definitions across files are skipped and noted. `_argument_shape` sizes quoted
-literals (doubled quotes = 1 byte), `X'..'` (half digits), literal-length
-refmods `(start:len)`, and subscripted elements (one occurrence); numeric
-literals, figuratives, `ADDRESS OF`/`LENGTH OF`, `OMITTED`, duplicate names,
+definitions across files are skipped and noted. `_argument_shape` (delegating
+non-data-item tokens to `_literal_or_special_shape`) sizes quoted literals
+(doubled quotes = 1 byte), `X'..'` (half digits), literal-length refmods
+`(start:len)`, and subscripted elements (one occurrence); numeric literals,
+figuratives, `ADDRESS OF`/`LENGTH OF`, `OMITTED`, duplicate names,
 unsubscripted OCCURS, and non-literal-length refmods check count/mode only and
-land in `unchecked`.
+land in `unchecked`. Per-pair comparison runs through `_CallPairComparator`
+(invoked by `_compare_one`).
 
 Files parse in chunks of `_CHUNK_SIZE` and reduce to `_Interface`/`_CallSite`.
 `check_results` maps lines to disk via `expansion_source_map` (`_on_disk`,
@@ -153,16 +157,20 @@ report = ProgramDiffer(rename_threshold=0.8).diff(old_ast, new_ast)
 * **Program**: `PROGRAM-ID`, present divisions, `PROCEDURE DIVISION USING`.
 * **Files**: `SELECT`/`FD` attributes (`ORGANIZATION`, `ACCESS MODE`,
   `RECORD`/`ALTERNATE`/`RELATIVE KEY`, `FILE STATUS`, `ASSIGN`, `OPTIONAL`, FD
-  presence/size/recording mode, FD vs SD).
+  presence/size/recording mode, FD vs SD), split across `_diff_file_select` and
+  `_diff_file_fd` via `_file_change`.
 * **Data**: keyed by `SECTION:QUALIFIED.PATH` (PICTURE, USAGE, level, VALUE,
   OCCURS, REDEFINES, SIGN/JUSTIFIED/SYNCHRONIZED/BLANK WHEN ZERO/EXTERNAL/
-  GLOBAL, level-88s). Unnamed entries (`ANONYMOUS-<level>-<line>`) key as
-  positional `FILLER`. Subordinate reordering within a group emits
-  `data-item-moved` with before/after byte offsets from `compute_record_layout`
-  (via `SequenceMatcher`, level-88 order ignored, #545).
+  GLOBAL, level-88s; flag comparison via `_data_flag_equal`). Unnamed entries
+  (`ANONYMOUS-<level>-<line>`) key as positional `FILLER`. Subordinate
+  reordering within a group emits `data-item-moved` with before/after byte
+  offsets from `compute_record_layout` (via `SequenceMatcher`, level-88 order
+  ignored, #545).
 * **Procedures**: leading unnamed statements compare as `(PROCEDURE DIVISION)`
   (`ast_diff.UNNAMED_PARAGRAPH`, #516). Added, removed, renamed, moved, and
-  body-changed procedures plus per-statement diffs.
+  body-changed procedures (collected via `_add_procedure` /
+  `_collect_section_procedures`) plus per-statement diffs (classified via
+  `_classify_move_or_perform_change` / `_classify_control_change`).
 
 **Three-stage procedure matching:** (1) case-insensitive name match; (2)
 structural fingerprint similarity (statement kinds + primary operands, nested
@@ -182,7 +190,9 @@ singular/plural, `Decimal` numeric literals, case-insensitive hex,
 case-sensitive quoted literals; `ALL` kept; padding not folded). Procedure
 condition text is not canonicalized (`ZERO` vs `ZEROS` is `condition-changed`).
 
-**Statement signatures:** dedicated comparators for MOVE, PERFORM, CALL
+**Statement signatures:** `_statement_signature` dispatches across
+`_flow_statement_signature`, `_branch_and_exec_signature`, and
+`_data_and_io_signature` for MOVE, PERFORM, CALL
 (`is_dynamic` + quoted static target #316), GO TO, IF, EVALUATE (WHEN
 selectors tagged `FIG:`/`ID:`/`Literal:` #313), SEARCH, OPEN, EXEC SQL, EXEC
 CICS, COMPUTE (`rounding_of` #517), INSPECT, STRING (`groups` #576), UNSTRING

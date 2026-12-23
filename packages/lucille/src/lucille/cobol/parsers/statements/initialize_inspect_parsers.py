@@ -66,13 +66,13 @@ class InitializeStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.INITIALIZE, "INITIALIZE")
 
-    def parse(
-        self, token_stream: ITokenStream, context: Any | None = None
-    ) -> InitializeStatement:
-        start = token_stream.consume()
-        stmt = InitializeStatement(token_location(start))
-        skip_whitespace(token_stream)
-
+    @staticmethod
+    def _collect_targets(
+        token_stream: ITokenStream,
+        stmt: InitializeStatement,
+        start_column: int | None,
+    ) -> bool:
+        """Collect INITIALIZE targets; return True if terminated by a period."""
         # Collect target identifiers. The lexer ends every stream with EOF,
         # which the ``else`` below stops at, so the loop never runs dry.
         while not token_stream.is_empty():  # pragma: no branch
@@ -82,16 +82,16 @@ class InitializeStatementParser(IStatementParser):
             val = _val(token)
             if token.type == TokenType.PERIOD:
                 token_stream.consume()
-                return stmt
+                return True
             if val in _INITIALIZE_PHRASE_STARTS:
                 break
             # A following statement's verb that lexes as a plain IDENTIFIER
             # (e.g. PURGE/RAISE/RESUME have no dedicated TokenType) must not
             # be folded into the target list when INITIALIZE has no trailing
             # period.
-            if token.type == TokenType.IDENTIFIER and is_statement_boundary(token):
-                break
-            if ends_at_paragraph_header(token_stream, token_column(start)):
+            if (
+                token.type == TokenType.IDENTIFIER and is_statement_boundary(token)
+            ) or ends_at_paragraph_header(token_stream, start_column):
                 break
             if token.type in SEPARATOR_TOKEN_TYPES:
                 # A comma between targets (`INITIALIZE a, b, c`) is a
@@ -99,9 +99,7 @@ class InitializeStatementParser(IStatementParser):
                 # targets, mirroring the MOVE/SET parsers' target-list
                 # handling.
                 token_stream.consume()
-                skip_whitespace(token_stream)
-                continue
-            if token.type == TokenType.IDENTIFIER:
+            elif token.type == TokenType.IDENTIFIER:
                 token_stream.consume()
                 # Fold a subscript / OF-IN qualifier chain into the target
                 # (`INITIALIZE TBL (I) B OF C`) instead of stranding it as
@@ -115,8 +113,13 @@ class InitializeStatementParser(IStatementParser):
             else:
                 break
             skip_whitespace(token_stream)
+        return False
 
-        # Optional [WITH] FILLER clause (WITH may be omitted)
+    @staticmethod
+    def _parse_with_filler(
+        token_stream: ITokenStream, stmt: InitializeStatement
+    ) -> None:
+        """Parse optional ``[WITH] FILLER`` clause."""
         token = token_stream.peek()
         if token and _val(token) == "WITH":
             token_stream.consume()
@@ -127,28 +130,58 @@ class InitializeStatementParser(IStatementParser):
             stmt.with_filler = True
             skip_whitespace(token_stream)
 
-        # Optional ``{ALL | category} TO VALUE`` phrase. Every lookahead in
-        # this parser looks past layout: a line break inside a multi-word
-        # phrase (``ALL`` / ``TO VALUE``, ``THEN`` / ``TO DEFAULT``) is
-        # legal, and a raw ``peek(1)`` saw the NEWLINE and dropped the
+    @staticmethod
+    def _parse_to_value(token_stream: ITokenStream, stmt: InitializeStatement) -> None:
+        """Parse optional ``{ALL | category} [TO] VALUE`` phrase."""
+        # Every lookahead in this parser looks past layout: a line break inside
+        # a multi-word phrase (``ALL`` / ``TO VALUE``, ``THEN`` / ``TO DEFAULT``)
+        # is legal, and a raw ``peek(1)`` saw the NEWLINE and dropped the
         # phrase (#575). TO is optional (``INITIALIZE X ALL VALUE``); the
         # TO-less form used to drop the phrase with a warning.
         token = token_stream.peek()
-        if token and _val(token) in _REPLACING_CATEGORIES | {"ALL"}:
-            nxt, nxt_idx = peek_past_noise(token_stream, 1)
-            words = 0
-            if nxt and _val(nxt) == "VALUE":
-                words = 2
-            elif nxt and _val(nxt) == "TO":
-                after, _ = peek_past_noise(token_stream, nxt_idx + 1)
-                if after and _val(after) == "VALUE":
-                    words = 3
-            if words:
-                stmt.to_value_category = _val(token)
-                for _ in range(words):
-                    skip_whitespace(token_stream)
-                    token_stream.consume()
+        if not (token and _val(token) in _REPLACING_CATEGORIES | {"ALL"}):
+            return
+        nxt, nxt_idx = peek_past_noise(token_stream, 1)
+        words = 0
+        if nxt and _val(nxt) == "VALUE":
+            words = 2
+        elif nxt and _val(nxt) == "TO":
+            after, _ = peek_past_noise(token_stream, nxt_idx + 1)
+            if after and _val(after) == "VALUE":
+                words = 3
+        if words:
+            stmt.to_value_category = _val(token)
+            for _ in range(words):
                 skip_whitespace(token_stream)
+                token_stream.consume()
+            skip_whitespace(token_stream)
+
+    def _parse_to_default(
+        self, token_stream: ITokenStream, stmt: InitializeStatement
+    ) -> None:
+        """Parse optional ``[THEN] TO DEFAULT`` clause."""
+        if not self._match_then(token_stream, "TO"):
+            return
+        nxt, _ = peek_past_noise(token_stream, 1)
+        if nxt and _val(nxt) == "DEFAULT":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            token_stream.consume()
+            stmt.to_default = True
+            skip_whitespace(token_stream)
+
+    def parse(
+        self, token_stream: ITokenStream, context: Any | None = None
+    ) -> InitializeStatement:
+        start = token_stream.consume()
+        stmt = InitializeStatement(token_location(start))
+        skip_whitespace(token_stream)
+
+        if self._collect_targets(token_stream, stmt, token_column(start)):
+            return stmt
+
+        self._parse_with_filler(token_stream, stmt)
+        self._parse_to_value(token_stream, stmt)
 
         # Optional [THEN] REPLACING clauses
         if self._match_then(token_stream, "REPLACING"):
@@ -156,15 +189,7 @@ class InitializeStatementParser(IStatementParser):
             skip_whitespace(token_stream)
             self._parse_replacing(token_stream, stmt)
 
-        # Optional [THEN] TO DEFAULT
-        if self._match_then(token_stream, "TO"):
-            nxt, _ = peek_past_noise(token_stream, 1)
-            if nxt and _val(nxt) == "DEFAULT":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                token_stream.consume()
-                stmt.to_default = True
-                skip_whitespace(token_stream)
+        self._parse_to_default(token_stream, stmt)
 
         consume_period(token_stream)
         return stmt
@@ -267,6 +292,48 @@ class InspectStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.INSPECT, "INSPECT")
 
+    def _consume_inspect_trailer(
+        self,
+        token_stream: ITokenStream,
+        stmt: InspectStatement,
+        start_column: int | None,
+    ) -> None:
+        """Consume trailing REPLACING (after TALLYING) and tokens up to period/boundary."""
+        while not token_stream.is_empty():
+            t = token_stream.peek()
+            if not t:  # pragma: no cover - the lexer always ends with EOF
+                break
+            if t.type == TokenType.PERIOD:
+                token_stream.consume()
+                break
+            # Check for REPLACING after TALLYING
+            if _val(t) == "REPLACING" and stmt.inspect_type == "TALLYING":
+                stmt.set_inspect_type("TALLYING_REPLACING")
+                token_stream.consume()
+                skip_statement_separators(token_stream)
+                self._parse_replacing(token_stream, stmt)
+                continue
+            # No trailing period before the next statement: stop rather than
+            # swallow it (audit 2026-07-06 H2). Without this, the loop ran to
+            # the next period and ate every intervening statement.
+            # Also stop at an enclosing statement's ``NOT AT END`` / ``NOT INVALID KEY``
+            # / ``NOT ON EXCEPTION``: INSPECT has no such phrase, and eating
+            # it here lost the enclosing handler.
+            if is_statement_boundary(t) or starts_negative_handler_phrase(token_stream):
+                break
+            # A missing period on this INSPECT followed by what looks like
+            # the next paragraph/section header (H9): stop instead of
+            # silently discarding it in this "consume to period" trailer.
+            if (
+                t.type == TokenType.IDENTIFIER
+                and looks_like_paragraph_boundary(token_stream)
+                and looks_dedented_relative_to(token_stream, start_column)
+            ):
+                warn_paragraph_boundary_swallowed(token_stream)
+                break
+            token_stream.consume()
+            skip_statement_separators(token_stream)
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> InspectStatement:
@@ -311,45 +378,53 @@ class InspectStatementParser(IStatementParser):
             skip_statement_separators(token_stream)
             self._parse_converting(token_stream, stmt)
 
-        # Consume to period
-        while not token_stream.is_empty():
-            t = token_stream.peek()
-            if not t:  # pragma: no cover - the lexer always ends with EOF
-                break
-            if t.type == TokenType.PERIOD:
-                token_stream.consume()
-                break
-            # Check for REPLACING after TALLYING
-            if _val(t) == "REPLACING" and stmt.inspect_type == "TALLYING":
-                stmt.set_inspect_type("TALLYING_REPLACING")
-                token_stream.consume()
-                skip_statement_separators(token_stream)
-                self._parse_replacing(token_stream, stmt)
-                continue
-            # No trailing period before the next statement: stop rather than
-            # swallow it (audit 2026-07-06 H2). Without this, the loop ran to
-            # the next period and ate every intervening statement.
-            if is_statement_boundary(t):
-                break
-            # An enclosing statement's ``NOT AT END`` / ``NOT INVALID KEY``
-            # / ``NOT ON EXCEPTION``: INSPECT has no such phrase, and eating
-            # it here lost the enclosing handler.
-            if starts_negative_handler_phrase(token_stream):
-                break
-            # A missing period on this INSPECT followed by what looks like
-            # the next paragraph/section header (H9): stop instead of
-            # silently discarding it in this "consume to period" trailer.
-            if (
-                t.type == TokenType.IDENTIFIER
-                and looks_like_paragraph_boundary(token_stream)
-                and looks_dedented_relative_to(token_stream, start_column)
-            ):
-                warn_paragraph_boundary_swallowed(token_stream)
-                break
-            token_stream.consume()
-            skip_statement_separators(token_stream)
-
+        self._consume_inspect_trailer(token_stream, stmt, start_column)
         return stmt
+
+    def _parse_tallying_for_phrases(
+        self,
+        ts: ITokenStream,
+        stmt: InspectStatement,
+        counter: str,
+        reference_column: int | None,
+    ) -> bool:
+        """Parse one or more ``CHARACTERS|ALL|LEADING`` phrases after ``FOR``."""
+        # One FOR takes any number of phrases (#332): ``FOR ALL 'A'
+        # LEADING 'C' CHARACTERS AFTER '*'`` -- each a clause of this
+        # counter. Matched by value: ALL lexes as a FIGURATIVE_CONSTANT.
+        took_phrase = False
+        while True:
+            # A ``,`` / ``;`` between phrases is a space (#569).
+            skip_statement_separators(ts)
+            nxt = ts.peek()
+            for_type = _val(nxt) if nxt else ""
+            if for_type not in ("CHARACTERS", "ALL", "LEADING"):
+                break
+            took_phrase = True
+            ts.consume()
+            skip_statement_separators(ts)
+            if for_type == "CHARACTERS":
+                # Optional BEFORE [INITIAL] ... AFTER [INITIAL] ... -- a
+                # single FOR-phrase may carry both qualifiers.
+                before, after = self._parse_before_after(ts)
+                stmt.add_tallying_clause(counter, for_type, None, before, after)
+                continue
+            # ``ALL 'X' 'Y' WS-Z``: each operand under the same ALL /
+            # LEADING is its own clause. The first is always this
+            # phrase's; a later identifier is the next counter only when
+            # FOR follows it.
+            value = self._consume_inspect_value(ts)
+            before, after = self._parse_before_after(ts)
+            stmt.add_tallying_clause(counter, for_type, value, before, after)
+            while value is not None:
+                # Separators first, so ``ALL 'A', 'B'`` keeps 'B' (#569).
+                skip_statement_separators(ts)
+                if not self._starts_further_operand(ts, reference_column):
+                    break
+                value = self._consume_inspect_value(ts)
+                before, after = self._parse_before_after(ts)
+                stmt.add_tallying_clause(counter, for_type, value, before, after)
+        return took_phrase
 
     def _parse_tallying(
         self,
@@ -363,13 +438,7 @@ class InspectStatementParser(IStatementParser):
             token = ts.peek()
             if not token:  # pragma: no cover - the lexer always ends with EOF
                 break
-            if token.type == TokenType.PERIOD:
-                break
-            val = _val(token)
-            if val == "REPLACING":
-                break
-
-            if token.type != TokenType.IDENTIFIER:
+            if token.type != TokenType.IDENTIFIER or _val(token) == "REPLACING":
                 break
             # A following statement's verb that lexes as a plain IDENTIFIER
             # (e.g. PURGE/RAISE/RESUME have no dedicated TokenType) must not
@@ -404,42 +473,9 @@ class InspectStatementParser(IStatementParser):
             ts.consume()
             skip_statement_separators(ts)
 
-            # One FOR takes any number of phrases (#332): ``FOR ALL 'A'
-            # LEADING 'C' CHARACTERS AFTER '*'`` -- each a clause of this
-            # counter. Matched by value: ALL lexes as a FIGURATIVE_CONSTANT.
-            took_phrase = False
-            while True:
-                # A ``,`` / ``;`` between phrases is a space (#569).
-                skip_statement_separators(ts)
-                nxt = ts.peek()
-                for_type = _val(nxt) if nxt else ""
-                if for_type not in ("CHARACTERS", "ALL", "LEADING"):
-                    break
-                took_phrase = True
-                ts.consume()
-                skip_statement_separators(ts)
-                if for_type == "CHARACTERS":
-                    # Optional BEFORE [INITIAL] ... AFTER [INITIAL] ... -- a
-                    # single FOR-phrase may carry both qualifiers.
-                    before, after = self._parse_before_after(ts)
-                    stmt.add_tallying_clause(counter, for_type, None, before, after)
-                    continue
-                # ``ALL 'X' 'Y' WS-Z``: each operand under the same ALL /
-                # LEADING is its own clause. The first is always this
-                # phrase's; a later identifier is the next counter only when
-                # FOR follows it.
-                value = self._consume_inspect_value(ts)
-                before, after = self._parse_before_after(ts)
-                stmt.add_tallying_clause(counter, for_type, value, before, after)
-                while value is not None:
-                    # Separators first, so ``ALL 'A', 'B'`` keeps 'B' (#569).
-                    skip_statement_separators(ts)
-                    if not self._starts_further_operand(ts, reference_column):
-                        break
-                    value = self._consume_inspect_value(ts)
-                    before, after = self._parse_before_after(ts)
-                    stmt.add_tallying_clause(counter, for_type, value, before, after)
-            if not took_phrase:
+            if not self._parse_tallying_for_phrases(
+                ts, stmt, counter, reference_column
+            ):
                 break
 
     def _parse_replacing(self, ts: ITokenStream, stmt: InspectStatement) -> None:

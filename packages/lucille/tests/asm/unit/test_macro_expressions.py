@@ -8,6 +8,7 @@ from lucille.asm.macros.expressions import (
     ExpressionError,
     Value,
     evaluate,
+    evaluate_arithmetic,
     evaluate_logical,
     is_self_defining,
     self_defining_value,
@@ -59,6 +60,13 @@ class Env:
 )
 def test_arithmetic(expr, expected):
     assert evaluate(expr, Env(N=4)) == expected
+
+
+def test_char_self_defining_escaped_apostrophes():
+    assert evaluate_arithmetic("C''''", Env()) == 0x7D
+    assert evaluate_arithmetic("C'A''B'", Env()) == 0xC17DC2
+    with pytest.raises(ExpressionError):
+        evaluate_arithmetic("C'A''", Env())
 
 
 @pytest.mark.parametrize(
@@ -113,6 +121,8 @@ def test_logical(expr, expected):
         "'unterminated",
         "&",
         "L'&P",
+        "K'&",
+        "T'&1",
         "T'SYMBOL",
         "FOO",
         "1 +",
@@ -122,6 +132,7 @@ def test_logical(expr, expected):
         "'A'(0,1)",
         "X'",
         "X'ZZ'",
+        "C'A''",
         "?",
         "&MISSING",
     ],

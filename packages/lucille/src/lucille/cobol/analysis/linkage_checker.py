@@ -410,24 +410,28 @@ class LinkageChecker:
         # which obtains its storage and sets its address, are the same
         # idiom, #570); its CALLs are validated
         for node in self._own_nodes(unit):
-            if isinstance(node, EntryStatement):
-                for p in node.using_parameters or []:
-                    self._mark_referenced(p)
-            elif isinstance(node, CallStatement):
-                self._validate_call(node)
-            elif isinstance(node, AllocateStatement) and node.data_item:
-                self._mark_referenced(bare_item_name(node.data_item))
-            elif isinstance(node, SetStatement) and node.targets_are_address_of:
-                for target in node.targets:
-                    self._mark_referenced(bare_item_name(target))
-            elif getattr(node, "node_type", None) == "EXEC_CICS":
-                for value in cics_identifier_options(node).values():
-                    based = _ADDRESS_OF_RE.match(value)
-                    if based:
-                        self._mark_referenced(bare_item_name(based.group(1)))
+            self._process_unit_node(node)
 
         # 4. Warn on unreferenced LINKAGE items
         self._check_unreferenced_linkage()
+
+    def _process_unit_node(self, node: ASTNode) -> None:
+        """Record LINKAGE references from *node* and validate any CALL."""
+        if isinstance(node, EntryStatement):
+            for p in node.using_parameters or []:
+                self._mark_referenced(p)
+        elif isinstance(node, CallStatement):
+            self._validate_call(node)
+        elif isinstance(node, AllocateStatement) and node.data_item:
+            self._mark_referenced(bare_item_name(node.data_item))
+        elif isinstance(node, SetStatement) and node.targets_are_address_of:
+            for target in node.targets:
+                self._mark_referenced(bare_item_name(target))
+        elif getattr(node, "node_type", None) == "EXEC_CICS":
+            for value in cics_identifier_options(node).values():
+                based = _ADDRESS_OF_RE.match(value)
+                if based:
+                    self._mark_referenced(bare_item_name(based.group(1)))
 
     def _collect_linkage_items(self, unit: CobolProgram) -> None:
         """Find all 01-level items in *unit*'s LINKAGE SECTION."""
@@ -507,8 +511,8 @@ class LinkageChecker:
     # Validation pass
     # ------------------------------------------------------------------
 
-    def _validate_call(self, stmt: CallStatement) -> None:
-        """Validate a single CALL statement against the known entry interfaces."""
+    def _mark_call_operands_referenced(self, stmt: CallStatement) -> None:
+        """Mark LINKAGE items referenced by *stmt*'s USING and RETURNING operands."""
         call_params = stmt.using_parameters or []
         # Passing a LINKAGE item on to a callee references it, whatever the
         # target and however it is passed -- subscripted, reference-modified,
@@ -523,6 +527,50 @@ class LinkageChecker:
                 for owner in self._linkage_owners.get(name.upper(), ()):
                     self._mark_referenced(owner)
 
+    def _check_call_passing_modes(
+        self,
+        stmt: CallStatement,
+        target: str,
+        declared_params: list[str],
+        loc: SourceLocation | None,
+    ) -> None:
+        """Check BY VALUE / BY REFERENCE passing modes against the callee's USING."""
+        # BY VALUE/BY REFERENCE, position by position -- only ever checked
+        # against the implicit PROCEDURE DIVISION USING entry (the only kind
+        # `_entry_parameter_modes` has an entry for at all; an ENTRY
+        # statement's own USING carries no BY clause in COBOL).
+        modes = self._entry_parameter_modes.get(target)
+        if not modes:
+            return
+        call_params = stmt.using_parameters or []
+        # strict=False: declared_params/call_params length mismatches
+        # are exactly TOO_MANY_ARGS/TOO_FEW_ARGS above, not a bug here --
+        # only the positions present on both sides are mode-checked.
+        for position, (declared_name, call_param) in enumerate(
+            zip(declared_params, call_params, strict=False), start=1
+        ):
+            declared_mode = modes.get(declared_name.upper())
+            if declared_mode is None:
+                continue
+            call_mode = (call_param.passing_mode or "REFERENCE").upper()
+            if self._modes_conflict(call_mode, declared_mode, call_param.name):
+                self._violations.append(
+                    LinkageViolation(
+                        kind=LinkageViolationKind.PASSING_MODE_MISMATCH,
+                        call_target=target,
+                        location=loc,
+                        message=(
+                            f"CALL '{target}' passes argument {position} "
+                            f"('{call_param.name}') BY {call_mode} but "
+                            f"the entry declares BY {declared_mode}"
+                        ),
+                    )
+                )
+
+    def _validate_call(self, stmt: CallStatement) -> None:
+        """Validate a single CALL statement against the known entry interfaces."""
+        self._mark_call_operands_referenced(stmt)
+
         target = (stmt.called_program or "").upper().strip()
         if not target or stmt.is_dynamic:
             # Cannot validate dynamic calls statically
@@ -535,6 +583,7 @@ class LinkageChecker:
             self._note_unchecked(stmt, target)
             return
 
+        call_params = stmt.using_parameters or []
         declared_params = self._entry_interfaces[target]
         loc = getattr(stmt, "location", None)
 
@@ -566,35 +615,7 @@ class LinkageChecker:
                 )
             )
 
-        # BY VALUE/BY REFERENCE, position by position -- only ever checked
-        # against the implicit PROCEDURE DIVISION USING entry (the only kind
-        # `_entry_parameter_modes` has an entry for at all; an ENTRY
-        # statement's own USING carries no BY clause in COBOL).
-        modes = self._entry_parameter_modes.get(target)
-        if modes:
-            # strict=False: declared_params/call_params length mismatches
-            # are exactly TOO_MANY_ARGS/TOO_FEW_ARGS above, not a bug here --
-            # only the positions present on both sides are mode-checked.
-            for position, (declared_name, call_param) in enumerate(
-                zip(declared_params, call_params, strict=False), start=1
-            ):
-                declared_mode = modes.get(declared_name.upper())
-                if declared_mode is None:
-                    continue
-                call_mode = (call_param.passing_mode or "REFERENCE").upper()
-                if self._modes_conflict(call_mode, declared_mode, call_param.name):
-                    self._violations.append(
-                        LinkageViolation(
-                            kind=LinkageViolationKind.PASSING_MODE_MISMATCH,
-                            call_target=target,
-                            location=loc,
-                            message=(
-                                f"CALL '{target}' passes argument {position} "
-                                f"('{call_param.name}') BY {call_mode} but "
-                                f"the entry declares BY {declared_mode}"
-                            ),
-                        )
-                    )
+        self._check_call_passing_modes(stmt, target, declared_params, loc)
 
     # ------------------------------------------------------------------
     # Unreferenced linkage check

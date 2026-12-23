@@ -99,6 +99,60 @@ class RealFilePlan:
         )
 
 
+def _create_real_file_plan(
+    file: str,
+    facts: Any,
+    organization: str,
+    is_keyed: bool,
+    index: Any,
+    options: Any,
+    flatten_record: Any,
+) -> RealFilePlan:
+    records = index.records_for_file(file)
+    specs: list[Any] = []
+    if records:
+        biggest = max(records, key=lambda r: len(flatten_record(r, options)))
+        specs = flatten_record(biggest, options)
+    return RealFilePlan(
+        file=file,
+        names={file, *(n.upper() for n in facts.record_names)},
+        reads=False,
+        writes=False,
+        specs=specs,
+        line_sequential="LINE" in organization,
+        keyed=is_keyed,
+    )
+
+
+def _record_open_on_plan(plan: RealFilePlan, file: str, site: Any) -> None:
+    mode = (getattr(site, "open_modes", {}) or {}).get(file, "")
+    if mode in ("OUTPUT", "EXTEND", "I-O"):
+        plan.writes = True
+    line = getattr(site, "line", None)
+    if isinstance(line, int):
+        if mode in ("OUTPUT", "EXTEND"):
+            plan.first_create = min(plan.first_create or line, line)
+        elif mode in ("INPUT", "I-O"):
+            plan.first_open_read = min(plan.first_open_read or line, line)
+    if mode == "INPUT":
+        plan.reads = True
+    if mode in ("I-O", "EXTEND"):
+        plan.opens_existing = True
+    if mode == "OUTPUT":
+        plan.opens_output = True
+
+
+def _record_site_on_plan(plan: RealFilePlan, file: str, site: Any) -> None:
+    if site.category is MockCategory.READ:
+        plan.reads = True
+    if site.category in (MockCategory.WRITE, MockCategory.REWRITE):
+        plan.writes = True
+    if site.category is MockCategory.DELETE and plan.keyed:
+        plan.writes = True
+    if site.category is MockCategory.OPEN:
+        _record_open_on_plan(plan, file, site)
+
+
 def plan_real_files(
     ast: Any, surface: Any, self_built: bool = False, keyed: bool = False
 ) -> tuple[list[RealFilePlan], list[str]]:
@@ -129,11 +183,9 @@ def plan_real_files(
             if file is None:
                 continue
             facts = index.file_facts(file)
-            organization = (
-                (facts.organization if facts else None) or "SEQUENTIAL"
-            ).upper()
             if facts is None or facts.record_type == "SD":
                 continue
+            organization = (facts.organization or "SEQUENTIAL").upper()
             is_keyed = keyed and organization in KEYED_ORGANIZATIONS
             if (
                 organization not in REAL_ORGANIZATIONS
@@ -146,45 +198,11 @@ def plan_real_files(
                 continue
             plan = plans.get(file)
             if plan is None:
-                records = index.records_for_file(file)
-                specs: list[Any] = []
-                if records:
-                    biggest = max(
-                        records, key=lambda r: len(flatten_record(r, options))
-                    )
-                    specs = flatten_record(biggest, options)
-                plan = RealFilePlan(
-                    file=file,
-                    names={file, *(n.upper() for n in facts.record_names)},
-                    reads=False,
-                    writes=False,
-                    specs=specs,
-                    line_sequential="LINE" in organization,
-                    keyed=is_keyed,
+                plan = _create_real_file_plan(
+                    file, facts, organization, is_keyed, index, options, flatten_record
                 )
                 plans[file] = plan
-            if site.category is MockCategory.READ:
-                plan.reads = True
-            if site.category in (MockCategory.WRITE, MockCategory.REWRITE):
-                plan.writes = True
-            if site.category is MockCategory.DELETE and plan.keyed:
-                plan.writes = True
-            if site.category is MockCategory.OPEN:
-                mode = (getattr(site, "open_modes", {}) or {}).get(file, "")
-                if mode in ("OUTPUT", "EXTEND", "I-O"):
-                    plan.writes = True
-                line = getattr(site, "line", None)
-                if isinstance(line, int):
-                    if mode in ("OUTPUT", "EXTEND"):
-                        plan.first_create = min(plan.first_create or line, line)
-                    elif mode in ("INPUT", "I-O"):
-                        plan.first_open_read = min(plan.first_open_read or line, line)
-                if mode == "INPUT":
-                    plan.reads = True
-                if mode in ("I-O", "EXTEND"):
-                    plan.opens_existing = True
-                if mode == "OUTPUT":
-                    plan.opens_output = True
+            _record_site_on_plan(plan, file, site)
     for file, plan in plans.items():
         plan.partners = together.get(file, set())
     return sorted(plans.values(), key=lambda p: p.file), notes
@@ -262,6 +280,121 @@ def encode_rows(plan: RealFilePlan, rows: list[dict[str, str]], seed: int) -> by
     return bytes(out)
 
 
+class _RealFileSuiteRewriter:
+    """Line-by-line rewriter backing `make_real_file_suite`."""
+
+    def __init__(
+        self,
+        plans: list[RealFilePlan],
+        program: str,
+        cut_path: Path,
+        seed: int,
+    ) -> None:
+        self.plans = plans
+        self.by_name = {name: plan for plan in plans for name in plan.names}
+        self.cut_path = cut_path
+        self.seed = seed
+        self.prefix = f"{program.upper()}"
+        self.out: list[str] = []
+        self.files: dict[Path, bytes] = {}
+        self.case_number = 0
+        self.case_rows: dict[str, list[dict[str, str]]] = {}
+        self.pending_case: list[str] | None = None
+        self.skip_mock = False
+        self.mock_body: list[str] | None = None
+        self.mock_file: str | None = None
+
+    def _append_target(self, line: str) -> None:
+        target = self.pending_case if self.pending_case is not None else self.out
+        target.append(line)
+
+    def flush_case(self) -> None:
+        if self.pending_case is None:
+            return
+        header, *rest = self.pending_case
+        self.out.append(header)
+        indent = "    "
+        uses: list[str] = []
+        checks: list[str] = []
+        for plan in self.plans:
+            if plan.reads:
+                rows = self.case_rows.get(plan.file, [])
+                relative = f"data/{self.prefix}/{self.case_number}-{plan.file}.dat"
+                self.files[self.cut_path.parent / relative] = encode_rows(
+                    plan, rows, self.seed + self.case_number
+                )
+                uses.append(f'{indent}USE REAL FILE {plan.file} FROM "{relative}"')
+            else:
+                uses.append(f"{indent}USE REAL FILE {plan.file}")
+            if plan.writes:
+                golden = f"expected/{self.prefix}/{self.case_number}-{plan.file}.dat"
+                checks.append(f'{indent}EXPECT FILE {plan.file} MATCHES "{golden}"')
+        inserted = False
+        for line in rest:
+            if not inserted and _PERFORM_RE.match(line.strip()):
+                self.out.extend(uses)
+                inserted = True
+            self.out.append(line)
+        if not inserted:
+            self.out.extend(uses)
+        # The checks go after the last assertion of the case.
+        while self.out and not self.out[-1].strip():
+            self.out.pop()
+        self.out.extend(checks)
+        self.out.append("")
+        self.pending_case = None
+
+    def _process_mock_body_line(self, line: str, stripped: str) -> None:
+        assert self.mock_body is not None
+        if _END_MOCK_RE.match(stripped):
+            if self.mock_file is not None and self.skip_mock:
+                self.case_rows.setdefault(self.mock_file, []).extend(
+                    read_rows(self.mock_body)
+                )
+            self.mock_body = None
+            self.mock_file = None
+            if self.skip_mock:
+                self.skip_mock = False
+                return
+        else:
+            self.mock_body.append(line)
+            if self.skip_mock:
+                return
+        self._append_target(line)
+
+    def process_line(self, line: str) -> None:
+        stripped = line.strip()
+        if self.mock_body is not None:
+            self._process_mock_body_line(line, stripped)
+            return
+        if _TESTCASE_RE.match(stripped) is not None:
+            self.flush_case()
+            self.case_number += 1
+            self.case_rows = {}
+            self.pending_case = [line]
+            return
+        if (m := _MOCK_RE.match(stripped)) is not None:
+            key = m.group("key").upper()
+            plan = self.by_name.get(key)
+            self.mock_body = []
+            if plan is not None:
+                self.skip_mock = True
+                self.mock_file = plan.file if m.group("cat").upper() == "READ" else None
+                return
+            self.mock_file = None
+            self._append_target(line)
+            return
+        if (m := _VERIFY_RE.match(stripped)) is not None and m.group(
+            "key"
+        ).upper() in self.by_name:
+            return
+        if (m := _STUB_RE.match(stripped)) is not None and m.group(
+            "name"
+        ).upper() in self.by_name:
+            return
+        self._append_target(line)
+
+
 def make_real_file_suite(
     cut_text: str,
     plans: list[RealFilePlan],
@@ -272,107 +405,14 @@ def make_real_file_suite(
     """(rewritten `.cut` text, data files to write, notes)."""
     if not plans:
         return cut_text, {}, ["no sequential file to make real"]
-    by_name = {name: plan for plan in plans for name in plan.names}
-    lines = cut_text.split("\n")
-    out: list[str] = []
-    files: dict[Path, bytes] = {}
-    notes: list[str] = []
-    case_number = 0
-    case_rows: dict[str, list[dict[str, str]]] = {}
-    pending_case: list[str] | None = None
-    skip_mock = False
-    mock_body: list[str] | None = None
-    mock_file: str | None = None
-    prefix = f"{program.upper()}"
-
-    def flush_case() -> None:
-        nonlocal pending_case
-        if pending_case is None:
-            return
-        header, *rest = pending_case
-        out.append(header)
-        indent = "    "
-        uses: list[str] = []
-        checks: list[str] = []
-        for plan in plans:
-            if plan.reads:
-                rows = case_rows.get(plan.file, [])
-                relative = f"data/{prefix}/{case_number}-{plan.file}.dat"
-                files[cut_path.parent / relative] = encode_rows(
-                    plan, rows, seed + case_number
-                )
-                uses.append(f'{indent}USE REAL FILE {plan.file} FROM "{relative}"')
-            else:
-                uses.append(f"{indent}USE REAL FILE {plan.file}")
-            if plan.writes:
-                golden = f"expected/{prefix}/{case_number}-{plan.file}.dat"
-                checks.append(f'{indent}EXPECT FILE {plan.file} MATCHES "{golden}"')
-        inserted = False
-        for line in rest:
-            if not inserted and _PERFORM_RE.match(line.strip()):
-                out.extend(uses)
-                inserted = True
-            out.append(line)
-        if not inserted:
-            out.extend(uses)
-        # The checks go after the last assertion of the case.
-        while out and not out[-1].strip():
-            out.pop()
-        out.extend(checks)
-        out.append("")
-        pending_case = None
-
-    for line in lines:
-        stripped = line.strip()
-        if mock_body is not None:
-            if _END_MOCK_RE.match(stripped):
-                if mock_file is not None and skip_mock:
-                    case_rows.setdefault(mock_file, []).extend(read_rows(mock_body))
-                mock_body = None
-                mock_file = None
-                if skip_mock:
-                    skip_mock = False
-                    continue
-            else:
-                mock_body.append(line)
-                if skip_mock:
-                    continue
-            target = pending_case if pending_case is not None else out
-            target.append(line)
-            continue
-        if (m := _TESTCASE_RE.match(stripped)) is not None:
-            flush_case()
-            case_number += 1
-            case_rows = {}
-            pending_case = [line]
-            continue
-        if (m := _MOCK_RE.match(stripped)) is not None:
-            key = m.group("key").upper()
-            plan = by_name.get(key)
-            mock_body = []
-            if plan is not None:
-                skip_mock = True
-                mock_file = plan.file if m.group("cat").upper() == "READ" else None
-                continue
-            mock_file = None
-            target = pending_case if pending_case is not None else out
-            target.append(line)
-            continue
-        if (m := _VERIFY_RE.match(stripped)) is not None and m.group(
-            "key"
-        ).upper() in by_name:
-            continue
-        if (m := _STUB_RE.match(stripped)) is not None and m.group(
-            "name"
-        ).upper() in by_name:
-            continue
-        target = pending_case if pending_case is not None else out
-        target.append(line)
-    flush_case()
+    rewriter = _RealFileSuiteRewriter(plans, program, cut_path, seed)
+    for line in cut_text.split("\n"):
+        rewriter.process_line(line)
+    rewriter.flush_case()
     real = ", ".join(p.file for p in plans)
-    notes.append(f"real files: {real} ({len(files)} data file(s) written)")
-    text = "\n".join(out).rstrip("\n") + "\n"
-    return text, files, notes
+    notes = [f"real files: {real} ({len(rewriter.files)} data file(s) written)"]
+    text = "\n".join(rewriter.out).rstrip("\n") + "\n"
+    return text, rewriter.files, notes
 
 
 def _round_trip_files(plans: list[RealFilePlan]) -> list[RealFilePlan]:

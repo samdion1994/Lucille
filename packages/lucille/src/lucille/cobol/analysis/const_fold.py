@@ -665,13 +665,10 @@ class ConstantFolder:
             walk.unseeded[skipped] = _copy_result(result)
         return result
 
-    def _fold(
-        self,
-        ast: CobolProgram,
-        index: ProgramLayoutIndex,
-        seed_values: dict[str, str] | None,
-        success_skipped: frozenset[int] = frozenset(),
-    ) -> ConstantFoldResult:
+    @staticmethod
+    def _build_seed_env(
+        index: ProgramLayoutIndex, seed_values: dict[str, str] | None
+    ) -> dict[str, Decimal | str]:
         env: dict[str, Decimal | str] = {}
         seeds: dict[str, str] = seed_values if seed_values is not None else {}
         for name, raw in seeds.items():
@@ -681,6 +678,54 @@ class ConstantFolder:
             seeded = _seed_value(raw, resolved.spec)
             if seeded is not None:
                 env[resolved.spec.qualified_name] = seeded
+        return env
+
+    @staticmethod
+    def _veto_unreached_sites(
+        ast: CobolProgram, index: ProgramLayoutIndex, state: _WalkState
+    ) -> None:
+        # A DISPLAY/WRITE site the walk never reached (code after a GO TO,
+        # code only a GO TO reaches, a DECLARATIVES procedure, ...) may emit
+        # any value at all, so a field shown there is not knowable either --
+        # "every site that observed it" must be every site, not just the
+        # walked ones.
+        for site in _observation_sites(ast):
+            if id(site) in state.visited_sites or id(site) in state.dismissed_sites:
+                continue
+            for qname in _site_fields(site, index):
+                state.observed.setdefault(qname, []).append(None)
+
+    @staticmethod
+    def _collect_known_values(
+        index: ProgramLayoutIndex,
+        state: _WalkState,
+        entry_env: dict[str, Decimal | str] | None,
+    ) -> dict[str, str]:
+        # A field is reported only when every DISPLAY/WRITE site that
+        # observed it saw the same known value -- the value the program
+        # actually emitted there -- and the field still holds it when the
+        # run ends, where a test harness checks it.
+        known: dict[str, str] = {}
+        for qname, values in state.observed.items():
+            first = values[0]
+            if first is None or any(value != first for value in values[1:]):
+                continue
+            if entry_env is None or entry_env.get(qname) != first:
+                continue
+            resolved = _safe_resolve(index, qname)
+            if resolved is None:
+                continue
+            known[qname] = _render(first, resolved.spec)
+        return known
+
+    def _fold(
+        self,
+        ast: CobolProgram,
+        index: ProgramLayoutIndex,
+        seed_values: dict[str, str] | None,
+        success_skipped: frozenset[int] = frozenset(),
+    ) -> ConstantFoldResult:
+        env = self._build_seed_env(index, seed_values)
 
         entry = _entry_paragraph(ast)
         if entry is None:
@@ -719,16 +764,7 @@ class ConstantFolder:
                 known={}, read_keys=_read_key_values(ast, index, None)
             )
 
-        # A DISPLAY/WRITE site the walk never reached (code after a GO TO,
-        # code only a GO TO reaches, a DECLARATIVES procedure, ...) may emit
-        # any value at all, so a field shown there is not knowable either --
-        # "every site that observed it" must be every site, not just the
-        # walked ones.
-        for site in _observation_sites(ast):
-            if id(site) in state.visited_sites or id(site) in state.dismissed_sites:
-                continue
-            for qname in _site_fields(site, index):
-                state.observed.setdefault(qname, []).append(None)
+        self._veto_unreached_sites(ast, index, state)
 
         # A test harness PERFORMs the entry paragraph and checks fields when
         # it returns: at its end, or where a STOP RUN / GOBACK ended the
@@ -737,23 +773,9 @@ class ConstantFolder:
         if entry_env is None and not state.jumped:
             entry_env = dict(state.env)
 
-        # A field is reported only when every DISPLAY/WRITE site that
-        # observed it saw the same known value -- the value the program
-        # actually emitted there -- and the field still holds it when the
-        # run ends, where a test harness checks it.
-        known: dict[str, str] = {}
-        for qname, values in state.observed.items():
-            first = values[0]
-            if first is None or any(value != first for value in values[1:]):
-                continue
-            if entry_env is None or entry_env.get(qname) != first:
-                continue
-            resolved = _safe_resolve(index, qname)
-            if resolved is None:
-                continue
-            known[qname] = _render(first, resolved.spec)
         return ConstantFoldResult(
-            known=known, read_keys=_read_key_values(ast, index, state)
+            known=self._collect_known_values(index, state, entry_env),
+            read_keys=_read_key_values(ast, index, state),
         )
 
 
@@ -1229,6 +1251,99 @@ def _walk_one(
     return result
 
 
+def _fold_data_statement(
+    stmt: Any, index: ProgramLayoutIndex, env: dict[str, Decimal | str]
+) -> bool:
+    if isinstance(stmt, MoveStatement):
+        _fold_move(stmt, index, env)
+    elif isinstance(stmt, AddStatement):
+        _fold_add(stmt, index, env)
+    elif isinstance(stmt, SubtractStatement):
+        _fold_subtract(stmt, index, env)
+    elif isinstance(stmt, MultiplyStatement):
+        _fold_multiply(stmt, index, env)
+    elif isinstance(stmt, DivideStatement):
+        _fold_divide(stmt, index, env)
+    elif isinstance(stmt, ComputeStatement):
+        _fold_compute(stmt, index, env)
+    else:
+        return False
+    return True
+
+
+def _fold_write(
+    stmt: IOWriteStatement, index: ProgramLayoutIndex, state: _WalkState
+) -> None:
+    state.visited_sites.add(id(stmt))
+    if stmt.record_name and stmt.from_clause and state.uncertain:
+        _poison_names([stmt.record_name], index, state.env)
+    elif stmt.record_name and stmt.from_clause:
+        # `WRITE rec FROM id` is `MOVE id TO rec` and then the WRITE. A
+        # group record target is poisoned whole by `_apply_move_target`.
+        source = _resolve_move_source(stmt.from_clause, index, state.env)
+        _apply_move_target(
+            stmt.record_name,
+            source,
+            index,
+            state.env,
+            source_width=_text_width(stmt.from_clause, index),
+        )
+    for qname in _site_fields(stmt, index):
+        state.observed.setdefault(qname, []).append(state.env.get(qname))
+
+
+def _fold_io_statement(stmt: Any, index: ProgramLayoutIndex, state: _WalkState) -> bool:
+    if isinstance(stmt, DisplayStatement):
+        state.visited_sites.add(id(stmt))
+        for item in stmt.display_items:
+            _mark_observed(item, index, state)
+    elif isinstance(stmt, IOWriteStatement):
+        _fold_write(stmt, index, state)
+    elif isinstance(stmt, IOReadStatement):
+        _fold_read(stmt, index, state)
+    elif isinstance(stmt, IOAcceptStatement):
+        _fold_accept(stmt, index, state)
+    else:
+        return False
+    return True
+
+
+def _fold_if(
+    stmt: IfStatement,
+    index: ProgramLayoutIndex,
+    procs: _Procedures,
+    state: _WalkState,
+) -> tuple[str | None, list[Any]] | None:
+    arm = _decided_if_arm(stmt, index, state)
+    if arm is not None:
+        return (None, arm)
+    _poison_written_names(stmt.then_statements, index, state.env, procs, state=state)
+    _poison_written_names(stmt.else_statements, index, state.env, procs, state=state)
+    return None
+
+
+def _fold_evaluate(
+    stmt: EvaluateStatement,
+    index: ProgramLayoutIndex,
+    procs: _Procedures,
+    state: _WalkState,
+) -> tuple[str | None, list[Any]] | None:
+    arm = _decided_evaluate_arm(stmt, index, state)
+    if arm is not None:
+        return (None, arm)
+    for wc in stmt.when_clauses:
+        _poison_written_names(wc.statements, index, state.env, procs, state=state)
+    if stmt.default_when:
+        _poison_written_names(
+            stmt.default_when.statements,
+            index,
+            state.env,
+            procs,
+            state=state,
+        )
+    return None
+
+
 def _dispatch_one(
     stmt: Any,
     index: ProgramLayoutIndex,
@@ -1258,70 +1373,17 @@ def _dispatch_one(
         # walk does not model.
         state.uncertain = True
         return None
-    if isinstance(stmt, MoveStatement):
-        _fold_move(stmt, index, state.env)
-    elif isinstance(stmt, AddStatement):
-        _fold_add(stmt, index, state.env)
-    elif isinstance(stmt, SubtractStatement):
-        _fold_subtract(stmt, index, state.env)
-    elif isinstance(stmt, MultiplyStatement):
-        _fold_multiply(stmt, index, state.env)
-    elif isinstance(stmt, DivideStatement):
-        _fold_divide(stmt, index, state.env)
-    elif isinstance(stmt, ComputeStatement):
-        _fold_compute(stmt, index, state.env)
-    elif isinstance(stmt, DisplayStatement):
-        state.visited_sites.add(id(stmt))
-        for item in stmt.display_items:
-            _mark_observed(item, index, state)
-    elif isinstance(stmt, IOWriteStatement):
-        state.visited_sites.add(id(stmt))
-        if stmt.record_name and stmt.from_clause and state.uncertain:
-            _poison_names([stmt.record_name], index, state.env)
-        elif stmt.record_name and stmt.from_clause:
-            # `WRITE rec FROM id` is `MOVE id TO rec` and then the WRITE. A
-            # group record target is poisoned whole by `_apply_move_target`.
-            source = _resolve_move_source(stmt.from_clause, index, state.env)
-            _apply_move_target(
-                stmt.record_name,
-                source,
-                index,
-                state.env,
-                source_width=_text_width(stmt.from_clause, index),
-            )
-        for qname in _site_fields(stmt, index):
-            state.observed.setdefault(qname, []).append(state.env.get(qname))
-    elif isinstance(stmt, IOReadStatement):
-        _fold_read(stmt, index, state)
-    elif isinstance(stmt, IOAcceptStatement):
-        _fold_accept(stmt, index, state)
-    elif isinstance(stmt, PerformStatement):
+    if _fold_data_statement(stmt, index, state.env):
+        return None
+    if _fold_io_statement(stmt, index, state):
+        return None
+    if isinstance(stmt, PerformStatement):
         return _walk_perform(stmt, index, procs, state)
-    elif isinstance(stmt, IfStatement):
-        arm = _decided_if_arm(stmt, index, state)
-        if arm is not None:
-            return (None, arm)
-        _poison_written_names(
-            stmt.then_statements, index, state.env, procs, state=state
-        )
-        _poison_written_names(
-            stmt.else_statements, index, state.env, procs, state=state
-        )
-    elif isinstance(stmt, EvaluateStatement):
-        arm = _decided_evaluate_arm(stmt, index, state)
-        if arm is not None:
-            return (None, arm)
-        for wc in stmt.when_clauses:
-            _poison_written_names(wc.statements, index, state.env, procs, state=state)
-        if stmt.default_when:
-            _poison_written_names(
-                stmt.default_when.statements,
-                index,
-                state.env,
-                procs,
-                state=state,
-            )
-    elif not _note_run_end(stmt, state):
+    if isinstance(stmt, IfStatement):
+        return _fold_if(stmt, index, procs, state)
+    if isinstance(stmt, EvaluateStatement):
+        return _fold_evaluate(stmt, index, procs, state)
+    if not _note_run_end(stmt, state):
         # Unmodeled statement type: conservatively poison every name it
         # could write -- its operands plus every write-shaped attribute
         # (`_write_targets`) -- rather than risk a stale, now-incorrect env
@@ -1587,7 +1649,7 @@ _ADDRESS_OF_RE = re.compile(r"^\s*ADDRESS\s+OF\s+", re.IGNORECASE)
 _KEYWORD_ARGUMENT_RE = re.compile(r"^[A-Z0-9-]+\s*\((.+)\)$", re.IGNORECASE)
 
 
-def _write_targets(stmt: Any) -> list[str]:
+def _known_write_targets(stmt: Any) -> list[str] | None:
     if isinstance(stmt, MoveStatement):
         return list(stmt.targets)
     if isinstance(stmt, DivideStatement):
@@ -1617,25 +1679,11 @@ def _write_targets(stmt: Any) -> list[str]:
         if stmt.giving_parameter:
             names.append(stmt.giving_parameter)
         return names
-    # Everything else: its operand bag plus every write-shaped attribute a
-    # statement model can carry. `.operands` alone missed real writes --
-    # EXEC SQL's host variables live in `.host_variables`, UNSTRING's
-    # receivers in `.into_targets[*]["target"]`, STRING's in `.into_target`
-    # (absent from its operands entirely), INSPECT/ACCEPT's in `.target`,
-    # and the WITH POINTER / TALLYING counters in their own attributes.
-    names = list(getattr(stmt, "operands", None) or [])
-    for attr in ("targets", "givings", "host_variables"):
-        names.extend(getattr(stmt, attr, None) or [])
-    for attr in (
-        "target",
-        "into_target",
-        "pointer_variable",
-        "tallying_variable",
-        "varying_variable",  # SEARCH ... VARYING: stepped with the index
-    ):
-        value = getattr(stmt, attr, None)
-        if isinstance(value, str) and value:
-            names.append(value)
+    return None
+
+
+def _extract_clause_dict_targets(stmt: Any) -> list[str]:
+    names: list[str] = []
     for entry in getattr(stmt, "into_targets", None) or []:
         if not isinstance(entry, dict):
             continue
@@ -1649,6 +1697,11 @@ def _write_targets(stmt: Any) -> list[str]:
             counter = clause.get("counter")
             if isinstance(counter, str) and counter:
                 names.append(counter)
+    return names
+
+
+def _extract_exec_targets(stmt: Any) -> list[str]:
+    names: list[str] = []
     # EXEC CICS keeps its data names in `.options` (INTO/SET/LENGTH/RESP/
     # RESP2/ITEM/...), never in `.operands`. Which options a command writes
     # depends on the command, so every option value is taken as written; a
@@ -1668,6 +1721,34 @@ def _write_targets(stmt: Any) -> list[str]:
             match = _KEYWORD_ARGUMENT_RE.match(argument)
             if match:
                 names.append(match.group(1))
+    return names
+
+
+def _write_targets(stmt: Any) -> list[str]:
+    known = _known_write_targets(stmt)
+    if known is not None:
+        return known
+    # Everything else: its operand bag plus every write-shaped attribute a
+    # statement model can carry. `.operands` alone missed real writes --
+    # EXEC SQL's host variables live in `.host_variables`, UNSTRING's
+    # receivers in `.into_targets[*]["target"]`, STRING's in `.into_target`
+    # (absent from its operands entirely), INSPECT/ACCEPT's in `.target`,
+    # and the WITH POINTER / TALLYING counters in their own attributes.
+    names = list(getattr(stmt, "operands", None) or [])
+    for attr in ("targets", "givings", "host_variables"):
+        names.extend(getattr(stmt, attr, None) or [])
+    for attr in (
+        "target",
+        "into_target",
+        "pointer_variable",
+        "tallying_variable",
+        "varying_variable",  # SEARCH ... VARYING: stepped with the index
+    ):
+        value = getattr(stmt, attr, None)
+        if isinstance(value, str) and value:
+            names.append(value)
+    names.extend(_extract_clause_dict_targets(stmt))
+    names.extend(_extract_exec_targets(stmt))
     return names
 
 
@@ -1703,6 +1784,74 @@ def _procedure_ranges(stmt: Any) -> list[tuple[str, str | None]]:
                 thru = getattr(stmt, thru_attr, None)
                 ranges.append((first, thru if isinstance(thru, str) else None))
     return ranges
+
+
+def _poison_perform_frame(
+    stmt: PerformStatement,
+    index: ProgramLayoutIndex,
+    env: dict[str, Decimal | str],
+    procs: _Procedures,
+    visiting: set[str],
+    frames: list[tuple[Iterator[Any], str | None]],
+) -> None:
+    _poison_names(_write_targets(stmt), index, env)
+    if stmt.inline_statements:
+        frames.append((iter(stmt.inline_statements), None))
+        return
+    target = _perform_target(stmt, procs)
+    if target is None or target in visiting:
+        return  # non-looping PERFORM cycle: stop rather than recurse forever
+    body = _perform_body_statements(stmt, procs)
+    if body is None:
+        env.clear()  # an unknown target could have written anything
+        return
+    visiting.add(target)
+    frames.append((iter(body), target))
+
+
+def _poison_state_effects(
+    stmt: Any,
+    index: ProgramLayoutIndex,
+    env: dict[str, Decimal | str],
+    state: _WalkState,
+    success_skipped: bool,
+) -> None:
+    if isinstance(stmt, (DisplayStatement, IOWriteStatement)):
+        # A site inside a block that may run zero, one or many times:
+        # what it shows is not knowable, so it vetoes the field.
+        state.visited_sites.add(id(stmt))
+        for qname in _site_fields(stmt, index):
+            state.observed.setdefault(qname, []).append(None)
+    transfer = _transfer_kind(stmt)
+    if transfer is not None or (_ends_run(stmt) and not success_skipped):
+        # The block may leave the straight line: later statements may
+        # not run (a STOP RUN / GOBACK / EXIT PROGRAM in an arm ends
+        # the run there, #591), and a GO TO runs code this walk never
+        # sees.
+        state.uncertain = True
+        if transfer == "jump":
+            env.clear()
+
+
+def _enqueue_procedure_ranges(
+    stmt: Any,
+    env: dict[str, Decimal | str],
+    procs: _Procedures,
+    visiting: set[str],
+    frames: list[tuple[Iterator[Any], str | None]],
+) -> None:
+    for first, thru in _procedure_ranges(stmt):
+        # A SORT/MERGE INPUT/OUTPUT PROCEDURE runs once per record: a
+        # loop body, poisoned like one.
+        key = procs.target(stmt, first)
+        if key is None or key in visiting:
+            continue
+        body = _range_statements(stmt, first, thru, procs)
+        if body is None:
+            env.clear()
+            continue
+        visiting.add(key)
+        frames.append((iter(body), key))
 
 
 def _poison_written_names(
@@ -1744,49 +1893,12 @@ def _poison_written_names(
                 visiting.discard(entered)
             continue
         if isinstance(stmt, PerformStatement):
-            _poison_names(_write_targets(stmt), index, env)
-            if stmt.inline_statements:
-                frames.append((iter(stmt.inline_statements), None))
-                continue
-            target = _perform_target(stmt, procs)
-            if target is None or target in visiting:
-                continue  # non-looping PERFORM cycle: stop rather than recurse forever
-            body = _perform_body_statements(stmt, procs)
-            if body is None:
-                env.clear()  # an unknown target could have written anything
-                continue
-            visiting.add(target)
-            frames.append((iter(body), target))
+            _poison_perform_frame(stmt, index, env, procs, visiting, frames)
             continue
         if state is not None:
-            if isinstance(stmt, (DisplayStatement, IOWriteStatement)):
-                # A site inside a block that may run zero, one or many times:
-                # what it shows is not knowable, so it vetoes the field.
-                state.visited_sites.add(id(stmt))
-                for qname in _site_fields(stmt, index):
-                    state.observed.setdefault(qname, []).append(None)
-            transfer = _transfer_kind(stmt)
-            if transfer is not None or (_ends_run(stmt) and not success_skipped):
-                # The block may leave the straight line: later statements may
-                # not run (a STOP RUN / GOBACK / EXIT PROGRAM in an arm ends
-                # the run there, #591), and a GO TO runs code this walk never
-                # sees.
-                state.uncertain = True
-                if transfer == "jump":
-                    env.clear()
+            _poison_state_effects(stmt, index, env, state, success_skipped)
         _poison_statement_writes(stmt, index, env, state=state)
-        for first, thru in _procedure_ranges(stmt):
-            # A SORT/MERGE INPUT/OUTPUT PROCEDURE runs once per record: a
-            # loop body, poisoned like one.
-            key = procs.target(stmt, first)
-            if key is None or key in visiting:
-                continue
-            body = _range_statements(stmt, first, thru, procs)
-            if body is None:
-                env.clear()
-                continue
-            visiting.add(key)
-            frames.append((iter(body), key))
+        _enqueue_procedure_ranges(stmt, env, procs, visiting, frames)
         for nested in _nested_statement_lists(stmt):
             _poison_written_names(
                 nested,
@@ -1977,36 +2089,38 @@ def _dismiss_sites(statements: list[Any], state: _WalkState) -> None:
             pending.extend(_nested_statement_lists(stmt))
 
 
-def _decide(
-    expr: Any, index: ProgramLayoutIndex, env: dict[str, Decimal | str]
+def _decide_logical(
+    expr: LogicalExpression, index: ProgramLayoutIndex, env: dict[str, Decimal | str]
 ) -> bool | None:
-    """True or False when the condition's value follows from what the walk
-    knows; None when it does not."""
-    if isinstance(expr, LogicalExpression):
-        operator = (expr.operator or "").upper()
-        left = (
-            _decide(expr.left_condition, index, env)
-            if expr.left_condition is not None
-            else None
-        )
-        if operator == "NOT":
-            return None if left is None else not left
-        right = (
-            _decide(expr.right_condition, index, env)
-            if expr.right_condition is not None
-            else None
-        )
-        if operator == "AND":
-            if left is False or right is False:
-                return False
-            return True if left and right else None
-        if operator == "OR":
-            if left is True or right is True:
-                return True
-            return False if left is False and right is False else None
-        return None
-    if not isinstance(expr, ConditionalExpression):
-        return None
+    operator = (expr.operator or "").upper()
+    left = (
+        _decide(expr.left_condition, index, env)
+        if expr.left_condition is not None
+        else None
+    )
+    if operator == "NOT":
+        return None if left is None else not left
+    right = (
+        _decide(expr.right_condition, index, env)
+        if expr.right_condition is not None
+        else None
+    )
+    if operator == "AND":
+        if left is False or right is False:
+            return False
+        return True if left and right else None
+    if operator == "OR":
+        if left is True or right is True:
+            return True
+        return False if left is False and right is False else None
+    return None
+
+
+def _decide_conditional(
+    expr: ConditionalExpression,
+    index: ProgramLayoutIndex,
+    env: dict[str, Decimal | str],
+) -> bool | None:
     operator = (expr.operator or "").upper()
     if not isinstance(expr.left_operand, str):
         return None
@@ -2028,6 +2142,18 @@ def _decide(
             return None
         verdict = bool(_SIGNS[word](known[1]))
         return not verdict if negated else verdict
+    return None
+
+
+def _decide(
+    expr: Any, index: ProgramLayoutIndex, env: dict[str, Decimal | str]
+) -> bool | None:
+    """True or False when the condition's value follows from what the walk
+    knows; None when it does not."""
+    if isinstance(expr, LogicalExpression):
+        return _decide_logical(expr, index, env)
+    if isinstance(expr, ConditionalExpression):
+        return _decide_conditional(expr, index, env)
     return None
 
 
@@ -2193,6 +2319,46 @@ def _resolve_move_source(
     return ("numeric", value) if isinstance(value, Decimal) else ("text", value)
 
 
+def _apply_zero_move(
+    qname: str, spec: FieldSpec, env: dict[str, Decimal | str]
+) -> None:
+    # MOVE ZERO fills the whole field: 0 in a numeric one, "0" in every
+    # character position of an alphanumeric one.
+    if spec.category is FieldCategory.NUMERIC:
+        env[qname] = Decimal(0)
+    elif spec.category is FieldCategory.ALPHANUMERIC and spec.size > 0:
+        env[qname] = "0" * spec.size
+
+
+def _apply_text_move(
+    qname: str,
+    value: str,
+    spec: FieldSpec,
+    index: ProgramLayoutIndex,
+    env: dict[str, Decimal | str],
+    source_width: int | None,
+) -> None:
+    if spec.category not in _TEXT_CATEGORIES:
+        return
+    size = spec.size if spec.size > 0 else len(value)
+    if spec.category is FieldCategory.NATIONAL:
+        # `size` is bytes; a national character is two of them, so
+        # PIC N(3) (six bytes) holds three characters, not six.
+        size //= 2
+    if qname in _facts(index).justified:
+        # JUSTIFIED RIGHT keeps the RIGHTMOST characters of an
+        # oversized value; a shorter one is padded on the left,
+        # a rendering this module's unpadded env does not model,
+        # so only the exact/oversized case is knowable. A field
+        # source sends its whole width, trailing spaces included.
+        if source_width is not None:
+            value = value.ljust(source_width)
+        if len(value) >= size:
+            env[qname] = value[-size:]
+    else:
+        env[qname] = value[:size]
+
+
 def _apply_move_target(
     target_name: str,
     source: tuple[str, Decimal | str] | None,
@@ -2218,15 +2384,7 @@ def _apply_move_target(
         return
     kind, value = source
     if kind == "zero":
-        # MOVE ZERO fills the whole field: 0 in a numeric one, "0" in every
-        # character position of an alphanumeric one.
-        if resolved.spec.category is FieldCategory.NUMERIC:
-            env[qname] = Decimal(0)
-        elif (
-            resolved.spec.category is FieldCategory.ALPHANUMERIC
-            and resolved.spec.size > 0
-        ):
-            env[qname] = "0" * resolved.spec.size
+        _apply_zero_move(qname, resolved.spec, env)
         return
     if kind == "numeric" and isinstance(value, Decimal):
         if resolved.spec.category is FieldCategory.NUMERIC and _fits_exactly(
@@ -2234,24 +2392,7 @@ def _apply_move_target(
         ):
             env[qname] = value
     elif kind == "text" and isinstance(value, str):
-        if resolved.spec.category in _TEXT_CATEGORIES:
-            size = resolved.spec.size if resolved.spec.size > 0 else len(value)
-            if resolved.spec.category is FieldCategory.NATIONAL:
-                # `size` is bytes; a national character is two of them, so
-                # PIC N(3) (six bytes) holds three characters, not six.
-                size //= 2
-            if qname in _facts(index).justified:
-                # JUSTIFIED RIGHT keeps the RIGHTMOST characters of an
-                # oversized value; a shorter one is padded on the left,
-                # a rendering this module's unpadded env does not model,
-                # so only the exact/oversized case is knowable. A field
-                # source sends its whole width, trailing spaces included.
-                if source_width is not None:
-                    value = value.ljust(source_width)
-                if len(value) >= size:
-                    env[qname] = value[-size:]
-            else:
-                env[qname] = value[:size]
+        _apply_text_move(qname, value, resolved.spec, index, env, source_width)
 
 
 # -- arithmetic ------------------------------------------------------------
@@ -2495,6 +2636,62 @@ def _exact_divide(dividend: Decimal, divisor: Decimal) -> Decimal | None:
     return _fraction_to_exact_decimal(Fraction(dividend) / Fraction(divisor))
 
 
+def _fold_divide_giving(
+    stmt: DivideStatement, index: ProgramLayoutIndex, env: dict[str, Decimal | str]
+) -> None:
+    reserved = set(stmt.givings)
+    if stmt.remainder:
+        reserved.add(stmt.remainder)
+    true_operands = (
+        list(stmt.source_operands)
+        if stmt.source_operands is not None
+        else [op for op in stmt.operands if op not in reserved]
+    )
+    if len(true_operands) != 2:
+        _poison_names(stmt.givings, index, env)
+        return
+    values = [_resolve_operand(op, index, env) for op in true_operands]
+    first, second = values[0], values[1]
+    if first is None or second is None:
+        _poison_names(stmt.givings, index, env)
+        return
+    # DIVIDE a BY b GIVING c -> c = a/b; DIVIDE a INTO b GIVING c -> c = b/a.
+    quotient = (
+        _exact_divide(first, second)
+        if stmt.division_mode == "BY"
+        else _exact_divide(second, first)
+    )
+    if quotient is None:
+        _poison_names(stmt.givings, index, env)
+        return
+    for giving in stmt.givings:
+        _write_numeric(giving, quotient, index, env)
+
+
+def _fold_divide_into(
+    stmt: DivideStatement, index: ProgramLayoutIndex, env: dict[str, Decimal | str]
+) -> None:
+    # Format 1: DIVIDE a INTO b [c ...] -- each target := target / a.
+    if stmt.division_mode != "INTO":
+        _poison_names(stmt.targets, index, env)
+        return
+    divisor_tokens = [op for op in stmt.operands if op not in stmt.targets]
+    if len(divisor_tokens) != 1:
+        _poison_names(stmt.targets, index, env)
+        return
+    divisor = _resolve_operand(divisor_tokens[0], index, env)
+    if divisor is None:
+        _poison_names(stmt.targets, index, env)
+        return
+    for target in stmt.targets:
+        current = _resolve_operand(target, index, env)
+        quotient = _exact_divide(current, divisor) if current is not None else None
+        if quotient is None:
+            _poison_names([target], index, env)
+            continue
+        _write_numeric(target, quotient, index, env)
+
+
 def _fold_divide(
     stmt: DivideStatement, index: ProgramLayoutIndex, env: dict[str, Decimal | str]
 ) -> None:
@@ -2525,54 +2722,10 @@ def _fold_divide(
         return
 
     if stmt.givings:
-        reserved = set(stmt.givings)
-        if stmt.remainder:
-            reserved.add(stmt.remainder)
-        true_operands = (
-            list(stmt.source_operands)
-            if stmt.source_operands is not None
-            else [op for op in stmt.operands if op not in reserved]
-        )
-        if len(true_operands) != 2:
-            _poison_names(stmt.givings, index, env)
-            return
-        values = [_resolve_operand(op, index, env) for op in true_operands]
-        first, second = values[0], values[1]
-        if first is None or second is None:
-            _poison_names(stmt.givings, index, env)
-            return
-        # DIVIDE a BY b GIVING c -> c = a/b; DIVIDE a INTO b GIVING c -> c = b/a.
-        quotient = (
-            _exact_divide(first, second)
-            if stmt.division_mode == "BY"
-            else _exact_divide(second, first)
-        )
-        if quotient is None:
-            _poison_names(stmt.givings, index, env)
-            return
-        for giving in stmt.givings:
-            _write_numeric(giving, quotient, index, env)
+        _fold_divide_giving(stmt, index, env)
         return
 
-    # Format 1: DIVIDE a INTO b [c ...] -- each target := target / a.
-    if stmt.division_mode != "INTO":
-        _poison_names(stmt.targets, index, env)
-        return
-    divisor_tokens = [op for op in stmt.operands if op not in stmt.targets]
-    if len(divisor_tokens) != 1:
-        _poison_names(stmt.targets, index, env)
-        return
-    divisor = _resolve_operand(divisor_tokens[0], index, env)
-    if divisor is None:
-        _poison_names(stmt.targets, index, env)
-        return
-    for target in stmt.targets:
-        current = _resolve_operand(target, index, env)
-        quotient = _exact_divide(current, divisor) if current is not None else None
-        if quotient is None:
-            _poison_names([target], index, env)
-            continue
-        _write_numeric(target, quotient, index, env)
+    _fold_divide_into(stmt, index, env)
 
 
 def _fold_compute(

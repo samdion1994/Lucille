@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,38 @@ from lucille.mock._lines import read_utf8_source
 from lucille.mock.cli._args import add_copybook_path
 from lucille.mock.cli._common import _apply_config_to_args, _check_rows_non_negative
 from lucille.mock.debugging_lines import activate_debugging_lines
+
+
+def _print_fixtures_refusals(reasons: Sequence[Any]) -> bool:
+    """Print refusal reasons to stderr; return True if any were present."""
+    for reason in reasons:
+        print(
+            f"lu mock fixtures: refused ({reason.code}): {reason.message}",
+            file=sys.stderr,
+        )
+    return bool(reasons)
+
+
+def _expand_fixtures_copybooks(
+    raw_source: str, copybook_paths: list[str]
+) -> str | None:
+    """Expand copybooks for `lu mock fixtures`, printing errors/refusals to stderr."""
+    from lucille.cobol.api import CopybookNotFoundError, expand_copybooks
+    from lucille.mock.analysis.refusal import check_expansion_warnings
+    from lucille.mock.project.discovery import copybook_not_found_hint
+
+    try:
+        expansion = expand_copybooks(raw_source, copybook_paths=copybook_paths)
+    except CopybookNotFoundError as exc:
+        print(f"lu mock fixtures: {exc}", file=sys.stderr)
+        print(copybook_not_found_hint(exc), file=sys.stderr)
+        return None
+    except Exception as exc:  # noqa: BLE001 -- surfaced verbatim to the caller
+        print(f"lu mock fixtures: {exc}", file=sys.stderr)
+        return None
+    if _print_fixtures_refusals(check_expansion_warnings(expansion)):
+        return None
+    return expansion.expanded_source
 
 
 def _cmd_fixtures(args: argparse.Namespace) -> int:
@@ -32,10 +65,9 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
     claiming everything resolved -- exactly the input `generate` refuses
     with UNRESOLVED_COPYBOOK, so the two commands must agree."""
     from lucille.cobol import parse_cobol
-    from lucille.cobol.api import CopybookNotFoundError, expand_copybooks
+    from lucille.cobol.api import CopybookNotFoundError
     from lucille.mock.analysis.flow_targets import normalize_flow_targets
     from lucille.mock.analysis.refusal import (
-        check_expansion_warnings,
         check_unresolved_copybooks,
         check_whole_program,
     )
@@ -61,24 +93,10 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
     # price of a correctness gate rather than one that just happens to work.
     raw_source = read_utf8_source(source_path)
     if args.copybook_path:
-        try:
-            expansion = expand_copybooks(raw_source, copybook_paths=args.copybook_path)
-        except CopybookNotFoundError as exc:
-            print(f"lu mock fixtures: {exc}", file=sys.stderr)
-            print(copybook_not_found_hint(exc), file=sys.stderr)
+        expanded = _expand_fixtures_copybooks(raw_source, args.copybook_path)
+        if expanded is None:
             return FINDINGS
-        except Exception as exc:  # noqa: BLE001 -- surfaced verbatim to the caller
-            print(f"lu mock fixtures: {exc}", file=sys.stderr)
-            return FINDINGS
-        expansion_reasons = check_expansion_warnings(expansion)
-        for reason in expansion_reasons:
-            print(
-                f"lu mock fixtures: refused ({reason.code}): {reason.message}",
-                file=sys.stderr,
-            )
-        if expansion_reasons:
-            return FINDINGS
-        raw_source = expansion.expanded_source
+        raw_source = expanded
 
     # ProgramFixtureGenerator only raises when the AST comes back None
     # (missing file, unresolved copybook under strict_copybooks). A source
@@ -105,22 +123,10 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
     # as warnings on an otherwise clean parse. A bundle built from an
     # incomplete AST would silently miss boundaries, so refuse -- same
     # check _cmd_generate runs on the same signal.
-    warning_reasons = check_whole_program(result)
-    for reason in warning_reasons:
-        print(
-            f"lu mock fixtures: refused ({reason.code}): {reason.message}",
-            file=sys.stderr,
-        )
-    if warning_reasons:
+    if _print_fixtures_refusals(check_whole_program(result)):
         return FINDINGS
 
-    copybook_reasons = check_unresolved_copybooks(raw_source)
-    for reason in copybook_reasons:
-        print(
-            f"lu mock fixtures: refused ({reason.code}): {reason.message}",
-            file=sys.stderr,
-        )
-    if copybook_reasons:
+    if _print_fixtures_refusals(check_unresolved_copybooks(raw_source)):
         return FINDINGS
 
     from lucille.mock.dsl.entry_parameters import fixture_generator

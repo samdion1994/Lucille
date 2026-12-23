@@ -130,9 +130,9 @@ def _statement_words(statement: Any) -> set[str]:
     return words
 
 
-def row_fields(program: Any, procedure: Any) -> set[str]:
-    """Uppercased names of the fields whose value can come from a READ's
-    row (see the module docstring). A superset is safe."""
+def _build_field_hierarchy(
+    program: Any,
+) -> tuple[dict[str, set[str]], dict[str, set[str]], set[str]]:
     children: dict[str, set[str]] = {}
     parents: dict[str, set[str]] = {}
     tainted: set[str] = set()
@@ -146,18 +146,29 @@ def row_fields(program: Any, procedure: Any) -> set[str]:
             if child_name:
                 children.setdefault(name, set()).add(str(child_name).upper())
                 parents.setdefault(str(child_name).upper(), set()).add(name)
+    return children, parents, tainted
 
-    def close(names: set[str]) -> set[str]:
-        out = set(names)
-        stack = list(names)
-        while stack:
-            name = stack.pop()
-            for related in children.get(name, set()) | parents.get(name, set()):
-                if related not in out:
-                    out.add(related)
-                    stack.append(related)
-        return out
 
+def _close_related_fields(
+    names: set[str],
+    children: dict[str, set[str]],
+    parents: dict[str, set[str]],
+) -> set[str]:
+    out = set(names)
+    stack = list(names)
+    while stack:
+        name = stack.pop()
+        for related in children.get(name, set()) | parents.get(name, set()):
+            if related not in out:
+                out.add(related)
+                stack.append(related)
+    return out
+
+
+def row_fields(program: Any, procedure: Any) -> set[str]:
+    """Uppercased names of the fields whose value can come from a READ's
+    row (see the module docstring). A superset is safe."""
+    children, parents, tainted = _build_field_hierarchy(program)
     statements = [
         statement
         for paragraph in _all_paragraphs(procedure)
@@ -167,7 +178,7 @@ def row_fields(program: Any, procedure: Any) -> set[str]:
         into = getattr(statement, "into_target", None)
         if into:
             tainted |= _words(into)
-    tainted = close(tainted)
+    tainted = _close_related_fields(tainted, children, parents)
     changed = True
     while changed:
         changed = False
@@ -178,14 +189,12 @@ def row_fields(program: Any, procedure: Any) -> set[str]:
                 continue
             words = _statement_words(statement)
             if words & tainted and not words <= tainted:
-                tainted = close(tainted | words)
+                tainted = _close_related_fields(tainted | words, children, parents)
                 changed = True
     return tainted
 
 
-def written_words(statement: Any) -> set[str]:
-    """Names `statement` may store into. A superset is safe: a statement of
-    a kind not modelled here counts every name it mentions."""
+def _attr_written_words(statement: Any) -> set[str]:
     words: set[str] = set()
     for attr in _WRITE_ATTRS:
         value = getattr(statement, attr, None)
@@ -194,6 +203,11 @@ def written_words(statement: Any) -> set[str]:
                 words |= _words(entry)
         elif value:
             words |= _words(value)
+    return words
+
+
+def _clause_written_words(statement: Any) -> set[str]:
+    words: set[str] = set()
     for entry in getattr(statement, "into_targets", None) or []:
         if isinstance(entry, dict):
             for key in ("target", "delimiter_var", "count_var"):
@@ -205,6 +219,13 @@ def written_words(statement: Any) -> set[str]:
         words |= _words(getattr(parameter, "name", parameter))
     for attr in ("pointer", "tallying", "tallying_var", "pointer_var"):
         words |= _words(getattr(statement, attr, None))
+    return words
+
+
+def written_words(statement: Any) -> set[str]:
+    """Names `statement` may store into. A superset is safe: a statement of
+    a kind not modelled here counts every name it mentions."""
+    words = _attr_written_words(statement) | _clause_written_words(statement)
     # PERFORM is in _NO_WRITE, but its VARYING / AFTER identifiers are
     # stored each pass (#489).
     words |= _varying_words(statement)
@@ -359,6 +380,38 @@ class _Walk:
         for member in members:
             self.visit_paragraph(member, state, False)
 
+    def _walk_perform(self, statement: PerformStatement, state: int) -> None:
+        if statement.inline_statements:
+            # A nested loop or an inline body: same guard. A nested
+            # looping PERFORM's own UNTIL does not guard its body.
+            self.walk(statement.inline_statements, state)
+        else:
+            self.perform(statement.target_paragraph, statement.thru_paragraph, state)
+
+    def _walk_go(self, statement: GoStatement, state: int) -> None:
+        targets = list(getattr(statement, "target_paragraphs", None) or [])
+        if not targets and statement.target_paragraph:
+            targets = [statement.target_paragraph]
+        for target in targets:
+            members = self.members(target, None)
+            if members is None:
+                self.unresolved = True
+                continue
+            self.visit_paragraph(members[0], state, True)
+
+    def _walk_clause_bodies(self, statement: Any, state: int) -> None:
+        for body in iter_clause_bodies(statement):
+            if body.attr in WHEN_ARM_ATTRS:
+                continue  # SEARCH's WHEN arms: walked just below
+            if body.attr == ClauseAttr.AT_END and getattr(
+                statement, "statement_type", ""
+            ) in ("READ", "RETURN"):
+                continue  # runs on the end-of-file read
+            self.walk(body.statements, _combine(state, _DIRTY))
+        if getattr(statement, "statement_type", "") == "SEARCH":
+            for nested in _nested_statement_lists(statement):
+                self.walk(nested, _combine(state, _DIRTY))
+
     def walk(self, statements: list[Any], state: int) -> None:
         if state == _EOF:
             return
@@ -371,25 +424,10 @@ class _Walk:
                     return
                 continue
             if isinstance(statement, PerformStatement):
-                if statement.inline_statements:
-                    # A nested loop or an inline body: same guard. A nested
-                    # looping PERFORM's own UNTIL does not guard its body.
-                    self.walk(statement.inline_statements, state)
-                else:
-                    self.perform(
-                        statement.target_paragraph, statement.thru_paragraph, state
-                    )
+                self._walk_perform(statement, state)
                 continue
             if isinstance(statement, GoStatement):
-                targets = list(getattr(statement, "target_paragraphs", None) or [])
-                if not targets and statement.target_paragraph:
-                    targets = [statement.target_paragraph]
-                for target in targets:
-                    members = self.members(target, None)
-                    if members is None:
-                        self.unresolved = True
-                        continue
-                    self.visit_paragraph(members[0], state, True)
+                self._walk_go(statement, state)
                 continue
             if isinstance(statement, IfStatement | EvaluateStatement):
                 inner = _combine(
@@ -398,17 +436,7 @@ class _Walk:
                 for nested in _nested_statement_lists(statement):
                     self.walk(nested, inner)
                 continue
-            for body in iter_clause_bodies(statement):
-                if body.attr in WHEN_ARM_ATTRS:
-                    continue  # SEARCH's WHEN arms: walked just below
-                if body.attr == ClauseAttr.AT_END and getattr(
-                    statement, "statement_type", ""
-                ) in ("READ", "RETURN"):
-                    continue  # runs on the end-of-file read
-                self.walk(body.statements, _combine(state, _DIRTY))
-            if getattr(statement, "statement_type", "") == "SEARCH":
-                for nested in _nested_statement_lists(statement):
-                    self.walk(nested, _combine(state, _DIRTY))
+            self._walk_clause_bodies(statement, state)
 
 
 class RowStops:

@@ -387,6 +387,130 @@ def _resolve_ignore(tokens: Sequence[str], columns: list[_Column]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _record_difference(
+    compare: CompareResult,
+    item: RecordDifference,
+    max_differences: int | None,
+) -> None:
+    """Append *item* to *compare.differences*, respecting *max_differences*."""
+    if max_differences is not None and len(compare.differences) >= max_differences:
+        compare.truncated = True
+        return
+    compare.differences.append(item)
+
+
+def _compare_pair(
+    compare: CompareResult,
+    exp: DecodedRecord,
+    act: DecodedRecord,
+    record_key: tuple[str, ...] | None,
+    *,
+    skip: frozenset[str],
+    compare_bytes: bool,
+    fillers: frozenset[str],
+    max_differences: int | None,
+) -> None:
+    """Compare one paired expected/actual record and update *compare*."""
+    fields = _field_differences(exp, act, skip, compare_bytes, fillers)
+    if fields:
+        compare.changed_count += 1
+        _record_difference(
+            compare,
+            RecordDifference("changed", record_key, exp.index, act.index, fields),
+            max_differences,
+        )
+    else:
+        compare.matched_count += 1
+
+
+def _compare_by_key(
+    compare: CompareResult,
+    expected: DecodeResult,
+    actual: DecodeResult,
+    key_columns: list[str],
+    *,
+    skip: frozenset[str],
+    compare_bytes: bool,
+    fillers: frozenset[str],
+    max_differences: int | None,
+) -> None:
+    """Pair and compare records by *key_columns*."""
+    pending: dict[tuple[str, ...], deque[DecodedRecord]] = {}
+    for act in actual.records:
+        pending.setdefault(_key_of(act, key_columns), deque()).append(act)
+    compare.caveats.extend(_duplicate_key_caveats(expected, actual, key_columns))
+    for exp in expected.records:
+        record_key = _key_of(exp, key_columns)
+        partners = pending.get(record_key)
+        if partners:
+            _compare_pair(
+                compare,
+                exp,
+                partners.popleft(),
+                record_key,
+                skip=skip,
+                compare_bytes=compare_bytes,
+                fillers=fillers,
+                max_differences=max_differences,
+            )
+        else:
+            compare.missing_count += 1
+            _record_difference(
+                compare,
+                RecordDifference("missing", record_key, exp.index, None),
+                max_differences,
+            )
+    # Extras in the order they appear in the actual file, not grouped by
+    # key: that is the order someone scrolling the file will find them in.
+    leftover = {id(act) for queue in pending.values() for act in queue}
+    for act in actual.records:
+        if id(act) in leftover:
+            compare.extra_count += 1
+            _record_difference(
+                compare,
+                RecordDifference("extra", _key_of(act, key_columns), None, act.index),
+                max_differences,
+            )
+
+
+def _compare_by_position(
+    compare: CompareResult,
+    expected: DecodeResult,
+    actual: DecodeResult,
+    *,
+    skip: frozenset[str],
+    compare_bytes: bool,
+    fillers: frozenset[str],
+    max_differences: int | None,
+) -> None:
+    """Pair and compare records by their position in the files."""
+    for exp, act in zip(expected.records, actual.records, strict=False):
+        _compare_pair(
+            compare,
+            exp,
+            act,
+            None,
+            skip=skip,
+            compare_bytes=compare_bytes,
+            fillers=fillers,
+            max_differences=max_differences,
+        )
+    for exp in expected.records[len(actual.records) :]:
+        compare.missing_count += 1
+        _record_difference(
+            compare,
+            RecordDifference("missing", None, exp.index, None),
+            max_differences,
+        )
+    for act in actual.records[len(expected.records) :]:
+        compare.extra_count += 1
+        _record_difference(
+            compare,
+            RecordDifference("extra", None, None, act.index),
+            max_differences,
+        )
+
+
 def compare_records(
     expected: DecodeResult,
     actual: DecodeResult,
@@ -451,57 +575,27 @@ def compare_records(
         placed.spec.column.upper() for placed in view.fields if placed.spec.is_filler
     )
 
-    def record(item: RecordDifference) -> None:
-        if max_differences is not None and len(compare.differences) >= max_differences:
-            compare.truncated = True
-            return
-        compare.differences.append(item)
-
-    def pair(
-        exp: DecodedRecord, act: DecodedRecord, record_key: tuple[str, ...] | None
-    ) -> None:
-        fields = _field_differences(exp, act, skip, compare_bytes, fillers)
-        if fields:
-            compare.changed_count += 1
-            record(
-                RecordDifference("changed", record_key, exp.index, act.index, fields)
-            )
-        else:
-            compare.matched_count += 1
-
     if key_columns:
-        pending: dict[tuple[str, ...], deque[DecodedRecord]] = {}
-        for act in actual.records:
-            pending.setdefault(_key_of(act, key_columns), deque()).append(act)
-        compare.caveats.extend(_duplicate_key_caveats(expected, actual, key_columns))
-        for exp in expected.records:
-            record_key = _key_of(exp, key_columns)
-            partners = pending.get(record_key)
-            if partners:
-                pair(exp, partners.popleft(), record_key)
-            else:
-                compare.missing_count += 1
-                record(RecordDifference("missing", record_key, exp.index, None))
-        # Extras in the order they appear in the actual file, not grouped by
-        # key: that is the order someone scrolling the file will find them in.
-        leftover = {id(act) for queue in pending.values() for act in queue}
-        for act in actual.records:
-            if id(act) in leftover:
-                compare.extra_count += 1
-                record(
-                    RecordDifference(
-                        "extra", _key_of(act, key_columns), None, act.index
-                    )
-                )
+        _compare_by_key(
+            compare,
+            expected,
+            actual,
+            key_columns,
+            skip=skip,
+            compare_bytes=compare_bytes,
+            fillers=fillers,
+            max_differences=max_differences,
+        )
     else:
-        for exp, act in zip(expected.records, actual.records, strict=False):
-            pair(exp, act, None)
-        for exp in expected.records[len(actual.records) :]:
-            compare.missing_count += 1
-            record(RecordDifference("missing", None, exp.index, None))
-        for act in actual.records[len(expected.records) :]:
-            compare.extra_count += 1
-            record(RecordDifference("extra", None, None, act.index))
+        _compare_by_position(
+            compare,
+            expected,
+            actual,
+            skip=skip,
+            compare_bytes=compare_bytes,
+            fillers=fillers,
+            max_differences=max_differences,
+        )
 
     return compare
 

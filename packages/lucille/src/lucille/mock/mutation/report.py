@@ -233,42 +233,46 @@ def _incomplete_advice(errored: list[MutantResult]) -> str:
     return "fix Docker and re-run"
 
 
-def format_console(outcome: MutationOutcome) -> str:
-    lines: list[str] = []
-    survivors = [r for r in outcome.results if r.status == "survived"]
-    if survivors:
-        lines.append("surviving mutants (the test suite never noticed these):")
-        for result in survivors:
-            m = result.mutant
-            lines.append(f"  line {m.line} [{m.operator}] {m.description}")
-            lines.append(f"    - {m.original.strip()}")
-            lines.append(f"    + {m.mutated.strip()}")
-            if result.hint:
-                lines.append(f"    ! {result.hint}")
-    # Stillborn mutants are excluded from the score, so without this
-    # breakdown they are invisible: a line whose every mutant was stillborn
-    # looks identical to a line with no mutants at all, and a real coverage
-    # gap the engine could not probe reads as a clean score. Naming the
-    # reason is what separates "equivalent mutant, ignore" from "the
-    # mutation engine never got to test this line".
-    stillborn_groups = outcome.stillborn_by_reason()
-    if stillborn_groups:
-        lines.append(
-            "stillborn mutants (never scored -- these say nothing about the "
-            "suite, so read them as gaps in what was PROBED):"
+def _format_survivors_section(survivors: list[MutantResult]) -> list[str]:
+    if not survivors:
+        return []
+    lines = ["surviving mutants (the test suite never noticed these):"]
+    for result in survivors:
+        m = result.mutant
+        lines.append(f"  line {m.line} [{m.operator}] {m.description}")
+        lines.append(f"    - {m.original.strip()}")
+        lines.append(f"    + {m.mutated.strip()}")
+        if result.hint:
+            lines.append(f"    ! {result.hint}")
+    return lines
+
+
+def _format_stillborn_section(
+    stillborn_groups: dict[str, list[MutantResult]],
+) -> list[str]:
+    if not stillborn_groups:
+        return []
+    lines = [
+        "stillborn mutants (never scored -- these say nothing about the "
+        "suite, so read them as gaps in what was PROBED):"
+    ]
+    for reason, results in stillborn_groups.items():
+        label = STILLBORN_REASON_LABELS.get(
+            reason,
+            "reason not recorded -- this mutant's status was set without one",
         )
-        for reason, results in stillborn_groups.items():
-            label = STILLBORN_REASON_LABELS.get(
-                reason,
-                "reason not recorded -- this mutant's status was set without one",
-            )
-            lines.append(f"  {reason} ({len(results)}): {label}")
-            for result in results:
-                m = result.mutant
-                detail = f" -- {result.detail}" if result.detail else ""
-                lines.append(
-                    f"    line {m.line} [{m.operator}] {m.description}{detail}"
-                )
+        lines.append(f"  {reason} ({len(results)}): {label}")
+        for result in results:
+            m = result.mutant
+            detail = f" -- {result.detail}" if result.detail else ""
+            lines.append(f"    line {m.line} [{m.operator}] {m.description}{detail}")
+    return lines
+
+
+def _format_non_scored_sections(
+    outcome: MutationOutcome, errored: list[MutantResult]
+) -> list[str]:
+    lines: list[str] = []
     equivalent = [r for r in outcome.results if r.status == "equivalent"]
     if equivalent:
         lines.append(
@@ -279,7 +283,6 @@ def format_console(outcome: MutationOutcome) -> str:
             m = result.mutant
             lines.append(f"  line {m.line} [{m.operator}] {m.description}")
             lines.append(f"    {result.detail}")
-    errored = [r for r in outcome.results if r.status == "error"]
     if errored:
         label = WORKER_DIED_LABEL if all(map(_worker_died, errored)) else ERROR_LABEL
         lines.append(f"mutants that could not be evaluated: {label}")
@@ -287,6 +290,15 @@ def format_console(outcome: MutationOutcome) -> str:
             m = result.mutant
             detail = f" -- {result.detail}" if result.detail else ""
             lines.append(f"  line {m.line} [{m.operator}] {m.description}{detail}")
+    return lines
+
+
+def _format_summary_section(
+    outcome: MutationOutcome,
+    survivors: list[MutantResult],
+    errored: list[MutantResult],
+) -> list[str]:
+    lines: list[str] = []
     scored = outcome.killed + outcome.timeouts + outcome.survived
     error_part = f", {outcome.errors} not evaluated" if outcome.errors else ""
     if outcome.equivalent:
@@ -335,6 +347,23 @@ def format_console(outcome: MutationOutcome) -> str:
         lines.append(f"mutation score: {score * 100:.1f}%")
     else:
         lines.append("mutation score: n/a (no scorable mutants)")
+    return lines
+
+
+def format_console(outcome: MutationOutcome) -> str:
+    survivors = [r for r in outcome.results if r.status == "survived"]
+    errored = [r for r in outcome.results if r.status == "error"]
+    lines: list[str] = []
+    lines.extend(_format_survivors_section(survivors))
+    # Stillborn mutants are excluded from the score, so without this
+    # breakdown they are invisible: a line whose every mutant was stillborn
+    # looks identical to a line with no mutants at all, and a real coverage
+    # gap the engine could not probe reads as a clean score. Naming the
+    # reason is what separates "equivalent mutant, ignore" from "the
+    # mutation engine never got to test this line".
+    lines.extend(_format_stillborn_section(outcome.stillborn_by_reason()))
+    lines.extend(_format_non_scored_sections(outcome, errored))
+    lines.extend(_format_summary_section(outcome, survivors, errored))
     return "\n".join(lines)
 
 

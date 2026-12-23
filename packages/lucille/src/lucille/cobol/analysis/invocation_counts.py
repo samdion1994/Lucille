@@ -667,6 +667,23 @@ class _Walk:
             return False
         return saw_status
 
+    def _eval_logical(self, condition: LogicalExpression) -> bool | None:
+        left = self.success_selects(condition.left_condition)
+        if condition.operator == "NOT":
+            if condition.right_condition is not None or left is None:
+                return None
+            return not left
+        right = self.success_selects(condition.right_condition)
+        if condition.operator == "AND":
+            if left is False or right is False:
+                return False
+            return True if left and right else None
+        if condition.operator == "OR":
+            if left is True or right is True:
+                return True
+            return False if left is False and right is False else None
+        return None
+
     def success_selects(self, condition: Any) -> bool | None:
         """*condition*'s value with every status field it reads at success.
 
@@ -676,21 +693,7 @@ class _Walk:
         differs between ASCII and EBCDIC, a class test, ...
         """
         if isinstance(condition, LogicalExpression):
-            left = self.success_selects(condition.left_condition)
-            if condition.operator == "NOT":
-                if condition.right_condition is not None or left is None:
-                    return None
-                return not left
-            right = self.success_selects(condition.right_condition)
-            if condition.operator == "AND":
-                if left is False or right is False:
-                    return False
-                return True if left and right else None
-            if condition.operator == "OR":
-                if left is True or right is True:
-                    return True
-                return False if left is False and right is False else None
-            return None
+            return self._eval_logical(condition)
         if not isinstance(condition, ConditionalExpression):
             return None
         first = condition.left_operand
@@ -934,6 +937,45 @@ def status_sites(
     return sites
 
 
+def _tested_fields(tree: Any, index: ProgramLayoutIndex | None) -> set[str]:
+    tested: set[str] = set()
+    for raw in _condition_field_names(tree):
+        name = raw.strip()
+        if not name or _LITERAL_RE.match(name) or name.upper() in _FIGURATIVES:
+            continue
+        resolved = index.resolve(name) if index is not None else None
+        tested.add(
+            str(resolved.spec.qualified_name).upper() if resolved else name.upper()
+        )
+    return tested
+
+
+def _body_has_early_exit(body: list[Any], procs: Any) -> bool:
+    pending = list(body)
+    seen_targets: set[str] = set()
+    while pending:
+        inner = pending.pop()
+        if _Walk._transfers(inner):
+            return True
+        if isinstance(inner, PerformStatement) and not inner.inline_statements:
+            target = _perform_target(inner, procs)
+            if target in seen_targets:
+                continue
+            seen_targets.add(target or "")
+            performed = _perform_body_statements(inner, procs)
+            if performed is None:
+                return True
+            pending.extend(performed)
+        for first, thru in _procedure_ranges(inner):
+            procedure = _range_statements(inner, first, thru, procs)
+            if procedure is None:
+                return True
+            pending.extend(procedure)
+        for nested in _nested_statement_lists(inner):
+            pending.extend(nested)
+    return False
+
+
 def is_plain_eof_loop(
     ast: CobolProgram, stmt: PerformStatement, index: ProgramLayoutIndex | None
 ) -> bool:
@@ -946,44 +988,13 @@ def is_plain_eof_loop(
     tree = stmt.until_condition.condition_tree if stmt.until_condition else None
     if tree is None:
         return False
-    tested: set[str] = set()
-    for raw in _condition_field_names(tree):
-        name = raw.strip()
-        if not name or _LITERAL_RE.match(name) or name.upper() in _FIGURATIVES:
-            continue
-        resolved = index.resolve(name) if index is not None else None
-        tested.add(
-            str(resolved.spec.qualified_name).upper() if resolved else name.upper()
-        )
-    if len(tested) != 1:
+    if len(_tested_fields(tree, index)) != 1:
         return False
     procs = _ordered_paragraphs(ast)
     body = stmt.inline_statements or _perform_body_statements(stmt, procs)
     if body is None:
         return False
-    pending = list(body)
-    seen_targets: set[str] = set()
-    while pending:
-        inner = pending.pop()
-        if _Walk._transfers(inner):
-            return False
-        if isinstance(inner, PerformStatement) and not inner.inline_statements:
-            target = _perform_target(inner, procs)
-            if target in seen_targets:
-                continue
-            seen_targets.add(target or "")
-            performed = _perform_body_statements(inner, procs)
-            if performed is None:
-                return False
-            pending.extend(performed)
-        for first, thru in _procedure_ranges(inner):
-            procedure = _range_statements(inner, first, thru, procs)
-            if procedure is None:
-                return False
-            pending.extend(procedure)
-        for nested in _nested_statement_lists(inner):
-            pending.extend(nested)
-    return True
+    return not _body_has_early_exit(body, procs)
 
 
 def has_implicit_error_jumps(ast: CobolProgram) -> bool:

@@ -241,6 +241,100 @@ def _literal_tokens(text: str, line_number: int, column: int) -> list[Token]:
     return tokens
 
 
+def _scan_label_and_opcode(
+    padded: str, line_number: int, tokens: list[Token]
+) -> tuple[int, str]:
+    """Scan optional column-1 label and opcode word; return ``(pos, opcode_upper)``."""
+    # Label (column 1): present only when the record does not start blank.
+    pos = 0
+    if not padded[0].isspace():
+        end = pos
+        while end < len(padded) and not padded[end].isspace():
+            end += 1
+        tokens.append(Token(TokenType.LABEL, padded[pos:end], line_number, 1))
+        pos = end
+
+    # Opcode: the next blank-delimited word, however long.
+    while pos < len(padded) and padded[pos].isspace():
+        pos += 1
+    op_start = pos
+    while pos < len(padded) and not padded[pos].isspace():
+        pos += 1
+    if pos > op_start:
+        tokens.append(
+            Token(TokenType.OPCODE, padded[op_start:pos], line_number, op_start + 1)
+        )
+    return pos, padded[op_start:pos].upper()
+
+
+def _emit_trailing_tokens(
+    area: str, raw: str, end: int, line_number: int, tokens: list[Token]
+) -> None:
+    """Emit COMMENT and CONTINUATION tokens for one statement record."""
+    comment_text = area[end:].strip()
+    if comment_text:
+        tokens.append(Token(TokenType.COMMENT, comment_text, line_number, end + 1))
+    if has_continuation(raw):
+        tokens.append(
+            Token(
+                TokenType.CONTINUATION,
+                raw[_CONTINUATION_COLUMN - 1],
+                line_number,
+                _CONTINUATION_COLUMN,
+            )
+        )
+
+
+def _parse_continuations(
+    continuations: list[tuple[str, int]],
+    *,
+    is_exec: bool,
+    is_conditional: bool,
+    in_quotes: bool,
+    depth: int | None,
+    runs_to_col71: bool,
+    operands_open: bool,
+    operand_parts: list[str],
+    tokens: list[Token],
+) -> None:
+    """Append continuation-record operand chunks and trailing tokens."""
+    # Continuation records: their operand text joins this statement's, and they
+    # deliberately produce no LABEL/OPCODE of their own.
+    for cont_text, cont_number in continuations:
+        cont_area = _statement_area(cont_text)
+        cont_raw = cont_text.rstrip("\n\r")
+        was_in_quotes = in_quotes
+        if is_exec:
+            start, end = _split_exec_field(cont_area, _CONTINUE_COLUMN - 1)
+        elif operands_open:
+            start, end, in_quotes, depth = _split_operand_field(
+                cont_area, _CONTINUE_COLUMN - 1, in_quotes, depth
+            )
+            if end > start:
+                operands_open = bool(depth) or _operands_continue(
+                    cont_area[start:end],
+                    end,
+                    in_quotes,
+                    is_conditional=is_conditional,
+                )
+        else:
+            start = end = _CONTINUE_COLUMN - 1
+        chunk = cont_area[start:end]
+        if chunk:
+            joiner = _continuation_joiner(
+                is_exec=is_exec,
+                is_conditional=is_conditional,
+                runs_to_col71=runs_to_col71,
+                was_in_quotes=was_in_quotes,
+                start=start,
+                prev_part=operand_parts[-1],
+            )
+            operand_parts.append(joiner + chunk)
+            tokens.extend(_literal_tokens(chunk, cont_number, start + 1))
+        runs_to_col71 = len(cont_area.rstrip()) == _CONTINUATION_COLUMN - 1
+        _emit_trailing_tokens(cont_area, cont_raw, end, cont_number, tokens)
+
+
 def _parse_line(
     line_text: str,
     line_number: int,
@@ -283,28 +377,9 @@ def _parse_line(
         tokens.append(Token(TokenType.BLANK_COMMENT, raw, line_number, 1))
         return tokens
 
-    # Label (column 1): present only when the record does not start blank.
-    pos = 0
-    if not padded[0].isspace():
-        end = pos
-        while end < len(padded) and not padded[end].isspace():
-            end += 1
-        tokens.append(Token(TokenType.LABEL, padded[pos:end], line_number, 1))
-        pos = end
-
-    # Opcode: the next blank-delimited word, however long.
-    while pos < len(padded) and padded[pos].isspace():
-        pos += 1
-    op_start = pos
-    while pos < len(padded) and not padded[pos].isspace():
-        pos += 1
-    if pos > op_start:
-        tokens.append(
-            Token(TokenType.OPCODE, padded[op_start:pos], line_number, op_start + 1)
-        )
+    pos, opcode_upper = _scan_label_and_opcode(padded, line_number, tokens)
 
     # EXEC CICS / EXEC SQL: blank-separated words, no comment field.
-    opcode_upper = padded[op_start:pos].upper()
     is_exec = opcode_upper == "EXEC"
     depth: int | None = 0 if opcode_upper in CONDITIONAL_ASSEMBLY_OPCODES else None
 
@@ -323,21 +398,7 @@ def _parse_line(
     if operand_text:
         tokens.extend(_literal_tokens(operand_text, line_number, operand_column))
 
-    comment_text = padded[operand_end:].strip()
-    if comment_text:
-        tokens.append(
-            Token(TokenType.COMMENT, comment_text, line_number, operand_end + 1)
-        )
-
-    if has_continuation(raw):
-        tokens.append(
-            Token(
-                TokenType.CONTINUATION,
-                raw[_CONTINUATION_COLUMN - 1],
-                line_number,
-                _CONTINUATION_COLUMN,
-            )
-        )
+    _emit_trailing_tokens(padded, raw, operand_end, line_number, tokens)
 
     # Whether the previous record's text runs right up to column 71: its last
     # character and the next record's column 16 are then adjacent (see below).
@@ -356,52 +417,18 @@ def _parse_line(
         )
     )
 
-    # Continuation records: their operand text joins this statement's, and they
-    # deliberately produce no LABEL/OPCODE of their own.
-    for cont_text, cont_number in continuations or []:
-        cont_area = _statement_area(cont_text)
-        cont_raw = cont_text.rstrip("\n\r")
-        was_in_quotes = in_quotes
-        if is_exec:
-            start, end = _split_exec_field(cont_area, _CONTINUE_COLUMN - 1)
-        elif operands_open:
-            start, end, in_quotes, depth = _split_operand_field(
-                cont_area, _CONTINUE_COLUMN - 1, in_quotes, depth
-            )
-            if end > start:
-                operands_open = bool(depth) or _operands_continue(
-                    cont_area[start:end],
-                    end,
-                    in_quotes,
-                    is_conditional=is_conditional,
-                )
-        else:
-            start = end = _CONTINUE_COLUMN - 1
-        chunk = cont_area[start:end]
-        if chunk:
-            joiner = _continuation_joiner(
-                is_exec=is_exec,
-                is_conditional=is_conditional,
-                runs_to_col71=runs_to_col71,
-                was_in_quotes=was_in_quotes,
-                start=start,
-                prev_part=operand_parts[-1],
-            )
-            operand_parts.append(joiner + chunk)
-            tokens.extend(_literal_tokens(chunk, cont_number, start + 1))
-        runs_to_col71 = len(cont_area.rstrip()) == _CONTINUATION_COLUMN - 1
-        cont_comment = cont_area[end:].strip()
-        if cont_comment:
-            tokens.append(Token(TokenType.COMMENT, cont_comment, cont_number, end + 1))
-        if has_continuation(cont_raw):
-            tokens.append(
-                Token(
-                    TokenType.CONTINUATION,
-                    cont_raw[_CONTINUATION_COLUMN - 1],
-                    cont_number,
-                    _CONTINUATION_COLUMN,
-                )
-            )
+    if continuations:
+        _parse_continuations(
+            continuations,
+            is_exec=is_exec,
+            is_conditional=is_conditional,
+            in_quotes=in_quotes,
+            depth=depth,
+            runs_to_col71=runs_to_col71,
+            operands_open=operands_open,
+            operand_parts=operand_parts,
+            tokens=tokens,
+        )
 
     merged = "".join(operand_parts)
     if merged:

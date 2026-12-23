@@ -79,22 +79,24 @@ with its DATA DIVISION item, and `DeclareTableStatement.columns` carries the
 DB2 side with `db2_type_to_cobol_pic()` / `db2_type_to_cobol_usage()` already
 applied.
 
-**Real DDL (`ddl=`, `dclgen-check --ddl`).** `_ddl_overrides()` turns each DDL
-table the program declares or names in SQL (`lucille.defs.parse_ddl`) into a
-`DeclareTableStatement` (column text through `_parse_columns`, placeholder
-names so no column is dropped) keyed by the *program's* name for it, and
-`HostVariableResolver(table_overrides=)` puts them in place after pass 2 and
-re-indexes columns. A program name matches a DDL table by full name, then a
-`CREATE ALIAS|SYNONYM`, then its unqualified name when unique; `LIKE t` takes
-`t`'s columns. A used name resolving to a DDL table already in place under its
-declared name (`DECLARE BANK.ACCOUNT`, `FROM ACCOUNT`) adds no second copy
-(which would make every column ambiguous). Unresolvable tables (no CREATE
-TABLE, view, two unqualified candidates) go to `ddl["not_in_ddl"]` with a
-reason, and the program's own DECLARE TABLE still applies. `ddl["drift"]`
-lists every column where DECLARE TABLE and DDL disagree (`missing-in-ddl`,
-`missing-in-declare`, `type`, `nullable`); `_column_type` folds synonyms and
-DB2 defaults (`DEC` = `DECIMAL(5,0)`, `CHARACTER` = `CHAR`). `ddl` is `None`
-without DDL. Tests: `tests/cobol/unit/analysis/test_dclgen_check_ddl.py`.
+**Real DDL (`ddl=`, `dclgen-check --ddl`).** `_ddl_overrides()` (collecting
+program SQL tables via `_collect_program_sql_tables` and indexing DDL tables,
+views, and aliases in `_DdlIndex`) turns each DDL table the program declares or
+names in SQL (`lucille.defs.parse_ddl`) into a `DeclareTableStatement` (column
+text through `_parse_columns`, placeholder names so no column is dropped) keyed
+by the *program's* name for it, and `HostVariableResolver(table_overrides=)`
+puts them in place after pass 2 and re-indexes columns. A program name matches
+a DDL table by full name, then a `CREATE ALIAS|SYNONYM`, then its unqualified
+name when unique; `LIKE t` takes `t`'s columns (`_DdlIndex.resolve_source`). A
+used name resolving to a DDL table already in place under its declared name
+(`DECLARE BANK.ACCOUNT`, `FROM ACCOUNT`) adds no second copy (which would make
+every column ambiguous). Unresolvable tables (no CREATE TABLE, view, two
+unqualified candidates) go to `ddl["not_in_ddl"]` with a reason, and the
+program's own DECLARE TABLE still applies. `ddl["drift"]` lists every column
+where DECLARE TABLE and DDL disagree (`missing-in-ddl`, `missing-in-declare`,
+`type`, `nullable`); `_column_type` folds synonyms and DB2 defaults (`DEC` =
+`DECIMAL(5,0)`, `CHARACTER` = `CHAR`). `ddl` is `None` without DDL. Tests:
+`tests/cobol/unit/analysis/test_dclgen_check_ddl.py`.
 
 **Name normalization and null indicators.** `_normalize()` (`dclgen_name()`)
 maps underscored DB2 columns (`CUST_ID`) to hyphenated host variables
@@ -146,7 +148,7 @@ report.sql_statements / report.cics_statements
 | `SQL_DYNAMIC_CONCATENATION` | Host variable handed to `PREPARE` / `EXECUTE IMMEDIATE` assembled by `STRING` or moved from another item (parameter markers `EXECUTE ... USING :HV` are never flagged). Writers count program-wide, except a direct full-item `MOVE` (no refmod, not `CORRESPONDING`) before `PREPARE` in its paragraph cuts off earlier writers; writers between it and `PREPARE` (conditional/PERFORMed included) and later writers inside an inline `PERFORM` loop still count (#395). `STRING` never cuts the trace. |
 | `SQL_HARDCODED_CREDENTIALS` | Literal user id or password in `EXEC SQL CONNECT`. |
 | `SQL_SELECT_WITHOUT_INTO` | Singleton `SELECT` with no `INTO` and no cursor (`into_variables` + `INTO\s*:` backstop). |
-| `CICS_NO_RESP_HANDLING` | `EXEC CICS` with no `RESP`/`RESP2`, `NOHANDLE`, or active `HANDLE CONDITION` / `IGNORE CONDITION` (only `ERROR` covers every condition; narrower sets go to `unchecked`; bare `HANDLE CONDITION X` restores abend, #396). `CICS_NO_RESP_EXEMPT` (RETURN, XCTL, ABEND, SEND, ASKTIME, SUSPEND) skipped; `CICS_NO_RESP_LOW_RISK` (ASSIGN, FORMATTIME, ENDBR, SYNCPOINT) graded **info**. |
+| `CICS_NO_RESP_HANDLING` | `EXEC CICS` with no `RESP`/`RESP2`, `NOHANDLE`, or active `HANDLE CONDITION` / `IGNORE CONDITION` (only `ERROR` covers every condition; narrower sets go to `unchecked`; bare `HANDLE CONDITION X` restores abend, #396; tracked via `_apply_cics_handler` -> `_apply_cics_abend_handler` / `_apply_cics_condition_handler`). `CICS_NO_RESP_EXEMPT` (RETURN, XCTL, ABEND, SEND, ASKTIME, SUSPEND) skipped; `CICS_NO_RESP_LOW_RISK` (ASSIGN, FORMATTIME, ENDBR, SYNCPOINT) graded **info**. |
 | `CICS_ABEND_WITHOUT_HANDLER` | `EXEC CICS ABEND` with no `HANDLE ABEND` (**info**). |
 
 `SqlCicsViolation` carries `kind`, `severity` (`SEVERITY_BY_KIND[kind]`),

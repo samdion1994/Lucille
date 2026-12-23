@@ -81,7 +81,8 @@ confines all reads and writes inside the unpacked pack directory:
   - `--real PATH` (`_GENERATE_PATH_FLAGS`, checked via `_inside`)
   - `--real-file FILE` (`_GENERATE_NAME_FLAGS`, repeatable FD name, no path check)
   - Anything else raises `JobPackError`.
-- **Child execution & log bounds (`_run_step_timed`, `_stop`):**
+- **Child execution & log bounds (`_run_step_timed`, `_stop`, `_execute_claimed_job`):**
+  - `serve` delegates each claimed job's pack download, execution, and result reporting to `_execute_claimed_job`.
   - Runs child processes with `scrubbed_env()` (stripping `RUNNER_*`, `LEGACYLENS_*`, tokens, secrets — see [toolchain.md](toolchain.md)).
   - Opens binary pipes and drains stdout/stderr concurrently on daemon threads into `_TailBuffer` ring buffers capped at `MAX_LOG_CHARS` using `read1` + incremental UTF-8 (`errors="replace"`) universal-newline decoding, preserving exact `(stdout + stderr)[-MAX_LOG_CHARS:]` tail semantics without pipe deadlocks or unbounded RAM.
   - On timeout, `_stop` sends `SIGTERM` to the child's process group, waits `TERMINATE_GRACE_SECONDS`, then escalates `SIGKILL` to the process group even if `proc` itself already exited (cleaning up `SIGTERM`-ignoring grandchildren like orphaned `cobc`/`gcc` holding pipes).

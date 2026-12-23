@@ -356,6 +356,60 @@ def _rewrite_code(line: str, start: int, end: int, replacement: str) -> str | No
     return new_code[:CODE_END_COL].ljust(CODE_END_COL) + tail
 
 
+def _code_without_inline_comment(line: str, mask: list[bool]) -> str:
+    """Return *line*'s code area truncated at the first inline ``*>`` outside literals."""
+    code = line[: _sequence_area_end(line)]
+    comment_at = code.find("*>")
+    while comment_at != -1 and not _outside_literals(mask, comment_at, comment_at + 2):
+        comment_at = code.find("*>", comment_at + 1)
+    return code[:comment_at] if comment_at != -1 else code
+
+
+def _advance_exec_block(
+    code: str, mask: list[bool], in_exec: bool
+) -> tuple[bool, bool]:
+    """Update multi-line EXEC block state; return ``(new_in_exec, skip_line)``."""
+    if in_exec:
+        return _exec_block_open_after(code, mask, 0), True
+    opener = next(
+        (
+            m
+            for m in _EXEC_OPEN.finditer(code)
+            if _outside_literals(mask, m.start(), m.end())
+        ),
+        None,
+    )
+    if opener is not None:
+        return _exec_block_open_after(code, mask, opener.end()), True
+    return False, False
+
+
+def _mutants_for_line(
+    lines: list[str], index: int, code: str, mask: list[bool], line_no: int
+) -> list[Mutant]:
+    """Collect all applicable mutants for one mutable PROCEDURE DIVISION line."""
+    line = lines[index]
+    found: list[Mutant] = []
+    found.extend(_relational_mutants(line, code, mask, line_no))
+    found.extend(
+        _arithmetic_verb_mutants(
+            line,
+            code,
+            mask,
+            line_no,
+            _statement_tail(lines, index, code),
+            lines,
+            index,
+        )
+    )
+    found.extend(_move_literal_mutants(line, code, mask, line_no))
+    found.extend(_boundary_literal_mutants(line, code, mask, line_no))
+    deletion = _statement_deletion_mutant(lines, index, code, mask, line_no)
+    if deletion is not None:
+        found.append(deletion)
+    return found
+
+
 def generate_mutants(lines: list[str]) -> list[Mutant]:
     """Walk the original source and produce every applicable mutant, in
     line order. Pure and deterministic; safe without Docker."""
@@ -366,24 +420,17 @@ def generate_mutants(lines: list[str]) -> list[Mutant]:
 
     for index, line in enumerate(lines):
         line_no = index + 1
-        if _is_comment(line) or _is_continuation(line):
-            continue
-        if _is_debug_line(line) and not debugging_mode:
-            continue
-        if _is_compiler_directive(line):
+        if (
+            _is_comment(line)
+            or _is_continuation(line)
+            or (_is_debug_line(line) and not debugging_mode)
+            or _is_compiler_directive(line)
+        ):
             continue
         mask = _literal_mask(line)
-        code_end = _sequence_area_end(line)
-        code = line[:code_end]
         # Truncate at an inline `*>` comment (outside literals) so its text
         # -- including the `>` of the marker itself -- never yields a site.
-        comment_at = code.find("*>")
-        while comment_at != -1 and not _outside_literals(
-            mask, comment_at, comment_at + 2
-        ):
-            comment_at = code.find("*>", comment_at + 1)
-        if comment_at != -1:
-            code = code[:comment_at]
+        code = _code_without_inline_comment(line, mask)
 
         # Division and program headers count only as code: a literal or an
         # inline comment that mentions them (DISPLAY 'END PROGRAM REACHED')
@@ -396,45 +443,11 @@ def generate_mutants(lines: list[str]) -> list[Mutant]:
             in_procedure = False
             continue
 
-        if in_exec:
-            in_exec = _exec_block_open_after(code, mask, 0)
-            continue
-        opener = next(
-            (
-                m
-                for m in _EXEC_OPEN.finditer(code)
-                if _outside_literals(mask, m.start(), m.end())
-            ),
-            None,
-        )
-        if opener is not None:
-            in_exec = _exec_block_open_after(code, mask, opener.end())
+        in_exec, skip_exec = _advance_exec_block(code, mask, in_exec)
+        if skip_exec or _matches_outside_literals(_EXCLUDED_VERBS, code, mask):
             continue
 
-        excluded = any(
-            _outside_literals(mask, m.start(), m.end())
-            for m in _EXCLUDED_VERBS.finditer(code)
-        )
-        if excluded:
-            continue
-
-        mutants.extend(_relational_mutants(line, code, mask, line_no))
-        mutants.extend(
-            _arithmetic_verb_mutants(
-                line,
-                code,
-                mask,
-                line_no,
-                _statement_tail(lines, index, code),
-                lines,
-                index,
-            )
-        )
-        mutants.extend(_move_literal_mutants(line, code, mask, line_no))
-        mutants.extend(_boundary_literal_mutants(line, code, mask, line_no))
-        deletion = _statement_deletion_mutant(lines, index, code, mask, line_no)
-        if deletion is not None:
-            mutants.append(deletion)
+        mutants.extend(_mutants_for_line(lines, index, code, mask, line_no))
 
     return mutants
 

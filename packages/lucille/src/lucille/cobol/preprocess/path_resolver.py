@@ -603,6 +603,63 @@ def _library_first(dirs: Sequence[str], library: str | None) -> list[str]:
     return named + [d for d in dirs if d not in named]
 
 
+def _extend_case_insensitive_names(
+    member_name: str, extensions: Sequence[str], possible_names: list[str]
+) -> None:
+    """Append case-variant filenames to *possible_names* for case-insensitive search."""
+    case_variants = [
+        member_name.upper(),
+        member_name.lower(),
+        member_name.capitalize(),
+    ]
+    for variant in case_variants:
+        if variant not in possible_names:
+            possible_names.append(variant)
+        for ext in extensions:
+            if ext:
+                name_with_ext = f"{variant}{ext}"
+                if name_with_ext not in possible_names:
+                    possible_names.append(name_with_ext)
+
+
+def _probe_copybook_dir(
+    actual_search_dir: str,
+    search_dir: str,
+    possible_names: Sequence[str],
+    excluded: set[str],
+    search_config: CopybookSearchPath,
+) -> str | None:
+    """Probe *possible_names* inside *actual_search_dir*, returning the first match."""
+    for filename in possible_names:
+        file_path = normalize_path(os.path.join(actual_search_dir, filename))
+
+        # Check if file exists (spelled exactly so, when the search
+        # is case-sensitive, even on a case-insensitive filesystem)
+        if not (
+            _fs_memo.isfile(file_path)
+            and _path_key(file_path) not in excluded
+            and not is_program_source(file_path)
+            and (
+                not search_config.case_sensitive
+                or _spelled_as_on_disk(file_path, search_dir)
+            )
+        ):
+            continue
+
+        # Validate path is within search directory
+        validate_path_within_directory(file_path, search_dir)
+
+        # Check file size
+        file_size = os.path.getsize(file_path)
+        if file_size > search_config.max_file_size:
+            raise CopybookSizeExceededError(
+                file_path, file_size, search_config.max_file_size
+            )
+
+        return _on_disk_casing(os.path.abspath(file_path))
+    return None
+
+
 def find_copybook_file(
     member_name: str,
     search_config: CopybookSearchPath,
@@ -649,19 +706,7 @@ def find_copybook_file(
 
     # If not case-sensitive, also try case variations
     if not search_config.case_sensitive:
-        case_variants = [
-            member_name.upper(),
-            member_name.lower(),
-            member_name.capitalize(),
-        ]
-        for variant in case_variants:
-            if variant not in possible_names:
-                possible_names.append(variant)
-            for ext in extensions:
-                if ext:
-                    name_with_ext = f"{variant}{ext}"
-                    if name_with_ext not in possible_names:
-                        possible_names.append(name_with_ext)
+        _extend_case_insensitive_names(member_name, extensions, possible_names)
 
     # Search in each directory (a folder named like the library first)
     for configured_dir in _library_first(search_dirs, library_qualifier):
@@ -683,35 +728,11 @@ def find_copybook_file(
             )
 
         for actual_search_dir in candidate_dirs:
-            # Try each possible filename
-            for filename in possible_names:
-                file_path = os.path.join(actual_search_dir, filename)
-
-                # Normalize path
-                file_path = normalize_path(file_path)
-
-                # Check if file exists (spelled exactly so, when the search
-                # is case-sensitive, even on a case-insensitive filesystem)
-                if (
-                    _fs_memo.isfile(file_path)
-                    and _path_key(file_path) not in excluded
-                    and not is_program_source(file_path)
-                    and (
-                        not search_config.case_sensitive
-                        or _spelled_as_on_disk(file_path, search_dir)
-                    )
-                ):
-                    # Validate path is within search directory
-                    validate_path_within_directory(file_path, search_dir)
-
-                    # Check file size
-                    file_size = os.path.getsize(file_path)
-                    if file_size > search_config.max_file_size:
-                        raise CopybookSizeExceededError(
-                            file_path, file_size, search_config.max_file_size
-                        )
-
-                    return _on_disk_casing(os.path.abspath(file_path))
+            hit = _probe_copybook_dir(
+                actual_search_dir, search_dir, possible_names, excluded, search_config
+            )
+            if hit is not None:
+                return hit
 
     folded_hit = _find_case_variant(
         member_name, search_config, library_qualifier, excluded

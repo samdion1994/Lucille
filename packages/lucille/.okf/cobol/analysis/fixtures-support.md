@@ -121,6 +121,13 @@ report = BoundaryInventoryAnalyzer().analyze(
   ([../ast-models.md](../ast-models.md#nested-statement-bodies)) with handler
   labels (`_HANDLER_LABELS`) keyed by `ClauseAttr`
   (`TestA5SizeErrorBodiesAreWalked`).
+* **Internal structure**: `_classify` / `_classify_file_op` dispatch to
+  `_classify_sort_or_merge`, `_classify_open_close`, `_classify_write_rewrite`,
+  and `_classify_read`; `_caller_dataflow_direction` delegates per-statement
+  checks to `_name_touches_arg` / `_after_call_effect`; and operand extraction
+  splits into `_into_target_write_names`, `_arithmetic_read_names`,
+  `_compute_read_names`, `_unstring_read_names`, `_evaluate_read_names`, and
+  `_selector_read_names`.
 
 ## Invocation counts
 
@@ -148,15 +155,16 @@ Backs `gen-fixtures` tier 1 `call_count` expectations (#363).
   STATUS + 88s, `SQLCODE`, `SQLSTATE`, `EIBRESP` — FILE STATUS only while last
   set on the certain path by a non-EOF-capable boundary via `status_sites`),
   `INVALID KEY` handlers, and CALL `ON EXCEPTION`/`ON OVERFLOW` exempt only
-  the arm success provably does *not* take (`push_if` / `success_selects`,
-  three-valued AND/OR/NOT; `end_region` restores transfer flag). Exempt
-  terminators, abend CALLs (`_abend.abend_call_target`), and
+  the arm success provably does *not* take (`push_if` / `success_selects` with
+  `_eval_logical` for three-valued AND/OR/NOT; `end_region` restores transfer
+  flag). Exempt terminators, abend CALLs (`_abend.abend_call_target`), and
   `has_implicit_error_jumps(ast)` (DECLARATIVES, SQL WHENEVER GO TO, CICS
   HANDLE CONDITION/ABEND with label/program) set
   `InvocationCounts.failure_may_leave` so failure scenarios drop downstream
   counts while happy paths keep them.
 * `is_plain_eof_loop(ast, perform, index)` checks that UNTIL tests one field
-  and the body (through PERFORMs/SORTs) contains no transfer.
+  (`_tested_fields`) and the body (through PERFORMs/SORTs) contains no transfer
+  (`_body_has_early_exit`).
 * `InvocationCounts.for_boundary(ref)` matches `(paragraph, line)` against
   boundary statement types only; `count_at(line, type)` queries any statement.
 

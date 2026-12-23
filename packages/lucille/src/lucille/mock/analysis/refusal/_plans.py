@@ -262,6 +262,184 @@ def _in_program_range_ends(procedure: Any) -> dict[str, int]:
     return ends
 
 
+@dataclass(frozen=True)
+class _GotoExitContext:
+    """Whole-program layout and span inputs shared across `find_goto_exit_plans` rounds."""
+
+    top_level_names: set[str]
+    range_ends: dict[str, int]
+    ordered: list[Any]
+    index_by_name: dict[str, int]
+    scope_map: Any
+    lines: list[str]
+    boundaries: list[int]
+    last_line: int
+
+    def immediately_follows(self, enclosing_name: str, target_name: str) -> bool:
+        enclosing_idx = self.index_by_name.get(enclosing_name)
+        target_idx = self.index_by_name.get(target_name)
+        if enclosing_idx is None or target_idx is None:
+            return False
+        if target_idx <= enclosing_idx:
+            return False
+        # A phantom "." paragraph (lucille.cobol's empty-artifact node for a
+        # bare "." line sitting before the next paragraph's header) is not
+        # real code standing between enclosing and target -- it rides along
+        # the same way _expand_thru_range already tolerates it elsewhere in
+        # this file, rather than disqualifying an otherwise textually
+        # adjacent exit-only paragraph.
+        return all(
+            self.ordered[i].paragraph_name == "."
+            for i in range(enclosing_idx + 1, target_idx)
+        )
+
+    def _validate_span(
+        self, statement: GoStatement, nested: bool
+    ) -> tuple[tuple[int, int] | None, str | None]:
+        if nested:
+            # Never true for a GoStatement in practice (it has no
+            # clause bodies of its own), checked anyway for the same
+            # reason _nested_site_span checks it: defense in depth
+            # against a future statement-model change.
+            if _nested_statement_lists(statement):
+                return (
+                    None,
+                    f"line {statement.location.line}: has conditional "
+                    f"clause bodies of its own",
+                )
+            span, reason = nested_statement_span(statement, self.scope_map, self.lines)
+            if span is None:
+                return None, f"line {statement.location.line}: {reason}"
+            return span, None
+        line_problem = statement_top_level_problem(
+            statement, self.scope_map, self.lines
+        )
+        if line_problem is not None:
+            return (
+                None,
+                f"line {statement.location.line}: the GO TO statement {line_problem}",
+            )
+        return (
+            statement_span(statement, self.boundaries, self.last_line, self.lines),
+            None,
+        )
+
+    def evaluate_site(
+        self,
+        site: tuple[GoStatement, str, bool, bool],
+        target_name: str,
+        go_to_targets: set[str],
+        go_to_fallthrough: dict[str, str] | set[str],
+    ) -> tuple[tuple[int, int] | None, str | None]:
+        statement, enclosing, nested, in_boundary = site
+        line = statement.location.line
+        if enclosing in go_to_targets:
+            return (
+                None,
+                f"line {line}: enclosing paragraph "
+                f"'{enclosing}' is itself a GO TO target elsewhere in "
+                f"the program",
+            )
+        if enclosing in go_to_fallthrough:
+            return (
+                None,
+                f"line {line}: enclosing paragraph "
+                f"'{enclosing}' is reached only by falling through "
+                f"past a GO TO target elsewhere in the program",
+            )
+        if enclosing not in self.top_level_names:
+            return (
+                None,
+                f"line {line}: enclosing paragraph "
+                f"'{enclosing}' belongs to a SECTION -- SECTION-scoped "
+                f"enclosing paragraphs are not yet supported",
+            )
+        if not self.immediately_follows(enclosing, target_name):
+            return (
+                None,
+                f"line {line}: '{target_name}' is "
+                f"not the paragraph immediately following enclosing "
+                f"paragraph '{enclosing}' in source order -- a "
+                f"PERFORM ... THRU range ending at '{target_name}' "
+                f"could cover real paragraphs between them, whose "
+                f"early-exit-path behavior this splice would change",
+            )
+        if enclosing in self.range_ends:
+            return (
+                None,
+                f"line {line}: the PERFORM at line "
+                f"{self.range_ends[enclosing]} ends its range at enclosing "
+                f"paragraph '{enclosing}', not at '{target_name}' -- "
+                f"the GO TO leaves that PERFORM's range for real, "
+                f"so it is not an early return there",
+            )
+        if in_boundary:
+            return (
+                None,
+                f"line {line}: nested inside another "
+                f"boundary statement's clause body -- a mock of the "
+                f"enclosing statement re-runs it from a lifted body "
+                f"this plan does not rewrite",
+            )
+        return self._validate_span(statement, nested)
+
+    def evaluate_target(
+        self,
+        target_name: str,
+        sites: list[tuple[GoStatement, str, bool, bool]],
+        go_to_targets: set[str],
+        go_to_fallthrough: dict[str, str] | set[str],
+    ) -> tuple[list[GotoExitPlan], list[str]]:
+        problems: list[str] = []
+        computed: list[GotoExitPlan] = []
+        for site in sites:
+            span, problem = self.evaluate_site(
+                site, target_name, go_to_targets, go_to_fallthrough
+            )
+            if problem is not None or span is None:
+                assert problem is not None
+                problems.append(problem)
+                continue
+            statement, enclosing, _nested, _in_boundary = site
+            computed.append(
+                GotoExitPlan(
+                    statement=statement,
+                    paragraph_name=enclosing,
+                    exit_kind="PARAGRAPH",
+                    span=span,
+                )
+            )
+        return computed, problems
+
+
+def _collect_exit_only_gotos(
+    paragraphs: list[Any], exit_only_names: set[str]
+) -> tuple[dict[str, list[tuple[GoStatement, str, bool, bool]]], set[str]]:
+    by_target: dict[str, list[tuple[GoStatement, str, bool, bool]]] = {}
+    disqualified_by_computed_goto: set[str] = set()
+    for paragraph in paragraphs:
+        for statement, nested, in_boundary in _go_statements_with_nesting(
+            paragraph.statements
+        ):
+            target = _go_statement_target(statement)
+            if target is not None and target in exit_only_names:
+                by_target.setdefault(target, []).append(
+                    (statement, paragraph.paragraph_name, nested, in_boundary)
+                )
+                continue
+            if target is None:
+                # A computed or multi-target GO TO: every name it could
+                # possibly reach is a standing GO TO edge into that
+                # paragraph, regardless of whether this per-site loop
+                # can ever resolve it to a single safe target.
+                disqualified_by_computed_goto.update(
+                    name
+                    for name in _go_statement_raw_targets(statement)
+                    if name in exit_only_names
+                )
+    return by_target, disqualified_by_computed_goto
+
+
 # Shown when a nested site reaches a check before annotate_nested_sites ran
 # (or was skipped): treat it as unspliceable rather than assume it is safe.
 def find_goto_exit_plans(
@@ -395,54 +573,21 @@ def find_goto_exit_plans(
     if not exit_only_names:
         return [], []
 
-    top_level_names = {p.paragraph_name for p in procedure.paragraphs}
-    range_ends = _in_program_range_ends(procedure)
-    base_go_to_targets = _go_to_targets(program)
-    boundaries = collect_boundaries(program)
-    last_line = len(lines)
     ordered = _source_ordered_paragraphs(procedure) or []
-    index_by_name = {p.paragraph_name: i for i, p in enumerate(ordered)}
-
-    def immediately_follows(enclosing_name: str, target_name: str) -> bool:
-        enclosing_idx = index_by_name.get(enclosing_name)
-        target_idx = index_by_name.get(target_name)
-        if enclosing_idx is None or target_idx is None:
-            return False
-        if target_idx <= enclosing_idx:
-            return False
-        # A phantom "." paragraph (lucille.cobol's empty-artifact node for a
-        # bare "." line sitting before the next paragraph's header) is not
-        # real code standing between enclosing and target -- it rides along
-        # the same way _expand_thru_range already tolerates it elsewhere in
-        # this file, rather than disqualifying an otherwise textually
-        # adjacent exit-only paragraph.
-        return all(
-            ordered[i].paragraph_name == "."
-            for i in range(enclosing_idx + 1, target_idx)
-        )
-
-    by_target: dict[str, list[tuple[GoStatement, str, bool, bool]]] = {}
-    disqualified_by_computed_goto: set[str] = set()
-    for paragraph in paragraphs:
-        for statement, nested, in_boundary in _go_statements_with_nesting(
-            paragraph.statements
-        ):
-            target = _go_statement_target(statement)
-            if target is not None and target in exit_only_names:
-                by_target.setdefault(target, []).append(
-                    (statement, paragraph.paragraph_name, nested, in_boundary)
-                )
-                continue
-            if target is None:
-                # A computed or multi-target GO TO: every name it could
-                # possibly reach is a standing GO TO edge into that
-                # paragraph, regardless of whether this per-site loop
-                # can ever resolve it to a single safe target.
-                disqualified_by_computed_goto.update(
-                    name
-                    for name in _go_statement_raw_targets(statement)
-                    if name in exit_only_names
-                )
+    ctx = _GotoExitContext(
+        top_level_names={p.paragraph_name for p in procedure.paragraphs},
+        range_ends=_in_program_range_ends(procedure),
+        ordered=ordered,
+        index_by_name={p.paragraph_name: i for i, p in enumerate(ordered)},
+        scope_map=scope_map,
+        lines=lines,
+        boundaries=collect_boundaries(program),
+        last_line=len(lines),
+    )
+    base_go_to_targets = _go_to_targets(program)
+    by_target, disqualified_by_computed_goto = _collect_exit_only_gotos(
+        paragraphs, exit_only_names
+    )
 
     plans: list[GotoExitPlan] = []
     notes: list[str] = []
@@ -464,101 +609,13 @@ def find_goto_exit_plans(
         newly_confirmed: list[str] = []
 
         for target_name, sites in sorted(remaining.items()):
-            problems: list[str] = []
-            computed: list[tuple[GoStatement, str, str, tuple[int, int]]] = []
-            for statement, enclosing, nested, in_boundary in sites:
-                if enclosing in go_to_targets:
-                    problems.append(
-                        f"line {statement.location.line}: enclosing paragraph "
-                        f"'{enclosing}' is itself a GO TO target elsewhere in "
-                        f"the program"
-                    )
-                    continue
-                if enclosing in go_to_fallthrough:
-                    problems.append(
-                        f"line {statement.location.line}: enclosing paragraph "
-                        f"'{enclosing}' is reached only by falling through "
-                        f"past a GO TO target elsewhere in the program"
-                    )
-                    continue
-                if enclosing not in top_level_names:
-                    problems.append(
-                        f"line {statement.location.line}: enclosing paragraph "
-                        f"'{enclosing}' belongs to a SECTION -- SECTION-scoped "
-                        f"enclosing paragraphs are not yet supported"
-                    )
-                    continue
-                if not immediately_follows(enclosing, target_name):
-                    problems.append(
-                        f"line {statement.location.line}: '{target_name}' is "
-                        f"not the paragraph immediately following enclosing "
-                        f"paragraph '{enclosing}' in source order -- a "
-                        f"PERFORM ... THRU range ending at '{target_name}' "
-                        f"could cover real paragraphs between them, whose "
-                        f"early-exit-path behavior this splice would change"
-                    )
-                    continue
-                if enclosing in range_ends:
-                    problems.append(
-                        f"line {statement.location.line}: the PERFORM at line "
-                        f"{range_ends[enclosing]} ends its range at enclosing "
-                        f"paragraph '{enclosing}', not at '{target_name}' -- "
-                        f"the GO TO leaves that PERFORM's range for real, "
-                        f"so it is not an early return there"
-                    )
-                    continue
-                if in_boundary:
-                    problems.append(
-                        f"line {statement.location.line}: nested inside another "
-                        f"boundary statement's clause body -- a mock of the "
-                        f"enclosing statement re-runs it from a lifted body "
-                        f"this plan does not rewrite"
-                    )
-                    continue
-
-                if nested:
-                    # Never true for a GoStatement in practice (it has no
-                    # clause bodies of its own), checked anyway for the same
-                    # reason _nested_site_span checks it: defense in depth
-                    # against a future statement-model change.
-                    if _nested_statement_lists(statement):
-                        problems.append(
-                            f"line {statement.location.line}: has conditional "
-                            f"clause bodies of its own"
-                        )
-                        continue
-                    span, reason = nested_statement_span(statement, scope_map, lines)
-                    if span is None:
-                        problems.append(f"line {statement.location.line}: {reason}")
-                        continue
-                else:
-                    line_problem = statement_top_level_problem(
-                        statement, scope_map, lines
-                    )
-                    if line_problem is not None:
-                        problems.append(
-                            f"line {statement.location.line}: the GO TO "
-                            f"statement {line_problem}"
-                        )
-                        continue
-                    span = statement_span(statement, boundaries, last_line, lines)
-
-                computed.append((statement, enclosing, "PARAGRAPH", span))
-
+            computed, problems = ctx.evaluate_target(
+                target_name, sites, go_to_targets, go_to_fallthrough
+            )
             last_problems[target_name] = problems
-            if problems:
-                continue
-
-            for statement, enclosing, exit_kind, span in computed:
-                plans.append(
-                    GotoExitPlan(
-                        statement=statement,
-                        paragraph_name=enclosing,
-                        exit_kind=exit_kind,
-                        span=span,
-                    )
-                )
-            newly_confirmed.append(target_name)
+            if not problems:
+                plans.extend(computed)
+                newly_confirmed.append(target_name)
 
         if not newly_confirmed:
             break
@@ -1710,6 +1767,65 @@ def _perform_edges(
     return edges
 
 
+def _resolve_frame_positions(
+    name: str, index: dict[str, int], sections: dict[str, list[str]]
+) -> list[int] | None:
+    if name in sections:
+        members = [index[m] for m in sections[name] if m in index]
+        return members or None
+    return [index[name]] if name in index else None
+
+
+def _resolve_frame_range(
+    start: str,
+    thru: str | None,
+    index: dict[str, int],
+    sections: dict[str, list[str]],
+) -> list[int] | None:
+    members = _resolve_frame_positions(start, index, sections)
+    if members is None or not thru:
+        return members
+    end = _resolve_frame_positions(thru, index, sections)
+    if end is None or end[-1] < members[0]:
+        return None
+    return list(range(members[0], end[-1] + 1))
+
+
+def _frame_falls_from(position: int, sequence: list[Any]) -> list[int]:
+    """`position` and the paragraphs control falls into after it."""
+    chain = [position]
+    while _falls_through(sequence[chain[-1]]) and chain[-1] + 1 < len(sequence):
+        chain.append(chain[-1] + 1)
+    return chain
+
+
+def _trace_precise_frame(
+    members: list[int],
+    sequence: list[Any],
+    names: list[str],
+    index: dict[str, int],
+    sections: dict[str, list[str]],
+) -> set[str] | None:
+    in_range = set(members)
+    seen = set(members)
+    work = list(members)
+    while work:
+        paragraph = sequence[work.pop()]
+        for go in _find_statements_of_type(paragraph.statements, GoStatement):
+            for target in _go_statement_raw_targets(go):
+                positions = _resolve_frame_positions(target, index, sections)
+                if positions is None:
+                    return None  # unplaceable: fall back to _reachable_paragraphs
+                position = positions[0]
+                if position in in_range:
+                    continue
+                for reached in _frame_falls_from(position, sequence):
+                    if reached not in seen:
+                        seen.add(reached)
+                        work.append(reached)
+    return {names[position] for position in seen}
+
+
 def _perform_frame_reach(
     program: Any,
     cache: dict[tuple[str, str | None], set[str]],
@@ -1767,53 +1883,16 @@ def _perform_frame_reach(
         if name
     }
 
-    def resolve(name: str) -> list[int] | None:
-        if name in sections:
-            members = [index[m] for m in sections[name] if m in index]
-            return members or None
-        return [index[name]] if name in index else None
-
-    def falls_from(position: int) -> list[int]:
-        """`position` and the paragraphs control falls into after it."""
-        chain = [position]
-        while _falls_through(sequence[chain[-1]]) and chain[-1] + 1 < len(names):
-            chain.append(chain[-1] + 1)
-        return chain
-
     reach: dict[str, str] = {}
     for start, thru, what in edges:
-        members = resolve(start) if precise else None
-        if members is not None and thru:
-            end = resolve(thru)
-            members = (
-                list(range(members[0], end[-1] + 1))
-                if end is not None and end[-1] >= members[0]
-                else None
-            )
-        found: set[str] | None = None
-        if members is not None:
-            in_range = set(members)
-            seen = set(members)
-            work = list(members)
-            while work and found is None:
-                paragraph = sequence[work.pop()]
-                for go in _find_statements_of_type(paragraph.statements, GoStatement):
-                    for target in _go_statement_raw_targets(go):
-                        positions = resolve(target)
-                        if positions is None:
-                            found = set()  # unplaceable: fall back below
-                            break
-                        for position in positions[:1]:
-                            if position in in_range:
-                                continue
-                            for reached in falls_from(position):
-                                if reached not in seen:
-                                    seen.add(reached)
-                                    work.append(reached)
-            if found is None:
-                found = {names[position] for position in seen}
-            else:
-                found = None
+        members = (
+            _resolve_frame_range(start, thru, index, sections) if precise else None
+        )
+        found = (
+            _trace_precise_frame(members, sequence, names, index, sections)
+            if members is not None
+            else None
+        )
         if found is None:
             key = (start, thru)
             if key not in cache:

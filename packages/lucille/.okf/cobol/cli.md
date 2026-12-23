@@ -11,8 +11,10 @@ timestamp: 2026-12-19T00:00:00Z
 The `lu cobol` command: <!-- okf:gen cli-subcommand-count -->57<!-- /okf:gen --> subcommands that parse, tokenize, preprocess,
 expand, analyze, generate/decode/compare record data for, and graph COBOL
 (plus JCL, definitions, and the LE catalogue), built with `argparse`
-(`src/lucille/cobol/cli/parse.py` + `src/lucille/cobol/cli/commands/`), and the
-`lucille.toml` project config. Detailed behavior is split under
+(`src/lucille/cobol/cli/parse.py` — where `run()` delegates project-config
+loading and warning emission to `_resolve_project_config()` and
+`_apply_and_warn_project_config()` — plus `src/lucille/cobol/cli/commands/`),
+and the `lucille.toml` project config. Detailed behavior is split under
 [cli/](cli/) — load the sub-page matching your task.
 
 ## Which file?

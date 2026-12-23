@@ -955,17 +955,7 @@ def _apply_cics_handler(
         return
 
     if "ABEND" in options:
-        if "CANCEL" in options:
-            state.abend_handler = False
-        elif "LABEL" in options or "PROGRAM" in options:
-            state.abend_handler = True
-        elif "RESET" in options:
-            report.unchecked.append(
-                f"line {line}: EXEC CICS HANDLE ABEND RESET reinstates a handler "
-                "established elsewhere (possibly by a caller); the abend "
-                "handler state after it is "
-                f"{'active' if state.abend_handler else 'unknown'}"
-            )
+        _apply_cics_abend_handler(options, state, report, line)
         return
 
     if "AID" in options:
@@ -979,6 +969,37 @@ def _apply_cics_handler(
         )
         return
 
+    _apply_cics_condition_handler(command, options, state, report, line)
+
+
+def _apply_cics_abend_handler(
+    options: dict[str, str | None],
+    state: _CicsHandlerState,
+    report: SqlCicsReport,
+    line: int,
+) -> None:
+    """Fold one ``EXEC CICS HANDLE ABEND`` command into *state*."""
+    if "CANCEL" in options:
+        state.abend_handler = False
+    elif "LABEL" in options or "PROGRAM" in options:
+        state.abend_handler = True
+    elif "RESET" in options:
+        report.unchecked.append(
+            f"line {line}: EXEC CICS HANDLE ABEND RESET reinstates a handler "
+            "established elsewhere (possibly by a caller); the abend "
+            "handler state after it is "
+            f"{'active' if state.abend_handler else 'unknown'}"
+        )
+
+
+def _apply_cics_condition_handler(
+    command: str,
+    options: dict[str, str | None],
+    state: _CicsHandlerState,
+    report: SqlCicsReport,
+    line: int,
+) -> None:
+    """Fold one ``HANDLE/IGNORE CONDITION`` command into *state*."""
     conditions = [key for key in options if key != "CONDITION"]
     for condition in conditions:
         label = options.get(condition)

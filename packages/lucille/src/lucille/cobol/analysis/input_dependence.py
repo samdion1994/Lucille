@@ -345,6 +345,69 @@ class InputDependenceReport:
                 return d
         return None
 
+    def _collect_pruned_outcomes(
+        self,
+        graph: _Graph,
+        taken: Mapping[tuple[str, int], Iterable[int]],
+        result: UnreachableResult,
+    ) -> dict[int, set[int]]:
+        by_key: dict[tuple[str, int], list[Decision]] = {}
+        for d in self.decisions:
+            by_key.setdefault((d.kind, d.line), []).append(d)
+        pruned: dict[int, set[int]] = {}  # decision node -> outcome indexes
+        for key, outcomes in taken.items():
+            matches = by_key.get(key, [])
+            if len(matches) != 1:
+                continue  # two decisions on one line: cannot tell them apart
+            d = matches[0]
+            seen = set(outcomes)
+            if d.input_dependent or not seen:
+                continue
+            missing = {i for i in range(len(d.outcomes)) if i not in seen}
+            node = graph.decision_nodes.get((d.kind, d.line, d.column))
+            if missing and node is not None:
+                pruned[node] = missing
+                result.outcomes.setdefault(key, {}).update(
+                    dict.fromkeys(missing, REASON_FIXED)
+                )
+        return pruned
+
+    @staticmethod
+    def _record_unreachable_units(
+        graph: _Graph,
+        static: set[int],
+        live: set[int],
+        result: UnreachableResult,
+    ) -> None:
+        for i, unit in enumerate(graph.units):
+            if not unit.name:
+                continue
+            copies = graph.unit_entry_nodes.get(i, [])
+            if any(n in live for n in copies):
+                continue
+            reason = (
+                REASON_DEAD
+                if not any(n in static for n in copies)
+                else "reached only through decision outcomes no input can take"
+            )
+            result.paragraphs.setdefault(unit.name, reason)
+
+    def _record_unreachable_decisions(
+        self,
+        graph: _Graph,
+        static: set[int],
+        live: set[int],
+        result: UnreachableResult,
+    ) -> None:
+        for d in self.decisions:
+            node = graph.decision_nodes.get((d.kind, d.line, d.column))
+            if node is None or node in live:
+                continue
+            reason = REASON_DEAD if node not in static else REASON_FIXED
+            entry = result.outcomes.setdefault((d.kind, d.line), {})
+            for i in range(len(d.outcomes)):
+                entry.setdefault(i, reason)
+
     def unreachable(
         self,
         taken: Mapping[tuple[str, int], Iterable[int]],
@@ -370,43 +433,13 @@ class InputDependenceReport:
         graph = self._graph
         if graph is None or self.incomplete:
             return result
-        by_key: dict[tuple[str, int], list[Decision]] = {}
-        for d in self.decisions:
-            by_key.setdefault((d.kind, d.line), []).append(d)
-        pruned: dict[int, set[int]] = {}  # decision node -> outcome indexes
-        for key, outcomes in taken.items():
-            matches = by_key.get(key, [])
-            if len(matches) != 1:
-                continue  # two decisions on one line: cannot tell them apart
-            d = matches[0]
-            seen = set(outcomes)
-            if d.input_dependent or not seen:
-                continue
-            missing = {i for i in range(len(d.outcomes)) if i not in seen}
-            if missing:
-                node = graph.decision_nodes.get((d.kind, d.line, d.column))
-                if node is not None:
-                    pruned[node] = missing
-                    result.outcomes.setdefault(key, {}).update(
-                        dict.fromkeys(missing, REASON_FIXED)
-                    )
+        pruned = self._collect_pruned_outcomes(graph, taken, result)
         if executed_lines is not None:
             self._prune_clauses(graph, set(executed_lines), pruned)
             self._prune_infeasible(graph, pruned, result)
         static = graph.reachable({})
         live = graph.reachable(pruned) if pruned else static
-        for i, unit in enumerate(graph.units):
-            if not unit.name:
-                continue
-            copies = graph.unit_entry_nodes.get(i, [])
-            if any(n in live for n in copies):
-                continue
-            reason = (
-                REASON_DEAD
-                if not any(n in static for n in copies)
-                else "reached only through decision outcomes no input can take"
-            )
-            result.paragraphs.setdefault(unit.name, reason)
+        self._record_unreachable_units(graph, static, live, result)
         live_lines = {ln for n, ln in graph.statement_lines.items() if n in live}
         static_lines = {ln for n, ln in graph.statement_lines.items() if n in static}
         all_lines = set(graph.statement_lines.values())
@@ -414,14 +447,7 @@ class InputDependenceReport:
             result.statements[stmt_line] = (
                 REASON_DEAD if stmt_line not in static_lines else REASON_FIXED
             )
-        for d in self.decisions:
-            node = graph.decision_nodes.get((d.kind, d.line, d.column))
-            if node is None or node in live:
-                continue
-            reason = REASON_DEAD if node not in static else REASON_FIXED
-            entry = result.outcomes.setdefault((d.kind, d.line), {})
-            for i in range(len(d.outcomes)):
-                entry.setdefault(i, reason)
+        self._record_unreachable_decisions(graph, static, live, result)
         return result
 
 
@@ -625,108 +651,93 @@ class _Builder:
             self.unit_tops.append(list(reversed(built)))
         return nxt
 
-    def _stmt(self, stmt: Any, cont: int) -> int:
-        if isinstance(stmt, IfStatement):
-            t = self._t("decision", stmt)
-            then_first = self._list(list(stmt.then_statements or []), cont)
-            else_first = self._list(list(stmt.else_statements or []), cont)
-            self.t_succ[t].append(("out0", then_first))
-            self.t_succ[t].append(("out1", else_first))
-            return t
-        if isinstance(stmt, EvaluateStatement):
-            t = self._t("decision", stmt)
-            k = 0
-            for group in _when_groups(stmt):
-                body = list(getattr(group[-1], "statements", None) or [])
-                self.t_succ[t].append((f"out{k}", self._list(body, cont)))
-                k += 1
-            default = stmt.default_when
-            other = list(default.statements or []) if default is not None else []
-            self.t_succ[t].append((f"out{k}", self._list(other, cont)))
-            return t
-        if isinstance(stmt, SearchStatement):
-            t = self._t("cond", stmt)
-            for clause in stmt.when_clauses:
-                when_body = (
-                    clause.get("statements") if isinstance(clause, dict) else None
-                )
-                self.t_succ[t].append(("seq", self._list(list(when_body or []), cont)))
-            self.t_succ[t].append(
-                ("seq", self._list(list(stmt.at_end_clause or []), cont))
-            )
+    def _stmt_if(self, stmt: IfStatement, cont: int) -> int:
+        t = self._t("decision", stmt)
+        then_first = self._list(list(stmt.then_statements or []), cont)
+        else_first = self._list(list(stmt.else_statements or []), cont)
+        self.t_succ[t].append(("out0", then_first))
+        self.t_succ[t].append(("out1", else_first))
+        return t
+
+    def _stmt_evaluate(self, stmt: EvaluateStatement, cont: int) -> int:
+        t = self._t("decision", stmt)
+        k = 0
+        for group in _when_groups(stmt):
+            body = list(getattr(group[-1], "statements", None) or [])
+            self.t_succ[t].append((f"out{k}", self._list(body, cont)))
+            k += 1
+        default = stmt.default_when
+        other = list(default.statements or []) if default is not None else []
+        self.t_succ[t].append((f"out{k}", self._list(other, cont)))
+        return t
+
+    def _stmt_search(self, stmt: SearchStatement, cont: int) -> int:
+        t = self._t("cond", stmt)
+        for clause in stmt.when_clauses:
+            when_body = clause.get("statements") if isinstance(clause, dict) else None
+            self.t_succ[t].append(("seq", self._list(list(when_body or []), cont)))
+        self.t_succ[t].append(("seq", self._list(list(stmt.at_end_clause or []), cont)))
+        self.t_succ[t].append(("seq", cont))
+        return t
+
+    def _stmt_goto(self, stmt: GoStatement, cont: int) -> int:
+        t = self._t("goto", stmt)
+        if stmt.depending_on_variable:
+            self.t_kind[t] = "cond"
             self.t_succ[t].append(("seq", cont))
-            return t
-        if isinstance(stmt, PerformStatement):
-            return self._perform(stmt, cont)
-        if isinstance(stmt, GoStatement):
-            t = self._t("goto", stmt)
-            if stmt.depending_on_variable:
-                self.t_kind[t] = "cond"
-                self.t_succ[t].append(("seq", cont))
-            names = list(stmt.target_paragraphs or [])
-            if not names and stmt.target_paragraph:
-                names = [stmt.target_paragraph]
-            for name in names:
-                for first, _last in self.resolve(name, stmt, "target_qualifier"):
-                    self.t_succ[t].append(("seq", self.unit_entry[first]))
-            unit_name = self.units[self._current_unit].name or ""
-            if not names or self.alters.get(unit_name):
-                self.t_succ[t].append(("altered", self._current_unit))
-                self.t_kind[t] = "cond"
-                self.altered_gotos.add(id(stmt))
-            elif not self.t_succ[t]:
-                self.t_kind[t] = "stop"  # no such procedure: cobc rejects it
-            return t
-        if isinstance(stmt, (StopStatement, GobackStatement)):
-            if isinstance(stmt, StopStatement) and str(stmt.stop_type).upper() != "RUN":
-                t = self._t("plain", stmt)
-                self.t_succ[t].append(("seq", cont))
-                return t
-            t = self._t("stop", stmt)
-            return t
-        if isinstance(stmt, ExitStatement):
-            t = self._t("plain", stmt)
-            kind = (stmt.exit_type or "").upper()
-            if kind == "PROGRAM":
-                self.t_kind[t] = "stop"
-            elif kind in ("PARAGRAPH", "SECTION"):
-                target = self._current_unit
-                if kind == "SECTION":
-                    sec = self.units[target].section
-                    span = self.span(sec) if sec else None
-                    if span is not None:
-                        target = span[1]
-                self.t_succ[t].append(("seq", self.unit_end[target]))
-            elif kind.startswith("PERFORM"):
-                # Inline PERFORM exit: conservatively anywhere after it in
-                # the loop, or out of it.
-                self.t_succ[t].append(("seq", cont))
-                self.t_succ[t].append(("nextsent", self._current_unit))
-            else:
-                self.t_succ[t].append(("seq", cont))
-            return t
-        if isinstance(stmt, NextSentenceStatement):
-            t = self._t("plain", stmt)
+        names = list(stmt.target_paragraphs or [])
+        if not names and stmt.target_paragraph:
+            names = [stmt.target_paragraph]
+        for name in names:
+            for first, _last in self.resolve(name, stmt, "target_qualifier"):
+                self.t_succ[t].append(("seq", self.unit_entry[first]))
+        unit_name = self.units[self._current_unit].name or ""
+        if not names or self.alters.get(unit_name):
+            self.t_succ[t].append(("altered", self._current_unit))
+            self.t_kind[t] = "cond"
+            self.altered_gotos.add(id(stmt))
+        elif not self.t_succ[t]:
+            self.t_kind[t] = "stop"  # no such procedure: cobc rejects it
+        return t
+
+    def _stmt_exit(self, stmt: ExitStatement, cont: int) -> int:
+        t = self._t("plain", stmt)
+        kind = (stmt.exit_type or "").upper()
+        if kind == "PROGRAM":
+            self.t_kind[t] = "stop"
+        elif kind in ("PARAGRAPH", "SECTION"):
+            target = self._current_unit
+            if kind == "SECTION":
+                sec = self.units[target].section
+                span = self.span(sec) if sec else None
+                if span is not None:
+                    target = span[1]
+            self.t_succ[t].append(("seq", self.unit_end[target]))
+        elif kind.startswith("PERFORM"):
+            # Inline PERFORM exit: conservatively anywhere after it in
+            # the loop, or out of it.
+            self.t_succ[t].append(("seq", cont))
             self.t_succ[t].append(("nextsent", self._current_unit))
-            self.t_succ[t].append(("seq", self.unit_end[self._current_unit]))
-            return t
-        if isinstance(stmt, (SortStatement, MergeStatement)) and (
-            getattr(stmt, "input_procedure", None)
-            or getattr(stmt, "output_procedure", None)
-        ):
-            t = self._t("event", stmt)
-            for first_attr, thru_attr in (
-                ("input_procedure", "input_procedure_thru"),
-                ("output_procedure", "output_procedure_thru"),
-            ):
-                procedure = getattr(stmt, first_attr, None)
-                if isinstance(procedure, str) and procedure:
-                    thru = getattr(stmt, thru_attr, None)
-                    self._range_call(
-                        t, stmt, procedure, thru if isinstance(thru, str) else None
-                    )
+        else:
             self.t_succ[t].append(("seq", cont))
-            return t
+        return t
+
+    def _stmt_sort_merge(self, stmt: SortStatement | MergeStatement, cont: int) -> int:
+        t = self._t("event", stmt)
+        for first_attr, thru_attr in (
+            ("input_procedure", "input_procedure_thru"),
+            ("output_procedure", "output_procedure_thru"),
+        ):
+            procedure = getattr(stmt, first_attr, None)
+            if isinstance(procedure, str) and procedure:
+                thru = getattr(stmt, thru_attr, None)
+                self._range_call(
+                    t, stmt, procedure, thru if isinstance(thru, str) else None
+                )
+        self.t_succ[t].append(("seq", cont))
+        return t
+
+    def _stmt_clauses_or_plain(self, stmt: Any, cont: int) -> int:
         clauses: list[list[Any]] = [
             getattr(stmt, attr)
             for attr in _CLAUSE_ATTRS
@@ -742,6 +753,37 @@ class _Builder:
         t = self._t("plain", stmt)
         self.t_succ[t].append(("seq", cont))
         return t
+
+    def _stmt(self, stmt: Any, cont: int) -> int:
+        if isinstance(stmt, IfStatement):
+            return self._stmt_if(stmt, cont)
+        if isinstance(stmt, EvaluateStatement):
+            return self._stmt_evaluate(stmt, cont)
+        if isinstance(stmt, SearchStatement):
+            return self._stmt_search(stmt, cont)
+        if isinstance(stmt, PerformStatement):
+            return self._perform(stmt, cont)
+        if isinstance(stmt, GoStatement):
+            return self._stmt_goto(stmt, cont)
+        if isinstance(stmt, (StopStatement, GobackStatement)):
+            if isinstance(stmt, StopStatement) and str(stmt.stop_type).upper() != "RUN":
+                t = self._t("plain", stmt)
+                self.t_succ[t].append(("seq", cont))
+                return t
+            return self._t("stop", stmt)
+        if isinstance(stmt, ExitStatement):
+            return self._stmt_exit(stmt, cont)
+        if isinstance(stmt, NextSentenceStatement):
+            t = self._t("plain", stmt)
+            self.t_succ[t].append(("nextsent", self._current_unit))
+            self.t_succ[t].append(("seq", self.unit_end[self._current_unit]))
+            return t
+        if isinstance(stmt, (SortStatement, MergeStatement)) and (
+            getattr(stmt, "input_procedure", None)
+            or getattr(stmt, "output_procedure", None)
+        ):
+            return self._stmt_sort_merge(stmt, cont)
+        return self._stmt_clauses_or_plain(stmt, cont)
 
     def _perform(self, stmt: PerformStatement, cont: int) -> int:
         looping = stmt.perform_type in ("UNTIL", "VARYING", "TIMES")
@@ -830,72 +872,102 @@ class _Builder:
                 g.unit_entry_nodes.setdefault(unit_index, []).append(n)
         return g
 
+    def _record_node_metadata(self, template: int, n: int, markers: set[int]) -> None:
+        stmt = self.t_stmt[template]
+        if stmt is None or template in markers:
+            return
+        line = _line(stmt)
+        if line is not None:
+            self.g.statement_lines[n] = line
+        self.g.node_stmt[n] = stmt
+        if self.t_kind[template] == "decision":
+            key = (
+                "IF" if isinstance(stmt, IfStatement) else "EVALUATE",
+                line or 0,
+                _column(stmt),
+            )
+            self.g.decision_nodes.setdefault(key, n)
+
+    def _drain_end(
+        self, template: int, ctx: int, n: int, end_unit: dict[int, int]
+    ) -> None:
+        unit_index = end_unit[template]
+        if ctx == unit_index:
+            self.g.edge(n, self._return(ctx))
+        elif unit_index + 1 < len(self.units):
+            self.g.edge(n, self.node(self.unit_entry[unit_index + 1], ctx))
+        else:
+            self.g.edge(n, self.g.exit)
+
+    def _drain_range_edge(
+        self, template: int, ctx: int, n: int, target: tuple[int, int]
+    ) -> None:
+        start, end = target
+        range_entry = self.node(self.unit_entry[start], end)
+        self.g.edge(n, range_entry)
+        looping = self.t_kind[template] in ("cond", "event")
+        back = template if looping else self._after_of(template)
+        self._wire_return(end, back, ctx)
+        back_node = self.node(back, ctx)
+        self.g.calls.setdefault(n, []).append((end, back_node))
+        self.g.call_entries.setdefault(n, []).append((range_entry, back_node))
+
+    def _drain_altered_edge(
+        self, ctx: int, n: int, unit_index: int, alters: dict[str, list[str]]
+    ) -> None:
+        unit = self.units[unit_index]
+        for name in alters.get(unit.name or "", []):
+            found = self.span(name)
+            if found is not None:
+                self.g.edge(n, self.node(self.unit_entry[found[0]], ctx))
+
+    def _drain_edge(
+        self,
+        template: int,
+        ctx: int,
+        n: int,
+        position: int,
+        label: str,
+        target: Any,
+        alters: dict[str, list[str]],
+    ) -> None:
+        if label == "seq" or label.startswith("out"):
+            if label.startswith("out"):
+                outcome: int | None = int(label[3:])
+            elif self.t_kind[template] == "cond":
+                # A clause / loop edge: numbered so a measured run
+                # can prune it (see InputDependenceReport.unreachable).
+                outcome = CLAUSE_OUTCOME_BASE + position
+            else:
+                outcome = None
+            self.g.edge(n, self.node(int(target), ctx), outcome)
+        elif label == "after":
+            # The PERFORM's return lands here, through the return
+            # node of its range (wired below); nothing direct.
+            pass
+        elif label == "range":
+            self._drain_range_edge(template, ctx, n, target)
+        elif label == "nextsent":
+            for later in self._top_level_after(template, int(target)):
+                self.g.edge(n, self.node(later, ctx))
+        elif label == "altered":
+            self._drain_altered_edge(ctx, n, int(target), alters)
+
     def _drain(
         self, alters: dict[str, list[str]], end_unit: dict[int, int], markers: set[int]
     ) -> None:
-        g = self.g
         while self._pending:
             template, ctx, n = self._pending.pop()
-            stmt = self.t_stmt[template]
-            if stmt is not None and template not in markers:
-                line = _line(stmt)
-                if line is not None:
-                    g.statement_lines[n] = line
-                g.node_stmt[n] = stmt
-                if self.t_kind[template] == "decision":
-                    key = (
-                        "IF" if isinstance(stmt, IfStatement) else "EVALUATE",
-                        line or 0,
-                        _column(stmt),
-                    )
-                    g.decision_nodes.setdefault(key, n)
+            self._record_node_metadata(template, n, markers)
             kind = self.t_kind[template]
             if kind == "end":
-                unit_index = end_unit[template]
-                if ctx == unit_index:
-                    g.edge(n, self._return(ctx))
-                elif unit_index + 1 < len(self.units):
-                    g.edge(n, self.node(self.unit_entry[unit_index + 1], ctx))
-                else:
-                    g.edge(n, g.exit)
+                self._drain_end(template, ctx, n, end_unit)
                 continue
             if kind == "stop":
-                g.edge(n, g.exit)
+                self.g.edge(n, self.g.exit)
                 continue
             for position, (label, target) in enumerate(self.t_succ[template]):
-                if label == "seq" or label.startswith("out"):
-                    if label.startswith("out"):
-                        outcome: int | None = int(label[3:])
-                    elif kind == "cond":
-                        # A clause / loop edge: numbered so a measured run
-                        # can prune it (see InputDependenceReport.unreachable).
-                        outcome = CLAUSE_OUTCOME_BASE + position
-                    else:
-                        outcome = None
-                    g.edge(n, self.node(int(target), ctx), outcome)
-                elif label == "after":
-                    # The PERFORM's return lands here, through the return
-                    # node of its range (wired below); nothing direct.
-                    pass
-                elif label == "range":
-                    start, end = target
-                    range_entry = self.node(self.unit_entry[start], end)
-                    g.edge(n, range_entry)
-                    looping = self.t_kind[template] in ("cond", "event")
-                    back = template if looping else self._after_of(template)
-                    self._wire_return(end, back, ctx)
-                    back_node = self.node(back, ctx)
-                    g.calls.setdefault(n, []).append((end, back_node))
-                    g.call_entries.setdefault(n, []).append((range_entry, back_node))
-                elif label == "nextsent":
-                    for later in self._top_level_after(template, int(target)):
-                        g.edge(n, self.node(later, ctx))
-                elif label == "altered":
-                    unit = self.units[int(target)]
-                    for name in alters.get(unit.name or "", []):
-                        found = self.span(name)
-                        if found is not None:
-                            g.edge(n, self.node(self.unit_entry[found[0]], ctx))
+                self._drain_edge(template, ctx, n, position, label, target, alters)
 
     def entry_names(self) -> list[str]:
         names: list[str] = []
@@ -976,6 +1048,157 @@ class _Builder:
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class _StmtFacts:
+    live_stmts: dict[int, Any]
+    names_of: dict[int, set[str]]
+    writes_of: dict[int, set[str]]
+    source: set[int]
+    environment_of: dict[int, list[str]]
+
+
+def _collect_stmt_facts(
+    stmt_of: dict[int, Any],
+    stmt_nodes: dict[int, list[int]],
+    live: set[int],
+    records: _Records,
+) -> _StmtFacts:
+    live_stmts = {k: s for k, s in stmt_of.items() if stmt_nodes[k][0] in live}
+    return _StmtFacts(
+        live_stmts=live_stmts,
+        names_of={k: records.roots_named(s) for k, s in live_stmts.items()},
+        writes_of={k: records.roots_written(s) for k, s in live_stmts.items()},
+        source={k for k, s in live_stmts.items() if _is_source(s)},
+        environment_of={
+            k: sorted(set(_statement_tokens(s)) & _ENVIRONMENT_FUNCTIONS)
+            for k, s in live_stmts.items()
+            if isinstance(s, (IfStatement, EvaluateStatement))
+        },
+    )
+
+
+def _initial_controlled(graph: _Graph, builder: _Builder) -> set[int]:
+    # DECLARATIVES run on an I/O event: their whole span is controlled.
+    controlled: set[int] = set()
+    if builder.event_roots:
+        unit_of = {id(u.node): i for i, u in enumerate(builder.units)}
+        for n, stmt in graph.node_stmt.items():
+            if _unit_index(unit_of, stmt) in builder.event_roots:
+                controlled.add(n)
+    return controlled
+
+
+def _decision_taint_reason(
+    n: int,
+    k: int,
+    event_nodes: set[int],
+    facts: _StmtFacts,
+    tainted: set[str],
+    controlled: set[int],
+    records: _Records,
+) -> str | None:
+    if n in event_nodes:
+        return "depends on an input event"
+    if facts.environment_of.get(k):
+        # FUNCTION CURRENT-DATE (or another environment function)
+        # in the decision's own operands (#857).
+        return _environment_reason(facts.environment_of[k])
+    if facts.names_of[k] & tainted:
+        hit = sorted({records.label(r) for r in facts.names_of[k] & tainted})
+        return "reads input-fed " + ", ".join(hit[:3])
+    if n in controlled:
+        return "runs only under an input-dependent decision"
+    return None
+
+
+def _run_taint_fixpoint(
+    graph: _Graph,
+    facts: _StmtFacts,
+    stmt_nodes: dict[int, list[int]],
+    decision_nodes: list[int],
+    event_nodes: set[int],
+    live_nodes: set[int],
+    ipdom: list[int],
+    controlled: set[int],
+    records: _Records,
+) -> tuple[set[str], set[int], dict[int, str]]:
+    tainted = set(records.seeds)
+    tainted_decisions: set[int] = set()
+    reasons: dict[int, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        for k in facts.live_stmts:
+            if facts.writes_of[k] <= tainted:
+                continue
+            if (
+                k in facts.source
+                or facts.names_of[k] & tainted
+                or any(n in controlled for n in stmt_nodes[k])
+            ):
+                tainted |= facts.writes_of[k]
+                changed = True
+        for n in decision_nodes:
+            if n in tainted_decisions:
+                continue
+            k = id(graph.node_stmt[n])
+            why = _decision_taint_reason(
+                n, k, event_nodes, facts, tainted, controlled, records
+            )
+            if why is None:
+                continue
+            tainted_decisions.add(n)
+            reasons[n] = why
+            new = (_region(graph, n, ipdom) & live_nodes) - controlled
+            if new:
+                controlled |= new
+                changed = True
+    return tainted, tainted_decisions, reasons
+
+
+def _build_decisions(
+    stmt_of: dict[int, Any],
+    stmt_nodes: dict[int, list[int]],
+    tainted_decisions: set[int],
+    reasons: dict[int, str],
+) -> list[Decision]:
+    decisions: list[Decision] = []
+    for stmt_key, stmt in stmt_of.items():
+        if not isinstance(stmt, (IfStatement, EvaluateStatement)):
+            continue
+        line = _line(stmt)
+        if line is None:
+            continue
+        dep = [n for n in stmt_nodes[stmt_key] if n in tainted_decisions]
+        decisions.append(
+            Decision(
+                kind="IF" if isinstance(stmt, IfStatement) else "EVALUATE",
+                line=line,
+                column=_column(stmt),
+                outcomes=_outcome_labels(stmt),
+                input_dependent=bool(dep),
+                reason=reasons[dep[0]] if dep else None,
+            )
+        )
+    decisions.sort(key=lambda d: (d.line, d.column))
+    return decisions
+
+
+def _independent_clauses(
+    graph: _Graph,
+    decision_nodes: list[int],
+    stmt_nodes: dict[int, list[int]],
+    tainted_decisions: set[int],
+) -> list[int]:
+    return [
+        stmt_nodes[id(graph.node_stmt[n])][0]
+        for n in decision_nodes
+        if n == stmt_nodes[id(graph.node_stmt[n])][0]
+        and not any(c in tainted_decisions for c in stmt_nodes[id(graph.node_stmt[n])])
+        and not isinstance(graph.node_stmt[n], (IfStatement, EvaluateStatement))
+    ]
+
+
 class InputDependenceAnalyzer:
     """See the module docstring."""
 
@@ -1031,108 +1254,39 @@ class InputDependenceAnalyzer:
         # Context copies matter too: a copy nothing reaches (a PERFORMed
         # paragraph's fall-through copy, say) must not decide anything.
         live_nodes = _Graph.reachable(graph, {})
-        live_stmts = {k: s for k, s in stmt_of.items() if stmt_nodes[k][0] in live}
-        names_of = {k: records.roots_named(s) for k, s in live_stmts.items()}
-        writes_of = {k: records.roots_written(s) for k, s in live_stmts.items()}
-        source = {k for k, s in live_stmts.items() if _is_source(s)}
-        environment_of = {
-            k: sorted(set(_statement_tokens(s)) & _ENVIRONMENT_FUNCTIONS)
-            for k, s in live_stmts.items()
-            if isinstance(s, (IfStatement, EvaluateStatement))
-        }
+        facts = _collect_stmt_facts(stmt_of, stmt_nodes, live, records)
         event_nodes = {
             n
             for n, stmt in graph.node_stmt.items()
             if _event_decision(stmt) or id(stmt) in builder.altered_gotos
         }
-        # DECLARATIVES run on an I/O event: their whole span is controlled.
-        controlled: set[int] = set()
-        if builder.event_roots:
-            unit_of = {id(u.node): i for i, u in enumerate(builder.units)}
-            for n, stmt in graph.node_stmt.items():
-                if _unit_index(unit_of, stmt) in builder.event_roots:
-                    controlled.add(n)
+        controlled = _initial_controlled(graph, builder)
         ipdom = _post_dominators(graph)
         decision_nodes = [
-            n
-            for n, stmt in graph.node_stmt.items()
-            if len(graph.succ[n]) > 1 and n in live_nodes
+            n for n in graph.node_stmt if len(graph.succ[n]) > 1 and n in live_nodes
         ]
-        tainted = set(records.seeds)
-        tainted_decisions: set[int] = set()
-        reasons: dict[int, str] = {}
-        changed = True
-        while changed:
-            changed = False
-            for k in live_stmts:
-                if writes_of[k] <= tainted:
-                    continue
-                if (
-                    k in source
-                    or names_of[k] & tainted
-                    or any(n in controlled for n in stmt_nodes[k])
-                ):
-                    tainted |= writes_of[k]
-                    changed = True
-            for n in decision_nodes:
-                if n in tainted_decisions:
-                    continue
-                k = id(graph.node_stmt[n])
-                why = None
-                if n in event_nodes:
-                    why = "depends on an input event"
-                elif environment_of.get(k):
-                    # FUNCTION CURRENT-DATE (or another environment function)
-                    # in the decision's own operands (#857).
-                    why = _environment_reason(environment_of[k])
-                elif names_of[k] & tainted:
-                    hit = sorted({records.label(r) for r in names_of[k] & tainted})
-                    why = "reads input-fed " + ", ".join(hit[:3])
-                elif n in controlled:
-                    why = "runs only under an input-dependent decision"
-                if why is None:
-                    continue
-                tainted_decisions.add(n)
-                reasons[n] = why
-                new = (_region(graph, n, ipdom) & live_nodes) - controlled
-                if new:
-                    controlled |= new
-                    changed = True
-        decisions: list[Decision] = []
-        for stmt_key, stmt in stmt_of.items():
-            if not isinstance(stmt, (IfStatement, EvaluateStatement)):
-                continue
-            line = _line(stmt)
-            if line is None:
-                continue
-            dep = [n for n in stmt_nodes[stmt_key] if n in tainted_decisions]
-            decisions.append(
-                Decision(
-                    kind="IF" if isinstance(stmt, IfStatement) else "EVALUATE",
-                    line=line,
-                    column=_column(stmt),
-                    outcomes=_outcome_labels(stmt),
-                    input_dependent=bool(dep),
-                    reason=reasons[dep[0]] if dep else None,
-                )
-            )
-        decisions.sort(key=lambda d: (d.line, d.column))
+        tainted, tainted_decisions, reasons = _run_taint_fixpoint(
+            graph,
+            facts,
+            stmt_nodes,
+            decision_nodes,
+            event_nodes,
+            live_nodes,
+            ipdom,
+            controlled,
+            records,
+        )
+        decisions = _build_decisions(stmt_of, stmt_nodes, tainted_decisions, reasons)
         infeasible = _value_infeasible(ast, graph, builder, records, stmt_nodes)
-        named = set().union(*names_of.values()) if names_of else set()
+        named = set().union(*facts.names_of.values()) if facts.names_of else set()
         return InputDependenceReport(
             decisions=decisions,
             input_records=sorted({records.label(r) for r in tainted & named}),
             entry_names=builder.entry_names(),
             _graph=merged,
-            _independent_clauses=[
-                stmt_nodes[id(graph.node_stmt[n])][0]
-                for n in decision_nodes
-                if n == stmt_nodes[id(graph.node_stmt[n])][0]
-                and not any(
-                    c in tainted_decisions for c in stmt_nodes[id(graph.node_stmt[n])]
-                )
-                and not isinstance(graph.node_stmt[n], (IfStatement, EvaluateStatement))
-            ],
+            _independent_clauses=_independent_clauses(
+                graph, decision_nodes, stmt_nodes, tainted_decisions
+            ),
             _infeasible=infeasible,
         )
 
@@ -1505,22 +1659,9 @@ def _unit_index(unit_of: dict[int, int], stmt: Any) -> int | None:
 # ---------------------------------------------------------------------------
 
 
-def _post_dominators(graph: _Graph) -> list[int]:
-    """Immediate post-dominator of every node (Cooper-Harvey-Kennedy on the
-    reversed graph, rooted at EXIT). Unreached nodes get EXIT."""
-    n_nodes = len(graph.succ)
-    exit_node = graph.exit
-    pred_rev: list[list[int]] = [[] for _ in range(n_nodes)]  # reversed-graph preds
-    for a, outs in enumerate(graph.succ):
-        for b, _ in outs:
-            pred_rev[a].append(b)  # in reversed graph, a's preds are its succs
-    rsucc: list[list[int]] = [[] for _ in range(n_nodes)]
-    for a, outs in enumerate(graph.succ):
-        for b, _ in outs:
-            rsucc[b].append(a)
-    # Reverse post-order of the reversed graph from EXIT.
+def _reverse_postorder(rsucc: list[list[int]], exit_node: int) -> list[int]:
     order: list[int] = []
-    seen = [False] * n_nodes
+    seen = [False] * len(rsucc)
     stack: list[tuple[int, int]] = [(exit_node, 0)]
     seen[exit_node] = True
     while stack:
@@ -1535,6 +1676,40 @@ def _post_dominators(graph: _Graph) -> list[int]:
             stack.pop()
             order.append(node)
     order.reverse()
+    return order
+
+
+def _intersect_dom(a: int, b: int, idom: list[int], rank: list[int]) -> int:
+    while a != b:
+        while rank[a] > rank[b]:
+            a = idom[a]
+        while rank[b] > rank[a]:
+            b = idom[b]
+    return a
+
+
+def _compute_node_idom(preds: list[int], idom: list[int], rank: list[int]) -> int:
+    new = -1
+    for p in preds:
+        if idom[p] == -1:
+            continue
+        new = p if new == -1 else _intersect_dom(p, new, idom, rank)
+    return new
+
+
+def _post_dominators(graph: _Graph) -> list[int]:
+    """Immediate post-dominator of every node (Cooper-Harvey-Kennedy on the
+    reversed graph, rooted at EXIT). Unreached nodes get EXIT."""
+    n_nodes = len(graph.succ)
+    exit_node = graph.exit
+    pred_rev: list[list[int]] = [[] for _ in range(n_nodes)]  # reversed-graph preds
+    rsucc: list[list[int]] = [[] for _ in range(n_nodes)]
+    for a, outs in enumerate(graph.succ):
+        for b, _ in outs:
+            pred_rev[a].append(b)  # in reversed graph, a's preds are its succs
+            rsucc[b].append(a)
+    # Reverse post-order of the reversed graph from EXIT.
+    order = _reverse_postorder(rsucc, exit_node)
     rank = [-1] * n_nodes
     for i, node in enumerate(order):
         rank[node] = i
@@ -1544,20 +1719,7 @@ def _post_dominators(graph: _Graph) -> list[int]:
     while changed:
         changed = False
         for node in order[1:]:
-            new = -1
-            for p in pred_rev[node]:
-                if idom[p] == -1:
-                    continue
-                if new == -1:
-                    new = p
-                else:
-                    a, b = p, new
-                    while a != b:
-                        while rank[a] > rank[b]:
-                            a = idom[a]
-                        while rank[b] > rank[a]:
-                            b = idom[b]
-                    new = a
+            new = _compute_node_idom(pred_rev[node], idom, rank)
             if new != -1 and idom[node] != new:
                 idom[node] = new
                 changed = True
@@ -1623,6 +1785,25 @@ def _tokens(text: str) -> list[str]:
     ]
 
 
+def _push_token_children(value: Any, stack: list[Any], *, first: bool) -> bool:
+    if isinstance(value, dict):
+        for key, v in value.items():
+            if key not in ("statements",):
+                stack.append(v)
+        return first
+    if isinstance(value, (list, tuple, set)):
+        stack.extend(value)
+        return first
+    if not first and type(value).__name__.endswith("Statement"):
+        return first
+    attrs = getattr(value, "__dict__", None)
+    if attrs:
+        for key, v in attrs.items():
+            if key not in _SKIP_ATTRS:
+                stack.append(v)
+    return False
+
+
 def _statement_tokens(stmt: Any) -> list[str]:
     """Upper-cased identifier tokens of every string a statement holds,
     nested statements excluded."""
@@ -1640,23 +1821,5 @@ def _statement_tokens(stmt: Any) -> list[str]:
         if id(value) in seen:
             continue
         seen.add(id(value))
-        if isinstance(value, dict):
-            for key, v in value.items():
-                if key in ("statements",):
-                    continue
-                stack.append(v)
-            continue
-        if isinstance(value, (list, tuple, set)):
-            stack.extend(value)
-            continue
-        if not first and type(value).__name__.endswith("Statement"):
-            continue
-        first = False
-        attrs = getattr(value, "__dict__", None)
-        if not attrs:
-            continue
-        for key, v in attrs.items():
-            if key in _SKIP_ATTRS:
-                continue
-            stack.append(v)
+        first = _push_token_children(value, stack, first=first)
     return out

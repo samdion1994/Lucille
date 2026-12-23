@@ -163,3 +163,4 @@ Bug hunt (2026-12-10):
 - `entry_parser.py`: `parse_labelled_from_tokens` and `parse_from_tokens` advance past `ENTRY` options (`RETURNS(...)`, `OPTIONS(...)`) to `;` or `EOF` so `declare_spans` excludes them from `_function_references`.
 - `call_parser.py`: `_qualified_tail` consumes balanced subscripts preceding `.name`/`->name` qualifiers (`CALL ARR(1).FN(X)`) so subscripted qualified entry variables are marked dynamic rather than emitting a phantom static dependency on the base array.
 
+2026-12-23 (complexity burndown): `parsers/statements/_utils.py` extracts `_append_rendered_token()` from `collect_condition()` for string-literal suffix and adjacent-token rendering with unchanged behavior.

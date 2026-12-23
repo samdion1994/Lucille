@@ -133,13 +133,41 @@ def _lint_selection_in_suite(
     )
 
 
+def _collect_lint_warnings(cut_path: Path, result: Any) -> list[str]:
+    """Collect static-check, no-assertion, and orphan-label warnings for *cut_path*."""
+    from lucille.mock.analysis.assertion_labels import orphan_label_warnings
+    from lucille.mock.engine.checks import no_assertion_warnings
+
+    suite = result.suite
+    if suite is None:
+        # A refusal stopped the checks before they parsed the .cut file;
+        # the warning is .cut-only, so it doesn't need the program.
+        from lucille.mock.dsl.parser import parse_cut
+
+        try:
+            suite = parse_cut(read_utf8_source(cut_path))
+        except Exception:  # noqa: BLE001 -- already reported as a problem
+            logger.debug("cannot parse %s", cut_path, exc_info=True)
+            suite = None
+    warnings = list(result.warnings)
+    try:
+        lint_cut_text: str | None = read_utf8_source(cut_path)
+    except (OSError, UnicodeDecodeError):
+        lint_cut_text = None
+    warnings += no_assertion_warnings(suite, lint_cut_text) if suite is not None else []
+    try:
+        warnings += orphan_label_warnings(read_utf8_source(cut_path))
+    except (OSError, UnicodeDecodeError):
+        pass  # an unreadable .cut is already reported as a problem
+    return warnings
+
+
 def _cmd_lint(args: argparse.Namespace) -> int:
     """Run every static refusal check with zero Docker dependency. This
     function must never import lucille.mock.runtime.docker_toolchain -- that
     structural guarantee (not just documentation) is what makes `lint`
     usable in editors, pre-commit hooks, and CI lanes with no daemon."""
-    from lucille.mock.analysis.assertion_labels import orphan_label_warnings
-    from lucille.mock.engine.checks import no_assertion_warnings, run_static_checks
+    from lucille.mock.engine.checks import run_static_checks
 
     if args.program is None and args.cut is None:
         return _lint_directory(args)
@@ -168,27 +196,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
             print(problem)
         else:
             print(f"lu mock lint: {problem}")
-    suite = result.suite
-    if suite is None:
-        # A refusal stopped the checks before they parsed the .cut file;
-        # the warning is .cut-only, so it doesn't need the program.
-        from lucille.mock.dsl.parser import parse_cut
-
-        try:
-            suite = parse_cut(read_utf8_source(cut_path))
-        except Exception:  # noqa: BLE001 -- already reported as a problem
-            logger.debug("cannot parse %s", cut_path, exc_info=True)
-            suite = None
-    warnings = list(result.warnings)
-    try:
-        lint_cut_text: str | None = read_utf8_source(cut_path)
-    except (OSError, UnicodeDecodeError):
-        lint_cut_text = None
-    warnings += no_assertion_warnings(suite, lint_cut_text) if suite is not None else []
-    try:
-        warnings += orphan_label_warnings(read_utf8_source(cut_path))
-    except (OSError, UnicodeDecodeError):
-        pass  # an unreadable .cut is already reported as a problem
+    warnings = _collect_lint_warnings(cut_path, result)
     _record_json_suite(args, source_path, cut_path, result, warnings)
     for warning in warnings:
         print(f"lu mock lint: {warning}")

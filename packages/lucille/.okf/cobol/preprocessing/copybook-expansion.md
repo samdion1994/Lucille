@@ -95,7 +95,11 @@ in `.` and not in `_cobol_reserved_words()` (lazily imported from
 ## COPY statement scanner and system copybooks
 
 `CopyStatementLexer` (`copy_statement_parser.py`) is a linear hand-written
-scanner (no backtracking monolithic regex):
+scanner (no backtracking monolithic regex); operand reading delegates to
+`_read_colon_pseudo_text`, `_read_string_operand`, and
+`_read_identifier_operand`, while statement scanning delegates to
+`_has_word_left_boundary`, `_match_copy_or_include`,
+`_parse_sql_include_statement`, and `_parse_copy_clauses`:
 
 * **Candidate prefilter**: jumps via `_SCAN_CANDIDATE_RE` (quotes, `*>`,
   word-bounded `COPY`, plus `INCLUDE` when `sql_include=True`;
@@ -139,7 +143,10 @@ scanner (no backtracking monolithic regex):
 ## REPLACING
 
 `apply_replacing_clauses` (`copy_statement_parser.py`) scans a member in one
-pass across `\n`-joined lines:
+pass across `\n`-joined lines (compiling clauses into `_CompiledReplacing` via
+`_compile_replacing_clauses`, computing protected spans via `_build_text_spans`
+/ `_in_spans`, and applying matches via `_select_replacing_match` and
+`_copy_unchanged_text`):
 
 * **Nested inheritance**: a `COPY`'s `REPLACING` applies to its member AND all
   members nested under it (`_expand_source_recursive(inherited_replacing=...)`,

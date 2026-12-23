@@ -43,6 +43,94 @@ class StartStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.START, "START")
 
+    @staticmethod
+    def _collect_key_condition(token_stream: ITokenStream) -> list[str]:
+        """Collect relational operator words/symbols of a START KEY condition."""
+        condition_parts: list[str] = []
+        token = token_stream.peek()
+        if token and token.type == TokenType.NOT:
+            condition_parts.append("NOT")
+            token_stream.consume()
+            skip_whitespace(token_stream)
+
+        # Comparison keywords may arrive as dedicated token types
+        # (TokenType.EQUAL, TokenType.TO, ...) or as IDENTIFIERs, so
+        # match by upper-cased value only.
+        # Symbolic relational operators (``KEY IS = K`` / ``KEY IS >
+        # K`` / ``>=`` / ``<=``, as NIST IX208A writes them) -- the
+        # lexer emits ``>=`` as two single-character tokens.
+        sym_token = token_stream.peek()
+        sym = (sym_token.value or "") if sym_token else ""
+        if sym in ("=", ">", "<"):
+            token_stream.consume()
+            nxt = token_stream.peek()
+            if sym in (">", "<") and nxt and nxt.value == "=":
+                token_stream.consume()
+                sym += "="
+            condition_parts.append(sym)
+            skip_whitespace(token_stream)
+
+        val = peek_value_upper(token_stream)
+        if val in _COMPARISON_OPS or val in ("THAN", "TO"):
+            condition_parts.append(val)
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            # Parse THAN or TO (optional: ``KEY GREATER OR EQUAL TO k``
+            # is how NIST RL205A writes it)
+            val = peek_value_upper(token_stream)
+            if val in ("THAN", "TO"):
+                condition_parts.append(val)
+                token_stream.consume()
+                skip_whitespace(token_stream)
+            # Optional OR EQUAL [TO]
+            if peek_value_upper(token_stream) == "OR":
+                token_stream.consume()
+                skip_whitespace(token_stream)
+                if peek_value_upper(token_stream) in ("EQUAL", "EQUALS"):
+                    condition_parts.append("OR EQUAL")
+                    token_stream.consume()
+                    skip_whitespace(token_stream)
+                    # The trailing "TO" (as in "GREATER THAN OR EQUAL
+                    # TO key-name") arrives as a dedicated
+                    # TokenType.TO token, not an IDENTIFIER, so it
+                    # must be matched via peek_value_upper like the
+                    # other comparison keywords above.
+                    if peek_value_upper(token_stream) == "TO":
+                        condition_parts.append("TO")
+                        token_stream.consume()
+                        skip_whitespace(token_stream)
+
+        return condition_parts
+
+    @classmethod
+    def _parse_key_clause(
+        cls, token_stream: ITokenStream, stmt: IOStartStatement
+    ) -> None:
+        """Parse optional ``KEY [IS] <condition> <key-name>`` clause."""
+        if not consume_key_is(token_stream):
+            return
+        condition_parts = cls._collect_key_condition(token_stream)
+        if condition_parts:
+            stmt.set_key_condition(" ".join(condition_parts))
+
+        # Capture the key data-name that closes the KEY clause (e.g.
+        # START F KEY IS EQUAL TO IDX-KEY ...); leaving it in the stream
+        # would prevent the INVALID KEY clause from being reached, and
+        # dropping it loses the core semantics of the START (the key the
+        # browse is positioned on).
+        token = token_stream.peek()
+        if (
+            token
+            and token.type == TokenType.IDENTIFIER
+            and token.value
+            and token.value.upper() not in SCOPE_TERMINATORS
+        ):
+            key_name = token.value or ""
+            token_stream.consume()
+            key_name = consume_optional_qualifiers(token_stream, key_name)
+            stmt.set_key_name(key_name)
+            skip_whitespace(token_stream)
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> IOStartStatement:
@@ -62,87 +150,7 @@ class StartStatementParser(IStatementParser):
         skip_whitespace(token_stream)
 
         # Optional KEY clause (may be tokenized as KEY_IS or KEY + IS)
-        if consume_key_is(token_stream):
-            # Parse condition: EQUAL, GREATER, LESS, NOT LESS, GREATER THAN OR EQUAL, etc.
-            condition_parts = []
-            token = token_stream.peek()
-            if token and token.type == TokenType.NOT:
-                condition_parts.append("NOT")
-                token_stream.consume()
-                skip_whitespace(token_stream)
-
-            # Comparison keywords may arrive as dedicated token types
-            # (TokenType.EQUAL, TokenType.TO, ...) or as IDENTIFIERs, so
-            # match by upper-cased value only.
-            # Symbolic relational operators (``KEY IS = K`` / ``KEY IS >
-            # K`` / ``>=`` / ``<=``, as NIST IX208A writes them) -- the
-            # lexer emits ``>=`` as two single-character tokens.
-            sym_token = token_stream.peek()
-            sym = (sym_token.value or "") if sym_token else ""
-            if sym in ("=", ">", "<"):
-                token_stream.consume()
-                nxt = token_stream.peek()
-                if sym in (">", "<") and nxt and nxt.value == "=":
-                    token_stream.consume()
-                    sym += "="
-                condition_parts.append(sym)
-                skip_whitespace(token_stream)
-
-            val = peek_value_upper(token_stream)
-            if val in _COMPARISON_OPS or val in ("THAN", "TO"):
-                condition_parts.append(val)
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                # Parse THAN or TO (optional: ``KEY GREATER OR EQUAL TO k``
-                # is how NIST RL205A writes it)
-                val = peek_value_upper(token_stream)
-                if val in ("THAN", "TO"):
-                    condition_parts.append(val)
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                # Optional OR EQUAL [TO]
-                if peek_value_upper(token_stream) == "OR":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    if peek_value_upper(token_stream) in ("EQUAL", "EQUALS"):
-                        condition_parts.append("OR EQUAL")
-                        token_stream.consume()
-                        skip_whitespace(token_stream)
-                        # The trailing "TO" (as in "GREATER THAN OR EQUAL
-                        # TO key-name") arrives as a dedicated
-                        # TokenType.TO token, not an IDENTIFIER, so it
-                        # must be matched via peek_value_upper like the
-                        # other comparison keywords above. Left
-                        # unconsumed, it blocks the key-name IDENTIFIER
-                        # check below (which only matches
-                        # TokenType.IDENTIFIER) and everything that
-                        # follows -- key-name, INVALID KEY, NOT INVALID
-                        # KEY -- silently fails to parse.
-                        if peek_value_upper(token_stream) == "TO":
-                            condition_parts.append("TO")
-                            token_stream.consume()
-                            skip_whitespace(token_stream)
-
-            if condition_parts:
-                stmt.set_key_condition(" ".join(condition_parts))
-
-            # Capture the key data-name that closes the KEY clause (e.g.
-            # START F KEY IS EQUAL TO IDX-KEY ...); leaving it in the stream
-            # would prevent the INVALID KEY clause from being reached, and
-            # dropping it loses the core semantics of the START (the key the
-            # browse is positioned on).
-            token = token_stream.peek()
-            if (
-                token
-                and token.type == TokenType.IDENTIFIER
-                and token.value
-                and token.value.upper() not in SCOPE_TERMINATORS
-            ):
-                key_name = token.value or ""
-                token_stream.consume()
-                key_name = consume_optional_qualifiers(token_stream, key_name)
-                stmt.set_key_name(key_name)
-                skip_whitespace(token_stream)
+        self._parse_key_clause(token_stream, stmt)
 
         parse_invalid_key_clauses(token_stream, stmt, "END-START")
         consume_end_keyword_and_period(token_stream, "END-START")

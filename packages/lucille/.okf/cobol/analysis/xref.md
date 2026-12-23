@@ -3,7 +3,7 @@ type: Module
 title: Symbol Cross-Reference Analyzer
 description: XrefAnalyzer (xref.py) -- compiler-style cross-reference mapping every declared symbol (data items, condition names, files, paragraphs, sections, screen items, SPECIAL-NAMES) to its definition, reference locations, statements, enclosing paragraph, and semantic role.
 tags: [analysis, xref, symbols, roles, cross-reference]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Symbol Cross-Reference Analyzer
@@ -108,10 +108,12 @@ inputs/outputs:
     PADDING CHARACTER as `reference`.
   * SCREEN SECTION (#501) declares named screens as `screen-item` and records
     `FROM` (`read`), `TO` (`write`), `USING` (both), subscripts, and
-    LINE/COLUMN/colour (`reference`).
+    LINE/COLUMN/colour (`reference`) via `_visit_screen_section_references`
+    (called from `_visit_data_division_references`).
   * REPORT SECTION (#571) records `report_entry_operands` with statement
     `"REPORT SECTION"`.
-  * `_collect_special_names` (#519) declares CONFIGURATION SECTION mnemonics,
+  * `_collect_special_names` (#519, unpacking metadata via
+    `_special_names_entries`) declares CONFIGURATION SECTION mnemonics,
     classes, alphabets, symbolic characters, and UPSI switch condition-names
     in the data namespace (DATA DIVISION wins on collision); `_class_test_names`
     credits declared class names in `IS [NOT] class-name` (#539).

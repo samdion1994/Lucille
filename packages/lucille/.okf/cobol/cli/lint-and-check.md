@@ -91,12 +91,14 @@ program unit by default (`--program` narrows).
 ### Multi-file runs, `--changed-since`, `--new-code-since`, and formats
 
 * **Multi-file (`_lint_many`)**: triggered by >1 `FILE`, `--glob`,
-  `--files-from`, `--changed-since`, or `--new-code-since`. `--exclude` /
-  `lint.exclude` (`_lint_excluded`, fnmatch) filters first. Runs
-  `_lint_one_isolated` across `--workers` `lucille.core.isolated` processes
-  (`_lint_files_parallel`; 1 = in-process), emitting `{files, failures, summary}`
-  in JSON or a single SARIF log with failure notifications. `--profile` is
-  ignored with a warning.
+  `--files-from`, `--changed-since`, or `--new-code-since`. Delegates input
+  selection and `--exclude`/`lint.exclude` (`_lint_excluded`, fnmatch)
+  filtering to `_select_lint_many_files()`. Runs `_lint_one_isolated` across
+  `--workers` `lucille.core.isolated` processes (`_lint_files_parallel`; 1 =
+  in-process), emitting output via `_emit_lint_many_text()`,
+  `_emit_lint_many_sarif()`, or `_emit_lint_many_json()` (`{files, failures,
+  summary}` in JSON, or a single SARIF log with failure notifications).
+  `--profile` is ignored with a warning.
 * **`--changed-since REF`** (`cli/_changed_files.py`): diffs
   `git merge-base REF HEAD` against working tree plus untracked non-ignored
   files (in an unborn-HEAD repo with no commits yet, diffs against the empty
@@ -120,8 +122,10 @@ program unit by default (`--program` narrows).
     caveats/failed rules.
   * `--format github`: `::error`/`::warning`/`::notice` (`_github_path`
     relative to `$GITHUB_WORKSPACE`, `_github_escape`).
-  * `--summary-file FILE` (`_write_lint_summary`): appends Markdown summary
-    (up to `_SUMMARY_FINDING_LIMIT` = 200 findings) e.g. `$GITHUB_STEP_SUMMARY`.
+  * `--summary-file FILE` (`_write_lint_summary`): delegates row aggregation and
+    Markdown table rendering to `_collect_summary_rows()` and
+    `_format_summary_tables()`, appending a Markdown summary (up to
+    `_SUMMARY_FINDING_LIMIT` = 200 findings) e.g. `$GITHUB_STEP_SUMMARY`.
   * GitHub Action: `actions/cobol-lint/action.yml` +
     `scripts/cobol/github-action/lint.sh` (`design/cobol/github-action.md`).
     Pre-commit hooks in `.pre-commit-hooks.yaml`: `cobol-lint` and
@@ -133,7 +137,10 @@ Post-edit safety net: finds broken references in touched files AND every
 program/job they reach (`cli/commands/check.py` + `ReferenceChecker` in
 [../analysis/codebase.md#referencechecker--unusedcodeanalyzer](../analysis/codebase.md#referencechecker--unusedcodeanalyzer)).
 Paths are emitted relative to `--root` with `/` on every OS; `Rerun:` paths are
-shell-quoted with `shlex.quote`.
+shell-quoted with `shlex.quote`. `_run()` coordinates root/baseline/git-change
+resolution and output emission via `_resolve_check_root()`,
+`_resolve_check_baseline()`, `_discover_git_changes()`, `_emit_hook_result()`,
+and `_emit_check_output()`.
 
 1. **Change set**: explicit `FILE` args, else `git diff --name-status -M` (+
    untracked files via `changes_since`; uses empty tree on unborn HEAD).
@@ -155,14 +162,17 @@ shell-quoted with `shlex.quote`.
      `split_source_lines` and skips `*`/`/`/`*>` comments and quoted literals)
      so deleting or stripping `PROGRAM-ID` from a suffix-less member still
      checks its callers (`test_deleting_a_suffix_less_program_in_a_copybook_folder_checks_callers`).
-3. **Plan (`plan_check`)**: changed programs; programs transitively `COPY`ing
+3. **Plan (`plan_check`)**: delegates path classification and dependent lookups
+   to `_classify_changed_paths()`, `_add_program_dependents()`, and
+   `_add_proc_dependents()`: changed programs; programs transitively `COPY`ing
    changed/deleted copybooks (`select_changed_programs`); programs quoting a
    changed/deleted program's stem or `PROGRAM-ID`; JCL/PROCs naming it; JCL
    `EXEC`ing changed PROCs; changed JCL/PROCs — each tagged with its reason.
-4. **Baseline (`run_check`)**: unless `--all` or `--baseline none`, checks the
-   same files (renamed files under old names; deleted programs restored to the
-   baseline program list and discovered callee path) extracted via
-   `git cat-file --batch`, returning only new findings via
+4. **Baseline (`run_check`)**: unless `--all` or `--baseline none`, collects
+   baseline `PROGRAM-ID`s via `_baseline_program_names()` and checks the
+   same files via `_check_baseline_tree()` (renamed files under old names;
+   deleted programs restored to the baseline program list and discovered callee
+   path) extracted via `git cat-file --batch`, returning only new findings via
    `ReferenceCheckReport.new_since` (multiset of line-free fingerprints;
    `summary.preexisting` counts suppressed baseline hits).
 

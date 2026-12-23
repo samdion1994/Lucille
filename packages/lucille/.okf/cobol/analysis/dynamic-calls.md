@@ -3,7 +3,7 @@ type: Module
 title: Dynamic Call Value Tracker
 description: DynamicCallAnalyzer (value_tracker.py) -- flow-insensitive value tracking for dynamic CALL and EXEC CICS LINK/XCTL/LOAD targets via VALUE clauses, MOVEs, SETs, REDEFINES byte images, and per-site reaching MOVEs.
 tags: [analysis, dynamic-call, value-tracker, cics, redefines]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Dynamic Call Value Tracker
@@ -47,7 +47,9 @@ with `ProgramFlowAnalyzer`, `RecursionRiskAnalyzer`, `FieldFlowAnalyzer`
 * **Deterministic order**: `CallStatement.set_possible_values` sorts and
   deduplicates (`TestA2PossibleValuesDeterministic`).
 * **Fixpoint MOVE propagation**: `_analyze_unit()` repeats
-  `_track_move_statements()` until `_tracked_size()` stabilizes, making
+  `_track_move_statements()` (which delegates each `MoveStatement` to
+  `_track_move_statement()`, `_propagate_known_source()`, and
+  `_propagate_literal_source()`) until `_tracked_size()` stabilizes, making
   tracking flow-insensitive across paragraph order.
 * **Per-site reaching MOVE (`_reaching_move()` / `_set_site_values()`)**:
   while `possible_values` is unit-wide, a dynamic CALL or EXEC CICS LINK/XCTL/
@@ -59,10 +61,12 @@ with `ProgramFlowAnalyzer`, `RecursionRiskAnalyzer`, `FieldFlowAnalyzer`
   stays distinct). Pinned by
   `tests/cobol/unit/analysis/test_value_tracker_reaching_move.py`.
 * **Storage overlap via hierarchy and REDEFINES (#257)**:
-  `_overlapping_names()` builds union-find clusters combining group hierarchy
-  and same-level `REDEFINES` chains (no byte-range precision), so writing an
+  `_overlapping_names()` combines group hierarchy (`_record_hierarchy_overlaps()`)
+  and same-level `REDEFINES` union-find clusters (`_add_redefines_overlaps()`,
+  `_uf_find()`, `_subtree_names()`, no byte-range precision), so writing an
   overlay or enclosing group marks overlapping CALL variables incomplete.
-* **Externally supplied storage (#564)**: `_mark_externally_supplied()` runs
+* **Externally supplied storage (#564)**: `_mark_externally_supplied()`
+  (`_collect_external_receivers()` + `_collect_linkage_and_read_items()`) runs
   *before* the MOVE pass and marks incomplete any item overlapping LINKAGE,
   READ/RETURN FD/SD records (`fd_file_name`), EXEC SQL receivers
   (`into_variables`, `SET :hv =`, `GET DIAGNOSTICS`, SQL `CALL` args), or EXEC
@@ -72,17 +76,21 @@ with `ProgramFlowAnalyzer`, `RecursionRiskAnalyzer`, `FieldFlowAnalyzer`
 * **`SET cond TO TRUE`, literal group slices, and MOVE sources (#511)**:
   `SET cond TO TRUE` adds the 88's first VALUE (low end of THRU); `TO FALSE`
   adds `WHEN SET TO FALSE` (missing value, group parent, or duplicate 88 marks
-  incomplete). `_mark_untracked_writes()` checks all transitive `_value_sources()`
-  and `_propagate_incomplete()` carries incompleteness forward. A literal MOVE
-  to a tracked item's enclosing group slices the space-padded literal at
-  `compute_record_layout` offset (`_literal_group_slices()`; OCCURS, ambiguous
-  offset, non-DISPLAY, or duplicate name -> incomplete).
+  incomplete). `_mark_untracked_writes()` splits checks across
+  `_mark_xref_untracked_writes()`, `_mark_overlapping_move_writes()`, and
+  `_mark_condition_set_writes()` over all transitive `_value_sources()`, and
+  `_propagate_incomplete()` carries incompleteness forward. A literal MOVE to
+  a tracked item's enclosing group slices the space-padded literal at
+  `compute_record_layout` offset (`_literal_group_slices()` /
+  `_collect_target_group_slices()`; OCCURS, ambiguous offset, non-DISPLAY, or
+  duplicate name -> incomplete).
 * **`SET pointer TO ENTRY` (#593)**: `_track_pointer_set()` reads all
-  `_set_groups()`: `SET p TO ENTRY 'SUBPGM'` adds `SUBPGM`; `SET p TO [ENTRY]
-  id` copies values like a MOVE (joining `_identifier_moves()`); `TO NULL`
-  adds nothing; other SET forms (`UP BY`, `ADDRESS OF`, non-ENTRY literal)
-  mark incomplete. `_mark_untracked_writes()` skips xref `SetStatement` writes
-  to the CALL variable itself while still catching overlapping writes.
+  `_set_groups()` via `_track_pointer_set_group()`: `SET p TO ENTRY 'SUBPGM'`
+  adds `SUBPGM`; `SET p TO [ENTRY] id` copies values like a MOVE (joining
+  `_identifier_moves()`); `TO NULL` adds nothing; other SET forms (`UP BY`,
+  `ADDRESS OF`, non-ENTRY literal) mark incomplete. `_mark_untracked_writes()`
+  skips xref `SetStatement` writes to the CALL variable itself while still
+  catching overlapping writes.
 * **EXEC CICS `PROGRAM(data-name)`**: `_cics_program_operands()` feeds LINK /
   XCTL / LOAD non-literal operands into `_value_sources()` and
   `_populate_dynamic_calls()` sets `possible_values` /

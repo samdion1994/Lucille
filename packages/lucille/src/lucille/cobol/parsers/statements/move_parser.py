@@ -91,6 +91,104 @@ class MoveStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.MOVE, "MOVE")
 
+    @staticmethod
+    def _is_target_stop(
+        token_stream: ITokenStream, token: Any, start_column: int | None
+    ) -> bool:
+        """True when *token* terminates MOVE target collection without consumption."""
+        # Stop at keywords - check by TokenType first
+        if token.type in _STOP_TOKEN_TYPES:
+            return True
+        if token.type != TokenType.IDENTIFIER:
+            return False
+        # Also check for keywords by value for non-statement types
+        if token.value:
+            val_upper = token.value.upper()
+            if (
+                val_upper in _STOP_KEYWORDS
+                or val_upper in SCOPE_TERMINATORS
+                or is_scope_word(val_upper)
+            ):
+                return True
+        # A missing period on this MOVE followed by what looks like the
+        # next paragraph/section header (H9): stop instead of folding it
+        # into the target list. That heuristic alone over-fires: COBOL's
+        # MOVE grammar guarantees an operand immediately follows TO (and
+        # any target after it may just as legitimately wrap onto its own
+        # continuation line), so a perfectly ordinary line-wrapped target
+        # (`MOVE A TO\n    B.` or `MOVE A TO B\n    C.`) was misread as a
+        # new paragraph whenever the wrapped name wasn't in
+        # known_data_names -- e.g. declared via an unexpanded COPY member
+        # -- dropping that target instead of collecting it (or, for the
+        # first target, leaving the MOVE with none at all and a spurious
+        # "requires at least one target after TO" error). Disambiguated
+        # by indentation, for every target position, not just the first:
+        # a genuine paragraph/section header is dedented back to Area A
+        # relative to the MOVE statement's own column, whereas a wrapped
+        # continuation-line operand stays at or deeper than it (Area B).
+        # A truly missing target immediately followed by a real, dedented
+        # next paragraph is therefore still caught here instead of being
+        # silently absorbed as the MOVE's target.
+        if looks_like_paragraph_boundary(token_stream) and looks_dedented_relative_to(
+            token_stream, start_column
+        ):
+            warn_paragraph_boundary_swallowed(token_stream)
+            return True
+        return False
+
+    @classmethod
+    def _collect_targets(
+        cls,
+        token_stream: ITokenStream,
+        stmt: MoveStatement,
+        start_column: int | None,
+    ) -> int:
+        """Collect all receiving fields after ``TO`` and return how many were found."""
+        target_count = 0
+        while not token_stream.is_empty():
+            skip_whitespace(token_stream)
+            token = token_stream.peek()
+
+            if not token or token.type == TokenType.PERIOD:
+                if token and token.type == TokenType.PERIOD:
+                    token_stream.consume()
+                break
+
+            if cls._is_target_stop(token_stream, token, start_column):
+                break
+
+            # Parse target - only collect IDENTIFIERs. A trailing
+            # ``(subscript[, subscript]...)`` group (e.g. a table reference
+            # like ``TBL (3, 5, 2)``) and/or an ``OF``/``IN`` qualifier chain
+            # (e.g. ``QUAL OF GROUP-A``) is folded into the target string via
+            # consume_optional_qualifiers, matching how ADD/SUBTRACT/COMPUTE
+            # targets and the arithmetic GIVING clause already do -- without
+            # this, a qualified target's OF/IN keyword falls to the `else`
+            # branch below and is silently skipped, and the qualifier name
+            # then loops back around and is collected as a spurious
+            # *separate* target instead of completing this one (the same
+            # bug class the arithmetic verbs' addend list had).
+            if token.type == TokenType.IDENTIFIER:
+                value = token.value or ""
+                token_stream.consume()
+                target_name = consume_optional_qualifiers(token_stream, value)
+                if target_name:
+                    stmt.add_target(target_name)
+                target_count += 1
+            elif token.type in SEPARATOR_TOKEN_TYPES:
+                # ``MOVE A TO B, C`` -- a separator between targets.
+                token_stream.consume()
+            else:
+                # Anything else ends the target list. This used to consume
+                # the token silently, which swallowed the enclosing clause's
+                # own keywords (``RECEIVE ... NO DATA MOVE A TO B WITH DATA
+                # ...`` lost ``WITH DATA`` and folded the next handler body
+                # into this one) with no error and no warning. Leaving the
+                # token in the stream lets the caller either claim it as its
+                # clause or report it as unparsed content.
+                break
+        return target_count
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> MoveStatement:
@@ -107,11 +205,15 @@ class MoveStatementParser(IStatementParser):
 
         # Check for CORRESPONDING or CORR
         token = token_stream.peek()
-        if token and token.type == TokenType.IDENTIFIER and token.value:
-            if token.value.upper() in ("CORRESPONDING", "CORR"):
-                stmt.set_corresponding(True)
-                token_stream.consume()
-                skip_whitespace(token_stream)
+        if (
+            token
+            and token.type == TokenType.IDENTIFIER
+            and token.value
+            and token.value.upper() in ("CORRESPONDING", "CORR")
+        ):
+            stmt.set_corresponding(True)
+            token_stream.consume()
+            skip_whitespace(token_stream)
 
         # Parse source operand
         source = self._parse_source(token_stream)
@@ -147,88 +249,7 @@ class MoveStatementParser(IStatementParser):
         skip_whitespace(token_stream)
 
         # Parse targets - only collect one target unless we have more TO keywords
-        target_count = 0
-
-        while not token_stream.is_empty():
-            skip_whitespace(token_stream)
-            token = token_stream.peek()
-
-            if not token or token.type == TokenType.PERIOD:
-                if token and token.type == TokenType.PERIOD:
-                    token_stream.consume()
-                break
-
-            # Stop at keywords - check by TokenType first
-            if token.type in _STOP_TOKEN_TYPES:
-                break
-
-            # Also check for keywords by value for non-statement types
-            if token.type == TokenType.IDENTIFIER and token.value:
-                val_upper = token.value.upper()
-                if (
-                    val_upper in _STOP_KEYWORDS
-                    or val_upper in SCOPE_TERMINATORS
-                    or is_scope_word(val_upper)
-                ):
-                    break
-
-            # A missing period on this MOVE followed by what looks like the
-            # next paragraph/section header (H9): stop instead of folding it
-            # into the target list. That heuristic alone over-fires: COBOL's
-            # MOVE grammar guarantees an operand immediately follows TO (and
-            # any target after it may just as legitimately wrap onto its own
-            # continuation line), so a perfectly ordinary line-wrapped target
-            # (`MOVE A TO\n    B.` or `MOVE A TO B\n    C.`) was misread as a
-            # new paragraph whenever the wrapped name wasn't in
-            # known_data_names -- e.g. declared via an unexpanded COPY member
-            # -- dropping that target instead of collecting it (or, for the
-            # first target, leaving the MOVE with none at all and a spurious
-            # "requires at least one target after TO" error). Disambiguated
-            # by indentation, for every target position, not just the first:
-            # a genuine paragraph/section header is dedented back to Area A
-            # relative to the MOVE statement's own column, whereas a wrapped
-            # continuation-line operand stays at or deeper than it (Area B).
-            # A truly missing target immediately followed by a real, dedented
-            # next paragraph is therefore still caught here instead of being
-            # silently absorbed as the MOVE's target.
-            if (
-                token.type == TokenType.IDENTIFIER
-                and looks_like_paragraph_boundary(token_stream)
-                and looks_dedented_relative_to(token_stream, start_column)
-            ):
-                warn_paragraph_boundary_swallowed(token_stream)
-                break
-
-            # Parse target - only collect IDENTIFIERs. A trailing
-            # ``(subscript[, subscript]...)`` group (e.g. a table reference
-            # like ``TBL (3, 5, 2)``) and/or an ``OF``/``IN`` qualifier chain
-            # (e.g. ``QUAL OF GROUP-A``) is folded into the target string via
-            # consume_optional_qualifiers, matching how ADD/SUBTRACT/COMPUTE
-            # targets and the arithmetic GIVING clause already do -- without
-            # this, a qualified target's OF/IN keyword falls to the `else`
-            # branch below and is silently skipped, and the qualifier name
-            # then loops back around and is collected as a spurious
-            # *separate* target instead of completing this one (the same
-            # bug class the arithmetic verbs' addend list had).
-            if token.type == TokenType.IDENTIFIER:
-                value = token.value or ""
-                token_stream.consume()
-                target_name = consume_optional_qualifiers(token_stream, value)
-                if target_name:
-                    stmt.add_target(target_name)
-                target_count += 1
-            elif token.type in SEPARATOR_TOKEN_TYPES:
-                # ``MOVE A TO B, C`` -- a separator between targets.
-                token_stream.consume()
-            else:
-                # Anything else ends the target list. This used to consume
-                # the token silently, which swallowed the enclosing clause's
-                # own keywords (``RECEIVE ... NO DATA MOVE A TO B WITH DATA
-                # ...`` lost ``WITH DATA`` and folded the next handler body
-                # into this one) with no error and no warning. Leaving the
-                # token in the stream lets the caller either claim it as its
-                # clause or report it as unparsed content.
-                break
+        target_count = self._collect_targets(token_stream, stmt, start_column)
 
         # A MOVE that reached TO but collected no receiving field (e.g.
         # `MOVE A TO.` or a stream truncated right after TO) is invalid;

@@ -68,8 +68,10 @@ and interrupts (including Windows SIGBREAK) behave cleanly.
 | **L3** | L2 + zero active high/medium dialect risks within case reach |
 | **L4** | Mainframe-confirmed via `--mainframe-output` (`l4_oracle.py`); shown as reminder only when not provided |
 
-Severity-ordered `_findings` categories (kept in sync with `cobol-test`'s
-`reference/report.md`, pinned by `tests/mock/unit/test_cobol_testing_plugin.py`):
+Severity-ordered `_findings` categories (assembled via `_append_finding`,
+`_case_findings`, `_mutation_findings`, `_structure_findings`, and
+`_scenario_findings`; kept in sync with `cobol-test`'s `reference/report.md`,
+pinned by `tests/mock/unit/test_cobol_testing_plugin.py`):
 `refused`, `run-failure`, `test-failure`, `suspected-bug` (failed `INTENT`
 assertion), `no-assertion`, `missing-assertion` (surviving mutant), `dead-code`,
 `untested-paragraph`, `rule-without-intent`, `unlabelled`, `dialect`,
@@ -96,10 +98,12 @@ with `truncated`; graphs over `MAX_GRAPH_NODES` omit the SVG.
 
 - `render_html(report, standalone=True)` produces a single offline file (inline
   CSS/JS, light/dark `[data-theme]` tokens, no network fetches, inline layered
-  SVG for the call graph — never Mermaid). Standalone puts `<title>` and
-  `<style>` inside `<head>` and avoids `<title>` inside `<body>` (graph boxes
-  carry `data-tip`, converted to SVG `<title>` elements on load).
-  `standalone=False` returns a fragment starting with `<title>`.
+  SVG for the call graph via `_call_graph_svg` / `_call_graph_depths` /
+  `_call_graph_layout` / `_svg_edge_paths` / `_svg_node_boxes` — never Mermaid).
+  Standalone puts `<title>` and `<style>` inside `<head>` and avoids `<title>`
+  inside `<body>` (graph boxes carry `data-tip`, converted to SVG `<title>`
+  elements on load). `standalone=False` returns a fragment starting with
+  `<title>`.
 - Readability layer: `_SEVERITY_LABEL`, `_CATEGORY_LABEL`, `_ADVICE` ("What to
   do" shown for `_EVIDENCE_DETAIL` or empty detail, never info), `_GLOSSARY`,
   `_next_steps` (top 5 prioritized actions), and `_grouped` (folds findings
@@ -111,9 +115,10 @@ with `truncated`; graphs over `MAX_GRAPH_NODES` omit the SVG.
 
 ## Step journal (`report/journal.py`)
 
-Append-only JSONL backed by `STATUSES`, `default_journal_path`, and
-`read_journal` returning `(entries, problems)` — malformed lines are reported
-as problems, never silently dropped.
+Append-only JSONL backed by `STATUSES`, `default_journal_path`, `parse_batch`
+(decoding via `_load_batch_items` and validating via `_validate_batch_entry`),
+and `read_journal` returning `(entries, problems)` — malformed lines are
+reported as problems, never silently dropped.
 
 ## Offline L4 mainframe oracle (`report/l4_oracle.py`)
 

@@ -55,7 +55,8 @@ class RenamesItem(ASTNode):          # level 66: name, renames_from, renames_thr
 ```
 
 * **Serialization:** every `CobolDataItem.to_dict()` carries `calculated_size`
-  and `is_elementary_item`. `index_names`, `key_clauses`,
+  and `is_elementary_item`, delegating optional clauses and boolean flags to
+  `_serialize_optional_clauses()`. `index_names`, `key_clauses`,
   `depending_on_qualifiers`, `is_unbounded`, `is_volatile`, `byte_length`
   (`set_byte_length` also sizes the PICTURE), `is_dynamic_length` +
   `dynamic_length_limit`, `object_class` (`set_object_reference`; usage
@@ -91,7 +92,12 @@ class RenamesItem(ASTNode):          # level 66: name, renames_from, renames_thr
 ## `PictureClause` sizing
 
 `PictureClause.size` is a **byte** count feeding `calculate_size()`,
-`data-items` offsets, and record images:
+`data-items` offsets, and record images. `_parse_pattern` delegates pattern
+branches to `_parse_alpha_or_wide_pattern`, `_parse_simple_numeric_pattern`
+(`_parse_numeric_v_pattern`), and `_parse_fallback_pattern`; `_validate_pattern`
+splits checks into `_validate_repeat_factors` and `_validate_decimal_and_sign`;
+`_parse_edited_pattern` delegates digit classification and scaling totals to
+`_is_edited_digit` and `_finalize_edited_counts`:
 
 * `PIC N(n)` (national) and `PIC G(n)` (DBCS): **2 bytes/char**.
 * `PIC U(n)` (UTF-8 fixed character-length): **4 bytes/char** (`size == 4n`,
@@ -150,7 +156,8 @@ layer-2 `models` and `layout`/`generators` share one authority — never add a
 private copy of byte arithmetic).
 
 * **`_storage.py` API:** `storage_size(usage, *, picture_size, total_digits,
-  sign_clause=None, is_signed=False, national_picture=False)`,
+  sign_clause=None, is_signed=False, national_picture=False)` (dispatching
+  fixed-size usages via `_FIXED_USAGE_BYTES`),
   `binary_byte_length()`, `packed_byte_length()`, `sync_boundary(usage,
   total_digits)`, `KNOWN_USAGES`, `is_known_usage()`, usage sets
   (`PACKED_USAGES`, `BINARY_FIXED_USAGES`, `BINARY_NATIVE_USAGES`,

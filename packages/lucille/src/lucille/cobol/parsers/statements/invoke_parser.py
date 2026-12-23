@@ -133,6 +133,73 @@ class InvokeStatementParser(IStatementParser):
 
         return stmt
 
+    @staticmethod
+    def _consume_by_mode(token_stream: ITokenStream, passing_mode: str) -> str:
+        """Consume ``BY [REFERENCE|CONTENT|VALUE]`` and return the updated mode."""
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        mode_token = token_stream.peek()
+        mode_val = token_value_upper(mode_token) if mode_token else ""
+        if mode_val in ("REFERENCE", "CONTENT", "VALUE"):
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            return mode_val
+        return passing_mode
+
+    @staticmethod
+    def _consume_identifier_argument(token_stream: ITokenStream, token: Any) -> str:
+        """Consume an identifier (or ``ADDRESS|LENGTH OF identifier``) with qualifiers."""
+        token_stream.consume()
+        name: str = token.value
+        # ``LENGTH OF x`` / ``ADDRESS OF x`` are one argument, and a
+        # subscript / OF-IN qualifier chain belongs to the argument
+        # before it (the same forms CALL's USING folds). Before
+        # 2026-09-28 the loop stopped at the ``(`` / ``OF``, the
+        # rest of the statement -- RETURNING included -- was
+        # warned about and dropped.
+        if name.upper() in ("ADDRESS", "LENGTH"):
+            of_tok, of_idx = peek_past_noise(token_stream, 0)
+            if of_tok and token_value_upper(of_tok) == "OF":
+                name_tok, _ = peek_past_noise(token_stream, of_idx + 1)
+                if name_tok and name_tok.type == TokenType.IDENTIFIER:
+                    skip_whitespace(token_stream)
+                    token_stream.consume()  # OF
+                    skip_whitespace(token_stream)
+                    token_stream.consume()  # identifier
+                    name = f"{name.upper()} OF {name_tok.value}"
+        return consume_optional_qualifiers(token_stream, name)
+
+    def _consume_using_argument(
+        self,
+        token_stream: ITokenStream,
+        token: Any,
+        stmt: InvokeStatement,
+        passing_mode: str,
+    ) -> bool:
+        """Consume one USING argument token; return False when *token* stops USING."""
+        if token.type == TokenType.OMITTED:
+            token_stream.consume()
+            stmt.add_using_parameter("OMITTED", passing_mode)
+            return True
+        if token.type == TokenType.FIGURATIVE_CONSTANT:
+            token_stream.consume()
+            stmt.add_using_parameter((token.value or "").upper(), passing_mode)
+            return True
+        if token.type in (
+            TokenType.STRING_LITERAL,
+            TokenType.NUMERIC_LITERAL,
+            TokenType.LEVEL_NUMBER,
+        ):
+            stmt.add_using_parameter(token.value or "", passing_mode)
+            token_stream.consume()
+            return True
+        if token.type == TokenType.IDENTIFIER and token.value:
+            stmt.add_using_parameter(
+                self._consume_identifier_argument(token_stream, token), passing_mode
+            )
+            return True
+        return False
+
     def _parse_using_clause(
         self, token_stream: ITokenStream, stmt: InvokeStatement
     ) -> None:
@@ -159,53 +226,10 @@ class InvokeStatementParser(IStatementParser):
                 break
 
             if value == "BY" or token.type == TokenType.BY:
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                mode_token = token_stream.peek()
-                mode_val = token_value_upper(mode_token) if mode_token else ""
-                if mode_val in ("REFERENCE", "CONTENT", "VALUE"):
-                    passing_mode = mode_val
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
+                passing_mode = self._consume_by_mode(token_stream, passing_mode)
                 continue
 
-            if token.type == TokenType.OMITTED:
-                token_stream.consume()
-                stmt.add_using_parameter("OMITTED", passing_mode)
-                continue
-            if token.type == TokenType.FIGURATIVE_CONSTANT:
-                token_stream.consume()
-                stmt.add_using_parameter((token.value or "").upper(), passing_mode)
-                continue
-            if token.type in (
-                TokenType.STRING_LITERAL,
-                TokenType.NUMERIC_LITERAL,
-                TokenType.LEVEL_NUMBER,
+            if not self._consume_using_argument(
+                token_stream, token, stmt, passing_mode
             ):
-                stmt.add_using_parameter(token.value or "", passing_mode)
-                token_stream.consume()
-                continue
-            if token.type == TokenType.IDENTIFIER and token.value:
-                token_stream.consume()
-                name = token.value
-                # ``LENGTH OF x`` / ``ADDRESS OF x`` are one argument, and a
-                # subscript / OF-IN qualifier chain belongs to the argument
-                # before it (the same forms CALL's USING folds). Before
-                # 2026-09-28 the loop stopped at the ``(`` / ``OF``, the
-                # rest of the statement -- RETURNING included -- was
-                # warned about and dropped.
-                if name.upper() in ("ADDRESS", "LENGTH"):
-                    of_tok, of_idx = peek_past_noise(token_stream, 0)
-                    if of_tok and token_value_upper(of_tok) == "OF":
-                        name_tok, _ = peek_past_noise(token_stream, of_idx + 1)
-                        if name_tok and name_tok.type == TokenType.IDENTIFIER:
-                            skip_whitespace(token_stream)
-                            token_stream.consume()  # OF
-                            skip_whitespace(token_stream)
-                            token_stream.consume()  # identifier
-                            name = f"{name.upper()} OF {name_tok.value}"
-                stmt.add_using_parameter(
-                    consume_optional_qualifiers(token_stream, name), passing_mode
-                )
-                continue
-            break
+                break

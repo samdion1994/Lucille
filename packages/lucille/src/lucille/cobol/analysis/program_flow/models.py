@@ -51,6 +51,24 @@ class FlowEdgeType(Enum):
     EVALUATE_WHEN_OTHER = "EVALUATE_WHEN_OTHER"
 
 
+_FLOW_NODE_ROLE_FLAGS: tuple[str, ...] = (
+    "is_entry_point",
+    "is_exit_point",
+    "is_declarative",
+)
+_FLOW_NODE_STATEMENT_FLAGS: tuple[str, ...] = (
+    "has_stop_run",
+    "has_goback",
+    "has_exit_program",
+    "has_cics_exit",
+    "has_abend_call",
+    "has_return",
+    "has_exit_section",
+    "has_exit_paragraph",
+    "has_exit_perform",
+)
+
+
 @dataclass
 class FlowNode:
     """A paragraph or section in the program flow graph.
@@ -112,31 +130,13 @@ class FlowNode:
         }
         if self.qualified_name:
             result["qualified_name"] = self.qualified_name
-        if self.is_entry_point:
-            result["is_entry_point"] = True
-        if self.is_exit_point:
-            result["is_exit_point"] = True
-        if self.is_declarative:
-            result["is_declarative"] = True
+        for attr in _FLOW_NODE_ROLE_FLAGS:
+            if getattr(self, attr):
+                result[attr] = True
         result["statement_count"] = self.statement_count
-        if self.has_stop_run:
-            result["has_stop_run"] = True
-        if self.has_goback:
-            result["has_goback"] = True
-        if self.has_exit_program:
-            result["has_exit_program"] = True
-        if self.has_cics_exit:
-            result["has_cics_exit"] = True
-        if self.has_abend_call:
-            result["has_abend_call"] = True
-        if self.has_return:
-            result["has_return"] = True
-        if self.has_exit_section:
-            result["has_exit_section"] = True
-        if self.has_exit_paragraph:
-            result["has_exit_paragraph"] = True
-        if self.has_exit_perform:
-            result["has_exit_perform"] = True
+        for attr in _FLOW_NODE_STATEMENT_FLAGS:
+            if getattr(self, attr):
+                result[attr] = True
         if self.exit_statement_kind and self.exit_statement_location:
             result["exit_statement_kind"] = self.exit_statement_kind
             result["exit_statement_location"] = self.exit_statement_location.to_dict()

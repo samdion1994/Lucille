@@ -839,6 +839,42 @@ _OPERAND_TOKEN_TYPES: frozenset[TokenType] = frozenset(
 )
 
 
+def _is_operand_boundary(
+    stream: ITokenStream,
+    token: Token,
+    stop_words: set[str],
+    start_column: int | None,
+) -> bool:
+    """True when *token* stops :func:`collect_operands` without being consumed."""
+    if token_value_upper(token) in stop_words:
+        return True
+    if token.type not in _OPERAND_TOKEN_TYPES:
+        return True
+    if token.type != TokenType.IDENTIFIER:
+        return False
+    if is_statement_boundary(token):
+        return True
+    if (
+        start_column is not None
+        and looks_like_paragraph_boundary(stream)
+        and looks_dedented_relative_to(stream, start_column)
+    ):
+        warn_paragraph_boundary_swallowed(stream)
+        return True
+    return False
+
+
+def _consume_operand_value(stream: ITokenStream, token: Token) -> str:
+    """Consume *token* and return its formatted operand text."""
+    stream.consume()
+    value = token.value or ""
+    if token.type == TokenType.STRING_LITERAL:
+        return token.raw_value if token.raw_value else quote_literal(value)
+    if token.type == TokenType.IDENTIFIER:
+        return consume_optional_qualifiers(stream, value)
+    return value
+
+
 def collect_operands(
     stream: ITokenStream,
     *,
@@ -858,7 +894,6 @@ def collect_operands(
     literals are re-quoted exactly as DISPLAY's item list does; signed
     numerics (``-1``) are recomposed.
     """
-
     stop_words = {w.upper() for w in (stop_at or ())}
     operands: list[str] = []
     while not stream.is_empty():
@@ -875,27 +910,9 @@ def collect_operands(
         if signed is not None:
             operands.append(signed)
             continue
-        if token_value_upper(token) in stop_words:
+        if _is_operand_boundary(stream, token, stop_words, start_column):
             break
-        if token.type not in _OPERAND_TOKEN_TYPES:
-            break
-        if token.type == TokenType.IDENTIFIER:
-            if is_statement_boundary(token):
-                break
-            if (
-                start_column is not None
-                and looks_like_paragraph_boundary(stream)
-                and looks_dedented_relative_to(stream, start_column)
-            ):
-                warn_paragraph_boundary_swallowed(stream)
-                break
-        stream.consume()
-        value = token.value or ""
-        if token.type == TokenType.STRING_LITERAL:
-            value = token.raw_value if token.raw_value else quote_literal(value)
-        elif token.type == TokenType.IDENTIFIER:
-            value = consume_optional_qualifiers(stream, value)
-        operands.append(value)
+        operands.append(_consume_operand_value(stream, token))
     return operands
 
 
@@ -1797,6 +1814,44 @@ def _skip_newlines(stream: ITokenStream) -> Any | None:
     return token
 
 
+def _consume_on_size_error(stream: ITokenStream, stmt: Any, token_upper: str) -> None:
+    """Consume ``[ON] SIZE ERROR <stmts>`` starting at ON or SIZE."""
+    if token_upper == "ON":
+        stream.consume()
+        next_token = _skip_newlines(stream)
+        if not (next_token and next_token.value and next_token.value.upper() == "SIZE"):
+            return
+    stream.consume()  # SIZE
+    next_token = _skip_newlines(stream)
+    if next_token and next_token.value and next_token.value.upper() == "ERROR":
+        stream.consume()
+        stmt.set_on_size_error_clause(_parse_size_error_stmts(stream))
+
+
+def _consume_not_on_size_error(stream: ITokenStream, stmt: Any) -> bool:
+    """Consume ``NOT [ON] SIZE ERROR <stmts>`` if present; return False to stop."""
+    # Only claim NOT when it really opens ``NOT [ON] SIZE ERROR``:
+    # an arithmetic statement inside a CALL handler is followed by
+    # the CALL's own ``NOT ON EXCEPTION``, which must be left alone.
+    look, idx = peek_past_noise(stream, 1)
+    if look and look.value and look.value.upper() == "ON":
+        look, _ = peek_past_noise(stream, idx + 1)
+    if not (look and look.value and look.value.upper() == "SIZE"):
+        return False
+    stream.consume()  # NOT
+    next_token = _skip_newlines(stream)
+    if next_token and next_token.value and next_token.value.upper() == "ON":
+        stream.consume()
+        next_token = _skip_newlines(stream)
+    if next_token and next_token.value and next_token.value.upper() == "SIZE":
+        stream.consume()
+        next_token = _skip_newlines(stream)
+        if next_token and next_token.value and next_token.value.upper() == "ERROR":
+            stream.consume()
+            stmt.set_not_on_size_error_clause(_parse_size_error_stmts(stream))
+    return True
+
+
 def parse_size_error_clauses(
     stream: ITokenStream, stmt: Any, end_keyword: str | None = None
 ) -> None:
@@ -1822,11 +1877,7 @@ def parse_size_error_clauses(
                 stream.consume()
             break
 
-        if token.type == TokenType.NEWLINE:
-            stream.consume()
-            continue
-
-        if not token.value:
+        if token.type == TokenType.NEWLINE or not token.value:
             stream.consume()
             continue
 
@@ -1837,44 +1888,10 @@ def parse_size_error_clauses(
         # body escaped to the enclosing paragraph as free-standing statements
         # with no error and no warning.
         if token_upper in ("ON", "SIZE"):
-            if token_upper == "ON":
-                stream.consume()
-                next_token = _skip_newlines(stream)
-                if not (
-                    next_token
-                    and next_token.value
-                    and next_token.value.upper() == "SIZE"
-                ):
-                    continue
-            stream.consume()  # SIZE
-            next_token = _skip_newlines(stream)
-            if next_token and next_token.value and next_token.value.upper() == "ERROR":
-                stream.consume()
-                stmt.set_on_size_error_clause(_parse_size_error_stmts(stream))
+            _consume_on_size_error(stream, stmt, token_upper)
         elif token_upper == "NOT":
-            # Only claim NOT when it really opens ``NOT [ON] SIZE ERROR``:
-            # an arithmetic statement inside a CALL handler is followed by
-            # the CALL's own ``NOT ON EXCEPTION``, which must be left alone.
-            look, idx = peek_past_noise(stream, 1)
-            if look and look.value and look.value.upper() == "ON":
-                look, _ = peek_past_noise(stream, idx + 1)
-            if not (look and look.value and look.value.upper() == "SIZE"):
+            if not _consume_not_on_size_error(stream, stmt):
                 break
-            stream.consume()  # NOT
-            next_token = _skip_newlines(stream)
-            if next_token and next_token.value and next_token.value.upper() == "ON":
-                stream.consume()
-                next_token = _skip_newlines(stream)
-            if next_token and next_token.value and next_token.value.upper() == "SIZE":
-                stream.consume()
-                next_token = _skip_newlines(stream)
-                if (
-                    next_token
-                    and next_token.value
-                    and next_token.value.upper() == "ERROR"
-                ):
-                    stream.consume()
-                    stmt.set_not_on_size_error_clause(_parse_size_error_stmts(stream))
         elif end_keyword is not None and token_upper == end_keyword:
             stream.consume()
             skip_whitespace(stream)
@@ -2091,6 +2108,43 @@ def _skip_sql_block_comment(stream: ITokenStream) -> None:
         stream.consume()
 
 
+def _append_exec_sql_token(
+    sql_parts: list[str],
+    quoted_parts: list[str],
+    token: Token,
+    prev_token: Token | None,
+    prev_was_colon: bool,
+    sql: bool,
+) -> None:
+    """Append or glue *token*'s text onto *sql_parts* and *quoted_parts*."""
+    text = (
+        _sql_literal_text(token)
+        if sql and token.type == TokenType.STRING_LITERAL
+        else token.value
+    )
+    no_space_before = (
+        prev_was_colon
+        or (
+            token.type in _EXEC_SQL_NO_SPACE_BEFORE
+            # SQL keeps the space the program wrote before a host
+            # variable (`SET :X`, `INTO :X`): a MOCK SQL key and
+            # a message quote the statement as written
+            and not (sql and _spaced_colon(prev_token, token))
+        )
+        or _is_split_relational_operator(prev_token, token)
+        or _follows_qualifier_period(prev_token, token)
+    )
+    quoted = (
+        _sql_literal_text(token) if token.type == TokenType.STRING_LITERAL else text
+    )
+    if no_space_before and sql_parts:
+        sql_parts[-1] = sql_parts[-1] + text
+        quoted_parts[-1] = quoted_parts[-1] + quoted
+    else:
+        sql_parts.append(text)
+        quoted_parts.append(quoted)
+
+
 def collect_exec_sql_text(
     stream: ITokenStream, sql: bool = False, quoted_text: list[str] | None = None
 ) -> str:
@@ -2164,38 +2218,9 @@ def collect_exec_sql_text(
             continue
 
         if token.value or (sql and token.type == TokenType.STRING_LITERAL):
-            text = (
-                _sql_literal_text(token)
-                if sql and token.type == TokenType.STRING_LITERAL
-                else token.value
+            _append_exec_sql_token(
+                sql_parts, quoted_parts, token, prev_token, prev_was_colon, sql
             )
-            no_space_before = (
-                prev_was_colon
-                or (
-                    token.type in _EXEC_SQL_NO_SPACE_BEFORE
-                    # SQL keeps the space the program wrote before a host
-                    # variable (`SET :X`, `INTO :X`): a MOCK SQL key and
-                    # a message quote the statement as written
-                    and not (sql and _spaced_colon(prev_token, token))
-                )
-                or _is_split_relational_operator(prev_token, token)
-                or _follows_qualifier_period(prev_token, token)
-            )
-            quoted = (
-                _sql_literal_text(token)
-                if token.type == TokenType.STRING_LITERAL
-                else text
-            )
-            if no_space_before:
-                if sql_parts:
-                    sql_parts[-1] = sql_parts[-1] + text
-                    quoted_parts[-1] = quoted_parts[-1] + quoted
-                else:
-                    sql_parts.append(text)
-                    quoted_parts.append(quoted)
-            else:
-                sql_parts.append(text)
-                quoted_parts.append(quoted)
             prev_was_colon = token.type == TokenType.COLON
             prev_token = token
         stream.consume()

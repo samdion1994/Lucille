@@ -90,7 +90,8 @@ First-run CLI ergonomics in `main.py`:
   `skills mode --set` writes. Relative paths (`test_root`, `source_root`, `copybook_path`,
   `copybook_aliases`) expand `~` and `$VAR`/`${VAR}` and resolve relative to the declaring
   config file.
-- Validation raises `ConfigError` on unknown keys (e.g. `timeout`, deliberately not
+- Validation (`_validated_values`, via `_check_key_types`, `_resolve_config_root`, and
+  `_normalize_ai_mode`) raises `ConfigError` on unknown keys (e.g. `timeout`, deliberately not
   config-overridable), `seed = true` (bool is an int subclass), or invalid `ai_mode`.
 - Before dispatch, `_run_parsed()` loads the config into `args._config`. A `ConfigError`
   fails with exit `1` only for commands that consume config (those declaring `copybook_path`
@@ -202,7 +203,7 @@ both success and failure (full schema in `cli/json_output.py` and
 ## `lint`
 
 `lu mock lint [program] [--cut PATH] [--copybook-path DIR ...] [--extra-copybook-path DIR ...] [--json]`
-(`cli/commands/lint.py`):
+(`cli/commands/lint.py`, collecting warnings via `_collect_lint_warnings`):
 
 Runs `engine/checks.py::run_static_checks` only — structurally guaranteed never to import
 `lucille.mock.runtime.docker_toolchain` (`tests/mock/unit/test_checks.py`). Supports single-pair,
@@ -237,12 +238,14 @@ Key checks and warnings surfaced by `lint` (and `run`):
   (or `newSuitePath` for a single program). `--cases` lists each suite's cases (name, line,
   tags; `null` in JSON if the `.cut` fails to parse).
 - **`lu mock collect [program] --cut PATH [--json] [--boundaries] [--copybook-path DIR ...]`**
-  (`cli/commands/collect.py`, retired from `--help`): parses only `.cut` (no Docker) to list
-  suite and case names/lines/tags. `--json` emits `{"version": 1, "cutFile", "suite", "cases"}`
-  or `{"version": 1, "error": "..."}` on any failure (including missing files). `--boundaries`
-  (requires `--json` and `program`) parses `program` with full copybook resolution and appends
-  whole-program `boundaries: [{category, key, keys, directive, label, paragraph, line, matchText}]`
-  from `analysis.mock_surface.analyze(ast)` and `dsl.generator.directive_snippet`.
+  (`cli/commands/collect.py`, retired from `--help`; `_cmd_collect` delegates to
+  `_validate_collect_inputs`, `_parse_collect_cut`, and `_emit_collect_output`): parses only
+  `.cut` (no Docker) to list suite and case names/lines/tags. `--json` emits
+  `{"version": 1, "cutFile", "suite", "cases"}` or `{"version": 1, "error": "..."}` on any
+  failure (including missing files). `--boundaries` (requires `--json` and `program`) parses
+  `program` with full copybook resolution and appends whole-program
+  `boundaries: [{category, key, keys, directive, label, paragraph, line, matchText}]` from
+  `analysis.mock_surface.analyze(ast)` and `dsl.generator.directive_snippet`.
 - **`lu mock explain [CODE] [--list] [--json]`** (`cli/commands/collect.py`): Docker-free,
   parse-free lookup into `lucille.mock.analysis.refusal.REFUSAL_EXPLANATIONS`
   (`src/lucille/mock/analysis/refusal/_explanations.py`). Bidirectional CI check in
@@ -264,12 +267,13 @@ Key checks and warnings surfaced by `lint` (and `run`):
   untracked files filtered by `WATCHED_EXTENSIONS` (rejecting `REF` starting with `-` via
   `lucille.core.cli_flags.git_revision`, exit `2`). `--watch [--interval SEC]` (`watch_affected`)
   polls watched files (including deletions) and re-runs affected suites on edit.
-- **Execution & baseline comparison:** validates toolchain once, runs up to `--max-suites`
-  (default 8) child suites via `lucille.core.selfexec.module_command` (`python -P -m lucille.mock
-  run ... --json`), stopping children cleanly on interrupt (`runtime._proc.stop_child`). Any
-  failing suite is re-run in a scratch `baseline_tree` populated from `git show REF:<path>`
-  (default `HEAD`), with `_add_revision_copybooks` iteratively fetching copybooks required at
-  `REF` and `_baseline_config` rebasing project-relative paths into the scratch tree. Identical
+- **Execution & baseline comparison:** `_execute_affected_suites` validates toolchain once,
+  runs up to `--max-suites` (default 8) child suites via `lucille.core.selfexec.module_command`
+  (`python -P -m lucille.mock run ... --json`), stopping children cleanly on interrupt
+  (`runtime._proc.stop_child`). Any failing suite is re-run in a scratch `baseline_tree`
+  populated from `git show REF:<path>` (default `HEAD`), with `_add_revision_copybooks`
+  (via `_materialize_missing_members`) iteratively fetching copybooks required at `REF` and
+  `_baseline_config` rebasing project-relative paths into the scratch tree. Identical
   failures on both sides are classified pre-existing and not reported as new failures.
 - **Claude Code hook (`--hook`):** reads `PostToolUse` `tool_input.file_path` (or git diff for
   Bash events via `hook_event_is_shell`), deduplicating identical change fingerprints in

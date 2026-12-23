@@ -3,7 +3,7 @@ type: Module
 title: Division parsers
 description: The IDENTIFICATION / ENVIRONMENT / PROCEDURE division parsers in src/lucille/cobol/parsers/divisions/ (with DATA DIVISION split into data-division.md) -- factory/base, shared division rules, SELECT and SPECIAL-NAMES, PROCEDURE DIVISION dispatch loop, paragraph boundaries, and unsupported-verb recovery.
 tags: [parser, division, procedure-division, select, special-names, identification, environment]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Division parsers
@@ -31,15 +31,15 @@ the big ones delegate to collaborator modules (`environment_*.py`, `data_*.py`,
 | File | Division / role |
 |------|-----------------|
 | `factory.py` | `DivisionParserFactory` (`register_parser` / `get_parser` / `find_parser` / `parse_division`), `DivisionType` enum (IDENTIFICATION, ENVIRONMENT, DATA, PROCEDURE) |
-| `base.py` | Base division parser with error recovery and `PROCEDURE DIVISION USING`/`RETURNING` header parsing |
-| `identification.py` | IDENTIFICATION DIVISION (`PROGRAM-ID`, `CLASS-ID`, `METHOD-ID`, `FUNCTION-ID`, comment-entries) |
+| `base.py` | Base division parser with error recovery and `PROCEDURE DIVISION USING`/`RETURNING` header parsing (`_parse_procedure_header_clauses`, `_consume_division_period`) |
+| `identification.py` | IDENTIFICATION DIVISION (`PROGRAM-ID`, `CLASS-ID`, `METHOD-ID`, `FUNCTION-ID`, comment-entries via `_consume_comment_entry_lines`) |
 | `environment.py` | ENVIRONMENT DIVISION — division scan + AST node; delegates sections/SELECT to `environment_*.py` |
-| `environment_sections.py` | `ConfigurationSectionParser` (`CONFIGURATION SECTION`, `SPECIAL-NAMES`, `REPOSITORY`) and `InputOutputSectionParser` (`INPUT-OUTPUT SECTION`, `FILE-CONTROL`, `I-O-CONTROL`) |
-| `environment_select.py` | `SelectClauseParser` — SELECT statement and all clauses -> `SelectStatement` |
+| `environment_sections.py` | `ConfigurationSectionParser` (`CONFIGURATION SECTION` via `_at_stop` / `_collect_config_paragraph_tokens` / `_build_configuration_result`, `SPECIAL-NAMES` with `_peek_symbolic_names` / `_peek_symbolic_ordinals` / `_apply_symbolic_alphabet`, `REPOSITORY`) and `InputOutputSectionParser` (`INPUT-OUTPUT SECTION`, `FILE-CONTROL`, `I-O-CONTROL`) |
+| `environment_select.py` | `SelectClauseParser` — SELECT statement (`_parse_select_header`, `_dispatch_select_clause`) and `create_select_statement_node` (`_apply_select_keys_and_status`, `_apply_select_attributes`) -> `SelectStatement` |
 | `data.py`, `data_clauses.py`, `data_file_description.py`, `data_report_description.py`, `data_special_entries.py` | DATA DIVISION — see [data-division.md](data-division.md) |
-| `procedure.py` | PROCEDURE DIVISION — paragraph/section dispatch loop (`_ProcedureState`; `_ends_procedure_unit`, `_take_declaratives_marker`, `_open_section`, `_parse_loose_statement`, `_parse_named_paragraph`), `ParseContext` attachment, AST node, shared `StatementParserRegistry` cache; delegates to `procedure_*.py` |
+| `procedure.py` | PROCEDURE DIVISION — paragraph/section dispatch loop (`_ProcedureState`; `_ends_procedure_unit`, `_take_declaratives_marker`, `_open_section`, `_parse_loose_statement`, `_parse_named_paragraph` via `_parse_matched_statement` / `_handle_unmatched_paragraph_token`), `ParseContext` attachment, AST node, shared `StatementParserRegistry` cache; delegates to `procedure_*.py` |
 | `procedure_registry.py` | `create_statement_registry()` — registers all 72 statement parsers in first-match priority order (pinned by `tests/cobol/unit/test_procedure_registry_dispatch_order.py`; every parser needs a fixture in `tests/cobol/unit/statement_drops/`) |
-| `procedure_boundaries.py` | `is_paragraph_or_section_start` / `is_section_marker` / `is_statement_keyword` / `is_leftover_word` / `is_not_a_header` / `is_header_missing_period` lookahead predicates |
+| `procedure_boundaries.py` | `is_paragraph_or_section_start` (using `_follows_header_terminator` / `_paragraph_starts_after_period`) / `is_section_marker` / `is_statement_keyword` / `is_leftover_word` / `is_not_a_header` / `is_header_missing_period` lookahead predicates |
 | `procedure_recovery.py` | `StatementRecoveryHandler` — unsupported-statement warnings, `FAIL_FAST`/`COLLECT_ALL` error recording, stream resynchronization; owns `STRAY_MARKERS` / `UNSUPPORTED_VERBS` (aliased on `ProcedureDivisionParser`) |
 
 ## Shared division behaviour

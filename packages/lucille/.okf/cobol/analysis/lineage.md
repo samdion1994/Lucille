@@ -3,7 +3,7 @@ type: Module
 title: Field Lineage
 description: Flow-insensitive field-level data lineage -- FieldFlowAnalyzer (field_lineage.py), LineageGraph (lineage_graph.py), lineage_jcl.py (DD bindings from lu jcl jobs) and _sql_flow.py (embedded SQL host variable <-> column flows).
 tags: [analysis, field-lineage, lineage-graph, impact, jcl, sql-flow, ports]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Field Lineage
@@ -56,7 +56,7 @@ data items (qualified name plus record-relative byte offset/length from
 | `file` | DD name (`normalize_ddname`: `UT-S-`/`S-` stripped) | READ/WRITE/REWRITE/RELEASE/RETURN/SORT-MERGE USING-GIVING per record field; Report Writer GENERATE/TERMINATE `SOURCE`/`SUM` operands (DETAIL + non-DETAIL groups, offset-less/inexact via `_visit_report_writer`, #499) |
 | `call` | `CALLEE#n`, `CALLEE#RETURNING` | CALL USING (BY REFERENCE two-way, except `FUNCTION ...` args are in-only #579); dynamic CALL fans out over `DynamicCallAnalyzer` candidates filtered by `_names.callee_names` (dropping figurative sentinels), else `?IDENT#n` + caveat |
 | `linkage` | `PROGRAM#n`/`ENTRY#n`, `PROGRAM#RETURNING` (out only) | PROCEDURE DIVISION USING/RETURNING via `ProgramSignatureExtractor`; line is the USING/ENTRY line |
-| `sql` | `[SCHEMA.]TABLE.COLUMN` | `_sql_flow.analyze_sql` (SELECT INTO, FETCH via DECLARE CURSOR, INSERT, UPDATE SET). MERGE, CTEs, FROM sub-selects, `FINAL`/`NEW`/`OLD TABLE (...)`, `TABLE(...)` (only when followed by `(`, so `TABLE_CUST` traces, #340), `LATERAL`/`XMLTABLE`/`JSON_TABLE`/`UNNEST` (#787), non-simple delimited identifiers (`"MY TAB"`, #790; simple `"CUST"` unquoted), and columns qualified by unknown/unmodelled aliases (#782) emit caveats rather than phantom tables |
+| `sql` | `[SCHEMA.]TABLE.COLUMN` | `_sql_flow.analyze_sql` (dispatches to `_analyze_declare`, `_analyze_insert`, `_analyze_update`, `_analyze_delete`, `_analyze_select_into`, `_analyze_fetch`). MERGE, CTEs, FROM sub-selects, `FINAL`/`NEW`/`OLD TABLE (...)`, `TABLE(...)` (only when followed by `(`, so `TABLE_CUST` traces, #340), `LATERAL`/`XMLTABLE`/`JSON_TABLE`/`UNNEST` (#787), non-simple delimited identifiers (`"MY TAB"`, #790; simple `"CUST"` unquoted), and columns qualified by unknown/unmodelled aliases (#782) emit caveats rather than phantom tables |
 | `console` | `SYSIN`/`SYSOUT` (or ACCEPT `FROM`) | ACCEPT/DISPLAY; clock sources (`DATE`/`DAY`/`DAY-OF-WEEK`/`TIME`) make no port |
 
 **Unit scope and GLOBALs (#504).** Contained units include enclosing GLOBAL
@@ -68,8 +68,11 @@ CORRESPONDING pairs by name; literal refmod narrows range; non-literal refmod
 is `_Ref.loose_window` reaching all subfields inexactly via `_pieces` + caveat
 #527), `arith`, `string`, `init`, `set`, `aggregate`/`sql-expr`, `read`,
 `write`, `redefines` (two-way, incl. sibling 01s under one FD and `I-O-CONTROL
-SAME RECORD AREA` #497), `occurrence` (two-way inexact), `call`, `linkage`,
-`sql`, `accept`, `display`, `xml`. `WRITE flat-REC FROM group`
+SAME RECORD AREA` #497; `_redefines_edges` splits `_redefines_buffers`,
+`_buffer_pieces`, and `_emit_buffer_redefines`), `occurrence` (two-way inexact),
+`call`, `linkage`, `sql`, `accept`, `display`, `xml`. Statement traversal
+(`_visit`) dispatches through `_visit_data_stmt`, `_visit_file_stmt`, and
+`_visit_external_stmt`. `WRITE flat-REC FROM group`
 (`_writes_through`) maps group fields directly onto the file port at exact
 offsets when the FD record is elementary and `len(group) <= len(record)`.
 `VALUE_CHANGING_KINDS` (`arith`, `string`, `aggregate`, `sql-expr`) mark flows
@@ -77,20 +80,24 @@ offsets when the FD record is elementary and `len(group) <= len(record)`.
 `apply_source_map` stamps `origin` on `edges`, `overwrites`, `overlays`, and
 `in_place`.
 
-* `summary`: input-port -> output-port flows, capped by `summary_limit`
+* `summary`: input-port -> output-port flows (`_summarize` via `_bfs_port_flows`
+  and `_build_port_flow`), capped by `summary_limit`
   (`DEFAULT_SUMMARY_LIMIT = 10_000`; `None` unlimited, `0` none; sets
   `summary_truncated` + caveat past limit; `LineageGraph` does not read it).
-* `key_uses`: items used as READ/START/RECORD KEY or SQL `WHERE col = :hv`.
+* `key_uses`: items used as READ/START/RECORD KEY or SQL `WHERE col = :hv`
+  (`_index_files` splits `_index_select_statements`, `_index_file_records`, and
+  `_index_record_key_uses`).
 * `overwrites`: exact unguarded whole-item replacements in named paragraphs
   (`OVERWRITING_STATEMENTS`: MOVE, READ/RETURN INTO, EXEC SQL, ACCEPT).
 * `overlays` (`Overlay`): byte-for-byte transfers between different records
-  with at least one group operand (`_overlay`), plus optional `source_window`/
-  `target_window` refmod ranges (`_ref_window`: 0-based tuple in `LineageEdge`,
-  1-based `{"start", "length"}` in JSON, #223).
-* **Operands (`_refs`)**: reuse xref's `_split_operand` keeping base names
-  minus `_qualifier_names` so subscripts, refmod offsets, qualifiers, and
-  `LENGTH OF`/`ADDRESS OF` never become value sources; literal subscripts stay
-  via `_constant_subscripts`.
+  with at least one group operand (`_overlay` delegates to `_window_bounds`,
+  `_overlay_unknown_offsets`, `_overlay_loose`, and `_overlay_aligned`), plus
+  optional `source_window`/`target_window` refmod ranges (`_ref_window`:
+  0-based tuple in `LineageEdge`, 1-based `{"start", "length"}` in JSON, #223).
+* **Operands (`_refs`)**: reuse xref's `_split_operand` (via `_extract_ref_names`
+  and `_extract_ref_window`) keeping base names minus `_qualifier_names` so
+  subscripts, refmod offsets, qualifiers, and `LENGTH OF`/`ADDRESS OF` never
+  become value sources; literal subscripts stay via `_constant_subscripts`.
 * **Level-66 RENAMES (#485, `_index_renames`)**: synthetic level-66 item whose
   children span `R-A`..`R-B` (skipped by `_redefines_edges`); unplaceable
   RENAMES emit a caveat.
@@ -101,7 +108,8 @@ offsets when the FD record is elementary and `len(group) <= len(record)`.
   (`_link_occurrences`). Unknown offsets (post-ODO) sort first
   (`LineageNode.sort_key()`).
 * **Item keys & CORRESPONDING**: duplicate qualified names get `NAME#n`
-  (`_index_items` splits record blocks so sibling `01 FILLER`s stay separate).
+  (`_index_items` splits `_collect_record_blocks`, `_find_parent_key`, and
+  `_index_record_block` so sibling `01 FILLER`s stay separate).
   `MOVE CORRESPONDING` pairs same-path subordinates (at least one elementary;
   skips FILLER/REDEFINES/OCCURS/subtrees). `ADD`/`SUBTRACT CORRESPONDING`
   (`_visit_arith_corresponding`, #337) keep only numeric sender -> numeric or
@@ -123,21 +131,26 @@ offsets when the FD record is elementary and `len(group) <= len(record)`.
 ## Layer 2: across programs (`lineage_graph.py`)
 
 Takes `FieldFlowReport`s (or `to_dict()`), `DatasetBinding`s, and
-`Passthrough`s (iterating ports in sorted order for determinism):
+`Passthrough`s (`_build` delegates to `_ingest_program`, `_load_stored_joins`,
+and `_collect_report_caveats`, iterating ports in sorted order for determinism):
 
-* **Joins**: datasets join writer/reader ports on overlapping byte ranges
-  (GDG generations fold to base; `&&TEMP` is job-scoped; `NULLFILE`/`DUMMY`
-  ignored; reader-only datasets seeded from readers). Utility pass-throughs
-  propagate ranges to fixpoint (`SUM FIELDS` -> `aggregate`; `reformat` stops
-  with caveat). CALL arg `n` / `#RETURNING` meets callee linkage; missing
-  callees become opaque hub nodes `("O", program, callee)` (`confidence=
-  "opaque"`, O(in + out) edges, skipped as hops/depth) unless matched by
-  `_INTERFACE_RE` (named MQI verbs, `*TDLI`, `CEE*`, `DSN*`, ...). DB2
-  `SCHEMA.TABLE.COLUMN` joins unqualified `TABLE.COLUMN` via `table-alias`
-  (`confidence="candidate"`); distinct schemas never join. Duplicate
-  PROGRAM-IDs keep first + caveat shown only when queried.
+* **Joins**: datasets (`_join_files` -> `_collect_file_ports`/`_bind_file_port`,
+  `_propagate_passthroughs`/`_apply_passthrough`, `_connect_file_readers`) join
+  writer/reader ports on overlapping byte ranges (GDG generations fold to base;
+  `&&TEMP` is job-scoped; `NULLFILE`/`DUMMY` ignored; reader-only datasets
+  seeded from readers). Utility pass-throughs propagate ranges to fixpoint
+  (`SUM FIELDS` -> `aggregate`; `reformat` stops with caveat). CALL arg `n` /
+  `#RETURNING` meets callee linkage (`_join_calls` -> `_collect_linkage_params`,
+  `_connect_call_direction`, `_connect_opaque_callees`); missing callees become
+  opaque hub nodes `("O", program, callee)` (`confidence="opaque"`, O(in + out)
+  edges, skipped as hops/depth) unless matched by `_INTERFACE_RE` (named MQI
+  verbs, `*TDLI`, `CEE*`, `DSN*`, ...). DB2 `SCHEMA.TABLE.COLUMN` joins
+  unqualified `TABLE.COLUMN` via `table-alias` (`confidence="candidate"`);
+  distinct schemas never join. Duplicate PROGRAM-IDs keep first + caveat shown
+  only when queried.
 * **Queries & overwrite marking**: `impact()`, `impact_table()`, and
-  `impact_dataset()` run 0-1 BFS (depth = program entries). `_overwritten()`
+  `impact_dataset()` run 0-1 BFS (`_reach` -> `_bfs_reach` and
+  `_reconstruct_hit`; depth = program entries). `_overwritten()`
   marks `ImpactHit.overwritten` (`Overwrite`) when an in-paragraph overwrite
   lies strictly between incoming and outgoing edges (`_EdgeInfo.seq_line`/
   `paragraph`; never cuts the path, never checks start field).
@@ -155,14 +168,17 @@ Takes `FieldFlowReport`s (or `to_dict()`), `DatasetBinding`s, and
   (`add_written_names` from `ParseResult.expansion_replaced_names`) lets
   queries use `COPY ... REPLACING` spellings like `:P:-AMT`. `IN` and `OF`
   both work (`_names.split_qualified_name`, #541). `ImpactResult.to_text()`
-  prints items, ports (`port `), tables, and datasets (#528). Ports appear as
-  hits when no onward *join* leaves them (same-program return edges stay
-  reported, #510). `Hop.origin_file`, `Hop.source_window`, and
-  `Hop.target_window` are kept in memory (not `Hop.to_dict()`, #489/#223).
+  (formatting each hit via `_format_hit_line`) prints items, ports (`port `),
+  tables, and datasets (#528). Ports appear as hits when no onward *join*
+  leaves them (same-program return edges stay reported, #510).
+  `Hop.origin_file`, `Hop.source_window`, and `Hop.target_window` are kept in
+  memory (not `Hop.to_dict()`, #489/#223).
 
 ## Bindings from JCL (`lineage_jcl.py`)
 
-`bindings_from_jobs(jobs, caveats=None)` converts `lucille.jcl` `Job`s into
+`bindings_from_jobs(jobs, caveats=None)` (delegating per-step handling to
+`_copy_passthroughs`, `_idcams_passthroughs`, `_step_programs`, and
+`_step_bindings`) converts `lucille.jcl` `Job`s into
 bindings and pass-throughs (sharing `lucille.jcl.api.launched_programs` for
 IKJEFT01/1A/1B and DFSRRC00/02 #493, separate from `lucille.cobol.jcl`):
 

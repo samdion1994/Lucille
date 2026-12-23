@@ -105,8 +105,11 @@ string literal — always use `ClauseAttr` or the tuples above.
 `DeclareCursorStatement`, `DeclareTableStatement`, `FetchStatement`,
 `DynamicSQLStatement`, `TransactionControlStatement`, plus `SQLStatementInfo`,
 `SQLStatementType`, `DB2ColumnDefinition`, and `parse_exec_sql(sql_text,
-location)`. `ExecSQLStatement` classifies statements from `_SQL_PREFIX_TYPES`
-and extracts table names via `_TABLE_PATTERNS`.
+location)`. `ExecSQLStatement` classifies statements from `_SQL_PREFIX_TYPES`,
+extracts table names via `_TABLE_PATTERNS` and `_extract_tables_tokenized()`
+(assisted by `_add_sql_table`, `_read_sql_table_list`, and
+`_matches_single_table_clause`), and splits `_parse_sql_statement()` across
+`_extract_cte_names()` and `_merge_extracted_tables()`.
 
 * **`tables`:** holds full qualified names (`BANK.ACCOUNT`,
   `LOC.SCHEMA.TABLE`) via `_SQL_TABLE_NAME`, allowing `#`, `@`, `$` anywhere

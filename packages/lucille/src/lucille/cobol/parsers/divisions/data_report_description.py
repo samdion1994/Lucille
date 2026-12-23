@@ -81,6 +81,82 @@ class ReportDescriptionClauseParser:
         except (TypeError, ValueError):
             return None
 
+    def _parse_code_clause(
+        self, token_stream: ITokenStream, result: dict[str, Any]
+    ) -> None:
+        token_stream.consume()
+        nxt = self._skip_noise(token_stream)
+        if _upper(nxt) == "IS":
+            token_stream.consume()
+            nxt = self._skip_noise(token_stream)
+        if nxt is not None and nxt.type != TokenType.PERIOD:
+            result["code"] = nxt.value
+            token_stream.consume()
+
+    def _parse_controls_clause(
+        self, token_stream: ITokenStream, result: dict[str, Any]
+    ) -> None:
+        token_stream.consume()
+        nxt = self._skip_noise(token_stream)
+        if _upper(nxt) in ("IS", "ARE"):
+            token_stream.consume()
+        while True:
+            nxt = self._skip_noise(token_stream)
+            if nxt is None or nxt.type != TokenType.IDENTIFIER:
+                break
+            if _upper(nxt) in _RD_CLAUSE_STARTS:
+                break
+            result["controls"].append(nxt.value)
+            token_stream.consume()
+
+    def _parse_page_clause(
+        self, token_stream: ITokenStream, result: dict[str, Any]
+    ) -> None:
+        token_stream.consume()
+        nxt = self._skip_noise(token_stream)
+        if _upper(nxt) in ("LIMIT", "LIMITS"):
+            token_stream.consume()
+            nxt = self._skip_noise(token_stream)
+        if _upper(nxt) in ("IS", "ARE"):
+            token_stream.consume()
+        result["page_limit"] = self._take_int(token_stream)
+        nxt = self._skip_noise(token_stream)
+        if _upper(nxt) in ("LINE", "LINES"):
+            token_stream.consume()
+
+    def _parse_page_subclause(
+        self, token_stream: ITokenStream, word: str, result: dict[str, Any]
+    ) -> None:
+        token_stream.consume()
+        nxt = self._skip_noise(token_stream)
+        if word in ("FIRST", "LAST") and _upper(nxt) in ("DETAIL", "DE"):
+            token_stream.consume()
+            nxt = self._skip_noise(token_stream)
+        if _upper(nxt) == "IS":
+            token_stream.consume()
+        result[_PAGE_SUBCLAUSES[word]] = self._take_int(token_stream)
+
+    def _dispatch_rd_clause(
+        self, token_stream: ITokenStream, token: Any, result: dict[str, Any]
+    ) -> None:
+        word = _upper(token)
+        if word == "CODE":
+            self._parse_code_clause(token_stream, result)
+        elif word in ("CONTROL", "CONTROLS"):
+            self._parse_controls_clause(token_stream, result)
+        elif word == "PAGE":
+            self._parse_page_clause(token_stream, result)
+        elif word in _PAGE_SUBCLAUSES:
+            self._parse_page_subclause(token_stream, word, result)
+        elif word == "GLOBAL":
+            token_stream.consume()
+            result["is_global"] = True
+        elif word == "IS" and _upper(token_stream.peek(1)) == "GLOBAL":
+            token_stream.consume()
+        else:
+            result["raw"].append(token.value)
+            token_stream.consume()
+
     def parse_rd_clauses(self, token_stream: ITokenStream) -> dict[str, Any]:
         """Parse the clauses of an RD entry, consuming the terminating period.
 
@@ -112,58 +188,7 @@ class ReportDescriptionClauseParser:
                 token_stream
             ):
                 break
-            word = _upper(token)
-            if word == "CODE":
-                token_stream.consume()
-                nxt = self._skip_noise(token_stream)
-                if _upper(nxt) == "IS":
-                    token_stream.consume()
-                    nxt = self._skip_noise(token_stream)
-                if nxt is not None and nxt.type != TokenType.PERIOD:
-                    result["code"] = nxt.value
-                    token_stream.consume()
-            elif word in ("CONTROL", "CONTROLS"):
-                token_stream.consume()
-                nxt = self._skip_noise(token_stream)
-                if _upper(nxt) in ("IS", "ARE"):
-                    token_stream.consume()
-                while True:
-                    nxt = self._skip_noise(token_stream)
-                    if nxt is None or nxt.type != TokenType.IDENTIFIER:
-                        break
-                    if _upper(nxt) in _RD_CLAUSE_STARTS:
-                        break
-                    result["controls"].append(nxt.value)
-                    token_stream.consume()
-            elif word == "PAGE":
-                token_stream.consume()
-                nxt = self._skip_noise(token_stream)
-                if _upper(nxt) in ("LIMIT", "LIMITS"):
-                    token_stream.consume()
-                    nxt = self._skip_noise(token_stream)
-                if _upper(nxt) in ("IS", "ARE"):
-                    token_stream.consume()
-                result["page_limit"] = self._take_int(token_stream)
-                nxt = self._skip_noise(token_stream)
-                if _upper(nxt) in ("LINE", "LINES"):
-                    token_stream.consume()
-            elif word in _PAGE_SUBCLAUSES:
-                token_stream.consume()
-                nxt = self._skip_noise(token_stream)
-                if word in ("FIRST", "LAST") and _upper(nxt) in ("DETAIL", "DE"):
-                    token_stream.consume()
-                    nxt = self._skip_noise(token_stream)
-                if _upper(nxt) == "IS":
-                    token_stream.consume()
-                result[_PAGE_SUBCLAUSES[word]] = self._take_int(token_stream)
-            elif word == "GLOBAL":
-                token_stream.consume()
-                result["is_global"] = True
-            elif word == "IS" and _upper(token_stream.peek(1)) == "GLOBAL":
-                token_stream.consume()
-            else:
-                result["raw"].append(token.value)
-                token_stream.consume()
+            self._dispatch_rd_clause(token_stream, token, result)
         return result
 
 

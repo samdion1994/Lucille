@@ -113,6 +113,45 @@ _RUN_OUTPUT_PATH_FLAGS = (
 )
 
 
+def _build_directory_sub_args(
+    args: argparse.Namespace,
+    program_path: Path,
+    cut_path: Path,
+    selection: tuple[list[str], list[str]] | None,
+    tag_root: Path,
+) -> argparse.Namespace:
+    """Build per-suite run arguments with isolated output report paths."""
+    sub_args = copy.copy(args)
+    sub_args.program = str(program_path)
+    sub_args.cut = str(cut_path)
+    if selection is not None:
+        sub_args.case = selection[0] or None
+        sub_args.tag = selection[1] or None
+    for flag in _RUN_OUTPUT_PATH_FLAGS:
+        if getattr(args, flag, None):
+            setattr(
+                sub_args,
+                flag,
+                _per_pair_report_path(getattr(args, flag), cut_path, tag_root),
+            )
+    return sub_args
+
+
+def _print_directory_summary(
+    ran: int, unresolved: list[str], skipped_unselected: int
+) -> None:
+    """Print unresolved suites and the final directory-mode summary line."""
+    for reason in unresolved:
+        print(f"lu mock run: {reason}")
+    summary = (
+        f"lu mock run: {ran} suite(s) run, {len(unresolved)} .cut file(s) "
+        f"skipped (no program found)"
+    )
+    if skipped_unselected:
+        summary += f", {skipped_unselected} with no selected TESTCASE"
+    print(summary)
+
+
 def _run_directory(
     args: argparse.Namespace, cut_files: list[Path] | None = None
 ) -> int:
@@ -170,31 +209,13 @@ def _run_directory(
             _write_skipped_suite_reports(args, cut_path, tag_root, str(exc))
             continue
         ran += 1
-        sub_args = copy.copy(args)
-        sub_args.program = str(program_path)
-        sub_args.cut = str(cut_path)
-        if selection is not None:
-            sub_args.case = selection[0] or None
-            sub_args.tag = selection[1] or None
-        for flag in _RUN_OUTPUT_PATH_FLAGS:
-            if getattr(args, flag, None):
-                setattr(
-                    sub_args,
-                    flag,
-                    _per_pair_report_path(getattr(args, flag), cut_path, tag_root),
-                )
+        sub_args = _build_directory_sub_args(
+            args, program_path, cut_path, selection, tag_root
+        )
         print(f"== {cut_path} ==")
         exit_code = _run_one(sub_args) or exit_code
 
-    for reason in unresolved:
-        print(f"lu mock run: {reason}")
-    summary = (
-        f"lu mock run: {ran} suite(s) run, {len(unresolved)} .cut file(s) "
-        f"skipped (no program found)"
-    )
-    if skipped_unselected:
-        summary += f", {skipped_unselected} with no selected TESTCASE"
-    print(summary)
+    _print_directory_summary(ran, unresolved, skipped_unselected)
     if ran == 0 or _report_broken_claims("run", broken_claims):
         return FINDINGS
     return exit_code

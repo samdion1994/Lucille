@@ -371,43 +371,53 @@ class CRUDMatrixGenerator:
             setattr(self._get_or_create_file_entry(fact.file).crud, fact.access, True)
         return caveats
 
+    @staticmethod
+    def _index_cursor_tables(facts: list[SqlFact]) -> dict[str, list[str]]:
+        cursor_tables: dict[str, list[str]] = {}
+        for fact in facts:
+            if fact.verb == "DECLARE CURSOR" and fact.cursor:
+                known = cursor_tables.setdefault(fact.cursor, [])
+                known.extend(t for t in fact.tables if t not in known)
+        return cursor_tables
+
+    def _mark_table_read(self, table: str, cursor: str | None = None) -> None:
+        entry = self._get_or_create_table_entry(table)
+        entry.crud.read = True
+        if cursor and cursor not in entry.cursors:
+            entry.cursors.append(cursor)
+
+    def _mark_sql_fact(
+        self, fact: SqlFact, cursor_tables: dict[str, list[str]]
+    ) -> None:
+        for verb, table in fact.data_changes:
+            self._mark_write(self._get_or_create_table_entry(table), verb, fact)
+        if fact.target is not None:
+            for table in fact.tables:
+                entry = self._get_or_create_table_entry(table)
+                if table == fact.target:
+                    self._mark_write(entry, fact.verb, fact)
+                else:
+                    # Only the target takes the statement's verb; a
+                    # nested data-change table keeps its own (marked
+                    # above), and every other table is read.
+                    entry.crud.read = True
+        elif fact.verb in ("SELECT", "DECLARE CURSOR", "SET", "VALUES"):
+            cursor = fact.cursor if fact.verb == "DECLARE CURSOR" else None
+            for table in fact.tables:
+                self._mark_table_read(table, cursor)
+        elif fact.verb == "FETCH" and fact.cursor:
+            for table in cursor_tables.get(fact.cursor, ()):
+                self._mark_table_read(table, fact.cursor)
+
     def _mark_sql_crud(self, facts: list[SqlFact]) -> None:
         """Mark C/R/U/D for SQL table operations.
 
         A cursor's tables are read where it is declared and again where a
         FETCH names it; the cursor is listed on each table it reads.
         """
-        cursor_tables: dict[str, list[str]] = {}
+        cursor_tables = self._index_cursor_tables(facts)
         for fact in facts:
-            if fact.verb == "DECLARE CURSOR" and fact.cursor:
-                known = cursor_tables.setdefault(fact.cursor, [])
-                known.extend(t for t in fact.tables if t not in known)
-        for fact in facts:
-            for verb, table in fact.data_changes:
-                self._mark_write(self._get_or_create_table_entry(table), verb, fact)
-            if fact.target is not None:
-                for table in fact.tables:
-                    entry = self._get_or_create_table_entry(table)
-                    if table == fact.target:
-                        self._mark_write(entry, fact.verb, fact)
-                    else:
-                        # Only the target takes the statement's verb; a
-                        # nested data-change table keeps its own (marked
-                        # above), and every other table is read.
-                        entry.crud.read = True
-            elif fact.verb in ("SELECT", "DECLARE CURSOR", "SET", "VALUES"):
-                for table in fact.tables:
-                    entry = self._get_or_create_table_entry(table)
-                    entry.crud.read = True
-                    if fact.verb == "DECLARE CURSOR" and fact.cursor:
-                        if fact.cursor not in entry.cursors:
-                            entry.cursors.append(fact.cursor)
-            elif fact.verb == "FETCH" and fact.cursor:
-                for table in cursor_tables.get(fact.cursor, ()):
-                    entry = self._get_or_create_table_entry(table)
-                    entry.crud.read = True
-                    if fact.cursor not in entry.cursors:
-                        entry.cursors.append(fact.cursor)
+            self._mark_sql_fact(fact, cursor_tables)
 
     @staticmethod
     def _mark_write(entry: TableEntry, verb: str, fact: SqlFact) -> None:

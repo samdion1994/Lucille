@@ -39,7 +39,7 @@ The lexer itself ignores columns. Margins are applied **before** lexing by `PL1P
 | Literals | `STRING_LITERAL` (`'text'` or `"text"`), `NUMBER` (integers and floats, incl. a leading-point decimal such as `.5` when the `.` does not directly follow a name or number character) |
 | Identifiers | `IDENTIFIER` — variable/procedure names, plus words not in `_KEYWORDS` (e.g. `BEGIN`, `DECLARE`, `DCL`, `RETURN`, `ON`, `EXEC` all tokenize as `IDENTIFIER`). Start: letter or `@#$`; continue: alnum or `_@#$` |
 | Preprocessor | `INCLUDE` (value `%INCLUDE` or `%XINCLUDE`), `COPY` (value `%COPY`), `PERCENT` (other `%`-directives, value e.g. `%PROCESS`) — directive word matched case-insensitively |
-| Punctuation | `SEMICOLON`, `COLON`, `COMMA`, `LPAREN`, `RPAREN` |
+| Punctuation | `SEMICOLON`, `COLON`, `COMMA`, `LPAREN`, `RPAREN` (dispatched via `_PUNCTUATION` in `Lexer._next_token()`) |
 | Other | `COMMENT` (`/* */` only; `--` is two `UNKNOWN('-')` tokens since 2026-10-28), `WHITESPACE` (every `str.isspace()` character but `\n`, so a form feed, vertical tab, NEL, no-break space or U+2028 too, plus `\x1a`, the DOS end-of-file mark: #539), `NEWLINE` (`\n` only; all three filtered out of `tokenize()`'s result), `EOF`, `UNKNOWN` (any other single character, including every operator: `=`, `+`, `|`, `<`, ...) |
 | Not implemented | `EXEC_SQL` — does **not** exist; `EXEC SQL ... END-EXEC` produces plain `IDENTIFIER` tokens; see [gotchas.md](gotchas.md) |
 

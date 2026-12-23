@@ -85,6 +85,76 @@ _COMMENT_ENTRY_END_RE = re.compile(
 )
 
 
+class _CommentEntryScanner:
+    """Line-by-line scanner for :func:`_comment_entry_starts`."""
+
+    def __init__(self) -> None:
+        self.starts: dict[int, int] = {}
+        self._in_identification = False
+        self._header_indent = 0
+        self._in_area_b_entry = False
+        # A loosely indented paragraph name with nothing after its period: the
+        # entry's text starts on the next line deeper than the name, and runs
+        # to its closing period (``INSTALLATION.`` / ``9.0.0.V2008.``, which
+        # was re-tokenized as program text and read back as ``9.0 .0``).
+        self._pending_indent: int | None = None
+
+    def scan(self, lines: list[str]) -> dict[int, int]:
+        for index, line in enumerate(lines):
+            self._process_line(index, line)
+        return self.starts
+
+    def _consume_continued_entry(self, index: int, text: str, indent: int) -> bool:
+        """Consume *text* if it continues an open Area B or loose comment entry."""
+        if self._in_area_b_entry:
+            if indent > self._header_indent and not _COMMENT_ENTRY_END_RE.match(text):
+                self.starts[index] = indent
+                return True
+            self._in_area_b_entry = False
+        if self._pending_indent is not None:
+            if _continues_loose_entry(text, indent, self._pending_indent):
+                self.starts[index] = indent
+                if not text.rstrip().endswith("."):
+                    return True
+            self._pending_indent = None
+            if index in self.starts:
+                return True
+        return False
+
+    def _process_line(self, index: int, line: str) -> None:
+        body = line.rstrip("\r\n")
+        text = body.lstrip(" \t")
+        if not text.strip():
+            return
+        indent = len(body) - len(text)
+        if self._consume_continued_entry(index, text, indent):
+            return
+        header = _DIVISION_HEADER_RE.match(body) if text[0] in _DIVISION_FIRST else None
+        if header is not None:
+            self._in_identification = header.group(1).upper() in (
+                "IDENTIFICATION",
+                "ID",
+            )
+            self._header_indent = indent
+            return
+        if not self._in_identification and _UNIT_ID_RE.match(body):
+            # A header-less unit: its PROGRAM-ID line stands in for the
+            # header, and its indentation is the Area A column, as in
+            # IdentificationDivisionParser.parse_headerless. Without this,
+            # ``AUTHOR. J. SMITH.`` was tokenized as words and recorded 'J'.
+            self._in_identification = True
+            self._header_indent = indent
+            return
+        if not self._in_identification:
+            return
+        entry = _COMMENT_ENTRY_RE.match(body)
+        if entry is not None:
+            self.starts[index] = entry.end()
+            self._in_area_b_entry = indent <= self._header_indent
+            if not self._in_area_b_entry and not body[entry.end() :].strip():
+                self._pending_indent = indent
+
+
 def _comment_entry_starts(source: str, lines: list[str]) -> dict[int, int]:
     """Map each free-form line index holding comment-entry text to the
     offset in that line where the text starts.
@@ -107,56 +177,7 @@ def _comment_entry_starts(source: str, lines: list[str]) -> dict[int, int]:
     """
     if not _COMMENT_ENTRY_ANY_RE.search(source):
         return {}
-    starts: dict[int, int] = {}
-    in_identification = False
-    header_indent = 0
-    in_area_b_entry = False
-    # A loosely indented paragraph name with nothing after its period: the
-    # entry's text starts on the next line deeper than the name, and runs
-    # to its closing period (``INSTALLATION.`` / ``9.0.0.V2008.``, which
-    # was re-tokenized as program text and read back as ``9.0 .0``).
-    pending_indent: int | None = None
-    for index, line in enumerate(lines):
-        body = line.rstrip("\r\n")
-        text = body.lstrip(" \t")
-        if not text.strip():
-            continue
-        indent = len(body) - len(text)
-        if in_area_b_entry:
-            if indent > header_indent and not _COMMENT_ENTRY_END_RE.match(text):
-                starts[index] = indent
-                continue
-            in_area_b_entry = False
-        if pending_indent is not None:
-            if _continues_loose_entry(text, indent, pending_indent):
-                starts[index] = indent
-                if not text.rstrip().endswith("."):
-                    continue
-            pending_indent = None
-            if index in starts:
-                continue
-        header = _DIVISION_HEADER_RE.match(body) if text[0] in _DIVISION_FIRST else None
-        if header is not None:
-            in_identification = header.group(1).upper() in ("IDENTIFICATION", "ID")
-            header_indent = indent
-            continue
-        if not in_identification and _UNIT_ID_RE.match(body):
-            # A header-less unit: its PROGRAM-ID line stands in for the
-            # header, and its indentation is the Area A column, as in
-            # IdentificationDivisionParser.parse_headerless. Without this,
-            # ``AUTHOR. J. SMITH.`` was tokenized as words and recorded 'J'.
-            in_identification = True
-            header_indent = indent
-            continue
-        if not in_identification:
-            continue
-        entry = _COMMENT_ENTRY_RE.match(body)
-        if entry is not None:
-            starts[index] = entry.end()
-            in_area_b_entry = indent <= header_indent
-            if not in_area_b_entry and not body[entry.end() :].strip():
-                pending_indent = indent
-    return starts
+    return _CommentEntryScanner().scan(lines)
 
 
 def _continues_loose_entry(text: str, indent: int, name_indent: int) -> bool:
@@ -1160,6 +1181,145 @@ class CobolLexer:
         """
         return word.upper().strip() in self.FIGURATIVE_CONSTANTS
 
+    def _next_line_is_continuation(self, line_num: int) -> bool:
+        """Return True if the physical line after *line_num* has '-' in column 7."""
+        next_index = line_num + 1
+        if next_index >= len(self.lines):
+            return False
+        next_line = self.lines[next_index]
+        return len(next_line) > _FF_INDICATOR and next_line[_FF_INDICATOR] == "-"
+
+    def _try_start_value_multiline_string(
+        self, program_text: str, line_num: int, line_tokens: list[Token]
+    ) -> bool:
+        """Detect a VALUE clause with an unterminated string followed by a continuation."""
+        program_text_upper = program_text.upper()
+        if "VALUE" not in program_text_upper or '"' not in program_text:
+            return False
+        value_pos = program_text_upper.find("VALUE")
+        after_value = program_text[value_pos + 5 :].strip()
+        # Skip "IS" if present
+        if after_value.upper().startswith("IS"):  # short string, cheap
+            after_value = after_value[2:].strip()
+
+        # Check if VALUE is followed by a figurative constant - if so, skip string mode
+        parts = after_value.split()
+        first_word = parts[0] if parts else ""
+        if self._is_figurative_constant(first_word) or not after_value.startswith('"'):
+            return False
+
+        # Find if there's a closing quote
+        content_after_quote = after_value[1:]
+        if '"' in content_after_quote or not self._next_line_is_continuation(line_num):
+            return False
+
+        # This is a VALUE with unterminated string - start multi-line mode
+        self._open_string_quote = '"'
+        self._open_string_location = SourceLocation(line_num + 1, 8 + value_pos + 5, 1)
+        self._open_string_value = [content_after_quote]
+
+        # Tokenize everything up to but not including the string
+        before_string = program_text[: value_pos + 5].strip() + " "
+        if before_string.strip():
+            before_tokens = self.tokenize_program_text(before_string, line_num, 8)
+            line_tokens.extend(before_tokens)
+        return True
+
+    def _try_start_leading_quote_string(
+        self, program_text: str, line_num: int, line_tokens: list[Token]
+    ) -> bool:
+        """Handle a fixed-format line whose program text begins with a double quote."""
+        if not program_text.strip().startswith('"'):
+            return False
+        # Look ahead to see if next line has continuation marker
+        if self._next_line_is_continuation(line_num):
+            quote_char = '"'
+            quote_pos = program_text.find(quote_char)
+            self._open_string_quote = quote_char
+            self._open_string_location = SourceLocation(line_num + 1, 8 + quote_pos, 1)
+            self._open_string_value = []
+            # Add content after opening quote on this line
+            content_after_quote = program_text[quote_pos + 1 :]
+            if content_after_quote:
+                self._open_string_value.append(content_after_quote)
+            return True
+
+        # Also check if this could be a multi-line string even without continuation on next line
+        # This handles cases where the string continues but the structure is complex
+        prev_line = self.lines[line_num - 1] if line_num > 0 else ""
+        if "VALUE" in prev_line.upper():
+            quote_pos = program_text.find('"')
+            if quote_pos != -1:
+                remaining_text = program_text[quote_pos + 1 :]
+                if remaining_text.find('"') == -1:
+                    # No closing quote on this line - create a string token anyway for COBOL compatibility
+                    string_token = Token(
+                        TokenType.STRING_LITERAL,
+                        remaining_text,
+                        SourceLocation(line_num + 1, 8 + quote_pos, 1),
+                    )
+                    line_tokens.append(string_token)
+                    return True
+        return False
+
+    def _handle_open_multiline_string(
+        self,
+        line: str,
+        indicator: str,
+        program_text: str,
+        line_num: int,
+        line_tokens: list[Token],
+    ) -> None:
+        """Process a fixed-format line while inside an open multi-line string."""
+        # Check if continuation line is a comment - if so, clear string state
+        if indicator in ("*", "/"):
+            self._open_string_quote = None
+            self._open_string_value = []
+            self._open_string_location = None
+            comment_text = (
+                line[_FF_INDICATOR:_FF_LINE_END].rstrip()
+                if len(line) > _FF_INDICATOR
+                else ""
+            )
+            location = SourceLocation(line_num + 1, 7, 1)
+            line_tokens.append(Token(TokenType.COMMENT, comment_text, location))
+            return
+
+        # Not a comment - continue with multi-line string processing
+        _closed, remainder_tokens = self._continue_multiline_string(
+            program_text, line_num
+        )
+        if remainder_tokens:
+            line_tokens.extend(remainder_tokens)
+
+    def _try_late_continuation_quote(
+        self, indicator: str, program_text: str, line_num: int, line_tokens: list[Token]
+    ) -> bool:
+        """Handle a continuation line starting with '\"' that opened a missed VALUE literal."""
+        stripped_text = program_text.strip()
+        if not stripped_text.startswith('"'):
+            return False
+        is_continuation = indicator == "-"
+        if not is_continuation and line_num > 0:
+            prev_line = self.lines[line_num - 1]
+            if prev_line.strip().upper().endswith("VALUE"):
+                is_continuation = True
+        if not is_continuation:
+            return False
+        quote_char = stripped_text[0]
+        quote_pos = program_text.find(quote_char)
+        if quote_pos < 0:
+            return False
+        self._open_string_quote = quote_char
+        self._open_string_location = SourceLocation(line_num + 1, 8 + quote_pos, 1)
+        self._open_string_value = []
+        _closed, remainder_tokens = self._continue_multiline_string(
+            program_text, line_num
+        )
+        if remainder_tokens:
+            line_tokens.extend(remainder_tokens)
+        return True
+
     def handle_cobol_line_format(self, line: str, line_num: int) -> list[Token]:
         """Handle COBOL fixed-format line structure.
 
@@ -1202,163 +1362,188 @@ class CobolLexer:
         # Extract program text (columns 8-72)
         program_text = line[_FF_AREA_A:_FF_LINE_END] if len(line) > _FF_AREA_A else ""
 
-        # Special handling for VALUE clause with unterminated string pattern
-        program_text_upper = program_text.upper()
-        if (
-            not self._open_string_quote
-            and "VALUE" in program_text_upper
-            and '"' in program_text
-        ):
-            # Check if this line has VALUE followed by unterminated string and next line is continuation
-            value_upper = program_text_upper
-            value_pos = value_upper.find("VALUE")
-            if value_pos != -1:
-                after_value = program_text[value_pos + 5 :].strip()
-                # Skip "IS" if present
-                if after_value.upper().startswith("IS"):  # short string, cheap
-                    after_value = after_value[2:].strip()
-
-                # Check if VALUE is followed by a figurative constant - if so, skip string mode
-                first_word = after_value.split()[0] if after_value.split() else ""
-                if self._is_figurative_constant(first_word):
-                    # VALUE with figurative constant, not a string literal - proceed normally
-                    pass
-                elif after_value.startswith('"'):
-                    # Find if there's a closing quote
-                    content_after_quote = after_value[1:]
-                    if '"' not in content_after_quote:  # Unterminated string
-                        # Check if next line is continuation
-                        if line_num + 1 < len(self.lines):
-                            next_line = self.lines[line_num + 1]
-                            if (
-                                len(next_line) > _FF_INDICATOR
-                                and next_line[_FF_INDICATOR] == "-"
-                            ):
-                                # This is a VALUE with unterminated string - start multi-line mode
-                                self._open_string_quote = '"'
-                                self._open_string_location = SourceLocation(
-                                    line_num + 1, 8 + value_pos + 5, 1
-                                )
-                                self._open_string_value = [content_after_quote]
-
-                                # Tokenize everything up to but not including the string
-                                before_string = (
-                                    program_text[: value_pos + 5].strip() + " "
-                                )
-                                if before_string.strip():
-                                    before_tokens = self.tokenize_program_text(
-                                        before_string, line_num, 8
-                                    )
-                                    line_tokens.extend(before_tokens)
-                                return line_tokens
-
-        # Check for multi-line string pattern: current line starts with quote and next line has continuation
-        if not self._open_string_quote and program_text.strip().startswith('"'):
-            # Look ahead to see if next line has continuation marker
-            if line_num + 1 < len(self.lines):
-                next_line = self.lines[line_num + 1]
-                if len(next_line) > _FF_INDICATOR and next_line[_FF_INDICATOR] == "-":
-                    # This is the start of a multi-line string literal
-                    quote_char = '"'
-                    quote_pos = program_text.find(quote_char)
-                    self._open_string_quote = quote_char
-                    self._open_string_location = SourceLocation(
-                        line_num + 1, 8 + quote_pos, 1
-                    )
-                    self._open_string_value = []
-                    # Add content after opening quote on this line
-                    content_after_quote = program_text[quote_pos + 1 :]
-                    if content_after_quote:
-                        self._open_string_value.append(content_after_quote)
-                    return line_tokens
-
-            # Also check if this could be a multi-line string even without continuation on next line
-            # This handles cases where the string continues but the structure is complex
-            prev_line = self.lines[line_num - 1] if line_num > 0 else ""
-            if "VALUE" in prev_line.upper():
-                # Create a complete string token from this line, looking for closing quote
-                quote_pos = program_text.find('"')
-                if quote_pos != -1:
-                    # Try to find closing quote on same line first
-                    remaining_text = program_text[quote_pos + 1 :]
-                    closing_quote_pos = remaining_text.find('"')
-                    if closing_quote_pos == -1:
-                        # No closing quote on this line - create a string token anyway for COBOL compatibility
-                        string_content = remaining_text
-                        string_token = Token(
-                            TokenType.STRING_LITERAL,
-                            string_content,
-                            SourceLocation(line_num + 1, 8 + quote_pos, 1),
-                        )
-                        line_tokens.append(string_token)
-                        return line_tokens
-
-        # If continuing a multi-line string, check if this line is actually a comment
-        # If so, clear the string state and process as comment instead
-        if self._open_string_quote is not None:
-            # Check if continuation line is a comment - if so, clear string state
-            if indicator == "*" or indicator == "/":
-                # This is a comment line interrupting the multi-line string
-                # Clear the string state
-                self._open_string_quote = None
-                self._open_string_value = []
-                self._open_string_location = None
-                # Process as normal comment line
-                comment_text = (
-                    line[_FF_INDICATOR:_FF_LINE_END].rstrip()
-                    if len(line) > _FF_INDICATOR
-                    else ""
-                )
-                location = SourceLocation(line_num + 1, 7, 1)
-                line_tokens.append(Token(TokenType.COMMENT, comment_text, location))
+        if self._open_string_quote is None:
+            if self._try_start_value_multiline_string(
+                program_text, line_num, line_tokens
+            ):
                 return line_tokens
-
-            # Not a comment - continue with multi-line string processing
-            closed, remainder_tokens = self._continue_multiline_string(
-                program_text, line_num
-            )
-            if remainder_tokens:
-                line_tokens.extend(remainder_tokens)
-            if not closed:
-                # Entire line consumed as part of string
+            if self._try_start_leading_quote_string(
+                program_text, line_num, line_tokens
+            ):
                 return line_tokens
-        else:
-            # Check if this is a line that starts a multi-line string that we missed
-            # This happens when a VALUE clause spans multiple lines
-            stripped_text = program_text.strip()
-            if stripped_text.startswith('"'):
-                # Check if this looks like a string continuation (either has '-' marker or follows VALUE)
-                is_continuation = indicator == "-"
-                if not is_continuation and line_num > 0:
-                    prev_line = self.lines[line_num - 1]
-                    if prev_line.strip().upper().endswith("VALUE"):
-                        is_continuation = True
-
-                if is_continuation:
-                    # This is a continuation line starting with a quote - handle as string continuation
-                    quote_char = stripped_text[0]
-                    # Find where the quote actually starts in the program text
-                    quote_pos = program_text.find(quote_char)
-                    if quote_pos >= 0:
-                        # Start multi-line string handling from this position
-                        self._open_string_quote = quote_char
-                        self._open_string_location = SourceLocation(
-                            line_num + 1, 8 + quote_pos, 1
-                        )
-                        self._open_string_value = []
-                        # Process this line as a continuation
-                        closed, remainder_tokens = self._continue_multiline_string(
-                            program_text, line_num
-                        )
-                        if remainder_tokens:
-                            line_tokens.extend(remainder_tokens)
-                        return line_tokens
-
+            if self._try_late_continuation_quote(
+                indicator, program_text, line_num, line_tokens
+            ):
+                return line_tokens
             # Normal tokenization when not inside a continued string
-            program_tokens = self.tokenize_program_text(program_text, line_num, 8)
-            line_tokens.extend(program_tokens)
+            line_tokens.extend(self.tokenize_program_text(program_text, line_num, 8))
+            return line_tokens
 
+        self._handle_open_multiline_string(
+            line, indicator, program_text, line_num, line_tokens
+        )
         return line_tokens
+
+    def _should_start_string_continuation(
+        self, text: str, pos: int, line_num: int
+    ) -> bool:
+        """Return True if an unterminated quote at *pos* begins a fixed-format continuation."""
+        if self.free_form:
+            return False
+        if self._next_line_is_continuation(line_num):
+            return True
+        # Check if this line starts with a quote - could be continuation from previous VALUE.
+        # Use a short-circuit scan rather than allocating ``text[:pos].strip()``.
+        is_line_start_quote = all(text[ws_i] in " \t" for ws_i in range(pos))
+        current_line = self.lines[line_num] if line_num < len(self.lines) else ""
+        return (
+            is_line_start_quote
+            and len(current_line) > 6
+            and current_line[_FF_INDICATOR] == "-"
+        )
+
+    def _handle_string_literal(
+        self,
+        text: str,
+        pos: int,
+        char: str,
+        line_num: int,
+        start_col: int,
+        tokens: list[Token],
+    ) -> int | None:
+        """Tokenize a string literal at *pos*; return new pos, or None if continued."""
+        token, new_pos, unterminated = self._try_single_line_string(
+            text, pos, line_num, start_col
+        )
+        if not unterminated:
+            if token is not None:
+                tokens.append(token)
+            return new_pos
+
+        if self._should_start_string_continuation(text, pos, line_num):
+            self._open_string_quote = char
+            self._open_string_location = SourceLocation(
+                line_num + 1, start_col + pos, 1
+            )
+            # Append partial value (excluding opening quote)
+            if new_pos > pos + 1:
+                self._open_string_value.append(text[pos + 1 : new_pos])
+            # Stop tokenizing remaining of this line (all considered part of literal)
+            return None
+
+        # This is clearly an unterminated string.
+        # However, for free-form COBOL, an isolated quote in a comment
+        # (e.g., COMPILER"S) should not cause the entire lexing to fail.
+        # We emit it as a loose string token but don't add a LexerError
+        # if free_form is true, to make the parser more robust.
+        partial_value = text[pos + 1 : new_pos] if new_pos > pos + 1 else ""
+        err_location = SourceLocation(line_num + 1, start_col + pos, 1)
+        if not self.free_form:
+            self.errors.append(
+                LexerError(
+                    "Unterminated string literal",
+                    err_location,
+                    char + partial_value,
+                )
+            )
+        else:
+            # Not promoted to a hard error (H7): a lone
+            # quote can legitimately appear in a free-form
+            # comment (e.g. COMPILER"S) and forcing that to
+            # fail would be worse than the silence being
+            # fixed here. Surface it as a warning instead so
+            # a caller checking ParseResult.warnings is no
+            # longer blind to the literal being silently
+            # closed at the line boundary.
+            self.warnings.append(
+                f"Unterminated string literal at line "
+                f"{line_num + 1}, column {start_col + pos}: "
+                "closed at end of line instead of a matching "
+                "quote"
+            )
+        tokens.append(Token(TokenType.STRING_LITERAL, partial_value, err_location))
+        return new_pos
+
+    def _handle_single_char_or_decimal(
+        self,
+        text: str,
+        pos: int,
+        length: int,
+        char: str,
+        line_num: int,
+        start_col: int,
+        location: SourceLocation,
+        tokens: list[Token],
+    ) -> int:
+        """Handle a single-character punctuation token or leading-decimal numeric literal."""
+        # Leading-decimal numeric literals: .7  .25  .003 — valid COBOL.
+        # A period followed immediately by a digit is a number, not a
+        # statement terminator (terminators are always trailed by whitespace
+        # or end-of-line in normalised free-form text).
+        # Under DECIMAL-POINT IS COMMA the leading decimal is ``,5``
+        # -- written after a space (``VALUE ,5``); a comma glued to
+        # the word before it (``A,5``) stays a separator.
+        if (
+            char == self._decimal_char
+            and pos + 1 < length
+            and text[pos + 1].isdigit()
+            and (char == "." or pos == 0 or text[pos - 1] in " \t+-(")
+        ):
+            token, new_pos = self.read_number_from_text(text, pos, line_num, start_col)
+            tokens.append(token)
+            return new_pos
+        tokens.append(Token(self.SINGLE_CHAR_TOKENS[char], char, location))
+        return pos + 1
+
+    def _handle_symbol_or_stray(
+        self,
+        text: str,
+        pos: int,
+        length: int,
+        char: str,
+        line_num: int,
+        start_col: int,
+        location: SourceLocation,
+        tokens: list[Token],
+    ) -> int:
+        """Handle ``*>`` comments, single-char tokens, ``&``, currency symbols, and stray chars."""
+        # Free-form inline comment: `*>` marks everything from here to
+        # end of line as a comment (COBOL free-form syntax, legal in
+        # both fixed- and free-form source). Checked before the
+        # single-character-token dispatch below so `*` isn't read as
+        # MULTIPLY_OP when followed by `>`. Emitted as a COMMENT token
+        # (rather than dropped outright) to match the whole-line
+        # comment handling elsewhere in the lexer — statement parsers
+        # already skip COMMENT tokens via skip_whitespace().
+        if char == "*" and pos + 1 < length and text[pos + 1] == ">":
+            tokens.append(Token(TokenType.COMMENT, text[pos:], location))
+            return length
+
+        # Single character tokens (class-level dict for performance)
+        if char in self.SINGLE_CHAR_TOKENS:
+            return self._handle_single_char_or_decimal(
+                text, pos, length, char, line_num, start_col, location, tokens
+            )
+
+        # Allow ampersand as a benign separator (appears in some validation suites)
+        if char == "&":
+            # COBOL does not normally use '&' outside of some compiler directives or text
+            # concatenations in vendor extensions. We treat it as an ignorable separator so
+            # it doesn't raise a hard lexer error. If future semantics are needed we can
+            # introduce a specific token type.
+            return pos + 1
+
+        # A PICTURE currency symbol declared by SPECIAL-NAMES
+        # (``CURRENCY SIGN IS '£'``) -- an editing symbol like ``$``.
+        if char in self._currency_symbols:
+            tokens.append(Token(TokenType.CURRENCY, char, location))
+            return pos + 1
+
+        # Unknown character: an opaque STRAY_CHAR token. Inside EXEC it is
+        # SQL/CICS text; elsewhere `_drop_stray_chars` drops it with a
+        # warning rather than failing the whole file.
+        tokens.append(Token(TokenType.STRAY_CHAR, char, location))
+        return pos + 1
 
     def tokenize_program_text(
         self, text: str, line_num: int, start_col: int
@@ -1380,133 +1565,24 @@ class CobolLexer:
 
             # String literals
             if char in "\"'":
-                # Check if this line starts with a quote - could be continuation from previous VALUE.
-                # Use a short-circuit scan rather than allocating ``text[:pos].strip()``.
-                if pos == 0:
-                    is_line_start_quote = True
-                else:
-                    is_line_start_quote = True
-                    for _ws_i in range(pos):
-                        if text[_ws_i] not in " \t":
-                            is_line_start_quote = False
-                            break
-
-                token, new_pos, unterminated = self._try_single_line_string(
-                    text, pos, line_num, start_col
+                next_pos = self._handle_string_literal(
+                    text, pos, char, line_num, start_col, tokens
                 )
-                if unterminated:
-                    # Check if next line has continuation marker OR if current line might be continuation of VALUE
-                    next_line_index = line_num + 1
-                    current_line = (
-                        self.lines[line_num] if line_num < len(self.lines) else ""
-                    )
-                    start_continuation = False
-
-                    if not self.free_form:
-                        # Check if next line has continuation marker
-                        if next_line_index < len(self.lines):
-                            next_line = self.lines[next_line_index]
-                            if (
-                                len(next_line) > _FF_INDICATOR
-                                and next_line[_FF_INDICATOR] == "-"
-                            ):
-                                start_continuation = True
-
-                        # Also check if current line is a continuation of a VALUE clause
-                        # (string starts at beginning of line after whitespace)
-                        if (
-                            is_line_start_quote
-                            and len(current_line) > 6
-                            and current_line[_FF_INDICATOR] == "-"
-                        ):
-                            start_continuation = True
-
-                        # Special case: VALUE clause spanning lines
-                        # Check if this line has VALUE followed by unterminated string
-                        current_line_upper = current_line.upper()
-                        if (
-                            "VALUE" in current_line_upper
-                            and next_line_index < len(self.lines)
-                            and len(self.lines[next_line_index]) > _FF_INDICATOR
-                            and self.lines[next_line_index][_FF_INDICATOR] == "-"
-                        ):
-                            start_continuation = True
-
-                    if start_continuation:
-                        self._open_string_quote = char
-                        self._open_string_location = SourceLocation(
-                            line_num + 1, start_col + pos, 1
-                        )
-                        # Append partial value (excluding opening quote)
-                        if new_pos > pos + 1:
-                            self._open_string_value.append(text[pos + 1 : new_pos])
-                        else:
-                            # No content on this line after the quote, just the opening quote
-                            pass
-                        # Stop tokenizing remaining of this line (all considered part of literal)
-                        return tokens
-                    else:
-                        # This is clearly an unterminated string.
-                        # However, for free-form COBOL, an isolated quote in a comment
-                        # (e.g., COMPILER"S) should not cause the entire lexing to fail.
-                        # We emit it as a loose string token but don't add a LexerError
-                        # if free_form is true, to make the parser more robust.
-                        partial_value = (
-                            text[pos + 1 : new_pos] if new_pos > pos + 1 else ""
-                        )
-                        err_location = SourceLocation(line_num + 1, start_col + pos, 1)
-                        if not self.free_form:
-                            self.errors.append(
-                                LexerError(
-                                    "Unterminated string literal",
-                                    err_location,
-                                    char + partial_value,
-                                )
-                            )
-                        else:
-                            # Not promoted to a hard error (H7): a lone
-                            # quote can legitimately appear in a free-form
-                            # comment (e.g. COMPILER"S) and forcing that to
-                            # fail would be worse than the silence being
-                            # fixed here. Surface it as a warning instead so
-                            # a caller checking ParseResult.warnings is no
-                            # longer blind to the literal being silently
-                            # closed at the line boundary.
-                            self.warnings.append(
-                                f"Unterminated string literal at line "
-                                f"{line_num + 1}, column {start_col + pos}: "
-                                "closed at end of line instead of a matching "
-                                "quote"
-                            )
-                        tokens.append(
-                            Token(TokenType.STRING_LITERAL, partial_value, err_location)
-                        )
-                        pos = new_pos
-                        continue
-                else:
-                    if token is not None:
-                        tokens.append(token)
-                    pos = new_pos
-                    continue
+                if next_pos is None:
+                    return tokens
+                pos = next_pos
+                continue
 
             # Check for identifiers that start with digits (e.g., 42-DATANAMES)
             if char.isdigit():
-                if _looks_like_digit_leading_identifier(text, pos, length):
-                    # This looks like an identifier starting with digits
-                    token, new_pos = self.read_word_from_text(
-                        text, pos, line_num, start_col
-                    )
-                    tokens.append(token)
-                    pos = new_pos
-                    continue
-                else:
-                    # Regular numeric literal
-                    token, new_pos = self.read_number_from_text(
-                        text, pos, line_num, start_col
-                    )
-                    tokens.append(token)
-                    pos = new_pos
-                    continue
+                reader = (
+                    self.read_word_from_text
+                    if _looks_like_digit_leading_identifier(text, pos, length)
+                    else self.read_number_from_text
+                )
+                token, pos = reader(text, pos, line_num, start_col)
+                tokens.append(token)
+                continue
 
             # Typed literals (X"..", N"..", G"..", Z"..", U"..", B"..", NX"..").
             # These must be checked before the identifier path, otherwise the
@@ -1516,79 +1592,19 @@ class CobolLexer:
                     text, pos, line_num, start_col
                 )
                 if prefixed is not None:
-                    token, new_pos = prefixed
+                    token, pos = prefixed
                     tokens.append(token)
-                    pos = new_pos
                     continue
 
             # Identifiers and keywords
             if char.isalpha() or char == "_":
-                token, new_pos = self.read_word_from_text(
-                    text, pos, line_num, start_col
-                )
+                token, pos = self.read_word_from_text(text, pos, line_num, start_col)
                 tokens.append(token)
-                pos = new_pos
                 continue
 
-            # Free-form inline comment: `*>` marks everything from here to
-            # end of line as a comment (COBOL free-form syntax, legal in
-            # both fixed- and free-form source). Checked before the
-            # single-character-token dispatch below so `*` isn't read as
-            # MULTIPLY_OP when followed by `>`. Emitted as a COMMENT token
-            # (rather than dropped outright) to match the whole-line
-            # comment handling elsewhere in the lexer — statement parsers
-            # already skip COMMENT tokens via skip_whitespace().
-            if char == "*" and pos + 1 < length and text[pos + 1] == ">":
-                tokens.append(Token(TokenType.COMMENT, text[pos:], location))
-                pos = length
-                continue
-
-            # Single character tokens (class-level dict for performance)
-            if char in self.SINGLE_CHAR_TOKENS:
-                # Leading-decimal numeric literals: .7  .25  .003 — valid COBOL.
-                # A period followed immediately by a digit is a number, not a
-                # statement terminator (terminators are always trailed by whitespace
-                # or end-of-line in normalised free-form text).
-                # Under DECIMAL-POINT IS COMMA the leading decimal is ``,5``
-                # -- written after a space (``VALUE ,5``); a comma glued to
-                # the word before it (``A,5``) stays a separator.
-                if (
-                    char == self._decimal_char
-                    and pos + 1 < length
-                    and text[pos + 1].isdigit()
-                    and (char == "." or pos == 0 or text[pos - 1] in " \t+-(")
-                ):
-                    token, new_pos = self.read_number_from_text(
-                        text, pos, line_num, start_col
-                    )
-                    tokens.append(token)
-                    pos = new_pos
-                else:
-                    tokens.append(Token(self.SINGLE_CHAR_TOKENS[char], char, location))
-                    pos += 1
-                continue
-
-            # Allow ampersand as a benign separator (appears in some validation suites)
-            if char == "&":
-                # COBOL does not normally use '&' outside of some compiler directives or text
-                # concatenations in vendor extensions. We treat it as an ignorable separator so
-                # it doesn't raise a hard lexer error. If future semantics are needed we can
-                # introduce a specific token type.
-                pos += 1
-                continue
-
-            # A PICTURE currency symbol declared by SPECIAL-NAMES
-            # (``CURRENCY SIGN IS '£'``) -- an editing symbol like ``$``.
-            if char in self._currency_symbols:
-                tokens.append(Token(TokenType.CURRENCY, char, location))
-                pos += 1
-                continue
-
-            # Unknown character: an opaque STRAY_CHAR token. Inside EXEC it is
-            # SQL/CICS text; elsewhere `_drop_stray_chars` drops it with a
-            # warning rather than failing the whole file.
-            tokens.append(Token(TokenType.STRAY_CHAR, char, location))
-            pos += 1
+            pos = self._handle_symbol_or_stray(
+                text, pos, length, char, line_num, start_col, location, tokens
+            )
 
         return tokens
 
@@ -1727,6 +1743,54 @@ class CobolLexer:
         # Not closed on this line - check if this could be a multi-line string
         return None, pos, True
 
+    @staticmethod
+    def _scan_multiline_string_line(
+        search_text: str, quote: str
+    ) -> tuple[list[str], int, bool]:
+        """Scan *search_text* for closing *quote*, returning ``(chars, pos, closed)``."""
+        pos = 0
+        content_chars: list[str] = []
+        while pos < len(search_text):
+            char = search_text[pos]
+            if char == quote:
+                # Check if this is a doubled quote (escape sequence)
+                if pos + 1 < len(search_text) and search_text[pos + 1] == quote:
+                    # Doubled quote - add single quote to content and skip both
+                    content_chars.append(quote)
+                    pos += 2
+                    continue
+                # Single quote - this is the closing quote
+                return content_chars, pos + 1, True
+            content_chars.append(char)
+            pos += 1
+        return content_chars, pos, False
+
+    def _close_missing_continuation_string(
+        self, program_text: str, line_num: int
+    ) -> list[Token]:
+        """Emit an unclosed multi-line literal when the next line lacks '-' in column 7."""
+        loc = self._open_string_location or SourceLocation(line_num + 1, 8, 1)
+        # For COBOL robustness, emit the string token even if continuation is imperfect
+        # Only emit error if the string content is very short (likely truly malformed)
+        string_content = "".join(self._open_string_value)
+        if len(string_content) <= 3:  # Very short strings are likely errors
+            self.errors.append(
+                LexerError(
+                    "Unterminated string literal (missing continuation line)",
+                    loc,
+                    string_content,
+                )
+            )
+        token = Token(TokenType.STRING_LITERAL, string_content, loc)
+        self._open_string_quote = None
+        self._open_string_value = []
+        self._open_string_location = None
+        tokens = [token]
+        # Now tokenize rest of line normally since it's not part of the string
+        if program_text:
+            tokens.extend(self.tokenize_program_text(program_text, line_num, 8))
+        return tokens
+
     def _continue_multiline_string(
         self, program_text: str, line_num: int
     ) -> tuple[bool, list[Token]]:
@@ -1740,36 +1804,13 @@ class CobolLexer:
 
         # For continuation lines starting with quotes, skip the opening quote first
         # before looking for the closing quote
-        search_text = stripped_text
-        if stripped_text.startswith(quote):
-            # This is a continuation line that starts with the same quote character
-            # Skip it and search for the closing quote in the rest of the line
-            search_text = stripped_text[1:]
+        search_text = (
+            stripped_text[1:] if stripped_text.startswith(quote) else stripped_text
+        )
 
-        # Scan character by character to find the closing quote, handling doubled quotes
-        pos = 0
-        content_chars = []
-        found_closing_quote = False
-
-        while pos < len(search_text):
-            char = search_text[pos]
-
-            if char == quote:
-                # Check if this is a doubled quote (escape sequence)
-                if pos + 1 < len(search_text) and search_text[pos + 1] == quote:
-                    # Doubled quote - add single quote to content and skip both
-                    content_chars.append(quote)
-                    pos += 2
-                    continue
-                else:
-                    # Single quote - this is the closing quote
-                    found_closing_quote = True
-                    pos += 1  # Move past the closing quote
-                    break
-            else:
-                # Regular character
-                content_chars.append(char)
-                pos += 1
+        content_chars, pos, found_closing_quote = self._scan_multiline_string_line(
+            search_text, quote
+        )
 
         if found_closing_quote:
             # Found closing quote - add accumulated content
@@ -1809,31 +1850,9 @@ class CobolLexer:
         if not self.free_form:
             src_line = self.lines[line_num] if line_num < len(self.lines) else ""
             if not (len(src_line) > _FF_INDICATOR and src_line[_FF_INDICATOR] == "-"):
-                # Not a valid continuation line -> emit token without error for robust parsing
-                loc = self._open_string_location or SourceLocation(line_num + 1, 8, 1)
-                # For COBOL robustness, emit the string token even if continuation is imperfect
-                # Only emit error if the string content is very short (likely truly malformed)
-                string_content = "".join(self._open_string_value)
-                if len(string_content) <= 3:  # Very short strings are likely errors
-                    self.errors.append(
-                        LexerError(
-                            "Unterminated string literal (missing continuation line)",
-                            loc,
-                            string_content,
-                        )
-                    )
-                # Emit partial token so far
-                token = Token(TokenType.STRING_LITERAL, string_content, loc)
-                self._open_string_quote = None
-                self._open_string_value = []
-                self._open_string_location = None
-                remainder_tokens.append(token)
-                # Now tokenize rest of line normally since it's not part of the string
-                if program_text:
-                    remainder_tokens.extend(
-                        self.tokenize_program_text(program_text, line_num, 8)
-                    )
-                return True, remainder_tokens
+                return True, self._close_missing_continuation_string(
+                    program_text, line_num
+                )
         # Not closed yet; whole line consumed
         return False, remainder_tokens
 
@@ -3096,6 +3115,67 @@ class CobolLexer:
     #: How many line numbers one stray-character warning lists.
     _STRAY_LINES_SHOWN = 10
 
+    def _handle_sql_name_char(
+        self,
+        token: Token,
+        index: int,
+        kept: list[Token],
+        glued: bool,
+        in_picture: bool,
+        glued_names: dict[str, list[int]],
+        line: int,
+    ) -> tuple[bool, bool]:
+        """Handle a ``#`` or ``@`` token outside EXEC; return ``(handled, glued)``."""
+        if in_picture and token.value in self._currency_symbols:
+            token.type = TokenType.CURRENCY
+            kept.append(token)
+            return True, False
+        # Outside a PICTURE string a currency symbol means nothing,
+        # so ``WS-#N`` stays one name even when '#' is the PICTURE
+        # currency symbol (#809).
+        prev = kept[-1] if kept else None
+        nxt = self.tokens[index + 1] if index + 1 < len(self.tokens) else None
+        if (
+            prev is not None
+            and self._abuts(prev, token)
+            and (glued or self._name_part(prev))
+        ):
+            kept[-1] = Token(
+                TokenType.IDENTIFIER, prev.value + token.value, prev.location
+            )
+            glued_names.setdefault(token.value, []).append(line)
+            return True, True
+        if (
+            nxt is not None
+            and self._abuts(token, nxt)
+            and self._name_part(nxt)
+            and nxt.type not in self._STRAY_TYPES
+        ):
+            kept.append(Token(TokenType.IDENTIFIER, token.value, token.location))
+            glued_names.setdefault(token.value, []).append(line)
+            return True, True
+        if token.value in self._currency_symbols:
+            token.type = TokenType.CURRENCY
+            kept.append(token)
+            return True, False
+        return False, glued
+
+    def _emit_stray_char_warnings(
+        self, dropped: dict[str, list[int]], glued_names: dict[str, list[int]]
+    ) -> None:
+        """Append summary warnings for dropped stray chars and glued name chars."""
+        for char, lines in dropped.items():
+            self.warnings.append(
+                f"Ignored invalid character {char!r} ({len(lines)} occurrence"
+                f"{'s' if len(lines) != 1 else ''}, {self._line_list(lines)})"
+            )
+        for char, lines in glued_names.items():
+            self.warnings.append(
+                f"Non-standard character {char!r} read as part of a data name "
+                f"({len(lines)} occurrence{'s' if len(lines) != 1 else ''}, "
+                f"{self._line_list(lines)})"
+            )
+
     def _drop_stray_chars(self) -> None:
         """Drop the characters COBOL has no use for outside ``EXEC ...
         END-EXEC`` ('!', '|', '¬', '#', '@', and anything else the lexer
@@ -3132,7 +3212,6 @@ class CobolLexer:
         # tokens right after PIC / PICTURE [IS]. Only there is a declared
         # currency symbol one (#809).
         in_picture = False
-        count = len(tokens)
         for index, token in enumerate(tokens):
             ttype = token.type
             if in_picture and not self._abuts(tokens[index - 1], token):
@@ -3161,58 +3240,15 @@ class CobolLexer:
                 continue
             line = token.location.line if token.location else 0
             if ttype == TokenType.SQL_NAME_CHAR:
-                if in_picture and token.value in self._currency_symbols:
-                    token.type = TokenType.CURRENCY
-                    kept.append(token)
-                    glued = False
-                    continue
-                # Outside a PICTURE string a currency symbol means nothing,
-                # so ``WS-#N`` stays one name even when '#' is the PICTURE
-                # currency symbol (#809).
-                prev = kept[-1] if kept else None
-                nxt = tokens[index + 1] if index + 1 < count else None
-                if (
-                    prev is not None
-                    and self._abuts(prev, token)
-                    and (glued or self._name_part(prev))
-                ):
-                    kept[-1] = Token(
-                        TokenType.IDENTIFIER, prev.value + token.value, prev.location
-                    )
-                    glued = True
-                    glued_names.setdefault(token.value, []).append(line)
-                    continue
-                if (
-                    nxt is not None
-                    and self._abuts(token, nxt)
-                    and self._name_part(nxt)
-                    and nxt.type not in self._STRAY_TYPES
-                ):
-                    kept.append(
-                        Token(TokenType.IDENTIFIER, token.value, token.location)
-                    )
-                    glued = True
-                    glued_names.setdefault(token.value, []).append(line)
-                    continue
-                if token.value in self._currency_symbols:
-                    token.type = TokenType.CURRENCY
-                    kept.append(token)
-                    glued = False
+                handled, glued = self._handle_sql_name_char(
+                    token, index, kept, glued, in_picture, glued_names, line
+                )
+                if handled:
                     continue
             dropped.setdefault(token.value, []).append(line)
             glued = False
         tokens[:] = kept
-        for char, lines in dropped.items():
-            self.warnings.append(
-                f"Ignored invalid character {char!r} ({len(lines)} occurrence"
-                f"{'s' if len(lines) != 1 else ''}, {self._line_list(lines)})"
-            )
-        for char, lines in glued_names.items():
-            self.warnings.append(
-                f"Non-standard character {char!r} read as part of a data name "
-                f"({len(lines)} occurrence{'s' if len(lines) != 1 else ''}, "
-                f"{self._line_list(lines)})"
-            )
+        self._emit_stray_char_warnings(dropped, glued_names)
 
     def _line_list(self, lines: list[int]) -> str:
         """``line 68`` / ``lines 68, 70, 71 and 3 more``, de-duplicated."""
@@ -3237,6 +3273,63 @@ class CobolLexer:
     def has_warnings(self) -> bool:
         """Check if there were any lexer warnings."""
         return bool(self.warnings)
+
+
+def _fixed_format_comment_text(
+    line: str, comment_indicators: frozenset[str]
+) -> str | None:
+    """Return the COMMENT token text for a fixed-format *line*, or None."""
+    if len(line) < _FF_AREA_A:
+        return None
+    indicator = line[_FF_INDICATOR]
+    if indicator == "/":
+        # Page eject — same token value the legacy fixed-format
+        # lexer path emitted.
+        return "/ PAGE BREAK"
+    if indicator in comment_indicators:
+        return line[_FF_INDICATOR:_FF_LINE_END].rstrip()
+    return None
+
+
+def _fallback_fixed_format_comments(
+    physical: list[str],
+    normalized: str,
+    free: list[bool] | None,
+    comment_indicators: frozenset[str],
+) -> list[Token]:
+    """Pair empty normalized lines with placeholder-producing physical lines."""
+    placeholders: list[str | None] = []
+    for idx, line in enumerate(physical):
+        if free is not None and free[idx]:
+            # The normalizer passes a free line through whole: only a blank
+            # one comes out as an empty line.
+            if not line.strip():
+                placeholders.append(None)
+            continue
+        text = _fixed_format_comment_text(line, comment_indicators)
+        if text is not None:
+            placeholders.append(text)
+        elif (
+            len(line) < _FF_AREA_A
+            or line[_FF_INDICATOR] == "-"
+            or not line[_FF_AREA_A:_FF_LINE_END].strip()
+        ):
+            placeholders.append(None)
+        # Code lines with program text produce no placeholder.
+
+    comments: list[Token] = []
+    next_placeholder = 0
+    for norm_idx, norm_line in enumerate(split_source_lines(normalized)):
+        if norm_line:
+            continue
+        if next_placeholder >= len(placeholders):
+            break
+        text = placeholders[next_placeholder]
+        next_placeholder += 1
+        if text is not None:
+            location = SourceLocation(norm_idx + 1, _FF_INDICATOR + 1, 1)
+            comments.append(Token(TokenType.COMMENT, text, location))
+    return comments
 
 
 def _fixed_format_comment_tokens(
@@ -3272,29 +3365,17 @@ def _fixed_format_comment_tokens(
     # line's real tokens.
     free = free_format_flags(physical) if any(">>" in ln for ln in physical) else None
 
-    def _comment_text(line: str) -> str | None:
-        if len(line) < _FF_AREA_A:
-            return None
-        indicator = line[_FF_INDICATOR]
-        if indicator == "/":
-            # Page eject — same token value the legacy fixed-format
-            # lexer path emitted.
-            return "/ PAGE BREAK"
-        if indicator in comment_indicators:
-            return line[_FF_INDICATOR:_FF_LINE_END].rstrip()
-        return None
-
-    comments: list[Token] = []
     if normalized.count("\n") == len(physical):
         # normalize_fixed_format emits exactly one output line per physical
         # line, in physical order: a logical line at its first record's
         # index, then one empty placeholder for every continuation, comment
         # or blank record merged into or deferred behind it. A comment
         # line's normalized number is therefore its own physical number.
+        comments: list[Token] = []
         for idx, line in enumerate(physical):
             if free is not None and free[idx]:
                 continue
-            text = _comment_text(line)
+            text = _fixed_format_comment_text(line, comment_indicators)
             if text is not None:
                 location = SourceLocation(idx + 1, _FF_INDICATOR + 1, 1)
                 comments.append(Token(TokenType.COMMENT, text, location))
@@ -3307,37 +3388,9 @@ def _fixed_format_comment_tokens(
     # normalizes to an empty line without a token -- a blank/short line, a
     # continuation record (merged into its logical line, its placeholder
     # deferred behind it), or a full-width blank code line.
-    placeholders: list[str | None] = []
-    for idx, line in enumerate(physical):
-        if free is not None and free[idx]:
-            # The normalizer passes a free line through whole: only a blank
-            # one comes out as an empty line.
-            if not line.strip():
-                placeholders.append(None)
-            continue
-        text = _comment_text(line)
-        if text is not None:
-            placeholders.append(text)
-        elif (
-            len(line) < _FF_AREA_A
-            or line[_FF_INDICATOR] == "-"
-            or not line[_FF_AREA_A:_FF_LINE_END].strip()
-        ):
-            placeholders.append(None)
-        # Code lines with program text produce no placeholder.
-
-    next_placeholder = 0
-    for norm_idx, norm_line in enumerate(split_source_lines(normalized)):
-        if norm_line:
-            continue
-        if next_placeholder >= len(placeholders):
-            break
-        text = placeholders[next_placeholder]
-        next_placeholder += 1
-        if text is not None:
-            location = SourceLocation(norm_idx + 1, _FF_INDICATOR + 1, 1)
-            comments.append(Token(TokenType.COMMENT, text, location))
-    return comments
+    return _fallback_fixed_format_comments(
+        physical, normalized, free, comment_indicators
+    )
 
 
 def _merge_comment_tokens(tokens: list[Token], comments: list[Token]) -> list[Token]:

@@ -705,6 +705,113 @@ _PHANTOM_TERMINATOR_PARAGRAPH_NAMES = frozenset(
 )
 
 
+def _check_declaratives(program: Any, procedure: Any) -> RefusalReason | None:
+    # lu cobol (2026-09-15 and later) models DECLARATIVES: every section
+    # between ``DECLARATIVES.`` and ``END DECLARATIVES.`` carries
+    # ``is_declarative`` (metadata ``declarative``), and the two marker
+    # lines no longer leave a paragraph behind. That flag is the primary
+    # signal; the stray-paragraph artifact of older parsers and the USE
+    # statement fallback below stay, so the refusal holds on every pin.
+    declarative_section = next(
+        (
+            section
+            for section in getattr(procedure, "_sections", {}).values()
+            if getattr(section, "is_declarative", False)
+            or bool(section.get_metadata("declarative"))
+        ),
+        None,
+    )
+    if declarative_section is not None:
+        # Modelled (2026-11-03): a mocked file statement whose outcome is an
+        # exception PERFORMs the USE AFTER procedure that applies, and the
+        # reachability walk follows that edge (`analysis.declaratives`).
+        # Only the USE forms that cannot run under mocks still refuse.
+        from lucille.mock.analysis.declaratives import unsupported_use
+
+        problem = unsupported_use(program)
+        if problem is not None:
+            return RefusalReason(
+                code="UNSUPPORTED_DECLARATIVES",
+                message=f"program contains a DECLARATIVES block: {problem}",
+            )
+        return None
+    for paragraph in _all_paragraphs(procedure):
+        if paragraph.paragraph_name.upper() == "DECLARATIVES":
+            return RefusalReason(
+                code="UNSUPPORTED_DECLARATIVES",
+                message=(
+                    f"program contains a DECLARATIVES block (line "
+                    f"{paragraph.location.line}) -- USE "
+                    f"procedures run on I/O conditions outside any "
+                    f"PERFORM/GO TO edge, so the reachability gate cannot "
+                    f"check the boundary statements inside them"
+                ),
+            )
+    for paragraph in _all_paragraphs(procedure):
+        use_statements = _find_statements_of_type(paragraph.statements, UseStatement)
+        if use_statements:
+            return RefusalReason(
+                code="UNSUPPORTED_DECLARATIVES",
+                message=(
+                    f"paragraph '{paragraph.paragraph_name}' (line "
+                    f"{use_statements[0].location.line}) contains a "
+                    f"USE statement -- legal only inside a "
+                    f"DECLARATIVES section, so the program has one "
+                    f"even though no paragraph literally named "
+                    f"DECLARATIVES survived parsing; USE procedures "
+                    f"run on I/O conditions outside any PERFORM/GO "
+                    f"TO edge, so the reachability gate cannot check "
+                    f"the boundary statements inside them"
+                ),
+            )
+    return None
+
+
+def _check_alter(program: Any, procedure: Any) -> RefusalReason | None:
+    # ALTER runs real (2026-11-03): the analyses see an altered GO TO as
+    # naming every ALTER target (`analysis.alter`), and each case starts
+    # with the GO TOs as written. Refused only when that cannot be done.
+    alter_problem = _alter_problem(program)
+    if alter_problem is None:
+        return None
+    for paragraph in _all_paragraphs(procedure):
+        statements = _find_statements_of_type(paragraph.statements, AlterStatement)
+        if statements:
+            return RefusalReason(
+                code="UNSUPPORTED_ALTER",
+                message=(
+                    f"paragraph '{paragraph.paragraph_name}' (line "
+                    f"{statements[0].location.line}) contains an "
+                    f"ALTER statement, and {alter_problem}"
+                ),
+            )
+    return None
+
+
+def _check_phantom_paragraphs(procedure: Any) -> list[RefusalReason]:
+    reasons: list[RefusalReason] = []
+    for paragraph in _all_paragraphs(procedure):
+        if paragraph.paragraph_name.upper() in _PHANTOM_TERMINATOR_PARAGRAPH_NAMES:
+            reasons.append(
+                RefusalReason(
+                    code="UNSUPPORTED_PHANTOM_PARAGRAPH",
+                    message=(
+                        f"paragraph '{paragraph.paragraph_name}' (line "
+                        f"{paragraph.location.line}) is named after a "
+                        f"reserved arithmetic scope terminator -- lucille.cobol "
+                        f"failed to consume it as the preceding "
+                        f"ADD/SUBTRACT/MULTIPLY/DIVIDE/COMPUTE's own "
+                        f"terminator and parsed it as a paragraph instead, "
+                        f"silently reparenting every statement after it; "
+                        f"drop the explicit terminator and end the "
+                        f"statement with a period instead (moving it to "
+                        f"the same line does not avoid this)"
+                    ),
+                )
+            )
+    return reasons
+
+
 def _check_unsupported_control_flow(program: Any) -> list[RefusalReason]:
     """UNSUPPORTED_DECLARATIVES / UNSUPPORTED_ALTER, unconditional
     whole-program refusals (like SORT/MERGE, but independent of
@@ -737,118 +844,13 @@ def _check_unsupported_control_flow(program: Any) -> list[RefusalReason]:
     if procedure is None:
         return []
     reasons: list[RefusalReason] = []
-    # lu cobol (2026-09-15 and later) models DECLARATIVES: every section
-    # between ``DECLARATIVES.`` and ``END DECLARATIVES.`` carries
-    # ``is_declarative`` (metadata ``declarative``), and the two marker
-    # lines no longer leave a paragraph behind. That flag is the primary
-    # signal; the stray-paragraph artifact of older parsers and the USE
-    # statement fallback below stay, so the refusal holds on every pin.
-    declarative_section = next(
-        (
-            section
-            for section in getattr(procedure, "_sections", {}).values()
-            if getattr(section, "is_declarative", False)
-            or bool(section.get_metadata("declarative"))
-        ),
-        None,
-    )
-    if declarative_section is not None:
-        # Modelled (2026-11-03): a mocked file statement whose outcome is an
-        # exception PERFORMs the USE AFTER procedure that applies, and the
-        # reachability walk follows that edge (`analysis.declaratives`).
-        # Only the USE forms that cannot run under mocks still refuse.
-        from lucille.mock.analysis.declaratives import unsupported_use
-
-        problem = unsupported_use(program)
-        if problem is not None:
-            reasons.append(
-                RefusalReason(
-                    code="UNSUPPORTED_DECLARATIVES",
-                    message=f"program contains a DECLARATIVES block: {problem}",
-                )
-            )
-    declaratives_paragraph = None
-    if declarative_section is None:
-        for paragraph in _all_paragraphs(procedure):
-            if paragraph.paragraph_name.upper() == "DECLARATIVES":
-                declaratives_paragraph = paragraph
-                break
-    if declarative_section is not None:
-        pass
-    elif declaratives_paragraph is not None:
-        reasons.append(
-            RefusalReason(
-                code="UNSUPPORTED_DECLARATIVES",
-                message=(
-                    f"program contains a DECLARATIVES block (line "
-                    f"{declaratives_paragraph.location.line}) -- USE "
-                    f"procedures run on I/O conditions outside any "
-                    f"PERFORM/GO TO edge, so the reachability gate cannot "
-                    f"check the boundary statements inside them"
-                ),
-            )
-        )
-    else:
-        for paragraph in _all_paragraphs(procedure):
-            use_statements = _find_statements_of_type(
-                paragraph.statements, UseStatement
-            )
-            if use_statements:
-                reasons.append(
-                    RefusalReason(
-                        code="UNSUPPORTED_DECLARATIVES",
-                        message=(
-                            f"paragraph '{paragraph.paragraph_name}' (line "
-                            f"{use_statements[0].location.line}) contains a "
-                            f"USE statement -- legal only inside a "
-                            f"DECLARATIVES section, so the program has one "
-                            f"even though no paragraph literally named "
-                            f"DECLARATIVES survived parsing; USE procedures "
-                            f"run on I/O conditions outside any PERFORM/GO "
-                            f"TO edge, so the reachability gate cannot check "
-                            f"the boundary statements inside them"
-                        ),
-                    )
-                )
-                break
-    # ALTER runs real (2026-11-03): the analyses see an altered GO TO as
-    # naming every ALTER target (`analysis.alter`), and each case starts
-    # with the GO TOs as written. Refused only when that cannot be done.
-    alter_problem = _alter_problem(program)
-    if alter_problem is not None:
-        for paragraph in _all_paragraphs(procedure):
-            statements = _find_statements_of_type(paragraph.statements, AlterStatement)
-            if statements:
-                reasons.append(
-                    RefusalReason(
-                        code="UNSUPPORTED_ALTER",
-                        message=(
-                            f"paragraph '{paragraph.paragraph_name}' (line "
-                            f"{statements[0].location.line}) contains an "
-                            f"ALTER statement, and {alter_problem}"
-                        ),
-                    )
-                )
-                break
-    for paragraph in _all_paragraphs(procedure):
-        if paragraph.paragraph_name.upper() in _PHANTOM_TERMINATOR_PARAGRAPH_NAMES:
-            reasons.append(
-                RefusalReason(
-                    code="UNSUPPORTED_PHANTOM_PARAGRAPH",
-                    message=(
-                        f"paragraph '{paragraph.paragraph_name}' (line "
-                        f"{paragraph.location.line}) is named after a "
-                        f"reserved arithmetic scope terminator -- lucille.cobol "
-                        f"failed to consume it as the preceding "
-                        f"ADD/SUBTRACT/MULTIPLY/DIVIDE/COMPUTE's own "
-                        f"terminator and parsed it as a paragraph instead, "
-                        f"silently reparenting every statement after it; "
-                        f"drop the explicit terminator and end the "
-                        f"statement with a period instead (moving it to "
-                        f"the same line does not avoid this)"
-                    ),
-                )
-            )
+    decl_reason = _check_declaratives(program, procedure)
+    if decl_reason is not None:
+        reasons.append(decl_reason)
+    alter_reason = _check_alter(program, procedure)
+    if alter_reason is not None:
+        reasons.append(alter_reason)
+    reasons.extend(_check_phantom_paragraphs(procedure))
     return reasons
 
 
@@ -1133,6 +1135,63 @@ def _copy_own_line_span(
     return line, line
 
 
+def _section_members_map(procedure: Any) -> dict[str, list[str]]:
+    section_members: dict[str, list[str]] = {}
+    for section_name, section in getattr(procedure, "_sections", {}).items():
+        if section_name:
+            section_members.setdefault(
+                section_name, [p.paragraph_name for p in section.paragraphs]
+            )
+    return section_members
+
+
+def _entry_case_seeds(entry_cases: Sequence[Any]) -> set[str]:
+    case_seeds: set[str] = set()
+    for case in entry_cases:
+        case_seeds.add(case.perform_target)
+        if case.perform_thru:
+            case_seeds.add(case.perform_thru)
+    return case_seeds
+
+
+def _expand_union_fallthrough_step(
+    program: Any,
+    union: set[str],
+    go_to_targets: set[str],
+    ordered: list[Any],
+    index_by_name: dict[str, int],
+    section_members: dict[str, list[str]],
+    paragraph_safe_section: dict[str, str],
+    falls: list[bool],
+) -> tuple[bool, set[str]] | None:
+    changed = False
+    walked: set[str] = set()
+    for name in sorted(union & go_to_targets):
+        reached = _walk_fallthrough_from(
+            name,
+            ordered,
+            index_by_name,
+            section_members,
+            paragraph_safe_section,
+            falls=falls,
+        )
+        if reached is None:
+            # A reached GO TO target the fall-through walk can't anchor
+            # (e.g. an empty section): the closure is incomplete, so the
+            # union cannot be trusted to waive anything.
+            return None
+        walked.update(reached)
+        for fallen in reached:
+            if fallen in union:
+                continue
+            fallen_seen, fallen_reasons = _reachable_paragraphs(program, fallen)
+            if fallen_reasons:
+                return None
+            union |= fallen_seen
+            changed = True
+    return changed, walked
+
+
 def union_executed_paragraphs(program: Any, suite: MockTestSuite) -> set[str] | None:
     """Union over every selected test case of the paragraph/section names
     the reachability model says that case could execute, or None when the
@@ -1193,54 +1252,34 @@ def union_executed_paragraphs(program: Any, suite: MockTestSuite) -> set[str] | 
     # Computed once here, not per walk: the closure below is a fixpoint
     # loop over every reached GO TO target. See `_fallthrough_flags`.
     falls = _fallthrough_flags(ordered)
-    section_members: dict[str, list[str]] = {}
-    for section_name, section in getattr(procedure, "_sections", {}).items():
-        if section_name:
-            section_members.setdefault(
-                section_name, [p.paragraph_name for p in section.paragraphs]
-            )
+    section_members = _section_members_map(procedure)
 
     # Every selected case's own entry point(s): unlike _reachable_paragraphs
     # (one start/thru per call), this closure walk operates on the union
     # across the whole suite, so a section is excluded here whenever ANY
     # selected case's PERFORM target/thru names one of its member
     # paragraphs directly -- see _paragraph_safe_section_map's docstring.
-    case_seeds: set[str] = set()
-    for case in entry_cases:
-        case_seeds.add(case.perform_target)
-        if case.perform_thru:
-            case_seeds.add(case.perform_thru)
     paragraph_safe_section = _paragraph_safe_section_map(
-        section_members, _fallthrough_safe_sections(program), case_seeds
+        section_members,
+        _fallthrough_safe_sections(program),
+        _entry_case_seeds(entry_cases),
     )
 
     changed = True
     while changed:
-        changed = False
-        walked: set[str] = set()
-        for name in sorted(union & go_to_targets):
-            reached = _walk_fallthrough_from(
-                name,
-                ordered,
-                index_by_name,
-                section_members,
-                paragraph_safe_section,
-                falls=falls,
-            )
-            if reached is None:
-                # A reached GO TO target the fall-through walk can't anchor
-                # (e.g. an empty section): the closure is incomplete, so the
-                # union cannot be trusted to waive anything.
-                return None
-            walked.update(reached)
-            for fallen in reached:
-                if fallen in union:
-                    continue
-                fallen_seen, fallen_reasons = _reachable_paragraphs(program, fallen)
-                if fallen_reasons:
-                    return None
-                union |= fallen_seen
-                changed = True
+        step = _expand_union_fallthrough_step(
+            program,
+            union,
+            go_to_targets,
+            ordered,
+            index_by_name,
+            section_members,
+            paragraph_safe_section,
+            falls,
+        )
+        if step is None:
+            return None
+        changed, walked = step
         # A section fallen into from outside has no return marker at its
         # end: walk again without stopping there.
         exposed = _exposed_sections(paragraph_safe_section, section_members, walked)

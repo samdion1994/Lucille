@@ -717,6 +717,63 @@ def _split_common_table_expressions(
     return names, i
 
 
+def _add_sql_table(name: str, tables: list[str]) -> None:
+    """Append *name* to *tables* if it is a non-keyword table not yet recorded."""
+    if name and name.upper() not in _SQL_TABLE_STOP_KEYWORDS and name not in tables:
+        tables.append(name)
+
+
+def _read_sql_table_list(
+    tokens: list[tuple[str, int]], index: int, tables: list[str]
+) -> int:
+    """Read ``table [AS alias][, table [AS alias]]...`` from *index*."""
+    n = len(tokens)
+    while True:
+        name, index = _read_qualified_name(tokens, index)
+        if not name or name.upper() in _SQL_TABLE_STOP_KEYWORDS:
+            return index
+        _add_sql_table(name, tables)
+        # Optional alias: AS alias | bare alias word.
+        if index < n and tokens[index][1] == 0:
+            token = tokens[index][0]
+            upper = token.upper()
+            if upper == "AS":
+                index += 1
+                if index < n and _is_sql_word(tokens[index][0]):
+                    index += 1
+            elif _is_sql_word(token) and upper not in _SQL_TABLE_STOP_KEYWORDS:
+                index += 1
+        if index < n and tokens[index] == (",", 0):
+            index += 1
+            continue
+        return index
+
+
+def _matches_single_table_clause(
+    upper: str,
+    sql_type: str,
+    index: int,
+    tokens: list[tuple[str, int]],
+) -> bool:
+    """Return True if *upper* at *index* introduces a single qualified table name."""
+    if upper == "JOIN":
+        return True
+    if upper == "USING" and sql_type == SQLStatementType.MERGE:
+        # MERGE ... USING table: the source (a parenthesised
+        # subquery or VALUES list has no name here).
+        return True
+    if upper == "UPDATE" and sql_type == SQLStatementType.UPDATE and index == 0:
+        return True
+    # ``DELETE T WHERE ...``: DB2 makes FROM optional.
+    return (
+        upper == "DELETE"
+        and sql_type == SQLStatementType.DELETE
+        and index == 0
+        and index + 1 < len(tokens)
+        and tokens[index + 1][0].upper() != "FROM"
+    )
+
+
 def _extract_tables_tokenized(
     tokens: list[tuple[str, int]], sql_type: str
 ) -> list[str]:
@@ -727,34 +784,6 @@ def _extract_tables_tokenized(
     regex behaviour is preserved.
     """
     tables: list[str] = []
-
-    def add(name: str) -> None:
-        if name and name.upper() not in _SQL_TABLE_STOP_KEYWORDS and name not in tables:
-            tables.append(name)
-
-    def read_table_list(index: int) -> int:
-        """Read ``table [AS alias][, table [AS alias]]...`` from *index*."""
-        n = len(tokens)
-        while True:
-            name, index = _read_qualified_name(tokens, index)
-            if not name or name.upper() in _SQL_TABLE_STOP_KEYWORDS:
-                return index
-            add(name)
-            # Optional alias: AS alias | bare alias word.
-            if index < n and tokens[index][1] == 0:
-                token = tokens[index][0]
-                upper = token.upper()
-                if upper == "AS":
-                    index += 1
-                    if index < n and _is_sql_word(tokens[index][0]):
-                        index += 1
-                elif _is_sql_word(token) and upper not in _SQL_TABLE_STOP_KEYWORDS:
-                    index += 1
-            if index < n and tokens[index] == (",", 0):
-                index += 1
-                continue
-            return index
-
     from_types = (
         SQLStatementType.SELECT,
         SQLStatementType.DELETE,
@@ -768,41 +797,17 @@ def _extract_tables_tokenized(
         if depth == 0:
             upper = token.upper()
             if upper == "FROM" and sql_type in from_types:
-                i = read_table_list(i + 1)
-                continue
-            if upper == "JOIN":
-                name, j = _read_qualified_name(tokens, i + 1)
-                add(name)
-                i = max(j, i + 1)
+                i = _read_sql_table_list(tokens, i + 1, tables)
                 continue
             if upper == "INTO" and insert_into_pending:
                 name, j = _read_qualified_name(tokens, i + 1)
-                add(name)
+                _add_sql_table(name, tables)
                 insert_into_pending = False
                 i = max(j, i + 1)
                 continue
-            if upper == "USING" and sql_type == SQLStatementType.MERGE:
-                # MERGE ... USING table: the source (a parenthesised
-                # subquery or VALUES list has no name here).
+            if _matches_single_table_clause(upper, sql_type, i, tokens):
                 name, j = _read_qualified_name(tokens, i + 1)
-                add(name)
-                i = max(j, i + 1)
-                continue
-            if upper == "UPDATE" and sql_type == SQLStatementType.UPDATE and i == 0:
-                name, j = _read_qualified_name(tokens, i + 1)
-                add(name)
-                i = max(j, i + 1)
-                continue
-            if (
-                upper == "DELETE"
-                and sql_type == SQLStatementType.DELETE
-                and i == 0
-                and i + 1 < n
-                and tokens[i + 1][0].upper() != "FROM"
-            ):
-                # ``DELETE T WHERE ...``: DB2 makes FROM optional.
-                name, j = _read_qualified_name(tokens, i + 1)
-                add(name)
+                _add_sql_table(name, tables)
                 i = max(j, i + 1)
                 continue
         i += 1
@@ -1161,6 +1166,62 @@ class ExecSQLStatement(CobolStatement):
         self.sql_text = sql_text.strip()
         self._parse_sql_statement()
 
+    def _extract_cte_names(
+        self, tokens: list[tuple[str, int]]
+    ) -> tuple[list[str], int]:
+        """Extract CTE names and main-statement start offset from *tokens*."""
+        # ``WITH cte AS (...) SELECT ...``: the statement is its main verb,
+        # and the CTE names are not tables.
+        cte_names, main_start = _split_common_table_expressions(tokens)
+        if cte_names and self._sql_type == SQLStatementType.UNKNOWN:
+            main = tokens[main_start][0].upper() if main_start < len(tokens) else ""
+            self._sql_type = self._determine_sql_type(main)
+        if self._sql_type == SQLStatementType.DECLARE_CURSOR:
+            # ``DECLARE C1 CURSOR FOR WITH cte AS (...) SELECT ...``: the
+            # cursor's CTE names are not tables either.
+            for k in range(len(tokens) - 1):
+                if tokens[k][1] == 0 and tokens[k][0].upper() == "FOR":
+                    cte_names = _split_common_table_expressions(tokens[k + 1 :])[0]
+                    break
+        elif self._sql_type == SQLStatementType.INSERT and not cte_names:
+            # ``INSERT INTO T [(cols)] WITH cte AS (...) SELECT ...``: the
+            # fullselect's CTE names are not tables either (#88). Only a
+            # WITH followed by a SELECT counts (not ``WITH UR``).
+            for k in range(1, len(tokens)):
+                if tokens[k][1] == 0 and tokens[k][0].upper() == "WITH":
+                    rest = tokens[k:]
+                    names, start = _split_common_table_expressions(rest)
+                    if start < len(rest) and rest[start][0].upper() == "SELECT":
+                        cte_names = names
+                    break
+        return cte_names, main_start
+
+    def _merge_extracted_tables(
+        self, main_tokens: list[tuple[str, int]], cte_names: list[str]
+    ) -> None:
+        """Merge tokenizer-extracted tables, filter CTEs, and order targets first."""
+        # Tokenizer pass: adds structure the regexes miss (multi-table FROM
+        # lists, JOIN chains, SELECT columns, WHERE presence).
+        tokenized = _extract_tables_tokenized(main_tokens, self._sql_type)
+        for table in tokenized:
+            if table not in self.tables:
+                self.tables.append(table)
+        if cte_names:
+            ctes = {name.upper() for name in cte_names}
+            self.tables = [t for t in self.tables if t.upper() not in ctes]
+        if (
+            self._sql_type in (SQLStatementType.MERGE, SQLStatementType.DELETE)
+            and tokenized
+        ):
+            # The MERGE target (read by the tokenizer from ``MERGE INTO``),
+            # or the DELETE target (``DELETE [FROM] T``), leads, ahead of
+            # the tables its subqueries read.
+            target = tokenized[0]
+            self.tables = [target] + [t for t in self.tables if t != target]
+        for _verb, table in self.data_change_tables:
+            if table not in self.tables:
+                self.tables.append(table)
+
     def _parse_sql_statement(self) -> None:
         """Parse the SQL statement to extract type, tables, host variables, etc."""
         if not self.sql_text:
@@ -1184,56 +1245,13 @@ class ExecSQLStatement(CobolStatement):
         tokens = _scan_sql_tokens(table_sql)
         self.data_change_tables = _extract_data_change_tables(tokens)
 
-        # ``WITH cte AS (...) SELECT ...``: the statement is its main verb,
-        # and the CTE names are not tables.
-        cte_names, main_start = _split_common_table_expressions(tokens)
-        if cte_names and self._sql_type == SQLStatementType.UNKNOWN:
-            main = tokens[main_start][0].upper() if main_start < len(tokens) else ""
-            self._sql_type = self._determine_sql_type(main)
+        cte_names, main_start = self._extract_cte_names(tokens)
         main_tokens = tokens[main_start:]
-        if self._sql_type == SQLStatementType.DECLARE_CURSOR:
-            # ``DECLARE C1 CURSOR FOR WITH cte AS (...) SELECT ...``: the
-            # cursor's CTE names are not tables either.
-            for k in range(len(tokens) - 1):
-                if tokens[k][1] == 0 and tokens[k][0].upper() == "FOR":
-                    cte_names = _split_common_table_expressions(tokens[k + 1 :])[0]
-                    break
-        elif self._sql_type == SQLStatementType.INSERT and not cte_names:
-            # ``INSERT INTO T [(cols)] WITH cte AS (...) SELECT ...``: the
-            # fullselect's CTE names are not tables either (#88). Only a
-            # WITH followed by a SELECT counts (not ``WITH UR``).
-            for k in range(1, len(tokens)):
-                if tokens[k][1] == 0 and tokens[k][0].upper() == "WITH":
-                    rest = tokens[k:]
-                    names, start = _split_common_table_expressions(rest)
-                    if start < len(rest) and rest[start][0].upper() == "SELECT":
-                        cte_names = names
-                    break
 
         # Extract table names (regex pass — preserved for compatibility)
         self._extract_tables(_blank_function_argument_froms(table_sql))
+        self._merge_extracted_tables(main_tokens, cte_names)
 
-        # Tokenizer pass: adds structure the regexes miss (multi-table FROM
-        # lists, JOIN chains, SELECT columns, WHERE presence).
-        tokenized = _extract_tables_tokenized(main_tokens, self._sql_type)
-        for table in tokenized:
-            if table not in self.tables:
-                self.tables.append(table)
-        if cte_names:
-            ctes = {name.upper() for name in cte_names}
-            self.tables = [t for t in self.tables if t.upper() not in ctes]
-        if (
-            self._sql_type in (SQLStatementType.MERGE, SQLStatementType.DELETE)
-            and tokenized
-        ):
-            # The MERGE target (read by the tokenizer from ``MERGE INTO``),
-            # or the DELETE target (``DELETE [FROM] T``), leads, ahead of
-            # the tables its subqueries read.
-            target = tokenized[0]
-            self.tables = [target] + [t for t in self.tables if t != target]
-        for _verb, table in self.data_change_tables:
-            if table not in self.tables:
-                self.tables.append(table)
         self.select_columns = (
             _extract_select_columns(main_tokens)
             if self._sql_type == SQLStatementType.SELECT

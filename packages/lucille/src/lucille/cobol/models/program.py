@@ -280,6 +280,56 @@ def _exec_kind(stmt: Any) -> str | None:
     return None
 
 
+def _collect_nested_statements(
+    node: Any, statements: list[CobolStatement], visited: set[int]
+) -> None:
+    """Recurse into AST children, paragraph statements, and nested-body attributes."""
+    # 1. Recurse children (primary mechanism)
+    if hasattr(node, "children"):
+        for child in node.children:
+            _collect_statements(child, statements, visited)
+
+    # 2. Recurse paragraph statements (new architecture)
+    # Paragraphs store statements in a separate list
+    if hasattr(node, "statements") and node.node_type == "Paragraph":
+        for stmt in node.statements:
+            _collect_statements(stmt, statements, visited)
+
+    # 3. Recurse every nested-body attribute (handle orphans/non-children):
+    # the one canonical list, next to the statement node classes.
+    for attr in NESTED_BODY_ATTRS:
+        if hasattr(node, attr):
+            val = getattr(node, attr)
+            if val:
+                _collect_statements(val, statements, visited)
+
+
+def _collect_statements(
+    node: Any, statements: list[CobolStatement], visited: set[int]
+) -> None:
+    """Recursively collect all CobolStatement nodes reachable from *node*."""
+    # Handle list of nodes
+    if isinstance(node, list):
+        for item in node:
+            _collect_statements(item, statements, visited)
+        return
+
+    # Must be an ASTNode/valid object to continue (check for node_type)
+    if not hasattr(node, "node_type"):
+        return
+
+    # Cycle detection
+    if id(node) in visited:
+        return
+    visited.add(id(node))
+
+    # Collect statement
+    if isinstance(node, CobolStatement):
+        statements.append(node)
+
+    _collect_nested_statements(node, statements, visited)
+
+
 class CobolProgram(ASTNode):
     """AST node representing a complete COBOL program."""
 
@@ -570,52 +620,13 @@ class CobolProgram(ASTNode):
         if self._cached_all_statements is not None:
             return self._cached_all_statements
 
-        statements = []
-        visited = set()
-
-        def traverse(node: Any) -> None:
-            # Handle list of nodes
-            if isinstance(node, list):
-                for item in node:
-                    traverse(item)
-                return
-
-            # Must be an ASTNode/valid object to continue (check for node_type)
-            if not hasattr(node, "node_type"):
-                return
-
-            # Cycle detection
-            if id(node) in visited:
-                return
-            visited.add(id(node))
-
-            # Collect statement
-            if isinstance(node, CobolStatement):
-                statements.append(node)
-
-            # 1. Recurse children (primary mechanism)
-            if hasattr(node, "children"):
-                for child in node.children:
-                    traverse(child)
-
-            # 2. Recurse paragraph statements (new architecture)
-            # Paragraphs store statements in a separate list
-            if hasattr(node, "statements") and node.node_type == "Paragraph":
-                for stmt in node.statements:
-                    traverse(stmt)
-
-            # 3. Recurse every nested-body attribute (handle orphans/non-children):
-            # the one canonical list, next to the statement node classes.
-            for attr in NESTED_BODY_ATTRS:
-                if hasattr(node, attr):
-                    val = getattr(node, attr)
-                    if val:
-                        traverse(val)
+        statements: list[CobolStatement] = []
+        visited: set[int] = set()
 
         # Start traversal from PROCEDURE division
         proc_division = self.get_division("PROCEDURE")
         if proc_division:
-            traverse(proc_division)
+            _collect_statements(proc_division, statements, visited)
 
         # Include statements from additional program units in this
         # compilation unit (stacked/nested programs).

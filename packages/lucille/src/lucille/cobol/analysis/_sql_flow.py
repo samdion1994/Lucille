@@ -472,6 +472,140 @@ def _select_flows(
         result.keys.extend(_where_keys(where, aliases, tables))
 
 
+def _analyze_declare(text: str, result: SqlFlowResult) -> None:
+    match = re.match(
+        r"DECLARE\s+([A-Z0-9_#@$-]+)\s+.*?\bCURSOR\b.*?\bFOR\b\s+(.*)$", text
+    )
+    if match:
+        name, select = match.group(1), match.group(2)
+        result.declared_cursor = (name, select)
+        where = _clause_body(select, "WHERE")
+        if where:
+            from_body = _clause_body(select, "FROM") or ""
+            aliases, tables, _ = _from_tables(from_body)
+            result.keys.extend(_where_keys(where, aliases, tables))
+
+
+def _analyze_insert(text: str, result: SqlFlowResult) -> None:
+    match = re.match(
+        r"INSERT\s+INTO\s+([A-Z0-9_#@$.]+(?:\s*\.\s*[A-Z0-9_#@$]+)?)\s*", text
+    )
+    if not match:
+        result.caveats.append("INSERT target not recognised; not traced")
+        return
+    table = re.sub(r"\s*\.\s*", ".", match.group(1))
+    rest = text[match.end() :]
+    columns: list[str] | None = None
+    if rest.startswith("("):
+        inner, after = _balanced(rest, 0)
+        columns = [c.strip() for c in _split_top_level(inner)]
+        rest = rest[after:].strip()
+    if not rest.startswith("VALUES"):
+        result.caveats.append(f"INSERT INTO {table} from a sub-select is not traced")
+        return
+    open_at = rest.find("(")
+    if open_at < 0:
+        return
+    values_inner, _ = _balanced(rest, open_at)
+    values = _split_top_level(values_inner)
+    if columns is None:
+        result.caveats.append(
+            f"INSERT INTO {table} has no column list; host variables are "
+            "mapped to column positions (#1, #2, ...)"
+        )
+        columns = [f"#{i}" for i in range(1, len(values) + 1)]
+    if len(columns) != len(values):
+        result.caveats.append(
+            f"INSERT INTO {table}: {len(columns)} column(s) for "
+            f"{len(values)} value(s); not traced"
+        )
+        return
+    for column, value in zip(columns, values, strict=True):
+        kind = _expr_kind(value)
+        for host_var in _host_vars(value):
+            result.flows.append(SqlColumnFlow(host_var, table, column, "out", kind))
+
+
+def _analyze_update(text: str, result: SqlFlowResult) -> None:
+    match = re.match(
+        r"UPDATE\s+([A-Z0-9_#@$]+(?:\s*\.\s*[A-Z0-9_#@$]+)?)(?:\s+(?:AS\s+)?([A-Z0-9_#@$]+))?\s+SET\b",
+        text,
+    )
+    if not match:
+        result.caveats.append("UPDATE target not recognised; not traced")
+        return
+    table = re.sub(r"\s*\.\s*", ".", match.group(1))
+    aliases = {table: table, table.split(".")[-1]: table}
+    if match.group(2):
+        aliases[match.group(2)] = table
+    set_body = _clause_body(text, "SET") or ""
+    for assignment in _split_top_level(set_body):
+        if "=" not in assignment:
+            continue
+        left, right = assignment.split("=", 1)
+        left = left.strip()
+        if left.startswith("("):
+            result.caveats.append("a row-value SET (a, b) = (...) is not traced")
+            continue
+        column = left.split(".")[-1].strip()
+        kind = _expr_kind(right)
+        for host_var in _host_vars(right):
+            result.flows.append(SqlColumnFlow(host_var, table, column, "out", kind))
+    where = _clause_body(text, "WHERE")
+    if where:
+        result.keys.extend(_where_keys(where, aliases, [table]))
+
+
+def _analyze_delete(text: str, result: SqlFlowResult) -> None:
+    match = re.match(r"DELETE\s+FROM\s+([A-Z0-9_#@$]+(?:\s*\.\s*[A-Z0-9_#@$]+)?)", text)
+    where = _clause_body(text, "WHERE")
+    if match and where:
+        table = re.sub(r"\s*\.\s*", ".", match.group(1))
+        aliases = {table: table, table.split(".")[-1]: table}
+        result.keys.extend(_where_keys(where, aliases, [table]))
+
+
+def _analyze_select_into(verb: str, text: str, result: SqlFlowResult) -> None:
+    if verb == "WITH":
+        result.caveats.append("a common table expression is not traced")
+        return
+    into_body = _clause_body(text, "INTO") or ""
+    into = _host_vars(into_body)
+    select_body = text[len("SELECT") : _find_clause(text, "INTO")]
+    _select_flows(
+        select_body,
+        into,
+        _clause_body(text, "FROM"),
+        _clause_body(text, "WHERE"),
+        result,
+    )
+
+
+def _analyze_fetch(text: str, cursors: dict[str, str], result: SqlFlowResult) -> None:
+    head = text.split(" INTO ", 1)[0]
+    match = re.search(r"\bFROM\s+([A-Z0-9_#@$-]+)", head) or re.search(
+        r"FETCH\s+(?:NEXT\s+|PRIOR\s+|FIRST\s+|LAST\s+)?([A-Z0-9_#@$-]+)", head
+    )
+    fetch_into = _clause_body(text, "INTO")
+    if not match or fetch_into is None:
+        return
+    cursor = match.group(1)
+    select = cursors.get(cursor)
+    if select is None:
+        result.caveats.append(
+            f"FETCH {cursor}: no DECLARE CURSOR seen; INTO host variables "
+            "are not traced to columns"
+        )
+        return
+    into = _host_vars(fetch_into)
+    select_body = select[len("SELECT") :]
+    cut = _find_clause(select_body, "FROM")
+    if cut >= 0:
+        select_body = select_body[:cut]
+    # The cursor's WHERE keys were reported at its DECLARE.
+    _select_flows(select_body, into, _clause_body(select, "FROM"), None, result)
+
+
 def analyze_sql(sql_text: str, cursors: dict[str, str] | None = None) -> SqlFlowResult:
     """Map host variables to columns for one EXEC SQL statement.
 
@@ -488,143 +622,17 @@ def analyze_sql(sql_text: str, cursors: dict[str, str] | None = None) -> SqlFlow
     cursors = cursors or {}
 
     if verb == "DECLARE":
-        match = re.match(
-            r"DECLARE\s+([A-Z0-9_#@$-]+)\s+.*?\bCURSOR\b.*?\bFOR\b\s+(.*)$", text
-        )
-        if match:
-            name, select = match.group(1), match.group(2)
-            result.declared_cursor = (name, select)
-            where = _clause_body(select, "WHERE")
-            if where:
-                from_body = _clause_body(select, "FROM") or ""
-                aliases, tables, _ = _from_tables(from_body)
-                result.keys.extend(_where_keys(where, aliases, tables))
-        return result
-
-    if verb == "INSERT":
-        match = re.match(
-            r"INSERT\s+INTO\s+([A-Z0-9_#@$.]+(?:\s*\.\s*[A-Z0-9_#@$]+)?)\s*", text
-        )
-        if not match:
-            result.caveats.append("INSERT target not recognised; not traced")
-            return result
-        table = re.sub(r"\s*\.\s*", ".", match.group(1))
-        rest = text[match.end() :]
-        columns: list[str] | None = None
-        if rest.startswith("("):
-            inner, after = _balanced(rest, 0)
-            columns = [c.strip() for c in _split_top_level(inner)]
-            rest = rest[after:].strip()
-        if not rest.startswith("VALUES"):
-            result.caveats.append(
-                f"INSERT INTO {table} from a sub-select is not traced"
-            )
-            return result
-        open_at = rest.find("(")
-        if open_at < 0:
-            return result
-        values_inner, _ = _balanced(rest, open_at)
-        values = _split_top_level(values_inner)
-        if columns is None:
-            result.caveats.append(
-                f"INSERT INTO {table} has no column list; host variables are "
-                "mapped to column positions (#1, #2, ...)"
-            )
-            columns = [f"#{i}" for i in range(1, len(values) + 1)]
-        if len(columns) != len(values):
-            result.caveats.append(
-                f"INSERT INTO {table}: {len(columns)} column(s) for "
-                f"{len(values)} value(s); not traced"
-            )
-            return result
-        for column, value in zip(columns, values, strict=True):
-            kind = _expr_kind(value)
-            for host_var in _host_vars(value):
-                result.flows.append(SqlColumnFlow(host_var, table, column, "out", kind))
-        return result
-
-    if verb == "UPDATE":
-        match = re.match(
-            r"UPDATE\s+([A-Z0-9_#@$]+(?:\s*\.\s*[A-Z0-9_#@$]+)?)(?:\s+(?:AS\s+)?([A-Z0-9_#@$]+))?\s+SET\b",
-            text,
-        )
-        if not match:
-            result.caveats.append("UPDATE target not recognised; not traced")
-            return result
-        table = re.sub(r"\s*\.\s*", ".", match.group(1))
-        aliases = {table: table, table.split(".")[-1]: table}
-        if match.group(2):
-            aliases[match.group(2)] = table
-        set_body = _clause_body(text, "SET") or ""
-        for assignment in _split_top_level(set_body):
-            if "=" not in assignment:
-                continue
-            left, right = assignment.split("=", 1)
-            left = left.strip()
-            if left.startswith("("):
-                result.caveats.append("a row-value SET (a, b) = (...) is not traced")
-                continue
-            column = left.split(".")[-1].strip()
-            kind = _expr_kind(right)
-            for host_var in _host_vars(right):
-                result.flows.append(SqlColumnFlow(host_var, table, column, "out", kind))
-        where = _clause_body(text, "WHERE")
-        if where:
-            result.keys.extend(_where_keys(where, aliases, [table]))
-        return result
-
-    if verb == "DELETE":
-        match = re.match(
-            r"DELETE\s+FROM\s+([A-Z0-9_#@$]+(?:\s*\.\s*[A-Z0-9_#@$]+)?)", text
-        )
-        where = _clause_body(text, "WHERE")
-        if match and where:
-            table = re.sub(r"\s*\.\s*", ".", match.group(1))
-            aliases = {table: table, table.split(".")[-1]: table}
-            result.keys.extend(_where_keys(where, aliases, [table]))
-        return result
-
-    if verb in ("SELECT", "WITH") and _find_clause(text, "INTO") >= 0:
-        if verb == "WITH":
-            result.caveats.append("a common table expression is not traced")
-            return result
-        into_body = _clause_body(text, "INTO") or ""
-        into = _host_vars(into_body)
-        select_body = text[len("SELECT") : _find_clause(text, "INTO")]
-        _select_flows(
-            select_body,
-            into,
-            _clause_body(text, "FROM"),
-            _clause_body(text, "WHERE"),
-            result,
-        )
-        return result
-
-    if verb == "FETCH":
-        head = text.split(" INTO ", 1)[0]
-        match = re.search(r"\bFROM\s+([A-Z0-9_#@$-]+)", head) or re.search(
-            r"FETCH\s+(?:NEXT\s+|PRIOR\s+|FIRST\s+|LAST\s+)?([A-Z0-9_#@$-]+)", head
-        )
-        fetch_into = _clause_body(text, "INTO")
-        if not match or fetch_into is None:
-            return result
-        cursor = match.group(1)
-        select = cursors.get(cursor)
-        if select is None:
-            result.caveats.append(
-                f"FETCH {cursor}: no DECLARE CURSOR seen; INTO host variables "
-                "are not traced to columns"
-            )
-            return result
-        into = _host_vars(fetch_into)
-        select_body = select[len("SELECT") :]
-        cut = _find_clause(select_body, "FROM")
-        if cut >= 0:
-            select_body = select_body[:cut]
-        # The cursor's WHERE keys were reported at its DECLARE.
-        _select_flows(select_body, into, _clause_body(select, "FROM"), None, result)
-        return result
-
-    if verb == "MERGE":
+        _analyze_declare(text, result)
+    elif verb == "INSERT":
+        _analyze_insert(text, result)
+    elif verb == "UPDATE":
+        _analyze_update(text, result)
+    elif verb == "DELETE":
+        _analyze_delete(text, result)
+    elif verb in ("SELECT", "WITH") and _find_clause(text, "INTO") >= 0:
+        _analyze_select_into(verb, text, result)
+    elif verb == "FETCH":
+        _analyze_fetch(text, cursors, result)
+    elif verb == "MERGE":
         result.caveats.append("MERGE is not traced")
     return result

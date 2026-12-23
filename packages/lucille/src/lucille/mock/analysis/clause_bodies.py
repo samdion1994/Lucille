@@ -511,6 +511,151 @@ def clause_header_positions(
     return sorted(positions)
 
 
+def _offset_of_node(
+    node: object,
+    start_line: int,
+    window_len: int,
+    offsets: list[int],
+    column_offset: int,
+) -> int | None:
+    node_location = getattr(node, "location", None)
+    line: int | None = getattr(node_location, "line", None)
+    column: int | None = getattr(node_location, "column", None)
+    if not line or not column or line < start_line:
+        return None
+    index = line - start_line
+    if index >= window_len:
+        return None
+    return offsets[index] + column_offset + column - 1
+
+
+def _locate_clause_offsets(
+    statement: object,
+    attrs: tuple[str, ...],
+    start_line: int,
+    window_len: int,
+    offsets: list[int],
+    column_offset: int,
+) -> list[tuple[int, str]] | None:
+    clauses: list[tuple[int, str]] = []
+    for attr in attrs:
+        body = getattr(statement, attr, None)
+        if not body:
+            continue
+        first = _offset_of_node(body[0], start_line, window_len, offsets, column_offset)
+        if first is None:
+            return None
+        clauses.append((first, attr))
+    clauses.sort()
+    return clauses
+
+
+def _match_clause_headers(
+    clauses: list[tuple[int, str]],
+    words: list[tuple[int, int, str]],
+    unlocated: str,
+) -> tuple[list[int], list[int], str | None]:
+    index_at = {start: index for index, (start, _, _) in enumerate(words)}
+    header_starts: list[int] = []
+    body_word_indexes: list[int] = []
+    for offset, attr in clauses:
+        index = index_at.get(offset)
+        if index is None:
+            return [], [], unlocated
+        begin = _header_begin(words, index, attr)
+        if begin is None:
+            return [], [], f"its {_clause_name(attr)} header could not be matched"
+        header_starts.append(words[begin][0])
+        body_word_indexes.append(index)
+    return header_starts, body_word_indexes, None
+
+
+def _find_last_clause_end(
+    words: list[tuple[int, int, str]],
+    body_word_index: int,
+    verb: str,
+    terminator: str,
+    attr: str,
+    same_kind: bool,
+) -> tuple[int | None, bool, str | None]:
+    end: int | None = None
+    at_period = False
+    # A statement of its own kind in a body (CALL ... ON EXCEPTION
+    # CALL "ERRLOG" ... END-CALL END-CALL) takes the next
+    # terminator first: a terminator closes the nearest statement
+    # it has not closed yet.
+    open_inner = 0
+    for start, _, word in words[body_word_index:]:
+        if word == verb:
+            open_inner += 1
+        elif word == terminator and open_inner:
+            open_inner -= 1
+        elif word in (terminator, "."):
+            end = start
+            at_period = word == "."
+            break
+    if end is None:
+        return None, False, f"its {_clause_name(attr)} body has no end"
+    if same_kind and (at_period or open_inner):
+        return (
+            None,
+            False,
+            (
+                f"its {_clause_name(attr)} body holds a statement of its "
+                f"own kind without a {terminator} of its own, so which "
+                f"{terminator} closes which cannot be determined"
+            ),
+        )
+    return end, at_period, None
+
+
+def _build_lifted_clause(
+    text: str,
+    start_line: int,
+    offset: int,
+    end: int,
+    attr: str,
+    at_period: bool,
+) -> tuple[LiftedClause | None, str | None]:
+    body_text = text[offset:end]
+    problem, closers = _body_problem(
+        [w for _, _, w in scan_words(body_text)], at_period
+    )
+    if problem is not None:
+        return None, f"its {_clause_name(attr)} body cannot be lifted: {problem}"
+    body_lines = tuple(
+        line.strip() for line in body_text.split("\n") if line.strip()
+    ) + tuple(closers)
+    # The body exactly as it stands in the source (issue #332), so the
+    # line map pairs each emitted line with its source line. The
+    # END-IF / END-EVALUATE / END-SEARCH a sentence period closed
+    # (issue #319) exists in no source line; it rides separately.
+    line_start = text.rfind("\n", 0, offset) + 1
+    lead = text[line_start:offset]
+    # A body that shares its line with the clause header (`AT END MOVE
+    # ...`) keeps its source column: the header is blanked rather than
+    # dropped, or the fixed-format export put the body at column 1
+    # (issue #454).
+    verbatim = (lead if not lead.strip() else " " * len(lead)) + body_text
+    first_line = start_line + text.count("\n", 0, offset)
+    numbered = [
+        (first_line + index, line.rstrip())
+        for index, line in enumerate(verbatim.split("\n"))
+        if line.strip()
+    ]
+    return (
+        LiftedClause(
+            attr,
+            _GUARDS[attr],
+            body_lines,
+            tuple(line for _, line in numbered),
+            tuple(closers),
+            tuple(number for number, _ in numbered),
+        ),
+        None,
+    )
+
+
 def _lift(
     statement: object, lines: list[str], column_offset: int = 0
 ) -> tuple[tuple[LiftedClause, ...] | None, str | None]:
@@ -541,116 +686,37 @@ def _lift(
         offsets.append(offsets[-1] + len(line) + 1)
     text = "\n".join(window)
 
-    def offset_of(node: object) -> int | None:
-        node_location = getattr(node, "location", None)
-        line: int | None = getattr(node_location, "line", None)
-        column: int | None = getattr(node_location, "column", None)
-        if not line or not column or line < start_line:
-            return None
-        index = line - start_line
-        if index >= len(window):
-            return None
-        return offsets[index] + column_offset + column - 1
-
-    clauses: list[tuple[int, str]] = []
-    for attr in attrs:
-        body = getattr(statement, attr, None)
-        if not body:
-            continue
-        first = offset_of(body[0])
-        if first is None:
-            return None, unlocated
-        clauses.append((first, attr))
-    clauses.sort()
+    clauses = _locate_clause_offsets(
+        statement, attrs, start_line, len(window), offsets, column_offset
+    )
+    if clauses is None:
+        return None, unlocated
 
     words = list(scan_words(text))
-    starts = [start for start, _, _ in words]
-
-    def word_index_at(offset: int) -> int | None:
-        for index, start in enumerate(starts):
-            if start == offset:
-                return index
-            if start > offset:
-                return None
-        return None
-
-    header_starts: list[int] = []
-    body_word_indexes: list[int] = []
-    for offset, attr in clauses:
-        index = word_index_at(offset)
-        if index is None:
-            return None, unlocated
-        begin = _header_begin(words, index, attr)
-        if begin is None:
-            return None, f"its {_clause_name(attr)} header could not be matched"
-        header_starts.append(words[begin][0])
-        body_word_indexes.append(index)
+    header_starts, body_word_indexes, header_problem = _match_clause_headers(
+        clauses, words, unlocated
+    )
+    if header_problem is not None:
+        return None, header_problem
 
     lifted: list[LiftedClause] = []
     for position, (offset, attr) in enumerate(clauses):
-        at_period = False
         if position + 1 < len(clauses):
             end = header_starts[position + 1]
+            at_period = False
         else:
-            end = None
-            # A statement of its own kind in a body (CALL ... ON EXCEPTION
-            # CALL "ERRLOG" ... END-CALL END-CALL) takes the next
-            # terminator first: a terminator closes the nearest statement
-            # it has not closed yet.
-            open_inner = 0
-            for start, _, word in words[body_word_indexes[position] :]:
-                if word == verb:
-                    open_inner += 1
-                elif word == terminator and open_inner:
-                    open_inner -= 1
-                elif word in (terminator, "."):
-                    end = start
-                    at_period = word == "."
-                    break
-            if end is None:
-                return None, f"its {_clause_name(attr)} body has no end"
-            if same_kind and (at_period or open_inner):
-                return None, (
-                    f"its {_clause_name(attr)} body holds a statement of its "
-                    f"own kind without a {terminator} of its own, so which "
-                    f"{terminator} closes which cannot be determined"
-                )
-        body_text = text[offset:end]
-        problem, closers = _body_problem(
-            [w for _, _, w in scan_words(body_text)], at_period
-        )
-        if problem is not None:
-            return None, f"its {_clause_name(attr)} body cannot be lifted: {problem}"
-        body_lines = tuple(
-            line.strip() for line in body_text.split("\n") if line.strip()
-        ) + tuple(closers)
-        # The body exactly as it stands in the source (issue #332), so the
-        # line map pairs each emitted line with its source line. The
-        # END-IF / END-EVALUATE / END-SEARCH a sentence period closed
-        # (issue #319) exists in no source line; it rides separately.
-        line_start = text.rfind("\n", 0, offset) + 1
-        lead = text[line_start:offset]
-        # A body that shares its line with the clause header (`AT END MOVE
-        # ...`) keeps its source column: the header is blanked rather than
-        # dropped, or the fixed-format export put the body at column 1
-        # (issue #454).
-        verbatim = (lead if not lead.strip() else " " * len(lead)) + body_text
-        first_line = start_line + text.count("\n", 0, offset)
-        numbered = [
-            (first_line + index, line.rstrip())
-            for index, line in enumerate(verbatim.split("\n"))
-            if line.strip()
-        ]
-        lifted.append(
-            LiftedClause(
-                attr,
-                _GUARDS[attr],
-                body_lines,
-                tuple(line for _, line in numbered),
-                tuple(closers),
-                tuple(number for number, _ in numbered),
+            last_end, at_period, end_problem = _find_last_clause_end(
+                words, body_word_indexes[position], verb, terminator, attr, same_kind
             )
+            if end_problem is not None or last_end is None:
+                return None, end_problem
+            end = last_end
+        clause, body_problem = _build_lifted_clause(
+            text, start_line, offset, end, attr, at_period
         )
+        if body_problem is not None or clause is None:
+            return None, body_problem
+        lifted.append(clause)
     return tuple(lifted), None
 
 

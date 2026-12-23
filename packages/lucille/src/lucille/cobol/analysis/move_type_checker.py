@@ -255,6 +255,30 @@ class _FunctionSource:
     reference_modified: bool
 
 
+def _scan_paren_group(text: str, start: int) -> tuple[str, int] | None:
+    """Scan a balanced ``( ... )`` group starting at *start*, respecting quotes.
+
+    Returns ``(contents, close_index)`` or ``None`` if unbalanced/unterminated.
+    """
+    depth = 0
+    quote = ""
+    for i in range(start, len(text)):
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1 : i], i
+    return None
+
+
 def _paren_groups(text: str) -> list[str] | None:
     """The contents of each top-level ``( ... )`` group in *text*, in order.
 
@@ -262,43 +286,25 @@ def _paren_groups(text: str) -> list[str] | None:
     a group. ``None`` when *text* is anything but a run of balanced groups.
     """
     groups: list[str] = []
-    depth = 0
-    quote = ""
-    start = 0
-    for i, ch in enumerate(text):
-        if quote:
-            if ch == quote:
-                quote = ""
+    i = 0
+    length = len(text)
+    while i < length:
+        if text[i].isspace():
+            i += 1
             continue
-        if ch in "'\"":
-            if depth == 0:
-                return None
-            quote = ch
-        elif ch == "(":
-            if depth == 0:
-                start = i + 1
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth < 0:
-                return None
-            if depth == 0:
-                groups.append(text[start:i])
-        elif depth == 0 and not ch.isspace():
+        if text[i] != "(":
             return None
-    if depth or quote:
-        return None
+        scanned = _scan_paren_group(text, i)
+        if scanned is None:
+            return None
+        group, close_index = scanned
+        groups.append(group)
+        i = close_index + 1
     return groups
 
 
-def _split_arguments(text: str) -> tuple[str, ...]:
-    """One string per argument of an intrinsic's argument list.
-
-    Arguments are separated by blanks or commas outside parentheses and
-    quotes; an ``OF``/``IN`` qualifier stays with the name it qualifies, a
-    subscript group stays with the item it subscripts, and a nested
-    ``FUNCTION name(...)`` stays one argument.
-    """
+def _split_argument_words(text: str) -> list[str]:
+    """Split *text* on blanks or commas outside parentheses and quotes."""
     words: list[str] = []
     current = ""
     depth = 0
@@ -323,7 +329,18 @@ def _split_arguments(text: str) -> tuple[str, ...]:
         current += ch
     if current:
         words.append(current)
+    return words
 
+
+def _split_arguments(text: str) -> tuple[str, ...]:
+    """One string per argument of an intrinsic's argument list.
+
+    Arguments are separated by blanks or commas outside parentheses and
+    quotes; an ``OF``/``IN`` qualifier stays with the name it qualifies, a
+    subscript group stays with the item it subscripts, and a nested
+    ``FUNCTION name(...)`` stays one argument.
+    """
+    words = _split_argument_words(text)
     arguments: list[str] = []
     i = 0
     while i < len(words):

@@ -851,49 +851,63 @@ class Idcams:
                 self._metadata_changed(base)
                 return
 
-    def _repro(self, ops: list[tuple[str, list[Any] | None]]) -> int:
-        fields: dict[str, list[Any] | None] = {}
-        for word, values in ops:
-            fields[word] = values
+    def _repro_options(
+        self, ops: list[tuple[str, list[Any] | None]]
+    ) -> tuple[dict[str, list[Any] | None], bool, bool, int]:
+        fields = dict(ops)
         replace = "REPLACE" in fields
         reuse = "REUSE" in fields
-        limit = _DEFAULT_ERROR_LIMIT
-        if fields.get("ERRORLIMIT"):
-            limit = int(_flat(fields["ERRORLIMIT"] or [])[0])
+        limit = (
+            int(_flat(fields["ERRORLIMIT"] or [])[0])
+            if fields.get("ERRORLIMIT")
+            else _DEFAULT_ERROR_LIMIT
+        )
+        allowed = {
+            "INFILE",
+            "INDATASET",
+            "OUTFILE",
+            "OUTDATASET",
+            "REPLACE",
+            "REUSE",
+        } | _REPRO_IGNORED
         for word in fields:
-            if word in (
-                "INFILE",
-                "INDATASET",
-                "OUTFILE",
-                "OUTDATASET",
-                "REPLACE",
-                "REUSE",
-            ):
-                continue
-            if word not in _REPRO_IGNORED:
+            if word not in allowed:
                 raise UtilityGap(f"IDCAMS REPRO {word} is not emulated")
+        return fields, replace, reuse, limit
+
+    def _repro_input_records(
+        self, fields: dict[str, list[Any] | None]
+    ) -> list[bytes] | None:
         self.catalog.input_lrecl = self._target_lrecl(fields)
         try:
             if fields.get("INFILE"):
                 _, records = self.catalog.dd_records(_flat(fields["INFILE"] or [])[0])
-            elif fields.get("INDATASET"):
+                return records
+            if fields.get("INDATASET"):
                 name = _flat(fields["INDATASET"] or [])[0].strip("'")
                 if not self.catalog.exists(name):
-                    return 12
-                records = self.catalog.read_records(name)
-            else:
-                raise UtilityGap("IDCAMS REPRO with no INFILE or INDATASET")
+                    return None
+                return self.catalog.read_records(name)
+            raise UtilityGap("IDCAMS REPRO with no INFILE or INDATASET")
         finally:
             self.catalog.input_lrecl = None
+
+    def _repro_target(
+        self, fields: dict[str, list[Any] | None]
+    ) -> tuple[str, str | None]:
         if fields.get("OUTFILE"):
             ddname = _flat(fields["OUTFILE"] or [])[0]
-            target = self.catalog.dd_dataset(ddname)
-            via_dd: str | None = ddname
-        elif fields.get("OUTDATASET"):
-            target = _flat(fields["OUTDATASET"] or [])[0].strip("'")
-            via_dd = None
-        else:
-            raise UtilityGap("IDCAMS REPRO with no OUTFILE or OUTDATASET")
+            return self.catalog.dd_dataset(ddname), ddname
+        if fields.get("OUTDATASET"):
+            return _flat(fields["OUTDATASET"] or [])[0].strip("'"), None
+        raise UtilityGap("IDCAMS REPRO with no OUTFILE or OUTDATASET")
+
+    def _repro(self, ops: list[tuple[str, list[Any] | None]]) -> int:
+        fields, replace, reuse, limit = self._repro_options(ops)
+        records = self._repro_input_records(fields)
+        if records is None:
+            return 12
+        target, via_dd = self._repro_target(fields)
         cluster = self.catalog.vsam.get(target)
         if cluster is None:
             if via_dd is None:

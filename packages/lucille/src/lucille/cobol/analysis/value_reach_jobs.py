@@ -219,6 +219,172 @@ def _by_program_id(
     return {_program_id(a): a for a in programs}
 
 
+def _index_job_stream(
+    bindings: Iterable[DatasetBinding], passthroughs: Iterable[Passthrough]
+) -> tuple[
+    dict[str, list[DatasetBinding]],
+    dict[str, list[DatasetBinding]],
+    dict[str, list[Passthrough]],
+]:
+    """Index bindings by program/dataset and passthroughs by input dataset."""
+    by_program: dict[str, list[DatasetBinding]] = {}
+    readers: dict[str, list[DatasetBinding]] = {}
+    for b in bindings:
+        by_program.setdefault(b.program.upper(), []).append(b)
+        readers.setdefault(normalize_dataset(b.dataset, b.job), []).append(b)
+    copies: dict[str, list[Passthrough]] = {}
+    for p in passthroughs:
+        copies.setdefault(normalize_dataset(p.input, p.job), []).append(p)
+    return by_program, readers, copies
+
+
+def _seed_from_dataset(
+    report: JobReachReport,
+    asts: Mapping[str, CobolProgram],
+    start: str,
+    dataset: str,
+    readers: dict[str, list[DatasetBinding]],
+    by_program: dict[str, list[DatasetBinding]],
+    origin_of: Mapping[str, Origin],
+    analyzer: ValueReachAnalyzer,
+) -> list[tuple[str, int]]:
+    """Seed initial runs for every job step reading *dataset*."""
+    report.dataset = normalize_dataset(dataset, None)
+    entries = [
+        b
+        for b in readers.get(report.dataset, [])
+        if (ast := asts.get(b.program.upper())) is None or reads_dd(ast, b.ddname)
+    ]
+    if not entries:
+        report.caveats.append(f"no job step reads {dataset}")
+    pending: list[tuple[str, int]] = []
+    for b in entries:
+        name = b.program.upper()
+        ast = asts.get(name)
+        label = f"{name} ({'/'.join(x for x in (b.job, b.step) if x)})"
+        if ast is None:
+            report.caveats.append(
+                f"{label} reads {dataset} but its source was not given"
+            )
+            continue
+        found = analyzer.analyze(ast, start, origin=origin_of.get(name))
+        if not found.start_found:
+            report.caveats.append(f"{label} reads {dataset} but declares no {start}")
+            continue
+        report.start_found = True
+        report.runs.append(ProgramRun(name, b.job, b.step, start, found))
+        pending += _outputs(report, name, b, found, by_program)
+    return pending
+
+
+def _seed_from_programs(
+    report: JobReachReport,
+    asts: Mapping[str, CobolProgram],
+    start: str,
+    dataset: str | None,
+    declaring: Collection[str] | None,
+    by_program: dict[str, list[DatasetBinding]],
+    origin_of: Mapping[str, Origin],
+    analyzer: ValueReachAnalyzer,
+) -> list[tuple[str, int]]:
+    """Seed initial runs by program name (when no starting dataset is given)."""
+    pending: list[tuple[str, int]] = []
+    for name in _starts(report, asts, dataset, declaring):
+        ast = asts.get(name or "")
+        if ast is None:
+            report.caveats.append(f"no source for program {name}")
+            continue
+        found = analyzer.analyze(ast, start, origin=origin_of.get(name or ""))
+        if not found.start_found:
+            if report.program:
+                report.caveats.extend(found.caveats)
+            continue
+        report.start_found = True
+        report.runs.append(ProgramRun(name or "", None, None, start, found))
+        pending += _outputs(report, name or "", None, found, by_program)
+    if dataset is None and not report.program and len(report.runs) > 1:
+        names = ", ".join(r.program for r in report.runs)
+        report.caveats.append(
+            f"{start} is declared in {len(report.runs)} programs ({names}): the "
+            "flow starts in every one of them; name the program that owns it "
+            "(program / --program) to start in that one only"
+        )
+    return pending
+
+
+def _follow_passthroughs(
+    report: JobReachReport,
+    ds: ReachedDataset,
+    ds_name: str,
+    mask: int,
+    copies: dict[str, list[Passthrough]],
+    pending: list[tuple[str, int]],
+) -> None:
+    """Propagate *mask* through utility passthrough steps reading *ds_name*."""
+    for copy in copies.get(ds_name, []):
+        if copy.kind == "reformat":
+            report.caveats.append(
+                f"{copy.program or 'a utility'} step {copy.step or '?'} reformats "
+                f"{ds_name} into {copy.output}: the flow stops there"
+            )
+            continue
+        target = normalize_dataset(copy.output, copy.job)
+        if target not in ds.copied_to:
+            ds.copied_to.append(target)
+        pending.append((target, mask))
+
+
+def _follow_dataset_readers(
+    report: JobReachReport,
+    ds: ReachedDataset,
+    ds_name: str,
+    mask: int,
+    asts: Mapping[str, CobolProgram],
+    readers: dict[str, list[DatasetBinding]],
+    by_program: dict[str, list[DatasetBinding]],
+    origin_of: Mapping[str, Origin],
+    analyzer: ValueReachAnalyzer,
+    seen: dict[tuple[str, str | None, str | None, str], int],
+    runs: int,
+    pending: list[tuple[str, int]],
+) -> tuple[int, bool]:
+    """Analyze every program step bound to *ds_name* and enqueue its outputs."""
+    for b in readers.get(ds_name, []):
+        name = b.program.upper()
+        ast = asts.get(name)
+        label = f"{name} ({'/'.join(x for x in (b.job, b.step) if x)})"
+        if ast is None:
+            if label not in ds.read_by:
+                report.caveats.append(
+                    f"{label} is bound to {ds_name} but its source was not given"
+                )
+            continue
+        key = (name, b.job, b.step, b.ddname.upper())
+        before = seen.get(key)
+        if before is not None and mask & ~before == 0:
+            continue
+        seen[key] = (before or 0) | mask
+        runs += 1
+        if runs > MAX_RUNS:
+            report.caveats.append("too many program runs: the flow was cut short")
+            return runs, True
+        found = analyzer.analyze(
+            ast,
+            file=b.ddname,
+            ranges=_ranges(seen[key]),
+            origin=origin_of.get(name),
+        )
+        if not found.start_found:
+            continue  # no file of the program is bound to this DD
+        if label not in ds.read_by:
+            ds.read_by.append(label)
+        report.runs.append(
+            ProgramRun(name, b.job, b.step, f"{b.ddname.upper()} ({ds_name})", found)
+        )
+        pending += _outputs(report, name, b, found, by_program)
+    return runs, False
+
+
 def reach_across_jobs(
     programs: Mapping[str, CobolProgram] | Iterable[CobolProgram],
     start: str,
@@ -258,121 +424,44 @@ def reach_across_jobs(
     asts = _by_program_id(programs)
     report = JobReachReport(start, program.upper() if program else None, False)
     report.caveats.extend(join_caveats)
-    binding_list = list(bindings)
-    by_program: dict[str, list[DatasetBinding]] = {}
-    readers: dict[str, list[DatasetBinding]] = {}
-    for b in binding_list:
-        by_program.setdefault(b.program.upper(), []).append(b)
-        readers.setdefault(normalize_dataset(b.dataset, b.job), []).append(b)
-    copies: dict[str, list[Passthrough]] = {}
-    for p in passthroughs:
-        copies.setdefault(normalize_dataset(p.input, p.job), []).append(p)
+    by_program, readers, copies = _index_job_stream(bindings, passthroughs)
 
     analyzer = ValueReachAnalyzer()
     pending: list[tuple[str, int]] = []  # (dataset, mask)
     if dataset is not None:
-        report.dataset = normalize_dataset(dataset, None)
-        entries = [
-            b
-            for b in readers.get(report.dataset, [])
-            if (ast := asts.get(b.program.upper())) is None or reads_dd(ast, b.ddname)
-        ]
-        if not entries:
-            report.caveats.append(f"no job step reads {dataset}")
-        for b in entries:
-            name = b.program.upper()
-            ast = asts.get(name)
-            label = f"{name} ({'/'.join(x for x in (b.job, b.step) if x)})"
-            if ast is None:
-                report.caveats.append(
-                    f"{label} reads {dataset} but its source was not given"
-                )
-                continue
-            found = analyzer.analyze(ast, start, origin=origin_of.get(name))
-            if not found.start_found:
-                report.caveats.append(
-                    f"{label} reads {dataset} but declares no {start}"
-                )
-                continue
-            report.start_found = True
-            report.runs.append(ProgramRun(name, b.job, b.step, start, found))
-            pending += _outputs(report, name, b, found, by_program)
-    for name in _starts(report, asts, dataset, declaring):
-        ast = asts.get(name or "")
-        if ast is None:
-            report.caveats.append(f"no source for program {name}")
-            continue
-        found = analyzer.analyze(ast, start, origin=origin_of.get(name or ""))
-        if not found.start_found:
-            if report.program:
-                report.caveats.extend(found.caveats)
-            continue
-        report.start_found = True
-        report.runs.append(ProgramRun(name or "", None, None, start, found))
-        pending += _outputs(report, name or "", None, found, by_program)
-    if dataset is None and not report.program and len(report.runs) > 1:
-        names = ", ".join(r.program for r in report.runs)
-        report.caveats.append(
-            f"{start} is declared in {len(report.runs)} programs ({names}): the "
-            "flow starts in every one of them; name the program that owns it "
-            "(program / --program) to start in that one only"
+        pending += _seed_from_dataset(
+            report, asts, start, dataset, readers, by_program, origin_of, analyzer
         )
+    pending += _seed_from_programs(
+        report, asts, start, dataset, declaring, by_program, origin_of, analyzer
+    )
     seen: dict[tuple[str, str | None, str | None, str], int] = {}
     runs = 0
     while pending:
-        dataset, mask = pending.pop()
-        ds = report.datasets.setdefault(dataset, ReachedDataset(dataset))
+        ds_name, mask = pending.pop()
+        ds = report.datasets.setdefault(ds_name, ReachedDataset(ds_name))
         have = _mask(ds.ranges)
         if mask & ~have == 0 and ds.ranges:
             continue
         ds.ranges = _ranges(have | mask)
         mask = have | mask
-        for copy in copies.get(dataset, []):
-            if copy.kind == "reformat":
-                report.caveats.append(
-                    f"{copy.program or 'a utility'} step {copy.step or '?'} reformats "
-                    f"{dataset} into {copy.output}: the flow stops there"
-                )
-                continue
-            target = normalize_dataset(copy.output, copy.job)
-            if target not in ds.copied_to:
-                ds.copied_to.append(target)
-            pending.append((target, mask))
-        for b in readers.get(dataset, []):
-            name = b.program.upper()
-            ast = asts.get(name)
-            label = f"{name} ({'/'.join(x for x in (b.job, b.step) if x)})"
-            if ast is None:
-                if label not in ds.read_by:
-                    report.caveats.append(
-                        f"{label} is bound to {dataset} but its source was not given"
-                    )
-                continue
-            key = (name, b.job, b.step, b.ddname.upper())
-            before = seen.get(key)
-            if before is not None and mask & ~before == 0:
-                continue
-            seen[key] = (before or 0) | mask
-            runs += 1
-            if runs > MAX_RUNS:
-                report.caveats.append("too many program runs: the flow was cut short")
-                return report
-            found = analyzer.analyze(
-                ast,
-                file=b.ddname,
-                ranges=_ranges(seen[key]),
-                origin=origin_of.get(name),
-            )
-            if not found.start_found:
-                continue  # no file of the program is bound to this DD
-            if label not in ds.read_by:
-                ds.read_by.append(label)
-            report.runs.append(
-                ProgramRun(
-                    name, b.job, b.step, f"{b.ddname.upper()} ({dataset})", found
-                )
-            )
-            pending += _outputs(report, name, b, found, by_program)
+        _follow_passthroughs(report, ds, ds_name, mask, copies, pending)
+        runs, cut_short = _follow_dataset_readers(
+            report,
+            ds,
+            ds_name,
+            mask,
+            asts,
+            readers,
+            by_program,
+            origin_of,
+            analyzer,
+            seen,
+            runs,
+            pending,
+        )
+        if cut_short:
+            return report
     return report
 
 

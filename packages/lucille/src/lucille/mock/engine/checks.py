@@ -1930,42 +1930,10 @@ def _drop_shared_mocks(
     return []
 
 
-def expand_real_files(
-    suite: MockTestSuite,
-    units: list[tuple[str | None, Any, MockSurface]],
-    out: StaticCheckResult,
-    only: set[str] | None = None,
-    defer: bool = False,
-) -> list[str]:
-    """Answer every file-op site of each case's `USE REAL FILE` files with
-    a pass-through directive (`MockDirective.real_file`): the statement runs
-    as written. Refuses a file the program does not declare, an indexed or
-    relative file, a site a MOCK also answers, and a multi-file OPEN/CLOSE
-    mixing a real file with a mocked one (the statement runs once, so it
-    cannot be half real).
-
-    `units` are (owner, ast, surface): the entry program (owner None), or
-    the `USE REAL CALL` programs (owner their PROGRAM-ID), whose files are
-    real the same way -- AWS CardDemo's CBSTM03A does its file I/O in the
-    CBSTM03B it calls. With `defer`, a file no unit declares is left in
-    `out.real_file_deferred` for the real programs instead of refused;
-    `only` limits the pass to those files."""
-    from lucille.cobol.api import ProgramLayoutIndex
-    from lucille.mock.analysis.refusal._gates import matching_directives
-    from lucille.mock.model import (
-        FILE_OP_CATEGORIES,
-        MockDirective,
-    )
-
+def _check_file_checks_are_real(suite: MockTestSuite) -> list[str]:
+    """Ensure every EXPECT/SAVE FILE has a matching USE REAL FILE in its case."""
     problems: list[str] = []
-    if only is None:
-        problems += _add_real_sorts(suite, units)
-    wanted = {real.file for case in suite.test_cases for real in case.real_files}
-    checked = {check.file for case in suite.test_cases for check in case.file_checks}
-    if only is not None:
-        wanted &= only
-        checked &= only
-    for case in suite.test_cases if only is None else ():
+    for case in suite.test_cases:
         real_names = {real.file for real in case.real_files}
         for check in case.file_checks:
             if check.file not in real_names:
@@ -1974,8 +1942,15 @@ def expand_real_files(
                     f"{check.kind} FILE {check.file} (.cut line {check.line}) "
                     f"needs USE REAL FILE {check.file} in the case or BEFORE-EACH"
                 )
-    if not wanted:
-        return problems
+    return problems
+
+
+def _collect_unit_selects(
+    units: list[tuple[str | None, Any, MockSurface]],
+) -> tuple[dict[str, int], dict[str, str | None], dict[str, Any]]:
+    """Collect SELECT lines, owning program IDs, and layout indexes across *units*."""
+    from lucille.cobol.api import ProgramLayoutIndex
+
     selects: dict[str, int] = {}
     owners: dict[str, str | None] = {}
     indexes: dict[str, Any] = {}
@@ -1991,14 +1966,21 @@ def expand_real_files(
                 selects[name] = location.line
                 owners[name] = owner
                 indexes[name] = index_of_unit
-    if defer:
-        out.real_file_deferred = {f for f in wanted | checked if f not in selects}
-        wanted -= out.real_file_deferred
-        checked -= out.real_file_deferred
-        if not wanted:
-            return problems
+    return selects, owners, indexes
+
+
+def _validate_real_file_layouts(
+    files: set[str],
+    selects: dict[str, int],
+    indexes: dict[str, Any],
+    suite: MockTestSuite,
+    checked: set[str],
+    out: StaticCheckResult,
+) -> tuple[dict[str, set[str]], list[str]]:
+    """Validate declared organizations and populate layouts for *files*."""
     record_names: dict[str, set[str]] = {}
-    for file in sorted(wanted | checked):
+    problems: list[str] = []
+    for file in sorted(files):
         index = indexes.get(file)
         facts = index.file_facts(file) if index is not None else None
         if facts is None or file not in selects:
@@ -2028,6 +2010,125 @@ def expand_real_files(
             ),
             variable=_is_variable(organization, facts),
         )
+    return record_names, problems
+
+
+def _real_directives_for_site(
+    suite: MockTestSuite,
+    case: Any,
+    site: Any,
+    record_names: dict[str, set[str]],
+    own: list[Any],
+) -> list[str]:
+    """Attach pass-through directives for one boundary site in *case*."""
+    from lucille.mock.analysis.refusal._gates import matching_directives
+    from lucille.mock.model import MockDirective
+
+    problems: list[str] = []
+    keys = {key.upper() for key in site.keys}
+    for real in case.real_files:
+        if real.file not in record_names:
+            continue
+        names = {real.file} | record_names.get(real.file, set())
+        hit = sorted(keys & names)
+        if not hit:
+            continue
+        key = real.file if real.file in keys else hit[0]
+        mocked = [
+            d
+            for d in matching_directives(case.mocks, site)
+            if d.file_key.upper() in names
+        ]
+        mocked = _drop_shared_mocks(suite, case, mocked, names)
+        if mocked:
+            problems.append(
+                f"refused (REAL_FILE_ALSO_MOCKED): TESTCASE {case.name!r}: "
+                f"{site.label} at line {site.line} is answered by both "
+                f"USE REAL FILE {real.file} and MOCK {mocked[0].describe()}"
+            )
+            continue
+        if site.category is None:
+            continue
+        if any(d.category is site.category and d.key == key for d in own):
+            continue
+        own.append(MockDirective(category=site.category, key=key, real_file=real.file))
+    return problems
+
+
+def _attach_real_file_directives(
+    suite: MockTestSuite,
+    sites: list[Any],
+    record_names: dict[str, set[str]],
+) -> list[str]:
+    """Add pass-through real-file directives per case and refuse mixed statements."""
+    from lucille.mock.analysis.refusal._gates import matching_directives
+
+    problems: list[str] = []
+    for case in suite.test_cases:
+        if not case.real_files:
+            continue
+        own: list[Any] = []
+        for site in sites:
+            problems.extend(
+                _real_directives_for_site(suite, case, site, record_names, own)
+            )
+        case.mocks = [*case.mocks, *own]
+        for site in sites:
+            matches = matching_directives(case.mocks, site)
+            if matches and len({d.real_file is None for d in matches}) > 1:
+                problems.append(
+                    f"refused (REAL_FILE_MIXED_STATEMENT): TESTCASE {case.name!r}: "
+                    f"{site.label} at line {site.line} names a real file and a "
+                    "mocked one; a statement runs once, so make every file it "
+                    "names real, or none"
+                )
+    return problems
+
+
+def expand_real_files(
+    suite: MockTestSuite,
+    units: list[tuple[str | None, Any, MockSurface]],
+    out: StaticCheckResult,
+    only: set[str] | None = None,
+    defer: bool = False,
+) -> list[str]:
+    """Answer every file-op site of each case's `USE REAL FILE` files with
+    a pass-through directive (`MockDirective.real_file`): the statement runs
+    as written. Refuses a file the program does not declare, an indexed or
+    relative file, a site a MOCK also answers, and a multi-file OPEN/CLOSE
+    mixing a real file with a mocked one (the statement runs once, so it
+    cannot be half real).
+
+    `units` are (owner, ast, surface): the entry program (owner None), or
+    the `USE REAL CALL` programs (owner their PROGRAM-ID), whose files are
+    real the same way -- AWS CardDemo's CBSTM03A does its file I/O in the
+    CBSTM03B it calls. With `defer`, a file no unit declares is left in
+    `out.real_file_deferred` for the real programs instead of refused;
+    `only` limits the pass to those files."""
+    from lucille.mock.model import FILE_OP_CATEGORIES
+
+    problems: list[str] = []
+    if only is None:
+        problems += _add_real_sorts(suite, units)
+        problems += _check_file_checks_are_real(suite)
+    wanted = {real.file for case in suite.test_cases for real in case.real_files}
+    checked = {check.file for case in suite.test_cases for check in case.file_checks}
+    if only is not None:
+        wanted &= only
+        checked &= only
+    if not wanted:
+        return problems
+    selects, owners, indexes = _collect_unit_selects(units)
+    if defer:
+        out.real_file_deferred = {f for f in wanted | checked if f not in selects}
+        wanted -= out.real_file_deferred
+        checked -= out.real_file_deferred
+        if not wanted:
+            return problems
+    record_names, layout_problems = _validate_real_file_layouts(
+        wanted | checked, selects, indexes, suite, checked, out
+    )
+    problems.extend(layout_problems)
     if problems:
         return problems
     out.real_file_selects.update({file: selects[file] for file in wanted})
@@ -2041,50 +2142,7 @@ def expand_real_files(
         for s in surface.boundary_sites
         if s.category in FILE_OP_CATEGORIES
     ]
-    for case in suite.test_cases:
-        if not case.real_files:
-            continue
-        own: list[MockDirective] = []
-        for site in sites:
-            keys = {key.upper() for key in site.keys}
-            for real in case.real_files:
-                if real.file not in record_names:
-                    continue
-                names = {real.file} | record_names.get(real.file, set())
-                hit = sorted(keys & names)
-                if not hit:
-                    continue
-                key = real.file if real.file in keys else hit[0]
-                mocked = [
-                    d
-                    for d in matching_directives(case.mocks, site)
-                    if d.file_key.upper() in names
-                ]
-                mocked = _drop_shared_mocks(suite, case, mocked, names)
-                if mocked:
-                    problems.append(
-                        f"refused (REAL_FILE_ALSO_MOCKED): TESTCASE {case.name!r}: "
-                        f"{site.label} at line {site.line} is answered by both "
-                        f"USE REAL FILE {real.file} and MOCK {mocked[0].describe()}"
-                    )
-                    continue
-                if site.category is None:
-                    continue
-                if any(d.category is site.category and d.key == key for d in own):
-                    continue
-                own.append(
-                    MockDirective(category=site.category, key=key, real_file=real.file)
-                )
-        case.mocks = [*case.mocks, *own]
-        for site in sites:
-            matches = matching_directives(case.mocks, site)
-            if matches and len({d.real_file is None for d in matches}) > 1:
-                problems.append(
-                    f"refused (REAL_FILE_MIXED_STATEMENT): TESTCASE {case.name!r}: "
-                    f"{site.label} at line {site.line} names a real file and a "
-                    "mocked one; a statement runs once, so make every file it "
-                    "names real, or none"
-                )
+    problems.extend(_attach_real_file_directives(suite, sites, record_names))
     return problems
 
 

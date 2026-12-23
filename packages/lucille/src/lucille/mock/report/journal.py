@@ -87,6 +87,58 @@ def append_entry(
 _ENTRY_FIELDS = ("step", "summary", "status", "command", "decision")
 
 
+def _load_batch_items(stripped: str) -> list[Any]:
+    if stripped.startswith("["):
+        try:
+            loaded = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise JournalError(f"not a JSON array ({exc.msg})") from exc
+        return loaded if isinstance(loaded, list) else [loaded]
+    raw: list[Any] = []
+    for number, line in enumerate(stripped.split("\n"), start=1):
+        if not line.strip():
+            continue
+        try:
+            raw.append(json.loads(line))
+        except json.JSONDecodeError as exc:
+            raise JournalError(f"line {number}: not JSON ({exc.msg})") from exc
+    return raw
+
+
+def _validate_batch_entry(number: int, item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        raise JournalError(f"entry {number}: not a JSON object")
+    # `time` is what every line the journal itself writes carries: it
+    # is kept, so a journal can be replayed or merged (#390).
+    unknown = sorted(set(item) - set(_ENTRY_FIELDS) - {"time"})
+    if unknown:
+        raise JournalError(
+            f"entry {number}: unknown field(s) {', '.join(unknown)} "
+            f"(expected: {', '.join(_ENTRY_FIELDS)})"
+        )
+    if not all(isinstance(item.get(k, ""), str) for k in _ENTRY_FIELDS):
+        raise JournalError(f"entry {number}: every field must be a string")
+    if (
+        not str(item.get("step", "")).strip()
+        or not str(item.get("summary", "")).strip()
+    ):
+        raise JournalError(f"entry {number}: step and summary must not be empty")
+    if "time" in item:
+        try:
+            datetime.strptime(str(item["time"]), _TIME_FORMAT)
+        except ValueError:
+            raise JournalError(
+                f"entry {number}: time {item['time']!r} is not YYYY-MM-DDTHH:MM:SSZ"
+            ) from None
+    status = item.get("status", "ok")
+    if status not in STATUSES:
+        raise JournalError(
+            f"entry {number}: unknown status {status!r} "
+            f"(expected one of: {', '.join(STATUSES)})"
+        )
+    return item
+
+
 def parse_batch(text: str) -> list[dict[str, Any]]:
     """Entries for `lu mock journal --from`: a JSON array of objects, or
     one object per line (the journal's own format; its `time` is kept, and
@@ -98,56 +150,8 @@ def parse_batch(text: str) -> list[dict[str, Any]]:
     stripped = text.strip()
     if not stripped:
         raise JournalError("no entries to append")
-    raw: list[Any]
-    if stripped.startswith("["):
-        try:
-            loaded = json.loads(stripped)
-        except json.JSONDecodeError as exc:
-            raise JournalError(f"not a JSON array ({exc.msg})") from exc
-        raw = loaded if isinstance(loaded, list) else [loaded]
-    else:
-        raw = []
-        for number, line in enumerate(stripped.split("\n"), start=1):
-            if not line.strip():
-                continue
-            try:
-                raw.append(json.loads(line))
-            except json.JSONDecodeError as exc:
-                raise JournalError(f"line {number}: not JSON ({exc.msg})") from exc
-    entries: list[dict[str, Any]] = []
-    for number, item in enumerate(raw, start=1):
-        if not isinstance(item, dict):
-            raise JournalError(f"entry {number}: not a JSON object")
-        # `time` is what every line the journal itself writes carries: it
-        # is kept, so a journal can be replayed or merged (#390).
-        unknown = sorted(set(item) - set(_ENTRY_FIELDS) - {"time"})
-        if unknown:
-            raise JournalError(
-                f"entry {number}: unknown field(s) {', '.join(unknown)} "
-                f"(expected: {', '.join(_ENTRY_FIELDS)})"
-            )
-        if not all(isinstance(item.get(k, ""), str) for k in _ENTRY_FIELDS):
-            raise JournalError(f"entry {number}: every field must be a string")
-        if (
-            not str(item.get("step", "")).strip()
-            or not str(item.get("summary", "")).strip()
-        ):
-            raise JournalError(f"entry {number}: step and summary must not be empty")
-        if "time" in item:
-            try:
-                datetime.strptime(str(item["time"]), _TIME_FORMAT)
-            except ValueError:
-                raise JournalError(
-                    f"entry {number}: time {item['time']!r} is not YYYY-MM-DDTHH:MM:SSZ"
-                ) from None
-        status = item.get("status", "ok")
-        if status not in STATUSES:
-            raise JournalError(
-                f"entry {number}: unknown status {status!r} "
-                f"(expected one of: {', '.join(STATUSES)})"
-            )
-        entries.append(item)
-    return entries
+    raw = _load_batch_items(stripped)
+    return [_validate_batch_entry(number, item) for number, item in enumerate(raw, 1)]
 
 
 def read_journal(path: Path) -> tuple[list[dict[str, Any]], list[str]]:

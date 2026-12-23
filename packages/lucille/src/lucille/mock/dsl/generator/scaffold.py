@@ -556,6 +556,347 @@ def _cancel_cover_lines(
     return lines
 
 
+def _emit_bundle_notes(bundle: FixtureBundle, lines: list[str]) -> None:
+    # What the bundle itself says it could not generate (issue #331): the
+    # bundle-level entries under TESTSUITE, each fixture's own above its
+    # MOCK (`_bundle_mock_directives`), and all of them on stderr -- a
+    # header/detail FD generated through its first 01 record only must
+    # not read as a clean scaffold whose recorded goldens can be trusted.
+    fixture_notes = [
+        note
+        for scenario in bundle.scenarios
+        for fixture in scenario.fixtures
+        for note in fixture.unresolved
+    ]
+    suite_notes = [
+        n for n in dict.fromkeys(bundle.unresolved) if n not in fixture_notes
+    ]
+    if suite_notes:
+        lines.extend(f"*> NOTE: {_comment_text(note)}" for note in suite_notes)
+        lines.append("")
+    for note in dict.fromkeys([*bundle.unresolved, *fixture_notes]):
+        print(
+            f"lu mock generate: note: the fixture bundle could not generate "
+            f"everything -- {note}",
+            file=sys.stderr,
+        )
+
+
+def _scenario_directives(
+    scenario: Scenario,
+    entry: str,
+    thru: str | None,
+    surface: MockSurface,
+    mock_keys: dict[tuple[MockCategory, str], BoundarySite],
+    registry: TallyRegistry,
+    placeholder_keys: frozenset[tuple[str, str]],
+    source: ProgramContext | None,
+) -> tuple[
+    set[str] | None,
+    list[str],
+    set[tuple[MockCategory, str]],
+    dict[tuple[MockCategory, str], CallCountOverride],
+]:
+    # Only the sites this case can reach: a mock for a boundary in a
+    # paragraph nothing PERFORMs from the entry (or reached only via a
+    # CICS HANDLE) is UNMATCHED_MOCK to the very lint this file has to
+    # pass (issue #143). Its VERIFY goes with it -- `_render_expectation`
+    # drops counts for keys that got no MOCK directive.
+    reachable = source.reachable_from(entry, thru=thru) if source is not None else None
+    scenario_keys = (
+        mock_keys
+        if reachable is None
+        else {
+            pair: site
+            for pair, site in mock_keys.items()
+            if site.paragraph_name in reachable
+        }
+    )
+    directive_lines, declared_keys, call_count_overrides = _bundle_mock_directives(
+        scenario, surface, scenario_keys, registry, placeholder_keys, source
+    )
+    if (
+        source is not None
+        and reachable is not None
+        and source.whenever_quiet(directive_lines)
+    ):
+        # Mocks that never make a WHENEVER fire never reach its handler
+        # either: lint then leaves the handler out of the reachable set
+        # and would refuse its boundaries' mocks as UNMATCHED (#244).
+        quiet = source.reachable_from(entry, follow_whenever=False, thru=thru)
+        if quiet is not None and quiet != reachable:
+            reachable = quiet
+            scenario_keys = {
+                pair: site
+                for pair, site in mock_keys.items()
+                if site.paragraph_name in reachable
+            }
+            directive_lines, declared_keys, call_count_overrides = (
+                _bundle_mock_directives(
+                    scenario,
+                    surface,
+                    scenario_keys,
+                    registry,
+                    placeholder_keys,
+                    source,
+                )
+            )
+    return reachable, directive_lines, declared_keys, call_count_overrides
+
+
+def _should_demote_existing_count(
+    existing: CallCountOverride | None,
+    reason: str,
+    key_pair: tuple[MockCategory, str],
+    expectations: Any,
+    surface: MockSurface,
+    reachable: set[str] | None,
+    row_scope: Any,
+    source: ProgramContext | None,
+) -> bool:
+    if existing is None:
+        return True
+    if existing.demote_reason is not None or source is None:
+        return False
+    if reason not in (
+        _CONDITIONAL_SITE_REASON,
+        _UNREACHED_SITE_REASON,
+        # Several sites, some behind a branch (COCRDLIC reads
+        # forward in two places and backward in two): the
+        # loop-end count is one site's loop, run once.
+        _SEVERAL_SITES_REASON,
+    ):
+        return False
+    return any(
+        _site_under_branch(site, source.program)
+        # After a branch that may end the run (`IF ... GOBACK`):
+        # the scenario taking it never reaches the loop at all.
+        or (row_scope is not None and not _site_in_scope(site, row_scope))
+        for site in _sites_for_key(
+            *key_pair,
+            surface,
+            reachable,
+            _count_keys(expectations).get(key_pair[0], ()),
+        )
+    )
+
+
+def _apply_conditional_call_count_overrides(
+    expectations: Any,
+    surface: MockSurface,
+    reachable: set[str] | None,
+    scope: Any,
+    row_scope: Any,
+    source: ProgramContext | None,
+    call_count_overrides: dict[tuple[MockCategory, str], CallCountOverride],
+) -> None:
+    for key_pair, reason in _conditional_call_count_keys(
+        expectations, surface, reachable, scope, row_scope
+    ):
+        # Wins over a loop-end count (a browse's READNEXT answered once
+        # with a row and once with ENDFILE): that count holds only when
+        # the case reaches the loop, which here is not known.
+        existing = call_count_overrides.get(key_pair)
+        if not _should_demote_existing_count(
+            existing,
+            reason,
+            key_pair,
+            expectations,
+            surface,
+            reachable,
+            row_scope,
+            source,
+        ):
+            continue
+        if row_scope is not None and any(
+            _after_possible_stop(site, row_scope)
+            for site in _sites_for_key(
+                *key_pair,
+                surface,
+                reachable,
+                _count_keys(expectations).get(key_pair[0], ()),
+            )
+        ):
+            reason = _AFTER_STOP_REASON
+        call_count_overrides[key_pair] = CallCountOverride(
+            demote_reason=reason, from_placeholder=False
+        )
+
+
+def _apply_use_procedure_overrides(
+    expectations: Any,
+    surface: MockSurface,
+    call_count_overrides: dict[tuple[MockCategory, str], CallCountOverride],
+) -> None:
+    if surface.use_procedures is None:
+        return
+    # A mocked file statement's exception outcome runs a USE
+    # procedure, which can end a read loop early or change what
+    # runs next (NIST SQ122A): no count is exact.
+    for expectation in expectations:
+        if expectation.kind != "call_count":
+            continue
+        category_str, _, key = expectation.ref.partition(":")
+        try:
+            key_pair = (MockCategory(category_str), key)
+        except ValueError:
+            continue
+        call_count_overrides[key_pair] = CallCountOverride(
+            demote_reason=_USE_PROCEDURE_REASON, from_placeholder=False
+        )
+
+
+def _apply_source_and_scope_overrides(
+    expectations: Any,
+    surface: MockSurface,
+    reachable: set[str] | None,
+    scope: Any,
+    source: ProgramContext | None,
+    call_count_overrides: dict[tuple[MockCategory, str], CallCountOverride],
+) -> None:
+    if source is not None:
+        for key_pair in _endless_read_keys(expectations, surface, reachable, source):
+            call_count_overrides.setdefault(
+                key_pair,
+                CallCountOverride(
+                    demote_reason=_NO_END_READ_REASON, from_placeholder=False
+                ),
+            )
+        for key_pair in _early_exit_read_keys(expectations, surface, reachable, source):
+            # Wins over an end-of-file count (`_status_read_eof`): a
+            # row that takes the exit stops the reads before it. A
+            # placeholder READ ends on its first call, before any row.
+            existing = call_count_overrides.get(key_pair)
+            if existing is None or (
+                existing.demote_reason is None and not existing.from_placeholder
+            ):
+                call_count_overrides[key_pair] = CallCountOverride(
+                    demote_reason=_EARLY_EXIT_READ_REASON,
+                    from_placeholder=False,
+                )
+        for key_pair, count in _unlooped_read_counts(
+            expectations, surface, reachable, source
+        ).items():
+            call_count_overrides.setdefault(
+                key_pair, CallCountOverride(count=count, from_placeholder=False)
+            )
+    if scope is not None:
+        for key_pair, count in _once_per_site_counts(
+            expectations, surface, reachable, scope
+        ).items():
+            call_count_overrides.setdefault(
+                key_pair, CallCountOverride(count=count, from_placeholder=False)
+            )
+
+
+def _render_scenario_checks(
+    expectations: Any,
+    declared_keys: set[tuple[MockCategory, str]],
+    call_count_overrides: dict[tuple[MockCategory, str], CallCountOverride],
+    source: ProgramContext | None,
+) -> list[str]:
+    counted_boundaries = _rendered_call_count_refs(
+        expectations, declared_keys, call_count_overrides
+    )
+    # One check per line: a record written by 80 WRITE sites (a NIST
+    # main line) gave 80 identical `*> STUB EXPECT` lines.
+    rendered: set[str] = set()
+    out: list[str] = []
+    for expectation in expectations:
+        for line in _render_expectation(
+            expectation,
+            declared_keys,
+            call_count_overrides,
+            counted_boundaries,
+            source.pictures if source is not None else None,
+            source,
+        ):
+            if line.strip() and line in rendered:
+                continue
+            rendered.add(line)
+            out.append(f"    {line}")
+    # What the case's CICS commands send (map fields, message text,
+    # COMMAREA, next transaction): the checks an online program's case
+    # otherwise lacks.
+    sent = cics_sent_stub_lines(
+        sorted(declared_keys, key=lambda pair: (pair[0].value, pair[1])),
+        source,
+        rendered,
+    )
+    rendered.update(sent)
+    out.extend(f"    {line}" for line in sent)
+    # A record output no count covers (a WRITE in a read loop): a
+    # placeholder `run --record-expectations` fills, so a program that
+    # writes every second record no longer passes.
+    out.extend(
+        f"    {line}" for line in _uncounted_output_lines(declared_keys, rendered)
+    )
+    # What the program computes itself (counts, totals, flags,
+    # RETURN-CODE): recorded by `run --record-expectations`.
+    out.extend(f"    {line}" for line in state_stub_lines(source, rendered))
+    return out
+
+
+def _build_scenario_case_lines(
+    scenario: Scenario,
+    entry: str,
+    surface: MockSurface,
+    mock_keys: dict[tuple[MockCategory, str], BoundarySite],
+    registry: TallyRegistry,
+    placeholder_keys: frozenset[tuple[str, str]],
+    source: ProgramContext | None,
+) -> tuple[list[str], set[str] | None]:
+    thru = source.main_line_thru(entry) if source is not None else None
+    case_lines = [f'TESTCASE "{_quote_safe(scenario.name)}"']
+    case_lines.extend(f"    {line}" for line in _verification_comment_lines(scenario))
+    reachable, directive_lines, declared_keys, call_count_overrides = (
+        _scenario_directives(
+            scenario,
+            entry,
+            thru,
+            surface,
+            mock_keys,
+            registry,
+            placeholder_keys,
+            source,
+        )
+    )
+    case_lines.extend(f"    {line}" for line in directive_lines)
+    case_lines.extend(
+        f"    {line}"
+        for line in _cancel_cover_lines(surface, reachable, directive_lines)
+    )
+    if source is not None:
+        case_lines.extend(f"    {line}" for line in source.setup_lines)
+    case_lines.extend(
+        f"    {line}" for line in _entry_parameter_lines(scenario, source)
+    )
+    case_lines.append(f"    PERFORM {entry}" + (f" THRU {thru}" if thru else ""))
+    case_lines.extend(
+        f"    {line}" for line in _capture_stub_lines(_capture_targets(directive_lines))
+    )
+    expectations = _merged_call_counts(scenario.expectations)
+    scope = row_scope = None
+    if source is not None and reachable is not None:
+        scope = source.exact_count_scope(entry, reachable, thru=thru)
+        row_scope = source.exact_count_scope(
+            entry, reachable, loops_exact=True, thru=thru
+        )
+    _apply_conditional_call_count_overrides(
+        expectations, surface, reachable, scope, row_scope, source, call_count_overrides
+    )
+    _apply_source_and_scope_overrides(
+        expectations, surface, reachable, scope, source, call_count_overrides
+    )
+    _apply_use_procedure_overrides(expectations, surface, call_count_overrides)
+    case_lines.extend(
+        _render_scenario_checks(
+            expectations, declared_keys, call_count_overrides, source
+        )
+    )
+    return case_lines, reachable
+
+
 def _scaffold_with_bundle(
     suite_name: str,
     surface: MockSurface,
@@ -588,29 +929,7 @@ def _scaffold_with_bundle(
     registry = _build_shadow_tally_registry(bundle, mock_keys, fallback_entry)
 
     lines = [f'TESTSUITE "{_quote_safe(suite_name)}"', ""]
-    # What the bundle itself says it could not generate (issue #331): the
-    # bundle-level entries under TESTSUITE, each fixture's own above its
-    # MOCK (`_bundle_mock_directives`), and all of them on stderr -- a
-    # header/detail FD generated through its first 01 record only must
-    # not read as a clean scaffold whose recorded goldens can be trusted.
-    fixture_notes = [
-        note
-        for scenario in bundle.scenarios
-        for fixture in scenario.fixtures
-        for note in fixture.unresolved
-    ]
-    suite_notes = [
-        n for n in dict.fromkeys(bundle.unresolved) if n not in fixture_notes
-    ]
-    if suite_notes:
-        lines.extend(f"*> NOTE: {_comment_text(note)}" for note in suite_notes)
-        lines.append("")
-    for note in dict.fromkeys([*bundle.unresolved, *fixture_notes]):
-        print(
-            f"lu mock generate: note: the fixture bundle could not generate "
-            f"everything -- {note}",
-            file=sys.stderr,
-        )
+    _emit_bundle_notes(bundle, lines)
     skipped_scenarios = 0
     duplicate_scenarios: list[str] = []
     emitted_bodies: set[tuple[str, ...]] = set()
@@ -622,217 +941,21 @@ def _scaffold_with_bundle(
             # non-empty PROCEDURE DIVISION; reported below, not per-scenario.
             skipped_scenarios += 1
             continue
-        # Only the sites this case can reach: a mock for a boundary in a
-        # paragraph nothing PERFORMs from the entry (or reached only via a
-        # CICS HANDLE) is UNMATCHED_MOCK to the very lint this file has to
-        # pass (issue #143). Its VERIFY goes with it -- `_render_expectation`
-        # drops counts for keys that got no MOCK directive.
-        thru = source.main_line_thru(entry) if source is not None else None
-        reachable = (
-            source.reachable_from(entry, thru=thru) if source is not None else None
-        )
-        case_start = len(lines)
-        lines.append(f'TESTCASE "{_quote_safe(scenario.name)}"')
-        lines.extend(f"    {line}" for line in _verification_comment_lines(scenario))
-        scenario_keys = (
-            mock_keys
-            if reachable is None
-            else {
-                pair: site
-                for pair, site in mock_keys.items()
-                if site.paragraph_name in reachable
-            }
-        )
-        directive_lines, declared_keys, call_count_overrides = _bundle_mock_directives(
-            scenario, surface, scenario_keys, registry, placeholder_keys, source
-        )
-        if (
-            source is not None
-            and reachable is not None
-            and source.whenever_quiet(directive_lines)
-        ):
-            # Mocks that never make a WHENEVER fire never reach its handler
-            # either: lint then leaves the handler out of the reachable set
-            # and would refuse its boundaries' mocks as UNMATCHED (#244).
-            quiet = source.reachable_from(entry, follow_whenever=False, thru=thru)
-            if quiet is not None and quiet != reachable:
-                reachable = quiet
-                scenario_keys = {
-                    pair: site
-                    for pair, site in mock_keys.items()
-                    if site.paragraph_name in reachable
-                }
-                directive_lines, declared_keys, call_count_overrides = (
-                    _bundle_mock_directives(
-                        scenario,
-                        surface,
-                        scenario_keys,
-                        registry,
-                        placeholder_keys,
-                        source,
-                    )
-                )
-        lines.extend(f"    {line}" for line in directive_lines)
-        lines.extend(
-            f"    {line}"
-            for line in _cancel_cover_lines(surface, reachable, directive_lines)
-        )
-        if source is not None:
-            lines.extend(f"    {line}" for line in source.setup_lines)
-        lines.extend(f"    {line}" for line in _entry_parameter_lines(scenario, source))
-        lines.append(f"    PERFORM {entry}" + (f" THRU {thru}" if thru else ""))
-        lines.extend(
-            f"    {line}"
-            for line in _capture_stub_lines(_capture_targets(directive_lines))
-        )
-        expectations = _merged_call_counts(scenario.expectations)
-        scope = row_scope = None
-        if source is not None and reachable is not None:
-            scope = source.exact_count_scope(entry, reachable, thru=thru)
-            row_scope = source.exact_count_scope(
-                entry, reachable, loops_exact=True, thru=thru
-            )
-        for key_pair, reason in _conditional_call_count_keys(
-            expectations, surface, reachable, scope, row_scope
-        ):
-            # Wins over a loop-end count (a browse's READNEXT answered once
-            # with a row and once with ENDFILE): that count holds only when
-            # the case reaches the loop, which here is not known.
-            existing = call_count_overrides.get(key_pair)
-            if existing is None or (
-                existing.demote_reason is None
-                and reason
-                in (
-                    _CONDITIONAL_SITE_REASON,
-                    _UNREACHED_SITE_REASON,
-                    # Several sites, some behind a branch (COCRDLIC reads
-                    # forward in two places and backward in two): the
-                    # loop-end count is one site's loop, run once.
-                    _SEVERAL_SITES_REASON,
-                )
-                and source is not None
-                and any(
-                    _site_under_branch(site, source.program)
-                    # After a branch that may end the run (`IF ... GOBACK`):
-                    # the scenario taking it never reaches the loop at all.
-                    or (row_scope is not None and not _site_in_scope(site, row_scope))
-                    for site in _sites_for_key(
-                        *key_pair,
-                        surface,
-                        reachable,
-                        _count_keys(expectations).get(key_pair[0], ()),
-                    )
-                )
-            ):
-                if row_scope is not None and any(
-                    _after_possible_stop(site, row_scope)
-                    for site in _sites_for_key(
-                        *key_pair,
-                        surface,
-                        reachable,
-                        _count_keys(expectations).get(key_pair[0], ()),
-                    )
-                ):
-                    reason = _AFTER_STOP_REASON
-                call_count_overrides[key_pair] = CallCountOverride(
-                    demote_reason=reason, from_placeholder=False
-                )
-        if source is not None:
-            for key_pair in _endless_read_keys(
-                expectations, surface, reachable, source
-            ):
-                call_count_overrides.setdefault(
-                    key_pair,
-                    CallCountOverride(
-                        demote_reason=_NO_END_READ_REASON, from_placeholder=False
-                    ),
-                )
-            for key_pair in _early_exit_read_keys(
-                expectations, surface, reachable, source
-            ):
-                # Wins over an end-of-file count (`_status_read_eof`): a
-                # row that takes the exit stops the reads before it. A
-                # placeholder READ ends on its first call, before any row.
-                existing = call_count_overrides.get(key_pair)
-                if existing is None or (
-                    existing.demote_reason is None and not existing.from_placeholder
-                ):
-                    call_count_overrides[key_pair] = CallCountOverride(
-                        demote_reason=_EARLY_EXIT_READ_REASON,
-                        from_placeholder=False,
-                    )
-            for key_pair, count in _unlooped_read_counts(
-                expectations, surface, reachable, source
-            ).items():
-                call_count_overrides.setdefault(
-                    key_pair, CallCountOverride(count=count, from_placeholder=False)
-                )
-        if scope is not None:
-            for key_pair, count in _once_per_site_counts(
-                expectations, surface, reachable, scope
-            ).items():
-                call_count_overrides.setdefault(
-                    key_pair, CallCountOverride(count=count, from_placeholder=False)
-                )
-        if surface.use_procedures is not None:
-            # A mocked file statement's exception outcome runs a USE
-            # procedure, which can end a read loop early or change what
-            # runs next (NIST SQ122A): no count is exact.
-            for expectation in expectations:
-                if expectation.kind != "call_count":
-                    continue
-                category_str, _, key = expectation.ref.partition(":")
-                try:
-                    key_pair = (MockCategory(category_str), key)
-                except ValueError:
-                    continue
-                call_count_overrides[key_pair] = CallCountOverride(
-                    demote_reason=_USE_PROCEDURE_REASON, from_placeholder=False
-                )
-        counted_boundaries = _rendered_call_count_refs(
-            expectations, declared_keys, call_count_overrides
-        )
-        # One check per line: a record written by 80 WRITE sites (a NIST
-        # main line) gave 80 identical `*> STUB EXPECT` lines.
-        rendered: set[str] = set()
-        for expectation in expectations:
-            for line in _render_expectation(
-                expectation,
-                declared_keys,
-                call_count_overrides,
-                counted_boundaries,
-                source.pictures if source is not None else None,
-                source,
-            ):
-                if line.strip() and line in rendered:
-                    continue
-                rendered.add(line)
-                lines.append(f"    {line}")
-        # What the case's CICS commands send (map fields, message text,
-        # COMMAREA, next transaction): the checks an online program's case
-        # otherwise lacks.
-        sent = cics_sent_stub_lines(
-            sorted(declared_keys, key=lambda pair: (pair[0].value, pair[1])),
+        case_lines, reachable = _build_scenario_case_lines(
+            scenario,
+            entry,
+            surface,
+            mock_keys,
+            registry,
+            placeholder_keys,
             source,
-            rendered,
         )
-        rendered.update(sent)
-        lines.extend(f"    {line}" for line in sent)
-        # A record output no count covers (a WRITE in a read loop): a
-        # placeholder `run --record-expectations` fills, so a program that
-        # writes every second record no longer passes.
-        lines.extend(
-            f"    {line}" for line in _uncounted_output_lines(declared_keys, rendered)
-        )
-        # What the program computes itself (counts, totals, flags,
-        # RETURN-CODE): recorded by `run --record-expectations`.
-        lines.extend(f"    {line}" for line in state_stub_lines(source, rendered))
-        body = _case_identity(lines[case_start + 1 :])
+        body = _case_identity(case_lines[1:])
         if body in emitted_bodies:
-            del lines[case_start:]
             duplicate_scenarios.append(scenario.name)
             continue
         emitted_bodies.add(body)
+        lines.extend(case_lines)
         # That the case reached the arm it is named for, not only that the
         # program ran (design/mock/2026-09-04-scenario-branch-verification.md).
         # After the duplicate check: a case with the same inputs as an

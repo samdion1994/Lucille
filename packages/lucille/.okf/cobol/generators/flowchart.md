@@ -14,8 +14,11 @@ timestamp: 2026-10-15T00:00:00Z
 controls statement counts, edge labels, fall-through edges, unreachable nodes,
 and synthetic external-CALL nodes. CLI: `lu cobol analyze program-flow --format
 mermaid|dot` ([cli.md](../cli.md)). Both generators render the same things,
-differing only in each target format's attribute syntax. Start with
-[Nodes and ids](#nodes-and-ids), then [Edges](#edges).
+differing only in each target format's attribute syntax; each `generate()`
+delegates to `_append_procedure_nodes()`, `_append_terminal_nodes()`,
+`_append_branch_nodes()`, and `_append_edges()`, sharing module-level
+`_resolve_visible_edge()`. Start with [Nodes and ids](#nodes-and-ids), then
+[Edges](#edges).
 
 ## Contents
 

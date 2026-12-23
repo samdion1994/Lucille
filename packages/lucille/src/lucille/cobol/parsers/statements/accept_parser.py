@@ -30,6 +30,118 @@ class AcceptStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.ACCEPT, "ACCEPT")
 
+    _EXTENDED_FLAG_SETTERS: dict[str, str] = {
+        "SECURE": "set_secure",
+        "NO-ECHO": "set_no_echo",
+        "AUTO-SKIP": "set_auto_skip",
+        "UPPER": "set_upper",
+    }
+
+    @staticmethod
+    def _parse_from_clause(token_stream: ITokenStream, stmt: IOAcceptStatement) -> None:
+        """Parse optional ``FROM source [format-words...]`` clause."""
+        token = token_stream.peek()
+        if not (
+            token
+            and (
+                token.type == TokenType.FROM
+                or (token.value and token.value.upper() == "FROM")
+            )
+        ):
+            return
+        token_stream.consume()
+        skip_whitespace(token_stream)
+
+        src = token_stream.peek()
+        if not (
+            src and src.type != TokenType.PERIOD and not is_statement_boundary(src)
+        ):
+            return
+        token_stream.consume()
+        from_parts = [src.value or ""]
+        skip_whitespace(token_stream)
+        # FROM ENVIRONMENT names the environment variable with a
+        # following literal or identifier; capture it as the
+        # statement's environment_name (contract field) instead of
+        # dropping it (string literal) or folding it into
+        # from_source (identifier).
+        if (src.value or "").upper() == "ENVIRONMENT":
+            name_tok = token_stream.peek()
+            if (
+                name_tok
+                and name_tok.value
+                and name_tok.type in (TokenType.STRING_LITERAL, TokenType.IDENTIFIER)
+                and not is_statement_boundary(name_tok)
+            ):
+                token_stream.consume()
+                stmt.set_environment_name(name_tok.value.strip("\"'"))
+                skip_whitespace(token_stream)
+        # Capture a trailing format phrase (e.g. ACCEPT x FROM DATE
+        # YYYYMMDD / FROM DAY YYYYDDD). Without this the format word
+        # was left in the stream and re-parsed as a phantom paragraph.
+        nxt = token_stream.peek()
+        while (
+            nxt and nxt.type == TokenType.IDENTIFIER and not is_statement_boundary(nxt)
+        ):
+            token_stream.consume()
+            from_parts.append(nxt.value or "")
+            skip_whitespace(token_stream)
+            nxt = token_stream.peek()
+        stmt.set_from(" ".join(p for p in from_parts if p))
+
+    @classmethod
+    def _parse_extended_clauses(
+        cls, token_stream: ITokenStream, stmt: IOAcceptStatement
+    ) -> None:
+        """Parse extended ACCEPT clauses: AT, SECURE, NO-ECHO, AUTO-SKIP, UPPER, TIMEOUT."""
+        # Extended ACCEPT clauses (M3b): AT positioning, SECURE, NO-ECHO,
+        # TIMEOUT, AUTO-SKIP, UPPER, optionally introduced by WITH and in
+        # any order/combination (grammar shapes taken from
+        # examples/cobol/shamrice/accept.cbl and accept-secure.cbl -- only
+        # the combined-numeric AT form is handled here since that's the
+        # only form confirmed in real ACCEPT usage; DISPLAY additionally
+        # supports the AT LINE/COLUMN keyword form since DISPLAY's own
+        # corpus usage is also 100% numeric and that form is speculative
+        # IBM-grammar coverage there, not corpus-driven).
+        while not token_stream.is_empty():
+            token = token_stream.peek()
+            if not token or token.type == TokenType.PERIOD:
+                break
+            if token.type == TokenType.WITH:
+                token_stream.consume()
+                skip_whitespace(token_stream)
+                continue
+            if token.type == TokenType.AT:
+                token_stream.consume()
+                skip_whitespace(token_stream)
+                num = token_stream.peek()
+                if num and num.value and num.value.isdigit():
+                    token_stream.consume()
+                    line, column = divmod(int(num.value), 100)
+                    stmt.set_position(line, column)
+                skip_whitespace(token_stream)
+                continue
+            if token.type == TokenType.IDENTIFIER and token.value:
+                upper_value = token.value.upper()
+                setter_name = cls._EXTENDED_FLAG_SETTERS.get(upper_value)
+                if setter_name is not None:
+                    token_stream.consume()
+                    getattr(stmt, setter_name)(True)
+                    skip_whitespace(token_stream)
+                    continue
+                if upper_value == "TIMEOUT":
+                    token_stream.consume()
+                    skip_whitespace(token_stream)
+                    num = token_stream.peek()
+                    if num and num.value and num.value.isdigit():
+                        token_stream.consume()
+                        stmt.set_timeout(int(num.value))
+                    skip_whitespace(token_stream)
+                    continue
+            # Unrecognized clause token: stop rather than silently
+            # consuming (matches the rest of this file's convention).
+            break
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> IOAcceptStatement:
@@ -70,117 +182,9 @@ class AcceptStatementParser(IStatementParser):
                 skip_whitespace(token_stream)
             stmt.set_from("MESSAGE COUNT")
 
-        # Optional FROM clause
-        token = token_stream.peek()
-        if token and (
-            token.type == TokenType.FROM
-            or (token.value and token.value.upper() == "FROM")
-        ):
-            token_stream.consume()
-            skip_whitespace(token_stream)
-
-            src = token_stream.peek()
-            if src and src.type != TokenType.PERIOD and not is_statement_boundary(src):
-                token_stream.consume()
-                from_parts = [src.value or ""]
-                skip_whitespace(token_stream)
-                # FROM ENVIRONMENT names the environment variable with a
-                # following literal or identifier; capture it as the
-                # statement's environment_name (contract field) instead of
-                # dropping it (string literal) or folding it into
-                # from_source (identifier).
-                if (src.value or "").upper() == "ENVIRONMENT":
-                    name_tok = token_stream.peek()
-                    if (
-                        name_tok
-                        and name_tok.value
-                        and name_tok.type
-                        in (TokenType.STRING_LITERAL, TokenType.IDENTIFIER)
-                        and not is_statement_boundary(name_tok)
-                    ):
-                        token_stream.consume()
-                        stmt.set_environment_name(name_tok.value.strip("\"'"))
-                        skip_whitespace(token_stream)
-                # Capture a trailing format phrase (e.g. ACCEPT x FROM DATE
-                # YYYYMMDD / FROM DAY YYYYDDD). Without this the format word
-                # was left in the stream and re-parsed as a phantom paragraph.
-                nxt = token_stream.peek()
-                while (
-                    nxt
-                    and nxt.type == TokenType.IDENTIFIER
-                    and not is_statement_boundary(nxt)
-                ):
-                    token_stream.consume()
-                    from_parts.append(nxt.value or "")
-                    skip_whitespace(token_stream)
-                    nxt = token_stream.peek()
-                stmt.set_from(" ".join(p for p in from_parts if p))
-
+        self._parse_from_clause(token_stream, stmt)
         skip_whitespace(token_stream)
-
-        # Extended ACCEPT clauses (M3b): AT positioning, SECURE, NO-ECHO,
-        # TIMEOUT, AUTO-SKIP, UPPER, optionally introduced by WITH and in
-        # any order/combination (grammar shapes taken from
-        # examples/cobol/shamrice/accept.cbl and accept-secure.cbl -- only
-        # the combined-numeric AT form is handled here since that's the
-        # only form confirmed in real ACCEPT usage; DISPLAY additionally
-        # supports the AT LINE/COLUMN keyword form since DISPLAY's own
-        # corpus usage is also 100% numeric and that form is speculative
-        # IBM-grammar coverage there, not corpus-driven).
-        while not token_stream.is_empty():
-            token = token_stream.peek()
-            if not token:
-                break
-            if token.type == TokenType.PERIOD:
-                break
-            if token.type == TokenType.WITH:
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                continue
-            if token.type == TokenType.AT:
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                num = token_stream.peek()
-                if num and num.value and num.value.isdigit():
-                    token_stream.consume()
-                    line, column = divmod(int(num.value), 100)
-                    stmt.set_position(line, column)
-                skip_whitespace(token_stream)
-                continue
-            if token.type == TokenType.IDENTIFIER and token.value:
-                upper_value = token.value.upper()
-                if upper_value == "SECURE":
-                    token_stream.consume()
-                    stmt.set_secure(True)
-                    skip_whitespace(token_stream)
-                    continue
-                if upper_value == "NO-ECHO":
-                    token_stream.consume()
-                    stmt.set_no_echo(True)
-                    skip_whitespace(token_stream)
-                    continue
-                if upper_value == "AUTO-SKIP":
-                    token_stream.consume()
-                    stmt.set_auto_skip(True)
-                    skip_whitespace(token_stream)
-                    continue
-                if upper_value == "UPPER":
-                    token_stream.consume()
-                    stmt.set_upper(True)
-                    skip_whitespace(token_stream)
-                    continue
-                if upper_value == "TIMEOUT":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    num = token_stream.peek()
-                    if num and num.value and num.value.isdigit():
-                        token_stream.consume()
-                        stmt.set_timeout(int(num.value))
-                    skip_whitespace(token_stream)
-                    continue
-            # Unrecognized clause token: stop rather than silently
-            # consuming (matches the rest of this file's convention).
-            break
+        self._parse_extended_clauses(token_stream, stmt)
 
         # Optional [ON] EXCEPTION / NOT [ON] EXCEPTION handlers (screen /
         # COBOL 2002 form). Previously the handler bodies escaped to the

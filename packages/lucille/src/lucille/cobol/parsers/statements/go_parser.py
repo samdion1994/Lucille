@@ -182,6 +182,17 @@ class GoStatementParser(IStatementParser):
                 continue
             break
 
+    @staticmethod
+    def _peek_after_layout(token_stream: ITokenStream) -> Any:
+        """Consume layout tokens and return the next token (or None)."""
+        while not token_stream.is_empty():
+            tok = token_stream.peek()
+            if tok and tok.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
+                token_stream.consume()
+                continue
+            return tok
+        return None
+
     def _parse_depending_on_clause(
         self, token_stream: ITokenStream, stmt: GoStatement
     ) -> None:
@@ -191,21 +202,8 @@ class GoStatementParser(IStatementParser):
             token_stream: Token stream positioned after target paragraph
             stmt: GoStatement to populate with DEPENDING ON variable
         """
-
-        def _skip_layout() -> None:
-            while not token_stream.is_empty():
-                tok = token_stream.peek()
-                if tok and tok.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
-                    token_stream.consume()
-                    continue
-                break
-
         # Check for DEPENDING keyword
-        _skip_layout()
-        if token_stream.is_empty():
-            return
-
-        next_token = token_stream.peek()
+        next_token = self._peek_after_layout(token_stream)
         if not next_token or not next_token.value:
             return
         if next_token.value.upper() != "DEPENDING":
@@ -218,22 +216,14 @@ class GoStatementParser(IStatementParser):
         # here when it was absent left the variable in the stream, where it
         # was re-parsed as a phantom paragraph and the jump table read as an
         # unconditional GO TO its first target.
-        _skip_layout()
-        if token_stream.is_empty():
-            return
-
-        next_token = token_stream.peek()
-        if next_token and next_token.value and next_token.value.upper() == "ON":
-            token_stream.consume()  # consume optional ON
-
-        # Parse variable name
-        _skip_layout()
-        if token_stream.is_empty():
-            return
-
-        next_token = token_stream.peek()
+        next_token = self._peek_after_layout(token_stream)
         if not next_token:
             return
+        if next_token.value and next_token.value.upper() == "ON":
+            token_stream.consume()  # consume optional ON
+            next_token = self._peek_after_layout(token_stream)
+            if not next_token:
+                return
 
         var_name = next_token.value
         if var_name and var_name != ".":

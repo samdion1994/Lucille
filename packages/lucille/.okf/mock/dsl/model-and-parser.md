@@ -3,7 +3,7 @@ type: Module
 title: DSL AST model, parser, and static helpers
 description: lucille.mock.model dataclasses and category sets, dsl/parser.py architecture (_CutParser, parse_cut, parse_cut_all_errors), and shared DSL helpers (cut_names.py, pictures.py, stub_expectations.py).
 tags: [dsl, model, parser, cut-names, pictures, stub-expectations]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # DSL AST model, parser, and static helpers
@@ -160,7 +160,9 @@ and `report/json_report.py`:
 Raw-text scanner over `.cut` files that already passed `parse_cut()` (guaranteeing balanced
 `MOCK`/`END-MOCK` pairs and valid `PROVIDER` boundaries):
 
-- `scan_stub_expectations(cut_text, suite)` returns `StubScanResult` with:
+- `scan_stub_expectations(cut_text, suite)` collects case/provider headers and `PERFORM`
+  lines via `_scan_cut_headers`, classifies each non-mock line via `_classify_stub_line`
+  (`_resolve_stub_owner` / `_owning_header_for_line`), and returns `StubScanResult` with:
   - `stubs` (`StubExpectation`): valid `*> STUB EXPECT <data-name> [-- <note>]` comments
     attributed to their ordinary (non-`PROVIDER`) `TESTCASE`.
   - `counts` (`CountStub`): `*> VERIFY <mock> WAS CALLED <count not exact ...>` comments

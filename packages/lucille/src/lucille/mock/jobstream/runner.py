@@ -464,6 +464,104 @@ class JobRun:
             if not self.options.keep:
                 shutil.rmtree(self.work, ignore_errors=True)
 
+    def _require_engine_for_cobol(self, job: Any) -> None:
+        if self.options.engine is not None:
+            return
+        cobol = [
+            launched_program(step)
+            for step in job.steps
+            if step.program
+            and launched_program(step)
+            not in NOOP_PROGRAMS | COPY_PROGRAMS | SORT_PROGRAMS
+            and self.source_of(launched_program(step)) is not None
+        ]
+        if cobol:
+            # Before any step runs, not in the middle of the job.
+            raise ValueError(
+                f"JobOptions.engine is required to run COBOL step program {cobol[0]}"
+            )
+
+    def _evaluate_step_conditions(
+        self, name: str, step: Any
+    ) -> tuple[bool, StepResult | None, bool]:
+        """Evaluate COND/IF for *step*; return ``(runs, early_result, stopped)``."""
+        runs = True
+        deciding = step.condition
+        try:
+            for deciding in _conditions(step):
+                runs = step_runs(
+                    deciding,
+                    self.rcs,
+                    self.abended,
+                    bypassed=self.bypassed,
+                    step=name,
+                )
+                if not runs:
+                    break
+        except ConditionError as exc:
+            self.gaps.append(f"step {name}: condition {deciding!r}: {exc}")
+            return (
+                False,
+                StepResult(name, step.program, "none", "gap", detail=str(exc)),
+                True,
+            )
+        if not runs:
+            self.bypassed.add(name)
+            return (
+                False,
+                StepResult(
+                    name,
+                    step.program,
+                    "none",
+                    "bypassed",
+                    detail=f"condition {deciding} bypasses it",
+                ),
+                False,
+            )
+        return True, None, False
+
+    def _execute_job_steps(self, job: Any, stopped: bool) -> list[StepResult]:
+        steps: list[StepResult] = []
+        for index, step in enumerate(job.steps):
+            if step.program is None:
+                if not _expanded_after(job.steps, index):
+                    # A PROC that was not found: its steps would silently
+                    # vanish and the job "pass" with nothing run.
+                    name = (step.name or f"STEP{len(steps) + 1}").upper()
+                    detail = f"PROC {step.procedure} was not found, so its steps cannot run (pass --proclib)"
+                    steps.append(StepResult(name, None, "none", "gap", detail=detail))
+                    self.gaps.append(f"step {name}: {detail}")
+                    stopped = True
+                continue  # an EXEC PROC: its expanded steps follow
+            name = (step.name or f"STEP{len(steps) + 1}").upper()
+            if stopped:
+                steps.append(
+                    StepResult(
+                        name,
+                        step.program,
+                        "none",
+                        "bypassed",
+                        detail="the job stopped earlier",
+                    )
+                )
+                continue
+            runs, early, stopped = self._evaluate_step_conditions(name, step)
+            if not runs:
+                assert early is not None
+                steps.append(early)
+                continue
+            result = self._run_step(name, step)
+            steps.append(result)
+            if result.status == "gap":
+                self.gaps.append(f"step {name} ({step.program}): {result.detail}")
+                stopped = True
+            elif result.status in ("abended", "failed"):
+                self.rcs[name] = None
+                self.abended = True
+            else:
+                self.rcs[name] = result.rc
+        return steps
+
     def _run(self) -> dict[str, Any]:
         from lucille.cobol.api import parse_jcl
 
@@ -504,88 +602,10 @@ class JobRun:
             self.notes.append(
                 f"{len(parsed.jobs)} jobs in the deck: only {job.name} runs"
             )
-        if self.options.engine is None:
-            cobol = [
-                launched_program(step)
-                for step in job.steps
-                if step.program
-                and launched_program(step)
-                not in NOOP_PROGRAMS | COPY_PROGRAMS | SORT_PROGRAMS
-                and self.source_of(launched_program(step)) is not None
-            ]
-            if cobol:
-                # Before any step runs, not in the middle of the job.
-                raise ValueError(
-                    f"JobOptions.engine is required to run COBOL step program {cobol[0]}"
-                )
+        self._require_engine_for_cobol(job)
         self._load_inputs()
-        steps: list[StepResult] = []
         stopped = self._open_db_state()
-        for index, step in enumerate(job.steps):
-            if step.program is None:
-                if not _expanded_after(job.steps, index):
-                    # A PROC that was not found: its steps would silently
-                    # vanish and the job "pass" with nothing run.
-                    name = (step.name or f"STEP{len(steps) + 1}").upper()
-                    detail = f"PROC {step.procedure} was not found, so its steps cannot run (pass --proclib)"
-                    steps.append(StepResult(name, None, "none", "gap", detail=detail))
-                    self.gaps.append(f"step {name}: {detail}")
-                    stopped = True
-                continue  # an EXEC PROC: its expanded steps follow
-            name = (step.name or f"STEP{len(steps) + 1}").upper()
-            if stopped:
-                steps.append(
-                    StepResult(
-                        name,
-                        step.program,
-                        "none",
-                        "bypassed",
-                        detail="the job stopped earlier",
-                    )
-                )
-                continue
-            runs = True
-            deciding = step.condition
-            try:
-                for deciding in _conditions(step):
-                    runs = step_runs(
-                        deciding,
-                        self.rcs,
-                        self.abended,
-                        bypassed=self.bypassed,
-                        step=name,
-                    )
-                    if not runs:
-                        break
-            except ConditionError as exc:
-                self.gaps.append(f"step {name}: condition {deciding!r}: {exc}")
-                steps.append(
-                    StepResult(name, step.program, "none", "gap", detail=str(exc))
-                )
-                stopped = True
-                continue
-            if not runs:
-                self.bypassed.add(name)
-                steps.append(
-                    StepResult(
-                        name,
-                        step.program,
-                        "none",
-                        "bypassed",
-                        detail=f"condition {deciding} bypasses it",
-                    )
-                )
-                continue
-            result = self._run_step(name, step)
-            steps.append(result)
-            if result.status == "gap":
-                self.gaps.append(f"step {name} ({step.program}): {result.detail}")
-                stopped = True
-            elif result.status in ("abended", "failed"):
-                self.rcs[name] = None
-                self.abended = True
-            else:
-                self.rcs[name] = result.rc
+        steps = self._execute_job_steps(job, stopped)
         report["steps"] = [s.to_dict() for s in steps]
         report["datasets"] = [d.to_dict() for d in self._finish()]
         if self.options.carry is not None:
@@ -1539,6 +1559,65 @@ class JobRun:
         elif dd.dataset:
             on_mutate(self.base_of(dataset_key(dd.dataset)))
 
+    def _stage_stub_inputs(
+        self,
+        name: str,
+        bindings: dict[str, list[Any]],
+        outputs: dict[str, str],
+        result: StepResult,
+    ) -> tuple[dict[str, bytes], dict[str, str]]:
+        staged: dict[str, bytes] = {}
+        unread: dict[str, str] = {}
+        for ddname, cards in bindings.items():
+            if ddname in outputs or not is_input_dd(cards[0]):
+                continue
+            path, why = self._input_file(name, ddname, cards, False)
+            if path is not None:
+                staged[ddname] = path.read_bytes()
+                result.reads.extend(dd.dataset for dd in cards if dd.dataset)
+            elif why:
+                unread[ddname] = why
+        return staged, unread
+
+    def _resolve_stub_output_data(
+        self,
+        program: str,
+        ddname: str,
+        action: str | None,
+        verb: str,
+        argument: str,
+        staged: dict[str, bytes],
+        unread: dict[str, str],
+    ) -> tuple[bytes | None, str | None]:
+        """Resolve bytes for one stub output action; return ``(data, gap_detail)``."""
+        if verb == "copy":
+            sources = argument.upper().split()
+            missing = [dd for dd in sources if dd not in staged]
+            if not sources or missing:
+                detail = f"stub {program}: {ddname} = copy {argument}: " + (
+                    "; ".join(
+                        unread.get(dd, f"the step has no input DD {dd}")
+                        for dd in missing
+                    )
+                    or "no DD named"
+                )
+                return None, detail
+            return b"".join(staged[dd] for dd in sources), None
+        if verb == "file":
+            path = Path(argument)
+            if not path.is_file():
+                return (
+                    None,
+                    f"stub {program}: {ddname} = file {argument}: no such file",
+                )
+            return path.read_bytes(), None
+        if verb == "empty":
+            return b"", None
+        return (
+            None,
+            f"stub {program}: {ddname} = {action!r} (use copy DD, empty or file PATH)",
+        )
+
     def _run_stub(
         self,
         name: str,
@@ -1554,17 +1633,7 @@ class JobRun:
             name, program, "stub", "ran", rc=stub.rc, detail="stubbed (no source)"
         )
         outputs = {dd.upper(): action for dd, action in stub.outputs.items()}
-        staged: dict[str, bytes] = {}
-        unread: dict[str, str] = {}
-        for ddname, cards in bindings.items():
-            if ddname in outputs or not is_input_dd(cards[0]):
-                continue
-            path, why = self._input_file(name, ddname, cards, False)
-            if path is not None:
-                staged[ddname] = path.read_bytes()
-                result.reads.extend(dd.dataset for dd in cards if dd.dataset)
-            elif why:
-                unread[ddname] = why
+        staged, unread = self._stage_stub_inputs(name, bindings, outputs, result)
         for ddname, cards in bindings.items():
             action = outputs.get(ddname)
             if action is None and (
@@ -1573,48 +1642,11 @@ class JobRun:
                 continue
             verb, _, argument = (action or "empty").strip().partition(" ")
             verb, argument = verb.lower(), argument.strip()
-            if verb == "copy":
-                sources = argument.upper().split()
-                missing = [dd for dd in sources if dd not in staged]
-                if not sources or missing:
-                    return StepResult(
-                        name,
-                        program,
-                        "stub",
-                        "gap",
-                        detail=(
-                            f"stub {program}: {ddname} = copy {argument}: "
-                            + (
-                                "; ".join(
-                                    unread.get(dd, f"the step has no input DD {dd}")
-                                    for dd in missing
-                                )
-                                or "no DD named"
-                            )
-                        ),
-                    )
-                data = b"".join(staged[dd] for dd in sources)
-            elif verb == "file":
-                path = Path(argument)
-                if not path.is_file():
-                    return StepResult(
-                        name,
-                        program,
-                        "stub",
-                        "gap",
-                        detail=f"stub {program}: {ddname} = file {argument}: no such file",
-                    )
-                data = path.read_bytes()
-            elif verb == "empty":
-                data = b""
-            else:
-                return StepResult(
-                    name,
-                    program,
-                    "stub",
-                    "gap",
-                    detail=f"stub {program}: {ddname} = {action!r} (use copy DD, empty or file PATH)",
-                )
+            data, gap_detail = self._resolve_stub_output_data(
+                program, ddname, action, verb, argument, staged, unread
+            )
+            if data is None:
+                return StepResult(name, program, "stub", "gap", detail=gap_detail)
             self._backup_output_target(on_mutate, name, ddname, cards)
             written = self._write_output(name, ddname, cards, data)
             if written:
@@ -2730,6 +2762,41 @@ def _refusal_detail(log: str) -> str | None:
     return None
 
 
+def _step_suite_mock_open(
+    stripped: str,
+    names: set[str],
+    real_sql: bool,
+    real_ims: bool,
+    mock_re: re.Pattern[str],
+) -> tuple[bool, bool]:
+    """Return ``(opened_mock, should_skip)`` for *stripped*."""
+    match = mock_re.match(stripped)
+    if match is not None:
+        return True, match.group("key").upper() in names
+    if stripped.upper().startswith("MOCK "):
+        return True, _drop_generated_mock(stripped, real_sql, real_ims)
+    return False, False
+
+
+def _step_suite_in_mock(
+    line: str,
+    stripped: str,
+    in_case: int,
+    skipping: bool,
+    end_mock_re: re.Pattern[str],
+    out: list[str],
+) -> tuple[bool, bool]:
+    """Process one line while inside a MOCK block; return ``(in_mock, skipping)``."""
+    in_mock = True
+    if end_mock_re.match(stripped):
+        in_mock = False
+        if skipping:
+            return False, False
+    if not skipping and in_case <= 1:
+        out.append(line)
+    return in_mock, skipping
+
+
 def step_suite(
     cut_text: str,
     files: list[StepFile],
@@ -2757,13 +2824,9 @@ def step_suite(
     for line in cut_text.split("\n"):
         stripped = line.strip()
         if in_mock:
-            if _END_MOCK_RE.match(stripped):
-                in_mock = False
-                if skipping:
-                    skipping = False
-                    continue
-            if not skipping and in_case <= 1:
-                out.append(line)
+            in_mock, skipping = _step_suite_in_mock(
+                line, stripped, in_case, skipping, _END_MOCK_RE, out
+            )
             continue
         if _TESTCASE_RE.match(stripped):
             in_case += 1
@@ -2772,16 +2835,11 @@ def step_suite(
             continue
         if in_case > 1:
             continue
-        match = _MOCK_RE.match(stripped)
-        if match is not None:
-            in_mock = True
-            skipping = match.group("key").upper() in names
-            if not skipping:
-                out.append(line)
-            continue
-        if stripped.upper().startswith("MOCK "):
-            in_mock = True
-            skipping = _drop_generated_mock(stripped, real_sql, real_ims)
+        opened, skip_mock = _step_suite_mock_open(
+            stripped, names, real_sql, real_ims, _MOCK_RE
+        )
+        if opened:
+            in_mock, skipping = True, skip_mock
             if not skipping:
                 out.append(line)
             continue

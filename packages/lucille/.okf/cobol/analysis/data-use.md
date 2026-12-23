@@ -3,7 +3,7 @@ type: Module
 title: Data Names and Unused-Variable Analysis
 description: Shared data-name normalization (_names.py) and UnusedVariableAnalyzer (unused_variables.py), plus routing to sibling data/IO/call pages (xref.md, move-linkage.md, io-analysis.md, dynamic-calls.md).
 tags: [analysis, unused-variables, names, data-use]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Data Names and Unused-Variable Analysis
@@ -93,7 +93,9 @@ report: UnusedVariableReport = UnusedVariableAnalyzer().analyze(
 
 Detects DATA DIVISION items (`FILE`, `WORKING-STORAGE`, `LOCAL-STORAGE`,
 `LINKAGE`; `FILLER` and `ANONYMOUS-<level>-<line>` excluded) never referenced
-in the PROCEDURE DIVISION. Single-unit scoped: contained programs' references
+in the PROCEDURE DIVISION (`_analyze` coordinates `_index_declared_items`,
+`_mark_item_usage`, `_mark_structural_usage`, and `_build_unused_report`).
+Single-unit scoped: contained programs' references
 count only for enclosing `GLOBAL` items (`_nested_referenced_names`), or all
 items of an OO `FACTORY`/`OBJECT` owner (`_OO_DATA_OWNERS`, #379 — keeping
 FACTORY and OBJECT scopes separate; `_whole_group_references` and
@@ -114,7 +116,8 @@ FACTORY and OBJECT scopes separate; `_whole_group_references` and
 * **Tokenized operands**: `_extract_identifiers` strips quoted literals,
   extracts `_names.IDENTIFIER_TOKEN_RE`, and filters `_NON_IDENTIFIER_WORDS`
   (deliberately over-inclusive so used items are never flagged unused).
-* **Condition/expression trees**: `_walk_expression_operands` walks
+* **Condition/expression trees**: `_walk_expression_operands` (delegating to
+  `_walk_binary_operands` and `_walk_fallback_operands`) walks
   `IfStatement.condition`, `PerformStatement.until_condition` (`condition_tree`
   preferred so SPECIAL-NAMES class-names are not treated as data items #539,
   falling back to `raw_condition`), `ComputeStatement.expression_tree`, and
@@ -145,7 +148,8 @@ FACTORY and OBJECT scopes separate; `_whole_group_references` and
     `ExecImsStatement.arguments` are swept explicitly.
   * CICS translator items: `DFHEIBLK` subtree and `DFHCOMMAREA` 01 are always
     marked used (fields under `DFHCOMMAREA` remain assessed).
-* **`used_group` and `in_using`**: `used_group` records the nearest enclosing
+* **`used_group` and `in_using`**: `used_group` (resolved via
+  `_named_ancestor_group`) records the nearest enclosing
   group named in code (downgraded to info by `lint`). `in_using` (serialized
   only when true) flags unit-own PROCEDURE DIVISION / ENTRY `USING` LINKAGE
   items so `lu scan` excludes positional parameters from unused-code lists.

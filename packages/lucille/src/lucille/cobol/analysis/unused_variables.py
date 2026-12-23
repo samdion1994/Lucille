@@ -555,6 +555,42 @@ def _names_from_value(value: object) -> set[str]:
     return _extract_identifiers(value)
 
 
+def _walk_binary_operands(
+    expr: ConditionalExpression | ArithmeticExpression,
+) -> set[str]:
+    """Collect operands from a conditional or arithmetic expression."""
+    if expr.left_operand is None and expr.right_operand is None:
+        # A condition the builder could not decompose (``X EXCEEDS Y``,
+        # a class test without IS) keeps only its raw text. Now that a
+        # PERFORM UNTIL guard is walked through its tree (#539), this
+        # is the only place its names can come from.
+        raw = expr.get_metadata("raw_condition")
+        if raw:
+            return _extract_identifiers(str(raw))
+    names: set[str] = set()
+    for operand in (expr.left_operand, expr.right_operand):
+        names |= _names_from_value(operand)
+    return names
+
+
+def _walk_fallback_operands(expr: CobolExpression) -> set[str]:
+    """Fallback identifier extraction for opaque expression shapes."""
+    # Unrecognized/opaque expression shape: fall back to the raw text this
+    # codebase always keeps around for exactly this situation. Scan every
+    # operand, not just the first -- a programmatically built expression may
+    # carry several, and dropping operands[1:] falsely reported those names
+    # unused.
+    names: set[str] = set()
+    if expr.operands:
+        for operand in expr.operands:
+            names |= _extract_identifiers(str(operand))
+        return names
+    raw = expr.get_metadata("raw_condition")
+    if raw:
+        names |= _extract_identifiers(str(raw))
+    return names
+
+
 def _walk_expression_operands(expr: CobolExpression | None) -> set[str]:
     """Collect every leaf identifier referenced by a condition/arithmetic
     expression tree (IF conditions, PERFORM UNTIL guards, COMPUTE
@@ -563,32 +599,22 @@ def _walk_expression_operands(expr: CobolExpression | None) -> set[str]:
     ``program_flow/condition_text.py``'s ``render_condition_text`` fallback
     chain.
     """
-    names: set[str] = set()
     if expr is None:
-        return names
+        return set()
 
     if isinstance(expr, LogicalExpression):
-        names |= _walk_expression_operands(expr.left_condition)
-        names |= _walk_expression_operands(expr.right_condition)
-        return names
+        return _walk_expression_operands(
+            expr.left_condition
+        ) | _walk_expression_operands(expr.right_condition)
 
     if isinstance(expr, FunctionCall):
+        names: set[str] = set()
         for arg in expr.arguments:
             names |= _names_from_value(arg)
         return names
 
     if isinstance(expr, (ConditionalExpression, ArithmeticExpression)):
-        if expr.left_operand is None and expr.right_operand is None:
-            # A condition the builder could not decompose (``X EXCEEDS Y``,
-            # a class test without IS) keeps only its raw text. Now that a
-            # PERFORM UNTIL guard is walked through its tree (#539), this
-            # is the only place its names can come from.
-            raw = expr.get_metadata("raw_condition")
-            if raw:
-                return _extract_identifiers(str(raw))
-        for operand in (expr.left_operand, expr.right_operand):
-            names |= _names_from_value(operand)
-        return names
+        return _walk_binary_operands(expr)
 
     tree = getattr(expr, "condition_tree", None)
     if isinstance(tree, CobolExpression):
@@ -598,19 +624,7 @@ def _walk_expression_operands(expr: CobolExpression | None) -> set[str]:
         # as if it were a data item (#539).
         return _walk_expression_operands(tree)
 
-    # Unrecognized/opaque expression shape: fall back to the raw text this
-    # codebase always keeps around for exactly this situation. Scan every
-    # operand, not just the first -- a programmatically built expression may
-    # carry several, and dropping operands[1:] falsely reported those names
-    # unused.
-    if expr.operands:
-        for operand in expr.operands:
-            names |= _extract_identifiers(str(operand))
-        return names
-    raw = expr.get_metadata("raw_condition")
-    if raw:
-        names |= _extract_identifiers(str(raw))
-    return names
+    return _walk_fallback_operands(expr)
 
 
 def _ancestor_names(item: Any) -> list[str]:
@@ -906,28 +920,11 @@ class UnusedVariableAnalyzer:
         report.caveats = merge_caveats(input_caveats(ast), provenance, report.caveats)
         return report
 
-    def _analyze(
-        self,
-        ast: CobolProgram,
-        *,
-        include_copybook_variables: bool,
-        copybook_item_names: set[str] | None,
-    ) -> UnusedVariableReport:
-        declared_items = collect_declared_items(ast)
-        if not declared_items:
-            return UnusedVariableReport()
-
-        referenced = self._collect_referenced_names(ast)
-        referenced |= self._collect_data_division_references(ast)
-        # A contained program sees only the container's GLOBAL items, so its
-        # references count for those alone (``get_all_statements()`` walks
-        # into contained programs, and crediting every one of their
-        # references here hid the container's genuinely unused items).
-        # The exception is IBM OO COBOL: data declared in a FACTORY or OBJECT
-        # paragraph is visible to every METHOD of that paragraph without a
-        # GLOBAL clause, so there the methods' references count for all of it.
-        nested_referenced = self._nested_referenced_names(ast)
-        shares_all_data = getattr(ast, "unit_kind", "PROGRAM") in _OO_DATA_OWNERS
+    @staticmethod
+    def _index_declared_items(
+        declared_items: list[CobolDataItem], shares_all_data: bool
+    ) -> tuple[set[int], dict[str, list[Any]]]:
+        """Build the GLOBAL/OO-visible id set and upper-case name index."""
         global_ids: set[int] = set()
         for item in declared_items:
             if shares_all_data or getattr(item, "is_global", False):
@@ -940,35 +937,49 @@ class UnusedVariableAnalyzer:
             for child in item.children:
                 if isinstance(child, ConditionNameItem):
                     by_name.setdefault(child.name.upper(), []).append(child)
+        return global_ids, by_name
 
-        own_refs = _NameMatcher(referenced, by_name)
-        global_refs = _NameMatcher(referenced | nested_referenced, by_name)
+    @classmethod
+    def _mark_item_usage(
+        cls,
+        item: CobolDataItem,
+        group_used: dict[int, bool],
+        global_ids: set[int],
+        own_refs: _NameMatcher,
+        global_refs: _NameMatcher,
+    ) -> bool:
+        """Recursively compute and memoize whether *item* or any child is used."""
+        key = id(item)
+        if key in group_used:
+            return group_used[key]
+        group_used[key] = False  # cycle guard
+        refs = global_refs if key in global_ids else own_refs
+        result = refs.names(item)
+        if not result:
+            result = any(
+                isinstance(child, ConditionNameItem) and refs.names(child)
+                for child in item.children
+            )
+        if not result:
+            result = any(
+                isinstance(child, CobolDataItem)
+                and cls._mark_item_usage(
+                    child, group_used, global_ids, own_refs, global_refs
+                )
+                for child in item.children
+            )
+        group_used[key] = result
+        return result
 
-        group_used: dict[int, bool] = {}
-
-        def is_used(item: CobolDataItem) -> bool:
-            key = id(item)
-            if key in group_used:
-                return group_used[key]
-            group_used[key] = False  # cycle guard
-            refs = global_refs if key in global_ids else own_refs
-            result = refs.names(item)
-            if not result:
-                for child in item.children:
-                    if isinstance(child, ConditionNameItem) and refs.names(child):
-                        result = True
-                        break
-            if not result:
-                for child in item.children:
-                    if isinstance(child, CobolDataItem) and is_used(child):
-                        result = True
-                        break
-            group_used[key] = result
-            return result
-
-        for item in declared_items:
-            is_used(item)
-
+    def _mark_structural_usage(
+        self,
+        ast: CobolProgram,
+        shares_all_data: bool,
+        own_refs: _NameMatcher,
+        by_name: dict[str, list[Any]],
+        group_used: dict[int, bool],
+    ) -> set[int]:
+        """Mark CORRESPONDING pairs, whole-group subtrees, and CICS translator items."""
         # ``MOVE CORRESPONDING A TO B``: the operands are the subordinates
         # of A and B that share a name (IBM: "items in identifier-1 and
         # identifier-2 with the same data-name"), so those -- and only
@@ -979,18 +990,21 @@ class UnusedVariableAnalyzer:
         statement_units = [ast]
         if shares_all_data:
             statement_units += _all_contained_units(ast)
-        for source_ref, target_ref in (
-            pair for unit in statement_units for pair in self._corresponding_pairs(unit)
-        ):
-            sources = [
-                i for i in own_refs.resolve(source_ref) if isinstance(i, CobolDataItem)
-            ]
-            targets = [
-                i for i in own_refs.resolve(target_ref) if isinstance(i, CobolDataItem)
-            ]
-            for source in sources:
-                for target in targets:
-                    _mark_corresponding_used(source, target, group_used)
+        for unit in statement_units:
+            for source_ref, target_ref in self._corresponding_pairs(unit):
+                sources = [
+                    i
+                    for i in own_refs.resolve(source_ref)
+                    if isinstance(i, CobolDataItem)
+                ]
+                targets = [
+                    i
+                    for i in own_refs.resolve(target_ref)
+                    if isinstance(i, CobolDataItem)
+                ]
+                for source in sources:
+                    for target in targets:
+                        _mark_corresponding_used(source, target, group_used)
 
         # A group passed whole to another program is consumed field by field
         # by code this analyzer cannot see, so every item beneath it is used.
@@ -1023,16 +1037,36 @@ class UnusedVariableAnalyzer:
             _mark_subtree_used(item, group_used)
         for item in by_name.get("DFHCOMMAREA", []):
             group_used[id(item)] = True
+        return via_group_ids
 
-        # REDEFINES: when the redefining item is used, its target shares
-        # the same physical storage and counts as used too. Iterated to a
-        # fixpoint for REDEFINES chains (A REDEFINES B REDEFINES C). The
-        # target is a sibling of the redefining item (COBOL requires it to
-        # be the preceding entry at the same level), which tells two
-        # same-named targets in different records apart; a name with no
-        # such sibling falls back to every item of that name.
-        _propagate_redefines(ast, by_name, is_used, group_used)
+    @staticmethod
+    def _named_ancestor_group(
+        item: CobolDataItem,
+        global_ids: set[int],
+        own_refs: _NameMatcher,
+        global_refs: _NameMatcher,
+    ) -> str | None:
+        """The nearest ancestor of *item* referenced by its own name."""
+        node = getattr(item, "parent", None)
+        while isinstance(node, CobolDataItem):
+            refs = global_refs if id(node) in global_ids else own_refs
+            if refs.names(node):
+                return str(node.name)
+            node = getattr(node, "parent", None)
+        return None
 
+    def _build_unused_report(
+        self,
+        declared_items: list[CobolDataItem],
+        group_used: dict[int, bool],
+        via_group_ids: set[int],
+        by_name: dict[str, list[Any]],
+        global_ids: set[int],
+        own_refs: _NameMatcher,
+        global_refs: _NameMatcher,
+        include_copybook_variables: bool,
+        copybook_item_names: set[str] | None,
+    ) -> UnusedVariableReport:
         report = UnusedVariableReport()
         report.total_variables = len(declared_items)
         report.referenced_variables = sum(
@@ -1044,17 +1078,6 @@ class UnusedVariableAnalyzer:
             if id(item) in via_group_ids
             and (line := int(getattr(item.location, "line", 0) or 0))
         )
-
-        def named_group(item: CobolDataItem) -> str | None:
-            """The nearest ancestor of *item* referenced by its own name."""
-            node = getattr(item, "parent", None)
-            while isinstance(node, CobolDataItem):
-                refs = global_refs if id(node) in global_ids else own_refs
-                if refs.names(node):
-                    return str(node.name)
-                node = getattr(node, "parent", None)
-            return None
-
         for item in declared_items:
             if group_used.get(id(item)):
                 continue
@@ -1072,11 +1095,75 @@ class UnusedVariableAnalyzer:
                     location=item.location,
                     from_copybook=from_copybook,
                     qualified_name=qualified_data_name(item, by_name),
-                    used_group=named_group(item),
+                    used_group=self._named_ancestor_group(
+                        item, global_ids, own_refs, global_refs
+                    ),
                 )
             )
-
         return report
+
+    def _analyze(
+        self,
+        ast: CobolProgram,
+        *,
+        include_copybook_variables: bool,
+        copybook_item_names: set[str] | None,
+    ) -> UnusedVariableReport:
+        declared_items = collect_declared_items(ast)
+        if not declared_items:
+            return UnusedVariableReport()
+
+        referenced = self._collect_referenced_names(ast)
+        referenced |= self._collect_data_division_references(ast)
+        # A contained program sees only the container's GLOBAL items, so its
+        # references count for those alone (``get_all_statements()`` walks
+        # into contained programs, and crediting every one of their
+        # references here hid the container's genuinely unused items).
+        # The exception is IBM OO COBOL: data declared in a FACTORY or OBJECT
+        # paragraph is visible to every METHOD of that paragraph without a
+        # GLOBAL clause, so there the methods' references count for all of it.
+        nested_referenced = self._nested_referenced_names(ast)
+        shares_all_data = getattr(ast, "unit_kind", "PROGRAM") in _OO_DATA_OWNERS
+        global_ids, by_name = self._index_declared_items(
+            declared_items, shares_all_data
+        )
+
+        own_refs = _NameMatcher(referenced, by_name)
+        global_refs = _NameMatcher(referenced | nested_referenced, by_name)
+        group_used: dict[int, bool] = {}
+
+        def is_used(item: CobolDataItem) -> bool:
+            return self._mark_item_usage(
+                item, group_used, global_ids, own_refs, global_refs
+            )
+
+        for item in declared_items:
+            is_used(item)
+
+        via_group_ids = self._mark_structural_usage(
+            ast, shares_all_data, own_refs, by_name, group_used
+        )
+
+        # REDEFINES: when the redefining item is used, its target shares
+        # the same physical storage and counts as used too. Iterated to a
+        # fixpoint for REDEFINES chains (A REDEFINES B REDEFINES C). The
+        # target is a sibling of the redefining item (COBOL requires it to
+        # be the preceding entry at the same level), which tells two
+        # same-named targets in different records apart; a name with no
+        # such sibling falls back to every item of that name.
+        _propagate_redefines(ast, by_name, is_used, group_used)
+
+        return self._build_unused_report(
+            declared_items,
+            group_used,
+            via_group_ids,
+            by_name,
+            global_ids,
+            own_refs,
+            global_refs,
+            include_copybook_variables,
+            copybook_item_names,
+        )
 
     # ------------------------------------------------------------------
     # PROCEDURE DIVISION reference collection

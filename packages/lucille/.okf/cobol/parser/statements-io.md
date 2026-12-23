@@ -3,7 +3,7 @@ type: Module
 title: I/O and EXEC statement parsers
 description: Per-verb parsing rules for the file and system statements -- OPEN, CLOSE, READ, WRITE, REWRITE, DELETE, START, UNLOCK, SORT / MERGE, RELEASE / RETURN, EXEC SQL / CICS / IMS DLI, Report Writer (INITIATE / GENERATE / TERMINATE / SUPPRESS) and the Communication Module verbs.
 tags: [parser, statement, io, read, write, sort, exec-sql, exec-cics]
-timestamp: 2026-11-24T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # I/O and EXEC statement parsers
@@ -33,19 +33,28 @@ verb token's location first); there is no node factory (removed in R15).
   `file_modes`. Pinned by
   `tests/unit/io_statements/test_open_read_parsers.py::TestOpenParserCoverage`.
 - Both file lists accept commas (`OPEN INPUT A, B`, `CLOSE F1, F2`), stop at
-  `is_statement_boundary`, and apply the H9 dedent check at every position.
+  `is_statement_boundary`, and apply the H9 dedent check at every position
+  (`OpenStatementParser._stops_open_file_list`).
 - OPEN options `[WITH] NO REWIND`, `REVERSED`, `[WITH] LOCK`; CLOSE options
-  `REEL` / `UNIT` / `[WITH] NO REWIND` / `[WITH] LOCK`, parsed in a loop per file
-  so combined options (`CLOSE F REEL WITH NO REWIND`) all survive, across several
-  files in one CLOSE.
+  `REEL` / `UNIT` / `[WITH] NO REWIND` / `[WITH] LOCK` / `FOR REMOVAL`, parsed
+  in a loop per file (`CloseStatementParser._parse_file_options`) so combined
+  options (`CLOSE F REEL WITH NO REWIND`) all survive, across several files in
+  one CLOSE.
 
 ## READ, WRITE, REWRITE, DELETE
 
-- **READ**: `AT` is optional (`END` / `NOT END`; a bare `END` is an AT END only
-  when it does not start `END PROGRAM` / `END FUNCTION` / `END DIVISION`); a separator may precede
-  the handler (`READ F ; AT END`). The `INTO` target and `KEY` name fold
-  qualifiers / subscripts. `READ F WITH LOCK KEY IS k` is accepted.
+- **READ**: `ReadStatementParser.parse` delegates to
+  `_parse_access_mode_and_into`, `_parse_key_clause`, `_parse_lock_clause`,
+  `_consume_optional_at_and_end`, and `_parse_not_clause` (using
+  `_owns_not_clause`). `AT` is optional (`END` / `NOT END`; a bare `END` is an
+  AT END only when it does not start `END PROGRAM` / `END FUNCTION` / `END
+  DIVISION`); a separator may precede the handler (`READ F ; AT END`). The
+  `INTO` target and `KEY` name fold qualifiers / subscripts. `READ F WITH LOCK
+  KEY IS k` is accepted.
 - **WRITE**:
+  - `WriteStatementParser.parse` delegates `ADVANCING` to
+    `_parse_advancing_clause` / `_consume_advancing_target`, `[AT] END-OF-PAGE`
+    to `_parse_eop_clause`, and `NOT` clauses to `_parse_not_clause`.
   - The record name and `FROM` source fold qualifiers / subscripts; `FROM` also
     takes a literal (an IBM / GnuCOBOL extension), stored re-quoted.
   - `BEFORE|AFTER [ADVANCING] {n [LINE|LINES] | identifier [LINE|LINES] |
@@ -69,27 +78,32 @@ verb token's location first); there is no node factory (removed in R15).
 
 ## START and UNLOCK
 
-- **START** (`start_parser.py`): the comparison words lex as dedicated token
-  types, not IDENTIFIERs, so they are matched by value -- including the `TO`
-  (`TokenType.TO`) after `OR EQUAL`; missing it blocks the key-name and every
-  handler after it. Accepted: `KEY IS = / > / >= k`, `KEY [IS] GREATER [THAN] OR
-  EQUAL [TO] k`, a separator before `INVALID KEY`. The key data-name is stored in
-  `IOStartStatement.key_name` (qualifiers / subscripts folded); `key_condition`
-  holds the operator.
+- **START** (`start_parser.py`): `parse` delegates `KEY` parsing to
+  `_parse_key_clause` / `_collect_key_condition`. The comparison words lex as
+  dedicated token types, not IDENTIFIERs, so they are matched by value --
+  including the `TO` (`TokenType.TO`) after `OR EQUAL`; missing it blocks the
+  key-name and every handler after it. Accepted: `KEY IS = / > / >= k`, `KEY
+  [IS] GREATER [THAN] OR EQUAL [TO] k`, a separator before `INVALID KEY`. The
+  key data-name is stored in `IOStartStatement.key_name` (qualifiers /
+  subscripts folded); `key_condition` holds the operator.
 - **UNLOCK**: the operand read is guarded by `is_statement_boundary`.
 
 ## SORT and MERGE
 
-- The clause loop (`WITH` / `COLLATING` / `USING` / `GIVING` / `INPUT` /
-  `OUTPUT` / ...) breaks on `is_statement_boundary` and the H9 dedent check (verb
-  column as reference) instead of consuming unknown tokens.
-- `_parse_keys` (`{ASCENDING|DESCENDING} KEY [IS] field-1, field-2 ...`; a
-  separator `;` reads as the `,`, META-C23) and
-  `_parse_file_list` (`USING` / `GIVING` lists) consume commas and continue,
-  break on statement boundaries, and take an optional `reference_column` for the
-  H9 check. A comma left unconsumed by the key loop would otherwise be eaten by the
-  outer loop together with a following USING / GIVING keyword. `KEY IS k`
-  (GnuCOBOL spelling) keeps the key; `SEQUENCE` also ends the key list.
+- Both parsers share `_parse_sort_merge_header`, `_stops_sort_merge_clause`, and
+  `_consume_procedure_clause`, dispatching per-verb clauses through
+  `_dispatch_sort_clause` / `_dispatch_merge_clause`. The clause loop (`WITH` /
+  `COLLATING` / `USING` / `GIVING` / `INPUT` / `OUTPUT` / ...) breaks on
+  `is_statement_boundary` and the H9 dedent check (verb column as reference)
+  instead of consuming unknown tokens.
+- `_parse_keys` (delegating each field list to `_collect_key_fields`;
+  `{ASCENDING|DESCENDING} KEY [IS] field-1, field-2 ...`; a separator `;` reads
+  as the `,`, META-C23) and `_parse_file_list` (`USING` / `GIVING` lists)
+  consume commas and continue, break on statement boundaries, and take an
+  optional `reference_column` for the H9 check. A comma left unconsumed by the
+  key loop would otherwise be eaten by the outer loop together with a following
+  USING / GIVING keyword. `KEY IS k` (GnuCOBOL spelling) keeps the key;
+  `SEQUENCE` also ends the key list.
 - Optional keywords: SORT `[WITH] DUPLICATES`, SORT/MERGE `[COLLATING]
   SEQUENCE [IS] name` (`_parse_collating_sequence`).
 - A file SORT (USING / GIVING / INPUT / OUTPUT present) or any MERGE that
@@ -105,8 +119,10 @@ verb token's location first); there is no node factory (removed in R15).
 
 `simple_statement_parsers.py`: RELEASE `FROM` and RETURN `INTO` operands go
 through `consume_optional_qualifiers`, as MOVE's do (`WS-REC OF GRP`,
-`TBL ( I )`). RETURN's `AT END` clause accepts a bare `END` (`AT` optional) and
-skips statement separators in its body.
+`TBL ( I )`). `ReturnStatementParser.parse` delegates to `_parse_return_header`,
+`_parse_return_clause`, `_parse_at_clause`, `_parse_not_at_end_clause`, and
+`_consume_at_end_body`; its `AT END` clause accepts a bare `END` (`AT` optional)
+and skips statement separators in its body.
 
 ## EXEC SQL, CICS and IMS
 
@@ -168,11 +184,12 @@ skips statement separators in its body.
 - **Report Writer**: `INITIATE`, `TERMINATE`, `SUPPRESS`
   (`report_writer_parsers.py`) and `GENERATE` (`simple_statement_parsers.py`).
   The REPORT SECTION itself is in [divisions.md](divisions.md).
-- **Communication Module** (COBOL-85): `SEND`, `RECEIVE`, `ENABLE`, `DISABLE`,
-  `PURGE` (`communication_parsers.py`; `PURGE` matched by value). `END-RECEIVE` is
-  in `SCOPE_TERMINATORS` and `STRAY_MARKERS`. RECEIVE's `NO DATA` / `WITH DATA`
-  handlers are separate bodies (a MOVE inside the first must not absorb `WITH
-  DATA`).
+- **Communication Module** (COBOL-85): `SEND` (`SendStatementParser.parse`
+  delegates `BEFORE|AFTER|ADVANCING` to `_parse_advancing_clause`), `RECEIVE`,
+  `ENABLE`, `DISABLE`, `PURGE` (`communication_parsers.py`; `PURGE` matched by
+  value). `END-RECEIVE` is in `SCOPE_TERMINATORS` and `STRAY_MARKERS`.
+  RECEIVE's `NO DATA` / `WITH DATA` handlers are separate bodies (a MOVE inside
+  the first must not absorb `WITH DATA`).
 - Operands use `_utils.collect_operands`.
 
 ## See also

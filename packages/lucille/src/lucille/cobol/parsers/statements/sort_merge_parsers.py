@@ -60,6 +60,65 @@ def _parse_procedure_range(
         stmt.set_output_procedure(proc_name, thru)
 
 
+_KEY_STOP_WORDS = frozenset(
+    {
+        "ASCENDING",
+        "DESCENDING",
+        "ON",
+        "WITH",
+        "COLLATING",
+        "SEQUENCE",
+        "INPUT",
+        "OUTPUT",
+        "USING",
+        "GIVING",
+        "DUPLICATES",
+    }
+)
+
+
+def _collect_key_fields(
+    ts: ITokenStream, order: str, reference_column: int | None
+) -> list[dict[str, str]]:
+    """Collect field names under one ``ASCENDING|DESCENDING [KEY [IS]]`` phrase."""
+    fields: list[dict[str, str]] = []
+    while not ts.is_empty():
+        f = ts.peek()
+        if not f:
+            break
+        if f.type in SEPARATOR_TOKEN_TYPES:
+            # A comma between key fields (`KEY a, b`) is a
+            # separator, not a terminator -- skip it and keep
+            # collecting fields.
+            ts.consume()
+            skip_whitespace(ts)
+            continue
+        fv = _val(f)
+        if f.type == TokenType.PERIOD or fv in _KEY_STOP_WORDS:
+            break
+        if f.type != TokenType.IDENTIFIER or is_statement_boundary(f):
+            break
+        # A missing period followed by what looks like the next
+        # paragraph/section header (H9): stop instead of folding
+        # it into the KEY field list. Disambiguated by
+        # indentation (Area A vs Area B) so a key field that
+        # merely wraps onto its own continuation line --
+        # legitimate for any field in the list, not just the
+        # first -- isn't misread as a boundary and dropped.
+        if looks_like_paragraph_boundary(ts) and looks_dedented_relative_to(
+            ts, reference_column
+        ):
+            warn_paragraph_boundary_swallowed(ts)
+            break
+        ts.consume()
+        # ``KEY K OF SR``: keep the qualifier (it was dropped,
+        # and ended the KEY list, losing every later key).
+        field = consume_optional_qualifiers(ts, f.value or "")
+        fields.append({"field": field, "order": order})
+        skip_whitespace(ts)
+    return fields
+
+
 def _parse_keys(
     ts: ITokenStream, reference_column: int | None = None
 ) -> list[dict[str, str]]:
@@ -93,59 +152,7 @@ def _parse_keys(
             if _skip_word(ts, "KEY"):
                 _skip_word(ts, "IS")
 
-            # Collect field names
-            while not ts.is_empty():
-                f = ts.peek()
-                if not f:
-                    break
-                if f.type in SEPARATOR_TOKEN_TYPES:
-                    # A comma between key fields (`KEY a, b`) is a
-                    # separator, not a terminator -- skip it and keep
-                    # collecting fields.
-                    ts.consume()
-                    skip_whitespace(ts)
-                    continue
-                fv = _val(f)
-                if f.type == TokenType.PERIOD or fv in (
-                    "ASCENDING",
-                    "DESCENDING",
-                    "ON",
-                    "WITH",
-                    "COLLATING",
-                    "SEQUENCE",
-                    "INPUT",
-                    "OUTPUT",
-                    "USING",
-                    "GIVING",
-                    "DUPLICATES",
-                ):
-                    break
-                if f.type == TokenType.IDENTIFIER:
-                    # A following statement's verb that lexes as a plain
-                    # IDENTIFIER (e.g. PURGE/RAISE/RESUME have no dedicated
-                    # TokenType) must not be folded into the KEY field list.
-                    if is_statement_boundary(f):
-                        break
-                    # A missing period followed by what looks like the next
-                    # paragraph/section header (H9): stop instead of folding
-                    # it into the KEY field list. Disambiguated by
-                    # indentation (Area A vs Area B) so a key field that
-                    # merely wraps onto its own continuation line --
-                    # legitimate for any field in the list, not just the
-                    # first -- isn't misread as a boundary and dropped.
-                    if looks_like_paragraph_boundary(ts) and looks_dedented_relative_to(
-                        ts, reference_column
-                    ):
-                        warn_paragraph_boundary_swallowed(ts)
-                        break
-                    ts.consume()
-                    # ``KEY K OF SR``: keep the qualifier (it was dropped,
-                    # and ended the KEY list, losing every later key).
-                    field = consume_optional_qualifiers(ts, f.value or "")
-                    keys.append({"field": field, "order": order})
-                else:
-                    break
-                skip_whitespace(ts)
+            keys.extend(_collect_key_fields(ts, order, reference_column))
         else:
             break
 
@@ -243,6 +250,55 @@ def _parse_file_list(
     return files
 
 
+def _parse_sort_merge_header(
+    token_stream: ITokenStream,
+    stmt: SortStatement | MergeStatement,
+    start_column: int | None,
+) -> None:
+    """Consume file-name and ON ASCENDING/DESCENDING KEY clauses."""
+    token = token_stream.peek()
+    if token and token.type not in (TokenType.PERIOD, None):
+        token_stream.consume()
+        stmt.set_file_name(token.value or "")
+    skip_whitespace(token_stream)
+
+    for k in _parse_keys(token_stream, start_column):
+        stmt.add_key(k["field"], k["order"])
+
+
+def _stops_sort_merge_clause(
+    token_stream: ITokenStream, token: Any, start_column: int | None
+) -> bool:
+    """True when *token* terminates SORT/MERGE clause scanning."""
+    if is_statement_boundary(token) or starts_negative_handler_phrase(token_stream):
+        # No period before the next statement, or an enclosing handler's
+        # ``NOT AT END`` / ``NOT INVALID KEY`` / ``NOT ON EXCEPTION``.
+        return True
+    if (
+        token.type == TokenType.IDENTIFIER
+        and looks_like_paragraph_boundary(token_stream)
+        and looks_dedented_relative_to(token_stream, start_column)
+    ):
+        # A missing period followed by what looks like the next
+        # paragraph/section header (H9): stop instead of falling through.
+        warn_paragraph_boundary_swallowed(token_stream)
+        return True
+    return False
+
+
+def _consume_procedure_clause(
+    token_stream: ITokenStream,
+    stmt: SortStatement | MergeStatement,
+    kind: str,
+) -> None:
+    """Consume ``INPUT|OUTPUT [PROCEDURE] [IS] name [THRU name]``."""
+    token_stream.consume()
+    skip_whitespace(token_stream)
+    _skip_word(token_stream, "PROCEDURE")
+    _skip_word(token_stream, "IS")
+    _parse_procedure_range(token_stream, stmt, kind)
+
+
 class SortStatementParser(IStatementParser):
     """Parser for SORT statements.
 
@@ -258,6 +314,39 @@ class SortStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.SORT, "SORT")
 
+    @staticmethod
+    def _dispatch_sort_clause(
+        token_stream: ITokenStream,
+        stmt: SortStatement,
+        val: str,
+        start_column: int | None,
+    ) -> None:
+        """Consume one SORT clause starting at *val*."""
+        if val in ("WITH", "DUPLICATES"):
+            # [WITH] DUPLICATES [IN ORDER]: WITH is optional.
+            _skip_word(token_stream, "WITH")
+            if _skip_word(token_stream, "DUPLICATES"):
+                stmt.duplicates_in_order = True
+                _skip_word(token_stream, "IN")
+                _skip_word(token_stream, "ORDER")
+        elif val in ("COLLATING", "SEQUENCE"):
+            stmt.collating_sequence = _parse_collating_sequence(token_stream)
+        elif val == "USING":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            for f in _parse_file_list(token_stream, start_column):
+                stmt.add_using_file(f)
+        elif val == "GIVING":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            for f in _parse_file_list(token_stream, start_column):
+                stmt.add_giving_file(f)
+        elif val in ("INPUT", "OUTPUT"):
+            _consume_procedure_clause(token_stream, stmt, val.lower())
+        else:
+            token_stream.consume()
+            skip_whitespace(token_stream)
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> SortStatement:
@@ -266,92 +355,19 @@ class SortStatementParser(IStatementParser):
         start_column = token_column(start)
         skip_whitespace(token_stream)
 
-        # File name
-        token = token_stream.peek()
-        if token and token.type not in (TokenType.PERIOD, None):
-            token_stream.consume()
-            stmt.set_file_name(token.value or "")
-        skip_whitespace(token_stream)
-
-        # Parse keys
-        keys = _parse_keys(token_stream, start_column)
-        for k in keys:
-            stmt.add_key(k["field"], k["order"])
+        _parse_sort_merge_header(token_stream, stmt, start_column)
 
         # Parse remaining clauses
         while not token_stream.is_empty():
             token = token_stream.peek()
             if not token:
                 break
-            val = _val(token)
-
             if token.type == TokenType.PERIOD:
                 token_stream.consume()
                 break
-            if is_statement_boundary(token):
-                # No period before the next statement: stop rather than
-                # swallow it as a bogus SORT clause token.
+            if _stops_sort_merge_clause(token_stream, token, start_column):
                 break
-            if starts_negative_handler_phrase(token_stream):
-                # An enclosing handler's ``NOT AT END`` / ``NOT INVALID
-                # KEY`` / ``NOT ON EXCEPTION``: not a clause of this verb.
-                break
-            if (
-                token.type == TokenType.IDENTIFIER
-                and looks_like_paragraph_boundary(token_stream)
-                and looks_dedented_relative_to(token_stream, start_column)
-            ):
-                # A missing period on this SORT followed by what looks like
-                # the next paragraph/section header (H9): stop instead of
-                # falling through to the generic-clause-token consume below.
-                warn_paragraph_boundary_swallowed(token_stream)
-                break
-            elif val in ("WITH", "DUPLICATES"):
-                # [WITH] DUPLICATES [IN ORDER]: WITH is optional.
-                _skip_word(token_stream, "WITH")
-                if _skip_word(token_stream, "DUPLICATES"):
-                    stmt.duplicates_in_order = True
-                    _skip_word(token_stream, "IN")
-                    _skip_word(token_stream, "ORDER")
-            elif val in ("COLLATING", "SEQUENCE"):
-                stmt.collating_sequence = _parse_collating_sequence(token_stream)
-            elif val == "USING":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                for f in _parse_file_list(token_stream, start_column):
-                    stmt.add_using_file(f)
-            elif val == "GIVING":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                for f in _parse_file_list(token_stream, start_column):
-                    stmt.add_giving_file(f)
-            elif val == "INPUT":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                n = token_stream.peek()
-                if n and _val(n) == "PROCEDURE":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                n = token_stream.peek()
-                if n and _val(n) == "IS":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                _parse_procedure_range(token_stream, stmt, "input")
-            elif val == "OUTPUT":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                n = token_stream.peek()
-                if n and _val(n) == "PROCEDURE":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                n = token_stream.peek()
-                if n and _val(n) == "IS":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                _parse_procedure_range(token_stream, stmt, "output")
-            else:
-                token_stream.consume()
-                skip_whitespace(token_stream)
+            self._dispatch_sort_clause(token_stream, stmt, _val(token), start_column)
 
         if not stmt.keys and (
             stmt.using_files
@@ -379,6 +395,32 @@ class MergeStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.MERGE, "MERGE")
 
+    @staticmethod
+    def _dispatch_merge_clause(
+        token_stream: ITokenStream,
+        stmt: MergeStatement,
+        val: str,
+        start_column: int | None,
+    ) -> None:
+        """Consume one MERGE clause starting at *val*."""
+        if val in ("COLLATING", "SEQUENCE"):
+            stmt.collating_sequence = _parse_collating_sequence(token_stream)
+        elif val == "USING":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            for f in _parse_file_list(token_stream, start_column):
+                stmt.add_using_file(f)
+        elif val == "GIVING":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            for f in _parse_file_list(token_stream, start_column):
+                stmt.add_giving_file(f)
+        elif val == "OUTPUT":
+            _consume_procedure_clause(token_stream, stmt, "output")
+        else:
+            token_stream.consume()
+            skip_whitespace(token_stream)
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> MergeStatement:
@@ -387,73 +429,19 @@ class MergeStatementParser(IStatementParser):
         start_column = token_column(start)
         skip_whitespace(token_stream)
 
-        # File name
-        token = token_stream.peek()
-        if token and token.type not in (TokenType.PERIOD, None):
-            token_stream.consume()
-            stmt.set_file_name(token.value or "")
-        skip_whitespace(token_stream)
-
-        # Parse keys
-        keys = _parse_keys(token_stream, start_column)
-        for k in keys:
-            stmt.add_key(k["field"], k["order"])
+        _parse_sort_merge_header(token_stream, stmt, start_column)
 
         # Parse remaining clauses
         while not token_stream.is_empty():
             token = token_stream.peek()
             if not token:
                 break
-            val = _val(token)
-
             if token.type == TokenType.PERIOD:
                 token_stream.consume()
                 break
-            if is_statement_boundary(token):
-                # No period before the next statement: stop rather than
-                # swallow it as a bogus MERGE clause token.
+            if _stops_sort_merge_clause(token_stream, token, start_column):
                 break
-            if starts_negative_handler_phrase(token_stream):
-                # An enclosing handler's ``NOT AT END`` / ``NOT INVALID
-                # KEY`` / ``NOT ON EXCEPTION``: not a clause of this verb.
-                break
-            if (
-                token.type == TokenType.IDENTIFIER
-                and looks_like_paragraph_boundary(token_stream)
-                and looks_dedented_relative_to(token_stream, start_column)
-            ):
-                # A missing period on this MERGE followed by what looks like
-                # the next paragraph/section header (H9): stop instead of
-                # falling through to the generic-clause-token consume below.
-                warn_paragraph_boundary_swallowed(token_stream)
-                break
-            elif val in ("COLLATING", "SEQUENCE"):
-                stmt.collating_sequence = _parse_collating_sequence(token_stream)
-            elif val == "USING":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                for f in _parse_file_list(token_stream, start_column):
-                    stmt.add_using_file(f)
-            elif val == "GIVING":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                for f in _parse_file_list(token_stream, start_column):
-                    stmt.add_giving_file(f)
-            elif val == "OUTPUT":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                n = token_stream.peek()
-                if n and _val(n) == "PROCEDURE":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                n = token_stream.peek()
-                if n and _val(n) == "IS":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                _parse_procedure_range(token_stream, stmt, "output")
-            else:
-                token_stream.consume()
-                skip_whitespace(token_stream)
+            self._dispatch_merge_clause(token_stream, stmt, _val(token), start_column)
 
         if not stmt.keys:
             _warn_no_keys(token_stream, "MERGE", stmt.location)

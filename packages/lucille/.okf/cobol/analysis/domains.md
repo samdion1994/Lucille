@@ -80,6 +80,12 @@ result = solve(field_spec, constraints)   # Witness | Unsatisfiable
   `SQL@<line>.SQLCODE` / `FETCH@<line>.SQLCODE` witnesses toward realistic DB2
   codes (`0`, `100`, `-911`, `-805`, `-803`, `-811`, `-904`, `-180`; FETCH
   prefers `100` and `-911` before `0`) over numeric midpoints.
+* **Internal structure.** `solve()` delegates enum/preferred candidate lookup
+  and rendered-witness verification to `_try_enum_witness`,
+  `_try_preferred_witness`, and `_validate_rendered_witness`; `_apply_numeric`
+  dispatches figurative, set, and relational constraints to
+  `_apply_numeric_figurative`, `_apply_numeric_set`, and
+  `_apply_numeric_relation`.
 
 Tests: `tests/cobol/unit/analysis/test_domains.py`.
 
