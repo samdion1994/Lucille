@@ -282,6 +282,7 @@ def _dead_and_unused(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
     source_map = getattr(result, "expansion_source_map", None)
     dead: dict[str, Any] = {"dead_code": []}
     unused: dict[str, Any] = {"unused_variables": []}
+    via_group_lines: set[int] = set()
     # each unit, nested programs too: one analysis of the outer program
     # leaves a nested program's fields and paragraphs out
     for unit in _units(result.ast):
@@ -293,8 +294,10 @@ def _dead_and_unused(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
         dead["dead_code"] += cobol_api.stamp_report_origins(
             report.to_dict(), source_map
         ).get("dead_code", [])
+        unused_report = cobol_api.UnusedVariableAnalyzer().analyze(unit)
+        via_group_lines.update(getattr(unused_report, "via_group_lines", ()))
         unused["unused_variables"] += cobol_api.stamp_report_origins(
-            cobol_api.UnusedVariableAnalyzer().analyze(unit).to_dict(), source_map
+            unused_report.to_dict(), source_map
         ).get("unused_variables", [])
     dead["dead_code"] = _once(dead["dead_code"])
     unused["unused_variables"] = _once(unused["unused_variables"])
@@ -310,6 +313,8 @@ def _dead_and_unused(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
         int((i.get("location") or {}).get("line") or 0): bool(i.get("used_group"))
         for i in unused.get("unused_variables", [])
     }
+    for line in via_group_lines:
+        by_line.setdefault(line, True)
     named, grouped = _copy_fields(result, rel, by_line)
     return {
         "copy_fields": named,

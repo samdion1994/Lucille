@@ -235,6 +235,9 @@ class UnusedVariableReport:
     skipped_copybook_count: int = 0
     #: What the analysis could not see (see :mod:`.caveats`).
     caveats: list[str] = field(default_factory=list)
+    #: Expanded line numbers of items marked used only by whole-group
+    #: propagation (e.g. ``CALL ... USING <group>``), never named directly.
+    via_group_lines: frozenset[int] = field(default_factory=frozenset, repr=False)
 
     @property
     def unused_count(self) -> int:
@@ -469,12 +472,38 @@ def screen_section_references(data_div: Any) -> list[dict[str, Any]]:
     return found
 
 
-def _mark_subtree_used(item: CobolDataItem, group_used: dict[int, bool]) -> None:
-    """Mark *item* and everything beneath it used, structurally."""
+def _mark_subtree_used(
+    item: CobolDataItem,
+    group_used: dict[int, bool],
+    via_group: set[int] | None = None,
+) -> None:
+    """Mark *item* and everything beneath it used, structurally.
+
+    When *via_group* is provided, every descendant not already marked used
+    before this propagation is recorded as reached only through its enclosing
+    group (e.g. ``CALL ... USING <group>``).
+    """
     group_used[id(item)] = True
     for child in item.children:
         if isinstance(child, CobolDataItem):
-            _mark_subtree_used(child, group_used)
+            if via_group is not None and not group_used.get(id(child)):
+                via_group.add(id(child))
+            _mark_subtree_used(child, group_used, via_group)
+
+
+def _mark_whole_group_subtrees(
+    refs: set[str],
+    own_refs: _NameMatcher,
+    group_used: dict[int, bool],
+) -> set[int]:
+    """Mark every subtree of a whole-group reference used; return the ids of
+    descendants reached only by this propagation."""
+    via_group: set[int] = set()
+    for ref in refs:
+        for item in own_refs.resolve(ref):
+            if isinstance(item, CobolDataItem):
+                _mark_subtree_used(item, group_used, via_group)
+    return via_group
 
 
 def _descendant_names(item: CobolDataItem) -> set[str]:
@@ -940,34 +969,16 @@ class UnusedVariableAnalyzer:
         for item in declared_items:
             is_used(item)
 
-        # A group passed whole to another program is consumed field by field
-        # by code this analyzer cannot see, so every item beneath it is used.
-        # Propagation elsewhere runs child -> parent only, which is right for
-        # `MOVE 'X' TO WS-CHILD` (the group is touched because a field was)
-        # but leaves `CALL 'SUB' USING WS-GRP` reporting every field of
-        # WS-GRP unused. Deliberately limited to CALL arguments rather than
-        # any group reference: `MOVE SPACES TO WS-GRP` really does leave its
-        # fields never individually referenced, which is a finding worth
-        # keeping.
-        # An OO FACTORY/OBJECT unit has no statements of its own: its METHODs
-        # do the CALL USING / CORRESPONDING work on its data, so read theirs.
-        statement_units = [ast]
-        if shares_all_data:
-            statement_units += _all_contained_units(ast)
-        for ref in {
-            ref
-            for unit in statement_units
-            for ref in self._whole_group_references(unit)
-        }:
-            for item in own_refs.resolve(ref):
-                if isinstance(item, CobolDataItem):
-                    _mark_subtree_used(item, group_used)
-
         # ``MOVE CORRESPONDING A TO B``: the operands are the subordinates
         # of A and B that share a name (IBM: "items in identifier-1 and
         # identifier-2 with the same data-name"), so those -- and only
         # those -- are referenced by the statement. A field with no
         # same-named twin stays assessed.
+        # An OO FACTORY/OBJECT unit has no statements of its own: its METHODs
+        # do the CALL USING / CORRESPONDING work on its data, so read theirs.
+        statement_units = [ast]
+        if shares_all_data:
+            statement_units += _all_contained_units(ast)
         for source_ref, target_ref in (
             pair for unit in statement_units for pair in self._corresponding_pairs(unit)
         ):
@@ -980,6 +991,26 @@ class UnusedVariableAnalyzer:
             for source in sources:
                 for target in targets:
                     _mark_corresponding_used(source, target, group_used)
+
+        # A group passed whole to another program is consumed field by field
+        # by code this analyzer cannot see, so every item beneath it is used.
+        # Propagation elsewhere runs child -> parent only, which is right for
+        # `MOVE 'X' TO WS-CHILD` (the group is touched because a field was)
+        # but leaves `CALL 'SUB' USING WS-GRP` reporting every field of
+        # WS-GRP unused. Deliberately limited to CALL arguments rather than
+        # any group reference: `MOVE SPACES TO WS-GRP` really does leave its
+        # fields never individually referenced, which is a finding worth
+        # keeping. Descendants marked only here are kept in ``via_group_lines``
+        # so downstream copybook-field metrics classify them under ``via_group``
+        # rather than direct references.
+        whole_group_refs = {
+            ref
+            for unit in statement_units
+            for ref in self._whole_group_references(unit)
+        }
+        via_group_ids = _mark_whole_group_subtrees(
+            whole_group_refs, own_refs, group_used
+        )
 
         # The CICS translator's own LINKAGE items. DFHEIBLK is the EXEC
         # interface block: the translator declares every EIB field and the
@@ -1006,6 +1037,12 @@ class UnusedVariableAnalyzer:
         report.total_variables = len(declared_items)
         report.referenced_variables = sum(
             1 for item in declared_items if group_used.get(id(item))
+        )
+        report.via_group_lines = frozenset(
+            line
+            for item in declared_items
+            if id(item) in via_group_ids
+            and (line := int(getattr(item.location, "line", 0) or 0))
         )
 
         def named_group(item: CobolDataItem) -> str | None:
