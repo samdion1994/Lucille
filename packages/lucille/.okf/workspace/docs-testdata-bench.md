@@ -10,26 +10,27 @@ timestamp: 2026-12-19T00:00:00Z
 
 ## `lu docs` (`src/lucille/workspace/docs/`)
 
-Generates deterministic Markdown documentation for a checkout from the scan database without re-parsing source or calling AI (member purpose comes from `floorplan/purpose.py`).
+Generates deterministic Markdown documentation for a checkout from the scan database without re-parsing source or calling AI by default (member purpose comes from `floorplan/purpose.py`). Opt-in `--enrich` adds AI-generated plain-language overviews and business-rule translations via `lucille.core.ai` (Claude Code or GitHub Copilot CLI), cached per member by content hash under `<out>/.cache/enrich.json`.
 
 ```text
-lu docs [FOLDER] [--out DIR] [--db FILE] [--repo DIR] [--format text|json]
+lu docs [FOLDER] [--out DIR] [--db FILE] [--repo DIR] [--format text|json] [--enrich] [--no-cache] [--batch-size N] [--engine auto|claude|copilot] [--model MODEL]
 ```
 
-* Default output is `./.lucille/docs` (or `FOLDER/.lucille/docs`); opens the DB via `lucille.scan.api.open_metrics_database` inside `read_snapshot` (migrating a legacy DB via `workdir.default_db` unless `--db` was passed; refuses linked default DBs or default outputs/pages leading outside the folder).
+* Default output is `./.lucille/docs` (or `FOLDER/.lucille/docs`); opens the DB via `lucille.scan.api.open_metrics_database`, loads `Book` inside `read_snapshot`, and closes the connection immediately before any AI calls or file writes (migrating a legacy DB via `workdir.default_db` unless `--db` was passed; refuses linked default DBs or default outputs/pages/cache leading outside the folder via `lucille.core.paths.is_within_directory`).
 * Leaves an older `./lucille-docs` intact with a note (`workdir.note_old_output`).
 
 | Module | Role |
 |---|---|
-| `book.py` | `load(con)` -> `Book`: loads `files`, `connections`, `summaries`, `business_rules`, `program_overview`, `risk`, `test_status`, and `entry_points` / `entry_point_members`. Maps programs/execs to `programs/` and jobs to `jobs/` (case-insensitive collision disambiguation via `NAME--<dir>`). Combines launcher rows (`DFSRRC00`, `IKJEFT01`) with launched programs (`Book.runs`), filters in-stream CSD rows out of `Book.steps`, folds GDGs via `lucille.jcl.api.dataset_key`, and derives `Book.dd_uses` from `COBOL_DATASET_*` + `written_by`. |
+| `book.py` | `load(con)` -> `Book`: loads `files`, `connections`, `summaries`, `business_rules`, `program_overview`, `risk`, `test_status`, and `entry_points` / `entry_point_members` (plus optional `enrichments` populated by `enrich.py`). Maps programs/execs to `programs/` and jobs to `jobs/` (case-insensitive collision disambiguation via `NAME--<dir>`). Combines launcher rows (`DFSRRC00`, `IKJEFT01`) with launched programs (`Book.runs`), filters in-stream CSD rows out of `Book.steps`, folds GDGs via `lucille.jcl.api.dataset_key`, and derives `Book.dd_uses` from `COBOL_DATASET_*` + `written_by`. |
+| `enrich.py` | `enrich_book(book, out, repo, config, use_cache=, batch_size=)` -> `EnrichReport`: returns early when there are no targets (before `resolve_cli`), enforces symlink containment on `<out>/.cache/enrich.json`, batches paged programs/jobs within `prompt_budget(engine)` to `lucille.core.ai.run_structured`, validates returned paths and rule indices, cleans cached entries through `_clean_text`, persists cache incrementally after each batch keyed by source sha + member-digest hash + business-rules digest + engine + model + `ENRICH_VERSION`, and populates `Book.enrichments` (`MemberEnrichment`). |
 | `markdown.py` | `MARKER` header guard, `table`/`cell`/`code`/`href`/`ref`/`nav`, data-use classification (`LIBRARY_DDS` excludes STEPLIB/JOBLIB/SYSLIB/SYSLMOD/PROCLIB/IMS libs; `NAMED_DATA` handles IDCAMS `names_dataset`; skips unresolved PROC symbolics). |
 | `diagrams.py` | Escaped Mermaid `flowchart LR` charts (`job_chart` <= 25 steps / 40 datasets, `program_chart` <= 8 per category + `+N more` drawing DL/I calls by direction, `overview_chart` <= 40 items). |
 | `xref.py` | Generates `data.md` (datasets, tables, views, CICS files mapped to CSD datasets, IMS segments; up to 15 readers/writers) and `copybooks.md` (scanned + unresolved copybooks). |
-| `pages.py` | Builds `index.md`, `programs/*.md`, and `jobs/*.md` (including XCTL-free "reached through" entry points, screens, business rules, measures, and "Needs attention"). Pages carry source-hash prefixes (no timestamps) so unchanged runs rewrite only `index.md`. |
-| `cli.py` | Refuses overwriting unmarked files (`in_the_way`, exit 2), skips rewriting unchanged pages, prunes stale marked pages, and prints JSON/text counts. |
+| `pages.py` | Builds `index.md`, `programs/*.md`, and `jobs/*.md` (including XCTL-free "reached through" entry points, screens, business rules, measures, and "Needs attention"). When `Book.enrichments` is populated, neutralizes raw HTML and Markdown block/fence syntax in AI prose (`_safe_ai_prose`), renders a clearly labeled `## Plain-language overview` section and a `Plain English` column on `## Business rules` with AI provenance, and falls back to enriched summaries on `index.md` when header/scan summaries are absent. Pages carry source-hash prefixes (no timestamps) so unchanged runs rewrite only `index.md`. |
+| `cli.py` | Loads `Book` inside `read_snapshot` and closes the DB connection before enrichment/writes, refuses overwriting unmarked files (`in_the_way`, exit 2), checks containment with `is_within_directory`, validates `--enrich` / `--no-cache` / `--batch-size` and `[ai]` config (`resolve_ai_config`), skips rewriting unchanged pages, prunes stale marked pages, and prints JSON/text counts (including `enrichment` stats when `--enrich` ran). |
 
 * Example output: `examples/docs/carddemo/`.
-* Tests: `tests/workspace/docs/test_docs.py` and `tests/cli/test_e2e_commands.py`.
+* Tests: `tests/workspace/docs/test_docs.py`, `tests/workspace/docs/test_docs_enrich.py`, and `tests/cli/test_e2e_commands.py`.
 
 ## `lu testdata` (`src/lucille/workspace/testdata/`)
 

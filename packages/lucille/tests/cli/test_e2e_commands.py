@@ -722,3 +722,88 @@ def test_mock_runner_once_against_an_empty_queue(
     out, err = capsys.readouterr()
     assert code == 0, out + err
     assert any(path.endswith("/jobs/claim") for path in _NoJobs.requests)
+
+
+def test_floorplan_describe_fill_build_end_to_end(
+    ws: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub = tmp_path / "stub_claude_fp.py"
+    stub.write_text(
+        """\
+import json, re, sys
+prompt = sys.stdin.read()
+keys = re.findall(r"^###\\s+(.+?)\\s*$", prompt, re.M)
+files = [{"path": k, "name": f"E2E {k}", "d": f"Described {k}."} for k in keys if not k.startswith("TRAN ")]
+routes = [{"key": k, "name": f"E2E {k}", "d": f"Route {k}."} for k in keys if k.startswith("TRAN ")]
+print(json.dumps({"type": "result", "is_error": False, "structured_output": {"files": files, "routes": routes}}))
+""",
+        encoding="utf-8",
+    )
+    out = tmp_path / "fp_map"
+    code = main(
+        [
+            "floorplan",
+            "describe",
+            str(ws / "lin"),
+            "--out",
+            str(out),
+            "--no-progress",
+            "--fill",
+            "--build",
+            "--engine",
+            "claude",
+            "--claude",
+            str(stub),
+        ]
+    )
+    stdout, stderr = capsys.readouterr()
+    assert code == 0, stdout + stderr
+    assert "via claude" in stdout
+    assert "map:" in stdout
+    assert (out / "index.html").is_file()
+    assert (out / "graph.json").is_file()
+
+
+def test_docs_enrich_end_to_end(
+    ws: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub = tmp_path / "stub_claude_docs.py"
+    stub.write_text(
+        """\
+import json, re, sys
+prompt = sys.stdin.read()
+paths = re.findall(r"^###\\s+(.+?)\\s*$", prompt, re.M)
+members = [{"path": p, "summary": f"E2E overview for {p}.", "rules": []} for p in paths]
+print(json.dumps({"type": "result", "is_error": False, "structured_output": {"members": members}}))
+""",
+        encoding="utf-8",
+    )
+    out = tmp_path / "docs_out"
+    code = main(
+        [
+            "docs",
+            str(ws / "lin"),
+            "--out",
+            str(out),
+            "--format",
+            "json",
+            "--enrich",
+            "--engine",
+            "claude",
+            "--claude",
+            str(stub),
+        ]
+    )
+    stdout, stderr = capsys.readouterr()
+    assert code == 0, stdout + stderr
+    report = json.loads(stdout)
+    assert report["enrichment"]["engine"] == "claude"
+    assert report["enrichment"]["enriched"] >= 1
+    assert (out / ".cache" / "enrich.json").is_file()
+    program_pages = list((out / "programs").glob("*.md"))
+    assert program_pages
+    assert "## Plain-language overview" in program_pages[0].read_text(encoding="utf-8")

@@ -39,73 +39,51 @@ import os
 import re
 import shlex
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core.ai import (
+    ENGINES as ENGINES,
+)
+from lucille.core.ai import (
+    LABELS as LABELS,
+)
+from lucille.core.ai import (
+    SECRET_PATHS as SECRET_PATHS,
+)
+from lucille.core.ai import (
+    TITLES as TITLES,
+)
+from lucille.core.ai import (
+    cli_env as cli_env,
+)
+from lucille.core.ai import (
+    fail_code as fail_code,
+)
+from lucille.core.ai import (
+    find_cli as find_cli,
+)
+from lucille.core.ai import (
+    parse_json_object,
+)
+from lucille.core.ai import (
+    pick_engine as pick_engine,
+)
+from lucille.core.ai import (
+    secret_paths as secret_paths,
+)
 from lucille.core.db import split_db_password
 from lucille.core.paths import find_executable
 from lucille.core.selfexec import module_command
 
-ENGINES = ("claude", "copilot")
-#: What the page calls each engine's CLI, for the messages printed at start.
-LABELS = {"claude": "the Claude Code CLI", "copilot": "the GitHub Copilot CLI"}
-#: The same, starting a sentence.
-TITLES = {"claude": "The Claude Code CLI", "copilot": "The GitHub Copilot CLI"}
 #: The query wrapper written for Copilot, under ``<out>/.cache``.
 WRAPPER = "floorplan-query"
-
-#: Where credentials live under the home folder. The Ask bar's agent reads the
-#: repository, whose text (comments, members) is untrusted input that could ask
-#: it to read anything else; these stay off limits whatever the question says.
-SECRET_PATHS = (
-    ".ssh/**",
-    ".aws/**",
-    ".azure/**",
-    ".gnupg/**",
-    ".kube/**",
-    ".docker/**",
-    ".config/gh/**",
-    ".config/gcloud/**",
-    ".netrc",
-    ".git-credentials",
-    ".npmrc",
-    ".pypirc",
-    # the Ask bar's own engines
-    ".claude/.credentials.json",
-    ".copilot/**",
-    ".config/github-copilot/**",
-)
-
-
-def secret_paths(*, claude_rule: bool = False) -> list[str]:
-    """:data:`SECRET_PATHS` as absolute paths under this user's home. With
-    *claude_rule*, in Claude Code's permission-rule form: ``//`` starts an
-    absolute path and a Windows drive is ``/c/...``, so ``C:/Users/me``
-    becomes ``//c/Users/me`` (a single ``/`` would be project-relative)."""
-    home = Path.home().as_posix().rstrip("/")
-    if claude_rule:
-        drive = re.match(r"([A-Za-z]):(.*)", home)
-        home = f"//{drive.group(1).lower()}{drive.group(2)}" if drive else "/" + home
-    return [f"{home}/{path}" for path in SECRET_PATHS]
-
 
 #: Turns one Claude Code answer may take, at most (a run that loops ends
 #: with a failure instead of running on; good answers take 6 to 12).
 MAX_TURNS = 30
-_NESTED_ENV = re.compile(
-    r"^CLAUDE_?CODE_(SESSION|ENTRYPOINT|CHILD|MESSAGING|HOST|SDK)|^CLAUDECODE$"
-)
-#: Copilot CLI variables that would trust the repository in prompt mode: its
-#: hooks, MCP servers and extensions would load (``COPILOT_ALLOW_ALL`` also
-#: approves every tool).
-_TRUST_ENV = re.compile(
-    r"^COPILOT_ALLOW_ALL$"
-    r"|^GITHUB_COPILOT_PROMPT_MODE_(REPO_HOOKS|WORKSPACE_MCP|EXTENSIONS)$",
-    re.IGNORECASE,
-)
 _SESSION_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,255}$")
 
 
@@ -128,61 +106,9 @@ def find_program(name: str, repo: Path | None = None) -> str | None:
     return find_executable(name, exclude=[repo] if repo else ())
 
 
-def find_cli(
-    name: str, given: str | None, repo: Path | None = None
-) -> list[str] | None:
-    """The command that runs *name* (``claude`` or ``copilot``): *given*,
-    then ``$FLOORPLAN_<NAME>``, *name* on the PATH (:func:`find_program`:
-    never from the current folder or *repo*) and ``~/.local/bin``. A ``.py``
-    file runs with this Python."""
-    home = Path.home() / ".local" / "bin" / name
-    found = find_program(name, repo)
-    env = os.environ.get(f"FLOORPLAN_{name.upper()}")
-    for candidate in (given, env, found, str(home)):
-        if candidate and Path(candidate).is_file():
-            if candidate.endswith(".py"):
-                return [sys.executable, candidate]
-            return [candidate]
-    return None
-
-
 def find_claude(given: str | None) -> list[str] | None:
     """The command that runs the Claude Code CLI (see :func:`find_cli`)."""
     return find_cli("claude", given)
-
-
-def pick_engine(
-    engine: str,
-    claude: str | None = None,
-    copilot: str | None = None,
-    repo: Path | None = None,
-) -> tuple[str, list[str] | None]:
-    """The engine to ask with and its command (None: not installed).
-    ``auto`` takes Claude Code when it is installed, else GitHub Copilot when
-    that is, else names Claude Code (the map then says it is missing); a
-    Copilot path given without a Claude Code one picks Copilot. A CLI inside
-    *repo*, the repository being mapped, is never picked from the PATH."""
-    if engine == "auto" and copilot and not claude:
-        engine = "copilot"
-    if engine in ENGINES:
-        given = claude if engine == "claude" else copilot
-        return engine, find_cli(engine, given, repo)
-    found = find_cli("claude", claude, repo)
-    if found:
-        return "claude", found
-    other = find_cli("copilot", copilot, repo)
-    return ("copilot", other) if other else ("claude", None)
-
-
-def cli_env() -> dict[str, str]:
-    """The environment without what would make the CLI think it is nested
-    in the session that started this server, and without the Copilot
-    variables that would trust the repository being mapped."""
-    return {
-        k: v
-        for k, v in os.environ.items()
-        if not _NESTED_ENV.match(k) and not _TRUST_ENV.match(k)
-    }
 
 
 def where(repo: Path, path: Path) -> str:
@@ -322,34 +248,10 @@ def parse_answer(event: dict[str, Any]) -> dict[str, Any]:
     if isinstance(event.get("structured_output"), dict):
         return dict(event["structured_output"])
     text = str(event.get("result") or "")
-    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
-    candidates = [
-        text,
-        fence.group(1) if fence else "",
-        text[text.find("{") : text.rfind("}") + 1],
-    ]
-    for candidate in candidates:
-        try:
-            value = json.loads(candidate)
-        except ValueError:
-            continue
-        if isinstance(value, dict):
-            return value
+    parsed = parse_json_object(text)
+    if parsed is not None:
+        return parsed
     return {"title": "Answer", "answer": text, "items": []}
-
-
-def fail_code(message: str) -> str:
-    if re.search(
-        r"not logged in|/login|log ?in again|sign in|authenticat|unauthori[sz]ed|\b401\b",
-        message,
-        re.I,
-    ):
-        return "not_logged_in"
-    if re.search(
-        r"usage limit|rate limit|too many requests|quota|\b429\b", message, re.I
-    ):
-        return "rate_limited"
-    return "cli_error"
 
 
 @dataclass
