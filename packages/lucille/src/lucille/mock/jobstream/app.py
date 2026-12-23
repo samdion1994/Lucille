@@ -310,6 +310,26 @@ def _role(
     return None
 
 
+def _scan_support_dirs(
+    root: Path,
+    skip: list[Path],
+    src_dirs: dict[Path, None],
+    copy_dirs: dict[Path, None],
+    proc_dirs: dict[Path, None],
+) -> None:
+    """Scan *root* for source, copybook, and PROC folders when JCL paths were explicit."""
+    for path in _walk_files(root, root, skip):
+        suffix = path.suffix.lower()
+        if suffix in _COBOL_SUFFIXES:
+            src_dirs.setdefault(path.parent, None)
+        elif suffix in _COPYBOOK_SUFFIXES:
+            copy_dirs.setdefault(path.parent, None)
+        elif suffix in _JCL_SUFFIXES or (not suffix and _looks_like_jcl(path)):
+            # A JOB-less member under the root is a PROC library too.
+            if not has_job_card(read_source(path)):
+                proc_dirs.setdefault(path.parent, None)
+
+
 def discover(
     root: Path,
     *,
@@ -334,8 +354,7 @@ def discover(
         for path in _walk_files(start, root, skip):
             suffix = path.suffix.lower()
             if suffix in _JCL_SUFFIXES or (not suffix and _looks_like_jcl(path)):
-                text = read_source(path)
-                if has_job_card(text):
+                if has_job_card(read_source(path)):
                     job_files.append(path)
                     jcl_dirs.setdefault(path.parent, None)
                 else:
@@ -345,17 +364,7 @@ def discover(
             elif suffix in _COPYBOOK_SUFFIXES and not jcl:
                 copy_dirs.setdefault(path.parent, None)
     if jcl and (src is None or copybook_paths is None or proclib is None):
-        for path in _walk_files(root, root, skip):
-            suffix = path.suffix.lower()
-            if suffix in _COBOL_SUFFIXES:
-                src_dirs.setdefault(path.parent, None)
-            elif suffix in _COPYBOOK_SUFFIXES:
-                copy_dirs.setdefault(path.parent, None)
-            elif suffix in _JCL_SUFFIXES or (not suffix and _looks_like_jcl(path)):
-                # A JOB-less member under the root is a PROC library too.
-                text = read_source(path)
-                if not has_job_card(text):
-                    proc_dirs.setdefault(path.parent, None)
+        _scan_support_dirs(root, skip, src_dirs, copy_dirs, proc_dirs)
     return (
         job_files,
         list(jcl or jcl_dirs),
@@ -526,6 +535,146 @@ def _collect_db_uses(
     return uses, {p: sorted(dbs) for p, dbs in ims_by_program.items()}
 
 
+def _collect_step_dd_uses(
+    job_name: str,
+    step_name: str,
+    program: str,
+    step: Any,
+    parsed_for: dict[str, Path],
+    open_modes: Callable[[str], dict[str, set[str]]],
+) -> list[_Use]:
+    """Collect dataset reads and writes declared by a non-IDCAMS step's DDs."""
+    if program in IDCAMS_PROGRAMS:
+        return []  # its commands say what it reads and writes
+    step_uses: list[_Use] = []
+    for dd in step.dd_statements:
+        ddname = (dd.name or "").upper()
+        if ddname in SYSTEM_DDS:
+            continue
+        for card in dd.flatten():
+            if not card.dataset or card.is_dummy or _is_temporary(card.dataset):
+                continue
+            role = _role(
+                card,
+                program=program,
+                ddname=ddname,
+                open_modes=open_modes(program) if program in parsed_for else None,
+            )
+            if role is None:
+                continue
+            step_uses.append(
+                _Use(
+                    job_name,
+                    step_name,
+                    program,
+                    ddname,
+                    dataset_key(card.dataset),
+                    role,
+                    card.record_length,
+                    deletes=role == "read" and _disposition(card)[1] == "DELETE",
+                )
+            )
+    return step_uses
+
+
+def _process_job_steps(
+    app_job: AppJob,
+    job: Any,
+    root: Path,
+    index: dict[str, Path],
+    open_modes: Callable[[str], dict[str, set[str]]],
+    uses: list[_Use],
+    step_programs: dict[str, list[str]],
+    stub_steps: dict[str, list[tuple[str, Any]]],
+    utility_steps: dict[str, tuple[list[str], list[tuple[str, Any]]]],
+) -> None:
+    """Classify each step of *job* and collect its dataset uses."""
+    name = app_job.name
+    for number, step in enumerate(job.steps, 1):
+        if step.program is None:
+            continue
+        step_name = f"{name}.{(step.name or f'STEP{number}').upper()}"
+        program = launched_program(step)
+        app_job.steps.append((step_name, program))
+        if program in IDCAMS_PROGRAMS:
+            uses.extend(_idcams_uses(name, step_name, program, step, root))
+        elif program in NOOP_PROGRAMS | COPY_PROGRAMS | SORT_PROGRAMS:
+            why = utility_gap(program, step, root)
+            if why is not None:
+                reasons, entries = utility_steps.setdefault(program, ([], []))
+                entries.append((step_name, step))
+                if why not in reasons:
+                    reasons.append(why)
+        elif program in index:
+            step_programs.setdefault(program, []).append(step_name)
+        else:
+            stub_steps.setdefault(program, []).append((step_name, step))
+        uses.extend(
+            _collect_step_dd_uses(name, step_name, program, step, index, open_modes)
+        )
+
+
+def _parse_app_jobs(
+    app: AppMap,
+    job_files: list[Path],
+    jcl_parser: Any,
+    root: Path,
+    index: dict[str, Path],
+    open_modes: Callable[[str], dict[str, set[str]]],
+) -> tuple[
+    dict[str, AppJob],
+    dict[str, list[Any]],
+    list[_Use],
+    dict[str, list[str]],
+    dict[str, list[tuple[str, Any]]],
+    dict[str, tuple[list[str], list[tuple[str, Any]]]],
+]:
+    """Parse each JCL member in *job_files* and gather jobs, steps, and dataset uses."""
+    uses: list[_Use] = []
+    jobs: dict[str, AppJob] = {}
+    job_steps: dict[str, list[Any]] = {}
+    step_programs: dict[str, list[str]] = {}
+    stub_steps: dict[str, list[tuple[str, Any]]] = {}
+    utility_steps: dict[str, tuple[list[str], list[tuple[str, Any]]]] = {}
+    for path in job_files:
+        parsed = jcl_parser.parse(read_source(path), filename=path.name)
+        rel = _rel(path, root)
+        for error in parsed.errors:
+            message = error.get("message") if isinstance(error, dict) else error
+            app.notes.append(f"{rel}: {message}")
+        for item in parsed.unresolved:
+            app.notes.append(f"{rel}: {item}")
+        if not parsed.jobs:
+            app.notes.append(f"{rel}: no JOB; left out")
+            continue
+        if len(parsed.jobs) > 1:
+            app.notes.append(
+                f"{rel}: {len(parsed.jobs)} jobs in the deck; only {parsed.jobs[0].name} runs"
+            )
+        job = parsed.jobs[0]
+        name = job.name.upper()
+        if name in jobs:
+            app.notes.append(
+                f"{rel}: job {name} is also {_rel(jobs[name].jcl, root)}; left out"
+            )
+            continue
+        app_job = AppJob(name, path)
+        jobs[name] = app_job
+        job_steps[name] = list(job.steps)
+        _process_job_steps(
+            app_job,
+            job,
+            root,
+            index,
+            open_modes,
+            uses,
+            step_programs,
+            stub_steps,
+            utility_steps,
+        )
+    return jobs, job_steps, uses, step_programs, stub_steps, utility_steps
+
+
 def map_application(
     root: Path,
     *,
@@ -621,7 +770,6 @@ def map_application(
     )
     # Light: no program is parsed, so a DD's role is its DISP's.
     index = {} if light else index_sources(src_dirs)
-    parsed_for: dict[str, Path] = index
     modes_by_program: dict[str, dict[str, set[str]]] = {}
 
     def open_modes(program: str) -> dict[str, set[str]]:
@@ -636,87 +784,9 @@ def map_application(
     # the mapping time).
     proc_paths = [str(p) for p in proc_dirs]
     jcl_parser = JclParser(proc_paths, library=library_members(proc_paths))
-    uses: list[_Use] = []
-    jobs: dict[str, AppJob] = {}
-    job_steps: dict[str, list[Any]] = {}
-    step_programs: dict[str, list[str]] = {}
-    stub_steps: dict[str, list[tuple[str, Any]]] = {}
-    utility_steps: dict[str, tuple[list[str], list[tuple[str, Any]]]] = {}
-    for path in job_files:
-        parsed = jcl_parser.parse(read_source(path), filename=path.name)
-        rel = _rel(path, root)
-        for error in parsed.errors:
-            message = error.get("message") if isinstance(error, dict) else error
-            app.notes.append(f"{rel}: {message}")
-        for item in parsed.unresolved:
-            app.notes.append(f"{rel}: {item}")
-        if not parsed.jobs:
-            app.notes.append(f"{rel}: no JOB; left out")
-            continue
-        if len(parsed.jobs) > 1:
-            app.notes.append(
-                f"{rel}: {len(parsed.jobs)} jobs in the deck; only {parsed.jobs[0].name} runs"
-            )
-        job = parsed.jobs[0]
-        name = job.name.upper()
-        if name in jobs:
-            app.notes.append(
-                f"{rel}: job {name} is also {_rel(jobs[name].jcl, root)}; left out"
-            )
-            continue
-        app_job = AppJob(name, path)
-        jobs[name] = app_job
-        job_steps[name] = list(job.steps)
-        for number, step in enumerate(job.steps, 1):
-            if step.program is None:
-                continue
-            step_name = f"{name}.{(step.name or f'STEP{number}').upper()}"
-            program = launched_program(step)
-            app_job.steps.append((step_name, program))
-            if program in IDCAMS_PROGRAMS:
-                uses.extend(_idcams_uses(name, step_name, program, step, root))
-            elif program in NOOP_PROGRAMS | COPY_PROGRAMS | SORT_PROGRAMS:
-                why = utility_gap(program, step, root)
-                if why is not None:
-                    reasons, entries = utility_steps.setdefault(program, ([], []))
-                    entries.append((step_name, step))
-                    if why not in reasons:
-                        reasons.append(why)
-            elif program in index:
-                step_programs.setdefault(program, []).append(step_name)
-            else:
-                stub_steps.setdefault(program, []).append((step_name, step))
-            for dd in step.dd_statements:
-                if (dd.name or "").upper() in SYSTEM_DDS:
-                    continue
-                if program in IDCAMS_PROGRAMS:
-                    continue  # its commands say what it reads and writes
-                for card in dd.flatten():
-                    if not card.dataset or card.is_dummy or _is_temporary(card.dataset):
-                        continue
-                    role = _role(
-                        card,
-                        program=program,
-                        ddname=(dd.name or "").upper(),
-                        open_modes=(
-                            open_modes(program) if program in parsed_for else None
-                        ),
-                    )
-                    if role is None:
-                        continue
-                    uses.append(
-                        _Use(
-                            name,
-                            step_name,
-                            program,
-                            (dd.name or "").upper(),
-                            dataset_key(card.dataset),
-                            role,
-                            card.record_length,
-                            deletes=role == "read"
-                            and _disposition(card)[1] == "DELETE",
-                        )
-                    )
+    jobs, job_steps, uses, step_programs, stub_steps, utility_steps = _parse_app_jobs(
+        app, job_files, jcl_parser, root, index, open_modes
+    )
     uses = _without_own_listings(uses)
     db_uses, ims_by_program = _collect_db_uses(app, job_steps, index)
     _order(app, jobs, uses, db_uses)
@@ -1819,18 +1889,10 @@ def _apply_db_edges(
                 edge(producer, consumer)
 
 
-def _order(
-    app: AppMap,
-    jobs: dict[str, AppJob],
-    uses: list[_Use],
-    db_uses: list[tuple[str, str, str]] = [],  # noqa: B006 - read only
-) -> None:
-    """Each job's reads and writes, and the jobs in an order that runs every
-    writer of a dataset before the jobs that read it, and a job that deletes
-    a dataset after every other job that uses it -- lucille jcl's lineage
-    rules (`lucille.jcl.lineage`), applied to the datasets the job runner
-    sees (plus DB2 table and IMS DBD read/write lineage). Ties keep file
-    order; a cycle is broken at its first job in file order, with a note."""
+def _collect_rw_maps(
+    jobs: dict[str, AppJob], uses: list[_Use]
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Populate each job's reads/writes lists and return ``(writers, readers)`` maps."""
     writers: dict[str, list[str]] = {}
     readers: dict[str, list[str]] = {}
     for use in uses:
@@ -1845,12 +1907,16 @@ def _order(
             bucket = readers.setdefault(use.dataset, [])
         if use.job not in bucket:
             bucket.append(use.job)
-    after: dict[str, list[str]] = {name: [] for name in jobs}
+    return writers, readers
 
-    def edge(producer: str, consumer: str) -> None:
-        if producer != consumer and producer not in after[consumer]:
-            after[consumer].append(producer)
 
+def _add_dataset_edges(
+    readers: dict[str, list[str]],
+    writers: dict[str, list[str]],
+    uses: list[_Use],
+    edge: Callable[[str, str], None],
+) -> None:
+    """Add producer->consumer and user->deleter dependency edges."""
     for dataset, consumers in readers.items():
         for consumer in consumers:
             for producer in writers.get(dataset, []):
@@ -1859,9 +1925,12 @@ def _order(
         for deleter in _deleters(dataset, uses):
             for user in [*readers.get(dataset, []), *writers.get(dataset, [])]:
                 edge(user, deleter)
-    _apply_db_edges(jobs, db_uses, edge)
-    for name, job in jobs.items():
-        job.after = after[name]
+
+
+def _topo_order_jobs(
+    app: AppMap, jobs: dict[str, AppJob], after: dict[str, list[str]]
+) -> list[AppJob]:
+    """Order jobs honoring *after* dependencies, breaking cycles in file order."""
     pending = sorted(jobs, key=lambda n: str(jobs[n].jcl))
     done: list[str] = []
     while pending:
@@ -1877,7 +1946,33 @@ def _order(
         for name in ready:
             done.append(name)
             pending.remove(name)
-    app.jobs = [jobs[n] for n in done]
+    return [jobs[n] for n in done]
+
+
+def _order(
+    app: AppMap,
+    jobs: dict[str, AppJob],
+    uses: list[_Use],
+    db_uses: list[tuple[str, str, str]] = [],  # noqa: B006 - read only
+) -> None:
+    """Each job's reads and writes, and the jobs in an order that runs every
+    writer of a dataset before the jobs that read it, and a job that deletes
+    a dataset after every other job that uses it -- lucille jcl's lineage
+    rules (`lucille.jcl.lineage`), applied to the datasets the job runner
+    sees (plus DB2 table and IMS DBD read/write lineage). Ties keep file
+    order; a cycle is broken at its first job in file order, with a note."""
+    writers, readers = _collect_rw_maps(jobs, uses)
+    after: dict[str, list[str]] = {name: [] for name in jobs}
+
+    def edge(producer: str, consumer: str) -> None:
+        if producer != consumer and producer not in after[consumer]:
+            after[consumer].append(producer)
+
+    _add_dataset_edges(readers, writers, uses, edge)
+    _apply_db_edges(jobs, db_uses, edge)
+    for name, job in jobs.items():
+        job.after = after[name]
+    app.jobs = _topo_order_jobs(app, jobs, after)
 
 
 def _deleters(dataset: str, uses: list[_Use]) -> list[str]:
@@ -2148,6 +2243,66 @@ def _program_ims_toml_lines(program: AppProgram) -> list[str]:
     )
 
 
+def _format_programs_toml(
+    programs: list[AppProgram], rel: Callable[[Path], str]
+) -> list[str]:
+    out = [
+        "",
+        "# ---- Programs with source: DB2 tables and the mocks of their resources ----",
+        "# Each [[program.mock]] body replaces the generated MOCK body in the step's run;",
+        "# delete one to fall back to the generated placeholder.",
+        "# probes: DD = file of records appended to what the program reads there in",
+        "# every run (lu cobol scenarios for the program, so its own IFs are",
+        "# exercised whatever earlier stages hand it); delete one to drop it.",
+    ]
+    for program in programs:
+        out += [
+            "",
+            "[[program]]",
+            f"name = {_q(program.name)}",
+            f"source = {_q(rel(program.source))}",
+            f"steps = {_list(program.steps)}",
+            f"db2_tables = {_list(program.db2_tables)}",
+            *_program_ims_toml_lines(program),
+        ]
+        if program.probes:
+            probes = ", ".join(
+                f"{dd} = {_q(rel(path))}" for dd, path in sorted(program.probes.items())
+            )
+            out.append(f"probes = {{ {probes} }}")
+        for header, body in program.mocks:
+            out += [
+                "",
+                "[[program.mock]]",
+                f"mock = {_lit(header)}",
+                f"body = {_ml(body)}",
+            ]
+    return out
+
+
+def _format_stubs_toml(stubs: list[AppStub]) -> list[str]:
+    out = [
+        "",
+        "# ---- Step programs with no source: what each stands for ----",
+        '# outputs: DD = "copy DD [DD ...]" (the step\'s input records), "empty", or',
+        '# "file PATH" (relative to this file). rc: the return code it ends with.',
+    ]
+    for stub in stubs:
+        out += [
+            "",
+            "[[stub]]",
+            f"program = {_q(stub.program)}",
+            f"steps = {_list(stub.steps)}",
+            f"rc = {stub.rc}",
+        ]
+        if stub.steps_only:
+            out.insert(len(out) - 3, f"# {stub.reason}" if stub.reason else "")
+            out.append("steps_only = true")
+        outputs = ", ".join(f"{k} = {_q(v)}" for k, v in stub.outputs.items())
+        out.append(f"outputs = {{ {outputs} }}" if outputs else "outputs = {}")
+    return out
+
+
 def write_app_toml(app: AppMap, path: Path) -> str:
     """Render `app` as an editable app.toml; also write it to `path`."""
     base = path.parent.resolve()
@@ -2221,61 +2376,8 @@ def write_app_toml(app: AppMap, path: Path) -> str:
     out.append("# that name. Put the real file there.")
     for entry in app.inputs:
         out.extend(_input_toml_lines(entry))
-    out += [
-        "",
-        "# ---- Programs with source: DB2 tables and the mocks of their resources ----",
-    ]
-    out.append(
-        "# Each [[program.mock]] body replaces the generated MOCK body in the step's run;"
-    )
-    out.append("# delete one to fall back to the generated placeholder.")
-    out.append(
-        "# probes: DD = file of records appended to what the program reads there in"
-    )
-    out.append("# every run (lu cobol scenarios for the program, so its own IFs are")
-    out.append("# exercised whatever earlier stages hand it); delete one to drop it.")
-    for program in app.programs:
-        out += [
-            "",
-            "[[program]]",
-            f"name = {_q(program.name)}",
-            f"source = {_q(rel(program.source))}",
-            f"steps = {_list(program.steps)}",
-            f"db2_tables = {_list(program.db2_tables)}",
-            *_program_ims_toml_lines(program),
-        ]
-        if program.probes:
-            probes = ", ".join(
-                f"{dd} = {_q(rel(path))}" for dd, path in sorted(program.probes.items())
-            )
-            out.append(f"probes = {{ {probes} }}")
-        for header, body in program.mocks:
-            out += [
-                "",
-                "[[program.mock]]",
-                f"mock = {_lit(header)}",
-                f"body = {_ml(body)}",
-            ]
-    out += ["", "# ---- Step programs with no source: what each stands for ----"]
-    out.append(
-        '# outputs: DD = "copy DD [DD ...]" (the step\'s input records), "empty", or'
-    )
-    out.append(
-        '# "file PATH" (relative to this file). rc: the return code it ends with.'
-    )
-    for stub in app.stubs:
-        out += [
-            "",
-            "[[stub]]",
-            f"program = {_q(stub.program)}",
-            f"steps = {_list(stub.steps)}",
-            f"rc = {stub.rc}",
-        ]
-        if stub.steps_only:
-            out.insert(len(out) - 3, f"# {stub.reason}" if stub.reason else "")
-            out.append("steps_only = true")
-        outputs = ", ".join(f"{k} = {_q(v)}" for k, v in stub.outputs.items())
-        out.append(f"outputs = {{ {outputs} }}" if outputs else "outputs = {}")
+    out.extend(_format_programs_toml(app.programs, rel))
+    out.extend(_format_stubs_toml(app.stubs))
     text = "\n".join(out) + "\n"
     path.write_text(text, encoding="utf-8", newline="\n")
     return text
@@ -2391,6 +2493,49 @@ def _resolved_paths(app: AppMap, paths: list[Path]) -> list[Path]:
     return [app.resolve(p) for p in paths]
 
 
+def _stage_app_inputs(
+    app: AppMap,
+    inputs: Path,
+    catalog: Path,
+    record: bool,
+    report: dict[str, Any],
+) -> None:
+    """Create missing placeholder inputs (when recording) and copy all inputs into *catalog*."""
+    if record:
+        inputs.mkdir(parents=True, exist_ok=True)
+        for entry in app.inputs:
+            if entry.generate != "lines" or _input_file(inputs, entry.dataset):
+                continue
+            (inputs / entry.dataset).write_bytes(
+                placeholder_lines(entry.dataset, app.rows, entry.lrecl)
+            )
+            report["generated_inputs"].append(entry.dataset)
+    if inputs.is_dir():
+        for path in sorted(inputs.iterdir()):
+            if path.is_file():
+                shutil.copyfile(path, catalog / path.name.upper())
+
+
+def _collect_generated_inputs(
+    job_report: dict[str, Any],
+    catalog: Path,
+    inputs: Path,
+    report: dict[str, Any],
+) -> None:
+    """Copy datasets generated during one job run back into the app's inputs folder."""
+    for dataset in job_report.get("generated_inputs", []):
+        # The JCL names the dataset: a path-like name (#155, #212)
+        # must not read outside the catalog or write outside inputs.
+        generated = catalog_file(catalog, dataset)
+        kept = catalog_file(inputs, dataset)
+        if generated is None or kept is None:
+            continue
+        if generated.is_file() and not _input_file(inputs, dataset):
+            inputs.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(generated, kept)
+            report["generated_inputs"].append(dataset)
+
+
 def run_application(
     app: AppMap,
     *,
@@ -2420,19 +2565,7 @@ def run_application(
         "notes": [],
     }
     try:
-        if record:
-            inputs.mkdir(parents=True, exist_ok=True)
-            for entry in app.inputs:
-                if entry.generate != "lines" or _input_file(inputs, entry.dataset):
-                    continue
-                (inputs / entry.dataset).write_bytes(
-                    placeholder_lines(entry.dataset, app.rows, entry.lrecl)
-                )
-                report["generated_inputs"].append(entry.dataset)
-        if inputs.is_dir():
-            for path in sorted(inputs.iterdir()):
-                if path.is_file():
-                    shutil.copyfile(path, catalog / path.name.upper())
+        _stage_app_inputs(app, inputs, catalog, record, report)
         stubs = {
             s.program: StubSpec(
                 rc=s.rc,
@@ -2499,17 +2632,7 @@ def run_application(
                 ims_data=ims_data_paths,
             )
             job_report = run_job_stream(options)
-            for dataset in job_report.get("generated_inputs", []):
-                # The JCL names the dataset: a path-like name (#155, #212)
-                # must not read outside the catalog or write outside inputs.
-                generated = catalog_file(catalog, dataset)
-                kept = catalog_file(inputs, dataset)
-                if generated is None or kept is None:
-                    continue
-                if generated.is_file() and not _input_file(inputs, dataset):
-                    inputs.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(generated, kept)
-                    report["generated_inputs"].append(dataset)
+            _collect_generated_inputs(job_report, catalog, inputs, report)
             job_report["name"] = run_name
             job_report["new_datasets"] = sorted(
                 {p.name for p in catalog.iterdir()} - before - CARRY_INTERNAL_NAMES

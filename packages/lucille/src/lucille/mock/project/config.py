@@ -310,17 +310,8 @@ def _extract_tables(data: dict[str, Any], source: Path, values: dict[str, Any]) 
         values["profiles"] = _normalize_profiles(data[_PROFILES_KEY], source)
 
 
-def _validated_values(
-    data: dict[str, Any],
-    source: Path,
-    extra_copybook_paths: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Validate one config table and return only the keys it actually sets.
-
-    Returning present-keys-only (rather than a fully defaulted config) is
-    what lets the two layers merge without a defaulted key in the
-    tool-specific file silently erasing a real value from the universal one.
-    """
+def _check_key_types(data: dict[str, Any], source: Path) -> None:
+    """Validate config key names and scalar int/string types."""
     unknown = sorted(set(data) - _KNOWN_KEYS)
     if unknown:
         raise ConfigError(
@@ -336,6 +327,37 @@ def _validated_values(
     for key in _STRING_KEYS:
         if key in data and not isinstance(data[key], str):
             raise ConfigError(f"lu mock: {source}: '{key}' must be a string")
+
+
+def _resolve_config_root(raw: str, source: Path) -> str:
+    """Expand and resolve a relative root setting against *source*'s directory."""
+    resolved = _expanded(raw)
+    if not resolved.is_absolute():
+        resolved = source.parent / resolved
+    return str(resolved)
+
+
+def _normalize_ai_mode(ai_mode: str, source: Path) -> str:
+    if ai_mode not in _AI_MODES:
+        raise ConfigError(
+            f"lu mock: {source}: '{_AI_MODE_KEY}' must be one of "
+            f"{', '.join(_AI_MODES)} (got {ai_mode!r})"
+        )
+    return ai_mode
+
+
+def _validated_values(
+    data: dict[str, Any],
+    source: Path,
+    extra_copybook_paths: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Validate one config table and return only the keys it actually sets.
+
+    Returning present-keys-only (rather than a fully defaulted config) is
+    what lets the two layers merge without a defaulted key in the
+    tool-specific file silently erasing a real value from the universal one.
+    """
+    _check_key_types(data, source)
 
     values: dict[str, Any] = {}
     if _STRING_LIST_KEY in data:
@@ -360,23 +382,11 @@ def _validated_values(
             data[_IMS_CALLS_KEY], source
         )
     if _AI_MODE_KEY in data:
-        ai_mode = data[_AI_MODE_KEY]
-        if ai_mode not in _AI_MODES:
-            raise ConfigError(
-                f"lu mock: {source}: '{_AI_MODE_KEY}' must be one of "
-                f"{', '.join(_AI_MODES)} (got {ai_mode!r})"
-            )
-        values["ai_mode"] = ai_mode
+        values["ai_mode"] = _normalize_ai_mode(data[_AI_MODE_KEY], source)
     if "test_root" in data:
-        test_root = _expanded(data["test_root"])
-        if not test_root.is_absolute():
-            test_root = source.parent / test_root
-        values["test_root"] = str(test_root)
+        values["test_root"] = _resolve_config_root(data["test_root"], source)
     if "source_root" in data:
-        source_root = _expanded(data["source_root"])
-        if not source_root.is_absolute():
-            source_root = source.parent / source_root
-        values["source_root"] = str(source_root)
+        values["source_root"] = _resolve_config_root(data["source_root"], source)
     _extract_tables(data, source, values)
     return values
 

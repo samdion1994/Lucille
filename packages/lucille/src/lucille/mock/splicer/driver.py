@@ -313,48 +313,15 @@ def suite_paragraph_name(suite_name: str) -> str:
     return ("UT-TESTSUITE-" + sanitized)[:30].rstrip("-")
 
 
-def build_driver(
+def _driver_working_storage(
     suite: MockTestSuite,
     reset_lines: list[str],
     registry: TallyRegistry,
-    record_targets: dict[int, list[str]] | None = None,
-    extra_working_storage_lines: list[str] | None = None,
-    snapshot: StateSnapshot | None = None,
-    condition_names: frozenset[str] | set[str] = frozenset(),
-    numeric_edited: frozenset[str] | set[str] = frozenset(),
-    behaviour: bool = False,
-    returned: Sequence[str] = (),
-    program_end: str | None = None,
-    call_frame: bool = False,
-    missing_branches: Mapping[str, str] | None = None,
-    count_targets: Mapping[int, Sequence[tuple[Any, str]]] | None = None,
-    cics_session: tuple[bool, str | None] | None = None,
-    token: str | None = None,
-    emit_return_code: bool = False,
-) -> DriverArtifact:
-    """`cics_session` (`engine.real_cics`): some case runs as a task of a
-    CICS session, so the driver carries `cics_wire.support_paragraphs`;
-    the pair is whether the program has an EIB, and the name it declares
-    its COMMAREA by (None for none).
-
-    `program_end` (`refusal.program_end_thru`): the program's last
-    paragraph when a terminator ends the main line at `UT-PROGRAM-END`;
-    every PERFORM THRU it then runs THRU `UT-PROGRAM-END` instead.
-
-    `call_frame` (`refusal.needs_call_frame`): each case's own PERFORM
-    runs inside a CALL of `CALL_FRAME_ENTRY` (`call_frame_lines`), for a
-    terminator that GOBACKs to the case from inside the program's own
-    PERFORMs."""
-    # Collapse each run of non-COBOL-word characters to a single hyphen and
-    # strip hyphens at the ends: a title like "X (via copybook)" must not
-    # yield "X--VIA-COPYBOOK-" -- a COBOL word cannot end with a hyphen and
-    # cobc rejects the paragraph header outright. Capped at IBM Enterprise
-    # COBOL's 30-character user-defined-word limit (GnuCOBOL allows 63, but
-    # `export` writes source for the IBM compiler, and every other generated
-    # name already keeps to 30). Only its own header names this paragraph,
-    # and the TESTSUITE marker DISPLAY carries the full suite name.
-    suite_paragraph = suite_paragraph_name(suite.name)
-
+    numeric_edited: frozenset[str] | set[str],
+    count_targets: Mapping[int, Sequence[tuple[Any, str]]] | None,
+    extra_working_storage_lines: list[str] | None,
+) -> list[str]:
+    """Build the driver's WORKING-STORAGE bookkeeping declarations."""
     # UT-CURRENT-CASE is X(9): case ids are zero-padded to 3 digits but grow
     # naturally past case 999 ("1000"), and a narrower field would truncate
     # the MOVE so case 1000 would execute case 100's mock branches. Tally
@@ -403,33 +370,38 @@ def build_driver(
         working_storage.append(
             f"01  {registry.last_name(category, key)}      PIC 9(9) VALUE 0."
         )
-    for seen in registry.site_seen_fields():
-        working_storage.append(f"01  {seen}      PIC X(9) VALUE SPACES.")
+    working_storage.extend(
+        f"01  {seen}      PIC X(9) VALUE SPACES."
+        for seen in registry.site_seen_fields()
+    )
     for site_line, site_tally in registry.site_tallies():
         working_storage.append(f"01  {site_tally}      PIC 9(9) VALUE 0.")
         working_storage.append(
             f"01  {registry.site_case(site_line)}      PIC X(9) VALUE SPACES."
         )
-    for category, key in _resumed_keys(suite):
-        working_storage.append(
-            f"01  {registry.start_name(category, key)}      PIC 9(9) VALUE 0."
-        )
-    for category, key in registry.rewound_keys():
-        working_storage.append(
-            f"01  {registry.rewind_name(category, key)}      PIC 9(9) VALUE 0."
-        )
+    working_storage.extend(
+        f"01  {registry.start_name(category, key)}      PIC 9(9) VALUE 0."
+        for category, key in _resumed_keys(suite)
+    )
+    working_storage.extend(
+        f"01  {registry.rewind_name(category, key)}      PIC 9(9) VALUE 0."
+        for category, key in registry.rewound_keys()
+    )
     if extra_working_storage_lines:
         working_storage.extend(extra_working_storage_lines)
+    return working_storage
 
-    # BEFORE-ALL hands its state to every case through a snapshot taken
-    # right after it (splicer.snapshot); without BEFORE-ALL steps there is
-    # nothing to hand over, and each case starts from the reset as always.
-    restore_state = bool(suite.before_all_steps and snapshot and snapshot.save_lines)
 
-    prefix = marker_prefix(token)
-
-    procedure: list[str] = []
-    procedure.append(f"       {suite_paragraph}.")
+def _suite_main_paragraph(
+    suite: MockTestSuite,
+    suite_paragraph: str,
+    prefix: str,
+    reset_lines: list[str],
+    registry: TallyRegistry,
+    restore_state: bool,
+) -> list[str]:
+    """Build the top-level UT-TESTSUITE-* driver paragraph."""
+    procedure = [f"       {suite_paragraph}."]
     procedure.extend(_display_lines("           ", f"{prefix}TESTSUITE: {suite.name}"))
     if suite.before_all_steps:
         if reset_lines:
@@ -465,14 +437,21 @@ def build_driver(
     procedure.append("           MOVE 0 TO RETURN-CODE")
     procedure.append("           STOP RUN.")
     procedure.append("")
+    return procedure
 
+
+def _reset_and_snapshot_paragraphs(
+    reset_lines: list[str], restore_state: bool, snapshot: StateSnapshot | None
+) -> tuple[list[str], list[str]]:
+    """Build UT-RESET-WORKING-STORAGE and UT-SAVE/RESTORE-STATE paragraphs + WS."""
+    procedure: list[str] = []
+    extra_ws: list[str] = []
     if reset_lines:
         procedure.append("       UT-RESET-WORKING-STORAGE.")
         for index, line in enumerate(reset_lines):
             last = index == len(reset_lines) - 1
             procedure.extend(wrap_words(f"           {line}" + ("." if last else "")))
         procedure.append("")
-
     if restore_state:
         assert snapshot is not None
         for paragraph, body in (
@@ -483,7 +462,73 @@ def build_driver(
             procedure.extend(f"           {line}" for line in body[:-1])
             procedure.append(f"           {body[-1]}.")
             procedure.append("")
-        working_storage.extend(snapshot.working_storage_lines)
+        extra_ws.extend(snapshot.working_storage_lines)
+    return procedure, extra_ws
+
+
+def build_driver(
+    suite: MockTestSuite,
+    reset_lines: list[str],
+    registry: TallyRegistry,
+    record_targets: dict[int, list[str]] | None = None,
+    extra_working_storage_lines: list[str] | None = None,
+    snapshot: StateSnapshot | None = None,
+    condition_names: frozenset[str] | set[str] = frozenset(),
+    numeric_edited: frozenset[str] | set[str] = frozenset(),
+    behaviour: bool = False,
+    returned: Sequence[str] = (),
+    program_end: str | None = None,
+    call_frame: bool = False,
+    missing_branches: Mapping[str, str] | None = None,
+    count_targets: Mapping[int, Sequence[tuple[Any, str]]] | None = None,
+    cics_session: tuple[bool, str | None] | None = None,
+    token: str | None = None,
+    emit_return_code: bool = False,
+) -> DriverArtifact:
+    """`cics_session` (`engine.real_cics`): some case runs as a task of a
+    CICS session, so the driver carries `cics_wire.support_paragraphs`;
+    the pair is whether the program has an EIB, and the name it declares
+    its COMMAREA by (None for none).
+
+    `program_end` (`refusal.program_end_thru`): the program's last
+    paragraph when a terminator ends the main line at `UT-PROGRAM-END`;
+    every PERFORM THRU it then runs THRU `UT-PROGRAM-END` instead.
+
+    `call_frame` (`refusal.needs_call_frame`): each case's own PERFORM
+    runs inside a CALL of `CALL_FRAME_ENTRY` (`call_frame_lines`), for a
+    terminator that GOBACKs to the case from inside the program's own
+    PERFORMs."""
+    # Collapse each run of non-COBOL-word characters to a single hyphen and
+    # strip hyphens at the ends: a title like "X (via copybook)" must not
+    # yield "X--VIA-COPYBOOK-" -- a COBOL word cannot end with a hyphen and
+    # cobc rejects the paragraph header outright. Capped at IBM Enterprise
+    # COBOL's 30-character user-defined-word limit (GnuCOBOL allows 63, but
+    # `export` writes source for the IBM compiler, and every other generated
+    # name already keeps to 30). Only its own header names this paragraph,
+    # and the TESTSUITE marker DISPLAY carries the full suite name.
+    suite_paragraph = suite_paragraph_name(suite.name)
+    working_storage = _driver_working_storage(
+        suite,
+        reset_lines,
+        registry,
+        numeric_edited,
+        count_targets,
+        extra_working_storage_lines,
+    )
+    # BEFORE-ALL hands its state to every case through a snapshot taken
+    # right after it (splicer.snapshot); without BEFORE-ALL steps there is
+    # nothing to hand over, and each case starts from the reset as always.
+    restore_state = bool(suite.before_all_steps and snapshot and snapshot.save_lines)
+    prefix = marker_prefix(token)
+
+    procedure = _suite_main_paragraph(
+        suite, suite_paragraph, prefix, reset_lines, registry, restore_state
+    )
+    support_proc, snapshot_ws = _reset_and_snapshot_paragraphs(
+        reset_lines, restore_state, snapshot
+    )
+    procedure.extend(support_proc)
+    working_storage.extend(snapshot_ws)
 
     for index, case in enumerate(suite.test_cases, start=1):
         procedure.extend(
@@ -684,6 +729,261 @@ def _suite_phase_lines(
     )
 
 
+def _testcase_setup_lines(
+    case: MockTestCase,
+    before_each: list[HookStep],
+    registry: TallyRegistry,
+    prefix: str,
+) -> list[str]:
+    """Emit BEFORE-EACH hooks, task start, multi-call steps, and setup MOVEs."""
+    lines: list[str] = []
+    hook_performs = any(step.kind == "PERFORM" for step in before_each)
+    if before_each:
+        if hook_performs:
+            lines.extend(_site_phase_lines("HOOK", registry, prefix))
+        lines.extend(_step_lines(before_each))
+        # VERIFY counts what the test's own PERFORM did: calls a BEFORE-EACH
+        # PERFORM made are not the code under test.
+        if hook_performs:
+            lines.extend(_tally_baseline_lines(case, registry))
+            lines.extend(_probe_baseline_lines(case, registry))
+            # A terminator a BEFORE-EACH PERFORM reached must not cut the
+            # case's own PERFORM short.
+            lines.append('           MOVE "N" TO UT-EARLY-EXIT')
+    if hook_performs:
+        lines.extend(_site_phase_lines("OWN", registry, prefix))
+
+    lines.extend(_task_start_lines(case))
+
+    # A multi-call case's earlier calls. VERIFY counts these too: they are
+    # the case's own code under test, unlike a BEFORE-EACH PERFORM's.
+    for step in case.steps:
+        lines.extend(_step_lines([step]))
+        if step.kind == "PERFORM":
+            # A terminator one call reached must not cut the next short.
+            lines.append('           MOVE "N" TO UT-EARLY-EXIT')
+
+    for value, target in case.setup_moves:
+        set_line = truth_set(value, target)
+        if set_line is not None:
+            lines.append(f"           {set_line}")
+            continue
+        move = _operand_lines("           MOVE ", value, "                ")
+        move[-1] += f" TO {target}"
+        lines.extend(move)
+    return lines
+
+
+def _expectation_check_lines(
+    case_id: str,
+    expectation: Any,
+    numeric_edited: frozenset[str] | set[str],
+    prefix: str,
+    value_end_display: str,
+) -> list[str]:
+    """Emit the COBOL IF/DISPLAY/ADD check block for one EXPECT assertion."""
+    lines: list[str] = []
+    asserted = _condition_name_truth(expectation)
+    if asserted is not None:
+        # `EXPECT <88-name> TO BE TRUE`: a condition-name is a condition,
+        # not a value -- `IF FLAG-ON NOT = TRUE` does not compile and an
+        # 88 cannot be DISPLAYed, so test it directly and report the
+        # truth value it had instead (issue #189).
+        lines.append(
+            f"           IF {'NOT ' if asserted else ''}{expectation.data_name}"
+        )
+        got = "FALSE" if asserted else "TRUE"
+        lines.extend(
+            _display_lines(
+                "               ",
+                f"{prefix}CASE {case_id} FAIL: expected "
+                f"{expectation.data_name} {expectation.operator} "
+                f"{expectation.expected_value}, got {got}",
+            )
+        )
+        lines.append("               ADD 1 TO UT-FAIL-COUNT")
+        lines.append("           END-IF")
+        return lines
+    if _compares_by_value(expectation, numeric_edited):
+        # `EXPECT WS-BAL TO BE 100.00` on `PIC Z,ZZZ,ZZ9.99`: a
+        # numeric-edited item compares as its edited text, so the bare
+        # number never matched `"      100.00"` (issue #350). De-edit via
+        # FUNCTION NUMVAL-C rather than a direct MOVE -- GnuCOBOL 3.2's
+        # de-editing MOVE drops the negative sign on `PIC ...DB` items,
+        # whereas NUMVAL-C handles DB, CR, currency, `*`, commas, signs,
+        # and DECIMAL-POINT IS COMMA accurately. A quoted string stays
+        # byte-exact.
+        lines.append(
+            f"           COMPUTE {_DEEDIT_FIELD} = "
+            f"FUNCTION NUMVAL-C({expectation.data_name})"
+        )
+        lines.append(
+            f"           IF {_DEEDIT_FIELD} "
+            f"{_expect_fail_condition(expectation.operator)} "
+            f"{expectation.expected_value.strip()}"
+        )
+    elif _has_combined_tail(expectation.expected_value):
+        subject = expectation.data_name
+        if _combined_by_value(expectation, numeric_edited):
+            # `TO BE GREATER THAN 0 AND LESS THAN 10` on a numeric-edited
+            # field: de-edited like the single-relation form above, or
+            # `"  5" > 0` compared the edited text and failed.
+            lines.append(
+                f"           COMPUTE {_DEEDIT_FIELD} = FUNCTION NUMVAL-C({subject})"
+            )
+            subject = _DEEDIT_FIELD
+        # `TO BE > 0 AND < 10` / `TO BE 7 OR 8`: an abbreviated combined
+        # condition. Swapping the operator would negate only its first
+        # relation (`X NOT > 0 AND < 10`), so negate the whole condition
+        # instead (issue #265). A negated operator (`NOT TO BE 7 OR 8`)
+        # would carry its NOT onto every abbreviated relation in the
+        # tail (`X NOT = 7 OR NOT = 8`, always true), so the failure
+        # guard is the un-negated condition itself (issue #339).
+        operator = expectation.operator
+        if operator.startswith("NOT "):
+            lines.append(
+                f"           IF ({subject} "
+                f"{operator[len('NOT ') :]} {expectation.expected_value})"
+            )
+        else:
+            lines.append(
+                f"           IF NOT ({subject} {operator} {expectation.expected_value})"
+            )
+    else:
+        fail_operator = _expect_fail_condition(expectation.operator)
+        lines.extend(
+            _operand_lines(
+                f"           IF {expectation.data_name} {fail_operator} ",
+                expectation.expected_value,
+                "               ",
+            )
+        )
+    if _literal_pieces(expectation.expected_value) is None:
+        lines.extend(
+            _display_lines(
+                "               ",
+                f"{prefix}CASE {case_id} FAIL: expected "
+                f"{expectation.data_name} {expectation.operator} "
+                f"{expectation.expected_value}, got ",
+                f" {expectation.data_name}",
+            )
+        )
+        lines.append(value_end_display)
+    else:
+        lines.append(
+            f'               DISPLAY "{prefix}CASE {case_id} FAIL: '
+            f'expected {expectation.data_name} {expectation.operator} "'
+        )
+        lines.extend(
+            f"                   {operand}"
+            for operand in _display_operands(expectation.expected_value)
+        )
+        lines.append(f'                   ", got " {expectation.data_name}')
+        lines.append(value_end_display)
+    lines.append("               ADD 1 TO UT-FAIL-COUNT")
+    lines.append("           END-IF")
+    return lines
+
+
+def _verification_check_lines(
+    case_id: str,
+    verification: Any,
+    case_mocks: set[tuple[Any, ...]],
+    registry: TallyRegistry,
+    missing_branches: Mapping[str, str],
+    prefix: str,
+) -> list[str]:
+    """Emit the COBOL check block for one VERIFY assertion."""
+    for category, key in verification.keys():
+        if (category, key) not in case_mocks:
+            raise ValueError(
+                f"VERIFY references {category.keyword} {key!r}, which no "
+                f"MOCK directive in this TESTCASE declares (should have "
+                f"been refused before codegen)"
+            )
+    gone = [
+        (key, missing_branches[key])
+        for category, key in verification.keys()
+        if category is MockCategory.BRANCH and key in missing_branches
+    ]
+    if gone:
+        # The arm is not in the program (it changed since the suite was
+        # written): this check fails, the rest of the run goes on.
+        lines = _display_lines(
+            "           ",
+            f"{prefix}CASE {case_id} FAIL: VERIFY "
+            f"{verification.category.keyword} {verification.key} "
+            f"{_verify_verb(verification)} {verification.expectation}, "
+            f"got no such branch: {gone[0][1]}",
+        )
+        lines.append("           ADD 1 TO UT-FAIL-COUNT")
+        return lines
+    if verification.is_order:
+        return _order_check_lines(case_id, verification, registry, prefix)
+    tally = registry.name(verification.category, verification.key)
+    base = registry.base_name(verification.category, verification.key)
+    count = f"({tally} - {base})"
+    condition = _verify_condition(verification.expectation, count)
+    lines = [
+        f"           IF {condition}",
+        f"               COMPUTE UT-TALLY-EDITED = {tally} - {base}",
+    ]
+    lines.extend(
+        _display_lines(
+            "               ",
+            f"{prefix}CASE {case_id} FAIL: VERIFY "
+            f"{verification.category.keyword} {verification.key} "
+            f"{_verify_verb(verification)} "
+            f"{verification.expectation}, got ",
+            " FUNCTION TRIM(UT-TALLY-EDITED)",
+        )
+    )
+    lines.append("               ADD 1 TO UT-FAIL-COUNT")
+    lines.append("           END-IF")
+    return lines
+
+
+def _record_target_lines(
+    case_id: str,
+    record_names: list[str],
+    condition_names: frozenset[str] | set[str],
+    capture_tallies: dict[str, tuple[str, str]],
+    prefix: str,
+    value_end_display: str,
+) -> list[str]:
+    """Emit --record-expectations DISPLAY markers for one test case."""
+    lines: list[str] = []
+    for name in record_names:
+        if qualified_member(name, condition_names):
+            # A level-88 condition-name cannot be DISPLAYed ("condition-name
+            # not allowed here" failed the whole recording build, issue
+            # #237): record its truth value instead.
+            marker = f"{prefix}RECORD {case_id} {name}: "
+            lines.append(f"           IF {name}")
+            lines.append(f'               DISPLAY "{marker}TRUE"')
+            lines.append("           ELSE")
+            lines.append(f'               DISPLAY "{marker}FALSE"')
+            lines.append("           END-IF")
+            continue
+        record = [
+            f'           DISPLAY "{prefix}RECORD {case_id} {name}: " {name}',
+            value_end_display.replace("               ", "           ", 1),
+        ]
+        capture = capture_tallies.get(name.partition("(")[0].strip().upper())
+        if capture is None:
+            lines.extend(record)
+            continue
+        # A CAPTURE target holds its initial value when the mocked CALL
+        # never ran in this case: say so instead of recording that value
+        # as "the argument passed" (issue #384).
+        lines.append(f"           IF {capture[0]} = {capture[1]}")
+        lines.append(f'               DISPLAY "{prefix}UNREACHED {case_id} {name}"')
+        lines.append("           ELSE")
+        lines.extend(f"    {line}" for line in record)
+        lines.append("           END-IF")
+    return lines
+
+
 def _build_testcase_paragraph(
     index: int,
     case: MockTestCase,
@@ -701,7 +1001,9 @@ def _build_testcase_paragraph(
 ) -> list[str]:
     case_id = f"{index:03d}"
     value_end_display = f'               DISPLAY "{prefix}VALUE-END"'
-    case_mocks = {(mock.category, mock.key) for mock in case.mocks}
+    case_mocks: set[tuple[Any, ...]] = {
+        (mock.category, mock.key) for mock in case.mocks
+    }
     case_mocks.update(case_probe_keys(case))
     # CAPTURE target -> (tally, baseline) of the mock that fills it.
     capture_tallies = {
@@ -731,40 +1033,7 @@ def _build_testcase_paragraph(
         _display_lines("           ", f"{prefix}CASE {case_id} START: {case.name}")
     )
 
-    hook_performs = any(step.kind == "PERFORM" for step in before_each)
-    if before_each:
-        if hook_performs:
-            lines.extend(_site_phase_lines("HOOK", registry, prefix))
-        lines.extend(_step_lines(before_each))
-        # VERIFY counts what the test's own PERFORM did: calls a BEFORE-EACH
-        # PERFORM made are not the code under test.
-        if any(step.kind == "PERFORM" for step in before_each):
-            lines.extend(_tally_baseline_lines(case, registry))
-            lines.extend(_probe_baseline_lines(case, registry))
-            # A terminator a BEFORE-EACH PERFORM reached must not cut the
-            # case's own PERFORM short.
-            lines.append('           MOVE "N" TO UT-EARLY-EXIT')
-    if hook_performs:
-        lines.extend(_site_phase_lines("OWN", registry, prefix))
-
-    lines.extend(_task_start_lines(case))
-
-    # A multi-call case's earlier calls. VERIFY counts these too: they are
-    # the case's own code under test, unlike a BEFORE-EACH PERFORM's.
-    for step in case.steps:
-        lines.extend(_step_lines([step]))
-        if step.kind == "PERFORM":
-            # A terminator one call reached must not cut the next short.
-            lines.append('           MOVE "N" TO UT-EARLY-EXIT')
-
-    for value, target in case.setup_moves:
-        set_line = truth_set(value, target)
-        if set_line is not None:
-            lines.append(f"           {set_line}")
-            continue
-        move = _operand_lines("           MOVE ", value, "                ")
-        move[-1] += f" TO {target}"
-        lines.extend(move)
+    lines.extend(_testcase_setup_lines(case, before_each, registry, prefix))
 
     lines.append("")
     perform_line = f"           PERFORM {case.perform_target}"
@@ -777,155 +1046,18 @@ def _build_testcase_paragraph(
     lines.append("")
 
     for expectation in case.expectations:
-        asserted = _condition_name_truth(expectation)
-        if asserted is not None:
-            # `EXPECT <88-name> TO BE TRUE`: a condition-name is a condition,
-            # not a value -- `IF FLAG-ON NOT = TRUE` does not compile and an
-            # 88 cannot be DISPLAYed, so test it directly and report the
-            # truth value it had instead (issue #189).
-            lines.append(
-                f"           IF {'NOT ' if asserted else ''}{expectation.data_name}"
-            )
-            got = "FALSE" if asserted else "TRUE"
-            lines.extend(
-                _display_lines(
-                    "               ",
-                    f"{prefix}CASE {case_id} FAIL: expected "
-                    f"{expectation.data_name} {expectation.operator} "
-                    f"{expectation.expected_value}, got {got}",
-                )
-            )
-            lines.append("               ADD 1 TO UT-FAIL-COUNT")
-            lines.append("           END-IF")
-            continue
-        if _compares_by_value(expectation, numeric_edited):
-            # `EXPECT WS-BAL TO BE 100.00` on `PIC Z,ZZZ,ZZ9.99`: a
-            # numeric-edited item compares as its edited text, so the bare
-            # number never matched `"      100.00"` (issue #350). De-edit via
-            # FUNCTION NUMVAL-C rather than a direct MOVE -- GnuCOBOL 3.2's
-            # de-editing MOVE drops the negative sign on `PIC ...DB` items,
-            # whereas NUMVAL-C handles DB, CR, currency, `*`, commas, signs,
-            # and DECIMAL-POINT IS COMMA accurately. A quoted string stays
-            # byte-exact.
-            lines.append(
-                f"           COMPUTE {_DEEDIT_FIELD} = "
-                f"FUNCTION NUMVAL-C({expectation.data_name})"
-            )
-            lines.append(
-                f"           IF {_DEEDIT_FIELD} "
-                f"{_expect_fail_condition(expectation.operator)} "
-                f"{expectation.expected_value.strip()}"
-            )
-        elif _has_combined_tail(expectation.expected_value):
-            subject = expectation.data_name
-            if _combined_by_value(expectation, numeric_edited):
-                # `TO BE GREATER THAN 0 AND LESS THAN 10` on a numeric-edited
-                # field: de-edited like the single-relation form above, or
-                # `"  5" > 0` compared the edited text and failed.
-                lines.append(
-                    f"           COMPUTE {_DEEDIT_FIELD} = FUNCTION NUMVAL-C({subject})"
-                )
-                subject = _DEEDIT_FIELD
-            # `TO BE > 0 AND < 10` / `TO BE 7 OR 8`: an abbreviated combined
-            # condition. Swapping the operator would negate only its first
-            # relation (`X NOT > 0 AND < 10`), so negate the whole condition
-            # instead (issue #265). A negated operator (`NOT TO BE 7 OR 8`)
-            # would carry its NOT onto every abbreviated relation in the
-            # tail (`X NOT = 7 OR NOT = 8`, always true), so the failure
-            # guard is the un-negated condition itself (issue #339).
-            operator = expectation.operator
-            if operator.startswith("NOT "):
-                lines.append(
-                    f"           IF ({subject} "
-                    f"{operator[len('NOT ') :]} {expectation.expected_value})"
-                )
-            else:
-                lines.append(
-                    f"           IF NOT ({subject} "
-                    f"{operator} {expectation.expected_value})"
-                )
-        else:
-            fail_operator = _expect_fail_condition(expectation.operator)
-            lines.extend(
-                _operand_lines(
-                    f"           IF {expectation.data_name} {fail_operator} ",
-                    expectation.expected_value,
-                    "               ",
-                )
-            )
-        if _literal_pieces(expectation.expected_value) is None:
-            lines.extend(
-                _display_lines(
-                    "               ",
-                    f"{prefix}CASE {case_id} FAIL: expected "
-                    f"{expectation.data_name} {expectation.operator} "
-                    f"{expectation.expected_value}, got ",
-                    f" {expectation.data_name}",
-                )
-            )
-            lines.append(value_end_display)
-        else:
-            lines.append(
-                f'               DISPLAY "{prefix}CASE {case_id} FAIL: '
-                f'expected {expectation.data_name} {expectation.operator} "'
-            )
-            lines.extend(
-                f"                   {operand}"
-                for operand in _display_operands(expectation.expected_value)
-            )
-            lines.append(f'                   ", got " {expectation.data_name}')
-            lines.append(value_end_display)
-        lines.append("               ADD 1 TO UT-FAIL-COUNT")
-        lines.append("           END-IF")
-
-    for verification in case.verifications:
-        for category, key in verification.keys():
-            if (category, key) not in case_mocks:
-                raise ValueError(
-                    f"VERIFY references {category.keyword} {key!r}, which no "
-                    f"MOCK directive in this TESTCASE declares (should have "
-                    f"been refused before codegen)"
-                )
-        gone = [
-            (key, (missing_branches or {})[key])
-            for category, key in verification.keys()
-            if category is MockCategory.BRANCH and key in (missing_branches or {})
-        ]
-        if gone:
-            # The arm is not in the program (it changed since the suite was
-            # written): this check fails, the rest of the run goes on.
-            lines.extend(
-                _display_lines(
-                    "           ",
-                    f"{prefix}CASE {case_id} FAIL: VERIFY "
-                    f"{verification.category.keyword} {verification.key} "
-                    f"{_verify_verb(verification)} {verification.expectation}, "
-                    f"got no such branch: {gone[0][1]}",
-                )
-            )
-            lines.append("           ADD 1 TO UT-FAIL-COUNT")
-            continue
-        if verification.is_order:
-            lines.extend(_order_check_lines(case_id, verification, registry, prefix))
-            continue
-        tally = registry.name(verification.category, verification.key)
-        base = registry.base_name(verification.category, verification.key)
-        count = f"({tally} - {base})"
-        condition = _verify_condition(verification.expectation, count)
-        lines.append(f"           IF {condition}")
-        lines.append(f"               COMPUTE UT-TALLY-EDITED = {tally} - {base}")
         lines.extend(
-            _display_lines(
-                "               ",
-                f"{prefix}CASE {case_id} FAIL: VERIFY "
-                f"{verification.category.keyword} {verification.key} "
-                f"{_verify_verb(verification)} "
-                f"{verification.expectation}, got ",
-                " FUNCTION TRIM(UT-TALLY-EDITED)",
+            _expectation_check_lines(
+                case_id, expectation, numeric_edited, prefix, value_end_display
             )
         )
-        lines.append("               ADD 1 TO UT-FAIL-COUNT")
-        lines.append("           END-IF")
+    branches = missing_branches or {}
+    for verification in case.verifications:
+        lines.extend(
+            _verification_check_lines(
+                case_id, verification, case_mocks, registry, branches, prefix
+            )
+        )
 
     # --record-expectations only: one marker per still-open stub this case
     # covers, emitted at the exact point a real EXPECT for that field would
@@ -935,34 +1067,17 @@ def _build_testcase_paragraph(
     # Unlike the --trace MOCK: marker (which has no case id in scope at its
     # splice site), record_names is built here with case_id already known,
     # so this marker carries one and is attributed by id, not position.
-    for name in record_names or []:
-        if qualified_member(name, condition_names):
-            # A level-88 condition-name cannot be DISPLAYed ("condition-name
-            # not allowed here" failed the whole recording build, issue
-            # #237): record its truth value instead.
-            marker = f"{prefix}RECORD {case_id} {name}: "
-            lines.append(f"           IF {name}")
-            lines.append(f'               DISPLAY "{marker}TRUE"')
-            lines.append("           ELSE")
-            lines.append(f'               DISPLAY "{marker}FALSE"')
-            lines.append("           END-IF")
-            continue
-        record = [
-            f'           DISPLAY "{prefix}RECORD {case_id} {name}: " {name}',
-            value_end_display.replace("               ", "           ", 1),
-        ]
-        capture = capture_tallies.get(name.partition("(")[0].strip().upper())
-        if capture is None:
-            lines.extend(record)
-            continue
-        # A CAPTURE target holds its initial value when the mocked CALL
-        # never ran in this case: say so instead of recording that value
-        # as "the argument passed" (issue #384).
-        lines.append(f"           IF {capture[0]} = {capture[1]}")
-        lines.append(f'               DISPLAY "{prefix}UNREACHED {case_id} {name}"')
-        lines.append("           ELSE")
-        lines.extend(f"    {line}" for line in record)
-        lines.append("           END-IF")
+    if record_names:
+        lines.extend(
+            _record_target_lines(
+                case_id,
+                record_names,
+                condition_names,
+                capture_tallies,
+                prefix,
+                value_end_display,
+            )
+        )
 
     # --record-expectations only: how many times the case called each mock
     # a `*> VERIFY ... WAS CALLED <count not exact ...>` comment names, in

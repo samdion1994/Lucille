@@ -944,16 +944,12 @@ def _num(value: Any) -> str:
     return f'<td class="num">{_e("—" if value is None else value)}</td>'
 
 
-def _call_graph_svg(graph: dict[str, Any]) -> str:
-    """A left-to-right layered drawing of the paragraph graph: one column
-    per PERFORM depth from the entry point, external CALL targets in a last
-    column. Border colour says whether a test reaches the paragraph."""
-    nodes = graph["nodes"]
-    if not nodes:
-        return ""
+def _call_graph_depths(
+    nodes: list[dict[str, Any]], edges: list[dict[str, Any]]
+) -> dict[str, int]:
     names = [n["name"] for n in nodes]
     out_edges: dict[str, list[str]] = {}
-    for edge in graph["edges"]:
+    for edge in edges:
         out_edges.setdefault(edge["source"], []).append(edge["target"])
     depth: dict[str, int] = {}
     queue = [n["name"] for n in nodes if n["entry"]] or names[:1]
@@ -968,41 +964,61 @@ def _call_graph_svg(graph: dict[str, Any]) -> str:
     last = max(depth.values(), default=0)
     for name in names:
         depth.setdefault(name, last + 1)  # never reached from an entry point
-    externals: list[str] = []
-    for call in graph["externalCalls"]:
-        label = f"CALL {call['program']}"
-        if label not in externals:
-            externals.append(label)
-    ext_col = max(depth.values()) + 1
+    return depth
+
+
+def _call_graph_layout(
+    graph: dict[str, Any], box_w: int, box_h: int, col_w: int, row_h: int, pad: int
+) -> tuple[dict[str, tuple[int, int]], int, int]:
+    nodes = graph["nodes"]
+    names = [n["name"] for n in nodes]
+    depth = _call_graph_depths(nodes, graph["edges"])
+    externals = list(
+        dict.fromkeys(f"CALL {call['program']}" for call in graph["externalCalls"])
+    )
     columns: dict[int, list[str]] = {}
     for name in names:
         columns.setdefault(depth[name], []).append(name)
     if externals:
-        columns[ext_col] = externals
-    box_w, box_h, col_w, row_h, pad = 200, 32, 250, 48, 12
+        columns[max(depth.values()) + 1] = externals
     pos: dict[str, tuple[int, int]] = {}
     for col, members in columns.items():
         for row, name in enumerate(members):
             pos[name] = (pad + col * col_w, pad + row * row_h)
     width = pad * 2 + (max(columns) * col_w) + box_w
     height = pad * 2 + max(len(m) for m in columns.values()) * row_h - (row_h - box_h)
+    return pos, width, height
 
-    def curve(a: str, b: str, cls: str) -> str:
-        (x1, y1), (x2, y2) = pos[a], pos[b]
-        sx, sy, ty = x1 + box_w, y1 + box_h / 2, y2 + box_h / 2
-        if x2 <= x1:  # same column or backwards: loop around the right side
-            tx: float = x2 + box_w
-            mid: float = max(x1, x2) + box_w + 30
-        else:
-            tx = x2
-            mid = (sx + tx) / 2
-        return (
-            f'<path class="{cls}" d="M{sx},{sy} C{mid},{sy} {mid},{ty} {tx},{ty}" '
-            'marker-end="url(#mm-arrow)"/>'
-        )
 
+def _svg_curve(
+    pos: dict[str, tuple[int, int]], a: str, b: str, cls: str, box_w: int, box_h: int
+) -> str:
+    (x1, y1), (x2, y2) = pos[a], pos[b]
+    sx, sy, ty = x1 + box_w, y1 + box_h / 2, y2 + box_h / 2
+    if x2 <= x1:  # same column or backwards: loop around the right side
+        tx: float = x2 + box_w
+        mid: float = max(x1, x2) + box_w + 30
+    else:
+        tx = x2
+        mid = (sx + tx) / 2
+    return (
+        f'<path class="{cls}" d="M{sx},{sy} C{mid},{sy} {mid},{ty} {tx},{ty}" '
+        'marker-end="url(#mm-arrow)"/>'
+    )
+
+
+def _svg_edge_paths(
+    graph: dict[str, Any], pos: dict[str, tuple[int, int]], box_w: int, box_h: int
+) -> list[str]:
     paths = [
-        curve(e["source"], e["target"], "goto" if "GO" in e["type"] else "perform")
+        _svg_curve(
+            pos,
+            e["source"],
+            e["target"],
+            "goto" if "GO" in e["type"] else "perform",
+            box_w,
+            box_h,
+        )
         for e in graph["edges"]
         if e["source"] in pos and e["target"] in pos
     ]
@@ -1011,9 +1027,18 @@ def _call_graph_svg(graph: dict[str, Any]) -> str:
         key = (call["from"], f"CALL {call['program']}")
         if call["from"] in pos and key not in seen_calls:
             seen_calls.add(key)
-            paths.append(curve(key[0], key[1], "call"))
+            paths.append(_svg_curve(pos, key[0], key[1], "call", box_w, box_h))
+    return paths
+
+
+def _svg_node_boxes(
+    nodes: list[dict[str, Any]],
+    pos: dict[str, tuple[int, int]],
+    box_w: int,
+    box_h: int,
+) -> list[str]:
     by_name = {n["name"]: n for n in nodes}
-    boxes = []
+    boxes: list[str] = []
     for name, (x, y) in pos.items():
         node = by_name.get(name)
         if node is None:
@@ -1038,6 +1063,20 @@ def _call_graph_svg(graph: dict[str, Any]) -> str:
             f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="6"/>'
             f'<text x="{x + 10}" y="{y + box_h / 2 + 4}">{_e(text)}</text></g>'
         )
+    return boxes
+
+
+def _call_graph_svg(graph: dict[str, Any]) -> str:
+    """A left-to-right layered drawing of the paragraph graph: one column
+    per PERFORM depth from the entry point, external CALL targets in a last
+    column. Border colour says whether a test reaches the paragraph."""
+    nodes = graph["nodes"]
+    if not nodes:
+        return ""
+    box_w, box_h, col_w, row_h, pad = 200, 32, 250, 48, 12
+    pos, width, height = _call_graph_layout(graph, box_w, box_h, col_w, row_h, pad)
+    paths = _svg_edge_paths(graph, pos, box_w, box_h)
+    boxes = _svg_node_boxes(nodes, pos, box_w, box_h)
     return (
         f'<div class="graph"><svg role="img" aria-label="Paragraph call graph" '
         f'width="{width}" height="{height}" viewBox="0 0 {width} {height}">'

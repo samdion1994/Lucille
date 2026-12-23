@@ -46,6 +46,46 @@ def _is_failure_path_scenario(name: str) -> bool:
 _UNKNOWN_READ_KEY_NOTE = "the record key it reads by has no value known"
 
 
+def _site_lines_by_key(surface: MockSurface) -> dict[tuple[str, str], list[int]]:
+    site_lines: dict[tuple[str, str], list[int]] = {}
+    for site in surface.boundary_sites:
+        if site.category is None:
+            continue
+        for key in site.keys:
+            site_lines.setdefault((site.category.value, key.upper()), []).append(
+                site.line
+            )
+    return {pair: sorted(set(lines)) for pair, lines in site_lines.items()}
+
+
+def _bundle_lines_by_key(bundle: FixtureBundle) -> dict[tuple[str, str], set[int]]:
+    bundle_lines: dict[tuple[str, str], set[int]] = {}
+    for scenario in bundle.scenarios:
+        for fixture in scenario.fixtures:
+            if fixture.line is not None:
+                bundle_lines.setdefault(
+                    (fixture.category, fixture.key.upper()), set()
+                ).add(fixture.line)
+    return bundle_lines
+
+
+def _compute_line_remapping(
+    site_lines: dict[tuple[str, str], list[int]],
+    bundle_lines: dict[tuple[str, str], set[int]],
+) -> dict[tuple[str, str], dict[int, int]]:
+    moved: dict[tuple[str, str], dict[int, int]] = {}
+    for pair, lines in bundle_lines.items():
+        known = site_lines.get(pair)
+        if not known or lines <= set(known):
+            continue
+        ordered = sorted(lines)
+        if len(known) == 1:
+            moved[pair] = dict.fromkeys(ordered, known[0])
+        elif len(ordered) == len(known):
+            moved[pair] = dict(zip(ordered, known, strict=True))
+    return moved
+
+
 def _with_site_lines(bundle: FixtureBundle, surface: MockSurface) -> FixtureBundle:
     """`bundle` with each fixture's `line` moved onto the line lu mock
     sees for the same site, when the two disagree.
@@ -60,32 +100,9 @@ def _with_site_lines(bundle: FixtureBundle, surface: MockSurface) -> FixtureBund
     The sites of one (category, key) keep their order in both numberings,
     so a fixture whose line is no site of its key takes the site of the
     same rank among that key's lines, or the only site when there is one."""
-    site_lines: dict[tuple[str, str], list[int]] = {}
-    for site in surface.boundary_sites:
-        if site.category is None:
-            continue
-        for key in site.keys:
-            site_lines.setdefault((site.category.value, key.upper()), []).append(
-                site.line
-            )
-    site_lines = {pair: sorted(set(lines)) for pair, lines in site_lines.items()}
-    bundle_lines: dict[tuple[str, str], set[int]] = {}
-    for scenario in bundle.scenarios:
-        for fixture in scenario.fixtures:
-            if fixture.line is not None:
-                bundle_lines.setdefault(
-                    (fixture.category, fixture.key.upper()), set()
-                ).add(fixture.line)
-    moved: dict[tuple[str, str], dict[int, int]] = {}
-    for pair, lines in bundle_lines.items():
-        known = site_lines.get(pair)
-        if not known or lines <= set(known):
-            continue
-        ordered = sorted(lines)
-        if len(known) == 1:
-            moved[pair] = dict.fromkeys(ordered, known[0])
-        elif len(ordered) == len(known):
-            moved[pair] = dict(zip(ordered, known, strict=True))
+    moved = _compute_line_remapping(
+        _site_lines_by_key(surface), _bundle_lines_by_key(bundle)
+    )
     if not moved:
         return bundle
     scenarios = []

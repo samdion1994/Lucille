@@ -431,32 +431,17 @@ def _where(origin: Origin) -> dict[str, object]:
     return {"line": line, "file": file} if file else {"line": line}
 
 
-def program_report(
-    points: ProgramPoints,
-    program_file: str,
+def _branch_report_items(
+    branch_points: list[BranchPoint],
     lines_to_origin: Callable[[int], Origin],
-    unreachable: Unreachable | None = None,
-) -> dict[str, object]:
-    """One program's entry of the JSON document. With `unreachable`
-    (report.unreachable), every never-run point no test can reach carries
-    an `unreachable` reason and each section counts them: `covered` of
-    `total - unreachable` is the coverage of what tests can reach."""
-    paragraphs: list[dict[str, object]] = []
-    for p in points.paragraphs:
-        entry: dict[str, object] = {
-            "name": p.name,
-            **_where(lines_to_origin(p.line)),
-            "hits": p.hits,
-        }
-        reason = unreachable.paragraphs.get(p.name) if unreachable else None
-        if reason and not p.hits:
-            entry["unreachable"] = reason
-        paragraphs.append(entry)
+    unreachable: Unreachable | None,
+) -> tuple[list[dict[str, object]], int, int, int, int]:
+    """Build branch JSON entries plus `(total, covered, not_measurable, unreachable)`."""
     branches: list[dict[str, object]] = []
     measured_total = measured_covered = 0
     not_measurable = 0
     unreachable_outcomes = 0
-    for branch in points.branches:
+    for branch in branch_points:
         never = (
             unreachable.outcomes.get((branch.kind, branch.line), {})
             if unreachable
@@ -488,6 +473,43 @@ def program_report(
             measured_total += len(branch.outcomes)
             measured_covered += sum(1 for o in branch.outcomes if o.hits > 0)
         branches.append(item)
+    return (
+        branches,
+        measured_total,
+        measured_covered,
+        not_measurable,
+        unreachable_outcomes,
+    )
+
+
+def program_report(
+    points: ProgramPoints,
+    program_file: str,
+    lines_to_origin: Callable[[int], Origin],
+    unreachable: Unreachable | None = None,
+) -> dict[str, object]:
+    """One program's entry of the JSON document. With `unreachable`
+    (report.unreachable), every never-run point no test can reach carries
+    an `unreachable` reason and each section counts them: `covered` of
+    `total - unreachable` is the coverage of what tests can reach."""
+    paragraphs: list[dict[str, object]] = []
+    for p in points.paragraphs:
+        entry: dict[str, object] = {
+            "name": p.name,
+            **_where(lines_to_origin(p.line)),
+            "hits": p.hits,
+        }
+        reason = unreachable.paragraphs.get(p.name) if unreachable else None
+        if reason and not p.hits:
+            entry["unreachable"] = reason
+        paragraphs.append(entry)
+    (
+        branches,
+        measured_total,
+        measured_covered,
+        not_measurable,
+        unreachable_outcomes,
+    ) = _branch_report_items(points.branches, lines_to_origin, unreachable)
     statements = sorted(points.statement_lines)
     uncovered = [line for line in statements if line not in points.executed_lines]
     uncovered_items: list[dict[str, object]] = []

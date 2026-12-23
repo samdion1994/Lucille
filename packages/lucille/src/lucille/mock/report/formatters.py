@@ -51,20 +51,15 @@ def _console_safe(text: str) -> str:
     return _CONSOLE_CONTROL_RE.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
 
 
-def format_console(
+def _format_console_cases(
     suite: TestSuiteResult,
-    crash_detail: str | None = None,
-    not_run: Sequence[str] = (),
-    risky: Sequence[str] = (),
-) -> str:
-    """`not_run`: the selected cases that never printed a START marker
-    (`json_report.not_run_case_names`) -- a GO TO or STOP RUN that ended
-    the binary early used to make them vanish from this listing.
-    `risky`: case ids of the passing cases with no EXPECT/VERIFY
-    (`json_report.risky_case_ids`); still passes, labelled as such."""
-    lines = [f"TESTSUITE: {_console_safe(suite.suite_name)}"]
+    crash_detail: str | None,
+    not_run: Sequence[str],
+    risky_ids: set[str],
+) -> tuple[list[str], int]:
+    """Render per-case console lines and return `(lines, crashed_count)`."""
+    lines: list[str] = []
     crashed_count = 0
-    risky_ids = set(risky)
     for result in suite.results:
         suffix = ""
         if result.crashed:
@@ -83,6 +78,43 @@ def format_console(
             lines.append(f"         {_console_safe(reason)}")
     for name in not_run:
         lines.append(f"  [NOT RUN] {_console_safe(name)}")
+    return lines, crashed_count
+
+
+def _format_console_anomalies(
+    suite: TestSuiteResult, crash_detail: str | None
+) -> list[str]:
+    """Render early-exit, orphan-failure, and duplicate-case anomaly blocks."""
+    lines: list[str] = []
+    if crash_detail and not suite.results:
+        lines.append(f"  process exited before any test case started: {crash_detail}")
+    if suite.orphan_failures:
+        lines.append("ORPHANED FAILURES (unknown case id):")
+        for case_id, reason in suite.orphan_failures:
+            lines.append(f"  [{case_id}] {_console_safe(reason)}")
+    if suite.duplicate_case_starts:
+        lines.append("DUPLICATE CASE IDS (a later START overwrote an earlier one):")
+        for case_id, previous_name, new_name in suite.duplicate_case_starts:
+            lines.append(f"  [{case_id}] {previous_name!r} then {new_name!r}")
+    return lines
+
+
+def format_console(
+    suite: TestSuiteResult,
+    crash_detail: str | None = None,
+    not_run: Sequence[str] = (),
+    risky: Sequence[str] = (),
+) -> str:
+    """`not_run`: the selected cases that never printed a START marker
+    (`json_report.not_run_case_names`) -- a GO TO or STOP RUN that ended
+    the binary early used to make them vanish from this listing.
+    `risky`: case ids of the passing cases with no EXPECT/VERIFY
+    (`json_report.risky_case_ids`); still passes, labelled as such."""
+    lines = [f"TESTSUITE: {_console_safe(suite.suite_name)}"]
+    case_lines, crashed_count = _format_console_cases(
+        suite, crash_detail, not_run, set(risky)
+    )
+    lines.extend(case_lines)
     # suite.tests_run/suite.failures are 0 whenever the SUMMARY line never
     # printed (a mid-suite crash prevents it), even though case lines were
     # clearly seen and rendered above -- fall back to counts reconstructed
@@ -112,16 +144,7 @@ def format_console(
     if risky:
         summary += f", {len(risky)} risky"
     lines.append(summary)
-    if crash_detail and not suite.results:
-        lines.append(f"  process exited before any test case started: {crash_detail}")
-    if suite.orphan_failures:
-        lines.append("ORPHANED FAILURES (unknown case id):")
-        for case_id, reason in suite.orphan_failures:
-            lines.append(f"  [{case_id}] {_console_safe(reason)}")
-    if suite.duplicate_case_starts:
-        lines.append("DUPLICATE CASE IDS (a later START overwrote an earlier one):")
-        for case_id, previous_name, new_name in suite.duplicate_case_starts:
-            lines.append(f"  [{case_id}] {previous_name!r} then {new_name!r}")
+    lines.extend(_format_console_anomalies(suite, crash_detail))
     return "\n".join(lines)
 
 

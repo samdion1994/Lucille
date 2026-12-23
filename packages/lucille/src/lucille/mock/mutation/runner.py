@@ -482,6 +482,150 @@ def default_jobs() -> int:
     return max(1, min(4, os.cpu_count() or 1))
 
 
+def _run_baseline(
+    source_path: Path,
+    original_text: str,
+    cut_path: Path,
+    copybook_paths: list[str] | None,
+    timeout_seconds: int,
+    coverage_gate: bool,
+) -> SuiteRun:
+    """Run the unmutated baseline, falling back to a plain build if --coverage fails."""
+    baseline = _run_suite_once(
+        original_text,
+        source_path.name,
+        cut_path,
+        copybook_paths,
+        timeout_seconds,
+        collect_coverage=coverage_gate,
+        source_origin=source_path,
+    )
+    if coverage_gate and _coverage_build_could_be_to_blame(baseline):
+        # A `--coverage` build is a different compile, and a slower
+        # binary, than the one `lu mock run` performs, so it must never
+        # be the reason a green suite is reported red. Re-run the baseline
+        # exactly as `run` would before believing it.
+        plain = _run_suite_once(
+            original_text,
+            source_path.name,
+            cut_path,
+            copybook_paths,
+            timeout_seconds,
+            source_origin=source_path,
+            checked=baseline.checked,
+        )
+        # A plain run that reaches its cases (green, or red in some of
+        # them, which is scored without those) is the baseline: a cobc
+        # without --coverage (GnuCOBOL 3.1) left the partly red suite
+        # refused as "stillborn" before.
+        if plain.status == "passed" or (
+            plain.status == "failed" and plain.failing_cases
+        ):
+            baseline = replace(
+                plain,
+                notes=[
+                    *plain.notes,
+                    "baseline coverage unavailable (the --coverage build did "
+                    f"not come back green: {baseline.detail or baseline.status})"
+                    " -- every mutant will be compiled and run",
+                ],
+            )
+    return baseline
+
+
+def _validate_baseline(
+    baseline: SuiteRun, merge_notes: Callable[[list[str]], None]
+) -> tuple[list[str], tuple[str, ...]]:
+    """Return ``(problems, excluded_cases)`` for a completed baseline run."""
+    if baseline.status == "error":
+        return (
+            [
+                f"the baseline run could not be evaluated ({baseline.detail}) "
+                "-- the Docker toolchain failed, not the suite; check Docker "
+                "and re-run"
+            ],
+            (),
+        )
+    if _is_unsupported_real_baseline(baseline):
+        # Not a red suite: mutate cannot run USE REAL * suites yet.
+        # Saying "baseline is not green ... fix the suite first" sent people
+        # to fix a suite that passes (cobol-test run on PAYMAIN, 2026-11-06).
+        return ([baseline.detail], ())
+    if baseline.status == "failed" and baseline.failing_cases:
+        # A suite with a known-failing case is still worth scoring: the
+        # cases that pass are tested against every mutant, and only they
+        # can kill one. Leaving the whole suite unscored for one red case
+        # is what the field run hit (RECFMT, 2026-10-25).
+        excluded = baseline.failing_cases
+        merge_notes(
+            [
+                f"scored without {len(excluded)} case(s) that fail on the "
+                "unmutated program: "
+                + ", ".join(repr(name) for name in excluded)
+                + " -- only the other "
+                + f"{len(baseline.case_names) - len(excluded)} case(s) can "
+                "kill a mutant"
+            ]
+        )
+        return ([], excluded)
+    if baseline.status != "passed":
+        return (
+            [
+                f"baseline run is not green ({baseline.status}"
+                + (f": {baseline.detail}" if baseline.detail else "")
+                + ") -- mutation scoring is only meaningful against a passing "
+                "suite; fix the suite first"
+            ],
+            (),
+        )
+    return ([], ())
+
+
+def _preclassify_mutants(
+    mutants: list[Mutant],
+    original_lines: list[str],
+    source_path: Path,
+    cut_path: Path,
+    copybook_paths: list[str] | None,
+    baseline: SuiteRun,
+    coverage_gate: bool,
+    merge_notes: Callable[[list[str]], None],
+) -> dict[int, MutantResult]:
+    """Classify statically equivalent, declared equivalent, and uncovered mutants."""
+    # Belt and braces: `collect_coverage=False` already means no coverage
+    # comes back, but the gate must be off because the caller turned it
+    # off, not because a downstream detail happened to agree.
+    coverage = baseline.coverage if coverage_gate else None
+    # False, not falsy: a line absent from the map is unknown (it did not
+    # remap unambiguously), and unknown must always be compiled.
+    # Provably equivalent mutants (issue #349) are never built: no test can
+    # kill them, so they are reported, with why, and left out of the score.
+    decided = _equivalent_mutants(
+        mutants,
+        original_lines,
+        source_path,
+        cut_path,
+        copybook_paths,
+        checked=baseline.checked,
+    )
+    decided.update(_declared_equivalents(mutants, cut_path, decided, merge_notes))
+    decided.update(
+        {
+            index: MutantResult(
+                mutant=mutant,
+                status="survived",
+                detail=NOT_COMPILED_DETAIL,
+                ran=False,
+            )
+            for index, mutant in enumerate(mutants)
+            if index not in decided
+            and coverage is not None
+            and coverage.get(mutant.line) is False
+        }
+    )
+    return decided
+
+
 def run_mutation(
     source_path: Path,
     cut_path: Path,
@@ -529,89 +673,18 @@ def run_mutation(
                 all_notes.append(note)
 
     original_text = read_utf8_source(source_path)
-    baseline = _run_suite_once(
+    baseline = _run_baseline(
+        source_path,
         original_text,
-        source_path.name,
         cut_path,
         copybook_paths,
         timeout_seconds,
-        collect_coverage=coverage_gate,
-        source_origin=source_path,
+        coverage_gate,
     )
-    if coverage_gate and _coverage_build_could_be_to_blame(baseline):
-        # A `--coverage` build is a different compile, and a slower
-        # binary, than the one `lu mock run` performs, so it must never
-        # be the reason a green suite is reported red. Re-run the baseline
-        # exactly as `run` would before believing it.
-        plain = _run_suite_once(
-            original_text,
-            source_path.name,
-            cut_path,
-            copybook_paths,
-            timeout_seconds,
-            source_origin=source_path,
-            checked=baseline.checked,
-        )
-        # A plain run that reaches its cases (green, or red in some of
-        # them, which is scored without those) is the baseline: a cobc
-        # without --coverage (GnuCOBOL 3.1) left the partly red suite
-        # refused as "stillborn" before.
-        if plain.status == "passed" or (
-            plain.status == "failed" and plain.failing_cases
-        ):
-            baseline = replace(
-                plain,
-                notes=[
-                    *plain.notes,
-                    "baseline coverage unavailable (the --coverage build did "
-                    f"not come back green: {baseline.detail or baseline.status})"
-                    " -- every mutant will be compiled and run",
-                ],
-            )
     _merge_notes(baseline.notes)
-    if baseline.status == "error":
-        return (
-            [
-                f"the baseline run could not be evaluated ({baseline.detail}) "
-                "-- the Docker toolchain failed, not the suite; check Docker "
-                "and re-run"
-            ],
-            None,
-            all_notes,
-        )
-    if _is_unsupported_real_baseline(baseline):
-        # Not a red suite: mutate cannot run USE REAL * suites yet.
-        # Saying "baseline is not green ... fix the suite first" sent people
-        # to fix a suite that passes (cobol-test run on PAYMAIN, 2026-11-06).
-        return ([baseline.detail], None, all_notes)
-    excluded: tuple[str, ...] = ()
-    if baseline.status == "failed" and baseline.failing_cases:
-        # A suite with a known-failing case is still worth scoring: the
-        # cases that pass are tested against every mutant, and only they
-        # can kill one. Leaving the whole suite unscored for one red case
-        # is what the field run hit (RECFMT, 2026-10-25).
-        excluded = baseline.failing_cases
-        _merge_notes(
-            [
-                f"scored without {len(excluded)} case(s) that fail on the "
-                "unmutated program: "
-                + ", ".join(repr(name) for name in excluded)
-                + " -- only the other "
-                + f"{len(baseline.case_names) - len(excluded)} case(s) can "
-                "kill a mutant"
-            ]
-        )
-    elif baseline.status != "passed":
-        return (
-            [
-                f"baseline run is not green ({baseline.status}"
-                + (f": {baseline.detail}" if baseline.detail else "")
-                + ") -- mutation scoring is only meaningful against a passing "
-                "suite; fix the suite first"
-            ],
-            None,
-            all_notes,
-        )
+    problems, excluded = _validate_baseline(baseline, _merge_notes)
+    if problems:
+        return problems, None, all_notes
 
     original_lines = split_source_lines(original_text)
     mutants = generate_mutants(original_lines)
@@ -625,36 +698,15 @@ def run_mutation(
             all_notes,
         )
 
-    # Belt and braces: `collect_coverage=False` already means no coverage
-    # comes back, but the gate must be off because the caller turned it
-    # off, not because a downstream detail happened to agree.
-    coverage = baseline.coverage if coverage_gate else None
-    # False, not falsy: a line absent from the map is unknown (it did not
-    # remap unambiguously), and unknown must always be compiled.
-    # Provably equivalent mutants (issue #349) are never built: no test can
-    # kill them, so they are reported, with why, and left out of the score.
-    decided = _equivalent_mutants(
+    decided = _preclassify_mutants(
         mutants,
         original_lines,
         source_path,
         cut_path,
         copybook_paths,
-        checked=baseline.checked,
-    )
-    decided.update(_declared_equivalents(mutants, cut_path, decided, _merge_notes))
-    decided.update(
-        {
-            index: MutantResult(
-                mutant=mutant,
-                status="survived",
-                detail=NOT_COMPILED_DETAIL,
-                ran=False,
-            )
-            for index, mutant in enumerate(mutants)
-            if index not in decided
-            and coverage is not None
-            and coverage.get(mutant.line) is False
-        }
+        baseline,
+        coverage_gate,
+        _merge_notes,
     )
     to_run = [(index, m) for index, m in enumerate(mutants) if index not in decided]
 

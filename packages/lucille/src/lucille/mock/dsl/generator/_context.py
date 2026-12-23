@@ -591,6 +591,47 @@ class ProgramContext:
         return "\n".join(self.lines[line - 1 : end])
 
 
+def _unique_capture_target(target: str, taken: set[str]) -> str:
+    if target not in taken:
+        return target
+    suffix = 2
+    while f"{target}-{suffix}" in taken:
+        suffix += 1
+    return f"{target}-{suffix}"
+
+
+def _capture_line_for_arg(
+    category: MockCategory,
+    key: str,
+    index: int,
+    sites: list[BoundarySite],
+    lines: list[str] | None,
+    boundaries: list[int],
+    data_items: dict[str, dict[str, Any]],
+    taken: set[str],
+) -> str | None:
+    resolved = {_site_argument(site, index, lines, boundaries) for site in sites}
+    # One argument across every site, not one site: two CALLs
+    # passing the same item agree. (Comparing the set's size against
+    # the site count dropped every capture of any key with 2+ sites.)
+    # Different items agree too when one synthesized field mirrors
+    # them all (DLI-GU and DLI-ISRT, both PIC X(4)): the splicer's
+    # `plan_captures` accepts exactly that.
+    arguments = [argument for argument in resolved if argument is not None]
+    if len(arguments) != len(resolved) or any(kind != "item" for kind, _ in arguments):
+        return None  # a literal: nothing to observe
+    items = [data_items.get(name) for _, name in arguments]
+    target = capture_target_name(category, key, index)
+    declarations = {
+        _declaration_for(target, item) if item is not None else None for item in items
+    }
+    if len(declarations) != 1 or None in declarations:
+        return None  # layouts disagree, or one cannot be mirrored
+    target = _unique_capture_target(target, taken)
+    taken.add(target)
+    return f"CAPTURE ARG {index} INTO {target}"
+
+
 def _capture_lines_by_key(
     program: Any, surface: MockSurface, lines: list[str] | None = None
 ) -> dict[tuple[MockCategory, str], list[str]]:
@@ -657,35 +698,11 @@ def _capture_lines_by_key(
         for index in range(1, len(argument_lists[0]) + 1):
             if any(len(arguments) < index for arguments in argument_lists):
                 continue  # a site with fewer arguments: CAPTURE_ARG_OUT_OF_RANGE
-            resolved = {
-                _site_argument(site, index, lines, boundaries) for site in sites
-            }
-            # One argument across every site, not one site: two CALLs
-            # passing the same item agree. (Comparing the set's size against
-            # the site count dropped every capture of any key with 2+ sites.)
-            # Different items agree too when one synthesized field mirrors
-            # them all (DLI-GU and DLI-ISRT, both PIC X(4)): the splicer's
-            # `plan_captures` accepts exactly that.
-            arguments = [argument for argument in resolved if argument is not None]
-            if len(arguments) != len(resolved) or any(
-                kind != "item" for kind, _ in arguments
-            ):
-                continue  # a literal: nothing to observe
-            items = [data_items.get(name) for _, name in arguments]
-            target = capture_target_name(category, key, index)
-            declarations = {
-                _declaration_for(target, item) if item is not None else None
-                for item in items
-            }
-            if len(declarations) != 1 or None in declarations:
-                continue  # layouts disagree, or one cannot be mirrored
-            if target in taken:
-                suffix = 2
-                while f"{target}-{suffix}" in taken:
-                    suffix += 1
-                target = f"{target}-{suffix}"
-            taken.add(target)
-            capture_lines.append(f"CAPTURE ARG {index} INTO {target}")
+            line = _capture_line_for_arg(
+                category, key, index, sites, lines, boundaries, data_items, taken
+            )
+            if line is not None:
+                capture_lines.append(line)
         if capture_lines:
             result[(category, key)] = capture_lines
     return result

@@ -393,6 +393,98 @@ def _statements_before(program: Any, line: int, column: int) -> str | None:
 # --- planning --------------------------------------------------------------
 
 
+def _procedure_header_lines(
+    program: Any,
+) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+    procedure = program.get_division("PROCEDURE") if program is not None else None
+    paragraph_lines: dict[str, list[int]] = {}
+    section_lines: dict[str, list[int]] = {}
+    if procedure is None:
+        return paragraph_lines, section_lines
+    for paragraph in _all_paragraphs(procedure):
+        name = paragraph.paragraph_name.strip(".").upper()
+        if name and getattr(paragraph, "location", None) is not None:
+            paragraph_lines.setdefault(name, []).append(paragraph.location.line)
+    for name, section in procedure._sections.items():
+        if name and getattr(section, "location", None) is not None:
+            section_lines.setdefault(name.upper(), []).append(section.location.line)
+    return paragraph_lines, section_lines
+
+
+def _plan_branch_probe(
+    program: Any, suite: MockTestSuite, lines: list[str], key: str
+) -> tuple[FlowProbePlan | None, Any | None]:
+    described = f'VERIFY BRANCH "{key}"'
+    after, column, problem = _branch_point(program, lines, key)
+    if problem is not None:
+        return None, None
+    assert after is not None
+    owner = boundary_clause_owner(program, key, _suite_mocks(suite))
+    if owner is not None:
+        verb = str(getattr(owner, "statement_type", "") or "statement")
+        return None, _refusal(
+            "PROBE_IN_MOCKED_CLAUSE",
+            f"{described} sits in a clause body of the {verb} at "
+            f"line {owner.location.line}, which this suite mocks: "
+            f"the mock runs that body from a lifted copy, so the "
+            f"branch cannot be counted in place -- VERIFY a "
+            f"PARAGRAPH the arm PERFORMs instead",
+        )
+    return (
+        FlowProbePlan(
+            MockCategory.BRANCH, key, after, sentence=False, split_column=column
+        ),
+        None,
+    )
+
+
+def _plan_flow_probe(
+    category: MockCategory,
+    key: str,
+    mocked_anywhere: set[tuple[MockCategory, str]],
+    altered: Any,
+    paragraph_lines: dict[str, list[int]],
+    section_lines: dict[str, list[int]],
+    lines: list[str],
+) -> tuple[FlowProbePlan | None, Any | None]:
+    described = f"VERIFY {category.keyword} {key}"
+    is_section = category is MockCategory.SECTION
+    if (category, key) in mocked_anywhere:
+        return None, _refusal(
+            "PROBE_ON_MOCKED_TARGET",
+            f"{described} counts the real {category.keyword.lower()} "
+            f"in a test case that does not mock it, but another case "
+            f"has MOCK {category.keyword} {key}: one {category.keyword} "
+            f"cannot be both mocked and counted in one suite -- add the "
+            f"MOCK to this case too, or move the cases apart",
+        )
+    if not is_section and key.upper() in altered:
+        return None, _refusal(
+            "PROBE_ON_ALTERED_PARAGRAPH",
+            f"{described}: the program ALTERs {key}, and an alterable "
+            f"paragraph must be a single GO TO sentence, so it cannot "
+            f"carry a counting sentence -- VERIFY a PARAGRAPH one of "
+            f"its GO TO targets starts instead",
+        )
+    found = (section_lines if is_section else paragraph_lines).get(key.upper(), [])
+    if len(found) != 1:
+        hint = "" if is_section else section_name_hint(key, paragraph_lines)
+        detail = (
+            f"no {category.keyword} named '{key}' in the PROCEDURE DIVISION{hint}"
+            if not found
+            else f"'{key}' is declared {len(found)} times"
+        )
+        return None, _refusal("UNRESOLVED_PROBE_TARGET", f"{described}: {detail}")
+    problem = _header_line_problem(lines, found[0], key, is_section)
+    if problem is not None:
+        return None, _refusal(
+            "PROBE_HEADER_LAYOUT",
+            f"{described} (line {found[0]}) {problem} -- the count goes "
+            "on the line after the header",
+        )
+    return FlowProbePlan(category, key, found[0]), None
+
+
 def find_flow_probe_plans(
     program: Any, suite: MockTestSuite, lines: list[str]
 ) -> tuple[list[FlowProbePlan], list[Any]]:
@@ -410,100 +502,27 @@ def find_flow_probe_plans(
         for m in case.mocks
         if m.category in FLOW_CATEGORIES
     }
-    procedure = program.get_division("PROCEDURE") if program is not None else None
-    paragraph_lines: dict[str, list[int]] = {}
-    section_lines: dict[str, list[int]] = {}
-    if procedure is not None:
-        for paragraph in _all_paragraphs(procedure):
-            name = paragraph.paragraph_name.strip(".").upper()
-            if name and getattr(paragraph, "location", None) is not None:
-                paragraph_lines.setdefault(name, []).append(paragraph.location.line)
-        for name, section in procedure._sections.items():
-            if name and getattr(section, "location", None) is not None:
-                section_lines.setdefault(name.upper(), []).append(section.location.line)
+    paragraph_lines, section_lines = _procedure_header_lines(program)
     altered = alterations(program)
     plans: list[FlowProbePlan] = []
     reasons: list[Any] = []
     for category, key in keys:
         if category is MockCategory.BRANCH:
-            described = f'VERIFY BRANCH "{key}"'
-            after, column, problem = _branch_point(program, lines, key)
-            if problem is not None:
-                continue
-            assert after is not None
-            owner = boundary_clause_owner(program, key, _suite_mocks(suite))
-            if owner is not None:
-                verb = str(getattr(owner, "statement_type", "") or "statement")
-                reasons.append(
-                    _refusal(
-                        "PROBE_IN_MOCKED_CLAUSE",
-                        f"{described} sits in a clause body of the {verb} at "
-                        f"line {owner.location.line}, which this suite mocks: "
-                        f"the mock runs that body from a lifted copy, so the "
-                        f"branch cannot be counted in place -- VERIFY a "
-                        f"PARAGRAPH the arm PERFORMs instead",
-                    )
-                )
-                continue
-            plans.append(
-                FlowProbePlan(category, key, after, sentence=False, split_column=column)
+            plan, reason = _plan_branch_probe(program, suite, lines, key)
+        else:
+            plan, reason = _plan_flow_probe(
+                category,
+                key,
+                mocked_anywhere,
+                altered,
+                paragraph_lines,
+                section_lines,
+                lines,
             )
-            continue
-        described = f"VERIFY {category.keyword} {key}"
-        is_section = category is MockCategory.SECTION
-        if (category, key) in mocked_anywhere:
-            reasons.append(
-                _refusal(
-                    "PROBE_ON_MOCKED_TARGET",
-                    f"{described} counts the real {category.keyword.lower()} "
-                    f"in a test case that does not mock it, but another case "
-                    f"has MOCK {category.keyword} {key}: one {category.keyword} "
-                    f"cannot be both mocked and counted in one suite -- add the "
-                    f"MOCK to this case too, or move the cases apart",
-                )
-            )
-            continue
-        if not is_section and key.upper() in altered:
-            reasons.append(
-                _refusal(
-                    "PROBE_ON_ALTERED_PARAGRAPH",
-                    f"{described}: the program ALTERs {key}, and an alterable "
-                    f"paragraph must be a single GO TO sentence, so it cannot "
-                    f"carry a counting sentence -- VERIFY a PARAGRAPH one of "
-                    f"its GO TO targets starts instead",
-                )
-            )
-            continue
-        found = (section_lines if is_section else paragraph_lines).get(key.upper(), [])
-        if len(found) != 1:
-            reasons.append(
-                _refusal(
-                    "UNRESOLVED_PROBE_TARGET",
-                    f"{described}: "
-                    + (
-                        f"no {category.keyword} named '{key}' in the PROCEDURE DIVISION"
-                        + (
-                            ""
-                            if is_section
-                            else section_name_hint(key, paragraph_lines)
-                        )
-                        if not found
-                        else f"'{key}' is declared {len(found)} times"
-                    ),
-                )
-            )
-            continue
-        problem = _header_line_problem(lines, found[0], key, is_section)
-        if problem is not None:
-            reasons.append(
-                _refusal(
-                    "PROBE_HEADER_LAYOUT",
-                    f"{described} (line {found[0]}) {problem} -- the count goes "
-                    "on the line after the header",
-                )
-            )
-            continue
-        plans.append(FlowProbePlan(category, key, found[0]))
+        if plan is not None:
+            plans.append(plan)
+        if reason is not None:
+            reasons.append(reason)
     return plans, reasons
 
 

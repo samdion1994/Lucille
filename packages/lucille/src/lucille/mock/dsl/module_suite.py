@@ -49,14 +49,9 @@ class RealLink:
         return self.prepared.program_id.upper()
 
 
-def link_real_programs(
-    cut_text: str, links: list[RealLink], cut_path: Path
-) -> tuple[str, list[str]]:
-    """(rewritten `.cut` text, notes for the user)."""
-    from lucille.mock.dsl.generator import directive_snippet
-
-    real_keys = {link.key for link in links}
-    lines = cut_text.split("\n")
+def _strip_real_call_mocks(
+    lines: list[str], real_keys: set[str]
+) -> tuple[list[str], int]:
     kept: list[str] = []
     dropped_targets: set[str] = set()
     dropped_blocks = 0
@@ -85,6 +80,13 @@ def link_real_programs(
                 for t in dropped_targets
             )
         ]
+    return kept, dropped_blocks
+
+
+def _build_real_program_block(
+    links: list[RealLink], real_keys: set[str], cut_path: Path
+) -> tuple[list[str], dict[str, list[str]]]:
+    from lucille.mock.dsl.generator import directive_snippet
 
     block: list[str] = []
     seen_headers: set[str] = set()
@@ -119,7 +121,10 @@ def link_real_programs(
                 )
             block.append(f"    *> {link.key} line {site.line} ({site.paragraph_name})")
             block.extend(snippet.splitlines())
+    return block, read_placeholders
 
+
+def _insert_before_each_block(kept: list[str], block: list[str]) -> list[str]:
     out: list[str] = []
     inserted = False
     for line in kept:
@@ -127,13 +132,25 @@ def link_real_programs(
         if not inserted and line.strip() == "BEFORE-EACH":
             out.extend(block)
             inserted = True
-    if not inserted:
-        out = []
-        for line in kept:
-            out.append(line)
-            if not inserted and _TESTSUITE_RE.match(line.strip()):
-                out.extend(["", "BEFORE-EACH", *block, "END-BEFORE"])
-                inserted = True
+    if inserted:
+        return out
+    out = []
+    for line in kept:
+        out.append(line)
+        if not inserted and _TESTSUITE_RE.match(line.strip()):
+            out.extend(["", "BEFORE-EACH", *block, "END-BEFORE"])
+            inserted = True
+    return out
+
+
+def link_real_programs(
+    cut_text: str, links: list[RealLink], cut_path: Path
+) -> tuple[str, list[str]]:
+    """(rewritten `.cut` text, notes for the user)."""
+    real_keys = {link.key for link in links}
+    kept, dropped_blocks = _strip_real_call_mocks(cut_text.split("\n"), real_keys)
+    block, read_placeholders = _build_real_program_block(links, real_keys, cut_path)
+    out = _insert_before_each_block(kept, block)
     out, found_cases = add_found_cases(
         out, [link.prepared for link in links], read_placeholders
     )

@@ -158,35 +158,23 @@ def _cmd_explain(args: argparse.Namespace) -> int:
     return OK
 
 
-def _cmd_collect(args: argparse.Namespace) -> int:
-    """Authoritative test discovery for editor integrations: parse a .cut
-    file (no .cbl, no Docker, no toolchain) and report its suite/cases with
-    line numbers and tags. --json emits the machine-readable form the VS
-    Code extension consumes; the default is a human-readable listing.
-
-    --boundaries (2026-09-15) additionally reports every mockable boundary
-    site in the paired program -- see design/mock/2026-09-15-cut-editor-intelligence-design.md.
-    Requires --json and a program argument (no human-readable form is
-    planned for it). The boundaries are the program's, whatever state the
-    suite is in: --cut may be omitted, and a .cut that fails to parse (a
-    half-written MOCK block in an editor) still gets them, beside the
-    `error` (mocky-mock-vscode#100)."""
-    from lucille.core.output import emit
-    from lucille.mock.dsl.parser import CutParseError, parse_cut
-
+def _validate_collect_inputs(
+    args: argparse.Namespace,
+) -> tuple[Path | None, Path | None] | None:
+    """Validate `lu mock collect` flags and input files; return `(cut, program)` or None."""
     if args.boundaries and not args.json:
         print("lu mock collect: --boundaries requires --json")
-        return FINDINGS
+        return None
     if args.boundaries and not args.program:
         # With --json every failure is a JSON error object on stdout: the
         # VS Code extension parses it (issue #309).
         _print_command_error(args, "--boundaries requires a program argument")
-        return FINDINGS
+        return None
     if args.cut is None and not args.boundaries:
         _print_command_error(
             args, "--cut is required (it may be omitted only with --boundaries)"
         )
-        return FINDINGS
+        return None
 
     cut_path = Path(args.cut) if args.cut is not None else None
     check_paths = [cut_path] if cut_path is not None else []
@@ -199,35 +187,40 @@ def _cmd_collect(args: argparse.Namespace) -> int:
             _print_command_error(
                 args, "; ".join(f"no such file: {path}" for path in missing)
             )
-            return FINDINGS
+            return None
     elif not _check_input_files("lu mock collect", *check_paths):
-        return FINDINGS
-    suite = None
-    suite_error: str | None = None
-    if cut_path is not None:
-        try:
-            suite = parse_cut(read_utf8_source(cut_path))
-        except CutParseError as exc:
-            if not args.boundaries:
-                if args.json:
-                    emit({"version": 1, "error": str(exc)})
-                else:
-                    print(f"lu mock collect: invalid .cut file {cut_path}: {exc}")
-                return FINDINGS
-            suite_error = str(exc)
+        return None
+    return cut_path, program_path
 
-    boundaries = None
-    if args.boundaries:
-        assert program_path is not None  # checked above
-        # Same copybook lookup lint/run use (config file + the program's
-        # copybooks/ folder): without it a site inside a copybook vanished
-        # from the list and completion offered nothing for it (issue #200).
-        _apply_config_to_args(args, program_path)
-        try:
-            boundaries = _collect_boundaries(program_path, args.copybook_path)
-        except Exception as exc:  # noqa: BLE001 -- surfaced verbatim to the caller
-            emit({"version": 1, "error": str(exc)})
-            return FINDINGS
+
+def _parse_collect_cut(
+    cut_path: Path, args: argparse.Namespace
+) -> tuple[Any, str | None, bool]:
+    """Parse *cut_path* for `collect`; return `(suite, error, fatal)`."""
+    from lucille.core.output import emit
+    from lucille.mock.dsl.parser import CutParseError, parse_cut
+
+    try:
+        return parse_cut(read_utf8_source(cut_path)), None, False
+    except CutParseError as exc:
+        if not args.boundaries:
+            if args.json:
+                emit({"version": 1, "error": str(exc)})
+            else:
+                print(f"lu mock collect: invalid .cut file {cut_path}: {exc}")
+            return None, str(exc), True
+        return None, str(exc), False
+
+
+def _emit_collect_output(
+    args: argparse.Namespace,
+    cut_path: Path | None,
+    suite: Any,
+    suite_error: str | None,
+    boundaries: list[dict[str, Any]] | None,
+) -> int:
+    """Emit JSON or human-readable output for `lu mock collect`."""
+    from lucille.core.output import emit
 
     if args.json:
         payload: dict[str, object] = {
@@ -247,14 +240,57 @@ def _cmd_collect(args: argparse.Namespace) -> int:
             payload["boundaries"] = boundaries
         emit(payload)
         return FINDINGS if suite_error is not None else OK
-    else:
-        assert suite is not None  # --cut is required without --boundaries
-        print(f"TESTSUITE {suite.name!r} (line {suite.line})")
-        for case in suite.test_cases:
-            tag_note = f"  [tags: {', '.join(case.tags)}]" if case.tags else ""
-            print(f"  TESTCASE {case.name!r} (line {case.line}){tag_note}")
-        print(f"{len(suite.test_cases)} test case(s)")
+
+    assert suite is not None  # --cut is required without --boundaries
+    print(f"TESTSUITE {suite.name!r} (line {suite.line})")
+    for case in suite.test_cases:
+        tag_note = f"  [tags: {', '.join(case.tags)}]" if case.tags else ""
+        print(f"  TESTCASE {case.name!r} (line {case.line}){tag_note}")
+    print(f"{len(suite.test_cases)} test case(s)")
     return OK
+
+
+def _cmd_collect(args: argparse.Namespace) -> int:
+    """Authoritative test discovery for editor integrations: parse a .cut
+    file (no .cbl, no Docker, no toolchain) and report its suite/cases with
+    line numbers and tags. --json emits the machine-readable form the VS
+    Code extension consumes; the default is a human-readable listing.
+
+    --boundaries (2026-09-15) additionally reports every mockable boundary
+    site in the paired program -- see design/mock/2026-09-15-cut-editor-intelligence-design.md.
+    Requires --json and a program argument (no human-readable form is
+    planned for it). The boundaries are the program's, whatever state the
+    suite is in: --cut may be omitted, and a .cut that fails to parse (a
+    half-written MOCK block in an editor) still gets them, beside the
+    `error` (mocky-mock-vscode#100)."""
+    from lucille.core.output import emit
+
+    paths = _validate_collect_inputs(args)
+    if paths is None:
+        return FINDINGS
+    cut_path, program_path = paths
+
+    suite = None
+    suite_error: str | None = None
+    if cut_path is not None:
+        suite, suite_error, fatal = _parse_collect_cut(cut_path, args)
+        if fatal:
+            return FINDINGS
+
+    boundaries = None
+    if args.boundaries:
+        assert program_path is not None  # checked above
+        # Same copybook lookup lint/run use (config file + the program's
+        # copybooks/ folder): without it a site inside a copybook vanished
+        # from the list and completion offered nothing for it (issue #200).
+        _apply_config_to_args(args, program_path)
+        try:
+            boundaries = _collect_boundaries(program_path, args.copybook_path)
+        except Exception as exc:  # noqa: BLE001 -- surfaced verbatim to the caller
+            emit({"version": 1, "error": str(exc)})
+            return FINDINGS
+
+    return _emit_collect_output(args, cut_path, suite, suite_error, boundaries)
 
 
 def _print_command_error(args: argparse.Namespace, message: str) -> None:

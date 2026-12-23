@@ -256,6 +256,133 @@ def _shared_item_declaration(
     return next(iter(declarations)) if len(declarations) == 1 else None
 
 
+def _register_capture_plan(
+    plans: dict[str, CapturePlan],
+    unresolved: list[str],
+    target: str,
+    source_name: str,
+    declaration: str,
+    reset_line: str,
+) -> None:
+    existing = plans.get(target)
+    if existing is not None:
+        if existing.declaration != declaration:
+            unresolved.append(
+                f"{target} is captured from both "
+                f"{existing.source_name} and {source_name}, whose layouts differ"
+            )
+        return
+    plans[target] = CapturePlan(
+        target=target,
+        source_name=source_name,
+        declaration=declaration,
+        reset_line=reset_line,
+    )
+
+
+def _resolve_single_argument_declaration(
+    directive: Any,
+    arg_index: int,
+    target: str,
+    kind: str,
+    source_name: str,
+    index: dict[str, dict[str, Any]],
+) -> tuple[str, str] | str:
+    """Return `(declaration, reset_line)` or an unresolved reason string."""
+    if kind == "literal":
+        built = _literal_declaration(target, source_name)
+        if built is None:
+            return (
+                f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
+                f"{directive.describe()}: argument {arg_index} is "
+                f"the literal {source_name}, whose type a "
+                f"synthesized field cannot mirror -- declare a "
+                f"target of your own and CAPTURE into that"
+            )
+        return built
+    item = index.get(source_name)
+    if item is None:
+        return (
+            f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
+            f"{directive.describe()}: {source_name} is not a "
+            f"uniquely-named data item in this program, so its "
+            f"layout cannot be mirrored"
+        )
+    built = _declaration_for(target, item)
+    if built is None:
+        return (
+            f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
+            f"{directive.describe()}: {source_name}'s layout "
+            f"cannot be mirrored by a synthesized field (a "
+            f"table, a PICTURE-less item, or a group holding "
+            f"non-DISPLAY data) -- declare a target of your own "
+            f"in the program and CAPTURE into that instead"
+        )
+    return built
+
+
+def _plan_single_capture(
+    directive: Any,
+    arg_index: int,
+    target: str,
+    surface: Any,
+    index: dict[str, dict[str, Any]],
+    lines: list[str] | None,
+    boundaries: Any,
+    plans: dict[str, CapturePlan],
+    unresolved: list[str],
+) -> None:
+    # A nameless argument (never produced by the CallStatement
+    # contract, which substitutes "OMITTED") yields None and
+    # falls through to the "names no resolvable data item"
+    # branch below rather than raising out of the check pass.
+    arguments = {
+        argument
+        for site in surface.boundary_sites
+        if directive_matches_site(directive, site)
+        for argument in [_site_argument(site, arg_index, lines, boundaries)]
+        if argument is not None
+    }
+    source_names = {text for _, text in arguments}
+    if target in index:
+        unresolved.append(
+            f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
+            f"{directive.describe()}: {target} is already "
+            f"declared by the program itself, so lu mock "
+            f"cannot synthesize it -- rename the target, or "
+            f"drop the {CAPTURE_TARGET_PREFIX} prefix to "
+            f"capture into the program's own field deliberately"
+        )
+        return
+    shared = _shared_item_declaration(target, arguments, index)
+    if shared is not None:
+        _register_capture_plan(
+            plans, unresolved, target, ", ".join(sorted(source_names)), *shared
+        )
+        return
+    if len(arguments) != 1:
+        unresolved.append(
+            f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
+            f"{directive.describe()}: argument {arg_index} "
+            + (
+                "names no resolvable data item at any matching CALL site"
+                if not arguments
+                else f"names different items at different call "
+                f"sites ({', '.join(sorted(source_names))}), so "
+                f"one synthesized field cannot mirror them all"
+            )
+        )
+        return
+    kind, source_name = next(iter(arguments))
+    resolved = _resolve_single_argument_declaration(
+        directive, arg_index, target, kind, source_name, index
+    )
+    if isinstance(resolved, str):
+        unresolved.append(resolved)
+        return
+    _register_capture_plan(plans, unresolved, target, source_name, *resolved)
+
+
 def plan_captures(
     program: Any, suite: MockTestSuite, surface: Any, lines: list[str] | None = None
 ) -> tuple[list[CapturePlan], list[str]]:
@@ -291,126 +418,16 @@ def plan_captures(
             for arg_index, target in directive.captures:
                 if not target.upper().startswith(CAPTURE_TARGET_PREFIX):
                     continue  # an author-declared target: not ours to make
-                target = target.upper()
-                # A nameless argument (never produced by the CallStatement
-                # contract, which substitutes "OMITTED") yields None and
-                # falls through to the "names no resolvable data item"
-                # branch below rather than raising out of the check pass.
-                arguments = {
-                    argument
-                    for site in surface.boundary_sites
-                    if directive_matches_site(directive, site)
-                    for argument in [_site_argument(site, arg_index, lines, boundaries)]
-                    if argument is not None
-                }
-                source_names = {text for _, text in arguments}
-                if target in index:
-                    unresolved.append(
-                        f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
-                        f"{directive.describe()}: {target} is already "
-                        f"declared by the program itself, so lu mock "
-                        f"cannot synthesize it -- rename the target, or "
-                        f"drop the {CAPTURE_TARGET_PREFIX} prefix to "
-                        f"capture into the program's own field deliberately"
-                    )
-                    continue
-                shared = _shared_item_declaration(target, arguments, index)
-                if shared is not None:
-                    declaration, reset_line = shared
-                    existing = plans.get(target)
-                    if existing is not None:
-                        if existing.declaration != declaration:
-                            unresolved.append(
-                                f"{target} is captured from both "
-                                f"{existing.source_name} and "
-                                f"{', '.join(sorted(source_names))}, whose "
-                                f"layouts differ"
-                            )
-                        continue
-                    plans[target] = CapturePlan(
-                        target=target,
-                        source_name=", ".join(sorted(source_names)),
-                        declaration=declaration,
-                        reset_line=reset_line,
-                    )
-                    continue
-                if len(arguments) != 1:
-                    unresolved.append(
-                        f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
-                        f"{directive.describe()}: argument {arg_index} "
-                        + (
-                            "names no resolvable data item at any matching CALL site"
-                            if not arguments
-                            else f"names different items at different call "
-                            f"sites ({', '.join(sorted(source_names))}), so "
-                            f"one synthesized field cannot mirror them all"
-                        )
-                    )
-                    continue
-                kind, source_name = next(iter(arguments))
-                if kind == "literal":
-                    built = _literal_declaration(target, source_name)
-                    if built is None:
-                        unresolved.append(
-                            f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
-                            f"{directive.describe()}: argument {arg_index} is "
-                            f"the literal {source_name}, whose type a "
-                            f"synthesized field cannot mirror -- declare a "
-                            f"target of your own and CAPTURE into that"
-                        )
-                        continue
-                    declaration, reset_line = built
-                    existing = plans.get(target)
-                    if existing is not None:
-                        if existing.declaration != declaration:
-                            unresolved.append(
-                                f"{target} is captured from both "
-                                f"{existing.source_name} and {source_name}, "
-                                f"whose layouts differ"
-                            )
-                        continue
-                    plans[target] = CapturePlan(
-                        target=target,
-                        source_name=source_name,
-                        declaration=declaration,
-                        reset_line=reset_line,
-                    )
-                    continue
-                item = index.get(source_name)
-                if item is None:
-                    unresolved.append(
-                        f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
-                        f"{directive.describe()}: {source_name} is not a "
-                        f"uniquely-named data item in this program, so its "
-                        f"layout cannot be mirrored"
-                    )
-                    continue
-                built = _declaration_for(target, item)
-                if built is None:
-                    unresolved.append(
-                        f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
-                        f"{directive.describe()}: {source_name}'s layout "
-                        f"cannot be mirrored by a synthesized field (a "
-                        f"table, a PICTURE-less item, or a group holding "
-                        f"non-DISPLAY data) -- declare a target of your own "
-                        f"in the program and CAPTURE into that instead"
-                    )
-                    continue
-                declaration, reset_line = built
-                existing = plans.get(target)
-                if existing is not None:
-                    if existing.declaration != declaration:
-                        unresolved.append(
-                            f"{target} is captured from both "
-                            f"{existing.source_name} and {source_name}, "
-                            f"whose layouts differ"
-                        )
-                    continue
-                plans[target] = CapturePlan(
-                    target=target,
-                    source_name=source_name,
-                    declaration=declaration,
-                    reset_line=reset_line,
+                _plan_single_capture(
+                    directive,
+                    arg_index,
+                    target.upper(),
+                    surface,
+                    index,
+                    lines,
+                    boundaries,
+                    plans,
+                    unresolved,
                 )
     return list(plans.values()), unresolved
 

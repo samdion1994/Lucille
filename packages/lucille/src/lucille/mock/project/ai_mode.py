@@ -257,21 +257,8 @@ def _header(line: str) -> str | None:
     return None
 
 
-def _rewrite_config(path: Path, mode: str) -> None:
-    """Replace ``ai_mode = ...`` in the ``[mock]`` table of a ``lucille.toml``,
-    add it to the table, or append a ``[mock]`` table holding it.
-
-    Line-based on purpose: it preserves comments, key order, and
-    formatting, which a tomllib-read/round-trip-write cannot (tomllib is
-    read-only, and lucille takes no TOML-writing dependency for one key).
-    """
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ModeError(f"could not read {path}: {exc}") from exc
-    lines = text.splitlines(keepends=True)
-    if lines and not lines[-1].endswith("\n"):
-        lines[-1] += "\n"
+def _find_mock_mode_slot(lines: list[str]) -> tuple[int | None, int | None]:
+    """Locate ``ai_mode`` in ``[mock]``: return ``(existing_index, insert_at)``."""
     in_mock = False
     insert_at: int | None = None
     for index, line in enumerate(lines):
@@ -289,21 +276,41 @@ def _rewrite_config(path: Path, mode: str) -> None:
         if stripped and not stripped.startswith("#"):
             insert_at = index + 1
         if "=" in stripped and _unquoted_key(stripped.split("=", 1)[0]) == CONFIG_KEY:
-            # TOML allows the key quoted ("ai_mode" / 'ai_mode'); keep the
-            # line's trailing comment.
-            comment = _trailing_comment(stripped.split("=", 1)[1])
-            new = _assignment_line(mode)
-            if comment:
-                new = new.rstrip("\n") + "  " + comment + "\n"
-            lines[index] = new
-            break
+            return index, insert_at
+    return None, insert_at
+
+
+def _rewrite_config(path: Path, mode: str) -> None:
+    """Replace ``ai_mode = ...`` in the ``[mock]`` table of a ``lucille.toml``,
+    add it to the table, or append a ``[mock]`` table holding it.
+
+    Line-based on purpose: it preserves comments, key order, and
+    formatting, which a tomllib-read/round-trip-write cannot (tomllib is
+    read-only, and lucille takes no TOML-writing dependency for one key).
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ModeError(f"could not read {path}: {exc}") from exc
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    existing_index, insert_at = _find_mock_mode_slot(lines)
+    if existing_index is not None:
+        # TOML allows the key quoted ("ai_mode" / 'ai_mode'); keep the
+        # line's trailing comment.
+        stripped = lines[existing_index].lstrip()
+        comment = _trailing_comment(stripped.split("=", 1)[1])
+        new = _assignment_line(mode)
+        if comment:
+            new = new.rstrip("\n") + "  " + comment + "\n"
+        lines[existing_index] = new
+    elif insert_at is not None:
+        lines.insert(insert_at, _assignment_line(mode))
     else:
-        if insert_at is not None:
-            lines.insert(insert_at, _assignment_line(mode))
-        else:
-            if lines:
-                lines.append("\n")
-            lines += ["[mock]\n", _assignment_line(mode)]
+        if lines:
+            lines.append("\n")
+        lines += ["[mock]\n", _assignment_line(mode)]
     try:
         atomic_write.write_text(path, "".join(lines))
     except OSError as exc:

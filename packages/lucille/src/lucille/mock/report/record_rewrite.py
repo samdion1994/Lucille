@@ -106,6 +106,82 @@ def recorded_counts(
     return recorded
 
 
+def _classify_recorded_stub(
+    stub: StubExpectation,
+    value: str | None,
+    *,
+    address_items: set[str] | frozenset[str],
+    pictures: dict[str, str] | None,
+    condition_names: set[str] | frozenset[str],
+    index_names: set[str] | frozenset[str],
+    clock_fields: dict[str, str] | None,
+    clock_pinned: set[tuple[int, str]] | frozenset[tuple[int, str]],
+) -> RecordedExpectation | SkippedStub:
+    """Classify one stub with its captured runtime *value* as recorded or skipped."""
+    if value is None:
+        return SkippedStub(
+            stub.line,
+            stub.data_name,
+            "the CALL it captures was not reached in this case, so it "
+            "still holds its initial value, not an argument passed",
+        )
+    base_name = leaf_name(stub.data_name)
+    clock_source = (clock_fields or {}).get(base_name)
+    if clock_source is not None and (stub.case_index, base_name) not in clock_pinned:
+        return SkippedStub(
+            stub.line,
+            stub.data_name,
+            f"it is set by {clock_source}, so the value recorded now "
+            f"fails on a later run -- mock that ACCEPT to give the "
+            f"case a fixed clock (MOCK ACCEPT {base_name}), or "
+            f"write this EXPECT by hand",
+        )
+    if qualified_member(stub.data_name, condition_names) and value.strip() in (
+        "TRUE",
+        "FALSE",
+    ):
+        # The driver records an 88's truth value (issue #237).
+        return RecordedExpectation(stub=stub, value=value, rendered=value.strip())
+    if base_name in index_names:
+        # An INDEXED BY index-name DISPLAYs its occurrence number
+        # (`+000000003`); quoted, the golden did not compile next run.
+        try:
+            occurrence = int(value.strip())
+        except ValueError:
+            return SkippedStub(
+                stub.line,
+                stub.data_name,
+                f"it is an INDEXED BY index-name whose DISPLAY text "
+                f"{value.strip()!r} is not an occurrence number",
+            )
+        return RecordedExpectation(stub=stub, value=value, rendered=str(occurrence))
+    pic = picture_for(stub.data_name, pictures)
+    never = _never_recordable(base_name in address_items, pic)
+    if never is not None:
+        return SkippedStub(stub.line, stub.data_name, never, final=True)
+    if value and not value.strip("\x00") and is_alphanumeric_picture(pic):
+        # LOW-VALUES throughout in a text field (a map field the program
+        # cleared and never filled): the figurative constant is the same
+        # bytes on every compiler and code page, so it is a golden like
+        # any. A numeric item holding X'00' is invalid data, and a group
+        # has no PICTURE here to say it is text: both stay skipped.
+        return RecordedExpectation(stub=stub, value=value, rendered="LOW-VALUES")
+    not_text = _not_text_reason(value)
+    if not_text is not None:
+        # Bytes that are not UTF-8 (packed or binary data) are what the
+        # field holds by its USAGE, so no later run records it; control
+        # bytes (LOW-VALUES in a field not yet filled), or HIGH-VALUES
+        # alone in a text field, may be text next time, so that stub
+        # stays to be recorded.
+        return SkippedStub(
+            stub.line,
+            stub.data_name,
+            not_text,
+            final=not_text == _NOT_TEXT_BYTES and not _high_values_in_text(value, pic),
+        )
+    return RecordedExpectation(stub=stub, value=value)
+
+
 def build_recording_report(
     scan: StubScanResult,
     suite_result: TestSuiteResult,
@@ -163,113 +239,29 @@ def build_recording_report(
         case_id = f"{stub.case_index:03d}"
         queue = recorded_by_case.get(case_id, {}).get(stub.data_name)
         if not queue:
-            if (case_id, stub.data_name) in orphaned:
-                reason = (
-                    "its RECORD marker was unattributable to any case "
-                    "(orphan record -- see the run's parsed output "
-                    "anomalies), not recorded for this one"
-                )
-            else:
-                reason = "case crashed before reaching the record point"
+            reason = (
+                "its RECORD marker was unattributable to any case "
+                "(orphan record -- see the run's parsed output "
+                "anomalies), not recorded for this one"
+                if (case_id, stub.data_name) in orphaned
+                else "case crashed before reaching the record point"
+            )
             report.skipped.append(SkippedStub(stub.line, stub.data_name, reason))
             continue
-        value = queue.pop(0)
-        if value is None:
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    "the CALL it captures was not reached in this case, so it "
-                    "still holds its initial value, not an argument passed",
-                )
-            )
-            continue
-        base_name = leaf_name(stub.data_name)
-        clock_source = (clock_fields or {}).get(base_name)
-        if clock_source is not None and (
-            (stub.case_index, base_name) not in clock_pinned
-        ):
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    f"it is set by {clock_source}, so the value recorded now "
-                    f"fails on a later run -- mock that ACCEPT to give the "
-                    f"case a fixed clock (MOCK ACCEPT {base_name}), or "
-                    f"write this EXPECT by hand",
-                )
-            )
-            continue
-        if qualified_member(stub.data_name, condition_names) and value.strip() in (
-            "TRUE",
-            "FALSE",
-        ):
-            # The driver records an 88's truth value (issue #237).
-            report.recorded.append(
-                RecordedExpectation(stub=stub, value=value, rendered=value.strip())
-            )
-            continue
-        if base_name in index_names:
-            # An INDEXED BY index-name DISPLAYs its occurrence number
-            # (`+000000003`); quoted, the golden did not compile next run.
-            try:
-                occurrence = int(value.strip())
-            except ValueError:
-                report.skipped.append(
-                    SkippedStub(
-                        stub.line,
-                        stub.data_name,
-                        f"it is an INDEXED BY index-name whose DISPLAY text "
-                        f"{value.strip()!r} is not an occurrence number",
-                    )
-                )
-                continue
-            report.recorded.append(
-                RecordedExpectation(stub=stub, value=value, rendered=str(occurrence))
-            )
-            continue
-        never = _never_recordable(
-            base_name in address_items, picture_for(stub.data_name, pictures)
+        outcome = _classify_recorded_stub(
+            stub,
+            queue.pop(0),
+            address_items=address_items,
+            pictures=pictures,
+            condition_names=condition_names,
+            index_names=index_names,
+            clock_fields=clock_fields,
+            clock_pinned=clock_pinned,
         )
-        if never is not None:
-            report.skipped.append(
-                SkippedStub(stub.line, stub.data_name, never, final=True)
-            )
-            continue
-        if (
-            value
-            and not value.strip("\x00")
-            and is_alphanumeric_picture(picture_for(stub.data_name, pictures))
-        ):
-            # LOW-VALUES throughout in a text field (a map field the program
-            # cleared and never filled): the figurative constant is the same
-            # bytes on every compiler and code page, so it is a golden like
-            # any. A numeric item holding X'00' is invalid data, and a group
-            # has no PICTURE here to say it is text: both stay skipped.
-            report.recorded.append(
-                RecordedExpectation(stub=stub, value=value, rendered="LOW-VALUES")
-            )
-            continue
-        not_text = _not_text_reason(value)
-        if not_text is not None:
-            # Bytes that are not UTF-8 (packed or binary data) are what the
-            # field holds by its USAGE, so no later run records it; control
-            # bytes (LOW-VALUES in a field not yet filled), or HIGH-VALUES
-            # alone in a text field, may be text next time, so that stub
-            # stays to be recorded.
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    not_text,
-                    final=not_text == _NOT_TEXT_BYTES
-                    and not _high_values_in_text(
-                        value, picture_for(stub.data_name, pictures)
-                    ),
-                )
-            )
-            continue
-        report.recorded.append(RecordedExpectation(stub=stub, value=value))
+        if isinstance(outcome, SkippedStub):
+            report.skipped.append(outcome)
+        else:
+            report.recorded.append(outcome)
     return report
 
 

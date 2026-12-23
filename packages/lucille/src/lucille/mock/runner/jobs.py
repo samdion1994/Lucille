@@ -1132,6 +1132,79 @@ def default_runner_name() -> str:
     return f"lucille-mock@{socket.gethostname()}"
 
 
+def _execute_claimed_job(
+    client: RunnerClient,
+    job: dict[str, Any],
+    name: str,
+    command: Sequence[str],
+    timeout: float,
+    work_dir: Path | None,
+    keep: bool,
+    log: Callable[[str], None] | None,
+    say: Callable[[str], None],
+    sleep: Callable[[float], None],
+) -> None:
+    """Download, run, and report one claimed job."""
+    job_id = str(job["id"])
+    job_log = JobLog(job_id)
+    if log is not None:
+        say(f"lu mock runner: job {job_id} ({job.get('kind')}) claimed")
+    job_log.event(
+        "job claimed",
+        kind=job.get("kind"),
+        load_module_id=job.get("load_module_id"),
+        runner=name,
+    )
+    job_log.event("environment", **environment())
+    try:
+        started = time.monotonic()
+        content = client.download_pack(job)
+        job_log.event(
+            "pack downloaded",
+            bytes=len(content),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        payload = run_job(content, command, timeout, work_dir, keep, job_log)
+    except RunnerClientError as exc:
+        job_log.error("cannot download the pack", error=str(exc))
+        payload = {
+            "suites": [],
+            "error": f"cannot download the pack: {exc}",
+            "log": job_log.text(),
+        }
+    except Exception as exc:  # noqa: BLE001 - report it rather than die silently
+        LOGGER.exception("job crashed", extra={"job_id": job_id})
+        job_log.error("runner crashed while running the job", error=repr(exc))
+        payload = {
+            "suites": [],
+            "error": f"the runner crashed: {exc!r}",
+            "log": job_log.text(),
+        }
+    try:
+        summary = _report(client, job_id, payload, sleep, LOGGER)
+    except RunnerClientError as exc:
+        LOGGER.error(
+            "cannot report the result",
+            extra={"job_id": job_id, "error": str(exc)},
+        )
+        if log is not None:
+            say(f"lu mock runner: job {job_id}: cannot report the result: {exc}")
+    else:
+        LOGGER.info(
+            "job reported",
+            extra={
+                "job_id": job_id,
+                "status": summary.get("status"),
+                "verdict": summary.get("verdict"),
+            },
+        )
+        if log is not None:
+            say(
+                f"lu mock runner: job {job_id} {summary.get('status')}"
+                + (f", {summary['verdict']}" if summary.get("verdict") else "")
+            )
+
+
 def serve(
     client: RunnerClient,
     runner_name: str | None = None,
@@ -1187,62 +1260,7 @@ def serve(
                 return ran
             sleep(poll_interval)
             continue
-        job_id = str(job["id"])
-        job_log = JobLog(job_id)
-        if log is not None:
-            say(f"lu mock runner: job {job_id} ({job.get('kind')}) claimed")
-        job_log.event(
-            "job claimed",
-            kind=job.get("kind"),
-            load_module_id=job.get("load_module_id"),
-            runner=name,
+        _execute_claimed_job(
+            client, job, name, command, timeout, work_dir, keep, log, say, sleep
         )
-        job_log.event("environment", **environment())
-        try:
-            started = time.monotonic()
-            content = client.download_pack(job)
-            job_log.event(
-                "pack downloaded",
-                bytes=len(content),
-                duration_ms=int((time.monotonic() - started) * 1000),
-            )
-            payload = run_job(content, command, timeout, work_dir, keep, job_log)
-        except RunnerClientError as exc:
-            job_log.error("cannot download the pack", error=str(exc))
-            payload = {
-                "suites": [],
-                "error": f"cannot download the pack: {exc}",
-                "log": job_log.text(),
-            }
-        except Exception as exc:  # noqa: BLE001 - report it rather than die silently
-            LOGGER.exception("job crashed", extra={"job_id": job_id})
-            job_log.error("runner crashed while running the job", error=repr(exc))
-            payload = {
-                "suites": [],
-                "error": f"the runner crashed: {exc!r}",
-                "log": job_log.text(),
-            }
-        try:
-            summary = _report(client, job_id, payload, sleep, LOGGER)
-        except RunnerClientError as exc:
-            LOGGER.error(
-                "cannot report the result",
-                extra={"job_id": job_id, "error": str(exc)},
-            )
-            if log is not None:
-                say(f"lu mock runner: job {job_id}: cannot report the result: {exc}")
-        else:
-            LOGGER.info(
-                "job reported",
-                extra={
-                    "job_id": job_id,
-                    "status": summary.get("status"),
-                    "verdict": summary.get("verdict"),
-                },
-            )
-            if log is not None:
-                say(
-                    f"lu mock runner: job {job_id} {summary.get('status')}"
-                    + (f", {summary['verdict']}" if summary.get("verdict") else "")
-                )
         ran += 1

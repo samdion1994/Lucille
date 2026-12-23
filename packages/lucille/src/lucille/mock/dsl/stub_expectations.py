@@ -103,31 +103,9 @@ class StubScanResult:
     counts: list[CountStub] = field(default_factory=list)
 
 
-def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResult:
-    """Scan `cut_text` (the raw `.cut` file contents `suite` was parsed
-    from) for `*> STUB EXPECT` comments and resolve each one to the
-    TESTCASE it belongs to.
-
-    A stub is attributed to the nearest preceding `TESTCASE "..."` header
-    line. That header's line number is then cross-referenced against
-    `suite.test_cases` (a non-PROVIDER case's `.line` is documented to be
-    its original header line verbatim -- see `.okf/dsl.md`) to recover the
-    case's real 1-based position, which is exactly the case id `driver.py`
-    will assign it at codegen time. A header carrying `USING PROVIDER`
-    expands into N independently-lined runtime cases from one physical
-    template block -- a shape this scanner does not attempt to resolve (see
-    the design doc's Scope) -- so a stub whose owning header is
-    provider-templated is reported skipped, not guessed at.
-
-    Pass the POST-`--case`/`--tag`-filter suite (`checks.filter_suite_cases`
-    already applied) -- the same object `build_driver` will iterate -- so a
-    stub's `case_index` always means the same thing `build_driver` means by
-    it. A TESTCASE header with no matching `suite.test_cases` entry at all
-    (most commonly: that case was excluded by `--case`/`--tag` this run) is
-    reported skipped rather than guessed at.
-    """
-    raw_lines = split_source_lines(cut_text)
-
+def _scan_cut_headers(
+    raw_lines: list[str],
+) -> tuple[list[tuple[int, str]], dict[int, int], dict[int, int]]:
     # (line, kind): kind is "case", "provider-case" (TESTCASE ... USING
     # PROVIDER) or "provider-block" (a PROVIDER data block).
     headers: list[tuple[int, str]] = []
@@ -161,7 +139,137 @@ def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResul
         elif _PERFORM_LINE_RE.match(text) and headers:
             perform_line_by_header.setdefault(headers[-1][0], line_no)
             last_perform_by_header[headers[-1][0]] = line_no
+    return headers, perform_line_by_header, last_perform_by_header
 
+
+def _owning_header_for_line(
+    headers: list[tuple[int, str]], line_no: int
+) -> tuple[int, str] | None:
+    owning_header: tuple[int, str] | None = None
+    for header_line, kind in headers:
+        if header_line > line_no:
+            break
+        owning_header = (header_line, kind)
+    return owning_header
+
+
+def _resolve_stub_owner(
+    line_no: int,
+    name: str,
+    note: str | None,
+    headers: list[tuple[int, str]],
+    perform_line_by_header: dict[int, int],
+    case_index_by_line: dict[int, int],
+) -> tuple[StubExpectation | None, SkippedStub | None]:
+    owning_header = _owning_header_for_line(headers, line_no)
+    if owning_header is None:
+        return None, SkippedStub(line_no, name, "not inside any TESTCASE")
+    header_line, kind = owning_header
+    if kind == "provider-block":
+        return None, SkippedStub(
+            line_no,
+            name,
+            f"inside the PROVIDER block at line {header_line}, not inside any TESTCASE",
+        )
+    if kind == "provider-case":
+        return None, SkippedStub(
+            line_no,
+            name,
+            "inside a PROVIDER-templated TESTCASE, unsupported in v1",
+        )
+    perform_line = perform_line_by_header.get(header_line)
+    if perform_line is None or line_no < perform_line:
+        # The recorded value is the post-PERFORM state and the rewrite
+        # replaces the stub line in place: an EXPECT above the PERFORM
+        # is refused by the parser (issue #150), so recording it would
+        # leave a .cut that no longer runs.
+        return None, SkippedStub(
+            line_no,
+            name,
+            "above the PERFORM of its TESTCASE -- assertions are "
+            "checked after the PERFORM, so move the stub below it "
+            "to record it",
+        )
+    case_index = case_index_by_line.get(header_line)
+    if case_index is None:
+        # Most commonly: this TESTCASE was excluded by --case/--tag this
+        # run (filter_suite_cases removes it from suite.test_cases
+        # entirely, so it simply has no entry here). Could also mean a
+        # non-provider header this scan found didn't match any parsed
+        # MockTestCase.line for some other reason -- either way, fail
+        # closed (skip, don't guess a case id) rather than misattribute.
+        return None, SkippedStub(
+            line_no,
+            name,
+            f"TESTCASE at line {header_line} was not run this time "
+            f"(excluded by --case/--tag, or did not resolve to a "
+            f"parsed test case)",
+        )
+    return StubExpectation(line_no, name, note, case_index), None
+
+
+def _classify_stub_line(
+    line_no: int,
+    text: str,
+    headers: list[tuple[int, str]],
+    perform_line_by_header: dict[int, int],
+    case_index_by_line: dict[int, int],
+) -> tuple[StubExpectation | None, SkippedStub | None]:
+    m = _STUB_RE.match(text)
+    if m is None:
+        loose = _ANY_STUB_RE.match(text)
+        if loose is None:
+            return None, None
+        rest = loose.group("rest").partition("--")[0].strip()
+        return None, SkippedStub(
+            line_no,
+            rest,
+            "not a data name -- write `*> STUB EXPECT <data-name>` "
+            "(for a WRITE, the record it writes)",
+        )
+    name = m.group("name")
+    note = m.group("note") or None
+    if _DOTTED_NAME_RE.search(name.partition("(")[0]):
+        # `RECORD.FIELD`, left by generate --with-data when the leaf
+        # is ambiguous: not a COBOL name, so not recordable (#144).
+        return None, SkippedStub(
+            line_no,
+            name,
+            "a dotted RECORD.FIELD name is not COBOL -- write the "
+            "EXPECT by hand for this field",
+        )
+    return _resolve_stub_owner(
+        line_no, name, note, headers, perform_line_by_header, case_index_by_line
+    )
+
+
+def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResult:
+    """Scan `cut_text` (the raw `.cut` file contents `suite` was parsed
+    from) for `*> STUB EXPECT` comments and resolve each one to the
+    TESTCASE it belongs to.
+
+    A stub is attributed to the nearest preceding `TESTCASE "..."` header
+    line. That header's line number is then cross-referenced against
+    `suite.test_cases` (a non-PROVIDER case's `.line` is documented to be
+    its original header line verbatim -- see `.okf/dsl.md`) to recover the
+    case's real 1-based position, which is exactly the case id `driver.py`
+    will assign it at codegen time. A header carrying `USING PROVIDER`
+    expands into N independently-lined runtime cases from one physical
+    template block -- a shape this scanner does not attempt to resolve (see
+    the design doc's Scope) -- so a stub whose owning header is
+    provider-templated is reported skipped, not guessed at.
+
+    Pass the POST-`--case`/`--tag`-filter suite (`checks.filter_suite_cases`
+    already applied) -- the same object `build_driver` will iterate -- so a
+    stub's `case_index` always means the same thing `build_driver` means by
+    it. A TESTCASE header with no matching `suite.test_cases` entry at all
+    (most commonly: that case was excluded by `--case`/`--tag` this run) is
+    reported skipped rather than guessed at.
+    """
+    raw_lines = split_source_lines(cut_text)
+    headers, perform_line_by_header, last_perform_by_header = _scan_cut_headers(
+        raw_lines
+    )
     case_index_by_line = {
         case.line: index for index, case in enumerate(suite.test_cases, start=1)
     }
@@ -180,100 +288,13 @@ def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResul
         if _MOCK_OPEN_RE.match(text):
             in_mock = True
             continue
-
-        m = _STUB_RE.match(text)
-        if m is None:
-            loose = _ANY_STUB_RE.match(text)
-            if loose is not None:
-                rest = loose.group("rest").partition("--")[0].strip()
-                skipped.append(
-                    SkippedStub(
-                        line_no,
-                        rest,
-                        "not a data name -- write `*> STUB EXPECT <data-name>` "
-                        "(for a WRITE, the record it writes)",
-                    )
-                )
-            continue
-        name = m.group("name")
-        note = m.group("note") or None
-        if _DOTTED_NAME_RE.search(name.partition("(")[0]):
-            # `RECORD.FIELD`, left by generate --with-data when the leaf
-            # is ambiguous: not a COBOL name, so not recordable (#144).
-            skipped.append(
-                SkippedStub(
-                    line_no,
-                    name,
-                    "a dotted RECORD.FIELD name is not COBOL -- write the "
-                    "EXPECT by hand for this field",
-                )
-            )
-            continue
-
-        owning_header: tuple[int, str] | None = None
-        for header_line, kind in headers:
-            if header_line > line_no:
-                break
-            owning_header = (header_line, kind)
-
-        if owning_header is None:
-            skipped.append(SkippedStub(line_no, name, "not inside any TESTCASE"))
-            continue
-        header_line, kind = owning_header
-        if kind == "provider-block":
-            skipped.append(
-                SkippedStub(
-                    line_no,
-                    name,
-                    f"inside the PROVIDER block at line {header_line}, "
-                    f"not inside any TESTCASE",
-                )
-            )
-            continue
-        if kind == "provider-case":
-            skipped.append(
-                SkippedStub(
-                    line_no,
-                    name,
-                    "inside a PROVIDER-templated TESTCASE, unsupported in v1",
-                )
-            )
-            continue
-        perform_line = perform_line_by_header.get(header_line)
-        if perform_line is None or line_no < perform_line:
-            # The recorded value is the post-PERFORM state and the rewrite
-            # replaces the stub line in place: an EXPECT above the PERFORM
-            # is refused by the parser (issue #150), so recording it would
-            # leave a .cut that no longer runs.
-            skipped.append(
-                SkippedStub(
-                    line_no,
-                    name,
-                    "above the PERFORM of its TESTCASE -- assertions are "
-                    "checked after the PERFORM, so move the stub below it "
-                    "to record it",
-                )
-            )
-            continue
-        case_index = case_index_by_line.get(header_line)
-        if case_index is None:
-            # Most commonly: this TESTCASE was excluded by --case/--tag this
-            # run (filter_suite_cases removes it from suite.test_cases
-            # entirely, so it simply has no entry here). Could also mean a
-            # non-provider header this scan found didn't match any parsed
-            # MockTestCase.line for some other reason -- either way, fail
-            # closed (skip, don't guess a case id) rather than misattribute.
-            skipped.append(
-                SkippedStub(
-                    line_no,
-                    name,
-                    f"TESTCASE at line {header_line} was not run this time "
-                    f"(excluded by --case/--tag, or did not resolve to a "
-                    f"parsed test case)",
-                )
-            )
-            continue
-        stubs.append(StubExpectation(line_no, name, note, case_index))
+        stub, skipped_stub = _classify_stub_line(
+            line_no, text, headers, perform_line_by_header, case_index_by_line
+        )
+        if stub is not None:
+            stubs.append(stub)
+        elif skipped_stub is not None:
+            skipped.append(skipped_stub)
 
     return StubScanResult(stubs=stubs, skipped=skipped, counts=counts)
 

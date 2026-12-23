@@ -20,6 +20,38 @@ from lucille.mock.cli._common import (
 from lucille.mock.engine.build import BuildOptions, build_instrumented
 
 
+def _print_export_checks(checked: Any) -> bool:
+    """Print export notes, warnings, and problems; return True if any problem."""
+    for note in checked.notes:
+        print(f"lu mock export: {note}")
+    if checked.unmodelled_rebinds:
+        print(
+            f"lu mock export: warning: `SET ADDRESS OF` on "
+            f"{', '.join(checked.unmodelled_rebinds)} is not modelled in the "
+            f"export -- `run` keeps it as a real rebind with BASED, which IBM "
+            f"Enterprise COBOL does not have, so the export redirects it to a "
+            f"scratch pointer instead and a case relying on the rebind may "
+            f"fail there"
+        )
+    if checked.linkage is not None:
+        _print_linkage_neutralization(
+            "export",
+            checked.linkage,
+            applied=True,
+            address_of=checked.linkage_address_of,
+        )
+    if checked.cics_eib is not None:
+        _print_cics_eib_synthesis("export", checked.cics_eib, applied=True)
+    if checked.problems:
+        for problem in checked.problems:
+            if problem.startswith("  "):
+                print(problem)
+            else:
+                print(f"lu mock export: {problem}")
+        return True
+    return False
+
+
 def _cmd_export(args: argparse.Namespace) -> int:
     """Write the instrumented source to a file, adjusted for a real
     fixed-format COBOL compile (e.g. z/OS) instead of GnuCOBOL-only. See
@@ -58,32 +90,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     if unsupported is not None:
         print(f"lu mock export: {unsupported}")
         return FINDINGS
-    for note in checked.notes:
-        print(f"lu mock export: {note}")
-    if checked.unmodelled_rebinds:
-        print(
-            f"lu mock export: warning: `SET ADDRESS OF` on "
-            f"{', '.join(checked.unmodelled_rebinds)} is not modelled in the "
-            f"export -- `run` keeps it as a real rebind with BASED, which IBM "
-            f"Enterprise COBOL does not have, so the export redirects it to a "
-            f"scratch pointer instead and a case relying on the rebind may "
-            f"fail there"
-        )
-    if checked.linkage is not None:
-        _print_linkage_neutralization(
-            "export",
-            checked.linkage,
-            applied=True,
-            address_of=checked.linkage_address_of,
-        )
-    if checked.cics_eib is not None:
-        _print_cics_eib_synthesis("export", checked.cics_eib, applied=True)
-    if checked.problems:
-        for problem in checked.problems:
-            if problem.startswith("  "):
-                print(problem)
-            else:
-                print(f"lu mock export: {problem}")
+    if _print_export_checks(checked):
         return FINDINGS
 
     result = checked.parse_result
