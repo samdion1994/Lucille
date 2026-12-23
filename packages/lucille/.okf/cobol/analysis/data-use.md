@@ -122,8 +122,11 @@ FACTORY and OBJECT scopes separate; `_whole_group_references` and
   `_selector_identifiers`).
 * **Whole-group and CORRESPONDING rules**: `_whole_group_references` marks
   subtrees for `CALL USING`, `XML GENERATE`/`JSON PARSE`, and EXEC SQL host
-  variables/indicators (incl. DATA DIVISION `DECLARE CURSOR` #378/#531).
-  `MOVE`/`ADD`/`SUBTRACT CORRESPONDING` marks only matched pairs
+  variables/indicators (incl. DATA DIVISION `DECLARE CURSOR` #378/#531) via
+  `_mark_whole_group_subtrees`, recording descendants reached only through that
+  propagation on `UnusedVariableReport.via_group_lines` so `lucille.scan`
+  classifies them under `via_group` rather than direct references.
+  `MOVE`/`ADD`/`SUBTRACT CORRESPONDING` runs first and marks only matched pairs
   (`_corresponding_pairs` / `_mark_corresponding_used`). `INITIALIZE` leaves
   target fields assessed.
 * **Structural dependencies**: groups are used if any descendant is used

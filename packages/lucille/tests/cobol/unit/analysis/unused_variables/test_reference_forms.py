@@ -378,3 +378,24 @@ def _ast_5():
 def test_unused_variables_reports_the_same_named_item_issue_594():
     report = UnusedVariableAnalyzer().analyze(_ast_5())
     assert "NOTFND" in {item.name for item in report.unused_items}
+
+
+def test_call_using_records_unnamed_subordinates_in_via_group_lines():
+    source = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. CALLGRP.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 ORD-REC.\n"
+        "          05 ORD-ID     PIC X(6).\n"
+        "          05 ORD-UNUSED PIC X(4).\n"
+        "       PROCEDURE DIVISION.\n"
+        "           MOVE '000001' TO ORD-ID\n"
+        "           CALL 'SUB' USING ORD-REC\n"
+        "           STOP RUN.\n"
+    )
+    report = UnusedVariableAnalyzer().analyze(_ast_2(source))
+    assert report.unused_items == []
+    # Line 5 (ORD-REC) and line 6 (ORD-ID) are named directly; line 7 (ORD-UNUSED)
+    # is only reached through CALL 'SUB' USING ORD-REC.
+    assert report.via_group_lines == frozenset({7})

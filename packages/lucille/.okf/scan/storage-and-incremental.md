@@ -28,7 +28,7 @@ Stored in SQLite `PRAGMA user_version` (and `schema_meta` on PostgreSQL). Any sc
 
 `--incremental` reuses stored extractions whenever `sha256`, discovered `language`/`kind`, and `context` match, then re-runs resolution, dataset join, flows, metrics, and relations over the whole scan so incremental output equals a clean rebuild.
 
-* Every `context` starts with `runner.EXTRACT_VERSION` (currently `32` — bump whenever an extractor's output changes for the same input).
+* Every `context` starts with `runner.EXTRACT_VERSION` (currently `33` — bump whenever an extractor's output changes for the same input).
 * **COBOL context**: hashes every candidate file for each `COPY`/`EXEC SQL INCLUDE` in search order (following nested copies; shadowing farther namesakes via `lucille.cobol.api.shadows_namesakes` unless escaping symlinks, library-qualified `COPY X OF LIB`, or `COPY ... REPLACING` marks apply), plus `[cobol]` settings (`copybook_path`, `source_format`, `define`, `debug_lines`, `wrappers_tag`). Memoizes canonical path resolution per fingerprint (`CopybookFiles._memo`) and re-verifies before reading (`CopybookFiles._read`).
 * **JCL context**: fingerprints each looked-up PROC (nearest scanned member, configured `proc_path`, `$JCL_PROCLIB_PATH`), `INCLUDE` members (`inc:`), and attached control members (`ctl:NAME`).
 * **Assembler context**: fingerprints every file in checkout macro folders and `$HLASM_MACLIB_PATH`.

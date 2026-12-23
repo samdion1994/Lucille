@@ -99,7 +99,7 @@ src/lucille/cobol/analysis/program_signature.py::ProgramSignatureExtractor.analy
 src/lucille/cobol/analysis/recursion_risk.py::_components 15
 src/lucille/cobol/analysis/sql_cics_lint.py::_apply_cics_handler 14
 src/lucille/cobol/analysis/unused_code.py::UnusedCodeAnalyzer.analyze 13
-src/lucille/cobol/analysis/unused_variables.py::UnusedVariableAnalyzer._analyze 31
+src/lucille/cobol/analysis/unused_variables.py::UnusedVariableAnalyzer._analyze 28
 src/lucille/cobol/analysis/unused_variables.py::_walk_expression_operands 13
 src/lucille/cobol/analysis/value_reach.py::_Pass._hop 13
 src/lucille/cobol/analysis/value_reach.py::_Pass._report 20

@@ -444,7 +444,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: sources and targets (``written_from``, ``repro_keys``).
 #: 32: PRs 192/195 reviews: IEBCOPY groups composed in statement order
 #: (a reused OUTDD), a plain INITIALIZE's in-place lineage changes.
-EXTRACT_VERSION = 32
+#: 33: whole-group propagation (CALL USING / XML / JSON / EXEC SQL host groups)
+#: classifies unnamed copybook subordinates under copy_groups (via_group).
+EXTRACT_VERSION = 33
 
 
 def _members_tag() -> str:
