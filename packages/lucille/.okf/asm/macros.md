@@ -80,3 +80,4 @@ Any other opcode the library does not hold is left as a `MachineInstruction`: wi
 
 2026-12-23 (bug hunt): `expander.py` tracks the active macro call stack (`_macro_stack`) and handles subscripted `&SYSMAC(n)` (`0` = current macro, `1` = caller macro, empty if out of range) and `N'&SYSMAC` in both expression evaluation and `substitute_text()`.
 
+2026-12-23 (complexity burndown): `expander.py` splits `_Expansion.set_value()` into `_eval_set_rhs()`/`_store_set_value()`, `_Expansion.run()` into `_eval_actr()`/`_branch_target()`/`_step_statement()`, and `MacroExpander._feed()` into `_statement_origin()`/`_emit_unexpanded()`/`_feed_active_statement()`; `expressions.py` splits `_tokenize()` into `_SINGLE_CHAR_TOKENS` plus `_scan_string()`, `_scan_var()`, `_scan_decimal()`, `_scan_self_defining()`, `_scan_attribute()`, and `_scan_word_or_special()`. Behavior is unchanged.
