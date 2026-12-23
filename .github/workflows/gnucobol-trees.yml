@@ -50,9 +50,12 @@ jobs:
     steps:
       - name: Install build dependencies
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential libgmp-dev \
-            libdb5.3-dev patchelf curl ca-certificates xz-utils
+          # Bullseye moved to archive.debian.org after LTS ended; deb.debian.org
+          # returns 404 for bullseye-security .deb packages.
+          sed -i 's|http://deb.debian.org|http://archive.debian.org|g' /etc/apt/sources.list
+          apt-get -o Acquire::Check-Valid-Until=false update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential libgmp-dev libdb5.3-dev patchelf curl ca-certificates xz-utils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the relocatable GnuCOBOL tree
         run: packages/lucille/scripts/mock/gnucobol/build-linux.sh build
