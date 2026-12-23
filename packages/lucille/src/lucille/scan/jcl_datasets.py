@@ -119,14 +119,14 @@ def idcams_named_rows(
     # which REPRO feeds which: a REPRO copies its own source only
     _, repro_sources, repro_keys = jcl_api.idcams_repro_links(step)
     rows = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
     for role, dsn, dd, verb in uses:
         name, command = dsn.strip().upper(), f"IDCAMS {verb}"
         if dd.upper() != "SYSIN" or not name or "&" in name:
             continue
-        if (name, command) in seen:
+        if (name, command, role) in seen:
             continue
-        seen.add((name, command))
+        seen.add((name, command, role))
         failure_only = command.endswith(jcl_api.IDCAMS_ON_FAILURE)
         # the command as written (``IDCAMS DEFINE AIX``) finds its RELATE,
         # KEYS and GDG attributes; the branch is the failure_only flag
@@ -141,8 +141,9 @@ def idcams_named_rows(
         ):
             detail["written_from"] = repro_sources[name]
         elif (
-            command in ("IDCAMS REPRO INDATASET", "IDCAMS ALTER") and name in repro_keys
-        ):
+            command == "IDCAMS REPRO INDATASET"
+            or (command == "IDCAMS ALTER" and use == "delete")
+        ) and name in repro_keys:
             detail["repro_keys"] = repro_keys[name]
         rows.append(
             Connection(

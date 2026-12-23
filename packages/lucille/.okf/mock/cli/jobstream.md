@@ -82,8 +82,10 @@ usage error (`--timeout` or `--rows` < 1), `3` (`INCOMPLETE`) when any step gaps
     an exact multiple of the reader's `INDEXED` or `IDCAMS REPRO` cluster length (else gap
     "record length unknown"). Newline-framed text read by `RECORD SEQUENTIAL` stages padded
     to record length (`_input_file(record_length=)`). Variable-length (`RECFM=V*` via
-    `_dd_recfm_variable` or COBOL `RealFilePlan.variable`) datasets are tracked in
-    `JobRun.variable_datasets` (persisted as `"variable"` in `.lucille-mock-layouts.json`)
+    `_dd_recfm_variable` as fallback in `_resolve_variable` when writer-reported
+    `variable` is `None`, or COBOL `RealFilePlan.variable`) datasets are tracked in
+    `JobRun.variable_datasets` (cleared by `_StepCatalog.store` when overwritten with a
+    VSAM cluster and persisted as `"variable"` in `.lucille-mock-layouts.json`)
     and compared via `_compare_layout` with `FileLayout("SEQUENTIAL", ..., variable=True)`
     so RDW diffs report logical record numbers and payloads.
 - **Fail-closed utilities & `--allow-degraded`:** unsupported utility control statements fail

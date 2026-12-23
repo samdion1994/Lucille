@@ -41,6 +41,7 @@ from ..models.statements.control import (
 from ..models.statements.data import (
     InitializeStatement,
     InspectStatement,
+    MoveStatement,
     StringStatement,
     UnstringStatement,
 )
@@ -366,6 +367,14 @@ def _procedure_operands(stmt: Any) -> set[str]:
     return names
 
 
+def _is_global_record(record: CobolDataItem) -> bool:
+    """Whether *record* carries GLOBAL directly or via ``FD ... IS GLOBAL``."""
+    if getattr(record, "is_global", False):
+        return True
+    fd_clauses = record.get_metadata("fd_clauses")
+    return isinstance(fd_clauses, dict) and bool(fd_clauses.get("global"))
+
+
 def inherited_data_records(
     ast: CobolProgram,
 ) -> list[tuple[CobolProgram, str, CobolDataItem]]:
@@ -386,9 +395,9 @@ def inherited_data_records(
     """
     hidden = {item.name.upper() for item in collect_declared_items(ast)}
     result: list[tuple[CobolProgram, str, CobolDataItem]] = []
-    owner = ast.parent
+    owner: CobolProgram | None = ast.enclosing_program
     while owner is not None:
-        if isinstance(owner, CobolProgram) and owner.data_division is not None:
+        if owner.data_division is not None:
             shares_all = getattr(owner, "unit_kind", "PROGRAM") in _OO_DATA_OWNERS
             for section in owner.data_division.sections:
                 if not isinstance(section, CobolSection):
@@ -402,18 +411,10 @@ def inherited_data_records(
                     name = (record.name or "").upper()
                     if name in hidden:
                         continue
-                    fd_clauses = record.get_metadata("fd_clauses")
-                    is_fd_global = isinstance(fd_clauses, dict) and bool(
-                        fd_clauses.get("global")
-                    )
-                    if (
-                        shares_all
-                        or getattr(record, "is_global", False)
-                        or is_fd_global
-                    ):
+                    if shares_all or _is_global_record(record):
                         result.append((owner, section_name, record))
                         hidden.add(name)
-        owner = owner.parent
+        owner = owner.enclosing_program
     return result
 
 
@@ -549,12 +550,25 @@ def _corresponding_paths(
     return out
 
 
+def _corresponding_pair_eligible(
+    source: CobolDataItem, target: CobolDataItem, require_both_elementary: bool
+) -> bool:
+    s_elem = _is_elementary_data_item(source)
+    t_elem = _is_elementary_data_item(target)
+    return (s_elem and t_elem) if require_both_elementary else (s_elem or t_elem)
+
+
 def _mark_corresponding_used(
-    source: CobolDataItem, target: CobolDataItem, group_used: dict[int, bool]
+    source: CobolDataItem,
+    target: CobolDataItem,
+    group_used: dict[int, bool],
+    *,
+    require_both_elementary: bool = False,
 ) -> None:
     """Mark matching subordinate pairs of a CORRESPONDING statement (same
-    relative qualification path, with at least one side elementary) and their
-    enclosing groups used; unmatched siblings keep their own standing."""
+    relative qualification path; at least one side elementary for MOVE, both
+    sides elementary for ADD/SUBTRACT) and their enclosing groups used;
+    unmatched siblings keep their own standing."""
     group_used[id(source)] = True
     group_used[id(target)] = True
     src_paths = _corresponding_paths(source)
@@ -562,9 +576,9 @@ def _mark_corresponding_used(
     for path in src_paths.keys() & tgt_paths.keys():
         for s_item in src_paths[path]:
             for t_item in tgt_paths[path]:
-                if not _is_elementary_data_item(
-                    s_item
-                ) and not _is_elementary_data_item(t_item):
+                if not _corresponding_pair_eligible(
+                    s_item, t_item, require_both_elementary
+                ):
                     continue
                 _mark_subtree_used(s_item, group_used)
                 _mark_ancestors_used(s_item, group_used)
@@ -575,7 +589,8 @@ def _mark_corresponding_used(
 def _renames_is_referenced(
     renames: Any, record: CobolDataItem | None, refs: _NameMatcher
 ) -> bool:
-    """Whether level-66 *renames* is referenced (bare or qualified by its record)."""
+    """Whether level-66 *renames* is referenced (bare or qualified by its
+    record or enclosing FD file name)."""
     name = str(getattr(renames, "name", "") or "").upper()
     if not name:
         return False
@@ -586,8 +601,11 @@ def _renames_is_referenced(
         return False
     if record is None:
         return True
-    record_name = record.name.upper()
-    return any(record_name in qualifiers for qualifiers in chains)
+    allowed = {record.name.upper()}
+    fd_name = record.get_metadata("fd_file_name")
+    if fd_name:
+        allowed.add(str(fd_name).upper())
+    return any(allowed.issuperset(qualifiers) for qualifiers in chains)
 
 
 def _find_renames_endpoint(
@@ -1056,7 +1074,7 @@ class UnusedVariableAnalyzer:
         """Build the GLOBAL/OO-visible id set and upper-case name index."""
         global_ids: set[int] = set()
         for item in declared_items:
-            if shares_all_data or getattr(item, "is_global", False):
+            if shares_all_data or _is_global_record(item):
                 global_ids.add(id(item))
                 global_ids.update(id(child) for child in item.get_all_children())
 
@@ -1120,7 +1138,7 @@ class UnusedVariableAnalyzer:
         if shares_all_data:
             statement_units += _all_contained_units(ast)
         for unit in statement_units:
-            for source_ref, target_ref in self._corresponding_pairs(unit):
+            for source_ref, target_ref, require_both in self._corresponding_pairs(unit):
                 sources = [
                     i
                     for i in own_refs.resolve(source_ref)
@@ -1133,7 +1151,12 @@ class UnusedVariableAnalyzer:
                 ]
                 for source in sources:
                     for target in targets:
-                        _mark_corresponding_used(source, target, group_used)
+                        _mark_corresponding_used(
+                            source,
+                            target,
+                            group_used,
+                            require_both_elementary=require_both,
+                        )
 
         # A group passed whole to another program is consumed field by field
         # by code this analyzer cannot see, so every item beneath it is used.
@@ -1386,16 +1409,19 @@ class UnusedVariableAnalyzer:
         return names
 
     @staticmethod
-    def _corresponding_pairs(ast: CobolProgram) -> list[tuple[str, str]]:
-        """The ``(source, target)`` group references of every ``MOVE / ADD /
-        SUBTRACT CORRESPONDING`` statement, as raw operand text."""
-        pairs: list[tuple[str, str]] = []
+    def _corresponding_pairs(ast: CobolProgram) -> list[tuple[str, str, bool]]:
+        """``(source, target, require_both_elementary)`` group references of
+        every ``MOVE / ADD / SUBTRACT CORRESPONDING`` statement, as raw operand
+        text."""
+        pairs: list[tuple[str, str, bool]] = []
         for stmt in own_statements(ast):
             if not getattr(stmt, "is_corresponding", False):
                 continue
             operands = [op for op in stmt.operands if isinstance(op, str) and op]
             if len(operands) >= 2:
-                pairs.append((operands[0], operands[-1]))
+                pairs.append(
+                    (operands[0], operands[-1], not isinstance(stmt, MoveStatement))
+                )
         return pairs
 
     def _collect_referenced_names(self, ast: CobolProgram) -> set[str]:

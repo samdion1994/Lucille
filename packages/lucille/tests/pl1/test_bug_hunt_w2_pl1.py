@@ -313,3 +313,175 @@ class TestDeclarationAndScopingFixes:
         res = parse_pl1(src)
         assert res.success and res.ast is not None
         assert res.ast.dependencies == ["ASSIGNED_FN", "PASS_CB", "REALFN"]
+
+    def test_subscripted_labels_start_statements_and_preserve_scope(self) -> None:
+        src = (
+            "MAIN: PROC OPTIONS(MAIN);\n"
+            "  DCL A(1:DO) FIXED;\n"
+            "  DCL B(F(1):DO) FIXED;\n"
+            "  L(1): CALL SUB1;\n"
+            "  L(2): DO;\n"
+            "    CALL INSIDE;\n"
+            "  END;\n"
+            "  (SIZE, NOFIXEDOVERFLOW): L(1, 2): CALL SUB2;\n"
+            "  A: L(-1): CALL SUB3;\n"
+            "  IF X = 1 THEN L(3): CALL SUB4;\n"
+            "  SELECT (X);\n"
+            "    WHEN (1) L(4): CALL SUB5;\n"
+            "  END;\n"
+            "  EXEC SQL SELECT COL INTO :END FROM TBL;\n"
+            "  CALL HELPER;\n"
+            "  HELPER: PROC;\n"
+            "    CALL LEAF;\n"
+            "  END HELPER;\n"
+            "END MAIN;\n"
+        )
+        res = parse_pl1(src)
+        assert res.success and res.ast is not None
+        assert res.ast.dependencies == [
+            "INSIDE",
+            "LEAF",
+            "SUB1",
+            "SUB2",
+            "SUB3",
+            "SUB4",
+            "SUB5",
+        ]
+        got = {c.target: [n.type for n in c.nesting] for c in res.ast.calls}
+        assert got["INSIDE"] == ["DO"]
+        assert got["SUB4"] == ["IF"]
+        assert got["SUB5"] == ["SELECT", "WHEN"]
+        assert got["SUB1"] == []
+
+    def test_define_structure_with_inline_include_preserves_include_and_excludes_items(
+        self,
+    ) -> None:
+        src = (
+            "MAIN: PROC OPTIONS(MAIN);\n"
+            "  DCL FOO ENTRY RETURNS(FIXED);\n"
+            "  DCL BAR ENTRY RETURNS(FIXED);\n"
+            "  DEFINE STRUCTURE\n"
+            "    1 REC,\n"
+            "      %INCLUDE RECFLDS;\n"
+            "      2 FOO FIXED BIN(31),\n"
+            "      %COPY MOREFLDS;\n"
+            "      2 BAR(5) CHAR(10);\n"
+            "  DEFINE STRUCTURE\n"
+            "    1 TRAILING_INC,\n"
+            "      %INCLUDE TAILFLDS;\n"
+            "  DEFINE ORDINAL COLOR (RED, %INCLUDE EXTCOL; FOO);\n"
+            "  CALL REALSUB;\n"
+            "  X = FOO(1);\n"
+            "END MAIN;\n"
+        )
+        res = parse_pl1(src)
+        assert res.success and res.ast is not None
+        assert [inc.member_name for inc in res.ast.includes] == [
+            "RECFLDS",
+            "MOREFLDS",
+            "TAILFLDS",
+            "EXTCOL",
+        ]
+        assert res.ast.dependencies == [
+            "EXTCOL",
+            "FOO",
+            "MOREFLDS",
+            "REALSUB",
+            "RECFLDS",
+            "TAILFLDS",
+        ]
+        assert [(c.target, c.statement_type, c.arguments) for c in res.ast.calls] == [
+            ("REALSUB", "CALL", []),
+            ("FOO", "FUNCTION", ["1"]),
+        ]
+
+    def test_entry_init_null_sysnull_and_repeated_init_marked_variable(self) -> None:
+        src = (
+            "MAIN: PROC OPTIONS(MAIN);\n"
+            "  DCL F1 ENTRY INIT(NULL());\n"
+            "  DCL F2 ENTRY INITIAL(SYSNULL());\n"
+            "  DCL F3 ENTRY INIT((1)SUB1);\n"
+            "  DCL F4 ENTRY INIT(S.FN);\n"
+            "  CALL F1;\n"
+            "  CALL F2;\n"
+            "  CALL F3;\n"
+            "  CALL F4;\n"
+            "END MAIN;\n"
+        )
+        res = parse_pl1(src)
+        assert res.success and res.ast is not None
+        assert res.ast.dependencies == []
+        assert all(c.is_entry_variable for c in res.ast.calls)
+
+        tokens = tokenize_pl1("DCL X FIXED INIT(0);")
+        decls = scan_entry_declarations(tokens, 0, include_data=True)
+        assert decls["X"].entry is False
+        assert decls["X"].variable is False
+
+    def test_pp_proc_labeled_when_and_otherwise_do_end_label_closure(self) -> None:
+        src = (
+            "MAIN: PROC OPTIONS(MAIN);\n"
+            "  %MYMAC: PROC(X) RETURNS(CHAR);\n"
+            "    SELECT (X);\n"
+            "      WHEN ('A') L1: DO;\n"
+            "        DO;\n"
+            "          CALL PHANTOM1;\n"
+            "      END L1;\n"
+            "      OTHERWISE L2: DO;\n"
+            "        DO;\n"
+            "          CALL PHANTOM2;\n"
+            "      END L2;\n"
+            "    END;\n"
+            "    IF X = 'C' THEN L3: DO;\n"
+            "      DO;\n"
+            "        CALL PHANTOM3;\n"
+            "    END L3;\n"
+            "    RETURN('OK');\n"
+            "  %END MYMAC;\n"
+            "  CALL REALSUB;\n"
+            "END MAIN;\n"
+        )
+        res = parse_pl1(src)
+        assert res.success and res.ast is not None
+        assert [c.target for c in res.ast.calls] == ["REALSUB"]
+
+    def test_entry_variable_array_element_read_not_phantom_call(self) -> None:
+        src = (
+            "MAIN: PROC OPTIONS(MAIN);\n"
+            "  DCL ARR(2) ENTRY VARIABLE RETURNS(FIXED) INIT(ARR_FN);\n"
+            "  DCL ARR2 ENTRY DIMENSION(3) RETURNS(FIXED) INIT(ARR2_FN);\n"
+            "  DCL ARR3 ENTRY DIM(2) INIT(ARR3_FN);\n"
+            "  DCL FP ENTRY VARIABLE RETURNS(FIXED);\n"
+            "  FP = ARR(1);\n"
+            "  CALL CB(ARR(1), ARR2(2), ARR3(1));\n"
+            "  IF ARR(1) = ARR(2) THEN CALL EQ_BRANCH;\n"
+            "END MAIN;\n"
+        )
+        res = parse_pl1(src)
+        assert res.success and res.ast is not None
+        assert res.ast.dependencies == ["CB", "EQ_BRANCH"]
+        assert [c.target for c in res.ast.calls] == ["CB", "EQ_BRANCH"]
+
+    def test_entry_variable_array_element_invocation_with_second_arg_list(
+        self,
+    ) -> None:
+        src = (
+            "MAIN: PROC OPTIONS(MAIN);\n"
+            "  DCL ARR(2) ENTRY VARIABLE RETURNS(FIXED) INIT(ARR_FN);\n"
+            "  DCL ARR2 ENTRY DIMENSION(3) RETURNS(FIXED) INIT(ARR2_FN);\n"
+            "  DCL ARR3 ENTRY DIM(2) INIT(ARR3_FN);\n"
+            "  X = ARR(1)(42);\n"
+            "  Y = ARR2(2)();\n"
+            "  CALL ARR3(1);\n"
+            "END MAIN;\n"
+        )
+        res = parse_pl1(src)
+        assert res.success and res.ast is not None
+        assert res.ast.dependencies == ["ARR2_FN", "ARR3_FN", "ARR_FN"]
+        fn_calls = [
+            (c.target, c.arguments, c.entry_variable)
+            for c in res.ast.calls
+            if c.statement_type == "FUNCTION"
+        ]
+        assert ("ARR_FN", ["42"], "ARR") in fn_calls
+        assert ("ARR2_FN", [], "ARR2") in fn_calls

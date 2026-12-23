@@ -285,7 +285,92 @@ def test_field_lineage_initialize_partial_replacing_and_with_filler() -> None:
         ("WS-A", "WS-REC.FILLER"),
     }
     in_place_targets = {e.target.name for e in report.in_place}
+    assert "WS-REC.R-NUM" not in in_place_targets
+
+
+def test_field_lineage_initialize_to_default_to_value_and_non_init_usages() -> None:
+    src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. INITDEF.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-A PIC X(2) VALUE 'ZZ'.
+       01  WS-REC.
+           05  R-NUM PIC 9(4).
+           05  R-TXT PIC X(4).
+           05  R-PTR USAGE POINTER.
+           05  R-IDX USAGE INDEX.
+       01  WS-VAL-REC.
+           05  V-NUM PIC 9(4) VALUE 7.
+           05  V-TXT PIC X(4) VALUE 'ABCD'.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           INITIALIZE WS-REC
+               REPLACING ALPHANUMERIC DATA BY WS-A
+               THEN TO DEFAULT
+           INITIALIZE WS-VAL-REC ALPHANUMERIC TO VALUE
+           DISPLAY R-NUM R-TXT V-NUM V-TXT
+           GOBACK.
+"""
+    res = parse_cobol(src)
+    assert res.success and res.ast is not None
+    report = FieldFlowAnalyzer().analyze(res.ast)
+    init_edges = {
+        (e.source.name, e.target.name)
+        for e in report.edges
+        if e.statement == "INITIALIZE"
+    }
+    assert ("WS-A", "WS-REC.R-TXT") in init_edges
+    in_place_targets = {e.target.name for e in report.in_place}
     assert "WS-REC.R-NUM" in in_place_targets
+    assert "WS-REC.R-PTR" not in in_place_targets
+    assert "WS-REC.R-IDX" not in in_place_targets
+    assert "WS-VAL-REC.V-TXT" in in_place_targets
+    assert "WS-VAL-REC.V-NUM" not in in_place_targets
+
+
+def test_field_lineage_initialize_plain_skips_pointer_and_index() -> None:
+    src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. INITPLN.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-REC.
+           05  R-NUM PIC 9(4).
+           05  R-PTR USAGE POINTER.
+           05  R-IDX USAGE INDEX.
+           05  R-NAT-NUM PIC 9(4) USAGE NATIONAL.
+           05  R-NAT-ED  PIC ZZZ9 USAGE NATIONAL.
+           05  R-UTF8    PIC U(4).
+       01  WS-N PIC 9(4) VALUE 12.
+       01  WS-U PIC U(4).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           INITIALIZE WS-REC
+           INITIALIZE WS-REC
+               REPLACING NUMERIC DATA BY WS-N
+                         UTF-8 DATA BY WS-U
+           DISPLAY R-NUM R-NAT-NUM R-NAT-ED R-UTF8
+           GOBACK.
+"""
+    res = parse_cobol(src)
+    assert res.success and res.ast is not None
+    report = FieldFlowAnalyzer().analyze(res.ast)
+    in_place_targets = {e.target.name for e in report.in_place}
+    assert "WS-REC.R-NUM" in in_place_targets
+    assert "WS-REC.R-NAT-NUM" in in_place_targets
+    assert "WS-REC.R-NAT-ED" in in_place_targets
+    assert "WS-REC.R-UTF8" in in_place_targets
+    assert "WS-REC.R-PTR" not in in_place_targets
+    assert "WS-REC.R-IDX" not in in_place_targets
+    init_edges = {
+        (e.source.name, e.target.name)
+        for e in report.edges
+        if e.statement == "INITIALIZE"
+    }
+    assert ("WS-N", "WS-REC.R-NAT-NUM") in init_edges
+    assert ("WS-U", "WS-REC.R-UTF8") in init_edges
+    assert ("WS-N", "WS-REC.R-NAT-ED") not in init_edges
 
 
 # ---------------------------------------------------------------------------
@@ -445,3 +530,186 @@ def test_value_clause_checks_null_terminated_z_literals() -> None:
         ("WS-Z3", "VALUE_TOO_LONG"),
         ("WS-ZQ3", "VALUE_TOO_LONG"),
     ]
+
+
+def test_value_clause_level88_null_terminated_z_literals() -> None:
+    src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. Z88.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-B PIC X(6).
+           88  IS-HELLO VALUE Z"HELLO".
+           88  IS-SHORT VALUE Z'HI'.
+           88  TOO-LONG VALUE Z"TOOLONG".
+       PROCEDURE DIVISION.
+           IF IS-HELLO OR IS-SHORT OR TOO-LONG
+               DISPLAY WS-B
+           END-IF
+           GOBACK.
+"""
+    res = parse_cobol(src)
+    assert res.success and res.ast is not None
+    report = CompilerCheckAnalyzer(["value-clause"]).analyze(res.ast)
+    assert [(f.symbol, f.kind) for f in report.findings] == [
+        ("TOO-LONG", "CONDITION_NEVER_TRUE"),
+    ]
+
+
+def test_nested_three_level_global_and_stacked_deck_isolation() -> None:
+    nested_src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. OUTER.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-OUTER PIC X(4) IS GLOBAL.
+       PROCEDURE DIVISION.
+           CALL "MID"
+           GOBACK.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. MID.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-MID PIC X(4) IS GLOBAL.
+       PROCEDURE DIVISION.
+           CALL "INNER"
+           GOBACK.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. INNER.
+       PROCEDURE DIVISION.
+           DISPLAY WS-OUTER WS-MID
+           GOBACK.
+       END PROGRAM INNER.
+       END PROGRAM MID.
+       END PROGRAM OUTER.
+"""
+    res = parse_cobol(nested_src)
+    assert res.success and res.ast is not None
+    inner = next(
+        u for u in res.ast.program_units() if u.program_name.upper() == "INNER"
+    )
+    cc_inner = CompilerCheckAnalyzer(["undefined-name"]).analyze(inner)
+    assert cc_inner.findings == []
+
+    stacked_src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PROG1.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-LEAK PIC X(4) IS GLOBAL.
+       PROCEDURE DIVISION.
+           DISPLAY WS-LEAK
+           GOBACK.
+       END PROGRAM PROG1.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PROG2.
+       PROCEDURE DIVISION.
+           DISPLAY WS-LEAK
+           GOBACK.
+       END PROGRAM PROG2.
+"""
+    res2 = parse_cobol(stacked_src)
+    assert res2.success and res2.ast is not None
+    prog2 = next(
+        u for u in res2.ast.program_units() if u.program_name.upper() == "PROG2"
+    )
+    cc_prog2 = CompilerCheckAnalyzer(["undefined-name"]).analyze(prog2)
+    assert [(f.symbol, f.kind) for f in cc_prog2.findings] == [
+        ("WS-LEAK", "DATA_NAME_UNDEFINED"),
+    ]
+
+
+def test_unused_variables_fd_is_global_used_by_nested_program() -> None:
+    src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FDGLOB.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT MY-FILE ASSIGN TO MYDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  MY-FILE IS GLOBAL.
+       01  MY-REC.
+           05  MY-FLD PIC X(8).
+       PROCEDURE DIVISION.
+           CALL "CHILD"
+           GOBACK.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CHILD.
+       PROCEDURE DIVISION.
+           DISPLAY MY-FLD
+           GOBACK.
+       END PROGRAM CHILD.
+       END PROGRAM FDGLOB.
+"""
+    res = parse_cobol(src)
+    assert res.success and res.ast is not None
+    uv = UnusedVariableAnalyzer().analyze(res.ast)
+    unused_names = {u.name for u in uv.unused_items}
+    assert "MY-REC" not in unused_names
+    assert "MY-FLD" not in unused_names
+
+
+def test_unused_variables_add_corresponding_requires_both_elementary() -> None:
+    src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ADDCOR.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-SRC.
+           05  A.
+               10  A-SUB PIC 9(4) VALUE 1.
+           05  B PIC 9(4) VALUE 2.
+       01  WS-DST.
+           05  A PIC 9(4) VALUE 0.
+           05  B PIC 9(4) VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           ADD CORRESPONDING WS-SRC TO WS-DST
+           DISPLAY B OF WS-DST
+           GOBACK.
+"""
+    res = parse_cobol(src)
+    assert res.success and res.ast is not None
+    uv = UnusedVariableAnalyzer().analyze(res.ast)
+    unused_names = {u.name for u in uv.unused_items}
+    # B is elementary on both sides -> used; A is group on source side -> NOT matched by ADD CORR.
+    assert "B" not in unused_names
+    assert "A" in unused_names
+    assert "A-SUB" in unused_names
+
+
+def test_unused_variables_renames_qualified_by_fd_file_name() -> None:
+    src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RENFD.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT FILE-A ASSIGN TO DDA.
+           SELECT FILE-B ASSIGN TO DDB.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  FILE-A.
+       01  REC-A.
+           05  A1 PIC X(4).
+           05  A2 PIC X(4).
+       66  VIEW-X RENAMES A1 THRU A2.
+       FD  FILE-B.
+       01  REC-B.
+           05  B1 PIC X(4).
+           05  B2 PIC X(4).
+       66  VIEW-X RENAMES B1 THRU B2.
+       PROCEDURE DIVISION.
+           DISPLAY VIEW-X OF FILE-A
+           GOBACK.
+"""
+    res = parse_cobol(src)
+    assert res.success and res.ast is not None
+    uv = UnusedVariableAnalyzer().analyze(res.ast)
+    unused_names = {u.name for u in uv.unused_items}
+    assert "A1" not in unused_names
+    assert "A2" not in unused_names
+    assert "B1" in unused_names
+    assert "B2" in unused_names

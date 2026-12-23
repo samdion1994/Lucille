@@ -160,6 +160,16 @@ def _references(db: ImsDatabase) -> list[str]:
     return names
 
 
+def _index_targets(index: ImsDatabase) -> set[str]:
+    """Target DBD names referenced by *index*'s LCHILD statements."""
+    return {
+        str(lc["database"])
+        for seg in index.segments
+        for lc in seg.lchildren
+        if lc.get("database")
+    }
+
+
 def _closure(start: Iterable[str], databases: dict[str, ImsDatabase]) -> list[str]:
     """*start* and every DBD reachable from it through :func:`_references`, sorted."""
     seen: set[str] = set()
@@ -447,12 +457,7 @@ class _Linker:
                 **where,
             )
             return
-        targets = {
-            str(lc["database"])
-            for seg in index.segments
-            for lc in seg.lchildren
-            if lc.get("database")
-        }
+        targets = _index_targets(index)
         allowed = {db.name, *_references(db)} if db.is_logical else {db.name}
         if targets and not targets & allowed:
             self.find(
@@ -540,6 +545,7 @@ class _Linker:
         db: ImsDatabase,
         where: dict[str, Any],
     ) -> None:
+        allowed = {db.name, *_references(db)} if db.is_logical else {db.name}
         for idx_name in sen.indices:
             index = self.links.databases.get(idx_name)
             if index is None:
@@ -560,6 +566,17 @@ class _Linker:
                     "senseg-index-not-an-index",
                     f"PSB {psb}: SENSEG {sen.name} INDICES={idx_name} is not a "
                     "secondary index DBD",
+                    sen.line,
+                    **where,
+                )
+                continue
+            targets = _index_targets(index)
+            if targets and not targets & allowed:
+                self.find(
+                    "error",
+                    "senseg-index-mismatch",
+                    f"PSB {psb}: SENSEG {sen.name} INDICES={idx_name} indexes "
+                    f"{', '.join(sorted(targets))}, not DBD {db.name}",
                     sen.line,
                     **where,
                 )

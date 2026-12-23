@@ -2449,6 +2449,7 @@ class _StepCatalog:
         self.run.deleted.discard(key)
         # the records are no longer the COBOL writer's: compare them by bytes
         self.run.field_specs.pop(key, None)
+        self.run.variable_datasets.pop(key, None)
         self.run.vsam[key] = cluster
         self.run.layouts[key] = False
         if cluster.lrecl:
@@ -2546,13 +2547,8 @@ def _dd_recfm_variable(dd: Any) -> bool | None:
 
 
 def _resolve_variable(dd: Any, variable: bool | None) -> bool | None:
-    """Combine writer-reported *variable* with *dd*'s ``RECFM``."""
-    dd_var = _dd_recfm_variable(dd)
-    if variable is True or dd_var is True:
-        return True
-    if variable is False or dd_var is False:
-        return False
-    return None
+    """Trust writer-reported *variable*, falling back to *dd*'s ``RECFM``."""
+    return variable if variable is not None else _dd_recfm_variable(dd)
 
 
 def _is_new_dataset_dd(cards: list[Any]) -> bool:

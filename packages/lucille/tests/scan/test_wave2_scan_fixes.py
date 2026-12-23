@@ -222,3 +222,48 @@ def test_auxiliary_stamps_and_autorefresh_track_external_proc_and_copybook_paths
         assert any(k.startswith("ext_proc:") for k in detail["auxiliary"])
     finally:
         con.close()
+
+
+def test_idcams_alter_attribute_update_before_newname_preserves_rename_lineage(
+    tmp_path: Path,
+) -> None:
+    """PR #233 review fix: ALTER APP.DATA FREESPACE(10 10) before
+    ALTER APP.DATA NEWNAME(APP.DATA.BAK) in the same step must not drop the
+    delete row or lose APP.DATA -> APP.DATA.BAK rename lineage."""
+    repo = tmp_path / "repo"
+    _write(
+        repo,
+        "jcl/JALT.jcl",
+        (
+            "//JALT     JOB (1),CLASS=A\n"
+            "//S1       EXEC PGM=IDCAMS\n"
+            "//SYSIN    DD *\n"
+            "  ALTER APP.DATA FREESPACE(10 10)\n"
+            "  ALTER APP.DATA NEWNAME(APP.DATA.BAK)\n"
+            "/*\n"
+        ),
+    )
+    db = tmp_path / "scan.db"
+    scan_api.scan_repository(repo, db, store_results=False)
+    con = sqlite3.connect(db)
+    try:
+        edges = set(
+            con.execute(
+                "SELECT source_name, target_name FROM data_relations"
+            ).fetchall()
+        )
+        named_details = [
+            json.loads(r[0])
+            for r in con.execute(
+                "SELECT detail_json FROM connections "
+                "WHERE type = 'names_dataset' AND target_name = 'APP.DATA'"
+            ).fetchall()
+        ]
+    finally:
+        con.close()
+
+    assert ("APP.DATA", "APP.DATA.BAK") in edges
+    by_use = {d["use"]: d for d in named_details}
+    assert set(by_use) == {"update", "delete"}
+    assert "repro_keys" not in by_use["update"]
+    assert by_use["delete"].get("repro_keys")

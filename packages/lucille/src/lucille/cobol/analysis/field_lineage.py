@@ -696,6 +696,29 @@ def _category(picture: Any, usage: Any) -> str:
     return "numeric-edited"
 
 
+_INIT_EDIT_CHARS = frozenset("B0/")
+
+
+def _initialize_picture_category(stripped: str, upper_usage: str) -> str:
+    """Classify a non-empty, repeat-stripped PICTURE string for INITIALIZE."""
+    chars = set(stripped)
+    if "U" in chars:
+        return "UTF-8"
+    if chars <= set("9SVP"):
+        return "NUMERIC"
+    if "N" in chars:
+        return "NATIONAL-EDITED" if chars & _INIT_EDIT_CHARS else "NATIONAL"
+    if "G" in chars or upper_usage == "DISPLAY-1":
+        return "DBCS"
+    if stripped.endswith(("CR", "DB")):
+        return "NUMERIC-EDITED"
+    if chars <= {"A"}:
+        return "ALPHABETIC"
+    if "X" in chars or "A" in chars:
+        return "ALPHANUMERIC-EDITED" if chars & _INIT_EDIT_CHARS else "ALPHANUMERIC"
+    return "NUMERIC-EDITED"
+
+
 def _initialize_category(picture: Any, usage: Any) -> str:
     """IBM Enterprise COBOL 6.4 data category for ``INITIALIZE ... REPLACING``
     matching, or ``""`` for items INITIALIZE does not categorize."""
@@ -705,23 +728,9 @@ def _initialize_category(picture: Any, usage: Any) -> str:
     if not picture:
         return _initialize_usage_category(upper_usage)
     stripped = re.sub(r"\(\d+\)", "", str(picture).upper()).strip()
-    if "N" in stripped or upper_usage == "NATIONAL":
-        return "NATIONAL-EDITED" if any(c in stripped for c in "B0/") else "NATIONAL"
-    if "G" in stripped or upper_usage == "DISPLAY-1":
-        return "DBCS"
-    if stripped.endswith(("CR", "DB")):
-        return "NUMERIC-EDITED"
-    if set(stripped) <= {"A"}:
-        return "ALPHABETIC"
-    if "X" in stripped or "A" in stripped:
-        return (
-            "ALPHANUMERIC-EDITED"
-            if any(c in stripped for c in "B0/")
-            else "ALPHANUMERIC"
-        )
-    if set(stripped) <= set("9SVP"):
-        return "NUMERIC"
-    return "" if "U" in stripped else "NUMERIC-EDITED"
+    if not stripped:
+        return _initialize_usage_category(upper_usage)
+    return _initialize_picture_category(stripped, upper_usage)
 
 
 def _initialize_usage_category(upper_usage: str) -> str:
@@ -731,6 +740,8 @@ def _initialize_usage_category(upper_usage: str) -> str:
         return "NATIONAL"
     if upper_usage == "DISPLAY-1":
         return "DBCS"
+    if upper_usage == "UTF-8":
+        return "UTF-8"
     return ""
 
 
@@ -2162,18 +2173,40 @@ class FieldFlowAnalyzer:
             cur = item.parent or ""
         return False
 
+    @staticmethod
+    def _initialize_resets_unmatched(
+        item_cat: str,
+        by_category: dict[str, list[_Ref]],
+        to_val: str,
+        to_default: bool,
+    ) -> bool:
+        if to_default or (not by_category and not to_val):
+            return True
+        return bool(to_val) and to_val in ("ALL", item_cat)
+
     def _visit_initialize(self, stmt: InitializeStatement, ctx: _Context) -> None:
         """Trace ``INITIALIZE`` respecting ``REPLACING <category> DATA BY``
-        category filters, ``WITH FILLER``, and subordinate ``REDEFINES``."""
+        category filters, ``WITH FILLER``, ``TO VALUE``, ``TO DEFAULT``, and
+        subordinate ``REDEFINES``."""
         writes: list[_Ref] = []
         for target in stmt.targets:
             writes += [r for r in self._refs(target, ROLE_WRITE) if r not in writes]
         by_category = self._initialize_replacing_map(stmt)
+        to_val = (stmt.to_value_category or "").upper()
+        if to_val == "EGCS":
+            to_val = "DBCS"
         statement = stmt.statement_type or "INITIALIZE"
         for tgt in writes:
             for piece in self._pieces(tgt) or self._loose_pieces(tgt):
                 self._apply_initialize_piece(
-                    tgt.qname, piece, by_category, stmt.with_filler, ctx, statement
+                    tgt.qname,
+                    piece,
+                    by_category,
+                    stmt.with_filler,
+                    to_val,
+                    stmt.to_default,
+                    ctx,
+                    statement,
                 )
 
     def _apply_initialize_piece(
@@ -2182,6 +2215,8 @@ class FieldFlowAnalyzer:
         piece: _Piece,
         by_category: dict[str, list[_Ref]],
         with_filler: bool,
+        to_val: str,
+        to_default: bool,
         ctx: _Context,
         statement: str,
     ) -> None:
@@ -2192,6 +2227,8 @@ class FieldFlowAnalyzer:
             return
         item = self._items.get(leaf_qname)
         item_cat = _initialize_category(item.picture, item.usage) if item else ""
+        if item is not None and not item_cat:
+            return
         if item_cat in by_category:
             src_refs = by_category[item_cat]
             if src_refs:
@@ -2199,7 +2236,7 @@ class FieldFlowAnalyzer:
             else:
                 self._record_in_place(piece, ctx, statement)
             return
-        if item_cat or not by_category:
+        if self._initialize_resets_unmatched(item_cat, by_category, to_val, to_default):
             self._record_in_place(piece, ctx, statement)
 
     def _emit_initialize_edges(

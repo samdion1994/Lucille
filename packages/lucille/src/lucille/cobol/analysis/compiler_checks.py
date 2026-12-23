@@ -812,7 +812,7 @@ class CompilerChecks:
                     ]
                 length = (
                     _literal_length(value)
-                    if value[:2].upper() in ("X'", 'X"')
+                    if value[:2].upper() in ("X'", 'X"', "Z'", 'Z"')
                     else len(value)
                 )
                 if size is not None and length is not None and length > size:

@@ -127,6 +127,7 @@ class EntryDecl:
         "external",
         "external_name",
         "variable",
+        "dimensioned",
         "builtin",
         "returns",
         "init",
@@ -142,6 +143,8 @@ class EntryDecl:
         self.external_name: str | None = None
         #: ENTRY VARIABLE or ENTRY BASED(...): holds an entry, is none.
         self.variable = False
+        #: Dimensioned ENTRY array (``DCL ARR(5) ENTRY`` / ``DIMENSION(5)``).
+        self.dimensioned = False
         #: Declared BUILTIN.
         self.builtin = False
         #: Declared with RETURNS(...): a function.
@@ -159,6 +162,7 @@ class EntryDecl:
         clone.external = self.external
         clone.external_name = self.external_name
         clone.variable = self.variable
+        clone.dimensioned = self.dimensioned
         clone.builtin = self.builtin
         clone.returns = self.returns
         clone.init = list(self.init)
@@ -259,6 +263,7 @@ def _apply_entry_attributes(item: list[Token], start: int, decl: EntryDecl) -> N
     if start < len(item) and item[start].type == TokenType.LPAREN:
         # Dimension attribute directly after the name (e.g. ``DCL ARR(5) ENTRY``).
         decl.variable = True
+        decl.dimensioned = True
     depth = 0
     for k in range(start, len(item)):
         tok = item[k]
@@ -273,6 +278,7 @@ def _apply_entry_attributes(item: list[Token], start: int, decl: EntryDecl) -> N
         _apply_single_attribute(item, k, tok, decl)
     if not decl.entry:
         decl.variable = False
+        decl.dimensioned = False
 
 
 def _apply_single_attribute(
@@ -292,12 +298,13 @@ def _apply_single_attribute(
         word = tok.value.upper()
         if word in _ENTRY_VARIABLE_ATTRS:
             decl.variable = True
+            if word in ("DIMENSION", "DIM"):
+                decl.dimensioned = True
         elif word == "BUILTIN":
             decl.builtin = True
         elif word in ("INIT", "INITIAL"):
             decl.init = _names_argument(item, k + 1)
-            if decl.init:
-                decl.variable = True
+            decl.variable = True
 
 
 def _read_entry_item(

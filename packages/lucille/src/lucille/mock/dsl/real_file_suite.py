@@ -103,7 +103,11 @@ class RealFilePlan:
 
 def _is_variable_fd(organization: str, facts: Any) -> bool:
     """True for a sequential (not LINE SEQUENTIAL) variable-length FD."""
-    if "LINE" in organization or facts.record_contains_max is None:
+    if (
+        organization not in REAL_ORGANIZATIONS
+        or "LINE" in organization
+        or facts.record_contains_max is None
+    ):
         return False
     low = facts.record_contains_min or 0
     return bool(low < facts.record_contains_max)

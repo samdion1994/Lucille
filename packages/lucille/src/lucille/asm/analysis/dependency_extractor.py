@@ -196,8 +196,11 @@ class DependencyExtractor:
         """
         table: dict[str, str] = {}
         in_dummy_section = False
+        loctr_dummy: dict[str, bool] = {}
         for node in program.traverse_depth_first():
-            in_dummy_section = _next_dummy_section_state(node, in_dummy_section)
+            in_dummy_section = _next_dummy_section_state(
+                node, in_dummy_section, loctr_dummy
+            )
             if in_dummy_section:
                 continue
             try:
@@ -606,17 +609,28 @@ def _split_operands(operands: str) -> list[str]:
     return parts
 
 
-def _next_dummy_section_state(node: ASTNode, in_dummy_section: bool) -> bool:
+def _next_dummy_section_state(
+    node: ASTNode,
+    in_dummy_section: bool,
+    loctr_dummy: dict[str, bool],
+) -> bool:
     """Update whether we are currently inside a ``DSECT``/``COM`` section."""
     if node.node_type != "ASSEMBLER_DIRECTIVE" or getattr(
         node, "in_macro_definition", False
     ):
         return in_dummy_section
     directive = getattr(node, "directive", getattr(node, "opcode", "")).upper()
+    label = (getattr(node, "label", None) or "").upper()
     if directive in _NON_DATA_SECTION_DIRECTIVES:
+        if label:
+            loctr_dummy.setdefault(label, True)
         return True
     if directive in _DATA_SECTION_DIRECTIVES:
+        if label:
+            loctr_dummy.setdefault(label, False)
         return False
+    if directive == "LOCTR" and label:
+        return loctr_dummy.setdefault(label, in_dummy_section)
     return in_dummy_section
 
 

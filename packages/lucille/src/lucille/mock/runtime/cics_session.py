@@ -591,11 +591,15 @@ class CicsSession:
         if bms_map is None:
             # CICS cannot load the mapset (APCT) or find the map in it.
             return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
-        fields = {k: v for k, v in args.items() if k not in _SEND_MAP_OPTIONS}
         previous = self._active_screen
         erase = bool(args.get("ERASE"))
         data_only = bool(args.get("DATAONLY"))
         map_only = bool(args.get("MAPONLY"))
+        fields = (
+            {}
+            if map_only
+            else {k: v for k, v in args.items() if k not in _SEND_MAP_OPTIONS}
+        )
         same_map = self._shows(mapset, map_name)
         self._reset_typed_mdt(args, fields, mapset, map_name)
         if data_only and not erase and previous is not None and not same_map:
@@ -705,15 +709,12 @@ class CicsSession:
         """A SEND MAP that erases or replaces the screen, or says FRSET,
         turns off the modified tags typing set; a new attribute byte for a
         field decides that field's tag itself."""
-        if (
-            args.get("ERASE")
-            or args.get("FRSET")
-            or args.get("MAPONLY")
-            or not self._shows(mapset, name)
-        ):
-            if not (args.get("DATAONLY") and not self._shows(mapset, name)):
-                self._typed_mdt = set()
-                return
+        if args.get("ERASE") or args.get("FRSET") or args.get("MAPONLY"):
+            self._typed_mdt = set()
+            return
+        if not self._shows(mapset, name) and not args.get("DATAONLY"):
+            self._typed_mdt = set()
+            return
         for key in fields:
             if key.upper().endswith("A"):
                 self._typed_mdt.discard(key.upper()[:-1])

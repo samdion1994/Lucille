@@ -274,3 +274,73 @@ def test_send_map_maponly_no_erase_restores_initial_over_stale_data() -> None:
         "RECEIVE MAP", {"MAP": "DOMAP", "MAPSET": "DOSET"}
     )
     assert received["F1I"].strip() == "INIT-F1"
+
+
+_CROSS_MAP_MDT_BMS = """\
+CMSET    DFHMSD TYPE=MAP,MODE=INOUT,LANG=COBOL
+M1       DFHMDI SIZE=(24,80)
+X        DFHMDF POS=(2,2),LENGTH=8,ATTRB=UNPROT
+M2       DFHMDI SIZE=(24,80)
+X        DFHMDF POS=(2,2),LENGTH=8,ATTRB=UNPROT
+Y        DFHMDF POS=(4,2),LENGTH=8,ATTRB=UNPROT
+         DFHMSD TYPE=FINAL
+         END
+"""
+
+
+def test_cross_map_dataonly_with_erase_or_frset_clears_typed_mdt() -> None:
+    """PR #233 review fix: cross-map SEND MAP DATAONLY with ERASE or FRSET
+    clears _typed_mdt so an untouched RECEIVE MAP returns RESP_MAPFAIL (36)."""
+    from lucille.mock.runtime.cics_session import RESP_MAPFAIL, RESP_NORMAL
+
+    # Case 1: cross-map DATAONLY + ERASE switches screen to M2 and clears _typed_mdt.
+    s1 = CicsSession()
+    s1.load_bms(_CROSS_MAP_MDT_BMS)
+    s1.execute_command("SEND MAP", {"MAP": "M1", "MAPSET": "CMSET", "ERASE": "1"})
+    s1.set_turn_input(CicsUserTurn(aid="DFHENTER", inputs={"X": "TYPED"}))
+    resp, _ = s1.execute_command("RECEIVE MAP", {"MAP": "M1", "MAPSET": "CMSET"})
+    assert resp == RESP_NORMAL
+    assert s1._typed_mdt == {"X"}
+
+    s1.execute_command(
+        "SEND MAP",
+        {"MAP": "M2", "MAPSET": "CMSET", "DATAONLY": "1", "ERASE": "1", "YO": "VAL"},
+    )
+    assert s1._typed_mdt == set()
+    assert s1._active_screen is not None and s1._active_screen.map_name == "M2"
+    s1.set_turn_input(CicsUserTurn(aid="DFHENTER", inputs={}))
+    resp, _ = s1.execute_command("RECEIVE MAP", {"MAP": "M2", "MAPSET": "CMSET"})
+    assert resp == RESP_MAPFAIL
+
+    # Case 2: cross-map DATAONLY + FRSET clears _typed_mdt as well.
+    s2 = CicsSession()
+    s2.load_bms(_CROSS_MAP_MDT_BMS)
+    s2.execute_command("SEND MAP", {"MAP": "M1", "MAPSET": "CMSET", "ERASE": "1"})
+    s2.set_turn_input(CicsUserTurn(aid="DFHENTER", inputs={"X": "TYPED"}))
+    resp, _ = s2.execute_command("RECEIVE MAP", {"MAP": "M1", "MAPSET": "CMSET"})
+    assert resp == RESP_NORMAL
+    assert s2._typed_mdt == {"X"}
+
+    s2.execute_command(
+        "SEND MAP",
+        {"MAP": "M2", "MAPSET": "CMSET", "DATAONLY": "1", "FRSET": "1", "YO": "VAL"},
+    )
+    assert s2._typed_mdt == set()
+    s2.set_turn_input(CicsUserTurn(aid="DFHENTER", inputs={}))
+    resp, _ = s2.execute_command("RECEIVE MAP", {"MAP": "M1", "MAPSET": "CMSET"})
+    assert resp == RESP_MAPFAIL
+
+
+def test_send_map_maponly_ignores_passed_symbolic_fields() -> None:
+    """PR #233 review nit: direct MAPONLY callers must not overlay symbolic
+    fields passed in args."""
+    session = CicsSession()
+    session.load_bms(_DATAONLY_MAPONLY_BMS)
+    session.execute_command(
+        "SEND MAP",
+        {"MAP": "DOMAP", "MAPSET": "DOSET", "MAPONLY": "1", "F1O": "IGNORED"},
+    )
+    screen = session.screens[-1]
+    assert screen.fields == {}
+    assert "INIT-F1" in screen.text()
+    assert "IGNORED" not in screen.text()

@@ -822,3 +822,101 @@ def test_vb_rdw_dataset_diff_and_metadata_persistence(tmp_path):
     )
     run2._load_inputs()
     assert run2.variable_datasets.get("APP.VB") is True
+
+
+def test_resolve_variable_trusts_explicit_false_over_recfm_vb(tmp_path):
+    """PR #233 review fix: explicit writer-reported variable=False must not be
+    overridden by a JCL DD coding RECFM=VB."""
+    import json
+    from types import SimpleNamespace
+
+    from lucille.mock.jobstream.runner import CARRY_LAYOUTS, JobRun, _resolve_variable
+
+    vb_dd = SimpleNamespace(
+        is_dummy=False,
+        sysout=None,
+        dataset="APP.FIXED",
+        disposition=("NEW", "CATLG", None),
+        record_length=10,
+        dcb=SimpleNamespace(recfm="VB"),
+    )
+    fb_dd = SimpleNamespace(dcb=SimpleNamespace(recfm="FB"))
+    no_dd = SimpleNamespace(dcb=None)
+
+    assert _resolve_variable(vb_dd, False) is False
+    assert _resolve_variable(vb_dd, None) is True
+    assert _resolve_variable(fb_dd, True) is True
+    assert _resolve_variable(fb_dd, None) is False
+    assert _resolve_variable(no_dd, None) is None
+
+    data_dir = tmp_path / "data"
+    expected_dir = tmp_path / "expected"
+    data_dir.mkdir()
+    expected_dir.mkdir()
+    (expected_dir / "APP.FIXED").write_bytes(b"0123456789ABCDEFGHIJ")
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[],
+            data=data_dir,
+            expected=expected_dir,
+            work_dir=tmp_path / "work",
+        )
+    )
+    assert (
+        run._write_output(
+            "S1",
+            "OUTDD",
+            [vb_dd],
+            b"0123456789ABCDEFGHIX",
+            line_sequential=False,
+            lrecl=10,
+            variable=False,
+        )
+        == "APP.FIXED"
+    )
+    assert run.variable_datasets["APP.FIXED"] is False
+    results = run._finish()
+    fixed = next(r for r in results if r.name == "APP.FIXED")
+    assert fixed.status == "differs"
+    assert fixed.detail == 'record 2 differs: expected "ABCDEFGHIJ", got "ABCDEFGHIX"'
+
+    carry_dir = tmp_path / "carry"
+    run._carry(carry_dir)
+    meta = json.loads((carry_dir / CARRY_LAYOUTS).read_text(encoding="utf-8"))
+    assert meta["APP.FIXED"].get("variable") is False
+
+
+def test_step_catalog_store_clears_stale_variable_flag(tmp_path):
+    """PR #233 review fix: overwriting a previously VB dataset with an IDCAMS
+    VSAM cluster via _StepCatalog.store clears stale variable_datasets[key]."""
+    from lucille.mock.jobstream.idcams import VsamCluster
+    from lucille.mock.jobstream.runner import JobRun, _StepCatalog
+
+    data_dir = tmp_path / "data"
+    expected_dir = tmp_path / "expected"
+    data_dir.mkdir()
+    expected_dir.mkdir()
+    (expected_dir / "APP.CLUS").write_bytes(b"KEY1VAL1KEY2VAL2")
+
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[],
+            data=data_dir,
+            expected=expected_dir,
+            work_dir=tmp_path / "work",
+        )
+    )
+    run.variable_datasets["APP.CLUS"] = True
+    catalog = _StepCatalog(run, "S1", {})
+    catalog.store(
+        "APP.CLUS",
+        [b"KEY1VAL1", b"KEY2VALX"],
+        VsamCluster(kind="KSDS", lrecl=8, key_offset=0, key_length=4),
+    )
+    assert "APP.CLUS" not in run.variable_datasets
+    results = run._finish()
+    clus = next(r for r in results if r.name == "APP.CLUS")
+    assert clus.status == "differs"
+    assert clus.detail == 'record 2 differs: expected "KEY2VAL2", got "KEY2VALX"'

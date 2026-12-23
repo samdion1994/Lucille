@@ -155,21 +155,38 @@ _DB2_UNLDDN = re.compile(r"\bUNLDDN\s*(?:\(\s*)?([A-Z@#$][A-Z0-9@#$]{0,7})", re.
 _DB2_PUNCHDDN = re.compile(r"\bPUNCHDDN\s*(?:\(\s*)?([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
 
 
+def _dd_part_known(step: Any, part: Any, seen: frozenset[str]) -> bool:
+    if getattr(part, "is_dummy", False) or part.inline_data is not None:
+        return True
+    ref = getattr(part, "parameters", {}).get("DDNAME")
+    if not isinstance(ref, str):
+        return False
+    target = ref.strip().upper()
+    if not target or target in seen:
+        return False
+    return _dd_known(step, target, seen | {target})
+
+
+def _dd_known(step: Any, dd_name: str, seen: frozenset[str]) -> bool:
+    from .program_profiles.base import _concatenation
+
+    parts = _concatenation(step, dd_name)
+    if not parts:
+        return False
+    return all(_dd_part_known(step, part, seen) for part in parts)
+
+
 def _sysin_known(step: Any) -> bool:
     """False when a part of *step*'s SYSIN has no text: a member whose text
     was not found, or a PATH file: its statements are unknown, not absent."""
-    from .program_profiles.base import _concatenation
-
     dd = step.get_dd("SYSIN")
     if dd is None or getattr(dd, "is_dummy", False):
         return True
     # in-stream (DD *) parts are known, empty or not; a member is known once
     # its text is attached, even an empty member ("" is not None). A part
-    # with no text, a PATH file or an unread member, is unknown
-    return all(
-        getattr(part, "is_dummy", False) or part.inline_data is not None
-        for part in _concatenation(step, "SYSIN")
-    )
+    # with no text, a PATH file or an unread member, is unknown; DDNAME=
+    # forward references resolve to their target DD's concatenation.
+    return _dd_known(step, "SYSIN", frozenset({"SYSIN"}))
 
 
 def _runs_dsntiaul(step: Any) -> bool:

@@ -686,3 +686,94 @@ def test_job_compares_vb_rdw_dataset_as_variable_records(tmp_path: Path) -> None
     vb = next(d for d in datasets if d["name"] == "APP.VB")
     assert vb["status"] == "differs"
     assert vb["detail"] == 'record 2 differs: expected "REC2-OLD", got "REC2-NEW"'
+
+
+@requires_docker
+def test_job_fixed_fd_with_recfm_vb_dd_keeps_non_variable_comparison(
+    tmp_path: Path,
+) -> None:
+    """PR #233 review fix: a fixed-length COBOL FD writing to a JCL DD that
+    codes RECFM=VB produces non-RDW records, so explicit spec.variable=False
+    must not be overridden by RECFM=VB during diffing."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    p = src_dir / "FIXP.cbl"
+    p.write_text(
+        """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FIXP.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUT-F ASSIGN TO OUTDD
+               ORGANIZATION IS SEQUENTIAL.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  OUT-F.
+       01  OUT-REC PIC X(10).
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN OUTPUT OUT-F
+           MOVE "0123456789" TO OUT-REC
+           WRITE OUT-REC
+           MOVE "ABCDEFGHIJ" TO OUT-REC
+           WRITE OUT-REC
+           CLOSE OUT-F
+           GOBACK.
+""",
+        encoding="utf-8",
+    )
+    jcl = tmp_path / "JFIX.jcl"
+    jcl.write_text(
+        """\
+//JFIX     JOB (ACCT),'FIX'
+//S1       EXEC PGM=FIXP
+//OUTDD    DD DSN=APP.FIX,DISP=(NEW,CATLG),DCB=(RECFM=VB,LRECL=10)
+""",
+        encoding="utf-8",
+    )
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    exp_dir = tmp_path / "exp"
+    assert (
+        main(
+            [
+                "job",
+                str(jcl),
+                "--src",
+                str(src_dir),
+                "--data",
+                str(data_dir),
+                "--expected",
+                str(exp_dir),
+                "--record",
+            ]
+        )
+        == 0
+    )
+    p.write_text(p.read_text(encoding="utf-8").replace("ABCDEFGHIJ", "ABCDEFGHIX"))
+    rep = tmp_path / "rep.json"
+    assert (
+        main(
+            [
+                "job",
+                str(jcl),
+                "--src",
+                str(src_dir),
+                "--data",
+                str(data_dir),
+                "--expected",
+                str(exp_dir),
+                "--json-report",
+                str(rep),
+            ]
+        )
+        == 1
+    )
+    datasets = json.loads(rep.read_text(encoding="utf-8"))["datasets"]
+    fix = next(d for d in datasets if d["name"] == "APP.FIX")
+    assert fix["status"] == "differs"
+    assert (
+        fix["detail"]
+        == 'record 2 differs: OUT-REC (PIC X(10), bytes 1..10): expected "ABCDEFGHIJ", got "ABCDEFGHIX"'
+    )

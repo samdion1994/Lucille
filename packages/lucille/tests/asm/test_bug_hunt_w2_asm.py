@@ -372,3 +372,138 @@ class TestExecContinuationLiteralFixes:
         # 35 spaces on line1 + 56 spaces (cols 16-71) on line2 + 3 leading spaces on line3
         expected_literal = "COMMAREA('A" + (" " * (35 + 56 + 3)) + "B')"
         assert expected_literal in exec_stmt.operands
+
+
+class TestLoctrCopyMendAndSplicedCounts:
+    def test_loctr_resuming_csect_and_dsect_tracks_dummy_state_for_dc(self) -> None:
+        src = (
+            "MYPGM    CSECT\n"
+            "DATA     LOCTR\n"
+            "         LINK  EPLOC=PNAME\n"
+            "         LINK  EPLOC=PDEF\n"
+            "         LINK  EPLOC=FAKE\n"
+            "         LINK  EPLOC=STILLD\n"
+            "WORK     DSECT\n"
+            "WLOC     LOCTR\n"
+            "FAKE     DC    CL8'WRONG1'\n"
+            "DATA     LOCTR\n"
+            "PNAME    DC    CL8'REALPGM'\n"
+            "WLOC     LOCTR\n"
+            "STILLD   DC    CL8'WRONG2'\n"
+            "MYPGM    LOCTR\n"
+            "PDEF     DC    CL8'DEFPGM'\n"
+            "         END   MYPGM\n"
+        )
+        res = parse_hlasm(src)
+        assert res.success and res.ast is not None
+        assert [d.target for d in res.ast.get_dependencies()] == ["REALPGM", "DEFPGM"]
+
+    def test_loctr_restores_sysect_for_named_and_unnamed_sections(self) -> None:
+        src = (
+            "         MACRO\n"
+            "         EMITSEC\n"
+            "         AIF   ('&SYSECT' EQ '').EMPTY\n"
+            "         CALL  &SYSECT\n"
+            "         MEXIT\n"
+            ".EMPTY   CALL  NOSEC\n"
+            "         MEND\n"
+            "MYPGM    CSECT\n"
+            "DATA     LOCTR\n"
+            "WORK     DSECT\n"
+            "WLOC     LOCTR\n"
+            "         EMITSEC\n"
+            "DATA     LOCTR\n"
+            "         EMITSEC\n"
+            "WLOC     LOCTR\n"
+            "         EMITSEC\n"
+            "         CSECT\n"
+            "ULOC     LOCTR\n"
+            "WORK     DSECT\n"
+            "ULOC     LOCTR\n"
+            "         EMITSEC\n"
+            "         END   MYPGM\n"
+        )
+        res = parse_hlasm(src)
+        assert res.success and res.ast is not None
+        assert res.warnings == []
+        assert [d.target for d in res.ast.get_dependencies()] == [
+            "WORK",
+            "MYPGM",
+            "WORK",
+            "NOSEC",
+        ]
+
+    def test_mend_inside_copy_member_closes_inline_and_library_macros(self) -> None:
+        lib = DictMacroLibrary(
+            {
+                "TAIL": ("         CALL  &P\n         MEND\n"),
+                "WRAPTAIL": "         COPY  TAIL\n",
+                "NESTMAC": (
+                    "         MACRO\n"
+                    "         INNER\n"
+                    "         CALL  INNERSUB\n"
+                    "         MEND\n"
+                ),
+                "LIBMAC": (
+                    "         MACRO\n         LIBMAC &P\n         COPY  WRAPTAIL\n"
+                ),
+            }
+        )
+        src = (
+            "         MACRO\n"
+            "         INLINEM &P\n"
+            "         COPY  NESTMAC\n"
+            "         COPY  TAIL\n"
+            "MYPGM    CSECT\n"
+            "         INLINEM SUB1\n"
+            "         INNER\n"
+            "         LIBMAC  SUB2\n"
+            "         END   MYPGM\n"
+        )
+        res = parse_hlasm(src, macro_library=lib)
+        assert res.success and res.ast is not None
+        assert res.warnings == []
+        sub_calls = [
+            (d.target, d.expanded_from)
+            for d in res.ast.get_dependencies()
+            if d.dep_type == DependencyType.SUBPROGRAM_CALL
+        ]
+        assert sub_calls == [
+            ("SUB1", "TAIL"),
+            ("INNERSUB", "INNER"),
+            ("SUB2", "TAIL"),
+        ]
+
+    def test_spliced_copy_invocations_report_accurate_statements_generated(
+        self,
+    ) -> None:
+        lib = DictMacroLibrary(
+            {
+                "LEAF": "         CALL  &P\n",
+                "OUTER": ("         COPY  LEAF\n         CALL  EXTRA\n"),
+                "EMPTY": "         AIF   (1 EQ 1).SKIP\n.SKIP    ANOP\n",
+            }
+        )
+        src = (
+            "         MACRO\n"
+            "         RUNIT &P\n"
+            "         COPY  OUTER\n"
+            "         COPY  EMPTY\n"
+            "         CALL  AFTER\n"
+            "         MEND\n"
+            "MYPGM    CSECT\n"
+            "         RUNIT SUB1\n"
+            "         END   MYPGM\n"
+        )
+        res = parse_hlasm(src, macro_library=lib)
+        assert res.success and res.ast is not None
+        copy_counts = {
+            inv.name: inv.statements_generated
+            for inv in res.ast.macro_invocations
+            if inv.source == "copy"
+        }
+        assert copy_counts == {
+            "OUTER": 3,  # COPY LEAF + CALL SUB1 + CALL EXTRA
+            "LEAF": 1,  # CALL SUB1
+            "EMPTY": 0,
+        }

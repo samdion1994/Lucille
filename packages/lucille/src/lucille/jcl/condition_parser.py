@@ -14,7 +14,7 @@ Grammar (simplified)::
                |  integer op step_ref 'RC'
                |  integer op integer             (constants, e.g. after SET substitution)
                |  step_ref 'ABEND' [ ('=' | '¬=') ('TRUE' | 'FALSE') ]
-               |  step_ref 'ABENDCC' ('=' | '¬=') abend_code
+               |  step_ref 'ABENDCC' op abend_code
                |  step_ref 'RUN'   [ ('=' | '¬=') ('TRUE' | 'FALSE') ]
     step_ref   := IDENTIFIER '.'                  (optional — omitted means "all steps so far")
                |  IDENTIFIER '.' IDENTIFIER '.'   (qualified after PROC explosion)

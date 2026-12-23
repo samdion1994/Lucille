@@ -149,7 +149,7 @@ def write(out: Path, pages: dict[str, str]) -> dict[str, int]:
             if f"{folder}/{path.name}" not in pages
         ]
     for path in gone:
-        if path.is_file() and _is_ours(path):
+        if not path.is_symlink() and path.is_file() and _is_ours(path):
             path.unlink()
             counts["removed"] += 1
     return counts

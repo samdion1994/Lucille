@@ -653,15 +653,20 @@ class PL1Parser:
             )
             chain_ = cp[1] if cp else ()
             at = (tok.line, tok.column)
-            nxt = tokens[k + 1] if k + 1 < length else None
-            has_args = nxt is not None and nxt.type == TokenType.LPAREN
+            decl_entry = _visible_decl_entry(entry_decls.get(name), chain_, at)
+            args_pos = _call_args_pos(tokens, k, decl_entry)
+            has_args = args_pos is not None
             if self._is_non_call_context(tokens, k, entry_decls, chain_, at, has_args):
                 continue
             if not self._is_callable_reference(
                 name, entry_decls, generics, chain_, at, has_args
             ) or is_internal(name, chain_, at):
                 continue
-            items, end = parse_paren_items(tokens, k + 1) if has_args else ([], k + 1)
+            items, end = (
+                parse_paren_items(tokens, args_pos)
+                if args_pos is not None
+                else ([], k + 1)
+            )
             ref = CallStatement(
                 SourceLocation(tok.line, tok.column),
                 target=name,
@@ -1085,14 +1090,24 @@ class PL1Parser:
             return self._is_label_colon(tokens, prev)
         return False
 
-    def _prefix_before_colon(self, tokens: list[Token], colon_pos: int) -> int | None:
-        """Return start index of a label name or condition prefix before ``:``."""
+    def _step_before_colon(self, tokens: list[Token], colon_pos: int) -> bool | int:
+        """Step past a label, subscripted label, or condition prefix before ``:``."""
         name = colon_pos - 1
         if name < 0:
-            return None
+            return False
         if tokens[name].type == TokenType.RPAREN:
-            return _matching_open_paren(tokens, name)
-        return name if _is_name(tokens[name]) else None
+            lp = _matching_open_paren(tokens, name)
+            if lp is None:
+                return False
+            step = self._label_step_back(tokens, lp)
+            if step is not False:
+                return step
+            if lp > 0 and _is_name(tokens[lp - 1]):
+                return self._label_step_back(tokens, lp - 1)
+            return False
+        if not _is_name(tokens[name]):
+            return False
+        return self._label_step_back(tokens, name)
 
     def _is_label_colon(self, tokens: list[Token], colon_pos: int) -> bool:
         """True when ``tokens[colon_pos]`` is ``:`` closing a label or condition
@@ -1108,11 +1123,7 @@ class PL1Parser:
                 answer = known
                 break
             seen.append(cur)
-            prefix = self._prefix_before_colon(tokens, cur)
-            if prefix is None:
-                answer = False
-                break
-            step = self._label_step_back(tokens, prefix)
+            step = self._step_before_colon(tokens, cur)
             if isinstance(step, bool):
                 answer = step
                 break
@@ -1160,6 +1171,48 @@ def _matching_open_paren(tokens: list[Token], rparen_pos: int) -> int | None:
             return None
         k -= 1
     return None
+
+
+def _paren_group_end(tokens: list[Token], lparen_pos: int) -> int | None:
+    """Return index right after ``)`` matching ``tokens[lparen_pos] == '('``."""
+    depth = 0
+    k = lparen_pos
+    while k < len(tokens):
+        kind = tokens[k].type
+        if kind == TokenType.LPAREN:
+            depth += 1
+        elif kind == TokenType.RPAREN:
+            depth -= 1
+            if depth == 0:
+                return k + 1
+        elif kind in (TokenType.SEMICOLON, TokenType.EOF):
+            return None
+        k += 1
+    return None
+
+
+def _call_args_pos(
+    tokens: list[Token], k: int, decl_entry: "_Decl | None"
+) -> int | None:
+    """Return index of the argument-list ``(`` for a call at *k*, or None.
+
+    For a dimensioned entry variable (``DCL ARR(5) ENTRY``), one ``(...)``
+    is a subscript (element read, not invocation); a function invocation
+    requires a second ``(...)`` right after the subscript (``ARR(1)(X)``).
+    """
+    nxt_pos = k + 1
+    if nxt_pos >= len(tokens) or tokens[nxt_pos].type != TokenType.LPAREN:
+        return None
+    if decl_entry is not None and decl_entry.value.dimensioned:
+        after_sub = _paren_group_end(tokens, nxt_pos)
+        if (
+            after_sub is None
+            or after_sub >= len(tokens)
+            or tokens[after_sub].type != TokenType.LPAREN
+        ):
+            return None
+        return after_sub
+    return nxt_pos
 
 
 #: Statement openers a stray character may follow (``_starts_statement``).
@@ -1822,16 +1875,7 @@ class _TokenWalk:
             return self._semicolon(i)
         # -- %INCLUDE / %XINCLUDE / %COPY member | lib(member) --
         if tok.type in (TokenType.INCLUDE, TokenType.COPY):
-            inc_start = i
-            incs, i = self.parser._include_parser.parse_all_from_tokens(
-                tokens, i, self.source
-            )
-            self.program.includes.extend(incs)
-            # Consume the directive's trailing ';' so it does not close an
-            # enclosing single-statement IF/ELSE.
-            if i < self.length and tokens[i].type == TokenType.SEMICOLON:
-                i += 1
-            self.declare_spans.append((inc_start, i - 1))
+            i = self._consume_include(i)
             self._pop_finished_pp_ifs(i)
             return i
         if starts:
@@ -1840,6 +1884,20 @@ class _TokenWalk:
                 return nxt
         nxt = self._labelled(tok, i, starts)
         return i + 1 if nxt is None else nxt
+
+    def _consume_include(self, i: int) -> int:
+        """Parse one ``%INCLUDE`` / ``%COPY`` directive, consuming its ``;``."""
+        inc_start = i
+        incs, i = self.parser._include_parser.parse_all_from_tokens(
+            self.tokens, i, self.source
+        )
+        self.program.includes.extend(incs)
+        # Consume the directive's trailing ';' so it does not close an
+        # enclosing single-statement IF/ELSE.
+        if i < self.length and self.tokens[i].type == TokenType.SEMICOLON:
+            i += 1
+        self.declare_spans.append((inc_start, i - 1))
+        return i
 
     def _preprocessor(self, tok: Token, i: int) -> int:
         """Handle a preprocessor ``%`` directive and return the next index."""
@@ -2130,6 +2188,49 @@ class _TokenWalk:
             i += 1
         return i
 
+    def _continues_non_call(self, i: int, depth: int) -> bool:
+        """True when tokens at *i* after an inline ``%INCLUDE`` still belong to
+        an enclosing ``DEFINE`` / ``EXEC`` statement rather than a new statement."""
+        return i < self.length and (
+            depth > 0
+            or self.tokens[i].type
+            in (
+                TokenType.NUMBER,
+                TokenType.COMMA,
+                TokenType.SEMICOLON,
+                TokenType.INCLUDE,
+                TokenType.COPY,
+            )
+        )
+
+    def _skip_statement_with_includes(self, start: int) -> int:
+        """Exclude a ``DEFINE``/``EXEC`` span up to its ``;``, preserving inline
+        ``%INCLUDE``/``%COPY`` directives and trailing structure items."""
+        tokens = self.tokens
+        i = start
+        depth = 0
+        while i < self.length:
+            kind = tokens[i].type
+            if kind == TokenType.LPAREN:
+                depth += 1
+            elif kind == TokenType.RPAREN:
+                depth = max(0, depth - 1)
+            elif kind in (TokenType.SEMICOLON, TokenType.EOF):
+                self.declare_spans.append((start, i))
+                return i
+            elif kind in (TokenType.INCLUDE, TokenType.COPY):
+                if i > start:
+                    self.declare_spans.append((start, i - 1))
+                i = self._consume_include(i)
+                if not self._continues_non_call(i, depth):
+                    self._pop_finished_pp_ifs(i)
+                    return i
+                start = i
+                continue
+            i += 1
+        self.declare_spans.append((start, i))
+        return i
+
     def _skip_non_call_statement(self, word: str, i: int) -> int | None:
         """Exclude RELEASE, DEFINE STRUCTURE/ALIAS/ORDINAL, and EXEC SQL/CICS/DLI."""
         tokens = self.tokens
@@ -2142,9 +2243,7 @@ class _TokenWalk:
         if (word == "DEFINE" and nxt in _DEFINE_KINDS) or (
             word == "EXEC" and nxt in _EXEC_SUBSYSTEMS
         ):
-            end = _statement_end(tokens, i)
-            self.declare_spans.append((i, end))
-            return end
+            return self._skip_statement_with_includes(i)
         return None
 
     def _identifier(self, tok: Token, i: int) -> int | None:

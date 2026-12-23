@@ -845,6 +845,8 @@ class JobBuilder:
     def _on_export(self, stmt: Statement, line_num: int) -> None:
         # EXPORT SYMLIST=(A,B,...)  or  EXPORT SYMLIST=*
         # Each EXPORT replaces the active export list for following steps.
+        # An EXPORT inside an in-stream PROC body must not mutate the
+        # enclosing job's active export list.
         symlist = stmt.parameters.get("SYMLIST")
         names: list[str] = []
         if isinstance(symlist, list):
@@ -853,7 +855,8 @@ class JobBuilder:
             names = [
                 n.strip().upper() for n in symlist.strip("()").split(",") if n.strip()
             ]
-        self.active_exported = set(names)
+        if self.current_procedure is None:
+            self.active_exported = set(names)
         sink = self.job.exported_symbols if self.job else self.pending_exported
         for n in names:
             sink.add(n)

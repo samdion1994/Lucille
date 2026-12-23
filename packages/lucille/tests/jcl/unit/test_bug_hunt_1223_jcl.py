@@ -262,3 +262,105 @@ def test_idcams_alter_member_parens_end_else_do_and_repro_links() -> None:
     assert dsn_keys["APP.PDS(OLDMEM)"] == ["#ALTER1"]
     assert dsn_sources["APP.NEW.DS"] == ["#ALTER2"]
     assert dsn_keys["APP.OLD.DS"] == ["#ALTER2"]
+
+
+def test_cond_even_reachable_on_abend_under_if_and_job_cond() -> None:
+    from lucille.jcl.rc_analysis import always_bypassed_steps
+
+    # Finding 8a: ELSE of IF (S1.RC >= 0) with COND=EVEN is reachable on abend,
+    # whereas a sibling step without COND=EVEN/ONLY is flushed by z/OS.
+    if_else_jcl = """\
+//ABIF     JOB (ACCT),'ABIF'
+//S1       EXEC PGM=PGM1
+//IF1      IF (S1.RC >= 0) THEN
+//S2       EXEC PGM=PGM2
+//         ELSE
+//S3       EXEC PGM=RECOV,COND=EVEN
+//S4       EXEC PGM=FLUSHED
+//         ENDIF
+"""
+    job_if = parse_jcl(if_else_jcl)
+    report_if = compute_feasible_paths(job_if, include_abends=True)
+    assert "S3" not in report_if.always_skipped
+    assert "S4" in report_if.always_skipped
+    bypassed_if = [s.name for s in always_bypassed_steps(job_if)]
+    assert "S3" not in bypassed_if
+    assert "S4" in bypassed_if
+
+    # Finding 8b: JOB COND=(0,LE) + IF (NOT (S1.RC = 4)) + S2 COND=EVEN runs
+    # when S1 abends (abended step has no RC, so JOB COND does not bypass S2).
+    job_cond_jcl = """\
+//ABJOB    JOB (ACCT),'ABJOB',COND=(0,LE)
+//S1       EXEC PGM=PGM1
+//IF1      IF (NOT (S1.RC = 4)) THEN
+//S2       EXEC PGM=RECOV,COND=EVEN
+//         ENDIF
+"""
+    job_cond = parse_jcl(job_cond_jcl)
+    assert (
+        "S2" not in compute_feasible_paths(job_cond, include_abends=True).always_skipped
+    )
+    assert (
+        "S2"
+        not in compute_feasible_paths(job_cond, include_abends=False).always_skipped
+    )
+    assert "S2" not in [s.name for s in always_bypassed_steps(job_cond)]
+
+
+def test_export_inside_instream_proc_does_not_mutate_job_active_exported() -> None:
+    jcl = """\
+//EXPPRC2  JOB (ACCT),'EXPPRC2'
+//         SET A=ONE,B=TWO
+//         EXPORT SYMLIST=(A)
+//P1       PROC
+//         EXPORT SYMLIST=(B)
+//PS1      EXEC PGM=IEBGENER
+//         PEND
+//S1       EXEC PGM=IEBGENER
+//SYSIN    DD *,SYMBOLS=JCLONLY
+A=&A B=&B
+/*
+"""
+    parsed = parse_jcl(jcl)
+    assert parsed.steps[0].dd_statements[0].inline_data == "A=ONE B=&B"
+
+
+def test_sysin_known_follows_ddname_forward_references() -> None:
+    from lucille.jcl.utility_outputs import _sysin_known
+
+    jcl = """\
+//SYSK     JOB (ACCT),'SYSK'
+//S1       EXEC PGM=IDCAMS
+//SYSIN    DD DDNAME=MYIN
+//MYIN     DD *
+  LISTCAT
+/*
+//S2       EXEC PGM=IDCAMS
+//SYSIN    DD DDNAME=DUM
+//DUM      DD DUMMY
+//S3       EXEC PGM=IDCAMS
+//SYSIN    DD DDNAME=EXT
+//EXT      DD DSN=APP.CNTL(MEM),DISP=SHR
+//S4       EXEC PGM=IDCAMS
+//SYSIN    DD DDNAME=LOOP
+//LOOP     DD DDNAME=SYSIN
+"""
+    s1, s2, s3, s4 = parse_jcl(jcl).steps
+    assert _sysin_known(s1) is True
+    assert _sysin_known(s2) is True
+    assert _sysin_known(s3) is False
+    assert _sysin_known(s4) is False
+
+
+def test_idcams_alter_zero_space_parentheses() -> None:
+    jcl = """\
+//ALT0     JOB (ACCT),'ALT0'
+//S1       EXEC PGM=IDCAMS
+//SYSIN    DD *
+  ALTER(APP.ZERO.OLD) NEWNAME(APP.ZERO.NEW)
+/*
+"""
+    step = parse_jcl(jcl).steps[0]
+    uses = idcams_command_uses(step)
+    assert ("delete", "APP.ZERO.OLD", "SYSIN", "ALTER") in uses
+    assert ("write", "APP.ZERO.NEW", "SYSIN", "ALTER NEWNAME") in uses

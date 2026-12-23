@@ -52,12 +52,12 @@ _PROC_OPEN = re.compile(
 #: optional there).
 _BODY_OPEN = re.compile(
     rf"^%?\s*(?:{_NAME}\s*:\s*)*(?:DO|SELECT|BEGIN)\b(?!\s*=)"
-    rf"|\b(?:THEN|ELSE|OTHERWISE|OTHER)\s+%?\s*(?:{_NAME}\s*:\s*)*(?:DO|SELECT|BEGIN)\b(?!\s*=)",
+    rf"|\b(?:THEN|ELSE|OTHERWISE|OTHER)\s+%?\s*(?P<inner>(?:{_NAME}\s*:\s*)*)(?:DO|SELECT|BEGIN)\b(?!\s*=)",
     re.IGNORECASE,
 )
 _WHEN_OPEN = re.compile(r"\bWHEN\s*\(", re.IGNORECASE)
 _AFTER_WHEN_GROUP = re.compile(
-    rf"\s*%?\s*(?:{_NAME}\s*:\s*)*(?:DO|SELECT|BEGIN)\b(?!\s*=)",
+    rf"\s*%?\s*(?P<inner>(?:{_NAME}\s*:\s*)*)(?:DO|SELECT|BEGIN)\b(?!\s*=)",
     re.IGNORECASE,
 )
 #: ``NAME: PROC`` inside a preprocessor procedure (the ``%`` optional): a
@@ -86,14 +86,17 @@ _REPLACE_TOKEN = re.compile(
 )
 
 
+def _parse_label_prefix(prefix: str) -> frozenset[str]:
+    """Split a colon-terminated label prefix (``A: B:``) into upper-cased names."""
+    return frozenset(name.strip().upper() for name in prefix.split(":") if name.strip())
+
+
 def _labels(statement: str) -> frozenset[str]:
     """The labels in front of *statement*, upper-cased."""
     found = _LEADING_LABELS.match(statement)
     if found is None:
         return frozenset()
-    return frozenset(
-        name.strip().upper() for name in found.group(1).split(":") if name.strip()
-    )
+    return _parse_label_prefix(found.group(1))
 
 
 def _scan_string(text: str, start: int) -> int:
@@ -194,15 +197,18 @@ def _match_percent_kw(text: str, pos: int, end: int, keyword: str) -> int | None
     return kw_end
 
 
-def _body_opens_group(code: str) -> bool:
-    """True when *code* (quoted strings blanked) opens a DO/SELECT/BEGIN group."""
-    if _BODY_OPEN.search(code):
-        return True
+def _body_group_labels(code: str) -> frozenset[str] | None:
+    """Return labels for the DO/SELECT/BEGIN group opened by *code*, or None."""
+    found = _BODY_OPEN.search(code)
+    if found is not None:
+        return _labels(code) | _parse_label_prefix(found.group("inner") or "")
     for match in _WHEN_OPEN.finditer(code):
         close = _matching_paren(code, match.end() - 1)
-        if close is not None and _AFTER_WHEN_GROUP.match(code, close + 1):
-            return True
-    return False
+        if close is not None:
+            after = _AFTER_WHEN_GROUP.match(code, close + 1)
+            if after is not None:
+                return _labels(code) | _parse_label_prefix(after.group("inner") or "")
+    return None
 
 
 def _split_if_then(text: str, start: int, end: int) -> tuple[str, int] | None:
@@ -479,8 +485,10 @@ class _Preprocessor:
                 groups.pop()
             if not self.proc_groups:
                 self.proc_groups = None
-        elif _BODY_PROC.match(clean) is not None or _body_opens_group(code):
+        elif _BODY_PROC.match(clean) is not None:
             self.proc_groups.append(_labels(clean))
+        elif (opened := _body_group_labels(code)) is not None:
+            self.proc_groups.append(opened)
 
     def activation(self, verb: str, names: str) -> None:
         for name in (n.strip().upper() for n in names.split(",")):

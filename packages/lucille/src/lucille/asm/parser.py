@@ -388,12 +388,11 @@ class HlasmParser:
                 continue
 
             op_upper = item.stmt.opcode.upper()
-            if op_upper == "MACRO":
-                macro_depth += 1
-            stmt.in_macro_definition = macro_depth > 0
-            if op_upper == "MEND" and macro_depth:
-                macro_depth -= 1
-            elif op_upper == "END" and not macro_depth:
+            in_macro, macro_depth, is_end = _track_macro_def(
+                op_upper, item, macro_depth
+            )
+            stmt.in_macro_definition = in_macro
+            if is_end:
                 ended = True
             stmts.append(stmt)
 
@@ -468,6 +467,22 @@ def _program_name_from_filename(filename: str | None) -> str | None:
     base = filename.replace("\\", "/").rsplit("/", 1)[-1]
     stem = base.rsplit(".", 1)[0] if "." in base[1:] else base
     return stem.upper() or None
+
+
+def _track_macro_def(
+    op_upper: str,
+    item: ExpandedStatement,
+    macro_depth: int,
+) -> tuple[bool, int, bool]:
+    """Return ``(in_macro_def, next_macro_depth, ends_module)`` for *item*."""
+    if item.in_macro_def is not None:
+        return item.in_macro_def, 0, op_upper == "END" and not item.in_macro_def
+    if op_upper == "MACRO":
+        macro_depth += 1
+    in_macro = macro_depth > 0
+    if op_upper == "MEND" and macro_depth:
+        macro_depth -= 1
+    return in_macro, macro_depth, op_upper == "END" and not in_macro
 
 
 def parse_hlasm(

@@ -75,7 +75,7 @@ _RE_DATA_COMPONENT = re.compile(
 )
 _RE_REPRO = re.compile(r"^\s*REPRO\b", re.IGNORECASE | re.MULTILINE)
 _RE_ALTER = re.compile(
-    r"^\s*ALTER\s+(?:\(\s*(" + _ENTRY_NAME + r")\s*\)|(" + _ENTRY_NAME + r"))",
+    r"^\s*ALTER(?:\s*\(\s*(" + _ENTRY_NAME + r")\s*\)|\s+(" + _ENTRY_NAME + r"))",
     re.IGNORECASE | re.MULTILINE,
 )
 _RE_LISTCAT = re.compile(r"^\s*LISTCAT\b", re.IGNORECASE | re.MULTILINE)

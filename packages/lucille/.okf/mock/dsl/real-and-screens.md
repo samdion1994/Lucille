@@ -118,7 +118,8 @@ Rewrites generated suites to exercise real files and sibling subprograms:
   `analysis.dependencies.file_of_key`, creating plans with `_create_real_file_plan` and
   recording sites via `_record_site_on_plan` / `_record_open_on_plan`) and tracks
   `RealFilePlan.round_trip`, `RealFilePlan.variable` (via `_is_variable_fd` for
-  variable-length sequential FDs), and `RealFilePlan.partners` (files co-occurring in one
+  variable-length `REAL_ORGANIZATIONS` sequential FDs only, excluding `LINE`, `INDEXED`,
+  and `RELATIVE`), and `RealFilePlan.partners` (files co-occurring in one
   statement such as `OPEN OUTPUT A B`, which must be real together or not at all).
 - `make_real_file_suite` (backed by `_RealFileSuiteRewriter.process_line` and `flush_case`)
   powers `generate --real-files` (all eligible files) and `generate --real-file <F>` (named

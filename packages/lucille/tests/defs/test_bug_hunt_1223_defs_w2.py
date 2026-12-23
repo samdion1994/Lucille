@@ -170,3 +170,38 @@ def test_ims_link_checks_senseg_indices_and_includes_in_databases_of() -> None:
     codes = {f.code for f in linked.findings}
     assert "dbd-not-found" in codes
     assert "senseg-index-not-an-index" in codes
+
+
+def test_senseg_indices_flags_secondary_index_targeting_wrong_dbd() -> None:
+    cust_db = parse_dbd(
+        "         DBD   NAME=CUSTDB,ACCESS=HDAM\n"
+        "         SEGM  NAME=CUSTSEG,PARENT=0,BYTES=100\n"
+        "         FIELD NAME=(CUSTKEY,SEQ,U),BYTES=8,START=1,TYPE=C\n"
+        "         DBDGEN\n"
+        "         END\n"
+    )
+    other_db = parse_dbd(
+        "         DBD   NAME=OTHERDB,ACCESS=HDAM\n"
+        "         SEGM  NAME=OSEG,PARENT=0,BYTES=100\n"
+        "         FIELD NAME=(OKEY,SEQ,U),BYTES=8,START=1,TYPE=C\n"
+        "         LCHILD NAME=(XSEG,WRONGIDX),PTR=INDX\n"
+        "         XDFLD NAME=OXNAME,SRCH=OKEY\n"
+        "         DBDGEN\n"
+        "         END\n"
+    )
+    wrong_idx = parse_dbd(
+        "         DBD   NAME=WRONGIDX,ACCESS=INDEX\n"
+        "         SEGM  NAME=XSEG,PARENT=0,BYTES=8\n"
+        "         LCHILD NAME=(OSEG,OTHERDB),INDEX=OXNAME\n"
+        "         DBDGEN\n"
+        "         END\n"
+    )
+    psb = parse_psb(
+        "         PCB   TYPE=DB,DBDNAME=CUSTDB,PROCOPT=G,KEYLEN=8\n"
+        "         SENSEG NAME=CUSTSEG,PARENT=0,INDICES=(WRONGIDX)\n"
+        "         PSBGEN LANG=COBOL,PSBNAME=BADPSB\n"
+        "         END\n"
+    )
+    linked = link_ims([cust_db, other_db, wrong_idx, psb])
+    codes = [f.code for f in linked.findings]
+    assert "senseg-index-mismatch" in codes

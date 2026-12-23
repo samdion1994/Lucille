@@ -155,7 +155,7 @@ describe the issue without release-varying `IGY` codes). In `RULES` after
 | `value-clause` | `VALUE_WRONG_CATEGORY` | error | quoted non-number, SPACES, QUOTES, HIGH-/LOW-VALUES on numeric item |
 | | `VALUE_QUOTED_NUMBER`, `VALUE_NUMERIC_FOR_ALPHANUMERIC`, `VALUE_TOO_LONG`, `VALUE_TOO_MANY_DIGITS`, `VALUE_DECIMALS_LOST`, `VALUE_SIGN_LOST` | warning | literal vs PICTURE (incl. `X'...'` hex and null-terminated `Z"..."`/`Z'...'` as `len + 1` bytes in `_literal_length`; `ALL`, edited, national, P-scaled, COMP-5 digit counts skipped) |
 | | `VALUE_IGNORED` | warning | non-88 VALUE in FILE or LINKAGE SECTION |
-| | `CONDITION_NEVER_TRUE` / `CONDITION_VALUE_WRONG_CATEGORY` | warning / error | level-88 values using `ConditionNameItem.value_kinds` (not serialized) |
+| | `CONDITION_NEVER_TRUE` / `CONDITION_VALUE_WRONG_CATEGORY` | warning / error | level-88 values using `ConditionNameItem.value_kinds` (not serialized), delegating `X'...'`/`X"..."` and `Z'...'`/`Z"..."` literals to `_literal_length` |
 | `data-layout` | `REDEFINES_LARGER` | warning | below level 01, both lengths known (`compute_record_layout`; skips OCCURS/ODO/national) |
 | | `RECORD_CONTAINS_MISMATCH` | warning | fixed `RECORD CONTAINS n` (no TO, not VARYING) vs longest 01 of the FD |
 | `comparison` | `COMPARISON_ALWAYS_FALSE` / `_TRUE` | warning | relational `ConditionalExpression`s (walked via `_comparisons` / `_comparison_children`): numeric vs literal with more integer digits, unsigned vs negative or `< 0`, alphanumeric `=`/`NOT =` longer literal with non-space tail. Binary (`COMP`/`COMP-4`/`COMP-5`) skipped (`TRUNC(BIN)`) |
