@@ -74,6 +74,113 @@ class TestCondGuards:
         )
         assert _skipped(src) == ["S3"]
 
+    def test_if_and_cond_contradiction_is_always_skipped(self):
+        # IF (S1.RC > 4) with COND=(4,LT,S1) (4 < S1.RC) can never hold together.
+        src = (
+            "//J   JOB 1\n"
+            "//S1  EXEC PGM=A\n"
+            "//IF1 IF (S1.RC > 4) THEN\n"
+            "//S5  EXEC PGM=B,COND=(4,LT,S1)\n"
+            "//    ENDIF\n"
+            "//IF2 IF (S5.RUN) THEN\n"
+            "//S6  EXEC PGM=C\n"
+            "//    ENDIF\n"
+        )
+        report = compute_feasible_paths(parse_jcl(src))
+        assert "S5" in report.always_skipped
+        assert "S6" in report.unreachable_steps
+
+    def test_if_and_unqualified_or_job_cond_contradiction(self):
+        unqual = (
+            "//J   JOB 1\n"
+            "//S1  EXEC PGM=A\n"
+            "//IF1 IF (S1.RC > 4) THEN\n"
+            "//S2  EXEC PGM=B,COND=(4,LT)\n"
+            "//    ENDIF\n"
+        )
+        assert _skipped(unqual) == ["S2"]
+
+        both_unqual = (
+            "//J   JOB 1\n"
+            "//S1  EXEC PGM=A\n"
+            "//IF1 IF (RC > 4) THEN\n"
+            "//S2  EXEC PGM=B,COND=(4,LT)\n"
+            "//    ENDIF\n"
+        )
+        assert _skipped(both_unqual) == ["S2"]
+
+        job_cond = (
+            "//J   JOB 1,COND=(4,LT)\n"
+            "//S1  EXEC PGM=A\n"
+            "//IF1 IF (S1.RC > 4) THEN\n"
+            "//S2  EXEC PGM=B\n"
+            "//    ENDIF\n"
+        )
+        assert _skipped(job_cond) == ["S2"]
+
+    def test_if_and_compatible_or_even_cond_stays_reachable(self):
+        compatible = (
+            "//J   JOB 1\n"
+            "//S1  EXEC PGM=A\n"
+            "//IF1 IF (S1.RC > 4) THEN\n"
+            "//S2  EXEC PGM=B,COND=(8,LT,S1)\n"
+            "//S3  EXEC PGM=C,COND=((4,LT,S1),EVEN)\n"
+            "//    ENDIF\n"
+        )
+        assert _skipped(compatible) == []
+
+
+class TestFailureOnlyStepsEdgeCases:
+    @pytest.mark.parametrize(
+        "cond",
+        [
+            "(S1.RC NE 0)",
+            "(S1.RC ¬= 0)",
+            "(S1.RC != 0)",
+            "(S1.RC ^= 0)",
+            "(S1.RC = 8)",
+            "(S1.RC EQ 4)",
+        ],
+    )
+    def test_rc_ne_0_and_rc_eq_nonzero_are_failure_only(self, cond: str):
+        from lucille.jcl.rc_analysis import failure_only_steps
+
+        src = (
+            "//J   JOB 1\n"
+            "//S1  EXEC PGM=A\n"
+            f"//IF1 IF {cond} THEN\n"
+            "//CLN EXEC PGM=IDCAMS\n"
+            "//    ELSE\n"
+            "//OK  EXEC PGM=NEXT\n"
+            "//    ENDIF\n"
+        )
+        assert [s.name for s in failure_only_steps(parse_jcl(src))] == ["CLN"]
+
+    def test_first_step_and_forward_ref_cond_are_not_failure_only(self):
+        from lucille.jcl.rc_analysis import failure_only_steps
+
+        first_step = parse_jcl("//J1 JOB 1\n//S1 EXEC PGM=A,COND=(0,EQ)\n")
+        assert failure_only_steps(first_step) == []
+
+        fwd_first = parse_jcl(
+            "//J2 JOB 1\n//S1 EXEC PGM=A,COND=(0,EQ,S2)\n//S2 EXEC PGM=B\n"
+        )
+        assert failure_only_steps(fwd_first) == []
+
+        fwd_later = parse_jcl(
+            "//J3 JOB 1\n"
+            "//S0 EXEC PGM=INIT\n"
+            "//S1 EXEC PGM=A,COND=(0,EQ,S2)\n"
+            "//S2 EXEC PGM=B\n"
+        )
+        assert failure_only_steps(fwd_later) == []
+
+        # Backward ref and second-step unqualified COND remain failure-only.
+        back_ref = parse_jcl(
+            "//J4 JOB 1\n//   EXEC PGM=INIT\n//S2 EXEC PGM=CLN,COND=(0,EQ)\n"
+        )
+        assert [s.name for s in failure_only_steps(back_ref)] == ["S2"]
+
 
 def _idcams(sysin: str):
     src = (

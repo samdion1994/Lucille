@@ -328,3 +328,81 @@ def test_splice_sends_encoded_values_and_reads_outputs_by_name():
     assert "MOVE FUNCTION NUMVAL(UT-BROKER-PART) TO WS-AMT" in text
     unstring = text[text.index("UNSTRING UT-BROKER-RES") :]
     assert "WS-NAME" not in unstring.split("END-UNSTRING")[0]
+
+
+def test_broker_splice_decimal_point_is_comma_normalizes_wire_decimals() -> None:
+    from lucille.mock.splicer.broker_splice import broker_working_storage_lines
+
+    ws_default = "\n".join(broker_working_storage_lines())
+    ws_comma = "\n".join(broker_working_storage_lines(decimal_comma=True))
+    assert "PIC -(18)9.9(9)." in ws_default
+    assert "PIC -(18)9,9(9)." in ws_comma
+
+    dispatched = "\n".join(
+        broker_dispatch_lines(
+            "SQL",
+            "SELECT AMT INTO :WS-GOT FROM AMTS WHERE AMT = :WS-AMT",
+            in_fields=["WS-AMT"],
+            out_fields=["WS-GOT"],
+            status_field="SQLCODE",
+            numeric={"WS-AMT", "WS-GOT"},
+            decimal_comma=True,
+        )
+    )
+    assert 'FUNCTION SUBSTITUTE(FUNCTION TRIM(UT-BROKER-NUM) "," ".")' in dispatched
+    assert 'FUNCTION TRIM(UT-BROKER-PART TRAILING) "." ","' in dispatched
+
+
+def test_qualified_alphanumeric_host_var_does_not_collide_with_numeric_leaf() -> None:
+    from lucille.mock.analysis.io_copy import data_layout
+    from tests.cobol._builders import FAIL_FAST, parse
+
+    src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. COLLIDE.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-NUM-GRP.
+           05  VAL              PIC 9(4) VALUE 42.
+       01  WS-STR-GRP.
+           05  VAL              PIC X(4) VALUE "ABCD".
+       01  WS-DEEP.
+           05  WS-MID.
+               10  VAL          PIC S9(5)V99 COMP-3.
+       PROCEDURE DIVISION.
+           GOBACK.
+"""
+    layout = data_layout(parse(src, recovery=FAIL_FAST, filename="collide.cbl").ast)
+    assert "WS-NUM-GRP.VAL" in layout.numeric
+    assert "WS-DEEP.WS-MID.VAL" in layout.numeric
+    assert "WS-STR-GRP.VAL" not in layout.numeric
+    assert "VAL" not in layout.numeric
+    assert layout.shapes["WS-NUM-GRP.VAL"] == ("N", 4, 0)
+    assert layout.shapes["WS-STR-GRP.VAL"] == ("X", 4)
+    assert "VAL" not in layout.shapes
+
+    dispatched = "\n".join(
+        broker_dispatch_lines(
+            "SQL",
+            "INSERT INTO T (ID, CNT, D) VALUES (:WS-STR-GRP.VAL, :WS-NUM-GRP.VAL, :WS-DEEP.VAL)",
+            in_fields=["WS-STR-GRP.VAL", "WS-NUM-GRP.VAL", "WS-DEEP.VAL"],
+            out_fields=["WS-STR-GRP.VAL", "WS-NUM-GRP.VAL"],
+            numeric=layout.numeric,
+            shapes=layout.shapes,
+        )
+    )
+    from lucille.mock.splicer.broker_splice import _shapes_text
+
+    assert '"|WS-STR-GRP.VAL="' in dispatched
+    assert '"|WS-STR-GRP.VAL#N="' not in dispatched
+    assert '"|WS-NUM-GRP.VAL#N="' in dispatched
+    assert '"|WS-DEEP.VAL#N="' in dispatched
+    assert "MOVE FUNCTION NUMVAL(UT-BROKER-PART) TO VAL OF WS-NUM-GRP" in dispatched
+    assert "MOVE FUNCTION NUMVAL(UT-BROKER-PART) TO VAL OF WS-STR-GRP" not in dispatched
+    assert "TO VAL OF WS-STR-GRP" in dispatched
+    shapes_wire = _shapes_text(
+        ["WS-STR-GRP.VAL", "WS-NUM-GRP.VAL", "WS-DEEP.VAL"], layout.shapes
+    )
+    assert "WS-STR-GRP.VAL:X:4" in shapes_wire
+    assert "WS-NUM-GRP.VAL:N:4:0" in shapes_wire
+    assert "WS-DEEP.VAL:N:5:2" in shapes_wire

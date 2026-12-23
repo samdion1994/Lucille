@@ -221,15 +221,20 @@ class TestSmallBundle:
         ("dc", "expected"),
         [
             ("CL4'PAYROLL1'", "PAYR"),
-            ("CAL8'ASCPGM'", "ASCPGM"),
             ("CE'EBCPGM'", "EBCPGM"),
             ("CL(8)'PARPGM'", "PARPGM"),
             ("2CL8'DUPPGM'", "DUPPGM"),
+            ("2CL4'ABCD'", "ABCDABCD"),
         ],
     )
     def test_dc_constant_forms(self, dc, expected):
         src = f"         LINK  EPLOC=TGT\nTGT      DC    {dc}\n"
         assert _deps(src) == [("subprogram_call", expected)]
+
+    @pytest.mark.parametrize("dc", ["CAL8'ASCPGM'", "CUL8'UNIPGM'"])
+    def test_non_ebcdic_dc_constant_not_resolved(self, dc):
+        src = f"         LINK  EPLOC=TGT\nTGT      DC    {dc}\n"
+        assert _deps(src) == []
 
     def test_zero_duplication_reserves_no_name(self):
         assert _deps("         LINK  EPLOC=TGT\nTGT      DC    0CL8'X'\n") == []

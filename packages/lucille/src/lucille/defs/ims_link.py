@@ -556,6 +556,8 @@ class _Linker:
             if length is None:
                 return  # a key of unknown length on the path: no claim
             needed = max(needed, length)
+        if needed == 0:
+            return
         if pcb.keylen is None:
             self.find(
                 "warning",

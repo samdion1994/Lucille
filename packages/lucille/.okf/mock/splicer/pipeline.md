@@ -39,7 +39,7 @@ Everything edited here is **normalized free-form COBOL** (`lucille.cobol.preproc
 11. `extend_loops` — injects loop-limit `UNTIL` prefixes in place.
 12. `apply_with_origins` / `apply` — applies `_apply_splits` first (splitting branch-probe lines into `[before, count_lines, rest_at_col]`, right-to-left for multiple probes on one line; if a site splice starts on that line, splits its first replacement line / `span_lead`), validates every operation via `_validate_ops` (raising `ValueError` on `start > end`, overlapping replacement spans, or mid-span insertions strictly inside `[start, end)`), and executes all replacements and insertions in one **bottom-up pass** ordered by `(end, 1 if kind == "insert" else 0)` descending.
 
-`splice_program_with_origins` returns `(spliced_lines, origins)` with exact 1-based normalized source line origins (`int | None`) for every emitted line, paired downstream with `sqlca.transform_data_division_exec_with_origins` and `insertion.insert_driver_with_origins`.
+`splice_program_with_origins` returns `(spliced_lines, origins)` with exact 1-based normalized source line origins (`int | None`) for every emitted line, paired downstream with `sqlca.transform_data_division_exec_with_origins` and `insertion.insert_driver_with_origins`. Both `splice_program` and `splice_program_with_origins` accept `decimal_comma: bool | None = None` (defaulting via `_has_decimal_point_is_comma` source scan) and pass it into `build_site_dispatch`.
 
 ### Load-bearing orchestration invariants
 

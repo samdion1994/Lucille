@@ -233,6 +233,8 @@ def build_instrumented(
     ):
         raise ValueError("build_instrumented needs a check result with no problems")
 
+    from lucille.mock._decimal import decimal_point_is_comma
+
     registry = TallyRegistry(suite)
     plans = _resolve_plans(checked, result.ast, suite, surface, scope_map, source_lines)
     spliced, spliced_origins = splice_program_with_origins(
@@ -251,6 +253,7 @@ def build_instrumented(
         behaviour=options.behaviour,
         site_markers=options.site_markers,
         probe_plans=plans.probe_plans,
+        decimal_comma=decimal_point_is_comma(result.ast),
     )
     spliced, spliced_origins, _ = transform_data_division_exec_with_origins(
         spliced, origins=spliced_origins, copybook_paths=options.copybook_paths

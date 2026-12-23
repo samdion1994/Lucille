@@ -348,6 +348,8 @@ class _SiteDispatch:
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
     #: Cursor name -> the host variables its DECLARE uses as LIKE patterns.
     real_cursor_likes: dict[str, frozenset[str]] | None = None
+    #: True when the program declares SPECIAL-NAMES. DECIMAL-POINT IS COMMA.
+    decimal_comma: bool = False
 
     def _matches(self, case_id: str, mocks: Any) -> list[MockDirective]:
         site = self.site
@@ -448,13 +450,15 @@ class _SiteDispatch:
             in_fields=in_fields,
             out_fields=out_fields,
             status_field="SQLCODE" if self.sqlcode else None,
-            numeric=(self.layout.numeric if self.layout else set()) | indicators,
+            numeric=(self.layout.numeric if self.layout else set())
+            | {ind.upper() for ind in indicators},
             named_outputs=named,
             case_id=case_id,
             no_answer_status="-901",
             varchars=self.layout.varchars if self.layout else None,
             shapes=self.layout.shapes if self.layout else None,
             untrimmed=likes,
+            decimal_comma=self.decimal_comma,
         )
         return _in_branch([line.lstrip() for line in dispatched])
 
@@ -854,6 +858,7 @@ def build_site_dispatch(
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None,
     sqlwarn: tuple[str, ...] = (),
     real_cursor_likes: dict[str, frozenset[str]] | None = None,
+    decimal_comma: bool = False,
 ) -> list[str]:
     """EVALUATE block replacing one mocked boundary statement.
 
@@ -990,6 +995,7 @@ def build_site_dispatch(
         real_cursors=real_cursors,
         sqlwarn=sqlwarn,
         real_cursor_likes=real_cursor_likes,
+        decimal_comma=decimal_comma,
     )
     lines = []
     if lifted_clauses:

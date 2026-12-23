@@ -61,8 +61,10 @@ class Worksheet:
 def header_comments(text: str) -> list[str]:
     """The comment lines near the top of a member: COBOL ``*`` / ``/`` in
     column 7, JCL ``//*``, PL/I, REXX and assembler block or ``*`` comments."""
+    from lucille.core.lines import split_source_lines
+
     out = []
-    for line in text.splitlines()[:HEAD_LINES]:
+    for line in split_source_lines(text)[:HEAD_LINES]:
         stripped = line.rstrip()
         seq = stripped[:6].strip()
         if stripped.startswith("//*"):

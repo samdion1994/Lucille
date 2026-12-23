@@ -29,6 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from lucille.jcl import api as jcl_api
 from lucille.scan.model import ScannedFile
 from lucille.scan.nearest import nearest_files
 
@@ -64,6 +65,13 @@ def _file_stamp(path: Path) -> list[int] | None:
     return [info.st_mtime_ns, info.st_size]
 
 
+def _stays_under(path: Path, home: Path) -> bool:
+    try:
+        return path.resolve(strict=True).is_relative_to(home)
+    except (OSError, RuntimeError):
+        return False
+
+
 def _record_artifact_dir(
     root: Path,
     directory: Path,
@@ -79,10 +87,30 @@ def _record_artifact_dir(
             stamps[entry.relative_to(root).as_posix()] = stamp
 
 
+def _record_control_members(root: Path, stamps: dict[str, list[int]]) -> None:
+    """Stamp every control-card member under *root* (``jcl_api.is_control_member``)
+    whose resolved path stays inside *root*."""
+    try:
+        home = root.resolve()
+    except (OSError, RuntimeError):
+        return
+    for directory, subdirs, names in os.walk(root):
+        subdirs[:] = sorted(
+            d for d in subdirs if not d.startswith(".") and d not in _SKIPPED_DIRS
+        )
+        for name in sorted(names):
+            path = Path(directory, name)
+            if not jcl_api.is_control_member(path) or not _stays_under(path, home):
+                continue
+            if (stamp := _file_stamp(path)) is not None:
+                stamps[path.relative_to(root).as_posix()] = stamp
+
+
 def auxiliary_stamps(root: Path) -> dict[str, list[int]]:
-    """Snapshot of ``lucille.toml``, ``.cut`` suites, and mock artifact
-    directories/JSON files under *root* (relative path -> ``[mtime_ns, size]``,
-    or ``[]`` for an artifact directory's presence)."""
+    """Snapshot of ``lucille.toml``, ``.cut`` suites, mock artifact
+    directories/JSON files, and JCL control-card members under *root*
+    (relative path -> ``[mtime_ns, size]``, or ``[]`` for an artifact
+    directory's presence)."""
     stamps: dict[str, list[int]] = {}
     config = root / "lucille.toml"
     if config.is_file() and (stamp := _file_stamp(config)) is not None:
@@ -95,6 +123,7 @@ def auxiliary_stamps(root: Path) -> dict[str, list[int]]:
             stamps[cut.relative_to(root).as_posix()] = stamp
         for directory in ARTIFACT_DIRS:
             _record_artifact_dir(root, cut.parent / directory, checked, stamps)
+    _record_control_members(root, stamps)
     return stamps
 
 

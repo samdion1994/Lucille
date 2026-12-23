@@ -90,9 +90,9 @@ while skipping inline `*>` comments.
 ### `io_copy.py`
 Computes data layouts (`DataLayout`) for host variables, file records, and
 `READ ... INTO` / `WRITE ... FROM` implicit moves:
-- `DataLayout.numeric`: numeric host variables sent/received as numbers by the broker splice.
-- `DataLayout.varchars`: DB2 `VARCHAR` groups (two level-49 items: length + text), keyed by 01-qualified path (`REC.V`) -> `(length_name, text_name)`.
-- `DataLayout.shapes` (`item_shape`, `_varchar_shapes`): numeric digits/scale or text length per host variable (items whose only children are level-88/66 are elementary; conflicting bare names drop the bare alias while keeping qualified `REC.V`).
+- `DataLayout.numeric`: numeric host variables sent/received as numbers by the broker splice, storing full 01-qualified dotted paths (skipping `FILLER`) plus unambiguous bare leaf names (removing any bare leaf shared with a non-numeric item so qualified alphanumeric fields never collide).
+- `DataLayout.varchars`: DB2 `VARCHAR` groups (two level-49 items: length + text), keyed by 01-qualified path skipping `FILLER` (`REC.V`) -> `(length_name, text_name)`.
+- `DataLayout.shapes` (`item_shape`, `_varchar_shapes`): numeric digits/scale or text length per host variable keyed by both full 01-qualified path (`REC.V`) and bare leaf name (items whose only children are level-88/66 are elementary; conflicting bare names drop the bare alias while keeping qualified `REC.V`).
 - `DataLayout.groups` & `DataLayout.occurs`: elementary items of host structures / indicator arrays and `OCCURS` counts.
 - `into_move`: copies back from the `INTO` item to the FD record only when the mock body assigns the `INTO` item (`_assigned` splits statement segments outside quoted literals and inspects receiving targets per verb via `_receivers`).
 

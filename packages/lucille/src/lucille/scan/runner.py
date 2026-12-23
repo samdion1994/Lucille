@@ -446,7 +446,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: (a reused OUTDD), a plain INITIALIZE's in-place lineage changes.
 #: 33: whole-group propagation (CALL USING / XML / JSON / EXEC SQL host groups)
 #: classifies unnamed copybook subordinates under copy_groups (via_group).
-EXTRACT_VERSION = 33
+#: 34: extensionless HLASM DSECT copybook and definition member sniffing,
+#: control-member auxiliary stamps, and IF/ELSE exclusive temp dataset origins.
+EXTRACT_VERSION = 34
 
 
 def _members_tag() -> str:

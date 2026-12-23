@@ -820,7 +820,9 @@ def _submitted_start(lines: list[str], data: str, dd_line: int) -> int:
     line *dd_line* (1-based) starts: the first line from that DD on whose
     text opens the data, so two DDs submitting the same JOB card each get
     their own place."""
-    first = next((line.strip() for line in data.splitlines() if line.strip()), "")
+    first = next(
+        (line.strip() for line in split_source_lines(data) if line.strip()), ""
+    )
     for index in range(max(dd_line - 1, 0), len(lines)):
         if first and lines[index].strip() == first:
             return index

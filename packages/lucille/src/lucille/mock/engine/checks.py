@@ -228,7 +228,15 @@ def extra_working_storage(checked: StaticCheckResult) -> list[str] | None:
         for _, mode_field in _open_mode_fields(checked)
     )
     if checked.uses_broker:
-        lines.extend(line.lstrip() for line in broker_working_storage_lines())
+        is_decimal_comma = (
+            decimal_point_is_comma(checked.parse_result.ast)
+            if checked.parse_result is not None
+            else False
+        )
+        lines.extend(
+            line.lstrip()
+            for line in broker_working_storage_lines(decimal_comma=is_decimal_comma)
+        )
     if checked.uses_cics_session:
         from lucille.mock.splicer.cics_wire import working_storage_lines
 

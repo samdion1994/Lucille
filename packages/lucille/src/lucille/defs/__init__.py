@@ -127,7 +127,7 @@ _CSD_MACRO = re.compile(
 _JCL = re.compile(r"^//\S*[ \t]+(?:JOB|EXEC|DD|PROC)\b", re.MULTILINE)
 _DDL = re.compile(
     r"^[ \t]*CREATE[ \t]+(?:OR[ \t]+REPLACE[ \t]+)?"
-    r"(?:UNIQUE[ \t]+|GLOBAL[ \t]+TEMPORARY[ \t]+|AUXILIARY[ \t]+)?"
+    r"(?:UNIQUE[ \t]+|GLOBAL[ \t]+TEMPORARY[ \t]+|AUXILIARY[ \t]+|PUBLIC[ \t]+)?"
     r"(?:TABLE|INDEX|VIEW|ALIAS|SYNONYM|TABLESPACE)\b",
     re.MULTILINE | re.IGNORECASE,
 )

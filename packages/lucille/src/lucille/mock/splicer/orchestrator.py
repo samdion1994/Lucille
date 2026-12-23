@@ -102,6 +102,19 @@ def _span_ends_sentence(lines: list[str], start: int, end: int) -> bool:
 
 #: A reference to SQLSTATE as a COBOL word (not RETURNED_SQLSTATE).
 _SQLSTATE_RE = re.compile(r"(?<![\w-])SQLSTATE(?![\w-])", re.IGNORECASE)
+_DECIMAL_COMMA_RE = re.compile(r"\bDECIMAL-POINT\s+IS\s+COMMA\b", re.IGNORECASE)
+
+
+def _has_decimal_point_is_comma(lines: Sequence[str]) -> bool:
+    """Fallback scan for `DECIMAL-POINT IS COMMA` when callers invoke
+    `splice_program` directly without passing `decimal_comma`."""
+    for line in lines:
+        code = strip_inline_comment(line)
+        if code.lstrip().startswith("*"):
+            continue
+        if _DECIMAL_COMMA_RE.search(code):
+            return True
+    return False
 
 
 _SQL_WORD_RE = re.compile(r"[A-Za-z0-9_#@$-]+")
@@ -228,6 +241,7 @@ class _Splice:
     sqlwarn: tuple[str, ...] = ()
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
     real_cursor_likes: dict[str, frozenset[str]] | None = None
+    decimal_comma: bool | None = None
     open_rewinds: dict[int, list[str]] = dataclasses.field(default_factory=dict)
     # Pass 1: which sites get a splice, and how ("mock", "exec", "trap").
     kinds: dict[int, tuple[BoundarySite, str]] = dataclasses.field(default_factory=dict)
@@ -243,6 +257,8 @@ class _Splice:
     def __post_init__(self) -> None:
         lines = self.lines
         self.last_line = len(lines)
+        if self.decimal_comma is None:
+            self.decimal_comma = _has_decimal_point_is_comma(lines)
         # EIBRESP / EIBRESP2 exist only when the program has an EIB
         # (declared, or synthesized because it references one); every CICS
         # mock resets them only then (issue #320).
@@ -457,6 +473,7 @@ class _Splice:
             real_cursors=self.real_cursors,
             sqlwarn=self.sqlwarn,
             real_cursor_likes=self.real_cursor_likes,
+            decimal_comma=bool(self.decimal_comma),
         )
 
     def splice_sites(self, cics_terminators: dict[int, TerminatorPlan]) -> None:
@@ -807,6 +824,7 @@ def splice_program_with_origins(
     behaviour: bool = False,
     site_markers: bool = False,
     probe_plans: Sequence[FlowProbePlan] = (),
+    decimal_comma: bool | None = None,
 ) -> tuple[list[str], list[int | None]]:
     """Like `splice_program`, also returning the exact 1-based normalized
     source line origin (`int | None`) for every emitted line."""
@@ -821,6 +839,7 @@ def splice_program_with_origins(
         column_offset,
         behaviour,
         site_markers,
+        decimal_comma=decimal_comma,
     )
     splice.classify_sites(fallthrough_traps)
     splice.nest_sites()
@@ -856,6 +875,7 @@ def splice_program(
     behaviour: bool = False,
     site_markers: bool = False,
     probe_plans: Sequence[FlowProbePlan] = (),
+    decimal_comma: bool | None = None,
 ) -> list[str]:
     """`probe_plans` (`analysis.flow_probes`): a VERIFY on a PARAGRAPH /
     SECTION the case does not mock counts the real one's entries, through
@@ -895,6 +915,7 @@ def splice_program(
         behaviour=behaviour,
         site_markers=site_markers,
         probe_plans=probe_plans,
+        decimal_comma=decimal_comma,
     )
     return spliced
 

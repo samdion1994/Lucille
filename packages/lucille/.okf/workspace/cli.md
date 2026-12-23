@@ -19,7 +19,7 @@ timestamp: 2026-12-19T00:00:00Z
 
 ## `lu ask` and `lu init` (`cli/ask.py`, `cli/init_hooks.py`, `cli/init_languages.py`)
 
-Every file written is UTF-8 via `lucille.core.atomic_write`; every source member read is decoded via `lucille.core.source_io.read_source`. Both start from `discover_layout(root)` and `Checkout.scan()`, which indexes:
+Every file written is UTF-8 via `lucille.core.atomic_write`; every source member read is decoded via `lucille.core.source_io.read_source` and split via `lucille.core.lines.split_source_lines` (preserving form feeds in comments). Both start from `discover_layout(root)` and `Checkout.scan()`, which indexes:
 
 * Data items declared with a `PICTURE` (columns 8-72 for fixed-format via `code_area`, whole lines otherwise) and group items.
 * Datasets in JCL/PROC `DSN=` (read set: `DISP=SHR`/`OLD`/`MOD` or omitted DISP; `DISP=(MOD,DELETE)` is excluded as a cleanup idiom while `DISP=(OLD|SHR,DELETE)` stays in `read_datasets`; GDG generations fold to base names; JCL continuations joined via `_jcl_statements`).
@@ -62,5 +62,5 @@ Every file written is UTF-8 via `lucille.core.atomic_write`; every source member
 ## Tests
 
 * `tests/workspace/cli/`: `test_question_commands.py`, `test_agent_cli.py`, `test_ask_budget.py`, `test_ask_planted_python.py`, `test_init_hooks.py`, `test_init_languages.py`, `test_defs_cli.py`, `test_jcl_cli.py`, `test_bug_hunt_1209.py`, `test_bug_hunt_1209b.py`.
-* `tests/workspace/test_workspace_audit_fixes.py`, `tests/workspace/test_bug_hunt_1210_workspace.py`, `tests/workspace/test_bug_hunt_1214_workspace.py`, `tests/workspace/test_postgres_db_urls.py`.
+* `tests/workspace/test_workspace_audit_fixes.py`, `tests/workspace/test_bug_hunt_1210_workspace.py`, `tests/workspace/test_bug_hunt_1214_workspace.py`, `tests/workspace/test_bug_hunt_1223_workspace.py`, `tests/workspace/test_postgres_db_urls.py`.
 * `tests/cobol/unit/cli/test_question_command_tables.py` pins cobol's tables against `QUESTION_COMMANDS`.

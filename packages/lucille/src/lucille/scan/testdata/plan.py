@@ -1512,10 +1512,12 @@ def _declares_record(text: str, record: str) -> bool:
     lines are read in order, so the check is linear in the text. A
     fixed-format line counts from column 8 to 72 (no sequence number or
     tag); after ``>>SOURCE FORMAT FREE`` a line counts whole."""
+    from lucille.core.lines import split_source_lines
+
     wanted = record.upper()
     previous = ""
     free = False
-    for line in text.splitlines():
+    for line in split_source_lines(text):
         if not free and line[6:7] in ("*", "/"):
             continue  # a fixed-format comment
         code = line.split("*>", 1)[0]  # a ``*>`` comment, a directive in it too
@@ -1611,11 +1613,13 @@ def _step_texts(
 ) -> tuple[dict[tuple[str, str], str], dict[str, list[str]]]:
     """Slice a JCL member into per-``(job, step)`` card blocks (cols 1-72),
     comment cards (``//*``) left out."""
+    from lucille.core.lines import split_source_lines
+
     by_job_step: dict[tuple[str, str], list[str]] = {}
     by_step: dict[str, list[str]] = {}
     cur_job = ""
     cur_step: str | None = None
-    for raw in text.splitlines():
+    for raw in split_source_lines(text):
         card = raw[:72]
         if card.startswith("//*"):
             # A comment card: a REPRO it mentions is not one the step runs.

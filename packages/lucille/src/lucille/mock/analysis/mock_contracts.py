@@ -246,6 +246,7 @@ _SQL_KEYWORDS = frozenset(
         "USE",
         "KEEP",
         "LOCKS",
+        "RECURSIVE",
     }
 )
 
@@ -762,27 +763,245 @@ def _sql_structure(sql_text: str) -> str:
     return _NOT_STRUCTURE_RE.sub(lambda m: " " * len(m.group(0)), sql_text)
 
 
-def _table_refs(structure: str) -> list[_TableRef]:
-    refs: list[_TableRef] = []
-    for keyword in _TABLE_KEYWORD_RE.finditer(structure):
-        pos = keyword.end()
-        listed = keyword.group(0).upper() == "FROM"
-        while (m := _TABLE_REF_RE.match(structure, pos)) is not None:
-            name = m.group("table").upper()
-            if name in _NOT_A_TABLE:
+_WITH_CLAUSE_RE = re.compile(r"\bWITH\b(?:\s+RECURSIVE\b)?", re.IGNORECASE)
+_CTE_HEAD_RE = re.compile(
+    rf"\s*(?P<name>{_NAME})\s*(?:\((?P<cols>[^)]*)\)\s*)?AS\s*\(",
+    re.IGNORECASE,
+)
+_DERIVED_OPEN_RE = re.compile(r"\s*(?:(?:LATERAL|TABLE)\s+)?\(", re.IGNORECASE)
+_DERIVED_ALIAS_RE = re.compile(
+    rf"\s*(?:AS\s+)?(?P<alias>{_NAME})(?:\s*\((?P<cols>[^)]*)\))?",
+    re.IGNORECASE,
+)
+_EXPLICIT_ALIAS_END_RE = re.compile(rf"\bAS\s+(?P<alias>{_NAME})\s*$", re.IGNORECASE)
+_IMPLICIT_ALIAS_END_RE = re.compile(
+    rf"(?:\)|\S)\s+(?P<alias>{_NAME})\s*$", re.IGNORECASE
+)
+_SELECT_END_WORDS = frozenset({"INTO", "FROM", "UNION", "EXCEPT", "INTERSECT", "WHERE"})
+_WORD_SCAN_RE = re.compile(rf"[()]|{_NAME}")
+
+
+@dataclass(frozen=True)
+class _VirtualTable:
+    """A CTE or derived table whose projected columns are validated locally."""
+
+    name: str
+    aliased: frozenset[str]
+    passthrough: frozenset[str]
+    wildcard: bool
+
+
+def _matching_paren(text: str, open_pos: int) -> int:
+    """Index of the `)` closing `text[open_pos]` (`(`), or -1 if unbalanced."""
+    depth = 0
+    for idx in range(open_pos, len(text)):
+        ch = text[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return idx
+    return -1
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    """Split *text* on commas at parenthesis depth 0."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:idx])
+            start = idx + 1
+    parts.append(text[start:])
+    return parts
+
+
+def _first_select_cols(subquery: str) -> str | None:
+    """Return the first top-level SELECT item list inside *subquery*, or None."""
+    depth = 0
+    cols_start: int | None = None
+    for m in _WORD_SCAN_RE.finditer(subquery):
+        tok = m.group(0)
+        if tok == "(":
+            depth += 1
+            continue
+        if tok == ")":
+            depth = max(0, depth - 1)
+            continue
+        if depth != 0:
+            continue
+        word = tok.upper()
+        if cols_start is None:
+            if word == "SELECT":
+                cols_start = m.end()
+        elif (
+            word in ("DISTINCT", "ALL") and not subquery[cols_start : m.start()].strip()
+        ):
+            cols_start = m.end()
+        elif word in _SELECT_END_WORDS:
+            return subquery[cols_start : m.start()]
+    return subquery[cols_start:] if cols_start is not None else None
+
+
+def _projected_item(raw: str) -> tuple[str | None, str | None, bool]:
+    """Classify one SELECT item as `(aliased_name, passthrough_name, wildcard)`."""
+    item = raw.strip()
+    if not item:
+        return None, None, False
+    if item == "*" or item.endswith(".*"):
+        return None, None, True
+    if (explicit := _EXPLICIT_ALIAS_END_RE.search(item)) is not None:
+        return explicit.group("alias").upper(), None, False
+    if (simple := _SIMPLE_COL_RE.fullmatch(item)) is not None:
+        col = simple.group("col").upper()
+        return (None, col, False) if col not in _SQL_KEYWORDS else (None, None, False)
+    if (implicit := _IMPLICIT_ALIAS_END_RE.search(item)) is not None:
+        alias = implicit.group("alias").upper()
+        if alias not in _SQL_KEYWORDS:
+            return alias, None, False
+    return None, None, False
+
+
+def _projected_columns(subquery: str) -> tuple[frozenset[str], frozenset[str], bool]:
+    """Projected `(aliased, passthrough, wildcard)` columns of *subquery*."""
+    cols_text = _first_select_cols(subquery)
+    if cols_text is None:
+        return frozenset(), frozenset(), False
+    aliased: set[str] = set()
+    passthrough: set[str] = set()
+    wildcard = False
+    for raw in _split_top_level_commas(cols_text):
+        al, pt, wc = _projected_item(raw)
+        if al:
+            aliased.add(al)
+        if pt:
+            passthrough.add(pt)
+        wildcard = wildcard or wc
+    return frozenset(aliased), frozenset(passthrough), wildcard
+
+
+def _parse_col_list(cols_text: str | None) -> frozenset[str]:
+    if not cols_text:
+        return frozenset()
+    return frozenset(
+        part.strip().upper()
+        for part in cols_text.split(",")
+        if part.strip() and part.strip().upper() not in _SQL_KEYWORDS
+    )
+
+
+def _virtual_from_subquery(
+    name: str, body: str, explicit_cols: str | None
+) -> _VirtualTable:
+    if explicit_cols is not None:
+        return _VirtualTable(name, _parse_col_list(explicit_cols), frozenset(), False)
+    aliased, passthrough, wildcard = _projected_columns(body)
+    return _VirtualTable(name, aliased, passthrough, wildcard)
+
+
+def _cte_definitions(structure: str) -> list[_VirtualTable]:
+    """CTEs declared by `WITH [RECURSIVE] name [(cols)] AS (...) [, ...]`."""
+    ctes: list[_VirtualTable] = []
+    for with_match in _WITH_CLAUSE_RE.finditer(structure):
+        pos = with_match.end()
+        while (m := _CTE_HEAD_RE.match(structure, pos)) is not None:
+            close_pos = _matching_paren(structure, m.end() - 1)
+            if close_pos < 0:
                 break
-            alias = (m.group("alias") or "").upper()
-            end = m.end()
-            if alias in _NOT_AN_ALIAS:
-                alias, end = "", m.end("table")
-            ref = _TableRef(name, alias)
-            if ref not in refs:
-                refs.append(ref)
-            rest = structure[end:].lstrip()
-            if not (listed and rest.startswith(",")):
+            body = structure[m.end() : close_pos]
+            ctes.append(
+                _virtual_from_subquery(m.group("name").upper(), body, m.group("cols"))
+            )
+            rest = structure[close_pos + 1 :].lstrip()
+            if not rest.startswith(","):
                 break
             pos = len(structure) - len(rest) + 1
-    return refs
+    return ctes
+
+
+def _consume_derived_table(
+    structure: str, pos: int
+) -> tuple[_VirtualTable | None, int] | None:
+    """Parse `(SELECT ...) [AS] alias [(cols)]` starting at *pos*, or None."""
+    open_match = _DERIVED_OPEN_RE.match(structure, pos)
+    if open_match is None:
+        return None
+    close_pos = _matching_paren(structure, open_match.end() - 1)
+    if close_pos < 0:
+        return None
+    body = structure[open_match.end() : close_pos]
+    alias_match = _DERIVED_ALIAS_RE.match(structure, close_pos + 1)
+    if alias_match is not None:
+        alias = alias_match.group("alias").upper()
+        if alias not in _NOT_AN_ALIAS and alias not in _SQL_KEYWORDS:
+            vt = _virtual_from_subquery(alias, body, alias_match.group("cols"))
+            return vt, alias_match.end()
+    return None, close_pos + 1
+
+
+def _next_from_item(structure: str, end: int, listed: bool) -> int | None:
+    if not listed:
+        return None
+    rest = structure[end:].lstrip()
+    if not rest.startswith(","):
+        return None
+    return len(structure) - len(rest) + 1
+
+
+def _consume_table_ref(structure: str, pos: int) -> tuple[_TableRef, int] | None:
+    m = _TABLE_REF_RE.match(structure, pos)
+    if m is None:
+        return None
+    name = m.group("table").upper()
+    if name in _NOT_A_TABLE:
+        return None
+    alias = (m.group("alias") or "").upper()
+    end = m.end()
+    if alias in _NOT_AN_ALIAS:
+        alias, end = "", m.end("table")
+    return _TableRef(name, alias), end
+
+
+def _table_and_derived_refs(
+    structure: str,
+) -> tuple[list[_TableRef], list[_VirtualTable]]:
+    """Extract table references and derived-table aliases from *structure*."""
+    refs: list[_TableRef] = []
+    derived: list[_VirtualTable] = []
+    for keyword in _TABLE_KEYWORD_RE.finditer(structure):
+        pos: int | None = keyword.end()
+        kw = keyword.group(0).upper()
+        listed = kw == "FROM"
+        while pos is not None:
+            sub = (
+                _consume_derived_table(structure, pos)
+                if kw in ("FROM", "JOIN")
+                else None
+            )
+            if sub is not None:
+                vt, end = sub
+                if vt is not None:
+                    derived.append(vt)
+                pos = _next_from_item(structure, end, listed)
+                continue
+            parsed = _consume_table_ref(structure, pos)
+            if parsed is None:
+                break
+            ref, end = parsed
+            if ref not in refs:
+                refs.append(ref)
+            pos = _next_from_item(structure, end, listed)
+    return refs, derived
+
+
+def _table_refs(structure: str) -> list[_TableRef]:
+    return _table_and_derived_refs(structure)[0]
 
 
 def _expr_column_refs(
@@ -853,9 +1072,12 @@ def _sql_column_refs(
     return list(dict.fromkeys(refs))
 
 
-def _qualifier_tables(refs: list[_TableRef]) -> dict[str, str]:
+def _qualifier_tables(
+    refs: list[_TableRef], derived: Sequence[_VirtualTable] = ()
+) -> dict[str, str]:
     """What a column qualifier may be: a correlation name, a table's full
-    name, or its short name when the statement gives it no correlation."""
+    name, its short name when the statement gives it no correlation, or a
+    derived-table alias."""
     owners: dict[str, str] = {}
     for ref in refs:
         owners.setdefault(ref.name, ref.name)
@@ -863,6 +1085,8 @@ def _qualifier_tables(refs: list[_TableRef]) -> dict[str, str]:
             owners[ref.alias] = ref.name
         else:
             owners.setdefault(ref.name.rpartition(".")[2], ref.name)
+    for vt in derived:
+        owners.setdefault(vt.name, vt.name)
     return owners
 
 
@@ -870,15 +1094,44 @@ def _qualifier_tables(refs: list[_TableRef]) -> dict[str, str]:
 _DUMMY_TABLES = frozenset({"SYSIBM.SYSDUMMY1", "SYSDUMMY1"})
 
 
-def _site_sql_issues(site: Any, ddl: _DdlTables) -> list[ContractIssue]:
-    text = (site.match_text or "").strip()
-    if re.match(r"(?:EXEC\s+SQL\s+)?FETCH\b", text, re.IGNORECASE):
-        return []  # FETCH ... FROM names a cursor, not a table
-    structure = _sql_structure(text)
-    refs = _table_refs(structure)
+def _resolve_virtual_columns(
+    virtuals: Sequence[_VirtualTable], base_cols: set[str]
+) -> dict[str, set[str]]:
+    """Resolve projected column sets for CTEs and derived tables against real
+    DDL columns so valid projections pass while unknown base columns still fail."""
+    available = set(base_cols)
+    for vt in virtuals:
+        available |= vt.aliased
+    resolved: dict[str, set[str]] = {}
+    changed = True
+    while changed:
+        changed = False
+        for vt in virtuals:
+            cols = (
+                set(available)
+                if vt.wildcard
+                else set(vt.aliased) | (set(vt.passthrough) & available)
+            )
+            prev = resolved.get(vt.name, set())
+            merged = prev | cols
+            if merged != prev or vt.name not in resolved:
+                resolved[vt.name] = merged
+                available |= merged
+                changed = True
+    return resolved
+
+
+def _resolve_ddl_tables(
+    refs: list[_TableRef],
+    cte_names: frozenset[str],
+    ddl: _DdlTables,
+    line: int,
+) -> tuple[dict[str, set[str]], list[ContractIssue]]:
     known: dict[str, set[str]] = {}
     issues: list[ContractIssue] = []
     for ref in refs:
+        if ref.name in cte_names:
+            continue
         cols = ddl.resolve(ref.name)
         if cols is None and ref.name in _DUMMY_TABLES:
             cols = {"IBMREQD"}  # Db2 always has it; USE REAL SQL makes it
@@ -888,19 +1141,39 @@ def _site_sql_issues(site: Any, ddl: _DdlTables) -> list[ContractIssue]:
                     code="MOCK_CONTRACT_UNKNOWN_TABLE",
                     severity="error",
                     message=(
-                        f"EXEC SQL at line {site.line} references unknown DDL "
+                        f"EXEC SQL at line {line} references unknown DDL "
                         f"table {ref.name}"
                     ),
-                    line=site.line,
+                    line=line,
                 )
             )
         else:
             known[ref.name] = cols
-    if issues or not known:
+    return known, issues
+
+
+def _site_sql_issues(site: Any, ddl: _DdlTables) -> list[ContractIssue]:
+    text = (site.match_text or "").strip()
+    if re.match(r"(?:EXEC\s+SQL\s+)?FETCH\b", text, re.IGNORECASE):
+        return []  # FETCH ... FROM names a cursor, not a table
+    structure = _sql_structure(text)
+    ctes = _cte_definitions(structure)
+    cte_names = frozenset(vt.name for vt in ctes)
+    refs, derived = _table_and_derived_refs(structure)
+    known, issues = _resolve_ddl_tables(refs, cte_names, ddl, site.line)
+    if issues:
         return issues
-    owners = _qualifier_tables(refs)
+    base_cols: set[str] = set().union(*known.values()) if known else set()
+    virtual_cols = _resolve_virtual_columns([*ctes, *derived], base_cols)
+    for name, cols in virtual_cols.items():
+        known[name] = known.get(name, set()) | cols
+    if not known:
+        return issues
+    owners = _qualifier_tables(refs, derived)
     every: set[str] = set().union(*known.values())
-    listed = ", ".join(dict.fromkeys(ref.name for ref in refs))
+    listed = ", ".join(
+        dict.fromkeys([*(ref.name for ref in refs), *(v.name for v in derived)])
+    )
     table_names = frozenset(owners.keys())
     for qualifier, col in _sql_column_refs(structure, skip_names=table_names):
         owner = owners.get(qualifier) if qualifier else None

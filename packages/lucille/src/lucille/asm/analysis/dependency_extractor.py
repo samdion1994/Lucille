@@ -217,28 +217,37 @@ class DependencyExtractor:
 
     @staticmethod
     def _extract_char_constant(
-        operands: str, *, ebcdic_only: bool = False
+        operands: str, *, ebcdic_only: bool = True
     ) -> str | None:
         """Return the value a DC character constant stores, or None if not one.
 
-        An explicit length shorter than the value truncates it, as the
-        assembler does (``CL4'PAYROLL1'`` holds ``PAYR``). A zero duplication
-        factor (``0CL8'X'``) reserves no storage and so holds no name. When
-        *ebcdic_only* is true, non-EBCDIC type extensions (``CA`` ASCII and
-        ``CU`` Unicode) are rejected because their stored bytes do not
-        represent an EBCDIC program name.
+        An explicit length shorter than the value truncates it, and a longer
+        length pads with spaces, as the assembler does (``CL4'PAYROLL1'`` holds
+        ``PAYR``). A zero duplication factor (``0CL8'X'``) reserves no storage
+        and so holds no name; duplication factors > 1 repeat the padded/truncated
+        field up to the 8-byte program-name width (``2CL4'ABCD'`` -> ``ABCDABCD``,
+        ``2CL8'DUPPGM'`` -> ``DUPPGM``). When *ebcdic_only* is true, non-EBCDIC
+        type extensions (``CA`` ASCII and ``CU`` Unicode) are rejected because
+        their stored bytes do not represent an EBCDIC program name.
         """
         match = _DC_CHAR_CONST_RE.match(operands.strip())
         if not match:
             return None
         if ebcdic_only and (match.group("ext") or "").upper() in ("A", "U"):
             return None
-        if match.group("dup") and int(match.group("dup")) == 0:
+        dup = int(match.group("dup")) if match.group("dup") else 1
+        if dup == 0:
             return None
         value = match.group("value").replace("''", "'")
         length = match.group("len") or match.group("plen")
         if length is not None:
-            value = value[: int(length)]
+            size = int(length)
+            value = value[:size].ljust(size)
+        if dup > 1:
+            if not value:
+                return None
+            copies = min(dup, (8 + len(value) - 1) // len(value))
+            value = (value * copies)[:8]
         return value.strip().upper() or None
 
     def _extract_char_literal(self, operand: str) -> str | None:
@@ -486,29 +495,67 @@ def _is_list_form(operands: str) -> bool:
     )
 
 
-def _extract_cics_program_arg(operands: str) -> str | None:
-    """Return the trimmed argument inside ``PROGRAM(...)``, handling nested parens."""
-    match = _CICS_PROGRAM_HEAD_RE.search(operands)
-    if match is None:
-        return None
-    start = match.end()
-    depth = 1
-    in_quotes = False
-    i = start
-    while i < len(operands):
-        ch = operands[i]
-        if ch == "'":
-            if in_quotes and i + 1 < len(operands) and operands[i + 1] == "'":
+def _skip_quoted(text: str, start: int) -> int:
+    """Return index right after the quoted string starting at *start*."""
+    quote = text[start]
+    i, n = start + 1, len(text)
+    while i < n:
+        if text[i] == quote:
+            if i + 1 < n and text[i + 1] == quote:
                 i += 2
                 continue
-            in_quotes = not in_quotes
-        elif not in_quotes:
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    return operands[start:i].strip()
+            return i + 1
+        i += 1
+    return n
+
+
+def _is_ident_char(ch: str) -> bool:
+    return ch.isalnum() or ch in "_@#$"
+
+
+def _find_cics_program_start(operands: str) -> int | None:
+    """Return index right after top-level ``PROGRAM(`` outside quoted strings."""
+    depth = 0
+    i, n = 0, len(operands)
+    while i < n:
+        ch = operands[i]
+        if (ch == "'" and not is_attribute_reference(operands, i)) or ch == '"':
+            i = _skip_quoted(operands, i)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(depth - 1, 0)
+        elif (
+            depth == 0
+            and ch in "Pp"
+            and (i == 0 or not _is_ident_char(operands[i - 1]))
+        ):
+            match = _CICS_PROGRAM_HEAD_RE.match(operands, i)
+            if match is not None:
+                return match.end()
+        i += 1
+    return None
+
+
+def _extract_cics_program_arg(operands: str) -> str | None:
+    """Return the trimmed argument inside ``PROGRAM(...)``, handling nested parens."""
+    start = _find_cics_program_start(operands)
+    if start is None:
+        return None
+    depth = 1
+    i, n = start, len(operands)
+    while i < n:
+        ch = operands[i]
+        if (ch == "'" and not is_attribute_reference(operands, i)) or ch == '"':
+            i = _skip_quoted(operands, i)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return operands[start:i].strip()
         i += 1
     return None
 

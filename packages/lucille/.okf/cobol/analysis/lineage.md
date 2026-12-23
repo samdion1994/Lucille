@@ -147,9 +147,11 @@ Takes `FieldFlowReport`s (or `to_dict()`), `DatasetBinding`s, and
   join_edges=..., join_caveats=..., unjoined=...)` rebuilds identically
   without re-running JCL (`TestStoredJoinEdges`, `TestStoredJoinState`).
 * **Start matching & output**: `ImpactResult.start_found` is True for declared
-  items with no edges (`notes` explains no flow, #546). Ambiguous bare names
-  trace per qualified match (`_start_groups`, copybook fields grouped across
-  programs) with `ImpactResult.ambiguous` + caveat (#540). `written_names`
+  items with no edges (`notes` explains no flow, #546), and `impact()` still
+  finalizes through `_finish(..., extra_programs=set(matched))` so program-level
+  caveats (e.g. untraced `EXEC CICS` / `EXEC DLI`) survive zero-hit queries.
+  Ambiguous bare names trace per qualified match (`_start_groups`, copybook
+  fields grouped across programs) with `ImpactResult.ambiguous` + caveat (#540). `written_names`
   (`add_written_names` from `ParseResult.expansion_replaced_names`) lets
   queries use `COPY ... REPLACING` spellings like `:P:-AMT`. `IN` and `OF`
   both work (`_names.split_qualified_name`, #541). `ImpactResult.to_text()`

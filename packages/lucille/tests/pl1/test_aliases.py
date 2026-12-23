@@ -67,9 +67,9 @@ class TestExternalAlias:
         ast = _parse(" CALL LOCALN;\n DCL LOCALN ENTRY EXTERNAL('REALPGM');")
         assert ast.dependencies == ["LOCALN", "REALPGM"]
 
-    def test_factored_declaration_is_not_resolved(self):
+    def test_factored_declaration_is_resolved(self):
         ast = _parse(" DCL (A, B) ENTRY EXTERNAL('X');\n CALL A;")
-        assert ast.dependencies == ["A"]
+        assert ast.dependencies == ["A", "X"]
 
     def test_quoted_call_is_never_resolved(self):
         ast = _parse(" DCL L ENTRY EXTERNAL('REAL');\n CALL 'L';")

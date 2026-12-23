@@ -252,9 +252,12 @@ one record:
 **`compute_program_data_items(ast)`** walks all four DATA DIVISION sections:
 - Resolves top-level 01-level REDEFINES chains in-place per section.
 - Recovers misnested level-77s via `_find_misnested_level_77_items()`.
-- Places **level-66 RENAMES** (`renames_layout`, #563) in the preceding record
-  (single operand inherits PIC/USAGE; THRU range is a DISPLAY group; unplaceable
-  entries go to `unresolved`).
+- Places **level-66 RENAMES** (`renames_layout`, #563) in the immediately
+  preceding record by AST declaration order (falling back to `(line, column)`
+  source order via `_preceding_record`, so same-line `01 ... 66 RENAMES`
+  attaches to its own record and a leading `66` stays unresolved; single operand
+  inherits PIC/USAGE; THRU range is a DISPLAY group; unplaceable entries go to
+  `unresolved`).
 - Models **`SYNCHRONIZED` slack bytes** (`models/sync_slack.py`, ORACLE-C2):
   IBM alignment (`_storage.sync_boundary`: 2 for 1-4 digit binary, 4 for 5+ digit
   binary / `COMP-1` / `INDEX` / pointers, 8 for `COMP-2` / `POINTER-64`), slack

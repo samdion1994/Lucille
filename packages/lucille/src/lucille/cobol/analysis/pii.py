@@ -22,8 +22,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from ..layout.offsets import compute_record_layout, renames_layout
 from ..models.ast_base import SourceLocation
-from ..models.data_items import CobolDataItem
+from ..models.data_items import CobolDataItem, RenamesItem
 from ..models.exec_statements import ExecCicsStatement
 from ..models.program import CobolProgram
 from ..models.statements import (
@@ -621,19 +622,167 @@ class _PiiIndex:
     groups_by_name: dict[str, list[tuple[str, ...]]] = field(default_factory=dict)
 
 
+@dataclass
+class _RootSpans:
+    """Byte-offset spans belonging to one shared storage area (01 root or FD)."""
+
+    pii: list[tuple[int, int, PiiClassification]] = field(default_factory=list)
+    pii_all: list[PiiClassification] = field(default_factory=list)
+    items: list[tuple[tuple[str, ...], int, int]] = field(default_factory=list)
+    unknown_roots: list[tuple[str, ...]] = field(default_factory=list)
+
+
+def _storage_root_key(
+    record: CobolDataItem,
+    siblings_by_name: dict[str, CobolDataItem],
+    section_name: str,
+) -> str:
+    """Canonical storage-area key shared by FD implicit redefinitions and REDEFINES."""
+    if section_name == "FILE":
+        fd_name = record.get_metadata("fd_file_name")
+        if fd_name:
+            return f"FD:{str(fd_name).upper()}"
+    current = record
+    visited: set[int] = {id(current)}
+    while current.redefines:
+        target = siblings_by_name.get(current.redefines.upper())
+        if target is None or id(target) in visited:
+            break
+        visited.add(id(target))
+        current = target
+    return f"REC:{id(current)}"
+
+
+def _register_alias_path(
+    index: _PiiIndex,
+    path: tuple[str, ...],
+    entries: list[PiiClassification],
+) -> None:
+    """Register *path* in *index* as exposing every PII item in *entries*."""
+    bucket = index.group_paths.get(path)
+    if bucket is None:
+        bucket = []
+        index.group_paths[path] = bucket
+        index.groups_by_name.setdefault(path[-1], []).append(path)
+    existing = {entry.qualified_name for entry in bucket}
+    for entry in entries:
+        if entry.qualified_name not in existing:
+            bucket.append(entry)
+            existing.add(entry.qualified_name)
+
+
+def _collect_record_spans(
+    record: CobolDataItem,
+    bucket: _RootSpans,
+    classified_by_path: dict[tuple[str, ...], PiiClassification],
+) -> list[dict[str, Any]]:
+    """Lay out *record*, recording PII and non-PII byte spans into *bucket*."""
+    record_layout = compute_record_layout(record)
+    for item in record_layout:
+        if item.level == 88 or item.name.upper() == "FILLER":
+            continue
+        path = tuple(part.upper() for part in item.qualified_name.split("."))
+        classified = classified_by_path.get(path)
+        if classified is not None:
+            bucket.pii_all.append(classified)
+        if (
+            item.byte_offset is not None
+            and item.byte_length is not None
+            and item.byte_length > 0
+        ):
+            start = item.byte_offset
+            end = start + item.byte_length
+            if classified is not None:
+                bucket.pii.append((start, end, classified))
+            else:
+                bucket.items.append((path, start, end))
+        elif item.level == 1 and classified is None:
+            bucket.unknown_roots.append(path)
+    return [item.to_dict() for item in record_layout]
+
+
+def _collect_renames_spans(
+    section: Any,
+    placed: list[tuple[CobolDataItem, list[dict[str, Any]]]],
+    record_roots: dict[str, str],
+    roots: dict[str, _RootSpans],
+) -> None:
+    """Record level-66 RENAMES byte spans under their owning storage root."""
+    for node in getattr(section, "children", ()):
+        if not isinstance(node, RenamesItem):
+            continue
+        entry = renames_layout(node, placed)
+        if entry is None:
+            continue
+        root_name = str(entry.get("parent_qualified_name") or "").upper()
+        root_key = record_roots.get(root_name)
+        start = entry.get("byte_offset")
+        length = entry.get("byte_length")
+        if root_key is None or start is None or not length:
+            continue
+        path = tuple(part.upper() for part in str(entry["qualified_name"]).split("."))
+        roots[root_key].items.append((path, int(start), int(start) + int(length)))
+
+
+def _index_section_aliases(
+    section: Any,
+    section_name: str,
+    classified_by_path: dict[tuple[str, ...], PiiClassification],
+    index: _PiiIndex,
+) -> None:
+    """Index REDEFINES, FD implicit multiple-01 redefinitions, and level-66 RENAMES."""
+    records = [
+        r for r in getattr(section, "data_items", ()) if isinstance(r, CobolDataItem)
+    ]
+    if not records:
+        return
+    siblings_by_name = {(r.name or "").upper(): r for r in records if r.name}
+    roots: dict[str, _RootSpans] = {}
+    record_roots: dict[str, str] = {}
+    placed: list[tuple[CobolDataItem, list[dict[str, Any]]]] = []
+    for record in records:
+        root_key = _storage_root_key(record, siblings_by_name, section_name)
+        if record.name:
+            record_roots[record.name.upper()] = root_key
+        bucket = roots.setdefault(root_key, _RootSpans())
+        record_dicts = _collect_record_spans(record, bucket, classified_by_path)
+        placed.append((record, record_dicts))
+
+    _collect_renames_spans(section, placed, record_roots, roots)
+
+    for bucket in roots.values():
+        if not bucket.pii_all:
+            continue
+        for path, start, end in bucket.items:
+            overlapped = [
+                entry
+                for p_start, p_end, entry in bucket.pii
+                if start < p_end and p_start < end
+            ]
+            if overlapped:
+                _register_alias_path(index, path, overlapped)
+        for path in bucket.unknown_roots:
+            _register_alias_path(index, path, bucket.pii_all)
+
+
 def _collect_pii_items(ast: CobolProgram) -> _PiiIndex:
     """Walk DATA DIVISION items and return classifications plus lookup maps.
 
-    Also maps group paths and bare group names to classified elementary items
-    inside them so ``WRITE CUSTOMER-REC`` and qualified ``OF``/``IN`` operands
-    resolve accurately.
+    Also maps group paths, bare group names, and storage aliases (REDEFINES,
+    FILE SECTION multiple-01 implicit redefinitions, and level-66 RENAMES) to
+    overlapping classified elementary items so ``WRITE CUSTOMER-REC``, aliased
+    outputs, and qualified ``OF``/``IN`` operands resolve accurately.
     """
     index = _PiiIndex()
     data_div = ast.get_division("DATA")
     if data_div is None:
         return index
 
-    def walk(item: CobolDataItem, ancestors: list[str]) -> None:
+    def walk(
+        item: CobolDataItem,
+        ancestors: list[str],
+        section_classified: dict[tuple[str, ...], PiiClassification],
+    ) -> None:
         name = (item.name or "").upper()
         if not name or item.level == 88:
             return
@@ -658,22 +807,23 @@ def _collect_pii_items(ast: CobolProgram) -> _PiiIndex:
                 )
                 index.classified.append(entry)
                 index.by_name.setdefault(name, []).append(entry)
+                section_classified[tuple(path)] = entry
                 for depth in range(1, len(ancestors) + 1):
-                    grp_path = tuple(ancestors[:depth])
-                    if grp_path not in index.group_paths:
-                        index.group_paths[grp_path] = []
-                        index.groups_by_name.setdefault(grp_path[-1], []).append(
-                            grp_path
-                        )
-                    index.group_paths[grp_path].append(entry)
+                    _register_alias_path(index, tuple(ancestors[:depth]), [entry])
             return
         for child in children:
-            walk(child, path)
+            walk(child, path, section_classified)
 
-    for section in getattr(data_div, "_sections", {}).values():
+    for sec_key, section in getattr(data_div, "_sections", {}).items():
+        section_classified: dict[tuple[str, ...], PiiClassification] = {}
         for root_item in getattr(section, "data_items", ()):
             if isinstance(root_item, CobolDataItem):
-                walk(root_item, [])
+                walk(root_item, [], section_classified)
+        if section_classified:
+            section_name = str(
+                getattr(section, "section_name", None) or sec_key
+            ).upper()
+            _index_section_aliases(section, section_name, section_classified, index)
     return index
 
 

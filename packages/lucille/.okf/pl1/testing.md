@@ -100,3 +100,6 @@ CodeRabbit on PR 142 (2026-12-09): tests/pl1/test_bug_hunt_1209b_review.py cover
 CodeRabbit round 3 on PR 142 (2026-12-10): tests/pl1/test_bug_hunt_1209b_review.py adds the double-quote split and saved-substitution cases.
 
 2026-12-10 (bug hunt): `tests/pl1/test_bug_hunt_1210_pl1.py` (25 tests) covers preprocessor comment-in-string cleaning, `%ELSE %IF` / nested `%IF` chains, `%IF ... %THEN %END`, iterative comment skipping, `%DO`/`%SELECT`/`%PROC` nesting inside untaken `%IF`, factored `%DCL`, function-reference nesting under `ELSE`/`WHEN`/`OTHERWISE`, phantom function-reference filtering (`%INCLUDE`, `FETCH`, `RELEASE`, `END`, `.`/`->`, `PACKAGE EXPORTS`, entry-variable assignment), `%SELECT` in `%PROC`, and `_literal_suffix` adjacency.
+
+2026-12-23 (bug hunt): `tests/pl1/test_bug_hunt_1223_pl1.py` (11 tests) covers preprocessor bit-suffix/float-exponent preservation, unfactored multi-variable `%DCL`, double-quoted `%ASSIGN`/`%IF`, factored `EXTERNAL('...')` aliases (also updated in `tests/pl1/test_aliases.py`), structure-field shadowing of outer `ENTRY RETURNS(...)`, alias resolution on entry-variable candidates, `GENERIC` function references (and shadowing), secondary `ENTRY ... RETURNS(...)` span exclusion, and subscripted qualified entry-variable calls (`ARR(1).FN(X)`).
+

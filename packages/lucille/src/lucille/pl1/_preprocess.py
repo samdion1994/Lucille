@@ -30,11 +30,12 @@ import re
 
 _NAME = r"[A-Z@#$_][A-Z0-9@#$_]*"
 _NAME_LIST = rf"{_NAME}(?:\s*,\s*{_NAME})*"
-_DCL = re.compile(
-    rf"^%\s*(?:DCL|DECLARE)\s+(?:\(\s*({_NAME_LIST})\s*\)|({_NAME_LIST})\b)",
+_LITERAL = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|[+-]?\d+"
+_DCL_HEAD = re.compile(
+    r"^%\s*(?:DCL|DECLARE)(?:\s+(?!\s*=)|(?=\())",
     re.IGNORECASE,
 )
-_ASSIGN = re.compile(rf"^%\s*({_NAME})\s*=\s*('(?:[^']|'')*'|[+-]?\d+)\s*$", re.I)
+_ASSIGN = re.compile(rf"^%\s*({_NAME})\s*=\s*({_LITERAL})\s*$", re.I)
 _IF_HEAD = re.compile(r"%\s*IF\b", re.IGNORECASE)
 _THEN_KW = re.compile(r"%\s*THEN\b", re.IGNORECASE)
 _ELSE_HEAD = re.compile(r"%\s*ELSE\b", re.IGNORECASE)
@@ -70,11 +71,17 @@ _BODY_END = re.compile(rf"^%?\s*END\b(?!\s*=)\s*({_NAME})?", re.IGNORECASE)
 _ACTIVATION = re.compile(
     rf"^%\s*(DEACTIVATE|DEACT|ACTIVATE|ACT)\s+({_NAME_LIST})", re.IGNORECASE
 )
-_CONDITION = re.compile(
-    rf"^\s*({_NAME})\s*(=|\^=|¬=|<>)\s*('(?:[^']|'')*'|[+-]?\d+)\s*$", re.I
-)
-_WORD = re.compile(_NAME, re.IGNORECASE)
+_CONDITION = re.compile(rf"^\s*({_NAME})\s*(=|\^=|¬=|<>)\s*({_LITERAL})\s*$", re.I)
+_WORD_START = re.compile(_NAME, re.IGNORECASE)
 _QUOTED = re.compile(r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|/\*.*?\*/)", re.DOTALL)
+_REPLACE_TOKEN = re.compile(
+    rf"'(?:[^']|'')*'(?:[A-Z][A-Z0-9]*)?"
+    rf'|"(?:[^"]|"")*"(?:[A-Z][A-Z0-9]*)?'
+    rf"|/\*.*?\*/"
+    rf"|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[EDQSF][+-]?\d[\d_]*)?(?:B?I|B)?"
+    rf"|(?P<word>{_NAME})",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def _labels(statement: str) -> frozenset[str]:
@@ -126,6 +133,8 @@ def _statements(text: str) -> list[tuple[int, int]]:
 def _value(literal: str) -> str:
     if literal.startswith("'"):
         return literal[1:-1].replace("''", "'")
+    if literal.startswith('"'):
+        return literal[1:-1].replace('""', '"')
     return literal
 
 
@@ -421,11 +430,10 @@ class _Preprocessor:
             self.activation(activation.group(1), activation.group(2))
             self.pending_else = None
             return
-        dcl, assign = _DCL.match(clean), _ASSIGN.match(clean)
+        dcl, assign = _DCL_HEAD.match(clean), _ASSIGN.match(clean)
         if dcl is not None:
-            names = dcl.group(1) or dcl.group(2)
-            for name in names.split(","):
-                self.declared.add(name.strip().upper())
+            for name in _extract_dcl_names(clean[dcl.end() :]):
+                self.declared.add(name)
         elif assign is not None and assign.group(1).upper() in self.declared:
             name = assign.group(1).upper()
             if self.certain:
@@ -449,15 +457,78 @@ class _Preprocessor:
         return "".join(parts)
 
 
+def _split_top_level_commas(text: str) -> list[str]:
+    """Split *text* on commas at parenthesis depth 0, ignoring quoted strings."""
+    items: list[str] = []
+    start = 0
+    depth = 0
+    index, length = 0, len(text)
+    while index < length:
+        char = text[index]
+        if char in "'\"":
+            index = _scan_string(text, index)
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            items.append(text[start:index].strip())
+            start = index + 1
+        index += 1
+    items.append(text[start:].strip())
+    return items
+
+
+def _matching_paren(text: str, start: int) -> int | None:
+    """Return index of the ``)`` matching ``text[start] == '('``, or None."""
+    depth = 0
+    index, length = start, len(text)
+    while index < length:
+        char = text[index]
+        if char in "'\"":
+            index = _scan_string(text, index)
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _extract_dcl_names(body: str, _depth: int = 0) -> list[str]:
+    """Return declared variable names from the body of a ``%DCL`` statement."""
+    if _depth > 16:
+        return []
+    names: list[str] = []
+    for item in _split_top_level_commas(body):
+        if not item:
+            continue
+        if item.startswith("("):
+            close = _matching_paren(item, 0)
+            if close is not None:
+                names.extend(_extract_dcl_names(item[1:close], _depth + 1))
+            continue
+        match = _WORD_START.match(item)
+        if match is not None:
+            names.append(match.group(0).upper())
+    return names
+
+
 def _replace_words(statement: str, values: dict[str, str]) -> str:
     """*statement* with each name in *values* replaced, outside string
-    literals (either quote) and comments."""
-    pieces = _QUOTED.split(statement)
-    for index in range(0, len(pieces), 2):
-        pieces[index] = _WORD.sub(
-            lambda m: values.get(m.group(0).upper(), m.group(0)), pieces[index]
-        )
-    return "".join(pieces)
+    literals (with any suffix), numeric constants, and comments."""
+
+    def _sub(match: re.Match[str]) -> str:
+        word = match.group("word")
+        if word is None:
+            return match.group(0)
+        return values.get(word.upper(), word)
+
+    return _REPLACE_TOKEN.sub(_sub, statement)
 
 
 def apply_preprocessor(text: str) -> str:

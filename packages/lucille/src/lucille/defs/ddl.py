@@ -60,6 +60,7 @@ class DdlTable:
     like: str | None = None
     comment: str | None = None
     label: str | None = None
+    name_parts: tuple[str, ...] = field(default=(), repr=False)
 
     def column(self, name: str) -> DdlColumn | None:
         for col in self.columns:
@@ -67,11 +68,19 @@ class DdlTable:
                 return col
         return None
 
-    def to_dict(self) -> dict[str, Any]:
+    def _split_name(self) -> tuple[str | None, str]:
+        if self.name_parts:
+            if len(self.name_parts) == 1:
+                return None, self.name_parts[0]
+            return ".".join(self.name_parts[:-1]), self.name_parts[-1]
         schema, _, table = self.name.rpartition(".")
+        return schema or None, table
+
+    def to_dict(self) -> dict[str, Any]:
+        schema, table = self._split_name()
         return {
             "name": self.name,
-            "schema": schema or None,
+            "schema": schema,
             "table": table,
             "line": self.line,
             "columns": [c.to_dict() for c in self.columns],
@@ -235,7 +244,7 @@ def _lex(
     lines = split_source_lines(source)
     deck = is_card_deck(lines)
     for line_no, raw in enumerate(lines, start=1):
-        if open_string is None:
+        if open_string is None and not in_block_comment:
             directive = _TERMINATOR_DIRECTIVE.match(raw)
             if directive:
                 terminator = directive.group(1)
@@ -352,19 +361,25 @@ class _Cursor:
             return True
         return False
 
-    def qualified_name(self) -> str | None:
-        """``A.B.C`` -> ``A.B.C`` (unquoted parts upper-cased)."""
+    def qualified_parts(self) -> list[str]:
+        """``A.B.C`` -> ``["A", "B", "C"]`` (unquoted parts upper-cased;
+        quoted identifiers keep their case and any embedded dots intact)."""
         tok = self.next()
         if tok is None or tok.kind not in ("word", "quoted"):
-            return None
+            return []
         parts = [_name_text(tok)]
         while self.peek_upper() == "." and self.peek(1) is not None:
-            self.index += 1
-            nxt = self.next()
-            if nxt is None:  # pragma: no cover - guarded by peek(1)
+            nxt = self.peek(1)
+            if nxt is None or nxt.kind not in ("word", "quoted"):
                 break
+            self.index += 2
             parts.append(_name_text(nxt))
-        return ".".join(parts)
+        return parts
+
+    def qualified_name(self) -> str | None:
+        """``A.B.C`` -> ``A.B.C`` (unquoted parts upper-cased)."""
+        parts = self.qualified_parts()
+        return ".".join(parts) if parts else None
 
     def paren_group(self) -> list[_Tok]:
         """The tokens inside the parenthesised group at the cursor (cursor moves past it)."""
@@ -679,7 +694,7 @@ class _DdlBuilder:
         if unique and cursor.accept("WHERE"):
             cursor.accept("NOT")
             cursor.accept("NULL")
-        cursor.accept("GLOBAL", "AUXILIARY", "LOB")
+        cursor.accept("GLOBAL", "AUXILIARY", "LOB", "PUBLIC")
         cursor.accept("TEMPORARY")
         kind = cursor.next()
         kind_word = kind.upper if kind else ""
@@ -690,11 +705,7 @@ class _DdlBuilder:
         elif kind_word == "VIEW":
             self.create_view(cursor, line)
         elif kind_word in ("ALIAS", "SYNONYM"):
-            name = cursor.qualified_name()
-            target = cursor.qualified_name() if cursor.accept("FOR") else None
-            self.result.aliases.append(
-                {"name": name, "kind": kind_word, "target": target, "line": line}
-            )
+            self.create_alias(cursor, kind_word, line)
         elif kind_word in (
             "TABLESPACE",
             "DATABASE",
@@ -710,12 +721,28 @@ class _DdlBuilder:
         else:
             self.ignore(words)
 
-    def create_table(self, cursor: _Cursor, line: int) -> None:
+    def create_alias(self, cursor: _Cursor, kind_word: str, line: int) -> None:
         name = cursor.qualified_name()
-        if not name:
+        target: str | None = None
+        if cursor.accept("FOR"):
+            nxt = cursor.peek(1)
+            if (
+                cursor.peek_upper() in ("TABLE", "SEQUENCE", "MODULE")
+                and nxt is not None
+                and nxt.kind in ("word", "quoted")
+            ):
+                cursor.next()
+            target = cursor.qualified_name()
+        self.result.aliases.append(
+            {"name": name, "kind": kind_word, "target": target, "line": line}
+        )
+
+    def create_table(self, cursor: _Cursor, line: int) -> None:
+        parts = cursor.qualified_parts()
+        if not parts:
             self.warn(line, "CREATE TABLE without a name")
             return
-        table = DdlTable(name=name, line=line)
+        table = DdlTable(name=".".join(parts), line=line, name_parts=tuple(parts))
         if cursor.accept("LIKE"):
             table.like = cursor.qualified_name()
         else:
@@ -751,7 +778,8 @@ class _DdlBuilder:
 
     def create_index(self, cursor: _Cursor, line: int, unique: bool) -> None:
         name = cursor.qualified_name()
-        table_name = cursor.qualified_name() if cursor.accept("ON") else None
+        table_parts = cursor.qualified_parts() if cursor.accept("ON") else []
+        table_name = ".".join(table_parts) if table_parts else None
         columns = _column_names(cursor.paren_group())
         tail = cursor.tokens[cursor.index :]
         clustered = _is_clustered(tail)
@@ -764,7 +792,7 @@ class _DdlBuilder:
             "line": line,
         }
         self.result.indexes.append(index)
-        table = self.result.table(table_name) if table_name else None
+        table = self._find_table(table_parts)
         if table is not None:
             table.indexes.append({k: v for k, v in index.items() if k != "table"})
 
@@ -818,8 +846,9 @@ class _DdlBuilder:
         self.table_element(table, remainder)
 
     def alter_table(self, cursor: _Cursor, line: int) -> None:
-        name = cursor.qualified_name()
-        table = self.result.table(name) if name else None
+        parts = cursor.qualified_parts()
+        name = ".".join(parts) if parts else None
+        table = self._find_table(parts)
         if table is None:
             self.warn(line, f"ALTER TABLE {name}, which this member does not create")
             return
@@ -836,28 +865,30 @@ class _DdlBuilder:
         target_kind = cursor.peek_upper()
         if target_kind in ("TABLE", "COLUMN", "ALIAS", "INDEX", "VIEW"):
             cursor.next()
-            name = cursor.qualified_name() or ""
+            parts = cursor.qualified_parts()
             if target_kind == "TABLE" and cursor.peek_upper() == "(":
-                self._column_comments(name, cursor, attr)
+                self._column_comments(parts, cursor, attr)
                 return
             text = self.is_text(cursor)
             if target_kind == "COLUMN":
-                table_name, _, column_name = name.rpartition(".")
-                self.set_column_text(table_name, column_name, attr, text)
+                if len(parts) >= 2:
+                    self.set_column_text(parts[:-1], parts[-1], attr, text)
             elif target_kind == "TABLE":
-                table = self.result.table(name)
+                table = self._find_table(parts)
                 if table is not None:
                     setattr(table, attr, text)
             return
         # COMMENT ON tbl (col IS 'x', col2 IS 'y')
-        name = cursor.qualified_name() or ""
-        self._column_comments(name, cursor, attr)
+        parts = cursor.qualified_parts()
+        self._column_comments(parts, cursor, attr)
 
-    def _column_comments(self, table_name: str, cursor: _Cursor, attr: str) -> None:
+    def _column_comments(
+        self, table_parts: list[str], cursor: _Cursor, attr: str
+    ) -> None:
         for part in _split_commas(cursor.paren_group()):
             sub = _Cursor(part)
             column_name = sub.qualified_name() or ""
-            self.set_column_text(table_name, column_name, attr, self.is_text(sub))
+            self.set_column_text(table_parts, column_name, attr, self.is_text(sub))
 
     @staticmethod
     def is_text(cursor: _Cursor) -> str | None:
@@ -866,10 +897,22 @@ class _DdlBuilder:
         tok = cursor.next()
         return _string_text(tok) if tok and tok.kind == "string" else None
 
+    def _find_table(self, parts: list[str]) -> DdlTable | None:
+        if not parts:
+            return None
+        target = tuple(parts)
+        for tbl in self.result.tables:
+            if tbl.name_parts:
+                if tbl.name_parts == target:
+                    return tbl
+            elif tbl.name == ".".join(parts):
+                return tbl
+        return None
+
     def set_column_text(
-        self, table_name: str, column_name: str, attr: str, text: str | None
+        self, table_parts: list[str], column_name: str, attr: str, text: str | None
     ) -> None:
-        table = self.result.table(table_name)
+        table = self._find_table(table_parts)
         column = table.column(column_name) if table else None
         if column is not None:
             setattr(column, attr, text)
@@ -967,7 +1010,7 @@ def _from_tables(tokens: list[_Tok]) -> list[str]:
         elif word == "," and expecting is False and _in_from_list(tokens, index):
             expecting = True
         elif expecting and tok.kind in ("word", "quoted") and word not in _JOIN_WORDS:
-            if word in ("SELECT", "VALUES"):
+            if tok.kind == "word" and word in ("SELECT", "VALUES", "WITH"):
                 expecting = False
             elif word in ("TABLE", "LATERAL") and _next_upper(tokens, index) == "(":
                 expecting = False
@@ -1010,9 +1053,8 @@ def _is_from_clause(tokens: list[_Tok], index: int) -> bool:
     return False
 
 
-def _common_table_names(tokens: list[_Tok]) -> list[str]:
-    """The names a ``WITH [RECURSIVE] name [(cols)] AS (...) [, ...]`` prefix defines."""
-    cursor = _Cursor(tokens)
+def _cte_clause_names(cursor: _Cursor) -> list[str]:
+    """Names defined by a ``WITH [RECURSIVE] name [(cols)] AS (...) [, ...]`` clause."""
     if not cursor.accept("WITH"):
         return []
     cursor.accept("RECURSIVE")
@@ -1021,14 +1063,23 @@ def _common_table_names(tokens: list[_Tok]) -> list[str]:
         name = cursor.qualified_name()
         if name is None:
             return names
-        names.append(name)
         if cursor.peek_upper() == "(":
             cursor.paren_group()
-        if not cursor.accept("AS"):
+        if not cursor.accept("AS") or cursor.peek_upper() != "(":
             return names
+        names.append(name)
         cursor.paren_group()
         if not cursor.accept(","):
             return names
+
+
+def _common_table_names(tokens: list[_Tok]) -> list[str]:
+    """Every CTE name defined at top level or inside subqueries."""
+    names: list[str] = []
+    for index, tok in enumerate(tokens):
+        if tok.kind == "word" and tok.upper == "WITH":
+            names.extend(_cte_clause_names(_Cursor(tokens[index:])))
+    return names
 
 
 def _in_from_list(tokens: list[_Tok], index: int) -> bool:

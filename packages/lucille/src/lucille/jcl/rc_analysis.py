@@ -386,6 +386,8 @@ def _stable_guard(guard: ConditionNode, between: set[str]) -> bool:
     far, and a named step that ran in between was "not run" when the outer
     IF tested it (issue #109 has the same rule for repeated IFs).
     """
+    if not between:
+        return True
     if _tests_running_state(guard):
         return False
     return not any(
@@ -421,6 +423,68 @@ def _repeats_enclosing_if(
     return False
 
 
+#: Reverse of :data:`_COND_OPS`: ``code cond_op rc`` <=> ``rc rc_op code``.
+_COND_TO_RC_OP: dict[str, str] = {
+    "GT": "LT",
+    "GE": "LE",
+    "EQ": "EQ",
+    "LT": "GT",
+    "LE": "GE",
+    "NE": "NE",
+}
+
+
+def _step_cond_tests(
+    step: Step, job_cond_tests: tuple[tuple[int, str, str | None], ...]
+) -> list[tuple[int, str, str | None]] | None:
+    """Applicable RC tests for *step* (its own ``COND=`` plus the JOB's), or
+    ``None`` when unjudged (``EVEN``/``ONLY``/unreadable) or none apply."""
+    cond = step.parameters.get("COND")
+    if cond is None:
+        return list(job_cond_tests) if job_cond_tests else None
+    tests, judged = _cond_rc_tests(cond)
+    if not judged:
+        return None
+    combined = [*tests, *job_cond_tests]
+    return combined or None
+
+
+def _cond_allow_condition(
+    tests: Sequence[tuple[int, str, str | None]],
+    preds: list[str],
+    context: ConditionNode,
+) -> ConditionNode | None:
+    """Condition that must hold for *tests* NOT to bypass the step.
+
+    A qualified test ``(code, op, S)`` is ignored unless ``S`` ran before the
+    step.  An unqualified test ``(code, op)`` bypasses when *any* preceding
+    step satisfies it; checking the steps referenced by *context* (and, for
+    monotone ``GT``/``GE``, the unqualified max ``RC``) is a sound necessary
+    condition that never adds unrelated step variables to the domain search.
+    """
+    pred_set = set(preds)
+    ctx_refs = _collect_referenced_steps(context) & pred_set
+    allow: ConditionNode | None = None
+    for code, op, step_name in tests:
+        rc_op = _COND_TO_RC_OP[op]
+        clauses: list[ConditionNode] = []
+        if step_name is not None:
+            if step_name in pred_set:
+                clauses.append(
+                    NotCondition(ReturnCodeCondition(step_name, rc_op, code))
+                )
+        elif ctx_refs:
+            clauses.extend(
+                NotCondition(ReturnCodeCondition(pred, rc_op, code))
+                for pred in sorted(ctx_refs)
+            )
+        elif rc_op in ("GT", "GE"):
+            clauses.append(NotCondition(ReturnCodeCondition(None, rc_op, code)))
+        for clause in clauses:
+            allow = clause if allow is None else AndCondition(allow, clause)
+    return allow
+
+
 class _FeasibilityWalker:
     """Walks a job's steps in execution order and judges each IF."""
 
@@ -430,11 +494,13 @@ class _FeasibilityWalker:
         rc_domain: tuple[int, ...],
         include_abends: bool,
         optional_steps: frozenset[str],
+        job_cond_tests: tuple[tuple[int, str, str | None], ...] = (),
     ) -> None:
         self.report = report
         self.rc_domain = rc_domain
         self.include_abends = include_abends
         self.optional_steps = optional_steps
+        self.job_cond_tests = job_cond_tests
         #: Steps bypassed every time (COND=, or an IF never true): a later
         #: ``IF S.RUN`` sees them as not run.
         self.never_run: set[str] = set()
@@ -486,8 +552,46 @@ class _FeasibilityWalker:
                     item, signatures, running_preds, guards
                 )
             elif isinstance(item, Step) and item.name:
+                self._judge_step_cond(item, running_preds, guards)
                 running_preds.append(item.name.upper())
         return running_preds
+
+    def _judge_step_cond(
+        self, step: Step, preds: list[str], guards: list[_Guard]
+    ) -> None:
+        """Mark *step* always-skipped when enclosing IF guards and its COND=
+        cannot hold together (e.g. ``IF (S1.RC > 4)`` with ``COND=(4,LT,S1)``)."""
+        if not guards or not preds or not step.name:
+            return
+        upper = step.name.upper()
+        if upper in self.never_run:
+            return
+        tests = _step_cond_tests(step, self.job_cond_tests)
+        if tests is None:
+            return
+        context = self._context(guards, preds)
+        if context is None:
+            return
+        allow = _cond_allow_condition(tests, preds, context)
+        if allow is None:
+            return
+        combined = AndCondition(context, allow)
+        if not self.include_abends and _tests_run_or_abend(combined):
+            return
+        outcome = _evaluate_over_domain(
+            combined,
+            predecessors=preds,
+            rc_domain=self.rc_domain,
+            abend_values=self.abend_values,
+            optional_steps=self.optional_steps,
+            never_run=frozenset(self.never_run),
+        )
+        if isinstance(outcome, int):
+            return
+        ever_true, ever_false, ever_unknown = outcome
+        if not ever_true and not ever_unknown and ever_false:
+            self.report.always_skipped.append(step.name)
+            self.never_run.add(upper)
 
     def _walk_branches(
         self,
@@ -664,7 +768,17 @@ def compute_feasible_paths(
     """
     report = FeasibilityReport()
     optional_steps = _collect_optional_steps(job, after_abends=include_abends)
-    walker = _FeasibilityWalker(report, rc_domain, include_abends, optional_steps)
+    job_cond = job.parameters.get("COND")
+    job_tests, job_judged = (
+        _cond_rc_tests(job_cond) if job_cond is not None else ([], True)
+    )
+    walker = _FeasibilityWalker(
+        report,
+        rc_domain,
+        include_abends,
+        optional_steps,
+        job_cond_tests=tuple(job_tests) if job_judged else (),
+    )
     bypassed = _cond_always_bypassed(job)
     if _never_runs(job):
         bypassed = [s.name for s in iter_execution_steps(job.steps) if s.name]
@@ -830,23 +944,24 @@ __all__ = [
 #: One term of an IF condition that holds only after a failure: a return
 #: code above zero, an abend, a step that did not run.
 _FAILURE_TERM = re.compile(
-    r"^(?:(?:[\w#@$]+\.){0,2}RC\s*(?:>|GT)\s*\d+"
-    r"|(?:[\w#@$]+\.){0,2}RC\s*(?:>=|GE)\s*0*[1-9]\d*"
-    r"|(?:[\w#@$]+\.){0,2}ABEND(?:\s*=\s*TRUE)?"
-    r"|(?:[\w#@$]+\.){0,2}ABENDCC\s*(?:=|EQ)\s*[SU]?\w+"
-    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.){0,2}RUN"
-    r"|(?:[\w#@$]+\.){0,2}RUN\s*=\s*FALSE"
-    r"|(?:[\w#@$]+\.){0,2}ABEND\s*=\s*TRUE)$"
+    r"^(?:(?:[\w#@$]+\.)*RC\s*(?:>|\bGT\b)\s*\d+"
+    r"|(?:[\w#@$]+\.)*RC\s*(?:>=|\bGE\b|\bNL\b|\u00ac<)\s*0*[1-9]\d*"
+    r"|(?:[\w#@$]+\.)*RC\s*(?:=|\bEQ\b)\s*0*[1-9]\d*"
+    r"|(?:[\w#@$]+\.)*RC\s*(?:\bNE\b|\u00ac=|\^=|~=|!=|<>)\s*0+"
+    r"|(?:[\w#@$]+\.)*ABEND(?:\s*=\s*TRUE)?"
+    r"|(?:[\w#@$]+\.)*ABENDCC\s*(?:=|\bEQ\b)\s*[SU]?\w+"
+    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.)*RUN"
+    r"|(?:[\w#@$]+\.)*RUN\s*=\s*FALSE)$"
 )
 #: One term that holds on a clean run: a return code of zero (or up to a
 #: limit), no abend, the step ran. The ELSE of such a test is failure-only.
 _SUCCESS_TERM = re.compile(
-    r"^(?:(?:[\w#@$]+\.){0,2}RC\s*(?:=|EQ)\s*0+"
-    r"|(?:[\w#@$]+\.){0,2}RC\s*(?:<=|LE)\s*\d+"
-    r"|(?:[\w#@$]+\.){0,2}RC\s*(?:<|LT)\s*0*[1-9]\d*"
-    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.){0,2}ABEND"
-    r"|(?:[\w#@$]+\.){0,2}ABEND\s*=\s*FALSE"
-    r"|(?:[\w#@$]+\.){0,2}RUN(?:\s*=\s*TRUE)?)$"
+    r"^(?:(?:[\w#@$]+\.)*RC\s*(?:=|\bEQ\b)\s*0+"
+    r"|(?:[\w#@$]+\.)*RC\s*(?:<=|\bLE\b|\bNG\b|\u00ac>)\s*\d+"
+    r"|(?:[\w#@$]+\.)*RC\s*(?:<|\bLT\b)\s*0*[1-9]\d*"
+    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.)*ABEND"
+    r"|(?:[\w#@$]+\.)*ABEND\s*=\s*FALSE"
+    r"|(?:[\w#@$]+\.)*RUN(?:\s*=\s*TRUE)?)$"
 )
 _AND = re.compile(r"\s*(?:&|\bAND\b)\s*")
 #: A negation applied to a parenthesized group: removing the parentheses
@@ -913,12 +1028,18 @@ def _condition_kind(condition: str, clean: frozenset[str] | None = None) -> str:
     return ""
 
 
-def _cond_failure_only(step: Step, clean: frozenset[str] = frozenset()) -> bool:
+def _cond_failure_only(
+    step: Step,
+    clean: frozenset[str] = frozenset(),
+    *,
+    has_clean_pred: bool | None = None,
+) -> bool:
     """True when *step*'s ``COND=`` bypasses it on a clean run (every return
     code 0, no abend): ``COND=ONLY``, or an RC test true at RC 0 such as
-    ``(0,EQ)`` or ``(4,GT)``. A test naming a step that may not run on a
-    clean path (not in *clean*) is ignored when that step is skipped, so it
-    proves nothing. A COND that bypasses it every time is
+    ``(0,EQ)`` or ``(4,GT)``. An unqualified test requires a preceding step
+    sure to have run cleanly (*has_clean_pred*); a test naming a step not in
+    *clean* (not yet run, or conditional) is ignored by z/OS and proves
+    nothing. A COND that bypasses it every time is
     :func:`always_bypassed_steps`' business, not this."""
     cond = step.parameters.get("COND")
     if cond is None:
@@ -928,48 +1049,52 @@ def _cond_failure_only(step: Step, clean: frozenset[str] = frozenset()) -> bool:
     tests, flags = cond_tests(cond)
     if any(str(flag).upper() == "ONLY" for flag in flags):
         return True
+    pred_ran = bool(clean) if has_clean_pred is None else has_clean_pred
     for test in tests:
-        if len(test) == 3 and not _is_clean(str(test[2]), clean):
+        if len(test) == 2:
+            if not pred_ran:
+                continue
+        elif len(test) == 3:
+            if not _is_clean(str(test[2]), clean):
+                continue
+        else:
             continue
-        if len(test) in (2, 3) and test[0].isdigit():
+        if test[0].isdigit():
             op = _COND_OPS.get(test[1].upper())
             if op is not None and op(int(test[0]), 0):
                 return True
     return False
 
 
-def _clean_run_steps(job: Job) -> frozenset[str]:
-    """Names of the steps sure to run on a clean run: outside every IF and
-    coding no ``COND=`` (a negated ``RUN`` test, or a COND test, naming any
-    other step proves no failure)."""
-    return frozenset(
-        (item.name or "").upper()
-        for item in job.steps
-        if isinstance(item, Step) and item.name and "COND" not in item.parameters
-    )
-
-
 def failure_only_steps(job: Job) -> list[Step]:
     """The steps of *job* that run only when an earlier step failed: in the
-    THEN of ``IF (S1.RC > 4)`` / ``IF ABEND`` / ``IF \u00acS1.RUN``, in the
-    ELSE of ``IF (RC = 0)``, or coded ``COND=ONLY`` / ``COND=(0,EQ)``
-    (bypassed on a clean run). A cleanup step there (delete what the job
-    made when it fails) does not run on the normal path."""
+    THEN of ``IF (S1.RC > 4)`` / ``IF (S1.RC NE 0)`` / ``IF ABEND`` /
+    ``IF \u00acS1.RUN``, in the ELSE of ``IF (RC = 0)``, or coded
+    ``COND=ONLY`` / ``COND=(0,EQ)`` (bypassed on a clean run after a
+    preceding clean step). A cleanup step there (delete what the job made
+    when it fails) does not run on the normal path."""
     found: list[Step] = []
-    clean = _clean_run_steps(job)
+    clean: set[str] = set()
+    has_clean_pred = False
 
-    def walk(items: Sequence[object], failing: bool) -> None:
+    def walk(items: Sequence[object], failing: bool, top_level: bool) -> None:
+        nonlocal has_clean_pred
         for item in items:
             if isinstance(item, ConditionalBlock):
-                kind = _condition_kind(item.condition or "", clean)
-                walk(item.then_steps, failing or kind == "failure")
-                walk(item.else_steps, failing or kind == "success")
-            elif isinstance(item, Step) and (
-                failing or _cond_failure_only(item, clean)
-            ):
-                found.append(item)
+                kind = _condition_kind(item.condition or "", frozenset(clean))
+                walk(item.then_steps, failing or kind == "failure", False)
+                walk(item.else_steps, failing or kind == "success", False)
+            elif isinstance(item, Step):
+                if failing or _cond_failure_only(
+                    item, frozenset(clean), has_clean_pred=has_clean_pred
+                ):
+                    found.append(item)
+                if top_level and "COND" not in item.parameters:
+                    has_clean_pred = True
+                    if item.name:
+                        clean.add(item.name.upper())
 
-    walk(job.steps, False)
+    walk(job.steps, False, True)
     return found
 
 
