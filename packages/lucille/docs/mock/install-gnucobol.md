@@ -6,7 +6,7 @@ The `lu mock` commands that compile and run COBOL (`run`, `init`, `debug`, `muta
 lu mock setup --check
 ```
 
-`lu mock setup` checks for GnuCOBOL 3.2 or later on your machine (`LUCILLE_MOCK_GNUCOBOL_HOME`, then `cobc` on PATH). When a Lucille release pins SHA-256 hashes for its prebuilt GnuCOBOL 3.2 trees on Linux (x64 and arm64) and Windows (from the [`gnucobol-3.2-1` release](https://github.com/samdion1994/Lucille/releases/tag/gnucobol-3.2-1), which also carries the GnuCOBOL source they were built from), `lu mock setup` downloads the tree into Lucille's own folder with no admin rights (needing only `gcc` on Linux; the Windows build carries its own C compiler). In this version, no release hashes are pinned yet, so `lu mock setup` does not download a tree: if no usable GnuCOBOL 3.2+ is found on your machine, it falls back to Docker when `docker` is available or tells you what to install below.
+`lu mock setup` checks for GnuCOBOL 3.2 or later on your machine (`LUCILLE_MOCK_GNUCOBOL_HOME`, then `cobc` on PATH). When none is found on Linux (x64 and arm64) or Windows, `lu mock setup` downloads a pinned, SHA-256-verified prebuilt GnuCOBOL 3.2 tree from the [`gnucobol-3.2-1` release](https://github.com/samdion1994/Lucille/releases/tag/gnucobol-3.2-1) (which also carries the GnuCOBOL source they were built from) into Lucille's own folder with no admin rights (needing only `gcc` on Linux; the Windows build carries its own C compiler).
 
 A GnuCOBOL 3.2 or later that is already on your PATH always wins over any downloaded tree. macOS has no download: use Homebrew (below).
 
@@ -27,7 +27,7 @@ It is one `.msi` that carries GnuCOBOL 4.0, its C compiler (MinGW gcc) and gdb, 
 Two things to know about this build:
 
 - SuperBOL labels it alpha: it is a snapshot of GnuCOBOL's 4.0 development line.
-- It has no `gcov`, so `lu mock run --coverage` cannot report line coverage with it. Tests, mocks and the debugger do not need `gcov`. If you need coverage on Windows, SuperBOL's [GnuCOBOL 3.2 All-in-One](https://superbol.eu/en/resources/windows-aio-32/) lists `gcov` in its changes (Lucille has not been run with that installer), or use Docker (`LUCILLE_MOCK_TOOLCHAIN=docker`). Once a Lucille release pins a downloadable GnuCOBOL 3.2 build, that build also includes `gcov` (point `LUCILLE_MOCK_GNUCOBOL_HOME` at it while 4.0 is on PATH; `lu mock setup --check` shows where it is).
+- It has no `gcov`, so `lu mock run --coverage` cannot report line coverage with it. Tests, mocks and the debugger do not need `gcov`. If you need coverage on Windows, use the GnuCOBOL 3.2 tree `lu mock setup` downloads (which includes `gcov`; point `LUCILLE_MOCK_GNUCOBOL_HOME` at it while 4.0 is on PATH — `lu mock setup --check` shows where it is), SuperBOL's [GnuCOBOL 3.2 All-in-One](https://superbol.eu/en/resources/windows-aio-32/) (which lists `gcov` in its changes; Lucille has not been run with that installer), or Docker (`LUCILLE_MOCK_TOOLCHAIN=docker`).
 
 ## macOS
 

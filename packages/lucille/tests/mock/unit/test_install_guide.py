@@ -83,8 +83,11 @@ def test_an_old_cobc_is_named_before_the_instruction(monkeypatch, tmp_path):
     assert message.index("3.1.2") < message.index(install_guide.install_hint())
 
 
-def test_docker_not_running_message_carries_the_instruction():
-    assert install_guide.install_hint() in docker_toolchain._DAEMON_HINT
+def test_docker_not_running_message_carries_the_instruction(monkeypatch):
+    # `_DAEMON_HINT` is evaluated at import time using `setup_hint()`, before
+    # `_no_gnucobol` stubs `gnucobol_download.asset` to None.
+    monkeypatch.undo()
+    assert gnucobol_download.setup_hint() in docker_toolchain._DAEMON_HINT
     assert "can download" not in docker_toolchain._DAEMON_HINT
 
 
