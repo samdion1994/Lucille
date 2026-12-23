@@ -3,7 +3,7 @@ type: Module
 title: Branch Constraint Extraction
 description: ConstraintExtractor (constraints.py), FieldConstraint (field_constraint.py), and pre-test loop entry analysis (_loop_entry.py) -- Phase 4a of gen-fixtures.
 tags: [analysis, fixtures, constraints, loop-entry, carriers, cics-resp, sqlcode]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Branch Constraint Extraction
@@ -39,8 +39,12 @@ report = ConstraintExtractor().extract(
 `extract()` accepts an AST or [`ProgramContext`](../analysis.md#calling-conventions)
 (sharing one xref for named constants and carriers). `extra_fed_names` adds
 boundary-fed items such as `ProgramFixtureGenerator(entry_parameters=True)`'s
-USING parameters. `_build_relational_constraint` and EVALUATE WHEN selectors
-fold `DFHRESP(<cond>)` to EIBRESP numbers (`_fold_cics_value`) and read-only
+USING parameters. `_build_relational_constraint` (via
+`_build_register_relational`, `_resolve_relational_operands` /
+`_fold_constant_pair`, and `_build_field_value_constraint`) and EVALUATE WHEN
+selectors (`_extract_evaluate_selector` -> `_extract_evaluate_true_selector`,
+`_resolve_evaluate_subject`, `_extract_evaluate_literal_selector`) fold
+`DFHRESP(<cond>)` to EIBRESP numbers (`_fold_cics_value`) and read-only
 WORKING-STORAGE VALUE items (`_named_constants`, stored on
 `ProgramLayoutIndex.named_constants`) to their literals.
 
@@ -61,7 +65,8 @@ WORKING-STORAGE VALUE items (`_named_constants`, stored on
   joined by `GUARD_ALTERNATIVES` `"|"`, decoded by `_path_options`).
   * **Transparent status guards (O6)**: `_StatusGuards(...).passes_on_success`
     omits IF guards testing only FILE STATUS (`00`), `SQLCODE` (`0`), or
-    `SQLSTATE` (`00000`) when success picks the staying arm (`_evaluate`).
+    `SQLSTATE` (`00000`) when success picks the staying arm (`_evaluate` via
+    `_evaluate_logical` and `_evaluate_comparison`).
   * **Derived flags (`_DerivedFlags`, O6)**: an IF guard testing an unfed
     non-REDEFINES flag with a VALUE whose sole writer is one `MOVE literal` /
     `SET 88 TO TRUE` inside a single enclosing IF arm substitutes that setting
@@ -85,9 +90,9 @@ WORKING-STORAGE VALUE items (`_named_constants`, stored on
 
 ## Status tests, statement sites and sequence constraints
 
-* **`status_tests`**: maps uppercased data names to two-character FILE STATUS
-  codes tested in IF/EVALUATE/88s (drives file-status error families, not
-  branch constraints).
+* **`status_tests`**: `_status_tests` (via `_StatusTestCollector`) maps
+  uppercased data names to two-character FILE STATUS codes tested in
+  IF/EVALUATE/88s (drives file-status error families, not branch constraints).
 * **`statement_sites`**: maps boundary lines to `StatementSite(paragraph,
   enclosing, handlers, duplicate_key, organization, open_modes, loops,
   always_one_row)`:
@@ -133,7 +138,8 @@ WORKING-STORAGE VALUE items (`_named_constants`, stored on
   `#1`/`#2` arm variants. `_isolate_disjuncts` conjoins negations of sibling
   disjuncts onto each variant (`BranchConstraints.disjunct_lengths` records
   own conjunct count for naming).
-* **EVALUATE ordering (`_negate_earlier_whens`, `_negate_prior_arms`, #509)**:
+* **EVALUATE ordering (`_extract_evaluate_group`, `_extract_evaluate_default`,
+  `_negate_earlier_whens`, `_negate_prior_arms`, #509)**:
   each later `WHEN` conjoins negations of earlier single-constraint arms (or
   one admitting conjunct via `_admits` from multi-conjunct earlier arms).
   `WHEN OTHER` produces one `not_in_set` when all earlier arms are single
@@ -163,12 +169,15 @@ WORKING-STORAGE VALUE items (`_named_constants`, stored on
   other write/REDEFINES/88-SET in xref, `_holds_losslessly` satisfied, and no
   READ/RETURN/GO TO between comparison and MOVE (`_refills_between`).
 * **CALL `RETURN-CODE` (#831, #839)**: IF or EVALUATE testing `RETURN-CODE`
-  (or a field last written by `MOVE RETURN-CODE TO field`) after a same-
-  paragraph CALL on every path constrains synthetic `CALL@<line>.RETURN-CODE`
-  (`ProgramLayoutIndex.call_return_code`, `S9(4)` binary).
+  (or a field last written by `MOVE RETURN-CODE TO field`, resolved via shared
+  `_Carriers._preceding_statements` / `_always_runs` / `_register_move_line`)
+  after a same-paragraph CALL on every path constrains synthetic
+  `CALL@<line>.RETURN-CODE` (`ProgramLayoutIndex.call_return_code`, `S9(4)`
+  binary).
 * **SQL `SQLCODE` (#840)**: same rule against the nearest prior EXEC SQL in
-  the same paragraph (`_Carriers.sql_code`, broken by intervening CALL or
-  SQLCODE write) -> synthetic `SQL@<line>.SQLCODE` / `FETCH@<line>.SQLCODE`
+  the same paragraph (`_Carriers.sql_code`, sharing `_register_move_line`,
+  broken by intervening CALL or SQLCODE write) -> synthetic
+  `SQL@<line>.SQLCODE` / `FETCH@<line>.SQLCODE`
   (`ProgramLayoutIndex.sql_code`, `S9(9)` binary; `SQLSTATE` unmodeled).
 * **CICS `RESP` / `RESP2` (#525, #527, #529)**: `_tag_cics_responses` sets
   `FieldConstraint.response_sites` and `answered_by` (`_Carriers.cics_response`:

@@ -33,7 +33,9 @@ from lucille.cobol.preprocess import (
 )
 ```
 
-`strip_compiler_directives` blanks `PROCESS` / `CBL` option cards ahead of the
+`strip_compiler_directives` (implemented by `_DirectiveStripper` using
+`_directive_line_layout`, `_is_id_division_header`, and `_is_option_card`)
+blanks `PROCESS` / `CBL` option cards ahead of the
 program. Sequence-area presence is decided from cols 1-6 (blank or digits), and
 the directive section closes at `ID_DIVISION_HEADER_RE` (any 6 chars + blank
 col 7, shared with `CobolParser._skip_to_identification_division`), so a tagged
@@ -77,7 +79,9 @@ preprocess_conditional_compilation(
 ```
 
 Implemented by `_ConditionalCompiler` (`_DIRECTIVES` handler dispatch +
-`_ConditionParser` / `_evaluate_condition`). `CobolParser.parse` runs it on any
+`_ConditionParser` / `_evaluate_condition`; `_ConditionParser._parse_primary`
+delegates parenthesized conditions and `DEFINED(...)` calls to
+`_try_parse_paren_condition` and `_parse_defined_call`). `CobolParser.parse` runs it on any
 source containing `>>` (after normalization, before COPY strip and `REPLACE`);
 `_skip_to_identification_division` preserves `>>` lines ahead of the header.
 Directive lines and skipped branches are blanked in place.
@@ -109,8 +113,9 @@ Directive lines and skipped branches are blanked in place.
   (`_ASCII_INTEGER_RE` — rejects Unicode `²` and `--5`;
   `tests/cobol/regression/test_define_arithmetic_odd_operands.py`) and defined
   integer vars (`+ - * /`, parentheses) is evaluated via
-  `_eval_define_arithmetic` (also shared with `>>IF`/`>>WHEN` arithmetic
-  operands; inexact/non-integer warns and evaluates FALSE). A lone word
+  `_eval_define_arithmetic` (backed by `_DefineArithParser`, also shared with
+  `>>IF`/`>>WHEN` arithmetic operands; inexact/non-integer warns and evaluates
+  FALSE). A lone word
   (`_DEFINE_WORD_RE`, `AS A`) copies `A`'s value of any type (`AS (A)` is
   integer arithmetic); an undefined word warns and stores the word.
   `_COND_TOKEN_RE` reads `X -1` as `X`, `-1` and treats the sign between two

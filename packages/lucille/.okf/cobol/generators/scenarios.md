@@ -54,7 +54,10 @@ plan.coverage.details    # list[ArmOutcome]: arm_key, parent_proc, status,
 
 ## Branch targeting, merging, and naming
 
-- **CFG join by `(line, column)`:** `BranchConstraints` joins to `BranchNode` on
+- **CFG join by `(line, column)`:** `ScenarioPlanner.plan()` delegates branch
+  and arm targeting to `_BranchArmPlanner` (`plan_all_branches()`,
+  `_plan_branch()`, `_plan_arm()`, `_build_arm_scenario()`, `_record_followups()`,
+  with `_assemble_arm_scenario()`). `BranchConstraints` joins to `BranchNode` on
   `(line, column)` (both from the statement's `SourceLocation`), never on
   `branch_id` counters or `parent_proc` casing (`scanner.py` uppercases while
   `ConstraintExtractor` preserves case).
@@ -174,7 +177,8 @@ WS-PREV-BRANCH`) produces `BranchConstraints.correlations[arm_id]`
   `status_field` -> `"35"`, never OPEN OUTPUT). File statements fail per site
   (`site_status_key`: `"READ:F@99"`) so other READs on the same file keep running.
 - **file status (`_file_status_scenarios`):** one scenario per `(statement,
-  code)` tested in `ConstraintReport.status_tests`, filtered by
+  code)` tested in `ConstraintReport.status_tests`, filtered via
+  `_eligible_file_status_codes()` / `_narrow_status_codes()` against
   `_STATUS_CODES_BY_OPERATION` and `_IMPOSSIBLE_BY_ORGANIZATION` (no `"02"`/`"2x"`
   on sequential, no `"34"` on indexed/relative, no `"23"` on sequential READ,
   `"02"` only if `StatementSite.duplicate_key`, never `"35"` on OPEN OUTPUT). A

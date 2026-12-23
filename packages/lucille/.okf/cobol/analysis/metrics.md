@@ -44,7 +44,8 @@ Detects recursion-driven infinite-loop risks via two mechanisms:
   * `GOTO_LOOP` / `MIXED` cycles grade by `_has_escape` over the cycle's
     **strongly connected component** (`_components`, Tarjan over
     `_ESCAPE_EDGE_TYPES` = `INTERNAL_EDGE_TYPES` minus synthetic `IF_BRANCH`/
-    `EVALUATE_BRANCH` edges, #393): `HIGH` if no node in the SCC has an
+    `EVALUATE_BRANCH` edges, #393, split with `_escape_successors` and
+    `_pop_scc`): `HIGH` if no node in the SCC has an
     outgoing edge or exit (`has_stop_run`, `has_goback`, `has_exit_program`,
     `has_cics_exit`, `has_abend_call`; never `has_return`, which is SORT
     RETURN), else `MEDIUM`. Fall-through-only cycles are never reported.
@@ -101,7 +102,10 @@ same-named paragraphs in different sections are measured separately via
   IF/EVALUATE/SEARCH/loop-PERFORM only (not handler clauses); `fan_in` /
   `fan_out` count distinct `PERFORM_EDGE_TYPES | GOTO_EDGE_TYPES` neighbors;
   `rating` is LOW/MODERATE/HIGH from `ComplexityThresholds` (defaults
-  `moderate=10`, `high=20`). Walks `HANDLER_CLAUSE_PAIRS`
+  `moderate=10`, `high=20`). `_analyze_paragraph` delegates traversal and
+  scoring to `_walk_node`, `_score_node` (using `_evaluate_bool_ops` for raw
+  EVALUATE WHEN conditions), and `_walk_handler_clauses` over
+  `HANDLER_CLAUSE_PAIRS`
   ([../ast-models.md](../ast-models.md#nested-statement-bodies)) with an
   `id()` visited set.
 

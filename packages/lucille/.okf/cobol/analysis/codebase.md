@@ -127,8 +127,12 @@ deduplicate rendered edges via `_rendered_copy_edges`.
 * Incremental API: `build_from_results(paths, results)` wraps `begin_build()`,
   `absorb(batch_result) -> GraphPart`, `absorb_missing(path)`, and
   `assemble(parts)` (duplicate PROGRAM-ID check, `_resolve_entry_names()`,
-  sorting). `CodebaseGraph.copy_sites` maps `file -> [(member, line)]` (not in
-  `to_dict()`).
+  sorting). `_absorb_parse` delegates missing/failed parses to
+  `_absorb_missing_ast`, warnings/errors to `_record_parse_diagnostics`, and
+  per-unit statement collection to `_absorb_unit` / `_absorb_unit_statement`;
+  `CodebaseGraph.cycles()` splits adjacency and SCC popping into
+  `_call_adjacency` / `_pop_cycle_component`. `CodebaseGraph.copy_sites` maps
+  `file -> [(member, line)]` (not in `to_dict()`).
 
 Backs `codebase-graph` and `copybook-impact`. **Not joined to JCL** (JCL joins
 live in [lineage.md](lineage.md) and MCP `jobs_running`/`dataset_users`).
@@ -185,7 +189,8 @@ multiset into `preexisting`; `relativized(root)` normalizes to `/`;
 ([../cli.md](../cli.md#check)).
 
 **`unused_code.py`**: `UnusedCodeAnalyzer(graph, copybook_dirs, jcl_runs,
-jcl_files).analyze()` -> `UnusedCodeReport`:
+jcl_files).analyze()` -> `UnusedCodeReport` (delegating to `_analyze_copybooks`,
+`_analyze_programs`, and `_append_caveats`):
 
 * `unused_copybooks`: files under `copybook_dirs` whose member name is not in
   `graph.members` and path is no COPY edge's.

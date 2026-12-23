@@ -3,7 +3,7 @@ type: Module
 title: Field Widening Analyzer
 description: FieldWideningAnalyzer (field_widening.py) -- predicts truncation, record layout shifts, shared-layout duplicates, DB2 columns, and reference-modifier breakage when changing a COBOL field's PICTURE or USAGE.
 tags: [analysis, field-widening, lineage, picture, layout, truncation]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Field Widening Analyzer
@@ -56,10 +56,12 @@ with `caveats_text` ([../cli.md](../cli.md#output-format)). `change-scope
 Findings deduplicate on `(program, field, kind)` (`refmod` also on `line`) and
 sort by `SEVERITIES` from `lucille.core.severity` (`error`, `warning`, `info`):
 
-* **`truncation`**: traces forward `impact()` item hits carrying `Capacity`
+* **`truncation`**: `_truncations` traces forward `impact()` item hits via
+  `_walk_truncation_path` and `_truncation_finding`, carrying `Capacity`
   (`Capacity.through` at each item hop: integer/decimal digits + sign for
   numeric / numeric-edited, character count for rest, byte length with
-  `group=True` for groups; `losses()` follows MOVE alignment).
+  `group=True` for groups; `losses()` delegates MOVE alignment checks to
+  `_numeric_to_numeric_losses` and `_numeric_to_char_losses`).
   * Signed numeric -> elementary alphanumeric loses sign (#765/#822);
     non-integer numeric -> elementary alphanumeric is `INVALID_MOVE` (`error`
     when exact). Group receivers and `overlap` hops (group MOVE / READ INTO /
@@ -74,8 +76,9 @@ sort by `SEVERITIES` from `lucille.core.severity` (`error`, `warning`, `info`):
     `DB` (`ZZ,ZZ9` drops sign, #757).
   * When narrowing (`old.losses(new)`), a backward trace flags the nearest
     feeders holding more than the new capacity.
-* **`layout`**: emitted only when byte length changes (`storage_size` of old
-  vs new PICTURE × enclosing OCCURS):
+* **`layout`**: `_layout` emits findings only when byte length changes
+  (`storage_size` of old vs new PICTURE × enclosing OCCURS), split into
+  `_layout_shifted`, `_layout_redefines`, `_layout_overlays`, and `_interfaces`:
   * Later fields in the record shift (`info`).
   * A REDEFINES over/by the record or inside it covering the changed bytes
     (a REDEFINES after the field only shifts with its target, #760) and each

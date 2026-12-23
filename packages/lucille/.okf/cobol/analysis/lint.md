@@ -126,7 +126,7 @@ senders) rather than guessing.
 | `truncation` | `MOVE_LOSES_DIGITS` | warning | sender has more integer digits than numeric receiver (`field_widening.Capacity.losses`); skips REDEFINES-overlaid senders. COMP-5 receivers use native binary capacity (`bug_patterns._receiving_capacity`: 4/9/18 digits, #853); plain COMP/BINARY keep PICTURE (`TRUNC(STD)`) |
 | | `MOVE_LOSES_CHARACTERS` | warning (constant) / info (variable) | longer sender than alphanumeric receiver. Constants (literal, or unset VALUE item) checked by value length; alphanumeric->numeric left to `move-type-check` |
 | | `ARITHMETIC_LOSES_DIGITS` | warning | ADD/SUBTRACT (TO, FROM, GIVING) or `+`/`-`-only COMPUTE with an item operand having more integer digits than receiver and no `[NOT] ON SIZE ERROR`. Literals skipped; `LENGTH OF`/`ADDRESS OF` registers stripped (`_strip_special_register_tokens`) |
-| `subscript-range` | `SUBSCRIPT_OUT_OF_RANGE` | error | all-literal subscript list matching OCCURS dimensions (ancestors first), value `< 1` or `> max_times`, scanned over `_statement_strings` (quoted literals blanked) |
+| `subscript-range` | `SUBSCRIPT_OUT_OF_RANGE` | error | all-literal subscript list matching OCCURS dimensions (ancestors first), value `< 1` or `> max_times`, scanned over `_statement_strings` (delegating recursive value walks to `_walk_statement_value`, quoted literals blanked) |
 | `next-sentence` | `NEXT_SENTENCE_IN_END_IF` | warning | END-IF-closed IF (`IfStatement.ended_by_end_if`) with something following before the period (`period_after_end_if` False and a following statement in its block). Period-terminated IFs and EVALUATE/SEARCH/inline PERFORM containers skipped |
 | `perform-range` | `PERFORM_THRU_BACKWARDS` | error | THRU end before start in `ProcedureIndex` order |
 | | `GO_TO_OUT_OF_PERFORM` | warning | GOTO/GOTO_DEPENDING edge whose source is in a PERFORM/SORT/MERGE/XML range (`FlowEdge.thru_target`; section = its paragraphs) and target is outside all ranges holding source; skips targets ending the run (STOP RUN, GOBACK, EXIT PROGRAM, CICS RETURN/XCTL/ABEND, abend CALL up to 2 hops) and DECLARATIVES |
@@ -158,11 +158,11 @@ describe the issue without release-varying `IGY` codes). In `RULES` after
 | | `CONDITION_NEVER_TRUE` / `CONDITION_VALUE_WRONG_CATEGORY` | warning / error | level-88 values using `ConditionNameItem.value_kinds` (not serialized) |
 | `data-layout` | `REDEFINES_LARGER` | warning | below level 01, both lengths known (`compute_record_layout`; skips OCCURS/ODO/national) |
 | | `RECORD_CONTAINS_MISMATCH` | warning | fixed `RECORD CONTAINS n` (no TO, not VARYING) vs longest 01 of the FD |
-| `comparison` | `COMPARISON_ALWAYS_FALSE` / `_TRUE` | warning | relational `ConditionalExpression`s: numeric vs literal with more integer digits, unsigned vs negative or `< 0`, alphanumeric `=`/`NOT =` longer literal with non-space tail. Binary (`COMP`/`COMP-4`/`COMP-5`) skipped (`TRUNC(BIN)`) |
+| `comparison` | `COMPARISON_ALWAYS_FALSE` / `_TRUE` | warning | relational `ConditionalExpression`s (walked via `_comparisons` / `_comparison_children`): numeric vs literal with more integer digits, unsigned vs negative or `< 0`, alphanumeric `=`/`NOT =` longer literal with non-space tail. Binary (`COMP`/`COMP-4`/`COMP-5`) skipped (`TRUNC(BIN)`) |
 | | `COMPARISON_NONNUMERIC_LITERAL` | warning | numeric `=`/`NOT =` non-numeric quoted literal |
 | `search-table` | `SEARCH_NOT_A_TABLE`, `SEARCH_NO_INDEX`, `SEARCH_ALL_NO_KEY` | error | SEARCH table item's OCCURS clause |
 | `divide-by-zero` | `DIVIDE_BY_ZERO` | error | DIVIDE BY/INTO literal zero, `/ 0` in COMPUTE (`_BARE_ZERO_DENOM_RE` excludes trailing `-` so `0-DIVISOR` is not flagged) |
-| `subscript-usage` | `SUBSCRIPT_COUNT`, `SUBSCRIPT_MISSING`, `SUBSCRIPT_NOT_A_TABLE`, `REFMOD_OUT_OF_RANGE` | error | word-by-word over `_statement_strings`; skips counts containing `+`/`-`, qualifiers, `LENGTH OF`, SEARCH/SET/SORT/MERGE/USE/EXEC; a name subscripted elsewhere in the same statement is not "missing" |
+| `subscript-usage` | `SUBSCRIPT_COUNT`, `SUBSCRIPT_MISSING`, `SUBSCRIPT_NOT_A_TABLE`, `REFMOD_OUT_OF_RANGE` | error | word-by-word over `_statement_strings` (`_references` -> `_check_reference_match` / `_extract_subscript_and_refmod` / `_check_subscript_finding`); skips counts containing `+`/`-`, qualifiers, `LENGTH OF`, SEARCH/SET/SORT/MERGE/USE/EXEC; a name subscripted elsewhere in the same statement is not "missing" |
 | `procedure-structure` | `EMPTY_PARAGRAPH` | info | paragraph with no statements, except the last one |
 | | `DUPLICATE_PARAGRAPH` | error (if PERFORMed/GO TO'd) / warning | same name twice in one section (or outside sections) |
 | `corresponding` | `NO_CORRESPONDING_ITEMS` | warning | MOVE/ADD/SUBTRACT CORRESPONDING groups with no common subordinates (FILLER, REDEFINES, OCCURS, 66/88 excluded) |
@@ -242,7 +242,8 @@ copybooks (`origin` = on-disk file/line/col; `location` = expanded line if
 mapped else on-disk). Format matches the parse (`preprocess_fixed` /
 `_looks_fixed_format`); free-format files and lines after `>>SOURCE FORMAT
 FREE` have no limit. Each file is `Path.resolve()`d once per call.
-`line_length_findings(path, text, free_lines)` emits:
+`line_length_findings(path, text, free_lines)` (implemented via
+`_LineLengthScanner`) emits:
 
 * `LINE_PAST_COLUMN_80` (col 81): **error**; **warning** ("comment text only")
   when text past col 80 is all comment (comment line, inline `*>` starting
@@ -263,11 +264,13 @@ Multi-file CLI runs report each copybook `line-length` finding once
 ## Program units and finding origins
 
 **Program units.** `analyze()` iterates `ast.program_units()` (outermost plus
-`contained_programs`) via `_analyze_unit` into one `LintReport` (`rules_run`,
-`failed_rules`, and `caveats` deduplicated across units; sorted/deduped once
-at end). Accepts a [`ProgramContext`](../analysis.md#calling-conventions);
-each unit gets `ProgramContext.unit` so flow, xref, and procedure index are
-shared across all rules (`flow_report` seeds outermost unit only).
+`contained_programs`) via `_analyze_unit` (delegating bug-pattern and
+compiler-check rules to `_UnitPatternRunner`) into one `LintReport`
+(`rules_run`, `failed_rules`, and `caveats` deduplicated across units;
+sorted/deduped once at end). Accepts a
+[`ProgramContext`](../analysis.md#calling-conventions); each unit gets
+`ProgramContext.unit` so flow, xref, and procedure index are shared across all
+rules (`flow_report` seeds outermost unit only).
 `LinkageChecker.collect_scope_interfaces` runs once per file. Pinned by
 `tests/cobol/regression/test_nested_program_units.py`.
 
@@ -277,8 +280,9 @@ shared across all rules (`flow_report` seeds outermost unit only).
 `apply_source_map(report, source_map, column_offset)` maps expanded-source
 lines back to disk via `ParseResult.expansion_source_map`
 ([../preprocessing.md](../preprocessing.md)) and adds `column_offset(file,
-line)` built by `source_column_offsets(main_file, preprocess_fixed)` using
-`fixed_format_column_offset()` (7 fixed-in-fixed, 0 free-in-fixed, 6
+line)` built by `source_column_offsets(main_file, preprocess_fixed)` (using
+`_read_source_for_offsets`, `_same_source_file`, and `_compute_file_layout`)
+using `fixed_format_column_offset()` (7 fixed-in-fixed, 0 free-in-fixed, 6
 fixed-in-free, 0 after `>>SOURCE FORMAT FREE`; files read via
 `read_program_source`). Whenever `origin` is emitted, `"location_basis":
 "expanded"` (`LOCATION_BASIS_EXPANDED`) is added alongside untouched

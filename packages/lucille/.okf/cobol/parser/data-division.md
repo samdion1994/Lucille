@@ -3,7 +3,7 @@ type: Module
 title: DATA DIVISION parser
 description: DATA DIVISION parsing in src/lucille/cobol/parsers/divisions/data*.py -- section scanning (FILE, WORKING-STORAGE, LOCAL-STORAGE, LINKAGE, REPORT, SCREEN/COMMUNICATION skips), FD/SD/RD entries, REPORT SECTION groups, data-item clauses (PICTURE, VALUE, USAGE, OCCURS, SIGN, SYNC), level-88/66 special entries, and DATA DIVISION EXEC SQL.
 tags: [parser, division, data-division, picture, value, usage, occurs, report-section, level-88]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # DATA DIVISION parser
@@ -30,11 +30,11 @@ recovery, container locations, OO unit markers, keyword line breaks), see
 
 | File | Role |
 |------|------|
-| `data.py` | Section scan (`_parse_section` / `_SectionState`; `_section_boundary`, `_take_section_entry` dispatching FD/SD to `_take_file_description`, RD to `_take_report_description`, EXEC SQL to `_parse_exec_sql_in_data`, level entries to `_take_level_entry`), level-number hierarchy, AST node. `_build_data_hierarchy` ends with `propagate_group_usage_and_sign()`: a group's USAGE / SIGN is pushed onto subordinates with none of their own (IBM rule; explicitness is `CobolDataItem.usage_explicit`, set by `set_usage()`). |
-| `data_clauses.py` | `DataItemClauseParser` — data-item entries and PICTURE / VALUE / USAGE / OCCURS / SIGN / SYNC / REPORT clauses. |
-| `data_file_description.py` | `FileDescriptionClauseParser` — FD / SD clause capture (BLOCK / RECORD / LABEL / DATA / REPORT / ...). |
-| `data_report_description.py` | `ReportDescriptionClauseParser` — REPORT SECTION `RD` clause capture (CODE / CONTROLS / PAGE LIMIT / HEADING / FIRST-LAST DETAIL / FOOTING / GLOBAL). |
-| `data_special_entries.py` | `SpecialEntryParser` — level-88 condition names (literal kinds in `ConditionNameItem.value_kinds`), level-66 RENAMES (`66 X` without `RENAMES`, or cut off by EOF, is skipped with error `"level-66 entry 'X' requires RENAMES; the entry is skipped"` via `_error()` on host; `66 .` reports `"level-66 entry requires a data-name"`, #108), data-division EXEC SQL blocks. |
+| `data.py` | Section scan (`_parse_section` / `_SectionState`; `_section_boundary`, `_take_section_entry` dispatching FD/SD to `_take_file_description`, RD to `_take_report_description`, EXEC SQL to `_parse_exec_sql_in_data`, level entries to `_take_level_entry`), SCREEN/COMMUNICATION skipping (`_skip_section` + `_ScreenSkipState`), level-number hierarchy, AST node. `_build_data_hierarchy` ends with `propagate_group_usage_and_sign()`: a group's USAGE / SIGN is pushed onto subordinates with none of their own (IBM rule; explicitness is `CobolDataItem.usage_explicit`, set by `set_usage()`). |
+| `data_clauses.py` | `DataItemClauseParser` — data-item entries and PICTURE / VALUE / USAGE / OCCURS / SIGN / SYNC / REPORT clauses (`_collect_report_positions`, `_parse_report_sum_clause`). |
+| `data_file_description.py` | `FileDescriptionClauseParser` — FD / SD clause capture (`_structure_fd_clauses` via `_structure_block` / `_structure_record` / `_structure_record_varying` / `_structure_label` / `_structure_simple_clause`). |
+| `data_report_description.py` | `ReportDescriptionClauseParser` — REPORT SECTION `RD` clause capture (`_dispatch_rd_clause` -> `_parse_code_clause` / `_parse_controls_clause` / `_parse_page_clause` / `_parse_page_subclause`). |
+| `data_special_entries.py` | `SpecialEntryParser` — level-88 condition names (`parse_condition_name_item` via `_advance_to_value_clause` and `_collect_condition_values`, literal kinds in `ConditionNameItem.value_kinds`; `_parse_when_set_to_false` via `_peek_signed_literal`), level-66 RENAMES (`66 X` without `RENAMES`, or cut off by EOF, is skipped with error `"level-66 entry 'X' requires RENAMES; the entry is skipped"` via `_error()` on host; `66 .` reports `"level-66 entry requires a data-name"`, #108), data-division EXEC SQL blocks. |
 
 ## Sections
 
@@ -45,20 +45,20 @@ recovery, container locations, OO unit markers, keyword line breaks), see
   in `parse_division` and `_parse_section`), preventing a preceding section from
   absorbing them as nested data items (e.g. `COLUMN 5` becoming a `CobolDataItem`
   named `COLUMN`). `_skip_section()` consumes the header (`NAME [SECTION] [.]`),
-  discards the body up to the next section/division boundary, registers an empty
+  discards the body up to `_at_skip_section_boundary`, registers an empty
   `CobolSection` (`SCREEN` / `COMMUNICATION`) plus `has_screen` /
   `has_communication` metadata, and warns naming the section. Tradeoff: a bare
   `01` or CD record directly after such a section without its own header is
   discarded with the warning.
-- **SCREEN SECTION references** (#501): while discarding a SCREEN body, each
-  named entry (`01 MAIN-SCREEN.`, identifier right after an entry-opening level
-  number not in `_SCREEN_CLAUSE_WORDS`) lands in section metadata `screen_items`
-  (`name` / `level` / `line` / `column`), and each identifier operand of
-  `USING` / `FROM` / `TO` (with `OF`/`IN` qualifiers and subscripts) or
-  `_SCREEN_VALUE_CLAUSES` (`LINE` / `COLUMN` / `COL` / `*-COLOR` / `SIZE` /
-  `CONTROL`) lands in `screen_references` (`clause` / `text` / `line` /
-  `column`); literals are ignored. Consumed by unused-variables and xref
-  ([../analysis/data-use.md](../analysis/data-use.md)).
+- **SCREEN SECTION references** (#501): while discarding a SCREEN body,
+  `_ScreenSkipState.process_token` tracks each named entry (`01 MAIN-SCREEN.`,
+  identifier right after an entry-opening level number not in
+  `_SCREEN_CLAUSE_WORDS`) into section metadata `screen_items` (`name` / `level`
+  / `line` / `column`), and each identifier operand of `USING` / `FROM` / `TO`
+  (with `OF`/`IN` qualifiers and subscripts) or `_SCREEN_VALUE_CLAUSES` (`LINE`
+  / `COLUMN` / `COL` / `*-COLOR` / `SIZE` / `CONTROL`) into `screen_references`
+  (`clause` / `text` / `line` / `column`); literals are ignored. Consumed by
+  unused-variables and xref ([../analysis/data-use.md](../analysis/data-use.md)).
 - **`REPORT` / `SCREEN` / `COMMUNICATION` as clause words.** An FD's `REPORT IS
   report-name.` is captured (`REPORT`/`REPORTS` in `_FD_CLAUSE_STARTS`,
   `fd_clauses["report_names"]`), and FILE SECTION metadata `report_files` maps

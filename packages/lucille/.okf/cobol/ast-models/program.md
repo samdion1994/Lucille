@@ -100,9 +100,11 @@ Method groups on `CobolProgram`:
 * **Stats / export:** `get_statistics`, `validate`, `to_dict(config=None)`,
   `to_json(config_or_indent=None)`.
 
-`get_all_statements()` walks contained programs too, reaching handler bodies
-through `.children` plus `NESTED_BODY_ATTRS`
-([statements.md](statements.md#nested-statement-bodies)); results are cached
+`get_all_statements()` walks contained programs too, delegating cycle-safe
+traversal to module-level `_collect_statements()` and
+`_collect_nested_statements()` (reaching handler bodies through `.children`,
+paragraph `.statements`, and `NESTED_BODY_ATTRS`,
+[statements.md](statements.md#nested-statement-bodies)); results are cached
 and invalidated by `add_division`.
 
 FD/SD entries have no node class of their own: each level-01 record carries

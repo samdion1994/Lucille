@@ -23,10 +23,11 @@ Covers `src/lucille/cobol/cli/commands/source.py`,
 
 ## Parsing subcommands
 
-* **`parse`**: prints AST JSON; optional dotted `path` extracts a subtree;
-  `--errors` shows errors only; `--stats` appends `ParseStatistics`;
-  `--find-type T` calls `ast.find_all_by_type()`. Exits 2 on a
-  recovered-but-errored parse (`--find-type` included; with `--errors` notes
+* **`parse`**: prints AST JSON; optional dotted `path` extracts a subtree
+  (`_resolve_path`, delegating level-3 paragraph/statement filtering to
+  `_resolve_level3()`); `--errors` shows errors only; `--stats` appends
+  `ParseStatistics`; `--find-type T` calls `ast.find_all_by_type()`. Exits 2 on
+  a recovered-but-errored parse (`--find-type` included; with `--errors` notes
   errors are in JSON instead of printing the re-run hint).
 * **Source encoding**: every single-file command using `_read_source` (`parse`,
   `tokenize`, `preprocess`, `expand`, `gen-data`, `lint`, analyzers) accepts
@@ -36,9 +37,13 @@ Covers `src/lucille/cobol/cli/commands/source.py`,
   source-encoding key.
 * **`batch`**: parses in parallel (`lucille.core.isolated` workers; positional
   files and/or `--glob`; `--workers`, `--encoding`, `--errors`, `--stats`).
-  Exits 2 if any file has `read_error` or `success=false`. With
-  `--copybook-path`, calls `parse_files_with_copybooks(skip_missing_copybooks=True)`
-  (in one process unless `--timeout` is given so the resolver cache is shared;
+  `_cmd_batch` delegates input expansion, option validation, JSON entry
+  formatting, and unexpanded-copybook warnings to `_collect_batch_files()`,
+  `_validate_batch_options()`, `_format_batch_entries()`, and
+  `_warn_batch_unexpanded()`. Exits 2 if any file has `read_error` or
+  `success=false`. With `--copybook-path`, calls
+  `parse_files_with_copybooks(skip_missing_copybooks=True)` (in one process
+  unless `--timeout` is given so the resolver cache is shared;
   `--strict-copybooks` records `copybook_error` and fails exit 2). Reports
   `unexpanded_copybooks` per entry and a summary stderr warning.
 * **`tokenize`**: emits `{"source_file", "tokens": [{"type", "value", "line", "column"}]}`
@@ -69,11 +74,13 @@ Encoding, RDW, ODO, FD `RECORD VARYING`, views, and compare semantics live in
 ### `gen-data`, `gen-schema`, and `convert`
 
 * **`gen-data`**: emits CSV on stdout by default (`--output` writes through
-  `csv`). `--seed` pins RNG; `--list-records` and `--describe` (includes
-  actual `seed`) are JSON modes; `--record NAME` picks a level-01
-  (`CopybookLayoutError` exits 1). CSV keeps the base layout's columns
-  (`numeric_overlay=wants_record_image` so numeric REDEFINES overlay applies
-  only when writing record bytes).
+  `csv`). `_cmd_gen_data` delegates record listing, option construction, and
+  output emission to `_list_copybook_records()`, `_build_gen_data_options()`,
+  `_emit_gen_data_output()`, and `_emit_gen_data_record()`. `--seed` pins RNG;
+  `--list-records` and `--describe` (includes actual `seed`) are JSON modes;
+  `--record NAME` picks a level-01 (`CopybookLayoutError` exits 1). CSV keeps
+  the base layout's columns (`numeric_overlay=wants_record_image` so numeric
+  REDEFINES overlay applies only when writing record bytes).
 * **`--format record|hex`**: encodes once (avoiding
   `GeneratedDataset.write_records()` double-encoding on `--output`), forces
   byte-complete layout (`for_record_image()`: FILLER in, REDEFINES out, all
@@ -102,7 +109,9 @@ Encoding, RDW, ODO, FD `RECORD VARYING`, views, and compare semantics live in
 * Data file positional (optional only with `--list-views`, which prints
   `framing_length`, `lrecl`, and REDEFINES overlays), copybook via `--copybook`
   (read through `lucille.core.source_io` with `--encoding` support; unreadable
-  or invalid codec prints a one-line error).
+  or invalid codec prints a one-line error). `_cmd_decode` delegates limit
+  validation / decoder setup to `_build_record_decoder()` and stderr caveat /
+  error reporting to `_warn_decode_result()`.
 * `--view` accepts short name or dotted path and outputs the whole record with
   the overlay in place (so `compare --view --key` works outside the overlay).
 * `--format csv` matches `gen-data` CSV byte-for-byte; `json` adds offset,

@@ -120,6 +120,18 @@ Any ambiguity poisons (removes from `env`) rather than guessing:
   (`keyed_read_key()`: RANDOM or non-sequential DYNAMIC; `KEY IS` else `RECORD
   KEY`), elementary key leaves are recorded from `env` before record reset into
   `read_keys[(FILE, line)]` (`None` if inconsistent, poisoned, or unreached).
+* **Internal structure**: `ConstantFolder._fold` splits seed building, unreached
+  site vetoing, and final result collection into `_build_seed_env`,
+  `_veto_unreached_sites`, and `_collect_known_values`. `_dispatch_one`
+  delegates to `_fold_data_statement`, `_fold_io_statement` (`_fold_write`),
+  `_fold_if`, and `_fold_evaluate`; `_write_targets` splits into
+  `_known_write_targets`, `_extract_clause_dict_targets`, and
+  `_extract_exec_targets`; `_poison_written_names` delegates to
+  `_poison_perform_frame`, `_poison_state_effects`, and
+  `_enqueue_procedure_ranges`; `_decide` splits into `_decide_logical` /
+  `_decide_conditional`; `_apply_move_target` into `_apply_zero_move` /
+  `_apply_text_move`; and `_fold_divide` into `_fold_divide_giving` /
+  `_fold_divide_into`.
 
 Tests: `tests/cobol/unit/analysis/const_fold/`,
 `tests/cobol/regression/test_const_fold_intermediate_precision.py`.

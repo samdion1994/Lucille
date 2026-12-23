@@ -183,9 +183,11 @@ between `record` and `csv`/`json`/`jsonl` (pure stdlib; `--charset`,
 `compare_records()` / `compare_files()` -> `CompareResult` (`RecordDifference`,
 `FieldDifference`, `CompareError`), built purely on `RecordDecoder`:
 
-- **Pairing:** with `key=[...]`, pairs on key tuple (`extra`/`missing` instead
-  of shifting later records); duplicate keys pair in file order and name the
-  first 10 in `caveats`. Without `key`, pairs positionally.
+- **Pairing:** `compare_records()` dispatches to `_compare_by_key()` (when
+  `key=[...]` is given, pairing on key tuple with `extra`/`missing` instead of
+  shifting later records; duplicate keys pair in file order and name the first
+  10 in `caveats`) or `_compare_by_position()` (positional pairing), sharing
+  `_compare_pair()` and `_record_difference()`.
 - **Value vs byte compare:** compares decoded values by default (`C` and `F`
   packed signs equal). `compare_bytes=True` compares raw bytes and reports
   `(unmapped bytes)` for slack past the layout (blanking ignored fields first so

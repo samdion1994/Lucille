@@ -3,7 +3,7 @@ type: Module
 title: Data-manipulation statement parsers
 description: Per-verb parsing rules for the data statements -- MOVE, ADD / SUBTRACT / MULTIPLY / DIVIDE, COMPUTE (expression precedence), SET, INITIALIZE, INSPECT, STRING, UNSTRING, DISPLAY, ACCEPT, XML / JSON GENERATE and PARSE, ALLOCATE / FREE.
 tags: [parser, statement, move, arithmetic, compute, set, display, accept, string]
-timestamp: 2026-11-24T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Data-manipulation statement parsers
@@ -36,15 +36,15 @@ verb token's location first); there is no node factory (removed in R15).
 
 ## MOVE
 
-- **Targets.** The target loop stops on the shared `STATEMENT_TOKEN_TYPES` /
-  `STATEMENT_KEYWORDS` (`_utils.py`) unioned with its own clause-boundary extras
-  (`GO`, `ELSE` / `WHEN` / `END-*`, and the IO-clause `NOT` / `INVALID` / `AT`
-  tokens) -- never a hand-rolled local verb list (one that omitted `EXEC` let
-  `MOVE X TO Y` swallow a following `EXEC SQL` block). It skips only `,` / `;`
-  and stops on any other non-identifier token (skipping arbitrary tokens folded
-  `WITH DATA` of a RECEIVE into the MOVE). Each target goes through
-  `consume_optional_qualifiers` (`MOVE X TO QUAL OF GROUP-A` is one target, not
-  two), and the H9 dedent check applies to every target position.
+- **Targets.** `_collect_targets` (using `_is_target_stop`) stops on the shared
+  `STATEMENT_TOKEN_TYPES` / `STATEMENT_KEYWORDS` (`_utils.py`) unioned with its
+  own clause-boundary extras (`GO`, `ELSE` / `WHEN` / `END-*`, and the IO-clause
+  `NOT` / `INVALID` / `AT` tokens) -- never a hand-rolled local verb list (one
+  that omitted `EXEC` let `MOVE X TO Y` swallow a following `EXEC SQL` block).
+  It skips only `,` / `;` and stops on any other non-identifier token (skipping
+  arbitrary tokens folded `WITH DATA` of a RECEIVE into the MOVE). Each target
+  goes through `consume_optional_qualifiers` (`MOVE X TO QUAL OF GROUP-A` is one
+  target, not two), and the H9 dedent check applies to every target position.
 - **Source.** `_parse_source` collects every token and renders them with
   `join_source_parts` (`_utils.py`, shared with CALL's `FUNCTION` arguments): words space-separated, no space around parens or before
   commas (`TBL(1, 2)`), a leading unary `-` / `+` attached to its digits
@@ -101,9 +101,9 @@ verb token's location first); there is no node factory (removed in R15).
   (skipping layout before and after the keyword, so a GIVING on its own
   continuation line is found; folding subscripts and qualifiers);
   `_consume_additional_giving_targets` continues the list into
-  `ArithmeticStatement.givings` (`.giving` keeps the first). SUBTRACT's `FROM`
-  branch checks for a trailing GIVING exactly as ADD's `TO` branch does
-  (otherwise `SUBTRACT a FROM b GIVING c` stores into `b`).
+  `ArithmeticStatement.givings` (`.giving` keeps the first). SUBTRACT delegates
+  `FROM` and `GIVING` handling to `_parse_from_clause` and `_parse_giving_clause`
+  (checking for a trailing GIVING after `FROM`, mirroring ADD's `TO` branch).
 - **MULTIPLY / DIVIDE format 1 vs 2.** In the shared `_parse_binary_arithmetic`,
   only the no-GIVING branch (format 1, which overwrites its second operand) calls
   `stmt.set_target(second_operand)` and continues the target list; format 2's
@@ -122,16 +122,18 @@ verb token's location first); there is no node factory (removed in R15).
 
 ## COMPUTE
 
-- **Expression collection.** At `paren_depth == 0` the loop stops at a period,
-  `ON` / `NOT` / `SIZE`, and any `STATEMENT_KEYWORDS` /
-  `CONTROL_FLOW_BOUNDARIES` / `SCOPE_TERMINATORS` value (an enclosing `END-READ`
-  must end the clause, not join the expression), or any `STATEMENT_TOKEN_TYPES`
-  token (the legacy verbs CHAIN / NOTE / EXHIBIT / EXAMINE / TRANSFORM are
-  boundaries by type only, #525). At non-zero depth it still
-  breaks on `is_statement_boundary`, and an unclosed parenthesis is reported
-  ("COMPUTE statement has unbalanced parentheses in expression") -- a depth that
-  never returns to zero must not swallow the rest of the program. Bare
-  separators outside parentheses are skipped; the H9 dedent check applies.
+- **Structure & expression collection.** `ComputeStatementParser.parse` splits
+  into `_parse_targets`, `_collect_expression_tokens` (using
+  `_is_zero_depth_boundary`), and `_attach_expression`. At `paren_depth == 0`
+  the loop stops at a period, `ON` / `NOT` / `SIZE`, and any
+  `STATEMENT_KEYWORDS` / `CONTROL_FLOW_BOUNDARIES` / `SCOPE_TERMINATORS` value
+  (an enclosing `END-READ` must end the clause, not join the expression), or any
+  `STATEMENT_TOKEN_TYPES` token (the legacy verbs CHAIN / NOTE / EXHIBIT /
+  EXAMINE / TRANSFORM are boundaries by type only, #525). At non-zero depth it
+  still breaks on `is_statement_boundary`, and an unclosed parenthesis is
+  reported ("COMPUTE statement has unbalanced parentheses in expression") -- a
+  depth that never returns to zero must not swallow the rest of the program.
+  Bare separators outside parentheses are skipped; the H9 dedent check applies.
 - **`expression` text.** `_format_compute_expr_token` drops NEWLINE tokens (a
   two-line COMPUTE serializes like the one-line form, which keeps clone
   detection exact) and re-quotes `STRING_LITERAL` tokens (doubling embedded
@@ -164,11 +166,13 @@ verb token's location first); there is no node factory (removed in R15).
   `SET ADDRESS OF x TO p` sets `targets_are_address_of`. A statement-boundary
   word the program declares as a data or condition name (`88 RESUME`, `SET
   RESUME TO TRUE`) is a target, not the next verb (`_is_verb_here`, CORPUS-C4).
-- **Values** (`_consume_set_value` wraps `consume_value_operand`): signed
-  (`DOWN BY -1`), subscripted (`TO TABLE-ITEM(5)`) and qualified (`TO WS-VAL OF
-  WS-CTL`) values are one value in every branch (`TO`, `UP BY`, `DOWN BY`). `TO
-  ADDRESS OF identifier` stores the identifier as `value` with
-  `value_is_address_of`; a value introduced by `ENTRY` sets `value_is_entry`.
+- **Values** (`_parse_action` delegates `TO` to `_parse_to_action` and uses
+  `_consume_optional_set_value` -> `_consume_set_value` wrapping
+  `consume_value_operand`): signed (`DOWN BY -1`), subscripted (`TO
+  TABLE-ITEM(5)`) and qualified (`TO WS-VAL OF WS-CTL`) values are one value in
+  every branch (`TO`, `UP BY`, `DOWN BY`). `TO ADDRESS OF identifier` stores the
+  identifier as `value` with `value_is_address_of`; a value introduced by
+  `ENTRY` sets `value_is_entry`.
 - **Multi-group SET** (`SET SW-1 TO ON SW-2 TO OFF`, `SET A; B TO 3`) records each
   group in `SetStatement.groups`. `_entry_form` is reset before *each* group's
   `_parse_action` and recorded per group via `add_group(..., is_entry=...)`
@@ -180,8 +184,10 @@ verb token's location first); there is no node factory (removed in R15).
 
 ## INITIALIZE and INSPECT
 
-- **INITIALIZE** targets are a comma list; targets and the `REPLACING ... BY`
-  value fold subscripts / qualifiers (`"TBL ( 1 )"`, `"B OF C"`). The target
+- **INITIALIZE** delegates target collection and optional clauses to
+  `_collect_targets`, `_parse_with_filler`, `_parse_to_value`, and
+  `_parse_to_default`. Targets are a comma list; targets and the `REPLACING ...
+  BY` value fold subscripts / qualifiers (`"TBL ( 1 )"`, `"B OF C"`). The target
   loop also stops at `ALL` / `THEN` / `TO` / a category word / `FILLER`
   (`_INITIALIZE_PHRASE_STARTS`). Enterprise COBOL 6 phrases: `[[WITH] FILLER]`
   (`with_filler`; WITH optional, #402), `[{ALL | category} [TO] VALUE]`
@@ -204,7 +210,8 @@ verb token's location first); there is no node factory (removed in R15).
   (`SEPARATOR_TOKEN_TYPES`, or both by value; META-C23,
   `tests/cobol/regression/test_harness_meta_c23_c24.py`).
 - **INSPECT.** `_parse_tallying`'s counter-clause loop (`counter-1 FOR
-  {CHARACTERS|ALL|LEADING} [value] ...`) checks `is_statement_boundary` and the H9
+  {CHARACTERS|ALL|LEADING} [value] ...`, delegating each `FOR` group to
+  `_parse_tallying_for_phrases`) checks `is_statement_boundary` and the H9
   check before treating an IDENTIFIER as a new counter; a subscripted counter
   (`CNT(2) FOR ...`) is folded. One `FOR` takes any number of `CHARACTERS` /
   `ALL` / `LEADING` phrases, matched by value (`ALL` lexes as a figurative
@@ -221,9 +228,9 @@ verb token's location first); there is no node factory (removed in R15).
   and a dropped CONVERTING clause, #506). `CONVERTING` takes subscripted /
   figurative operands and keeps its BEFORE/AFTER phrase as `converting_before` /
   `converting_after` (in `to_dict()` only when present). The outer "consume to
-  period" trailer in `parse()` breaks on a statement boundary and owns the H9
-  warning -- it is also the guard for REPLACING, whose clause loop stops safely
-  on an unrecognized token.
+  period" trailer (`_consume_inspect_trailer`, called by `parse()`) breaks on a
+  statement boundary and owns the H9 warning -- it is also the guard for
+  REPLACING, whose clause loop stops safely on an unrecognized token.
 
 ## STRING and UNSTRING
 
@@ -251,6 +258,10 @@ verb token's location first); there is no node factory (removed in R15).
 
 ## DISPLAY
 
+- `DisplayStatementParser.parse` delegates clauses (`UPON`, `AT`, screen
+  phrases, `[WITH] NO ADVANCING`) to `_try_parse_display_clause` /
+  `_parse_with_or_no_advancing`, boundary checks to `_stops_display_items`, and
+  item formatting to `_consume_display_item`.
 - Items: `STRING_LITERAL` / `IDENTIFIER` / `NUMERIC_LITERAL` /
   `FIGURATIVE_CONSTANT` (`DISPLAY SPACE`), a signed numeric literal (`DISPLAY
   +123`, one item via `consume_signed_numeric`, CORPUS-C1), comma-separated, with
@@ -286,6 +297,9 @@ verb token's location first); there is no node factory (removed in R15).
 
 ## ACCEPT
 
+- `AcceptStatementParser.parse` delegates `FROM` to `_parse_from_clause` and
+  extended screen clauses to `_parse_extended_clauses` (via
+  `_EXTENDED_FLAG_SETTERS`).
 - Operand: qualified / subscripted (`ACCEPT X OF Y`, `ACCEPT T (2)`), guarded by
   `is_statement_boundary` so a missing operand does not eat the next verb;
   `ACCEPT cd [MESSAGE] COUNT` is accepted (MESSAGE optional, NIST CM101M). A
@@ -308,16 +322,18 @@ verb token's location first); there is no node factory (removed in R15).
 - `XmlJsonStatementParser` matches bare `XML` / `JSON` by value, with any
   number of layout tokens before the `GENERATE` / `PARSE` (`peek_past_noise`;
   a 5-token lookahead lost the statement behind a block of floating comment
-  lines, #32). Its clause loop
-  keeps its own clause words even where they are verbs elsewhere (`SUPPRESS`,
-  `NOT`, `ON`, and `WHEN` once a SUPPRESS was seen -- `XML GENERATE ... SUPPRESS
-  WHEN SPACES` is one statement), and keeps `JSON` when the next word is
-  `BOOLEAN` / `DECIMAL` (`CONVERTING x [TO|FROM] JSON BOOLEAN|DECIMAL`,
-  `_is_json_type_word`). Keyed on the word *after* JSON because TO / FROM are
-  optional: keying on a preceding `TO` cut JSON PARSE's `FROM JSON BOOLEAN`
-  and the bare forms at JSON, dropping `ON EXCEPTION` and hoisting its
-  handler into the paragraph (#574). Clause data names are structured into `count_in` /
-  `into_item` / `clause_items` (`_record_clause_items`).
+  lines, #32). `parse` delegates `FROM` to `_parse_from_operand` and clause
+  scanning to `_collect_clause_tokens`, which keeps its own clause words even
+  where they are verbs elsewhere (`SUPPRESS`, `NOT`, `ON`, and `WHEN` once a
+  SUPPRESS was seen -- `XML GENERATE ... SUPPRESS WHEN SPACES` is one
+  statement), and keeps `JSON` when the next word is `BOOLEAN` / `DECIMAL`
+  (`CONVERTING x [TO|FROM] JSON BOOLEAN|DECIMAL`, `_is_json_type_word`). Keyed
+  on the word *after* JSON because TO / FROM are optional: keying on a
+  preceding `TO` cut JSON PARSE's `FROM JSON BOOLEAN` and the bare forms at
+  JSON, dropping `ON EXCEPTION` and hoisting its handler into the paragraph
+  (#574). Clause data names are structured into `count_in` / `into_item` /
+  `clause_items` (`_record_clause_items` via `_consume_clause_item_name` /
+  `_consume_clause_paren_group`).
 - `_consume_processing_procedure` reads `[PROCESSING] PROCEDURE [IS] p
   [THRU|THROUGH q]` starting at either word (`XML PARSE x PROCEDURE IS p` sets
   `processing_procedure`), looking past line breaks (`peek_past_noise`) for `IS`

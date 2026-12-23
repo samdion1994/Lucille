@@ -111,12 +111,14 @@ CSVs carry the logical numeric value; record images carry the edited bytes a
 - `edit_numeric()` implements IBM editing (`Z`/`*` suppression, floating
   `$`/`+`/`-`, fixed `+`/`-`/`CR`/`DB`/`$`, `B`/`0`/`/`/`,` insertion,
   `currency_signs=` from `SPECIAL-NAMES. CURRENCY SIGN` #491,
-  `decimal_point_is_comma=True` swapping `,`/`.`).
+  `decimal_point_is_comma=True` swapping `,`/`.`), with `_edit_digits()`
+  rendering through `_DigitEditor` and `_fixed_insertion_text()`.
 - All-`*` zero fills *every* non-decimal position with `*`, including fixed sign
   and `CR`/`DB` (`***.**CR` -> `***.****`). Floating `+`/`-` may occupy an
   insertion position inside its string (`PIC +++,+++` on `-514` -> `   -514`),
   which `deedit_numeric()` parses too.
-- `deedit_numeric()` validates strictly by re-editing the parsed value and
+- `deedit_numeric()` (delegating layout parsing to `_deedit_layout()` /
+  `_deedit_digit_chunk()`) validates strictly by re-editing the parsed value and
   requiring byte equality with the input, rejecting stray chars or spaces in `9`
   positions (#587).
 - `float_mantissa_digits(picture, decimal_point_is_comma=...)` returns the
@@ -130,6 +132,9 @@ CSVs carry the logical numeric value; record images carry the edited bytes a
 expands OCCURS without cap (`gen-data --format record|hex` applies it and notes
 overrides on stderr). FILLER encodes as spaces/zeros unless given a `VALUE`
 (figuratives `SPACES`/`LOW-VALUES`/`HIGH-VALUES`/`NULL` fill via `_filler_fill()`).
+`encode_field()` delegates DISPLAY fields to `_encode_display_field()`, and
+`encoding_caveats()` splits its checks across `_storage_caveats()`,
+`_representation_caveats()`, and `_record_length_caveats()`.
 
 | Storage | Bytes written |
 |---------|---------------|

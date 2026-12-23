@@ -3,7 +3,7 @@ type: Module
 title: File I/O, Sequence and CRUD Analyzers
 description: Shared file/I/O fact extraction (_files.py, io_facts.py) and I/O analyzers -- IOLogger (io_logger.py), IOSequenceAnalyzer (io_sequence.py), CRUDMatrixGenerator (crud_matrix.py), and IOCoverageReporter (io_coverage_reporter.py).
 tags: [analysis, io, io-sequence, io-logger, crud, io-facts, io-coverage]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # File I/O, Sequence and CRUD Analyzers
@@ -71,8 +71,12 @@ report: IOLogReport = IOLogger().analyze(ast)
 ```
 
 Lists every I/O operation in categories `FILE-IO` (OPEN/CLOSE/READ/WRITE/
-REWRITE/DELETE/START/UNLOCK + Report Writer as `WRITE` with `details["verb"]`),
-`CONSOLE-IO` (ACCEPT/DISPLAY), `SQL`, `CALL`, and `ENTRY`. `direction` is
+REWRITE/DELETE/START/UNLOCK + Report Writer as `WRITE` with `details["verb"]`;
+`_collect_file_io_operations` dispatches via `_record_read`,
+`_record_write_or_rewrite`, `_record_open`, `_record_close`, and
+`_record_other_file_io`), `CONSOLE-IO` (ACCEPT/DISPLAY), `SQL`
+(`_collect_sql_operations` using `_extract_sql_into_vars` and
+`_sql_default_direction`), `CALL`, and `ENTRY`. `direction` is
 program-centric (#912): `INPUT` (READ, ACCEPT, SQL INTO/SELECT/FETCH, CALL
 RETURNING/GIVING), `OUTPUT` (WRITE, DISPLAY, SQL input host vars, CALL BY
 CONTENT/VALUE), `BIDIRECTIONAL` (CALL BY REFERENCE, ENTRY params, CLOSE, SQL
@@ -110,7 +114,9 @@ paragraphs.
   PROGRAM`, and static abend CALLs (`CEE3ABD`/`ILBOABN0`/site abend via
   `_abend.py`) terminate the path.
 * **PERFORM range summaries (#371)**: generator-based explicit stack
-  (`_drive` running `_run_paragraph`/`_process_statement`/`_run_perform`/
+  (`_drive` running `_run_paragraph`/`_process_statement` -> `_visit_statement`
+  with `_is_until_loop`, `_queue_nested_gotos`, `_run_statement_procedures`,
+  `_run_handler_pairs`, `_visit_unhandled_children`, plus `_run_perform`/
   `_walk_range`) avoids Python recursion limits. First execution of a range
   from a `_status` map caches `_RangeSummary` (exit state, violations, queued
   conditional GO TOs, terminated flag, and `write_exits` finalized via
@@ -179,10 +185,12 @@ Formats facts from `io_facts.py` (`file_io_facts`, `sql_facts`,
 * EXEC CICS file control (`_mark_cics_file_crud`, `CICS_FILE_ACCESS`):
   READ/READNEXT/READPREV/STARTBR -> R, WRITE -> C, REWRITE -> U, DELETE -> D;
   non-literal `FILE(WS-FNAME)` adds a caveat instead of a row (#538).
-* SQL: only `target` gets write flags (subqueries/USING tables get R); MERGE
-  maps `THEN INSERT|UPDATE|DELETE`; `TRUNCATE` -> D (#341); scalar `SET`/`VALUES`
-  fullselects -> R (#400); DATA DIVISION `EXEC SQL` (`_data_division_sql()`,
-  e.g. `DECLARE CURSOR`) is included ahead of procedure statements (#518).
+* SQL (`_mark_sql_crud`, splitting `_index_cursor_tables`, `_mark_sql_fact`,
+  and `_mark_table_read`): only `target` gets write flags (subqueries/USING
+  tables get R); MERGE maps `THEN INSERT|UPDATE|DELETE`; `TRUNCATE` -> D
+  (#341); scalar `SET`/`VALUES` fullselects -> R (#400); DATA DIVISION
+  `EXEC SQL` (`_data_division_sql()`, e.g. `DECLARE CURSOR`) is included ahead
+  of procedure statements (#518).
 
 Tests: `tests/cobol/unit/analysis/crud_matrix/`.
 

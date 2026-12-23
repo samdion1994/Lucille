@@ -3,7 +3,7 @@ type: Module
 title: Statement parsers
 description: The PROCEDURE DIVISION statement layer -- the verb-to-parser table, first-match registration, the statement-boundary invariants every parser must keep (no silent swallowing), the shared helpers in parsers/statements/_utils.py, literal re-quoting (_literals.py), condition trees (_conditions.py), handler/clause bodies, and how to add a new statement parser.
 tags: [parser, statement, registry, boundary, conditions, utils]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Statement parsers
@@ -188,12 +188,12 @@ stop at a boundary *without consuming it*:
 | `consume_optional_qualifiers(stream, value)` | Folds `(subscript)` groups and `OF`/`IN` hops (peeking for an identifier before consuming `OF`/`IN`). |
 | `join_source_parts(parts)` | Renders operand tokens cleanly (tight parens/ref-mod `:`, glued leading sign: `FUNCTION UPPER-CASE(WS-X)`, `TBL(1, 2)`). |
 | `consume_signed_numeric` / `consume_value_operand` / `consume_keyword_and_operand` | Signed literals across layout, value operands with qualifiers, optional keyword + operand (`GIVING`, `REMAINDER`). |
-| `parse_arithmetic_operands` / `ARITHMETIC_OPERAND_TOKEN_TYPES` / `collect_operands` | Operand-list collectors (figuratives, qualifiers, re-quoted literals, separator/boundary/H9 aware). |
+| `parse_arithmetic_operands` / `ARITHMETIC_OPERAND_TOKEN_TYPES` / `collect_operands` | Operand-list collectors (`collect_operands` delegates boundary checks and formatting to `_is_operand_boundary` / `_consume_operand_value`; figuratives, qualifiers, re-quoted literals, separator/boundary/H9 aware). |
 | `literal_operand_text` / `is_procedure_name_token` / `bare_end_starts_at_end_clause` / `matches_word` | Typed/quoted literal text, all-digit procedure names, bare `END` vs `END PROGRAM|FUNCTION|DIVISION`, value-only verb matching. |
-| `collect_clause_stmts` / `parse_invalid_key_clauses` / `parse_size_error_clauses` | Registry-dispatched handler bodies (see below). |
+| `collect_clause_stmts` / `parse_invalid_key_clauses` / `parse_size_error_clauses` | Registry-dispatched handler bodies (`parse_size_error_clauses` delegates to `_consume_on_size_error` / `_consume_not_on_size_error`; see below). |
 | `try_parse_nested_statement` | Parses one nested statement; unrecorded exceptions (`_already_recorded` unset) warn and skip, except `RecursionError`, which re-raises so the outer loop records an **error** (`success=False`, #375). |
 | `get_parse_context` / `report_parse_error` | Record-and-continue non-fatal error reporting. |
-| `collect_exec_sql_text(stream, sql=...)` | EXEC block text ([statements-io.md](statements-io.md)): skips `TokenType.COMMENT` tokens, preserves original quote delimiters (`Token.quote`) when `sql=True` (#597), preserves space before `:host` (`_spaced_colon`: `INTO :WS-A` vs `A:B`), and ignores `END-EXEC` inside SQL `--` / block comments (`_skip_sql_line_comment`, `_skip_sql_block_comment`) when a later `END-EXEC` closes the block. |
+| `collect_exec_sql_text(stream, sql=...)` | EXEC block text ([statements-io.md](statements-io.md)) via `_append_exec_sql_token`: skips `TokenType.COMMENT` tokens, preserves original quote delimiters (`Token.quote`) when `sql=True` (#597), preserves space before `:host` (`_spaced_colon`: `INTO :WS-A` vs `A:B`), and ignores `END-EXEC` inside SQL `--` / block comments (`_skip_sql_line_comment`, `_skip_sql_block_comment`) when a later `END-EXEC` closes the block. |
 
 **Folded references reach analyzers.** Operands retain qualifiers/subscripts
 (`"WS-NUM OF GRP-1"`, `"WS-TAB ( 3 )"`). Analyzers keying items by bare name must
@@ -245,12 +245,14 @@ preserve typed prefixes via `_conditions.condition_token_text` (`X'0000'`,
 ## Condition trees (`_conditions.py`)
 
 `build_condition_expression` builds structured condition trees for IF, PERFORM
-UNTIL, EVALUATE, and SEARCH WHEN (#348). Class / sign / condition-name nodes
-retain `metadata.raw_condition`. `_IDENTIFIER_RE` accepts digit-leading
-condition-names (`IF 88-EXP-TXN-AVANCE`). `AND`/`OR` chains split in one pass
-(`find_top_level_operators`) and fold via `_fold_logical`: left-deep up to
-`_MAX_LEFT_DEEP_LEGS` (64), balanced pairwise above that so depth stays O(log n)
-(avoiding stack overflow at ~1,000 terms, #375). Token-cleaning and expansion:
+UNTIL, EVALUATE, and SEARCH WHEN (#348) via `_normalize_condition_tokens`,
+`_split_logical_condition`, and `_build_comparison_condition`. Class / sign /
+condition-name nodes retain `metadata.raw_condition`. `_IDENTIFIER_RE` accepts
+digit-leading condition-names (`IF 88-EXP-TXN-AVANCE`). `AND`/`OR` chains split
+in one pass (`find_top_level_operators`) and fold via `_fold_logical`: left-deep
+up to `_MAX_LEFT_DEEP_LEGS` (64), balanced pairwise above that so depth stays
+O(log n) (avoiding stack overflow at ~1,000 terms, #375). Token-cleaning and
+expansion:
 
 - Recombines `>=` / `<=` / `<>` (`_COMPOUND_SYMBOL_OPS`; `_match_symbol_operator`
   also handles `NOT <>`).

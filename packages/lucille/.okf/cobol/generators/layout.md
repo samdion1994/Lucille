@@ -145,7 +145,8 @@ Precedence (highest first):
 3. **Field-name heuristics (`semantic_hints`)** — whole-word matches on
    hyphen/underscore tokens (`NAME`, `CITY`, `STATE`, `ZIP`, `STREET`, `EMAIL`,
    `PHONE`, `DATE`, `TIME`, `AMT`/`BAL`/`SALARY`, `CNT`/`QTY`, `ID`/`KEY`,
-   `FLAG`/`IND`, `CODE`, `DESC`).
+   `FLAG`/`IND`, `CODE`, `DESC`); `ValueFactory._semantic_text()` delegates
+   person/address heuristics to `_person_or_address_text()`.
    - Date/time text (`values._date_time_text`): width-aware shapes (Db2
      timestamp 26/19, ISO date 10, `YYYYMMDD` 8, `YYMMDD` 6, `HH:MM:SS` 8,
      `HHMMSS` 6, `HHMM` 4); `PIC A` gets no date/time hint.
@@ -226,8 +227,9 @@ Key contracts:
 **`_storage.py`** (`storage_size()`, `binary_byte_length()`,
 `packed_byte_length()`, `sync_boundary`) is the single authority shared by
 `layout/fields.py`, `layout/offsets.py`, `generators/data/encoding.py`, and
-`models/data_items.py::CobolDataItem.calculate_size` (handles `USAGE INDEX`
-having no PIC and `SIGN IS SEPARATE` adding 1 byte).
+`models/data_items.py::CobolDataItem.calculate_size` (resolving fixed-width
+usages via `_FIXED_USAGE_BYTES`, including `USAGE INDEX` having no PIC, and
+handling `SIGN IS SEPARATE` adding 1 byte).
 
 **`compute_record_layout()` (`layout/offsets.py`)** returns `LayoutItem`s for
 one record:

@@ -201,7 +201,11 @@ fixtures are populated:
 `emit_cut_suite()` (`gen-fixtures --emit-test` / `--format cut`, pure
 `lucille.cobol`, zero `lucille.mock` imports) serializes a `FixtureBundle` into a
 runnable `.cut` test suite: resolves `PROGRAM "<path>"` relative to `output_path`
-(passed from `cli/commands/data.py --output`), emits `ROWS` with non-default
+(passed from `cli/commands/data.py --output`, whose `_cmd_gen_data` and
+`_cmd_decode` handlers delegate option/decoder setup and emission to
+`_list_copybook_records`, `_build_gen_data_options`, `_emit_gen_data_record`,
+`_emit_gen_data_output`, `_build_record_decoder`, and `_warn_decode_result`),
+emits `ROWS` with non-default
 `status` overrides, placeholder mocks for expectation-only output boundaries,
 case-preserving static `CALL` keys, bare `DYNCALL` targets, bare COBOL special
 registers, `OF`-qualified ambiguous refs, quoted file-I/O statuses, zero-row

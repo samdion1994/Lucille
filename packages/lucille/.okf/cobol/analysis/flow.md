@@ -3,7 +3,7 @@ type: Module
 title: Control Flow Graph and Shared Procedure Rules
 description: ProgramFlowAnalyzer (the program_flow/ package CFG) plus the shared procedure-name index (_procedures.py), CICS terminators (_cics.py), abend CALLs (_abend.py), and SQL WHENEVER handlers (_sql_whenever.py).
 tags: [analysis, program-flow, cfg, procedures, cics, abend, sql-whenever]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Control Flow Graph and Shared Procedure Rules
@@ -104,10 +104,12 @@ termination (each `_is_terminator` kept deliberately in step):
   or any `GOTO_EDGE_TYPES` target). Pinned by
   `tests/cobol/unit/analysis/test_exit_section_and_alterable_goto.py`.
 * **PERFORM-only procedures do not fall through**:
-  `graph._sequential_procedures(entry_points)` runs a reachability fixpoint
-  matching `DeadCodeAnalyzer`: reachable non-terminating interior of performed
-  ranges (walked via `_walk_performed_range`, stopping at unconditional
-  terminators so bypassed intermediate paragraphs stay unreachable, matching
+  `graph._sequential_procedures(entry_points)` seeds free procedures via
+  `_initial_free_procedures` and runs a reachability fixpoint (propagating via
+  `_propagate_free_forward` and `_expand_reachable_edges`) matching
+  `DeadCodeAnalyzer`: reachable non-terminating interior of performed ranges
+  (walked via `_walk_performed_range`, stopping at unconditional terminators
+  so bypassed intermediate paragraphs stay unreachable, matching
   `find_unreachable_nodes`), plus entries, ENTRYs, declaratives, non-PERFORM
   targets not merely in-range jumps inside a `PERFORM THRU` or performed
   section, and successors of non-terminating `free` procedures. A paragraph
@@ -168,8 +170,9 @@ Sentences before the first header form `LEADING_SENTENCES_NODE`
 
 **Package layout (`src/lucille/cobol/analysis/program_flow/`):**
 
-* `models.py`: `FlowNode`, `FlowEdge`, `FlowEdgeType`, `BranchArm`,
-  `BranchNode`, `ProgramFlowReport`.
+* `models.py`: `FlowNode` (`to_dict()` emits boolean flags from
+  `_FLOW_NODE_ROLE_FLAGS` and `_FLOW_NODE_STATEMENT_FLAGS`), `FlowEdge`,
+  `FlowEdgeType`, `BranchArm`, `BranchNode`, `ProgramFlowReport`.
 * `scanner.py`: `ProcedureScanner` (each paragraph walked by `_ParagraphScan`
   via an explicit thunk stack dispatching `_VISITORS`, then `_mark_terminating`).
 * `edges.py`: `EdgeCollector` (all edge types + `range_members`).
@@ -206,9 +209,12 @@ Sentences before the first header form `LEADING_SENTENCES_NODE`
   `expression_type`. Used on `BranchNode.condition_text` and PERFORM UNTIL.
 * `FlowNode.exit_statement_kind` / `exit_statement_location` record first
   reached exit (`_record_exit_statement`, serialized only when both set).
-* `statement_text.py`: `summarize_statement(stmt)` renders compact COBOL
-  one-liners (truncated to 48 chars; `summarize_arm(statements)` populates
-  `BranchArm.summary`). Preserves `SET UP/DOWN BY / TO FALSE`,
+* `statement_text.py`: `summarize_statement(stmt)` dispatches through
+  `_STATEMENT_SUMMARIZERS` to per-statement helpers (`_summarize_move`,
+  `_summarize_perform`, `_summarize_go`, `_summarize_set`, `_summarize_compute`,
+  `_summarize_add_subtract`, `_summarize_multiply_divide`, etc.) to render
+  compact COBOL one-liners (truncated to 48 chars; `summarize_arm(statements)`
+  populates `BranchArm.summary`). Preserves `SET UP/DOWN BY / TO FALSE`,
   `source_operands` + `GIVING`, `MULTIPLY`/`DIVIDE` `division_mode` (#495),
   `PERFORM VARYING`/`TIMES`, and per-receiver `ROUNDED [MODE IS m]`
   (`rounding_of`, #274/#517) because `ast_diff` compares it. EVALUATE

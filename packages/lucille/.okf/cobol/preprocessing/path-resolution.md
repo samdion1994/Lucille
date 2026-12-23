@@ -56,7 +56,9 @@ wins, then first extension probe; `tests/cobol/unit/test_path_resolver_gaps.py`)
    excluded first hit falls through to the next directory's namesake
    (`TestExcludedFirstHit`). Probing bare stems would falsely hit `.bak` or the
    program's own `.cbl`.
-3. **Tier 3** — full filesystem search (`find_copybook_file`).
+3. **Tier 3** — full filesystem search (`find_copybook_file`, delegating
+   per-directory probing to `_probe_copybook_dir` and case-insensitive candidate
+   expansion to `_extend_case_insensitive_names`).
 
 Key invariants:
 

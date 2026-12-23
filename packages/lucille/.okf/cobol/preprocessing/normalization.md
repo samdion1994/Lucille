@@ -96,7 +96,10 @@ def normalize_fixed_format(
 ```
 
 Implemented by `_FixedFormatNormalizer` (one method per line kind plus
-`_overflow_warning`). Each line is tab-expanded (`expand_source_tabs`:
+`_overflow_warning`); in the same module (`_source_text/normalize.py`),
+`strip_compiler_directives` uses `_DirectiveStripper` and
+`validate_copybook_content` delegates to `_check_control_bytes` and
+`_check_unbalanced_quotes`. Each line is tab-expanded (`expand_source_tabs`:
 `str.expandtabs(8)`) **before** column slicing; a tab-indented line whose code
 would overflow column 72 shifts to Area B (column 12) when it fits (e.g.
 CardDemo `CUSTREC.cpy`); `copy_statement_parser._expand_tabs` matches this.

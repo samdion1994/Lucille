@@ -88,7 +88,9 @@ Covers `cli/commands/lineage.py` (see [../analysis/lineage.md](../analysis/linea
   serves as JCLLIB base) and/or `--bindings` JSON (`DatasetBinding` /
   `Passthrough`; malformed row exits 1 without traceback). Hidden
   `--store-only` populates `--cache-dir` via `portfolio.store_reports` for
-  `lu scan`. Text renders item and port hits, `Unjoined:`, and `Problems:`.
+  `lu scan`. `_cmd_field_impact` delegates text/JSON emission to
+  `_emit_field_impact_output()` (text renders item and port hits, `Unjoined:`,
+  and `Problems:`).
   Exit 0 when start found; 1 when no reports or start matches nothing.
 * **`widen-check`**: checks widening `FIELD` to `--to PIC` (refuses malformed
   PICTURE, exit 2) across programs/JCL (`WideningReport`; exit 1 on `--fail-on`

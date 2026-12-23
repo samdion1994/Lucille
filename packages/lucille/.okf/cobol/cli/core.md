@@ -165,9 +165,11 @@ and `resolve` come from `lucille.core.config` (see [../../core/config.md](../../
 | `[cobol.limits]` -> `LimitDefaults` | `timeout_seconds`, `max_file_bytes` (also fills `lu mcp` limits) |
 | `[cobol.analyzer]` | validated as mapping on `ProjectConfig.tools`; `tool_section("analyzer")` |
 
-* **Discovery & precedence**: walks cwd up <= 32 levels for `lucille.toml` (or
-  `pyproject.toml` `[tool.lucille]`); if none found, `cli/parse.py` retries from
-  `_config_anchor` (`file`, `files`, `old`, `new`). Precedence: explicit CLI
+* **Discovery & precedence**: `cli/parse.py::run` delegates config loading to
+  `_resolve_project_config()` (walks cwd up <= 32 levels for `lucille.toml` or
+  `pyproject.toml` `[tool.lucille]`; if none found, retries from `_config_anchor`
+  across `file`, `files`, `old`, `new`) and delegates merging/warnings to
+  `_apply_and_warn_project_config()`. Precedence: explicit CLI
   flag > config file > built-in default (`_project_config.apply_project_config`).
   `provided_dests()` re-parses argv against sentinel defaults (recorded on
   `args._provided_dests`) to distinguish user-typed flags from defaults.

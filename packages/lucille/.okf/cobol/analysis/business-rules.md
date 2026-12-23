@@ -131,7 +131,16 @@ also stored unquoted with `THRU` as `"THROUGH:end"`; `_condition_values`
 quotes them unless the item's PICTURE / USAGE is numeric. STRING sources
 arrive quoted (#330), so they are rendered as is. Actions are
 rendered in full here rather than via `program_flow/statement_text.py`
-(flowchart summaries, truncated to 48 chars).
+(flowchart summaries, truncated to 48 chars): `_raw_statement_text` dispatches
+across `_format_data_statement_text`, `_format_control_statement_text`, and
+`_format_exec_or_fallback_text`, and `BusinessRule.to_text` delegates arm lines
+to `_format_branch_lines`. In `BusinessRuleExtractor`, `analyze()` delegates
+post-pass cleanup to `_prune_excluded_action_links` / `_populate_reached_via`,
+`_collect_technical_items` splits into `_collect_ast_technical_names` /
+`_propagate_technical_condition_names`, `_decision` delegates arm building and
+I/O gathering to `_decision_arms` (`_evaluate_arms` / `_search_arms`) and
+`_collect_decision_io`, and `_error_signal` shares `_error_target` /
+`_move_error_signal`.
 
 ## Design choices and limits
 
