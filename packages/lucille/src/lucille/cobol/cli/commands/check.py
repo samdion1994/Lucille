@@ -429,21 +429,15 @@ def _kind_of(
     return kind
 
 
-def plan_check(
+def _classify_changed_paths(
     layout: Layout,
     changed: Sequence[str],
-    deleted: Sequence[str] = (),
-    *,
-    old_names: dict[str, set[str]] | None = None,
-) -> Plan:
-    """Which programs and JCL members to check for a change to *changed*
-    (and the removal of *deleted*), all absolute paths. *old_names* maps a
-    changed program to the PROGRAM-IDs it had at the baseline, so callers
-    of a renamed program are found too."""
-    from ...cli._changed_files import select_changed_programs
-
-    plan = Plan()
-    texts: dict[str, str] = {}
+    deleted: Sequence[str],
+    old_names: dict[str, set[str]] | None,
+    plan: Plan,
+    texts: dict[str, str],
+) -> tuple[list[str], dict[str, set[str]], set[str]]:
+    """Classify changed/deleted paths into copybooks, program names, and proc names."""
     copybooks: list[str] = []
     program_names: dict[str, set[str]] = {}
     proc_names: set[str] = set()
@@ -464,6 +458,73 @@ def plan_check(
                 plan.add("jcl", path, "changed")
             if kind == "proc":
                 proc_names.add(Path(path).stem.upper())
+    return copybooks, program_names, proc_names
+
+
+def _add_program_dependents(
+    layout: Layout,
+    program_names: dict[str, set[str]],
+    plan: Plan,
+    texts: dict[str, str],
+) -> None:
+    """Add programs and JCL/PROCs that reference any of *program_names*."""
+    wanted = {name for names in program_names.values() for name in names}
+    literal = re.compile(
+        r"['\"](" + "|".join(re.escape(n) for n in sorted(wanted)) + r")['\"]",
+        re.IGNORECASE,
+    )
+    for program in layout.programs:
+        if program in program_names:
+            continue
+        hits = {
+            m.group(1).upper() for m in literal.finditer(_read_text(program, texts))
+        }
+        if hits:
+            plan.add("program", program, "names " + ", ".join(sorted(hits)))
+    word = re.compile(
+        r"\b(" + "|".join(re.escape(n) for n in sorted(wanted)) + r")\b",
+        re.IGNORECASE,
+    )
+    for member in [*layout.jcl, *layout.procs]:
+        hits = {m.group(1).upper() for m in word.finditer(_read_text(member, texts))}
+        if hits:
+            plan.add("jcl", member, "runs " + ", ".join(sorted(hits)))
+
+
+def _add_proc_dependents(
+    layout: Layout, proc_names: set[str], plan: Plan, texts: dict[str, str]
+) -> None:
+    """Add JCL members that invoke any changed/deleted PROC in *proc_names*."""
+    word = re.compile(
+        r"\bEXEC\s+(?:PROC=)?("
+        + "|".join(re.escape(n) for n in sorted(proc_names))
+        + r")\b",
+        re.IGNORECASE,
+    )
+    for member in layout.jcl:
+        hits = {m.group(1).upper() for m in word.finditer(_read_text(member, texts))}
+        if hits:
+            plan.add("jcl", member, "invokes " + ", ".join(sorted(hits)))
+
+
+def plan_check(
+    layout: Layout,
+    changed: Sequence[str],
+    deleted: Sequence[str] = (),
+    *,
+    old_names: dict[str, set[str]] | None = None,
+) -> Plan:
+    """Which programs and JCL members to check for a change to *changed*
+    (and the removal of *deleted*), all absolute paths. *old_names* maps a
+    changed program to the PROGRAM-IDs it had at the baseline, so callers
+    of a renamed program are found too."""
+    from ...cli._changed_files import select_changed_programs
+
+    plan = Plan()
+    texts: dict[str, str] = {}
+    copybooks, program_names, proc_names = _classify_changed_paths(
+        layout, changed, deleted, old_names, plan, texts
+    )
 
     if copybooks:
         selection = select_changed_programs(
@@ -473,43 +534,10 @@ def plan_check(
             plan.add("program", os.path.abspath(program), "COPYs " + ", ".join(members))
 
     if program_names:
-        wanted = {name for names in program_names.values() for name in names}
-        literal = re.compile(
-            r"['\"](" + "|".join(re.escape(n) for n in sorted(wanted)) + r")['\"]",
-            re.IGNORECASE,
-        )
-        for program in layout.programs:
-            if program in program_names:
-                continue
-            hits = {
-                m.group(1).upper() for m in literal.finditer(_read_text(program, texts))
-            }
-            if hits:
-                plan.add("program", program, "names " + ", ".join(sorted(hits)))
-        word = re.compile(
-            r"\b(" + "|".join(re.escape(n) for n in sorted(wanted)) + r")\b",
-            re.IGNORECASE,
-        )
-        for member in [*layout.jcl, *layout.procs]:
-            hits = {
-                m.group(1).upper() for m in word.finditer(_read_text(member, texts))
-            }
-            if hits:
-                plan.add("jcl", member, "runs " + ", ".join(sorted(hits)))
+        _add_program_dependents(layout, program_names, plan, texts)
 
     if proc_names:
-        word = re.compile(
-            r"\bEXEC\s+(?:PROC=)?("
-            + "|".join(re.escape(n) for n in sorted(proc_names))
-            + r")\b",
-            re.IGNORECASE,
-        )
-        for member in layout.jcl:
-            hits = {
-                m.group(1).upper() for m in word.finditer(_read_text(member, texts))
-            }
-            if hits:
-                plan.add("jcl", member, "invokes " + ", ".join(sorted(hits)))
+        _add_proc_dependents(layout, proc_names, plan, texts)
 
     plan.programs.sort()
     plan.jcl.sort()
@@ -599,73 +627,51 @@ def _baseline_callee_dirs(layout: Layout, gone: Sequence[str]) -> list[str]:
     return [*layout.callee_dirs, *sorted(extra)]
 
 
-def run_check(
+def _baseline_program_names(
     layout: Layout,
     changed: Sequence[str],
-    deleted: Sequence[str] = (),
-    *,
-    baseline_ref: str | None = None,
-    git_top: str | None = None,
-    report_all: bool = False,
-    debug_lines: bool = False,
-    renamed: dict[str, str] | None = None,
+    deleted: Sequence[str],
+    baseline_ref: str,
+    git_top: str,
+) -> dict[str, set[str]]:
+    """Map changed/deleted program paths to their baseline PROGRAM-IDs."""
+    old_names: dict[str, set[str]] = {}
+    programs_changed = [
+        p
+        for p in [*changed, *deleted]
+        if layout.kind_of(p) == "program"
+        # a deleted suffix-less member, in any folder, or an edited one
+        # nothing files now: its baseline text says (PROGRAM-ID)
+        or (not Path(p).suffix and (p in deleted or layout.kind_of(p) is None))
+    ]
+    old = read_tree_files(
+        baseline_ref,
+        git_top,
+        [os.path.relpath(p, git_top).replace(os.sep, "/") for p in programs_changed],
+    )
+    for path in programs_changed:
+        key = os.path.relpath(path, git_top).replace(os.sep, "/")
+        if key in old:
+            old_names[path] = program_ids(old[key].decode(errors="replace"))
+    return old_names
+
+
+def _check_baseline_tree(
+    layout: Layout,
+    plan: Plan,
+    deleted: Sequence[str],
+    old_names: dict[str, set[str]],
+    baseline_ref: str,
+    git_top: str,
+    listing: list[str],
+    prefix: str,
+    debug_lines: bool,
+    renamed: dict[str, str] | None,
 ) -> Any:
-    """Plan, check, and (with *baseline_ref*) drop what the baseline had.
-    Returns a :class:`ReferenceCheckReport` with paths relative to the root.
-    *renamed* maps a file's old path to its new one (absolute), so findings
-    the file already had under its old name stay old."""
+    """Materialise baseline files in a temp tree, check them, and remap renamed paths."""
     from ...analysis.reference_check import ReferenceCheckReport
 
     root = layout.root
-    base_files: dict[str, bytes] = {}
-    listing: list[str] = []
-    prefix = ""
-    if baseline_ref and git_top:
-        prefix = os.path.relpath(root, git_top)
-        prefix = "" if prefix == "." else prefix.replace(os.sep, "/") + "/"
-        listing = [
-            p for p in tree_listing(baseline_ref, git_top) if p.startswith(prefix)
-        ]
-
-    old_names: dict[str, set[str]] = {}
-    if baseline_ref and git_top:
-        programs_changed = [
-            p
-            for p in [*changed, *deleted]
-            if layout.kind_of(p) == "program"
-            # a deleted suffix-less member, in any folder, or an edited one
-            # nothing files now: its baseline text says (PROGRAM-ID)
-            or (not Path(p).suffix and (p in deleted or layout.kind_of(p) is None))
-        ]
-        old = read_tree_files(
-            baseline_ref,
-            git_top,
-            [
-                os.path.relpath(p, git_top).replace(os.sep, "/")
-                for p in programs_changed
-            ],
-        )
-        for path in programs_changed:
-            key = os.path.relpath(path, git_top).replace(os.sep, "/")
-            if key in old:
-                old_names[path] = program_ids(old[key].decode(errors="replace"))
-
-    plan = plan_check(layout, changed, deleted, old_names=old_names)
-    checker = _checker(layout, debug_lines)
-    report = checker.check(plan.programs, plan.jcl)
-    report.reasons.update(plan.reasons)
-    if layout.discovered and (plan.programs or plan.jcl):
-        report.caveats.append(
-            f"no {', '.join(layout.discovered)} configured: used the folders "
-            "under --root that hold such files (set them in lucille.toml for an "
-            "exact answer)"
-        )
-    current = report.relativized(root)
-    if not baseline_ref or not git_top or report_all or not (plan.programs or plan.jcl):
-        return current
-
-    # The baseline: the same files, and everything they resolve against, as
-    # they were at the baseline commit, in a temporary tree.
     # a deleted program still resolves at the baseline: its folder may have
     # left the discovered callee path with it (cpy/T1 the only program there)
     gone = [p for p in deleted if old_names.get(p)]
@@ -679,13 +685,12 @@ def run_check(
         for p in [*base_programs, *base_jcl]
     }
     dir_rel = [os.path.relpath(d, root).replace(os.sep, "/") for d in dirs]
-    needed = []
-    for git_path in listing:
-        rel = git_path[len(prefix) :]
-        if rel in wanted_rel or any(
-            d == "." or rel.startswith(d.rstrip("/") + "/") for d in dir_rel
-        ):
-            needed.append(git_path)
+    needed = [
+        git_path
+        for git_path in listing
+        if (rel := git_path[len(prefix) :]) in wanted_rel
+        or any(d == "." or rel.startswith(d.rstrip("/") + "/") for d in dir_rel)
+    ]
     base_files = read_tree_files(baseline_ref, git_top, needed)
     with tempfile.TemporaryDirectory(prefix="cobol-check-") as tmp:
         for git_path, data in base_files.items():
@@ -720,6 +725,66 @@ def run_check(
         finding.file = moves.get(finding.file, finding.file)
         if finding.program:
             finding.program = moves.get(finding.program, finding.program)
+    return base
+
+
+def run_check(
+    layout: Layout,
+    changed: Sequence[str],
+    deleted: Sequence[str] = (),
+    *,
+    baseline_ref: str | None = None,
+    git_top: str | None = None,
+    report_all: bool = False,
+    debug_lines: bool = False,
+    renamed: dict[str, str] | None = None,
+) -> Any:
+    """Plan, check, and (with *baseline_ref*) drop what the baseline had.
+    Returns a :class:`ReferenceCheckReport` with paths relative to the root.
+    *renamed* maps a file's old path to its new one (absolute), so findings
+    the file already had under its old name stay old."""
+    root = layout.root
+    listing: list[str] = []
+    prefix = ""
+    old_names: dict[str, set[str]] = {}
+    if baseline_ref and git_top:
+        prefix = os.path.relpath(root, git_top)
+        prefix = "" if prefix == "." else prefix.replace(os.sep, "/") + "/"
+        listing = [
+            p for p in tree_listing(baseline_ref, git_top) if p.startswith(prefix)
+        ]
+        old_names = _baseline_program_names(
+            layout, changed, deleted, baseline_ref, git_top
+        )
+
+    plan = plan_check(layout, changed, deleted, old_names=old_names)
+    checker = _checker(layout, debug_lines)
+    report = checker.check(plan.programs, plan.jcl)
+    report.reasons.update(plan.reasons)
+    if layout.discovered and (plan.programs or plan.jcl):
+        report.caveats.append(
+            f"no {', '.join(layout.discovered)} configured: used the folders "
+            "under --root that hold such files (set them in lucille.toml for an "
+            "exact answer)"
+        )
+    current = report.relativized(root)
+    if not baseline_ref or not git_top or report_all or not (plan.programs or plan.jcl):
+        return current
+
+    # The baseline: the same files, and everything they resolve against, as
+    # they were at the baseline commit, in a temporary tree.
+    base = _check_baseline_tree(
+        layout,
+        plan,
+        deleted,
+        old_names,
+        baseline_ref,
+        git_top,
+        listing,
+        prefix,
+        debug_lines,
+        renamed,
+    )
     return current.new_since(base, baseline_ref)
 
 
@@ -879,17 +944,10 @@ def _cmd_check(args: argparse.Namespace) -> None:
         _fail(str(exc))
 
 
-def _run(args: argparse.Namespace, hook: bool) -> None:
-    files: list[str] = list(args.files)
-    cwd = os.getcwd()
-    if hook:
-        path, event_cwd = _hook_event()
-        if not path:
-            return
-        cwd = event_cwd or cwd
-        files = [path if os.path.isabs(path) else os.path.join(cwd, path)]
-
-    files = [os.path.abspath(os.path.join(cwd, f)) for f in files]
+def _resolve_check_root(
+    args: argparse.Namespace, files: list[str], cwd: str
+) -> tuple[str, str | None]:
+    """Resolve ``(root, git_top)`` for a check run."""
     top = git_toplevel(files[0] if files else cwd)
     if args.root:
         root = os.path.abspath(args.root)
@@ -902,6 +960,105 @@ def _run(args: argparse.Namespace, hook: bool) -> None:
         root = cwd
     if top and not _under(root, [top]):
         top = None
+    return root, top
+
+
+def _resolve_check_baseline(args: argparse.Namespace, top: str | None) -> str | None:
+    """Resolve the git baseline revision for a check run, or None."""
+    if args.baseline and args.baseline.lower() == "none":
+        return None
+    if top is None:
+        return None
+    if args.since:
+        return merge_base(args.since, top)
+    if args.baseline:
+        return str(args.baseline)
+    try:
+        _git(["rev-parse", "--verify", "HEAD"], top)
+    except CheckError:
+        return None  # a repository with no commit yet
+    return "HEAD"
+
+
+def _discover_git_changes(
+    args: argparse.Namespace, top: str | None, baseline: str | None
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """Collect ``(changed, deleted, renamed)`` absolute paths from git."""
+    if top is None:
+        raise CheckError(
+            "not inside a git work tree: name the changed files, or run in a checkout"
+        )
+    # merge_base("HEAD") with no commit yet (the first commit's hook) is
+    # the empty tree: everything is new
+    since = (
+        merge_base(args.since or "HEAD", top)
+        if args.since or not baseline
+        else baseline
+    )
+    changed_rel, deleted_rel, renamed_rel = changes_since(since, top)
+    files = [os.path.join(top, p) for p in changed_rel]
+    deleted = [os.path.join(top, p) for p in deleted_rel]
+    renamed = {
+        os.path.join(top, old): os.path.join(top, new)
+        for old, new in renamed_rel.items()
+    }
+    return files, deleted, renamed
+
+
+def _emit_hook_result(
+    report: Any, failing: list[Any], files: list[str], root: str
+) -> None:
+    """Print hook-formatted findings to stderr and exit 2 if any findings failed."""
+    if not failing:
+        return
+    lines = [
+        f"{HOOK_MARKER} this edit broke {len(failing)} reference(s) "
+        + (f"(new since {report.baseline})" if report.baseline else "")
+        + ":"
+    ]
+    for f in failing:
+        where = f"{f.file}:{f.line}" if f.line else f.file
+        via = ""
+        if f.program and report.reasons.get(f.program, "changed") != "changed":
+            via = f" ({f.program} {report.reasons[f.program]})"
+        elif f.program not in (None, f.file):
+            via = f" (checked through {f.program})"
+        lines.append(f"  {where}: {f.severity} [{f.rule}] {f.message}{via}")
+    lines.append(
+        "Fix them, or say why they are intended. Rerun: lu cobol check edits "
+        + " ".join(shlex.quote(_posix_rel(f, root)) for f in files)
+    )
+    print("\n".join(lines), file=sys.stderr)
+    sys.exit(2)
+
+
+def _emit_check_output(
+    args: argparse.Namespace, report: Any, failing: list[Any]
+) -> None:
+    """Write check output in JSON, GitHub, or text format and exit 1 on failure."""
+    if args.check_format == "json":
+        indent = None if args.compact else 2
+        _text_out(json.dumps(report.to_dict(), indent=indent), args.output)
+    elif args.check_format == "github":
+        _text_out(_github_lines(report, args.fail_on), args.output)
+    else:
+        _text_out(report.to_text(), args.output)
+    if failing:
+        sys.exit(1)
+
+
+def _run(args: argparse.Namespace, hook: bool) -> None:
+    files: list[str] = list(args.files)
+    cwd = os.getcwd()
+    if hook:
+        path, event_cwd = _hook_event()
+        if not path:
+            return
+        cwd = event_cwd or cwd
+        files = [path if os.path.isabs(path) else os.path.join(cwd, path)]
+
+    files = [os.path.abspath(os.path.join(cwd, f)) for f in files]
+    root, top = _resolve_check_root(args, files, cwd)
 
     layout = discover_layout(
         root,
@@ -911,42 +1068,11 @@ def _run(args: argparse.Namespace, hook: bool) -> None:
         program_exts=args.extensions or PROGRAM_EXTENSIONS,
     )
 
-    baseline: str | None = None
+    baseline = _resolve_check_baseline(args, top)
     deleted: list[str] = []
     renamed: dict[str, str] = {}
-    if args.baseline and args.baseline.lower() == "none":
-        baseline = None
-    elif top is not None:
-        if args.since:
-            baseline = merge_base(args.since, top)
-        elif args.baseline:
-            baseline = args.baseline
-        else:
-            baseline = "HEAD"
-            try:
-                _git(["rev-parse", "--verify", "HEAD"], top)
-            except CheckError:
-                baseline = None  # a repository with no commit yet
     if not files and not hook:
-        if top is None:
-            raise CheckError(
-                "not inside a git work tree: name the changed files, or run in a "
-                "checkout"
-            )
-        # merge_base("HEAD") with no commit yet (the first commit's hook) is
-        # the empty tree: everything is new
-        since = (
-            merge_base(args.since or "HEAD", top)
-            if args.since or not baseline
-            else baseline
-        )
-        changed_rel, deleted_rel, renamed_rel = changes_since(since, top)
-        files = [os.path.join(top, p) for p in changed_rel]
-        deleted = [os.path.join(top, p) for p in deleted_rel]
-        renamed = {
-            os.path.join(top, old): os.path.join(top, new)
-            for old, new in renamed_rel.items()
-        }
+        files, deleted, renamed = _discover_git_changes(args, top, baseline)
     for outside in [f for f in files if not _under(f, [root])]:
         print(
             f"warning: {outside} is outside --root {root}; not checked", file=sys.stderr
@@ -978,34 +1104,7 @@ def _run(args: argparse.Namespace, hook: bool) -> None:
 
     failing = report.at_or_above(args.fail_on)
     if hook:
-        if failing:
-            lines = [
-                f"{HOOK_MARKER} this edit broke {len(failing)} reference(s) "
-                + (f"(new since {report.baseline})" if report.baseline else "")
-                + ":"
-            ]
-            for f in failing:
-                where = f"{f.file}:{f.line}" if f.line else f.file
-                via = ""
-                if f.program and report.reasons.get(f.program, "changed") != "changed":
-                    via = f" ({f.program} {report.reasons[f.program]})"
-                elif f.program not in (None, f.file):
-                    via = f" (checked through {f.program})"
-                lines.append(f"  {where}: {f.severity} [{f.rule}] {f.message}{via}")
-            lines.append(
-                "Fix them, or say why they are intended. Rerun: lu cobol check edits "
-                + " ".join(shlex.quote(_posix_rel(f, root)) for f in files)
-            )
-            print("\n".join(lines), file=sys.stderr)
-            sys.exit(2)
+        _emit_hook_result(report, failing, files, root)
         return
 
-    if args.check_format == "json":
-        indent = None if args.compact else 2
-        _text_out(json.dumps(report.to_dict(), indent=indent), args.output)
-    elif args.check_format == "github":
-        _text_out(_github_lines(report, args.fail_on), args.output)
-    else:
-        _text_out(report.to_text(), args.output)
-    if failing:
-        sys.exit(1)
+    _emit_check_output(args, report, failing)

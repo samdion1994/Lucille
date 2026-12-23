@@ -888,67 +888,8 @@ class CobolParser:
         try:
             if not self.stream:
                 return self.current_program
-
-            while not self.stream.is_empty():
-                self.stream.skip_whitespace_and_comments()
-
-                if self.stream.is_empty():
-                    break
-
-                # IBM object-oriented COBOL unit markers that carry no
-                # division header of their own: ``CLASS-ID.`` / ``METHOD-ID.``
-                # without a preceding IDENTIFICATION DIVISION, the ``FACTORY.``
-                # and ``OBJECT.`` paragraphs, and the ``END METHOD|FACTORY|
-                # OBJECT|CLASS`` unit terminators.
-                if self._handle_oo_unit_marker(primary_program, divisions_parsed):
-                    continue
-                if self._handle_headerless_unit(primary_program, divisions_parsed):
-                    continue
-
-                # Try to find a parser for the current token
-                parser = self._division_factory.find_parser(self.stream)
-                if not parser:
-                    if self._handle_unmatched_token(divisions_parsed):
-                        continue
-                    break
-
-                # A second IDENTIFICATION DIVISION starts a new program unit
-                # in the same compilation unit. Parse it into its own
-                # CobolProgram attached to the primary program instead of
-                # merging (and mostly discarding) its content.
-                if isinstance(
-                    parser, IdentificationDivisionParser
-                ) and self.current_program.has_division("IDENTIFICATION"):
-                    new_program = CobolProgram("UNKNOWN", self.get_current_location())
-                    self._attach_new_unit(primary_program, new_program)
-
-                start = self.stream.position
-                try:
-                    self._parse_division(parser, divisions_parsed)
-                except Exception as e:
-                    # A ParseError is already formatted by a division or
-                    # statement parser: record it verbatim so its location
-                    # info is preserved.
-                    logger.debug(
-                        "Error from %s: %s",
-                        type(parser).__name__,
-                        e,
-                        exc_info=True,
-                    )
-                    if not isinstance(e, ParseError):
-                        self.add_error(
-                            self._unexpected_error("Division parsing error", e)
-                        )
-                    elif e not in self.errors:
-                        self.add_error(e)
-                    if self.error_recovery == ErrorRecoveryMode.FAIL_FAST:
-                        logger.debug("FAIL_FAST: aborting division loop")
-                        return (
-                            self._partial(primary_program) if divisions_parsed else None
-                        )
-                    if self.stream.position == start:
-                        self._skip_after_stalled_division(parser)
-
+            if not self._parse_divisions_loop(primary_program, divisions_parsed):
+                return self._partial(primary_program) if divisions_parsed else None
         except ParseError as pe:
             if pe not in self.errors:
                 self.add_error(pe)
@@ -959,20 +900,97 @@ class CobolParser:
             if self.error_recovery == ErrorRecoveryMode.FAIL_FAST:
                 return self._partial(primary_program) if divisions_parsed else None
 
-        if primary_program.contained_programs:
-            self._unnest_unclosed(primary_program)
-            # Every unit below the primary one, nested ones included (an OO
-            # class holds its factory/object units, which hold its methods).
-            extra_units = primary_program.program_units()[1:]
-            names = ", ".join(p.program_name for p in extra_units)
-            self.add_warning(
-                f"Compilation unit contains "
-                f"{len(extra_units) + 1} program units; "
-                f"additional program(s) [{names}] attached to "
-                f"contained_programs of '{primary_program.program_name}'"
-            )
-
+        self._finalize_contained_programs(primary_program)
         return primary_program
+
+    def _parse_divisions_loop(
+        self, primary_program: CobolProgram, divisions_parsed: list[Any]
+    ) -> bool:
+        """Iterate through division tokens; return False on FAIL_FAST abort."""
+        assert self.stream is not None
+        while not self.stream.is_empty():
+            self.stream.skip_whitespace_and_comments()
+
+            if self.stream.is_empty():
+                break
+
+            # IBM object-oriented COBOL unit markers that carry no
+            # division header of their own: ``CLASS-ID.`` / ``METHOD-ID.``
+            # without a preceding IDENTIFICATION DIVISION, the ``FACTORY.``
+            # and ``OBJECT.`` paragraphs, and the ``END METHOD|FACTORY|
+            # OBJECT|CLASS`` unit terminators.
+            if self._handle_oo_unit_marker(primary_program, divisions_parsed):
+                continue
+            if self._handle_headerless_unit(primary_program, divisions_parsed):
+                continue
+
+            # Try to find a parser for the current token
+            parser = self._division_factory.find_parser(self.stream)
+            if not parser:
+                if self._handle_unmatched_token(divisions_parsed):
+                    continue
+                break
+
+            if not self._parse_division_with_recovery(
+                parser, primary_program, divisions_parsed
+            ):
+                return False
+        return True
+
+    def _parse_division_with_recovery(
+        self, parser: Any, primary_program: CobolProgram, divisions_parsed: list[Any]
+    ) -> bool:
+        """Parse one division with error recovery; return False on FAIL_FAST abort."""
+        assert self.stream is not None and self.current_program is not None
+        # A second IDENTIFICATION DIVISION starts a new program unit
+        # in the same compilation unit. Parse it into its own
+        # CobolProgram attached to the primary program instead of
+        # merging (and mostly discarding) its content.
+        if isinstance(
+            parser, IdentificationDivisionParser
+        ) and self.current_program.has_division("IDENTIFICATION"):
+            new_program = CobolProgram("UNKNOWN", self.get_current_location())
+            self._attach_new_unit(primary_program, new_program)
+
+        start = self.stream.position
+        try:
+            self._parse_division(parser, divisions_parsed)
+        except Exception as e:
+            # A ParseError is already formatted by a division or
+            # statement parser: record it verbatim so its location
+            # info is preserved.
+            logger.debug(
+                "Error from %s: %s",
+                type(parser).__name__,
+                e,
+                exc_info=True,
+            )
+            if not isinstance(e, ParseError):
+                self.add_error(self._unexpected_error("Division parsing error", e))
+            elif e not in self.errors:
+                self.add_error(e)
+            if self.error_recovery == ErrorRecoveryMode.FAIL_FAST:
+                logger.debug("FAIL_FAST: aborting division loop")
+                return False
+            if self.stream.position == start:
+                self._skip_after_stalled_division(parser)
+        return True
+
+    def _finalize_contained_programs(self, primary_program: CobolProgram) -> None:
+        """Resolve nesting for contained program units and emit a summary warning."""
+        if not primary_program.contained_programs:
+            return
+        self._unnest_unclosed(primary_program)
+        # Every unit below the primary one, nested ones included (an OO
+        # class holds its factory/object units, which hold its methods).
+        extra_units = primary_program.program_units()[1:]
+        names = ", ".join(p.program_name for p in extra_units)
+        self.add_warning(
+            f"Compilation unit contains "
+            f"{len(extra_units) + 1} program units; "
+            f"additional program(s) [{names}] attached to "
+            f"contained_programs of '{primary_program.program_name}'"
+        )
 
     def _partial(self, primary_program: CobolProgram) -> CobolProgram:
         """*primary_program* as a fail-fast stop returns it: its units'

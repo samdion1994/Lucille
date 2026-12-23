@@ -419,6 +419,86 @@ def edit_numeric(
     return _edit_digits(layout, scaled % 10**width if width else 0, negative)
 
 
+def _fixed_insertion_text(sym: str, negative: bool) -> str | None:
+    """Return edited output for fixed insertion symbols ``+``, ``-``, ``CR``, ``DB``, ``$``."""
+    if sym == "+":
+        return "-" if negative else "+"
+    if sym == "-":
+        return "-" if negative else " "
+    if sym in ("CR", "DB"):
+        return sym if negative else "  "
+    if sym == "$":
+        return "$"
+    return None
+
+
+class _DigitEditor:
+    """Stateful formatter for :func:`_edit_digits`."""
+
+    def __init__(self, layout: _Layout, digits: str, negative: bool) -> None:
+        self._layout = layout
+        self._digits = digits
+        self._negative = negative
+        self._out: list[str] = []
+        self._fill = " "
+        self._significant = False
+        self._in_suppression = False
+        self._significance_at = -1
+        self._digit_index = 0
+
+    def render(self) -> str:
+        for i, sym in enumerate(self._layout.symbols):
+            self._emit_symbol(i, sym)
+        if self._layout.floating is not None:
+            # The symbol sits immediately left of the first digit kept, but
+            # never left of where the floating string itself starts.
+            start = _output_index(self._layout, self._layout.float_first)
+            sig = (
+                self._significance_at if self._significance_at >= 0 else len(self._out)
+            )
+            at = max(start, sig - 1)
+            self._out[at] = _floating_char(self._layout.floating, self._negative)
+        return "".join(self._out)
+
+    def _emit_digit(self, sym: str) -> None:
+        digit = self._digits[self._digit_index]
+        self._digit_index += 1
+        if sym == "9" or self._significant or digit != "0":
+            if not self._significant:
+                self._significant = True
+                self._significance_at = len(self._out)
+            self._out.append(digit)
+        else:
+            self._in_suppression = True
+            self._fill = "*" if sym == "*" else " "
+            self._out.append(self._fill)
+
+    def _emit_symbol(self, i: int, sym: str) -> None:
+        if self._layout.is_digit[i]:
+            self._emit_digit(sym)
+        elif i == self._layout.float_first:
+            # The floating string's leftmost symbol: never a digit, and
+            # rewritten below once significance says where the symbol lands.
+            self._in_suppression = True
+            self._fill = " "
+            self._out.append(" ")
+        elif sym in (".", "V"):
+            if not self._significant:
+                self._significant = True
+                self._significance_at = len(self._out)
+            if sym == ".":
+                self._out.append(".")
+        elif sym in _SIMPLE_INSERTION:
+            if self._in_suppression and not self._significant:
+                self._out.append(self._fill)
+            else:
+                self._out.append(" " if sym == "B" else sym)
+        else:
+            fixed = _fixed_insertion_text(sym, self._negative)
+            if fixed is not None:
+                self._out.extend(fixed)
+
+
 def _edit_digits(layout: _Layout, scaled: int, negative: bool) -> str:
     """*scaled* (the value as an integer of the picture's digit positions,
     already within its width) and its sign, as *layout* displays them."""
@@ -430,58 +510,7 @@ def _edit_digits(layout: _Layout, scaled: int, negative: bool) -> str:
     if scaled == 0 and layout.suppress_only:
         return _edit_zero(layout)
 
-    out: list[str] = []
-    fill = " "
-    significant = False
-    in_suppression = False
-    significance_at = -1
-    digit_index = 0
-    for i, sym in enumerate(layout.symbols):
-        if layout.is_digit[i]:
-            digit = digits[digit_index]
-            digit_index += 1
-            if sym == "9" or significant or digit != "0":
-                if not significant:
-                    significant = True
-                    significance_at = len(out)
-                out.append(digit)
-            else:
-                in_suppression = True
-                fill = "*" if sym == "*" else " "
-                out.append(fill)
-        elif i == layout.float_first:
-            # The floating string's leftmost symbol: never a digit, and
-            # rewritten below once significance says where the symbol lands.
-            in_suppression = True
-            fill = " "
-            out.append(" ")
-        elif sym in (".", "V"):
-            if not significant:
-                significant = True
-                significance_at = len(out)
-            if sym == ".":
-                out.append(".")
-        elif sym in _SIMPLE_INSERTION:
-            if in_suppression and not significant:
-                out.append(fill)
-            else:
-                out.append(" " if sym == "B" else sym)
-        elif sym == "+":
-            out.append("-" if negative else "+")
-        elif sym == "-":
-            out.append("-" if negative else " ")
-        elif sym in ("CR", "DB"):
-            out.extend(sym if negative else "  ")
-        elif sym == "$":
-            out.append("$")
-
-    if layout.floating is not None:
-        # The symbol sits immediately left of the first digit kept, but
-        # never left of where the floating string itself starts.
-        start = _output_index(layout, layout.float_first)
-        at = max(start, (significance_at if significance_at >= 0 else len(out)) - 1)
-        out[at] = _floating_char(layout.floating, negative)
-    return "".join(out)
+    return _DigitEditor(layout, digits, negative).render()
 
 
 def _edit_zero(layout: _Layout) -> str:
@@ -545,6 +574,62 @@ def _normalize_currency_text(text: str, sign: str) -> str | None:
     return None
 
 
+def _deedit_digit_chunk(chunk: str, layout: _Layout) -> tuple[str, bool] | None:
+    """Decode one digit position *chunk*; return ``(digit, is_negative)`` or None."""
+    if chunk.isdigit():
+        return chunk, False
+    if chunk not in (" ", "*") and chunk != layout.floating:
+        if not (layout.floating in ("+", "-") and chunk in ("+", "-")):
+            return None
+    return "0", chunk == "-"
+
+
+def _deedit_layout(layout: _Layout, text: str) -> tuple[int, bool] | None:
+    """Extract ``(magnitude, negative)`` from *text* for an already-parsed *layout*."""
+    width = _output_index(layout, len(layout.symbols))
+    if len(text) != width:
+        return None
+    digits: list[str] = []
+    negative = False
+    at = 0
+    for i, sym in enumerate(layout.symbols):
+        size = 2 if sym in ("CR", "DB") else 0 if sym == "V" else 1
+        chunk = text[at : at + size]
+        at += size
+        if layout.is_digit[i]:
+            parsed = _deedit_digit_chunk(chunk, layout)
+            if parsed is None:
+                return None
+            digit, is_neg = parsed
+            digits.append(digit)
+            negative = negative or is_neg
+        elif sym in ("+", "-") or i == layout.float_first:
+            negative = negative or chunk == "-"
+        elif sym in ("CR", "DB"):
+            negative = negative or chunk.upper() == sym
+        elif (
+            sym in _SIMPLE_INSERTION
+            and layout.float_first < i <= layout.float_end
+            and layout.floating in ("+", "-")
+        ):
+            # A floating sign lands immediately left of the first digit
+            # kept, which may be an insertion position inside or immediately
+            # after the floating string: ``PIC +++,+++`` edits -514 as
+            # ``   -514``, and ``PIC +++,999`` edits -5 as ``   -005``.
+            negative = negative or chunk == "-"
+    magnitude = int("".join(digits)) if digits else 0
+    negative = negative and magnitude != 0
+    # The loop above reads digits and sign; it does not check the positions
+    # that hold neither (an insertion ``.``/``,``/``B``/``/``, a fixed sign,
+    # ``CR``/``DB``, ``$``) nor a space in a ``9`` position.  Editing the
+    # value back and comparing does, exactly: ``'9999999'`` in ``ZZ9.99-``
+    # is no value's edited form, so ``deedit(edit(v)) == v`` holds in both
+    # directions rather than only one.
+    if _edit_digits(layout, magnitude, negative) != text:
+        return None
+    return magnitude, negative
+
+
 def deedit_numeric(
     picture: str | None,
     text: str,
@@ -587,47 +672,4 @@ def deedit_numeric(
     layout = _layout(picture)
     if layout is None:
         return None
-    width = _output_index(layout, len(layout.symbols))
-    if len(text) != width:
-        return None
-    digits: list[str] = []
-    negative = False
-    at = 0
-    for i, sym in enumerate(layout.symbols):
-        size = 2 if sym in ("CR", "DB") else 0 if sym == "V" else 1
-        chunk = text[at : at + size]
-        at += size
-        if layout.is_digit[i]:
-            if chunk.isdigit():
-                digits.append(chunk)
-                continue
-            if chunk not in (" ", "*") and chunk != layout.floating:
-                if not (layout.floating in ("+", "-") and chunk in ("+", "-")):
-                    return None
-            digits.append("0")
-            negative = negative or chunk == "-"
-        elif sym in ("+", "-") or i == layout.float_first:
-            negative = negative or chunk == "-"
-        elif sym in ("CR", "DB"):
-            negative = negative or chunk.upper() == sym
-        elif (
-            sym in _SIMPLE_INSERTION
-            and layout.float_first < i <= layout.float_end
-            and layout.floating in ("+", "-")
-        ):
-            # A floating sign lands immediately left of the first digit
-            # kept, which may be an insertion position inside or immediately
-            # after the floating string: ``PIC +++,+++`` edits -514 as
-            # ``   -514``, and ``PIC +++,999`` edits -5 as ``   -005``.
-            negative = negative or chunk == "-"
-    magnitude = int("".join(digits)) if digits else 0
-    negative = negative and magnitude != 0
-    # The loop above reads digits and sign; it does not check the positions
-    # that hold neither (an insertion ``.``/``,``/``B``/``/``, a fixed sign,
-    # ``CR``/``DB``, ``$``) nor a space in a ``9`` position.  Editing the
-    # value back and comparing does, exactly: ``'9999999'`` in ``ZZ9.99-``
-    # is no value's edited form, so ``deedit(edit(v)) == v`` holds in both
-    # directions rather than only one.
-    if _edit_digits(layout, magnitude, negative) != text:
-        return None
-    return magnitude, negative
+    return _deedit_layout(layout, text)

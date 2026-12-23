@@ -1083,8 +1083,8 @@ class ValueFactory:
                 return None
         return "".join(out).rstrip() if out else None
 
-    def _semantic_text(self, tokens: set[str], spec: FieldSpec, row: int) -> str | None:
-        """Pick a readable value from the field name, or ``None`` for random."""
+    def _person_or_address_text(self, tokens: set[str]) -> str | None:
+        """Pick a contact, address, or person-name value from *tokens*, or ``None``."""
         rng = self._rng
         if {"EMAIL", "MAIL"} & tokens:
             return (
@@ -1107,9 +1107,17 @@ class ValueFactory:
             return rng.choice(_LAST_NAMES)
         if "NAME" in tokens:
             return f"{rng.choice(_FIRST_NAMES)} {rng.choice(_LAST_NAMES)}"
+        return None
+
+    def _semantic_text(self, tokens: set[str], spec: FieldSpec, row: int) -> str | None:
+        """Pick a readable value from the field name, or ``None`` for random."""
+        person_or_address = self._person_or_address_text(tokens)
+        if person_or_address is not None:
+            return person_or_address
         dated = self._dated_text(tokens, spec)
         if dated is not None:
             return dated
+        rng = self._rng
         if {"DESC", "DESCRIPTION", "TEXT", "COMMENT", "NOTE", "MEMO"} & tokens:
             words = [rng.choice(_WORDS) for _ in range(3)]
             return " ".join(words)

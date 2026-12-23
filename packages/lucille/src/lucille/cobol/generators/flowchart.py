@@ -354,6 +354,45 @@ def _short_edge_label(edge_type: str) -> str:
     return label_map.get(edge_type, edge_type)
 
 
+def _resolve_visible_edge(
+    edge: FlowEdge,
+    options: FlowchartOptions,
+    ids: _IdAllocator,
+    unreachable_set: set[str],
+    hidden_ids: set[str],
+    skipped_arm_ids: set[str],
+) -> tuple[str, str, str] | None:
+    """Return ``(etype, src_id, tgt_id)`` for a visible edge, or None if hidden."""
+    etype = (
+        edge.edge_type.value
+        if hasattr(edge.edge_type, "value")
+        else str(edge.edge_type)
+    )
+    if etype == "FALL_THROUGH" and not options.show_fall_through:
+        return None
+    if etype.endswith("_THRU"):
+        # THRU spans collapse into a badge on the base edge
+        # (Task 6) instead of a second, redundant arrow.
+        return None
+    if edge.source in hidden_ids:
+        return None
+    src_id = ids.get("node", edge.source)
+    # target: external call or internal procedure
+    if etype in ("CALL", "CALL_DYNAMIC"):
+        if not options.show_external_calls:
+            return None
+        tgt_id = ids.get("ext", edge.target.upper())
+        return etype, src_id, tgt_id
+    if not options.show_unreachable and edge.target in unreachable_set:
+        return None
+    # An edge into an arm box that was dropped as empty would
+    # make Mermaid/DOT re-create the node with its bare id as label.
+    if edge.target in skipped_arm_ids:
+        return None
+    tgt_id = ids.get("node", edge.target)
+    return etype, src_id, tgt_id
+
+
 # ---------------------------------------------------------------------------
 # Mermaid generator
 # ---------------------------------------------------------------------------
@@ -380,18 +419,18 @@ class MermaidFlowchartGenerator:
         if options is None:
             options = FlowchartOptions()
 
-        lines: list[str] = []
-        lines.append(f"%% Program: {report.program_name or 'PROGRAM'}")
-        lines.append("flowchart TD")
-
-        # ---- class definitions -------------------------------------------------
-        lines.append("    classDef entry fill:#2d6a4f,stroke:#1b4332,color:#fff")
-        lines.append("    classDef exit fill:#c1121f,stroke:#780000,color:#fff")
-        lines.append("    classDef unreachable fill:#adb5bd,stroke:#6c757d,color:#333")
-        lines.append("    classDef external fill:#6a0dad,stroke:#3d007a,color:#fff")
-        lines.append("    classDef branch fill:#ffd60a,stroke:#e9c46a,color:#333")
-        lines.append("    classDef arm fill:#caf0f8,stroke:#0096c7,color:#333")
-        lines.append("    classDef terminal fill:#1b1b1b,stroke:#c1121f,color:#fff")
+        lines: list[str] = [
+            f"%% Program: {report.program_name or 'PROGRAM'}",
+            "flowchart TD",
+            # ---- class definitions -----------------------------------------
+            "    classDef entry fill:#2d6a4f,stroke:#1b4332,color:#fff",
+            "    classDef exit fill:#c1121f,stroke:#780000,color:#fff",
+            "    classDef unreachable fill:#adb5bd,stroke:#6c757d,color:#333",
+            "    classDef external fill:#6a0dad,stroke:#3d007a,color:#fff",
+            "    classDef branch fill:#ffd60a,stroke:#e9c46a,color:#333",
+            "    classDef arm fill:#caf0f8,stroke:#0096c7,color:#333",
+            "    classDef terminal fill:#1b1b1b,stroke:#c1121f,color:#fff",
+        ]
 
         if not report.nodes and not report.external_calls:
             lines.append("    EMPTY[No procedures found]")
@@ -401,29 +440,63 @@ class MermaidFlowchartGenerator:
         hidden_ids = _hidden_ids(report, options, unreachable_set)
         ids = _IdAllocator.for_report(report)
 
-        # ---- nodes (paragraphs / sections) ------------------------------------
+        self._append_procedure_nodes(lines, report, options, ids, unreachable_set)
+        terminal_link_count = self._append_terminal_nodes(
+            lines, report, options, ids, unreachable_set
+        )
+        if options.show_external_calls:
+            for target in _external_targets(report, hidden_ids):
+                eid = ids.get("ext", target)
+                lines.append(f'    {eid}(["{target}"])')
+                lines.append(f"    class {eid} external")
+        skipped_arm_ids = self._append_branch_nodes(lines, report, ids, hidden_ids)
+        self._append_edges(
+            lines,
+            report,
+            options,
+            ids,
+            unreachable_set,
+            hidden_ids,
+            skipped_arm_ids,
+            terminal_link_count,
+        )
+        return "\n".join(lines)
+
+    # ------------------------------------------------------------------
+    # Private helpers
+    # ------------------------------------------------------------------
+
+    def _append_procedure_nodes(
+        self,
+        lines: list[str],
+        report: ProgramFlowReport,
+        options: FlowchartOptions,
+        ids: _IdAllocator,
+        unreachable_set: set[str],
+    ) -> None:
         for node in report.nodes:
             if not options.show_unreachable and node.key in unreachable_set:
                 continue
             nid = ids.get("node", node.key)
             label = self._node_label(node, options)
             # paragraph → rectangle; section → rounded rectangle
-            if node.procedure_type == "SECTION":
-                shape = f"({label})"
-            else:
-                shape = f"[{label}]"
+            shape = f"({label})" if node.procedure_type == "SECTION" else f"[{label}]"
             lines.append(f"    {nid}{shape}")
-            # class annotations
-            if node.is_entry_point and node.is_exit_point:
-                lines.append(f"    class {nid} entry")
-            elif node.is_entry_point:
+            if node.is_entry_point:
                 lines.append(f"    class {nid} entry")
             elif node.is_exit_point:
                 lines.append(f"    class {nid} exit")
             elif node.key in unreachable_set:
                 lines.append(f"    class {nid} unreachable")
 
-        # ---- exit-statement terminal nodes -------------------------------------
+    @staticmethod
+    def _append_terminal_nodes(
+        lines: list[str],
+        report: ProgramFlowReport,
+        options: FlowchartOptions,
+        ids: _IdAllocator,
+        unreachable_set: set[str],
+    ) -> int:
         terminal_link_count = 0
         for node in report.nodes:
             if not node.exit_statement_kind or not node.exit_statement_location:
@@ -439,15 +512,15 @@ class MermaidFlowchartGenerator:
             lines.append(f"    {nid} --> {exit_id}")
             lines.append(f"    class {exit_id} terminal")
             terminal_link_count += 1
+        return terminal_link_count
 
-        # ---- external call nodes ----------------------------------------------
-        if options.show_external_calls:
-            for target in _external_targets(report, hidden_ids):
-                eid = ids.get("ext", target)
-                lines.append(f'    {eid}(["{target}"])')
-                lines.append(f"    class {eid} external")
-
-        # ---- branch / arm nodes -----------------------------------------------
+    @staticmethod
+    def _append_branch_nodes(
+        lines: list[str],
+        report: ProgramFlowReport,
+        ids: _IdAllocator,
+        hidden_ids: set[str],
+    ) -> set[str]:
         skipped_arm_ids: set[str] = set()
         for bn in report.branch_nodes:
             if bn.node_id in hidden_ids:
@@ -466,8 +539,19 @@ class MermaidFlowchartGenerator:
                     arm_label += f"\\n+{arm.statement_count - 1} more"
                 lines.append(f'    {arm_id}["{arm_label}"]')
                 lines.append(f"    class {arm_id} arm")
+        return skipped_arm_ids
 
-        # ---- edges ------------------------------------------------------------
+    def _append_edges(
+        self,
+        lines: list[str],
+        report: ProgramFlowReport,
+        options: FlowchartOptions,
+        ids: _IdAllocator,
+        unreachable_set: set[str],
+        hidden_ids: set[str],
+        skipped_arm_ids: set[str],
+        terminal_link_count: int,
+    ) -> None:
         recursion_pairs = _recursion_pairs(report)
         link_styles: list[str] = []
         # Mermaid's `linkStyle N` addresses links by their order of
@@ -478,36 +562,12 @@ class MermaidFlowchartGenerator:
         # indices and recursion/GO TO colors land on the wrong arrows.
         link_index = terminal_link_count
         for edge in report.edges:
-            etype = (
-                edge.edge_type.value
-                if hasattr(edge.edge_type, "value")
-                else str(edge.edge_type)
+            resolved = _resolve_visible_edge(
+                edge, options, ids, unreachable_set, hidden_ids, skipped_arm_ids
             )
-
-            if etype == "FALL_THROUGH" and not options.show_fall_through:
+            if resolved is None:
                 continue
-            if etype.endswith("_THRU"):
-                # THRU spans collapse into a badge on the base edge
-                # (Task 6) instead of a second, redundant arrow.
-                continue
-
-            if edge.source in hidden_ids:
-                continue
-            src_id = ids.get("node", edge.source)
-            # target: external call or internal procedure
-            if etype in ("CALL", "CALL_DYNAMIC"):
-                tgt_id = ids.get("ext", edge.target.upper())
-                if not options.show_external_calls:
-                    continue
-            else:
-                if not options.show_unreachable and edge.target in unreachable_set:
-                    continue
-                tgt_id = ids.get("node", edge.target)
-                # An edge into an arm box that was dropped as empty would
-                # make Mermaid re-create the node with its bare id as label.
-                if edge.target in skipped_arm_ids:
-                    continue
-
+            etype, src_id, tgt_id = resolved
             arrow, label_parts = self._edge_style(etype, edge, options)
             if label_parts:
                 # Quoted (not bare) label text: an unquoted "(" or "["
@@ -526,11 +586,7 @@ class MermaidFlowchartGenerator:
 
             if (
                 etype in _PERFORM_EDGE_TYPE_VALUES
-                and (
-                    edge.source,
-                    edge.target,
-                )
-                in recursion_pairs
+                and (edge.source, edge.target) in recursion_pairs
             ):
                 link_styles.append(
                     f"    linkStyle {link_index} {_RECURSION_LINK_STYLE}"
@@ -540,12 +596,6 @@ class MermaidFlowchartGenerator:
             link_index += 1
 
         lines.extend(link_styles)
-
-        return "\n".join(lines)
-
-    # ------------------------------------------------------------------
-    # Private helpers
-    # ------------------------------------------------------------------
 
     @staticmethod
     def _node_label(node: FlowNode, options: FlowchartOptions) -> str:
@@ -645,12 +695,13 @@ class DotFlowchartGenerator:
         # DOT identifiers must be quoted when they contain special chars
         quoted_name = self._dot_str(prog_name)
 
-        lines: list[str] = []
-        lines.append(f"digraph {quoted_name} {{")
-        lines.append("    rankdir=TB;")
-        lines.append('    node [fontname="Courier New", fontsize=10, style=filled];')
-        lines.append('    edge [fontname="Courier New", fontsize=9];')
-        lines.append("")
+        lines: list[str] = [
+            f"digraph {quoted_name} {{",
+            "    rankdir=TB;",
+            '    node [fontname="Courier New", fontsize=10, style=filled];',
+            '    edge [fontname="Courier New", fontsize=9];',
+            "",
+        ]
 
         if not report.nodes and not report.external_calls:
             lines.append('    EMPTY [label="No procedures found"];')
@@ -661,7 +712,33 @@ class DotFlowchartGenerator:
         hidden_ids = _hidden_ids(report, options, unreachable_set)
         ids = _IdAllocator.for_report(report)
 
-        # ---- nodes -----------------------------------------------------------
+        self._append_procedure_nodes(lines, report, options, ids, unreachable_set)
+        self._append_terminal_nodes(lines, report, options, ids, unreachable_set)
+        if options.show_external_calls:
+            for target in _external_targets(report, hidden_ids):
+                eid = ids.get("ext", target)
+                fill = _DOT_COLORS["external"]
+                fontcolor = _DOT_FONT_COLOR["external"]
+                lines.append(
+                    f"    {eid} [label={self._dot_str(target)}, shape=ellipse,"
+                    f' fillcolor="{fill}", fontcolor="{fontcolor}"];'
+                )
+        skipped_arm_ids = self._append_branch_nodes(lines, report, ids, hidden_ids)
+        lines.append("")
+        self._append_edges(
+            lines, report, options, ids, unreachable_set, hidden_ids, skipped_arm_ids
+        )
+        lines.append("}")
+        return "\n".join(lines)
+
+    def _append_procedure_nodes(
+        self,
+        lines: list[str],
+        report: ProgramFlowReport,
+        options: FlowchartOptions,
+        ids: _IdAllocator,
+        unreachable_set: set[str],
+    ) -> None:
         for node in report.nodes:
             if not options.show_unreachable and node.key in unreachable_set:
                 continue
@@ -676,7 +753,14 @@ class DotFlowchartGenerator:
                 f' fillcolor="{fill}", fontcolor="{fontcolor}"];'
             )
 
-        # ---- exit-statement terminal nodes -------------------------------------
+    def _append_terminal_nodes(
+        self,
+        lines: list[str],
+        report: ProgramFlowReport,
+        options: FlowchartOptions,
+        ids: _IdAllocator,
+        unreachable_set: set[str],
+    ) -> None:
         for node in report.nodes:
             if not node.exit_statement_kind or not node.exit_statement_location:
                 continue
@@ -695,18 +779,13 @@ class DotFlowchartGenerator:
             )
             lines.append(f"    {_dot_id(nid)} -> {exit_id};")
 
-        # ---- external call nodes ---------------------------------------------
-        if options.show_external_calls:
-            for target in _external_targets(report, hidden_ids):
-                eid = ids.get("ext", target)
-                fill = _DOT_COLORS["external"]
-                fontcolor = _DOT_FONT_COLOR["external"]
-                lines.append(
-                    f"    {eid} [label={self._dot_str(target)}, shape=ellipse,"
-                    f' fillcolor="{fill}", fontcolor="{fontcolor}"];'
-                )
-
-        # ---- branch / arm nodes ----------------------------------------------
+    def _append_branch_nodes(
+        self,
+        lines: list[str],
+        report: ProgramFlowReport,
+        ids: _IdAllocator,
+        hidden_ids: set[str],
+    ) -> set[str]:
         skipped_arm_ids: set[str] = set()
         for bn in report.branch_nodes:
             if bn.node_id in hidden_ids:
@@ -736,47 +815,30 @@ class DotFlowchartGenerator:
                     f"    {arm_id} [label={arm_label}, shape=box,"
                     f' fillcolor="{afill}", fontcolor="{afontcolor}"];'
                 )
+        return skipped_arm_ids
 
-        lines.append("")
-
-        # ---- edges -----------------------------------------------------------
+    def _append_edges(
+        self,
+        lines: list[str],
+        report: ProgramFlowReport,
+        options: FlowchartOptions,
+        ids: _IdAllocator,
+        unreachable_set: set[str],
+        hidden_ids: set[str],
+        skipped_arm_ids: set[str],
+    ) -> None:
         recursion_pairs = _recursion_pairs(report)
         for edge in report.edges:
-            etype = (
-                edge.edge_type.value
-                if hasattr(edge.edge_type, "value")
-                else str(edge.edge_type)
+            resolved = _resolve_visible_edge(
+                edge, options, ids, unreachable_set, hidden_ids, skipped_arm_ids
             )
-
-            if etype == "FALL_THROUGH" and not options.show_fall_through:
+            if resolved is None:
                 continue
-            if etype.endswith("_THRU"):
-                continue
-
-            if edge.source in hidden_ids:
-                continue
-            src_id = ids.get("node", edge.source)
-            if etype in ("CALL", "CALL_DYNAMIC"):
-                tgt_id = ids.get("ext", edge.target.upper())
-                if not options.show_external_calls:
-                    continue
-            else:
-                if not options.show_unreachable and edge.target in unreachable_set:
-                    continue
-                tgt_id = ids.get("node", edge.target)
-                # Parity with the Mermaid generator: no edges into arm
-                # boxes dropped as empty (DOT would auto-create the node).
-                if edge.target in skipped_arm_ids:
-                    continue
-
+            etype, src_id, tgt_id = resolved
             attrs = self._edge_attrs(etype, edge, options)
             if (
                 etype in _PERFORM_EDGE_TYPE_VALUES
-                and (
-                    edge.source,
-                    edge.target,
-                )
-                in recursion_pairs
+                and (edge.source, edge.target) in recursion_pairs
             ):
                 attrs["color"] = "#e0a800"
                 attrs["style"] = "dashed"
@@ -792,9 +854,6 @@ class DotFlowchartGenerator:
             else:
                 attr_str = ""
             lines.append(f"    {_dot_id(src_id)} -> {_dot_id(tgt_id)}{attr_str};")
-
-        lines.append("}")
-        return "\n".join(lines)
 
     # ------------------------------------------------------------------
     # Private helpers

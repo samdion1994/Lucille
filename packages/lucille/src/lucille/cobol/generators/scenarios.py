@@ -257,6 +257,310 @@ class ScenarioPlan:
         }
 
 
+class _BranchArmPlanner:
+    """State and arm-by-arm planning helpers for :meth:`ScenarioPlanner.plan`."""
+
+    def __init__(
+        self,
+        constraint_report: ConstraintReport,
+        flow_report: ProgramFlowReport,
+        boundary_report: BoundaryReport,
+    ) -> None:
+        self.constraint_report = constraint_report
+        self.boundary_report = boundary_report
+        self.branch_nodes_by_loc = {
+            (bn.location.line, bn.location.column): bn
+            for bn in flow_report.branch_nodes
+        }
+        self.unreachable = {name.upper() for name in flow_report.unreachable_nodes}
+        # Every arm's own conjuncts, keyed the way `BranchConstraints.
+        # enclosing` names them, so a nested arm can pick up the conditions
+        # that must hold for it to be REACHED (see `_path_constraints`).
+        self.arms_by_key: dict[tuple[str, str], list[FieldConstraint]] = {
+            (b.branch_id, arm_id): constraints
+            for b in constraint_report.branches
+            for arm_id, constraints in b.arms.items()
+        }
+        # The field a branch tests that no row feeds (a WORKING-STORAGE flag
+        # the program sets), named in the gap of a scenario below it.
+        self.unfed: dict[str, str] = {}
+        for b in constraint_report.branches:
+            for reason in b.unsupported:
+                _, marker, name = reason.partition("field not boundary-fed: ")
+                if marker:
+                    self.unfed.setdefault(b.branch_id, name.strip())
+        self.correlations_by_key: dict[tuple[str, str], list[CorrelationConstraint]] = {
+            (b.branch_id, arm_id): linked
+            for b in constraint_report.branches
+            for arm_id, linked in b.correlations.items()
+        }
+        self.reach = _ParagraphReach(constraint_report, flow_report)
+        # Every arm's own scenario name, so a scenario reaching shared code
+        # from one particular caller can say which (`_via_scenario`).
+        self.arm_labels: dict[tuple[str, str], str] = {}
+        for b in constraint_report.branches:
+            node = self._branch_node_for(b)
+            types = _arm_type_map(node) if node else {}
+            for arm_id in b.arms:
+                base = _base_arm_id(arm_id)
+                self.arm_labels.setdefault(
+                    (b.branch_id, base),
+                    _scenario_name(b, base, types.get(base), _branch_verb(b, node)),
+                )
+        self.loop_gaps = _add_loop_entries(
+            constraint_report, self.arms_by_key, self.arm_labels
+        )
+        self.shared_areas = _shared_record_areas(boundary_report)
+        self.details: list[ArmOutcome] = []
+        self.unresolved: list[str] = []
+        self.candidates: list[tuple[str, PlannedScenario]] = []
+        #: Each targeted arm again with a numeric comparison at its edge
+        #: (`_edge_scenarios`): never merged, no outcome of their own.
+        self.edges: list[tuple[str, PlannedScenario]] = []
+        #: Each arm of a paragraph several guarded places run, again once
+        #: per such caller (`_ParagraphReach.callers`): never merged, no
+        #: outcome of their own.
+        self.vias: list[tuple[str, PlannedScenario]] = []
+
+    def _branch_node_for(self, branch: BranchConstraints) -> BranchNode | None:
+        if branch.line is not None and branch.column is not None:
+            return self.branch_nodes_by_loc.get((branch.line, branch.column))
+        return None
+
+    def plan_all_branches(self) -> None:
+        for branch in self.constraint_report.branches:
+            self._plan_branch(branch)
+
+    def _plan_branch(self, branch: BranchConstraints) -> None:
+        branch_node = self._branch_node_for(branch)
+        arm_types = _arm_type_map(branch_node) if branch_node else {}
+        # The CFG's own owner of this branch when it has one: sentences
+        # before a section's (or the division's) first paragraph carry
+        # no paragraph name in the constraint report, but the flow
+        # graph attributes them to the section (or the division node).
+        owner = (
+            branch_node.parent_proc if branch_node is not None else branch.parent_proc
+        )
+        is_unreachable = bool(owner and owner.upper() in self.unreachable)
+        verb = _branch_verb(branch, branch_node)
+
+        # Every arm-id actually present in branch.arms -- this includes
+        # OR-split variants ("ELSE#1"/"ELSE#2"), which represent full
+        # coverage of their base arm ("ELSE") even though that literal
+        # key is absent.
+        present_bases: set[str] = set()
+        for arm_id in sorted(branch.arms):
+            present_bases.add(_base_arm_id(arm_id))
+            self._plan_arm(branch, arm_id, arm_types, verb, is_unreachable)
+
+        # A base arm the control-flow graph expects (e.g. "ELSE") with no
+        # representation at all in branch.arms -- neither bare nor any
+        # "#N" split variant -- is a genuine gap, not just an unusual key.
+        for missing_base in sorted(set(arm_types) - present_bases):
+            arm_key = f"{branch.branch_id}/{missing_base}"
+            reason = (
+                "unreachable"
+                if is_unreachable
+                else _reason_for_missing_arm(branch, missing_base)
+            )
+            self.details.append(
+                ArmOutcome(arm_key, branch.parent_proc, "missed", reason=reason)
+            )
+
+    def _plan_arm(
+        self,
+        branch: BranchConstraints,
+        arm_id: str,
+        arm_types: dict[str, BranchArm],
+        verb: str,
+        is_unreachable: bool,
+    ) -> None:
+        arm_key = f"{branch.branch_id}/{arm_id}"
+        if is_unreachable:
+            self.details.append(
+                ArmOutcome(arm_key, branch.parent_proc, "missed", reason="unreachable")
+            )
+            return
+
+        unmodeled = branch.unmodeled_arms.get(arm_id)
+        if unmodeled is not None:
+            # Its `[]` means "precondition unknown", not "anything
+            # goes": solving it would target the arm with random
+            # rows that usually (for a level-88 field drawn from its
+            # own condition values, always) run an earlier WHEN, and
+            # verification would then call zero conjuncts "verified".
+            reason = f"precondition not modeled: {unmodeled}"
+            self.details.append(
+                ArmOutcome(arm_key, branch.parent_proc, "missed", reason=reason)
+            )
+            self.unresolved.append(f"arm {arm_key} not targeted: {reason}")
+            return
+
+        built = self._build_arm_scenario(branch, arm_id, arm_key, arm_types, verb)
+        if built is None:
+            return
+        scenario, path, correlations = built
+        sort_key = f"{branch.line or 0:010d}:{branch.column or 0:010d}:{arm_id}"
+        self.candidates.append((sort_key, scenario))
+        if not correlations:
+            self._record_followups(sort_key, scenario, path, branch, arm_id)
+
+    def _build_arm_scenario(
+        self,
+        branch: BranchConstraints,
+        arm_id: str,
+        arm_key: str,
+        arm_types: dict[str, BranchArm],
+        verb: str,
+    ) -> (
+        tuple[PlannedScenario, list[FieldConstraint], list[CorrelationConstraint]]
+        | None
+    ):
+        # The arms that must be taken for this branch's PARAGRAPH to
+        # run at all (#310), then the ones inside it.
+        outer, reach_gaps = self.reach.path_to(branch.parent_proc)
+        enclosing = outer + _loop_path(branch.loops) + branch.enclosing
+        options, path_gaps = _path_options(
+            enclosing, self.arms_by_key, self.unfed, self.loop_gaps
+        )
+        path_correlations, correlation_gaps = _path_correlations(
+            enclosing, self.correlations_by_key
+        )
+        path_gaps = reach_gaps + path_gaps + correlation_gaps
+        correlations = path_correlations + branch.correlations.get(arm_id, [])
+        witnesses, unsat_reason, path = _solve_with_path(options, branch.arms[arm_id])
+        constraints = path + branch.arms[arm_id]
+        if unsat_reason is not None:
+            reason = (
+                f"unsatisfiable with its own path condition: {unsat_reason}"
+                if path
+                else f"unsatisfiable: {unsat_reason}"
+            )
+            self.details.append(
+                ArmOutcome(arm_key, branch.parent_proc, "missed", reason=reason)
+            )
+            return None
+
+        row_witnesses: dict[int, dict[str, str]] = {}
+        if correlations:
+            row_witnesses, correlation_reason = _solve_correlations(
+                correlations, constraints, witnesses, self.boundary_report
+            )
+            if correlation_reason is not None:
+                self.details.append(
+                    ArmOutcome(
+                        arm_key,
+                        branch.parent_proc,
+                        "missed",
+                        reason=correlation_reason,
+                    )
+                )
+                return None
+
+        scenario = _assemble_arm_scenario(
+            branch,
+            arm_id,
+            arm_key,
+            arm_types,
+            verb,
+            enclosing,
+            path,
+            constraints,
+            witnesses,
+            row_witnesses,
+            correlations,
+            path_gaps,
+        )
+        spanned = _view_conflicts(_record_areas(scenario, self.shared_areas))
+        if spanned:
+            # One READ fills its record area through ONE 01 record
+            # per scenario (the generator cannot write two views of
+            # the same bytes at once), so an arm whose own path pins
+            # fields of two of them is never generated as asked.
+            self.details.append(
+                ArmOutcome(
+                    arm_key,
+                    branch.parent_proc,
+                    "missed",
+                    reason=(
+                        "pins fields of several 01 records of one FD "
+                        f"({spanned}); rows are generated through "
+                        "one record view at a time"
+                    ),
+                )
+            )
+            return None
+        return scenario, path, correlations
+
+    def _record_followups(
+        self,
+        sort_key: str,
+        scenario: PlannedScenario,
+        path: list[FieldConstraint],
+        branch: BranchConstraints,
+        arm_id: str,
+    ) -> None:
+        self.edges.extend(
+            (sort_key, edge)
+            for edge in _edge_scenarios(scenario, path, branch.arms[arm_id])
+        )
+        for caller in self.reach.callers(branch.parent_proc)[:_MAX_CALLERS]:
+            via = _via_scenario(
+                scenario,
+                caller,
+                branch,
+                arm_id,
+                self.arms_by_key,
+                self.unfed,
+                self.arm_labels,
+                self.shared_areas,
+                self.loop_gaps,
+            )
+            if via is not None:
+                self.vias.append((sort_key, via))
+
+
+def _assemble_arm_scenario(
+    branch: BranchConstraints,
+    arm_id: str,
+    arm_key: str,
+    arm_types: dict[str, BranchArm],
+    verb: str,
+    enclosing: tuple[tuple[str, str], ...],
+    path: list[FieldConstraint],
+    constraints: list[FieldConstraint],
+    witnesses: dict[str, str],
+    row_witnesses: dict[int, dict[str, str]],
+    correlations: list[CorrelationConstraint],
+    path_gaps: list[str],
+) -> PlannedScenario:
+    """Build a :class:`PlannedScenario` from solved witnesses and path metadata."""
+    name = _scenario_name(branch, arm_id, arm_types.get(_base_arm_id(arm_id)), verb)
+    by_field: dict[str, list[FieldConstraint]] = {}
+    for c in constraints:
+        by_field.setdefault(c.field.spec.qualified_name, []).append(c)
+    gaps = path_gaps + _shared_response_gaps(constraints, witnesses)
+    intent = f"targets branch arm {arm_key}"
+    if path:
+        enclosing_keys = ", ".join(f"{bid}/{aid}" for bid, aid in enclosing)
+        intent += f" (path condition from {enclosing_keys} included)"
+    if correlations:
+        intent += "; rows 0 and 1 are pinned so the second record meets: " + "; ".join(
+            c.describe() for c in correlations
+        )
+    return PlannedScenario(
+        name=name,
+        intent=intent,
+        field_constraints=by_field,
+        witnesses=witnesses,
+        row_witnesses=row_witnesses,
+        correlations=correlations,
+        arm_keys=[arm_key],
+        path_gaps=gaps,
+        ends_run=_base_arm_id(arm_id) in branch.ending_arms,
+    )
+
+
 class ScenarioPlanner:
     """Turns constraints + the CFG into a scenario set.
 
@@ -276,259 +580,30 @@ class ScenarioPlanner:
         *,
         mode: str = "branches",
     ) -> ScenarioPlan:
-        branch_nodes_by_loc = {
-            (bn.location.line, bn.location.column): bn
-            for bn in flow_report.branch_nodes
-        }
-        unreachable = {name.upper() for name in flow_report.unreachable_nodes}
-        # Every arm's own conjuncts, keyed the way `BranchConstraints.
-        # enclosing` names them, so a nested arm can pick up the conditions
-        # that must hold for it to be REACHED (see `_path_constraints`).
-        arms_by_key: dict[tuple[str, str], list[FieldConstraint]] = {
-            (b.branch_id, arm_id): constraints
-            for b in constraint_report.branches
-            for arm_id, constraints in b.arms.items()
-        }
-        # The field a branch tests that no row feeds (a WORKING-STORAGE flag
-        # the program sets), named in the gap of a scenario below it.
-        unfed: dict[str, str] = {}
-        for b in constraint_report.branches:
-            for reason in b.unsupported:
-                _, marker, name = reason.partition("field not boundary-fed: ")
-                if marker:
-                    unfed.setdefault(b.branch_id, name.strip())
-        correlations_by_key: dict[tuple[str, str], list[CorrelationConstraint]] = {
-            (b.branch_id, arm_id): linked
-            for b in constraint_report.branches
-            for arm_id, linked in b.correlations.items()
-        }
+        planner = _BranchArmPlanner(constraint_report, flow_report, boundary_report)
+        planner.plan_all_branches()
 
-        reach = _ParagraphReach(constraint_report, flow_report)
-        # Every arm's own scenario name, so a scenario reaching shared code
-        # from one particular caller can say which (`_via_scenario`).
-        arm_labels: dict[tuple[str, str], str] = {}
-        for b in constraint_report.branches:
-            node = (
-                branch_nodes_by_loc.get((b.line, b.column))
-                if b.line is not None and b.column is not None
-                else None
-            )
-            types = _arm_type_map(node) if node else {}
-            for arm_id in b.arms:
-                base = _base_arm_id(arm_id)
-                arm_labels.setdefault(
-                    (b.branch_id, base),
-                    _scenario_name(b, base, types.get(base), _branch_verb(b, node)),
-                )
-        loop_gaps = _add_loop_entries(constraint_report, arms_by_key, arm_labels)
-
-        details: list[ArmOutcome] = []
-        unresolved: list[str] = []
-        candidates: list[tuple[str, PlannedScenario]] = []  # (sort_key, candidate)
-        #: Each targeted arm again with a numeric comparison at its edge
-        #: (`_edge_scenarios`): never merged, no outcome of their own.
-        edges: list[tuple[str, PlannedScenario]] = []
-        #: Each arm of a paragraph several guarded places run, again once
-        #: per such caller (`_ParagraphReach.callers`): never merged, no
-        #: outcome of their own.
-        vias: list[tuple[str, PlannedScenario]] = []
-        shared_areas = _shared_record_areas(boundary_report)
-
-        for branch in constraint_report.branches:
-            branch_node = (
-                branch_nodes_by_loc.get((branch.line, branch.column))
-                if branch.line is not None and branch.column is not None
-                else None
-            )
-            arm_types = _arm_type_map(branch_node) if branch_node else {}
-            # The CFG's own owner of this branch when it has one: sentences
-            # before a section's (or the division's) first paragraph carry
-            # no paragraph name in the constraint report, but the flow
-            # graph attributes them to the section (or the division node).
-            owner = (
-                branch_node.parent_proc
-                if branch_node is not None
-                else branch.parent_proc
-            )
-            is_unreachable = bool(owner and owner.upper() in unreachable)
-            verb = _branch_verb(branch, branch_node)
-
-            # Every arm-id actually present in branch.arms -- this includes
-            # OR-split variants ("ELSE#1"/"ELSE#2"), which represent full
-            # coverage of their base arm ("ELSE") even though that literal
-            # key is absent.
-            present_bases: set[str] = set()
-            for arm_id in sorted(branch.arms):
-                present_bases.add(_base_arm_id(arm_id))
-                arm_key = f"{branch.branch_id}/{arm_id}"
-                if is_unreachable:
-                    details.append(
-                        ArmOutcome(
-                            arm_key, branch.parent_proc, "missed", reason="unreachable"
-                        )
-                    )
-                    continue
-
-                unmodeled = branch.unmodeled_arms.get(arm_id)
-                if unmodeled is not None:
-                    # Its `[]` means "precondition unknown", not "anything
-                    # goes": solving it would target the arm with random
-                    # rows that usually (for a level-88 field drawn from its
-                    # own condition values, always) run an earlier WHEN, and
-                    # verification would then call zero conjuncts "verified".
-                    reason = f"precondition not modeled: {unmodeled}"
-                    details.append(
-                        ArmOutcome(arm_key, branch.parent_proc, "missed", reason=reason)
-                    )
-                    unresolved.append(f"arm {arm_key} not targeted: {reason}")
-                    continue
-
-                # The arms that must be taken for this branch's PARAGRAPH to
-                # run at all (#310), then the ones inside it.
-                outer, reach_gaps = reach.path_to(branch.parent_proc)
-                enclosing = outer + _loop_path(branch.loops) + branch.enclosing
-                options, path_gaps = _path_options(
-                    enclosing, arms_by_key, unfed, loop_gaps
-                )
-                path_correlations, correlation_gaps = _path_correlations(
-                    enclosing, correlations_by_key
-                )
-                path_gaps = reach_gaps + path_gaps + correlation_gaps
-                correlations = path_correlations + branch.correlations.get(arm_id, [])
-                witnesses, unsat_reason, path = _solve_with_path(
-                    options, branch.arms[arm_id]
-                )
-                constraints = path + branch.arms[arm_id]
-                row_witnesses: dict[int, dict[str, str]] = {}
-                if unsat_reason is None and correlations:
-                    row_witnesses, correlation_reason = _solve_correlations(
-                        correlations, constraints, witnesses, boundary_report
-                    )
-                    if correlation_reason is not None:
-                        details.append(
-                            ArmOutcome(
-                                arm_key,
-                                branch.parent_proc,
-                                "missed",
-                                reason=correlation_reason,
-                            )
-                        )
-                        continue
-                if unsat_reason is not None:
-                    details.append(
-                        ArmOutcome(
-                            arm_key,
-                            branch.parent_proc,
-                            "missed",
-                            reason=(
-                                f"unsatisfiable with its own path condition: "
-                                f"{unsat_reason}"
-                                if path
-                                else f"unsatisfiable: {unsat_reason}"
-                            ),
-                        )
-                    )
-                    continue
-
-                name = _scenario_name(
-                    branch,
-                    arm_id,
-                    arm_types.get(_base_arm_id(arm_id)),
-                    verb,
-                )
-                by_field: dict[str, list[FieldConstraint]] = {}
-                for c in constraints:
-                    by_field.setdefault(c.field.spec.qualified_name, []).append(c)
-                path_gaps = path_gaps + _shared_response_gaps(constraints, witnesses)
-                intent = f"targets branch arm {arm_key}"
-                if path:
-                    enclosing_keys = ", ".join(f"{bid}/{aid}" for bid, aid in enclosing)
-                    intent += f" (path condition from {enclosing_keys} included)"
-                if correlations:
-                    intent += (
-                        "; rows 0 and 1 are pinned so the second record meets: "
-                        + "; ".join(c.describe() for c in correlations)
-                    )
-                scenario = PlannedScenario(
-                    name=name,
-                    intent=intent,
-                    field_constraints=by_field,
-                    witnesses=witnesses,
-                    row_witnesses=row_witnesses,
-                    correlations=correlations,
-                    arm_keys=[arm_key],
-                    path_gaps=path_gaps,
-                    ends_run=_base_arm_id(arm_id) in branch.ending_arms,
-                )
-                spanned = _view_conflicts(_record_areas(scenario, shared_areas))
-                if spanned:
-                    # One READ fills its record area through ONE 01 record
-                    # per scenario (the generator cannot write two views of
-                    # the same bytes at once), so an arm whose own path pins
-                    # fields of two of them is never generated as asked.
-                    details.append(
-                        ArmOutcome(
-                            arm_key,
-                            branch.parent_proc,
-                            "missed",
-                            reason=(
-                                "pins fields of several 01 records of one FD "
-                                f"({spanned}); rows are generated through "
-                                "one record view at a time"
-                            ),
-                        )
-                    )
-                    continue
-                sort_key = f"{branch.line or 0:010d}:{branch.column or 0:010d}:{arm_id}"
-                candidates.append((sort_key, scenario))
-                if not correlations:
-                    edges.extend(
-                        (sort_key, edge)
-                        for edge in _edge_scenarios(scenario, path, branch.arms[arm_id])
-                    )
-                    for caller in reach.callers(branch.parent_proc)[:_MAX_CALLERS]:
-                        via = _via_scenario(
-                            scenario,
-                            caller,
-                            branch,
-                            arm_id,
-                            arms_by_key,
-                            unfed,
-                            arm_labels,
-                            shared_areas,
-                            loop_gaps,
-                        )
-                        if via is not None:
-                            vias.append((sort_key, via))
-
-            # A base arm the control-flow graph expects (e.g. "ELSE") with no
-            # representation at all in branch.arms -- neither bare nor any
-            # "#N" split variant -- is a genuine gap, not just an unusual key.
-            for missing_base in sorted(set(arm_types) - present_bases):
-                arm_key = f"{branch.branch_id}/{missing_base}"
-                reason = (
-                    "unreachable"
-                    if is_unreachable
-                    else _reason_for_missing_arm(branch, missing_base)
-                )
-                details.append(
-                    ArmOutcome(arm_key, branch.parent_proc, "missed", reason=reason)
-                )
-
-        candidates.sort(key=lambda pair: pair[0])
-        scenarios, merge_outcomes = _merge_candidates(candidates, shared_areas)
-        details.extend(merge_outcomes)
-        vias.sort(key=lambda pair: pair[0])
-        scenarios.extend(via for _, via in vias)
-        edges.sort(key=lambda pair: pair[0])
-        scenarios.extend(edge for _, edge in edges)
+        planner.candidates.sort(key=lambda pair: pair[0])
+        scenarios, merge_outcomes = _merge_candidates(
+            planner.candidates, planner.shared_areas
+        )
+        planner.details.extend(merge_outcomes)
+        planner.vias.sort(key=lambda pair: pair[0])
+        scenarios.extend(via for _, via in planner.vias)
+        planner.edges.sort(key=lambda pair: pair[0])
+        scenarios.extend(edge for _, edge in planner.edges)
 
         if mode == "all":
             scenarios.extend(
                 _fixed_families(
                     constraint_report,
                     boundary_report,
-                    _StatusPath(reach, arms_by_key, constraint_report, boundary_report),
+                    _StatusPath(
+                        planner.reach,
+                        planner.arms_by_key,
+                        constraint_report,
+                        boundary_report,
+                    ),
                 )
             )
         # Branch scenarios are already unique among themselves (see
@@ -541,14 +616,14 @@ class ScenarioPlanner:
             scenario.name = unique
 
         coverage = ScenarioCoverage(
-            total_arms=len(details),
-            targeted=sum(1 for d in details if d.status == "targeted"),
-            merged=sum(1 for d in details if d.status == "merged"),
-            missed=sum(1 for d in details if d.status == "missed"),
-            details=details,
+            total_arms=len(planner.details),
+            targeted=sum(1 for d in planner.details if d.status == "targeted"),
+            merged=sum(1 for d in planner.details if d.status == "merged"),
+            missed=sum(1 for d in planner.details if d.status == "missed"),
+            details=planner.details,
         )
         return ScenarioPlan(
-            scenarios=scenarios, coverage=coverage, unresolved=unresolved
+            scenarios=scenarios, coverage=coverage, unresolved=planner.unresolved
         )
 
 
@@ -1790,6 +1865,60 @@ _TYPICAL_FAILURE = {
 _MAX_FILE_STATUS_SCENARIOS = 40
 
 
+def _narrow_status_codes(
+    boundary: Boundary,
+    category: str,
+    constraint_report: ConstraintReport,
+    possible: frozenset[str],
+    typical: str | None,
+) -> tuple[frozenset[str], str | None]:
+    """Narrow *possible* status codes and *typical* failure using statement/file metadata."""
+    if category == "READ" and "AT_END" in boundary.handlers:
+        # A sequential READ: no record key to miss.
+        possible = possible - {"23"}
+        typical = None
+    assert boundary.ref.line is not None
+    site = constraint_report.statement_sites.get(boundary.ref.line)
+    if site is not None and not site.duplicate_key:
+        # "02" needs an ALTERNATE RECORD KEY WITH DUPLICATES (for a
+        # sequential READ, as its key of reference).
+        possible = possible - {"02"}
+    organization = site.organization if site is not None else None
+    if organization is not None:
+        possible = possible - _IMPOSSIBLE_BY_ORGANIZATION[organization]
+        if organization == "SEQUENTIAL":
+            typical = _TYPICAL_SEQUENTIAL_FAILURE.get(category)
+    if category == "OPEN":
+        mode = _open_mode(boundary, constraint_report.statement_sites)
+        if mode == "OUTPUT":
+            possible = possible - {"35"}
+            typical = None
+    if typical is not None and typical not in possible:
+        typical = None
+    return possible, typical
+
+
+def _eligible_file_status_codes(
+    boundary: Boundary, constraint_report: ConstraintReport
+) -> list[str]:
+    """Return sorted FILE STATUS codes to target for *boundary*."""
+    category = boundary.ref.category
+    possible = _STATUS_CODES_BY_OPERATION.get(category)
+    if possible is None or not boundary.status_field or not boundary.ref.line:
+        return []
+    status_leaf = boundary.status_field.upper().split()[0]
+    tested = set(constraint_report.status_tests.get(status_leaf, ()))
+    if not tested:
+        return []
+    possible, typical = _narrow_status_codes(
+        boundary, category, constraint_report, possible, _TYPICAL_FAILURE[category]
+    )
+    codes = sorted(tested & possible)
+    if not codes and "00" in tested and typical is not None:
+        return [typical]
+    return codes
+
+
 def _file_status_scenarios(
     constraint_report: ConstraintReport,
     boundary_report: BoundaryReport,
@@ -1810,39 +1939,10 @@ def _file_status_scenarios(
     }
     scenarios: list[PlannedScenario] = []
     for boundary in boundary_report.boundaries:
+        codes = _eligible_file_status_codes(boundary, constraint_report)
+        if not codes:
+            continue
         category = boundary.ref.category
-        possible = _STATUS_CODES_BY_OPERATION.get(category)
-        if possible is None or not boundary.status_field or not boundary.ref.line:
-            continue
-        status_leaf = boundary.status_field.upper().split()[0]
-        tested = set(constraint_report.status_tests.get(status_leaf, ()))
-        if not tested:
-            continue
-        typical: str | None = _TYPICAL_FAILURE[category]
-        if category == "READ" and "AT_END" in boundary.handlers:
-            # A sequential READ: no record key to miss.
-            possible = possible - {"23"}
-            typical = None
-        site = constraint_report.statement_sites.get(boundary.ref.line)
-        if site is not None and not site.duplicate_key:
-            # "02" needs an ALTERNATE RECORD KEY WITH DUPLICATES (for a
-            # sequential READ, as its key of reference).
-            possible = possible - {"02"}
-        organization = site.organization if site is not None else None
-        if organization is not None:
-            possible = possible - _IMPOSSIBLE_BY_ORGANIZATION[organization]
-            if organization == "SEQUENTIAL":
-                typical = _TYPICAL_SEQUENTIAL_FAILURE.get(category)
-        if category == "OPEN":
-            mode = _open_mode(boundary, constraint_report.statement_sites)
-            if mode == "OUTPUT":
-                possible = possible - {"35"}
-                typical = None
-        if typical is not None and typical not in possible:
-            typical = None
-        codes = sorted(tested & possible)
-        if not codes and "00" in tested and typical is not None:
-            codes = [typical]
         site_key = site_status_key(boundary)
         file_key = f"{category}:{boundary.ref.key}"
         for code in codes:

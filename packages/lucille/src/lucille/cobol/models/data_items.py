@@ -164,6 +164,161 @@ class PictureClause(ASTNode):
         if widest > 1 and self.size is not None:
             self.size += widest - 1
 
+    def _parse_alpha_or_wide_pattern(self, pattern: str) -> bool:
+        """Handle basic X/A, national N/G, and UTF-8 U PICTURE patterns."""
+        first = pattern[0] if pattern else ""
+
+        # 1. Basic alphanumeric patterns: X, X(n), A, A(n)
+        if first in ("X", "A"):
+            alpha_match = _PIC_ALPHA_RE.match(pattern)
+            if alpha_match:
+                count_str = alpha_match.group(3)
+                self.size = int(count_str) if count_str else 1
+                return True
+
+        # 1b. National (PIC N) and DBCS (PIC G) patterns: N, N(n), G, G(n).
+        # Each N/G names one *double-byte* character position, so the item
+        # occupies twice as many bytes as it has symbols -- ``PIC N(10)`` is
+        # 20 bytes on IBM Enterprise COBOL, and so is ``PIC G(10)`` (which
+        # always pairs with USAGE DISPLAY-1). ``size`` is what every layout
+        # surface (record offsets, encoder, decoder) reads as the item's
+        # byte width, so it carries the doubled count; nothing else in this
+        # codebase models UTF-16/DBCS content, and a 20-byte slot is what a
+        # record image and a ``data-items`` offset both need to agree on.
+        if first in ("N", "G"):
+            wide_match = (_PIC_NATIONAL_RE if first == "N" else _PIC_DBCS_RE).match(
+                pattern
+            )
+            if wide_match:
+                count_str = wide_match.group(2)
+                self.size = 2 * (int(count_str) if count_str else 1)
+                self.is_national = first == "N"
+                return True
+
+        # 1c. UTF-8 (PIC U) patterns: U, U(n). ``PIC U(n)`` is fixed
+        # character-length: n characters in 4 x n reserved bytes (IBM
+        # Enterprise COBOL 6.3+, "UTF-8 data items"), so ``size`` -- the
+        # byte width every layout surface reads -- is 4n, and
+        # ``utf8_characters`` keeps n.  Sizing it n bytes put every later
+        # offset 3n bytes short.  ``PIC U BYTE-LENGTH n`` is the fixed
+        # byte-length form; ``CobolDataItem.set_byte_length`` sizes it n.
+        if first == "U" and _PIC_UTF8_RE.match(pattern):
+            characters = sum(
+                int(match.group(1)) if match.group(1) else 1
+                for match in _PIC_UTF8_RUN_RE.finditer(pattern)
+            )
+            self.utf8_characters = characters
+            self.size = 4 * characters
+            return True
+
+        return False
+
+    def _parse_numeric_v_pattern(self, pattern: str) -> bool:
+        """Parse an unedited decimal pattern containing a single ``V``."""
+        parts = pattern.split("V")
+        if len(parts) != 2:
+            return False
+        left_part, right_part = parts
+
+        # Parse integer part (before V)
+        left_match = _PIC_LEFT_V_RE.match(left_part)
+        if left_match:
+            integer_part = (
+                int(left_match.group(2))
+                if left_match.group(2)
+                else len(_PIC_NINE_RE.findall(left_part))
+            )
+        else:
+            integer_part = 0  # SV format
+
+        # Parse decimal part (after V)
+        right_match = _PIC_RIGHT_V_RE.match(right_part)
+        if right_match:
+            decimal_part = (
+                int(right_match.group(2))
+                if right_match.group(2)
+                else len(_PIC_NINE_RE.findall(right_part))
+            )
+        else:
+            decimal_part = 0
+
+        self.integer_digits = integer_part
+        self.decimal_digits = decimal_part
+        self.total_digits = integer_part + decimal_part
+        self.size = self.total_digits
+        return True
+
+    def _parse_simple_numeric_pattern(self, pattern: str) -> bool:
+        """Handle basic numeric, signed numeric, and unedited ``V`` decimal patterns."""
+        # 2. Basic numeric patterns: 9, 9(n)
+        basic_numeric = _PIC_BASIC_NUMERIC_RE.match(pattern)
+        if basic_numeric:
+            count_str = basic_numeric.group(2)
+            digit_count = int(count_str) if count_str else 1
+            self.integer_digits = digit_count
+            self.decimal_digits = 0
+            self.total_digits = digit_count
+            self.size = digit_count
+            return True
+
+        # 3. Signed patterns: S9(n), S999, etc.
+        signed_match = _PIC_SIGNED_RE.match(pattern)
+        if signed_match:
+            if signed_match.group(2):  # S(n) format
+                digit_count = int(signed_match.group(2))
+            elif signed_match.group(3):  # S9(n) format
+                digit_count = int(signed_match.group(3))
+            else:  # S999... format
+                digit_count = len(signed_match.group(1))
+
+            self.integer_digits = digit_count
+            self.decimal_digits = 0
+            self.total_digits = digit_count
+            self.size = digit_count
+            return True
+
+        # 4. Decimal patterns: split at V and parse each side. An edited
+        # picture with a V (``Z(3)V99``) is left to step 7, which counts its
+        # Z/*/insertion positions; the split here only understands 9s and
+        # would size ``Z(3)V99`` as two bytes.
+        if "V" in pattern and not self._is_edited_pattern(pattern):
+            return self._parse_numeric_v_pattern(pattern)
+
+        return False
+
+    def _parse_fallback_pattern(self, pattern: str) -> None:
+        """Handle complex ``S999V999`` patterns and unrecognized-pattern fallback."""
+        # 8. Complex patterns with repetition: S999V999, etc.
+        complex_match = _PIC_COMPLEX_RE.match(pattern)
+        if complex_match:
+            integer_part = len(complex_match.group(1))
+            decimal_part = len(complex_match.group(2))
+            self.integer_digits = integer_part
+            self.decimal_digits = decimal_part
+            self.total_digits = integer_part + decimal_part
+            self.size = self.total_digits
+            return
+
+        # 8. Fallback for unrecognized patterns
+        # Count all 9s and Xs to estimate size
+        digit_count = len(_PIC_DIGIT_X_RE.findall(pattern))
+        if digit_count <= 0:
+            # Default size if nothing else matches
+            self.size = 1
+            return
+        self.size = digit_count
+        if "9" not in pattern:
+            return
+        self.total_digits = digit_count
+        # Estimate integer vs decimal based on V
+        if "V" in pattern:
+            v_pos = pattern.find("V")
+            self.integer_digits = len(_PIC_NINE_RE.findall(pattern[:v_pos]))
+            self.decimal_digits = len(_PIC_NINE_RE.findall(pattern[v_pos:]))
+        else:
+            self.integer_digits = digit_count
+            self.decimal_digits = 0
+
     def _parse_pattern(self) -> None:
         """Parse the PICTURE pattern to extract size and digit information."""
         # PICTURE symbols are case-insensitive (``pic s9(5)v99`` is
@@ -212,120 +367,13 @@ class PictureClause(ASTNode):
         if self._parse_national_edited_pattern(pattern):
             return
 
-        # Use the first character as a cheap guard for the simple
-        # alphanumeric/national branches below, so we avoid those regexes
-        # when the pattern cannot be X/A/N-based.
-        first = pattern[0] if pattern else ""
-
-        # 1. Basic alphanumeric patterns: X, X(n), A, A(n)
-        if first == "X" or first == "A":
-            alpha_match = _PIC_ALPHA_RE.match(pattern)
-            if alpha_match:
-                count_str = alpha_match.group(3)
-                self.size = int(count_str) if count_str else 1
-                return
-
-        # 1b. National (PIC N) and DBCS (PIC G) patterns: N, N(n), G, G(n).
-        # Each N/G names one *double-byte* character position, so the item
-        # occupies twice as many bytes as it has symbols -- ``PIC N(10)`` is
-        # 20 bytes on IBM Enterprise COBOL, and so is ``PIC G(10)`` (which
-        # always pairs with USAGE DISPLAY-1). ``size`` is what every layout
-        # surface (record offsets, encoder, decoder) reads as the item's
-        # byte width, so it carries the doubled count; nothing else in this
-        # codebase models UTF-16/DBCS content, and a 20-byte slot is what a
-        # record image and a ``data-items`` offset both need to agree on.
-        if first in ("N", "G"):
-            wide_match = (_PIC_NATIONAL_RE if first == "N" else _PIC_DBCS_RE).match(
-                pattern
-            )
-            if wide_match:
-                count_str = wide_match.group(2)
-                self.size = 2 * (int(count_str) if count_str else 1)
-                self.is_national = first == "N"
-                return
-
-        # 1c. UTF-8 (PIC U) patterns: U, U(n). ``PIC U(n)`` is fixed
-        # character-length: n characters in 4 x n reserved bytes (IBM
-        # Enterprise COBOL 6.3+, "UTF-8 data items"), so ``size`` -- the
-        # byte width every layout surface reads -- is 4n, and
-        # ``utf8_characters`` keeps n.  Sizing it n bytes put every later
-        # offset 3n bytes short.  ``PIC U BYTE-LENGTH n`` is the fixed
-        # byte-length form; ``CobolDataItem.set_byte_length`` sizes it n.
-        if first == "U" and _PIC_UTF8_RE.match(pattern):
-            characters = sum(
-                int(match.group(1)) if match.group(1) else 1
-                for match in _PIC_UTF8_RUN_RE.finditer(pattern)
-            )
-            self.utf8_characters = characters
-            self.size = 4 * characters
+        if self._parse_alpha_or_wide_pattern(pattern):
             return
 
-        # 2. Basic numeric patterns: 9, 9(n)
-        basic_numeric = _PIC_BASIC_NUMERIC_RE.match(pattern)
-        if basic_numeric:
-            count_str = basic_numeric.group(2)
-            digit_count = int(count_str) if count_str else 1
-            self.integer_digits = digit_count
-            self.decimal_digits = 0
-            self.total_digits = digit_count
-            self.size = digit_count
+        if self._parse_simple_numeric_pattern(pattern):
             return
-
-        # 3. Signed patterns: S9(n), S999, etc.
-        signed_match = _PIC_SIGNED_RE.match(pattern)
-        if signed_match:
-            if signed_match.group(2):  # S(n) format
-                digit_count = int(signed_match.group(2))
-            elif signed_match.group(3):  # S9(n) format
-                digit_count = int(signed_match.group(3))
-            else:  # S999... format
-                digit_count = len(signed_match.group(1))
-
-            self.integer_digits = digit_count
-            self.decimal_digits = 0
-            self.total_digits = digit_count
-            self.size = digit_count
-            return
-
-        # 4. Decimal patterns: split at V and parse each side. An edited
-        # picture with a V (``Z(3)V99``) is left to step 7, which counts its
-        # Z/*/insertion positions; the split here only understands 9s and
-        # would size ``Z(3)V99`` as two bytes.
-        if "V" in pattern and not self._is_edited_pattern(pattern):
-            parts = pattern.split("V")
-            if len(parts) == 2:
-                left_part = parts[0]
-                right_part = parts[1]
-
-                # Parse integer part (before V)
-                left_match = _PIC_LEFT_V_RE.match(left_part)
-                if left_match:
-                    if left_match.group(2):  # 9(n) format
-                        integer_part = int(left_match.group(2))
-                    else:  # 9999... format
-                        integer_part = len(_PIC_NINE_RE.findall(left_part))
-                else:
-                    integer_part = 0  # SV format
-
-                # Parse decimal part (after V)
-                right_match = _PIC_RIGHT_V_RE.match(right_part)
-                if right_match:
-                    if right_match.group(2):  # 9(n) format
-                        decimal_part = int(right_match.group(2))
-                    else:  # 9999... format
-                        decimal_part = len(_PIC_NINE_RE.findall(right_part))
-                else:
-                    decimal_part = 0
-
-                self.integer_digits = integer_part
-                self.decimal_digits = decimal_part
-                self.total_digits = integer_part + decimal_part
-                self.size = self.total_digits
-                return
 
         # 5. Leading decimal patterns: SV9(n), V9(n) - already handled above in V parsing
-        # This is redundant now since we handle V patterns above
-
         # 6. Scaling factor patterns (SP(n)9, S9P(n), SVPP9(3), 9(3)PPP) are
         # handled by _parse_scaled_pattern before the V split above, since a
         # V next to the P run would otherwise be read as an ordinary decimal
@@ -340,38 +388,47 @@ class PictureClause(ASTNode):
             self._parse_edited_pattern(pattern)
             return
 
-        # 8. Complex patterns with repetition: S999V999, etc.
-        complex_match = _PIC_COMPLEX_RE.match(pattern)
-        if complex_match:
-            integer_part = len(complex_match.group(1))
-            decimal_part = len(complex_match.group(2))
+        self._parse_fallback_pattern(pattern)
 
-            self.integer_digits = integer_part
-            self.decimal_digits = decimal_part
-            self.total_digits = integer_part + decimal_part
-            self.size = self.total_digits
-            return
+    @staticmethod
+    def _validate_repeat_factors(pattern: str, up: str) -> list[str]:
+        """Validate ``(n)`` repeat factor balance, counts, and placement."""
+        errors: list[str] = []
+        if up.count("(") != up.count(")"):
+            errors.append(f"unbalanced parentheses in PICTURE '{pattern}'")
+        for match in _PIC_REPEAT_RE.finditer(up):
+            inner = match.group(1)
+            if not inner.isdigit() or int(inner) == 0:
+                errors.append(
+                    f"invalid repeat count '({inner})' in PICTURE '{pattern}'"
+                )
+            start = match.start()
+            if start == 0 or up[start - 1] in "(),.":
+                errors.append(
+                    f"repeat count '({inner})' must follow a picture symbol "
+                    f"in PICTURE '{pattern}'"
+                )
+        return errors
 
-        # 8. Fallback for unrecognized patterns
-        # Count all 9s and Xs to estimate size
-        digit_count = len(_PIC_DIGIT_X_RE.findall(pattern))
-        if digit_count > 0:
-            self.size = digit_count
-            if "9" in pattern:
-                self.total_digits = digit_count
-                # Estimate integer vs decimal based on V
-                if "V" in pattern:
-                    v_pos = pattern.find("V")
-                    integer_nines = len(_PIC_NINE_RE.findall(pattern[:v_pos]))
-                    decimal_nines = len(_PIC_NINE_RE.findall(pattern[v_pos:]))
-                    self.integer_digits = integer_nines
-                    self.decimal_digits = decimal_nines
-                else:
-                    self.integer_digits = digit_count
-                    self.decimal_digits = 0
-        else:
-            # Default size if nothing else matches
-            self.size = 1
+    @staticmethod
+    def _validate_decimal_and_sign(pattern: str, skeleton: str) -> list[str]:
+        """Validate decimal-point (``V`` / ``.``) and ``S`` sign rules."""
+        errors: list[str] = []
+        if skeleton.count("V") > 1:
+            errors.append(f"PICTURE '{pattern}' has more than one 'V'")
+        if "V" in skeleton and "." in skeleton:
+            errors.append(
+                f"PICTURE '{pattern}' cannot contain both 'V' and a decimal point"
+            )
+        if skeleton.count(".") > 1:
+            errors.append(f"PICTURE '{pattern}' has more than one decimal point")
+
+        s_count = skeleton.count("S")
+        if s_count > 1:
+            errors.append(f"PICTURE '{pattern}' has more than one 'S'")
+        elif s_count == 1 and skeleton[0] != "S":
+            errors.append(f"'S' must be the leftmost symbol in PICTURE '{pattern}'")
+        return errors
 
     def _validate_pattern(self) -> None:
         """Validate the PICTURE pattern, recording any rule violations.
@@ -389,7 +446,6 @@ class PictureClause(ASTNode):
         * more than one actual decimal point ``.``
         * more than one ``S``, or an ``S`` that is not the leftmost symbol
         """
-        errors: list[str] = []
         pattern = self.pattern
 
         if not pattern or not pattern.strip():
@@ -398,22 +454,7 @@ class PictureClause(ASTNode):
             return
 
         up = pattern.upper()
-
-        # --- repeat factors: balance, content, and placement ---------------
-        if up.count("(") != up.count(")"):
-            errors.append(f"unbalanced parentheses in PICTURE '{pattern}'")
-        for match in _PIC_REPEAT_RE.finditer(up):
-            inner = match.group(1)
-            if not inner.isdigit() or int(inner) == 0:
-                errors.append(
-                    f"invalid repeat count '({inner})' in PICTURE '{pattern}'"
-                )
-            start = match.start()
-            if start == 0 or up[start - 1] in "(),.":
-                errors.append(
-                    f"repeat count '({inner})' must follow a picture symbol "
-                    f"in PICTURE '{pattern}'"
-                )
+        errors = self._validate_repeat_factors(pattern, up)
 
         # Skeleton with repeat factors removed, then the two-letter CR/DB
         # symbols stripped, leaving only single-character picture symbols.
@@ -425,21 +466,7 @@ class PictureClause(ASTNode):
         for ch in bad:
             errors.append(f"invalid character '{ch}' in PICTURE '{pattern}'")
 
-        # --- decimal-point / sign rules ------------------------------------
-        if skeleton.count("V") > 1:
-            errors.append(f"PICTURE '{pattern}' has more than one 'V'")
-        if "V" in skeleton and "." in skeleton:
-            errors.append(
-                f"PICTURE '{pattern}' cannot contain both 'V' and a decimal point"
-            )
-        if skeleton.count(".") > 1:
-            errors.append(f"PICTURE '{pattern}' has more than one decimal point")
-
-        s_count = skeleton.count("S")
-        if s_count > 1:
-            errors.append(f"PICTURE '{pattern}' has more than one 'S'")
-        elif s_count == 1 and skeleton[0] != "S":
-            errors.append(f"'S' must be the leftmost symbol in PICTURE '{pattern}'")
+        errors.extend(self._validate_decimal_and_sign(pattern, skeleton))
 
         if errors:
             self.validation_errors = errors
@@ -675,6 +702,43 @@ class PictureClause(ASTNode):
         self.size = nines
         return True
 
+    @staticmethod
+    def _is_edited_digit(
+        upper: str, floating_counts: dict[str, int], floating_seen: set[str]
+    ) -> bool:
+        """Return True if *upper* occupies a digit position in a numeric-edited picture."""
+        if upper in _PIC_FLOATING_SYMBOLS:
+            # Only the second and later symbols of a floating string
+            # are digit positions.
+            is_digit = floating_counts[upper] >= 2 and upper in floating_seen
+            floating_seen.add(upper)
+            return is_digit
+        return upper in _PIC_EDIT_DIGIT_SYMBOLS
+
+    def _finalize_edited_counts(
+        self,
+        has_alpha: bool,
+        integer_digits: int,
+        decimal_digits: int,
+        scaling_count: int,
+        scaling_leading: bool,
+    ) -> None:
+        """Store category and digit/scaling counts for an edited picture."""
+        if has_alpha:
+            self.is_alphanumeric_edited = True
+            return
+        self.is_numeric_edited = True
+        self.total_digits = integer_digits + decimal_digits
+        if scaling_count and self.total_digits:
+            self.scaling_leading = scaling_leading
+            if scaling_leading:
+                decimal_digits += integer_digits + scaling_count
+                integer_digits = 0
+            else:
+                integer_digits += scaling_count
+        self.integer_digits = integer_digits
+        self.decimal_digits = decimal_digits
+
     def _parse_edited_pattern(self, pattern: str) -> None:
         """Populate size/digit fields for an edited picture clause."""
         self.is_edited = True
@@ -736,12 +800,7 @@ class PictureClause(ASTNode):
                 size += 2
                 continue
             size += 1
-            is_digit = upper in _PIC_EDIT_DIGIT_SYMBOLS
-            if upper in _PIC_FLOATING_SYMBOLS:
-                # Only the second and later symbols of a floating string
-                # are digit positions.
-                is_digit = floating_counts[upper] >= 2 and upper in floating_seen
-                floating_seen.add(upper)
+            is_digit = self._is_edited_digit(upper, floating_counts, floating_seen)
             if upper in ("X", "A"):
                 has_alpha = True
             elif upper == ".":
@@ -753,20 +812,9 @@ class PictureClause(ASTNode):
                     integer_digits += 1
 
         self.size = size
-        if has_alpha:
-            self.is_alphanumeric_edited = True
-        else:
-            self.is_numeric_edited = True
-            self.total_digits = integer_digits + decimal_digits
-            if scaling_count and self.total_digits:
-                self.scaling_leading = scaling_leading
-                if scaling_leading:
-                    decimal_digits += integer_digits + scaling_count
-                    integer_digits = 0
-                else:
-                    integer_digits += scaling_count
-            self.integer_digits = integer_digits
-            self.decimal_digits = decimal_digits
+        self._finalize_edited_counts(
+            has_alpha, integer_digits, decimal_digits, scaling_count, scaling_leading
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Convert PICTURE clause to dictionary representation."""
@@ -1172,6 +1220,32 @@ class CobolDataItem(ASTNode):
         """
         return "FILLER" if self.is_filler else self.name
 
+    def _serialize_optional_clauses(self, result: dict[str, Any]) -> None:
+        """Populate optional clause fields and boolean flags on *result*."""
+        if self.sign_clause:
+            result["sign_clause"] = self.sign_clause
+        for flag in (
+            "synchronized",
+            "justified",
+            "blank_when_zero",
+            "is_external",
+            "is_global",
+            "is_volatile",
+        ):
+            if getattr(self, flag):
+                result[flag] = True
+        if self.byte_length is not None:
+            result["byte_length"] = self.byte_length
+        if self.is_dynamic_length:
+            result["is_dynamic_length"] = True
+            result["dynamic_length_limit"] = self.dynamic_length_limit
+        if self.object_class is not None:
+            result["object_class"] = self.object_class
+        if self.group_usage is not None:
+            result["group_usage"] = self.group_usage
+        if self.redefines:
+            result["redefines"] = self.redefines
+
     def to_dict(self) -> dict[str, Any]:
         """Convert data item to dictionary representation."""
         result = {
@@ -1196,32 +1270,7 @@ class CobolDataItem(ASTNode):
         if self.occurs_clause:
             result["occurs_clause"] = self.occurs_clause.to_dict()
 
-        if self.sign_clause:
-            result["sign_clause"] = self.sign_clause
-        if self.synchronized:
-            result["synchronized"] = True
-        if self.justified:
-            result["justified"] = True
-        if self.blank_when_zero:
-            result["blank_when_zero"] = True
-        if self.is_external:
-            result["is_external"] = True
-        if self.is_global:
-            result["is_global"] = True
-        if self.is_volatile:
-            result["is_volatile"] = True
-        if self.byte_length is not None:
-            result["byte_length"] = self.byte_length
-        if self.is_dynamic_length:
-            result["is_dynamic_length"] = True
-            result["dynamic_length_limit"] = self.dynamic_length_limit
-        if self.object_class is not None:
-            result["object_class"] = self.object_class
-        if self.group_usage is not None:
-            result["group_usage"] = self.group_usage
-
-        if self.redefines:
-            result["redefines"] = self.redefines
+        self._serialize_optional_clauses(result)
 
         # Include child data items
         child_data_items = [

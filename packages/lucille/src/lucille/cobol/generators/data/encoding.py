@@ -619,57 +619,15 @@ def _encode_float(text: str, spec: FieldSpec, opts: EncodingOptions) -> bytes:
         ) from exc
 
 
-def encode_field(spec: FieldSpec, text: str, opts: EncodingOptions) -> bytes:
-    """Render one generated cell into the bytes its field occupies.
-
-    The result is always exactly :func:`field_storage_size` bytes long --
-    that invariant is what lets :func:`encode_record` concatenate blindly
-    and still land on the record length the layout predicted.
-    """
-    usage = _normalized_usage(spec)
-    width = field_storage_size(spec)
-    if width == 0:
-        return b""
-
-    if spec.is_filler and not spec.value_clause and not spec.condition_values:
-        # FILLER names no field a program reads, so whatever the value
-        # generator put in its CSV cell is noise in a record image.  An empty
-        # cell falls through every encoder below as spaces (text) or zeros
-        # (numeric) -- COBOL's own convention for uninitialized filler --
-        # without any of them needing to know about FILLER.
-        text = ""
-    filled = _filler_fill(spec, opts)
-    if filled is not None:
-        return filled
-    # A VALUE-clause initial value is stored as declared: initialisation is
-    # not affected by JUSTIFIED or BLANK WHEN ZERO (#558).  Both still apply
-    # to every other cell, which stands for a MOVE result.
-    justified = spec.justified and not is_initial_value(text)
-
-    if usage in FIXED_SIZE_USAGES or not is_known_usage(usage):
-        # COBOL 2002 FLOAT-EXTENDED / BINARY-CHAR..DOUBLE (sized exactly,
-        # bytes not modelled) or a USAGE word nothing here knows: zeros of
-        # the field's width, named in ``encoding_caveats`` (#524).
-        return bytes(width)
-    if usage == "INDEX" or usage in POINTER_USAGES:
-        # Neither is file data: an index is a compiler-managed occurrence
-        # number and a pointer is an address, both meaningless in a record
-        # written by anything other than the running program.  Binary zeros
-        # are the only honest content.
-        return bytes(width)
-    if usage in FLOAT_USAGES:
-        return _encode_float(text, spec, opts)
-    if usage in PACKED_USAGES:
-        return _encode_packed(text, spec)
-    if usage in BINARY_USAGES:
-        return _encode_binary(text, spec, opts)
-    if usage == "NATIONAL":
-        # Numeric / numeric-edited national (``PIC 9(5) USAGE NATIONAL``):
-        # two bytes per position.  National data is not modelled as UTF-16
-        # (see ``encoding_caveats``), so -- like a ``PIC N`` field -- the
-        # value is written as text padded to the field's full width rather
-        # than as five zoned bytes in a ten-byte slot.
-        return _encode_text(text, width, opts, justified=justified)
+def _encode_display_field(
+    spec: FieldSpec,
+    text: str,
+    width: int,
+    opts: EncodingOptions,
+    *,
+    justified: bool,
+) -> bytes:
+    """Encode a DISPLAY-usage field (zoned, numeric-edited, hex literal, or text)."""
     # DISPLAY from here down.  An unedited numeric picture is zoned decimal.
     # A numeric-edited one holds what a MOVE into it would leave: the CSV
     # cell is the logical value (`1234.56`), the bytes are the edited form
@@ -700,6 +658,59 @@ def encode_field(spec: FieldSpec, text: str, opts: EncodingOptions) -> bytes:
             literal_cell_bytes(text, opts), width, opts, justified=justified
         )
     return _encode_text(text, width, opts, justified=justified)
+
+
+def encode_field(spec: FieldSpec, text: str, opts: EncodingOptions) -> bytes:
+    """Render one generated cell into the bytes its field occupies.
+
+    The result is always exactly :func:`field_storage_size` bytes long --
+    that invariant is what lets :func:`encode_record` concatenate blindly
+    and still land on the record length the layout predicted.
+    """
+    usage = _normalized_usage(spec)
+    width = field_storage_size(spec)
+    if width == 0:
+        return b""
+
+    if spec.is_filler and not spec.value_clause and not spec.condition_values:
+        # FILLER names no field a program reads, so whatever the value
+        # generator put in its CSV cell is noise in a record image.  An empty
+        # cell falls through every encoder below as spaces (text) or zeros
+        # (numeric) -- COBOL's own convention for uninitialized filler --
+        # without any of them needing to know about FILLER.
+        text = ""
+    filled = _filler_fill(spec, opts)
+    if filled is not None:
+        return filled
+    # A VALUE-clause initial value is stored as declared: initialisation is
+    # not affected by JUSTIFIED or BLANK WHEN ZERO (#558).  Both still apply
+    # to every other cell, which stands for a MOVE result.
+    justified = spec.justified and not is_initial_value(text)
+
+    if (
+        usage in FIXED_SIZE_USAGES
+        or not is_known_usage(usage)
+        or usage == "INDEX"
+        or usage in POINTER_USAGES
+    ):
+        # COBOL 2002 FLOAT-EXTENDED / BINARY-CHAR..DOUBLE (sized exactly,
+        # bytes not modelled), unknown USAGEs, INDEX, and POINTER usages:
+        # binary zeros of the field's width.
+        return bytes(width)
+    if usage in FLOAT_USAGES:
+        return _encode_float(text, spec, opts)
+    if usage in PACKED_USAGES:
+        return _encode_packed(text, spec)
+    if usage in BINARY_USAGES:
+        return _encode_binary(text, spec, opts)
+    if usage == "NATIONAL":
+        # Numeric / numeric-edited national (``PIC 9(5) USAGE NATIONAL``):
+        # two bytes per position.  National data is not modelled as UTF-16
+        # (see ``encoding_caveats``), so -- like a ``PIC N`` field -- the
+        # value is written as text padded to the field's full width rather
+        # than as five zoned bytes in a ten-byte slot.
+        return _encode_text(text, width, opts, justified=justified)
+    return _encode_display_field(spec, text, width, opts, justified=justified)
 
 
 def _edit_numeric_field(spec: FieldSpec, text: str) -> str | None:
@@ -937,26 +948,8 @@ def row_record_length(
     return body + RDW_SIZE if fmt is RecordFormat.VARIABLE else body
 
 
-def encoding_caveats(
-    specs: list[FieldSpec],
-    opts: EncodingOptions | None = None,
-    *,
-    varying: VaryingLength | None = None,
-) -> list[str]:
-    """Every reason a record image built from *specs* may not match what a
-    real compiler lays out.
-
-    Returned rather than raised: the image is still the best available
-    answer, and a caller that surfaces these (the CLI prints them to stderr,
-    the hex dump inlines them) leaves the user better off than one that
-    refuses.  Empty means the layout is fully modelled.
-
-    *opts* decides which ``OCCURS DEPENDING ON`` caveat applies -- reserving
-    the maximum is a limitation of a fixed-length image but the definition of
-    a variable-length one -- and defaults to the fixed-length reading, so a
-    caller that does not care about record format keeps the answer it always
-    got.
-    """
+def _storage_caveats(specs: list[FieldSpec]) -> list[str]:
+    """Caveats about SYNCHRONIZED slack, unmodelled/unknown USAGEs, and floats."""
     caveats: list[str] = []
     synchronized = sorted(
         {spec.qualified_name for spec in specs if spec.sync_unmodelled}
@@ -1005,6 +998,12 @@ def encoding_caveats(
             "COMP-1/COMP-2 are encoded as IEEE 754, not z/OS hexadecimal "
             f"floating point: {', '.join(floats)}"
         )
+    return caveats
+
+
+def _representation_caveats(specs: list[FieldSpec]) -> list[str]:
+    """Caveats about national, UTF-8, unmodelled numeric-edited, and DBCS fields."""
+    caveats: list[str] = []
     # DBCS (PIC G, or PIC N with USAGE DISPLAY-1) is its own caveat, not
     # the national one: what a real compiler stores there is double-byte
     # EBCDIC (e.g. X'42C1' for a DBCS "A"), not UTF-16.
@@ -1081,6 +1080,16 @@ def encoding_caveats(
             "real file's DBCS bytes do not decode back as the same text): "
             f"{', '.join(dbcs)}"
         )
+    return caveats
+
+
+def _record_length_caveats(
+    specs: list[FieldSpec],
+    opts: EncodingOptions | None,
+    varying: VaryingLength | None,
+) -> list[str]:
+    """Caveats about RECORD VARYING and OCCURS DEPENDING ON framing."""
+    caveats: list[str] = []
     fmt = (opts or EncodingOptions()).resolved_format(
         specs, varying=varying is not None
     )
@@ -1116,6 +1125,33 @@ def encoding_caveats(
                 f"at full length: {', '.join(orphans)}"
             )
     return caveats
+
+
+def encoding_caveats(
+    specs: list[FieldSpec],
+    opts: EncodingOptions | None = None,
+    *,
+    varying: VaryingLength | None = None,
+) -> list[str]:
+    """Every reason a record image built from *specs* may not match what a
+    real compiler lays out.
+
+    Returned rather than raised: the image is still the best available
+    answer, and a caller that surfaces these (the CLI prints them to stderr,
+    the hex dump inlines them) leaves the user better off than one that
+    refuses.  Empty means the layout is fully modelled.
+
+    *opts* decides which ``OCCURS DEPENDING ON`` caveat applies -- reserving
+    the maximum is a limitation of a fixed-length image but the definition of
+    a variable-length one -- and defaults to the fixed-length reading, so a
+    caller that does not care about record format keeps the answer it always
+    got.
+    """
+    return [
+        *_storage_caveats(specs),
+        *_representation_caveats(specs),
+        *_record_length_caveats(specs, opts, varying),
+    ]
 
 
 #: Hex bytes shown on one dump line before wrapping onto a continuation.

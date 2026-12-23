@@ -386,6 +386,65 @@ def _load_config(
     return config
 
 
+def _resolve_project_config(
+    args: argparse.Namespace,
+    argv: list[str],
+    config_path: Path | str | None,
+    config_disabled: bool,
+) -> ProjectConfig:
+    """Load the active ProjectConfig, failing on malformed files or warning on legacy config."""
+    # Loaded even when nothing is found (an all-default ProjectConfig), so
+    # `lu config` can report the "no file anywhere" case, and so a
+    # malformed file is an error naming it rather than a silent fallback.
+    if config_disabled:
+        return ProjectConfig()
+    try:
+        config = _load_config(args, config_path)
+    except ConfigError as exc:
+        _config_fail(str(exc), argv)
+    if config.source is None and config_path is None:
+        _warn_legacy_config()
+    return config
+
+
+def _apply_and_warn_project_config(
+    args: argparse.Namespace,
+    config: ProjectConfig,
+    build_parser: Callable[..., argparse.ArgumentParser],
+    argv: list[str],
+) -> None:
+    """Apply loaded project config defaults and warn on unapplied settings or missing dirs."""
+    if config.source is None:
+        return
+    # The second parse (see cli/_project_config) is what separates a flag
+    # the user typed from one that merely defaulted; it only runs when
+    # there is a config file with something to say.
+    args_provided = _project_config.provided_dests(build_parser, argv)
+    # what the user typed, for a command that must tell a typed flag
+    # from the config's value (change-scope's --proc-path)
+    args._provided_dests = args_provided
+    _project_config.apply_project_config(args, config, args_provided)
+    for key in _project_config.unapplied_parse_settings(args, config):
+        # Silently dropped before: the subcommand then analysed a
+        # different program than the single-file ones do (#324).
+        print(
+            f"warning: {config.source} sets {key}, but "
+            f"`{getattr(args, 'command', None) or 'parse'}` has no flag "
+            "for it and parses without it",
+            file=sys.stderr,
+        )
+    for key, missing in config.missing_directories():
+        # Only for a path this run actually takes from the file: one the
+        # subcommand reads and the user did not override (#550).
+        dest = key.split(".", 1)[1]
+        if hasattr(args, dest) and dest not in args_provided:
+            print(
+                f"warning: {config.source} {key} entry {missing} is not "
+                "an existing directory",
+                file=sys.stderr,
+            )
+
+
 def run(
     argv: list[str],
     prog_names: Mapping[str, str] | None = None,
@@ -429,53 +488,14 @@ def run(
     parser = build_parser(prog_names)
     args = parser.parse_args(argv)
 
-    # Loaded even when nothing is found (an all-default ProjectConfig), so
-    # `lu config` can report the "no file anywhere" case, and so a
-    # malformed file is an error naming it rather than a silent fallback.
-    if config_disabled:
-        config = ProjectConfig()
-    else:
-        try:
-            config = _load_config(args, config_path)
-        except ConfigError as exc:
-            _config_fail(str(exc), argv)
-        if config.source is None and config_path is None:
-            _warn_legacy_config()
+    config = _resolve_project_config(args, argv, config_path, config_disabled)
     args._project_config = config
     # The question commands search for lucille.toml from their --root, not the
     # cwd, unless the user named a file or turned config off.
     args._config_explicit = config_path is not None or config_disabled
     args._stored_graph_parts = stored_graph_parts
 
-    if config.source is not None:
-        # The second parse (see cli/_project_config) is what separates a flag
-        # the user typed from one that merely defaulted; it only runs when
-        # there is a config file with something to say.
-        args_provided = _project_config.provided_dests(build_parser, argv)
-        # what the user typed, for a command that must tell a typed flag
-        # from the config's value (change-scope's --proc-path)
-        args._provided_dests = args_provided
-        _project_config.apply_project_config(args, config, args_provided)
-        for key in _project_config.unapplied_parse_settings(args, config):
-            # Silently dropped before: the subcommand then analysed a
-            # different program than the single-file ones do (#324).
-            print(
-                f"warning: {config.source} sets {key}, but "
-                f"`{getattr(args, 'command', None) or 'parse'}` has no flag "
-                "for it and parses without it",
-                file=sys.stderr,
-            )
-        for key, missing in config.missing_directories():
-            # Only for a path this run actually takes from the file: one the
-            # subcommand reads and the user did not override (#550).
-            dest = key.split(".", 1)[1]
-            if hasattr(args, dest) and dest not in args_provided:
-                print(
-                    f"warning: {config.source} {key} entry {missing} is not "
-                    "an existing directory",
-                    file=sys.stderr,
-                )
-
+    _apply_and_warn_project_config(args, config, build_parser, argv)
     _warn_missing_search_dirs(args, config)
 
     format_error = _format.resolve_format(args, argv)

@@ -118,6 +118,17 @@ def packed_byte_length(digits: int) -> int:
     return (digits + 2) // 2
 
 
+_FIXED_USAGE_BYTES: dict[str, int] = {
+    **FIXED_SIZE_USAGES,
+    **dict.fromkeys(POINTER_USAGES, POINTER_BYTES),
+    "PROCEDURE-POINTER": PROCEDURE_POINTER_BYTES,
+    "POINTER-64": POINTER_64_BYTES,
+    "INDEX": INDEX_BYTES,
+    **dict.fromkeys(SINGLE_FLOAT_USAGES, 4),
+    **dict.fromkeys(DOUBLE_FLOAT_USAGES, 8),
+}
+
+
 def storage_size(
     usage: str | None,
     *,
@@ -147,20 +158,9 @@ def storage_size(
     sign is one more national character (two bytes), not one byte.
     """
     normalized = (usage or "DISPLAY").upper()
-    if normalized == "PROCEDURE-POINTER":
-        return PROCEDURE_POINTER_BYTES
-    if normalized == "POINTER-64":
-        return POINTER_64_BYTES
-    if normalized in POINTER_USAGES:
-        return POINTER_BYTES
-    if normalized == "INDEX":
-        return INDEX_BYTES
-    if normalized in SINGLE_FLOAT_USAGES:
-        return 4
-    if normalized in DOUBLE_FLOAT_USAGES:
-        return 8
-    if normalized in FIXED_SIZE_USAGES:
-        return FIXED_SIZE_USAGES[normalized]
+    fixed = _FIXED_USAGE_BYTES.get(normalized)
+    if fixed is not None:
+        return fixed
     if normalized in PACKED_USAGES:
         return packed_byte_length(total_digits) if total_digits else 0
     if normalized in BINARY_USAGES:
