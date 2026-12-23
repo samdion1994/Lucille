@@ -83,6 +83,8 @@ class RealFilePlan:
     #: An INDEXED file (only with `plan_real_files(keyed=True)`): staged and
     #: saved as fixed-length records, loaded and unloaded through its keys.
     keyed: bool = False
+    #: A variable-length sequential (VB) FD (`RECORD VARYING` / `RECORD CONTAINS m TO n`).
+    variable: bool = False
 
     @property
     def round_trip(self) -> bool:
@@ -97,6 +99,14 @@ class RealFilePlan:
                 self.first_open_read is None or self.first_create < self.first_open_read
             )
         )
+
+
+def _is_variable_fd(organization: str, facts: Any) -> bool:
+    """True for a sequential (not LINE SEQUENTIAL) variable-length FD."""
+    if "LINE" in organization or facts.record_contains_max is None:
+        return False
+    low = facts.record_contains_min or 0
+    return bool(low < facts.record_contains_max)
 
 
 def _create_real_file_plan(
@@ -121,6 +131,7 @@ def _create_real_file_plan(
         specs=specs,
         line_sequential="LINE" in organization,
         keyed=is_keyed,
+        variable=_is_variable_fd(organization, facts),
     )
 
 

@@ -81,7 +81,11 @@ usage error (`--timeout` or `--rows` < 1), `3` (`INCOMPLETE`) when any step gaps
     `JobRun.records_of(key, reader_lrecl)` splits unframed binary/converted data when it is
     an exact multiple of the reader's `INDEXED` or `IDCAMS REPRO` cluster length (else gap
     "record length unknown"). Newline-framed text read by `RECORD SEQUENTIAL` stages padded
-    to record length (`_input_file(record_length=)`).
+    to record length (`_input_file(record_length=)`). Variable-length (`RECFM=V*` via
+    `_dd_recfm_variable` or COBOL `RealFilePlan.variable`) datasets are tracked in
+    `JobRun.variable_datasets` (persisted as `"variable"` in `.lucille-mock-layouts.json`)
+    and compared via `_compare_layout` with `FileLayout("SEQUENTIAL", ..., variable=True)`
+    so RDW diffs report logical record numbers and payloads.
 - **Fail-closed utilities & `--allow-degraded`:** unsupported utility control statements fail
   closed (`status="gap"`, `verdict="incomplete"`). Passing `--allow-degraded` opts into
   copy-through (`status="degraded"`, `trust_verdict="degraded"`, populated `degraded_steps`,
@@ -94,7 +98,7 @@ usage error (`--timeout` or `--rows` < 1), `3` (`INCOMPLETE`) when any step gaps
   `--expected`, and `--data` goes through `catalog_file`, refusing `/`, `\`, `:`, NUL, `.`,
   `..`, or paths escaping the folder as a gap (`verdict="incomplete"`).
 - **App-integration `JobOptions`:** `carry` (persists surviving non-temp datasets,
-  `.lucille-mock-layouts.json` framing/LRECL/VSAM/PATH metadata, `.lucille-mock-db2.sqlite`,
+  `.lucille-mock-layouts.json` framing/variable/LRECL/VSAM/PATH metadata, `.lucille-mock-db2.sqlite`,
   and `.lucille-mock-ims/<DBD>.seg` across jobs), `stubs`
   (`StubSpec`: `rc`, `copy DD ...`/`empty`/`file PATH`, optional `steps` filter overriding
   even emulated utilities), `mocks` (`apply_mocks`: swaps `MOCK` bodies into step suites),

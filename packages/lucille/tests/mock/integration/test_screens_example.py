@@ -71,3 +71,118 @@ def test_a_command_the_session_cannot_answer_fails_the_scenario(tmp_path: Path, 
 
     out = capsys.readouterr().out
     assert "EXEC CICS START is not emulated" in out
+
+
+@requires_docker
+def test_send_map_dataonly_erase_and_maponly_without_erase(
+    tmp_path: Path, capsys
+) -> None:
+    """Wave 2 bug fixes: SEND MAP DATAONLY ERASE omits physical map constants
+    and unsent INITIAL values; SEND MAP MAPONLY without ERASE overwrites stale
+    application data with physical map INITIAL values."""
+    files = {
+        "bms/DOSET.bms": """\
+DOSET    DFHMSD TYPE=&SYSPARM,MODE=INOUT,LANG=COBOL,TIOAPFX=YES,       X
+               STORAGE=AUTO,CTRL=FREEKB
+DOMAP    DFHMDI SIZE=(24,80),LINE=1,COLUMN=1
+         DFHMDF POS=(1,10),LENGTH=12,ATTRB=PROT,INITIAL='CONST-HEADER'
+F1       DFHMDF POS=(3,10),LENGTH=10,ATTRB=(UNPROT,FSET),INITIAL='INIT-F1   '
+F2       DFHMDF POS=(5,10),LENGTH=10,ATTRB=PROT
+         DFHMSD TYPE=FINAL
+         END
+""",
+        "cpy/DOSET.cpy": """\
+       01  DOMAPI.
+           02  FILLER PIC X(12).
+           02  F1L    COMP PIC S9(4).
+           02  F1F    PIC X.
+           02  FILLER REDEFINES F1F.
+               03 F1A PIC X.
+           02  F1I    PIC X(10).
+           02  F2L    COMP PIC S9(4).
+           02  F2F    PIC X.
+           02  FILLER REDEFINES F2F.
+               03 F2A PIC X.
+           02  F2I    PIC X(10).
+       01  DOMAPO REDEFINES DOMAPI.
+           02  FILLER PIC X(12).
+           02  FILLER PIC X(3).
+           02  F1O    PIC X(10).
+           02  FILLER PIC X(3).
+           02  F2O    PIC X(10).
+""",
+        "csd/DO.csd": """\
+DEFINE TRANSACTION(DO01) GROUP(G1) PROGRAM(DOPGM)
+DEFINE PROGRAM(DOPGM) GROUP(G1) LANGUAGE(COBOL)
+""",
+        "src/DOPGM.cbl": """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. DOPGM.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-COMM PIC X(1) VALUE "1".
+       COPY DOSET.
+       LINKAGE SECTION.
+       01  DFHCOMMAREA PIC X(1).
+       PROCEDURE DIVISION.
+       MAIN-P.
+           IF EIBCALEN = 0
+               MOVE LOW-VALUES TO DOMAPO
+               MOVE "DATA-ONLY " TO F2O
+               EXEC CICS SEND MAP('DOMAP') MAPSET('DOSET')
+                   FROM(DOMAPO) DATAONLY ERASE
+               END-EXEC
+               MOVE "1" TO WS-COMM
+               EXEC CICS RETURN TRANSID('DO01')
+                   COMMAREA(WS-COMM) LENGTH(1)
+               END-EXEC
+           ELSE IF DFHCOMMAREA = "1"
+               MOVE LOW-VALUES TO DOMAPO
+               MOVE "CUSTOM-VAL" TO F1O
+               EXEC CICS SEND MAP('DOMAP') MAPSET('DOSET')
+                   FROM(DOMAPO) ERASE
+               END-EXEC
+               MOVE "2" TO WS-COMM
+               EXEC CICS RETURN TRANSID('DO01')
+                   COMMAREA(WS-COMM) LENGTH(1)
+               END-EXEC
+           ELSE
+               EXEC CICS SEND MAP('DOMAP') MAPSET('DOSET')
+                   MAPONLY
+               END-EXEC
+               EXEC CICS RETURN END-EXEC
+           END-IF.
+""",
+        "do.screens": """\
+SCREENS "DATAONLY ERASE and MAPONLY without ERASE"
+PROGRAMS "src"
+COPYBOOKS "cpy"
+MAPS "bms"
+RESOURCES "csd/DO.csd"
+START DO01
+
+TURN "DATAONLY ERASE omits constants and unsent INITIAL"
+    EXPECT SCREEN TO CONTAIN "DATA-ONLY"
+    EXPECT SCREEN NOT TO CONTAIN "CONST-HEADER"
+    EXPECT SCREEN NOT TO CONTAIN "INIT-F1"
+
+TURN "full SEND MAP ERASE shows CUSTOM-VAL"
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "CUSTOM-VAL"
+    EXPECT SCREEN TO CONTAIN "CONST-HEADER"
+
+TURN "MAPONLY without ERASE restores INIT-F1 over stale CUSTOM-VAL"
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "INIT-F1"
+    EXPECT SCREEN NOT TO CONTAIN "CUSTOM-VAL"
+""",
+    }
+    for rel, content in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    rc = main(["screens", str(tmp_path / "do.screens"), "--json"])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert json.loads(out)["passed"] is True

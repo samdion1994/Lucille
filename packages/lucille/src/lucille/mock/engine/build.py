@@ -235,6 +235,7 @@ def build_instrumented(
 
     from lucille.mock._decimal import decimal_point_is_comma
 
+    decimal_comma = decimal_point_is_comma(result.ast)
     registry = TallyRegistry(suite)
     plans = _resolve_plans(checked, result.ast, suite, surface, scope_map, source_lines)
     spliced, spliced_origins = splice_program_with_origins(
@@ -253,7 +254,7 @@ def build_instrumented(
         behaviour=options.behaviour,
         site_markers=options.site_markers,
         probe_plans=plans.probe_plans,
-        decimal_comma=decimal_point_is_comma(result.ast),
+        decimal_comma=decimal_comma,
     )
     spliced, spliced_origins, _ = transform_data_division_exec_with_origins(
         spliced, origins=spliced_origins, copybook_paths=options.copybook_paths
@@ -265,7 +266,9 @@ def build_instrumented(
         # the LINKAGE section in `result.ast` still (the transform edited
         # text, not the AST), so `reset_move_lines`'s WORKING-STORAGE walk
         # never sees them -- add their reset lines explicitly.
-        reset_lines = reset_lines + extra_reset_lines(checked.linkage)
+        reset_lines = reset_lines + extra_reset_lines(
+            checked.linkage, decimal_comma=decimal_comma
+        )
     if checked.cics_eib is not None:
         reset_lines = reset_lines + cics_eib.reset_lines(checked.cics_eib)
     # Synthesized CAPTURE targets need a between-case reset too: the suite

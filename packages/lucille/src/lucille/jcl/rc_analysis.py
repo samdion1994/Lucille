@@ -301,7 +301,9 @@ def _evaluate_over_domain(
         else:
             domain = rc_domain[:1]
         flags = abend_values if name in abends or None in abends else (False,)
-        states: list[StepResult] = [(rc, ab) for rc in domain for ab in flags]
+        states: list[StepResult] = [(rc, False) for rc in domain]
+        if True in flags:
+            states.append((0, True))
         # A step that may not have run (inside an IF branch, or with COND=)
         # is also explored as not run, which makes ``STEP.RUN`` and any
         # ``STEP.RC`` / ``STEP.ABEND`` test of it false.
@@ -438,13 +440,19 @@ def _step_cond_tests(
     step: Step, job_cond_tests: tuple[tuple[int, str, str | None], ...]
 ) -> list[tuple[int, str, str | None]] | None:
     """Applicable RC tests for *step* (its own ``COND=`` plus the JOB's), or
-    ``None`` when unjudged (``EVEN``/``ONLY``/unreadable) or none apply."""
+    ``None`` when none apply.
+
+    Per IBM z/OS JCL, ``JOB COND=`` is still evaluated for steps that code
+    ``EXEC COND=EVEN`` or ``COND=ONLY`` (when a prior step completed normally
+    and satisfied ``JOB COND=``, the job terminates immediately), so an
+    unjudged step ``COND=`` drops only the step's own tests, never the JOB's.
+    """
     cond = step.parameters.get("COND")
     if cond is None:
         return list(job_cond_tests) if job_cond_tests else None
     tests, judged = _cond_rc_tests(cond)
     if not judged:
-        return None
+        return list(job_cond_tests) if job_cond_tests else None
     combined = [*tests, *job_cond_tests]
     return combined or None
 
@@ -941,32 +949,48 @@ __all__ = [
 # Steps that run only when the job fails
 # ---------------------------------------------------------------------------
 
+_NOT_PREFIX = r"(?:\u00ac|NOT\s+|!|\^|~)\s*"
+_RC_REF = r"(?:[\w#@$]+\.)*RC"
+_NE_OP = r"(?:\bNE\b|\u00ac=|\^=|~=|!=|<>)"
+_GE_OP = r"(?:>=|\bGE\b|\bNL\b|[\u00ac^~!]<)"
+_LE_OP = r"(?:<=|\bLE\b|\bNG\b|[\u00ac^~!]>)"
+_ABENDCC_POS_OP = (
+    r"(?:=|\bEQ\b|>|\bGT\b|>=|\bGE\b|\bNL\b|<|\bLT\b|<=|\bLE\b|\bNG\b|[\u00ac^~!][<>])"
+)
+
 #: One term of an IF condition that holds only after a failure: a return
 #: code above zero, an abend, a step that did not run.
 _FAILURE_TERM = re.compile(
-    r"^(?:(?:[\w#@$]+\.)*RC\s*(?:>|\bGT\b)\s*\d+"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:>=|\bGE\b|\bNL\b|\u00ac<)\s*0*[1-9]\d*"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:=|\bEQ\b)\s*0*[1-9]\d*"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:\bNE\b|\u00ac=|\^=|~=|!=|<>)\s*0+"
-    r"|(?:[\w#@$]+\.)*ABEND(?:\s*=\s*TRUE)?"
-    r"|(?:[\w#@$]+\.)*ABENDCC\s*(?:=|\bEQ\b)\s*[SU]?\w+"
-    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.)*RUN"
-    r"|(?:[\w#@$]+\.)*RUN\s*=\s*FALSE)$"
+    rf"^(?:{_RC_REF}\s*(?:>|\bGT\b)\s*\d+"
+    rf"|{_RC_REF}\s*{_GE_OP}\s*0*[1-9]\d*"
+    rf"|{_RC_REF}\s*(?:=|\bEQ\b)\s*0*[1-9]\d*"
+    rf"|{_RC_REF}\s*{_NE_OP}\s*0+"
+    rf"|\d+\s*(?:<|\bLT\b)\s*{_RC_REF}"
+    rf"|0*[1-9]\d*\s*{_LE_OP}\s*{_RC_REF}"
+    rf"|0*[1-9]\d*\s*(?:=|\bEQ\b)\s*{_RC_REF}"
+    rf"|0+\s*{_NE_OP}\s*{_RC_REF}"
+    r"|(?:[\w#@$]+\.)*ABEND(?:\s*(?:=|\bEQ\b)\s*TRUE)?"
+    rf"|(?:[\w#@$]+\.)*ABENDCC\s*{_ABENDCC_POS_OP}\s*[SU]?\w+"
+    rf"|{_NOT_PREFIX}(?:[\w#@$]+\.)*RUN"
+    r"|(?:[\w#@$]+\.)*RUN\s*(?:=|\bEQ\b)\s*FALSE)$"
 )
 #: One term that holds on a clean run: a return code of zero (or up to a
 #: limit), no abend, the step ran. The ELSE of such a test is failure-only.
 _SUCCESS_TERM = re.compile(
-    r"^(?:(?:[\w#@$]+\.)*RC\s*(?:=|\bEQ\b)\s*0+"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:<=|\bLE\b|\bNG\b|\u00ac>)\s*\d+"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:<|\bLT\b)\s*0*[1-9]\d*"
-    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.)*ABEND"
-    r"|(?:[\w#@$]+\.)*ABEND\s*=\s*FALSE"
-    r"|(?:[\w#@$]+\.)*RUN(?:\s*=\s*TRUE)?)$"
+    rf"^(?:{_RC_REF}\s*(?:=|\bEQ\b)\s*0+"
+    rf"|{_RC_REF}\s*{_LE_OP}\s*\d+"
+    rf"|{_RC_REF}\s*(?:<|\bLT\b)\s*0*[1-9]\d*"
+    rf"|0+\s*(?:=|\bEQ\b)\s*{_RC_REF}"
+    rf"|\d+\s*{_GE_OP}\s*{_RC_REF}"
+    rf"|0*[1-9]\d*\s*(?:>|\bGT\b)\s*{_RC_REF}"
+    rf"|{_NOT_PREFIX}(?:[\w#@$]+\.)*ABEND"
+    r"|(?:[\w#@$]+\.)*ABEND\s*(?:=|\bEQ\b)\s*FALSE"
+    r"|(?:[\w#@$]+\.)*RUN(?:\s*(?:=|\bEQ\b)\s*TRUE)?)$"
 )
 _AND = re.compile(r"\s*(?:&|\bAND\b)\s*")
 #: A negation applied to a parenthesized group: removing the parentheses
 #: would change what it negates, so such a condition is not classified.
-_GROUP_NOT = re.compile(r"(?:\u00ac|\bNOT\b|!)\s*\(")
+_GROUP_NOT = re.compile(r"(?:\u00ac|\bNOT\b|!|\^|~)\s*\(")
 #: The step a ``RUN`` term names (``S1.RUN``, ``S1.P1.RUN``).
 _RUN_STEP = re.compile(r"([\w#@$]+(?:\.[\w#@$]+)?)\.RUN\b")
 _OR = re.compile(r"\s*(?:\||\bOR\b)\s*")
@@ -1099,12 +1123,12 @@ def failure_only_steps(job: Job) -> list[Step]:
 
 
 _ABEND_TERM = re.compile(
-    r"^(?:(?:[\w#@$]+\.){0,2}ABEND(?:\s*=\s*TRUE)?"
-    r"|(?:[\w#@$]+\.){0,2}ABENDCC\s*(?:=|EQ)\s*[SU]?\w+)$"
+    r"^(?:(?:[\w#@$]+\.){0,2}ABEND(?:\s*(?:=|\bEQ\b)\s*TRUE)?"
+    rf"|(?:[\w#@$]+\.){{0,2}}ABENDCC\s*{_ABENDCC_POS_OP}\s*[SU]?\w+)$"
 )
 _NO_ABEND_TERM = re.compile(
-    r"^(?:(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.){0,2}ABEND"
-    r"|(?:[\w#@$]+\.){0,2}ABEND\s*=\s*FALSE)$"
+    rf"^(?:{_NOT_PREFIX}(?:[\w#@$]+\.){{0,2}}ABEND"
+    r"|(?:[\w#@$]+\.){0,2}ABEND\s*(?:=|\bEQ\b)\s*FALSE)$"
 )
 
 

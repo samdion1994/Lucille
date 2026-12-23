@@ -393,7 +393,7 @@ class HlasmParser:
             stmt.in_macro_definition = macro_depth > 0
             if op_upper == "MEND" and macro_depth:
                 macro_depth -= 1
-            elif op_upper == "END" and not macro_depth and item.origin is None:
+            elif op_upper == "END" and not macro_depth:
                 ended = True
             stmts.append(stmt)
 

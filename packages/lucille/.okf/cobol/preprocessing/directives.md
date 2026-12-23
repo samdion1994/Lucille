@@ -108,9 +108,12 @@ Directive lines and skipped branches are blanked in place.
   normalize through `_boolean_literal_value` to `TRUE` / `FALSE`, matching
   `_ConditionParser._resolve`. `AS TRUE` / `AS FALSE` store without warning
   (`tests/cobol/regression/test_define_boolean_literal_compare.py`).
-* **`>>DEFINE` expressions**: hyphenated names allowed (`_DEFINE_RE`).
-  `>>DEFINE name AS arithmetic-expression` over ASCII integers
-  (`_ASCII_INTEGER_RE` — rejects Unicode `²` and `--5`;
+* **`>>DEFINE` expressions and `OVERRIDE`**: hyphenated names allowed
+  (`_DEFINE_RE`, which also captures optional `OVERRIDE`). Redefining an
+  already-defined symbol without `OVERRIDE` emits a warning and keeps its prior
+  value (`_define_symbol`); `AS OFF` undefines it and `AS PARAMETER` keeps the
+  caller's supplied value. `>>DEFINE name AS arithmetic-expression` over ASCII
+  integers (`_ASCII_INTEGER_RE` — rejects Unicode `²` and `--5`;
   `tests/cobol/regression/test_define_arithmetic_odd_operands.py`) and defined
   integer vars (`+ - * /`, parentheses) is evaluated via
   `_eval_define_arithmetic` (backed by `_DefineArithParser`, also shared with

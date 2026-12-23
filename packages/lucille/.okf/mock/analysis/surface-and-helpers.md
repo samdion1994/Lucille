@@ -167,7 +167,10 @@ from `unsupported`. Also exports `real_file_refusal`, `select_assigns`,
 - `sql_whenever.py`: `parse_whenever` accepts `SQLERROR`/`SQLWARNING`/`NOT FOUND`
   with `CONTINUE` or `GO TO [:]<paragraph>`; unreadable forms refuse
   `UNSUPPORTED_SQL_WHENEVER`. `whenever_can_fire` delegates per-directive checks
-  to `_rows_can_fire` and `_body_can_fire`.
+  to `_rows_can_fire` and `_body_can_fire`. `_DECLARATIVE_RE` /
+  `is_sql_declaration` excludes executable `DECLARE GLOBAL TEMPORARY TABLE` so
+  it stays a SQL `BoundarySite`, receives `WHENEVER` checks, and is refused as
+  `UNTRANSLATABLE_SQL` under `USE REAL SQL`.
 
 ### `flow_targets.py`, `source_map.py`, `loops.py`, `exact_counts.py`, `row_stops.py`
 - `flow_targets.py`: `normalize_flow_targets(ast)` uppercases targets, detaches

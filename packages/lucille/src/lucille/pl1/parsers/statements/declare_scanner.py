@@ -71,19 +71,35 @@ def scan_generic_members(tokens: list[Token], pos: int) -> dict[str, list[str]]:
     return generics
 
 
+def _find_generic_lparen(item: list[Token]) -> int | None:
+    """Return index of ``(`` after top-level ``GENERIC`` in ``item[1:]``, or None."""
+    depth = 0
+    for k in range(1, len(item) - 1):
+        tok = item[k]
+        if tok.type == TokenType.LPAREN:
+            depth += 1
+        elif tok.type == TokenType.RPAREN:
+            depth = max(0, depth - 1)
+        elif (
+            depth == 0
+            and tok.type == TokenType.IDENTIFIER
+            and tok.value.upper() == "GENERIC"
+            and item[k + 1].type == TokenType.LPAREN
+        ):
+            return k + 1
+    return None
+
+
 def _read_generic(item: list[Token], generics: dict[str, list[str]]) -> None:
-    if (
-        len(item) < 3
-        or item[0].type != TokenType.IDENTIFIER
-        or item[1].type != TokenType.IDENTIFIER
-        or item[1].value.upper() != "GENERIC"
-        or item[2].type != TokenType.LPAREN
-    ):
+    if len(item) < 3 or item[0].type != TokenType.IDENTIFIER:
+        return
+    lparen = _find_generic_lparen(item)
+    if lparen is None:
         return
     members: list[str] = []
     depth = 0
     expect_member = True
-    for tok in item[3:]:
+    for tok in item[lparen + 1 :]:
         if tok.type == TokenType.LPAREN:
             depth += 1
             continue
@@ -185,6 +201,27 @@ def scan_entry_declarations(
 
 _MAX_FACTORING_DEPTH = 16
 
+#: Attributes that imply an ENTRY declaration is an ENTRY VARIABLE in PL/I.
+_ENTRY_VARIABLE_ATTRS = frozenset(
+    {
+        "VARIABLE",
+        "BASED",
+        "AUTOMATIC",
+        "AUTO",
+        "STATIC",
+        "CONTROLLED",
+        "CTL",
+        "DEFINED",
+        "DEF",
+        "PARAMETER",
+        "PARAM",
+        "ASSIGNABLE",
+        "ASGN",
+        "DIMENSION",
+        "DIM",
+    }
+)
+
 
 def _split_factored_group(
     item: list[Token],
@@ -219,6 +256,9 @@ def _split_factored_group(
 
 def _apply_entry_attributes(item: list[Token], start: int, decl: EntryDecl) -> None:
     """Apply top-level attributes from ``item[start:]`` onto *decl*."""
+    if start < len(item) and item[start].type == TokenType.LPAREN:
+        # Dimension attribute directly after the name (e.g. ``DCL ARR(5) ENTRY``).
+        decl.variable = True
     depth = 0
     for k in range(start, len(item)):
         tok = item[k]
@@ -231,6 +271,8 @@ def _apply_entry_attributes(item: list[Token], start: int, decl: EntryDecl) -> N
         if depth:
             continue
         _apply_single_attribute(item, k, tok, decl)
+    if not decl.entry:
+        decl.variable = False
 
 
 def _apply_single_attribute(
@@ -248,12 +290,14 @@ def _apply_single_attribute(
             decl.external_name = ext_name
     elif tok.type == TokenType.IDENTIFIER:
         word = tok.value.upper()
-        if word in ("VARIABLE", "BASED"):
+        if word in _ENTRY_VARIABLE_ATTRS:
             decl.variable = True
         elif word == "BUILTIN":
             decl.builtin = True
         elif word in ("INIT", "INITIAL"):
             decl.init = _names_argument(item, k + 1)
+            if decl.init:
+                decl.variable = True
 
 
 def _read_entry_item(
@@ -266,7 +310,11 @@ def _read_entry_item(
     if not item or _depth > _MAX_FACTORING_DEPTH:
         return
     if item[0].type == TokenType.NUMBER:
-        _read_entry_item(item[1:], decls, include_data, _depth, True)
+        level = item[0].value
+        subordinate = _in_structure or (
+            level.isascii() and level.isdigit() and int(level) > 1
+        )
+        _read_entry_item(item[1:], decls, include_data, _depth, subordinate)
         return
     if item[0].type == TokenType.LPAREN:
         factored = _split_factored_group(item)
@@ -282,8 +330,9 @@ def _read_entry_item(
         return
     name = item[0].value.upper()
     decl = EntryDecl()
-    if not _in_structure:
-        _apply_entry_attributes(item, 1, decl)
+    _apply_entry_attributes(item, 1, decl)
+    if _in_structure and decl.entry:
+        decl.variable = True
     if decl.entry or decl.builtin or include_data:
         decls[name] = decl
 

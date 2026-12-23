@@ -106,11 +106,91 @@ def _record_control_members(root: Path, stamps: dict[str, list[int]]) -> None:
                 stamps[path.relative_to(root).as_posix()] = stamp
 
 
+_PROC_SUFFIXES = frozenset({".jcl", ".prc", ".proc", ""})
+
+
+def _resolve_external_dir(entry: str, root: Path, home: Path) -> Path | None:
+    path = Path(entry)
+    try:
+        resolved = (path if path.is_absolute() else root / path).resolve()
+    except (OSError, RuntimeError):
+        return None
+    if not resolved.is_dir() or resolved.is_relative_to(home):
+        return None
+    return resolved
+
+
+def _record_external_proc_dir(folder: Path, stamps: dict[str, list[int]]) -> None:
+    stamps[f"ext_proc:{folder.as_posix()}/"] = []
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        logger.debug("cannot list external proc_path %s", folder, exc_info=True)
+        return
+    for path in entries:
+        if path.suffix.lower() not in _PROC_SUFFIXES or not path.is_file():
+            continue
+        if (stamp := _file_stamp(path)) is not None:
+            stamps[f"ext_proc:{path.as_posix()}"] = stamp
+
+
+def _record_external_copybook_dir(folder: Path, stamps: dict[str, list[int]]) -> None:
+    stamps[f"ext_cpy:{folder.as_posix()}/"] = []
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        logger.debug("cannot list external copybook_path %s", folder, exc_info=True)
+        return
+    for entry in entries:
+        if entry.is_file() and (stamp := _file_stamp(entry)) is not None:
+            stamps[f"ext_cpy:{entry.as_posix()}"] = stamp
+        elif entry.is_dir() and not entry.name.startswith("."):
+            try:
+                subentries = sorted(entry.iterdir())
+            except OSError:
+                logger.debug(
+                    "cannot list external copybook subdir %s", entry, exc_info=True
+                )
+                continue
+            for sub in subentries:
+                if sub.is_file() and (stamp := _file_stamp(sub)) is not None:
+                    stamps[f"ext_cpy:{sub.as_posix()}"] = stamp
+
+
+def _record_external_search_paths(root: Path, stamps: dict[str, list[int]]) -> None:
+    """Stamp configured external ``proc_path`` and ``copybook_path`` directories
+    and members outside *root* so default-DB auto-refresh detects edits."""
+    from lucille.cobol.api import load_project_config
+    from lucille.core.config import ConfigError
+
+    try:
+        home = root.resolve()
+    except (OSError, RuntimeError):
+        return
+    try:
+        cfg = load_project_config(root)
+    except ConfigError:
+        logger.debug("project config not read for auxiliary stamps", exc_info=True)
+        return
+    seen_proc: set[Path] = set()
+    for entry in cfg.proc_path:
+        folder = _resolve_external_dir(entry, root, home)
+        if folder is not None and folder not in seen_proc:
+            seen_proc.add(folder)
+            _record_external_proc_dir(folder, stamps)
+    seen_cpy: set[Path] = set()
+    for entry in cfg.copybook_path:
+        folder = _resolve_external_dir(entry, root, home)
+        if folder is not None and folder not in seen_cpy:
+            seen_cpy.add(folder)
+            _record_external_copybook_dir(folder, stamps)
+
+
 def auxiliary_stamps(root: Path) -> dict[str, list[int]]:
     """Snapshot of ``lucille.toml``, ``.cut`` suites, mock artifact
-    directories/JSON files, and JCL control-card members under *root*
-    (relative path -> ``[mtime_ns, size]``, or ``[]`` for an artifact
-    directory's presence)."""
+    directories/JSON files, JCL control-card members under *root*, and
+    configured external ``proc_path`` / ``copybook_path`` libraries
+    (path key -> ``[mtime_ns, size]``, or ``[]`` for a directory's presence)."""
     stamps: dict[str, list[int]] = {}
     config = root / "lucille.toml"
     if config.is_file() and (stamp := _file_stamp(config)) is not None:
@@ -124,6 +204,7 @@ def auxiliary_stamps(root: Path) -> dict[str, list[int]]:
         for directory in ARTIFACT_DIRS:
             _record_artifact_dir(root, cut.parent / directory, checked, stamps)
     _record_control_members(root, stamps)
+    _record_external_search_paths(root, stamps)
     return stamps
 
 

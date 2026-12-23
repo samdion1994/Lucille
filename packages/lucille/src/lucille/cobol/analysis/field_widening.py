@@ -230,7 +230,12 @@ class Capacity:
 
 
 def capacity_of(
-    picture: str | None, usage: str | None, length: int | None, is_group: bool
+    picture: str | None,
+    usage: str | None,
+    length: int | None,
+    is_group: bool,
+    *,
+    decimal_point_is_comma: bool = False,
 ) -> Capacity | None:
     """The capacity of an item from its PICTURE / USAGE (a group holds its
     bytes as characters); None when it cannot be known."""
@@ -238,7 +243,11 @@ def capacity_of(
         return Capacity(False, chars=int(length or 0), group=True) if length else None
     if str(usage or "").upper() in _FLOAT_OR_POINTER or not picture:
         return None
-    clause = PictureClause(normalize_picture(picture), SourceLocation(0, 0))
+    clause = PictureClause(
+        normalize_picture(picture),
+        SourceLocation(0, 0),
+        decimal_point_is_comma=decimal_point_is_comma,
+    )
     if not clause.is_valid and clause.size is None:
         return None
     if clause.is_alphanumeric_edited or clause.integer_digits is None:
@@ -264,8 +273,14 @@ def _edited_sign(pattern: str) -> bool:
     return "+" in upper or "-" in upper or "CR" in upper or "DB" in upper
 
 
-def _byte_size(picture: str, usage: str | None) -> int | None:
-    clause = PictureClause(normalize_picture(picture), SourceLocation(0, 0))
+def _byte_size(
+    picture: str, usage: str | None, *, decimal_point_is_comma: bool = False
+) -> int | None:
+    clause = PictureClause(
+        normalize_picture(picture),
+        SourceLocation(0, 0),
+        decimal_point_is_comma=decimal_point_is_comma,
+    )
     if clause.size is None:
         return None
     return storage_size(
@@ -739,6 +754,16 @@ class FieldWideningAnalyzer:
         old_len = int(items.get(record, {}).get("length") or 0)
         return record, old_len, old_len + start.delta * self._occurrences(start, items)
 
+    def _decimal_point_is_comma(
+        self, program: str, item: dict[str, Any] | None = None
+    ) -> bool:
+        """Whether *program* (or *item* specifically) declared ``DECIMAL-POINT IS COMMA``."""
+        if item and item.get("decimal_point_is_comma"):
+            return True
+        return bool(
+            (self.graph.reports.get(program) or {}).get("decimal_point_is_comma")
+        )
+
     def _start(
         self,
         program: str,
@@ -758,9 +783,16 @@ class FieldWideningAnalyzer:
             return None
         old_picture = item.get("picture")
         usage = new_usage or item.get("usage")
-        old = capacity_of(old_picture, item.get("usage"), item.get("length"), False)
-        new = capacity_of(picture, usage, None, False)
-        new_bytes = _byte_size(picture, usage)
+        comma = self._decimal_point_is_comma(program, item)
+        old = capacity_of(
+            old_picture,
+            item.get("usage"),
+            item.get("length"),
+            False,
+            decimal_point_is_comma=comma,
+        )
+        new = capacity_of(picture, usage, None, False, decimal_point_is_comma=comma)
+        new_bytes = _byte_size(picture, usage, decimal_point_is_comma=comma)
         if new is None or new_bytes is None:
             report.caveats.append(f"PIC {picture}: not a PICTURE this check can size")
             return None
@@ -771,7 +803,9 @@ class FieldWideningAnalyzer:
                 "pointer item): not checked"
             )
             return None
-        old_bytes = _byte_size(str(old_picture), item.get("usage"))
+        old_bytes = _byte_size(
+            str(old_picture), item.get("usage"), decimal_point_is_comma=comma
+        )
         return _Start(
             program,
             qname,
@@ -893,6 +927,7 @@ class FieldWideningAnalyzer:
             item.get("usage"),
             item.get("length"),
             bool(item.get("is_group")),
+            decimal_point_is_comma=self._decimal_point_is_comma(program, item),
         )
         return "?" if cap is None else cap
 

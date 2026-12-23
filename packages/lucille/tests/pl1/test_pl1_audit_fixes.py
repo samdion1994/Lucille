@@ -32,12 +32,12 @@ END MAIN;
 
 
 def test_factored_declare_per_item_attributes_not_registered_as_names() -> None:
-    """DCL (F1 VARIABLE, F2 VARIABLE) ENTRY must apply VARIABLE per-item, not as a name."""
-    tokens = tokenize_pl1("DCL (F1 VARIABLE, F2 STATIC) ENTRY;")
+    """DCL (F1 VARIABLE, F2 EXTERNAL) ENTRY must apply VARIABLE per-item, not as a name."""
+    tokens = tokenize_pl1("DCL (F1 VARIABLE, F2 EXTERNAL) ENTRY;")
     decls = scan_entry_declarations(tokens, 0)
     assert set(decls.keys()) == {"F1", "F2"}
     assert "VARIABLE" not in decls
-    assert "STATIC" not in decls
+    assert "EXTERNAL" not in decls
     assert decls["F1"].entry is True
     assert decls["F1"].variable is True
     assert decls["F2"].entry is True
@@ -46,10 +46,10 @@ def test_factored_declare_per_item_attributes_not_registered_as_names() -> None:
 
 
 def test_factored_variable_entry_calls_filtered_properly() -> None:
-    """Calling F1 from DCL (F1 VARIABLE, F2 STATIC) ENTRY marks only F1 dynamic."""
+    """Calling F1 from DCL (F1 VARIABLE, F2 EXTERNAL) ENTRY marks only F1 dynamic."""
     src = """\
 MAIN: PROC;
-  DCL (F1 VARIABLE, F2 STATIC) ENTRY;
+  DCL (F1 VARIABLE, F2 EXTERNAL) ENTRY;
   CALL F1;
   CALL F2;
 END MAIN;

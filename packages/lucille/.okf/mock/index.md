@@ -117,8 +117,8 @@ listed in `.importlinter`.
 - **`engine.build`:** `BuildOptions.count_targets` passes `--record-expectations`
   count targets; `uses_cics_session` passes `cics_session` to the driver;
   `decimal_point_is_comma(result.ast)` is threaded to
-  `splice_program_with_origins` (and to `broker_working_storage_lines` in
-  `engine.checks.extra_working_storage`).
+  `splice_program_with_origins`, `splicer.linkage.extra_reset_lines`, and
+  `broker_working_storage_lines` (in `engine.checks.extra_working_storage`).
 - **`engine.mainframe_export`:** provenance header cites no repo file,
   delegates inline `*>` splitting to `_lines.split_inline_comment`, wraps long
   `DISPLAY` lines via `_wrap_single_display_line` / `_peel_display_tail`, and

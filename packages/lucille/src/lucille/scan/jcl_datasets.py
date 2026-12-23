@@ -135,9 +135,14 @@ def idcams_named_rows(
         detail = _idcams_detail(base, name, command, use, over, keys, gdgs)
         if failure_only:
             detail["failure_only"] = True
-        if command == "IDCAMS REPRO OUTDATASET" and name in repro_sources:
+        if (
+            command in ("IDCAMS REPRO OUTDATASET", "IDCAMS ALTER NEWNAME")
+            and name in repro_sources
+        ):
             detail["written_from"] = repro_sources[name]
-        elif command == "IDCAMS REPRO INDATASET" and name in repro_keys:
+        elif (
+            command in ("IDCAMS REPRO INDATASET", "IDCAMS ALTER") and name in repro_keys
+        ):
             detail["repro_keys"] = repro_keys[name]
         rows.append(
             Connection(

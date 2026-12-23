@@ -329,6 +329,8 @@ class JobRun:
         #: Dataset -> whether its records are newline-framed, when the step
         #: that last wrote it knew (absent: tell from the data).
         self.layouts: dict[str, bool] = {}
+        #: Dataset -> whether its records are variable-length RDW-framed (RECFM=V*).
+        self.variable_datasets: dict[str, bool] = {}
         #: Dataset -> the LRECL a DD that wrote it coded.
         self.lrecls: dict[str, int] = {}
         #: Dataset -> byte-complete FieldSpec tuple of the writing COBOL FD.
@@ -419,6 +421,8 @@ class JobRun:
                 continue
             if isinstance(entry.get("line_sequential"), bool):
                 self.layouts[key] = entry["line_sequential"]
+            if isinstance(entry.get("variable"), bool):
+                self.variable_datasets[key] = entry["variable"]
             if isinstance(entry.get("lrecl"), int):
                 self.lrecls[key] = entry["lrecl"]
             if isinstance(entry.get("vsam"), dict):
@@ -823,6 +827,7 @@ class JobRun:
         self.deleted.discard(key)
         self.lrecls.pop(key, None)
         self.layouts.pop(key, None)
+        self.variable_datasets.pop(key, None)
         self.field_specs.pop(key, None)
         self.vsam.pop(key, None)
         if record_length:
@@ -864,6 +869,7 @@ class JobRun:
                     self.deleted.discard(key)
                     self.lrecls.pop(key, None)
                     self.layouts.pop(key, None)
+                    self.variable_datasets.pop(key, None)
                     self.field_specs.pop(key, None)
 
     def _clear_unwritten_new_temps(self, step: Any, written: set[str]) -> None:
@@ -882,6 +888,7 @@ class JobRun:
                 self.deleted.discard(key)
                 self.lrecls.pop(key, None)
                 self.layouts.pop(key, None)
+                self.variable_datasets.pop(key, None)
                 self.field_specs.pop(key, None)
 
     def _run_step(self, name: str, step: Any) -> StepResult:
@@ -980,6 +987,7 @@ class JobRun:
             data,
             line_sequential=layouts.pop() if len(layouts) == 1 else None,
             lrecl=self._sortin_lrecl(bindings[source_dd]),
+            variable=self._cards_variable(bindings[source_dd]),
         )
         self._apply_dispositions(step, True)
         self.degraded_steps.append({"step": name, "program": program, "reason": reason})
@@ -1008,6 +1016,15 @@ class JobRun:
             if not dd.is_dummy
         }
 
+    def _cards_variable(self, cards: list[Any]) -> bool | None:
+        """Whether every non-dummy dataset in *cards* is known to be VB/RDW."""
+        values = {
+            self.variable_datasets.get(dataset_key(dd.dataset)) if dd.dataset else False
+            for dd in cards
+            if not dd.is_dummy
+        }
+        return values.pop() if len(values) == 1 else None
+
     def _layout_of(self, dataset: str) -> tuple[bool | None, int | None]:
         """``(framing, LRECL)`` of the dataset a DD names: for the job-start
         generation of a GDG this job wrote anew, the layout that generation
@@ -1035,6 +1052,7 @@ class JobRun:
         holds_existing: bool = False,
         line_sequential: bool | None = None,
         lrecl: int | None = None,
+        variable: bool | None = None,
     ) -> str | None:
         """Store what a step wrote through DD `ddname`; the dataset name (or
         None for DUMMY). `holds_existing`: `data` already starts with the
@@ -1080,7 +1098,12 @@ class JobRun:
             # again after this call, a utility (a SORT with OUTREC) cannot.
             self.field_specs.pop(key, None)
             self._record_output_metadata(
-                key, status, dd.record_length, lrecl, line_sequential
+                key,
+                status,
+                dd.record_length,
+                lrecl,
+                line_sequential,
+                _resolve_variable(dd, variable),
             )
             self._keep_written_generation(dd.dataset, key, dd.record_length)
         else:
@@ -1213,12 +1236,17 @@ class JobRun:
         dd_lrecl: int | None,
         lrecl: int | None,
         line_sequential: bool | None,
+        variable: bool | None = None,
     ) -> None:
         if line_sequential is None:
             self.layouts.pop(key, None)
             self.field_specs.pop(key, None)
         else:
             self.layouts[key] = line_sequential
+        if variable is None:
+            self.variable_datasets.pop(key, None)
+        else:
+            self.variable_datasets[key] = variable
         if dd_lrecl:
             self.lrecls[key] = dd_lrecl
         elif lrecl:
@@ -1324,10 +1352,12 @@ class JobRun:
         out_lrecl = _coded_lrecl(bindings["SYSUT2"])
         layouts = self._framings(bindings["SYSUT1"])
         lrecl = in_lrecl
+        variable = self._cards_variable(bindings["SYSUT1"])
         if fields is not None:
             data = generate_records(fields, data, in_lrecl, out_lrecl)
             layouts = {False}
             lrecl = out_lrecl or max(f.output - 1 + f.length for f in fields)
+            variable = False
         self._reset_recreated_datasets(step)
         written = self._write_output(
             name,
@@ -1336,6 +1366,7 @@ class JobRun:
             data,
             line_sequential=layouts.pop() if len(layouts) == 1 else None,
             lrecl=lrecl,
+            variable=variable,
         )
         return StepResult(
             name,
@@ -1903,6 +1934,7 @@ class JobRun:
                 holds_existing=spec.holds_existing,
                 line_sequential=spec.line_sequential,
                 lrecl=spec.record_length,
+                variable=spec.variable,
             )
             if key:
                 result.writes.append(key)
@@ -2011,10 +2043,13 @@ class JobRun:
                 line_sequential=plan.line_sequential,
                 record_length=_record_length(plan),
                 keyed=plan.keyed,
+                variable=plan.variable,
                 # A file with several 01 records or a REDEFINES is planned on
                 # its largest record; a difference is named by field only
-                # where the record has one layout.
-                specs=diff_specs(layouts, plan.file, _record_length(plan)),
+                # where the record has one fixed layout.
+                specs=()
+                if plan.variable
+                else diff_specs(layouts, plan.file, _record_length(plan)),
             )
             problem = self._stage_step_file(name, program, plan, spec)
             if problem is not None:
@@ -2142,17 +2177,12 @@ class JobRun:
                     )
                 )
                 continue
-            from lucille.mock.splicer.real_files import FileLayout, compare_file
+            from lucille.mock.splicer.real_files import compare_file
 
-            specs = self.field_specs.get(key, ())
             difference = compare_file(
                 data,
                 golden.read_bytes(),
-                (
-                    FileLayout("LINE SEQUENTIAL", None, specs=specs)
-                    if self.layouts.get(key, line_framed(data, self.lrecls.get(key)))
-                    else FileLayout("SEQUENTIAL", self.lrecls.get(key), specs=specs)
-                ),
+                self._compare_layout(key, data),
             )
             results.append(
                 DatasetResult(
@@ -2177,6 +2207,17 @@ class JobRun:
                         )
                     )
         return results
+
+    def _compare_layout(self, key: str, data: bytes) -> Any:
+        """The :class:`FileLayout` for comparing output dataset *key*."""
+        from lucille.mock.splicer.real_files import FileLayout
+
+        if self.variable_datasets.get(key) and not self.layouts.get(key):
+            return FileLayout("SEQUENTIAL", self.lrecls.get(key), variable=True)
+        specs = self.field_specs.get(key, ())
+        if self.layouts.get(key, line_framed(data, self.lrecls.get(key))):
+            return FileLayout("LINE SEQUENTIAL", None, specs=specs)
+        return FileLayout("SEQUENTIAL", self.lrecls.get(key), specs=specs)
 
     def _carry(self, folder: Path) -> None:
         """Write the job's datasets back to `folder` (see `JobOptions.carry`)."""
@@ -2233,6 +2274,8 @@ class JobRun:
         entry: dict[str, Any] = {}
         if key in self.layouts:
             entry["line_sequential"] = self.layouts[key]
+        if key in self.variable_datasets:
+            entry["variable"] = self.variable_datasets[key]
         if key in self.lrecls:
             entry["lrecl"] = self.lrecls[key]
         if key in self.vsam:
@@ -2276,6 +2319,7 @@ class _CatalogSnapshot:
         self._written = dict(run.written)
         self._deleted = set(run.deleted)
         self._layouts = dict(run.layouts)
+        self._variable_datasets = dict(getattr(run, "variable_datasets", {}))
         self._lrecls = dict(run.lrecls)
         self._field_specs = dict(run.field_specs)
         self._vsam = dict(run.vsam)
@@ -2321,6 +2365,7 @@ class _CatalogSnapshot:
         self._run.written = self._written
         self._run.deleted = self._deleted
         self._run.layouts = self._layouts
+        self._run.variable_datasets = self._variable_datasets
         self._run.lrecls = self._lrecls
         self._run.field_specs = self._field_specs
         self._run.vsam = self._vsam
@@ -2472,11 +2517,42 @@ class _StepCatalog:
             data = b"".join(r.rstrip(b" ") + b"\n" for r in records)
             framed = True
         key = self.run._write_output(
-            self.step, ddname.upper(), cards, data, line_sequential=framed, lrecl=lrecl
+            self.step,
+            ddname.upper(),
+            cards,
+            data,
+            line_sequential=framed,
+            lrecl=lrecl,
+            variable=False,
         )
         if key:
             self.writes.add(key)
         return key or ""
+
+
+def _dd_recfm_variable(dd: Any) -> bool | None:
+    """True when *dd* codes ``RECFM=V*`` (VB/V/VBA/VBS/...), False for
+    ``F*``/``U*``, None when no RECFM is coded."""
+    dcb = getattr(dd, "dcb", None)
+    recfm = getattr(dcb, "recfm", None) if dcb is not None else None
+    if not recfm:
+        return None
+    text = str(recfm).strip().upper()
+    if text.startswith("V"):
+        return True
+    if text.startswith(("F", "U")):
+        return False
+    return None
+
+
+def _resolve_variable(dd: Any, variable: bool | None) -> bool | None:
+    """Combine writer-reported *variable* with *dd*'s ``RECFM``."""
+    dd_var = _dd_recfm_variable(dd)
+    if variable is True or dd_var is True:
+        return True
+    if variable is False or dd_var is False:
+        return False
+    return None
 
 
 def _is_new_dataset_dd(cards: list[Any]) -> bool:
@@ -2613,6 +2689,8 @@ class StepFile:
     #: An INDEXED file on a VSAM dataset: staged and saved whole, as
     #: fixed-length records in key order.
     keyed: bool = False
+    #: A variable-length sequential (VB/RDW) FD.
+    variable: bool = False
     #: Byte-complete FieldSpec layout of the file's record (for semantic diffs).
     specs: tuple[Any, ...] = ()
 

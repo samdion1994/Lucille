@@ -117,11 +117,16 @@ offsets when the FD record is elementary and `len(group) <= len(record)`.
   receivers (`_self_feeding`, #534/#535: ADD/SUBTRACT/MULTIPLY/DIVIDE without
   GIVING, INSPECT counters, STRING/UNSTRING POINTER/TALLYING) do not feed
   sibling receivers.
-* **In-place derivation (`in_place`, #748)**: self-edges (`source == target`)
-  record non-GIVING arithmetic receivers, value-changing read+writes (`COMPUTE
-  WS = WS * 2`, INSPECT/STRING-pointer), and plain `INITIALIZE` receivers
-  (`_reset_in_place` with kind `move`, skipping `FILLER` leaves via
-  `_is_filler` unless `WITH FILLER`). `_summarize` and
+* **In-place derivation (`in_place`, #748) & `INITIALIZE` (`_visit_initialize`)**:
+  self-edges (`source == target`) record non-GIVING arithmetic receivers,
+  value-changing read+writes (`COMPUTE WS = WS * 2`, INSPECT/STRING-pointer),
+  and plain/default `INITIALIZE` receivers (`_record_in_place` with kind `move`).
+  `_visit_initialize` filters `INITIALIZE ... REPLACING <category> DATA BY`
+  edges by each leaf's IBM category (`_initialize_category`), skips `FILLER`
+  leaves (`_is_filler`) unless `WITH FILLER`, and skips subordinate `REDEFINES`
+  (`_has_subordinate_redefines`). `FieldFlowReport` and `report.items` also
+  record `decimal_point_is_comma` when `SPECIAL-NAMES. DECIMAL-POINT IS COMMA`
+  is active for downstream `field_widening`. `_summarize` and
   `LineageGraph._with_in_place` insert hops so paths reflect derivation
   (`exact` if line lies between entry/exit hops, else `candidate`).
 * **No chained aliases (`overlay_class`)**: summary BFS and

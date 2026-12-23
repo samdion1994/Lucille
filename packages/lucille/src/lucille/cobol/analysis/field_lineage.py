@@ -527,6 +527,8 @@ class FieldFlowReport:
     overlays: list[Overlay] = field(default_factory=list)
     #: True when ``summary`` stopped at the analyzer's ``summary_limit``.
     summary_truncated: bool = False
+    #: True when the program declares ``SPECIAL-NAMES. DECIMAL-POINT IS COMMA``.
+    decimal_point_is_comma: bool = False
 
     def port(self, kind: str, key: str) -> Port | None:
         for port in self.ports:
@@ -538,6 +540,7 @@ class FieldFlowReport:
         return {
             "lineage_version": LINEAGE_VERSION,
             "program_id": self.program_id,
+            **({"decimal_point_is_comma": True} if self.decimal_point_is_comma else {}),
             "items": self.items,
             "ports": [p.to_dict() for p in self.ports],
             "edges": [e.to_dict() for e in self.edges],
@@ -644,12 +647,40 @@ class _Item:
     #: what a value of the item can hold, for ``field_widening``.
     picture: str | None = None
     usage: str | None = None
+    #: Whether the program declaring this item set ``DECIMAL-POINT IS COMMA``.
+    decimal_point_is_comma: bool = False
 
 
 _FLOAT_USAGES = frozenset(
     {"COMP-1", "COMP-2", "COMPUTATIONAL-1", "COMPUTATIONAL-2"}
     | {"FLOAT-SHORT", "FLOAT-LONG", "FLOAT-EXTENDED"}
 )
+
+_NON_INIT_USAGES = frozenset(
+    {
+        "INDEX",
+        "POINTER",
+        "POINTER-32",
+        "POINTER-64",
+        "PROCEDURE-POINTER",
+        "FUNCTION-POINTER",
+        "OBJECT REFERENCE",
+    }
+)
+
+
+def _has_decimal_point_is_comma(ast: CobolProgram) -> bool:
+    """Whether *ast* (or an enclosing program) declared ``DECIMAL-POINT IS COMMA``."""
+    cur: CobolProgram | None = ast
+    while cur is not None:
+        env = cur.get_division("ENVIRONMENT")
+        for section in getattr(env, "sections", None) or []:
+            if isinstance(section, CobolSection):
+                special = section.get_metadata("special_names")
+                if isinstance(special, dict) and special.get("decimal_point_is_comma"):
+                    return True
+        cur = cur.enclosing_program
+    return False
 
 
 def _category(picture: Any, usage: Any) -> str:
@@ -663,6 +694,44 @@ def _category(picture: Any, usage: Any) -> str:
     if symbols & set("XANGU"):
         return ""
     return "numeric-edited"
+
+
+def _initialize_category(picture: Any, usage: Any) -> str:
+    """IBM Enterprise COBOL 6.4 data category for ``INITIALIZE ... REPLACING``
+    matching, or ``""`` for items INITIALIZE does not categorize."""
+    upper_usage = str(usage or "").upper()
+    if upper_usage in _NON_INIT_USAGES:
+        return ""
+    if not picture:
+        return _initialize_usage_category(upper_usage)
+    stripped = re.sub(r"\(\d+\)", "", str(picture).upper()).strip()
+    if "N" in stripped or upper_usage == "NATIONAL":
+        return "NATIONAL-EDITED" if any(c in stripped for c in "B0/") else "NATIONAL"
+    if "G" in stripped or upper_usage == "DISPLAY-1":
+        return "DBCS"
+    if stripped.endswith(("CR", "DB")):
+        return "NUMERIC-EDITED"
+    if set(stripped) <= {"A"}:
+        return "ALPHABETIC"
+    if "X" in stripped or "A" in stripped:
+        return (
+            "ALPHANUMERIC-EDITED"
+            if any(c in stripped for c in "B0/")
+            else "ALPHANUMERIC"
+        )
+    if set(stripped) <= set("9SVP"):
+        return "NUMERIC"
+    return "" if "U" in stripped else "NUMERIC-EDITED"
+
+
+def _initialize_usage_category(upper_usage: str) -> str:
+    if upper_usage in _FLOAT_USAGES:
+        return "NUMERIC"
+    if upper_usage == "NATIONAL":
+        return "NATIONAL"
+    if upper_usage == "DISPLAY-1":
+        return "DBCS"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -867,7 +936,10 @@ class FieldFlowAnalyzer:
                 f"precompiler item) were not traced: {names}{suffix}"
             )
 
-        report = FieldFlowReport(program_id=self._program_id)
+        report = FieldFlowReport(
+            program_id=self._program_id,
+            decimal_point_is_comma=_has_decimal_point_is_comma(ast),
+        )
         report.items = [
             {
                 "qualified_name": item.qname,
@@ -880,6 +952,11 @@ class FieldFlowAnalyzer:
                 **({"occurs": item.occurs} if item.occurs is not None else {}),
                 **({"picture": item.picture} if item.picture else {}),
                 **({"usage": item.usage} if item.usage else {}),
+                **(
+                    {"decimal_point_is_comma": True}
+                    if item.decimal_point_is_comma
+                    else {}
+                ),
                 **(
                     {"redefines": item.redefines_chain[-1]}
                     if item.redefines_chain
@@ -952,11 +1029,14 @@ class FieldFlowAnalyzer:
 
     def _collect_record_blocks(
         self, ast: CobolProgram
-    ) -> tuple[list[list[dict[str, Any]]], list[str]]:
+    ) -> tuple[list[tuple[list[dict[str, Any]], bool]], list[str]]:
         # One block per 01/77 record: the layout emits the record root first,
         # then its subordinates with every group *after* its own children.
         data = compute_program_data_items(ast)
-        blocks = self._record_blocks(data["items"])
+        own_comma = _has_decimal_point_is_comma(ast)
+        blocks: list[tuple[list[dict[str, Any]], bool]] = [
+            (block, own_comma) for block in self._record_blocks(data["items"])
+        ]
         # A contained program's statements can name its containers' GLOBAL
         # records too (#504): they are indexed like its own, from the
         # container's layout.
@@ -964,8 +1044,9 @@ class FieldFlowAnalyzer:
         for owner, _section, record in inherited_data_records(ast):
             inherited.setdefault(id(owner), (owner, set()))[1].add(record.name.upper())
         for owner, names in inherited.values():
+            owner_comma = _has_decimal_point_is_comma(owner)
             blocks += [
-                block
+                (block, owner_comma)
                 for block in self._record_blocks(
                     compute_program_data_items(owner)["items"]
                 )
@@ -987,7 +1068,11 @@ class FieldFlowAnalyzer:
         return keys[0] if raws[0] == parent_raw else None
 
     def _index_record_block(
-        self, block: list[dict[str, Any]], used: dict[str, int]
+        self,
+        block: list[dict[str, Any]],
+        used: dict[str, int],
+        *,
+        block_comma: bool = False,
     ) -> None:
         raws = [str(e["qualified_name"]).upper() for e in block]
         keys: list[str] = []
@@ -1019,6 +1104,7 @@ class FieldFlowAnalyzer:
                 category=_category(entry.get("picture"), entry.get("usage")),
                 picture=entry.get("picture"),
                 usage=entry.get("usage"),
+                decimal_point_is_comma=block_comma,
             )
             self._items[item.qname] = item
             self._by_raw.setdefault(item.raw, []).append(item.qname)
@@ -1029,8 +1115,8 @@ class FieldFlowAnalyzer:
     def _index_items(self, ast: CobolProgram) -> None:
         blocks, unresolved = self._collect_record_blocks(ast)
         used: dict[str, int] = {}
-        for block in blocks:
-            self._index_record_block(block, used)
+        for block, block_comma in blocks:
+            self._index_record_block(block, used, block_comma=block_comma)
         # Children in source order: within a block a group follows its
         # children, so attach them in block order.
         for item in self._items.values():
@@ -1926,7 +2012,9 @@ class FieldFlowAnalyzer:
             self._reads_to_writes(stmt, "arith", ctx)
         elif isinstance(stmt, (StringStatement, UnstringStatement, InspectStatement)):
             self._reads_to_writes(stmt, "string", ctx)
-        elif isinstance(stmt, (InitializeStatement, SetStatement, XmlJsonStatement)):
+        elif isinstance(stmt, InitializeStatement):
+            self._visit_initialize(stmt, ctx)
+        elif isinstance(stmt, (SetStatement, XmlJsonStatement)):
             kind = "set" if isinstance(stmt, SetStatement) else "move"
             self._reads_to_writes(stmt, kind, ctx)
         else:
@@ -2032,7 +2120,7 @@ class FieldFlowAnalyzer:
         ctx: _Context,
         statement: str,
     ) -> None:
-        reads, writes = refs
+        _reads, writes = refs
         if (
             isinstance(stmt, ArithmeticStatement)
             and not isinstance(stmt, ComputeStatement)
@@ -2044,34 +2132,102 @@ class FieldFlowAnalyzer:
             for tgt in writes:
                 for t in self._pieces(tgt) or self._loose_pieces(tgt):
                     self._edge(t.node, t.node, kind, ctx, statement, t.exact)
-        if isinstance(stmt, InitializeStatement) and not reads:
-            self._reset_in_place(writes, ctx, statement, stmt.with_filler)
 
-    def _reset_in_place(
-        self, writes: list[_Ref], ctx: _Context, statement: str, filler: bool
-    ) -> None:
-        """A plain ``INITIALIZE`` gives each receiver a value of its own (no
-        field feeds it): an in-place change, so a value that reached the
-        field before does not pass through it unmarked. A FILLER leaf keeps
-        its bytes unless the statement says ``WITH FILLER``."""
-        line = ctx.location.line if ctx.location is not None else 0
+    def _initialize_replacing_map(
+        self, stmt: InitializeStatement
+    ) -> dict[str, list[_Ref]]:
+        """Map normalized IBM COBOL category names to REPLACING BY sending refs
+        (empty list when replaced by a literal or figurative constant)."""
+        by_category: dict[str, list[_Ref]] = {}
+        for clause in stmt.replacing_clauses:
+            cat = str(clause.get("category") or "").upper()
+            if cat == "EGCS":
+                cat = "DBCS"
+            if not cat:
+                continue
+            by_val = clause.get("by_value")
+            by_category[cat] = self._refs(by_val, ROLE_READ) if by_val else []
+        return by_category
+
+    def _has_subordinate_redefines(self, target_qname: str, leaf_qname: str) -> bool:
+        """True if *leaf_qname* or an ancestor strictly below *target_qname*
+        carries REDEFINES (IBM COBOL: INITIALIZE skips subordinate REDEFINES)."""
+        cur = leaf_qname
+        while cur and cur != target_qname:
+            item = self._items.get(cur)
+            if item is None:
+                break
+            if item.redefines_chain:
+                return True
+            cur = item.parent or ""
+        return False
+
+    def _visit_initialize(self, stmt: InitializeStatement, ctx: _Context) -> None:
+        """Trace ``INITIALIZE`` respecting ``REPLACING <category> DATA BY``
+        category filters, ``WITH FILLER``, and subordinate ``REDEFINES``."""
+        writes: list[_Ref] = []
+        for target in stmt.targets:
+            writes += [r for r in self._refs(target, ROLE_WRITE) if r not in writes]
+        by_category = self._initialize_replacing_map(stmt)
+        statement = stmt.statement_type or "INITIALIZE"
         for tgt in writes:
-            for t in self._pieces(tgt) or self._loose_pieces(tgt):
-                if not filler and self._is_filler(t.node):
-                    continue
-                self._in_place.setdefault(
-                    (t.node, "move", line),
-                    LineageEdge(
-                        source=t.node,
-                        target=t.node,
-                        kind="move",
-                        line=line,
-                        statement=statement,
-                        paragraph=ctx.paragraph,
-                        guarded=ctx.guarded,
-                        exact=t.exact,
-                    ),
+            for piece in self._pieces(tgt) or self._loose_pieces(tgt):
+                self._apply_initialize_piece(
+                    tgt.qname, piece, by_category, stmt.with_filler, ctx, statement
                 )
+
+    def _apply_initialize_piece(
+        self,
+        target_qname: str,
+        piece: _Piece,
+        by_category: dict[str, list[_Ref]],
+        with_filler: bool,
+        ctx: _Context,
+        statement: str,
+    ) -> None:
+        if not with_filler and self._is_filler(piece.node):
+            return
+        leaf_qname = piece.node.name.split("(", 1)[0]
+        if self._has_subordinate_redefines(target_qname, leaf_qname):
+            return
+        item = self._items.get(leaf_qname)
+        item_cat = _initialize_category(item.picture, item.usage) if item else ""
+        if item_cat in by_category:
+            src_refs = by_category[item_cat]
+            if src_refs:
+                self._emit_initialize_edges(src_refs, piece, ctx, statement)
+            else:
+                self._record_in_place(piece, ctx, statement)
+            return
+        if item_cat or not by_category:
+            self._record_in_place(piece, ctx, statement)
+
+    def _emit_initialize_edges(
+        self, src_refs: list[_Ref], piece: _Piece, ctx: _Context, statement: str
+    ) -> None:
+        for src in src_refs:
+            for s in self._pieces(src) or self._loose_pieces(src):
+                self._edge(
+                    s.node, piece.node, "move", ctx, statement, s.exact and piece.exact
+                )
+
+    def _record_in_place(self, piece: _Piece, ctx: _Context, statement: str) -> None:
+        """Record an in-place reset on *piece* (plain ``INITIALIZE`` or a
+        category replaced by a literal/default)."""
+        line = ctx.location.line if ctx.location is not None else 0
+        self._in_place.setdefault(
+            (piece.node, "move", line),
+            LineageEdge(
+                source=piece.node,
+                target=piece.node,
+                kind="move",
+                line=line,
+                statement=statement,
+                paragraph=ctx.paragraph,
+                guarded=ctx.guarded,
+                exact=piece.exact,
+            ),
+        )
 
     def _is_filler(self, node: LineageNode) -> bool:
         """Whether *node* is a FILLER (or unnamed) elementary item, or one

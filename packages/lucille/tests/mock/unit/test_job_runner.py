@@ -714,3 +714,111 @@ def test_work_dir_is_created_when_missing(tmp_path):
         )
     )
     assert report["steps"][0]["status"] == "ran"
+
+
+def test_vb_rdw_dataset_diff_and_metadata_persistence(tmp_path):
+    """Wave 2 bug fix: RECFM=VB / variable-length RDW datasets compare with
+    FileLayout(..., variable=True) and persist variable metadata across
+    snapshots and carry folders."""
+    from types import SimpleNamespace
+
+    from lucille.mock.analysis.mock_surface import analyze
+    from lucille.mock.dsl.real_file_suite import plan_real_files
+    from lucille.mock.jobstream.runner import (
+        CARRY_LAYOUTS,
+        JobRun,
+        _CatalogSnapshot,
+        _dd_recfm_variable,
+    )
+    from tests.cobol._builders import FAIL_FAST, parse
+
+    def _rdw(*payloads: bytes) -> bytes:
+        return b"".join(
+            (len(p) + 4).to_bytes(2, "big") + b"\x00\x00" + p for p in payloads
+        )
+
+    def _dd(recfm: str | None) -> SimpleNamespace:
+        return SimpleNamespace(dcb=SimpleNamespace(recfm=recfm) if recfm else None)
+
+    assert _dd_recfm_variable(_dd("VB")) is True
+    assert _dd_recfm_variable(_dd("V")) is True
+    assert _dd_recfm_variable(_dd("VBA")) is True
+    assert _dd_recfm_variable(_dd("FB")) is False
+    assert _dd_recfm_variable(_dd("F")) is False
+    assert _dd_recfm_variable(_dd("U")) is False
+    assert _dd_recfm_variable(_dd(None)) is None
+
+    vb_cobol = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. VBP.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT VB-F ASSIGN TO VBDD ORGANIZATION IS SEQUENTIAL.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  VB-F
+           RECORDING MODE IS V
+           RECORD IS VARYING FROM 4 TO 20 DEPENDING ON WS-LEN.
+       01  VB-REC PIC X(20).
+       WORKING-STORAGE SECTION.
+       01  WS-LEN PIC 9(4) COMP VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN OUTPUT VB-F
+           WRITE VB-REC
+           CLOSE VB-F
+           GOBACK.
+"""
+    ast = parse(vb_cobol, recovery=FAIL_FAST).ast
+    plans, _ = plan_real_files(ast, analyze(ast))
+    assert len(plans) == 1 and plans[0].variable is True
+
+    data_dir = tmp_path / "data"
+    expected_dir = tmp_path / "expected"
+    data_dir.mkdir()
+    expected_dir.mkdir()
+    (expected_dir / "APP.VB").write_bytes(_rdw(b"REC1", b"REC2-OLD"))
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[],
+            data=data_dir,
+            expected=expected_dir,
+            work_dir=tmp_path / "work",
+        )
+    )
+    dd = SimpleNamespace(
+        is_dummy=False,
+        sysout=None,
+        dataset="APP.VB",
+        disposition=("NEW", "CATLG", None),
+        record_length=24,
+        dcb=SimpleNamespace(recfm="VB"),
+    )
+    assert run._write_output("S1", "VBDD", [dd], _rdw(b"REC1", b"REC2-NEW")) == "APP.VB"
+    assert run.variable_datasets["APP.VB"] is True
+    results = run._finish()
+    vb = next(r for r in results if r.name == "APP.VB")
+    assert vb.status == "differs"
+    assert vb.detail == 'record 2 differs: expected "REC2-OLD", got "REC2-NEW"'
+
+    snap = _CatalogSnapshot(run, "S2")
+    run.variable_datasets["APP.VB"] = False
+    snap.restore()
+    snap.cleanup()
+    assert run.variable_datasets["APP.VB"] is True
+
+    carry_dir = tmp_path / "carry"
+    run._carry(carry_dir)
+    assert (carry_dir / CARRY_LAYOUTS).is_file()
+    run2 = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J2.jcl",
+            sources=[],
+            data=carry_dir,
+            work_dir=tmp_path / "work2",
+        )
+    )
+    run2._load_inputs()
+    assert run2.variable_datasets.get("APP.VB") is True

@@ -593,27 +593,27 @@ class CicsSession:
             return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
         fields = {k: v for k, v in args.items() if k not in _SEND_MAP_OPTIONS}
         previous = self._active_screen
+        erase = bool(args.get("ERASE"))
+        data_only = bool(args.get("DATAONLY"))
+        map_only = bool(args.get("MAPONLY"))
+        same_map = self._shows(mapset, map_name)
         self._reset_typed_mdt(args, fields, mapset, map_name)
-        if (
-            args.get("DATAONLY")
-            and previous is not None
-            and not self._shows(mapset, map_name)
-        ):
-            # DATAONLY sends the data fields alone: the other map's
-            # constants stay on the screen, and so does that map.
-            _, _, grid = _render_bms_grid(bms_map, fields, base=previous.grid)
+        if data_only and not erase and previous is not None and not same_map:
+            # DATAONLY without ERASE sends the data fields alone: the other
+            # map's constants stay on the screen, and so does that map.
+            _, _, grid = _render_bms_grid(
+                bms_map, fields, base=previous.grid, data_only=True
+            )
             screen = replace(previous, fields={**previous.fields, **fields}, grid=grid)
             self._active_screen = screen
             self.screens.append(screen)
             return RESP_NORMAL, {"MAP": map_name, "MAPSET": mapset}
-        base = None
-        if not args.get("ERASE") and self._shows(mapset, map_name):
-            fields = _overlay(self._active_screen, bms_map, fields)
-        elif not args.get("ERASE") and previous is not None:
-            # A write with no ERASE leaves whatever the new map does not
-            # overwrite: the other map's text stays on the screen.
-            base = previous.grid
-        rows, cols, grid = _render_bms_grid(bms_map, fields, base=base, data_only=False)
+        base = None if erase or previous is None else previous.grid
+        if not erase and not map_only and same_map:
+            fields = _overlay(previous, bms_map, fields)
+        rows, cols, grid = _render_bms_grid(
+            bms_map, fields, base=base, data_only=data_only
+        )
         screen = CicsScreenState(
             mapset=mapset,
             map_name=map_name,
@@ -705,7 +705,12 @@ class CicsSession:
         """A SEND MAP that erases or replaces the screen, or says FRSET,
         turns off the modified tags typing set; a new attribute byte for a
         field decides that field's tag itself."""
-        if args.get("ERASE") or args.get("FRSET") or not self._shows(mapset, name):
+        if (
+            args.get("ERASE")
+            or args.get("FRSET")
+            or args.get("MAPONLY")
+            or not self._shows(mapset, name)
+        ):
             if not (args.get("DATAONLY") and not self._shows(mapset, name)):
                 self._typed_mdt = set()
                 return

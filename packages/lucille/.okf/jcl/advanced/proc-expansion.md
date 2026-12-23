@@ -190,3 +190,6 @@ resolves system symbols). An undefined symbol stays as coded.
 CodeRabbit on PR 154 (2026-12-13): a bundled IBM PROC template DD whose DSN the job's EXEC or SET symbols fill in (`DSNUPROC,LIB='PROD.DB2.LOAD'`) is no longer a template's (`explosion._unmark_named_template`), so its dataset is kept.
 
 CodeRabbit round 2 on PR 154 (2026-12-13): a SET symbol keeps a template DD a template's when the PROC has a default of its own for it (PROC defaults win over SET, as in `SymbolScope.resolve`); only EXEC overrides and unshadowed SET symbols mark the DSN the shop's.
+
+2026-12-23 (Wave 2): `_clone_step_for_explosion` and `expand_procedure_step` preserve and propagate each caller step's positional `_active_exported_symbols` snapshot onto plain and expanded PROC steps so `substitute_instream_symbols(..., at_each_step=True)` honors positional/replacing `EXPORT SYMLIST=` lists across `explode_job`.
+

@@ -23,8 +23,13 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from ..utils import control_card_text
-from .base import ProgramAnalysis, ProgramProfile, _sysin_text
+from ..utils import control_card_text, split_source_lines
+from .base import (
+    ProgramAnalysis,
+    ProgramProfile,
+    _concatenated_inline_data,
+    _sysin_text,
+)
 
 if TYPE_CHECKING:
     from ..model import Step
@@ -66,15 +71,32 @@ _RE_USING = re.compile(r"\bUSING\s*\(([A-Za-z0-9$#@]{1,4})\)", re.IGNORECASE)
 # A quoted literal (``''`` is a quote inside it): HEADER('...'), TITLE('...').
 _RE_LITERAL = re.compile(r"'(?:[^']|'')*'")
 # A ``*`` in column 1 makes a comment statement.
-_RE_COMMENT_LINE = re.compile(r"^\s*\*.*$", re.MULTILINE)
-# A trailing ``-`` continues the statement on the next line.
-_RE_CONTINUATION = re.compile(r"-[ \t]*\r?\n")
+_RE_COMMENT_LINE = re.compile(r"^\s*\*.*$")
+# A continuation hyphen preceded by whitespace or ')' and followed by
+# whitespace or end-of-line; anything after it on the same line is a remark.
+_RE_CONTINUATION = re.compile(r"(?:^|(?<=[\s)]))-(?=\s|$)")
 
 
 def _normalize_toolin(text: str) -> str:
     """Drop comment statements and join continued lines, so each is whole."""
-    text = _RE_COMMENT_LINE.sub("", text)
-    return _RE_CONTINUATION.sub(" ", text)
+    statements: list[str] = []
+    current = ""
+    for line in split_source_lines(text):
+        body = line.rstrip()
+        if not body.strip() or _RE_COMMENT_LINE.match(body):
+            continue
+        masked = _RE_LITERAL.sub(lambda m: " " * len(m.group(0)), body)
+        hyphen = _RE_CONTINUATION.search(masked)
+        if hyphen is not None:
+            current += " " + body[: hyphen.start()]
+            continue
+        current += " " + body
+        if current.strip():
+            statements.append(current.strip())
+        current = ""
+    if current.strip():
+        statements.append(current.strip())
+    return "\n".join(statements)
 
 
 def _dd_names(lists: list[str]) -> list[str]:
@@ -85,9 +107,9 @@ def _dd_names(lists: list[str]) -> list[str]:
 
 
 def _toolin_text(step: Step) -> str:
-    dd = step.get_dd("TOOLIN")
-    if dd and dd.inline_data:
-        return control_card_text(dd.inline_data)
+    data = _concatenated_inline_data(step, "TOOLIN")
+    if data:
+        return control_card_text(data)
     # Some jobs route TOOLIN through SYSIN instead.
     return _sysin_text(step) or ""
 

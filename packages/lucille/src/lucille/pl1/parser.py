@@ -337,7 +337,13 @@ class PL1Parser:
 
         program.calls = self._resolution_pass(
             "generic expansion",
-            lambda: self._expand_generics(program.calls, walk.generics, scopes),
+            lambda: self._expand_generics(
+                program.calls,
+                walk.generics,
+                scopes,
+                entry_decls=walk.entry_decls,
+                proc_decls=walk.proc_decls,
+            ),
             program.calls,
         )
 
@@ -546,6 +552,10 @@ class PL1Parser:
     def _is_non_call_next(self, tokens: list[Token], k: int, nxt: Token) -> bool:
         if nxt.type == TokenType.COLON:
             return True
+        if nxt.type == TokenType.LPAREN:
+            return self._starts_statement(tokens, k) and _is_assignment_target(
+                tokens, k
+            )
         if nxt.type != TokenType.UNKNOWN:
             return False
         if nxt.value == ".":
@@ -588,8 +598,8 @@ class PL1Parser:
         decl_entry = _visible_decl_entry(entry_decls.get(name), chain_, at)
         if decl_entry is not None:
             decl = decl_entry.value
-            if decl.entry and not decl.variable and not decl.builtin:
-                return bool(has_args or decl.returns)
+            if decl.entry and not decl.builtin:
+                return has_args if decl.variable else bool(has_args or decl.returns)
         if not has_args or not generics:
             return False
         gen_entry = _visible_decl_entry(generics.get(name), chain_, at)
@@ -610,15 +620,14 @@ class PL1Parser:
     ) -> list[CallStatement]:
         """Function references to declared entries and GENERICs (``X = Q(1)``, #36).
 
-        A name declared ``ENTRY`` (an entry constant, not a variable or a
-        builtin) in a visible block, that is not an internal procedure, used
-        as ``NAME(...)`` -- or as ``NAME`` alone when it is declared with
-        ``RETURNS`` -- invokes it, as does a visible ``GENERIC`` name used as
-        ``NAME(...)``. Each becomes a CALL-like statement with
-        ``statement_type`` ``"FUNCTION"``. DECLARE statements, preprocessor
-        procedure bodies, CALL / FETCH / ATTACH / RELEASE / INCLUDE targets,
-        labels, qualified names and entry-variable assignments are not
-        references.
+        A name declared ``ENTRY`` (not a builtin) in a visible block, that is
+        not an internal procedure, used as ``NAME(...)`` -- or as ``NAME`` alone
+        for an entry constant declared with ``RETURNS`` -- invokes it, as does a
+        visible ``GENERIC`` name used as ``NAME(...)``. Each becomes a CALL-like
+        statement with ``statement_type`` ``"FUNCTION"``. DECLARE, DEFINE
+        STRUCTURE, EXEC SQL/CICS/DLI, preprocessor procedure bodies, CALL /
+        FETCH / ATTACH / RELEASE / INCLUDE targets, labels, qualified names and
+        entry-variable assignments are not references.
         """
         refs: list[CallStatement] = []
         if not entry_decls and not generics:
@@ -673,10 +682,37 @@ class PL1Parser:
         return refs
 
     @staticmethod
+    def _visible_generic_members(
+        name: str,
+        generics: dict[str, list["_Decl"]],
+        entry_decls: dict[str, list["_Decl"]] | None,
+        proc_decls: dict[str, list["_Decl"]] | None,
+        chain_: tuple[int, ...],
+        at: tuple[int, int],
+    ) -> list[str] | None:
+        """Return visible GENERIC members for *name*, or None when shadowed."""
+        gen_entry = _visible_decl_entry(generics.get(name), chain_, at)
+        if gen_entry is None:
+            return None
+        if entry_decls is not None:
+            decl_entry = _visible_decl_entry(entry_decls.get(name), chain_, at)
+            if not PL1Parser._is_visible_generic(decl_entry, gen_entry):
+                return None
+        if proc_decls is not None:
+            proc_entry = _visible_decl_entry(proc_decls.get(name), chain_, at)
+            if proc_entry is not None and len(proc_entry.chain) >= len(gen_entry.chain):
+                return None
+        members: list[str] = gen_entry.value
+        return members
+
+    @staticmethod
     def _expand_generics(
         calls: list[CallStatement],
         generics: dict[str, list["_Decl"]],
         scopes: dict[int, tuple[int, ...]],
+        *,
+        entry_decls: dict[str, list["_Decl"]] | None = None,
+        proc_decls: dict[str, list["_Decl"]] | None = None,
     ) -> list[CallStatement]:
         """Replace each CALL of a GENERIC name by one CALL per member.
 
@@ -688,8 +724,11 @@ class PL1Parser:
         for call in calls:
             members = None
             if not call.is_dynamic:
-                members = _visible_decl(
-                    generics.get(call.target),
+                members = PL1Parser._visible_generic_members(
+                    call.target,
+                    generics,
+                    entry_decls,
+                    proc_decls,
                     scopes.get(id(call), ()),
                     (call.location.line, call.location.column),
                 )
@@ -1001,7 +1040,6 @@ class PL1Parser:
     _STATEMENT_OPENERS = frozenset(
         {
             TokenType.SEMICOLON,
-            TokenType.COLON,
             TokenType.THEN,
             TokenType.ELSE,
             TokenType.DO,
@@ -1019,13 +1057,10 @@ class PL1Parser:
         if pos == 0 or pos in self._unit_starts:
             return True
         prev_tok = tokens[pos - 1]
-        if prev_tok.type in self._STATEMENT_OPENERS:
+        if prev_tok.type in self._STATEMENT_OPENERS or _is_percent_opener(prev_tok):
             return True
-        if prev_tok.type == TokenType.PERCENT and prev_tok.value.upper() in (
-            "%THEN",
-            "%ELSE",
-        ):
-            return True
+        if prev_tok.type == TokenType.COLON:
+            return self._is_label_colon(tokens, pos - 1)
         # Stray characters between statements (a ``?`` on a line of its own)
         # belong to neither, and must not hide the statement after them (#539).
         # Only the token after them looks back, so a long run (NUL padding)
@@ -1042,51 +1077,89 @@ class PL1Parser:
         of the file) sit where a statement may begin.
 
         That includes a label's colon (``L: ?``), not one between bounds
-        (``A(L:-1)``): a label is a name where a statement may begin. That
-        name may itself follow strays after a label (``L1: ? L2: ?``), so
-        the chain is followed in a loop, and each name's answer is kept
-        until the walk marks another embedded statement start, so a long
-        chain costs neither recursion nor a scan per label.
+        (``A(L:-1)``): a label is a name where a statement may begin.
         """
+        if prev < 0 or tokens[prev].type in _STRAY_AFTER:
+            return True
+        if tokens[prev].type == TokenType.COLON:
+            return self._is_label_colon(tokens, prev)
+        return False
+
+    def _prefix_before_colon(self, tokens: list[Token], colon_pos: int) -> int | None:
+        """Return start index of a label name or condition prefix before ``:``."""
+        name = colon_pos - 1
+        if name < 0:
+            return None
+        if tokens[name].type == TokenType.RPAREN:
+            return _matching_open_paren(tokens, name)
+        return name if _is_name(tokens[name]) else None
+
+    def _is_label_colon(self, tokens: list[Token], colon_pos: int) -> bool:
+        """True when ``tokens[colon_pos]`` is ``:`` closing a label or condition
+        prefix at a statement start (not array bounds or an SQL host variable)."""
         if len(self._unit_starts) != self._label_starts_marks:
             self._label_starts.clear()
             self._label_starts_marks = len(self._unit_starts)
-        names: list[int] = []
+        seen: list[int] = []
+        cur = colon_pos
         while True:
-            if prev < 0 or tokens[prev].type in _STRAY_AFTER:
-                answer = True
-                break
-            name = prev - 1
-            if not (
-                tokens[prev].type == TokenType.COLON
-                and name >= 0
-                and _is_name(tokens[name])
-            ):
-                answer = False
-                break
-            known = self._label_starts.get(name)
+            known = self._label_starts.get(cur)
             if known is not None:
                 answer = known
                 break
-            names.append(name)
-            # _starts_statement(tokens, name), with its stray look-back
-            # continuing this loop instead of calling back here.
-            if (
-                name == 0
-                or name in self._unit_starts
-                or tokens[name - 1].type in self._STATEMENT_OPENERS
-            ):
-                answer = True
-                break
-            if tokens[name - 1].type != TokenType.UNKNOWN:
+            seen.append(cur)
+            prefix = self._prefix_before_colon(tokens, cur)
+            if prefix is None:
                 answer = False
                 break
-            prev = name - 1
-            while prev >= 0 and tokens[prev].type == TokenType.UNKNOWN:
-                prev -= 1
-        for name in names:
-            self._label_starts[name] = answer
+            step = self._label_step_back(tokens, prefix)
+            if isinstance(step, bool):
+                answer = step
+                break
+            cur = step
+        for pos in seen:
+            self._label_starts[pos] = answer
         return answer
+
+    def _label_step_back(self, tokens: list[Token], prefix: int) -> bool | int:
+        """Check whether *prefix* starts a statement, or return an earlier colon."""
+        if prefix == 0 or prefix in self._unit_starts:
+            return True
+        before = tokens[prefix - 1]
+        if before.type in self._STATEMENT_OPENERS or _is_percent_opener(before):
+            return True
+        if before.type == TokenType.COLON:
+            return prefix - 1
+        if before.type != TokenType.UNKNOWN:
+            return False
+        prev = prefix - 1
+        while prev >= 0 and tokens[prev].type == TokenType.UNKNOWN:
+            prev -= 1
+        if prev < 0 or tokens[prev].type in _STRAY_AFTER:
+            return True
+        return prev if tokens[prev].type == TokenType.COLON else False
+
+
+def _is_percent_opener(tok: Token) -> bool:
+    return tok.type == TokenType.PERCENT and tok.value.upper() in ("%THEN", "%ELSE")
+
+
+def _matching_open_paren(tokens: list[Token], rparen_pos: int) -> int | None:
+    """Return index of ``(`` matching ``tokens[rparen_pos] == ')'`` within a statement."""
+    depth = 0
+    k = rparen_pos
+    while k >= 0:
+        kind = tokens[k].type
+        if kind == TokenType.RPAREN:
+            depth += 1
+        elif kind == TokenType.LPAREN:
+            depth -= 1
+            if depth == 0:
+                return k
+        elif kind == TokenType.SEMICOLON:
+            return None
+        k -= 1
+    return None
 
 
 #: Statement openers a stray character may follow (``_starts_statement``).
@@ -1107,7 +1180,7 @@ _MAY_BE_VARIABLES = frozenset({TokenType.THEN, TokenType.ELSE, TokenType.OTHERWI
 #: Characters that continue an expression (operators, the period of a
 #: qualified name), so a run of them after a keyword that may name a
 #: variable is not reported as stray.
-_OPERATOR_CHARACTERS = frozenset("+-*/|&<>=^¬.")
+_OPERATOR_CHARACTERS = frozenset("+-*/|&<>=^¬~.")
 
 
 def _shown_character(ch: str) -> str:
@@ -1631,13 +1704,22 @@ class _TokenWalk:
         self, name: str, chain_: tuple[int, ...], at: tuple[int, int]
     ) -> bool:
         """A procedure or ENTRY name known where it is used (declared in
-        an enclosing block), unless an EXTERNAL entry declared in a block
-        nested inside the procedure's own scope shadows it."""
+        an enclosing block), unless an EXTERNAL entry, entry variable,
+        parameter, or BUILTIN declared in a block nested inside the
+        procedure's own scope shadows it."""
         proc = _visible_decl_entry(self.proc_decls.get(name), chain_, at)
         if proc is None:
             return False
         ext = _visible_decl_entry(self.entry_decls.get(name), chain_, at)
-        if ext is None or not (ext.value.external or ext.value.external_name):
+        if ext is None:
+            return True
+        decl = ext.value
+        shadows = (
+            (decl.entry and (decl.external or decl.external_name or decl.variable))
+            or decl.param
+            or decl.builtin
+        )
+        if not shadows:
             return True
         return len(proc.chain) >= len(ext.chain)
 
@@ -2037,6 +2119,34 @@ class _TokenWalk:
                 )
             )
 
+    def _skip_declare(self, i: int) -> int:
+        tokens = self.tokens
+        while i < self.length and tokens[i].type not in (
+            TokenType.SEMICOLON,
+            TokenType.EOF,
+            TokenType.INCLUDE,
+            TokenType.COPY,
+        ):
+            i += 1
+        return i
+
+    def _skip_non_call_statement(self, word: str, i: int) -> int | None:
+        """Exclude RELEASE, DEFINE STRUCTURE/ALIAS/ORDINAL, and EXEC SQL/CICS/DLI."""
+        tokens = self.tokens
+        if word == "RELEASE" and not _is_assignment_target(tokens, i):
+            self.declare_spans.append((i, _statement_end(tokens, i)))
+            return i + 1
+        if i + 1 >= self.length or tokens[i + 1].type != TokenType.IDENTIFIER:
+            return None
+        nxt = tokens[i + 1].value.upper()
+        if (word == "DEFINE" and nxt in _DEFINE_KINDS) or (
+            word == "EXEC" and nxt in _EXEC_SUBSYSTEMS
+        ):
+            end = _statement_end(tokens, i)
+            self.declare_spans.append((i, end))
+            return end
+        return None
+
     def _identifier(self, tok: Token, i: int) -> int | None:
         """An identifier where a statement may begin; None to go on."""
         tokens = self.tokens
@@ -2052,11 +2162,9 @@ class _TokenWalk:
             return self._open_begin(tok, i)
 
         # -- DCL name ENTRY ... EXTERNAL('x') / name GENERIC (...) --
-        # record the declaration only; the walk carries on through the
-        # statement as before.
-        if word in DECLARE_KEYWORDS:
+        if word in DECLARE_KEYWORDS and not _is_assignment_target(tokens, i):
             self._declare(tok, i)
-            return i + 1
+            return self._skip_declare(i + 1)
 
         # -- ATTACH entry [THREAD(t)] [ENVIRONMENT(...)] -- starts the
         # entry as a thread: a call of it (``ATTACH = 1`` is not).
@@ -2070,10 +2178,9 @@ class _TokenWalk:
                 self.scopes[id(call)] = self.chain()
             return i
 
-        # -- RELEASE entry [, entry]...; -- unloads fetched entries, not calls
-        if word == "RELEASE" and not _is_assignment_target(tokens, i):
-            self.declare_spans.append((i, _statement_end(tokens, i)))
-            return i + 1
+        skipped = self._skip_non_call_statement(word, i)
+        if skipped is not None:
+            return skipped
 
         self._record_entry_assignment(tok, word, i)
 
@@ -2241,6 +2348,9 @@ class _TokenWalk:
         self.declare_spans.append((i, end))
         return end
 
+
+_DEFINE_KINDS = frozenset({"STRUCTURE", "STRUCT", "ALIAS", "ORDINAL"})
+_EXEC_SUBSYSTEMS = frozenset({"SQL", "CICS", "DLI"})
 
 # The statement keywords ``_TokenWalk._statement`` dispatches on, where a
 # statement may begin (an identifier goes to ``_TokenWalk._identifier``).

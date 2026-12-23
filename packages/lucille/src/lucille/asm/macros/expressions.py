@@ -543,23 +543,43 @@ class _Parser:
             subs = self.subscripts_for(tok.value)
             return self.env.attribute(tok.extra, tok.value, subs)
         if tok.kind == "LP":
-            saved = self._bare_arith
-            inner = self.expr()
+            return self._paren_primary()
+        raise ExpressionError(f"unexpected {tok.value!r}")
+
+    def _is_duplication_factor(self) -> bool:
+        """True when the current ``(`` closes right before a ``STR`` token."""
+        depth = 1
+        idx = self.pos
+        n = len(self.toks)
+        while idx < n:
+            kind = self.toks[idx].kind
+            if kind == "LP":
+                depth += 1
+            elif kind == "RP":
+                depth -= 1
+                if depth == 0:
+                    return idx + 1 < n and self.toks[idx + 1].kind == "STR"
+            idx += 1
+        return False
+
+    def _paren_primary(self) -> Value:
+        saved = self._bare_arith
+        if self._is_duplication_factor():
+            count_val = self.arithmetic_expr()
             self._bare_arith = saved
             self.expect("RP")
-            nxt = self.peek()
-            if nxt is not None and nxt.kind == "STR":
-                # Duplication factor: (3)'AB'
-                self.take()
-                text = self.substring(self.env.substitute(nxt.value))
-                count = max(0, to_int(inner))
-                if text and count > MAX_SETC_LENGTH // len(text):
-                    raise ExpressionError(_TOO_LONG)
-                return text * count
-            if isinstance(inner, str):
-                return self.substring(inner)
-            return inner
-        raise ExpressionError(f"unexpected {tok.value!r}")
+            nxt = self.take()
+            text = self.substring(self.env.substitute(nxt.value))
+            count = max(0, count_val)
+            if text and count > MAX_SETC_LENGTH // len(text):
+                raise ExpressionError(_TOO_LONG)
+            return text * count
+        inner = self.expr()
+        self._bare_arith = saved
+        self.expect("RP")
+        if isinstance(inner, str):
+            return self.substring(inner)
+        return inner
 
     def subscripts_for(self, name: str) -> list[int]:
         return self.subscripts()

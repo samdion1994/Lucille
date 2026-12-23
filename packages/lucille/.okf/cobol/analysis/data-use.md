@@ -129,13 +129,21 @@ FACTORY and OBJECT scopes separate; `_whole_group_references` and
   `_mark_whole_group_subtrees`, recording descendants reached only through that
   propagation on `UnusedVariableReport.via_group_lines` so `lucille.scan`
   classifies them under `via_group` rather than direct references.
-  `MOVE`/`ADD`/`SUBTRACT CORRESPONDING` runs first and marks only matched pairs
-  (`_corresponding_pairs` / `_mark_corresponding_used`). `INITIALIZE` leaves
-  target fields assessed.
+  `MOVE`/`ADD`/`SUBTRACT CORRESPONDING` runs first and marks only pairs with
+  matching relative qualification paths where at least one side is elementary
+  (`_corresponding_pairs` / `_corresponding_paths` / `_mark_corresponding_used`,
+  skipping `FILLER`, `REDEFINES`, `OCCURS`, and 66/88), so unmatched siblings
+  under same-named subgroups stay unused. `INITIALIZE` leaves target fields
+  assessed.
 * **Structural dependencies**: groups are used if any descendant is used
   (post-order `is_used()`); level-88 references mark their parent; `X
-  REDEFINES Y` marks `Y` to fixpoint; `OCCURS DEPENDING ON` and level-66
-  `RENAMES` targets are unconditionally used (`_collect_data_division_references`).
+  REDEFINES Y` marks `Y` to fixpoint; level-66 `RENAMES A [THRU C]` propagates
+  usage to all spanned items (including intermediate items and enclosing
+  groups) only when the level-66 item itself is referenced (`_propagate_renames`);
+  `OCCURS DEPENDING ON` targets are unconditionally used
+  (`_collect_data_division_references`). `inherited_data_records` includes
+  `GLOBAL` 01/77 records and `FD ... IS GLOBAL` file records (plus all
+  `FACTORY`/`OBJECT` records for OO methods).
 * **SCREEN, REPORT, and EXEC sections**:
   * SCREEN / REPORT / COMMUNICATION declarations are excluded from
     `collect_declared_items` (`_DATA_SECTION_NAMES`), so their items are never

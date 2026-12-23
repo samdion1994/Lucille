@@ -32,6 +32,7 @@ from .ims_psb import (
     ProgramCommunicationBlock,
     ProgramSpecificationBlock,
     PsbDefinitions,
+    SensitiveSegment,
 )
 
 ImsReport = DbdDefinitions | PsbDefinitions | AcbDefinitions
@@ -91,7 +92,12 @@ class ImsLinks:
                 start = [
                     n
                     for pcb in psb.pcbs
-                    for n in (pcb.dbdname, pcb.procseq, pcb.procseqd)
+                    for n in (
+                        pcb.dbdname,
+                        pcb.procseq,
+                        pcb.procseqd,
+                        *(idx for sen in pcb.sensitive_segments for idx in sen.indices),
+                    )
                     if n
                 ]
                 needs[name] = _closure(start, self.databases)
@@ -490,6 +496,8 @@ class _Linker:
         for i, dbd_seg in enumerate(db.segments):
             positions.setdefault(dbd_seg.name, i)  # db.segment() finds the first
         for sen in pcb.sensitive_segments:
+            if sen.indices:
+                self._check_senseg_indices(psb, sen, db, where)
             seg = db.segment(sen.name)
             if seg is None:
                 self.find(
@@ -524,6 +532,37 @@ class _Linker:
                 last_position, last_name = position, seg.name
             if not db.is_logical:
                 self._check_senflds(psb, sen.fields, seg, where)
+
+    def _check_senseg_indices(
+        self,
+        psb: str,
+        sen: SensitiveSegment,
+        db: ImsDatabase,
+        where: dict[str, Any],
+    ) -> None:
+        for idx_name in sen.indices:
+            index = self.links.databases.get(idx_name)
+            if index is None:
+                self.find(
+                    "warning",
+                    "dbd-not-found",
+                    f"PSB {psb}: SENSEG {sen.name} INDICES={idx_name} is not among "
+                    "the members",
+                    sen.line,
+                    **where,
+                )
+                continue
+            if db.organization == "DEDB":
+                continue
+            if not index.is_index or self._is_primary_index(index):
+                self.find(
+                    "error",
+                    "senseg-index-not-an-index",
+                    f"PSB {psb}: SENSEG {sen.name} INDICES={idx_name} is not a "
+                    "secondary index DBD",
+                    sen.line,
+                    **where,
+                )
 
     def _check_senflds(
         self, psb: str, fields: Iterable[Any], seg: ImsSegment, where: dict[str, Any]

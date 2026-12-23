@@ -178,3 +178,99 @@ def test_a_field_named_like_another_fields_output_keeps_its_own_value() -> None:
     out = _receive(session, {})
     assert out["KEY1I"] == "KEYVAL"
     assert out["KEY1OI"] == "CHANGED"
+
+
+_DATAONLY_MAPONLY_BMS = """\
+DOSET    DFHMSD TYPE=MAP,MODE=INOUT,LANG=COBOL
+DOMAP    DFHMDI SIZE=(24,80)
+         DFHMDF POS=(1,10),LENGTH=12,ATTRB=PROT,INITIAL='CONST-HEADER'
+F1       DFHMDF POS=(3,10),LENGTH=10,ATTRB=(UNPROT,FSET),INITIAL='INIT-F1   '
+F2       DFHMDF POS=(5,10),LENGTH=10,ATTRB=PROT
+OTHER    DFHMDI SIZE=(24,80)
+         DFHMDF POS=(2,1),LENGTH=10,ATTRB=PROT,INITIAL='OTHER-HDR '
+         DFHMSD TYPE=FINAL
+         END
+"""
+
+
+def test_send_map_dataonly_erase_and_initial_omit_constants_and_initial() -> None:
+    """Wave 2 bug fix: SEND MAP DATAONLY with ERASE (or with no prior screen,
+    or erasing another map) paints only application data, not constants/INITIAL."""
+    session = CicsSession()
+    session.load_bms(_DATAONLY_MAPONLY_BMS)
+
+    session.execute_command(
+        "SEND MAP",
+        {"MAP": "DOMAP", "MAPSET": "DOSET", "DATAONLY": "1", "F2O": "FIRST-DATA"},
+    )
+    first = session.screens[-1].text()
+    assert "FIRST-DATA" in first
+    assert "CONST-HEADER" not in first
+    assert "INIT-F1" not in first
+
+    session.execute_command(
+        "SEND MAP", {"MAP": "OTHER", "MAPSET": "DOSET", "ERASE": "1"}
+    )
+    assert "OTHER-HDR" in session.screens[-1].text()
+
+    session.execute_command(
+        "SEND MAP",
+        {
+            "MAP": "DOMAP",
+            "MAPSET": "DOSET",
+            "DATAONLY": "1",
+            "ERASE": "1",
+            "F2O": "DATA-ONLY ",
+        },
+    )
+    erased = session.screens[-1].text()
+    assert "DATA-ONLY" in erased
+    assert "OTHER-HDR" not in erased
+    assert "CONST-HEADER" not in erased
+    assert "INIT-F1" not in erased
+
+
+def test_send_map_dataonly_same_map_no_erase_keeps_constants() -> None:
+    session = CicsSession()
+    session.load_bms(_DATAONLY_MAPONLY_BMS)
+    session.execute_command(
+        "SEND MAP",
+        {"MAP": "DOMAP", "MAPSET": "DOSET", "ERASE": "1", "F1O": "APP-F1"},
+    )
+    session.execute_command(
+        "SEND MAP",
+        {"MAP": "DOMAP", "MAPSET": "DOSET", "DATAONLY": "1", "F2O": "UPDATED-F2"},
+    )
+    screen = session.screens[-1].text()
+    assert "CONST-HEADER" in screen
+    assert "APP-F1" in screen
+    assert "UPDATED-F2" in screen
+
+
+def test_send_map_maponly_no_erase_restores_initial_over_stale_data() -> None:
+    """Wave 2 bug fix: SEND MAP MAPONLY without ERASE over the same map must
+    not overlay stale previous.fields; physical map INITIAL values overwrite."""
+    session = CicsSession()
+    session.load_bms(_DATAONLY_MAPONLY_BMS)
+    session.execute_command(
+        "SEND MAP",
+        {"MAP": "DOMAP", "MAPSET": "DOSET", "ERASE": "1", "F1O": "CUSTOM-VAL"},
+    )
+    assert "CUSTOM-VAL" in session.screens[-1].text()
+
+    session.set_turn_input(CicsUserTurn(aid="DFHENTER", inputs={"F1": "USER-TYPED"}))
+    session.execute_command("RECEIVE MAP", {"MAP": "DOMAP", "MAPSET": "DOSET"})
+
+    session.execute_command(
+        "SEND MAP", {"MAP": "DOMAP", "MAPSET": "DOSET", "MAPONLY": "1"}
+    )
+    screen = session.screens[-1].text()
+    assert "INIT-F1" in screen
+    assert "CUSTOM-VAL" not in screen
+    assert "USER-TYPED" not in screen
+
+    session.set_turn_input(CicsUserTurn(aid="DFHENTER", inputs={}))
+    _, received = session.execute_command(
+        "RECEIVE MAP", {"MAP": "DOMAP", "MAPSET": "DOSET"}
+    )
+    assert received["F1I"].strip() == "INIT-F1"

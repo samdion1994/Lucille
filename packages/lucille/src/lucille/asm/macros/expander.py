@@ -181,6 +181,16 @@ class ExpandedStatement:
     invocation: MacroInvocation | None = None
 
 
+@dataclass(frozen=True)
+class _GeneratedStatement:
+    """One model statement generated while running a macro body."""
+
+    stmt: SourceStatement
+    member_line: int
+    copy_via: tuple[str, ...] = ()
+    spliced_copy: bool = False
+
+
 @dataclass
 class MacroDefinition:
     """A macro definition: its prototype and body (up to and with its ``MEND``)."""
@@ -192,6 +202,12 @@ class MacroDefinition:
     body: list[SourceStatement]
     source: str  # "inline" | "library"
     sequence: dict[str, int] = field(default_factory=dict)
+    body_copy_via: list[tuple[str, ...]] = field(default_factory=list)
+    spliced_copy_indices: frozenset[int] = field(default_factory=frozenset)
+
+    def copy_via_at(self, idx: int) -> tuple[str, ...]:
+        """COPY member chain for ``body[idx]``, or ``()`` for the macro's own lines."""
+        return self.body_copy_via[idx] if idx < len(self.body_copy_via) else ()
 
     def __post_init__(self) -> None:
         # Sequence symbols inside a nested MACRO ... MEND belong to that inner
@@ -281,7 +297,12 @@ def split_sublist(value: str) -> list[str]:
 
 
 def parse_prototype(
-    proto: SourceStatement, body: list[SourceStatement], source: str
+    proto: SourceStatement,
+    body: list[SourceStatement],
+    source: str,
+    *,
+    body_copy_via: list[tuple[str, ...]] | None = None,
+    spliced_copy_indices: frozenset[int] = frozenset(),
 ) -> MacroDefinition:
     """Build a :class:`MacroDefinition` from its prototype statement and body."""
     label_param: str | None = None
@@ -311,6 +332,8 @@ def parse_prototype(
         keywords=keywords,
         body=body,
         source=source,
+        body_copy_via=body_copy_via or [],
+        spliced_copy_indices=spliced_copy_indices,
     )
 
 
@@ -472,11 +495,12 @@ class _Expansion(Environment):
         value = self.lookup(name, subscripts)
         if kind == "K":
             return len(value) if isinstance(value, str) else len(str(value))
-        # T': O omitted, N self-defining term, U anything else.
-        text = value if isinstance(value, str) else str(value)
-        if text == "":
+        # T': O omitted, N arithmetic/SETA/SETB value or self-defining term, U otherwise.
+        if isinstance(value, int):
+            return "N"
+        if value == "":
             return "O"
-        if is_self_defining(text):
+        if is_self_defining(value):
             return "N"
         return "U"
 
@@ -582,7 +606,8 @@ class _Expansion(Environment):
         self,
         stmt: SourceStatement,
         op: str,
-        out: list[tuple[SourceStatement, int]],
+        pc: int,
+        out: list[_GeneratedStatement],
     ) -> str | None:
         if op in ("GBLA", "GBLB", "GBLC", "LCLA", "LCLB", "LCLC"):
             self.declare(op, stmt.operands)
@@ -599,13 +624,13 @@ class _Expansion(Environment):
         elif op in HLASM_CONDITIONAL_ASSEMBLY_OPS:
             raise _ExpansionError(f"{op} is not supported")
         else:
-            self._emit_model(stmt, out)
+            self._emit_model(stmt, pc, out)
         return None
 
-    def run(self) -> list[tuple[SourceStatement, int]]:
-        """Generate the model statements: ``(statement, member line)`` pairs."""
+    def run(self) -> list[_GeneratedStatement]:
+        """Generate the model statements with member lines and COPY origins."""
         body = self.defn.body
-        out: list[tuple[SourceStatement, int]] = []
+        out: list[_GeneratedStatement] = []
         actr = DEFAULT_ACTR
         pc = 0
         while pc < len(body):
@@ -627,7 +652,7 @@ class _Expansion(Environment):
                 actr = self._eval_actr(stmt.operands)
                 pc += 1
                 continue
-            target = self._step_statement(stmt, op, out)
+            target = self._step_statement(stmt, op, pc, out)
             if target is not None:
                 pc, actr = self._branch_target(target, actr)
             else:
@@ -639,20 +664,32 @@ class _Expansion(Environment):
         body: list[SourceStatement],
         start: int,
         end: int,
-        out: list[tuple[SourceStatement, int]],
+        out: list[_GeneratedStatement],
     ) -> None:
         chunk = body[start : end + 1]
         if len(out) + len(chunk) > self.expander.budget:
             raise _ExpansionError(_LIMIT_REASON)
-        out.extend((inner, inner.line) for inner in chunk)
+        out.extend(
+            _GeneratedStatement(
+                inner, inner.line, self.defn.copy_via_at(start + offset)
+            )
+            for offset, inner in enumerate(chunk)
+        )
 
     def _emit_model(
-        self, stmt: SourceStatement, out: list[tuple[SourceStatement, int]]
+        self, stmt: SourceStatement, pc: int, out: list[_GeneratedStatement]
     ) -> None:
         generated = self._model(stmt)
         if generated is None:
             return
-        out.append((generated, stmt.line))
+        out.append(
+            _GeneratedStatement(
+                generated,
+                stmt.line,
+                self.defn.copy_via_at(pc),
+                pc in self.defn.spliced_copy_indices,
+            )
+        )
         if len(out) > self.expander.budget:
             raise _ExpansionError(_LIMIT_REASON)
 
@@ -740,6 +777,7 @@ class MacroExpander:
         self._macro_stack: list[str] = []
         self._generated = 0  # statements generated / included so far
         self._executed = 0  # macro body statements run so far (#93)
+        self._ended = False  # END encountered in open code, macro, or COPY
         self._limit_warned = False
         self._warned: set[str] = set()
         self.out: list[ExpandedStatement] = []
@@ -840,6 +878,8 @@ class MacroExpander:
         origin: MacroOrigin | None,
         call_line: int | None,
         invocation: MacroInvocation | None = None,
+        *,
+        in_macro_def: bool = False,
     ) -> None:
         if call_line is not None:
             stmt = SourceStatement(
@@ -850,21 +890,22 @@ class MacroExpander:
                 comment=stmt.comment,
             )
         op = stmt.opcode.upper()
-        if op in ("CSECT", "RSECT", "START", "DSECT") and stmt.label:
-            self.current_section = stmt.label.upper()
+        if not in_macro_def and op in ("CSECT", "RSECT", "START", "DSECT", "COM"):
+            self.current_section = stmt.label.upper() if stmt.label else ""
         self.out.append(ExpandedStatement(stmt, origin, invocation))
 
     @staticmethod
-    def _statement_origin(
-        stmt: SourceStatement,
+    def _origin_for(
         idx: int,
+        stmt: SourceStatement,
         origin: Callable[[SourceStatement], MacroOrigin] | None,
+        origins: list[MacroOrigin] | None,
         lines: list[int] | None,
     ) -> MacroOrigin | None:
-        if origin is None:
-            return None
-        here = origin(stmt)
-        if lines is not None:
+        if origins is not None:
+            return origins[idx]
+        here = origin(stmt) if origin is not None else None
+        if lines is not None and here is not None:
             return MacroOrigin(here.kind, here.name, lines[idx], here.via)
         return here
 
@@ -907,6 +948,34 @@ class MacroExpander:
         else:
             self._emit(stmt, here, call_line)
 
+    def _handle_copy_stmt(
+        self,
+        stmt: SourceStatement,
+        line: int,
+        call_line: int | None,
+        depth: int,
+        stmt_via: tuple[str, ...],
+        here: MacroOrigin | None,
+        *,
+        already_spliced: bool,
+    ) -> None:
+        self._emit(stmt, here, call_line)
+        member = stmt.operands.split()[0] if stmt.operands.split() else ""
+        if already_spliced:
+            name = normalize_member_name(member)
+            if name is not None:
+                self.invocations.append(
+                    MacroInvocation(
+                        name=name,
+                        line=line,
+                        source="copy",
+                        expanded=True,
+                        expanded_from=here.name if here else None,
+                    )
+                )
+            return
+        self._include(member, line, depth, stmt_via, here)
+
     def _feed_active_statement(
         self,
         statements: list[SourceStatement],
@@ -914,34 +983,37 @@ class MacroExpander:
         op: str,
         here: MacroOrigin | None,
         origin: Callable[[SourceStatement], MacroOrigin] | None,
+        origins: list[MacroOrigin] | None,
         lines: list[int] | None,
         call_line: int | None,
         depth: int,
-        via: tuple[str, ...],
+        stmt_via: tuple[str, ...],
+        spliced_copies: frozenset[int],
     ) -> int:
         stmt = statements[idx]
         line = call_line if call_line is not None else stmt.line
-        if op == "MACRO":
-            end = _matching_mend(statements, idx)
-            self._define(statements, idx, end, line)
-            for j in range(idx, min(end + 1, len(statements))):
-                o = self._statement_origin(statements[j], j, origin, lines)
-                self._emit(statements[j], o, call_line)
-            return end + 1
         if op == "COPY":
-            self._emit(stmt, here, call_line)
-            member = stmt.operands.split()[0] if stmt.operands.split() else ""
-            self._include(member, line, depth, via, here)
+            self._handle_copy_stmt(
+                stmt,
+                line,
+                call_line,
+                depth,
+                stmt_via,
+                here,
+                already_spliced=idx in spliced_copies,
+            )
             return idx + 1
         if op == "EXEC":
             self._emit(stmt, here, call_line)
             m = _EXEC_SQL_INCLUDE_RE.match(stmt.operands)
             if m and m.group(2).upper() not in IBM_SQL_PRECOMPILER_INCLUDES:
-                self._include(m.group(2), line, depth, via, here, "EXEC SQL INCLUDE")
+                self._include(
+                    m.group(2), line, depth, stmt_via, here, "EXEC SQL INCLUDE"
+                )
             return idx + 1
         defn = self._lookup(op) if is_symbol_start(op) else None
         if defn is not None:
-            self._invoke(defn, stmt, line, depth, via, here)
+            self._invoke(defn, stmt, line, depth, stmt_via, here)
         else:
             self._emit_unexpanded(op, stmt, line, here, call_line)
         return idx + 1
@@ -955,29 +1027,54 @@ class MacroExpander:
         open_code: bool = False,
         via: tuple[str, ...] = (),
         member_lines: Iterable[int] | None = None,
+        origins: list[MacroOrigin] | None = None,
+        spliced_copies: frozenset[int] = frozenset(),
     ) -> None:
         """Process statements in order: definitions, members, macro calls."""
         lines = list(member_lines) if member_lines is not None else None
-        ended = False
         idx = 0
         while idx < len(statements):
             stmt = statements[idx]
             here: MacroOrigin | None = None
             out_mark, inv_mark = len(self.out), len(self.invocations)
             try:
-                here = self._statement_origin(stmt, idx, origin, lines)
+                here = self._origin_for(idx, stmt, origin, origins, lines)
                 op = stmt.opcode.upper()
-                if ended:
+                line = call_line if call_line is not None else stmt.line
+                stmt_via = here.via if here is not None else via
+                if self._ended:
+                    if not open_code:
+                        break
                     self._emit(stmt, here, call_line)
                     idx += 1
                     continue
-                if op == "END" and open_code:
-                    ended = True
+                if op == "MACRO":
+                    end = _matching_mend(statements, idx)
+                    self._define(statements, idx, end, line)
+                    for j in range(idx, min(end + 1, len(statements))):
+                        o = self._origin_for(j, statements[j], origin, origins, lines)
+                        self._emit(statements[j], o, call_line, in_macro_def=True)
+                    idx = end + 1
+                    continue
+                if op == "END":
+                    self._ended = True
                     self._emit(stmt, here, call_line)
+                    if not open_code:
+                        break
                     idx += 1
                     continue
                 idx = self._feed_active_statement(
-                    statements, idx, op, here, origin, lines, call_line, depth, via
+                    statements,
+                    idx,
+                    op,
+                    here,
+                    origin,
+                    origins,
+                    lines,
+                    call_line,
+                    depth,
+                    stmt_via,
+                    spliced_copies,
                 )
             except Exception as exc:
                 if self._on_error is None:
@@ -989,14 +1086,79 @@ class MacroExpander:
                 self._on_error(exc, call_line if call_line is not None else stmt.line)
                 # A definition stays a template: its prototype must not be
                 # read as a call.
-                last = (
-                    _matching_mend(statements, idx)
-                    if stmt.opcode.upper() == "MACRO"
-                    else idx
-                )
+                is_macro_def = stmt.opcode.upper() == "MACRO"
+                last = _matching_mend(statements, idx) if is_macro_def else idx
                 for j in range(idx, min(last + 1, len(statements))):
-                    self._emit(statements[j], here, call_line)
+                    self._emit(
+                        statements[j], here, call_line, in_macro_def=is_macro_def
+                    )
                 idx = max(last, idx) + 1
+
+    def _resolvable_copy_member(
+        self,
+        operands: str,
+        copy_via: tuple[str, ...],
+        remaining_budget: int,
+    ) -> tuple[str, list[SourceStatement]] | None:
+        words = operands.split()
+        if not words or words[0].startswith("&"):
+            return None
+        name = normalize_member_name(words[0])
+        if name is None or name in copy_via or len(copy_via) >= MAX_NESTING:
+            return None
+        members = self._member(name)
+        if members is None or len(members) > remaining_budget:
+            return None
+        return name, members
+
+    def _splice_macro_copies(
+        self,
+        raw_body: list[SourceStatement],
+        *,
+        copy_via: tuple[str, ...] = (),
+        budget: int = MAX_GENERATED_STATEMENTS,
+    ) -> tuple[list[SourceStatement], list[tuple[str, ...]], frozenset[int]]:
+        """Inline static ``COPY`` member statements into a macro definition body.
+
+        Nested ``MACRO``...``MEND`` blocks are left untouched (they splice their
+        own ``COPY``s when defined), and variable/missing/recursive ``COPY``
+        statements stay unspliced so expansion handles them at runtime.
+        """
+        if self.library is None:
+            return raw_body, [], frozenset()
+        out_stmts: list[SourceStatement] = []
+        out_via: list[tuple[str, ...]] = []
+        spliced: set[int] = set()
+        nested_depth = 0
+        for stmt in raw_body:
+            op = stmt.opcode.upper()
+            if op == "MACRO":
+                nested_depth += 1
+            elif nested_depth:
+                if op == "MEND":
+                    nested_depth -= 1
+            elif op == "COPY":
+                resolved = self._resolvable_copy_member(
+                    stmt.operands, copy_via, budget - len(out_stmts)
+                )
+                if resolved is not None:
+                    name, member_stmts = resolved
+                    spliced.add(len(out_stmts))
+                    out_stmts.append(stmt)
+                    out_via.append(copy_via)
+                    sub_stmts, sub_via, sub_spliced = self._splice_macro_copies(
+                        member_stmts,
+                        copy_via=copy_via + (name,),
+                        budget=budget - len(out_stmts),
+                    )
+                    offset = len(out_stmts)
+                    out_stmts.extend(sub_stmts)
+                    out_via.extend(sub_via)
+                    spliced.update(offset + idx for idx in sub_spliced)
+                    continue
+            out_stmts.append(stmt)
+            out_via.append(copy_via)
+        return out_stmts, out_via, frozenset(spliced)
 
     def _define(
         self, statements: list[SourceStatement], start: int, end: int, line: int
@@ -1005,8 +1167,17 @@ class MacroExpander:
             self._warn(f"Macro definition at line {line} has no MEND")
             return
         proto = statements[start + 1]
+        body, body_copy_via, spliced_copy_indices = self._splice_macro_copies(
+            statements[start + 2 : end + 1]
+        )
         try:
-            defn = parse_prototype(proto, statements[start + 2 : end + 1], "inline")
+            defn = parse_prototype(
+                proto,
+                body,
+                "inline",
+                body_copy_via=body_copy_via,
+                spliced_copy_indices=spliced_copy_indices,
+            )
         except _ExpansionError as exc:
             self._warn(f"Macro definition at line {line} ignored: {exc}")
             return
@@ -1040,9 +1211,16 @@ class MacroExpander:
         if end >= len(stmts) or start + 1 >= end:
             self._library_errors[name] = "library member has no MEND"
             return None
+        body, body_copy_via, spliced_copy_indices = self._splice_macro_copies(
+            stmts[start + 2 : end + 1]
+        )
         try:
             defn = parse_prototype(
-                stmts[start + 1], stmts[start + 2 : end + 1], "library"
+                stmts[start + 1],
+                body,
+                "library",
+                body_copy_via=body_copy_via,
+                spliced_copy_indices=spliced_copy_indices,
             )
         except _ExpansionError as exc:
             self._library_errors[name] = f"bad library definition: {exc}"
@@ -1164,16 +1342,26 @@ class MacroExpander:
         inv.notes = run.notes
         self._generated += len(generated)
         chain = via + (defn.name,)
+        gen_origins = [
+            MacroOrigin("copy", g.copy_via[-1], g.member_line, chain + g.copy_via)
+            if g.copy_via
+            else MacroOrigin("macro", defn.name, g.member_line, chain)
+            for g in generated
+        ]
+        spliced_copies = frozenset(
+            idx for idx, g in enumerate(generated) if g.spliced_copy
+        )
         before = len(self.out)
         self._macro_stack.append(defn.name)
         try:
             self._feed(
-                [g for g, _ in generated],
-                origin=lambda s: MacroOrigin("macro", defn.name, s.line, chain),
+                [g.stmt for g in generated],
+                origin=None,
                 call_line=line,
                 depth=depth + 1,
                 via=chain,
-                member_lines=[ml for _, ml in generated],
+                origins=gen_origins,
+                spliced_copies=spliced_copies,
             )
         finally:
             self._macro_stack.pop()

@@ -279,7 +279,7 @@ def _find_store_index(stores: list[dict[str, Any]], item: str) -> int | list[int
     wanted = item.strip()
     if not wanted:
         return []
-    if wanted.startswith("s:") and wanted[2:].isdigit():
+    if wanted.startswith("s:") and wanted[2:].isascii() and wanted[2:].isdigit():
         idx = int(wanted[2:])
         return idx if idx < len(stores) else []
     upper = wanted.upper()
