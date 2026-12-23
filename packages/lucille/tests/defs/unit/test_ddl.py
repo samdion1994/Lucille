@@ -286,3 +286,25 @@ def test_national_chars_in_identifiers_preserved_with_default_terminator() -> No
     assert table is not None
     assert table.tablespace == "DB@1.TS#1"
     assert [c.name for c in table.columns] == ["A$1", "B@2"]
+
+
+def test_empty_terminators_are_ignored() -> None:
+    report = parse_ddl(";; CREATE TABLE T1 (ID INT); ;")
+    assert [t.name for t in report.tables] == ["T1"]
+    assert report.warnings == []
+    assert report.ignored_statements == {}
+
+
+def test_custom_terminator_inside_and_after_multiline_string() -> None:
+    source = (
+        "--#SET TERMINATOR @\n"
+        "CREATE TABLE APP.T1 (ID INT)@\n"
+        "COMMENT ON TABLE APP.T1 IS 'LINE1@\n"
+        "LINE2'@\n"
+        "CREATE TABLE APP.T2 (ID INT)@\n"
+    )
+    report = parse_ddl(source)
+    assert [t.name for t in report.tables] == ["APP.T1", "APP.T2"]
+    table1 = report.table("APP.T1")
+    assert table1 is not None and table1.comment == "LINE1@ LINE2"
+    assert report.warnings == []

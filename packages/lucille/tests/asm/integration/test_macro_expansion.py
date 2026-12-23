@@ -377,6 +377,22 @@ class TestInlineMacros:
         assert inv.to_dict()["reason"] == inv.reason
         assert not [s for s in result.ast.children if s.macro_origin]
 
+    def test_malformed_set_subscript_leaves_call_unexpanded(self):
+        src = (
+            "         MACRO\n"
+            "         BADSUB\n"
+            "         LCLA  &A(2)\n"
+            "&A(1+)   SETA  1\n"
+            "         MEND\n"
+            "         BADSUB\n"
+        )
+        result = parse_hlasm(src)
+        (inv,) = result.ast.macro_invocations
+        assert inv.expanded is False
+        assert inv.reason
+        assert result.warnings
+        assert not [s for s in result.ast.children if s.macro_origin]
+
     def test_failed_call_does_not_change_global_symbols(self):
         src = (
             "         MACRO\n"
