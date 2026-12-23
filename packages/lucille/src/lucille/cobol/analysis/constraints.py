@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -722,6 +722,84 @@ class ConstraintExtractor:
     # -- EVALUATE -----------------------------------------------------------
 
     @staticmethod
+    def _extract_evaluate_group(
+        group: Sequence[Any],
+        subject: Any,
+        is_true_form: bool,
+        index: ProgramLayoutIndex,
+        fed_names: set[str],
+        origin: str,
+        unsupported: list[str],
+        site: _CarrierSite | None,
+    ) -> list[list[FieldConstraint]] | None:
+        variants: list[list[FieldConstraint]] = []
+        for member in group:
+            compound = (
+                _evaluate_compound_variants(
+                    member, index, fed_names, origin, unsupported, site
+                )
+                if is_true_form
+                else None
+            )
+            if compound is not None:
+                if not compound:
+                    return None
+                variants.extend(compound)
+                continue
+            constraints = _extract_evaluate_selector(
+                member.selectors,
+                subject,
+                is_true_form,
+                index,
+                fed_names,
+                origin,
+                unsupported,
+                site,
+            )
+            if constraints is None:
+                return None
+            variants.append(constraints)
+        return variants or None
+
+    @staticmethod
+    def _extract_evaluate_default(
+        own_arms: dict[str, list[FieldConstraint]],
+        any_when_unsupported: bool,
+        other_origin: str,
+        arms: dict[str, list[FieldConstraint]],
+        unsupported: list[str],
+        unmodeled_arms: dict[str, str],
+    ) -> None:
+        if any_when_unsupported:
+            # Left out of `arms`, exactly like the unsupported WHEN it
+            # follows: the planner then reports it missed for that
+            # sibling's own reason (`WHEN#1: field not boundary-fed:
+            # WS-MODE`) -- not as an unmodeled arm that fails --strict
+            # while the WHENs it shares a cause with do not.
+            unsupported.append(
+                f"{other_origin}: not modeled -- a prior WHEN arm was "
+                "itself unsupported"
+            )
+            return
+        tried: list[str] = []
+        negation = _negate_prior_arms(own_arms, other_origin, tried)
+        if negation is None:
+            # Not one not_in_set: still, NOT(each arm) conjoined, one
+            # conjunct negated per arm (`WHEN 0 THRU 17 / WHEN 18
+            # THRU 64 / WHEN OTHER` is > 64), when every arm has one.
+            fallback: list[str] = []
+            conjoined = _negate_earlier_whens(own_arms, False, other_origin, fallback)
+            if not fallback:
+                negation = conjoined
+            else:
+                unsupported.extend(tried)
+        if negation is None:
+            arms["WHEN_OTHER"] = []
+            unmodeled_arms["WHEN_OTHER"] = unsupported[-1]
+        else:
+            arms["WHEN_OTHER"] = negation
+
+    @staticmethod
     def _extract_evaluate(
         statement: EvaluateStatement,
         paragraph_name: str,
@@ -774,37 +852,17 @@ class ConstraintExtractor:
         for idx, group in enumerate(statement.when_groups(), start=1):
             arm_id = f"WHEN_{idx}"
             origin = f"EVALUATE@{line}/WHEN#{idx}"
-            variants: list[list[FieldConstraint]] = []
-            completed = True
-            for member in group:
-                compound = (
-                    _evaluate_compound_variants(
-                        member, index, fed_names, origin, unsupported, site
-                    )
-                    if is_true_form
-                    else None
-                )
-                if compound is not None:
-                    if not compound:
-                        completed = False
-                        break
-                    variants.extend(compound)
-                    continue
-                constraints = _extract_evaluate_selector(
-                    member.selectors,
-                    subject,
-                    is_true_form,
-                    index,
-                    fed_names,
-                    origin,
-                    unsupported,
-                    site,
-                )
-                if constraints is None:
-                    completed = False
-                    break
-                variants.append(constraints)
-            if completed and variants:
+            variants = ConstraintExtractor._extract_evaluate_group(
+                group,
+                subject,
+                is_true_form,
+                index,
+                fed_names,
+                origin,
+                unsupported,
+                site,
+            )
+            if variants is not None:
                 # EVALUATE is first-match: WHEN_n runs only when every earlier
                 # WHEN failed, so its data must also falsify each of them. A
                 # witness solved from WHEN_n's own selector alone could land in
@@ -829,37 +887,14 @@ class ConstraintExtractor:
 
         unmodeled_arms: dict[str, str] = {}
         if statement.default_when is not None:
-            other_origin = f"EVALUATE@{line}/WHEN_OTHER"
-            if any_when_unsupported:
-                # Left out of `arms`, exactly like the unsupported WHEN it
-                # follows: the planner then reports it missed for that
-                # sibling's own reason (`WHEN#1: field not boundary-fed:
-                # WS-MODE`) -- not as an unmodeled arm that fails --strict
-                # while the WHENs it shares a cause with do not.
-                unsupported.append(
-                    f"{other_origin}: not modeled -- a prior WHEN arm was "
-                    "itself unsupported"
-                )
-            else:
-                tried: list[str] = []
-                negation = _negate_prior_arms(own_arms, other_origin, tried)
-                if negation is None:
-                    # Not one not_in_set: still, NOT(each arm) conjoined, one
-                    # conjunct negated per arm (`WHEN 0 THRU 17 / WHEN 18
-                    # THRU 64 / WHEN OTHER` is > 64), when every arm has one.
-                    fallback: list[str] = []
-                    conjoined = _negate_earlier_whens(
-                        own_arms, False, other_origin, fallback
-                    )
-                    if not fallback:
-                        negation = conjoined
-                    else:
-                        unsupported.extend(tried)
-                if negation is None:
-                    arms["WHEN_OTHER"] = []
-                    unmodeled_arms["WHEN_OTHER"] = unsupported[-1]
-                else:
-                    arms["WHEN_OTHER"] = negation
+            ConstraintExtractor._extract_evaluate_default(
+                own_arms,
+                any_when_unsupported,
+                f"EVALUATE@{line}/WHEN_OTHER",
+                arms,
+                unsupported,
+                unmodeled_arms,
+            )
 
         if arms or unsupported:
             report.branches.append(
@@ -1624,66 +1659,81 @@ def _extract_condition_name_value(
     return FieldConstraint(resolved, op, values, origin, False, exhaustive=exhaustive)
 
 
-def _build_relational_constraint(
+def _build_register_relational(
+    left_text: str,
+    op: str,
+    right_text: str,
+    origin: str,
+    unsupported: list[str],
+    *,
+    quoted_operands: bool,
+    site: _CarrierSite,
+) -> tuple[bool, FieldConstraint | None]:
+    # RETURN-CODE (or a field MOVEd from it) right after a CALL: the
+    # callee sets it, so the CALL's mock supplies it (#831).
+    for text, other, flip in (
+        (left_text, right_text, False),
+        (right_text, left_text, True),
+    ):
+        returned = site.carriers.call_return_code(site, text)
+        register = "RETURN-CODE"
+        if returned is None:
+            # SQLCODE (or a field MOVEd from it) right after an EXEC SQL:
+            # the statement's mock reports it (#840).
+            returned = site.carriers.sql_code(site, text)
+            register = "SQLCODE"
+        if returned is None:
+            continue
+        if isinstance(returned, str):
+            unsupported.append(f"{origin}: {returned}")
+            return True, None
+        if not other or not _is_literal_operand(other, quoted=quoted_operands):
+            unsupported.append(
+                f"{origin}: {register} compared with a non-literal operand: {other!r}"
+            )
+            return True, None
+        return True, FieldConstraint(
+            returned,
+            _FLIPPED_RELATIONAL[op] if flip else op,
+            (_literal_value(other),),
+            origin,
+            negated=False,
+        )
+    return False, None
+
+
+def _fold_constant_pair(
+    left_text: str,
+    left_field: ResolvedField,
+    right_text: str,
+    right_field: ResolvedField,
+    index: ProgramLayoutIndex,
+) -> tuple[str, ResolvedField | None, str, ResolvedField | None]:
+    # A WORKING-STORAGE item the program never changes is its VALUE.
+    right_constant = _constant_of(right_field, index)
+    left_constant = _constant_of(left_field, index)
+    if right_constant is not None and left_constant is None:
+        return left_text, left_field, right_constant, None
+    if left_constant is not None and right_constant is None:
+        return left_constant, None, right_text, right_field
+    return left_text, left_field, right_text, right_field
+
+
+def _resolve_relational_operands(
     left_text: str,
     op: str,
     right_text: str,
     index: ProgramLayoutIndex,
-    fed_names: set[str],
     origin: str,
     unsupported: list[str],
-    *,
-    quoted_operands: bool = True,
-    site: _CarrierSite | None = None,
-) -> FieldConstraint | None:
-    if not left_text:
-        unsupported.append(f"{origin}: comparison missing left operand")
-        return None
-    left_text = _fold_cics_value(left_text)
-    right_text = _fold_cics_value(right_text) if right_text else right_text
-    if site is not None:
-        # RETURN-CODE (or a field MOVEd from it) right after a CALL: the
-        # callee sets it, so the CALL's mock supplies it (#831).
-        for text, other, flip in (
-            (left_text, right_text, False),
-            (right_text, left_text, True),
-        ):
-            returned = site.carriers.call_return_code(site, text)
-            register = "RETURN-CODE"
-            if returned is None:
-                # SQLCODE (or a field MOVEd from it) right after an EXEC SQL:
-                # the statement's mock reports it (#840).
-                returned = site.carriers.sql_code(site, text)
-                register = "SQLCODE"
-            if returned is None:
-                continue
-            if isinstance(returned, str):
-                unsupported.append(f"{origin}: {returned}")
-                return None
-            if not other or not _is_literal_operand(other, quoted=quoted_operands):
-                unsupported.append(
-                    f"{origin}: {register} compared with a non-literal operand: "
-                    f"{other!r}"
-                )
-                return None
-            return FieldConstraint(
-                returned,
-                _FLIPPED_RELATIONAL[op] if flip else op,
-                (_literal_value(other),),
-                origin,
-                negated=False,
-            )
+    site: _CarrierSite | None,
+) -> tuple[ResolvedField, str, str] | FieldConstraint | None:
     left_field = index.resolve(left_text)
     right_field = index.resolve(right_text) if right_text else None
     if left_field is not None and right_field is not None:
-        # A WORKING-STORAGE item the program never changes is its VALUE.
-        right_constant = _constant_of(right_field, index)
-        left_constant = _constant_of(left_field, index)
-        if right_constant is not None and left_constant is None:
-            right_text, right_field = right_constant, None
-        elif left_constant is not None and right_constant is None:
-            left_text, left_field = left_constant, None
-
+        left_text, left_field, right_text, right_field = _fold_constant_pair(
+            left_text, left_field, right_text, right_field, index
+        )
     if left_field is not None and right_field is not None:
         if site is not None:
             correlation = site.correlation(left_field, op, right_field, origin)
@@ -1694,29 +1744,35 @@ def _build_relational_constraint(
             f"{left_field.spec.qualified_name} vs {right_field.spec.qualified_name}"
         )
         return None
-
-    field_ref: ResolvedField
-    value_text: str
     if left_field is not None:
-        field_ref, value_text = left_field, right_text
-    elif right_field is not None:
-        field_ref, value_text = right_field, left_text
-        op = _FLIPPED_RELATIONAL[op]
-    else:
-        if "RETURN-CODE" in (
-            left_text.strip().upper(),
-            (right_text or "").strip().upper(),
-        ):
-            unsupported.append(
-                f"{origin}: RETURN-CODE is modeled only in an IF or EVALUATE "
-                "after a CALL in the same paragraph"
-            )
-            return None
+        return left_field, op, right_text
+    if right_field is not None:
+        return right_field, _FLIPPED_RELATIONAL[op], left_text
+    if "RETURN-CODE" in (
+        left_text.strip().upper(),
+        (right_text or "").strip().upper(),
+    ):
         unsupported.append(
-            f"{origin}: unresolvable operand(s) in comparison: {left_text!r} / {right_text!r}"
+            f"{origin}: RETURN-CODE is modeled only in an IF or EVALUATE "
+            "after a CALL in the same paragraph"
         )
         return None
+    unsupported.append(
+        f"{origin}: unresolvable operand(s) in comparison: {left_text!r} / {right_text!r}"
+    )
+    return None
 
+
+def _build_field_value_constraint(
+    field_ref: ResolvedField,
+    op: str,
+    value_text: str,
+    fed_names: set[str],
+    origin: str,
+    unsupported: list[str],
+    *,
+    quoted_operands: bool,
+) -> FieldConstraint | None:
     if not _is_boundary_fed(field_ref, fed_names):
         unsupported.append(
             f"{origin}: field not boundary-fed: {field_ref.spec.qualified_name}"
@@ -1766,6 +1822,52 @@ def _build_relational_constraint(
     )
 
 
+def _build_relational_constraint(
+    left_text: str,
+    op: str,
+    right_text: str,
+    index: ProgramLayoutIndex,
+    fed_names: set[str],
+    origin: str,
+    unsupported: list[str],
+    *,
+    quoted_operands: bool = True,
+    site: _CarrierSite | None = None,
+) -> FieldConstraint | None:
+    if not left_text:
+        unsupported.append(f"{origin}: comparison missing left operand")
+        return None
+    left_text = _fold_cics_value(left_text)
+    right_text = _fold_cics_value(right_text) if right_text else right_text
+    if site is not None:
+        handled, reg_constraint = _build_register_relational(
+            left_text,
+            op,
+            right_text,
+            origin,
+            unsupported,
+            quoted_operands=quoted_operands,
+            site=site,
+        )
+        if handled:
+            return reg_constraint
+    resolved = _resolve_relational_operands(
+        left_text, op, right_text, index, origin, unsupported, site
+    )
+    if resolved is None or isinstance(resolved, FieldConstraint):
+        return resolved
+    field_ref, resolved_op, value_text = resolved
+    return _build_field_value_constraint(
+        field_ref,
+        resolved_op,
+        value_text,
+        fed_names,
+        origin,
+        unsupported,
+        quoted_operands=quoted_operands,
+    )
+
+
 # -- EVALUATE selector dispatch -----------------------------------------------
 
 
@@ -1803,6 +1905,148 @@ def _evaluate_compound_variants(
     return variants
 
 
+def _extract_evaluate_true_selector(
+    sel: dict[str, Any],
+    sel_type: Any,
+    index: ProgramLayoutIndex,
+    fed_names: set[str],
+    origin: str,
+    unsupported: list[str],
+    site: _CarrierSite | None,
+) -> list[FieldConstraint] | None:
+    # The EVALUATE parser never emits an "Identifier" selector type (see
+    # evaluate_parser.py's _build_selector): a bare condition-name like
+    # `WHEN F1-VALID` arrives as {"type": "Literal", "value": ...}, same
+    # as a data-driven literal selector -- only `is_true_form` tells
+    # them apart.
+    if sel_type == "Literal":
+        constraint = _extract_condition_name_value(
+            str(sel.get("value", "")), False, index, fed_names, origin, unsupported
+        )
+        return [constraint] if constraint is not None else None
+    if sel_type == "Condition" and "operator" not in sel:
+        # A single relational comparison with no AND/OR joins -- reuse
+        # the same minimal text parser SEARCH WHEN conditions need,
+        # since this selector is raw text here too.
+        constraint = _parse_relational_text(
+            str(sel.get("text", "")),
+            index,
+            fed_names,
+            origin,
+            unsupported,
+            site,
+        )
+        return [constraint] if constraint is not None else None
+    unsupported.append(
+        f"{origin}: EVALUATE TRUE selector type {sel_type!r} not supported in v1"
+    )
+    return None
+
+
+def _resolve_evaluate_subject(
+    subject: str | CobolExpression,
+    index: ProgramLayoutIndex,
+    fed_names: set[str],
+    origin: str,
+    unsupported: list[str],
+    site: _CarrierSite | None,
+) -> ResolvedField | None:
+    if not isinstance(subject, str):
+        unsupported.append(
+            f"{origin}: EVALUATE subject is a computed expression, not a bare field reference"
+        )
+        return None
+    returned = (
+        site.carriers.call_return_code(site, subject) if site is not None else None
+    )
+    if returned is None and site is not None:
+        returned = site.carriers.sql_code(site, subject)
+    if isinstance(returned, str):
+        unsupported.append(f"{origin}: {returned}")
+        return None
+    resolved = returned if returned is not None else index.resolve(subject.strip())
+    if resolved is None:
+        unsupported.append(f"{origin}: unresolvable EVALUATE subject: {subject}")
+        return None
+    if returned is None and not _is_boundary_fed(resolved, fed_names):
+        unsupported.append(
+            f"{origin}: field not boundary-fed: {resolved.spec.qualified_name}"
+        )
+        return None
+    return resolved
+
+
+def _extract_evaluate_literal_selector(
+    resolved: ResolvedField,
+    sel: dict[str, Any],
+    index: ProgramLayoutIndex,
+    origin: str,
+    unsupported: list[str],
+) -> list[FieldConstraint] | None:
+    # The lexer strips quotes before a selector dict is built, so `WHEN "AB"`
+    # and `WHEN WS-OTHER` arrive here indistinguishable by value alone. The
+    # only discriminator left is whether the value names a real data item:
+    # if it resolves, it is an identifier and the comparison is against a
+    # value only the running program knows -- the same fabrication
+    # `_build_relational_constraint` refuses. A string literal that happens
+    # to equal a data name is reported unsupported rather than modelled;
+    # that is the rare case, and it errs toward the visible answer.
+    value = str(sel.get("value", ""))
+    quoted = bool(sel.get("quoted"))
+    if not quoted:
+        # ``WHEN DFHRESP(NOTFND)``: the number the CICS translator puts
+        # there, as the IF path folds it.
+        folded = _fold_cics_value(value)
+        if folded != value:
+            return [FieldConstraint(resolved, "eq", (folded,), origin, False)]
+    if sel.get("expression") or (
+        not quoted and not _is_literal_operand(value, quoted=False)
+    ):
+        # ``WHEN WS-N + 1`` / ``WHEN WS-B (1:2)``: a value the running
+        # program computes, not the literal text (#333).
+        unsupported.append(
+            f"{origin}: WHEN selector is a computed operand rather than a "
+            f"literal, which is not supported in v1: {value}"
+        )
+        return None
+    if sel.get("figurative"):
+        # ``WHEN SPACES`` is the figurative constant, not the six
+        # characters S-P-A-C-E-S: model it as the IF path does.
+        figurative = _figurative_name(value)
+        if figurative is None:
+            unsupported.append(
+                f"{origin}: WHEN figurative constant not supported in v1: {value}"
+            )
+            return None
+        return [FieldConstraint(resolved, "figurative", (figurative,), origin, False)]
+    if not quoted:
+        named = index.resolve(value)
+        if named is not None:
+            constant = _constant_of(named, index)
+            if constant is not None:
+                # ``WHEN DFHENTER``: a WORKING-STORAGE item the program never
+                # changes is its VALUE, as on the IF path (#803).
+                return [
+                    FieldConstraint(
+                        resolved, "eq", (_literal_value(constant),), origin, False
+                    )
+                ]
+            unsupported.append(
+                f"{origin}: WHEN selector names a data item rather than a "
+                f"literal, which is not supported in v1: {value}"
+            )
+            return None
+    constraint = _literal_constraint(
+        resolved,
+        "eq",
+        _literal_value(value),
+        origin,
+        unsupported,
+        quoted=quoted,
+    )
+    return [constraint] if constraint is not None else None
+
+
 def _extract_evaluate_selector(
     selectors: list[Any],
     subject: str | CobolExpression,
@@ -1826,33 +2070,9 @@ def _extract_evaluate_selector(
         return []
 
     if is_true_form:
-        # The EVALUATE parser never emits an "Identifier" selector type (see
-        # evaluate_parser.py's _build_selector): a bare condition-name like
-        # `WHEN F1-VALID` arrives as {"type": "Literal", "value": ...}, same
-        # as a data-driven literal selector -- only `is_true_form` tells
-        # them apart.
-        if sel_type == "Literal":
-            constraint = _extract_condition_name_value(
-                str(sel.get("value", "")), False, index, fed_names, origin, unsupported
-            )
-            return [constraint] if constraint is not None else None
-        if sel_type == "Condition" and "operator" not in sel:
-            # A single relational comparison with no AND/OR joins -- reuse
-            # the same minimal text parser SEARCH WHEN conditions need,
-            # since this selector is raw text here too.
-            constraint = _parse_relational_text(
-                str(sel.get("text", "")),
-                index,
-                fed_names,
-                origin,
-                unsupported,
-                site,
-            )
-            return [constraint] if constraint is not None else None
-        unsupported.append(
-            f"{origin}: EVALUATE TRUE selector type {sel_type!r} not supported in v1"
+        return _extract_evaluate_true_selector(
+            sel, sel_type, index, fed_names, origin, unsupported, site
         )
-        return None
 
     if sel_type == "Condition":
         unsupported.append(
@@ -1860,93 +2080,16 @@ def _extract_evaluate_selector(
         )
         return None
 
-    if not isinstance(subject, str):
-        unsupported.append(
-            f"{origin}: EVALUATE subject is a computed expression, not a bare field reference"
-        )
-        return None
-
-    returned = (
-        site.carriers.call_return_code(site, subject) if site is not None else None
+    resolved = _resolve_evaluate_subject(
+        subject, index, fed_names, origin, unsupported, site
     )
-    if returned is None and site is not None:
-        returned = site.carriers.sql_code(site, subject)
-    if isinstance(returned, str):
-        unsupported.append(f"{origin}: {returned}")
-        return None
-    resolved = returned if returned is not None else index.resolve(subject.strip())
     if resolved is None:
-        unsupported.append(f"{origin}: unresolvable EVALUATE subject: {subject}")
-        return None
-    if returned is None and not _is_boundary_fed(resolved, fed_names):
-        unsupported.append(
-            f"{origin}: field not boundary-fed: {resolved.spec.qualified_name}"
-        )
         return None
 
-    # The lexer strips quotes before a selector dict is built, so `WHEN "AB"`
-    # and `WHEN WS-OTHER` arrive here indistinguishable by value alone. The
-    # only discriminator left is whether the value names a real data item:
-    # if it resolves, it is an identifier and the comparison is against a
-    # value only the running program knows -- the same fabrication
-    # `_build_relational_constraint` refuses. A string literal that happens
-    # to equal a data name is reported unsupported rather than modelled;
-    # that is the rare case, and it errs toward the visible answer.
     if sel_type == "Literal":
-        value = str(sel.get("value", ""))
-        if not sel.get("quoted"):
-            # ``WHEN DFHRESP(NOTFND)``: the number the CICS translator puts
-            # there, as the IF path folds it.
-            folded = _fold_cics_value(value)
-            if folded != value:
-                return [FieldConstraint(resolved, "eq", (folded,), origin, False)]
-        if sel.get("expression") or (
-            not sel.get("quoted") and not _is_literal_operand(value, quoted=False)
-        ):
-            # ``WHEN WS-N + 1`` / ``WHEN WS-B (1:2)``: a value the running
-            # program computes, not the literal text (#333).
-            unsupported.append(
-                f"{origin}: WHEN selector is a computed operand rather than a "
-                f"literal, which is not supported in v1: {value}"
-            )
-            return None
-        if sel.get("figurative"):
-            # ``WHEN SPACES`` is the figurative constant, not the six
-            # characters S-P-A-C-E-S: model it as the IF path does.
-            figurative = _figurative_name(value)
-            if figurative is None:
-                unsupported.append(
-                    f"{origin}: WHEN figurative constant not supported in v1: {value}"
-                )
-                return None
-            return [
-                FieldConstraint(resolved, "figurative", (figurative,), origin, False)
-            ]
-        named = index.resolve(value) if not sel.get("quoted") else None
-        constant = _constant_of(named, index) if named is not None else None
-        if constant is not None:
-            # ``WHEN DFHENTER``: a WORKING-STORAGE item the program never
-            # changes is its VALUE, as on the IF path (#803).
-            return [
-                FieldConstraint(
-                    resolved, "eq", (_literal_value(constant),), origin, False
-                )
-            ]
-        if named is not None:
-            unsupported.append(
-                f"{origin}: WHEN selector names a data item rather than a "
-                f"literal, which is not supported in v1: {value}"
-            )
-            return None
-        constraint = _literal_constraint(
-            resolved,
-            "eq",
-            _literal_value(value),
-            origin,
-            unsupported,
-            quoted=bool(sel.get("quoted")),
+        return _extract_evaluate_literal_selector(
+            resolved, sel, index, origin, unsupported
         )
-        return [constraint] if constraint is not None else None
     if sel_type == "Range":
         return _range_constraints(resolved, sel, index, origin, unsupported)
 
@@ -2249,6 +2392,48 @@ class _Carriers:
                 )
         return self._by_paragraph.get(paragraph.upper(), [])
 
+    def _preceding_statements(self, site: _CarrierSite) -> list[tuple[Any, Any]]:
+        return [
+            (s, enclosing)
+            for s, enclosing in self._paragraph_statements(site.paragraph)
+            if s.location is not None and s.location.line < site.line
+        ]
+
+    @staticmethod
+    def _always_runs(enclosing: Any, here: tuple[tuple[str, str], ...]) -> bool:
+        # On every path to the comparison: its branch arms are the
+        # comparison's own, or enclose them.
+        return tuple(enclosing) == here[: len(enclosing)]
+
+    def _written_qualified_names(self, statement: Any) -> set[str | None]:
+        return {
+            (r.spec.qualified_name.upper() if r is not None else None)
+            for r in (self._index.resolve(str(t)) for t in _write_targets(statement))
+        }
+
+    def _register_move_line(
+        self,
+        name: str,
+        statements: list[tuple[Any, Any]],
+        here: tuple[tuple[str, str], ...],
+        is_register: Callable[[Any], bool],
+    ) -> int | None:
+        resolved = self._index.resolve(name)
+        if resolved is None or _is_boundary_fed(resolved, self._fed):
+            return None
+        qualified = resolved.spec.qualified_name.upper()
+        for statement, enclosing in reversed(statements):
+            if qualified not in self._written_qualified_names(statement):
+                continue
+            if (
+                isinstance(statement, MoveStatement)
+                and is_register(statement.source)
+                and self._always_runs(enclosing, here)
+            ):
+                return int(statement.location.line)
+            return None
+        return None
+
     def call_return_code(self, site: _CarrierSite, text: str | None) -> Any:
         """The RETURN-CODE a CALL leaves for the comparison at *site* (#831).
 
@@ -2266,49 +2451,23 @@ class _Carriers:
         if not text:
             return None
         name = text.strip().upper()
-        statements = [
-            (s, enclosing)
-            for s, enclosing in self._paragraph_statements(site.paragraph)
-            if s.location is not None and s.location.line < site.line
-        ]
+        statements = self._preceding_statements(site)
         here = tuple(site.enclosing)
-
-        def always_runs(enclosing: Any) -> bool:
-            # On every path to the comparison: its branch arms are the
-            # comparison's own, or enclose them.
-            return tuple(enclosing) == here[: len(enclosing)]
-
-        read_at = site.line
+        read_at: int | None = site.line
         if name != "RETURN-CODE":
-            resolved = self._index.resolve(name)
-            if resolved is None or _is_boundary_fed(resolved, self._fed):
+            read_at = self._register_move_line(
+                name,
+                statements,
+                here,
+                lambda v: str(v or "").strip().upper() == "RETURN-CODE",
+            )
+            if read_at is None:
                 return None
-            qualified = resolved.spec.qualified_name.upper()
-            move = None
-            for statement, enclosing in reversed(statements):
-                written = {
-                    (r.spec.qualified_name.upper() if r is not None else None)
-                    for r in (
-                        self._index.resolve(str(t)) for t in _write_targets(statement)
-                    )
-                }
-                if qualified not in written:
-                    continue
-                if (
-                    isinstance(statement, MoveStatement)
-                    and str(statement.source or "").strip().upper() == "RETURN-CODE"
-                    and always_runs(enclosing)
-                ):
-                    move = statement
-                break
-            if move is None:
-                return None
-            read_at = move.location.line
         for statement, enclosing in reversed(statements):
             if statement.location.line >= read_at:
                 continue
             if isinstance(statement, CallStatement):
-                if not always_runs(enclosing):
+                if not self._always_runs(enclosing, here):
                     # A CALL in another branch arm may not have run (#831).
                     break
                 return self._index.call_return_code(statement.location.line)
@@ -2340,51 +2499,23 @@ class _Carriers:
         if not text or not self.sql_lines:
             return None
         name = text.strip().upper()
-        statements = [
-            (s, enclosing)
-            for s, enclosing in self._paragraph_statements(site.paragraph)
-            if s.location is not None and s.location.line < site.line
-        ]
+        statements = self._preceding_statements(site)
         here = tuple(site.enclosing)
-
-        def always_runs(enclosing: Any) -> bool:
-            return tuple(enclosing) == here[: len(enclosing)]
 
         def is_sqlcode(value: Any) -> bool:
             return _leaf_name(str(value or "")) == "SQLCODE"
 
-        read_at = site.line
+        read_at: int | None = site.line
         if _leaf_name(name) != "SQLCODE":
-            resolved = self._index.resolve(name)
-            if resolved is None or _is_boundary_fed(resolved, self._fed):
+            read_at = self._register_move_line(name, statements, here, is_sqlcode)
+            if read_at is None:
                 return None
-            qualified = resolved.spec.qualified_name.upper()
-            move = None
-            for statement, enclosing in reversed(statements):
-                written = {
-                    (r.spec.qualified_name.upper() if r is not None else None)
-                    for r in (
-                        self._index.resolve(str(t)) for t in _write_targets(statement)
-                    )
-                }
-                if qualified not in written:
-                    continue
-                if (
-                    isinstance(statement, MoveStatement)
-                    and is_sqlcode(statement.source)
-                    and always_runs(enclosing)
-                ):
-                    move = statement
-                break
-            if move is None:
-                return None
-            read_at = move.location.line
         for statement, enclosing in reversed(statements):
             line = statement.location.line
             if line >= read_at:
                 continue
             if line in self.sql_lines and _is_exec_sql(statement):
-                if not always_runs(enclosing):
+                if not self._always_runs(enclosing, here):
                     break
                 verb = str(getattr(statement, "sql_type", "") or "").upper()
                 return self._index.sql_code(line, fetch=verb.startswith("FETCH"))
@@ -3681,53 +3812,41 @@ _READ_ONLY_ROLES = frozenset({"read", "condition", "subscript"})
 _TWO_CHAR_LITERAL_RE = re.compile(r"""^(['"])(.{2})\1$""")
 
 
-def _status_tests(
-    ast: CobolProgram, procedure: Any, index: ProgramLayoutIndex
-) -> dict[str, list[str]]:
-    """Every two-character literal each data item is compared with, and
-    the VALUEs of each condition-name tested, by the item's uppercased
-    leaf name (`ConstraintReport.status_tests`). Collected from IF and
-    PERFORM UNTIL comparisons and from EVALUATE subjects and selectors."""
-    found: dict[str, set[str]] = {}
+class _StatusTestCollector:
+    """Collects two-character status literals tested against each data item."""
 
-    def leaf(name: str) -> str | None:
-        resolved = index.resolve(name.strip())
+    def __init__(self, index: ProgramLayoutIndex) -> None:
+        self._index = index
+        self.found: dict[str, set[str]] = {}
+
+    def _leaf(self, name: str) -> str | None:
+        resolved = self._index.resolve(name.strip())
         if resolved is None:
             return None
         return resolved.spec.qualified_name.upper().rsplit(".", 1)[-1]
 
-    def add_literal(name: str, literal: object) -> None:
+    def add_literal(self, name: str, literal: object) -> None:
         match = _TWO_CHAR_LITERAL_RE.match(str(literal or "").strip())
-        target = leaf(name) if name else None
+        target = self._leaf(name) if name else None
         if match and target:
-            found.setdefault(target, set()).add(match.group(2))
+            self.found.setdefault(target, set()).add(match.group(2))
 
-    def add_condition_name(name: str) -> None:
-        values = index.condition_values(name.strip())
-        target = leaf(name)
+    def add_condition_name(self, name: str) -> None:
+        values = self._index.condition_values(name.strip())
+        target = self._leaf(name)
         if values and target:
-            found.setdefault(target, set()).update(
+            self.found.setdefault(target, set()).update(
                 str(v) for v in values if len(str(v)) == 2
             )
 
-    def add_text(text: str) -> None:
+    def add_text(self, text: str) -> None:
         match = _RELATIONAL_TEXT_RE.match(text.strip())
         if match:
-            add_literal(match.group(1), match.group(3).strip())
+            self.add_literal(match.group(1), match.group(3).strip())
         elif _BARE_IDENTIFIER_RE.match(text.strip()):
-            add_condition_name(text)
+            self.add_condition_name(text)
 
-    for expr in ast.find_all_by_type("ConditionalExpression"):
-        if not isinstance(expr, ConditionalExpression):
-            continue
-        left = expr.left_operand if isinstance(expr.left_operand, str) else ""
-        if expr.operator == "CONDITION_NAME" and left:
-            add_condition_name(left)
-        elif left:
-            add_literal(left, expr.right_operand)
-    for _, statement, _ in _walk_statements(procedure):
-        if not isinstance(statement, EvaluateStatement):
-            continue
+    def collect_evaluate(self, statement: EvaluateStatement) -> None:
         subjects = statement.subjects
         subject = subjects[0] if len(subjects) == 1 else None
         is_true = isinstance(subject, str) and subject.strip().upper() == "TRUE"
@@ -3736,15 +3855,36 @@ def _status_tests(
                 if not isinstance(selector, dict):
                     continue
                 if is_true and selector.get("type") == "Literal":
-                    add_condition_name(str(selector.get("value", "")))
+                    self.add_condition_name(str(selector.get("value", "")))
                 elif is_true and selector.get("type") == "Condition":
-                    add_text(str(selector.get("text", "")))
+                    self.add_text(str(selector.get("text", "")))
                 elif isinstance(subject, str) and selector.get("type") == "Literal":
                     value = str(selector.get("value", ""))
                     if selector.get("quoted"):
                         value = f"'{value}'"
-                    add_literal(subject, value)
-    return {name: sorted(codes) for name, codes in found.items()}
+                    self.add_literal(subject, value)
+
+
+def _status_tests(
+    ast: CobolProgram, procedure: Any, index: ProgramLayoutIndex
+) -> dict[str, list[str]]:
+    """Every two-character literal each data item is compared with, and
+    the VALUEs of each condition-name tested, by the item's uppercased
+    leaf name (`ConstraintReport.status_tests`). Collected from IF and
+    PERFORM UNTIL comparisons and from EVALUATE subjects and selectors."""
+    collector = _StatusTestCollector(index)
+    for expr in ast.find_all_by_type("ConditionalExpression"):
+        if not isinstance(expr, ConditionalExpression):
+            continue
+        left = expr.left_operand if isinstance(expr.left_operand, str) else ""
+        if expr.operator == "CONDITION_NAME" and left:
+            collector.add_condition_name(left)
+        elif left:
+            collector.add_literal(left, expr.right_operand)
+    for _, statement, _ in _walk_statements(procedure):
+        if isinstance(statement, EvaluateStatement):
+            collector.collect_evaluate(statement)
+    return {name: sorted(codes) for name, codes in collector.found.items()}
 
 
 def _redefined_names(index: ProgramLayoutIndex) -> set[str]:
@@ -4239,33 +4379,23 @@ class _StatusGuards:
                 return part.upper(), self.success[part.upper()]
         return None
 
-    def _evaluate(self, expr: Any) -> bool | None:
-        if isinstance(expr, LogicalExpression):
-            if expr.operator == "NOT":
-                inner = self._evaluate(expr.left_condition)
-                return None if inner is None else not inner
-            left = self._evaluate(expr.left_condition)
-            right = self._evaluate(expr.right_condition)
-            if left is None or right is None:
-                return None
-            if expr.operator == "AND":
-                return left and right
-            if expr.operator == "OR":
-                return left or right
+    def _evaluate_logical(self, expr: LogicalExpression) -> bool | None:
+        if expr.operator == "NOT":
+            inner = self._evaluate(expr.left_condition)
+            return None if inner is None else not inner
+        left = self._evaluate(expr.left_condition)
+        right = self._evaluate(expr.right_condition)
+        if left is None or right is None:
             return None
-        if not isinstance(expr, ConditionalExpression):
-            return None
-        operand = expr.left_operand if isinstance(expr.left_operand, str) else None
-        if not operand:
-            return None
-        if expr.operator == "CONDITION_NAME":
-            values = self.index.condition_values(operand)
-            register = self._register(operand)
-            if values is None or register is None:
-                return None
-            if len(register[1]) != 2:
-                return None  # 88s under SQLCODE / SQLSTATE: not modeled
-            return register[1] in {str(v) for v in values}
+        if expr.operator == "AND":
+            return left and right
+        if expr.operator == "OR":
+            return left or right
+        return None
+
+    def _evaluate_comparison(
+        self, expr: ConditionalExpression, operand: str
+    ) -> bool | None:
         register = self._register(operand)
         right_operand = expr.right_operand
         if register is None or not isinstance(right_operand, str):
@@ -4290,6 +4420,24 @@ class _StatusGuards:
             "GREATER_OR_EQUAL": ordering >= 0,
             "LESS_OR_EQUAL": ordering <= 0,
         }.get(expr.operator)
+
+    def _evaluate(self, expr: Any) -> bool | None:
+        if isinstance(expr, LogicalExpression):
+            return self._evaluate_logical(expr)
+        if not isinstance(expr, ConditionalExpression):
+            return None
+        operand = expr.left_operand if isinstance(expr.left_operand, str) else None
+        if not operand:
+            return None
+        if expr.operator == "CONDITION_NAME":
+            values = self.index.condition_values(operand)
+            register = self._register(operand)
+            if values is None or register is None:
+                return None
+            if len(register[1]) != 2:
+                return None  # 88s under SQLCODE / SQLSTATE: not modeled
+            return register[1] in {str(v) for v in values}
+        return self._evaluate_comparison(expr, operand)
 
 
 class _DerivedFlags:

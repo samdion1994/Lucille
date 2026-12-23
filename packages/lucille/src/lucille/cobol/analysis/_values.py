@@ -202,6 +202,78 @@ class _Layout:
         self.length[root] = max(self.length.get(root, 0), size)
         return True
 
+    def _lay_group(
+        self,
+        children: list[CobolDataItem],
+        root: str,
+        offset: int,
+        in_table: bool,
+        initial: list[str],
+    ) -> int | None:
+        """Lay out subordinate items of a group; return group length or None."""
+        cursor = offset
+        end = offset
+        starts: dict[str, int] = {}
+        for child in children:
+            if child.redefines:
+                start = starts.get(child.redefines.upper())
+                if start is None:
+                    return None
+                length = self._lay(child, root, start, in_table, initial)
+                if length is None:
+                    return None
+                end = max(end, start + length)
+                continue
+            if child.name:
+                starts[child.name.upper()] = cursor
+            length = self._lay(child, root, cursor, in_table, initial)
+            if length is None:
+                return None
+            cursor += length
+            end = max(end, cursor)
+        return end - offset
+
+    @staticmethod
+    def _lay_elementary(item: CobolDataItem) -> tuple[int, str, int] | None:
+        """Compute ``(byte_length, kind, scale)`` for an elementary item."""
+        pic = item.picture_clause
+        try:
+            one = storage_size(
+                item.usage,
+                picture_size=pic.size if pic else None,
+                total_digits=pic.total_digits if pic else None,
+                sign_clause=item.sign_clause,
+                is_signed=bool(pic and pic.is_signed),
+                national_picture=bool(pic and pic.is_national),
+            )
+        except (ValueError, KeyError, TypeError):
+            return None
+        if not one or one < 0:
+            return None
+        kind, scale = _elementary_kind(item)
+        return one, kind, scale
+
+    def _record_initial_value(
+        self,
+        item: CobolDataItem,
+        root: str,
+        offset: int,
+        one: int,
+        kind: str,
+        scale: int,
+        initial: list[str],
+    ) -> None:
+        """Record an elementary item's VALUE clause in *initial* or ``self.fillers``."""
+        value = _initial_bytes(item, one, kind, scale)
+        if value is None:
+            return
+        if item.is_filler:
+            self.fillers.append((root, offset, value))
+            return
+        if len(initial) < offset + one:
+            initial.extend(UNKNOWN * (offset + one - len(initial)))
+        initial[offset : offset + one] = list(value)
+
     def _lay(
         self,
         item: CobolDataItem,
@@ -224,53 +296,18 @@ class _Layout:
             c for c in item.children if isinstance(c, CobolDataItem) and c.level != 77
         ]
         if children:
-            cursor = offset
-            end = offset
-            starts: dict[str, int] = {}
-            for child in children:
-                if child.redefines:
-                    start = starts.get(child.redefines.upper())
-                    if start is None:
-                        return None
-                    length = self._lay(child, root, start, in_table, initial)
-                    if length is None:
-                        return None
-                    end = max(end, start + length)
-                    continue
-                if child.name:
-                    starts[child.name.upper()] = cursor
-                length = self._lay(child, root, cursor, in_table, initial)
-                if length is None:
-                    return None
-                cursor += length
-                end = max(end, cursor)
-            one = end - offset
+            one = self._lay_group(children, root, offset, in_table, initial)
+            if one is None:
+                return None
             kind, scale = _TEXT, 0
         else:
-            pic = item.picture_clause
-            try:
-                one = storage_size(
-                    item.usage,
-                    picture_size=pic.size if pic else None,
-                    total_digits=pic.total_digits if pic else None,
-                    sign_clause=item.sign_clause,
-                    is_signed=bool(pic and pic.is_signed),
-                    national_picture=bool(pic and pic.is_national),
-                )
-            except (ValueError, KeyError, TypeError):
+            elementary = self._lay_elementary(item)
+            if elementary is None:
                 return None
-            if not one or one < 0:
-                return None
-            kind, scale = _elementary_kind(item)
+            one, kind, scale = elementary
         self.fields[id(item)] = _Field(root, offset, one, kind, scale, in_table, item)
         if not children and not in_table and not item.redefines:
-            value = _initial_bytes(item, one, kind, scale)
-            if value is not None and item.is_filler:
-                self.fillers.append((root, offset, value))
-            elif value is not None:
-                if len(initial) < offset + one:
-                    initial.extend(UNKNOWN * (offset + one - len(initial)))
-                initial[offset : offset + one] = list(value)
+            self._record_initial_value(item, root, offset, one, kind, scale, initial)
         return one * times
 
     # -- lookup ---------------------------------------------------------------
@@ -501,30 +538,49 @@ class ConditionDecider:
             return None if data == UNKNOWN * len(data) else ("text", data)
         return None
 
+    def _decide_logical(self, expr: LogicalExpression, env: Env) -> bool | None:
+        op = (expr.operator or "").upper()
+        left = (
+            self._decide(expr.left_condition, env)
+            if expr.left_condition is not None
+            else None
+        )
+        if op == "NOT":
+            return None if left is None else not left
+        right = (
+            self._decide(expr.right_condition, env)
+            if expr.right_condition is not None
+            else None
+        )
+        if op == "AND":
+            if left is False or right is False:
+                return False
+            return True if left and right else None
+        if op == "OR":
+            if left is True or right is True:
+                return True
+            return False if left is False and right is False else None
+        return None
+
+    def _decide_relation(
+        self, op: str, left_operand: str, right_operand: Any, env: Env
+    ) -> bool | None:
+        if not isinstance(right_operand, str):
+            return None
+        left_value = self._operand(left_operand, env)
+        right_value = self._operand(right_operand, env)
+        if left_value is None or right_value is None:
+            return None
+        if _longer_literal(left_value, right_value):
+            # Equal only past the item's end: trust the PICTURE's size no
+            # further than that (a comma closing an edited PICTURE is
+            # easy to lose).
+            return None
+        return _compare(op, left_value, right_value)
+
     def _decide(self, expr: Any, env: Env) -> bool | None:
         if isinstance(expr, LogicalExpression):
-            op = (expr.operator or "").upper()
-            left = (
-                self._decide(expr.left_condition, env)
-                if expr.left_condition is not None
-                else None
-            )
-            if op == "NOT":
-                return None if left is None else not left
-            right = (
-                self._decide(expr.right_condition, env)
-                if expr.right_condition is not None
-                else None
-            )
-            if op == "AND":
-                if left is False or right is False:
-                    return False
-                return True if left and right else None
-            if op == "OR":
-                if left is True or right is True:
-                    return True
-                return False if left is False and right is False else None
-            return None
+            return self._decide_logical(expr, env)
         if not isinstance(expr, ConditionalExpression):
             return None
         op = (expr.operator or "").upper()
@@ -533,18 +589,7 @@ class ConditionDecider:
         if op == "CONDITION_NAME":
             return self._condition_name(expr.left_operand, env)
         if op in _RELATIONS:
-            if not isinstance(expr.right_operand, str):
-                return None
-            left_value = self._operand(expr.left_operand, env)
-            right_value = self._operand(expr.right_operand, env)
-            if left_value is None or right_value is None:
-                return None
-            if _longer_literal(left_value, right_value):
-                # Equal only past the item's end: trust the PICTURE's size no
-                # further than that (a comma closing an edited PICTURE is
-                # easy to lose).
-                return None
-            return _compare(op, left_value, right_value)
+            return self._decide_relation(op, expr.left_operand, expr.right_operand, env)
         negated = op.startswith("IS NOT ")
         word = op.removeprefix("IS NOT ").removeprefix("IS ")
         if word in _SIGNS:
@@ -722,10 +767,8 @@ class ValuePass(ConditionDecider):
             trusted = trusted - self.violated
         return None
 
-    def _run_once(self) -> dict[int, set[int]] | None:
-        graph = self.graph
-        if not graph.roots:
-            return {}
+    def _initial_env(self) -> Env:
+        """Build the starting environment with trusted FILLER bytes overlaid."""
         initial = dict(self.layout.initial)
         for i in self._trusted:
             root, offset, value = self.layout.fillers[i]
@@ -733,53 +776,56 @@ class ValuePass(ConditionDecider):
             if record is None:
                 continue
             initial[root] = record[:offset] + value + record[offset + len(value) :]
-        env0 = {
+        return {
             root: value
             for root, value in initial.items()
             if root not in self.untracked and value.count(UNKNOWN) != len(value)
         }
-        self.steps = 0
-        self.comparisons = 0
-        taken: dict[int, set[int]] = {}
-        reached: set[int] = set()
-        points: dict[tuple[int, tuple[int, ...]], list[_Kept]] = {}
+
+    def _join_nodes(self) -> set[int]:
+        """Nodes with more than one predecessor, plus the graph's root."""
+        graph = self.graph
         indegree = [0] * len(graph.succ)
         for outs in graph.succ:
             for target, _ in outs:
                 indegree[target] += 1
         joins = {n for n, count in enumerate(indegree) if count > 1}
         joins.add(graph.roots[0])
+        return joins
+
+    def _run_once(self) -> dict[int, set[int]] | None:
+        graph = self.graph
+        if not graph.roots:
+            return {}
+        env0 = self._initial_env()
+        self.steps = 0
+        self.comparisons = 0
+        taken: dict[int, set[int]] = {}
+        reached: set[int] = set()
+        points: dict[tuple[int, tuple[int, ...]], list[_Kept]] = {}
+        joins = self._join_nodes()
         work: list[tuple[int, tuple[int, ...], Env]] = [(graph.roots[0], (), env0)]
         while work:
             node, stack, env = work.pop()
             self.steps += 1
             if self.steps > MAX_STEPS:
                 return None
-            if node not in joins:
-                # States are only compared where paths meet: every cycle
-                # passes such a point, so the pass still terminates.
-                nxt = self._step(node, stack, env, taken, reached)
-                if nxt is None:
+            if node in joins:
+                known = points.setdefault((node, stack), [])
+                self.comparisons += len(known) * 2 * len(env)
+                if self.comparisons > MAX_COMPARISONS:
                     return None
-                work.extend(nxt)
-                continue
-            known = points.setdefault((node, stack), [])
-            self.comparisons += len(known) * 2 * len(env)
-            if self.comparisons > MAX_COMPARISONS:
-                return None
-            admitted = _admit(known, env, self.tested)
-            if admitted is None:
-                continue
-            env = admitted
+                admitted = _admit(known, env, self.tested)
+                if admitted is None:
+                    continue
+                env = admitted
+            # States are only compared where paths meet: every cycle
+            # passes such a point, so the pass still terminates.
             nxt = self._step(node, stack, env, taken, reached)
             if nxt is None:
                 return None
             work.extend(nxt)
-        out: dict[int, set[int]] = {}
-        for stmt_id in reached:
-            missing = {0, 1} - taken.get(stmt_id, set())
-            out[stmt_id] = missing
-        return out
+        return {stmt_id: {0, 1} - taken.get(stmt_id, set()) for stmt_id in reached}
 
     def _step(
         self,
@@ -897,22 +943,22 @@ class ValuePass(ConditionDecider):
         data = None if source is None else self._move_bytes(source, field, env)
         return self._store(env, field, data)
 
-    def _move_bytes(self, source: str, field: _Field, env: Env) -> str | None:
-        """The bytes MOVE *source* leaves in *field*; None when not followed."""
-        text = source.strip()
-        if field.kind == _OPAQUE:
-            return self._edited_digits(text, field)
-        number = _numeric_literal(text)
-        if field.kind == _NUM:
-            if number is None and text.upper() in _ZERO_WORDS:
-                number = Decimal(0)
-            if number is None:
-                ref = self.layout.resolve(text)
-                if ref is not None and ref.kind == _NUM:
-                    number = self._number(ref, env)
-            if number is None:
-                return None
-            return _render_num(number, field.length, field.scale, exact=False)
+    def _move_numeric_bytes(
+        self, text: str, number: Decimal | None, field: _Field, env: Env
+    ) -> str | None:
+        if number is None and text.upper() in _ZERO_WORDS:
+            number = Decimal(0)
+        if number is None:
+            ref = self.layout.resolve(text)
+            if ref is not None and ref.kind == _NUM:
+                number = self._number(ref, env)
+        if number is None:
+            return None
+        return _render_num(number, field.length, field.scale, exact=False)
+
+    def _move_text_bytes(
+        self, text: str, number: Decimal | None, field: _Field, env: Env
+    ) -> str | None:
         # Text and group receivers: an alphanumeric move.
         if number is not None:
             match = _NUMERIC_LITERAL_RE.match(text)
@@ -931,6 +977,16 @@ class ValuePass(ConditionDecider):
             return None
         data = self._bytes(ref, env)
         return data[: field.length].ljust(field.length)
+
+    def _move_bytes(self, source: str, field: _Field, env: Env) -> str | None:
+        """The bytes MOVE *source* leaves in *field*; None when not followed."""
+        text = source.strip()
+        if field.kind == _OPAQUE:
+            return self._edited_digits(text, field)
+        number = _numeric_literal(text)
+        if field.kind == _NUM:
+            return self._move_numeric_bytes(text, number, field, env)
+        return self._move_text_bytes(text, number, field, env)
 
     def _edited_digits(self, source: str, field: _Field) -> str | None:
         """A numeric-edited receiver of a numeric MOVE: every ``9`` position

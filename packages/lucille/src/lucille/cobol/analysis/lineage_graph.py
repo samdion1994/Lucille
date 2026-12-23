@@ -325,6 +325,34 @@ class ImpactResult:
             "notes": list(self.notes),
         }
 
+    def _format_hit_line(self, hit: ImpactHit) -> str:
+        last = hit.path[-1] if hit.path else None
+        where = f" line {last.line}" if last and last.line else ""
+        tags = [last.kind] if last else []
+        if hit.derived:
+            tags.append("derived")
+        if hit.confidence != "exact":
+            tags.append(hit.confidence)
+        # Read from the hit back toward the start: "<-" (fed by)
+        # going forward, "->" (feeds) going backward.
+        # An in-place change (#748) repeats its item's node: shown
+        # once, with the statement that changed it.
+        steps: list[str] = []
+        previous: Hop | None = None
+        for h in hit.path[:-1]:
+            if h.kind in ("redefines", "occurrence"):
+                continue
+            if previous is not None and h.label == previous.label:
+                steps[-1] = f"{h.label} ({h.statement or h.kind} line {h.line})"
+            else:
+                steps.append(h.label)
+            previous = h
+        via = (" <- " if self.direction == "forward" else " -> ").join(reversed(steps))
+        label = f"port {hit.field}" if hit.node_kind == "port" else hit.field
+        return f"  {label}{where}  [{', '.join(tags)}]" + (
+            f"\n      via {via}" if via else ""
+        )
+
     def to_text(self) -> str:
         arrow = "feeds" if self.direction == "forward" else "is fed by"
         head = ", ".join(self.start) or "<nothing>"
@@ -345,35 +373,7 @@ class ImpactResult:
             lines.append("")
             lines.append(program)
             for hit in by_program[program]:
-                last = hit.path[-1] if hit.path else None
-                where = f" line {last.line}" if last and last.line else ""
-                tags = [last.kind] if last else []
-                if hit.derived:
-                    tags.append("derived")
-                if hit.confidence != "exact":
-                    tags.append(hit.confidence)
-                # Read from the hit back toward the start: "<-" (fed by)
-                # going forward, "->" (feeds) going backward.
-                # An in-place change (#748) repeats its item's node: shown
-                # once, with the statement that changed it.
-                steps: list[str] = []
-                previous: Hop | None = None
-                for h in hit.path[:-1]:
-                    if h.kind in ("redefines", "occurrence"):
-                        continue
-                    if previous is not None and h.label == previous.label:
-                        steps[-1] = f"{h.label} ({h.statement or h.kind} line {h.line})"
-                    else:
-                        steps.append(h.label)
-                    previous = h
-                via = (" <- " if self.direction == "forward" else " -> ").join(
-                    reversed(steps)
-                )
-                label = f"port {hit.field}" if hit.node_kind == "port" else hit.field
-                lines.append(
-                    f"  {label}{where}  [{', '.join(tags)}]"
-                    + (f"\n      via {via}" if via else "")
-                )
+                lines.append(self._format_hit_line(hit))
         if self.notes:
             lines.append("")
             lines.append("Notes:")
@@ -539,6 +539,89 @@ class LineageGraph:
         self._join_caveats.append(text)
         self.caveats.append(text)
 
+    def _ingest_program(
+        self,
+        program: str,
+        data: dict[str, Any],
+        written: dict[str, set[NodeKey]],
+        read: dict[str, set[NodeKey]],
+    ) -> None:
+        for edge in data.get("edges") or []:
+            src = self._pnode(program, edge["source"])
+            dst = self._pnode(program, edge["target"])
+            self._add(
+                src,
+                dst,
+                _EdgeInfo(
+                    kind=edge.get("kind") or "",
+                    line=int(
+                        (edge.get("origin") or {}).get("line") or edge.get("line") or 0
+                    ),
+                    statement=edge.get("statement") or "",
+                    confidence="exact" if edge.get("exact", True) else "overlap",
+                    guarded=bool(edge.get("guarded")),
+                    origin_file=(edge.get("origin") or {}).get("file"),
+                    paragraph=edge.get("paragraph"),
+                    seq_line=int(edge.get("line") or 0),
+                    source_window=window_from_dict(edge.get("source_window")),
+                    target_window=window_from_dict(edge.get("target_window")),
+                ),
+            )
+            if src[2] != ITEM:
+                read.setdefault(program, set()).add(src)
+            if dst[2] != ITEM:
+                written.setdefault(program, set()).add(dst)
+        for edge in data.get("overwrites") or []:
+            origin = edge.get("origin") or {}
+            self._overwrites.setdefault(
+                self._pnode(program, edge["target"]), []
+            ).append(
+                (
+                    edge.get("paragraph") or "",
+                    int(edge.get("line") or 0),
+                    edge.get("statement") or "",
+                    int(origin.get("line") or edge.get("line") or 0),
+                    origin.get("file"),
+                )
+            )
+        for edge in data.get("in_place") or []:
+            self._in_place.setdefault(self._pnode(program, edge["source"]), []).append(
+                _EdgeInfo(
+                    kind=edge.get("kind") or "",
+                    line=int(
+                        (edge.get("origin") or {}).get("line") or edge.get("line") or 0
+                    ),
+                    statement=edge.get("statement") or "",
+                    guarded=bool(edge.get("guarded")),
+                    origin_file=(edge.get("origin") or {}).get("file"),
+                )
+            )
+
+    def _load_stored_joins(
+        self,
+        join_edges: Sequence[dict[str, Any]],
+        join_caveats: Sequence[str] | None,
+        unjoined: Sequence[str] | None,
+    ) -> None:
+        # Recorded again, so the rebuilt graph exports the same state.
+        self._recording = True
+        for edge in join_edges:
+            self._load_join_edge(edge)
+        self._recording = False
+        if join_caveats is not None:
+            for caveat in join_caveats:
+                self._join_caveat(str(caveat))
+        elif self.opaque_callees:
+            self._join_caveat(_opaque_caveat(self.opaque_callees))
+        self.unjoined = [str(u) for u in unjoined or []]
+
+    def _collect_report_caveats(self) -> None:
+        for caveat_source in self.reports.values():
+            for caveat in caveat_source.get("caveats") or []:
+                text = f"{caveat_source.get('program_id')}: {caveat}"
+                if text not in self.caveats:
+                    self.caveats.append(text)
+
     def _build(
         self,
         join_edges: Sequence[dict[str, Any]] | None,
@@ -550,62 +633,7 @@ class LineageGraph:
         written: dict[str, set[NodeKey]] = {}
         read: dict[str, set[NodeKey]] = {}
         for program, data in self.reports.items():
-            for edge in data.get("edges") or []:
-                src = self._pnode(program, edge["source"])
-                dst = self._pnode(program, edge["target"])
-                self._add(
-                    src,
-                    dst,
-                    _EdgeInfo(
-                        kind=edge.get("kind") or "",
-                        line=int(
-                            (edge.get("origin") or {}).get("line")
-                            or edge.get("line")
-                            or 0
-                        ),
-                        statement=edge.get("statement") or "",
-                        confidence="exact" if edge.get("exact", True) else "overlap",
-                        guarded=bool(edge.get("guarded")),
-                        origin_file=(edge.get("origin") or {}).get("file"),
-                        paragraph=edge.get("paragraph"),
-                        seq_line=int(edge.get("line") or 0),
-                        source_window=window_from_dict(edge.get("source_window")),
-                        target_window=window_from_dict(edge.get("target_window")),
-                    ),
-                )
-                if src[2] != ITEM:
-                    read.setdefault(program, set()).add(src)
-                if dst[2] != ITEM:
-                    written.setdefault(program, set()).add(dst)
-            for edge in data.get("overwrites") or []:
-                origin = edge.get("origin") or {}
-                self._overwrites.setdefault(
-                    self._pnode(program, edge["target"]), []
-                ).append(
-                    (
-                        edge.get("paragraph") or "",
-                        int(edge.get("line") or 0),
-                        edge.get("statement") or "",
-                        int(origin.get("line") or edge.get("line") or 0),
-                        origin.get("file"),
-                    )
-                )
-            for edge in data.get("in_place") or []:
-                self._in_place.setdefault(
-                    self._pnode(program, edge["source"]), []
-                ).append(
-                    _EdgeInfo(
-                        kind=edge.get("kind") or "",
-                        line=int(
-                            (edge.get("origin") or {}).get("line")
-                            or edge.get("line")
-                            or 0
-                        ),
-                        statement=edge.get("statement") or "",
-                        guarded=bool(edge.get("guarded")),
-                        origin_file=(edge.get("origin") or {}).get("file"),
-                    )
-                )
+            self._ingest_program(program, data, written, read)
         # Sorted, so the joins add edges (and so report paths) in the same
         # order on every run: a set of tuples of str iterates in hash order.
         written_ports = {p: sorted(v, key=repr) for p, v in written.items()}
@@ -622,22 +650,8 @@ class LineageGraph:
                 if str(caveat) not in self._join_caveats:
                     self._join_caveat(str(caveat))
         else:
-            # Recorded again, so the rebuilt graph exports the same state.
-            self._recording = True
-            for edge in join_edges:
-                self._load_join_edge(edge)
-            self._recording = False
-            if join_caveats is not None:
-                for caveat in join_caveats:
-                    self._join_caveat(str(caveat))
-            elif self.opaque_callees:
-                self._join_caveat(_opaque_caveat(self.opaque_callees))
-            self.unjoined = [str(u) for u in unjoined or []]
-        for caveat_source in self.reports.values():
-            for caveat in caveat_source.get("caveats") or []:
-                text = f"{caveat_source.get('program_id')}: {caveat}"
-                if text not in self.caveats:
-                    self.caveats.append(text)
+            self._load_stored_joins(join_edges, join_caveats, unjoined)
+        self._collect_report_caveats()
 
     def join_edges(self) -> list[dict[str, Any]]:
         """The edges the joins added (dataset, utility, CALL, table and
@@ -700,9 +714,43 @@ class LineageGraph:
             if b.program.upper() == program and normalize_ddname(b.ddname) == dd
         ]
 
-    def _join_files(
-        self, written: dict[str, list[NodeKey]], read: dict[str, list[NodeKey]]
+    def _bind_file_port(
+        self,
+        program: str,
+        role: str,
+        node: NodeKey,
+        ranges: dict[str, set[tuple[int | None, int | None]]],
+        readers: dict[str, list[NodeKey]],
+        unbound: set[str],
     ) -> None:
+        bindings = [
+            b
+            for b in self._datasets_for(program, node[3])
+            if normalize_dataset(b.dataset) not in _NULL_DATASETS
+        ]
+        if not bindings:
+            unbound.add(f"{program}: DD {node[3]}")
+            return
+        for binding in bindings:
+            dsn = normalize_dataset(binding.dataset, binding.job)
+            span = (node[4], node[5])
+            if role == "out":
+                ranges.setdefault(dsn, set()).add(span)
+                self._add(
+                    node,
+                    ("D", dsn, *span),
+                    _EdgeInfo("dataset", statement=f"DD {node[3]}", cross=True),
+                )
+            else:
+                readers.setdefault(dsn, []).append(node)
+
+    def _collect_file_ports(
+        self, written: dict[str, list[NodeKey]], read: dict[str, list[NodeKey]]
+    ) -> tuple[
+        dict[str, set[tuple[int | None, int | None]]],
+        dict[str, list[NodeKey]],
+        set[str],
+    ]:
         ranges: dict[str, set[tuple[int | None, int | None]]] = {}
         readers: dict[str, list[NodeKey]] = {}
         unbound: set[str] = set()
@@ -712,36 +760,66 @@ class LineageGraph:
                 ("in", read.get(program, [])),
             ):
                 for node in sorted(nodes, key=repr):
-                    if node[2] != PORT_FILE:
-                        continue
-                    bindings = [
-                        b
-                        for b in self._datasets_for(program, node[3])
-                        if normalize_dataset(b.dataset) not in _NULL_DATASETS
-                    ]
-                    if not bindings:
-                        unbound.add(f"{program}: DD {node[3]}")
-                        continue
-                    for binding in bindings:
-                        dsn = normalize_dataset(binding.dataset, binding.job)
-                        span = (node[4], node[5])
-                        if role == "out":
-                            ranges.setdefault(dsn, set()).add(span)
-                            self._add(
-                                node,
-                                ("D", dsn, *span),
-                                _EdgeInfo(
-                                    "dataset", statement=f"DD {node[3]}", cross=True
-                                ),
-                            )
-                        else:
-                            readers.setdefault(dsn, []).append(node)
+                    if node[2] == PORT_FILE:
+                        self._bind_file_port(
+                            program, role, node, ranges, readers, unbound
+                        )
         # A dataset nothing in scope writes (an external feed) is still known
         # by the ranges its readers read, and those are what a utility step
         # has to carry: seed them too.
         for dsn, reader_nodes in readers.items():
             for node in reader_nodes:
                 ranges.setdefault(dsn, set()).add((node[4], node[5]))
+        return ranges, readers, unbound
+
+    def _apply_passthrough(
+        self,
+        pt: Passthrough,
+        ranges: dict[str, set[tuple[int | None, int | None]]],
+        stopped: set[str],
+        linked: set[tuple[str, str, tuple[int | None, int | None]]],
+    ) -> bool:
+        src = normalize_dataset(pt.input, pt.job)
+        dst = normalize_dataset(pt.output, pt.job)
+        if src in _NULL_DATASETS or dst in _NULL_DATASETS:
+            return False
+        if pt.kind == "reformat":
+            if src in ranges and dst not in stopped:
+                stopped.add(dst)
+                self._join_caveat(
+                    f"{pt.step or pt.program or 'a utility step'} reformats "
+                    f"{src} into {dst}; values are not traced through it"
+                )
+            return False
+        changed = False
+        spans = ranges.get(src, set()) | ranges.get(dst, set())
+        for span in sorted(spans, key=repr):
+            if (src, dst, span) in linked:
+                continue
+            linked.add((src, dst, span))
+            for dsn in (src, dst):
+                if span not in ranges.setdefault(dsn, set()):
+                    ranges[dsn].add(span)
+                    changed = True
+            kind = (
+                "aggregate"
+                if any(_overlaps(span, r) for r in pt.aggregate_ranges)
+                else "copy"
+            )
+            self._add(
+                ("D", src, *span),
+                ("D", dst, *span),
+                _EdgeInfo(
+                    kind,
+                    statement=f"{pt.program or 'utility'} {pt.step or ''}".strip(),
+                    cross=True,
+                ),
+            )
+        return changed
+
+    def _propagate_passthroughs(
+        self, ranges: dict[str, set[tuple[int | None, int | None]]]
+    ) -> None:
         # Utility steps carry every known range across, both ways, to a
         # fixpoint (a chain SORT -> IEBGENER -> ...): a range read downstream
         # must exist upstream for a reader there to reach it.
@@ -751,39 +829,14 @@ class LineageGraph:
         while changed:
             changed = False
             for pt in self.passthroughs:
-                src = normalize_dataset(pt.input, pt.job)
-                dst = normalize_dataset(pt.output, pt.job)
-                if src in _NULL_DATASETS or dst in _NULL_DATASETS:
-                    continue
-                if pt.kind == "reformat":
-                    if src in ranges and dst not in stopped:
-                        stopped.add(dst)
-                        self._join_caveat(
-                            f"{pt.step or pt.program or 'a utility step'} reformats "
-                            f"{src} into {dst}; values are not traced through it"
-                        )
-                    continue
-                spans = ranges.get(src, set()) | ranges.get(dst, set())
-                for span in sorted(spans, key=repr):
-                    if (src, dst, span) in linked:
-                        continue
-                    linked.add((src, dst, span))
-                    for dsn in (src, dst):
-                        if span not in ranges.setdefault(dsn, set()):
-                            ranges[dsn].add(span)
-                            changed = True
-                    kind = "copy"
-                    if any(_overlaps(span, r) for r in pt.aggregate_ranges):
-                        kind = "aggregate"
-                    self._add(
-                        ("D", src, *span),
-                        ("D", dst, *span),
-                        _EdgeInfo(
-                            kind,
-                            statement=f"{pt.program or 'utility'} {pt.step or ''}".strip(),
-                            cross=True,
-                        ),
-                    )
+                if self._apply_passthrough(pt, ranges, stopped, linked):
+                    changed = True
+
+    def _connect_file_readers(
+        self,
+        readers: dict[str, list[NodeKey]],
+        ranges: dict[str, set[tuple[int | None, int | None]]],
+    ) -> None:
         for dsn, reader_nodes in readers.items():
             for node in reader_nodes:
                 span = (node[4], node[5])
@@ -805,6 +858,13 @@ class LineageGraph:
                             cross=True,
                         ),
                     )
+
+    def _join_files(
+        self, written: dict[str, list[NodeKey]], read: dict[str, list[NodeKey]]
+    ) -> None:
+        ranges, readers, unbound = self._collect_file_ports(written, read)
+        self._propagate_passthroughs(ranges)
+        self._connect_file_readers(readers, ranges)
         self.unjoined.extend(
             f"{u} is not bound to any dataset" for u in sorted(unbound)
         )
@@ -840,9 +900,9 @@ class LineageGraph:
                 self._add(("T", column), ("T", short), info)
                 self._add(("T", short), ("T", column), info)
 
-    def _join_calls(
+    def _collect_linkage_params(
         self, written: dict[str, list[NodeKey]], read: dict[str, list[NodeKey]]
-    ) -> None:
+    ) -> tuple[dict[str, list[NodeKey]], dict[str, list[NodeKey]]]:
         # Callee parameters by "ENTRY#n", over every report.
         params_in: dict[str, list[NodeKey]] = {}
         params_out: dict[str, list[NodeKey]] = {}
@@ -853,47 +913,35 @@ class LineageGraph:
             for node in written.get(program, []):
                 if node[2] == PORT_LINKAGE:
                     params_out.setdefault(node[3], []).append(node)
-        known_entries = {key.split("#")[0] for key in (*params_in, *params_out)}
-        known_entries |= set(self.reports)
-        opaque: dict[tuple[str, str], tuple[list[NodeKey], list[NodeKey]]] = {}
-        for program in self.reports:
-            sent = [n for n in written.get(program, []) if n[2] == PORT_CALL]
-            back = [n for n in read.get(program, []) if n[2] == PORT_CALL]
-            # A BY REFERENCE argument is in both lists: sent and handed back.
-            for index, nodes in ((0, sent), (1, back)):
-                for node in nodes:
-                    callee = node[3].split("#")[0]
-                    if callee in known_entries or _INTERFACE_RE.match(callee):
-                        continue
-                    opaque.setdefault((program, callee), ([], []))[index].append(node)
-            for node in sent:
-                for param in params_in.get(node[3], []):
-                    if _overlaps((node[4], node[5]), (param[4], param[5])):
-                        exact = (node[4], node[5]) == (param[4], param[5])
-                        self._add(
-                            node,
-                            param,
-                            _EdgeInfo(
-                                "call",
-                                statement="CALL USING",
-                                confidence="exact" if exact else "overlap",
-                                cross=True,
-                            ),
-                        )
-            for node in back:
-                for param in params_out.get(node[3], []):
-                    if _overlaps((node[4], node[5]), (param[4], param[5])):
-                        exact = (node[4], node[5]) == (param[4], param[5])
-                        self._add(
-                            param,
-                            node,
-                            _EdgeInfo(
-                                "call",
-                                statement="CALL USING",
-                                confidence="exact" if exact else "overlap",
-                                cross=True,
-                            ),
-                        )
+        return params_in, params_out
+
+    def _connect_call_direction(
+        self,
+        nodes: list[NodeKey],
+        params: dict[str, list[NodeKey]],
+        *,
+        outbound: bool,
+    ) -> None:
+        for node in nodes:
+            for param in params.get(node[3], []):
+                if not _overlaps((node[4], node[5]), (param[4], param[5])):
+                    continue
+                exact = (node[4], node[5]) == (param[4], param[5])
+                info = _EdgeInfo(
+                    "call",
+                    statement="CALL USING",
+                    confidence="exact" if exact else "overlap",
+                    cross=True,
+                )
+                if outbound:
+                    self._add(node, param, info)
+                else:
+                    self._add(param, node, info)
+
+    def _connect_opaque_callees(
+        self,
+        opaque: dict[tuple[str, str], tuple[list[NodeKey], list[NodeKey]]],
+    ) -> None:
         for (program, callee), (sent, back) in sorted(opaque.items()):
             if callee not in self.opaque_callees:
                 self.opaque_callees.append(callee)
@@ -913,6 +961,27 @@ class LineageGraph:
                 self._add(hub, dst, info)
         if self.opaque_callees:
             self._join_caveat(_opaque_caveat(self.opaque_callees))
+
+    def _join_calls(
+        self, written: dict[str, list[NodeKey]], read: dict[str, list[NodeKey]]
+    ) -> None:
+        params_in, params_out = self._collect_linkage_params(written, read)
+        known_entries = {key.split("#")[0] for key in (*params_in, *params_out)}
+        known_entries |= set(self.reports)
+        opaque: dict[tuple[str, str], tuple[list[NodeKey], list[NodeKey]]] = {}
+        for program in self.reports:
+            sent = [n for n in written.get(program, []) if n[2] == PORT_CALL]
+            back = [n for n in read.get(program, []) if n[2] == PORT_CALL]
+            # A BY REFERENCE argument is in both lists: sent and handed back.
+            for index, nodes in ((0, sent), (1, back)):
+                for node in nodes:
+                    callee = node[3].split("#")[0]
+                    if callee in known_entries or _INTERFACE_RE.match(callee):
+                        continue
+                    opaque.setdefault((program, callee), ([], []))[index].append(node)
+            self._connect_call_direction(sent, params_in, outbound=True)
+            self._connect_call_direction(back, params_out, outbound=False)
+        self._connect_opaque_callees(opaque)
 
     # -- queries -----------------------------------------------------------
 
@@ -1107,13 +1176,12 @@ class LineageGraph:
         )
         return self._finish(result, hits, starts, extra_programs=extra_programs)
 
-    def _reach(
-        self,
+    @staticmethod
+    def _bfs_reach(
         starts: list[NodeKey],
         adjacency: dict[NodeKey, list[tuple[NodeKey, _EdgeInfo]]],
         depth: int | None,
-    ) -> list[tuple[NodeKey, ImpactHit]]:
-        """Every node *starts* reach (other than themselves), with its path."""
+    ) -> tuple[dict[_State, int], dict[_State, tuple[_State, _EdgeInfo]]]:
         # 0-1 BFS: stepping into a program from outside it (from a dataset or
         # table, or across a CALL) costs 1; every other step costs 0. So
         # ``depth=1`` reaches the programs one join away.
@@ -1150,17 +1218,72 @@ class LineageGraph:
                     queue.append((nstate, step))
                 else:
                     queue.appendleft((nstate, step))
+        return best, parent
+
+    def _reconstruct_hit(
+        self,
+        node: NodeKey,
+        state: _State,
+        start_set: set[NodeKey],
+        parent: dict[_State, tuple[_State, _EdgeInfo]],
+        forward: bool,
+    ) -> ImpactHit:
+        program, name, kind = self._describe(node)
+        path: list[Hop] = []
+        chain: list[tuple[NodeKey, _EdgeInfo]] = []
+        nodes: list[NodeKey] = []
+        cursor = state
+        while cursor[0] not in start_set or cursor[1]:
+            prev, info = parent[cursor]
+            if cursor[0][0] == "O":
+                # An opaque callee's hub is no hop of its own: the hop
+                # out of it (``opaque-call``) is the CALL, as it reads.
+                cursor = prev
+                continue
+            chain.append((cursor[0], info))
+            p, n, _ = self._describe(cursor[0])
+            path.append(
+                Hop(
+                    p,
+                    n,
+                    info.kind,
+                    info.line,
+                    info.statement,
+                    info.confidence,
+                    info.origin_file,
+                    info.source_window,
+                    info.target_window,
+                )
+            )
+            nodes.append(cursor[0])
+            cursor = prev
+        path.reverse()
+        chain.reverse()
+        nodes.reverse()
+        path = self._with_in_place(path, nodes)
+        overwritten = self._overwritten(chain, forward)
+        return ImpactHit(program, name, kind, tuple(path), overwritten)
+
+    def _reach(
+        self,
+        starts: list[NodeKey],
+        adjacency: dict[NodeKey, list[tuple[NodeKey, _EdgeInfo]]],
+        depth: int | None,
+    ) -> list[tuple[NodeKey, ImpactHit]]:
+        """Every node *starts* reach (other than themselves), with its path."""
+        best, parent = self._bfs_reach(starts, adjacency, depth)
         # One hit per node, over its cheapest state (a plain arrival wins a
         # tie: its path has no overlay hop to explain).
         chosen: dict[NodeKey, _State] = {}
         for state, _cost in sorted(best.items(), key=lambda kv: (kv[1], kv[0][1])):
             chosen.setdefault(state[0], state)
         start_set = set(starts)
+        forward = adjacency is self._out
         hits: list[tuple[NodeKey, ImpactHit]] = []
         for node, state in chosen.items():
             if node in start_set or node[0] == "O":
                 continue
-            program, name, kind = self._describe(node)
+            _program, _name, kind = self._describe(node)
             if kind == "port" and any(
                 info.cross or _node_program(nxt) != node[1]
                 for nxt, info in adjacency.get(node, [])
@@ -1172,41 +1295,8 @@ class LineageGraph:
                 # an I-O file, a BY REFERENCE argument and a LINKAGE
                 # parameter are two-way ports and still trail ends (#510).
                 continue
-            path: list[Hop] = []
-            chain: list[tuple[NodeKey, _EdgeInfo]] = []
-            nodes: list[NodeKey] = []
-            cursor = state
-            while cursor[0] not in start_set or cursor[1]:
-                prev, info = parent[cursor]
-                if cursor[0][0] == "O":
-                    # An opaque callee's hub is no hop of its own: the hop
-                    # out of it (``opaque-call``) is the CALL, as it reads.
-                    cursor = prev
-                    continue
-                chain.append((cursor[0], info))
-                p, n, _ = self._describe(cursor[0])
-                path.append(
-                    Hop(
-                        p,
-                        n,
-                        info.kind,
-                        info.line,
-                        info.statement,
-                        info.confidence,
-                        info.origin_file,
-                        info.source_window,
-                        info.target_window,
-                    )
-                )
-                nodes.append(cursor[0])
-                cursor = prev
-            path.reverse()
-            chain.reverse()
-            nodes.reverse()
-            path = self._with_in_place(path, nodes)
-            overwritten = self._overwritten(chain, adjacency is self._out)
             hits.append(
-                (node, ImpactHit(program, name, kind, tuple(path), overwritten))
+                (node, self._reconstruct_hit(node, state, start_set, parent, forward))
             )
         return hits
 

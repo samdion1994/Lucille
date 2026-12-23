@@ -409,6 +409,30 @@ def _descendants(item: CobolDataItem) -> Iterator[CobolDataItem]:
             yield from _descendants(child)
 
 
+_EXPRESSION_CHILD_ATTRS: tuple[str, ...] = (
+    "condition_tree",
+    "left_condition",
+    "right_condition",
+    "left_operand",
+    "right_operand",
+)
+
+
+def _comparison_children(value: Any) -> Iterator[Any]:
+    if isinstance(value, CobolExpression):
+        for attr in _EXPRESSION_CHILD_ATTRS:
+            yield getattr(value, attr, None)
+        yield from value.children
+    elif isinstance(value, dict):
+        yield from value.values()
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            if not isinstance(item, CobolStatement):
+                yield item
+    elif hasattr(value, "condition_trees") and not isinstance(value, CobolStatement):
+        yield value.condition_trees
+
+
 def _comparisons(value: Any, seen: set[int], depth: int = 0) -> Iterator[Any]:
     """Every relational ConditionalExpression reachable from *value*."""
     if depth > 12 or id(value) in seen:
@@ -419,25 +443,8 @@ def _comparisons(value: Any, seen: set[int], depth: int = 0) -> Iterator[Any]:
             yield value
     if isinstance(value, CobolExpression):
         seen.add(id(value))
-        for attr in (
-            "condition_tree",
-            "left_condition",
-            "right_condition",
-            "left_operand",
-            "right_operand",
-        ):
-            yield from _comparisons(getattr(value, attr, None), seen, depth + 1)
-        for child in value.children:
-            yield from _comparisons(child, seen, depth + 1)
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _comparisons(item, seen, depth + 1)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            if not isinstance(item, CobolStatement):
-                yield from _comparisons(item, seen, depth + 1)
-    elif hasattr(value, "condition_trees") and not isinstance(value, CobolStatement):
-        yield from _comparisons(value.condition_trees, seen, depth + 1)
+    for child in _comparison_children(value):
+        yield from _comparisons(child, seen, depth + 1)
 
 
 class CompilerCheckAnalyzer:
@@ -1145,70 +1152,89 @@ class CompilerChecks:
                         findings.append(finding)
         return findings
 
+    @staticmethod
+    def _extract_subscript_and_refmod(after: str) -> tuple[str | None, str | None]:
+        groups = _paren_groups(after)
+        subscript = next((g for g in groups if ":" not in g), None)
+        refmod = next((g for g in groups if ":" in g), None)
+        if groups and groups[0] is not subscript and subscript is not None:
+            # ``X(1:2)(3)`` is not a subscript; only the leading group is.
+            subscript = None
+        if subscript is not None and groups and groups[0] != subscript:
+            subscript = None
+        return subscript, refmod
+
+    @staticmethod
+    def _check_subscript_finding(
+        item: CobolDataItem, subscript: str, dims: list[int], stmt: Any
+    ) -> BugFinding | None:
+        count = _subscript_count(subscript)
+        if not dims:
+            return _finding(
+                "subscript-usage",
+                "SUBSCRIPT_NOT_A_TABLE",
+                f"{item.name}({subscript.strip()}) has a subscript, but "
+                f"{item.name} is not in a table (no OCCURS)",
+                stmt.location,
+                item.name,
+            )
+        if count is not None and count != len(dims):
+            return _finding(
+                "subscript-usage",
+                "SUBSCRIPT_COUNT",
+                f"{item.name}({subscript.strip()}) has {count} "
+                f"subscript(s); {item.name} is in {len(dims)} OCCURS "
+                "level(s)",
+                stmt.location,
+                item.name,
+            )
+        return None
+
+    def _check_reference_match(
+        self, stmt: Any, text: str, match: re.Match[str], subscripted: set[str]
+    ) -> Iterator[BugFinding]:
+        name = match.group(0).upper()
+        if _QUALIFIER_BEFORE_RE.search(text[: match.start()]):
+            return  # a qualifier: any subscript belongs to the name before
+        candidates = self.context.data.by_name.get(name, [])
+        if len(candidates) != 1:
+            return
+        item = candidates[0]
+        rest = text[match.end() :]
+        qualifiers = re.match(rf"(?:{_QUALIFIER_RE.pattern})*", rest, re.IGNORECASE)
+        after = rest[qualifiers.end() if qualifiers else 0 :]
+        subscript, refmod = self._extract_subscript_and_refmod(after)
+        dims = self.context._dimensions(item)
+        if dims is None:
+            return
+        if subscript is None and dims:
+            before = text[: match.start()]
+            if name in subscripted or _UNSUBSCRIPTED_CONTEXT_RE.search(before):
+                return
+            if refmod is None and not after.lstrip().startswith("("):
+                yield _finding(
+                    "subscript-usage",
+                    "SUBSCRIPT_MISSING",
+                    f"{item.name} is an element of a table (OCCURS) and is "
+                    "used here without a subscript",
+                    stmt.location,
+                    item.name,
+                )
+            return
+        if subscript is not None:
+            finding = self._check_subscript_finding(item, subscript, dims, stmt)
+            if finding is not None:
+                yield finding
+        if refmod is not None:
+            finding = self._refmod(item, refmod, stmt)
+            if finding is not None:
+                yield finding
+
     def _references(
         self, stmt: Any, text: str, subscripted: set[str]
     ) -> Iterator[BugFinding]:
         for match in _WORD_RE.finditer(text):
-            name = match.group(0).upper()
-            if _QUALIFIER_BEFORE_RE.search(text[: match.start()]):
-                continue  # a qualifier: any subscript belongs to the name before
-            candidates = self.context.data.by_name.get(name, [])
-            if len(candidates) != 1:
-                continue
-            item = candidates[0]
-            rest = text[match.end() :]
-            qualifiers = re.match(rf"(?:{_QUALIFIER_RE.pattern})*", rest, re.IGNORECASE)
-            after = rest[qualifiers.end() if qualifiers else 0 :]
-            groups = _paren_groups(after)
-            dims = self.context._dimensions(item)
-            subscript = next((g for g in groups if ":" not in g), None)
-            refmod = next((g for g in groups if ":" in g), None)
-            if groups and groups[0] is not subscript and subscript is not None:
-                # ``X(1:2)(3)`` is not a subscript; only the leading group is.
-                subscript = None
-            if subscript is not None and groups and groups[0] != subscript:
-                subscript = None
-            if dims is None:
-                continue
-            if subscript is None and dims:
-                before = text[: match.start()]
-                if name in subscripted or _UNSUBSCRIPTED_CONTEXT_RE.search(before):
-                    continue
-                if refmod is None and not after.lstrip().startswith("("):
-                    yield _finding(
-                        "subscript-usage",
-                        "SUBSCRIPT_MISSING",
-                        f"{item.name} is an element of a table (OCCURS) and is "
-                        "used here without a subscript",
-                        stmt.location,
-                        item.name,
-                    )
-                continue
-            if subscript is not None:
-                count = _subscript_count(subscript)
-                if not dims:
-                    yield _finding(
-                        "subscript-usage",
-                        "SUBSCRIPT_NOT_A_TABLE",
-                        f"{item.name}({subscript.strip()}) has a subscript, but "
-                        f"{item.name} is not in a table (no OCCURS)",
-                        stmt.location,
-                        item.name,
-                    )
-                elif count is not None and count != len(dims):
-                    yield _finding(
-                        "subscript-usage",
-                        "SUBSCRIPT_COUNT",
-                        f"{item.name}({subscript.strip()}) has {count} "
-                        f"subscript(s); {item.name} is in {len(dims)} OCCURS "
-                        "level(s)",
-                        stmt.location,
-                        item.name,
-                    )
-            if refmod is not None:
-                finding = self._refmod(item, refmod, stmt)
-                if finding is not None:
-                    yield finding
+            yield from self._check_reference_match(stmt, text, match, subscripted)
 
     def _refmod(self, item: CobolDataItem, refmod: str, stmt: Any) -> BugFinding | None:
         start_text, _, length_text = refmod.partition(":")

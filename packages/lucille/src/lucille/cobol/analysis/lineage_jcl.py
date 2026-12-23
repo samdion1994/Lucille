@@ -238,6 +238,91 @@ def _sum_ranges(control: str) -> tuple[tuple[int, int], ...]:
     return tuple(ranges)
 
 
+def _copy_passthroughs(
+    dds: list[Any],
+    job_name: str | None,
+    step_name: str | None,
+    program: str,
+    notes: list[str],
+) -> list[Passthrough]:
+    dst = _dsn(dds, "SYSUT2")
+    control = _control(dds, "SYSIN")
+    kind = (
+        "reformat"
+        if re.search(r"\b(GENERATE|RECORD)\b", control)
+        or (
+            dst is not None
+            and _unread_control(dds, ("SYSIN",), program, step_name, job_name, notes)
+        )
+        else "copy"
+    )
+    return [
+        Passthrough(src, dst, kind, (), job_name, step_name, program)
+        for src in _dsns(dds, "SYSUT1")
+        if dst
+    ]
+
+
+def _idcams_passthroughs(
+    dds: list[Any],
+    job_name: str | None,
+    step_name: str | None,
+    notes: list[str],
+) -> list[Passthrough]:
+    found = _repro_passthroughs(dds, job_name, step_name)
+    commands = _dsns(dds, "SYSIN")
+    if commands:
+        # A REPRO there would be a copy, but nothing says one
+        # is: the flow stops here, and says so.
+        notes.append(
+            f"{_step_label('IDCAMS', step_name, job_name)}: IDCAMS "
+            f"commands are read from {', '.join(commands)}, which "
+            "is not in-stream; a REPRO among them is not traced"
+        )
+    return found
+
+
+def _step_programs(
+    step: Any,
+    dds: list[Any],
+    program: str,
+    job_name: str | None,
+    step_name: str | None,
+    notes: list[str],
+) -> list[str]:
+    if program in TSO_LAUNCHERS:
+        return _tso_programs(
+            step, dds, _step_label(program, step_name, job_name), notes
+        )
+    if program in IMS_LAUNCHERS:
+        launched = launched_programs(program, parm=_parm(step))
+        return [launched[0].name if launched else program]
+    return [program]
+
+
+def _step_bindings(
+    dds: list[Any],
+    programs: list[str],
+    job_name: str | None,
+    step_name: str | None,
+) -> list[DatasetBinding]:
+    out: list[DatasetBinding] = []
+    for run_program in programs:
+        for dd_name, dd in _named(dds):
+            dsn = _dataset(dd)
+            if dd_name and dsn:
+                out.append(
+                    DatasetBinding(
+                        program=run_program,
+                        ddname=dd_name,
+                        dataset=dsn,
+                        job=job_name,
+                        step=step_name,
+                    )
+                )
+    return out
+
+
 def bindings_from_jobs(
     jobs: Iterable[Any],
     caveats: list[str] | None = None,
@@ -272,67 +357,21 @@ def bindings_from_jobs(
                 continue
             if program == _ICETOOL:
                 passthroughs += _icetool_passthroughs(dds, job_name, step_name, notes)
-                continue
-            if program in _SORT_PROGRAMS:
+            elif program in _SORT_PROGRAMS:
                 passthroughs += _sort_passthroughs(
                     dds, job_name, step_name, program, notes
                 )
-                continue
-            if program in _COPY_PROGRAMS:
-                dst = _dsn(dds, "SYSUT2")
-                control = _control(dds, "SYSIN")
-                kind = (
-                    "reformat"
-                    if re.search(r"\b(GENERATE|RECORD)\b", control)
-                    or (
-                        dst is not None
-                        and _unread_control(
-                            dds, ("SYSIN",), program, step_name, job_name, notes
-                        )
-                    )
-                    else "copy"
+            elif program in _COPY_PROGRAMS:
+                passthroughs += _copy_passthroughs(
+                    dds, job_name, step_name, program, notes
                 )
-                passthroughs += [
-                    Passthrough(src, dst, kind, (), job_name, step_name, program)
-                    for src in _dsns(dds, "SYSUT1")
-                    if dst
-                ]
-                continue
-            if program == "IDCAMS":
-                passthroughs += _repro_passthroughs(dds, job_name, step_name)
-                commands = _dsns(dds, "SYSIN")
-                if commands:
-                    # A REPRO there would be a copy, but nothing says one
-                    # is: the flow stops here, and says so.
-                    notes.append(
-                        f"{_step_label(program, step_name, job_name)}: IDCAMS "
-                        f"commands are read from {', '.join(commands)}, which "
-                        "is not in-stream; a REPRO among them is not traced"
-                    )
-                continue
-            programs = [program]
-            if program in TSO_LAUNCHERS:
-                programs = _tso_programs(
-                    step, dds, _step_label(program, step_name, job_name), notes
+            elif program == "IDCAMS":
+                passthroughs += _idcams_passthroughs(dds, job_name, step_name, notes)
+            else:
+                programs = _step_programs(
+                    step, dds, program, job_name, step_name, notes
                 )
-                if not programs:
-                    continue
-            elif program in IMS_LAUNCHERS:
-                launched = launched_programs(program, parm=_parm(step))
-                programs = [launched[0].name if launched else program]
-            for run_program in programs:
-                for dd_name, dd in _named(dds):
-                    dsn = _dataset(dd)
-                    if dd_name and dsn:
-                        bindings.append(
-                            DatasetBinding(
-                                program=run_program,
-                                ddname=dd_name,
-                                dataset=dsn,
-                                job=job_name,
-                                step=step_name,
-                            )
-                        )
+                bindings += _step_bindings(dds, programs, job_name, step_name)
     return bindings, passthroughs
 
 

@@ -126,6 +126,23 @@ _SQL_IN_TYPES = frozenset({"SELECT", "FETCH"})
 _SQL_OUT_TYPES = frozenset({"INSERT", "UPDATE", "DELETE"})
 
 
+def _into_target_write_names(statement: Any) -> list[str]:
+    names: list[str] = []
+    for entry in getattr(statement, "into_targets", None) or []:
+        if not isinstance(entry, dict):
+            continue
+        # UNSTRING's ``into_targets`` entries carry the receiving field under
+        # "target" (see UnstringStatement.add_into_target); "name" is kept
+        # for any hand-built dict shaped the older way.
+        name = entry.get("target") or entry.get("name")
+        if name:
+            names.append(name)
+        for key in ("delimiter_var", "count_var"):
+            if entry.get(key):
+                names.append(entry[key])
+    return names
+
+
 def _write_targets(statement: Any) -> list[str]:
     """Every name `statement` writes to, for the CALL argument-direction ladder.
 
@@ -152,27 +169,46 @@ def _write_targets(statement: Any) -> list[str]:
     into_target = getattr(statement, "into_target", None)
     if into_target:
         names.append(into_target)
-    for entry in getattr(statement, "into_targets", None) or []:
-        # UNSTRING's ``into_targets`` entries carry the receiving field under
-        # "target" (see UnstringStatement.add_into_target); "name" is kept
-        # for any hand-built dict shaped the older way.
-        name = (
-            (entry.get("target") or entry.get("name"))
-            if isinstance(entry, dict)
-            else None
-        )
-        if name:
-            names.append(name)
-        if isinstance(entry, dict):
-            for key in ("delimiter_var", "count_var"):
-                if entry.get(key):
-                    names.append(entry[key])
+    names.extend(_into_target_write_names(statement))
     if isinstance(statement, (StringStatement, UnstringStatement)):
         # POINTER is read *and* written; TALLYING is incremented in place.
         for attr in ("pointer_variable", "tallying_variable"):
             value = getattr(statement, attr, None)
             if value:
                 names.append(value)
+    return names
+
+
+def _arithmetic_read_names(statement: ArithmeticStatement) -> list[str]:
+    receivers = {name.upper() for name in statement.givings}
+    remainder = getattr(statement, "remainder", None)  # DIVIDE only
+    if isinstance(remainder, str) and remainder:
+        receivers.add(remainder.upper())
+    return [op for op in statement.operands if op.upper() not in receivers]
+
+
+def _compute_read_names(statement: ComputeStatement) -> list[str]:
+    tree = statement.expression_tree
+    names = _condition_field_names(tree) if isinstance(tree, CobolExpression) else []
+    # The string form is always captured; tokenizing it over-approximates
+    # (a FUNCTION name is included too) but every name is only ever
+    # compared against the argument, and it covers tree shapes the walk
+    # above skips.
+    text = statement.expression
+    if isinstance(text, str):
+        names.extend(RELAXED_IDENTIFIER_TOKEN_RE.findall(text))
+    return names
+
+
+def _unstring_read_names(statement: UnstringStatement) -> list[str]:
+    names = list(statement.delimiters)
+    for value in (
+        statement.source_operand,
+        statement.pointer_variable,
+        statement.tallying_variable,
+    ):
+        if value:
+            names.append(value)
     return names
 
 
@@ -195,39 +231,16 @@ def _write_shaped_read_names(statement: Any) -> list[str] | None:
         source = statement.source
         return [source] if isinstance(source, str) and source else []
     if isinstance(statement, ArithmeticStatement):
-        receivers = {name.upper() for name in statement.givings}
-        remainder = getattr(statement, "remainder", None)  # DIVIDE only
-        if isinstance(remainder, str) and remainder:
-            receivers.add(remainder.upper())
-        return [op for op in statement.operands if op.upper() not in receivers]
+        return _arithmetic_read_names(statement)
     if isinstance(statement, ComputeStatement):
-        tree = statement.expression_tree
-        names = (
-            _condition_field_names(tree) if isinstance(tree, CobolExpression) else []
-        )
-        # The string form is always captured; tokenizing it over-approximates
-        # (a FUNCTION name is included too) but every name is only ever
-        # compared against the argument, and it covers tree shapes the walk
-        # above skips.
-        text = statement.expression
-        if isinstance(text, str):
-            names.extend(RELAXED_IDENTIFIER_TOKEN_RE.findall(text))
-        return names
+        return _compute_read_names(statement)
     if isinstance(statement, StringStatement):
         names = list(statement.operands) + list(statement.delimiters)
         if statement.pointer_variable:
             names.append(statement.pointer_variable)
         return names
     if isinstance(statement, UnstringStatement):
-        names = list(statement.delimiters)
-        for value in (
-            statement.source_operand,
-            statement.pointer_variable,
-            statement.tallying_variable,
-        ):
-            if value:
-                names.append(value)
-        return names
+        return _unstring_read_names(statement)
     if isinstance(statement, SetStatement):
         names = [statement.value] if statement.value else []
         if statement.set_type in ("UP_BY", "DOWN_BY"):
@@ -299,40 +312,51 @@ def _condition_field_names(expr: CobolExpression | None) -> list[str]:
     return []
 
 
+def _selector_read_names(selector: Any) -> list[str]:
+    if not isinstance(selector, dict):
+        return []
+    names: list[str] = []
+    for key in ("value", "start", "end"):
+        value = selector.get(key)
+        if isinstance(value, str) and value.strip():
+            names.append(value.strip())
+    text = selector.get("text")
+    if isinstance(text, str):
+        # Over-approximates (a literal word is included too),
+        # harmless since every name is looked up against the
+        # layout index.
+        names.extend(RELAXED_IDENTIFIER_TOKEN_RE.findall(text))
+    return names
+
+
+def _evaluate_read_names(statement: EvaluateStatement) -> list[str]:
+    names: list[str] = []
+    for subject in statement.subjects:
+        if isinstance(subject, str):
+            if subject.strip():
+                names.append(subject.strip())
+        elif isinstance(subject, CobolExpression):
+            names.extend(_condition_field_names(subject))
+    for clause in statement.when_clauses:
+        for selector in clause.selectors:
+            names.extend(_selector_read_names(selector))
+    return names
+
+
 def _condition_read_names(statement: Any) -> list[str]:
     """Names a branching statement *reads* in its own condition -- an IF's
     condition tree, a PERFORM UNTIL's guard, an EVALUATE's subjects and its
     WHEN selectors. None of these reach the statement's generic
     ``.operands`` bag (an IfStatement's is empty), so a CALL argument whose
     only later use is ``IF WS-RC = 'Y'`` used to look unread."""
-    names: list[str] = []
     if isinstance(statement, IfStatement):
-        names.extend(_condition_field_names(statement.condition))
-    elif isinstance(statement, PerformStatement):
+        return _condition_field_names(statement.condition)
+    if isinstance(statement, PerformStatement):
         until = statement.until_condition
-        names.extend(_condition_field_names(getattr(until, "condition_tree", None)))
-    elif isinstance(statement, EvaluateStatement):
-        for subject in statement.subjects:
-            if isinstance(subject, str):
-                if subject.strip():
-                    names.append(subject.strip())
-            elif isinstance(subject, CobolExpression):
-                names.extend(_condition_field_names(subject))
-        for clause in statement.when_clauses:
-            for selector in clause.selectors:
-                if not isinstance(selector, dict):
-                    continue
-                for key in ("value", "start", "end"):
-                    value = selector.get(key)
-                    if isinstance(value, str) and value.strip():
-                        names.append(value.strip())
-                text = selector.get("text")
-                if isinstance(text, str):
-                    # Over-approximates (a literal word is included too),
-                    # harmless since every name is looked up against the
-                    # layout index.
-                    names.extend(RELAXED_IDENTIFIER_TOKEN_RE.findall(text))
-    return names
+        return _condition_field_names(getattr(until, "condition_tree", None))
+    if isinstance(statement, EvaluateStatement):
+        return _evaluate_read_names(statement)
+    return []
 
 
 _WRITE_SHAPED_ATTRS = ("targets", "givings", "target", "into_target", "into_targets")
@@ -650,6 +674,28 @@ class BoundaryInventoryAnalyzer:
 
     # -- per-statement classification ------------------------------------
 
+    @staticmethod
+    def _classify_sort_or_merge(
+        statement: SortStatement | MergeStatement,
+        paragraph_name: str,
+        report: BoundaryReport,
+    ) -> None:
+        # SORT/MERGE USING reads whole files and GIVING writes them, but
+        # neither is a boundary lucille mock's mock surface knows (#498,
+        # pending a decision on its key/category).  Say so, rather than
+        # report full coverage for a program whose only I/O this is.
+        verb = "SORT" if isinstance(statement, SortStatement) else "MERGE"
+        for phrase, files in (
+            ("USING", statement.using_files),
+            ("GIVING", statement.giving_files),
+        ):
+            for file_name in files:
+                report.unresolved.append(
+                    f"{verb} {phrase} file {file_name.upper()} in "
+                    f"{paragraph_name} is not modelled as a boundary: no "
+                    "fixture or expectation is generated for it"
+                )
+
     def _classify(
         self,
         statement: Any,
@@ -674,21 +720,7 @@ class BoundaryInventoryAnalyzer:
                 return
 
         if isinstance(statement, (SortStatement, MergeStatement)):
-            # SORT/MERGE USING reads whole files and GIVING writes them, but
-            # neither is a boundary lucille mock's mock surface knows (#498,
-            # pending a decision on its key/category).  Say so, rather than
-            # report full coverage for a program whose only I/O this is.
-            verb = "SORT" if isinstance(statement, SortStatement) else "MERGE"
-            for phrase, files in (
-                ("USING", statement.using_files),
-                ("GIVING", statement.giving_files),
-            ):
-                for file_name in files:
-                    report.unresolved.append(
-                        f"{verb} {phrase} file {file_name.upper()} in "
-                        f"{paragraph_name} is not modelled as a boundary: no "
-                        "fixture or expectation is generated for it"
-                    )
+            self._classify_sort_or_merge(statement, paragraph_name, report)
             return
 
         if isinstance(statement, CallStatement):
@@ -745,6 +777,114 @@ class BoundaryInventoryAnalyzer:
             label for attr, label in _HANDLER_LABELS if getattr(statement, attr, None)
         ]
 
+    @staticmethod
+    def _classify_open_close(
+        statement: Any,
+        category: str,
+        ref: Any,
+        index: ProgramLayoutIndex,
+        report: BoundaryReport,
+        handlers: list[str],
+    ) -> None:
+        for file_name in getattr(statement, "file_names", []) or []:
+            if not file_name:
+                continue
+            # OPEN/CLOSE carry no data payload but do set the file's
+            # declared FILE STATUS field -- resolved the same way the
+            # READ/DELETE/START/UNLOCK branch below does, so a later
+            # phase (ScenarioPlanner's "OPEN -> FILE STATUS 35" error
+            # family) can actually target it.
+            facts = index.file_facts(file_name)
+            report.boundaries.append(
+                Boundary(
+                    ref=ref(category, file_name.upper()),
+                    direction="STATUS_ONLY",
+                    status_field=(
+                        facts.file_status_field if facts is not None else None
+                    ),
+                    handlers=handlers,
+                )
+            )
+
+    @staticmethod
+    def _classify_write_rewrite(
+        statement: Any,
+        category: str,
+        ref: Any,
+        index: ProgramLayoutIndex,
+        report: BoundaryReport,
+        handlers: list[str],
+    ) -> None:
+        record_name = getattr(statement, "record_name", None)
+        if not record_name:
+            report.unresolved.append(
+                f"{category} in {ref(category, '').paragraph}: no record name"
+            )
+            return
+        # WRITE/REWRITE name the whole *record* (COBOL syntax, not the
+        # FD) -- a group item, which flatten_record/resolve() never
+        # indexes on its own name (it only emits FieldSpecs for
+        # elementary leaves). record_named() looks up the group itself.
+        record = index.record_named(record_name)
+        record_names = [record.name] if record else []
+        gaps: list[str] = []
+        if not record:
+            gaps.append(
+                f"{category} {record_name}: record not resolvable in layout index"
+            )
+            report.unresolved.extend(gaps)
+        # The FILE STATUS of the FD the record belongs to: a WRITE or
+        # REWRITE sets it like any other operation on the file.
+        fd_file = record.get_metadata("fd_file_name") if record else None
+        write_facts = index.file_facts(str(fd_file)) if fd_file else None
+        report.boundaries.append(
+            Boundary(
+                ref=ref(category, record_name.upper()),
+                direction="OUT",
+                record_names=record_names,
+                status_field=(
+                    write_facts.file_status_field if write_facts is not None else None
+                ),
+                handlers=handlers,
+                unresolved=gaps,
+            )
+        )
+
+    @staticmethod
+    def _classify_read(
+        statement: Any,
+        file_name: str,
+        ref: Any,
+        index: ProgramLayoutIndex,
+        report: BoundaryReport,
+        status_field: str | None,
+        handlers: list[str],
+    ) -> None:
+        record_names: list[str] = []
+        into_target = getattr(statement, "into_target", None)
+        if into_target:
+            # INTO names a whole record (typically a WORKING-STORAGE
+            # group the FD's record gets copied into), not a field.
+            into_record = index.record_named(into_target)
+            if into_record:
+                record_names = [into_record.name]
+        if not record_names:
+            record_names = [r.name for r in index.records_for_file(file_name)]
+        gaps: list[str] = []
+        if not record_names:
+            gaps.append(f"READ {file_name}: no record layout resolvable")
+            report.unresolved.extend(gaps)
+        report.boundaries.append(
+            Boundary(
+                ref=ref("READ", file_name.upper()),
+                direction="IN",
+                record_names=record_names,
+                status_field=status_field,
+                handlers=handlers,
+                unresolved=gaps,
+            )
+        )
+
     def _classify_file_op(
         self,
         statement: Any,
@@ -756,63 +896,12 @@ class BoundaryInventoryAnalyzer:
         handlers = self._handlers_present(statement)
 
         if category in ("OPEN", "CLOSE"):
-            for file_name in getattr(statement, "file_names", []) or []:
-                if not file_name:
-                    continue
-                # OPEN/CLOSE carry no data payload but do set the file's
-                # declared FILE STATUS field -- resolved the same way the
-                # READ/DELETE/START/UNLOCK branch below does, so a later
-                # phase (ScenarioPlanner's "OPEN -> FILE STATUS 35" error
-                # family) can actually target it.
-                facts = index.file_facts(file_name)
-                report.boundaries.append(
-                    Boundary(
-                        ref=ref(category, file_name.upper()),
-                        direction="STATUS_ONLY",
-                        status_field=(
-                            facts.file_status_field if facts is not None else None
-                        ),
-                        handlers=handlers,
-                    )
-                )
+            self._classify_open_close(statement, category, ref, index, report, handlers)
             return
 
         if category in ("WRITE", "REWRITE"):
-            record_name = getattr(statement, "record_name", None)
-            if not record_name:
-                report.unresolved.append(
-                    f"{category} in {ref(category, '').paragraph}: no record name"
-                )
-                return
-            # WRITE/REWRITE name the whole *record* (COBOL syntax, not the
-            # FD) -- a group item, which flatten_record/resolve() never
-            # indexes on its own name (it only emits FieldSpecs for
-            # elementary leaves). record_named() looks up the group itself.
-            record = index.record_named(record_name)
-            record_names = [record.name] if record else []
-            gaps: list[str] = []
-            if not record:
-                gaps.append(
-                    f"{category} {record_name}: record not resolvable in layout index"
-                )
-                report.unresolved.extend(gaps)
-            # The FILE STATUS of the FD the record belongs to: a WRITE or
-            # REWRITE sets it like any other operation on the file.
-            fd_file = record.get_metadata("fd_file_name") if record else None
-            write_facts = index.file_facts(str(fd_file)) if fd_file else None
-            report.boundaries.append(
-                Boundary(
-                    ref=ref(category, record_name.upper()),
-                    direction="OUT",
-                    record_names=record_names,
-                    status_field=(
-                        write_facts.file_status_field
-                        if write_facts is not None
-                        else None
-                    ),
-                    handlers=handlers,
-                    unresolved=gaps,
-                )
+            self._classify_write_rewrite(
+                statement, category, ref, index, report, handlers
             )
             return
 
@@ -822,41 +911,19 @@ class BoundaryInventoryAnalyzer:
             report.unresolved.append(f"{category}: no file name")
             return
 
-        record_names = []
-        status_field = None
         facts = index.file_facts(file_name)
-        if facts is not None:
-            status_field = facts.file_status_field
+        status_field = facts.file_status_field if facts is not None else None
 
         if category == "READ":
-            into_target = getattr(statement, "into_target", None)
-            if into_target:
-                # INTO names a whole record (typically a WORKING-STORAGE
-                # group the FD's record gets copied into), not a field.
-                into_record = index.record_named(into_target)
-                if into_record:
-                    record_names = [into_record.name]
-            if not record_names:
-                record_names = [r.name for r in index.records_for_file(file_name)]
-            gaps = []
-            if not record_names:
-                gaps.append(f"READ {file_name}: no record layout resolvable")
-                report.unresolved.extend(gaps)
-            report.boundaries.append(
-                Boundary(
-                    ref=ref(category, file_name.upper()),
-                    direction="IN",
-                    record_names=record_names,
-                    status_field=status_field,
-                    handlers=handlers,
-                    unresolved=gaps,
-                )
+            self._classify_read(
+                statement, file_name, ref, index, report, status_field, handlers
             )
             return
 
         # DELETE / START / UNLOCK: no data payload, status-only.
-        if facts is not None and facts.record_key:
-            record_names = [facts.record_key]
+        record_names = (
+            [facts.record_key] if facts is not None and facts.record_key else []
+        )
         report.boundaries.append(
             Boundary(
                 ref=ref(category, file_name.upper()),
@@ -1053,7 +1120,76 @@ class BoundaryInventoryAnalyzer:
         return "OUT"
 
     @staticmethod
+    def _name_touches_arg(
+        name: str | None,
+        arg_name: str,
+        arg_path: tuple[str, ...],
+        index: ProgramLayoutIndex,
+    ) -> bool:
+        if not name:
+            return False
+        if name.upper() == arg_name.upper():
+            return True
+        other = index.resolve(name)
+        other_path = other.spec.path if other else (name.upper(),)
+        shorter, longer = sorted((arg_path, other_path), key=len)
+        return longer[: len(shorter)] == shorter
+
+    @classmethod
+    def _after_call_effect(
+        cls,
+        statement: Any,
+        arg_name: str,
+        arg_path: tuple[str, ...],
+        index: ProgramLayoutIndex,
+    ) -> str | None:
+        if _is_write_shaped(statement):
+            # A write-shaped statement's generic ``.operands`` also holds
+            # its own write targets, so its reads come from the per-type
+            # read list -- checked *before* its writes, since a verb
+            # like ``ADD X TO ARG`` reads ARG before storing into it.
+            reads = _write_shaped_read_names(statement)
+            if reads is None:
+                # A write-shaped type this module cannot read precisely:
+                # an operand naming arg that is not one of its write
+                # targets may be a read -- do not grade it OUT on a guess.
+                writes = _write_targets(statement)
+                if any(
+                    cls._name_touches_arg(op, arg_name, arg_path, index)
+                    for op in getattr(statement, "operands", None) or []
+                    if op not in writes
+                ):
+                    return "uncertain"
+            elif any(
+                cls._name_touches_arg(name, arg_name, arg_path, index) for name in reads
+            ):
+                return "read"
+            if any(
+                cls._name_touches_arg(t, arg_name, arg_path, index)
+                for t in _write_targets(statement)
+            ):
+                return "write"
+            return None
+        if any(
+            cls._name_touches_arg(t, arg_name, arg_path, index)
+            for t in _write_targets(statement)
+        ):
+            return "write"
+        if any(
+            cls._name_touches_arg(op, arg_name, arg_path, index)
+            for op in getattr(statement, "operands", None) or []
+        ):
+            return "read"
+        if any(
+            cls._name_touches_arg(name, arg_name, arg_path, index)
+            for name in _condition_read_names(statement)
+        ):
+            return "read"
+        return None
+
+    @classmethod
     def _caller_dataflow_direction(
+        cls,
         arg_name: str,
         index: ProgramLayoutIndex,
         enclosing_statements: list[Any],
@@ -1069,70 +1205,28 @@ class BoundaryInventoryAnalyzer:
         resolved_arg = index.resolve(arg_name)
         arg_path = resolved_arg.spec.path if resolved_arg else (arg_name.upper(),)
 
-        def touches(name: str | None) -> bool:
-            if not name:
-                return False
-            if name.upper() == arg_name.upper():
-                return True
-            other = index.resolve(name)
-            other_path = other.spec.path if other else (name.upper(),)
-            shorter, longer = sorted((arg_path, other_path), key=len)
-            return longer[: len(shorter)] == shorter
-
         wrote_before = any(
-            touches(t)
+            cls._name_touches_arg(t, arg_name, arg_path, index)
             for statement in enclosing_statements[:position]
             for t in _write_targets(statement)
         )
 
-        read_after = False
-        write_after = False
-        uncertain_after = False
+        effect: str | None = None
         for statement in enclosing_statements[position + 1 :]:
-            if _is_write_shaped(statement):
-                # A write-shaped statement's generic ``.operands`` also holds
-                # its own write targets, so its reads come from the per-type
-                # read list -- checked *before* its writes, since a verb
-                # like ``ADD X TO ARG`` reads ARG before storing into it.
-                reads = _write_shaped_read_names(statement)
-                if reads is None:
-                    # A write-shaped type this module cannot read precisely:
-                    # an operand naming arg that is not one of its write
-                    # targets may be a read -- do not grade it OUT on a guess.
-                    writes = _write_targets(statement)
-                    if any(
-                        touches(op)
-                        for op in getattr(statement, "operands", None) or []
-                        if op not in writes
-                    ):
-                        uncertain_after = True
-                        break
-                elif any(touches(name) for name in reads):
-                    read_after = True
-                    break
-                if any(touches(t) for t in _write_targets(statement)):
-                    write_after = True
-                    break
-                continue
-            if any(touches(t) for t in _write_targets(statement)):
-                write_after = True
-                break
-            if any(touches(op) for op in getattr(statement, "operands", None) or []):
-                read_after = True
-                break
-            if any(touches(name) for name in _condition_read_names(statement)):
-                read_after = True
+            effect = cls._after_call_effect(statement, arg_name, arg_path, index)
+            if effect is not None:
                 break
 
-        if uncertain_after:
+        if effect == "uncertain":
             return "BIDIRECTIONAL", "assumed-bidirectional"
+        read_after = effect == "read"
         if wrote_before and not read_after:
             return "OUT", "caller-dataflow"
         if read_after and not wrote_before:
             return "IN", "caller-dataflow"
         if wrote_before and read_after:
             return "BIDIRECTIONAL", "caller-dataflow"
-        if write_after:
+        if effect == "write":
             # Written only after the call, never before or read from --
             # nothing observed the caller-supplied value, so it is the
             # callee that must be producing it.

@@ -247,76 +247,52 @@ def _preferred_values(spec: FieldSpec) -> tuple[str, ...]:
     return SQLCODE_PREFERENCES.get(kind, ())
 
 
-def solve(
+def _try_enum_witness(
     spec: FieldSpec, constraints: list[FieldConstraint]
-) -> Witness | Unsatisfiable:
-    """Solve *constraints* against *spec*'s domain and pick a witness.
-
-    Witness picking is deterministic: the grid value at the midpoint of a
-    numeric interval (scanning forward past exclusions, wrapping to the low
-    bound), the first allowed literal in sorted order for text, the first
-    remaining enumerated value for a level-88 domain.
-    """
-    # A field with level-88s gets the enumerated domain FIRST when any set-op
-    # is in play: for `IF NOT TYPE-P-BAL-M` against 88s "05"/"09" the useful
-    # witness is the other *declared* value, "09", not some arbitrary string
-    # the PICTURE also admits. But the enum is only a preference, never the
-    # field's real domain -- a `not_in_set` covering every declared 88 value
-    # (exactly what an `EVALUATE TRUE / WHEN <88> ... WHEN OTHER` chain's
-    # OTHER arm negates to) empties it, and the answer there is a value
-    # outside the enum, which the PICTURE does admit. So an emptied enum
-    # falls back to the picture-derived domain and re-applies the same
-    # constraints, rather than reporting Unsatisfiable for a branch that is
-    # perfectly satisfiable.
-    enum_first = bool(spec.condition_values) and any(
-        c.op in ("in_set", "not_in_set") for c in constraints
+) -> tuple[Domain, str] | None:
+    if not (
+        spec.condition_values
+        and any(c.op in ("in_set", "not_in_set") for c in constraints)
+    ):
+        return None
+    # A figurative word among the 88 VALUEs (`VALUE SPACES`) is not a
+    # literal the field can hold as written: picked here it rendered as
+    # "SPA" into a PIC X(3). Leave it out of the preference list.
+    domain = EnumDomain(
+        [v for v in spec.condition_values if v.upper() not in _FIGURATIVE_VALUES]
     )
-    witness: str | None = None
-    domain: Domain
-    if enum_first:
-        # A figurative word among the 88 VALUEs (`VALUE SPACES`) is not a
-        # literal the field can hold as written: picked here it rendered as
-        # "SPA" into a PIC X(3). Leave it out of the preference list.
-        domain = EnumDomain(
-            [v for v in spec.condition_values if v.upper() not in _FIGURATIVE_VALUES]
-        )
-        if all(_apply(domain, c) is None for c in constraints):
-            # The enum narrows only by set ops; a relational conjunct
-            # alongside one (`IF NOT HIGH-V AND WS-C > 5`) is a no-op there.
-            # So each surviving declared value is re-checked against EVERY
-            # conjunct in the field's real (picture) domain, and the first
-            # that holds is the witness. None holding falls through to the
-            # picture domain, which solves the relational part itself.
-            for candidate in domain.values:
-                pinned = _pinned_picture_domain(spec, candidate, constraints)
-                if pinned is not None:
-                    domain = pinned
-                    witness = pinned.pick()
-                    break
+    if not all(_apply(domain, c) is None for c in constraints):
+        return None
+    # The enum narrows only by set ops; a relational conjunct
+    # alongside one (`IF NOT HIGH-V AND WS-C > 5`) is a no-op there.
+    # So each surviving declared value is re-checked against EVERY
+    # conjunct in the field's real (picture) domain, and the first
+    # that holds is the witness. None holding falls through to the
+    # picture domain, which solves the relational part itself.
+    for candidate in domain.values:
+        pinned = _pinned_picture_domain(spec, candidate, constraints)
+        if pinned is not None:
+            picked = pinned.pick()
+            return (pinned, picked) if picked is not None else None
+    return None
 
-    if witness is None and constraints:
-        for candidate in _preferred_values(spec):
-            pinned = _pinned_picture_domain(spec, candidate, constraints)
-            if pinned is not None:
-                domain = pinned
-                witness = pinned.pick()
-                break
 
-    if witness is None:
-        domain = _picture_domain(spec)
-        for constraint in constraints:
-            reason = _apply(domain, constraint)
-            if reason is not None:
-                return Unsatisfiable(
-                    f"{reason} after applying {constraint.op} from {constraint.origin}"
-                )
-        witness = domain.pick()
+def _try_preferred_witness(
+    spec: FieldSpec, constraints: list[FieldConstraint]
+) -> tuple[Domain, str] | None:
+    if not constraints:
+        return None
+    for candidate in _preferred_values(spec):
+        pinned = _pinned_picture_domain(spec, candidate, constraints)
+        if pinned is not None:
+            picked = pinned.pick()
+            return (pinned, picked) if picked is not None else None
+    return None
 
-    if witness is None:
-        return Unsatisfiable("no witness available in domain")
 
-    factory = ValueFactory(random.Random(0), DataGeneratorOptions())
-    rendered = factory.render(spec, str(witness))
+def _validate_rendered_witness(
+    spec: FieldSpec, domain: Domain, witness: str, rendered: str
+) -> Unsatisfiable | None:
     if (
         isinstance(domain, TextDomain)
         and domain.allowed is not None
@@ -346,6 +322,53 @@ def solve(
         return Unsatisfiable(
             f"rendered witness {rendered!r} violates the constraint set"
         )
+    return None
+
+
+def solve(
+    spec: FieldSpec, constraints: list[FieldConstraint]
+) -> Witness | Unsatisfiable:
+    """Solve *constraints* against *spec*'s domain and pick a witness.
+
+    Witness picking is deterministic: the grid value at the midpoint of a
+    numeric interval (scanning forward past exclusions, wrapping to the low
+    bound), the first allowed literal in sorted order for text, the first
+    remaining enumerated value for a level-88 domain.
+    """
+    # A field with level-88s gets the enumerated domain FIRST when any set-op
+    # is in play: for `IF NOT TYPE-P-BAL-M` against 88s "05"/"09" the useful
+    # witness is the other *declared* value, "09", not some arbitrary string
+    # the PICTURE also admits. But the enum is only a preference, never the
+    # field's real domain -- a `not_in_set` covering every declared 88 value
+    # (exactly what an `EVALUATE TRUE / WHEN <88> ... WHEN OTHER` chain's
+    # OTHER arm negates to) empties it, and the answer there is a value
+    # outside the enum, which the PICTURE does admit. So an emptied enum
+    # falls back to the picture-derived domain and re-applies the same
+    # constraints, rather than reporting Unsatisfiable for a branch that is
+    # perfectly satisfiable.
+    chosen = _try_enum_witness(spec, constraints) or _try_preferred_witness(
+        spec, constraints
+    )
+    if chosen is not None:
+        domain, witness = chosen
+    else:
+        domain = _picture_domain(spec)
+        for constraint in constraints:
+            reason = _apply(domain, constraint)
+            if reason is not None:
+                return Unsatisfiable(
+                    f"{reason} after applying {constraint.op} from {constraint.origin}"
+                )
+        picked = domain.pick()
+        if picked is None:
+            return Unsatisfiable("no witness available in domain")
+        witness = picked
+
+    factory = ValueFactory(random.Random(0), DataGeneratorOptions())
+    rendered = factory.render(spec, str(witness))
+    failure = _validate_rendered_witness(spec, domain, witness, rendered)
+    if failure is not None:
+        return failure
     return Witness(rendered)
 
 
@@ -480,21 +503,88 @@ def _apply_enum(domain: EnumDomain, c: FieldConstraint) -> bool:
     return bool(domain.values)
 
 
+def _apply_numeric_figurative(domain: NumericDomain, c: FieldConstraint) -> str | None:
+    fig = c.values[0].upper() if c.values else ""
+    if fig not in _ZERO_FIGURATIVES:
+        if c.negated:
+            return None  # no number is SPACES/LOW-VALUES: every one differs
+        # A numeric witness can never *be* SPACES / LOW-VALUES / QUOTES:
+        # the branch that needs one is not reachable with generated data.
+        return f"a numeric field cannot be generated equal to {fig or 'it'}"
+    return _apply_numeric(
+        domain,
+        FieldConstraint(c.field, "ne" if c.negated else "eq", ("0",), c.origin),
+    )
+
+
+def _apply_numeric_set(domain: NumericDomain, c: FieldConstraint) -> str | None:
+    parsed: list[Decimal] = []
+    for raw in c.values:
+        try:
+            candidate = Decimal(_numeric_literal_text(raw))
+        except InvalidOperation:
+            continue
+        if candidate.is_finite():
+            parsed.append(candidate)
+    if not parsed:
+        return None
+    if c.op == "not_in_set":
+        domain.excluded.update(parsed)
+        return (
+            None
+            if domain.lo < domain.hi or domain.lo not in domain.excluded
+            else _EMPTY
+        )
+    # in_set: an interval cannot express a discrete allow-set, so narrow
+    # to the first admissible member -- sound (it satisfies the set) and
+    # deterministic, at the cost of generality no caller depends on.
+    for candidate in parsed:
+        if domain.lo <= candidate <= domain.hi and candidate not in domain.excluded:
+            domain.lo = domain.hi = candidate
+            domain.excluded = set()
+            return None
+    return _EMPTY
+
+
+def _apply_numeric_relation(
+    domain: NumericDomain, op: str, value: Decimal
+) -> str | None:
+    if op == "eq":
+        if not (domain.lo <= value <= domain.hi) or value in domain.excluded:
+            return _EMPTY
+        domain.lo = domain.hi = value
+        domain.excluded = set()
+        return None
+    if op == "ne":
+        domain.excluded.add(value)
+        return (
+            None
+            if domain.lo < domain.hi or domain.lo not in domain.excluded
+            else _EMPTY
+        )
+    # Same wide-precision reasoning as NumericDomain.pick(): snap strict
+    # bounds to the exact nearest representable grid point (so e.g. `< 0.5`
+    # on PIC 9(3) yields hi=0, not hi=-0.5).
+    if op == "gt":
+        domain.lo = max(domain.lo, _next_grid_above(value, domain.decimals))
+        return None if domain.lo <= domain.hi else _EMPTY
+    if op == "ge":
+        domain.lo = max(domain.lo, value)
+        return None if domain.lo <= domain.hi else _EMPTY
+    if op == "lt":
+        domain.hi = min(domain.hi, _prev_grid_below(value, domain.decimals))
+        return None if domain.lo <= domain.hi else _EMPTY
+    if op == "le":
+        domain.hi = min(domain.hi, value)
+        return None if domain.lo <= domain.hi else _EMPTY
+    return None
+
+
 def _apply_numeric(domain: NumericDomain, c: FieldConstraint) -> str | None:
     """Narrow *domain* by *c*. ``None`` on success, else why it failed --
     the same contract as :func:`_apply_text`."""
     if c.op == "figurative":
-        fig = c.values[0].upper() if c.values else ""
-        if fig not in _ZERO_FIGURATIVES:
-            if c.negated:
-                return None  # no number is SPACES/LOW-VALUES: every one differs
-            # A numeric witness can never *be* SPACES / LOW-VALUES / QUOTES:
-            # the branch that needs one is not reachable with generated data.
-            return f"a numeric field cannot be generated equal to {fig or 'it'}"
-        return _apply_numeric(
-            domain,
-            FieldConstraint(c.field, "ne" if c.negated else "eq", ("0",), c.origin),
-        )
+        return _apply_numeric_figurative(domain, c)
 
     # Set ops reach a numeric domain only via the enum-domain fallback in
     # solve() (a level-88 field whose enum was emptied), and must be enforced
@@ -508,32 +598,7 @@ def _apply_numeric(domain: NumericDomain, c: FieldConstraint) -> str | None:
     # excluded value); `test_numeric_field_enforces_not_in_set_after_fallback`
     # now bounds the domain so the midpoint lands exactly on it.
     if c.op in ("in_set", "not_in_set"):
-        parsed = []
-        for raw in c.values:
-            try:
-                candidate = Decimal(_numeric_literal_text(raw))
-            except InvalidOperation:
-                continue
-            if candidate.is_finite():
-                parsed.append(candidate)
-        if not parsed:
-            return None
-        if c.op == "not_in_set":
-            domain.excluded.update(parsed)
-            return (
-                None
-                if domain.lo < domain.hi or domain.lo not in domain.excluded
-                else _EMPTY
-            )
-        # in_set: an interval cannot express a discrete allow-set, so narrow
-        # to the first admissible member -- sound (it satisfies the set) and
-        # deterministic, at the cost of generality no caller depends on.
-        for candidate in parsed:
-            if domain.lo <= candidate <= domain.hi and candidate not in domain.excluded:
-                domain.lo = domain.hi = candidate
-                domain.excluded = set()
-                return None
-        return _EMPTY
+        return _apply_numeric_set(domain, c)
 
     if c.op not in ("eq", "ne", "gt", "ge", "lt", "le"):
         return None  # class_numeric/class_alphabetic: no-op on a numeric domain in v1
@@ -554,36 +619,7 @@ def _apply_numeric(domain: NumericDomain, c: FieldConstraint) -> str | None:
         )
     if not value.is_finite():
         return f"literal {c.values[0]!r} is not a finite number"
-
-    if c.op == "eq":
-        if not (domain.lo <= value <= domain.hi) or value in domain.excluded:
-            return _EMPTY
-        domain.lo = domain.hi = value
-        domain.excluded = set()
-        return None
-    if c.op == "ne":
-        domain.excluded.add(value)
-        return (
-            None
-            if domain.lo < domain.hi or domain.lo not in domain.excluded
-            else _EMPTY
-        )
-    # Same wide-precision reasoning as NumericDomain.pick(): snap strict
-    # bounds to the exact nearest representable grid point (so e.g. `< 0.5`
-    # on PIC 9(3) yields hi=0, not hi=-0.5).
-    if c.op == "gt":
-        domain.lo = max(domain.lo, _next_grid_above(value, domain.decimals))
-        return None if domain.lo <= domain.hi else _EMPTY
-    if c.op == "ge":
-        domain.lo = max(domain.lo, value)
-        return None if domain.lo <= domain.hi else _EMPTY
-    if c.op == "lt":
-        domain.hi = min(domain.hi, _prev_grid_below(value, domain.decimals))
-        return None if domain.lo <= domain.hi else _EMPTY
-    if c.op == "le":
-        domain.hi = min(domain.hi, value)
-        return None if domain.lo <= domain.hi else _EMPTY
-    return None
+    return _apply_numeric_relation(domain, c.op, value)
 
 
 def _next_grid_above(value: Decimal, decimals: int) -> Decimal:

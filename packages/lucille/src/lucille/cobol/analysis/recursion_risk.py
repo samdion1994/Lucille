@@ -117,16 +117,40 @@ class RecursionRiskReport:
 _MAX_EITHER_HOPS = 10
 
 
-def _components(flow_report: ProgramFlowReport) -> dict[str, frozenset[str]]:
-    """Map each procedure to its strongly connected component over the
-    edges a loop can travel (``_ESCAPE_EDGE_TYPES``), by Tarjan's algorithm
-    (iterative, so a long GO TO chain cannot hit the recursion limit)."""
+def _escape_successors(flow_report: ProgramFlowReport) -> dict[str, list[str]]:
+    """Build adjacency list for edges a loop can travel (``_ESCAPE_EDGE_TYPES``)."""
     succ: dict[str, list[str]] = {}
     for edge in flow_report.edges:
         if edge.edge_type in _ESCAPE_EDGE_TYPES:
             succ.setdefault(edge.source, []).append(edge.target)
             succ.setdefault(edge.target, [])
+    return succ
 
+
+def _pop_scc(
+    node: str,
+    stack: list[str],
+    on_stack: set[str],
+    result: dict[str, frozenset[str]],
+) -> None:
+    """Pop one strongly connected component rooted at *node* into *result*."""
+    members: list[str] = []
+    while True:
+        member = stack.pop()
+        on_stack.discard(member)
+        members.append(member)
+        if member == node:
+            break
+    component = frozenset(members)
+    for member in members:
+        result[member] = component
+
+
+def _components(flow_report: ProgramFlowReport) -> dict[str, frozenset[str]]:
+    """Map each procedure to its strongly connected component over the
+    edges a loop can travel (``_ESCAPE_EDGE_TYPES``), by Tarjan's algorithm
+    (iterative, so a long GO TO chain cannot hit the recursion limit)."""
+    succ = _escape_successors(flow_report)
     index: dict[str, int] = {}
     low: dict[str, int] = {}
     on_stack: set[str] = set()
@@ -154,16 +178,7 @@ def _components(flow_report: ProgramFlowReport) -> dict[str, frozenset[str]]:
                     low[node] = min(low[node], index[target])
                 continue
             if low[node] == index[node]:
-                members: list[str] = []
-                while True:
-                    member = stack.pop()
-                    on_stack.discard(member)
-                    members.append(member)
-                    if member == node:
-                        break
-                component = frozenset(members)
-                for member in members:
-                    result[member] = component
+                _pop_scc(node, stack, on_stack, result)
             if work:
                 parent = work[-1][0]
                 low[parent] = min(low[parent], low[node])

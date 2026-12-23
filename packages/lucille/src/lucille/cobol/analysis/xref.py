@@ -1026,6 +1026,26 @@ class XrefAnalyzer:
                 if fd_file:
                     self._define_file(str(fd_file), record.location)
 
+    @staticmethod
+    def _special_names_entries(special: dict[str, Any]) -> list[tuple[str, str]]:
+        """Extract ``(name, kind)`` pairs from one SPECIAL-NAMES metadata dict."""
+        declared: list[tuple[str, str]] = []
+        for entry in special.get("mnemonic_definitions") or []:
+            if entry.get("mnemonic_name"):
+                declared.append((entry["mnemonic_name"], KIND_MNEMONIC_NAME))
+            for key in ("on_status", "off_status"):
+                if entry.get(key):
+                    declared.append((entry[key], KIND_CONDITION_NAME))
+        for key, kind in (
+            ("class_definitions", KIND_CLASS_NAME),
+            ("alphabet_definitions", KIND_ALPHABET_NAME),
+            ("symbolic_characters", KIND_SYMBOLIC_CHARACTER),
+        ):
+            for entry in special.get(key) or []:
+                if entry.get("name"):
+                    declared.append((entry["name"], kind))
+        return declared
+
     def _collect_special_names(self, ast: CobolProgram) -> None:
         """Every name the SPECIAL-NAMES paragraph declares (#519).
 
@@ -1046,22 +1066,7 @@ class XrefAnalyzer:
             special = section.get_metadata("special_names")
             if not isinstance(special, dict):
                 continue
-            declared: list[tuple[str, str]] = []
-            for entry in special.get("mnemonic_definitions") or []:
-                if entry.get("mnemonic_name"):
-                    declared.append((entry["mnemonic_name"], KIND_MNEMONIC_NAME))
-                for key in ("on_status", "off_status"):
-                    if entry.get(key):
-                        declared.append((entry[key], KIND_CONDITION_NAME))
-            for key, kind in (
-                ("class_definitions", KIND_CLASS_NAME),
-                ("alphabet_definitions", KIND_ALPHABET_NAME),
-                ("symbolic_characters", KIND_SYMBOLIC_CHARACTER),
-            ):
-                for entry in special.get(key) or []:
-                    if entry.get("name"):
-                        declared.append((entry["name"], kind))
-            for name, kind in declared:
+            for name, kind in self._special_names_entries(special):
                 if str(name).upper() in self._data:
                     continue
                 self._define(str(name), kind, section.location, section="SPECIAL-NAMES")
@@ -1273,34 +1278,38 @@ class XrefAnalyzer:
         # SCREEN SECTION USING / FROM / TO operands (#501): FROM is shown,
         # TO is stored by ACCEPT, USING is both.
         if data_div is not None:
-            for reference in screen_section_references(data_div):
-                line = reference.get("line")
-                if not line:
-                    continue
-                location = SourceLocation(line, reference.get("column") or 1)
-                clause = str(reference.get("clause") or "").upper()
-                roles = {
-                    "FROM": [ROLE_READ],
-                    "TO": [ROLE_WRITE],
-                    "USING": [ROLE_READ, ROLE_WRITE],
-                }.get(clause, [ROLE_REFERENCE])
-                base, refmod, subscripts, _exact = _split_operand(
-                    str(reference.get("text") or "")
-                )
-                for name in sorted(base):
-                    for role in roles:
-                        self._record(
-                            name, role, location, "SCREEN SECTION", None, exact=True
-                        )
-                # ``USING WS-E(I)``: the subscript / offset is only read.
-                for names, role in (
-                    (subscripts, ROLE_SUBSCRIPT),
-                    (refmod, ROLE_READ),
-                ):
-                    for name in sorted(names):
-                        self._record(
-                            name, role, location, "SCREEN SECTION", None, exact=True
-                        )
+            self._visit_screen_section_references(data_div)
+
+    def _visit_screen_section_references(self, data_div: CobolDivision) -> None:
+        """Record SCREEN SECTION USING / FROM / TO operand references."""
+        for reference in screen_section_references(data_div):
+            line = reference.get("line")
+            if not line:
+                continue
+            location = SourceLocation(line, reference.get("column") or 1)
+            clause = str(reference.get("clause") or "").upper()
+            roles = {
+                "FROM": [ROLE_READ],
+                "TO": [ROLE_WRITE],
+                "USING": [ROLE_READ, ROLE_WRITE],
+            }.get(clause, [ROLE_REFERENCE])
+            base, refmod, subscripts, _exact = _split_operand(
+                str(reference.get("text") or "")
+            )
+            for name in sorted(base):
+                for role in roles:
+                    self._record(
+                        name, role, location, "SCREEN SECTION", None, exact=True
+                    )
+            # ``USING WS-E(I)``: the subscript / offset is only read.
+            for names, role in (
+                (subscripts, ROLE_SUBSCRIPT),
+                (refmod, ROLE_READ),
+            ):
+                for name in sorted(names):
+                    self._record(
+                        name, role, location, "SCREEN SECTION", None, exact=True
+                    )
 
     def _record_structural(
         self, values: list[str], location: SourceLocation, statement: str

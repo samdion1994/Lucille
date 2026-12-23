@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from enum import Enum, auto
+from functools import partial
 from typing import Any
 
 from ..models.ast_base import ASTNode, SourceLocation
@@ -924,77 +925,102 @@ class IOSequenceAnalyzer:
         Returns how an IF/EVALUATE *stmt* ends (see ``_fork``), else None.
         """
         visited: set[int] = set()
+        return (yield self._visit_statement(stmt, visited))
 
-        def _visit(node: ASTNode) -> _Step:
-            if id(node) in visited or self._terminated:
-                return None
-            visited.add(id(node))
-            if isinstance(node, (IfStatement, EvaluateStatement)):
-                return (yield self._fork(node, _visit))
-            if (
-                isinstance(node, PerformStatement)
-                and getattr(node, "until_condition", None) is not None
-                and not getattr(node, "varying_clause", None)
-            ):
-                return (yield self._walk_loop(node, _visit))
-            before = dict(self._status) if (self._loops or self._recordings) else None
-            self._dispatch(node)
-            if before is not None:
-                self._note_loop_effects(node, before)
-            handler_pairs = _handler_arms(node)
-            if isinstance(node, GoStatement):
-                # Reached through _visit, so nested in a branch or handler
-                # (a paragraph's own top-level GO TO never gets here).
-                qualifier = statement_qualifier(node, "target_qualifier")
-                for name in node.target_paragraphs:
-                    if name:
-                        self._add_pending_goto(
-                            self._resolve(
-                                name,
-                                qualifier if name == node.target_paragraph else None,
-                            )
-                        )
-            if (
-                isinstance(node, PerformStatement)
-                and node.target_paragraph
-                and not node.inline_statements
-            ):
-                yield self._run_perform(
-                    node.target_paragraph,
-                    node.thru_paragraph,
-                    statement_qualifier(node, "target_qualifier"),
-                    statement_qualifier(node, "thru_qualifier"),
+    @staticmethod
+    def _is_until_loop(node: ASTNode) -> bool:
+        return (
+            isinstance(node, PerformStatement)
+            and getattr(node, "until_condition", None) is not None
+            and not getattr(node, "varying_clause", None)
+        )
+
+    def _queue_nested_gotos(self, node: GoStatement) -> None:
+        # Reached through _visit_statement, so nested in a branch or handler
+        # (a paragraph's own top-level GO TO never gets here).
+        qualifier = statement_qualifier(node, "target_qualifier")
+        for name in node.target_paragraphs:
+            if name:
+                self._add_pending_goto(
+                    self._resolve(
+                        name,
+                        qualifier if name == node.target_paragraph else None,
+                    )
                 )
-            elif isinstance(node, SortStatement):
-                if node.input_procedure:
-                    yield self._run_perform(
-                        node.input_procedure, node.input_procedure_thru
-                    )
-                if node.output_procedure:
-                    yield self._run_perform(
-                        node.output_procedure, node.output_procedure_thru
-                    )
-            elif isinstance(node, MergeStatement):
-                if node.output_procedure:
-                    yield self._run_perform(
-                        node.output_procedure, node.output_procedure_thru
-                    )
-            handled: set[int] = set()
-            ending: str | None = None
-            for arms in handler_pairs:
-                handled.update(id(s) for arm in arms for s in arm)
-                ending = yield self._fork(node, _visit, arms)
-                if ending != _FALLS:
-                    break
-            if ending is not None and ending != _FALLS:
-                return ending
-            if hasattr(node, "children"):
-                for child in node.children:
-                    if id(child) not in handled:
-                        yield _visit(child)
-            return ending
 
-        return (yield _visit(stmt))
+    def _run_statement_procedures(self, node: ASTNode) -> _Step:
+        if (
+            isinstance(node, PerformStatement)
+            and node.target_paragraph
+            and not node.inline_statements
+        ):
+            yield self._run_perform(
+                node.target_paragraph,
+                node.thru_paragraph,
+                statement_qualifier(node, "target_qualifier"),
+                statement_qualifier(node, "thru_qualifier"),
+            )
+        elif isinstance(node, SortStatement):
+            if node.input_procedure:
+                yield self._run_perform(node.input_procedure, node.input_procedure_thru)
+            if node.output_procedure:
+                yield self._run_perform(
+                    node.output_procedure, node.output_procedure_thru
+                )
+        elif isinstance(node, MergeStatement):
+            if node.output_procedure:
+                yield self._run_perform(
+                    node.output_procedure, node.output_procedure_thru
+                )
+
+    def _run_handler_pairs(
+        self,
+        node: ASTNode,
+        handler_pairs: list[list[list[ASTNode]]],
+        visit: Callable[[ASTNode], _Step],
+    ) -> _Step:
+        handled: set[int] = set()
+        ending: str | None = None
+        for arms in handler_pairs:
+            handled.update(id(s) for arm in arms for s in arm)
+            ending = yield self._fork(node, visit, arms)
+            if ending != _FALLS:
+                break
+        return ending, handled
+
+    def _visit_unhandled_children(
+        self, node: ASTNode, handled: set[int], visited: set[int]
+    ) -> _Step:
+        if hasattr(node, "children"):
+            for child in node.children:
+                if id(child) not in handled:
+                    yield self._visit_statement(child, visited)
+
+    def _visit_statement(self, node: ASTNode, visited: set[int]) -> _Step:
+        if id(node) in visited or self._terminated:
+            return None
+        visited.add(id(node))
+        visit: Callable[[ASTNode], _Step] = partial(
+            self._visit_statement, visited=visited
+        )
+        if isinstance(node, (IfStatement, EvaluateStatement)):
+            return (yield self._fork(node, visit))
+        if self._is_until_loop(node):
+            assert isinstance(node, PerformStatement)
+            return (yield self._walk_loop(node, visit))
+        before = dict(self._status) if (self._loops or self._recordings) else None
+        self._dispatch(node)
+        if before is not None:
+            self._note_loop_effects(node, before)
+        handler_pairs = _handler_arms(node)
+        if isinstance(node, GoStatement):
+            self._queue_nested_gotos(node)
+        yield self._run_statement_procedures(node)
+        ending, handled = yield self._run_handler_pairs(node, handler_pairs, visit)
+        if ending is not None and ending != _FALLS:
+            return ending
+        yield self._visit_unhandled_children(node, handled, visited)
+        return ending
 
     @staticmethod
     def _arms(node: IfStatement | EvaluateStatement) -> list[list[ASTNode]]:

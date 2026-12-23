@@ -334,6 +334,85 @@ def _walk_performed_range(
         live = can_fall
 
 
+def _initial_free_procedures(
+    nodes: dict[str, FlowNode],
+    ordered_procedures: list[str],
+    entry_points: list[str],
+    section_ends: dict[str, str],
+    declarative_sections: set[str],
+    position: dict[str, int],
+) -> set[str]:
+    """Procedures reachable freely at the start (entries and declaratives)."""
+    free: set[str] = {p for p in entry_points if p in position}
+    for name in ordered_procedures:
+        node = nodes.get(name)
+        if node is not None and node.is_declarative:
+            free.add(name)
+    for section in declarative_sections:
+        first_at = position.get(section)
+        last_at = position.get(section_ends.get(section, section))
+        if first_at is not None and last_at is not None:
+            free.update(ordered_procedures[first_at : last_at + 1])
+    return free
+
+
+def _expand_reachable_edges(
+    by_source: dict[str, list[FlowEdge]],
+    ordered_procedures: list[str],
+    terminating_paragraphs: set[str],
+    declarative_ends: set[str],
+    exit_section_procedures: dict[str, str],
+    section_ends: dict[str, str],
+    sections_entered: set[str],
+    position: dict[str, int],
+    range_ends: set[str],
+    range_starts: dict[str, set[str]],
+    section_exits: dict[str, str],
+    spans: list[tuple[int, int]],
+    free: set[str],
+    jump_targets: set[str],
+    reachable: set[str],
+    in_range: set[str],
+) -> None:
+    """Propagate PERFORM and GOTO-family edges from all currently reachable nodes."""
+    for src in list(reachable):
+        for edge in by_source.get(src, ()):
+            if edge.edge_type in PERFORM_EDGE_TYPES:
+                start = position[edge.target]
+                raw_end = edge.thru_target or edge.target
+                last = position.get(section_ends.get(raw_end, raw_end))
+                reachable.add(edge.target)
+                if last is not None and last >= start:
+                    _walk_performed_range(
+                        start,
+                        last,
+                        ordered_procedures,
+                        terminating_paragraphs,
+                        declarative_ends,
+                        exit_section_procedures,
+                        section_ends,
+                        free,
+                        jump_targets,
+                        reachable,
+                        in_range,
+                    )
+            elif edge.edge_type in GOTO_EDGE_TYPES:
+                reachable.add(edge.target)
+                jump_targets.add(edge.target)
+                if _goto_frees_target(
+                    edge,
+                    src,
+                    free,
+                    sections_entered,
+                    position,
+                    range_ends,
+                    range_starts,
+                    section_exits,
+                    spans,
+                ):
+                    free.add(edge.target)
+
+
 def _sequential_procedures(
     nodes: dict[str, FlowNode],
     edges: list[FlowEdge],
@@ -369,17 +448,14 @@ def _sequential_procedures(
         if src in position and edge.target in position:
             by_source.setdefault(src, []).append(edge)
 
-    free: set[str] = {p for p in entry_points if p in position}
-    for name in ordered_procedures:
-        node = nodes.get(name)
-        if node is not None and node.is_declarative:
-            free.add(name)
-    for section in declarative_sections:
-        first_at = position.get(section)
-        last_at = position.get(section_ends.get(section, section))
-        if first_at is not None and last_at is not None:
-            free.update(ordered_procedures[first_at : last_at + 1])
-
+    free = _initial_free_procedures(
+        nodes,
+        ordered_procedures,
+        entry_points,
+        section_ends,
+        declarative_sections,
+        position,
+    )
     reachable: set[str] = set(free)
     jump_targets: set[str] = set()
     in_range: set[str] = set()
@@ -397,42 +473,24 @@ def _sequential_procedures(
             free,
             reachable,
         )
-        for src in list(reachable):
-            for edge in by_source.get(src, ()):
-                if edge.edge_type in PERFORM_EDGE_TYPES:
-                    start = position[edge.target]
-                    raw_end = edge.thru_target or edge.target
-                    last = position.get(section_ends.get(raw_end, raw_end))
-                    reachable.add(edge.target)
-                    if last is not None and last >= start:
-                        _walk_performed_range(
-                            start,
-                            last,
-                            ordered_procedures,
-                            terminating_paragraphs,
-                            declarative_ends,
-                            exit_section_procedures,
-                            section_ends,
-                            free,
-                            jump_targets,
-                            reachable,
-                            in_range,
-                        )
-                elif edge.edge_type in GOTO_EDGE_TYPES:
-                    reachable.add(edge.target)
-                    jump_targets.add(edge.target)
-                    if _goto_frees_target(
-                        edge,
-                        src,
-                        free,
-                        sections_entered,
-                        position,
-                        range_ends,
-                        range_starts,
-                        section_exits,
-                        spans,
-                    ):
-                        free.add(edge.target)
+        _expand_reachable_edges(
+            by_source,
+            ordered_procedures,
+            terminating_paragraphs,
+            declarative_ends,
+            exit_section_procedures,
+            section_ends,
+            sections_entered,
+            position,
+            range_ends,
+            range_starts,
+            section_exits,
+            spans,
+            free,
+            jump_targets,
+            reachable,
+            in_range,
+        )
         if (len(reachable), len(free), len(in_range), len(jump_targets)) == before:
             break
 
