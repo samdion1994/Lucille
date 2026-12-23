@@ -573,6 +573,40 @@ def _renames_text(node: RenamesItem) -> str:
     return text
 
 
+def _preceding_record(
+    node: RenamesItem,
+    placed: list[tuple[CobolDataItem, list[dict[str, Any]]]],
+) -> tuple[CobolDataItem, list[dict[str, Any]]] | None:
+    """Return the record immediately preceding *node* in declaration/source order."""
+    parent = getattr(node, "parent", None)
+    siblings = getattr(parent, "children", None) if parent is not None else None
+    if siblings is not None:
+        placed_by_id = {id(record): (record, layout) for record, layout in placed}
+        last_seen: tuple[CobolDataItem, list[dict[str, Any]]] | None = None
+        for child in siblings:
+            if child is node:
+                return last_seen
+            entry = placed_by_id.get(id(child))
+            if entry is not None:
+                last_seen = entry
+
+    node_line = getattr(node.location, "line", None)
+    if node_line is None:
+        return placed[-1] if placed else None
+    node_col = getattr(node.location, "column", 0) or 0
+    node_pos = (node_line, node_col)
+    before = [
+        (record, layout)
+        for record, layout in placed
+        if (
+            getattr(record.location, "line", 0) or 0,
+            getattr(record.location, "column", 0) or 0,
+        )
+        < node_pos
+    ]
+    return before[-1] if before else None
+
+
 def renames_layout(
     node: RenamesItem,
     placed: list[tuple[CobolDataItem, list[dict[str, Any]]]],
@@ -587,15 +621,10 @@ def renames_layout(
     (an ``OF`` qualifier must name an ancestor). A single-operand RENAMES
     takes the renamed item's description (PICTURE, USAGE, group-ness).
     """
-    line = getattr(node.location, "line", None)
-    before = [
-        (record, layout)
-        for record, layout in placed
-        if line is None or (getattr(record.location, "line", 0) or 0) < line
-    ]
-    if not before:
+    preceding = _preceding_record(node, placed)
+    if preceding is None:
         return None
-    record, layout = before[-1]
+    record, layout = preceding
 
     def find(name: str, qualifiers: list[str]) -> dict[str, Any] | None:
         wanted = {q.upper() for q in qualifiers}

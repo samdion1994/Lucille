@@ -111,7 +111,10 @@ listed in `.importlinter`.
     reachable redirected `SET ADDRESS OF` (`LINKAGE_REBIND_REDIRECTED`), and
     mocked mixed-form `SORT`/`MERGE` (`MIXED_SORT_NOT_SORTED`).
 - **`engine.build`:** `BuildOptions.count_targets` passes `--record-expectations`
-  count targets; `uses_cics_session` passes `cics_session` to the driver.
+  count targets; `uses_cics_session` passes `cics_session` to the driver;
+  `decimal_point_is_comma(result.ast)` is threaded to
+  `splice_program_with_origins` (and to `broker_working_storage_lines` in
+  `engine.checks.extra_working_storage`).
 - **`engine.mainframe_export`:** provenance header cites no repo file,
   delegates inline `*>` splitting to `_lines.split_inline_comment`, and
   accepts `has_fd_records` to document the z/OS unopened-FD `INITIALIZE` caveat.

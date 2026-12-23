@@ -43,14 +43,16 @@ cross-check).
   unqualified tables match any schema. DB2 dummy tables (`SYSIBM.SYSDUMMY1`)
   are accepted without DDL.
 - `FETCH ... FROM C2` names a cursor, not a table, so no table lookup runs.
+- `_cte_definitions` extracts `WITH [RECURSIVE] <cte> [(cols)] AS (...)` definitions (including multi-CTE comma lists) so CTE references are excluded from `MOCK_CONTRACT_UNKNOWN_TABLE`, and `_table_and_derived_refs` extracts derived-table aliases (`FROM`/`JOIN (SELECT ...) [AS] alias [(cols)]`). `_resolve_virtual_columns` resolves projected aliased, explicit-list, passthrough, and wildcard columns of CTEs and derived tables against real DDL columns so valid projections pass while unknown base-table or virtual-table columns still fail.
 - `_sql_column_refs` inspects `INSERT`, `UPDATE SET`, `SELECT`, `WHERE`, `ON`,
-  `HAVING`, `GROUP BY`, and `ORDER BY` clauses. Qualified columns (`A.EXTRA` or
-  correlation aliases) are checked against their own table.
+  `HAVING`, `GROUP BY`, and `ORDER BY` clauses. Qualified columns (`A.EXTRA`,
+  correlation aliases, CTE aliases, and derived-table aliases) are checked
+  against their own table.
 - `_EXPR_COL_RE` consumes a full identifier before its non-function lookahead
   so `COUNT(*)` / `SUM(BAL)` never backtrack into partial column names.
 - Accepts DB2 underscore special registers (`CURRENT_DATE`, `CURRENT_TIME`,
   `CURRENT_TIMESTAMP`, `CURRENT_USER`, `SESSION_USER`) and datetime format
-  keywords (`ISO`, `USA`, `EUR`, `JIS`, `LOCAL` in `_SQL_KEYWORDS`).
+  keywords (`ISO`, `USA`, `EUR`, `JIS`, `LOCAL`, `RECURSIVE` in `_SQL_KEYWORDS`).
 
 ### Contract codes
 

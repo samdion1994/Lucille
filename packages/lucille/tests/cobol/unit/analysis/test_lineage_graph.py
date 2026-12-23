@@ -1023,3 +1023,42 @@ def test_a_non_literal_window_is_unchecked_issue_223():
     assert any("CUST-ID" in u and "non-literal" in u for u in report.unchecked), (
         report.unchecked
     )
+
+
+def test_zero_hit_impact_preserves_exec_cics_and_dli_caveats() -> None:
+    cics_src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CICSWF.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-CICS-OUT PIC X(10).
+       01  WS-RESP     PIC S9(8) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC CICS RECEIVE
+               INTO(WS-CICS-OUT)
+               RESP(WS-RESP)
+           END-EXEC
+           GOBACK.
+"""
+    dli_src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. DLIWF.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-SEG-IO   PIC X(20).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC DLI GU SEGMENT(CUST) INTO(WS-SEG-IO) END-EXEC
+           GOBACK.
+"""
+    cics_res = _graph(cics_src).impact("WS-CICS-OUT", direction="backward")
+    assert cics_res.start_found is True
+    assert cics_res.hits == []
+    assert cics_res.notes
+    assert any("EXEC CICS" in c for c in cics_res.caveats), cics_res.caveats
+
+    dli_res = _graph(dli_src).impact("WS-SEG-IO", direction="backward")
+    assert dli_res.start_found is True
+    assert dli_res.hits == []
+    assert any("EXEC DLI" in c for c in dli_res.caveats), dli_res.caveats

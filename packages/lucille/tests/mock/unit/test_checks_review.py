@@ -97,6 +97,138 @@ def test_for_update_of_names_no_table():
     assert _sql_issues("SELECT ID INTO :HV FROM A FOR UPDATE OF ID") == []
 
 
+def _sql_issues_matching(body: str, ddl: str, key: str = "SELECT"):
+    from lucille.core.lines import split_source_lines
+
+    indented = "\n".join(f"               {line}" for line in split_source_lines(body))
+    source = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. SQLPGM.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 HV PIC X(4).\n"
+        "       01 SQLCODE PIC S9(9) COMP VALUE 0.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        f"           EXEC SQL\n{indented}\n           END-EXEC\n"
+        "           STOP RUN.\n"
+    )
+    ast = parse_cobol(source, filename="SQLPGM.cbl").ast
+    assert ast is not None
+    suite = parse_cut(
+        'TESTSUITE "SQLPGM"\n'
+        'TESTCASE "c1"\n'
+        f'    MOCK SQL "{key}"\n'
+        "        MOVE 0 TO SQLCODE\n"
+        "    END-MOCK\n"
+        "    PERFORM MAIN-PARA\n"
+        "    EXPECT SQLCODE TO BE 0\n"
+    )
+    return check_sql_contracts(analyze_surface(ast), suite, ddl)
+
+
+def test_with_cte_definitions_and_columns_are_accepted():
+    ddl = "CREATE TABLE LEDGER (ID INTEGER, DEPT CHAR(4), AMT DECIMAL(9, 2));\n"
+    assert (
+        _sql_issues_matching(
+            "WITH HIGH_ROWS AS (SELECT ID FROM LEDGER WHERE AMT > 10)\n"
+            "SELECT COUNT(*) INTO :HV FROM HIGH_ROWS",
+            ddl,
+            key="WITH",
+        )
+        == []
+    )
+    # Multi-CTE comma list, explicit CTE column list, correlation alias, and RECURSIVE.
+    assert (
+        _sql_issues_matching(
+            "WITH RECURSIVE\n"
+            "  SEED (N) AS (\n"
+            "    SELECT 1 FROM SYSIBM.SYSDUMMY1\n"
+            "    UNION ALL SELECT N + 1 FROM SEED WHERE N < 5\n"
+            "  ),\n"
+            "  TOTALS (DEPT_ID, SUM_AMT) AS (\n"
+            "    SELECT DEPT, SUM(AMT) FROM LEDGER GROUP BY DEPT\n"
+            "  )\n"
+            "SELECT T.SUM_AMT INTO :HV\n"
+            "FROM TOTALS T JOIN SEED S ON T.DEPT_ID = S.N",
+            ddl,
+            key="WITH",
+        )
+        == []
+    )
+    # Unknown base tables and columns inside a CTE still fail.
+    bad_tbl = _sql_issues_matching(
+        "WITH C AS (SELECT ID FROM GHOST)\nSELECT ID INTO :HV FROM C",
+        ddl,
+        key="WITH",
+    )
+    assert [i.code for i in bad_tbl] == ["MOCK_CONTRACT_UNKNOWN_TABLE"]
+    bad_col = _sql_issues_matching(
+        "WITH C AS (SELECT NO_SUCH FROM LEDGER)\nSELECT NO_SUCH INTO :HV FROM C",
+        ddl,
+        key="WITH",
+    )
+    assert [i.code for i in bad_col] == ["MOCK_CONTRACT_UNKNOWN_COLUMN"]
+    bad_cte_col = _sql_issues_matching(
+        "WITH C (ONLY_A) AS (SELECT ID FROM LEDGER)\nSELECT C.NO_SUCH INTO :HV FROM C",
+        ddl,
+        key="WITH",
+    )
+    assert [i.code for i in bad_cte_col] == ["MOCK_CONTRACT_UNKNOWN_COLUMN"]
+
+
+def test_derived_table_aliases_and_projected_columns_are_accepted():
+    ddl = "CREATE TABLE LEDGER (ID INTEGER, DEPT CHAR(4), AMT DECIMAL(9, 2));\n"
+    assert (
+        _sql_issues_matching(
+            "SELECT D.TOTAL INTO :HV\nFROM (SELECT SUM(AMT) AS TOTAL FROM LEDGER) D",
+            ddl,
+        )
+        == []
+    )
+    # AS alias, explicit column list, JOIN derived table, nested derived tables, wildcard.
+    assert (
+        _sql_issues_matching(
+            "SELECT L.ID, D.SUM_AMT INTO :HV\n"
+            "FROM LEDGER L\n"
+            "JOIN (SELECT ID, SUM(AMT) FROM LEDGER GROUP BY ID)\n"
+            "  AS D (ID, SUM_AMT)\n"
+            "  ON L.ID = D.ID",
+            ddl,
+        )
+        == []
+    )
+    assert (
+        _sql_issues_matching(
+            "SELECT O.TOT INTO :HV\n"
+            "FROM (\n"
+            "  SELECT I.TOTAL AS TOT\n"
+            "  FROM (SELECT SUM(AMT) AS TOTAL FROM LEDGER) I\n"
+            ") O",
+            ddl,
+        )
+        == []
+    )
+    assert (
+        _sql_issues_matching(
+            "SELECT D.AMT INTO :HV FROM (SELECT * FROM LEDGER) D",
+            ddl,
+        )
+        == []
+    )
+    # Unknown column on derived table or base table still fails.
+    bad_derived = _sql_issues_matching(
+        "SELECT D.NO_SUCH INTO :HV\nFROM (SELECT SUM(AMT) AS TOTAL FROM LEDGER) D",
+        ddl,
+    )
+    assert [i.code for i in bad_derived] == ["MOCK_CONTRACT_UNKNOWN_COLUMN"]
+    bad_inner = _sql_issues_matching(
+        "SELECT D.TOTAL INTO :HV\nFROM (SELECT SUM(NO_SUCH) AS TOTAL FROM LEDGER) D",
+        ddl,
+    )
+    assert [i.code for i in bad_inner] == ["MOCK_CONTRACT_UNKNOWN_COLUMN"]
+
+
 # -- the static-check order ---------------------------------------------------
 
 TWO_SCHEMAS = (

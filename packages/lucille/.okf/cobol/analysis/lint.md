@@ -100,11 +100,16 @@ pii`), which classifies DATA DIVISION fields into 11 sensitive categories
   split groups (`CUST-SSN` holding `SSN-AREA`/`SSN-GRP`/`SSN-SER`) are
   classified and `DISPLAY CUST-SSN` is flagged.
 * Resolves `OF`/`IN`-qualified and unqualified operands (recording unresolved
-  or ambiguous references in `caveats`), and flags unmasked `DISPLAY`,
-  `WRITE`/`REWRITE` (incl. `FROM`), and `EXEC CICS SEND`/`WRITEQ`/`WRITE`/
-  `REWRITE`. `LintAnalyzer._pii_exposure` sets `symbol = qualified_name` (so
-  distinct groups' same-named fields do not collapse in `_deduplicate`) and
-  forwards `PiiReport.caveats`.
+  or ambiguous references in `caveats`), indexes overlapping byte spans across
+  storage aliases (`REDEFINES` chains, `FILE SECTION` multiple-`01` implicit
+  redefinitions under the same FD, and level-66 `RENAMES` ranges via
+  `_index_section_aliases` using `compute_record_layout` / `renames_layout`) so
+  aliased outputs report the underlying PII fields without false positives on
+  non-overlapping subfields, and flags unmasked `DISPLAY`, `WRITE`/`REWRITE`
+  (incl. `FROM`), and `EXEC CICS SEND`/`WRITEQ`/`WRITE`/`REWRITE`.
+  `LintAnalyzer._pii_exposure` sets `symbol = qualified_name` (so distinct
+  groups' same-named fields do not collapse in `_deduplicate`) and forwards
+  `PiiReport.caveats`.
 
 ## Bug-pattern rules
 

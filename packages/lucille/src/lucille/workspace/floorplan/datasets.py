@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
 from lucille.jcl.api import gdg_reference
 from lucille.scan.api import MockDataError as MockDataError
@@ -105,7 +106,7 @@ def _code(line: str) -> str | None:
 def fd_block(text: str, fd: str) -> tuple[int, list[str]]:
     """The 1-based first line of FD (or SD) *fd* in *text*, and its lines up
     to the next FD, section or the PROCEDURE DIVISION; (0, []) when absent."""
-    lines = text.splitlines()
+    lines = split_source_lines(text)
     for i, line in enumerate(lines):
         code = _code(line)
         found = _FD.match(code or "")
@@ -417,7 +418,7 @@ class _Layouts:
         member = next((m for m in fd_copies(block) if m in self.copybooks), None)
         if member is not None:
             book = self.copybooks[member]
-            lines = read_source(self.root / book).splitlines()
+            lines = split_source_lines(read_source(self.root / book))
             line, block = 1, lines
         source: dict[str, Any] = {"path": book if member else program, "line": line}
         if member:

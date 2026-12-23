@@ -1347,11 +1347,33 @@ def _emit_step_relations(
 _TempOrigins = dict[str, list[tuple[_StoreRef, _Branch]]]
 
 
-def _expand_temp_ins(temp_origins: _TempOrigins, io: _StepIO) -> list[_StoreRef]:
+def _branches_exclusive(a: _Branch, b: _Branch) -> bool:
+    """Whether *a* and *b* lie in opposite ``THEN``/``ELSE`` arms of the same
+    ``IF`` block (so both steps cannot execute in the same job run)."""
+    if not a or not b:
+        return False
+    arms_a: dict[str, str] = {}
+    for seg in a:
+        block, dot, arm = seg.rpartition(".")
+        if dot and arm in ("THEN", "ELSE"):
+            arms_a[block] = arm
+    for seg in b:
+        block, dot, arm = seg.rpartition(".")
+        if dot and arm in ("THEN", "ELSE") and arms_a.get(block) not in (None, arm):
+            return True
+    return False
+
+
+def _expand_temp_ins(
+    temp_origins: _TempOrigins,
+    io: _StepIO,
+    step_branch: _Branch = (),
+) -> list[_StoreRef]:
     expanded = list(io.ins)
     for temp in io.temp_ins:
-        for ref, _ in temp_origins.get(temp.key, ()):
-            expanded.append(replace(ref, step_dd=temp.dd))
+        for ref, origin_branch in temp_origins.get(temp.key, ()):
+            if not _branches_exclusive(origin_branch, step_branch):
+                expanded.append(replace(ref, step_dd=temp.dd))
     return _dedupe_refs(expanded)
 
 
@@ -1392,10 +1414,18 @@ def _forward_temp_origins(
             if temp.append or not _is_prefix(step.branch, branch)
         ]
         merged = kept + [(ref, step.branch) for ref in _dedupe_refs(forwarded)]
-        seen: set[tuple[str, str, str, str, str, str]] = set()
+        seen: set[tuple[str, str, str, str, str, str, _Branch]] = set()
         unique: list[tuple[_StoreRef, _Branch]] = []
         for ref, branch in merged:
-            key = (ref.name, ref.kind, ref.dd, ref.fd, ref.via_temp, ref.step_dd)
+            key = (
+                ref.name,
+                ref.kind,
+                ref.dd,
+                ref.fd,
+                ref.via_temp,
+                ref.step_dd,
+                branch,
+            )
             if key not in seen:
                 seen.add(key)
                 unique.append((ref, branch))
@@ -1417,7 +1447,7 @@ def _derive_batch_relations(
                 continue
             io = _gather_step_io(ctx, jcl_path, job_name, step)
             batch_progs.update(io.reachable)
-            expanded_ins = _expand_temp_ins(temp_origins, io)
+            expanded_ins = _expand_temp_ins(temp_origins, io, step.branch)
             _forward_temp_origins(temp_origins, io.temp_outs, expanded_ins, step)
             relations.extend(
                 _emit_step_relations(

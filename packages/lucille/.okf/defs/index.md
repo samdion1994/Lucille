@@ -476,3 +476,14 @@ aligns and pads what RECEIVE MAP returns with it.
 CodeRabbit on PR 192 (2026-12-15): `looks_like_ims_system_definition` reads whole statements (`read_statements`, continuations joined), so a `PSB=` on a later continuation line counts; it needs an APPLCTN statement whose PSB/GPSB is a real name (not `&PSB`) and no MACRO header.
 
 2026-12-15 (PR 192 review, round 3): tests/defs/test_bug_hunt_1214_defs.py also puts `PSB=` on a third continuation line.
+
+## 2026-12-23 bug hunt (`tests/defs/test_bug_hunt_1223_defs.py`)
+
+- `detect_definition_kind` and `ddl.py`: `CREATE [OR REPLACE] PUBLIC ALIAS|SYNONYM ... FOR [TABLE|SEQUENCE|MODULE] target` is detected as DDL and parsed into `DdlDefinitions.aliases`.
+- `ddl.py`: `--#SET TERMINATOR` is ignored while `in_block_comment` is active inside `/* ... */` (`_lex`).
+- `ddl.py`: `CREATE VIEW` excludes `WITH` and subquery CTE names (`FROM (WITH CTE1 AS (...) SELECT ... FROM CTE1) S`) from `base_tables` (`_from_tables`, `_common_table_names`, `_cte_clause_names`).
+- `ddl.py`: `_Cursor.qualified_parts` and `DdlTable.name_parts` preserve per-part identifier boundaries so double-quoted identifiers with embedded dots (`"My.Schema"."My.Table"`, `"My.Schema"."My.Table"."Col.1"`) split `schema`/`table` accurately and resolve in `COMMENT ON`, `LABEL ON`, `ALTER TABLE`, and `CREATE INDEX`.
+- `csd.py`: `_tokens` strips a column-72 `*` continuation mark on any 72-column record (not only when `is_card_deck` is True), while leaving free-form lines longer than 72 columns intact.
+- `mfs.py`: `_pair_ints` reads only `(row, col)` from `POS=(row,col[,pp])` so the 3rd suboperand (physical page number) is never misread as field length; an unnamed `FMT` resets `self.fmt`/`self.page`/`self.div_type` and emits a warning (as do `DEV`/`DIV`/`DPAGE`/`DFLD` outside a `FMT` and unnamed `MSG`) instead of absorbing fields into the previous format.
+- `ims_link.py`: `_check_keylen` skips `keylen-missing` when `needed == 0` (no sequence fields on any sensitive segment path).
+

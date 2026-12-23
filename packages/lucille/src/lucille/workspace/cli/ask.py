@@ -60,6 +60,7 @@ from lucille.core import atomic_write, state
 from lucille.core.config import find_config
 from lucille.core.exit_codes import USAGE
 from lucille.core.hook_budget import HookBudget, budget_seconds
+from lucille.core.lines import split_source_lines
 from lucille.core.selfexec import module_command
 from lucille.core.source_io import read_source
 from lucille.defs.api import parse_dbd
@@ -91,7 +92,7 @@ def _jcl_statements(text: str) -> list[str]:
     out."""
     out: list[str] = []
     current: list[str] = []
-    for raw in text.splitlines():
+    for raw in split_source_lines(text):
         if raw.startswith("//*") or not raw.startswith("//"):
             continue
         line = raw[:71].rstrip()
@@ -186,7 +187,7 @@ LEGACY_MARKS: tuple[tuple[str, str], ...] = (
 def _code_lines(text: str) -> Iterable[str]:
     """Columns 8-72 of each non-comment line of a fixed-format member; the
     whole line when the member does not look fixed-format."""
-    lines = text.splitlines()
+    lines = split_source_lines(text)
     fixed = sum(
         1 for ln in lines if len(ln) > 6 and sequence_area(ln).strip().isdigit()
     ) or (sum(1 for ln in lines if ln.startswith("       ")) > len(lines) // 3)

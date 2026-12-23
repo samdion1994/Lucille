@@ -190,6 +190,8 @@ def _reset_one_item(
             lines.append(f"INITIALIZE {ref}{filler}")
             lines.extend(odo_max)
             lines.append(f"INITIALIZE {ref}{filler} ALL TO VALUE")
+            if not subscripted:
+                lines.extend(_internal_odo_loop_resets(item, index))
         else:
             lines.append(f"INITIALIZE {ref}{filler} ALL TO VALUE THEN TO DEFAULT")
     else:
@@ -290,6 +292,93 @@ def _table_loop_reset(
     ]
 
 
+def _is_descendant(node: Any, ancestor: Any) -> bool:
+    """True when `node` sits anywhere under `ancestor` in the data hierarchy."""
+    current = getattr(node, "parent", None)
+    while current is not None:
+        if current is ancestor:
+            return True
+        current = getattr(current, "parent", None)
+    return False
+
+
+def _has_own_or_child_value(item: Any) -> bool:
+    """True when `item` itself or any subordinate data item declares a VALUE."""
+    if getattr(item, "value_clause", None):
+        return True
+    return any(_has_own_or_child_value(child) for child in _data_children(item))
+
+
+def _odo_table_items(group: Any) -> list[tuple[Any, Any]]:
+    """`(table_item, occurs_clause)` for every top-level OCCURS DEPENDING ON
+    item under `group` (not nested inside another OCCURS)."""
+    out: list[tuple[Any, Any]] = []
+    for child in _data_children(group):
+        clause = getattr(child, "occurs_clause", None)
+        if clause is not None:
+            if getattr(clause, "depending_on", None):
+                out.append((child, clause))
+            continue
+        out.extend(_odo_table_items(child))
+    return out
+
+
+def _internal_value_odo_tables(
+    group: Any, index: dict[str, list[list[str]]]
+) -> list[tuple[Any, str, int]]:
+    """Bounded ODO tables under `group` whose VALUE-bearing occurrences cannot
+    be restored by `INITIALIZE <group> ALL TO VALUE` because their ODO counter
+    lives inside `group` and declares its own VALUE clause (which `ALL TO VALUE`
+    applies to the counter before initializing the table, truncating it)."""
+    out: list[tuple[Any, str, int]] = []
+    for table_item, clause in _odo_table_items(group):
+        if _is_filler(table_item) or not _has_own_or_child_value(table_item):
+            continue
+        bound = _occurs_bound(table_item)
+        if bound is None:
+            continue
+        counter = _find_data_item(
+            group, clause.depending_on, clause.depending_on_qualifiers
+        )
+        if (
+            counter is None
+            or not _is_descendant(counter, group)
+            or not getattr(counter, "value_clause", None)
+        ):
+            continue
+        chain = [table_item.name, *_named_ancestry(table_item)]
+        if _unique_reference(index, chain):
+            out.append((table_item, " OF ".join(chain), bound))
+    return out
+
+
+def _internal_odo_loop_resets(
+    group: Any, index: dict[str, list[list[str]]]
+) -> list[str]:
+    """Subscripted `PERFORM VARYING` resets for VALUE-bearing ODO tables whose
+    internal counter declares a VALUE (restored after `INITIALIZE ... ALL TO
+    VALUE` truncated the table to the counter's VALUE)."""
+    lines: list[str] = []
+    for table_item, table_ref, bound in _internal_value_odo_tables(group, index):
+        body = _reset_one_item(
+            table_item, f"{table_ref}({RESET_INDEX_FIELD})", index, subscripted=True
+        )
+        if not body:
+            continue
+        clause = getattr(table_item, "occurs_clause", None)
+        odo_before, _ = _odo_bracket_for_clauses(table_item, [clause])
+        lines.extend(
+            [
+                *odo_before,
+                f"PERFORM VARYING {RESET_INDEX_FIELD} FROM 1 BY 1 "
+                f"UNTIL {RESET_INDEX_FIELD} > {bound}",
+                *(f"    {line}" for line in body),
+                "END-PERFORM",
+            ]
+        )
+    return lines
+
+
 def needs_reset_index(program: Any) -> bool:
     """True when `reset_move_lines(program)` will emit a `UT-RST-IDX` loop."""
     data_division = program.get_division("DATA") if program is not None else None
@@ -298,7 +387,17 @@ def needs_reset_index(program: Any) -> bool:
     for section_name in ("WORKING-STORAGE", "LOCAL-STORAGE", "FILE"):
         for section in _sections(data_division, section_name):
             top = _top_level_items(section)
-            if top and _nested_occurs_items(top, _name_index(top[0]))[0]:
+            if not top:
+                continue
+            index = _name_index(top[0])
+            if _nested_occurs_items(top, index)[0]:
+                return True
+            if any(
+                _is_group(item)
+                and not item.value_clause
+                and _internal_value_odo_tables(item, index)
+                for item, _ in reset_targets(top)
+            ):
                 return True
     return False
 

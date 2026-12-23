@@ -50,7 +50,10 @@ Where to put a new test:
 `tests/cobol/unit/cli/test_retired_verbs.py` pins `verbs.RETIRED` (matching the
 cobol slice of `lucille.cli.RETIRED`) and `verbs.mode_argv`;
 `tests/cli/test_retired_commands.py` runs each retired spelling against its
-replacement through `lu`.
+replacement through `lu`. Unit tests in `tests/cobol/unit/generators/data/layout/test_tool_agreement.py`,
+`tests/cobol/unit/analysis/test_pii.py`, and `tests/cobol/unit/analysis/test_lineage_graph.py`
+pin same-line level-66 `RENAMES` placement, PII exposure through `REDEFINES`/FD/`RENAMES`
+aliases, and zero-hit `impact()` caveat preservation (`EXEC CICS` / `EXEC DLI`).
 
 ## See also
 

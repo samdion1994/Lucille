@@ -35,8 +35,10 @@ class MapTools(BaseTools):
         """The map's parts, members and transactions: overview (the parts
         and flows), find (by name and description: *query*), show (one item
         by *id*: what it uses, what uses it), path (the shortest chain of
-        calls, copies and data from *id* to *to*) or facts (what the map's
-        scan database records about *id*, or the names in *query*)."""
+        calls, copies and data from *id* to *to*), impact (what a change to
+        *id* reaches), crud (its row or column of the CRUD matrix), lineage
+        (dataflow predecessors and successors of store *id*), or facts (what
+        the map's scan database records about *id*, or the names in *query*)."""
         file = map_path(self.workspace.root)
         if not file.is_file():
             raise ToolError(
@@ -54,6 +56,7 @@ class MapTools(BaseTools):
             "path": [id or "", to or ""],
             "impact": [id or ""],
             "crud": [id or ""],
+            "lineage": [id or ""],
         }
         response = Response()
         if command == "facts":

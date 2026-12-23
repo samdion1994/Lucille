@@ -121,7 +121,7 @@ def job_chart(book: Book, member: Member) -> list[str]:
     runs = [run.link for run in book.runs(member.id)]
     data = [
         link
-        for link in book.out[member.id]
+        for link in book.out.get(member.id, ())
         if is_step_data(link)
         and link.detail.get("ddname") not in LIBRARY_DDS
         # a dataset a step only deletes is not drawn, so it is not counted
@@ -167,14 +167,14 @@ def _capped(chart: Chart, group: str, keys: list[object]) -> tuple[list[object],
 
 def _incoming(book: Book, member: Member, chart: Chart, focus: str) -> None:
     sources: dict[object, tuple[str, str]] = {}
-    for link in book.into[member.id]:
+    for link in book.into.get(member.id, ()):
         if link.type not in ("executes", "calls") or link.source == member.id:
             continue
         starter = book.members[link.source]
         if link.source_kind == "transaction":
             sources["tran", link.source_name] = (link.source_name, "job")
         elif starter.kind in ("job", "proc"):
-            sources["file", link.source] = (starter.name, "job")
+            sources["file", link.source] = (link.source_name or starter.name, "job")
         else:
             sources["file", link.source] = (starter.name, "program")
     # what starts it (transactions, jobs) before what calls it
@@ -189,7 +189,7 @@ def _incoming(book: Book, member: Member, chart: Chart, focus: str) -> None:
 
 def _outgoing(book: Book, member: Member, chart: Chart, focus: str) -> None:
     targets: dict[object, Link] = {}
-    for link in book.out[member.id]:
+    for link in book.out.get(member.id, ()):
         if link.type == "calls" and link.target_id != member.id:
             targets.setdefault((link.target, link.target_id), link)
     shown, more = _capped(chart, "out", list(targets))
@@ -201,7 +201,7 @@ def _outgoing(book: Book, member: Member, chart: Chart, focus: str) -> None:
 
 def _data(book: Book, member: Member, chart: Chart, focus: str) -> None:
     used: dict[object, set[str]] = {}
-    for link in book.out[member.id]:
+    for link in book.out.get(member.id, ()):
         use = data_use(link)
         if use is None or use[0] == "file":  # a COBOL file name is the program's own
             continue
@@ -243,7 +243,7 @@ def overview_chart(book: Book) -> list[str]:
     for member in paged:
         shape = "job" if member.kind == "job" else "program"
         wanted = "executes" if member.kind == "job" else "calls"
-        for link in book.out[member.id]:
+        for link in book.out.get(member.id, ()):
             target = book.members.get(link.target_id) if link.target_id else None
             if link.type != wanted or target is None or not target.page:
                 continue

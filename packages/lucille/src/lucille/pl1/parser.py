@@ -316,12 +316,6 @@ class PL1Parser:
         program = walk.program
         scopes = walk.scopes
         is_internal = walk.is_internal
-        program.calls = self._resolution_pass(
-            "generic expansion",
-            lambda: self._expand_generics(program.calls, walk.generics, scopes),
-            program.calls,
-        )
-
         program.calls.extend(
             self._resolution_pass(
                 "function references",
@@ -334,11 +328,18 @@ class PL1Parser:
                     scopes,
                     walk.source,
                     walk.pp_proc_spans,
+                    generics=walk.generics,
                 ),
                 [],
             )
         )
         program.calls.sort(key=lambda c: (c.location.line, c.location.column))
+
+        program.calls = self._resolution_pass(
+            "generic expansion",
+            lambda: self._expand_generics(program.calls, walk.generics, scopes),
+            program.calls,
+        )
 
         # The classification and alias passes change the calls in place, so
         # a failure halfway restores the calls as they were before the pass.
@@ -367,13 +368,6 @@ class PL1Parser:
             program.calls,
         )
 
-        before = _snapshot_calls(program.calls, scopes)
-        if not self._resolution_pass(
-            "alias resolution",
-            lambda: self._resolve_aliases(program, walk.entry_aliases, scopes) or True,
-            False,
-        ):
-            program.calls = _restore_calls(before, scopes)
         program.calls = self._resolution_pass(
             "entry variable candidates",
             lambda: self._entry_variable_candidates(
@@ -381,6 +375,14 @@ class PL1Parser:
             ),
             program.calls,
         )
+
+        before = _snapshot_calls(program.calls, scopes)
+        if not self._resolution_pass(
+            "alias resolution",
+            lambda: self._resolve_aliases(program, walk.entry_aliases, scopes) or True,
+            False,
+        ):
+            program.calls = _restore_calls(before, scopes)
 
     def _recover_statement(self, tokens: list[Token], pos: int, exc: Exception) -> int:
         """Record *exc* for the statement at *pos* and return where to resume.
@@ -498,6 +500,7 @@ class PL1Parser:
                 twin = _twin(call, target=name)
                 twin.is_entry_variable = False
                 twin.entry_variable = call.target
+                scopes[id(twin)] = where
                 result.append(twin)
         return result
 
@@ -557,6 +560,41 @@ class PL1Parser:
             return True
         return nxt.value == "=" and self._starts_statement(tokens, k)
 
+    @staticmethod
+    def _is_visible_generic(
+        decl_entry: "_Decl | None",
+        gen_entry: "_Decl | None",
+    ) -> bool:
+        """True when *gen_entry* is visible and not shadowed by *decl_entry*."""
+        if gen_entry is None:
+            return False
+        if decl_entry is None:
+            return True
+        if len(decl_entry.chain) != len(gen_entry.chain):
+            return len(decl_entry.chain) < len(gen_entry.chain)
+        return decl_entry.at == gen_entry.at
+
+    @classmethod
+    def _is_callable_reference(
+        cls,
+        name: str,
+        entry_decls: dict[str, list["_Decl"]],
+        generics: dict[str, list["_Decl"]] | None,
+        chain_: tuple[int, ...],
+        at: tuple[int, int],
+        has_args: bool,
+    ) -> bool:
+        """True when *name* at *(chain_, at)* is a callable entry or GENERIC."""
+        decl_entry = _visible_decl_entry(entry_decls.get(name), chain_, at)
+        if decl_entry is not None:
+            decl = decl_entry.value
+            if decl.entry and not decl.variable and not decl.builtin:
+                return bool(has_args or decl.returns)
+        if not has_args or not generics:
+            return False
+        gen_entry = _visible_decl_entry(generics.get(name), chain_, at)
+        return cls._is_visible_generic(decl_entry, gen_entry)
+
     def _function_references(
         self,
         tokens: list[Token],
@@ -567,20 +605,23 @@ class PL1Parser:
         scopes: dict[int, tuple[int, ...]],
         source: str,
         pp_proc_spans: list[tuple[int, int]] | None = None,
+        *,
+        generics: dict[str, list["_Decl"]] | None = None,
     ) -> list[CallStatement]:
-        """Function references to declared entries (``X = Q(1)``, #36).
+        """Function references to declared entries and GENERICs (``X = Q(1)``, #36).
 
         A name declared ``ENTRY`` (an entry constant, not a variable or a
         builtin) in a visible block, that is not an internal procedure, used
         as ``NAME(...)`` -- or as ``NAME`` alone when it is declared with
-        ``RETURNS`` -- invokes it. Each becomes a CALL-like statement with
+        ``RETURNS`` -- invokes it, as does a visible ``GENERIC`` name used as
+        ``NAME(...)``. Each becomes a CALL-like statement with
         ``statement_type`` ``"FUNCTION"``. DECLARE statements, preprocessor
         procedure bodies, CALL / FETCH / ATTACH / RELEASE / INCLUDE targets,
         labels, qualified names and entry-variable assignments are not
         references.
         """
         refs: list[CallStatement] = []
-        if not entry_decls:
+        if not entry_decls and not generics:
             return refs
         positions = [c[0] for c in checkpoints]
         spans = iter(_merged_excluded_spans(declare_spans, pp_proc_spans))
@@ -594,7 +635,7 @@ class PL1Parser:
             if tok.type != TokenType.IDENTIFIER:
                 continue
             name = tok.value.upper()
-            if name not in entry_decls:
+            if name not in entry_decls and (not generics or name not in generics):
                 continue
             cp = (
                 checkpoints[bisect.bisect_right(positions, k) - 1]
@@ -607,10 +648,9 @@ class PL1Parser:
             has_args = nxt is not None and nxt.type == TokenType.LPAREN
             if self._is_non_call_context(tokens, k, entry_decls, chain_, at, has_args):
                 continue
-            decl = _visible_decl(entry_decls.get(name), chain_, at)
-            if decl is None or not decl.entry or decl.variable or decl.builtin:
-                continue
-            if not (has_args or decl.returns) or is_internal(name, chain_, at):
+            if not self._is_callable_reference(
+                name, entry_decls, generics, chain_, at, has_args
+            ) or is_internal(name, chain_, at):
                 continue
             items, end = parse_paren_items(tokens, k + 1) if has_args else ([], k + 1)
             ref = CallStatement(
@@ -735,7 +775,9 @@ class PL1Parser:
         calls: list[CallStatement] = []
         for call in program.calls:
             calls.append(call)
-            real = None if call.is_dynamic else resolve(call)
+            real = (
+                None if call.is_dynamic and not call.entry_variable else resolve(call)
+            )
             if real:
                 call.external_name = real
                 twin = _twin(call, target=real)

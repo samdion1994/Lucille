@@ -801,11 +801,16 @@ def _build_testcase_paragraph(
         if _compares_by_value(expectation, numeric_edited):
             # `EXPECT WS-BAL TO BE 100.00` on `PIC Z,ZZZ,ZZ9.99`: a
             # numeric-edited item compares as its edited text, so the bare
-            # number never matched `"      100.00"` (issue #350). A MOVE
-            # to a numeric item de-edits it -- the standard de-editing
-            # MOVE, CR/DB, `*` and currency included -- and the value is
-            # compared as a number. A quoted string stays byte-exact.
-            lines.append(f"           MOVE {expectation.data_name} TO {_DEEDIT_FIELD}")
+            # number never matched `"      100.00"` (issue #350). De-edit via
+            # FUNCTION NUMVAL-C rather than a direct MOVE -- GnuCOBOL 3.2's
+            # de-editing MOVE drops the negative sign on `PIC ...DB` items,
+            # whereas NUMVAL-C handles DB, CR, currency, `*`, commas, signs,
+            # and DECIMAL-POINT IS COMMA accurately. A quoted string stays
+            # byte-exact.
+            lines.append(
+                f"           COMPUTE {_DEEDIT_FIELD} = "
+                f"FUNCTION NUMVAL-C({expectation.data_name})"
+            )
             lines.append(
                 f"           IF {_DEEDIT_FIELD} "
                 f"{_expect_fail_condition(expectation.operator)} "
@@ -817,7 +822,9 @@ def _build_testcase_paragraph(
                 # `TO BE GREATER THAN 0 AND LESS THAN 10` on a numeric-edited
                 # field: de-edited like the single-relation form above, or
                 # `"  5" > 0` compared the edited text and failed.
-                lines.append(f"           MOVE {subject} TO {_DEEDIT_FIELD}")
+                lines.append(
+                    f"           COMPUTE {_DEEDIT_FIELD} = FUNCTION NUMVAL-C({subject})"
+                )
                 subject = _DEEDIT_FIELD
             # `TO BE > 0 AND < 10` / `TO BE 7 OR 8`: an abbreviated combined
             # condition. Swapping the operator would negate only its first

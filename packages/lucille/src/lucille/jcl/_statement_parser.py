@@ -568,7 +568,12 @@ def parse_statement(line: str, line_number: int = 0) -> Statement | None:
         parameters = _if_operands(parameters_part, line_number)
     else:
         parameters = (
-            _parse_parameters(parameters_part, line_number, warnings=stmt_warnings)
+            _parse_parameters(
+                parameters_part,
+                line_number,
+                warnings=stmt_warnings,
+                first_wins=statement_type in ("PROC", "EXEC"),
+            )
             if parameters_part
             else {}
         )
@@ -714,8 +719,38 @@ def _get_parameter_parser() -> ParameterParser:
     return _PARAMETER_PARSER
 
 
+def _record_duplicate_parameter(
+    parameters: dict[str, Any],
+    key: str,
+    value: str,
+    line_number: int,
+    warnings: list[str] | None,
+    first_wins: bool,
+) -> bool:
+    """Warn on a repeated keyword parameter; return True when the new value is ignored."""
+    if key not in parameters:
+        return False
+    if first_wins:
+        if warnings is not None:
+            warnings.append(
+                f"Line {line_number}: duplicate parameter '{key}' "
+                f"(keeping first value {parameters[key]!r}; ignoring '{value}')"
+            )
+        return True
+    if warnings is not None:
+        warnings.append(
+            f"Line {line_number}: duplicate parameter '{key}' "
+            f"(previous value {parameters[key]!r} overwritten by '{value}')"
+        )
+    return False
+
+
 def _parse_parameters(
-    param_string: str, line_number: int = 0, warnings: list[str] | None = None
+    param_string: str,
+    line_number: int = 0,
+    warnings: list[str] | None = None,
+    *,
+    first_wins: bool = False,
 ) -> dict[str, Any]:
     """Parse JCL parameters from parameter string.
 
@@ -723,7 +758,11 @@ def _parse_parameters(
         param_string: Raw parameter text (everything after the statement type).
         line_number: Source line, used to annotate any warnings.
         warnings: Optional list to receive non-fatal diagnostics, e.g. a
-            repeated keyword silently overwriting its earlier value.
+            repeated keyword silently overwriting or being ignored in favour
+            of its earlier value.
+        first_wins: When True (IBM z/OS rules for ``PROC`` and ``EXEC``),
+            keep the first value of a repeated keyword parameter rather than
+            overwriting it with later occurrences.
     """
     parameters: dict[str, Any] = {}
 
@@ -757,11 +796,10 @@ def _parse_parameters(
             key = part[:eq_pos].strip().upper()  # Uppercase key
             value = part[eq_pos + 1 :].strip()
 
-            if key in parameters and warnings is not None:
-                warnings.append(
-                    f"Line {line_number}: duplicate parameter '{key}' "
-                    f"(previous value {parameters[key]!r} overwritten by '{value}')"
-                )
+            if _record_duplicate_parameter(
+                parameters, key, value, line_number, warnings, first_wins
+            ):
+                continue
 
             # Handle parameter lists like DSN=(A,B,C)
             if _is_enclosing_parens(value):

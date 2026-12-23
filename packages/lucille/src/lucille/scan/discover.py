@@ -130,6 +130,35 @@ def _looks_like_copybook(lines: list[str]) -> bool:
 _PLI_DECLARE = re.compile(r"\s*(?:DCL|DECLARE)\s+\S", re.IGNORECASE)
 
 
+def _is_rexx(first: str, text: str) -> bool:
+    """Whether *first* opens a REXX comment and no PL/I ``PROC OPTIONS(...)``
+    follows (``/* PL/I DRIVER STARTED BY THE REXX EXEC */``)."""
+    return (
+        first.lstrip().startswith("/*")
+        and bool(re.search(r"\bREXX\b", first, re.I))
+        and not _PLI_MAIN_OPTIONS.search(_PLI_COMMENT.sub(" ", text))
+    )
+
+
+def _sniff_body(text: str) -> tuple[str, str] | None:
+    """Sniff IMS sysgen, HLASM, PL/I programs, and definition members."""
+    if defs_api.looks_like_ims_system_definition(text):
+        return "defs", "definition"  # an IMS system definition's APPLCTNs
+    if _asm_statements(text)[:1] == ["MACRO"]:
+        return "asm", "copybook"
+    if _ASM_SECTION.search(text):
+        # DSECT-only members are COPY members, matching .asm classification
+        return "asm", asm_member_kind(text) or "program"
+    if _PLI_MAIN.search(text):
+        return "pl1", "program"
+    if defs_api.detect_definition_kind(text) is not None:
+        return "defs", "definition"
+    if len(_ASM_OPS.findall(text)) >= 3:
+        # only EQU/DS/DC and the like, no section: a COPY member
+        return "asm", asm_member_kind(text) or "program"
+    return None
+
+
 def sniff(text: str) -> tuple[str, str] | None:
     """``(language, kind)`` of an extensionless member from its content, or
     None when it is no source this scan reads. PDS members exported to a
@@ -140,27 +169,12 @@ def sniff(text: str) -> tuple[str, str] | None:
     first = lines[0]
     if first.startswith("//") and _JCL_STATEMENT.search(text):
         return "jcl", "jcl"
-    if (
-        first.lstrip().startswith("/*")
-        and re.search(r"\bREXX\b", first, re.I)
-        and not _PLI_MAIN_OPTIONS.search(_PLI_COMMENT.sub(" ", text))
-    ):
-        # the comment names REXX as a word, and no PL/I PROC OPTIONS(...)
-        # follows (``/* PL/I DRIVER STARTED BY THE REXX EXEC */``)
+    if _is_rexx(first, text):
         return "rexx", "exec"
     if _COBOL_HEADER.search(text):
         return "cobol", "program"
-    if defs_api.looks_like_ims_system_definition(text):
-        return "defs", "definition"  # an IMS system definition's APPLCTNs
-    if _asm_statements(text)[:1] == ["MACRO"]:
-        return "asm", "copybook"
-    if _ASM_SECTION.search(text):
-        return "asm", "program"
-    if len(_ASM_OPS.findall(text)) >= 3:
-        # only EQU/DS/DC and the like, no section: a COPY member
-        return "asm", asm_member_kind(text) or "program"
-    if _PLI_MAIN.search(text):
-        return "pl1", "program"
+    if (found := _sniff_body(text)) is not None:
+        return found
     if _pli_declares(text):
         return "pl1", "copybook"  # an %INCLUDE member: declarations, no PROC
     if _looks_like_copybook(lines):
@@ -172,7 +186,7 @@ def _pli_declares(text: str) -> bool:
     """Whether *text*, past any leading ``/* ... */`` comments, opens with a
     PL/I declaration (an ``%INCLUDE`` member)."""
     rest = _PLI_COMMENT.sub(" ", text).lstrip()
-    first = rest.splitlines()[0] if rest else ""
+    first = split_source_lines(rest)[0] if rest else ""
     return bool(_PLI_DECLARE.match(first)) and ";" in rest
 
 

@@ -9,61 +9,19 @@ DECLARE_KEYWORDS = frozenset({"DCL", "DECLARE"})
 def scan_entry_aliases(tokens: list[Token], pos: int) -> dict[str, str]:
     """Return ``{local name: external name}`` for the DECLARE at *pos*.
 
-    *pos* is the ``DCL``/``DECLARE`` token. One shape is read, once per
-    comma-separated item: ``name ... ENTRY ...``. With ``EXTERNAL('x')``
+    *pos* is the ``DCL``/``DECLARE`` token. Reads every comma-separated item,
+    factored lists included: ``name ... ENTRY ...`` (for example
+    ``DCL (A EXT('REAL_A'), B EXT('REAL_B')) ENTRY;``). With ``EXTERNAL('x')``
     (``EXT`` too, attributes in any order) the value is ``X``; without an
-    alias it is the name itself, which marks a plain declaration that
-    shadows an outer alias. Everything else (factored ``(A, B)`` lists,
-    level-numbered structures, data that is not an ENTRY) contributes
-    nothing.
+    alias it is the name itself, which marks a plain declaration that shadows
+    an outer alias. Level-numbered structures and data that is not an ENTRY
+    contribute nothing.
     """
-    aliases: dict[str, str] = {}
-    item: list[Token] = []
-    depth = 0
-    pos += 1
-    while pos < len(tokens):
-        tok = tokens[pos]
-        if tok.type in (TokenType.SEMICOLON, TokenType.EOF):
-            break
-        if tok.type == TokenType.LPAREN:
-            depth += 1
-        elif tok.type == TokenType.RPAREN:
-            depth -= 1
-        if tok.type == TokenType.COMMA and depth == 0:
-            _read_item(item, aliases)
-            item = []
-        else:
-            item.append(tok)
-        pos += 1
-    _read_item(item, aliases)
-    return aliases
-
-
-def _read_item(item: list[Token], aliases: dict[str, str]) -> None:
-    if not item or item[0].type != TokenType.IDENTIFIER:
-        return
-    name = item[0].value.upper()
-    is_entry = False
-    external: str | None = None
-    depth = 0
-    for k, tok in enumerate(item[1:], start=1):
-        if tok.type == TokenType.LPAREN:
-            depth += 1
-            continue
-        if tok.type == TokenType.RPAREN:
-            depth -= 1
-            continue
-        if depth:
-            continue
-        if tok.type == TokenType.ENTRY:
-            is_entry = True
-        elif _is_external(tok):
-            external = _string_argument(item, k + 1)
-    if is_entry:
-        # An unaliased ENTRY maps to itself, so it shadows an outer alias of
-        # the same name in a nested block (the innermost declaration wins,
-        # #58); the resolver treats ``real == name`` as "no alias".
-        aliases[name] = external or name
+    return {
+        name: decl.external_name or name
+        for name, decl in scan_entry_declarations(tokens, pos).items()
+        if decl.entry
+    }
 
 
 def _is_external(tok: Token) -> bool:
@@ -199,10 +157,9 @@ def scan_entry_declarations(
 
     Reads every comma-separated item, factored lists included
     (``DCL (A, B) BUILTIN;``). Only names declared ENTRY or BUILTIN are
-    returned, unless *include_data*: then every other name gets an
-    ``EntryDecl`` with neither set (a data item, which shadows an outer
-    ENTRY of the same name, #45). Level-numbered structures contribute
-    nothing.
+    returned, unless *include_data*: then every other name (including
+    level-numbered structure items) gets an ``EntryDecl`` with neither set
+    (a data item, which shadows an outer ENTRY of the same name, #45).
     """
     decls: dict[str, EntryDecl] = {}
     item: list[Token] = []
@@ -304,8 +261,12 @@ def _read_entry_item(
     decls: dict[str, EntryDecl],
     include_data: bool = False,
     _depth: int = 0,
+    _in_structure: bool = False,
 ) -> None:
     if not item or _depth > _MAX_FACTORING_DEPTH:
+        return
+    if item[0].type == TokenType.NUMBER:
+        _read_entry_item(item[1:], decls, include_data, _depth, True)
         return
     if item[0].type == TokenType.LPAREN:
         factored = _split_factored_group(item)
@@ -313,13 +274,16 @@ def _read_entry_item(
             return
         sub_items, outer_attrs = factored
         for sub in sub_items:
-            _read_entry_item(sub + outer_attrs, decls, include_data, _depth + 1)
+            _read_entry_item(
+                sub + outer_attrs, decls, include_data, _depth + 1, _in_structure
+            )
         return
     if item[0].type != TokenType.IDENTIFIER:
         return
     name = item[0].value.upper()
     decl = EntryDecl()
-    _apply_entry_attributes(item, 1, decl)
+    if not _in_structure:
+        _apply_entry_attributes(item, 1, decl)
     if decl.entry or decl.builtin or include_data:
         decls[name] = decl
 

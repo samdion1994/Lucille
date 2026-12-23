@@ -85,6 +85,67 @@ def test_unplaceable_renames_is_unresolved_issue_563():
     assert data["unresolved"] == ["R-X: the RENAMES range D THRU A could not be placed"]
 
 
+def test_same_line_renames_attaches_to_immediately_preceding_record():
+    from lucille.cobol.layout.offsets import compute_record_layout, renames_layout
+    from lucille.cobol.models.ast_base import SourceLocation
+    from lucille.cobol.models.data_items import RenamesItem
+
+    src = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. RENLINE.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01  REC1.\n"
+        "           05  A PIC X(2).\n"
+        "           05  B PIC X(3).\n"
+        "       01  REC2. 05 A PIC X(10). 05 B PIC X(20). 66 R2 RENAMES A THRU B.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           STOP RUN.\n"
+    )
+    data = _data_items(src)
+    renames = [item for item in data["items"] if item["level"] == 66]
+    assert len(renames) == 1
+    assert renames[0]["qualified_name"] == "REC2.R2"
+    assert renames[0]["parent_qualified_name"] == "REC2"
+    assert renames[0]["byte_offset"] == 0
+    assert renames[0]["byte_length"] == 30
+    assert data["unresolved"] == []
+
+    # A 66 RENAMES declared before any 01 record (even on the same line) is unresolved.
+    before_01 = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. RENFIRST.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       66  R0 RENAMES A. 01 REC1. 05 A PIC X(4).\n"
+        "       PROCEDURE DIVISION.\n"
+        "           STOP RUN.\n"
+    )
+    data_before = _data_items(before_01)
+    assert not [item for item in data_before["items"] if item["level"] == 66]
+    assert any("R0" in u for u in data_before["unresolved"])
+
+    # Detached RenamesItem (no parent section) falls back to (line, column) order.
+    parsed = parse(src, recovery=FAIL_FAST)
+    assert parsed.ast is not None
+    ws = parsed.ast.get_division("DATA").get_section_by_name("WORKING-STORAGE")
+    placed = [
+        (rec, [li.to_dict() for li in compute_record_layout(rec)])
+        for rec in ws.data_items
+    ]
+    rec2 = ws.data_items[1]
+    detached_after = RenamesItem(
+        "R-DET", "A", SourceLocation(rec2.location.line, rec2.location.column + 40), "B"
+    )
+    entry = renames_layout(detached_after, placed)
+    assert entry is not None
+    assert entry["qualified_name"] == "REC2.R-DET"
+    assert entry["byte_length"] == 30
+
+    detached_before = RenamesItem("R-EARLY", "A", SourceLocation(1, 1))
+    assert renames_layout(detached_before, placed) is None
+
+
 def test_mcp_record_layout_answers_renames_issue_563(tmp_path: Path):
     (tmp_path / "RN.cbl").write_text(SOURCE_3)
     tools = CobolTools(Workspace(tmp_path))

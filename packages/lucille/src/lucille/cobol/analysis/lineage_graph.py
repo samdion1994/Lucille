@@ -1005,13 +1005,18 @@ class LineageGraph:
             # Declared, but no edge touches it: set only from literals or
             # VALUE, or only tested in a condition. That is "feeds nothing",
             # not "no such field" (which is for a name matching no item).
+            # Still finalize through _finish() so program-level caveats
+            # (e.g. untraced EXEC CICS / EXEC DLI flows) are preserved.
             result = ImpactResult(start=label, direction=direction, depth=depth)
             result.notes.append(
                 f"{', '.join(label)}: declared, but no value flows into or out "
                 "of it (only literals, VALUE clauses or conditions use it)"
             )
+            result = self._finish(result, [], [], extra_programs=set(matched))
         else:
-            result = self._trace(starts, label, direction, depth, groups)
+            result = self._trace(
+                starts, label, direction, depth, groups, extra_programs=set(matched)
+            )
         for caveat in ambiguous:
             result.ambiguous.append(caveat)
             result.caveats.insert(len(result.ambiguous) - 1, caveat)
@@ -1074,6 +1079,7 @@ class LineageGraph:
         direction: str,
         depth: int | None,
         groups: list[list[NodeKey]] | None = None,
+        extra_programs: set[str] | None = None,
     ) -> ImpactResult:
         """Trace from *starts*. With several *groups* (one per field a bare
         name matched), each is traced on its own, so a field one start
@@ -1099,7 +1105,7 @@ class LineageGraph:
                 h.field,
             )
         )
-        return self._finish(result, hits, starts)
+        return self._finish(result, hits, starts, extra_programs=extra_programs)
 
     def _reach(
         self,
@@ -1270,11 +1276,17 @@ class LineageGraph:
         return out
 
     def _finish(
-        self, result: ImpactResult, hits: list[ImpactHit], starts: list[NodeKey]
+        self,
+        result: ImpactResult,
+        hits: list[ImpactHit],
+        starts: list[NodeKey],
+        extra_programs: set[str] | None = None,
     ) -> ImpactResult:
         result.hits = hits
         reached = {h.program for h in hits if h.program}
         reached |= {s[1] for s in starts if s[0] == "P"}
+        if extra_programs:
+            reached |= extra_programs
         opaque = sorted(
             {
                 hop.statement.removeprefix("CALL ")

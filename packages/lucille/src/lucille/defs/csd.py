@@ -401,7 +401,7 @@ def _tokens(source: str, warnings: list[dict[str, Any]] | None = None) -> list[_
         record, _ = strip_sequence_field(raw, deck)
         if words.value is None and record.lstrip().startswith("*"):
             continue
-        if deck and len(record) == 72 and record[71] == "*":
+        if len(record) == 72 and record[71] == "*":
             record = record[:71]
         _scan_record(record, line_no, words)
     words.flush()

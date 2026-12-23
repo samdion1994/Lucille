@@ -155,3 +155,11 @@ Bug hunt (2026-12-10):
 2026-12-13 (PR 152 review, fifth round): A skipped preprocessor procedure keeps each open group's labels (`proc_groups` of label sets, `_labels`), so `END LOOP;` closes `LOOP: DO` and the groups inside it.
 
 2026-12-13 (PR 155, CodeRabbit's last review of PR 152): An `%ACTIVATE`/`%DEACTIVATE` under an unread condition makes the name inactive (not replaced) until an `%ACTIVATE` that surely runs; a later assignment does not bring it back.
+
+2026-12-23 (bug hunt):
+- `_preprocess.py`: `_DCL_HEAD` + `_extract_dcl_names` declare all comma-separated and factored items in `%DCL A CHAR, B CHAR;`; `_ASSIGN`/`_CONDITION`/`_value` accept double-quoted strings (`"..."`, including `""` escapes); `_replace_words` uses a single token scanner (`_REPLACE_TOKEN`) that skips quoted literal suffixes (`'1'B`, `'1'B4`, `'01'BX`) and numeric constants with float exponents (`1.5E-3`, `1E5`, `1.5D+2`).
+- `declare_scanner.py`: `scan_entry_aliases` delegates to `scan_entry_declarations`, preserving factored `EXTERNAL('...')` aliases (`DCL (A EXT('REAL_A'), B EXT('REAL_B')) ENTRY;`); `_read_entry_item` records level-numbered structure items (`DCL 1 REC, 2 FOO FIXED;`) as local non-entry data declarations when `include_data=True` so they shadow outer `ENTRY RETURNS(...)` declarations.
+- `parser.py`: `_resolve_calls` runs `_function_references` (now recognizing visible `GENERIC` function references such as `X = G(1)` unless shadowed) before `_expand_generics`, and runs `_entry_variable_candidates` (recording each candidate's declaration/assignment scope) before `_resolve_aliases` (which resolves `EXTERNAL('...')` aliases and `FETCH TITLE`s on entry-variable candidates).
+- `entry_parser.py`: `parse_labelled_from_tokens` and `parse_from_tokens` advance past `ENTRY` options (`RETURNS(...)`, `OPTIONS(...)`) to `;` or `EOF` so `declare_spans` excludes them from `_function_references`.
+- `call_parser.py`: `_qualified_tail` consumes balanced subscripts preceding `.name`/`->name` qualifiers (`CALL ARR(1).FN(X)`) so subscripted qualified entry variables are marked dynamic rather than emitting a phantom static dependency on the base array.
+

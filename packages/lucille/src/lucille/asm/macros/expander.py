@@ -346,6 +346,7 @@ class _Expansion(Environment):
         self.sysndx = sysndx
         self.params: dict[str, str] = {}
         self.syslist: list[str] = []  # &SYSLIST(0) is the name field
+        self.sysmac: list[str] = [defn.name, *reversed(expander._macro_stack)]
         self.locals: dict[str, Any] = {}
         self.local_types: dict[str, str] = {}
         self.global_names: set[str] = set()
@@ -396,6 +397,8 @@ class _Expansion(Environment):
             return (
                 self._sublist(value, subscripts[1:]) if len(subscripts) > 1 else value
             )
+        if name == "SYSMAC":
+            return self._lookup_sysmac(subscripts)
         found = self._set_symbol(name)
         if found is not None:
             table, _ = found
@@ -414,13 +417,19 @@ class _Expansion(Environment):
             return system
         raise ExpressionError(f"undefined variable symbol &{name}")
 
+    def _lookup_sysmac(self, subscripts: list[int]) -> str:
+        if not subscripts:
+            return self.defn.name
+        if len(subscripts) != 1:
+            raise ExpressionError("&SYSMAC takes one subscript")
+        idx = subscripts[0]
+        return self.sysmac[idx] if 0 <= idx < len(self.sysmac) else ""
+
     def _system(self, name: str) -> Value | None:
         if name == "SYSNDX":
             return f"{self.sysndx:04d}"
         if name == "SYSNEST":
             return self.depth
-        if name == "SYSMAC":
-            return self.defn.name
         if name == "SYSECT":
             return self.expander.current_section
         if name in ("SYSPARM", "SYSSTYP"):
@@ -446,6 +455,8 @@ class _Expansion(Environment):
         if kind == "N":
             if name == "SYSLIST" and not subscripts:
                 return len(self.syslist) - 1
+            if name == "SYSMAC" and not subscripts:
+                return len(self.sysmac)
             found = self._set_symbol(name)
             if found is not None and isinstance(found[0][name], dict):
                 stored = found[0][name]
@@ -701,6 +712,7 @@ class MacroExpander:
         self.global_types: dict[str, str] = {}
         self.current_section = ""
         self._sysndx = 0
+        self._macro_stack: list[str] = []
         self._generated = 0  # statements generated / included so far
         self._executed = 0  # macro body statements run so far (#93)
         self._limit_warned = False
@@ -768,7 +780,7 @@ class MacroExpander:
             name = m.group(0).upper()
             j = m.end()
             subscripts: list[int] = []
-            subscripted = name in env.params or name == "SYSLIST"
+            subscripted = name in env.params or name in ("SYSLIST", "SYSMAC")
             if not subscripted:
                 found = env._set_symbol(name)
                 subscripted = found is not None and isinstance(found[0][name], dict)
@@ -1098,14 +1110,18 @@ class MacroExpander:
         self._generated += len(generated)
         chain = via + (defn.name,)
         before = len(self.out)
-        self._feed(
-            [g for g, _ in generated],
-            origin=lambda s: MacroOrigin("macro", defn.name, s.line, chain),
-            call_line=line,
-            depth=depth + 1,
-            via=chain,
-            member_lines=[ml for _, ml in generated],
-        )
+        self._macro_stack.append(defn.name)
+        try:
+            self._feed(
+                [g for g, _ in generated],
+                origin=lambda s: MacroOrigin("macro", defn.name, s.line, chain),
+                call_line=line,
+                depth=depth + 1,
+                via=chain,
+                member_lines=[ml for _, ml in generated],
+            )
+        finally:
+            self._macro_stack.pop()
         inv.expanded = True
         inv.statements_generated = len(self.out) - before
 

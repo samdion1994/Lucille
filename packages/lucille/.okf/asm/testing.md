@@ -111,3 +111,6 @@ TDD is the standard workflow: write a failing test first, then implement.
 2026-12-09: `tests/asm/unit/test_lexer.py` covers continued comment records (column 72), and `test_phantom_dependencies.py` the duplicated `DC 2V(X)` V-constant.
 
 2026-12-10 (bug hunt): `tests/asm/test_bug_hunt_1210_asm.py` (14 tests) covers `OR NOT`/`XOR NOT` precedence, parenthesized character substrings, computed `AGO` with quoted `).`, `split_sublist`/subscript with quoted parens, national-char attribute refs in `split_operands`, macro-generated `*` comment lines, `AIFB`/`AGOB`, omitted entry point in `CALL ,PARM1,MF=(E,LIST)`, `EXEC CICS PROGRAM(=CL8'...')`/`=CL(8)'...'`, and blank-line col 72 continuation guard.
+
+2026-12-23 (bug hunt): `tests/asm/test_bug_hunt_1223_asm.py` (6 tests) covers quote-aware `EXEC CICS PROGRAM(...)` scanning, non-EBCDIC `CA`/`CU` `DC` rejection (also updated in `tests/asm/integration/test_parse_hlasm.py`), `DC` duplication factors `> 1` up to 8 bytes (`2CL4'ABCD'`, `2CL8'DUPPGM'`), and subscripted `&SYSMAC(n)` / `N'&SYSMAC` across nested macro invocations.
+

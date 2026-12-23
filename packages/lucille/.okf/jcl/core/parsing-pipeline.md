@@ -85,8 +85,8 @@ Input (string / file / IO)
   missing one is warned about); IDCAMS `DEFINE PATH`, `BLDINDEX`, `EXPORT`,
   `IMPORT` and `ALTER NEWNAME` are recorded; a member name wins over another
   member's PROC label.
-- **Paths.** `analyze paths` explores a step bypassed every time (`COND=`
-  or an IF never true) as not run only, so `IF S.RUN` after it is judged.
+- **Paths & failure-only steps (`rc_analysis.py`).** `analyze paths` explores a step bypassed every time (`COND=` or an IF never true) as not run only, so `IF S.RUN` after it is judged, and `_FeasibilityWalker._judge_step_cond` combines enclosing `IF` guards (including unqualified guards when no step ran in between) with step and `JOB` `COND=` tests so contradictory combinations such as `IF (S1.RC > 4)` with `COND=(4,LT,S1)` are flagged in `always_skipped` and `never_run`. `failure_only_steps()` recognises `RC NE 0` / `¬= 0` / `!= 0` / `^= 0` / `~= 0` / `<> 0` and `RC = N` / `EQ N` (`N > 0`) in `_FAILURE_TERM`, and tracks only preceding clean-run steps in execution order so step-1 `COND=(0,EQ)` and forward-reference `COND=(0,EQ,S2)` are not misclassified as failure-only.
+- **Duplicate keyword/symbolic parameters (`_statement_parser.py`).** Per IBM z/OS JCL rules, `_parse_parameters(..., first_wins=True)` keeps the first value for repeated parameters on `PROC` and `EXEC` statements (while `SET`, `DD`, `JOB`, and direct calls keep last-wins), still emitting a `duplicate parameter` warning on every repeat.
 
 # Quick Start
 

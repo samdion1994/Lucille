@@ -30,7 +30,7 @@ def _build(*expectations, numeric_edited=frozenset({"WS-BAL"})):
 def test_unquoted_number_on_a_numeric_edited_field_compares_by_value():
     artifact = _build(ExpectDirective("WS-BAL", "100.00"))
     procedure = "\n".join(artifact.procedure_lines)
-    assert "MOVE WS-BAL TO UT-DEEDIT-VALUE" in procedure
+    assert "COMPUTE UT-DEEDIT-VALUE = FUNCTION NUMVAL-C(WS-BAL)" in procedure
     assert "IF UT-DEEDIT-VALUE NOT = 100.00" in procedure
     assert "01  UT-DEEDIT-VALUE            PIC S9(18)V9(13)." in (
         artifact.working_storage_lines
@@ -40,7 +40,7 @@ def test_unquoted_number_on_a_numeric_edited_field_compares_by_value():
 def test_a_decimal_comma_number_compares_by_value():
     """Under DECIMAL-POINT IS COMMA the number is written `1234,50`."""
     procedure = "\n".join(_build(ExpectDirective("WS-BAL", "1234,50")).procedure_lines)
-    assert "MOVE WS-BAL TO UT-DEEDIT-VALUE" in procedure
+    assert "COMPUTE UT-DEEDIT-VALUE = FUNCTION NUMVAL-C(WS-BAL)" in procedure
     assert "IF UT-DEEDIT-VALUE NOT = 1234,50" in procedure
 
 
@@ -50,7 +50,7 @@ def test_operators_and_subscripts_carry_over():
             ExpectDirective("WS-BAL (2)", "-7.5", operator=">="),
         ).procedure_lines
     )
-    assert "MOVE WS-BAL (2) TO UT-DEEDIT-VALUE" in procedure
+    assert "COMPUTE UT-DEEDIT-VALUE = FUNCTION NUMVAL-C(WS-BAL (2))" in procedure
     assert "IF UT-DEEDIT-VALUE < -7.5" in procedure
 
 
