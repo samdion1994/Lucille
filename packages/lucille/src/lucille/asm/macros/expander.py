@@ -507,6 +507,37 @@ class _Expansion(Environment):
                 self.locals[name] = {} if is_array else self._default(kind)
                 self.local_types[name] = kind
 
+    def _eval_set_rhs(self, kind: str, expr: str) -> Value:
+        try:
+            if kind == "A":
+                return evaluate_arithmetic(expr, self)
+            if kind == "B":
+                return evaluate_logical(expr, self)
+            result = evaluate(expr, self)
+            return check_length(result if isinstance(result, str) else str(result))
+        except ExpressionError as exc:
+            raise _ExpansionError(str(exc)) from exc
+
+    def _store_set_value(
+        self,
+        table: dict[str, Any],
+        name: str,
+        subscript_expr: str | None,
+        value: Value,
+    ) -> None:
+        if subscript_expr:
+            try:
+                idx = evaluate_arithmetic(subscript_expr, self)
+            except ExpressionError as exc:
+                raise _ExpansionError(str(exc)) from exc
+            if not isinstance(table[name], dict):
+                raise _ExpansionError(f"&{name} is not subscripted")
+            table[name][idx] = value
+        else:
+            if isinstance(table[name], dict):
+                raise _ExpansionError(f"&{name} needs a subscript")
+            table[name] = value
+
     def set_value(self, op: str, label: str, operands: str) -> None:
         m = re.match(r"^&([A-Z@#$_][A-Z0-9@#$_]*)(?:\((.*)\))?$", label.strip(), re.I)
         if not m:
@@ -527,30 +558,50 @@ class _Expansion(Environment):
         values = split_operands(operands)
         if len(values) != 1:
             raise _ExpansionError(f"{op} with several values is not supported")
-        try:
-            if kind == "A":
-                value: Value = evaluate_arithmetic(values[0], self)
-            elif kind == "B":
-                value = evaluate_logical(values[0], self)
-            else:
-                result = evaluate(values[0], self)
-                value = check_length(result if isinstance(result, str) else str(result))
-        except ExpressionError as exc:
-            raise _ExpansionError(str(exc)) from exc
-        if m.group(2):
-            try:
-                idx = evaluate_arithmetic(m.group(2), self)
-            except ExpressionError as exc:
-                raise _ExpansionError(str(exc)) from exc
-            if not isinstance(table[name], dict):
-                raise _ExpansionError(f"&{name} is not subscripted")
-            table[name][idx] = value
-        else:
-            if isinstance(table[name], dict):
-                raise _ExpansionError(f"&{name} needs a subscript")
-            table[name] = value
+        value = self._eval_set_rhs(kind, values[0])
+        self._store_set_value(table, name, m.group(2), value)
 
     # -- running the body ------------------------------------------------
+    def _eval_actr(self, operands: str) -> int:
+        try:
+            return min(evaluate_arithmetic(operands.strip(), self), MAX_ACTR)
+        except ExpressionError as exc:
+            raise _ExpansionError(str(exc)) from exc
+
+    def _branch_target(self, target: str, actr: int) -> tuple[int, int]:
+        actr -= 1
+        if actr < 0:
+            raise _ExpansionError(
+                f"ACTR limit reached (loop?; ACTR is capped at {MAX_ACTR})"
+            )
+        if target not in self.defn.sequence:
+            raise _ExpansionError(f"undefined sequence symbol {target}")
+        return self.defn.sequence[target], actr
+
+    def _step_statement(
+        self,
+        stmt: SourceStatement,
+        op: str,
+        out: list[tuple[SourceStatement, int]],
+    ) -> str | None:
+        if op in ("GBLA", "GBLB", "GBLC", "LCLA", "LCLB", "LCLC"):
+            self.declare(op, stmt.operands)
+        elif op in ("SETA", "SETB", "SETC"):
+            self.set_value(op, stmt.label or "", stmt.operands)
+        elif op in ("AIF", "AIFB"):
+            return self._aif(stmt.operands)
+        elif op in ("AGO", "AGOB"):
+            return self._ago(stmt.operands)
+        elif op in ("ANOP", "AEJECT", "ASPACE"):
+            pass
+        elif op == "MNOTE":
+            self.notes.append(self.substitute(stmt.operands))
+        elif op in HLASM_CONDITIONAL_ASSEMBLY_OPS:
+            raise _ExpansionError(f"{op} is not supported")
+        else:
+            self._emit_model(stmt, out)
+        return None
+
     def run(self) -> list[tuple[SourceStatement, int]]:
         """Generate the model statements: ``(statement, member line)`` pairs."""
         body = self.defn.body
@@ -563,48 +614,22 @@ class _Expansion(Environment):
                 raise _ExpansionError(_EXECUTED_REASON)
             stmt = body[pc]
             op = stmt.opcode.upper()
-            target: str | None = None
-            if op in ("GBLA", "GBLB", "GBLC", "LCLA", "LCLB", "LCLC"):
-                self.declare(op, stmt.operands)
-            elif op in ("SETA", "SETB", "SETC"):
-                self.set_value(op, stmt.label or "", stmt.operands)
-            elif op in ("AIF", "AIFB"):
-                target = self._aif(stmt.operands)
-            elif op in ("AGO", "AGOB"):
-                target = self._ago(stmt.operands)
-            elif op == "ACTR":
-                try:
-                    actr = min(
-                        evaluate_arithmetic(stmt.operands.strip(), self), MAX_ACTR
-                    )
-                except ExpressionError as exc:
-                    raise _ExpansionError(str(exc)) from exc
-            elif op in ("ANOP", "AEJECT", "ASPACE"):
-                pass
-            elif op in ("MEXIT", "MEND"):
+            if op in ("MEXIT", "MEND"):
                 break
-            elif op == "MACRO":
+            if op == "MACRO":
                 # A macro-defining macro: the inner definition is generated
                 # as written, up to its MEND, and defined when fed back.
                 inner_end = _matching_mend(body, pc)
                 self._emit_nested_macro(body, pc, inner_end, out)
                 pc = inner_end + 1
                 continue
-            elif op == "MNOTE":
-                self.notes.append(self.substitute(stmt.operands))
-            elif op in HLASM_CONDITIONAL_ASSEMBLY_OPS:
-                raise _ExpansionError(f"{op} is not supported")
-            else:
-                self._emit_model(stmt, out)
+            if op == "ACTR":
+                actr = self._eval_actr(stmt.operands)
+                pc += 1
+                continue
+            target = self._step_statement(stmt, op, out)
             if target is not None:
-                actr -= 1
-                if actr < 0:
-                    raise _ExpansionError(
-                        f"ACTR limit reached (loop?; ACTR is capped at {MAX_ACTR})"
-                    )
-                if target not in self.defn.sequence:
-                    raise _ExpansionError(f"undefined sequence symbol {target}")
-                pc = self.defn.sequence[target]
+                pc, actr = self._branch_target(target, actr)
             else:
                 pc += 1
         return out
@@ -829,6 +854,98 @@ class MacroExpander:
             self.current_section = stmt.label.upper()
         self.out.append(ExpandedStatement(stmt, origin, invocation))
 
+    @staticmethod
+    def _statement_origin(
+        stmt: SourceStatement,
+        idx: int,
+        origin: Callable[[SourceStatement], MacroOrigin] | None,
+        lines: list[int] | None,
+    ) -> MacroOrigin | None:
+        if origin is None:
+            return None
+        here = origin(stmt)
+        if lines is not None:
+            return MacroOrigin(here.kind, here.name, lines[idx], here.via)
+        return here
+
+    def _emit_unexpanded(
+        self,
+        op: str,
+        stmt: SourceStatement,
+        line: int,
+        here: MacroOrigin | None,
+        call_line: int | None,
+    ) -> None:
+        if op in IBM_SYSTEM_MACROS:
+            reason = (
+                "not in the macro library"
+                if self._library_errors.get(op) is None
+                else self._library_errors[op]
+            )
+            inv = MacroInvocation(
+                name=op,
+                line=line,
+                source="system",
+                expanded=False,
+                reason=reason,
+                expanded_from=here.name if here else None,
+            )
+            self.invocations.append(inv)
+            self._emit(stmt, here, call_line, inv)
+        elif op in self._library_errors:
+            inv = MacroInvocation(
+                name=op,
+                line=line,
+                source="library",
+                expanded=False,
+                reason=self._library_errors[op],
+                expanded_from=here.name if here else None,
+            )
+            self.invocations.append(inv)
+            self._warn(f"Macro {op} at line {line} not expanded: {inv.reason}")
+            self._emit(stmt, here, call_line, inv)
+        else:
+            self._emit(stmt, here, call_line)
+
+    def _feed_active_statement(
+        self,
+        statements: list[SourceStatement],
+        idx: int,
+        op: str,
+        here: MacroOrigin | None,
+        origin: Callable[[SourceStatement], MacroOrigin] | None,
+        lines: list[int] | None,
+        call_line: int | None,
+        depth: int,
+        via: tuple[str, ...],
+    ) -> int:
+        stmt = statements[idx]
+        line = call_line if call_line is not None else stmt.line
+        if op == "MACRO":
+            end = _matching_mend(statements, idx)
+            self._define(statements, idx, end, line)
+            for j in range(idx, min(end + 1, len(statements))):
+                o = self._statement_origin(statements[j], j, origin, lines)
+                self._emit(statements[j], o, call_line)
+            return end + 1
+        if op == "COPY":
+            self._emit(stmt, here, call_line)
+            member = stmt.operands.split()[0] if stmt.operands.split() else ""
+            self._include(member, line, depth, via, here)
+            return idx + 1
+        if op == "EXEC":
+            self._emit(stmt, here, call_line)
+            m = _EXEC_SQL_INCLUDE_RE.match(stmt.operands)
+            if m and m.group(2).upper() not in IBM_SQL_PRECOMPILER_INCLUDES:
+                self._include(m.group(2), line, depth, via, here, "EXEC SQL INCLUDE")
+            return idx + 1
+        defn = self._lookup(op) if is_symbol_start(op) else None
+        if defn is not None:
+            self._invoke(defn, stmt, line, depth, via, here)
+        else:
+            self._emit_unexpanded(op, stmt, line, here, call_line)
+        return idx + 1
+
     def _feed(
         self,
         statements: list[SourceStatement],
@@ -848,82 +965,20 @@ class MacroExpander:
             here: MacroOrigin | None = None
             out_mark, inv_mark = len(self.out), len(self.invocations)
             try:
-                here = origin(stmt) if origin is not None else None
-                if lines is not None and here is not None:
-                    here = MacroOrigin(here.kind, here.name, lines[idx], here.via)
+                here = self._statement_origin(stmt, idx, origin, lines)
                 op = stmt.opcode.upper()
-                line = call_line if call_line is not None else stmt.line
                 if ended:
                     self._emit(stmt, here, call_line)
                     idx += 1
-                    continue
-                if op == "MACRO":
-                    end = _matching_mend(statements, idx)
-                    self._define(statements, idx, end, line)
-                    for j in range(idx, min(end + 1, len(statements))):
-                        o = origin(statements[j]) if origin is not None else None
-                        if lines is not None and o is not None:
-                            o = MacroOrigin(o.kind, o.name, lines[j], o.via)
-                        self._emit(statements[j], o, call_line)
-                    idx = end + 1
                     continue
                 if op == "END" and open_code:
                     ended = True
                     self._emit(stmt, here, call_line)
                     idx += 1
                     continue
-                if op == "COPY":
-                    self._emit(stmt, here, call_line)
-                    member = stmt.operands.split()[0] if stmt.operands.split() else ""
-                    self._include(member, line, depth, via, here)
-                    idx += 1
-                    continue
-                if op == "EXEC":
-                    self._emit(stmt, here, call_line)
-                    m = _EXEC_SQL_INCLUDE_RE.match(stmt.operands)
-                    if m and m.group(2).upper() not in IBM_SQL_PRECOMPILER_INCLUDES:
-                        self._include(
-                            m.group(2), line, depth, via, here, "EXEC SQL INCLUDE"
-                        )
-                    idx += 1
-                    continue
-                defn = self._lookup(op) if is_symbol_start(op) else None
-                if defn is not None:
-                    self._invoke(defn, stmt, line, depth, via, here)
-                else:
-                    if op in IBM_SYSTEM_MACROS:
-                        reason = (
-                            "not in the macro library"
-                            if self._library_errors.get(op) is None
-                            else self._library_errors[op]
-                        )
-                        inv = MacroInvocation(
-                            name=op,
-                            line=line,
-                            source="system",
-                            expanded=False,
-                            reason=reason,
-                            expanded_from=here.name if here else None,
-                        )
-                        self.invocations.append(inv)
-                        self._emit(stmt, here, call_line, inv)
-                    elif op in self._library_errors:
-                        inv = MacroInvocation(
-                            name=op,
-                            line=line,
-                            source="library",
-                            expanded=False,
-                            reason=self._library_errors[op],
-                            expanded_from=here.name if here else None,
-                        )
-                        self.invocations.append(inv)
-                        self._warn(
-                            f"Macro {op} at line {line} not expanded: {inv.reason}"
-                        )
-                        self._emit(stmt, here, call_line, inv)
-                    else:
-                        self._emit(stmt, here, call_line)
-                idx += 1
+                idx = self._feed_active_statement(
+                    statements, idx, op, here, origin, lines, call_line, depth, via
+                )
             except Exception as exc:
                 if self._on_error is None:
                     raise

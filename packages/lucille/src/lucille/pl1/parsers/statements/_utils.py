@@ -68,6 +68,22 @@ def parse_paren_items(
     return items, pos
 
 
+def _append_rendered_token(tokens: list[Token], pos: int, parts: list[str]) -> int:
+    """Append token *pos* (plus any string-literal suffix) to *parts* and return next index."""
+    tok = tokens[pos]
+    if tok.type == TokenType.STRING_LITERAL:
+        parts.append(quote_literal(tok))
+        suffix = _literal_suffix(tok, tokens, pos + 1)
+        if suffix:
+            parts[-1] += suffix
+            pos += 1
+    elif _joins_previous(tokens, pos) and parts:
+        parts[-1] += tok.value
+    else:
+        parts.append(tok.value)
+    return pos + 1
+
+
 def collect_condition(
     tokens: list[Token], pos: int, stop: TokenType
 ) -> tuple[str, int]:
@@ -105,17 +121,7 @@ def collect_condition(
                 break
             pos += 1
             break
-        if tok.type == TokenType.STRING_LITERAL:
-            parts.append(quote_literal(tok))
-            suffix = _literal_suffix(tok, tokens, pos + 1)
-            if suffix:
-                parts[-1] += suffix
-                pos += 1
-        elif _joins_previous(tokens, pos) and parts:
-            parts[-1] += tok.value
-        else:
-            parts.append(tok.value)
-        pos += 1
+        pos = _append_rendered_token(tokens, pos, parts)
     return " ".join(parts).strip(), pos
 
 

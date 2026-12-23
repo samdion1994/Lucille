@@ -230,83 +230,114 @@ def _statements(
             )
 
 
+@dataclass
+class _LexState:
+    stray: set[tuple[int, int]]
+    statements: list[list[_Tok]] = field(default_factory=list)
+    current: list[_Tok] = field(default_factory=list)
+    terminator: str = ";"
+    in_block_comment: bool = False
+    open_string: _OpenString | None = None
+
+
+def _continue_open_string(
+    state: _LexState, text: str, line_no: int, full: bool
+) -> int | None:
+    """Resume an open multi-line string on *text*; return next position or None."""
+    open_string = state.open_string
+    assert open_string is not None
+    close = _closing_quote(text, 0, open_string.quote)
+    if close < 0:
+        open_string.parts.append((text, full))
+        return None
+    open_string.parts.append((text[:close], False))
+    state.current.append(open_string.token(line_no, close + 1))
+    state.open_string = None
+    return close + 1
+
+
+def _lex_token_at(
+    state: _LexState, text: str, line_no: int, position: int, full: bool
+) -> int | None:
+    """Lex one non-comment, non-blank item at *position*; return next position or None."""
+    quote = text[position]
+    if quote == state.terminator:
+        if state.current:
+            state.statements.append(state.current)
+        state.current = []
+        return position + 1
+    if (line_no, position) in state.stray:
+        state.current.append(
+            _Tok(quote, "other", line_no, position, line_no, position + 1)
+        )
+        return position + 1
+    if quote in "'\"" and _closing_quote(text, position + 1, quote) < 0:
+        state.open_string = _OpenString(quote, line_no, position)
+        state.open_string.parts.append((text[position + 1 :], full))
+        return None
+    tok = _match_token(text, position, line_no, state.terminator)
+    if tok is None:  # pragma: no cover - _TOKEN matches any non-blank character
+        return position + 1
+    state.current.append(tok)
+    return tok.end_column
+
+
+def _lex_line(
+    state: _LexState, text: str, line_no: int, position: int, full: bool
+) -> None:
+    """Scan tokens from *text* starting at *position* into *state*."""
+    while position < len(text):
+        if state.in_block_comment:
+            end = text.find("*/", position)
+            if end < 0:
+                return
+            state.in_block_comment = False
+            position = end + 2
+            continue
+        if text.startswith("--", position):
+            return
+        if text.startswith("/*", position):
+            state.in_block_comment = True
+            position += 2
+            continue
+        if text[position].isspace():
+            position += 1
+            continue
+        next_pos = _lex_token_at(state, text, line_no, position, full)
+        if next_pos is None:
+            return
+        position = next_pos
+
+
 def _lex(
     source: str, stray: set[tuple[int, int]]
 ) -> tuple[list[list[_Tok]], tuple[int, int] | None]:
     """The statements of *source*, reading a quote at a (line, column) in
     *stray* as a plain character; plus the position of a quote whose string
     runs to the end of the member, or None."""
-    statements: list[list[_Tok]] = []
-    current: list[_Tok] = []
-    terminator = ";"
-    in_block_comment = False
-    open_string: _OpenString | None = None
+    state = _LexState(stray=stray)
     lines = split_source_lines(source)
     deck = is_card_deck(lines)
     for line_no, raw in enumerate(lines, start=1):
-        if open_string is None and not in_block_comment:
+        if state.open_string is None and not state.in_block_comment:
             directive = _TERMINATOR_DIRECTIVE.match(raw)
             if directive:
-                terminator = directive.group(1)
+                state.terminator = directive.group(1)
                 continue
         text, sequenced = strip_sequence_field(raw, deck)
         full = sequenced or len(raw) in _CARD_WIDTHS
         position = 0
-        if open_string is not None:
-            close = _closing_quote(text, 0, open_string.quote)
-            if close < 0:
-                open_string.parts.append((text, full))
+        if state.open_string is not None:
+            resumed = _continue_open_string(state, text, line_no, full)
+            if resumed is None:
                 continue
-            open_string.parts.append((text[:close], False))
-            current.append(open_string.token(line_no, close + 1))
-            open_string = None
-            position = close + 1
-        while position < len(text):
-            if in_block_comment:
-                end = text.find("*/", position)
-                if end < 0:
-                    position = len(text)
-                    continue
-                in_block_comment = False
-                position = end + 2
-                continue
-            if text.startswith("--", position):
-                break
-            if text.startswith("/*", position):
-                in_block_comment = True
-                position += 2
-                continue
-            if text[position] == terminator:
-                if current:
-                    statements.append(current)
-                current = []
-                position += 1
-                continue
-            if text[position].isspace():
-                position += 1
-                continue
-            quote = text[position]
-            if (line_no, position) in stray:
-                current.append(
-                    _Tok(quote, "other", line_no, position, line_no, position + 1)
-                )
-                position += 1
-                continue
-            if quote in "'\"" and _closing_quote(text, position + 1, quote) < 0:
-                open_string = _OpenString(quote, line_no, position)
-                open_string.parts.append((text[position + 1 :], full))
-                break
-            tok = _match_token(text, position, line_no, terminator)
-            if tok is None:  # pragma: no cover - _TOKEN matches any non-blank character
-                position += 1
-                continue
-            current.append(tok)
-            position = tok.end_column
-    if open_string is not None:
-        return statements, (open_string.line, open_string.column)
-    if current:
-        statements.append(current)
-    return statements, None
+            position = resumed
+        _lex_line(state, text, line_no, position, full)
+    if state.open_string is not None:
+        return state.statements, (state.open_string.line, state.open_string.column)
+    if state.current:
+        state.statements.append(state.current)
+    return state.statements, None
 
 
 def _match_token(
