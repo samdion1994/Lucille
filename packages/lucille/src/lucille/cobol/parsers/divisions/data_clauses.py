@@ -1374,6 +1374,31 @@ class DataItemClauseParser:
                 depth = max(0, depth - 1)
         return grouped
 
+    def _collect_report_positions(
+        self, token_stream: ITokenStream, clauses: dict[str, Any], key: str
+    ) -> None:
+        """Consume optional NUMBER(S) / IS|ARE and append all report positions."""
+        self._consume_if(token_stream, "NUMBER", "NUMBERS")
+        self._consume_if(token_stream, "IS", "ARE")
+        positions = clauses.setdefault(key, [])
+        position = self._report_position(token_stream)
+        while position is not None:
+            positions.append(position)
+            position = self._report_position(token_stream)
+
+    def _parse_report_sum_clause(
+        self, token_stream: ITokenStream, clauses: dict[str, Any]
+    ) -> None:
+        """Parse ``SUM operands [UPON ...] [RESET [ON] ...]``."""
+        operands = self._group_report_operands(self._report_operands(token_stream))
+        entry: dict[str, Any] = {"operands": operands}
+        if self._consume_if(token_stream, "UPON"):
+            entry["upon"] = self._report_operands(token_stream)
+        if self._consume_if(token_stream, "RESET"):
+            self._consume_if(token_stream, "ON")
+            entry["reset_on"] = " ".join(self._report_operands(token_stream))
+        clauses.setdefault("sum", []).append(entry)
+
     def _parse_report_clause(
         self, token_stream: ITokenStream, data_item: CobolDataItem, word: str
     ) -> None:
@@ -1385,37 +1410,18 @@ class DataItemClauseParser:
             self._consume_if(token_stream, "IS")
             clauses["type"] = " ".join(self._report_operands(token_stream))
         elif word == "LINE":
-            self._consume_if(token_stream, "NUMBER", "NUMBERS")
-            self._consume_if(token_stream, "IS", "ARE")
-            lines = clauses.setdefault("line", [])
-            position = self._report_position(token_stream)
-            while position is not None:
-                lines.append(position)
-                position = self._report_position(token_stream)
+            self._collect_report_positions(token_stream, clauses, "line")
         elif word == "NEXT":
             self._consume_if(token_stream, "GROUP")
             self._consume_if(token_stream, "IS")
             clauses["next_group"] = self._report_position(token_stream)
         elif word in ("COLUMN", "COL"):
-            self._consume_if(token_stream, "NUMBER", "NUMBERS")
-            self._consume_if(token_stream, "IS", "ARE")
-            columns = clauses.setdefault("column", [])
-            position = self._report_position(token_stream)
-            while position is not None:
-                columns.append(position)
-                position = self._report_position(token_stream)
+            self._collect_report_positions(token_stream, clauses, "column")
         elif word == "SOURCE":
             self._consume_if(token_stream, "IS")
             clauses["source"] = " ".join(self._report_operands(token_stream))
         elif word == "SUM":
-            operands = self._group_report_operands(self._report_operands(token_stream))
-            entry: dict[str, Any] = {"operands": operands}
-            if self._consume_if(token_stream, "UPON"):
-                entry["upon"] = self._report_operands(token_stream)
-            if self._consume_if(token_stream, "RESET"):
-                self._consume_if(token_stream, "ON")
-                entry["reset_on"] = " ".join(self._report_operands(token_stream))
-            clauses.setdefault("sum", []).append(entry)
+            self._parse_report_sum_clause(token_stream, clauses)
         elif word == "GROUP":
             self._consume_if(token_stream, "INDICATE")
             clauses["group_indicate"] = True

@@ -479,6 +479,59 @@ class ProcedureDivisionParser(BaseDivisionParser):
             }
         )
 
+    def _parse_matched_statement(
+        self,
+        token_stream: ITokenStream,
+        token: Any,
+        parser: Any,
+        statements: list[dict[str, Any]],
+    ) -> None:
+        """Invoke *parser* on *token_stream* and record its AST or error."""
+        logger.debug("Dispatch %r -> %s", token.value, type(parser).__name__)
+        self._attach_context(token_stream)
+        mark_top_level_statement(token_stream)
+        try:
+            statement = parser.parse(token_stream)
+            statements.append(
+                {
+                    "type": "statement",
+                    "node_type": type(statement).__name__,
+                    "statement": statement,
+                }
+            )
+        except ParseError as e:
+            self._handle_statement_error(e, token, token_stream)
+        except Exception as e:
+            self._handle_statement_error(
+                self._wrap_unexpected(e, token), token, token_stream
+            )
+
+    def _handle_unmatched_paragraph_token(
+        self, token_stream: ITokenStream, token: Any
+    ) -> None:
+        """Handle a non-statement token inside a paragraph (period, missing-period header, or skip)."""
+        if token.value == ".":
+            # Period terminates statement - consume it and continue
+            token_stream.consume()
+            return
+        if is_header_missing_period(
+            token_stream,
+            fixed_format=getattr(self.host, "source_is_fixed_format", False) is True,
+            declared_names=self._declared_names(),
+        ):
+            self._report_header_missing_period(token)
+            token_stream.consume()
+            return
+        # No parser found for this statement - skip it, but record a
+        # warning so callers can tell content was dropped.
+        logger.debug(
+            "No statement parser matched %s=%r; skipping",
+            token.type.name,
+            token.value,
+        )
+        self._warn_unsupported_statement(token)
+        self._skip_to_next_statement(token_stream)
+
     def _parse_paragraph_statements(
         self, token_stream: ITokenStream
     ) -> list[dict[str, Any]]:
@@ -541,46 +594,9 @@ class ProcedureDivisionParser(BaseDivisionParser):
             # Try to find and use statement parser
             parser = self._statement_registry.find_parser(token_stream)
             if parser:
-                logger.debug("Dispatch %r -> %s", token.value, type(parser).__name__)
-                self._attach_context(token_stream)
-                mark_top_level_statement(token_stream)
-                try:
-                    statement = parser.parse(token_stream)
-                    statements.append(
-                        {
-                            "type": "statement",
-                            "node_type": type(statement).__name__,
-                            "statement": statement,
-                        }
-                    )
-                except ParseError as e:
-                    self._handle_statement_error(e, token, token_stream)
-                except Exception as e:
-                    self._handle_statement_error(
-                        self._wrap_unexpected(e, token), token, token_stream
-                    )
-            elif token.value == ".":
-                # Period terminates statement - consume it and continue
-                token_stream.consume()
+                self._parse_matched_statement(token_stream, token, parser, statements)
             else:
-                if is_header_missing_period(
-                    token_stream,
-                    fixed_format=getattr(self.host, "source_is_fixed_format", False)
-                    is True,
-                    declared_names=self._declared_names(),
-                ):
-                    self._report_header_missing_period(token)
-                    token_stream.consume()
-                    continue
-                # No parser found for this statement - skip it, but record a
-                # warning so callers can tell content was dropped.
-                logger.debug(
-                    "No statement parser matched %s=%r; skipping",
-                    token.type.name,
-                    token.value,
-                )
-                self._warn_unsupported_statement(token)
-                self._skip_to_next_statement(token_stream)
+                self._handle_unmatched_paragraph_token(token_stream, token)
 
         return statements
 

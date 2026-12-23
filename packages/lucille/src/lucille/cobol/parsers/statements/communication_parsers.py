@@ -58,6 +58,35 @@ class SendStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_word(token_stream, "SEND", TokenType.SEND)
 
+    @staticmethod
+    def _parse_advancing_clause(
+        token_stream: ITokenStream, stmt: SendStatement, word: str
+    ) -> None:
+        """Consume ``[{BEFORE|AFTER}] [ADVANCING] {PAGE | operand [LINE|LINES]}``."""
+        # BEFORE/AFTER is required by the standard, but a bare
+        # ``ADVANCING PAGE`` is tolerated (mode left unset) rather
+        # than dropped.
+        if word == "ADVANCING":
+            word = ""
+        else:
+            token_stream.consume()
+            skip_whitespace(token_stream)
+        if peek_value_upper(token_stream) == "ADVANCING":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+        adv_value: str | None = None
+        unit: str | None = None
+        if peek_value_upper(token_stream) == "PAGE":
+            token_stream.consume()
+            adv_value = "PAGE"
+        else:
+            adv_value = _consume_one_operand(token_stream)
+            skip_whitespace(token_stream)
+            if peek_value_upper(token_stream) in ("LINE", "LINES"):
+                unit = peek_value_upper(token_stream)
+                token_stream.consume()
+        stmt.set_advancing(word, adv_value, unit)
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> SendStatement:
@@ -83,29 +112,7 @@ class SendStatementParser(IStatementParser):
                     token_stream.consume()
                     stmt.set_indicator(token.value)
             elif word in ("BEFORE", "AFTER", "ADVANCING"):
-                # BEFORE/AFTER is required by the standard, but a bare
-                # ``ADVANCING PAGE`` is tolerated (mode left unset) rather
-                # than dropped.
-                if word == "ADVANCING":
-                    word = ""
-                else:
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                if peek_value_upper(token_stream) == "ADVANCING":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                adv_value: str | None = None
-                unit: str | None = None
-                if peek_value_upper(token_stream) == "PAGE":
-                    token_stream.consume()
-                    adv_value = "PAGE"
-                else:
-                    adv_value = _consume_one_operand(token_stream)
-                    skip_whitespace(token_stream)
-                    if peek_value_upper(token_stream) in ("LINE", "LINES"):
-                        unit = peek_value_upper(token_stream)
-                        token_stream.consume()
-                stmt.set_advancing(word, adv_value, unit)
+                self._parse_advancing_clause(token_stream, stmt, word)
             elif word == "REPLACING":
                 token_stream.consume()
                 skip_whitespace(token_stream)

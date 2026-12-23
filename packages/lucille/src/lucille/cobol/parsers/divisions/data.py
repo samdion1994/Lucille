@@ -301,6 +301,24 @@ class DataDivisionParser(BaseDivisionParser):
         self._rd_parser = ReportDescriptionClauseParser()
         self._special_entries = SpecialEntryParser(self)
 
+    _DIRECT_SECTIONS: dict[str, str] = {
+        "FILE": "file",
+        "WORKING-STORAGE": "working_storage",
+        "LOCAL-STORAGE": "local_storage",
+        "LINKAGE": "linkage",
+    }
+
+    @staticmethod
+    def _at_division_stop(token_stream: ITokenStream, token_value: str) -> bool:
+        """True when *token_value* marks the next division or program unit."""
+        # Handle both bare keywords and composite tokens (e.g. "PROCEDURE DIVISION")
+        stop_div = ("IDENTIFICATION", "ENVIRONMENT", "PROCEDURE")
+        if token_value in stop_div:
+            return True
+        if any(token_value == f"{kw} DIVISION" for kw in stop_div):
+            return True
+        return _at_unit_boundary(token_stream, token_value)
+
     def parse_division(self, token_stream: ITokenStream) -> dict[str, Any]:
         """Parse Data Division content.
 
@@ -328,28 +346,13 @@ class DataDivisionParser(BaseDivisionParser):
             token_value = token.value.upper()
 
             # Check if we've reached next division
-            # Handle both bare keywords and composite tokens (e.g. "PROCEDURE DIVISION")
-            _stop_div = ("IDENTIFICATION", "ENVIRONMENT", "PROCEDURE")
-            if token_value in _stop_div:
-                break
-            if any(token_value == f"{kw} DIVISION" for kw in _stop_div):
-                break
-            if _at_unit_boundary(token_stream, token_value):
+            if self._at_division_stop(token_stream, token_value):
                 break
 
             # Parse specific sections
-            if token_value == "FILE":
-                sections["file"] = self._parse_section(token_stream, "FILE")
-            elif token_value == "WORKING-STORAGE":
-                sections["working_storage"] = self._parse_section(
-                    token_stream, "WORKING-STORAGE"
-                )
-            elif token_value == "LOCAL-STORAGE":
-                sections["local_storage"] = self._parse_section(
-                    token_stream, "LOCAL-STORAGE"
-                )
-            elif token_value == "LINKAGE":
-                sections["linkage"] = self._parse_section(token_stream, "LINKAGE")
+            section_key = self._DIRECT_SECTIONS.get(token_value)
+            if section_key is not None:
+                sections[section_key] = self._parse_section(token_stream, token_value)
             elif token_value == "REPORT" and self._next_is_section_keyword(
                 token_stream
             ):
@@ -618,6 +621,26 @@ class DataDivisionParser(BaseDivisionParser):
             next_token and next_token.value and next_token.value.upper() == "SECTION"
         )
 
+    @classmethod
+    def _at_skip_section_boundary(
+        cls,
+        token_stream: ITokenStream,
+        tok_type: TokenType,
+        value_upper: str,
+    ) -> bool:
+        """True when the cursor ends a skipped SCREEN/COMMUNICATION section."""
+        if tok_type in _DIVISION_TOKEN_TYPES:
+            return True
+        if (
+            value_upper in _SECTION_BREAK_HEADERS
+            or value_upper in _UNSUPPORTED_SECTION_HEADERS
+        ) and cls._next_is_section_keyword(token_stream):
+            return True
+        if value_upper in ("IDENTIFICATION", "ENVIRONMENT", "PROCEDURE"):
+            if at_division_boundary(token_stream):
+                return True
+        return _at_unit_boundary(token_stream, value_upper)
+
     def _skip_section(
         self, token_stream: ITokenStream, section_name: str
     ) -> dict[str, Any]:
@@ -659,13 +682,7 @@ class DataDivisionParser(BaseDivisionParser):
 
         # Consume section keyword, optional 'SECTION' keyword, and period --
         # same header shape as _parse_section.
-        token_stream.consume()
-        _dt = token_stream.peek()
-        if _dt and _dt.value and _dt.value.upper() == "SECTION":
-            token_stream.consume()
-        _dp = token_stream.peek()
-        if _dp and _dp.type == TokenType.PERIOD:
-            token_stream.consume()
+        self._consume_section_header(token_stream)
 
         # Discard the body until the next section/division header. A SCREEN
         # SECTION still says which data items its fields display and accept
@@ -673,12 +690,7 @@ class DataDivisionParser(BaseDivisionParser):
         # are kept (#501): without them every bound WORKING-STORAGE item
         # read as unused and every DISPLAY/ACCEPT of a screen as undefined.
         screen = section_name.upper() == "SCREEN"
-        screen_items: list[dict[str, Any]] = []
-        screen_references: list[dict[str, Any]] = []
-        entry_start = True  # the next level number starts an entry
-        expect_name: int | None = None  # level number just seen
-        expect_operand: str | None = None  # USING / FROM / TO just seen
-        reference: dict[str, Any] | None = None  # operand being collected
+        screen_state = _ScreenSkipState()
         while not token_stream.is_empty():
             token = token_stream.peek()
             # A non-empty stream always has a token at the cursor.
@@ -687,110 +699,17 @@ class DataDivisionParser(BaseDivisionParser):
 
             tok_type = token.type
             tok_value = token.value
-
-            if tok_type in _DIVISION_TOKEN_TYPES:
-                break
-
             value_upper = tok_value.upper() if tok_value else ""
 
-            if value_upper in _SECTION_BREAK_HEADERS or value_upper in (
-                _UNSUPPORTED_SECTION_HEADERS
-            ):
-                next_token = token_stream.peek(1)
-                if (
-                    next_token
-                    and next_token.value
-                    and next_token.value.upper() == "SECTION"
-                ):
-                    break
-
-            if value_upper in ("IDENTIFICATION", "ENVIRONMENT", "PROCEDURE"):
-                if at_division_boundary(token_stream):
-                    break
-            if _at_unit_boundary(token_stream, value_upper):
+            if self._at_skip_section_boundary(token_stream, tok_type, value_upper):
                 break
 
             if screen and tok_type not in _NOISE_TOKEN_TYPES:
-                if reference is not None and (
-                    reference["depth"]
-                    or (tok_type == TokenType.LEFT_PAREN and not reference["open"])
-                ):
-                    # A subscript / reference modifier of the operand
-                    # (``USING WS-E(I)``): its names are data uses too.
-                    if tok_type == TokenType.LEFT_PAREN:
-                        reference["depth"] += 1
-                    elif tok_type == TokenType.RIGHT_PAREN:
-                        reference["depth"] -= 1
-                    reference["text"] += f" {tok_value}"
-                    entry_start = False
-                    token_stream.consume()
-                    continue
-                if reference is not None:
-                    if value_upper in ("OF", "IN") and not reference["open"]:
-                        reference["text"] += f" {value_upper} "
-                        reference["open"] = True
-                    elif reference["open"] and tok_type == TokenType.IDENTIFIER:
-                        reference["text"] += tok_value
-                        reference["open"] = False
-                    else:
-                        screen_references.append(
-                            {
-                                k: v
-                                for k, v in reference.items()
-                                if k not in ("open", "depth")
-                            }
-                        )
-                        reference = None
-                if expect_operand is not None:
-                    positional = expect_operand not in _SCREEN_DATA_CLAUSES
-                    if positional and value_upper in _SCREEN_VALUE_NOISE:
-                        pass  # LINE NUMBER IS ..., LINE PLUS ...: keep waiting
-                    else:
-                        if tok_type == TokenType.IDENTIFIER and not (
-                            positional and value_upper in _SCREEN_CLAUSE_WORDS
-                        ):
-                            reference = {
-                                "clause": expect_operand,
-                                "text": tok_value,
-                                "line": getattr(token.location, "line", None),
-                                "column": getattr(token.location, "column", 1),
-                                "open": False,
-                                "depth": 0,
-                            }
-                        expect_operand = None
-                elif expect_name is not None:
-                    if (
-                        tok_type == TokenType.IDENTIFIER
-                        and value_upper not in _SCREEN_CLAUSE_WORDS
-                    ):
-                        screen_items.append(
-                            {
-                                "name": tok_value,
-                                "level": expect_name,
-                                "line": getattr(token.location, "line", None),
-                                "column": getattr(token.location, "column", 1),
-                            }
-                        )
-                    expect_name = None
-                elif entry_start and tok_type == TokenType.LEVEL_NUMBER:
-                    expect_name = int(tok_value) if tok_value.isdigit() else 0
-                if (
-                    reference is None
-                    and expect_operand is None
-                    and (
-                        value_upper in _SCREEN_DATA_CLAUSES
-                        or value_upper in _SCREEN_VALUE_CLAUSES
-                    )
-                ):
-                    expect_operand = value_upper
-                entry_start = tok_type == TokenType.PERIOD
+                screen_state.process_token(token, tok_type, tok_value, value_upper)
 
             token_stream.consume()
 
-        if reference is not None:
-            screen_references.append(
-                {k: v for k, v in reference.items() if k not in ("open", "depth")}
-            )
+        screen_items, screen_references = screen_state.finalize()
 
         result: dict[str, Any] = {
             "type": section_name.lower(),
@@ -1054,3 +973,125 @@ class _SectionState:
                 data_item.set_metadata("fd_clauses", dict(self.fd_clauses))
             if self.fd_record_type is not None:
                 data_item.set_metadata("fd_record_type", self.fd_record_type)
+
+
+@dataclass
+class _ScreenSkipState:
+    """Tracks screen items and bound data references while skipping SCREEN SECTION."""
+
+    screen_items: list[dict[str, Any]] = field(default_factory=list)
+    screen_references: list[dict[str, Any]] = field(default_factory=list)
+    entry_start: bool = True  # the next level number starts an entry
+    expect_name: int | None = None  # level number just seen
+    expect_operand: str | None = None  # USING / FROM / TO just seen
+    reference: dict[str, Any] | None = None  # operand being collected
+
+    def _flush_reference(self) -> None:
+        if self.reference is not None:
+            self.screen_references.append(
+                {k: v for k, v in self.reference.items() if k not in ("open", "depth")}
+            )
+            self.reference = None
+
+    def _continue_reference_subscript(
+        self, tok_type: TokenType, tok_value: str
+    ) -> bool:
+        if self.reference is None:
+            return False
+        if not (
+            self.reference["depth"]
+            or (tok_type == TokenType.LEFT_PAREN and not self.reference["open"])
+        ):
+            return False
+        # A subscript / reference modifier of the operand
+        # (``USING WS-E(I)``): its names are data uses too.
+        if tok_type == TokenType.LEFT_PAREN:
+            self.reference["depth"] += 1
+        elif tok_type == TokenType.RIGHT_PAREN:
+            self.reference["depth"] -= 1
+        self.reference["text"] += f" {tok_value}"
+        return True
+
+    def _advance_reference(
+        self, tok_type: TokenType, tok_value: str, value_upper: str
+    ) -> None:
+        if self.reference is None:
+            return
+        if value_upper in ("OF", "IN") and not self.reference["open"]:
+            self.reference["text"] += f" {value_upper} "
+            self.reference["open"] = True
+        elif self.reference["open"] and tok_type == TokenType.IDENTIFIER:
+            self.reference["text"] += tok_value
+            self.reference["open"] = False
+        else:
+            self._flush_reference()
+
+    def _handle_expected_operand(
+        self,
+        token: Any,
+        tok_type: TokenType,
+        tok_value: str,
+        value_upper: str,
+    ) -> None:
+        assert self.expect_operand is not None
+        positional = self.expect_operand not in _SCREEN_DATA_CLAUSES
+        if positional and value_upper in _SCREEN_VALUE_NOISE:
+            return  # LINE NUMBER IS ..., LINE PLUS ...: keep waiting
+        if tok_type == TokenType.IDENTIFIER and not (
+            positional and value_upper in _SCREEN_CLAUSE_WORDS
+        ):
+            self.reference = {
+                "clause": self.expect_operand,
+                "text": tok_value,
+                "line": getattr(token.location, "line", None),
+                "column": getattr(token.location, "column", 1),
+                "open": False,
+                "depth": 0,
+            }
+        self.expect_operand = None
+
+    def process_token(
+        self,
+        token: Any,
+        tok_type: TokenType,
+        tok_value: str,
+        value_upper: str,
+    ) -> None:
+        """Process one non-noise token inside a SCREEN SECTION."""
+        if self._continue_reference_subscript(tok_type, tok_value):
+            self.entry_start = False
+            return
+        self._advance_reference(tok_type, tok_value, value_upper)
+        if self.expect_operand is not None:
+            self._handle_expected_operand(token, tok_type, tok_value, value_upper)
+        elif self.expect_name is not None:
+            if (
+                tok_type == TokenType.IDENTIFIER
+                and value_upper not in _SCREEN_CLAUSE_WORDS
+            ):
+                self.screen_items.append(
+                    {
+                        "name": tok_value,
+                        "level": self.expect_name,
+                        "line": getattr(token.location, "line", None),
+                        "column": getattr(token.location, "column", 1),
+                    }
+                )
+            self.expect_name = None
+        elif self.entry_start and tok_type == TokenType.LEVEL_NUMBER:
+            self.expect_name = int(tok_value) if tok_value.isdigit() else 0
+        if (
+            self.reference is None
+            and self.expect_operand is None
+            and (
+                value_upper in _SCREEN_DATA_CLAUSES
+                or value_upper in _SCREEN_VALUE_CLAUSES
+            )
+        ):
+            self.expect_operand = value_upper
+        self.entry_start = tok_type == TokenType.PERIOD
+
+    def finalize(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Flush any trailing reference and return collected items and refs."""
+        self._flush_reference()
+        return self.screen_items, self.screen_references

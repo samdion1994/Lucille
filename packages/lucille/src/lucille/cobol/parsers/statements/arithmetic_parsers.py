@@ -166,6 +166,62 @@ class SubtractStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.SUBTRACT, "SUBTRACT")
 
+    @staticmethod
+    def _parse_giving_clause(
+        token_stream: ITokenStream,
+        stmt: SubtractStatement,
+        start_column: int | None,
+    ) -> bool:
+        """Consume ``GIVING target [ROUNDED] ...``; return True if a target was parsed."""
+        giving = consume_keyword_and_operand(token_stream, "GIVING")
+        if not giving:
+            return False
+        stmt.set_giving(giving)
+        _consume_optional_rounded(token_stream, stmt, giving)
+        _consume_additional_giving_targets(token_stream, stmt, start_column)
+        return True
+
+    def _parse_from_clause(
+        self,
+        token_stream: ITokenStream,
+        stmt: SubtractStatement,
+        ctx: Any,
+        start_loc: SourceLocation,
+        start_column: int | None,
+    ) -> None:
+        """Parse ``FROM target [ROUNDED]... [GIVING target [ROUNDED]...]``."""
+        # Consume FROM keyword; target may be an identifier, figurative
+        # constant (ZERO), numeric literal (FROM 100 GIVING Y), or
+        # sign-prefixed numeric (FROM -1000000 GIVING Y).
+        _skip_newlines(token_stream)
+        if peek_value_upper(token_stream) == "FROM":
+            token_stream.consume()  # consume FROM
+        _skip_newlines(token_stream)
+        tok = token_stream.peek()
+        target: str | None
+        if tok and tok.type == TokenType.IDENTIFIER and tok.value:
+            # Identifier targets may carry a subscript group (e.g.
+            # ``FROM VARIABLE (H, I, 1)``); reuse the same helper ADD's
+            # TO target and COMPUTE's targets already use so it isn't
+            # dropped as an unparsed trailing token.
+            target = _consume_arithmetic_target(token_stream)
+        else:
+            target = _consume_literal_target(token_stream)
+        if target:
+            stmt.set_target(target)
+            _consume_optional_rounded(token_stream, stmt, stmt.targets[-1])
+            # SUBTRACT allows multiple FROM targets, each individually
+            # ROUNDED: ``FROM b [ROUNDED], c [ROUNDED] ...``.
+            _consume_additional_arithmetic_targets(token_stream, stmt, start_column)
+        else:
+            report_or_raise(
+                ctx, "SUBTRACT ... FROM requires a target identifier", start_loc
+            )
+        # SUBTRACT a FROM b GIVING c: the 3-operand form stores the
+        # result in c instead of back into b (mirrors ADD's TO branch,
+        # which already checks for a trailing GIVING the same way).
+        self._parse_giving_clause(token_stream, stmt, start_column)
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> SubtractStatement:
@@ -195,53 +251,9 @@ class SubtractStatementParser(IStatementParser):
             )
 
         if separator == "FROM":
-            # Consume FROM keyword; target may be an identifier, figurative
-            # constant (ZERO), numeric literal (FROM 100 GIVING Y), or
-            # sign-prefixed numeric (FROM -1000000 GIVING Y).
-            _skip_newlines(token_stream)
-            if peek_value_upper(token_stream) == "FROM":
-                token_stream.consume()  # consume FROM
-            _skip_newlines(token_stream)
-            tok = token_stream.peek()
-            target_set = False
-            if tok and tok.type == TokenType.IDENTIFIER and tok.value:
-                # Identifier targets may carry a subscript group (e.g.
-                # ``FROM VARIABLE (H, I, 1)``); reuse the same helper ADD's
-                # TO target and COMPUTE's targets already use so it isn't
-                # dropped as an unparsed trailing token.
-                target = _consume_arithmetic_target(token_stream)
-                if target:
-                    stmt.set_target(target)
-                    target_set = True
-            else:
-                literal = _consume_literal_target(token_stream)
-                if literal:
-                    stmt.set_target(literal)
-                    target_set = True
-                else:
-                    report_or_raise(
-                        ctx, "SUBTRACT ... FROM requires a target identifier", start_loc
-                    )
-            if target_set:
-                _consume_optional_rounded(token_stream, stmt, stmt.targets[-1])
-                # SUBTRACT allows multiple FROM targets, each individually
-                # ROUNDED: ``FROM b [ROUNDED], c [ROUNDED] ...``.
-                _consume_additional_arithmetic_targets(token_stream, stmt, start_column)
-            # SUBTRACT a FROM b GIVING c: the 3-operand form stores the
-            # result in c instead of back into b (mirrors ADD's TO branch,
-            # which already checks for a trailing GIVING the same way).
-            giving = consume_keyword_and_operand(token_stream, "GIVING")
-            if giving:
-                stmt.set_giving(giving)
-                _consume_optional_rounded(token_stream, stmt, giving)
-                _consume_additional_giving_targets(token_stream, stmt, start_column)
+            self._parse_from_clause(token_stream, stmt, ctx, start_loc, start_column)
         elif separator == "GIVING":
-            giving = consume_keyword_and_operand(token_stream, "GIVING")
-            if giving:
-                stmt.set_giving(giving)
-                _consume_optional_rounded(token_stream, stmt, giving)
-                _consume_additional_giving_targets(token_stream, stmt, start_column)
-            else:
+            if not self._parse_giving_clause(token_stream, stmt, start_column):
                 report_or_raise(
                     ctx, "SUBTRACT ... GIVING requires a target identifier", start_loc
                 )
@@ -963,16 +975,14 @@ class ComputeStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.COMPUTE, "COMPUTE")
 
-    def parse(
-        self, token_stream: ITokenStream, context: Any | None = None
-    ) -> ComputeStatement:
-        """Parse a COMPUTE statement."""
-        start_token = token_stream.consume()
-        start_loc = token_location(start_token)
-        start_column = token_column(start_token)
-        stmt = ComputeStatement(start_loc)
-        ctx = get_parse_context(token_stream)
-
+    @staticmethod
+    def _parse_targets(
+        token_stream: ITokenStream,
+        stmt: ComputeStatement,
+        ctx: Any,
+        start_loc: SourceLocation,
+    ) -> None:
+        """Consume target identifiers and per-target ROUNDED phrases up to ``=``."""
         # Parse target identifiers: COMPUTE {identifier [ROUNDED]}... =
         # (literals/level-numbers are not valid here).
         target = _consume_arithmetic_target(token_stream)
@@ -1003,14 +1013,62 @@ class ComputeStatementParser(IStatementParser):
                 break
             stmt.add_target(extra_target)
 
-        # Check for = (or its IBM spelling EQUAL: ``COMPUTE X EQUAL A + 1``)
-        token = token_stream.peek()
-        if token and (token.value == "=" or keyword_upper(token) == "EQUAL"):
-            token_stream.consume()
-        else:
-            report_or_raise(ctx, "COMPUTE statement missing '=' operator", start_loc)
+    @staticmethod
+    def _is_zero_depth_boundary(
+        token_stream: ITokenStream, token: Any, start_column: int | None
+    ) -> bool:
+        """True when *token* at paren depth 0 ends the COMPUTE expression."""
+        tok_type = token.type
+        if tok_type == TokenType.PERIOD:
+            return True
+        if token.value:
+            upper = token.value.upper()
+            # ``ON`` is optional before SIZE ERROR, so a bare
+            # ``SIZE`` (a reserved word, never an expression term)
+            # must also end the expression; otherwise the phrase is
+            # folded into it and the handler body escapes the
+            # COMPUTE as free-standing statements.
+            if upper in ("ON", "SIZE", "NOT", "END-COMPUTE"):
+                return True
+            # Without this check, a COMPUTE with no trailing period
+            # immediately followed by another statement (e.g. a
+            # multi-line CALL), or nested inside a clause body ending
+            # in a scope terminator (e.g. ``READ ... AT END COMPUTE
+            # ... END-READ``), has those tokens silently swallowed
+            # into the expression string — mirrors the stop set
+            # parse_arithmetic_operands() uses for ADD/SUBTRACT/
+            # MULTIPLY/DIVIDE.
+            # The TokenType check catches the legacy verbs (CHAIN,
+            # NOTE, EXHIBIT, ...), which are boundaries by type only
+            # so that a data item of that name is an operand (#525).
+            if (
+                upper in STATEMENT_KEYWORDS
+                or upper in CONTROL_FLOW_BOUNDARIES
+                or upper in SCOPE_TERMINATORS
+                or tok_type in STATEMENT_TOKEN_TYPES
+            ):
+                return True
+        if (
+            tok_type == TokenType.IDENTIFIER
+            and looks_like_paragraph_boundary(token_stream)
+            and looks_dedented_relative_to(token_stream, start_column)
+        ):
+            # A missing period on this COMPUTE followed by what looks
+            # like the next paragraph/section header (H9): stop
+            # instead of folding it into the expression string.
+            # Disambiguated by indentation (Area A vs Area B) so an
+            # expression term that merely wraps onto its own
+            # continuation line isn't misread as a boundary and
+            # dropped from the expression.
+            warn_paragraph_boundary_swallowed(token_stream)
+            return True
+        return False
 
-        # Parse expression (collect all tokens until terminator)
+    @classmethod
+    def _collect_expression_tokens(
+        cls, token_stream: ITokenStream, start_column: int | None
+    ) -> tuple[list[str], int]:
+        """Collect COMPUTE RHS expression tokens and return ``(tokens, paren_depth)``."""
         expr_tokens: list[str] = []
         paren_depth = 0
         while not token_stream.is_empty():
@@ -1019,62 +1077,18 @@ class ComputeStatementParser(IStatementParser):
                 break
 
             # Cheap checks first: token type tests, parenthesis counting.
-            # Only fall back to the ``.upper()`` keyword test at paren depth
-            # zero when the token could plausibly be ``ON``/``SIZE``/
-            # ``NOT``/``END-COMPUTE`` (i.e. has a value).
             tok_type = token.type
             if tok_type == TokenType.LEFT_PAREN:
                 paren_depth += 1
             elif tok_type == TokenType.RIGHT_PAREN:
                 paren_depth -= 1
             elif paren_depth == 0:
-                if tok_type == TokenType.PERIOD:
-                    break
                 # A separator comma/semicolon is a space (#386):
                 # ``COMPUTE Z = X + Y, DISPLAY Z`` computes ``X + Y``.
                 if is_bare_separator(token, paren_depth):
                     token_stream.consume()
                     continue
-                if token.value:
-                    upper = token.value.upper()
-                    # ``ON`` is optional before SIZE ERROR, so a bare
-                    # ``SIZE`` (a reserved word, never an expression term)
-                    # must also end the expression; otherwise the phrase is
-                    # folded into it and the handler body escapes the
-                    # COMPUTE as free-standing statements.
-                    if upper in ("ON", "SIZE", "NOT", "END-COMPUTE"):
-                        break
-                    # Without this check, a COMPUTE with no trailing period
-                    # immediately followed by another statement (e.g. a
-                    # multi-line CALL), or nested inside a clause body ending
-                    # in a scope terminator (e.g. ``READ ... AT END COMPUTE
-                    # ... END-READ``), has those tokens silently swallowed
-                    # into the expression string — mirrors the stop set
-                    # parse_arithmetic_operands() uses for ADD/SUBTRACT/
-                    # MULTIPLY/DIVIDE.
-                    # The TokenType check catches the legacy verbs (CHAIN,
-                    # NOTE, EXHIBIT, ...), which are boundaries by type only
-                    # so that a data item of that name is an operand (#525).
-                    if (
-                        upper in STATEMENT_KEYWORDS
-                        or upper in CONTROL_FLOW_BOUNDARIES
-                        or upper in SCOPE_TERMINATORS
-                        or tok_type in STATEMENT_TOKEN_TYPES
-                    ):
-                        break
-                if (
-                    tok_type == TokenType.IDENTIFIER
-                    and looks_like_paragraph_boundary(token_stream)
-                    and looks_dedented_relative_to(token_stream, start_column)
-                ):
-                    # A missing period on this COMPUTE followed by what looks
-                    # like the next paragraph/section header (H9): stop
-                    # instead of folding it into the expression string.
-                    # Disambiguated by indentation (Area A vs Area B) so an
-                    # expression term that merely wraps onto its own
-                    # continuation line isn't misread as a boundary and
-                    # dropped from the expression.
-                    warn_paragraph_boundary_swallowed(token_stream)
+                if cls._is_zero_depth_boundary(token_stream, token, start_column):
                     break
 
             # Unbalanced parentheses (a stray '(' with no matching ')')
@@ -1096,7 +1110,17 @@ class ComputeStatementParser(IStatementParser):
             if formatted is not None:
                 expr_tokens.append(formatted)
             token_stream.consume()
+        return expr_tokens, paren_depth
 
+    @staticmethod
+    def _attach_expression(
+        stmt: ComputeStatement,
+        expr_tokens: list[str],
+        paren_depth: int,
+        ctx: Any,
+        start_loc: SourceLocation,
+    ) -> None:
+        """Normalize, attach, and validate the COMPUTE expression on *stmt*."""
         if expr_tokens:
             # ``**`` lexes as two adjacent MULTIPLY_OP tokens; re-merge them
             # so the serialized text reads ``2 ** 3``, not ``2 * * 3`` (which
@@ -1108,14 +1132,13 @@ class ComputeStatementParser(IStatementParser):
                     merged_tokens[-1] = "**"
                     continue
                 merged_tokens.append(tok)
-            expr_tokens = merged_tokens
-            expr_str = " ".join(expr_tokens).strip()
+            expr_str = " ".join(merged_tokens).strip()
             stmt.set_expression(expr_str)
             # M12: additionally attach a structural tree parsed from the
             # exact same tokens. Best-effort only -- on failure the tree
             # stays None and the raw string above is unaffected.
             stmt.set_expression_tree(
-                build_compute_expression_tree(expr_tokens, start_loc)
+                build_compute_expression_tree(merged_tokens, start_loc)
             )
         else:
             report_or_raise(ctx, "COMPUTE statement missing expression", start_loc)
@@ -1126,6 +1149,30 @@ class ComputeStatementParser(IStatementParser):
                 "COMPUTE statement has unbalanced parentheses in expression",
                 start_loc,
             )
+
+    def parse(
+        self, token_stream: ITokenStream, context: Any | None = None
+    ) -> ComputeStatement:
+        """Parse a COMPUTE statement."""
+        start_token = token_stream.consume()
+        start_loc = token_location(start_token)
+        start_column = token_column(start_token)
+        stmt = ComputeStatement(start_loc)
+        ctx = get_parse_context(token_stream)
+
+        self._parse_targets(token_stream, stmt, ctx, start_loc)
+
+        # Check for = (or its IBM spelling EQUAL: ``COMPUTE X EQUAL A + 1``)
+        token = token_stream.peek()
+        if token and (token.value == "=" or keyword_upper(token) == "EQUAL"):
+            token_stream.consume()
+        else:
+            report_or_raise(ctx, "COMPUTE statement missing '=' operator", start_loc)
+
+        expr_tokens, paren_depth = self._collect_expression_tokens(
+            token_stream, start_column
+        )
+        self._attach_expression(stmt, expr_tokens, paren_depth, ctx, start_loc)
 
         parse_size_error_clauses(token_stream, stmt, "END-COMPUTE")
         return stmt

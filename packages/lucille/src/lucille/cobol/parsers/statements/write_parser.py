@@ -43,6 +43,190 @@ class WriteStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.WRITE, "WRITE")
 
+    @staticmethod
+    def _consume_advancing_target(
+        token_stream: ITokenStream,
+    ) -> tuple[int | None, str | None, str | None]:
+        """Consume optional ADVANCING count, identifier, or mnemonic-name."""
+        advancing_count: int | None = None
+        advancing_identifier: str | None = None
+        advancing_mnemonic: str | None = None
+        token = token_stream.peek()
+        if token and token.type in (
+            TokenType.LEVEL_NUMBER,
+            TokenType.NUMERIC_LITERAL,
+        ):
+            try:
+                advancing_count = int(token.value) if token.value else None
+            except ValueError:
+                advancing_count = None
+            token_stream.consume()
+            skip_whitespace(token_stream)
+        elif (
+            token
+            and token.type == TokenType.FIGURATIVE_CONSTANT
+            and (token.value or "").upper() in ZERO_WORDS
+        ):
+            # ``WRITE R BEFORE ADVANCING ZERO`` (NIST SQ101M) -- the
+            # figurative constant is a legal integer-0 line count.
+            advancing_count = 0
+            token_stream.consume()
+            skip_whitespace(token_stream)
+        elif (
+            token
+            and token.type == TokenType.IDENTIFIER
+            and token.value
+            and token.value.upper() != "PAGE"
+        ):
+            # `{identifier-1 | mnemonic-name-1}` per the standard
+            # grammar: a data-name holding a line count (followed by
+            # LINE/LINES, e.g. `ADVANCING WS-LINE-COUNT LINES`) or a
+            # SPECIAL-NAMES mnemonic-name for a printer channel, which
+            # takes no LINE/LINES suffix (e.g. `ADVANCING TOP-OF-PAGE`,
+            # a mnemonic defined via `SPECIAL-NAMES. C01 IS TOP-OF-PAGE`).
+            token_stream.consume()
+            # ``ADVANCING N OF G LINES``: a qualified (or subscripted)
+            # line-count item; the qualifier was dropped with a warning
+            # and LINES went with it.
+            name = consume_optional_qualifiers(token_stream, token.value)
+            skip_whitespace(token_stream)
+            next_token = token_stream.peek()
+            if next_token and next_token.type in (
+                TokenType.LINES,
+                TokenType.LINE,
+            ):
+                advancing_identifier = name
+            else:
+                advancing_mnemonic = name
+        return advancing_count, advancing_identifier, advancing_mnemonic
+
+    @classmethod
+    def _parse_advancing_clause(
+        cls, token_stream: ITokenStream, stmt: IOWriteStatement
+    ) -> None:
+        """Parse optional ``{BEFORE|AFTER} [ADVANCING] ...`` clause."""
+        # Lexer emits TokenType.BEFORE / TokenType.AFTER for these keywords.
+        token = token_stream.peek()
+        is_before_after = token is not None and (
+            token.type in (TokenType.BEFORE, TokenType.AFTER)
+            or (
+                token.type == TokenType.IDENTIFIER
+                and bool(token.value)
+                and token.value.upper() in ("BEFORE", "AFTER")
+            )
+        )
+        if not is_before_after or token is None:
+            return
+        advancing_mode = (token.value or "").upper()
+        token_stream.consume()
+        skip_whitespace(token_stream)
+
+        # ADVANCING itself is optional in the standard grammar:
+        # `WRITE rec AFTER 1`, `AFTER 1 LINE`, and `AFTER PAGE` are all
+        # legal without it, so its absence must not drop the clause.
+        try_consume_keyword(token_stream, TokenType.ADVANCING, "ADVANCING")
+        stmt.advancing_mode = advancing_mode
+
+        (
+            advancing_count,
+            advancing_identifier,
+            advancing_mnemonic,
+        ) = cls._consume_advancing_target(token_stream)
+
+        # Optional LINES / LINE / PAGE
+        # Lexer emits TokenType.LINES for "LINES" and TokenType.LINE for "LINE";
+        # PAGE has no dedicated token type so it arrives as IDENTIFIER.
+        advancing_page = False
+        token = token_stream.peek()
+        if token and (
+            token.type in (TokenType.LINES, TokenType.LINE)
+            or (
+                token.type == TokenType.IDENTIFIER
+                and token.value
+                and token.value.upper() == "PAGE"
+            )
+        ):
+            advancing_page = bool(token.value) and token.value.upper() == "PAGE"
+            token_stream.consume()
+            skip_whitespace(token_stream)
+
+        stmt.set_advancing(
+            advancing_mode,
+            lines=advancing_count,
+            page=advancing_page,
+            identifier=advancing_identifier,
+            mnemonic=advancing_mnemonic,
+        )
+
+    @staticmethod
+    def _parse_eop_clause(token_stream: ITokenStream, stmt: IOWriteStatement) -> None:
+        """Parse optional ``[AT] END-OF-PAGE`` clause."""
+        # ``WRITE R BEFORE ADVANCING 1 LINE ; AT EOP`` -- the separator is
+        # plain punctuation; and AT is optional (``WRITE R END-OF-PAGE ...``).
+        skip_statement_separators(token_stream)
+        token = token_stream.peek()
+        if not (token and token.type in (TokenType.AT, TokenType.END_OF_PAGE)):
+            return
+        if token.type == TokenType.AT:
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            token = token_stream.peek()
+        if token and token.type == TokenType.END_OF_PAGE:
+            token_stream.consume()
+            skip_whitespace(token_stream)
+        clause_stmts = collect_clause_stmts(
+            token_stream, {"END-WRITE", "NOT", "END_WRITE"}
+        )
+        stmt.set_at_eop_clause(clause_stmts)
+
+    @staticmethod
+    def _parse_not_clause(token_stream: ITokenStream, stmt: IOWriteStatement) -> None:
+        """Parse optional ``NOT [AT] END-OF-PAGE`` or ``NOT INVALID [KEY]`` clause."""
+        # Optional NOT AT END-OF-PAGE clause. The NOT is WRITE's only when
+        # ``[AT] END-OF-PAGE`` or ``INVALID`` follows: a WRITE in a READ's
+        # ``AT END`` is followed by the READ's ``NOT AT END``, which was
+        # taken for NOT AT END-OF-PAGE (the READ lost its handler), and one in
+        # a CALL's ``ON EXCEPTION`` lost the CALL's ``NOT ON EXCEPTION``.
+        token = token_stream.peek()
+        following, following_at = peek_past_noise(token_stream, 1)
+        if following is not None and following.type == TokenType.AT:
+            following, _ = peek_past_noise(token_stream, following_at + 1)
+        owns_not = following is not None and following.type in (
+            TokenType.END_OF_PAGE,
+            TokenType.INVALID,
+        )
+        if not (token and token.type == TokenType.NOT and owns_not):
+            return
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        next_tok = token_stream.peek()
+        if next_tok and next_tok.type in (TokenType.AT, TokenType.END_OF_PAGE):
+            # NOT [AT] END-OF-PAGE
+            if next_tok.type == TokenType.AT:
+                token_stream.consume()
+                skip_whitespace(token_stream)
+            token = token_stream.peek()
+            if token and token.type == TokenType.END_OF_PAGE:
+                token_stream.consume()
+                skip_whitespace(token_stream)
+            clause_stmts = collect_clause_stmts(
+                token_stream, {"END-WRITE", "INVALID", "NOT"}
+            )
+            stmt.set_not_at_eop_clause(clause_stmts)
+        elif next_tok and next_tok.type == TokenType.INVALID:
+            # NOT INVALID KEY (format 2) -- we already consumed NOT, so
+            # handle INVALID KEY now rather than leaving it for
+            # parse_invalid_key_clauses below (which expects NOT still
+            # unconsumed).
+            token_stream.consume()  # INVALID
+            skip_whitespace(token_stream)
+            token = token_stream.peek()
+            if token and token.type == TokenType.KEY:
+                token_stream.consume()
+                skip_whitespace(token_stream)
+            clause_stmts = collect_clause_stmts(token_stream, {"END-WRITE", "NOT"})
+            stmt.set_not_invalid_key_clause(clause_stmts)
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> IOWriteStatement:
@@ -67,189 +251,14 @@ class WriteStatementParser(IStatementParser):
 
         # Check for FROM clause: lexer emits TokenType.FROM for "FROM"
         if try_consume_keyword(token_stream, TokenType.FROM, "FROM"):
-            # Parse FROM source: an identifier (the common case, folding a
-            # trailing subscript/OF-IN qualifier chain -- `WRITE rec FROM
-            # WS-ITEM(1)` in a table-driven print routine) or a literal --
-            # `WRITE rec FROM 'some text'` is a real IBM/GnuCOBOL extension
-            # seen in production batch programs (e.g. writing a fixed
-            # exception-message record).
-            # A numeric literal or figurative constant (``FROM SPACES``,
-            # ``FROM ALL "*"``, ``FROM 12``) was left in the stream: the rest
-            # of the statement was dropped, and a trailing ``12.`` became a
-            # phantom paragraph that took the following statements with it.
             source = consume_from_operand(token_stream)
             if source is not None:
                 stmt.set_from(source)
-
             skip_whitespace(token_stream)
 
-        # Check for ADVANCING clause: BEFORE/AFTER ADVANCING [n] [LINES|LINE|PAGE]
-        # Lexer emits TokenType.BEFORE / TokenType.AFTER for these keywords.
-        token = token_stream.peek()
-        is_before_after = token and (
-            token.type in (TokenType.BEFORE, TokenType.AFTER)
-            or (
-                token.type == TokenType.IDENTIFIER
-                and token.value
-                and token.value.upper() in ("BEFORE", "AFTER")
-            )
-        )
-        if is_before_after and token is not None:
-            advancing_mode = (token.value or "").upper()
-            token_stream.consume()
-            skip_whitespace(token_stream)
-
-            # ADVANCING itself is optional in the standard grammar:
-            # `WRITE rec AFTER 1`, `AFTER 1 LINE`, and `AFTER PAGE` are all
-            # legal without it, so its absence must not drop the clause.
-            try_consume_keyword(token_stream, TokenType.ADVANCING, "ADVANCING")
-            stmt.advancing_mode = advancing_mode
-
-            # Optional count (numeric literal or level number). Store it —
-            # it was historically consumed and dropped, so `WRITE ... AFTER
-            # ADVANCING 2 LINES` lost the "2 LINES".
-            advancing_count: int | None = None
-            advancing_identifier: str | None = None
-            advancing_mnemonic: str | None = None
-            token = token_stream.peek()
-            if token and token.type in (
-                TokenType.LEVEL_NUMBER,
-                TokenType.NUMERIC_LITERAL,
-            ):
-                try:
-                    advancing_count = int(token.value) if token.value else None
-                except ValueError:
-                    advancing_count = None
-                token_stream.consume()
-                skip_whitespace(token_stream)
-            elif (
-                token
-                and token.type == TokenType.FIGURATIVE_CONSTANT
-                and (token.value or "").upper() in ZERO_WORDS
-            ):
-                # ``WRITE R BEFORE ADVANCING ZERO`` (NIST SQ101M) -- the
-                # figurative constant is a legal integer-0 line count.
-                advancing_count = 0
-                token_stream.consume()
-                skip_whitespace(token_stream)
-            elif (
-                token
-                and token.type == TokenType.IDENTIFIER
-                and token.value
-                and token.value.upper() != "PAGE"
-            ):
-                # `{identifier-1 | mnemonic-name-1}` per the standard
-                # grammar: a data-name holding a line count (followed by
-                # LINE/LINES, e.g. `ADVANCING WS-LINE-COUNT LINES`) or a
-                # SPECIAL-NAMES mnemonic-name for a printer channel, which
-                # takes no LINE/LINES suffix (e.g. `ADVANCING TOP-OF-PAGE`,
-                # a mnemonic defined via `SPECIAL-NAMES. C01 IS TOP-OF-PAGE`).
-                token_stream.consume()
-                # ``ADVANCING N OF G LINES``: a qualified (or subscripted)
-                # line-count item; the qualifier was dropped with a warning
-                # and LINES went with it.
-                name = consume_optional_qualifiers(token_stream, token.value)
-                skip_whitespace(token_stream)
-                next_token = token_stream.peek()
-                if next_token and next_token.type in (
-                    TokenType.LINES,
-                    TokenType.LINE,
-                ):
-                    advancing_identifier = name
-                else:
-                    advancing_mnemonic = name
-
-            # Optional LINES / LINE / PAGE
-            # Lexer emits TokenType.LINES for "LINES" and TokenType.LINE for "LINE";
-            # PAGE has no dedicated token type so it arrives as IDENTIFIER.
-            advancing_page = False
-            token = token_stream.peek()
-            if token and (
-                token.type in (TokenType.LINES, TokenType.LINE)
-                or (
-                    token.type == TokenType.IDENTIFIER
-                    and token.value
-                    and token.value.upper() == "PAGE"
-                )
-            ):
-                advancing_page = bool(token.value) and token.value.upper() == "PAGE"
-                token_stream.consume()
-                skip_whitespace(token_stream)
-
-            stmt.set_advancing(
-                advancing_mode,
-                lines=advancing_count,
-                page=advancing_page,
-                identifier=advancing_identifier,
-                mnemonic=advancing_mnemonic,
-            )
-
-        # Optional AT END-OF-PAGE clause (sequential/line-sequential files;
-        # format 1). Mirrors READ's AT END / NOT AT END pattern above, but
-        # matches TokenType.END_OF_PAGE directly since the lexer gives
-        # "END-OF-PAGE"/"EOP" a dedicated token type rather than lexing them
-        # as a plain "END" IDENTIFIER the way READ's "AT END" does.
-        # ``WRITE R BEFORE ADVANCING 1 LINE ; AT EOP`` -- the separator is
-        # plain punctuation; and AT is optional (``WRITE R END-OF-PAGE ...``).
-        skip_statement_separators(token_stream)
-        token = token_stream.peek()
-        if token and token.type in (TokenType.AT, TokenType.END_OF_PAGE):
-            if token.type == TokenType.AT:
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                token = token_stream.peek()
-            if token and token.type == TokenType.END_OF_PAGE:
-                token_stream.consume()
-                skip_whitespace(token_stream)
-            clause_stmts = collect_clause_stmts(
-                token_stream, {"END-WRITE", "NOT", "END_WRITE"}
-            )
-            stmt.set_at_eop_clause(clause_stmts)
-
-        # Optional NOT AT END-OF-PAGE clause. The NOT is WRITE's only when
-        # ``[AT] END-OF-PAGE`` or ``INVALID`` follows: a WRITE in a READ's
-        # ``AT END`` is followed by the READ's ``NOT AT END``, which was
-        # taken for NOT AT END-OF-PAGE (the READ lost its handler), and one in
-        # a CALL's ``ON EXCEPTION`` lost the CALL's ``NOT ON EXCEPTION``.
-        token = token_stream.peek()
-        following, following_at = peek_past_noise(token_stream, 1)
-        if following is not None and following.type == TokenType.AT:
-            following, _ = peek_past_noise(token_stream, following_at + 1)
-        owns_not = following is not None and following.type in (
-            TokenType.END_OF_PAGE,
-            TokenType.INVALID,
-        )
-        if token and token.type == TokenType.NOT and owns_not:
-            token_stream.consume()
-            skip_whitespace(token_stream)
-            next_tok = token_stream.peek()
-            if next_tok and next_tok.type in (TokenType.AT, TokenType.END_OF_PAGE):
-                # NOT [AT] END-OF-PAGE
-                if next_tok.type == TokenType.AT:
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                token = token_stream.peek()
-                if token and token.type == TokenType.END_OF_PAGE:
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                clause_stmts = collect_clause_stmts(
-                    token_stream, {"END-WRITE", "INVALID", "NOT"}
-                )
-                stmt.set_not_at_eop_clause(clause_stmts)
-            elif next_tok and next_tok.type == TokenType.INVALID:
-                # NOT INVALID KEY (format 2) -- we already consumed NOT, so
-                # handle INVALID KEY now rather than leaving it for
-                # parse_invalid_key_clauses below (which expects NOT still
-                # unconsumed).
-                token_stream.consume()  # INVALID
-                skip_whitespace(token_stream)
-                token = token_stream.peek()
-                if token and token.type == TokenType.KEY:
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                clause_stmts = collect_clause_stmts(token_stream, {"END-WRITE", "NOT"})
-                stmt.set_not_invalid_key_clause(clause_stmts)
-            # else: consumed NOT unexpectedly, continue
+        self._parse_advancing_clause(token_stream, stmt)
+        self._parse_eop_clause(token_stream, stmt)
+        self._parse_not_clause(token_stream, stmt)
 
         # Optional INVALID KEY / NOT INVALID KEY clauses (indexed/relative
         # files; format 2). NOT INVALID KEY may already have been parsed

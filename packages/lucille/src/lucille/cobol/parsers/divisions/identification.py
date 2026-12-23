@@ -449,6 +449,30 @@ class IdentificationDivisionParser(BaseDivisionParser):
             token_stream.consume()
         return name, external
 
+    @staticmethod
+    def _consume_comment_entry_lines(
+        token_stream: ITokenStream, last_line: int | None
+    ) -> tuple[list[str], int | None]:
+        """Consume consecutive COMMENT_ENTRY tokens and track the last line seen."""
+        entry_lines: list[str] = []
+        while not token_stream.is_empty():
+            token_stream.skip_whitespace_and_comments()
+            token = token_stream.peek(0)
+            if token is None or token.type != TokenType.COMMENT_ENTRY:
+                break
+            entry_lines.append(token.value)
+            token_stream.consume()
+            last_line = getattr(getattr(token, "location", None), "line", last_line)
+        return entry_lines, last_line
+
+    def _starts_area_a_line(self, token: Any, last_line: int | None) -> bool:
+        """True when *token* starts a new line in Area A."""
+        cur_line = getattr(getattr(token, "location", None), "line", None)
+        starts_line = (
+            cur_line is not None and last_line is not None and cur_line != last_line
+        )
+        return starts_line and self._token_in_area_a(token)
+
     def _parse_clause_value(
         self, token_stream: ITokenStream, in_comment_entry: bool = False
     ) -> str:
@@ -497,15 +521,9 @@ class IdentificationDivisionParser(BaseDivisionParser):
         # be re-tokenized. Lines are joined with one space; the entry's own
         # closing period is dropped (as the token path below always has),
         # but interior periods (``J. SMITH``) are part of the text.
-        entry_lines: list[str] = []
-        while not token_stream.is_empty():
-            token_stream.skip_whitespace_and_comments()
-            token = token_stream.peek(0)
-            if token is None or token.type != TokenType.COMMENT_ENTRY:
-                break
-            entry_lines.append(token.value)
-            token_stream.consume()
-            last_line = getattr(getattr(token, "location", None), "line", last_line)
+        entry_lines, last_line = self._consume_comment_entry_lines(
+            token_stream, last_line
+        )
         if entry_lines:
             text = " ".join(entry_lines)
             if text.endswith(".") or in_comment_entry:
@@ -518,41 +536,31 @@ class IdentificationDivisionParser(BaseDivisionParser):
         value_tokens = entry_lines[:]
         while not token_stream.is_empty():
             token = token_stream.peek(0)
-            if token and token.value == ".":
+            if not token:  # pragma: no cover - peek() is None only when empty
+                break
+            if token.value == ".":
                 token_stream.consume()
                 break
             # A comment-entry ends at the next entry starting in Area A
             # (COBOL-74). Only a *line-starting* token counts: in loosely
             # indented free-form sources, mid-line tokens can sit at or left
             # of the header column without being entries.
-            if token and in_comment_entry:
-                cur_line = getattr(getattr(token, "location", None), "line", None)
-                starts_line = (
-                    cur_line is not None
-                    and last_line is not None
-                    and cur_line != last_line
-                )
-                if starts_line and self._token_in_area_a(token):
-                    break
+            if in_comment_entry and self._starts_area_a_line(token, last_line):
+                break
             # Stop at division boundaries without consuming them. A bare
             # keyword such as DATA only counts when actually followed by
             # DIVISION — comment-entries are free text and may contain it —
             # and inside an Area A comment-entry, an Area B header-shaped
             # sequence is comment text too.
-            if token and self._at_comment_entry_aware_boundary(
-                token_stream, in_comment_entry
-            ):
+            if self._at_comment_entry_aware_boundary(token_stream, in_comment_entry):
                 break
-            if token:
-                value_tokens.append(token.value)
-                token_stream.consume()
-                cur_line = getattr(getattr(token, "location", None), "line", None)
-                # Every lexer token carries its line; the None test only
-                # keeps hand-built tokens safe.
-                if cur_line is not None:  # pragma: no branch
-                    last_line = cur_line
-            else:  # pragma: no cover - peek() is None only when empty
-                break
+            value_tokens.append(token.value)
+            token_stream.consume()
+            cur_line = getattr(getattr(token, "location", None), "line", None)
+            # Every lexer token carries its line; the None test only
+            # keeps hand-built tokens safe.
+            if cur_line is not None:  # pragma: no branch
+                last_line = cur_line
 
         # Return collected value or empty string
         return " ".join(value_tokens) if value_tokens else ""

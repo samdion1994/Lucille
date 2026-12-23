@@ -69,6 +69,31 @@ class OpenStatementParser(IStatementParser):
             skip_whitespace(token_stream)
         return consumed
 
+    @staticmethod
+    def _stops_open_file_list(
+        token_stream: ITokenStream, token: Any, start_column: int | None
+    ) -> bool:
+        """True when *token* ends an OPEN file list without being consumed."""
+        # A following statement's verb that lexes as a plain
+        # IDENTIFIER (e.g. PURGE/RAISE/RESUME have no dedicated
+        # TokenType) must not be folded into the file-name list when
+        # OPEN has no trailing period.
+        if is_statement_boundary(token):
+            return True
+        # A missing period on this OPEN followed by what looks like
+        # the next paragraph/section header (H9): stop instead of
+        # folding it into the file-name list. Disambiguated by
+        # indentation (Area A vs Area B) so a file name that merely
+        # wraps onto its own continuation line -- legitimate for any
+        # file in the list, not just the first -- isn't misread as a
+        # boundary and dropped.
+        if looks_like_paragraph_boundary(token_stream) and looks_dedented_relative_to(
+            token_stream, start_column
+        ):
+            warn_paragraph_boundary_swallowed(token_stream)
+            return True
+        return False
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> IOOpenStatement:
@@ -81,13 +106,16 @@ class OpenStatementParser(IStatementParser):
         # Parse open mode: INPUT, OUTPUT, I-O, EXTEND
         current_mode: str | None = None
         token = token_stream.peek()
-        if token and token.type == TokenType.IDENTIFIER and token.value:
-            val = token.value.upper()
-            if val in _OPEN_MODES or val == "I-O":
-                current_mode = val
-                stmt.set_open_mode(val)
-                token_stream.consume()
-                skip_whitespace(token_stream)
+        if (
+            token
+            and token.type == TokenType.IDENTIFIER
+            and token.value
+            and (token.value.upper() in _OPEN_MODES or token.value.upper() == "I-O")
+        ):
+            current_mode = token.value.upper()
+            stmt.set_open_mode(current_mode)
+            token_stream.consume()
+            skip_whitespace(token_stream)
 
         # Parse one or more file names, possibly across several mode groups
         # (OPEN INPUT FILE-A OUTPUT FILE-B ...). `open_mode` keeps the first
@@ -116,39 +144,22 @@ class OpenStatementParser(IStatementParser):
             # statement boundary or a non-word token, never at either.
             if self._consume_open_option(token_stream, stmt):
                 continue
-            if token.type == TokenType.IDENTIFIER and token.value:
-                val = token.value.upper()
-                # A subsequent open mode starts a new mode group: consume it,
-                # update current_mode, and keep collecting its file names.
-                if val in _OPEN_MODES or val == "I-O":
-                    current_mode = val
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    continue
-                # A following statement's verb that lexes as a plain
-                # IDENTIFIER (e.g. PURGE/RAISE/RESUME have no dedicated
-                # TokenType) must not be folded into the file-name list when
-                # OPEN has no trailing period.
-                if is_statement_boundary(token):
-                    break
-                # A missing period on this OPEN followed by what looks like
-                # the next paragraph/section header (H9): stop instead of
-                # folding it into the file-name list. Disambiguated by
-                # indentation (Area A vs Area B) so a file name that merely
-                # wraps onto its own continuation line -- legitimate for any
-                # file in the list, not just the first -- isn't misread as a
-                # boundary and dropped.
-                if looks_like_paragraph_boundary(
-                    token_stream
-                ) and looks_dedented_relative_to(token_stream, start_column):
-                    warn_paragraph_boundary_swallowed(token_stream)
-                    break
-                # Otherwise it's a file name
-                stmt.add_file(token.value, current_mode)
+            if token.type != TokenType.IDENTIFIER or not token.value:
+                break
+            val = token.value.upper()
+            # A subsequent open mode starts a new mode group: consume it,
+            # update current_mode, and keep collecting its file names.
+            if val in _OPEN_MODES or val == "I-O":
+                current_mode = val
                 token_stream.consume()
                 skip_whitespace(token_stream)
-            else:
+                continue
+            if self._stops_open_file_list(token_stream, token, start_column):
                 break
+            # Otherwise it's a file name
+            stmt.add_file(token.value, current_mode)
+            token_stream.consume()
+            skip_whitespace(token_stream)
 
         # Consume period if present
         token = token_stream.peek()

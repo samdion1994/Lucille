@@ -225,6 +225,81 @@ class ConfigurationSectionParser:
         """
         self._parser = parser
 
+    @staticmethod
+    def _at_stop(
+        token_stream: ITokenStream,
+        body_stop: set[str],
+        stop_divs: tuple[str, ...],
+    ) -> bool:
+        token = token_stream.peek(0)
+        if not token:
+            return True
+        v = token.value.upper()
+        if v in body_stop:
+            return True
+        # In a CLASS-ID unit the REPOSITORY paragraph is the last thing
+        # before ``FACTORY.`` / ``OBJECT.`` (or a ``METHOD-ID``) opens
+        # the next unit; those belong to the program-level parser.
+        if v == "METHOD-ID":
+            return True
+        if v in ("FACTORY", "OBJECT"):
+            nxt = token_stream.peek(1)
+            if nxt is not None and nxt.value == ".":
+                return True
+        return any(v == f"{kw} DIVISION" for kw in stop_divs)
+
+    @classmethod
+    def _collect_config_paragraph_tokens(
+        cls,
+        token_stream: ITokenStream,
+        body_stop: set[str],
+        stop_divs: tuple[str, ...],
+        *,
+        stop_on_period: bool,
+    ) -> list[Any]:
+        tokens: list[Any] = []
+        while not token_stream.is_empty() and not cls._at_stop(
+            token_stream, body_stop, stop_divs
+        ):
+            tok = token_stream.peek(0)
+            if tok is None or tok.type == TokenType.EOF:
+                break
+            if stop_on_period and tok.value == ".":
+                token_stream.consume()
+                break
+            if tok.value.upper() in _CONFIGURATION_PARAGRAPHS:
+                break
+            token_stream.consume()
+            if tok.type not in _NOISE_TYPES:
+                tokens.append(tok)
+        return tokens
+
+    @staticmethod
+    def _consume_optional_period(token_stream: ITokenStream) -> None:
+        pk = token_stream.peek(0)
+        if pk and pk.value == ".":
+            token_stream.consume()
+
+    @staticmethod
+    def _build_configuration_result(
+        config_location: SourceLocation | None,
+        special_names: dict[str, Any],
+        computers: dict[str, dict[str, Any]],
+        repository: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = {"type": "configuration"}
+        if config_location is not None:
+            result["location"] = config_location
+        if special_names:
+            result["special_names"] = special_names
+        if "SOURCE-COMPUTER" in computers:
+            result["source_computer"] = computers["SOURCE-COMPUTER"]
+        if "OBJECT-COMPUTER" in computers:
+            result["object_computer"] = computers["OBJECT-COMPUTER"]
+        if repository is not None:
+            result["repository"] = repository
+        return result
+
     def parse_configuration_section(self, token_stream: ITokenStream) -> dict[str, Any]:
         """Parse CONFIGURATION SECTION including SPECIAL-NAMES paragraph.
 
@@ -246,43 +321,25 @@ class ConfigurationSectionParser:
         # Consume CONFIGURATION keyword
         token_stream.consume()
 
-        _stop_divs = ("DATA", "PROCEDURE", "IDENTIFICATION")
+        stop_divs = ("DATA", "PROCEDURE", "IDENTIFICATION")
         # "SECTION" by itself marks the next paragraph/section header — but we
         # must first skip the current "SECTION." header before entering the body.
-        _body_stop = {"INPUT-OUTPUT", "DATA", "PROCEDURE", "IDENTIFICATION"}
+        body_stop = {"INPUT-OUTPUT", "DATA", "PROCEDURE", "IDENTIFICATION"}
 
         # Consume the "SECTION" keyword and optional period that follow CONFIGURATION
         pk = token_stream.peek(0)
         if pk and pk.value.upper() == "SECTION":
             token_stream.consume()
-        pk = token_stream.peek(0)
-        if pk and pk.value == ".":
-            token_stream.consume()
+        self._consume_optional_period(token_stream)
 
         special_names: dict[str, Any] = {}
         computers: dict[str, dict[str, Any]] = {}
         repository: dict[str, Any] | None = None
 
-        def _at_stop() -> bool:
-            token = token_stream.peek(0)
-            if not token:
-                return True
-            v = token.value.upper()
-            if v in _body_stop:
-                return True
-            # In a CLASS-ID unit the REPOSITORY paragraph is the last thing
-            # before ``FACTORY.`` / ``OBJECT.`` (or a ``METHOD-ID``) opens
-            # the next unit; those belong to the program-level parser.
-            if v == "METHOD-ID":
-                return True
-            if v in ("FACTORY", "OBJECT"):
-                nxt = token_stream.peek(1)
-                if nxt is not None and nxt.value == ".":
-                    return True
-            return any(v == f"{kw} DIVISION" for kw in _stop_divs)
-
         # Scan configuration section body for SPECIAL-NAMES paragraph
-        while not token_stream.is_empty() and not _at_stop():
+        while not token_stream.is_empty() and not self._at_stop(
+            token_stream, body_stop, stop_divs
+        ):
             token = token_stream.peek(0)
             if not token:
                 break
@@ -290,61 +347,31 @@ class ConfigurationSectionParser:
             if v == "SPECIAL-NAMES":
                 token_stream.consume()
                 # consume optional period after paragraph header
-                pk = token_stream.peek(0)
-                if pk and pk.value == ".":
-                    token_stream.consume()
+                self._consume_optional_period(token_stream)
                 special_names = self._parse_special_names_paragraph(
-                    token_stream, _body_stop, _stop_divs
+                    token_stream, body_stop, stop_divs
                 )
             elif v in ("SOURCE-COMPUTER", "OBJECT-COMPUTER"):
                 token_stream.consume()
-                pk = token_stream.peek(0)
-                if pk and pk.value == ".":
-                    token_stream.consume()
+                self._consume_optional_period(token_stream)
                 # The entry is one sentence; it ends at its period (or at
                 # the next paragraph header when the period is missing).
-                entry_tokens: list[Any] = []
-                while not token_stream.is_empty() and not _at_stop():
-                    tok = token_stream.peek(0)
-                    if tok is None or tok.type == TokenType.EOF:
-                        break
-                    if tok.value == ".":
-                        token_stream.consume()
-                        break
-                    if tok.value.upper() in _CONFIGURATION_PARAGRAPHS:
-                        break
-                    token_stream.consume()
-                    if tok.type not in _NOISE_TYPES:
-                        entry_tokens.append(tok)
+                entry_tokens = self._collect_config_paragraph_tokens(
+                    token_stream, body_stop, stop_divs, stop_on_period=True
+                )
                 computers[v] = _computer_paragraph(v, entry_tokens)
             elif v == "REPOSITORY":
                 token_stream.consume()
-                repo_tokens: list[Any] = []
-                while not token_stream.is_empty() and not _at_stop():
-                    tok = token_stream.peek(0)
-                    if tok is None or tok.type == TokenType.EOF:
-                        break
-                    if tok.value.upper() in _CONFIGURATION_PARAGRAPHS:
-                        break
-                    token_stream.consume()
-                    if tok.type not in _NOISE_TYPES:
-                        repo_tokens.append(tok)
+                repo_tokens = self._collect_config_paragraph_tokens(
+                    token_stream, body_stop, stop_divs, stop_on_period=False
+                )
                 repository = _repository_paragraph(repo_tokens)
             else:
                 token_stream.consume()
 
-        result: dict[str, Any] = {"type": "configuration"}
-        if config_location is not None:
-            result["location"] = config_location
-        if special_names:
-            result["special_names"] = special_names
-        if "SOURCE-COMPUTER" in computers:
-            result["source_computer"] = computers["SOURCE-COMPUTER"]
-        if "OBJECT-COMPUTER" in computers:
-            result["object_computer"] = computers["OBJECT-COMPUTER"]
-        if repository is not None:
-            result["repository"] = repository
-        return result
+        return self._build_configuration_result(
+            config_location, special_names, computers, repository
+        )
 
     def _parse_special_names_paragraph(
         self,
@@ -369,7 +396,71 @@ class ConfigurationSectionParser:
         ).read()
 
     @staticmethod
-    def _parse_symbolic_characters(token_stream: ITokenStream) -> list[dict[str, Any]]:
+    def _peek_symbolic_names(token_stream: ITokenStream) -> tuple[list[str], int]:
+        """Look ahead over one symbolic-character name list without consuming it."""
+        offset = 0
+        names: list[str] = []
+        while True:
+            tok = token_stream.peek(offset)
+            if tok is None or tok.value == "." or tok.type in _LITERAL_TYPES:
+                break
+            if tok.type in _NOISE_TYPES:
+                offset += 1
+                continue
+            upper = tok.value.upper()
+            if upper in ("IS", "ARE") or upper in _SPECIAL_NAMES_CLAUSES:
+                # The next clause (``... TAB IS 10 CLASS HEX IS "0"
+                # THRU "9"``) is not a symbolic-character name.
+                break
+            names.append(tok.value)
+            offset += 1
+        return names, offset
+
+    @staticmethod
+    def _peek_symbolic_ordinals(
+        token_stream: ITokenStream, offset: int
+    ) -> tuple[list[int], int]:
+        """Look ahead over integer ordinals starting at *offset*."""
+        ordinals: list[int] = []
+        while True:
+            tok = token_stream.peek(offset)
+            if tok is None:
+                break
+            if tok.type in _NOISE_TYPES:
+                offset += 1
+                continue
+            if (
+                tok.type not in _LITERAL_TYPES
+                or tok.type == TokenType.STRING_LITERAL
+                or not tok.value.isdigit()
+            ):
+                # An ordinal is an integer, never the string literal
+                # ``"0"`` of a following CLASS clause.
+                break
+            ordinals.append(int(tok.value))
+            offset += 1
+        return ordinals, offset
+
+    @staticmethod
+    def _apply_symbolic_alphabet(
+        token_stream: ITokenStream, entries: list[dict[str, Any]]
+    ) -> None:
+        """Consume optional trailing ``IN alphabet-name`` and tag *entries*."""
+        token_stream.skip_whitespace_and_comments()
+        in_tok = token_stream.peek(0)
+        if in_tok is not None and in_tok.value.upper() == "IN":
+            token_stream.consume()
+            token_stream.skip_whitespace_and_comments()
+            alpha = token_stream.peek(0)
+            if alpha is not None and alpha.value != ".":
+                token_stream.consume()
+                for entry in entries:
+                    entry["alphabet"] = alpha.value
+
+    @classmethod
+    def _parse_symbolic_characters(
+        cls, token_stream: ITokenStream
+    ) -> list[dict[str, Any]]:
         """Parse the body of ``SYMBOLIC CHARACTERS``.
 
         ``{symbolic-character-1 ... {IS|ARE} integer-1 ...}... [IN
@@ -382,24 +473,7 @@ class ConfigurationSectionParser:
         entries: list[dict[str, Any]] = []
         while True:
             token_stream.skip_whitespace_and_comments()
-            # Look ahead over one group without consuming it.
-            offset = 0
-            names: list[str] = []
-            while True:
-                tok = token_stream.peek(offset)
-                if tok is None or tok.value == "." or tok.type in _LITERAL_TYPES:
-                    break
-                if tok.type in _NOISE_TYPES:
-                    offset += 1
-                    continue
-                if tok.value.upper() in ("IS", "ARE"):
-                    break
-                if tok.value.upper() in _SPECIAL_NAMES_CLAUSES:
-                    # The next clause (``... TAB IS 10 CLASS HEX IS "0"
-                    # THRU "9"``) is not a symbolic-character name.
-                    break
-                names.append(tok.value)
-                offset += 1
+            names, offset = cls._peek_symbolic_names(token_stream)
             verb = token_stream.peek(offset)
             if not names or verb is None:
                 break
@@ -407,40 +481,14 @@ class ConfigurationSectionParser:
                 offset += 1
             elif verb.type not in _LITERAL_TYPES:
                 break
-            ordinals: list[int] = []
-            while True:
-                tok = token_stream.peek(offset)
-                if tok is None:
-                    break
-                if tok.type in _NOISE_TYPES:
-                    offset += 1
-                    continue
-                if (
-                    tok.type not in _LITERAL_TYPES
-                    or tok.type == TokenType.STRING_LITERAL
-                    or not tok.value.isdigit()
-                ):
-                    # An ordinal is an integer, never the string literal
-                    # ``"0"`` of a following CLASS clause.
-                    break
-                ordinals.append(int(tok.value))
-                offset += 1
+            ordinals, offset = cls._peek_symbolic_ordinals(token_stream, offset)
             if not ordinals:
                 break
             for _ in range(offset):
                 token_stream.consume()
             for name, ordinal in zip(names, ordinals, strict=False):
                 entries.append({"name": name, "ordinal": ordinal, "alphabet": None})
-        token_stream.skip_whitespace_and_comments()
-        in_tok = token_stream.peek(0)
-        if in_tok is not None and in_tok.value.upper() == "IN":
-            token_stream.consume()
-            token_stream.skip_whitespace_and_comments()
-            alpha = token_stream.peek(0)
-            if alpha is not None and alpha.value != ".":
-                token_stream.consume()
-                for entry in entries:
-                    entry["alphabet"] = alpha.value
+        cls._apply_symbolic_alphabet(token_stream, entries)
         return entries
 
 

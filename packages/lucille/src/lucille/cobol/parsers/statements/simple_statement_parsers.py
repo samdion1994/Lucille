@@ -492,13 +492,9 @@ class ReturnStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.RETURN, "RETURN")
 
-    def parse(
-        self, token_stream: ITokenStream, context: Any | None = None
-    ) -> ReturnStatement:
-        start = token_stream.consume()
-        stmt = ReturnStatement(token_location(start))
-        skip_whitespace(token_stream)
-
+    @staticmethod
+    def _parse_return_header(token_stream: ITokenStream, stmt: ReturnStatement) -> None:
+        """Consume file-name, optional RECORD, and optional INTO target."""
         # File name
         token = token_stream.peek()
         if token and token.type not in (TokenType.PERIOD, None):
@@ -527,69 +523,98 @@ class ReturnStatementParser(IStatementParser):
                     target = consume_optional_qualifiers(token_stream, target)
                 stmt.set_into_target(target)
 
+    def _consume_at_end_body(
+        self, token_stream: ITokenStream, stmt: ReturnStatement, *, negated: bool
+    ) -> bool:
+        """Parse AT END / NOT AT END statements; return True if sentence period consumed."""
+        skip_whitespace(token_stream)
+        clause_stmts = self._parse_clause_stmts(token_stream)
+        if clause_stmts:
+            if negated:
+                stmt.set_not_at_end_clause(clause_stmts)
+            else:
+                stmt.set_at_end_clause(clause_stmts)
+        return self._sentence_period_consumed(token_stream)
+
+    @staticmethod
+    def _owns_not_at_end(token_stream: ITokenStream) -> bool:
+        """True when ``NOT`` opens RETURN's own ``NOT [AT] END`` clause."""
+        # Only ``NOT [AT] END`` is RETURN's own: an enclosing
+        # statement's ``NOT INVALID KEY`` / ``NOT ON EXCEPTION`` /
+        # ``NOT ON SIZE ERROR`` ends the RETURN (it was consumed and
+        # the enclosing handler lost).
+        following, at = peek_past_noise(token_stream, 1)
+        if _token_value_upper(following) == "AT":
+            following, _ = peek_past_noise(token_stream, at + 1)
+        return _token_value_upper(following) == "END"
+
+    def _parse_not_at_end_clause(
+        self, token_stream: ITokenStream, stmt: ReturnStatement
+    ) -> bool:
+        """Consume ``NOT [AT] END <stmts>``; return True if sentence period consumed."""
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        nxt = token_stream.peek()
+        if nxt and _token_value_upper(nxt) == "AT":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+        nxt = token_stream.peek()
+        if nxt and _token_value_upper(nxt) == "END":
+            token_stream.consume()
+            return self._consume_at_end_body(token_stream, stmt, negated=True)
+        return False
+
+    def _parse_at_clause(
+        self, token_stream: ITokenStream, stmt: ReturnStatement
+    ) -> bool:
+        """Consume ``AT [END <stmts>]``; return True if sentence period consumed."""
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        nxt = token_stream.peek()
+        if nxt and _token_value_upper(nxt) == "END":
+            token_stream.consume()
+            return self._consume_at_end_body(token_stream, stmt, negated=False)
+        return False
+
+    def _parse_return_clause(
+        self, token_stream: ITokenStream, stmt: ReturnStatement, token: Any
+    ) -> bool:
+        """Process one token in RETURN's clause loop; return True to stop looping."""
+        if token.type == TokenType.PERIOD:
+            token_stream.consume()
+            return True
+        val = _token_value_upper(token)
+        if val in CONTROL_FLOW_BOUNDARIES:
+            return True
+        if val == "AT":
+            return self._parse_at_clause(token_stream, stmt)
+        if val == "NOT":
+            if not self._owns_not_at_end(token_stream):
+                return True
+            return self._parse_not_at_end_clause(token_stream, stmt)
+        if bare_end_starts_at_end_clause(token_stream):
+            # ``RETURN F END stmts`` -- AT is optional.
+            token_stream.consume()  # END
+            return self._consume_at_end_body(token_stream, stmt, negated=False)
+        if token.type not in LITERAL_TOKEN_TYPES and val in STATEMENT_KEYWORDS:
+            return True
+        token_stream.consume()
+        return False
+
+    def parse(
+        self, token_stream: ITokenStream, context: Any | None = None
+    ) -> ReturnStatement:
+        start = token_stream.consume()
+        stmt = ReturnStatement(token_location(start))
+        skip_whitespace(token_stream)
+        self._parse_return_header(token_stream, stmt)
         skip_whitespace(token_stream)
 
         # Parse AT END / NOT AT END clauses
         while not token_stream.is_empty():
             token = token_stream.peek()
-            if not token:
+            if not token or self._parse_return_clause(token_stream, stmt, token):
                 break
-            if token.type == TokenType.PERIOD:
-                token_stream.consume()
-                break
-            val = _token_value_upper(token)
-            if val in CONTROL_FLOW_BOUNDARIES:
-                break
-            if val == "AT":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _token_value_upper(nxt) == "END":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    at_end_stmts = self._parse_clause_stmts(token_stream)
-                    if at_end_stmts:
-                        stmt.set_at_end_clause(at_end_stmts)
-                    if self._sentence_period_consumed(token_stream):
-                        break
-            elif val == "NOT":
-                # Only ``NOT [AT] END`` is RETURN's own: an enclosing
-                # statement's ``NOT INVALID KEY`` / ``NOT ON EXCEPTION`` /
-                # ``NOT ON SIZE ERROR`` ends the RETURN (it was consumed and
-                # the enclosing handler lost).
-                following, at = peek_past_noise(token_stream, 1)
-                if _token_value_upper(following) == "AT":
-                    following, _ = peek_past_noise(token_stream, at + 1)
-                if _token_value_upper(following) != "END":
-                    break
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _token_value_upper(nxt) == "AT":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _token_value_upper(nxt) == "END":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    not_at_end_stmts = self._parse_clause_stmts(token_stream)
-                    if not_at_end_stmts:
-                        stmt.set_not_at_end_clause(not_at_end_stmts)
-                    if self._sentence_period_consumed(token_stream):
-                        break
-            elif bare_end_starts_at_end_clause(token_stream):
-                # ``RETURN F END stmts`` -- AT is optional.
-                token_stream.consume()  # END
-                skip_whitespace(token_stream)
-                at_end_stmts = self._parse_clause_stmts(token_stream)
-                if at_end_stmts:
-                    stmt.set_at_end_clause(at_end_stmts)
-                if self._sentence_period_consumed(token_stream):
-                    break
-            elif token.type not in LITERAL_TOKEN_TYPES and val in STATEMENT_KEYWORDS:
-                break
-            else:
-                token_stream.consume()
             skip_whitespace(token_stream)
 
         return stmt
@@ -625,6 +650,24 @@ class UseStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.USE, "USE")
 
+    @staticmethod
+    def _record_use_token(stmt: UseStatement, token: Any, val: str) -> None:
+        """Classify and record one token inside a USE statement."""
+        if val in ("EXCEPTION", "ERROR", "DEBUGGING", "REPORTING"):
+            # USE BEFORE REPORTING group: the names that follow are
+            # report groups (RD 01 entries), not files.
+            stmt.set_use_type(val)
+        elif val in ("INPUT", "OUTPUT", "I-O", "EXTEND"):
+            stmt.add_file_name(val)
+        elif (
+            val not in ("AFTER", "BEFORE", "STANDARD", "PROCEDURE", "ON", "FOR")
+            and token.type == TokenType.IDENTIFIER
+        ):
+            if stmt.use_type == "REPORTING":
+                stmt.add_report_group(token.value or "")
+            else:
+                stmt.add_file_name(token.value or "")
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> UseStatement:
@@ -652,22 +695,7 @@ class UseStatementParser(IStatementParser):
                 val in CONTROL_FLOW_BOUNDARIES or val in STATEMENT_KEYWORDS
             ):
                 break
-            if val in ("EXCEPTION", "ERROR"):
-                stmt.set_use_type(val)
-            elif val == "DEBUGGING":
-                stmt.set_use_type("DEBUGGING")
-            elif val == "REPORTING":
-                # USE BEFORE REPORTING group: the names that follow are
-                # report groups (RD 01 entries), not files.
-                stmt.set_use_type("REPORTING")
-            elif val in ("INPUT", "OUTPUT", "I-O", "EXTEND"):
-                stmt.add_file_name(val)
-            elif val not in ("AFTER", "BEFORE", "STANDARD", "PROCEDURE", "ON", "FOR"):
-                if token.type == TokenType.IDENTIFIER:
-                    if stmt.use_type == "REPORTING":
-                        stmt.add_report_group(token.value or "")
-                    else:
-                        stmt.add_file_name(token.value or "")
+            self._record_use_token(stmt, token, val)
             token_stream.consume()
             skip_whitespace(token_stream)
 

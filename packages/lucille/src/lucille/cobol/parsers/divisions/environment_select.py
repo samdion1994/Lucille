@@ -102,6 +102,97 @@ class SelectClauseParser:
         """
         self._parser = parser
 
+    def _parse_select_header(self, token_stream: ITokenStream) -> dict[str, Any] | None:
+        """Consume ``SELECT [OPTIONAL] file-name`` and build the base dict."""
+        # Consume SELECT keyword (may appear as "ECT" due to tokenizer)
+        token = token_stream.peek(0)
+        if not token or (
+            token.value.upper() != "SELECT" and not token.value.upper().endswith("ECT")
+        ):
+            return None
+
+        location = token.location
+        token_stream.consume()
+        self._skip_select_blanks(token_stream)
+
+        # Check for OPTIONAL keyword
+        is_optional = False
+        token = token_stream.peek(0)
+        if token and token.value.upper() == "OPTIONAL":
+            is_optional = True
+            token_stream.consume()
+            self._skip_select_blanks(token_stream)
+
+        # Get file name
+        token = token_stream.peek(0)
+        if not token:
+            return None
+
+        file_name = token.value
+        token_stream.consume()
+
+        return {
+            "type": "SELECT",
+            "file_name": file_name,
+            "is_optional": is_optional,
+            "location": location,
+        }
+
+    def _dispatch_select_clause(
+        self,
+        token_stream: ITokenStream,
+        token: Any,
+        select_data: dict[str, Any],
+    ) -> None:
+        """Dispatch a single SELECT clause token to its clause parser."""
+        token_value = token.value.upper()
+        handler_name = self._DIRECT_CLAUSE_HANDLERS.get(token_value)
+        if handler_name is not None:
+            getattr(self, handler_name)(token_stream, select_data)
+            return
+
+        # The same clause without its optional ORGANIZATION IS words:
+        # ``SELECT F ASSIGN TO DD INDEXED ACCESS DYNAMIC ...``
+        if token_value in ("SEQUENTIAL", "INDEXED") or (
+            token_value == "LINE" and self._next_word(token_stream) == "SEQUENTIAL"
+        ):
+            self._parse_organization_value(token_stream, select_data)
+            return
+
+        # RELATIVE KEY clause -- or, when KEY does not follow, a bare
+        # ``RELATIVE`` organization (ORGANIZATION IS is optional)
+        if token_value == "RELATIVE":
+            if self._next_word(token_stream) in ("KEY", "IS") or (
+                self._next_word_is_data_name(token_stream)
+            ):
+                # ``RELATIVE [KEY] [IS] data-name`` (NIST RL112A omits
+                # KEY); a bare RELATIVE organization is followed by the
+                # next clause or the period, never a data-name.
+                self._parse_relative_key_clause(token_stream, select_data)
+            else:
+                self._parse_organization_value(token_stream, select_data)
+            return
+
+        # Unknown SELECT clause token: dropped content must be
+        # caller-visible (audit 2026-07-07 H5) — warn, don't just skip.
+        self._warn_dropped_select_token(token, select_data)
+        token_stream.consume()
+
+    _DIRECT_CLAUSE_HANDLERS: dict[str, str] = {
+        "ASSIGN": "_parse_assign_clause",
+        "ORGANIZATION": "_parse_organization_clause",
+        "ACCESS": "_parse_access_mode_clause",
+        "RECORD": "_parse_record_key_clause",
+        "FILE": "_parse_file_status_clause",
+        "STATUS": "_parse_file_status_clause",
+        "ALTERNATE": "_parse_alternate_key_clause",
+        "PADDING": "_parse_padding_clause",
+        "RESERVE": "_parse_reserve_clause",
+        "SHARING": "_parse_sharing_clause",
+        "LOCK": "_parse_lock_mode_clause",
+        "PASSWORD": "_parse_password_clause",
+    }
+
     def parse_select_statement(
         self, token_stream: ITokenStream
     ) -> dict[str, Any] | None:
@@ -122,51 +213,9 @@ class SelectClauseParser:
         Returns:
             Dictionary containing parsed SELECT statement data
         """
-        # Consume SELECT keyword (may appear as "ECT" due to tokenizer)
-        token = token_stream.peek(0)
-        if not token or (
-            token.value.upper() != "SELECT" and not token.value.upper().endswith("ECT")
-        ):
+        select_data = self._parse_select_header(token_stream)
+        if select_data is None:
             return None
-
-        location = token.location
-        token_stream.consume()
-
-        # Skip newlines and whitespace
-        while not token_stream.is_empty():
-            token = token_stream.peek(0)
-            if not token or token.value.strip():
-                break
-            token_stream.consume()
-
-        # Check for OPTIONAL keyword
-        is_optional = False
-        token = token_stream.peek(0)
-        if token and token.value.upper() == "OPTIONAL":
-            is_optional = True
-            token_stream.consume()
-            # Skip whitespace
-            while not token_stream.is_empty():
-                token = token_stream.peek(0)
-                if not token or token.value.strip():
-                    break
-                token_stream.consume()
-
-        # Get file name
-        token = token_stream.peek(0)
-        if not token:
-            return None
-
-        file_name = token.value
-        token_stream.consume()
-
-        # Build SELECT statement data
-        select_data: dict[str, Any] = {
-            "type": "SELECT",
-            "file_name": file_name,
-            "is_optional": is_optional,
-            "location": location,
-        }
 
         # Parse clauses until period
         while not token_stream.is_empty():
@@ -174,8 +223,9 @@ class SelectClauseParser:
             if not token:
                 break
 
-            # Skip whitespace/newlines
-            if not token.value.strip():
+            # Skip whitespace/newlines and ``;`` / ``,`` separators (NIST IX202A:
+            # ``; ORGANIZATION INDEXED``), not dropped content.
+            if not token.value.strip() or token.value in (";", ","):
                 token_stream.consume()
                 continue
 
@@ -183,12 +233,6 @@ class SelectClauseParser:
             if token.value == ".":
                 token_stream.consume()
                 break
-
-            # ``;`` / ``,`` between clauses are separators (NIST IX202A:
-            # ``; ORGANIZATION INDEXED``), not dropped content.
-            if token.value in (";", ","):
-                token_stream.consume()
-                continue
 
             # A header or the next SELECT ends an entry whose period was
             # left off, as IBM assumes one (issue #559: the clause loop ate
@@ -199,77 +243,7 @@ class SelectClauseParser:
                 self._warn_missing_period(token, header, select_data)
                 break
 
-            token_value = token.value.upper()
-
-            # ASSIGN TO clause
-            if token_value == "ASSIGN":
-                self._parse_assign_clause(token_stream, select_data)
-
-            # ORGANIZATION IS clause
-            elif token_value == "ORGANIZATION":
-                self._parse_organization_clause(token_stream, select_data)
-
-            # The same clause without its optional ORGANIZATION IS words:
-            # ``SELECT F ASSIGN TO DD INDEXED ACCESS DYNAMIC ...``
-            elif token_value in ("SEQUENTIAL", "INDEXED") or (
-                token_value == "LINE" and self._next_word(token_stream) == "SEQUENTIAL"
-            ):
-                self._parse_organization_value(token_stream, select_data)
-
-            # ACCESS MODE clause
-            elif token_value == "ACCESS":
-                self._parse_access_mode_clause(token_stream, select_data)
-
-            # RECORD KEY clause
-            elif token_value == "RECORD":
-                self._parse_record_key_clause(token_stream, select_data)
-
-            # RELATIVE KEY clause -- or, when KEY does not follow, a bare
-            # ``RELATIVE`` organization (ORGANIZATION IS is optional)
-            elif token_value == "RELATIVE":
-                if self._next_word(token_stream) in ("KEY", "IS") or (
-                    self._next_word_is_data_name(token_stream)
-                ):
-                    # ``RELATIVE [KEY] [IS] data-name`` (NIST RL112A omits
-                    # KEY); a bare RELATIVE organization is followed by the
-                    # next clause or the period, never a data-name.
-                    self._parse_relative_key_clause(token_stream, select_data)
-                else:
-                    self._parse_organization_value(token_stream, select_data)
-
-            # [FILE] STATUS clause -- IBM makes the word FILE optional
-            elif token_value in ("FILE", "STATUS"):
-                self._parse_file_status_clause(token_stream, select_data)
-
-            # ALTERNATE RECORD KEY clause (secondary indexes — may repeat)
-            elif token_value == "ALTERNATE":
-                self._parse_alternate_key_clause(token_stream, select_data)
-
-            # PADDING CHARACTER clause
-            elif token_value == "PADDING":
-                self._parse_padding_clause(token_stream, select_data)
-
-            # RESERVE n AREAS clause
-            elif token_value == "RESERVE":
-                self._parse_reserve_clause(token_stream, select_data)
-
-            # SHARING WITH clause
-            elif token_value == "SHARING":
-                self._parse_sharing_clause(token_stream, select_data)
-
-            # LOCK MODE clause
-            elif token_value == "LOCK":
-                self._parse_lock_mode_clause(token_stream, select_data)
-
-            # PASSWORD clause
-            elif token_value == "PASSWORD":
-                self._parse_password_clause(token_stream, select_data)
-
-            else:
-                # Unknown SELECT clause token: dropped content must be
-                # caller-visible (audit 2026-07-07 H5) — warn, don't just skip.
-                self._warn_dropped_select_token(token, select_data)
-                token_stream.consume()
+            self._dispatch_select_clause(token_stream, token, select_data)
 
         return select_data
 
@@ -775,6 +749,81 @@ class SelectClauseParser:
                 token_stream
             )
 
+    @staticmethod
+    def _apply_select_keys_and_status(
+        select_stmt: SelectStatement, select_data: dict[str, Any]
+    ) -> None:
+        """Apply RECORD KEY, RELATIVE KEY, FILE STATUS, and ALTERNATE KEY fields."""
+        # Set RECORD KEY clause
+        record_key = select_data.get("record_key")
+        if record_key:
+            select_stmt.set_record_key(
+                record_key, qualifiers=select_data.get("record_key_qualifiers")
+            )
+
+        # Set RELATIVE KEY clause
+        relative_key = select_data.get("relative_key")
+        if relative_key:
+            select_stmt.relative_key = relative_key
+            select_stmt.relative_key_qualifiers = list(
+                select_data.get("relative_key_qualifiers") or []
+            )
+
+        # Set FILE STATUS clause (with optional VSAM second status variable)
+        file_status = select_data.get("file_status")
+        if file_status:
+            select_stmt.set_file_status(
+                file_status,
+                select_data.get("file_status_vsam"),
+                qualifiers=select_data.get("file_status_qualifiers"),
+                vsam_qualifiers=select_data.get("file_status_vsam_qualifiers"),
+            )
+
+        # ALTERNATE RECORD KEY clauses (secondary indexes)
+        for alt in select_data.get("alternate_keys", []):
+            select_stmt.add_alternate_key(
+                alt["key"],
+                duplicates_allowed=alt.get("duplicates_allowed", False),
+                password=alt.get("password"),
+                qualifiers=alt.get("qualifiers"),
+            )
+
+    @staticmethod
+    def _apply_select_attributes(
+        select_stmt: SelectStatement, select_data: dict[str, Any]
+    ) -> None:
+        """Apply RESERVE, PADDING, RECORD DELIMITER, SHARING, LOCK, and PASSWORD."""
+        # RESERVE / PADDING / RECORD DELIMITER / SHARING / LOCK / PASSWORD
+        reserve_areas = select_data.get("reserve_areas")
+        if isinstance(reserve_areas, int):
+            select_stmt.set_reserve_areas(reserve_areas)
+        elif reserve_areas is not None:
+            select_stmt.reserve_areas = reserve_areas
+
+        padding = select_data.get("padding_character")
+        if padding is not None:
+            select_stmt.set_padding_character(padding)
+
+        delimiter = select_data.get("record_delimiter")
+        if delimiter is not None:
+            select_stmt.set_record_delimiter(delimiter)
+
+        sharing = select_data.get("sharing_mode")
+        if sharing is not None:
+            select_stmt.set_sharing_mode(sharing)
+
+        lock_mode = select_data.get("lock_mode")
+        if lock_mode is not None:
+            select_stmt.set_lock_mode(
+                lock_mode,
+                lock_on=select_data.get("lock_on"),
+                with_rollback=select_data.get("lock_with_rollback", False),
+            )
+
+        password = select_data.get("password")
+        if password is not None:
+            select_stmt.set_password(password)
+
     def create_select_statement_node(
         self, select_data: dict[str, Any]
     ) -> SelectStatement:
@@ -812,69 +861,7 @@ class SelectClauseParser:
         if access_mode:
             select_stmt.set_access_mode(access_mode)
 
-        # Set RECORD KEY clause
-        record_key = select_data.get("record_key")
-        if record_key:
-            select_stmt.set_record_key(
-                record_key, qualifiers=select_data.get("record_key_qualifiers")
-            )
-
-        # Set RELATIVE KEY clause
-        relative_key = select_data.get("relative_key")
-        if relative_key:
-            select_stmt.relative_key = relative_key
-            select_stmt.relative_key_qualifiers = list(
-                select_data.get("relative_key_qualifiers") or []
-            )
-
-        # Set FILE STATUS clause (with optional VSAM second status variable)
-        file_status = select_data.get("file_status")
-        if file_status:
-            select_stmt.set_file_status(
-                file_status,
-                select_data.get("file_status_vsam"),
-                qualifiers=select_data.get("file_status_qualifiers"),
-                vsam_qualifiers=select_data.get("file_status_vsam_qualifiers"),
-            )
-
-        # ALTERNATE RECORD KEY clauses (secondary indexes)
-        for alt in select_data.get("alternate_keys", []):
-            select_stmt.add_alternate_key(
-                alt["key"],
-                duplicates_allowed=alt.get("duplicates_allowed", False),
-                password=alt.get("password"),
-                qualifiers=alt.get("qualifiers"),
-            )
-
-        # RESERVE / PADDING / RECORD DELIMITER / SHARING / LOCK / PASSWORD
-        reserve_areas = select_data.get("reserve_areas")
-        if isinstance(reserve_areas, int):
-            select_stmt.set_reserve_areas(reserve_areas)
-        elif reserve_areas is not None:
-            select_stmt.reserve_areas = reserve_areas
-
-        padding = select_data.get("padding_character")
-        if padding is not None:
-            select_stmt.set_padding_character(padding)
-
-        delimiter = select_data.get("record_delimiter")
-        if delimiter is not None:
-            select_stmt.set_record_delimiter(delimiter)
-
-        sharing = select_data.get("sharing_mode")
-        if sharing is not None:
-            select_stmt.set_sharing_mode(sharing)
-
-        lock_mode = select_data.get("lock_mode")
-        if lock_mode is not None:
-            select_stmt.set_lock_mode(
-                lock_mode,
-                lock_on=select_data.get("lock_on"),
-                with_rollback=select_data.get("lock_with_rollback", False),
-            )
-
-        password = select_data.get("password")
-        if password is not None:
-            select_stmt.set_password(password)
+        self._apply_select_keys_and_status(select_stmt, select_data)
+        self._apply_select_attributes(select_stmt, select_data)
 
         return select_stmt

@@ -190,88 +190,16 @@ class BaseDivisionParser(IDivisionParser, ABC):
 
         # Identification, environment, and data division headers end immediately.
         if self.division_name != "PROCEDURE":
-            next_token = token_stream.peek(0)
-            if not next_token or next_token.value != ".":
-                line = (
-                    next_token.location.line
-                    if next_token and hasattr(next_token, "location")
-                    else 1
-                )
-                logger.debug(
-                    "Expected '.' after %s DIVISION but found %r at line %s",
-                    self.division_name,
-                    next_token.value if next_token else "EOF",
-                    line,
-                )
-                raise ParseError(
-                    f"Expected '.' after {self.division_name} DIVISION",
-                    line_number=line,
-                )
-            token_stream.consume()
+            self._consume_division_period(token_stream)
             using_parameters: list[str] = []
             using_parameter_modes: dict[str, str] = {}
             returning_parameter: str | None = None
         else:
-            # Parse (rather than blindly discard) optional header clauses
-            # before the period, e.g. PROCEDURE DIVISION USING data-name-1
-            # data-name-2 GIVING result-name. -- data-name-1/2 are the
-            # implicit entry interface `LinkageChecker._collect_interfaces`
-            # relies on; without capturing them here that check was silently
-            # inert for every program, not just nested ones. GIVING's own
-            # target is a return value, not an incoming parameter, so it is
-            # deliberately excluded. All remaining tokens up to (and
-            # including) the period terminate the header either way.
-            using_parameters = []
-            # Passing mode (BY REFERENCE / BY VALUE) declared for each USING
-            # parameter, keyed upper-case -- REFERENCE is COBOL's own
-            # default and applies to every parameter up to the first BY
-            # VALUE/REFERENCE keyword, and to every parameter after it until
-            # the mode switches again. `LinkageChecker` reads this to check
-            # a CALL's own BY VALUE/BY REFERENCE against what this program's
-            # PROCEDURE DIVISION USING actually declares.
-            using_parameter_modes = {}
-            current_mode = "REFERENCE"
-            skip_next_identifier = False  # set right after consuming GIVING
-            returning_seen = False
-            returning_parameter = None
-            while not token_stream.is_empty():
-                tok = token_stream.peek(0)
-                if not tok:
-                    break
-                if tok.value == ".":
-                    token_stream.consume()  # consume the period
-                    break
-                val_upper = (tok.value or "").upper()
-                if val_upper == "GIVING":
-                    skip_next_identifier = True
-                elif val_upper == "RETURNING":
-                    # PROCEDURE DIVISION [USING ...] RETURNING item: the
-                    # item is the value handed back, not a parameter.
-                    skip_next_identifier = True
-                    returning_seen = True
-                elif val_upper == "VALUE":
-                    current_mode = "VALUE"
-                elif val_upper == "REFERENCE":
-                    current_mode = "REFERENCE"
-                elif (
-                    tok.type == TokenType.IDENTIFIER
-                    and tok.value
-                    # REFERENCE/CONTENT/CHAINING have no dedicated TokenType
-                    # (unlike BY/VALUE/OPTIONAL, which do and so never reach
-                    # this branch) and would otherwise be misread as
-                    # data-names. REFERENCE is handled above (it also sets
-                    # the mode); CONTENT/CHAINING are not valid on a
-                    # PROCEDURE DIVISION USING parameter but are excluded
-                    # here for the same reason they always have been.
-                    and val_upper not in ("USING", "REFERENCE", "CONTENT", "CHAINING")
-                ):
-                    if not skip_next_identifier:
-                        using_parameters.append(tok.value)
-                        using_parameter_modes[tok.value.upper()] = current_mode
-                    elif returning_seen and returning_parameter is None:
-                        returning_parameter = tok.value
-                    skip_next_identifier = False
-                token_stream.consume()
+            (
+                using_parameters,
+                using_parameter_modes,
+                returning_parameter,
+            ) = self._parse_procedure_header_clauses(token_stream)
 
         # Parse division-specific content
         division_content = self.parse_division(token_stream)
@@ -287,6 +215,94 @@ class BaseDivisionParser(IDivisionParser, ABC):
             ast_node.set_metadata("returning_parameter", returning_parameter)
 
         return ast_node
+
+    def _consume_division_period(self, token_stream: ITokenStream) -> None:
+        """Consume the mandatory period ending a non-PROCEDURE division header."""
+        next_token = token_stream.peek(0)
+        if not next_token or next_token.value != ".":
+            line = (
+                next_token.location.line
+                if next_token and hasattr(next_token, "location")
+                else 1
+            )
+            logger.debug(
+                "Expected '.' after %s DIVISION but found %r at line %s",
+                self.division_name,
+                next_token.value if next_token else "EOF",
+                line,
+            )
+            raise ParseError(
+                f"Expected '.' after {self.division_name} DIVISION",
+                line_number=line,
+            )
+        token_stream.consume()
+
+    @staticmethod
+    def _parse_procedure_header_clauses(
+        token_stream: ITokenStream,
+    ) -> tuple[list[str], dict[str, str], str | None]:
+        """Parse optional PROCEDURE DIVISION USING / GIVING / RETURNING clauses.
+
+        Parse (rather than blindly discard) optional header clauses
+        before the period, e.g. PROCEDURE DIVISION USING data-name-1
+        data-name-2 GIVING result-name. -- data-name-1/2 are the
+        implicit entry interface `LinkageChecker._collect_interfaces`
+        relies on; without capturing them here that check was silently
+        inert for every program, not just nested ones. GIVING's own
+        target is a return value, not an incoming parameter, so it is
+        deliberately excluded. All remaining tokens up to (and
+        including) the period terminate the header either way.
+        """
+        using_parameters: list[str] = []
+        # Passing mode (BY REFERENCE / BY VALUE) declared for each USING
+        # parameter, keyed upper-case -- REFERENCE is COBOL's own
+        # default and applies to every parameter up to the first BY
+        # VALUE/REFERENCE keyword, and to every parameter after it until
+        # the mode switches again. `LinkageChecker` reads this to check
+        # a CALL's own BY VALUE/BY REFERENCE against what this program's
+        # PROCEDURE DIVISION USING actually declares.
+        using_parameter_modes: dict[str, str] = {}
+        current_mode = "REFERENCE"
+        skip_next_identifier = False  # set right after consuming GIVING
+        returning_seen = False
+        returning_parameter: str | None = None
+        while not token_stream.is_empty():
+            tok = token_stream.peek(0)
+            if not tok:
+                break
+            if tok.value == ".":
+                token_stream.consume()  # consume the period
+                break
+            val_upper = (tok.value or "").upper()
+            if val_upper == "GIVING":
+                skip_next_identifier = True
+            elif val_upper == "RETURNING":
+                # PROCEDURE DIVISION [USING ...] RETURNING item: the
+                # item is the value handed back, not a parameter.
+                skip_next_identifier = True
+                returning_seen = True
+            elif val_upper in ("VALUE", "REFERENCE"):
+                current_mode = val_upper
+            elif (
+                tok.type == TokenType.IDENTIFIER
+                and tok.value
+                # REFERENCE/CONTENT/CHAINING have no dedicated TokenType
+                # (unlike BY/VALUE/OPTIONAL, which do and so never reach
+                # this branch) and would otherwise be misread as
+                # data-names. REFERENCE is handled above (it also sets
+                # the mode); CONTENT/CHAINING are not valid on a
+                # PROCEDURE DIVISION USING parameter but are excluded
+                # here for the same reason they always have been.
+                and val_upper not in ("USING", "REFERENCE", "CONTENT", "CHAINING")
+            ):
+                if not skip_next_identifier:
+                    using_parameters.append(tok.value)
+                    using_parameter_modes[tok.value.upper()] = current_mode
+                elif returning_seen and returning_parameter is None:
+                    returning_parameter = tok.value
+                skip_next_identifier = False
+            token_stream.consume()
+        return using_parameters, using_parameter_modes, returning_parameter
 
     @abstractmethod
     def parse_division(self, token_stream: ITokenStream) -> dict[str, Any]:
